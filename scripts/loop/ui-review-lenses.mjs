@@ -20,9 +20,9 @@
  */
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { requireTokenValue } from "../_cli-primitives.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { requireTokenValue } from "../_cli-primitives.mts";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 
 /** The four lenses, in canonical (documented, stable) order. A lens result set
  * MUST carry exactly these — no more, no fewer — or the validator rejects it,

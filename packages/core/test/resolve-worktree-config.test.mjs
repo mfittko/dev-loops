@@ -8,7 +8,7 @@ import {
   resolveWorktreeConfig,
   loadDevLoopConfig,
   FileConfigSchema,
-} from "../src/config/config.mjs";
+} from "../src/config/config.mts";
 
 test("resolveWorktreeConfig: defaults to empty arrays when absent", () => {
   assert.deepEqual(resolveWorktreeConfig({}), { copyOnInit: [], linkOnInit: [] });

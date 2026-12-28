@@ -571,7 +571,7 @@ test("provision-worktree CLI under Node from a node_modules package layout rende
     const repoDir = path.resolve(import.meta.dirname, "..", "..");
     const pkg = path.join(fx.base, "node_modules", "dev-loops");
     const built = path.join(fx.base, "built");
-    execFileSync("node", [path.join(repoDir, "scripts", "release", "build-packages.mjs"), built], { timeout: 300_000 });
+    execFileSync("node", [path.join(repoDir, "scripts", "release", "build-packages.mts"), built], { timeout: 300_000 });
     cpSync(path.join(built, "dev-loops", "scripts"), path.join(pkg, "scripts"), { recursive: true });
     const core = path.join(fx.base, "node_modules", "@dev-loops", "core");
     cpSync(path.join(built, "core"), core, { recursive: true });

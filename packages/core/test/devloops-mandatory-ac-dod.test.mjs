@@ -7,7 +7,7 @@ import {
   loadDevLoopConfig,
   resolveGateConfig,
   resolveGateAnglesDynamic,
-} from "../src/config/config.mjs";
+} from "../src/config/config.mts";
 
 // packages/core/test -> repo root is three levels up.
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");

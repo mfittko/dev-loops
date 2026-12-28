@@ -48,7 +48,7 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Assemble site/
-        run: bun scripts/pages/build-site.mjs
+        run: bun scripts/pages/build-site.mts
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

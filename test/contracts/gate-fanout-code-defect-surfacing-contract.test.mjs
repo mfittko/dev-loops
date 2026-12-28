@@ -1,6 +1,6 @@
 import { assert, readRepo, test } from "../imported-assets-helpers.mjs";
 import { assertRuleOwned } from "./_rule-helpers.mjs";
-import { extractRelativeMarkdownLinks } from "../../scripts/docs/validate-links.mjs";
+import { extractRelativeMarkdownLinks } from "../../scripts/docs/validate-links.mts";
 
 function assertAdversarialOwnerReference(content) {
   assert.ok(content.includes("COPILOT-FOLLOWUP-ADVERSARIAL-BRIEFING"));

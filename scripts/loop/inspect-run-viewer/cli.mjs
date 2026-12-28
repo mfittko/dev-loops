@@ -1,7 +1,7 @@
 import { USAGE } from "./constants.mjs";
 import { DEFAULT_HOST, DEFAULT_PORT, normalizeCliRepoOption, parseInspectRunViewerCliError } from "./listener.mjs";
 import { parseArgs } from "node:util";
-import { requireTokenValue } from "../../_cli-primitives.mjs";
+import { requireTokenValue } from "../../_cli-primitives.mts";
 
 function parsePort(rawPort) {
   if (!/^\d+$/.test(rawPort)) {

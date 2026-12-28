@@ -7,7 +7,7 @@ import {
   buildAsyncStartRejection,
   validateAsyncStartContext,
   resolveEffectiveAsyncStartMode,
-} from "../src/loop/async-start-contract.mjs";
+} from "../src/loop/async-start-contract.mts";
 import {
   NATIVE_PI_CHILD_MARKER,
   NATIVE_PI_PARENT_SESSION_MARKER,

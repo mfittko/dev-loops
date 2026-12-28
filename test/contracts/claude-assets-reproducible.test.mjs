@@ -6,8 +6,8 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { collectGeneratedAssets, checkAssets, writeAssets } from "../../scripts/claude/generate-claude-assets.mjs";
-import { rewriteCliInvocation, stripPiOnlyBlocks, transformSkill } from "../../packages/core/src/claude/asset-generation.mjs";
+import { collectGeneratedAssets, checkAssets, writeAssets } from "../../scripts/claude/generate-claude-assets.mts";
+import { rewriteCliInvocation, stripPiOnlyBlocks, transformSkill } from "../../packages/core/src/claude/asset-generation.mts";
 import { decideBashGate } from "../../packages/core/src/claude/hook-decisions.mjs";
 import { PI_POLICY_HOOK_COMPLIANT_FORMS } from "../../extension/readonly-role-gate.ts";
 
@@ -201,7 +201,7 @@ test("the committed .claude tree is byte-reproducible from the canonical sources
   assert.deepEqual(
     drifted,
     [],
-    `Generated .claude assets drifted from sources. Run \`node scripts/claude/generate-claude-assets.mjs\` and commit:\n${JSON.stringify(drifted, null, 2)}`,
+    `Generated .claude assets drifted from sources. Run \`node scripts/claude/generate-claude-assets.mts\` and commit:\n${JSON.stringify(drifted, null, 2)}`,
   );
 });
 

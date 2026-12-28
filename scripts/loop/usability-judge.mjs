@@ -11,12 +11,12 @@ import { keepSameRepoClosingRefs, viewIssue } from "@dev-loops/core/github/issue
 import { detectRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { buildRedesignSpike, designSpikeFiles, parseJudgeOutput, parseRunCosts, renderJudgeBrief } from "@dev-loops/core/loop/usability-judge";
 import { parseTesterReport } from "@dev-loops/core/loop/usability-report";
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { parsePositiveInteger, runChild } from "../_cli-primitives.mjs";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { parsePositiveInteger, runChild } from "../_cli-primitives.mts";
 import { editIssue } from "../github/edit-issue.mjs";
-import { JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
-import { main as scaffoldSpikeFile } from "../refine/scaffold-spike-file.mjs";
-import { validateSpikeExplorationSections, validateSpikeFile } from "../refine/validate-spike-file.mjs";
+import { JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mts";
+import { main as scaffoldSpikeFile } from "../refine/scaffold-spike-file.mts";
+import { validateSpikeExplorationSections, validateSpikeFile } from "../refine/validate-spike-file.mts";
 import { resolveLinkedIssuesFromPr } from "./detect-pr-gate-coordination-state.mjs";
 import { camelCase, parseSubcommandArgs, readJson, writeAtomic } from "./usability-report.mjs";
 

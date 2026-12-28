@@ -5,10 +5,10 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import nodePath from "node:path";
-import { main as add } from "../../scripts/projects/add-queue-item.mjs";
-import { main as list } from "../../scripts/projects/list-queue-items.mjs";
-import { main as move } from "../../scripts/projects/move-queue-item.mjs";
-import { main as reorder } from "../../scripts/projects/reorder-queue-item.mjs";
+import { main as add } from "../../scripts/projects/add-queue-item.mts";
+import { main as list } from "../../scripts/projects/list-queue-items.mts";
+import { main as move } from "../../scripts/projects/move-queue-item.mts";
+import { main as reorder } from "../../scripts/projects/reorder-queue-item.mts";
 import { existingProject, fieldsResponse, itemNodeResponse, issueSideItemsResponse, itemsByContentResponse, statusField } from "./_fixtures.mjs";
 
 const cwd = mkdtempSync(nodePath.join(tmpdir(), "board-gh-args-"));

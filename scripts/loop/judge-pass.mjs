@@ -46,9 +46,9 @@ import { ANY_SCOPE } from "@dev-loops/core/loop/gate-round-retirement";
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { rejectClosingRefRemoval } from "./_slice-linkage.mjs";
-import { requireTokenValue, shellQuote } from "../_cli-primitives.mjs";
+import { requireTokenValue, shellQuote } from "../_cli-primitives.mts";
 import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { locateJudgeUnit, renderWorkOrder } from "./emit-judge-work-order.mjs";
 import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts, toolchainRootMismatch } from "./_repo-root-resolver.mjs";
 import {
@@ -58,7 +58,7 @@ import {
   matchJqOutputToken,
   preflightFieldsSpec,
   preflightJqFilter,
-} from "../lib/jq-output.mjs";
+} from "../lib/jq-output.mts";
 import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mjs";
 
 const USAGE = `Usage: judge-pass.mjs --repo <owner/name> --pr <number> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha> --findings-file <path> --judge-verdict <path> --judge-plan <path> [--out <act-list-path>] [--ledger-out <path>] [--repo-root <path>] [--tmp-root <path>] [--context-tmp-root <path>]

@@ -21,7 +21,7 @@ import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-l
 import { hasReopenLine, rejectClosingRefRemoval, sliceLinkageIssues } from "../../scripts/loop/_slice-linkage.mjs";
 import { resolveDraftRoundCap } from "../../scripts/github/write-gate-context.mjs";
 import { dedupeActListByCluster } from "@dev-loops/core/loop/finding-cluster";
-import { shellQuote } from "../../scripts/_cli-primitives.mjs";
+import { shellQuote } from "../../scripts/_cli-primitives.mts";
 import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mjs";
 import { executionIndexPath, pullWorkOrder, templateReceiptPath } from "../../scripts/github/_work-order-protocol.mjs";
 import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mjs";

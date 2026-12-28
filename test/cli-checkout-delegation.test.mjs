@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { delegationStdio, findSkewedCheckout, runCli, withSigintGuard } from "../cli/index.mjs";
 import { runGitFixture } from "./_helpers.mjs";
-import { checkoutDelegationRefusal } from "../scripts/lib/checkout-delegation-refusal.mjs";
+import { checkoutDelegationRefusal } from "../scripts/lib/checkout-delegation-refusal.mts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmpRoots = [];

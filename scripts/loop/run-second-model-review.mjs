@@ -11,9 +11,9 @@ import { parseArgs } from "node:util";
 import { loadDevLoopConfigStrict, resolveRoleModel } from "@dev-loops/core/config";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
-import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
+import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { viewPr } from "../github/view-pr.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 import {
   MAX_FILE, MAX_FINDINGS, MAX_OUTPUT_BYTES, MAX_TEXT, SECOND_MODEL_ANGLE, SECOND_MODEL_LABEL, SECOND_MODEL_REASONS,
   findSecondModelResult, listSecondModelResults, parseReviewerOutput, secondModelResultPath, secondModelReusedPath,

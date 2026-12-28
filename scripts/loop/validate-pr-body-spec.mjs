@@ -11,13 +11,13 @@
  * logic — no parallel validator). Fails closed (non-zero + per-section reason)
  * when any invariant is missing.
  */
-import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mjs";
-import { parsePositiveInteger, parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mjs";
+import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
+import { parsePositiveInteger, parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mts";
 import { loadInputPayload } from "./detect-issue-refinement-artifact.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { parseArgs } from "node:util";
 import { validatePrBodySpec } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
   validate-pr-body-spec.mjs --repo <owner/name> --pr <number> [--expected-issue <n>]

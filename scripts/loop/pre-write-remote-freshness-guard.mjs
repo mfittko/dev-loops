@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { requireTokenValue, runChild, shellQuote } from "../_cli-primitives.mjs";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { requireTokenValue, runChild, shellQuote } from "../_cli-primitives.mts";
 import { execFile } from "node:child_process";
 import { parseArgs, promisify } from "node:util";
-import { isBranchName, normalizeBaseBranch } from "../lib/anchor-base-ref.mjs";
+import { isBranchName, normalizeBaseBranch } from "../lib/anchor-base-ref.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 
 const USAGE = `Usage: pre-write-remote-freshness-guard.mjs (--branch <name> | --base <name>)\nRefresh remote branch state before starting local file writes (--branch), or check that HEAD contains the current origin/<base> (--base; exits nonzero with base_stale_integrate_first when stale, base_fetch_failed when the fetch fails or times out, or base_not_origin_branch for a SHA, revision expression or non-origin remote ref).\n\n${JQ_OUTPUT_USAGE}`;
 const execFileAsync = promisify(execFile);

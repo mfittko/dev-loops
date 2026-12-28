@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { parseIssueNumber, parseAllowedRefsCsv, requireTokenValue, runChild } from "../_cli-primitives.mjs";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { parseIssueNumber, parseAllowedRefsCsv, requireTokenValue, runChild } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { assertIssuePromotable, commentIssue as coreCommentIssue, resolveCommentBody } from "@dev-loops/core/github/issue-ops";
 import { parseArgs } from "node:util";
@@ -22,7 +22,7 @@ import {
   matchJqOutputToken,
   preflightFieldsSpec,
   preflightJqFilter,
-} from "../lib/jq-output.mjs";
+} from "../lib/jq-output.mts";
 
 const USAGE = `Usage: comment-issue.mjs --repo <owner/name> --issue <number> (--body <text> | --body-file <path>)
 Post a comment on a GitHub issue. Thin wrapper over \`gh issue comment\` — use this
@@ -169,7 +169,7 @@ export function parseCommentIssueCliArgs(argv) {
 }
 
 export const LOOP_COMMENT_MARKER = "<!-- dev-loops:comment -->";
-// Must equal RESULTS_COMMENT_HEADING in packages/core/src/loop/refinement-grill-state.mjs.
+// Must equal RESULTS_COMMENT_HEADING in packages/core/src/loop/refinement-grill-state.mts.
 const GRILL_RESULTS_HEADING = "## 🔬 Grill / refinement results";
 
 // A comment posted here is loop-owned, so the grill detector must not read it as a spec change.

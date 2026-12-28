@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "bun:test";
-import { VERIFY_SUITES, createAttributedWriter, runSuite, runVerification } from "../../scripts/verify.mjs";
+import { VERIFY_SUITES, createAttributedWriter, runSuite, runVerification } from "../../scripts/verify.mts";
 
 test("verification attempts every suite and aggregates failures", async () => {
   const attempted = [];

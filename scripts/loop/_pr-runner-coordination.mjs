@@ -10,7 +10,7 @@ import {
   saveStateFile as saveSharedStateFile,
   withStateFileLock as withSharedStateFileLock,
 } from "./_steering-state-file.mjs";
-import { shellQuote } from "../lib/checkout-delegation-refusal.mjs";
+import { shellQuote } from "../lib/checkout-delegation-refusal.mts";
 import { describeRunnerLiveness, detectStaleRunner, resolveStaleRunnerMaxAgeMs, STALE_RUNNER_ERROR } from "./_stale-runner-detection.mjs";
 export const RUNNER_COORDINATION_SCHEMA_VERSION = 2;
 export const RUNNER_COORDINATION_SUPPORTED_SCHEMA_VERSIONS = Object.freeze([1, 2]);
@@ -199,7 +199,7 @@ function normalizeWatch(raw) {
   const waitKind = WATCH_KINDS.includes(raw.waitKind) ? raw.waitKind : null;
   const rawUpdatedAt = typeof raw.updatedAt === "string" && raw.updatedAt.trim().length > 0 ? raw.updatedAt.trim() : null;
   // resolveWatchOwnership requires a Date.parse-able owner.updatedAt (see
-  // validateOwner in watcher-exclusivity.mjs); an unparseable timestamp here
+  // validateOwner in watcher-exclusivity.mts); an unparseable timestamp here
   // fails closed like every other partial/malformed watch field.
   const updatedAt = rawUpdatedAt !== null && !Number.isNaN(Date.parse(rawUpdatedAt)) ? rawUpdatedAt : null;
   if (head === null || waitKind === null || updatedAt === null) return null;

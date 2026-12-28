@@ -33,7 +33,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, test } from "bun:test";
 
-import { resolveScriptPath } from "../../scripts/lib/command-routes.mjs";
+import { resolveScriptPath } from "../../scripts/lib/command-routes.mts";
 import { commandName, isSourceModule, runNode, withFiles, withTempDir } from "../_helpers.mjs";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
@@ -278,7 +278,7 @@ function emitResultCallTexts(source) {
 }
 
 test("every emitResult call in a --fields-accepting script passes fields (or the file is a reasoned exclusion)", async () => {
-  const files = (await walk(scriptsRoot)).filter((f) => path.relative(scriptsRoot, f) !== "lib/jq-output.mjs");
+  const files = (await walk(scriptsRoot)).filter((f) => commandName(path.relative(scriptsRoot, f)) !== "lib/jq-output.mjs");
   const missing = [];
   let checkedCalls = 0;
   for (const absPath of files) {
@@ -299,7 +299,7 @@ test("every emitResult call in a --fields-accepting script passes fields (or the
 });
 
 test("runReadCommandCli passes fields", async () => {
-  const shell = await readFile(path.join(scriptsRoot, "lib/jq-output.mjs"), "utf8");
+  const shell = await readFile(path.join(scriptsRoot, "lib/jq-output.mts"), "utf8");
   const readShellCall = emitResultCallTexts(shell).find((call) => call.includes("jqRoot, strictPaths"));
   assert.match(readShellCall ?? "", /fields: options\.fields/);
 });

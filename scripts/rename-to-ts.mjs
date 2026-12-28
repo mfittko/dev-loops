@@ -7,8 +7,8 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { shellQuote } from "./_cli-primitives.mjs";
-import { isDirectCliRun } from "./lib/direct-run.mjs";
+import { shellQuote } from "./_cli-primitives.mts";
+import { isDirectCliRun } from "./lib/direct-run.mts";
 import { gitEnvNoDirOverrides } from "./loop/_repo-root-resolver.mjs";
 
 const EXCEPTIONS_FILE = "scripts/rename-to-ts-exceptions.json";
@@ -19,8 +19,9 @@ ${EXCEPTIONS_FILE}, and rewrites import paths, joined paths and direct calls. A 
 --check compares each renamed file with <base> without types and exits 1 on a difference or when it compares no file.`;
 
 const REWRITABLE_RE = /\.(?:mjs|mts|js|ts|md)$|(?:^|\/)(?:package|tsconfig[^/]*)\.json$|^\.devloops$|^\.github\/workflows\/|^\.githooks\//u;
-// Generated mirrors, history, and the workflow that runs the default branch.
-const NEVER_REWRITE_RE = /^\.claude\/|^CHANGELOG\.md$|^changes\/|^\.github\/workflows\/gate-evidence\.yml$|\/vendor\//u;
+// Generated mirrors, history (decision records are superseded, never rewritten), the finding-the-flow notes (their paths
+// are pinned to commit 9b5f988e), and the workflow that runs the default branch.
+const NEVER_REWRITE_RE = /^\.claude\/|^CHANGELOG\.md$|^changes\/|^docs\/decisions\/|^docs\/presentations\/finding-the-flow-|^\.github\/workflows\/gate-evidence\.yml$|\/vendor\//u;
 const COMMAND_FILE_RE = /(?:^|\/)package\.json$|^\.devloops$|^\.github\/workflows\/|^\.githooks\//u;
 
 function git(root, args) {

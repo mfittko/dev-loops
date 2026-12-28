@@ -9,8 +9,8 @@ import {
   parseReviewThreads,
   resolveCopilotReviewPresence,
   summarizeCopilotReviews,
-} from "../_core-helpers.mjs";
-import { assertGhSuccess, parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
+} from "../_core-helpers.mts";
+import { assertGhSuccess, parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { ghJson } from "@dev-loops/core/github/gh";
 import { resolveFixerDispositionInput } from "../loop/detect-pr-gate-coordination-state.mjs";
 import { fetchGithubReviewThreadsPayload } from "./capture-review-threads.mjs";
@@ -19,7 +19,7 @@ import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { buildSnapshotFromPrFacts, interpretLoopState } from "@dev-loops/core/loop/copilot-loop-state";
 import { loadDevLoopConfigStrict, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveRefinement } from "@dev-loops/core/config";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 import { fetchCopilotRequested, resolveCopilotReviewRequestStatus } from "../loop/_copilot-review-request-status.mjs";
 import { REQUEST_NOT_OBSERVABLE_THRESHOLD, recordUnobservableRequest } from "../loop/_unobservable-review-request-record.mjs";
 import { getLastCopilotReviewHeadSha, resolveCarriedConvergence, resolvePostConvergenceReviewSuppressed } from "../loop/_copilot-convergence-carry.mjs";

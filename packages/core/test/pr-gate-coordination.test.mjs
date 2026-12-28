@@ -11,10 +11,10 @@ import {
   buildAdrTripwireField,
   buildSizeBudgetField,
   isCleanDraftVerdict,
-} from "../src/loop/pr-gate-coordination.mjs";
-import { renderCliText } from "../src/loop/cli-command.mjs";
-import { DISPOSITION, interpretLoopState, STATE } from "../src/loop/copilot-loop-state.mjs";
-import { REGISTERED_ARTIFACT_PATHS } from "../src/loop/ui-e2e-scoping.mjs";
+} from "../src/loop/pr-gate-coordination.mts";
+import { renderCliText } from "../src/loop/cli-command.mts";
+import { DISPOSITION, interpretLoopState, STATE } from "../src/loop/copilot-loop-state.mts";
+import { REGISTERED_ARTIFACT_PATHS } from "../src/loop/ui-e2e-scoping.mts";
 
 // The UI-scoping registry is a frozen module constant (no repo file is read), and
 // the evaluator takes no registry parameter, so the tests take their artifact
@@ -1142,7 +1142,7 @@ test("guard still fires at the cap without a clean-fallback signal (#896 backwar
 // Parity (#1126): copilot-pr-handoff.mjs enforces the round cap by calling
 // interpretLoopState; detect-pr-gate-coordination-state.mjs enforces it by
 // calling evaluatePrGateCoordination. Both must reach the shared
-// isCopilotRoundCapReached predicate (via copilot-loop-state.mjs) for the same
+// isCopilotRoundCapReached predicate (via copilot-loop-state.mts) for the same
 // PR facts and agree on whether a Copilot re-request may be offered — the
 // coordination-state detector must never advertise `rerequest_copilot_review`
 // once the handoff would refuse it.
@@ -2243,7 +2243,7 @@ test("draft PR at the round cap waits for CI without a false-satisfied draft gat
 
 // ── LOW_SIGNAL_CONVERGED gate routing tests ─────────────────────────────
 
-import { normalizeSnapshot } from "../src/loop/copilot-loop-state.mjs";
+import { normalizeSnapshot } from "../src/loop/copilot-loop-state.mts";
 
 test("LOW_SIGNAL_CONVERGED routes to pre-approval gate when CI is green", () => {
   const result = evaluatePrGateCoordination({

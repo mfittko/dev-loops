@@ -13,9 +13,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { resolveScriptPath } from "../lib/command-routes.mjs";
+import { resolveScriptPath } from "../lib/command-routes.mts";
 import { TOOLCHAIN_ROOT, resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
-import { shellQuote } from "../_cli-primitives.mjs";
+import { shellQuote } from "../_cli-primitives.mts";
 import { writeJson } from "@dev-loops/core/loop/phase-files";
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 import { DISPATCH_POINTER_MAX_BYTES, EXECUTION_IDENTITY_RE, IDENTITY_ROLES, executionIndexPath, workOrderDigest } from "@dev-loops/core/loop/work-order-digest";

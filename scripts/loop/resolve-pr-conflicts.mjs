@@ -8,13 +8,13 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { resolveTargetedValidation } from "@dev-loops/core/loop/validation-classify";
 import { readBaseValidation } from "./resolve-validation.mjs";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
-import { booleanFlagValue, requireTokenValue } from "../_cli-primitives.mjs";
+import { booleanFlagValue, requireTokenValue } from "../_cli-primitives.mts";
 import { DEPS_STAMP, INSTALL_ENV_HINT, commandEnv, defaultInstallDeps, installEnv, refreshDepsIfChanged } from "./_worktree-deps.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 
 const USAGE = `Usage: resolve-pr-conflicts.mjs [--base <branch>] [--repo-root <dir>] [--no-verify] [--push] [--json]
 

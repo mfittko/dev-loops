@@ -47,7 +47,7 @@ jobs:
         id: timings
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bun scripts/ci-test-timings.mjs prepare
+        run: bun scripts/ci-test-timings.mts prepare
 
       # Browser smoke triggers. A change to a rendered HTML artifact must run its
       # fit/render smoke so the UI-e2e gate has a satisfiable CI signal.
@@ -164,7 +164,7 @@ jobs:
 
       - name: Materialize identical timing input and reserve fresh output
         if: matrix.shard != ''
-        run: bun scripts/ci-test-timings.mjs input
+        run: bun scripts/ci-test-timings.mts input
 
       - name: Run ${{ matrix.suite }} shard ${{ matrix.shard }}
         if: matrix.shard != ''
@@ -203,7 +203,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TIMING_SHARD: ${{ matrix.shard_index }}
-        run: bun scripts/ci-test-timings.mjs collect
+        run: bun scripts/ci-test-timings.mts collect
 
       - name: Upload successful shard measurements
         if: steps.collect-timings.outcome == 'success' && matrix.shard != '' && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
@@ -276,7 +276,7 @@ jobs:
           pattern: ci-timing-shard-${{ github.run_id }}-${{ github.run_attempt }}-*
           path: timing-shards
       - name: Validate complete same-run measurements
-        run: bun scripts/ci-test-timings.mjs merge
+        run: bun scripts/ci-test-timings.mts merge
       - uses: actions/upload-artifact@v4
         with:
           name: ci-timings-${{ github.run_id }}-${{ github.run_attempt }}

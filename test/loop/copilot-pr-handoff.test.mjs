@@ -11,14 +11,14 @@ import { makeGhMock as makeGhMockRaw, runIdFreeEnv, withLaneRunContext, runMain,
 const makeGhMock = (entries, options) => makeGhMockRaw(trustGhEntries(entries), options);
 
 import { detectRecentHumanComments, isBehindBaseMergeState, isConflictingMergeState, parseHandoffCliArgs, runBasePickupPreflight, runCli, runHandoff } from "../../scripts/loop/copilot-pr-handoff.mjs";
-import { STATE } from "../../packages/core/src/loop/copilot-loop-state.mjs";
-import { evaluateMergePreconditions } from "../../packages/core/src/loop/merge-approval.mjs";
-import { evaluatePrGateCoordination, PR_CHECKPOINT_ACTION } from "../../packages/core/src/loop/pr-gate-coordination.mjs";
+import { STATE } from "../../packages/core/src/loop/copilot-loop-state.mts";
+import { evaluateMergePreconditions } from "../../packages/core/src/loop/merge-approval.mts";
+import { evaluatePrGateCoordination, PR_CHECKPOINT_ACTION } from "../../packages/core/src/loop/pr-gate-coordination.mts";
 import { formatPrSummary } from "../../scripts/loop/info.mjs";
 import { renderCarriedHeadsBody } from "../../scripts/github/_carried-verdict.mjs";
 import { claimRunnerOwnership, loadRunnerCoordinationState, recordExitSignalForRunner } from "../../scripts/loop/_pr-runner-coordination.mjs";
 import { STALE_RUNNER_DEFAULT_MAX_AGE_MS } from "../../scripts/loop/_stale-runner-detection.mjs";
-import { EXTERNAL_HEALTHY_WAIT_TIMEOUT_POLICY } from "../../packages/core/src/loop/timeout-policy.mjs";
+import { EXTERNAL_HEALTHY_WAIT_TIMEOUT_POLICY } from "../../packages/core/src/loop/timeout-policy.mts";
 
 const scriptPath = path.resolve("scripts/loop/copilot-pr-handoff.mjs");
 

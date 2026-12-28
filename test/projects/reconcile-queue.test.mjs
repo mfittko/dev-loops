@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { main, gatherLiveFacts, runCli } from "../../scripts/projects/reconcile-queue.mjs";
+import { main, gatherLiveFacts, runCli } from "../../scripts/projects/reconcile-queue.mts";
 import { boardRunChild, itemNodeResponse } from "./_fixtures.mjs";
 import { claimRunnerOwnership, defaultRunnerCoordinationFilePathForTarget, loadRunnerCoordinationState, recordExitSignalForRunner, releaseRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mjs";
 import { describeRunnerLiveness, resolveStaleRunnerMaxAgeMs } from "../../scripts/loop/_stale-runner-detection.mjs";

@@ -8,19 +8,19 @@ import {
   parseReviewThreads,
   summarizeGateReviewCommentMarkers,
   summarizeGateReviewComments,
-} from "../_core-helpers.mjs";
+} from "../_core-helpers.mts";
 // Historical machine-authored gate artifacts (a standalone findings review, a
 // deferred-summary comment) are excluded from evidence at the
 // true merge point — inside summarizeGateReviewComments/
 // summarizeGateReviewCommentMarkers in packages/core/src/github/
-// copilot-helpers.mjs, re-exported here — so every caller of those two
+// copilot-helpers.mts, re-exported here — so every caller of those two
 // summarizers (this file, pre-pr-ready-gate.mjs, ready-for-review.mjs,
 // request-copilot-review.mjs) is covered by construction rather than needing
 // its own per-caller filter.
 import { access, readFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
-import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
+import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { fetchGithubReviewThreadsPayload } from "./capture-review-threads.mjs";
 import { countUnresolvedGateAuthoredThreadsFromRawNodes, fingerprintFinding } from "./_gate-finding-surface.mjs";
 import { isGhBinaryMissing, restFetchPrView, restGetPaginatedJson } from "./_gh-rest-fallback.mjs";
@@ -43,7 +43,7 @@ import { detectStaleRunner } from "../loop/_stale-runner-detection.mjs";
 import { carryFromPostedVerdict } from "./_carried-verdict.mjs";
 import { gitEnvNoDirOverrides, resolveLedgerCheckouts, resolveMainWorktreeRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { OUT_OF_BAND_WRITE, readSealed } from "./_gate-artifact-seal.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 import { verifyFreshHumanApproval, projectSubmittedReviewFacts } from "@dev-loops/core/loop/merge-approval";
 import { filterAskApprovalComments } from "@dev-loops/core/github/ask-merge-approval";
 import { countUnresolvedHumanChangesRequested, resolveSizeBudgetHumanApprovalRequired, signedSizeApprovalBlocker } from "@dev-loops/core/loop/size-budget-merge-gate";
@@ -404,7 +404,7 @@ function normalizeGateMarkerSummary(summary) {
 /**
  * True when at least one non-bot human login present in `reviews`/`comments`
  * has a fresh, head-pinned approval per the sanctioned resolver
- * `verifyFreshHumanApproval` (merge-approval.mjs): a head-pinned APPROVED
+ * `verifyFreshHumanApproval` (merge-approval.mts): a head-pinned APPROVED
  * review OR a head-pinned "approve merge <headSha>" comment (or an
  * "approve merge <sha> patch-id <patchId>" comment) authored by that
  * SAME login. `buildPreMergeGateCheck` has no single named approver to check
@@ -492,7 +492,7 @@ export function buildPreMergeGateCheck(evidence, unresolvedThreadCount = null, s
   // pre_approval_gate verdict is itself established: an absent/stale verdict
   // already fails closed above (not_established/violation), so a redundant
   // size failure would add no signal. sizeTouchesT1 is remapped to touchesT1
-  // (see size-budget-merge-gate.mjs's own naming note). The human approval
+  // (see size-budget-merge-gate.mts's own naming note). The human approval
   // signal accepts EITHER a human APPROVED review OR a head-pinned
   // "approve merge <headSha>" or patch-id "approve merge <sha> patch-id <id>"
   // operator comment — see anyFreshHumanApproval
@@ -1162,7 +1162,7 @@ async function loadPolicyConfig(repoRoot, baseRefName) {
  */
 // isSizeOutcomeT1Clean: the ONE shared T1-clean predicate for the
 // GATE-EXEC-PROPORTIONALITY size-outcome floor now lives in
-// packages/core/src/config/config.mjs (imported above) so this merge gate and
+// packages/core/src/config/config.mts (imported above) so this merge gate and
 // resolveGateDispatchMode never drift onto two independently-maintained floor
 // implementations. Re-exported here for import-path back-compat.
 export { isSizeOutcomeT1Clean };

@@ -30,7 +30,7 @@ test("the gh-wire job is selected by package paths and shared inputs only", () =
   for (const path of ["packages/gh-wire/src/index.ts", "package.json", "bun.lock", "bunfig.toml", "scripts/run-bun-test.mjs", "test/_helpers.mjs", ".github/workflows/ci.yml"]) {
     assert.equal(classifyRenderedArtifactCiChanges([path]).ghWire, true, path);
   }
-  for (const path of ["packages/core/src/github/gh.mjs", "packages/gh-wire-other/index.ts", "README.md"]) {
+  for (const path of ["packages/core/src/github/gh.mts", "packages/gh-wire-other/index.ts", "README.md"]) {
     assert.equal(classifyRenderedArtifactCiChanges([path]).ghWire, false, path);
   }
 });

@@ -9,8 +9,8 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { loadDevLoopConfigStrict, resolveRoleModel } from "@dev-loops/core/config";
 import { resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
-import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
+import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 import { resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { launchSecondModel } from "./run-second-model-review.mjs";
 

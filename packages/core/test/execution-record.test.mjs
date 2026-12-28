@@ -6,8 +6,8 @@ import {
   EXECUTION_UNIT_ROLES,
   TELEMETRY_HARNESS_PROFILES,
   buildExecutionUnitRecord,
-} from "../src/loop/execution-record.mjs";
-import { HARNESS_VALUES } from "../src/loop/reviewer-unit-bound.mjs";
+} from "../src/loop/execution-record.mts";
+import { HARNESS_VALUES } from "../src/loop/reviewer-unit-bound.mts";
 
 const HEAD_SHA = "a".repeat(40);
 

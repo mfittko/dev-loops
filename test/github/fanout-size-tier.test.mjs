@@ -83,7 +83,7 @@ describe("resolveFanoutSizeTier eligibility (AC4, AC5)", () => {
   });
   // The six former floors no longer refuse a configured tier (AC 5).
   for (const [label, gate, over] of [
-    ["a risk-path touch", "draft", { changedFiles: ["packages/core/src/config/config.mjs"] }],
+    ["a risk-path touch", "draft", { changedFiles: ["packages/core/src/config/config.mts"] }],
     ["a config-source touch", "preApproval", { changedFiles: [".devloops"] }],
     ["an unclassifiable file", "draft", { changedFiles: ["docs/a.md", "mystery.zzz"] }],
     ["a size outcome other than pass", "draft", { sizeOutcome: SIZE(10, { outcome: "escalate" }) }],
@@ -138,7 +138,7 @@ describe("tier packing in resolveFanoutDispatch (AC1, AC4, AC6, AC7, AC9)", () =
   });
 
   for (const [label, over] of [
-    ["a risk-path touch", { changedFiles: ["packages/core/src/config/config.mjs"] }],
+    ["a risk-path touch", { changedFiles: ["packages/core/src/config/config.mts"] }],
     ["a config-source touch", { changedFiles: [".devloops"] }],
     ["an unclassifiable file", { changedFiles: ["docs/a.md", "mystery.zzz"] }],
     ["a size outcome other than pass", { sizeOutcome: SIZE(10, { outcome: "escalate" }) }],

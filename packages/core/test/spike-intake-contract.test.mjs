@@ -4,7 +4,7 @@ import { describe, test } from "bun:test";
 import {
   evaluateSpikeIntakeState,
   SPIKE_INTAKE_STATE,
-} from "../src/loop/spike-intake-contract.mjs";
+} from "../src/loop/spike-intake-contract.mts";
 
 describe("evaluateSpikeIntakeState (pure)", () => {
   test("valid spike artifact with no recommendation yet is spike_in_progress", () => {

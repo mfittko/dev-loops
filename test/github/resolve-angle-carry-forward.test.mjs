@@ -378,7 +378,7 @@ test("a contract-doc-only delta carries the code angles and re-runs the doc and 
   assert.deepEqual(docOnly.mustRerun.map((m) => m.angle).sort(), head.filter((a) => !codeAngles.includes(a)).sort());
   assert.ok(docOnly.mustRerun.every((m) => m.reason !== "base_unit_rerun" || !codeAngles.includes(m.angle)));
   // A code-file delta re-runs every code angle.
-  const codeDelta = plan(["packages/core/src/loop/gate-carry-forward.mjs"]);
+  const codeDelta = plan(["packages/core/src/loop/gate-carry-forward.mts"]);
   assert.deepEqual(codeDelta.carried.map((c) => c.angle).filter((a) => codeAngles.includes(a)), []);
   assert.ok(codeAngles.every((a) => codeDelta.mustRerun.some((m) => m.angle === a)));
 });

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { evaluatePrGateCoordination } from "../src/loop/pr-gate-coordination.mjs";
-import { DISPOSITION, STATE } from "../src/loop/copilot-loop-state.mjs";
+import { evaluatePrGateCoordination } from "../src/loop/pr-gate-coordination.mts";
+import { DISPOSITION, STATE } from "../src/loop/copilot-loop-state.mts";
 
 // Issue 3097 AC5: the reason texts name the sanctioned wrapper, never raw `gh pr ready` (RAW-GH-PR-READY-BYPASS).
 const head = "abc123456789";

@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { shellQuote } from "../../scripts/_cli-primitives.mjs";
+import { shellQuote } from "../../scripts/_cli-primitives.mts";
 import { checkRenames, renameFolders, runCli } from "../../scripts/rename-to-ts.mjs";
 import { runGitFixture } from "../_helpers.mjs";
 
@@ -16,6 +16,8 @@ const FILES = {
   "scripts/loop/kept.mjs": 'export { b } from "./b.mjs";\n',
   "cli/index.mjs": 'const ROUTES = { a: "scripts/loop/a.mjs" };\nconst file = path.join(root, "scripts", "loop", "a.mjs");\n',
   "package.json": '{ "scripts": { "a": "node scripts/loop/a.mjs" } }\n',
+  "docs/decisions/0001-a.md": "The decision links [a](../../scripts/loop/a.mjs).\n",
+  "docs/presentations/finding-the-flow-research.md": "Pinned: [a](../../scripts/loop/a.mjs).\n",
 };
 
 async function fixture(run) {
@@ -41,6 +43,9 @@ test("renames a folder, rewrites import paths, joined paths and direct calls, an
   assert.equal(await read("scripts/loop/a.mts"), 'import { b } from "./b.mts";\nexport const a = b; // node scripts/loop/a.mjs\n');
   assert.equal(await read("cli/index.mjs"), 'const ROUTES = { a: "scripts/loop/a.mjs" };\nconst file = path.join(root, "scripts", "loop", "a.mts");\n');
   assert.equal(await read("package.json"), '{ "scripts": { "a": "node scripts/loop/a.mts" } }\n');
+  for (const name of ["docs/decisions/0001-a.md", "docs/presentations/finding-the-flow-research.md"]) {
+    assert.equal(await read(name), FILES[name]);
+  }
   git("add", "-A");
   assert.deepEqual(renameFolders(root, ["scripts"]), { renamed: [], rewritten: [] });
 }));

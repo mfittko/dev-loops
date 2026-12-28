@@ -315,7 +315,7 @@ test("a waiver marker with a reason satisfies a .devloops proportionality-field 
 });
 
 // loadDevLoopConfig also honors the .devloops.yaml/.yml/.json variants
-// (config.mjs's own probe order) — a proportionality-field change authored in
+// (config.mts's own probe order) — a proportionality-field change authored in
 // one of those must trip the SAME trigger as the bare `.devloops` filename,
 // or a repo could bypass the ADR requirement just by picking a different
 // extension.

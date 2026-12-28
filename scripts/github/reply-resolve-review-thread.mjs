@@ -12,8 +12,8 @@ import {
   replyAndMaybeResolve,
   validateResolutionMessage,
 } from "./_review-thread-mutations.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
-import { formatCliError } from "../_core-helpers.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
+import { formatCliError } from "../_core-helpers.mts";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 
 export { hasCommitShaReference } from "./_review-thread-mutations.mjs";

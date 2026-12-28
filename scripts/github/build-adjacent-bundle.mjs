@@ -27,7 +27,7 @@ import { lstat, open, readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 
 import { decodeGitDiffPathToken } from "@dev-loops/core/analysis/diff-analyzer";
-import { runGitCommand } from "../lib/git-delta.mjs";
+import { runGitCommand } from "../lib/git-delta.mts";
 
 /**
  * Binary-sniff window: the NUL-byte heuristic inspects this many leading bytes.

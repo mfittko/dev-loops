@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { WRAPPER_LAUNCHER, rewriteWrapperInvocation } from "../../packages/core/src/claude/asset-generation.mjs";
+import { WRAPPER_LAUNCHER, rewriteWrapperInvocation } from "../../packages/core/src/claude/asset-generation.mts";
 
 test("WRAPPER_LAUNCHER is the fixed launcher name the launcher file must equal", () => {
   assert.equal(WRAPPER_LAUNCHER, "dev-loops-run");

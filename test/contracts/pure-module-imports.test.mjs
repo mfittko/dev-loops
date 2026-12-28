@@ -15,7 +15,7 @@ const PURE = {
     "@dev-loops/core/github/copilot-helpers",
     "@dev-loops/core/github/operator-owned-lines",
     "@dev-loops/core/loop/gate-fanin",
-    "../lib/head-sha.mjs",
+    "../lib/head-sha.mts",
     "./_gate-finding-text.mjs",
   ],
   "scripts/github/_gate-finding-text.mjs": [
@@ -24,7 +24,7 @@ const PURE = {
     "@dev-loops/core/github/operator-owned-lines",
     "@dev-loops/core/loop/gate-fanin",
   ],
-  "scripts/lib/head-sha.mjs": [],
+  "scripts/lib/head-sha.mts": [],
   "packages/core/src/loop/finding.mts": [],
 };
 

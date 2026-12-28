@@ -33,13 +33,13 @@ import { test } from "bun:test";
 import { fileURLToPath } from "node:url";
 
 import { SUBCOMMAND_ALIASES } from "../../cli/index.mjs";
-import { SUBCOMMAND_ROUTES } from "../../scripts/lib/command-routes.mjs";
+import { SUBCOMMAND_ROUTES } from "../../scripts/lib/command-routes.mts";
 import {
   collectMarkdownFiles,
   extractAnchorLinks,
   isInsideRepoRoot,
   iterNonFencedLines,
-} from "../../scripts/docs/validate-links.mjs";
+} from "../../scripts/docs/validate-links.mts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 

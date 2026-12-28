@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 import { execFileSyncRecorded } from "@dev-loops/core/github/gh-call-log";
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { parseCliTokens } from "../_cli-primitives.mjs";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { parseCliTokens } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { assertLabelsAllowed, loadLabelAllowlist } from "@dev-loops/core/config";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
-import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 
 const USAGE = `Usage: create-label.mjs --repo <owner/name> --name <label> [--color <hex>] [--description <text>] [--force]
 Create (or idempotently reuse) a GitHub label. Thin wrapper over \`gh label create\`

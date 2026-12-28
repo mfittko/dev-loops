@@ -10,9 +10,9 @@ Implementation for each:
 
 | Component | File |
 |---|---|
-| PR-level state machine (story-to-PR) | `packages/core/src/loop/tracker-pr-state.mjs` |
+| PR-level state machine (story-to-PR) | `packages/core/src/loop/tracker-pr-state.mts` |
 | PR-level CLI detector | `scripts/loop/detect-tracker-pr-state.mjs` |
-| Loop state machine (tracker-first) | `packages/core/src/loop/tracker-first-loop-state.mjs` |
+| Loop state machine (tracker-first) | `packages/core/src/loop/tracker-first-loop-state.mts` |
 | Loop state CLI detector | `scripts/loop/detect-tracker-first-loop-state.mjs` |
 | Loop state contract doc | this file |
 | Entrypoint briefing | `skills/docs/entrypoint-strategies.md#tracker-first` |
@@ -160,7 +160,7 @@ This document is also the canonical state-graph doc for the tracker-first loop s
 ### Loop state machine (distinct from PR-level machine above)
 
 Implementation:
-- `packages/core/src/loop/tracker-first-loop-state.mjs` — pure logic layer (`interpretTrackerLoopState`)
+- `packages/core/src/loop/tracker-first-loop-state.mts` — pure logic layer (`interpretTrackerLoopState`)
 - `scripts/loop/detect-tracker-first-loop-state.mjs` — CLI wrapper (same interface as `detect-copilot-loop-state.mjs`)
 
 **Loop state vocabulary:** `drafting`, `needs_triage`, `in_progress`, `in_review`, `merge_ready`, `blocked`, `completed`, `unknown`

@@ -2,8 +2,8 @@
 import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mjs";
 import { spawnRecorded } from "@dev-loops/core/github/gh-call-log";
 import { isUnpaced, takeGhSlot } from "@dev-loops/core/github/gh-throttle";
-import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
+import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
 import { DEV_LOOP_CONTRACT_TRACE_CLASSIFICATION } from "@dev-loops/core/loop/public-dev-loop-routing";
 import { watchCopilotReview } from "../github/probe-copilot-review.mjs";
@@ -26,7 +26,7 @@ import {
   EXTERNAL_HEALTHY_WAIT_TIMEOUT_POLICY,
   enforceExternalHealthyWaitTimeout,
 } from "@dev-loops/core/loop/timeout-policy";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 const REMOVED_FLAGS = new Set([
   "--force-rerequest-review",
   "--probe-only",

@@ -10,9 +10,9 @@ import {
   parseItemRef,
   resolveProjectSelector,
   findProject,
-} from "../src/projects/resolve-project.mjs";
-import { main as moveQueueItem } from "../src/projects/move-queue-item.mjs";
-import { main as listQueueItems } from "../src/projects/list-queue-items.mjs";
+} from "../src/projects/resolve-project.mts";
+import { main as moveQueueItem } from "../src/projects/move-queue-item.mts";
+import { main as listQueueItems } from "../src/projects/list-queue-items.mts";
 
 // ── Shared stub helpers (mirrors test/projects/*.test.mjs stub pattern) ────
 

@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { runReadCommandCli } from "../../scripts/lib/jq-output.mjs";
+import { runReadCommandCli } from "../../scripts/lib/jq-output.mts";
 import { captureStream } from "../_helpers.mjs";
 
 const USAGE = "Usage: fake-command --flag <v>";

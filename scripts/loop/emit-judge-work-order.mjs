@@ -17,8 +17,8 @@ import { GATE_CONFIG_KEY } from "@dev-loops/core/loop/gate-fanin";
 import { resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 import { SPEC_AUTHORITY_VERDICT_SCHEMA, computeSpecDigest, specCriterionIds, stampSpecAuthorityIdentity } from "@dev-loops/core/loop/spec-authority";
-import { formatCliError, isDirectCliRun, readJsonIfExists as readJson } from "../_core-helpers.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mjs";
+import { formatCliError, isDirectCliRun, readJsonIfExists as readJson } from "../_core-helpers.mts";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mts";
 import { WorkOrderRefusal, materializationHash, publishExecution, registerWorkOrderRole, renderTemplatePullRead, workOrderDigest } from "../github/_work-order-protocol.mjs";
 import { assertContextReads, pinRoleTemplate } from "../github/_role-template.mjs";
 import { buildGateArtifactPath, buildGateContextPath, buildLogPath, repoSlugFor } from "../github/_gate-artifact-paths.mjs";
@@ -38,8 +38,8 @@ import { SLICE_LINKAGE_SENTENCE, sliceLinkageIssues } from "./_slice-linkage.mjs
 import { isThreadsCapture } from "./_fixer-admission.mjs";
 import { OperatorFocusRefusal, deferredFingerprints, operatorFocusDigestEntry, readOperatorFocusFile, rejectedFingerprints, renderOperatorFocusSection } from "./_operator-focus.mjs";
 import { isFindingsLogName, parseFindingMarker, resolveGateRound } from "../github/_gate-finding-surface.mjs";
-import { RULE_ID_CITATION_RE, ruleOwnerIndex } from "../docs/validate-rule-ownership.mjs";
-import { loadKnownRuleIds } from "../lib/known-rule-ids.mjs";
+import { RULE_ID_CITATION_RE, ruleOwnerIndex } from "../docs/validate-rule-ownership.mts";
+import { loadKnownRuleIds } from "../lib/known-rule-ids.mts";
 import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mjs";
 
 const USAGE = `Usage: emit-judge-work-order.mjs --repo <owner/name> --pr <n> --gate <gate> --head-sha <sha> --findings-file <ledger> --spec-file <spec> --identity-file <identity> [--prior-verdict <path>]... [--harness <claude|pi|codex>] [--round <n>] [--tmp-root <path>] [--operator-focus-file <path>]

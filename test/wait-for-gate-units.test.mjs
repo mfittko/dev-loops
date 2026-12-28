@@ -8,7 +8,7 @@ import { test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { resolveGateArtifactTmpRoot, resolveRepoRoot } from "../scripts/loop/_repo-root-resolver.mjs";
 import { pullReceiptPath, templateReceiptPath } from "../scripts/github/_work-order-protocol.mjs";
-import { SUBCOMMAND_ROUTES } from "../scripts/lib/command-routes.mjs";
+import { SUBCOMMAND_ROUTES } from "../scripts/lib/command-routes.mts";
 import { ARTIFACT_STALE_PENDING_REMEDY, ARTIFACT_STALE_REMEDY, ARTIFACT_TIMEOUT_REMEDY, DEAD_UNIT_REMEDY, main, parseWaitArgs, waitForUnits } from "../scripts/loop/wait-for-gate-units.mjs";
 import { withTempDir } from "./_helpers.mjs";
 import { claimRunnerOwnership } from "../scripts/loop/_pr-runner-coordination.mjs";

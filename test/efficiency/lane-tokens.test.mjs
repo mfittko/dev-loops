@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const SCRIPT = fileURLToPath(new URL("../../scripts/efficiency/lane-tokens.mjs", import.meta.url));
+const SCRIPT = fileURLToPath(new URL("../../scripts/efficiency/lane-tokens.mts", import.meta.url));
 const HOUR = 3600 * 1000;
 const DAY = 24 * HOUR;
 const ago = (ms) => new Date(Date.now() - ms).toISOString();

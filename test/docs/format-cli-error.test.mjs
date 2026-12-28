@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { formatCliError as pure } from "../../scripts/lib/format-cli-error.mjs";
+import { formatCliError as pure } from "../../scripts/lib/format-cli-error.mts";
 import { formatCliError as canonical } from "@dev-loops/core/github/review-threads";
 
 // scripts/lib/format-cli-error.mjs is a node:-builtins-only copy of the

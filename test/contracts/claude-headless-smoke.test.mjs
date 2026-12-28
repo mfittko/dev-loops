@@ -24,7 +24,7 @@ test("headless-info-smoke runs the offline read-only status path and exits 0 (no
   delete env.GITHUB_TOKEN;
   await withTempDir(async (dir) => {
     const { env: ghEnv } = await writeGhStub(dir, [{ assertArgs: ["auth", "status"], exitCode: 1 }]);
-    const res = spawnSync((Bun.which("node") ?? "node"), [path.join(repoRoot, "scripts/claude/headless-info-smoke.mjs")], {
+    const res = spawnSync((Bun.which("node") ?? "node"), [path.join(repoRoot, "scripts/claude/headless-info-smoke.mts")], {
       cwd: repoRoot,
       encoding: "utf8",
       env: { ...env, ...ghEnv },
@@ -37,7 +37,7 @@ test("headless-info-smoke runs the offline read-only status path and exits 0 (no
 
 test("headless-dev-loop --dry-run prints a claude -p invocation carrying DEVLOOPS_RUN_ID, without spawning claude", () => {
   // PATH cleared of a real `claude` is unnecessary: --dry-run never spawns. Assert the shape.
-  const res = runNode("scripts/claude/headless-dev-loop.mjs", ["--issue", "775", "--dry-run"]);
+  const res = runNode("scripts/claude/headless-dev-loop.mts", ["--issue", "775", "--dry-run"]);
   assert.equal(res.status, 0, res.stderr);
   const out = JSON.parse(res.stdout);
   assert.equal(out.dryRun, true);
@@ -52,30 +52,30 @@ test("headless-dev-loop --dry-run prints a claude -p invocation carrying DEVLOOP
 test("headless-info-smoke --loop-info without a target fails fast (no hidden issue default)", async () => {
   await withTempDir(async (dir) => {
     const { env: ghEnv } = await writeGhStub(dir, [{ assertArgs: ["auth", "status"], exitCode: 1 }]);
-    const res = runNode("scripts/claude/headless-info-smoke.mjs", ["--loop-info"], { ...process.env, ...ghEnv });
+    const res = runNode("scripts/claude/headless-info-smoke.mts", ["--loop-info"], { ...process.env, ...ghEnv });
     assert.notEqual(res.status, 0);
     assert.match(res.stderr, /--loop-info requires an explicit --issue/);
   });
 });
 
 test("headless-dev-loop arg parsing fails fast on bad invocations", () => {
-  const both = runNode("scripts/claude/headless-dev-loop.mjs", ["--dry-run", "--issue", "1", "--pr", "2"]);
+  const both = runNode("scripts/claude/headless-dev-loop.mts", ["--dry-run", "--issue", "1", "--pr", "2"]);
   assert.notEqual(both.status, 0);
   assert.match(both.stderr, /mutually exclusive/);
 
-  const missing = runNode("scripts/claude/headless-dev-loop.mjs", ["--issue", "--dry-run"]);
+  const missing = runNode("scripts/claude/headless-dev-loop.mts", ["--issue", "--dry-run"]);
   assert.notEqual(missing.status, 0);
   assert.match(missing.stderr, /Missing value for --issue/);
   assert.match(missing.stderr, /Usage: node scripts\/claude\/headless-dev-loop\.mjs/);
 
-  const unknown = runNode("scripts/claude/headless-dev-loop.mjs", ["--dry-run", "--bogus"]);
+  const unknown = runNode("scripts/claude/headless-dev-loop.mts", ["--dry-run", "--bogus"]);
   assert.notEqual(unknown.status, 0);
   assert.match(unknown.stderr, /unknown argument: --bogus/);
   assert.match(unknown.stderr, /Usage: node scripts\/claude\/headless-dev-loop\.mjs/);
 });
 
 test("headless entry + smoke scripts do not import the Pi SDK", async () => {
-  for (const rel of ["scripts/claude/headless-dev-loop.mjs", "scripts/claude/headless-info-smoke.mjs"]) {
+  for (const rel of ["scripts/claude/headless-dev-loop.mts", "scripts/claude/headless-info-smoke.mts"]) {
     const content = await readFile(path.join(repoRoot, rel), "utf8");
     assert.equal(PI_IMPORT_RE.test(content), false, `${rel} must not import @earendil-works/pi-*`);
   }

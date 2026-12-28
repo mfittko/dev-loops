@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "bun:test";
-import { formatCliError } from "../../scripts/lib/format-cli-error.mjs";
+import { formatCliError } from "../../scripts/lib/format-cli-error.mts";
 import {
   JQ_OUTPUT_ERROR_ENVELOPE,
   JqFilterError,
@@ -14,7 +14,7 @@ import {
   preflightFieldsSpec,
   emitResult,
   matchJqOutputToken,
-} from "../../scripts/lib/jq-output.mjs";
+} from "../../scripts/lib/jq-output.mts";
 
 function sink() {
   let buf = "";

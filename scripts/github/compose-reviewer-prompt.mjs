@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { isDirectCliRun } from "../_core-helpers.mjs";
-import { emitResult } from "../lib/jq-output.mjs";
+import { isDirectCliRun } from "../_core-helpers.mts";
+import { emitResult } from "../lib/jq-output.mts";
 import { composeReviewerPromptText } from "@dev-loops/core/loop/review-dispatch-plan";
 import { buildGateBriefingPrefixPath, buildGateBriefingVolatilePath } from "./_gate-artifact-paths.mjs";
 import { recordDispatchPromptLayout } from "./record-dispatch-prompt-layout.mjs";

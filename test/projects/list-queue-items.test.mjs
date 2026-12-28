@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import nodePath from "node:path";
-import { main, parseCliArgs, renderItemsTable, runCli } from "../../scripts/projects/list-queue-items.mjs";
+import { main, parseCliArgs, renderItemsTable, runCli } from "../../scripts/projects/list-queue-items.mts";
 import {
   userPayload,
   orgPayload,

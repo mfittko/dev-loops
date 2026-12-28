@@ -4,7 +4,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { loadDevLoopConfig } from "../../packages/core/src/config/config.mjs";
+import { loadDevLoopConfig } from "../../packages/core/src/config/config.mts";
 
 // Hard cut (ADR 3782): the key is gone from the schema, so a .devloops that
 // still sets it fails config load with an error that names the key. The

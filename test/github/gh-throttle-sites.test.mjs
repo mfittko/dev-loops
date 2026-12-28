@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, test } from "bun:test";
 
 import { resetThrottleCache, ghExecFileSync } from "@dev-loops/core/github/gh-throttle";
 import { EventEmitter } from "node:events";
-import { runChild } from "../../scripts/_cli-primitives.mjs";
+import { runChild } from "../../scripts/_cli-primitives.mts";
 import { watchWorkflowRun } from "../../scripts/loop/run-watch-cycle.mjs";
 import { unresolveReviewThread } from "../../scripts/github/unresolve-review-thread.mjs";
 

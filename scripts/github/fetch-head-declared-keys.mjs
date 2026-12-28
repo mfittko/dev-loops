@@ -11,7 +11,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { parseArgs } from "node:util";
 import "@dev-loops/core/config/gh-settings";
-import { isDirectCliRun } from "../_core-helpers.mjs";
+import { isDirectCliRun } from "../_core-helpers.mts";
 import { ghAsync } from "@dev-loops/core/github/gh-call-log";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { parseHeadDeclaredKeys } from "./head-declared-keys-schema.mjs";

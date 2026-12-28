@@ -37,21 +37,21 @@
  * rather than silently computing a zero — see `unclassifiedRatio` below.
  */
 import { execFileSync } from "node:child_process";
-import { anchorBaseRef, isBranchName, normalizeBaseBranch } from "../lib/anchor-base-ref.mjs";
-import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mjs";
+import { anchorBaseRef, isBranchName, normalizeBaseBranch } from "../lib/anchor-base-ref.mts";
+import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mts";
 import { parseArgs } from "node:util";
 
 import { analyzeDiff, classifyFile, decodeGitDiffPathToken, matchesGlob, RUNTIME_PIN_BASENAMES } from "@dev-loops/core/analysis/diff-analyzer";
 import { loadDevLoopConfig, resolveClassifyRules } from "@dev-loops/core/config";
 
-import { HOOK_BUNDLE_TARGETS } from "../claude/generate-claude-assets.mjs";
+import { HOOK_BUNDLE_TARGETS } from "../claude/generate-claude-assets.mts";
 import { isCommentLine } from "./check-comment-discipline.mjs";
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { assertPlausibleRef, requireTokenValue } from "../_cli-primitives.mjs";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { assertPlausibleRef, requireTokenValue } from "../_cli-primitives.mts";
 import { readHeadDevloopsSource } from "../github/detect-checkpoint-evidence.mjs";
-import { DIFF_ISOLATION_FLAGS } from "../lib/git-delta.mjs";
+import { DIFF_ISOLATION_FLAGS } from "../lib/git-delta.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 
 const USAGE = `Usage: check-size-budget.mjs --base <ref> [--head <ref>]
 
@@ -232,7 +232,7 @@ const DEFAULT_DELETION_DISCOUNT = 0.25;
 const DEFAULT_ABSOLUTE_HARD_LOC = 2000;
 const DEFAULT_TIER_DEFAULTS = Object.freeze({ softLoc: 400, waiverLoc: 1500 });
 // Fail-closed threshold for the "substantially unclassified" case: the
-// shared classifier only recognizes JS/TS as `code` (see diff-analyzer.mjs),
+// shared classifier only recognizes JS/TS as `code` (see diff-analyzer.mts),
 // so a non-JS-source PR (e.g. Ruby) classifies every file `unknown` and would
 // otherwise silently compute logicLoc:0 and pass. Majority-unclassified
 // changed lines means the budget cannot be measured, full stop.

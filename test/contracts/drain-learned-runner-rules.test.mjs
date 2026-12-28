@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WORKER_CONTEXT_ROLES } from "@dev-loops/core/claude/hook-decisions";
 
-import { collectContractMarkdownFiles, extractRuleDefinitions, findEmbeddedRuleBodies } from "../../scripts/docs/validate-rule-ownership.mjs";
+import { collectContractMarkdownFiles, extractRuleDefinitions, findEmbeddedRuleBodies } from "../../scripts/docs/validate-rule-ownership.mts";
 import { assert, fromRepoRoot, readRepo, test } from "../imported-assets-helpers.mjs";
 import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mjs";
 import { assertRuleOwned, assertRulePresent } from "./_rule-helpers.mjs";
@@ -216,7 +216,7 @@ test("every agent definition that grants Bash points to WORKTREE-NONINTERACTIVE-
 });
 
 test("WORKTREE-COMMIT-MSG-GUARD lists every merge subject the guard exempts", async () => {
-  const guard = await readRepo("packages/core/src/loop/commit-msg-guard.mjs");
+  const guard = await readRepo("packages/core/src/loop/commit-msg-guard.mts");
   const alternation = guard.match(/\/\^Merge \(([^)]+)\) \/u/);
   assert.ok(alternation, "expected the Merge exemption pattern in the guard");
   const subjects = alternation[1].split("|");

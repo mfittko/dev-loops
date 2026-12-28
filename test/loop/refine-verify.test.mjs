@@ -5,20 +5,20 @@ import path from "node:path";
 import { test } from "bun:test";
 
 import { runNode, writeGhStub } from "../_helpers.mjs";
-import { parseRefineVerifyCliArgs } from "../../scripts/refine/verify.mjs";
-import { normalizeTreePayload } from "../../scripts/refine/_refine-helpers.mjs";
-import { runProseLinkageDetector } from "../../scripts/refine/prose-linkage-detector.mjs";
-import { runScopeBoundaryCrossChecker } from "../../scripts/refine/scope-boundary-cross-checker.mjs";
-import { runRefinementCompletenessChecker } from "../../scripts/refine/refinement-completeness-checker.mjs";
-import { runTreeIntegrityValidator } from "../../scripts/refine/tree-integrity-validator.mjs";
-import { runCli as completenessCli } from "../../scripts/refine/refinement-completeness-checker.mjs";
-import { runCli as scopeBoundaryCli } from "../../scripts/refine/scope-boundary-cross-checker.mjs";
-import { runCli as treeIntegrityCli } from "../../scripts/refine/tree-integrity-validator.mjs";
-import { runCli as proseLinkageCli } from "../../scripts/refine/prose-linkage-detector.mjs";
-import { runCli as planFileCli } from "../../scripts/refine/validate-plan-file.mjs";
-import { runCli as spikeFileCli } from "../../scripts/refine/validate-spike-file.mjs";
+import { parseRefineVerifyCliArgs } from "../../scripts/refine/verify.mts";
+import { normalizeTreePayload } from "../../scripts/refine/_refine-helpers.mts";
+import { runProseLinkageDetector } from "../../scripts/refine/prose-linkage-detector.mts";
+import { runScopeBoundaryCrossChecker } from "../../scripts/refine/scope-boundary-cross-checker.mts";
+import { runRefinementCompletenessChecker } from "../../scripts/refine/refinement-completeness-checker.mts";
+import { runTreeIntegrityValidator } from "../../scripts/refine/tree-integrity-validator.mts";
+import { runCli as completenessCli } from "../../scripts/refine/refinement-completeness-checker.mts";
+import { runCli as scopeBoundaryCli } from "../../scripts/refine/scope-boundary-cross-checker.mts";
+import { runCli as treeIntegrityCli } from "../../scripts/refine/tree-integrity-validator.mts";
+import { runCli as proseLinkageCli } from "../../scripts/refine/prose-linkage-detector.mts";
+import { runCli as planFileCli } from "../../scripts/refine/validate-plan-file.mts";
+import { runCli as spikeFileCli } from "../../scripts/refine/validate-spike-file.mts";
 
-const verifyScriptPath = path.resolve("scripts/refine/verify.mjs");
+const verifyScriptPath = path.resolve("scripts/refine/verify.mts");
 const cliPath = path.resolve("cli/index.mjs");
 
 for (const [name, checkerCli] of [
@@ -447,11 +447,11 @@ test("each refusal names the rule it upholds (AC5)", () => {
 });
 
 test("checker USAGE strings mention the new validation categories (AC1)", async () => {
-  const completeness = await runNode(path.resolve("scripts/refine/refinement-completeness-checker.mjs"), ["--help"]);
+  const completeness = await runNode(path.resolve("scripts/refine/refinement-completeness-checker.mts"), ["--help"]);
   assert.equal(completeness.code, 0, completeness.stderr);
   assert.match(completeness.stdout, /scope-boundary ownership prose \(missing_scope_boundary\)/);
 
-  const linkage = await runNode(path.resolve("scripts/refine/prose-linkage-detector.mjs"), ["--help"]);
+  const linkage = await runNode(path.resolve("scripts/refine/prose-linkage-detector.mts"), ["--help"]);
   assert.equal(linkage.code, 0, linkage.stderr);
   assert.match(linkage.stdout, /duplicate a child checklist \(duplicate_child_checklist\)/);
 });
@@ -621,11 +621,11 @@ test("verify script online mode fetches tree via GitHub API", async () => {
 
 test("all refine scripts have shebangs", async () => {
   const scripts = [
-    "scripts/refine/prose-linkage-detector.mjs",
-    "scripts/refine/scope-boundary-cross-checker.mjs",
-    "scripts/refine/refinement-completeness-checker.mjs",
-    "scripts/refine/tree-integrity-validator.mjs",
-    "scripts/refine/verify.mjs",
+    "scripts/refine/prose-linkage-detector.mts",
+    "scripts/refine/scope-boundary-cross-checker.mts",
+    "scripts/refine/refinement-completeness-checker.mts",
+    "scripts/refine/tree-integrity-validator.mts",
+    "scripts/refine/verify.mts",
   ];
 
   for (const relativePath of scripts) {

@@ -5,11 +5,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { parseScanStagedDiffCliArgs, runCli } from "../../scripts/security/scan-staged-diff.mjs";
+import { parseScanStagedDiffCliArgs, runCli } from "../../scripts/security/scan-staged-diff.mts";
 import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mjs";
 import { runNode } from "../_helpers.mjs";
 
-const scriptPath = path.resolve("scripts/security/scan-staged-diff.mjs");
+const scriptPath = path.resolve("scripts/security/scan-staged-diff.mts");
 
 // Fixture literal below is assembled from split fragments at RUNTIME, not
 // written whole in this file's SOURCE — see packages/core/test/secret-scan.test.mjs

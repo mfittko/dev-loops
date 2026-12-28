@@ -11,9 +11,9 @@ import {
   SOURCE_MODE,
   STATUS_CLASS,
   TRUST,
-} from "../../packages/core/src/loop/run-inspection.mjs";
-import { STATE as COPILOT_STATE } from "../../packages/core/src/loop/copilot-loop-state.mjs";
-import { interpretReviewerLoopState } from "../../packages/core/src/loop/reviewer-loop-state.mjs";
+} from "../../packages/core/src/loop/run-inspection.mts";
+import { STATE as COPILOT_STATE } from "../../packages/core/src/loop/copilot-loop-state.mts";
+import { interpretReviewerLoopState } from "../../packages/core/src/loop/reviewer-loop-state.mts";
 import { inspectRun, inspectRunLoopIterations, parseInspectRunCliArgs } from "../../scripts/loop/inspect-run.mjs";
 import {
   makeCopilotEvidence,

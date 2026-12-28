@@ -5,7 +5,7 @@
  * Reads the drive stage's captured-failures result, reuses PR state from
  * `loop info --pr` (never a re-fetch), fetches the PR's unified diff, and maps
  * each failure to a diff-line anchor or an explicit non-anchorable flag via the
- * pure core (packages/core/src/loop/ui-review-diagnose.mjs). Emits a ranked
+ * pure core (packages/core/src/loop/ui-review-diagnose.mts). Emits a ranked
  * findings list for the poster stage on the shared --jq/--silent emit path.
  *
  * Thin adapter: the diff fetch and the loop-info read are the only IO. All
@@ -17,11 +17,11 @@ import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { requireTokenValue, parsePositiveInteger } from "../_cli-primitives.mjs";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { requireTokenValue, parsePositiveInteger } from "../_cli-primitives.mts";
 import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { diagnoseFailures } from "@dev-loops/core/loop/ui-review-diagnose";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 
 /** The `loop info` script is a same-dir sibling (both live in scripts/loop/). */
 export const LOOP_INFO_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "info.mjs");

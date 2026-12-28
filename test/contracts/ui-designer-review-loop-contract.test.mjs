@@ -1,7 +1,7 @@
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { readFile, stat } from 'node:fs/promises';
-import { extractRelativeMarkdownLinks } from '../../scripts/docs/validate-links.mjs';
+import { extractRelativeMarkdownLinks } from '../../scripts/docs/validate-links.mts';
 import { convergeUiReviewRouteFindings } from '../../scripts/loop/ui-review-lenses.mjs';
 
 const fromRepoRoot = (relativePath) => new URL(`../../${relativePath}`, import.meta.url);

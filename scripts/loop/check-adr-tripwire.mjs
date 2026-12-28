@@ -58,10 +58,10 @@ import { isDeepStrictEqual, parseArgs } from "node:util";
 import { parse as parseYaml } from "yaml";
 import { decodeGitDiffPathToken, matchesGlob } from "@dev-loops/core/analysis/diff-analyzer";
 
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { assertPlausibleRef, requireTokenValue } from "../_cli-primitives.mjs";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { assertPlausibleRef, requireTokenValue } from "../_cli-primitives.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 
 const USAGE = `Usage: check-adr-tripwire.mjs --base <ref> [--head <ref>] [--pr-body-file <path>]
 
@@ -122,7 +122,7 @@ const parseError = buildParseError(USAGE);
 export const ADR_PATH_RE = /^docs\/decisions\/\d{4}-[a-z0-9-]+\.md$/u;
 export const GATE_CONFIG_PATH = "packages/core/src/config/extension-defaults.yaml";
 // The repo-root devloops config-source family — every filename
-// loadDevLoopConfig (packages/core/src/config/config.mjs) itself probes, in
+// loadDevLoopConfig (packages/core/src/config/config.mts) itself probes, in
 // its own probe order: the bare `.devloops` and its `.yaml`/`.yml`/`.json`
 // variants. A proportionality-field change landing in ANY one of these is
 // exactly as decision-shaped as a change to the bare filename — scanning only

@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "bun:test";
 
 import { runNode } from "../_helpers.mjs";
-import { renderDecisionPage, runCli as runDecisionPage } from "../../scripts/refine/ux-decision-page.mjs";
+import { renderDecisionPage, runCli as runDecisionPage } from "../../scripts/refine/ux-decision-page.mts";
 
 const cliPath = path.resolve("cli/index.mjs");
 const runCli = (args) => runNode(cliPath, ["refine", "decision-page", ...args]);

@@ -12,17 +12,17 @@
  * logged SIGKILL fallback), row drop, worktree removal (the shared
  * cleanup-worktree path), and gist deletion (`gh gist delete`) — into the pure
  * core orchestrator
- * (packages/core/src/loop/ui-review-teardown.mjs), reading the prior-stage
+ * (packages/core/src/loop/ui-review-teardown.mts), reading the prior-stage
  * result JSON from disk.
  */
 import { parseArgs } from "node:util";
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { requireTokenValue, runChild, shellQuote } from "../_cli-primitives.mjs";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { requireTokenValue, runChild, shellQuote } from "../_cli-primitives.mts";
 import { loadDevLoopConfig, resolveUiReviewRunRecipe } from "@dev-loops/core/config";
 import { teardown } from "@dev-loops/core/loop/ui-review-teardown";
 import { cleanupWorktree } from "./cleanup-worktree.mjs";
 import { readResultJson } from "./ui-review-diagnose.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
   ui-review-teardown.mjs --repo-root <p> --provision-result <p> [--drive-result <p>] [--report-result <p>] [--row-manifest <p>] [--confirm] [--no-stop-app] [--out <p>]

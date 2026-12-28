@@ -19,7 +19,7 @@
 // untrusted author, a fix commit not after the review commit or not in the
 // head, an unreadable comment stream, or a marker inside code or a quote all
 // leave the finding blocking. Nothing here writes a record.
-import { runChild as defaultRunChild } from "../_cli-primitives.mjs";
+import { runChild as defaultRunChild } from "../_cli-primitives.mts";
 import {
   classifyCopilotReviewBodyDisposition,
   COPILOT_DISPOSITION,
@@ -76,7 +76,7 @@ export async function readReviewMarkerCommits(reviewIds, ctx, runtime) {
 
 export { parseCopilotBodyDispositionMarker };
 
-// ADR 0238: the shared trust predicate lives in comment-trust.mjs; this stays as the REST alias.
+// ADR 0238: the shared trust predicate lives in comment-trust.mts; this stays as the REST alias.
 export function isTrustedDispositionAuthor(comment) {
   return isTrustedRestComment(comment);
 }

@@ -2,7 +2,7 @@
  * Neutral, harness-agnostic types for the extension surface.
  *
  * These mirror the JSDoc typedefs in
- * `packages/core/src/harness/extension-adapter.mjs` so the `.ts` extension modules
+ * `packages/core/src/harness/extension-adapter.mts` so the `.ts` extension modules
  * can share a single import-free type vocabulary. No `@earendil-works/pi-*` import
  * lives here — that boundary is owned solely by `./pi-extension-adapter.ts`.
  */

@@ -18,7 +18,7 @@ import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpo
 import { buildPreApprovalVerificationPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { checkBaseFreshness } from "../../scripts/loop/pre-write-remote-freshness-guard.mjs";
 
-import { assertWorktreeAtHead, captureDiffFromBase, reviewedWorktreeRoot } from "../../scripts/lib/git-delta.mjs";
+import { assertWorktreeAtHead, captureDiffFromBase, reviewedWorktreeRoot } from "../../scripts/lib/git-delta.mts";
 import { buildGateBriefingEvidencePath, buildGateBriefingPrefixPath, buildGateBriefingScopePath, buildGateBriefingVolatilePath, buildGateContextPath, buildGateDiffPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateRequestPlanPath, buildGateReviewsDir, buildValidationResultsPath, mapGateToConfigKey } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { PR_BODY_ABSENT_SENTINEL, dropBodyReadingCarriedAngles, prBodySha256, readCompletedAnglesForHead, readGateContext, readsPrBody, renderPrBodyRead, renderRequiredReadLine } from "../../scripts/github/_gate-context-reader.mts";
 import {
@@ -53,7 +53,7 @@ import {
 } from "../../scripts/github/write-gate-context.mjs";
 import { actFingerprintSet, capRoundActList, countCapRounds, countCompletedRounds, effectiveRounds, isInRoundRewrite, readClosedPriorRoundLogs } from "../../scripts/github/_gate-rounds.mts";
 import { buildSourceTemplate } from "../../scripts/github/_role-template.mjs";
-import { parseChangedFiles } from "../../scripts/lib/git-delta.mjs";
+import { parseChangedFiles } from "../../scripts/lib/git-delta.mts";
 import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mjs";
 import { writePrGateCoordinationSnapshot } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
 import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";

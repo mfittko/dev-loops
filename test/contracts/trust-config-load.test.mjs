@@ -4,7 +4,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { loadDevLoopConfig } from "../../packages/core/src/config/config.mjs";
+import { loadDevLoopConfig } from "../../packages/core/src/config/config.mts";
 
 async function errorsFor(trustYaml) {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "dev-loops-trust-cfg-"));

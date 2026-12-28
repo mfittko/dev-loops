@@ -1,5 +1,5 @@
 {
-  // The strict check of all .mts files; test/type-check-baseline.test.mjs runs it and has no baseline for it.
+  // The strict check of all .mts files; test/type-check-baseline.test.mjs runs it against docs/type-check-baseline.json.
   "compilerOptions": {
     // Imports of JavaScript files are `any`. With `allowJs`, inferred parameter types force casts on callers.
     "allowJs": false,

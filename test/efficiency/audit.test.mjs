@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const SCRIPT = fileURLToPath(new URL("../../scripts/efficiency/audit.mjs", import.meta.url));
+const SCRIPT = fileURLToPath(new URL("../../scripts/efficiency/audit.mts", import.meta.url));
 const FROM = "2026-11-23T00:00:00Z";
 const TO = "2026-11-24T00:00:00Z";
 const INSIDE = "2026-11-23T12:00:00Z";

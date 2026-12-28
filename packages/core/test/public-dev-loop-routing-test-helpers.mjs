@@ -4,7 +4,7 @@ import { test } from "bun:test";
 
 import {
   RETROSPECTIVE_CHECKPOINT_STATE,
-} from "../src/loop/retrospective-checkpoint.mjs";
+} from "../src/loop/retrospective-checkpoint.mts";
 
 import {
   DEV_LOOP_ACTOR,
@@ -29,11 +29,11 @@ import {
   PUBLIC_DEV_LOOP_GATE_CONTRACT,
   PUBLIC_DEV_LOOP_ENTRYPOINT,
   resolveAuthoritativeStartupResumeBundle,
-} from "../src/loop/public-dev-loop-routing.mjs";
+} from "../src/loop/public-dev-loop-routing.mts";
 import {
   EXTERNAL_HEALTHY_WAIT_TIMEOUT_POLICY,
   PERSISTENT_INTERNAL_WAIT_TIMEOUT_POLICY,
-} from "../src/loop/timeout-policy.mjs";
+} from "../src/loop/timeout-policy.mts";
 
 const publicContractUrl = new URL("../../../skills/docs/public-dev-loop-contract.md", import.meta.url);
 

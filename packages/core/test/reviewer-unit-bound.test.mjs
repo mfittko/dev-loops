@@ -11,7 +11,7 @@ import {
   enforceReviewerUnitBound,
   resolveReviewerUnitBound,
   validateReviewerUnit,
-} from "../src/loop/reviewer-unit-bound.mjs";
+} from "../src/loop/reviewer-unit-bound.mts";
 
 function baseUnit(overrides = {}) {
   return {

@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { userPayload, existingProject, statusField, fieldsResponse, issueSideItemsResponse } from "./_fixtures.mjs";
-import { main, parseCliArgs, parseItemNumber, runCli } from "../../scripts/projects/sync-item-status.mjs";
+import { main, parseCliArgs, parseItemNumber, runCli } from "../../scripts/projects/sync-item-status.mts";
 
 // ── Helpers ─────────────────────────────────────────────────────────────
 

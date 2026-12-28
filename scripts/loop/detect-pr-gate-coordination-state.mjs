@@ -9,8 +9,8 @@ import {
   parseReviewThreads,
   resolveDraftGateRoundResetMs,
   summarizeCopilotReviews,
-} from "../_core-helpers.mjs";
-import { parsePositiveInteger, parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
+} from "../_core-helpers.mts";
+import { parsePositiveInteger, parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { loadDevLoopConfigStrict, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveGateConfig, resolveLightMode, resolveRefinement } from "@dev-loops/core/config";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { extractLoneRefsIssue, extractSliceRef } from "@dev-loops/core/github/closing-ref-guard";
@@ -61,7 +61,7 @@ import { renderCliText } from "@dev-loops/core/loop/cli-command";
 import { existsSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mjs";
 // Gate-coordination terminal stop actions where the dev-loop run is completing
 // or stopping (success OR stop). The runner-coordination lock is auto-released
@@ -177,7 +177,7 @@ Output (stdout, JSON):
   agentRemedy (when the repo and PR form an agent command) or blockedOn (when
   they cannot, or the state needs an operator decision; a reconcile_draft_gate
   result carries neither). Results listed in KNOWN_GAPS in
-  packages/core/src/loop/gate-no-dead-end.mjs carry neither until the
+  packages/core/src/loop/gate-no-dead-end.mts carry neither until the
   issue 3105 slices that remove them land)
   (the draft-branch and ciHold pending wait_for_ci results carry the wait
   agentRemedy when the repo and PR form an agent command; the waiting_for_ci
@@ -514,7 +514,7 @@ async function fetchIssueBody({ repo, issue }, { env = process.env, ghCommand = 
 }
 // Plan-file promotion PRs (P4, `buildPromotionPrBody`) carry no linked issue by
 // design; the PR body instead names the committed plan doc as the spec-of-record
-// verbatim (marker owned by plan-file-promote-contract.mjs). Matching that
+// verbatim (marker owned by plan-file-promote-contract.mts). Matching that
 // literal marker is how the refinement check tells a promoted plan-file PR
 // apart from an ordinary issue-less body.
 
@@ -524,7 +524,7 @@ async function fetchIssueBody({ repo, issue }, { env = process.env, ghCommand = 
 // promoted plan file, or the PR body itself as the spec-of-record; only the
 // first fetches an issue body, so this never needs a network call.
 // `specSource` here (linked_issue|pr_body|plan_file) is a distinct enum from
-// handoff-envelope.mjs's CANONICAL_SPEC_SOURCE (phase_doc|pr_body): same field
+// handoff-envelope.mts's CANONICAL_SPEC_SOURCE (phase_doc|pr_body): same field
 // name, different object, different value space — never conflate the two.
 async function resolveNoIssueRefinementArtifact(body, expectedIssue) {
   const { detectIssueRefinementArtifact, validatePrBodySpec } = await import("@dev-loops/core/loop/issue-refinement-artifact");
@@ -1803,7 +1803,7 @@ export function buildGateCoordinationEvaluatorInput({
     // generic unresolvedThreadCount above (every open PR review thread): this
     // is the SAME count close-gate-findings.mjs/ready-for-review.mjs's own
     // gate-close assertion uses, folded ONLY into draftGate.currentHeadClean
-    // (toGateStatus, pr-gate-coordination.mjs) so it reconciles this
+    // (toGateStatus, pr-gate-coordination.mts) so it reconciles this
     // detector's MARK_READY_FOR_REVIEW decision with detect-checkpoint-
     // evidence.mjs's own unresolved-thread report for the same PR state.
     unresolvedGateThreadCount: context.unresolvedGateThreadCount ?? null,

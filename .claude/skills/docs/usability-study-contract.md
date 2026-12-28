@@ -69,7 +69,7 @@ To release the hold, complete the Recommendation of the spike, run `exit-spike` 
 
 ## Rule catalog
 
-The data module `packages/core/src/loop/usability-rule-catalog.mjs` holds the ID, title and consumer-app flag of each shipped rule. Each rule below has a section under its ID. Every finding names a heuristic or a catalog rule ID.
+The data module `packages/core/src/loop/usability-rule-catalog.mts` holds the ID, title and consumer-app flag of each shipped rule. Each rule below has a section under its ID. Every finding names a heuristic or a catalog rule ID.
 
 The product audit of [issue 3131](https://github.com/mfittko/dev-loops/issues/3131) has not shipped yet.
 

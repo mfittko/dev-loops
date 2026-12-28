@@ -10,7 +10,7 @@ import {
   normalizeBashExitOneRecord,
   parseCliArgs,
   truncateText,
-} from "../src/bash-exit-one.mjs";
+} from "../src/bash-exit-one.mts";
 
 test("truncateText truncates long text deterministically", () => {
   assert.equal(truncateText("abcdef", 4), "abcd…[truncated 2 chars]");

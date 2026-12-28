@@ -7,7 +7,7 @@ import {
   classifyMainCheckoutRef,
   MAIN_CHECKOUT_NOT_ON_MAIN_KIND,
   syncMainCheckout,
-} from "../src/loop/main-checkout-ff.mjs";
+} from "../src/loop/main-checkout-ff.mts";
 
 // --- classifyMainCheckoutRef ---
 

@@ -7,12 +7,12 @@ import os from "node:os";
 import path from "node:path";
 import { ASYNC_CONTEXT_ENV_MARKERS, CLAUDE_HARNESS_MARKER, ensureLaneRunContext } from "@dev-loops/core/loop/run-context";
 import { buildGrantQuestion, writeApprovalRecord } from "@dev-loops/core/github/ask-merge-approval";
-import { resolveScriptPath } from "../scripts/lib/command-routes.mjs";
+import { resolveScriptPath } from "../scripts/lib/command-routes.mts";
 import { writePrePrReviewRecord } from "../scripts/loop/_pre-pr-review-record.mjs";
 import { dispatchPromptLayoutRecordPath } from "../scripts/github/record-dispatch-prompt-layout.mjs";
 import { buildGateFaninLedgerPath } from "../scripts/github/_gate-artifact-paths.mjs";
 import { writeSealed } from "../scripts/github/_gate-artifact-seal.mjs";
-import { formatCliError } from "../scripts/_core-helpers.mjs";
+import { formatCliError } from "../scripts/_core-helpers.mts";
 import { installGhBridge } from "./_github-fake.mjs";
 import { githubPreloadEnv, runGhStub } from "./_github-fake-preload.mjs";
 
@@ -690,7 +690,7 @@ export async function seedFaninProvenance(options, { repoRoot }) {
 }
 
 // Standard env for tests that spawn or in-process-call the dev-loop startup
-// resolver. The async-start contract (packages/core/src/loop/async-start-contract.mjs)
+// resolver. The async-start contract (packages/core/src/loop/async-start-contract.mts)
 // requires a recognized async-context marker (see run-context.mjs's
 // ASYNC_CONTEXT_ENV_MARKERS)
 // for async-dispatch strategies; hand-rolled env objects that omit it are

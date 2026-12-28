@@ -3,10 +3,10 @@ import { test } from "bun:test";
 import { createGitHubClient } from "@dev-loops/gh-wire";
 
 import { FAKE_GITHUB_ENV, fakeGitHubFetch, githubAnswer } from "../../../test/_github-fake.mjs";
-import { listIssueComments, listRestPrReviews, readReviewThreads, viewPr } from "../src/github/pr-reads.mjs";
+import { listIssueComments, listRestPrReviews, readReviewThreads, viewPr } from "../src/github/pr-reads.mts";
 import { fetchGithubReviewThreadsPayload } from "../../../scripts/github/capture-review-threads.mjs";
 import { fetchAllReviewThreadsWithSkips } from "../../../scripts/github/list-review-threads.mjs";
-import { parseReviewThreads } from "../src/github/review-threads.mjs";
+import { parseReviewThreads } from "../src/github/review-threads.mts";
 
 const TARGET = { repo: "o/r", pr: 1 };
 const payload = (nodes, pageInfo = { hasNextPage: false }) => ({ data: { repository: { pullRequest: { reviewThreads: { nodes, pageInfo } } } } });

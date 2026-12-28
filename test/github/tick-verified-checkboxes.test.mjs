@@ -75,7 +75,7 @@ test("tickVerifiedCheckboxes: preserves indentation and */+ bullets", () => {
 });
 
 // #1877 round-1 grammar parity: the extractor (parseChecklistItems in
-// packages/core/src/loop/issue-refinement-artifact.mjs) accepts ordered
+// packages/core/src/loop/issue-refinement-artifact.mts) accepts ordered
 // `N.`/`N)` and blockquote-nested forms; the tick tool must flip every form
 // the extractor surfaces, or a genuinely-verified ordered-form box stays
 // unchecked and permanently blocks the deterministic pre-approval check.

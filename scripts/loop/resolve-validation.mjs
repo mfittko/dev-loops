@@ -10,14 +10,14 @@ import { ValidationConfig, resolveValidationConfig } from "@dev-loops/core/confi
 import { resolveTargetedValidation, selectAutoValidation } from "@dev-loops/core/loop/validation-classify";
 import { LOOP_DERIVED_CI_CHECK_NAMES, deriveLoopCiStatusFromRollup, partitionEntriesByCheckName } from "@dev-loops/core/loop/copilot-ci-status";
 
-import { parsePrNumber, shellQuote } from "../_cli-primitives.mjs";
+import { parsePrNumber, shellQuote } from "../_cli-primitives.mts";
 import { commandEnv } from "./_worktree-deps.mjs";
-import { isBranchName, normalizeBaseBranch } from "../lib/anchor-base-ref.mjs";
-import { isDirectCliRun } from "../_core-helpers.mjs";
+import { isBranchName, normalizeBaseBranch } from "../lib/anchor-base-ref.mts";
+import { isDirectCliRun } from "../_core-helpers.mts";
 import { LIFECYCLE_GATES, normalizeGate, normalizeHeadSha } from "../github/_gate-names.mjs";
 import { viewPr } from "../github/view-pr.mjs";
 import { buildValidationResultsPath } from "../github/_gate-artifact-paths.mjs";
-import { JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mts";
 import { buildValidationArtifact, classifyPackageSuites, defaultReadPrTitle, parseRunGateValidationCliArgs, readPackageScripts, stripAnsi } from "./run-gate-validation.mjs";
 import { gitEnvNoDirOverrides, resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { staleBaseReason } from "./pre-write-remote-freshness-guard.mjs";

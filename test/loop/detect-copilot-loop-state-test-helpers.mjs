@@ -10,7 +10,7 @@ import {
   writeJson as writeJsonHelper,
 } from "../_helpers.mjs";
 import { runCli } from "../../scripts/loop/detect-copilot-loop-state.mjs";
-import { formatCliError } from "../../scripts/_core-helpers.mjs";
+import { formatCliError } from "../../scripts/_core-helpers.mts";
 
 const scriptPath = path.resolve("scripts/loop/detect-copilot-loop-state.mjs");
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { buildLoopBoard } from "../src/loop/loop-board.mjs";
+import { buildLoopBoard } from "../src/loop/loop-board.mts";
 
 const NOW = Date.parse("2026-12-23T12:00:00.000Z");
 const hoursAgo = (h) => new Date(NOW - h * 3600_000).toISOString();

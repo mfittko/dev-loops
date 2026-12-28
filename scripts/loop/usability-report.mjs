@@ -11,9 +11,9 @@ import { parseArgs } from "node:util";
 import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { parseTesterReport, renderTesterBrief, selectStudyPersonas } from "@dev-loops/core/loop/usability-report";
 import { resolveUsabilityRuleCatalog } from "@dev-loops/core/loop/usability-rule-catalog";
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { parsePositiveInteger, requireTokenValue } from "../_cli-primitives.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { parsePositiveInteger, requireTokenValue } from "../_cli-primitives.mts";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
   usability-report.mjs brief --repo-root <p> --flow <name> --goal <text>... [--personas <n>] [--stub <text>]...

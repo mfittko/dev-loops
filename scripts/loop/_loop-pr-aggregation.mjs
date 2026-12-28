@@ -1,7 +1,7 @@
 // Shared loop PR-aggregation helpers used by conductor-monitor.mjs. Spawns
 // `gh`, so this lives at the scripts level rather than in @dev-loops/core.
-import { assertGhSuccess, runChild as defaultRunChild } from "../_cli-primitives.mjs";
-import { parseJsonText } from "../_core-helpers.mjs";
+import { assertGhSuccess, runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { parseJsonText } from "../_core-helpers.mts";
 
 export const OPEN_PR_LIST_LIMIT = 1000;
 

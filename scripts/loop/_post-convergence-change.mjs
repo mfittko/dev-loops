@@ -9,9 +9,9 @@
 // It lives in scripts/loop/ (not packages/core) because significance is derived
 // from a `gh api .../compare` diff — gh I/O that does not belong in core.
 import { classifyFile } from "@dev-loops/core/analysis/diff-analyzer";
-import { extractReviewCommitSha, parseJsonText } from "../_core-helpers.mjs";
+import { extractReviewCommitSha, parseJsonText } from "../_core-helpers.mts";
 import { resolveLatestCopilotReview } from "../github/_copilot-body-disposition.mjs";
-import { runChild as defaultRunChild } from "../_cli-primitives.mjs";
+import { runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { COMPARE_FILES_PAGE_CAP } from "./_copilot-convergence-carry.mjs";
 
 // The latest review comes from the canonical selector, so this probe compares

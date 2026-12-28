@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { parse } from "yaml";
-import { combine, digest, selectSnapshot, validateProfile, trustedRun, restore } from "../../scripts/ci-test-timings.mjs";
+import { combine, digest, selectSnapshot, validateProfile, trustedRun, restore } from "../../scripts/ci-test-timings.mts";
 
 const inventory = ["a.test.mjs", "b.test.mjs", "c.test.mjs", "d.test.mjs"];
 const runtime = { bunVersion: "1.4.1", platform: "linux-x64", image: "ubuntu26", parallelism: 2, shards: 4, isolation: false };

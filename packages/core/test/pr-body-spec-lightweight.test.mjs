@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { validatePrBodySpec, parseMarkdownSections } from "../src/loop/issue-refinement-artifact.mjs";
+import { validatePrBodySpec, parseMarkdownSections } from "../src/loop/issue-refinement-artifact.mts";
 import {
   buildDevLoopHandoffEnvelope,
   validateHandoffEnvelope,
   CANONICAL_SPEC_SOURCE,
-} from "../src/loop/handoff-envelope.mjs";
+} from "../src/loop/handoff-envelope.mts";
 
 // ---------------------------------------------------------------------------
 // (b) PR-body-as-spec validation

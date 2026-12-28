@@ -11,7 +11,7 @@ import {
   SOURCE_MODE,
   STATUS_CLASS,
   TRUST,
-} from "../../packages/core/src/loop/run-inspection.mjs";
+} from "../../packages/core/src/loop/run-inspection.mts";
 
 import {
   runNode,

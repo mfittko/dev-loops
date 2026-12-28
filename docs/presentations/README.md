@@ -43,7 +43,7 @@ open docs/presentations/dev-loops-deep-dive.html   # macOS
 Or serve the assembled site (mirrors what GitHub Pages publishes):
 
 ```sh
-node scripts/pages/build-site.mjs          # writes ./site/ (gitignored)
+dev-loops-run scripts/pages/build-site.mjs # writes ./site/ (gitignored)
 npx http-server site                       # or: python3 -m http.server -d site
 ```
 

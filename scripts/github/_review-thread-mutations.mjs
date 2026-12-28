@@ -1,7 +1,7 @@
-import { runChild as defaultRunChild } from "../_cli-primitives.mjs";
+import { runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { postReply, resolveThread } from "@dev-loops/core/github/pr-writes";
-import { fetchPrHeadRefOid } from "../lib/head-sha.mjs";
-import { isCopilotLogin, parseReviewThreads, sanitizeCopilotSummonTokens } from "../_core-helpers.mjs";
+import { fetchPrHeadRefOid } from "../lib/head-sha.mts";
+import { isCopilotLogin, parseReviewThreads, sanitizeCopilotSummonTokens } from "../_core-helpers.mts";
 import { fetchGithubReviewThreadsPayload } from "./capture-review-threads.mjs";
 import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mjs";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";

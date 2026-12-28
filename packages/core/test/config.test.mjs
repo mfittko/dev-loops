@@ -16,8 +16,8 @@ import {
   assertLabelsAllowed,
   loadLabelAllowlist,
   resolveLabelAllowlist,
-} from "../src/config/config.mjs";
-import { backoffMaxConcurrent, LEGACY_SEVERITY_ALIASES } from "../src/loop/gate-fanin.mjs";
+} from "../src/config/config.mts";
+import { backoffMaxConcurrent, LEGACY_SEVERITY_ALIASES } from "../src/loop/gate-fanin.mts";
 import { NEUTRAL_RUN_ID_VAR, RUN_ID_MARKERS } from "../src/loop/run-context.mjs";
 import {
   resolveConductorModel,
@@ -74,9 +74,9 @@ import {
   resolveTrackerBoard,
   resolvePostMergeActions,
   resolveFanoutSizeTier,
-} from "../src/config/config.mjs";
-import * as configModule from "../src/config/config.mjs";
-import { analyzeDiff } from "../src/analysis/diff-analyzer.mjs";
+} from "../src/config/config.mts";
+import * as configModule from "../src/config/config.mts";
+import { analyzeDiff } from "../src/analysis/diff-analyzer.mts";
 
 /** Loads from a throwaway repo holding `files` (relative path to content). */
 async function loadFrom(files, options = {}) {
@@ -1776,7 +1776,7 @@ describe("queue.statusColumns / queue.stateColumnMap schema", () => {
         path.join(tmpDir, ".devloops"),
         "version: 1\nqueue:\n  statusColumns:\n    next_up: Ready\n  stateColumnMap:\n    pr_draft: in_progress\n",
       );
-      const { loadStateColumnMap } = await import("../src/loop/queue-board-sync.mjs");
+      const { loadStateColumnMap } = await import("../src/loop/queue-board-sync.mts");
       const result = await loadDevLoopConfig({ repoRoot: tmpDir });
       // AC1/AC2: no "Unrecognized key" validation error; config loads.
       assert.deepEqual(result.errors, [], "queue.statusColumns/stateColumnMap must validate without error");
@@ -1794,7 +1794,7 @@ describe("queue.statusColumns / queue.stateColumnMap schema", () => {
   test("queue.statusColumns.on_hold validates, reaches loadStateColumnMap and is no stateColumnMap target", async () => {
     const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-on-hold-"));
     try {
-      const { loadStateColumnMap } = await import("../src/loop/queue-board-sync.mjs");
+      const { loadStateColumnMap } = await import("../src/loop/queue-board-sync.mts");
       assert.equal(loadStateColumnMap(tmpDir).columnNames.on_hold, undefined, "no default");
       await writeFile(path.join(tmpDir, ".devloops"), "version: 1\nqueue:\n  statusColumns:\n    on_hold: Waiting\n");
       assert.deepEqual((await loadDevLoopConfig({ repoRoot: tmpDir })).errors, []);
@@ -1809,7 +1809,7 @@ describe("queue.statusColumns / queue.stateColumnMap schema", () => {
     // Pins the inline QueueLogicalColumn enum to queue-board-sync's LOGICAL_COLUMN:
     // if a 5th logical column is added there without updating the schema, the
     // loop below fails on the new value (schema rejects it), catching the drift.
-    const { LOGICAL_COLUMN } = await import("../src/loop/queue-board-sync.mjs");
+    const { LOGICAL_COLUMN } = await import("../src/loop/queue-board-sync.mts");
     const columns = Object.values(LOGICAL_COLUMN);
     assert.equal(columns.length, 4, "LOGICAL_COLUMN has four columns; expand the schema enum if this changes");
     for (const col of columns) {
@@ -2837,7 +2837,7 @@ describe("role resolution", () => {
     // Parity pin for the derived vocabulary: every spelling the schema enum
     // accepts must resolve to its canonical value without refusal, so the
     // guard can never drift ahead of the schema. Derives the expected
-    // spelling set from BLOCKING_SEVERITY_SPELLINGS (config.mjs's single
+    // spelling set from BLOCKING_SEVERITY_SPELLINGS (config.mts's single
     // source for the vocabulary) instead of a hand-typed literal copy, so
     // widening the vocabulary can't silently strand this pin behind the real
     // list, and asserts the actual canonical resolved value (not just a
@@ -3317,7 +3317,7 @@ describe("shipped .devloops + extension-defaults.yaml resolve byte-identically t
   }
 
   test("holistic is a member of each gate's angle pool, so provenance membership never flags it foreign", async () => {
-    const { checkFanoutAngleCoverage } = await import("../src/loop/gate-fanin.mjs");
+    const { checkFanoutAngleCoverage } = await import("../src/loop/gate-fanin.mts");
     const { config, errors } = await loadDevLoopConfig({ repoRoot: REPO_ROOT });
     assert.deepEqual(errors, []);
     for (const gate of /** @type {const} */ (["draft", "preApproval"])) {
@@ -4001,7 +4001,6 @@ describe("touchesRiskPath (risk-path denylist floor)", () => {
     assert.equal(touchesRiskPath(["scripts/github/_verdict-body.mts"]), true);
     assert.equal(touchesRiskPath(["scripts/lib/git-delta.mjs"]), true);
     assert.equal(touchesRiskPath(["packages/core/src/loop/finding.mts"]), true);
-    assert.equal(touchesRiskPath(["packages/core/src/loop/finding.mjs"]), true);
   });
 
   test("a security/auth-named path trips the floor", () => {
@@ -4290,7 +4289,7 @@ describe("resolveReviewProportionality (#1984 — gate-coordinator-owned determi
     const config = preApprovalTierConfig();
     const plan = resolveReviewProportionality(config, "preApproval", {
       scope: { filesChanged: 20, linesChanged: 2000 },
-      changedFiles: ["packages/core/src/loop/gate-fanin.mjs"],
+      changedFiles: ["packages/core/src/loop/gate-fanin.mts"],
       sizeOutcome: { outcome: "block", wholeLogicLoc: 1, tierLogicLoc: { t1: 50 } },
     });
     assert.equal(plan.mode, "full_fanout");

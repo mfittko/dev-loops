@@ -4,7 +4,7 @@
  * --repo-root <checkout> scripts/loop/path-exists.mjs --path <file>`. It reads no content and writes nothing.
  */
 import { existsSync } from "node:fs";
-import { isDirectCliRun } from "../_core-helpers.mjs";
+import { isDirectCliRun } from "../_core-helpers.mts";
 
 const USAGE = `Usage: path-exists.mjs --path <path>
 Exit 0 when <path> exists, 1 when it does not or when the arguments are invalid. Writes no file.`;

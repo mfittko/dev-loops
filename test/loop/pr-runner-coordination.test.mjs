@@ -26,7 +26,7 @@ import {
 } from "../../scripts/loop/_pr-runner-coordination.mjs";
 import { detectStaleRunner, STALE_RUNNER_DEFAULT_MAX_AGE_MS, STALE_RUNNER_ERROR } from "../../scripts/loop/_stale-runner-detection.mjs";
 import { runPrRunnerCoordination } from "../../scripts/loop/pr-runner-coordination.mjs";
-import { resolveBunTestTimeoutMs } from "../../scripts/run-bun-test.mjs";
+import { resolveBunTestTimeoutMs } from "../../scripts/run-bun-test.mts";
 import {
   NATIVE_PI_CHILD_MARKER,
   ensureLaneRunContext,

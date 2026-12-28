@@ -17,7 +17,7 @@ import { runNode as runNodeHelper } from "../_helpers.mjs";
 import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mjs";
 import { buildFanoutEnforcement } from "../../scripts/github/detect-checkpoint-evidence.mjs";
 import { parseUpsertCheckpointVerdictCliArgs } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
-import { FULL_HEAD_SHA_RE, normalizeFullHeadSha } from "../../scripts/lib/head-sha.mjs";
+import { FULL_HEAD_SHA_RE, normalizeFullHeadSha } from "../../scripts/lib/head-sha.mts";
 import { parseRetireGateRoundArgs, retireGateRound } from "../../scripts/github/retire-gate-round.mjs";
 import { main as verifyBriefingPrefixesMain } from "../../scripts/github/verify-briefing-prefixes.mjs";
 import { main as verifyDispatchPromptLayoutMain } from "../../scripts/github/verify-dispatch-prompt-layout.mjs";

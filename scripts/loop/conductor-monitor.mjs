@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mjs";
-import { requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
+import { requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { loadDevLoopConfig, resolveRefinement } from "@dev-loops/core/config";
 import { autoDetectSnapshot } from "./detect-copilot-loop-state.mjs";
@@ -9,7 +9,7 @@ import { interpretLoopState, summarizeLoopInterpretation } from "@dev-loops/core
 import { listOpenPrs } from "./_loop-pr-aggregation.mjs";
 import { resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 const USAGE = `Usage: conductor-monitor.mjs --repo <owner/name>
 Aggregate Copilot-loop status across all open PRs in one repo.
 Required:

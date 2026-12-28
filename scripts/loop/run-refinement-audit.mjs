@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { parsePositiveInteger, requireTokenValue, runChild } from "../_cli-primitives.mjs";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { parsePositiveInteger, requireTokenValue, runChild } from "../_cli-primitives.mts";
 import { parseArgs } from "node:util";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 async function runGit(command, args, env, cwd) {
   const result = await runChild(command, args, gitEnvNoDirOverrides(env), undefined, { cwd });
   if (result.code !== 0) throw new Error(result.stderr.trim() || `${command} exited with code ${result.code}`);

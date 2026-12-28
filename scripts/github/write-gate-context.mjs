@@ -31,9 +31,9 @@ import { GATE_ANGLE_SCOPES, GATE_FULL_LABEL, findAngleEntry, loadDevLoopConfigSt
 import { evaluatePrSizeBudget } from "../loop/check-size-budget.mjs";
 import { angleReviewSurface } from "@dev-loops/core/loop/gate-carry-forward";
 import { baseAngleName, isOpenActItem, isPastRoundCap, listOpenActItems, orderAnglesByCatalog, pastCapBlockers, resolveFindingFile, resolveGateAngleCatalogKey, reviewerBudgetPreflight, scheduleFanoutWaves } from "@dev-loops/core/loop/gate-fanin";
-import { anchorBaseRef, normalizeBaseBranch } from "../lib/anchor-base-ref.mjs";
+import { anchorBaseRef, normalizeBaseBranch } from "../lib/anchor-base-ref.mts";
 import { checkBaseFreshness as checkBaseFreshnessDefault } from "../loop/pre-write-remote-freshness-guard.mjs";
-import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mjs";
+import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mts";
 import { HARNESS_VALUES, REVIEWER_UNIT_MAX_ANGLES, resolveReviewerUnitBound } from "@dev-loops/core/loop/reviewer-unit-bound";
 import { configuredFanoutGroupNames, dispatchUnitScope, expandDispatchUnits, packDispatchUnits, sanitizeScopeSegment } from "./_dispatch-units.mjs";
 import { retireGateRound } from "./retire-gate-round.mjs";
@@ -47,9 +47,9 @@ import { requireSpecFromBody, specDigestFromBody } from "@dev-loops/core/loop/sp
 import { resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { CHECKPOINT_SENTINEL_PREFIX, isWithinDirectory } from "./verify-fresh-review-context.mjs";
 
-import { parseNonNegativeInteger, parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mjs";
+import { parseNonNegativeInteger, parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mts";
 import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
-import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
+import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { viewPr } from "./view-pr.mjs";
 import { viewIssue } from "./view-issue.mjs";
 import { buildAdjacentBundle } from "./build-adjacent-bundle.mjs";
@@ -59,7 +59,7 @@ import { SECOND_MODEL_ANGLE, SECOND_MODEL_LABEL } from "./_second-model-review.m
 import { normalizeCarriedAngleElements, parseCarriedAnglesJsonArray } from "./_carried-angles.mjs";
 import { isCleanDraftVerdict } from "@dev-loops/core/loop/pr-gate-coordination";
 import { resolveLinkedIssuesFromPr, loadPrGateCoordinationContextReusingSnapshot } from "../loop/detect-pr-gate-coordination-state.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 import { buildCarryForwardPlanPath, buildGateArtifactPath, buildGateBriefingEvidencePath, buildGateBriefingPrefixPath, buildGateBriefingScopePath, buildGateBriefingVolatilePath, buildGateContextPath, buildGateDiffPath, buildGateEmitPlanPath, buildGateRequestPlanPath, buildGateReviewsDir, buildPrBodyBaselinePath, buildPreApprovalVerificationPath, buildValidationResultsPath, mapGateToConfigKey, prBodyReadSuffix } from "./_gate-artifact-paths.mjs";
 import { dropBodyReadingCarriedAngles, prBodySha256, readCompletedAnglesForHead, readGateContext, readPrBodyBaselineSha256, readPriorPrBodySha256, readsPrBody, renderPrBodyRead, renderRequiredReadLine } from "./_gate-context-reader.mts";
 import { resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
@@ -69,7 +69,7 @@ import { resolveAuthenticatedLogin } from "./post-gate-findings.mjs";
 import { readReviewLedgerLine } from "./audit-review-marker-presence.mjs";
 import { FOCUS_FILE_SPENT_TEXT, OPERATOR_FOCUS_COMMANDS, ROUND_CAP_ONCE_RULE, decideCapRound, describeCapStop, describeGrantExit, isFocusFileSpent, isOperatorClearRound } from "@dev-loops/core/loop/review-round-cap";
 import { readRoundGrant } from "@dev-loops/core/github/ask-merge-approval";
-import { assertWorktreeAtHead, captureDiffFromBase, captureMainRelativeChangedFilesSince, isBaseOnlyMergeSince, normalizeBaseRef, parseChangedFiles, reviewedWorktreeRoot, runGitCommand } from "../lib/git-delta.mjs";
+import { assertWorktreeAtHead, captureDiffFromBase, captureMainRelativeChangedFilesSince, isBaseOnlyMergeSince, normalizeBaseRef, parseChangedFiles, reviewedWorktreeRoot, runGitCommand } from "../lib/git-delta.mts";
 import { existsSync } from "node:fs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 
@@ -464,7 +464,7 @@ export function parseWriteGateContextCliArgs(argv) {
       if (raw.length === 0) {
         throw parseError("--available-reviewers must not be empty/whitespace-only (pass a non-negative integer, or omit to leave the budget unexposed)");
       }
-      // Shared helper (packages/core/src/cli/primitives.mjs): a strict
+      // Shared helper (packages/core/src/cli/primitives.mts): a strict
       // `/^\d+$/` match, so non-canonical spellings Number() would silently
       // accept ("0x10", "1e2", "+3", "3.0") are rejected here too.
       options.availableReviewers = parseNonNegativeInteger(raw, "--available-reviewers", parseError);

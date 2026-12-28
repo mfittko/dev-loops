@@ -9,11 +9,11 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { parseIssueNumber, parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mjs";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { parseIssueNumber, parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { CHECKBOX_ROW_RE } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 import { editPr } from "./edit-pr.mjs";
 import { viewPr } from "./view-pr.mjs";
 import { editIssue } from "./edit-issue.mjs";
@@ -48,7 +48,7 @@ Exit codes:
   2  Invalid --jq filter`.trim();
 const parseError = buildParseError(USAGE);
 
-// Row grammar: CHECKBOX_ROW_RE in core issue-refinement-artifact.mjs (captures indent, quote, marker and `\r` so a flip round-trips byte-for-byte).
+// Row grammar: CHECKBOX_ROW_RE in core issue-refinement-artifact.mts (captures indent, quote, marker and `\r` so a flip round-trips byte-for-byte).
 
 // PURE: flip only unchecked checklist lines whose trimmed label EXACTLY equals a
 // verified label. Never unchecks. Never touches non-checkbox text. Idempotent:

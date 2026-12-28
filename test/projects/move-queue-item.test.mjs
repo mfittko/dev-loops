@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import nodePath from "node:path";
-import { main } from "../../scripts/projects/move-queue-item.mjs";
-import { main as syncStatus } from "../../scripts/projects/sync-item-status.mjs";
+import { main } from "../../scripts/projects/move-queue-item.mts";
+import { main as syncStatus } from "../../scripts/projects/sync-item-status.mts";
 import {
   userPayload,
   noUserPayload,

@@ -11,8 +11,8 @@ import { fingerprintFinding } from "./_gate-finding-text.mjs";
 import { latestQuarantineMs, logWrittenMs } from "./_gate-quarantine-cutoff.mjs";
 import { bodyOnlySupersededDigest } from "./_stale-round-retirement.mjs";
 import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts } from "../loop/_repo-root-resolver.mjs";
-import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mjs";
-import { runGitCommand } from "../lib/git-delta.mjs";
+import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mts";
+import { runGitCommand } from "../lib/git-delta.mts";
 
 type RoundIdentity = { roundId?: unknown; judgeExecution?: unknown; completed?: unknown };
 /** The round being asked about; `headSha` may be abbreviated. */

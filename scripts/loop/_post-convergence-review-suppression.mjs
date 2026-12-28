@@ -37,7 +37,7 @@
 // wins and skips this anchoring/search entirely.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { parseJsonText } from "../_core-helpers.mjs";
+import { parseJsonText } from "../_core-helpers.mts";
 import { buildDefaultCheckpointDir } from "./_checkpoint-paths.mjs";
 import { resolveLedgerCheckouts, resolveRepoRoot } from "./_repo-root-resolver.mjs";
 

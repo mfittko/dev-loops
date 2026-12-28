@@ -18,7 +18,7 @@ It is entirely separate from the in-loop docs-grill (`skills/docs/docs-grill-ste
 
 ## State machine
 
-This grill is the bounded, closed sub-loop modeled by `packages/core/src/loop/refinement-grill-state.mjs` (detector `scripts/loop/detect-refinement-grill-state.mjs`), rendered on the State atlas; see `docs/refinement-grill-state-graph.md`. It obeys `GRILL-SUBLOOP-STATE-MACHINE`, `GRILL-SUBLOOP-ITERATE-TO-CLEAN`, `GRILL-SUBLOOP-NO-EMBED-SYNTHESIS`, `GRILL-SUBLOOP-HONEST-HANDOFF`, `GRILL-SUBLOOP-FULL-REWRITE`, `GRILL-SUBLOOP-RATIONALE-COMMENT`, `GRILL-SUBLOOP-NO-BARE-HASH`, and `GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL`. Iteration lives in the transition graph; the answer/synthesis is the bounded input consumed at the `await_answers` state.
+This grill is the bounded, closed sub-loop modeled by `packages/core/src/loop/refinement-grill-state.mts` (detector `scripts/loop/detect-refinement-grill-state.mjs`), rendered on the State atlas; see `docs/refinement-grill-state-graph.md`. It obeys `GRILL-SUBLOOP-STATE-MACHINE`, `GRILL-SUBLOOP-ITERATE-TO-CLEAN`, `GRILL-SUBLOOP-NO-EMBED-SYNTHESIS`, `GRILL-SUBLOOP-HONEST-HANDOFF`, `GRILL-SUBLOOP-FULL-REWRITE`, `GRILL-SUBLOOP-RATIONALE-COMMENT`, `GRILL-SUBLOOP-NO-BARE-HASH`, and `GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL`. Iteration lives in the transition graph; the answer/synthesis is the bounded input consumed at the `await_answers` state.
 
 ## Interface
 
@@ -61,7 +61,7 @@ Before doing anything else:
 - With `--auto`, the results comment is preparation: the evidence the grill found and an agenda of open decisions. It names the operator decisions the grill hands back.
 - An interactive grill on a `rfc:submitted` issue is the closing grill. It reads the submitted body and all comments, treats each open decision as a gap, and posts the confirmed outcomes and the ADRs to write in its results comment. The ADRs go through the ordinary documentation PR path, with the link form of the [RFC lifecycle](../docs/decision-record-contract.md#rfc-lifecycle).
 
-"Is it refined" is decided by `detectIssueRefinementArtifact` (`packages/core/src/loop/issue-refinement-artifact.mjs`) — the single source of truth, same as the enqueue gate; do not add a divergent check. A body carrying only AC/DoD checklists and no mapping matrix is NOT refined (`missing_ac_dod_matrix`) and MUST be grilled to synthesize the matrix — a matrix-missing issue can never emit `grill-clean`.
+"Is it refined" is decided by `detectIssueRefinementArtifact` (`packages/core/src/loop/issue-refinement-artifact.mts`) — the single source of truth, same as the enqueue gate; do not add a divergent check. A body carrying only AC/DoD checklists and no mapping matrix is NOT refined (`missing_ac_dod_matrix`) and MUST be grilled to synthesize the matrix — a matrix-missing issue can never emit `grill-clean`.
 
 The zero-iteration `grill_clean` exit requires a shape-clean artifact, recorded provenance (ADR 0084, amends ADR 0029; ADR 0154 amends ADR 0084: a `🔬 Grill / refinement results` comment already posted on the target), on an issue also a `## Simplest design` section outside code fences and a balanced `simplicity-review:` line in the latest results comment (`GRILL-SUBLOOP-SIMPLICITY-REVIEW`) AND no `size_forecast_*` spec-lint finding and no undisposed `adr_required_read` finding (item 3 below, `GRILL-SPEC-LINT`). Decide this deterministically — never by agent judgment of the fetched comments:
 

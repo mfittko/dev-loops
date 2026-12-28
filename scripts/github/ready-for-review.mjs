@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
-import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mjs";
-import { parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mjs";
+import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
+import { parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mts";
 import { markPrReady } from "./_draft-transition.mjs";
 import { fetchDraftGateEvidence } from "./_gate-finding-surface.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
@@ -13,7 +13,7 @@ import { evaluateAdrTripwire } from "../loop/check-adr-tripwire.mjs";
 import { verifyPolicyChangeApproval, policyChangeApprovalRefusal } from "./_policy-change-approval.mjs";
 import { evaluateCommentDiscipline as realEvaluateCommentDiscipline } from "../loop/check-comment-discipline.mjs";
 import { extractSliceRef, validateTrackerBackedPrBodySpec } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 import { hasSpikePrMarker, spikePrRefusal } from "./_spike-pr-marker.mjs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 import { buildDecisionHandoff } from "./_signed-decision-handoff.mjs";
@@ -109,7 +109,7 @@ export function describeUnresolvedGateThreadReasons(breakdown, fallbackCount) {
     // closes it on a judge reject, a judge defer, an evidence-only judge act,
     // or the fixed-act close (a judge act nit whose fix was pushed and which
     // the next clean gate verdict post after a new PR commit does not raise again; gate-review-sub-loop-contract.md,
-    // NON_DEFECT_SEVERITIES in gate-fanin.mjs). An unjudged nit needs a judge rerun.
+    // NON_DEFECT_SEVERITIES in gate-fanin.mts). An unjudged nit needs a judge rerun.
     reasons.push(
       `${nit} open nit thread(s): the close that the same-head clean gate verdict post runs through the dev-loop gate route closes it once the judge has rejected or deferred it (or disposed it act with an evidence-only remedy); a fixed act nit closes through the fixed-act close at the next clean gate verdict post after a new PR commit; an unjudged nit needs a judge rerun, except a pr_body act thread, which that close closes after the PR-body edit once the PR body differs, checkbox state ignored`,
     );

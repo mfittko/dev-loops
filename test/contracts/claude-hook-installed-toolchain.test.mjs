@@ -29,7 +29,7 @@ let built, builtRoot;
 function builtPackages() {
   if (!built) {
     builtRoot ??= fs.mkdtempSync(path.join(os.tmpdir(), "hook-built-"));
-    const result = spawnSync("node", [path.join(source, "scripts/release/build-packages.mjs"), builtRoot], { encoding: "utf8", timeout: 300_000 });
+    const result = spawnSync("node", [path.join(source, "scripts/release/build-packages.mts"), builtRoot], { encoding: "utf8", timeout: 300_000 });
     assert.equal(result.status, 0, result.stderr);
     built = builtRoot;
   }

@@ -15,7 +15,7 @@ import {
   isTransitionAllowed,
   isKnownLifecycleState,
   lifecyclePhaseForCopilotState,
-} from "../src/loop/lifecycle-state.mjs";
+} from "../src/loop/lifecycle-state.mts";
 
 // ---------------------------------------------------------------------------
 // State constant contract tests

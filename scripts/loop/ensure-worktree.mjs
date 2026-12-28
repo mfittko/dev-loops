@@ -44,8 +44,8 @@
  */
 import { execFileSync } from "node:child_process";
 import path from "node:path";
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { parsePositiveInteger, requireTokenValue } from "../_cli-primitives.mjs";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { parsePositiveInteger, requireTokenValue } from "../_cli-primitives.mts";
 import { parseArgs } from "node:util";
 import { resolveWorktreePath } from "@dev-loops/core/loop/handoff-envelope";
 import { normalizeToBareBranch, resolveBaseBranch } from "@dev-loops/core/config";
@@ -57,7 +57,7 @@ import { GUARDED_HOOKS, installDefaultBranchGuard } from "@dev-loops/core/loop/d
 import { installCommitMsgGuard } from "@dev-loops/core/loop/commit-msg-guard";
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { gitEnvNoDirOverrides, listWorktreeEntries } from "./_repo-root-resolver.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
   ensure-worktree.mjs --repo-root <p> (--issue <n> | --pr <n> | --slug <name>) [--branch <name>] [--base <ref>]

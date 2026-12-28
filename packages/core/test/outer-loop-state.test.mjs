@@ -12,7 +12,7 @@ import {
   getAllowedOuterTransitions,
   interpretOuterLoopState,
   evaluatePrLocalIdentity,
-} from "../src/loop/conductor-routing.mjs";
+} from "../src/loop/conductor-routing.mts";
 
 test("evaluatePrLocalIdentity: a fact that was not read", () => {
   const facts = { localBranch: "feature", localHeadSha: "abc", prBranch: "feature", prHeadSha: "abc" };

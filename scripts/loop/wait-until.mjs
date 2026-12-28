@@ -6,9 +6,9 @@
  * their capped probes (COPILOT-FOLLOWUP-WAIT-TOOLS).
  */
 import { spawn as spawnChild } from "node:child_process";
-import { isDirectCliRun } from "../_core-helpers.mjs";
-import { emitResult } from "../lib/jq-output.mjs";
-import { WAIT_CAP_MS, capWait, pendingFields, resolveTimeoutMs, scriptCommand, shellWord } from "../lib/timeout-flag.mjs";
+import { isDirectCliRun } from "../_core-helpers.mts";
+import { emitResult } from "../lib/jq-output.mts";
+import { WAIT_CAP_MS, capWait, pendingFields, resolveTimeoutMs, scriptCommand, shellWord } from "../lib/timeout-flag.mts";
 
 export const RECHECK_INTERVAL_MS = 2000;
 // shortcut: a `--timeout 0` check and the final check at the deadline get one second to run; raise it if a probe needs longer.

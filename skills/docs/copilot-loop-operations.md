@@ -170,14 +170,14 @@ semantics. `validatePrBodySpec` still owns the draft-exit `Closes`/`Fixes` vocab
 ## Timeout and watch policy
 
 One Copilot review watch boundary must be capped. Defaults:
-- poll interval for review/activity watchers: **1 minute** (derived from `packages/core/src/loop/policy-constants.mjs` DEFAULT_POLL_INTERVAL_MS)
-- max watch timeout per Copilot review boundary: **30 minutes** (derived from `packages/core/src/loop/policy-constants.mjs` COPILOT_REVIEW_WAIT_TIMEOUT_MS)
+- poll interval for review/activity watchers: **1 minute** (derived from `packages/core/src/loop/policy-constants.mts` DEFAULT_POLL_INTERVAL_MS)
+- max watch timeout per Copilot review boundary: **30 minutes** (derived from `packages/core/src/loop/policy-constants.mts` COPILOT_REVIEW_WAIT_TIMEOUT_MS)
 - if that 30-minute watch budget expires, refresh authoritative state once; if the refreshed state still resolves `waiting_for_copilot_review`, stop with `watch timeout — PR #<number> needs manual attention`
 - do not silently extend that 30-minute cap unless the user or conductor explicitly authorizes a longer watch budget for the active PR
 - parent/subagent no-activity threshold for watcher-style runs: at least **15 minutes**
 - active-long-running notice threshold for watcher-style runs: about **30 minutes**
 
-`probe-copilot-review.mjs`, `run-watch-cycle.mjs`, and the `watchArgs` emitted by `copilot-pr-handoff.mjs` build in these defaults. Do not pass removed CLI policy flags (`--poll-interval-ms`, `--probe-only`). The scripts reject them, and every routed `dev-loops` subcommand rejects them the same way, with the script's exit code and error text. `probe-copilot-review.mjs` does accept `--timeout` (watch budget in seconds; `0` = single immediate idle check, no watch); timeouts and intervals are otherwise derived from `packages/core/src/loop/policy-constants.mjs`.
+`probe-copilot-review.mjs`, `run-watch-cycle.mjs`, and the `watchArgs` emitted by `copilot-pr-handoff.mjs` build in these defaults. Do not pass removed CLI policy flags (`--poll-interval-ms`, `--probe-only`). The scripts reject them, and every routed `dev-loops` subcommand rejects them the same way, with the script's exit code and error text. `probe-copilot-review.mjs` does accept `--timeout` (watch budget in seconds; `0` = single immediate idle check, no watch); timeouts and intervals are otherwise derived from `packages/core/src/loop/policy-constants.mts`.
 
 ### Outer-loop checkpoint: canonical re-attachment artifact
 

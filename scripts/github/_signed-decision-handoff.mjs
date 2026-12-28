@@ -3,7 +3,7 @@ import { filterAskApprovalComments } from "@dev-loops/core/github/ask-merge-appr
 import { ghJson } from "@dev-loops/core/github/gh";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { isValidGithubLogin, projectSubmittedReviewFacts, toReviewFact, verifyFreshHumanApproval } from "@dev-loops/core/loop/merge-approval";
-import { normalizeFullHeadSha } from "../lib/head-sha.mjs";
+import { normalizeFullHeadSha } from "../lib/head-sha.mts";
 import { flattenPaginatedSlurp } from "./post-gate-findings.mjs";
 import { waitWithHeartbeat } from "./_watch-heartbeat.mjs";
 

@@ -6264,7 +6264,7 @@ for (const linkedPr of [false, true]) {
     const failure = JSON.parse(held.stderr.trim().split("\n").at(-1));
     assert.equal(failure.reason, "open_design_spike");
     assert.deepEqual(failure.detail, { spike: "tmp/usability/run-x/spike.md" });
-    for (const part of [/Complete the Recommendation/u, /exit-spike\.mjs --spike-file/u, /remove the `Design spike:` line/u, /run startup again/u,
+    for (const part of [/Complete the Recommendation/u, /exit-spike\.mts --spike-file/u, /remove the `Design spike:` line/u, /run startup again/u,
       /not reachable from the checkout that ran the study or from this one, remove the line and record the reason in an issue comment/u]) assert.match(failure.error, part);
     assert.doesNotMatch(held.log, /--add-assignee|"pr","view"/u);
 

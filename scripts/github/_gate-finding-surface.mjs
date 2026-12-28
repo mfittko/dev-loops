@@ -20,7 +20,7 @@ import { detectClosingKeyword } from "@dev-loops/core/github/closing-ref-guard";
 import { closingRefs, prBodyReopensIssue, releaseClosingRefs } from "../loop/_slice-linkage.mjs";
 import { editPr as coreEditPr } from "./edit-pr.mjs";
 import { JUDGE_DISPOSITIONS, SEVERITY_ORDER, VALID_SEVERITIES, baseAngleName, hasLocatableShape, normalizeSeverity, resolveFindingFile } from "@dev-loops/core/loop/gate-fanin";
-import { assertGhSuccess, runChild as defaultRunChild } from "../_cli-primitives.mjs";
+import { assertGhSuccess, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import {
   parseJsonText,
   resolveDraftGateRoundResetMs,
@@ -28,10 +28,10 @@ import {
   summarizeCopilotReviews,
   summarizeGateReviewCommentMarkers,
   summarizeGateReviewComments,
-} from "../_core-helpers.mjs";
-import { runGitCommand } from "../lib/git-delta.mjs";
-import { normalizeFullHeadSha } from "../lib/head-sha.mjs";
-import { loadKnownRuleIds } from "../lib/known-rule-ids.mjs";
+} from "../_core-helpers.mts";
+import { runGitCommand } from "../lib/git-delta.mts";
+import { normalizeFullHeadSha } from "../lib/head-sha.mts";
+import { loadKnownRuleIds } from "../lib/known-rule-ids.mts";
 import { flattenPaginatedSlurp, listIssueComments, resolveAuthenticatedLogin } from "./post-gate-findings.mjs";
 import { ghJson } from "@dev-loops/core/github/gh";
 import { listRestPrReviews, prReviewsApiArgs, prReviewsApiPath } from "@dev-loops/core/github/pr-reads";
@@ -1060,7 +1060,7 @@ export function countUnresolvedGateAuthoredThreads(threads, login) {
  * at all — it is closed by the disposition
  * pass (close-gate-findings.mjs) on a judge reject, a judge defer or an evidence-only judge act, unlike a defect severity, which the fixer
  * DOES triage (see gate-review-sub-loop-contract.md, SEVERITY_ORDER's
- * NON_DEFECT_SEVERITIES in gate-fanin.mjs). `total` always equals
+ * NON_DEFECT_SEVERITIES in gate-fanin.mts). `total` always equals
  * countUnresolvedGateAuthoredThreads's own result for the SAME
  * threads/login — this only changes how the total is split, never the total
  * itself, so the two functions can never disagree on the count.

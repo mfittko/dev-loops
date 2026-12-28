@@ -6,7 +6,7 @@ import { test } from "bun:test";
 import {
   parseJsonText,
   parseReviewThreads,
-} from "../src/github/review-threads.mjs";
+} from "../src/github/review-threads.mts";
 
 test("parseJsonText names the label in its error, and says 'input' without one", () => {
   assert.throws(() => parseJsonText("{", { label: "gh issue view" }), /^Error: Invalid JSON from gh issue view$/);
@@ -191,7 +191,7 @@ import {
   classifyCommentSignal,
   classifyThreadSignal,
   classifyReviewThreadsSignal,
-} from "../src/github/review-threads.mjs";
+} from "../src/github/review-threads.mts";
 
 test("classifyCommentSignal: low — empty or whitespace body", () => {
   assert.equal(classifyCommentSignal({ body: "" }), "low");

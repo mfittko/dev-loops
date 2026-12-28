@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { PR_LIFECYCLE_STATE, PR_LIFECYCLE_STATES, PR_LIFECYCLE_TERMINAL_STATES, PR_LIFECYCLE_TRANSITIONS } from "../src/loop/pr-lifecycle.mjs";
+import { PR_LIFECYCLE_STATE, PR_LIFECYCLE_STATES, PR_LIFECYCLE_TERMINAL_STATES, PR_LIFECYCLE_TRANSITIONS } from "../src/loop/pr-lifecycle.mts";
 
 test("PR_LIFECYCLE_TERMINAL_STATES is exactly the two terminal states", () => {
   assert.deepEqual([...PR_LIFECYCLE_TERMINAL_STATES].sort(), ["stopped_needs_user_decision", "terminal_slice_complete"]);

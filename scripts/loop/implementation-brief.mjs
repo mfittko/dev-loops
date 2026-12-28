@@ -10,7 +10,7 @@ import {
   RULE_ID_CITATION_RE,
   extractRuleDefinitions,
   ruleOwnerIndex,
-} from "../docs/validate-rule-ownership.mjs";
+} from "../docs/validate-rule-ownership.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { DEVLOOPS_CONFIG_PATHS, GATE_CONFIG_PATH } from "./check-adr-tripwire.mjs";
 import { citedAdrNumbers, indexDecisionRecords, inForceAmenders, loadKnownRuleIds } from "./spec-lint.mjs";

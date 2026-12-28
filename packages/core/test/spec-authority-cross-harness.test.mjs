@@ -3,7 +3,7 @@ import { describe, test } from "bun:test";
 
 import { HARNESSES, SCENARIO_NAMES, runScenario } from "./fixtures/spec-authority/harness-cases.mjs";
 
-// AC11 (issue 2008 / ADR-0061): spec-authority.mjs is pure and never reads a
+// AC11 (issue 2008 / ADR-0061): spec-authority.mts is pure and never reads a
 // harness adapter, so authority/rejection/routing/escalation/invalidation/
 // re-entry behavior is IDENTICAL across Pi, Claude Code, and Codex by
 // construction. This test makes that explicit and regression-pinned: it

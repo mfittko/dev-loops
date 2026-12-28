@@ -30,11 +30,11 @@ import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { GRAPHQL_RATE_LIMIT_MAX_WAIT_MS } from "@dev-loops/core/loop/policy-constants";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { parseIssueNumber, parsePrNumber, requireTokenValue } from "../_cli-primitives.mjs";
+import { parseIssueNumber, parsePrNumber, requireTokenValue } from "../_cli-primitives.mts";
 import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
-import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { captureChangedFilesBetween } from "../lib/git-delta.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { captureChangedFilesBetween } from "../lib/git-delta.mts";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 import { resolveTrackerLocalSpec } from "../github/resolve-tracker-local-spec.mjs";
 import { viewPr } from "../github/view-pr.mjs";
 import { SLICE_LINKAGE_SENTENCE, hasReopenLine } from "./_slice-linkage.mjs";

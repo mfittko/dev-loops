@@ -1,4 +1,4 @@
-import { runChild as defaultRunChild } from "../_cli-primitives.mjs";
+import { runChild as defaultRunChild } from "../_cli-primitives.mts";
 import {
   summarizeHeadScopedCheckRunsSignal,
   normalizeHeadScopedCommitStatus,

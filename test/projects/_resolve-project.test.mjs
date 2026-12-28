@@ -9,7 +9,7 @@ import {
   parseItemRef,
   resolveProjectSelector,
   findProject,
-} from "../../scripts/projects/_resolve-project.mjs";
+} from "../../scripts/projects/_resolve-project.mts";
 import { loadBoardConfig } from "@dev-loops/core/loop/queue-board-sync";
 
 function withTempDevloops(contents, ext, fn) {

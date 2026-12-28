@@ -14,9 +14,9 @@ import {
   getEffectiveConstraints,
   resolveEffectiveLoopState,
   getSteeringStatus,
-} from "../src/loop/steering.mjs";
+} from "../src/loop/steering.mts";
 
-import { STATE } from "../src/loop/copilot-loop-state.mjs";
+import { STATE } from "../src/loop/copilot-loop-state.mts";
 
 // ---------------------------------------------------------------------------
 // Helpers

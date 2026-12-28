@@ -351,7 +351,7 @@ function makeManagedConfigRepo(configFilename) {
 }
 
 test("bash-gate hook recognizes every .devloops config variant (bare/.yaml/.yml/.json) as a managed repo — denies git stash (e2e, config-variant fail-closed gap)", () => {
-  // Mirrors the config loader's own variant list (config.mjs's `["", ".yaml", ".yml", ".json"]`
+  // Mirrors the config loader's own variant list (config.mts's `["", ".yaml", ".yml", ".json"]`
   // loop). git stash is a clean signal here: `inManagedRepo` (and thus the deny) is gated purely
   // on `inManagedContext`, with no repoSlug/network dependency to stub.
   for (const ext of ["", ".yaml", ".yml", ".json"]) {

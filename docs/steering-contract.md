@@ -20,7 +20,7 @@ can inspect the full history at any time.
 ## First proving target
 
 The first implementation of this contract covers the **async Copilot review/fix
-loop** (`copilot-loop-state.mjs`). The safe-point rules and integration below
+loop** (`copilot-loop-state.mts`). The safe-point rules and integration below
 are defined for that loop family. Other loop families will adopt the same contract
 in subsequent work.
 
@@ -28,7 +28,7 @@ in subsequent work.
 
 | Component | Location |
 |---|---|
-| Core steering module | `packages/core/src/loop/steering.mjs` |
+| Core steering module | `packages/core/src/loop/steering.mts` |
 | CLI entry-point | `scripts/loop/steer-loop.mjs` |
 | Core unit tests | `packages/core/test/steering.test.mjs` |
 | CLI integration tests | `test/loop/steer-loop.test.mjs` |
@@ -394,7 +394,7 @@ import {
   getEffectiveConstraints,
   resolveEffectiveLoopState,
   getSteeringStatus,
-} from "./packages/core/src/loop/steering.mjs";
+} from "./packages/core/src/loop/steering.mts";
 ```
 
 ### Integrating with the copilot loop

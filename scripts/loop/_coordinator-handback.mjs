@@ -1,6 +1,6 @@
 // Typed coordinator hand-back check (COORDINATOR-ROUND-BOUNDARY-HANDBACK, issue 3069).
 import { PR_CHECKPOINT_ACTION } from "@dev-loops/core/loop/pr-gate-coordination";
-import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mjs";
+import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mts";
 
 const FIELD_CHECKS = {
   pr: (v) => Number.isInteger(v) && v > 0,

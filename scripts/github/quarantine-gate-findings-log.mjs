@@ -14,12 +14,12 @@
 import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { parsePrNumber, requireTokenValue } from "../_cli-primitives.mjs";
-import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { emitResult } from "../lib/jq-output.mjs";
+import { parsePrNumber, requireTokenValue } from "../_cli-primitives.mts";
+import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { emitResult } from "../lib/jq-output.mts";
 import { assertTmpRootOutsideLinkedWorktree, resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mjs";
 import { buildGateFaninLedgerPath } from "./_gate-artifact-paths.mjs";
-import { normalizeFullHeadSha } from "../lib/head-sha.mjs";
+import { normalizeFullHeadSha } from "../lib/head-sha.mts";
 import { normalizeGate } from "./_gate-names.mjs";
 import { buildCarryForwardPlan } from "./resolve-angle-carry-forward.mjs";
 import { OUT_OF_BAND_WRITE, readSealed } from "./_gate-artifact-seal.mjs";

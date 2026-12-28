@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { collectGeneratedAssets } from "../../scripts/claude/generate-claude-assets.mjs";
+import { collectGeneratedAssets } from "../../scripts/claude/generate-claude-assets.mts";
 import { withFiles } from "../_helpers.mjs";
 
 // #801 + #833: the Pi runtime sources invoke the CLI as the package-local

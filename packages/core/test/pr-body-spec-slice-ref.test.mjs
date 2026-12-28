@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { validatePrBodySpec, validateTrackerBackedPrBodySpec } from "../src/loop/issue-refinement-artifact.mjs";
-import { extractSliceRef } from "../src/github/closing-ref-guard.mjs";
+import { validatePrBodySpec, validateTrackerBackedPrBodySpec } from "../src/loop/issue-refinement-artifact.mts";
+import { extractSliceRef } from "../src/github/closing-ref-guard.mts";
 
 const REFS_BODY = `Refs #900 [slice: m1]
 

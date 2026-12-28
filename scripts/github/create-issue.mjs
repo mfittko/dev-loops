@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { requireTokenValue, runChild, shellQuote } from "../_cli-primitives.mjs";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { requireTokenValue, runChild, shellQuote } from "../_cli-primitives.mts";
 import { detectRepoSlug, parseRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
 import { createIssue as coreCreateIssue, listIssues } from "@dev-loops/core/github/issue-ops";
 import { assertLabelsAllowed, loadLabelAllowlist } from "@dev-loops/core/config";
@@ -15,7 +15,7 @@ import {
   matchJqOutputToken,
   preflightFieldsSpec,
   preflightJqFilter,
-} from "../lib/jq-output.mjs";
+} from "../lib/jq-output.mts";
 
 const USAGE = `Usage: create-issue.mjs --repo <owner/name> --title <t> (--body <b> | --body-file <path>) [--milestone <m>] [--label <l>...] [--assignee <u>...]
 Create an issue. Thin wrapper over \`gh issue create\` — use this instead of an

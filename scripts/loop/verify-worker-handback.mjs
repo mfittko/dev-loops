@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { isDirectCliRun } from "../_core-helpers.mjs";
+import { isDirectCliRun } from "../_core-helpers.mts";
 import { EMITTED_WORKER_ROLES, verifyExecutionReceipts } from "../github/_work-order-protocol.mjs";
-import { emitResult, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE } from "../lib/jq-output.mjs";
+import { emitResult, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE } from "../lib/jq-output.mts";
 import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts } from "./_repo-root-resolver.mjs";
 import "./emit-worker-work-order.mjs";
 

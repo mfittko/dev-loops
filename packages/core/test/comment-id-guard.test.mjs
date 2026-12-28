@@ -5,7 +5,7 @@ import {
   extractIssuePrIds,
   guardCommentBodyNoIssuePrIds,
   neutralizeBareIssuePrIds,
-} from "../src/github/comment-id-guard.mjs";
+} from "../src/github/comment-id-guard.mts";
 
 describe("comment-id-guard (#1731 no-issue/PR-ids-in-comments)", () => {
   test("extractIssuePrIds finds raw #digits references", () => {

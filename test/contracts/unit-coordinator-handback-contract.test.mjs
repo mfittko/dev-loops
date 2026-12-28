@@ -47,7 +47,7 @@ test("hand-back: the successor brief derives only from authoritative state", () 
     /overrides are not a coordinator source/,
   );
   // Tooling emits the next brief: the boundary must survive into the EMITTED work order, not
-  // only into the envelope. `coordinator-work-order.mjs` builds `handoff` by rest-spreading the
+  // only into the envelope. `coordinator-work-order.mts` builds `handoff` by rest-spreading the
   // envelope minus `gateState`, so a future field allowlist would drop `unitBoundaries` while
   // every envelope-level assertion above stayed green.
   const { workOrder } = buildCoordinatorWorkOrder({ envelope });

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { buildCopilotDispositionComment } from "../../packages/core/src/github/ask-merge-approval.mjs";
-import { summarizeCopilotReviews } from "../../packages/core/src/github/copilot-helpers.mjs";
+import { summarizeCopilotReviews } from "../../packages/core/src/github/copilot-helpers.mts";
 import { buildJudgeFinding, copilotBodyJudgePath, resolveCopilotBodyDisposition, resolveCurrentHeadBodyFeedback } from "../../scripts/github/_copilot-body-disposition.mjs";
 
 const HEAD = "a".repeat(40);

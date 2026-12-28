@@ -1,7 +1,7 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";
-import { main } from "../../scripts/projects/reorder-queue-item.mjs";
+import { main } from "../../scripts/projects/reorder-queue-item.mts";
 import {
   userPayload,
   existingProject,

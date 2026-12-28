@@ -9,8 +9,8 @@ import {
   analyzeDiff,
   diffHasSecuritySeam,
   isProsePath,
-} from "../src/analysis/diff-analyzer.mjs";
-import { resolveDynamicAngles } from "../src/analysis/change-classifier.mjs";
+} from "../src/analysis/diff-analyzer.mts";
+import { resolveDynamicAngles } from "../src/analysis/change-classifier.mts";
 
 const DRAFT_ANGLES = [
   "scope", "coverage", "correctness", "ci-guard", "contract-surface",

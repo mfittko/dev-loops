@@ -20,13 +20,13 @@ import {
   findLatestSession as findLatestAuditSession,
   auditPiSession,
   formatMarkdownSummary,
-} from "../lib/audit-pi-session.mjs";
-import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
+} from "../lib/audit-pi-session.mts";
+import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import {
   JQ_OUTPUT_PARSE_OPTIONS,
   JQ_OUTPUT_USAGE,
   emitResult,
-} from "../lib/jq-output.mjs";
+} from "../lib/jq-output.mts";
 
 const USAGE = `Usage: audit-pi-session.mjs [session-path] [options]
 

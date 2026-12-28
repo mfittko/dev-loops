@@ -10,23 +10,23 @@ import { fileURLToPath } from "node:url";
 import { describe, test } from "bun:test";
 import ts from "typescript";
 
-import * as primitives from "../../packages/core/src/cli/primitives.mjs";
-import { flattenPaginatedSlurp, ghJson, parseJsonText } from "../../packages/core/src/github/gh.mjs";
-import { resolveGhCallLogPath } from "../../packages/core/src/github/gh-call-log.mjs";
-import * as issueOps from "../../packages/core/src/github/issue-ops.mjs";
-import * as issueReads from "../../packages/core/src/github/issue-reads.mjs";
-import * as prReads from "../../packages/core/src/github/pr-reads.mjs";
+import * as primitives from "../../packages/core/src/cli/primitives.mts";
+import { flattenPaginatedSlurp, ghJson, parseJsonText } from "../../packages/core/src/github/gh.mts";
+import { resolveGhCallLogPath } from "../../packages/core/src/github/gh-call-log.mts";
+import * as issueOps from "../../packages/core/src/github/issue-ops.mts";
+import * as issueReads from "../../packages/core/src/github/issue-reads.mts";
+import * as prReads from "../../packages/core/src/github/pr-reads.mts";
 import * as surfaceScript from "../../scripts/github/_gate-finding-surface.mjs";
 import * as captureScript from "../../scripts/github/capture-review-threads.mjs";
 import * as listScript from "../../scripts/github/list-review-threads.mjs";
 import * as postScript from "../../scripts/github/post-gate-findings.mjs";
 import * as viewPrScript from "../../scripts/github/view-pr.mjs";
-import * as reviewThreads from "../../packages/core/src/github/review-threads.mjs";
-import { assertGhSuccess, runChild } from "../../packages/core/src/github/run-child.mjs";
-import { isLiveExecutor } from "../../packages/core/src/github/test-mode-write-guard.mjs";
+import * as reviewThreads from "../../packages/core/src/github/review-threads.mts";
+import { assertGhSuccess, runChild } from "../../packages/core/src/github/run-child.mts";
+import { isLiveExecutor } from "../../packages/core/src/github/test-mode-write-guard.mts";
 import { parseMainWorktreePath } from "../../packages/core/src/loop/worktree-guard.mjs";
-import * as scriptPrimitives from "../../scripts/_cli-primitives.mjs";
-import { resolveScriptPath } from "../../scripts/lib/command-routes.mjs";
+import * as scriptPrimitives from "../../scripts/_cli-primitives.mts";
+import { resolveScriptPath } from "../../scripts/lib/command-routes.mts";
 import { commandName, runGitFixture, withFiles } from "../_helpers.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -123,7 +123,7 @@ test("the importer scans read .mts files and report a direct package import in o
 
 // The release approval check runs without node_modules, so it starts the slot script by path.
 const startsSlotScript = (file, { form, target }) => form === "url" && target.endsWith("/gh-wire/src/gh-throttle-slot.ts")
-  && file === path.join(ROOT, "scripts", "release", "verify-release-approval.mjs");
+  && file === path.join(ROOT, "scripts", "release", "verify-release-approval.mts");
 
 // A package import by name, or by a relative path into packages/gh-wire, outside a re-export file.
 const directImports = (file, source) => (RE_EXPORTS.includes(file) ? [] : referencesOf(source, file)
@@ -148,7 +148,7 @@ test("a script with a direct import of the package is reported", () => {
   assert.equal(directImports(path.join(ROOT, "extension", "x.ts"), 'import type { RepoSlug } from "@dev-loops/gh-wire";').length, 1);
   // The slot script exemption covers only the `new URL` form in the release approval check.
   assert.equal(directImports(script, 'const url = new URL("../../packages/gh-wire/src/gh-throttle-slot.ts", import.meta.url);').length, 1);
-  assert.equal(directImports(path.join(ROOT, "scripts", "release", "verify-release-approval.mjs"), 'import "../../packages/gh-wire/src/gh-throttle-slot.ts";').length, 1);
+  assert.equal(directImports(path.join(ROOT, "scripts", "release", "verify-release-approval.mts"), 'import "../../packages/gh-wire/src/gh-throttle-slot.ts";').length, 1);
   assert.deepEqual(directImports(script, 'import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";'), []);
 });
 

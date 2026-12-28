@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { discoverRepositoryTests } from "../../scripts/run-bun-test.mjs";
-import { refreshTestTimings } from "../../scripts/refresh-test-timings.mjs";
+import { discoverRepositoryTests } from "../../scripts/run-bun-test.mts";
+import { refreshTestTimings } from "../../scripts/refresh-test-timings.mts";
 
 function inspectTimingCache(profile, inventory) {
   assert.equal(profile?.version, 1);

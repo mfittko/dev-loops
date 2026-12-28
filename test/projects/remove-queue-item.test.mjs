@@ -1,6 +1,6 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import { main, parseCliArgs } from "../../scripts/projects/remove-queue-item.mjs";
+import { main, parseCliArgs } from "../../scripts/projects/remove-queue-item.mts";
 import {
   userPayload,
   existingProject,

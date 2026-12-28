@@ -8,13 +8,13 @@ import { runChild } from "@dev-loops/core/cli/primitives";
 import { classifyGhCall, execFileSyncRecorded, ghAsync, ghSync, GH_CALL_LOG_ENV, recordGhCall, resolveGhCallLogPath, spawnRecorded, summarizeGhCallLog, summarizeGhCalls } from "@dev-loops/core/github/gh-call-log";
 import { EventEmitter } from "node:events";
 import { runCli } from "../../scripts/loop/gh-calls.mjs";
-import { verifyReleaseApproval } from "../../scripts/release/verify-release-approval.mjs";
+import { verifyReleaseApproval } from "../../scripts/release/verify-release-approval.mts";
 import { postGateVerdictViaGh } from "../../skills/dev-loop/scripts/post-gate-verdict-fallback.mjs";
 import { readdirSync, statSync } from "node:fs";
 import { commandName, isSourceModule, withFiles, withTempDir } from "../_helpers.mjs";
 
 const REPO_ROOT = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
-const MODULE_URL = new URL("../../packages/core/src/github/gh-call-log.mjs", import.meta.url).href;
+const MODULE_URL = new URL("../../packages/core/src/github/gh-call-log.mts", import.meta.url).href;
 
 const SAVED_LOG = process.env[GH_CALL_LOG_ENV];
 afterEach(() => { if (SAVED_LOG === undefined) delete process.env[GH_CALL_LOG_ENV]; else process.env[GH_CALL_LOG_ENV] = SAVED_LOG; });
@@ -144,7 +144,7 @@ export function hasUnrecordedGhCall(source) {
     return RAW_SPAWNERS.test(body) && !body.includes("recordGhCall(");
   });
 }
-const ALLOWED_SPAWNERS = new Set(["packages/gh-wire/src/gh-call-log.ts", "packages/core/src/cli/primitives.mjs"].map(commandName));
+const ALLOWED_SPAWNERS = new Set(["packages/gh-wire/src/gh-call-log.ts", "packages/core/src/cli/primitives.mts"].map(commandName));
 
 function sourceFiles(dir, root = REPO_ROOT) {
   return readdirSync(path.join(root, dir)).flatMap((name) => {

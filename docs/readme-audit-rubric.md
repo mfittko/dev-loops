@@ -18,7 +18,7 @@ The judge reasons about intent; it must tolerate rewording. A property fails onl
 4. **Landing-page discipline.** Stays a landing page: points readers to `docs/index.md` for deep navigation; does not become a second owner of live execution status, and carries no deep links into `docs/` beyond the further-reading links of property 7.
 5. **Accurate install / config / requirements.** The shipped-defaults path is correct (`packages/core/src/config/extension-defaults.yaml`), with `.devloops` as the consumer override. Universal requirements (Node ≥24, authenticated `gh`) are separated from Pi-harness-only ones (`pi-subagents`, the `@earendil-works/*` peer deps).
 6. **No stale status claims.** Does not assert an execution-phase status — prefer omitting internal phase status from the landing page entirely.
-7. **Further-reading links resolve.** The docs it links (contract, extension, scripts, migration, UI/slides docs) exist and are the right targets. (`node scripts/docs/validate-links.mjs` covers link resolution deterministically; the judge covers whether the *right* docs are surfaced.)
+7. **Further-reading links resolve.** The docs it links (contract, extension, scripts, migration, UI/slides docs) exist and are the right targets. (`dev-loops-run scripts/docs/validate-links.mjs` covers link resolution deterministically; the judge covers whether the *right* docs are surfaced.)
 
 ## Owning this rubric
 

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { isDirectCliRun } from "../_core-helpers.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { isDirectCliRun } from "../_core-helpers.mts";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 import { readOperatorFocusFile } from "./_operator-focus.mjs";
 
 const USAGE = `Usage: check-operator-focus.mjs --operator-focus-file <path> [--jq <filter>] [--silent]

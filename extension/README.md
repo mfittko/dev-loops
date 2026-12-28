@@ -285,7 +285,7 @@ Rename a label by setting its value. Drop a level by leaving its key out; `prior
 
 ### Config precedence
 
-1. Built-in defaults (`packages/core/src/config/config.mjs` `BUILT_IN_DEFAULTS`)
+1. Built-in defaults (`packages/core/src/config/config.mts` `BUILT_IN_DEFAULTS`)
 2. Shipped defaults (`packages/core/src/config/extension-defaults.yaml`)
 3. Repo-local override layer (`.pi/dev-loop/defaults.*` — merges on top of the shipped defaults when present)
 4. Consumer settings (`.devloops` at repo root — preferred and authoritative when present; `.devloops.yaml`/`.devloops.yml`/`.devloops.json` also load)
@@ -301,7 +301,7 @@ Rename a label by setting its value. Drop a level by leaving its key out; `prior
 
 YAML is preferred (`.yaml` or `.yml`). JSON (`.json`) is supported as a fallback for backward compatibility. When both exist, YAML takes priority.
 
-Config is validated at runtime by Zod schemas (`packages/core/src/config/config.mjs`).
+Config is validated at runtime by Zod schemas (`packages/core/src/config/config.mts`).
 
 ## Runtime / build / test contract
 

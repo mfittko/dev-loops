@@ -23,7 +23,7 @@ const npmEnv = ensureWritableNpmCacheEnv(process.env);
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
-const BUILD_SCRIPT = path.join(REPO_ROOT, "scripts/release/build-packages.mjs");
+const BUILD_SCRIPT = path.join(REPO_ROOT, "scripts/release/build-packages.mts");
 // The loader release of the supported Pi release (Pi 1.11.0).
 const JITI_VERSION = "2.7.0";
 
@@ -206,7 +206,8 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
     const moved = new Set(trackedFiles(REPO_ROOT).filter((file) => file.endsWith(".mts")).map((file) => path.basename(file)));
     for (const [name, packed] of [["@dev-loops/core", core], ["dev-loops", root]]) {
       for (const file of packed.files.filter((f) => /\.(mjs|cjs|js|ts|json)$/.test(f))) {
-        const text = readFileSync(path.join(installDir, "node_modules", name, file), "utf8");
+        // `cli/index.mjs` stays JavaScript, and the Bash guard names its refused `.mts` spelling.
+        const text = readFileSync(path.join(installDir, "node_modules", name, file), "utf8").replaceAll("cli/index.mts", "");
         const named = (text.match(/[\w.-]*[\w-]\.mts\b/g) ?? []).filter((found) => moved.has(found));
         assert.deepEqual(named, [], `${name}/${file} names a moved file`);
       }
@@ -218,6 +219,16 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
     const [asMjs, asMts] = JSON.parse(execFileSync("node", ["classify.mjs"], { cwd: installDir }).toString());
     assert.equal(asMjs, "code");
     assert.equal(asMts, "code");
+
+    // The packed Bash guard decides a script command alike under both extensions.
+    writeFileSync(path.join(installDir, "guard.mjs"), `
+      import { decideBashGate } from "./node_modules/dev-loops/.claude/hooks/_hook-decisions.mjs";
+      // The judge may run only its pull line, so both decisions depend on the script name.
+      const commands = ["dev-loops-run scripts/github/pull-work-order.mjs j1-0123abcd", "dev-loops-run scripts/github/view-pr.mjs --pr 5"];
+      console.log(JSON.stringify([".mjs", ".mts"].map((ext) => commands.map((command) => decideBashGate({ command: command.replace(".mjs", ext), agentType: "judge" }).decision))));
+    `);
+    const guarded = JSON.parse(execFileSync("node", ["guard.mjs"], { cwd: installDir, timeout: 60_000 }).toString());
+    assert.deepEqual(guarded, [["allow", "deny"], ["allow", "deny"]]);
 
     // The Pi extension loads with Pi's loader from the packed install and from a git-style install.
     const jitiDir = path.join(tmpRoot, "jiti");
@@ -335,7 +346,7 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
       ["gate", "consolidate-fanin", "--help"],
       // Regression for issue #1555: `queue sync-status` loads
       // scripts/projects/sync-item-status.mjs -> @dev-loops/core/loop/queue-board-sync
-      // -> ../projects/move-queue-item.mjs. The pre-#1243 import escaped to
+      // -> ../projects/move-queue-item.mts. The pre-#1243 import escaped to
       // ../../../../scripts/projects/move-queue-item.mjs and ERR_MODULE_NOT_FOUND'd
       // from the installed tarball; this --help resolves that full chain from the
       // installed tree so a re-escape is caught here, not in a published release.

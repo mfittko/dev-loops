@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
-import { spawnCreatePr } from "../../packages/core/src/github/pr-writes.mjs";
+import { spawnCreatePr } from "../../packages/core/src/github/pr-writes.mts";
 
 const scriptPath = (name) => fileURLToPath(new URL(`../../scripts/loop/${name}.mjs`, import.meta.url));
 const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
@@ -114,7 +114,7 @@ test("repo-wiki starts npx without an inherited GIT_DIR", () => {
   const tmp = mkdtempSync(path.join(os.tmpdir(), "dev-loops-git-env-"));
   try {
     writeStub(tmp, "npx");
-    const script = fileURLToPath(new URL("../../scripts/repo-wiki.mjs", import.meta.url));
+    const script = fileURLToPath(new URL("../../scripts/repo-wiki.mts", import.meta.url));
     const result = spawnSync("node", [script, "--help"], {
       env: { ...cleanEnv, GIT_DIR: path.join(tmp, "elsewhere"), REPO_WIKI_SOURCE: "npm", PATH: `${tmp}${path.delimiter}${cleanEnv.PATH}` },
       encoding: "utf8", timeout: 60_000,

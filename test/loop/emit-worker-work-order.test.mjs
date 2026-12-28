@@ -6,7 +6,7 @@ import { mock, test } from "bun:test";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { addLocalOrigin, initGitFixture, runGitFixture, runNode, withTempDir, writeGhStub } from "../_helpers.mjs";
 import { materializationHash, pullReceiptPath, pullWorkOrder, templateReceiptPath, WORK_ORDER_ROLES } from "../../scripts/github/_work-order-protocol.mjs";
-import { captureDiffFromBase } from "../../scripts/lib/git-delta.mjs";
+import { captureDiffFromBase } from "../../scripts/lib/git-delta.mts";
 import { readSizeOutcome, resolveHeadAngles } from "../../scripts/github/write-gate-context.mjs";
 import { buildImplementationBrief } from "../../scripts/loop/implementation-brief.mjs";
 import { resolveImplementationAngles } from "../../scripts/loop/_self-check-items.mjs";

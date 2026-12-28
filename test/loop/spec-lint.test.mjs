@@ -381,7 +381,7 @@ test("simplest design: a Size forecast body without the section gives simplest_d
   assert.deepEqual(lintSimplestDesign(`${forecast}\n\n## Simplest design\n\n`).map((f) => f.kind), ["simplest_design_missing"]);
 });
 
-const isSpecLintCandidate = (f) => isSourceModule(f) && !f.includes("node_modules") && !/\.test\.mjs$/u.test(f) && f !== "scripts/lib/command-routes.mjs" && commandName(f) !== "scripts/loop/spec-lint.mjs";
+const isSpecLintCandidate = (f) => isSourceModule(f) && !f.includes("node_modules") && !/\.test\.mjs$/u.test(f) && f !== "scripts/lib/command-routes.mts" && commandName(f) !== "scripts/loop/spec-lint.mjs";
 
 test("the spec-lint wiring scan reads .mts files", () => {
   assert.deepEqual(["scripts/loop/x.mts", "scripts/loop/spec-lint.mts", "scripts/loop/x.test.mjs"].filter(isSpecLintCandidate), ["scripts/loop/x.mts"]);

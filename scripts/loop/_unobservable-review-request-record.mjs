@@ -7,7 +7,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { parseJsonText } from "../_core-helpers.mjs";
+import { parseJsonText } from "../_core-helpers.mts";
 import { fixerEmitCarryAccepts } from "../github/_carried-verdict.mjs";
 import { buildDefaultCheckpointDir } from "./_checkpoint-paths.mjs";
 import { resolveMainWorktreeRoot } from "./_repo-root-resolver.mjs";

@@ -36,15 +36,15 @@ import {
 } from "@dev-loops/core/loop/gate-carry-forward";
 import { baseAngleName, checkFanoutAngleCoverage, ledgerAngleNames, orderAnglesByCatalog, resolveGateAngleCatalogKey } from "@dev-loops/core/loop/gate-fanin";
 
-import { parsePrNumber, requireTokenValue } from "../_cli-primitives.mjs";
+import { parsePrNumber, requireTokenValue } from "../_cli-primitives.mts";
 import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
-import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { assertWorktreeAtHead, captureDiffFromBase, captureMainRelativeChangedFilesSince, runGitCommand } from "../lib/git-delta.mjs";
-export { runGitCommand } from "../lib/git-delta.mjs";
-import { normalizeFullHeadSha } from "../lib/head-sha.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
+import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { assertWorktreeAtHead, captureDiffFromBase, captureMainRelativeChangedFilesSince, runGitCommand } from "../lib/git-delta.mts";
+export { runGitCommand } from "../lib/git-delta.mts";
+import { normalizeFullHeadSha } from "../lib/head-sha.mts";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 import { computeBaseMergeCarry } from "./classify-base-merge-carry.mjs";
-import { readSpecAuthorityIdentity, stampOptionalSpecAuthority } from "../lib/spec-authority-stamp.mjs";
+import { readSpecAuthorityIdentity, stampOptionalSpecAuthority } from "../lib/spec-authority-stamp.mts";
 import { normalizeGate, normalizeHeadSha } from "./_gate-names.mjs";
 import { assertTmpRootOutsideLinkedWorktree, resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mjs";
 import { COPILOT_BODY_ANGLE } from "./_copilot-body-disposition.mjs";

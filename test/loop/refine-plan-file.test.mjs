@@ -5,9 +5,9 @@ import path from "node:path";
 import { describe, test } from "bun:test";
 
 import { runNode, writeGhStub } from "../_helpers.mjs";
-import { parseRefinePlanFileCliArgs } from "../../scripts/refine/refine-plan-file.mjs";
+import { parseRefinePlanFileCliArgs } from "../../scripts/refine/refine-plan-file.mts";
 
-const cliPath = path.resolve("scripts/refine/refine-plan-file.mjs");
+const cliPath = path.resolve("scripts/refine/refine-plan-file.mts");
 
 const BASE_PLAN = [
   "# Plan",

@@ -45,11 +45,11 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { isDeepStrictEqual, parseArgs } from "node:util";
-import { requireTokenValue } from "../_cli-primitives.mjs";
+import { requireTokenValue } from "../_cli-primitives.mts";
 import { shellQuote, unknownArgumentError } from "@dev-loops/core/cli/primitives";
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 import { GATE_NAMES, gateScopePrefix } from "../github/_gate-names.mjs";
 import { buildGateEmitPlanPath, buildGateFaninLedgerPath } from "../github/_gate-artifact-paths.mjs";
 import { readGateContext } from "../github/_gate-context-reader.mts";
@@ -69,8 +69,8 @@ import { loadDevLoopConfig, resolveGateAngleContract, resolveGateConfig } from "
 import { angleReviewSurface } from "@dev-loops/core/loop/gate-carry-forward";
 import { FANIN_SYNTHETIC_ANGLES, SEVERITY_ORDER, VALID_SEVERITIES, baseAngleName, checkResolvedAngleEvidence, consolidateFanin, countDistinctReviewers, normalizeSeverity, toFindingsLogShape, VERIFIED_ITEMS_ANGLES } from "@dev-loops/core/loop/gate-fanin";
 import { clusterFindings } from "@dev-loops/core/loop/finding-cluster";
-import { normalizeFullHeadSha } from "../lib/head-sha.mjs";
-import { readSpecAuthorityIdentity, stampOptionalSpecAuthority } from "../lib/spec-authority-stamp.mjs";
+import { normalizeFullHeadSha } from "../lib/head-sha.mts";
+import { readSpecAuthorityIdentity, stampOptionalSpecAuthority } from "../lib/spec-authority-stamp.mts";
 
 const USAGE = `Usage: consolidate-fanin.mjs --findings-dir <dir> [options]
 Consolidate the per-angle *.json findings artifacts a gate-review fan-out wrote into

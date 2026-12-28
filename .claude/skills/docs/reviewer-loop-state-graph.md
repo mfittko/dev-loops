@@ -8,7 +8,7 @@ The reviewer loop maps one snapshot of observable PR/GitHub facts plus local rev
 
 Implementation:
 
-- Pure logic: `packages/core/src/loop/reviewer-loop-state.mjs`
+- Pure logic: `packages/core/src/loop/reviewer-loop-state.mts`
 - Detector CLI: `scripts/loop/detect-reviewer-loop-state.mjs`
 - Draft-review staging helper: `scripts/github/stage-reviewer-draft.mjs`
 

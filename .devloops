@@ -298,13 +298,13 @@ autonomy:
 validation:
   mode: ci-only
   paths:
-    - { match: ["skills/docs/**", "skills/*/SKILL.md"], surface: docs, commands: ["bun run test:docs", "bun run test:doc-guard", "bun scripts/run-bun-test.mjs --referencing {path}"] }
+    - { match: ["skills/docs/**", "skills/*/SKILL.md"], surface: docs, commands: ["bun run test:docs", "bun run test:doc-guard", "bun scripts/run-bun-test.mts --referencing {path}"] }
     - { match: ["changes/*.md", "CHANGELOG.md"], surface: changeset, commands: ["bun run test:docs"] }
-    - { match: "packages/core/test/*.test.mjs", surface: core, commands: ["bun scripts/run-bun-test.mjs {path}"], gateSuites: [test:core] }
+    - { match: "packages/core/test/*.test.mjs", surface: core, commands: ["bun scripts/run-bun-test.mts {path}"], gateSuites: [test:core] }
     - { match: "packages/core/package.json", surface: core, commands: ["bun run test:core", "bun run test:pack"] }
     - { match: "packages/core/**", surface: core, commands: ["bun run assets:check", "bun run test:core"] }
     - { match: "packages/gh-wire/**", surface: gh-wire, commands: ["bun run test:core", "bun run test:gh-wire"] }
-    - { match: ["test/loop/*.test.mjs", "test/github/*.test.mjs", "test/docs/*.test.mjs", "test/projects/*.test.mjs", "test/pages/*.test.mjs", "test/security/*.test.mjs"], surface: scripts, commands: ["bun scripts/run-bun-test.mjs {path}"], gateSuites: [test:scripts] }
+    - { match: ["test/loop/*.test.mjs", "test/github/*.test.mjs", "test/docs/*.test.mjs", "test/projects/*.test.mjs", "test/pages/*.test.mjs", "test/security/*.test.mjs"], surface: scripts, commands: ["bun scripts/run-bun-test.mts {path}"], gateSuites: [test:scripts] }
     - { match: "scripts/claude/generate-claude-assets.m*s", surface: generated, commands: ["bun run assets:check", "bun run test:doc-guard"] }
     - { match: ["docs/presentations/introducing-dev-loops.html", "test/playwright/intro-deck.spec.mjs"], surface: ui, commands: ["bun run test:playwright:intro-deck"] }
     - { match: ["docs/presentations/dev-loops-deep-dive.html", "test/playwright/deep-dive-deck.spec.mjs"], surface: ui, commands: ["bun run test:playwright:deep-dive"] }

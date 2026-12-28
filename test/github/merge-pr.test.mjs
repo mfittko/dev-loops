@@ -6,7 +6,7 @@ import { fetchHeadDeclaredKeys } from "../../scripts/github/fetch-head-declared-
 import { boundedHeadKeysExec, mergePr, parseMergePrCliArgs, main, defaultReadMergeDiff, defaultIsAncestor, defaultComputePatchId, defaultFetchPrHead, buildDetectEvidenceArgv, defaultPostMergeComment } from "../../scripts/github/merge-pr.mjs";
 import * as askMergeApproval from "@dev-loops/core/github/ask-merge-approval";
 import { extractYesApproval, buildApprovalQuestion, writeApprovalRecord, buildApprovalComment } from "@dev-loops/core/github/ask-merge-approval";
-import { runChild, shellQuote } from "../../scripts/_cli-primitives.mjs";
+import { runChild, shellQuote } from "../../scripts/_cli-primitives.mts";
 import { NATIVE_PI_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
 import { detectStableRelease } from "../../scripts/github/_merge-stable-release.mjs";
 import { readHeadDevloopsSource } from "../../scripts/github/detect-checkpoint-evidence.mjs";

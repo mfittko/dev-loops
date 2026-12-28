@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import nodePath from "node:path";
 import { classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";
-import { main, runCli } from "../../scripts/projects/reorder-queue-item.mjs";
+import { main, runCli } from "../../scripts/projects/reorder-queue-item.mts";
 import {
   userPayload,
   existingProject,

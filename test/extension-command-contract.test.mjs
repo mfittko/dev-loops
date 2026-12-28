@@ -8,7 +8,7 @@ import { access, mkdir, mkdtemp, readFile, writeFile, symlink, lstat, readdir } 
 import registerExtension from "../extension/index.ts";
 import { renderPiAgent } from "../extension/sync-packaged-agents.ts";
 import { buildWidgetLines } from "../extension/presentation.ts";
-import { SETUP_GUIDANCE } from "../lib/dev-loops-core.mjs";
+import { SETUP_GUIDANCE } from "../lib/dev-loops-core.mts";
 
 function createPiDouble({ commandResults = new Map(), tools = [], commands = [] } = {}) {
   const events = new Map();

@@ -6,8 +6,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, test } from "bun:test";
 
-import { DevLoopConfigSchema, FileConfigSchema, resolveExtraToolsGuidance, resolveRoleExtraTools, resolveRoleModel } from "../src/config/config.mjs";
-import { buildAgentOverrides, buildClaudeLaunch, buildHeadlessClaudeInvocation, detectSessionMcpServers } from "../src/claude/headless-entry.mjs";
+import { DevLoopConfigSchema, FileConfigSchema, resolveExtraToolsGuidance, resolveRoleExtraTools, resolveRoleModel } from "../src/config/config.mts";
+import { buildAgentOverrides, buildClaudeLaunch, buildHeadlessClaudeInvocation, detectSessionMcpServers } from "../src/claude/headless-entry.mts";
 import { decideAgentDispatch } from "../src/claude/hook-decisions.mjs";
 import { buildDispatchPointer } from "../../../scripts/github/_work-order-protocol.mjs";
 
@@ -237,7 +237,7 @@ test("four-statement guidance renders for developer, fixer and refiner when the 
 });
 
 test("headless-entry does not import child_process", () => {
-  const source = readFileSync(path.join(repoRoot, "packages/core/src/claude/headless-entry.mjs"), "utf8");
+  const source = readFileSync(path.join(repoRoot, "packages/core/src/claude/headless-entry.mts"), "utf8");
   assert.doesNotMatch(source, /child_process/);
 });
 
@@ -325,7 +325,7 @@ process.exit(3);
     const dir = mkdtempSync(path.join(tmpdir(), "extra-tools-"));
     try {
       writeFileSync(path.join(dir, ".devloops"), "version: 1\nextraTools:\n  judge: [mcp__a]\n");
-      const res = run("scripts/claude/headless-dev-loop.mjs", ["--issue", "1", "--dry-run"], dir);
+      const res = run("scripts/claude/headless-dev-loop.mts", ["--issue", "1", "--dry-run"], dir);
       assert.equal(res.status, 1);
       assert.match(res.stderr, /invalid .devloops config: .*hook-guarded/);
     } finally {

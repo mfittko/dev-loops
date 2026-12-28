@@ -14,7 +14,7 @@ import { validateBaseMergeCarryEvidence } from "@dev-loops/core/loop/base-merge-
 
 import { isGhBinaryMissing, restFetchPrView } from "./_gh-rest-fallback.mjs";
 import { computeBaseMergeCarry } from "./classify-base-merge-carry.mjs";
-import { normalizeFullHeadSha } from "../lib/head-sha.mjs";
+import { normalizeFullHeadSha } from "../lib/head-sha.mts";
 
 const MAX_ENTRIES = 20;
 // The record stores a digest of the classifier evidence, never the raw blob and path lists.

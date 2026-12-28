@@ -12,7 +12,7 @@ import {
   run,
   splitStatus,
   validateDecisionRecords,
-} from "../../scripts/docs/validate-decision-records.mjs";
+} from "../../scripts/docs/validate-decision-records.mts";
 
 const ACCEPTED_4047 = `# 0047. Something
 

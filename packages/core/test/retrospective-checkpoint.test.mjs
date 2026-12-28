@@ -8,7 +8,7 @@ import {
   normalizeCheckpointCycleIdentity,
   normalizeRetroProvenance,
   resolveCheckpointStateFromArtifact,
-} from "../src/loop/retrospective-checkpoint.mjs";
+} from "../src/loop/retrospective-checkpoint.mts";
 
 import {
   DEV_LOOP_ACTOR,
@@ -20,7 +20,7 @@ import {
   DEV_LOOP_TARGET_KIND,
   DEV_LOOP_TARGET_PREFERENCE,
   INTERNAL_DEV_LOOP_STRATEGY,
-} from "../src/loop/public-dev-loop-routing.mjs";
+} from "../src/loop/public-dev-loop-routing.mts";
 import { resolveBundle } from "./public-dev-loop-routing-test-helpers.mjs";
 
 // ---------------------------------------------------------------------------

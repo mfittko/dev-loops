@@ -14,7 +14,7 @@ import {
   ROUTING_OUTCOME,
   SOURCE_MODE,
   STOP_REASON,
-} from "../src/loop/conductor-routing.mjs";
+} from "../src/loop/conductor-routing.mts";
 import { ABSENT, buildInputs, dims } from "./helpers/conductor-routing-inputs.mjs";
 
 const golden = JSON.parse(

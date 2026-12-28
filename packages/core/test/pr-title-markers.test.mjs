@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { findBlockingTitleMarkers } from "../src/loop/pr-title-markers.mjs";
+import { findBlockingTitleMarkers } from "../src/loop/pr-title-markers.mts";
 
 // Table-driven: every accepted (still-flagged status marker) and rejected
 // (unflagged component name / false-positive guard) title form, for both
@@ -142,7 +142,7 @@ test("empty, null, undefined and non-string titles return an empty array", () =>
 // dedupe-by-construction guarantee instead of a runtime check.
 
 test("stripBlockingTitleMarkers removes detected markers and keeps component names", async () => {
-  const { stripBlockingTitleMarkers } = await import("../src/loop/pr-title-markers.mjs");
+  const { stripBlockingTitleMarkers } = await import("../src/loop/pr-title-markers.mts");
   assert.equal(stripBlockingTitleMarkers("DRAFT"), "");
   assert.equal(stripBlockingTitleMarkers("[WIP] fix(draft): x"), "fix(draft): x");
   assert.equal(stripBlockingTitleMarkers("feat/draft: x"), "feat/draft: x");

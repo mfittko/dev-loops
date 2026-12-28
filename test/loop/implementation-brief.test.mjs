@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, test } from "bun:test";
 
 import { detectAcDodMatrix } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { renderCommitMsgGuardHook } from "../../packages/core/src/loop/commit-msg-guard.mjs";
+import { renderCommitMsgGuardHook } from "../../packages/core/src/loop/commit-msg-guard.mts";
 import { commandName, isSourceModule, runGitFixture, runNode, withFiles } from "../_helpers.mjs";
 import { buildSourceTemplate } from "../../scripts/github/_role-template.mjs";
 import { buildImplementationBrief } from "../../scripts/loop/implementation-brief.mjs";
@@ -707,7 +707,7 @@ test("the brief's import graph reaches no network module, so its offline claim i
   // The brief imports @dev-loops/core subpaths, so an un-followed workspace
   // package would leave their transitive imports outside the guard.
   assert.ok(
-    graph.modules.includes(path.join(repoRoot, "packages", "core", "src", "loop", "issue-refinement-artifact.mjs")),
+    graph.modules.includes(path.join(repoRoot, "packages", "core", "src", "loop", "issue-refinement-artifact.mts")),
     "the walk must reach a package-resolved transitive module",
   );
   assert.deepEqual(graph.specifiers.filter((specifier) => NETWORK_MODULES.has(specifier)), []);
@@ -776,16 +776,16 @@ test("no gate, judge or reviewer surface consumes the brief", async () => {
     "scripts/loop/emit-judge-work-order.mjs",
     "scripts/loop/resolve-gate-dispatch.mjs",
     "scripts/loop/validate-pr-body-spec.mjs",
-    "packages/core/src/loop/gate-fanin.mjs",
-    "packages/core/src/loop/review-dispatch-plan.mjs",
+    "packages/core/src/loop/gate-fanin.mts",
+    "packages/core/src/loop/review-dispatch-plan.mts",
     "agents/review.agent.md",
   ]) {
     assert.ok(surfaces.map(nameOf).includes(commandName(relPath)), `the scan must cover ${relPath}`);
   }
   // The rule-ownership validator lists agent docs as contract files to parse for
   // rule markers; it is the brief's own import and no gate input.
-  const BRIEF_NAMERS = new Set([path.join("scripts", "docs", "lint-command-usage.mjs")].map(commandName));
-  const AGENT_DOC_LISTERS = new Set([path.join("scripts", "docs", "validate-rule-ownership.mjs")].map(commandName));
+  const BRIEF_NAMERS = new Set([path.join("scripts", "docs", "lint-command-usage.mts")].map(commandName));
+  const AGENT_DOC_LISTERS = new Set([path.join("scripts", "docs", "validate-rule-ownership.mts")].map(commandName));
   for (const file of surfaces) {
     const content = await readFile(file, "utf8");
     // The help-safety lint only names the brief module as a non-CLI library to skip.

@@ -399,7 +399,7 @@ for (const harness of ["claude", "pi"]) {
 
 // The layered-config loop above pins a literal angle `model:`, which
 // resolveRoleModel(kind: "angle") returns before it ever reads `harness`
-// (config.mjs), so it cannot prove --harness actually threads through. This
+// (config.mts), so it cannot prove --harness actually threads through. This
 // fixture instead leaves the angle's `model` unset, sets a `tier:` alias, and
 // configures `models.tiers.<alias>` with DISTINCT claude/pi ids — the only
 // shape that can observe a harness mixup.

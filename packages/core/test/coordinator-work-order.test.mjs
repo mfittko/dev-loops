@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { buildDevLoopHandoffEnvelope, validateHandoffEnvelope } from "../src/loop/handoff-envelope.mjs";
-import { buildCoordinatorWorkOrder, buildFreshCoordinatorWorkOrder, CoordinatorWorkOrderRefusal } from "../src/loop/coordinator-work-order.mjs";
-import { INTERNAL_DEV_LOOP_STRATEGY } from "../src/loop/public-dev-loop-routing-contract.mjs";
+import { buildDevLoopHandoffEnvelope, validateHandoffEnvelope } from "../src/loop/handoff-envelope.mts";
+import { buildCoordinatorWorkOrder, buildFreshCoordinatorWorkOrder, CoordinatorWorkOrderRefusal } from "../src/loop/coordinator-work-order.mts";
+import { INTERNAL_DEV_LOOP_STRATEGY } from "../src/loop/public-dev-loop-routing-contract.mts";
 
 const artifact = (kind, fields) => ({ kind, branch: null, phase: null, ...fields });
 function envelopeFor(activeArtifact, { repoRoot = "/checkout-a", requiredReads, now, strategy = INTERNAL_DEV_LOOP_STRATEGY.COPILOT_PR_FOLLOWUP } = {}) {

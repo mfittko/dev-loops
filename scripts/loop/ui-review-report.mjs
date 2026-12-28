@@ -4,7 +4,7 @@
  *
  * Reads the Stage-3 diagnose output, builds the self-contained CSP-safe HTML
  * artifact + the pending draft-review input + the harness-aware hosting
- * directive via the pure core (packages/core/src/loop/ui-review-report.mjs),
+ * directive via the pure core (packages/core/src/loop/ui-review-report.mts),
  * then posts the head-pinned PENDING review by invoking the shared poster
  * (scripts/github/stage-reviewer-draft.mjs). The review always stays pending;
  * the severity->event decision is emitted as guidance — submitting is a separate
@@ -19,8 +19,8 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { booleanFlagValue, requireTokenValue, parsePositiveInteger, runChild, shellQuote } from "../_cli-primitives.mjs";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { booleanFlagValue, requireTokenValue, parsePositiveInteger, runChild, shellQuote } from "../_cli-primitives.mts";
 import { loadLoopInfo, readResultJson } from "./ui-review-diagnose.mjs";
 import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
 import {
@@ -30,7 +30,7 @@ import {
   severityToEvent,
   ARTIFACT_MAX_SCREENSHOT_BYTES,
 } from "@dev-loops/core/loop/ui-review-report";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const STAGE_REVIEWER_DRAFT_SCRIPT = path.join(HERE, "..", "github", "stage-reviewer-draft.mjs");

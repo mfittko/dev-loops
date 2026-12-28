@@ -6,7 +6,7 @@ import { describe, test } from "bun:test";
 
 import { runNode, writeGhStub } from "../_helpers.mjs";
 
-const cliPath = path.resolve("scripts/refine/exit-spike.mjs");
+const cliPath = path.resolve("scripts/refine/exit-spike.mts");
 
 const READY_SPIKE = [
   "# Spike",
