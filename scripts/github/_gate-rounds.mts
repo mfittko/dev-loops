@@ -8,7 +8,7 @@ import { OUT_OF_BAND_WRITE, readSealed } from "./_gate-artifact-seal.mjs";
 import { buildGateContextPath, buildLogPath } from "./_gate-artifact-paths.mjs";
 import { prBodySha256, readGateContext, readsPrBody } from "./_gate-context-reader.mts";
 import { fingerprintFinding } from "./_gate-finding-text.mjs";
-import { latestQuarantineMs,logWrittenMs } from "./_gate-quarantine-cutoff.mjs";
+import { latestQuarantineMs, logWrittenMs } from "./_gate-quarantine-cutoff.mjs";
 import { bodyOnlySupersededDigest } from "./_stale-round-retirement.mjs";
 import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts } from "../loop/_repo-root-resolver.mjs";
 import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mjs";
@@ -49,11 +49,11 @@ export function isInRoundRewrite(log: Pick<RoundLog, "roundIdentity" | "findings
  * current-head ledger once it is a finished round (not an {@link isInRoundRewrite}). The ledgers live under the MAIN worktree
  * tmp/, so a re-gate inside a linked worktree still finds them; --tmp-root
  * still wins. Ordered oldest round first by the ledger's `loggedAt` (ties
- * by SHA) for {@link resolvePriorDispositions}'s latest-wins fold.
+ * by SHA) for resolvePriorDispositions' (write-gate-context.mjs) latest-wins fold.
  *
  * A retained same-head round (`<gate>-<sha>.round-<n>.json`, kept when a head is
  * re-written) is a closed round at any other head. At the current head it is read only
- * with `includeRetainedCurrentHead` (the round count and {@link resolveCapRound}), so the disposition and act-item
+ * with `includeRetainedCurrentHead` (the round count and resolveCapRound in write-gate-context.mjs), so the disposition and act-item
  * readers keep their pre-retention view of the current head.
  * `includeLiveCurrentHead` reads the live current-head ledger (`<gate>-<sha>.json`) only when the shared finished-round
  * predicate holds, so it counts exactly when the writer will retain it.
@@ -147,7 +147,7 @@ export async function completedRoundState(options: RoundQuery, { repoRoot, inclu
   let unreadable = 0;
   const closed = await readClosedPriorRoundLogs(options, { repoRoot, includeRetainedCurrentHead: true, includeLiveCurrentHead, onUnreadable: () => { unreadable += 1; } });
   // GATE-EXEC-BODY-ONLY-RERUN: a ledger written at the same head right after a body-only superseded round is that round's rerun, no cap round; the superseded round itself counts.
-  const isBodyOnlyRerunLog = (log: RoundLog, i: number) =>i > 0 && String(closed[i - 1].headSha).trim().toLowerCase() === String(log.headSha).trim().toLowerCase() && bodyOnlySupersededDigest(closed[i - 1], log.prBodySha256) !== null;
+  const isBodyOnlyRerunLog = (log: RoundLog, i: number) => i > 0 &&String(closed[i - 1].headSha).trim().toLowerCase() === String(log.headSha).trim().toLowerCase() && bodyOnlySupersededDigest(closed[i - 1], log.prBodySha256) !== null;
   const count = effectiveRounds(closed.filter((log, i) => !isBodyOnlyRerunLog(log, i))).length + unreadable + 1;
   return { count, fromHead: closed.at(-1)?.headSha?.trim().toLowerCase() };
 }
@@ -228,7 +228,7 @@ export async function isBodyOnlyRerun(options: RoundQuery, { repoRoot, bodySha25
   // shortcut: reads the context's resolvedAngles, not the pending units after carry; upgrade if carried-only rounds matter.
   // The worktree-local live context wins: the writer keeps it under the tmp of the checkout it ran in, while the ledger is main-anchored, so probe every checkout's tmp and then the ledger tmp root.
   const contextPaths = [
-    ...resolveLedgerCheckouts(repoRoot).map((root: string) => path.resolve(root,buildGateContextPath({ ...options, tmpRoot: options.tmpRoot || "tmp" }))),
+    ...resolveLedgerCheckouts(repoRoot).map((root: string) => path.resolve(root, buildGateContextPath({ ...options, tmpRoot: options.tmpRoot || "tmp" }))),
     path.resolve(repoRoot, buildGateContextPath({ ...options, tmpRoot: options.tmpRoot || resolveGateArtifactTmpRoot(repoRoot) })),
   ];
   for (const contextPath of new Set(contextPaths)) {
@@ -288,7 +288,7 @@ export function capRoundActList(findings: Finding[] | undefined, headSha: string
 /**
  * A clean cap round (ADR 0250): the ledger verdict is `clean` and it holds no open act ref. `capClosed` residue (a past-cap judge defer or reject) does not make a round unclean.
  */
-export const isCleanCapRound = (capRound?: { log?: RoundLog & { verdict?: unknown } } | null): boolean => capRound?.log?.verdict === "clean"&& capRoundActRefs(capRound.log.findings, capRound.log.headSha).size === 0;
+export const isCleanCapRound = (capRound?: { log?: RoundLog & { verdict?: unknown } } | null): boolean => capRound?.log?.verdict === "clean" &&capRoundActRefs(capRound.log.findings, capRound.log.headSha).size === 0;
 
 /**
  * List the durable gate-findings-log heads for THIS gate at a head DIFFERENT
