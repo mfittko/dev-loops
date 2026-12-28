@@ -1,10 +1,10 @@
 import { classifyMergeability, DISPOSITION, isCopilotRoundCapReached, STATE } from "./copilot-loop-state.mts";
 import { FOCUS_FILE_SPENT_TEXT, OPERATOR_FOCUS_COMMANDS, ROUND_CAP_ONCE_RULE, decideCapRound, describeCapStop, describeGrantExit, isFocusFileSpent, isOperatorClearRound } from "./review-round-cap.mts";
-import { findBlockingTitleMarkers, stripBlockingTitleMarkers } from "./pr-title-markers.mts";
+import { findBlockingTitleMarkers } from "./pr-title-markers.mts";
 import { evaluateUiE2eScoping } from "./ui-e2e-scoping.mts";
 import { evaluateUiDesignerReviewScoping } from "./ui-designer-review-scoping.mts";
 import { trimmedOrNull } from "./normalize.mts";
-import { isSafeRepoSegment } from "../github/repo-slug.mts";
+import { BLOCKED_ON, ciAgentRemedy, gateRemedy, titleMarkerAgentRemedy, waitRemedy, type AgentRemedy, type Remedy } from "./gate-remedies.mts";
 import {
   MALFORMED_AC_DOD_MATRIX_FINDING,
   MISSING_AC_DOD_MATRIX_FINDING,
@@ -12,7 +12,7 @@ import {
 } from "./issue-refinement-artifact.mts";
 import { PR_CHECKPOINT_ACTION } from "./gate-actions.mts";
 
-export { PR_CHECKPOINT_ACTION };
+export { BLOCKED_ON, PR_CHECKPOINT_ACTION };
 
 // Parsed JSON from comments, artifacts and detector reads; each field is checked where it is read.
 type Json = Record<string, any>;
@@ -84,13 +84,6 @@ export interface GateCoordinationFacts {
 
 /** The facts after NOT_READ is removed: a fact that was not read is absent. */
 type ReadFacts = { [K in keyof GateCoordinationFacts]?: Exclude<GateCoordinationFacts[K], typeof NOT_READ> };
-
-interface AgentRemedy {
-  command: string;
-  summary: string;
-}
-
-type Remedy = { agentRemedy?: AgentRemedy; blockedOn?: string; recovery?: string };
 
 export const PR_CHECKPOINT = Object.freeze({
   DRAFT_REVIEW: "draft_review",
@@ -180,85 +173,11 @@ const ROUND_CAP_WINDOW_FORBIDDEN = forbidden(DRAFT_GATE, READY, REQUEST, REREQUE
 /** The thread, CI wait and CI failure routes past the Copilot round cap. */
 const ROUND_CAP_ROUTE_FORBIDDEN = forbidden(...POST_DRAFT_FORBIDDEN, REQUEST, REREQUEST);
 
-// Issue 3105: closed enum naming who must decide when a gate result is report_blocked.
-// OPERATOR_DECISION is a slice 1 catch-all for results with no runnable remedy; slice 9 narrows it.
-export const BLOCKED_ON = Object.freeze({
-  OPERATOR_DECISION: "operator_decision",
-  HIGH_FINDING_PAST_CAP: "high_finding_past_cap",
-  FAIL_OPEN_FINDING: "fail_open_finding",
-  SECURITY_FINDING: "security_finding",
-  EVIDENCE_INTEGRITY: "evidence_integrity",
-  SPEC_CHANGE: "spec_change",
-  OPERATOR_QUESTION: "operator_question",
-});
-
-// Issue 3105: an agentRemedy needs a real repo and integer PR; otherwise the result names the operator.
-// The repo must be a plain owner/name slug and the PR positive: the command is run by an agent.
-const isPlainRepoSlug = (repo: unknown) => typeof repo === "string"
-  && /^[\w.-]+\/[\w.-]+$/.test(repo)
-  && repo.split("/").every(isSafeRepoSegment);
-
-// The close-only step for open defer, reject, evidence-only and pr_body gate threads: the same-head clean repost runs `closeGateThreadsOfCleanPost`.
-function sameHeadCloseRemedy(repo: string, pr: number, gate: string, headSha: string | null) {
-  return {
-    command: `node <dev-loops-package-root>/cli/index.mjs gate upsert-verdict --repo ${repo} --pr ${pr} --gate ${gate} --verdict clean --head-sha ${headSha} --findings-ledger '<${gate} ledger of this head>' --findings-summary '<text>'`,
-    summary: `Repost the clean ${gate} verdict at the current head, with the judged findings log of this head for the ${gate} (written by write-gate-findings-log with --judge-verdict) as the ledger: the post closes the defer, reject, evidence-only and pr_body gate threads and opens no new round.`,
-  };
-}
-
-function remedyOrOperator(input: ReadFacts, build: (repo: string, pr: number) => AgentRemedy): Remedy {
-  // `!`: isPlainRepoSlug proved a string repo, Number.isInteger a number.
-  if (isPlainRepoSlug(input.repo) && Number.isInteger(input.pr) && input.pr! > 0) {
-    return { agentRemedy: build(input.repo!, input.pr!) };
-  }
-  return { blockedOn: BLOCKED_ON.OPERATOR_DECISION };
-}
-
-const shellQuote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
-
-// Issue 3105: the command an agent can run to clear a report_blocked CI result.
-function ciAgentRemedy(input: ReadFacts, ciStatus: string): Remedy {
-  // Failing CI routes to a ci-failure fixer order (emit-fixer-work-order.mjs --ci-file), fed by the wait-pr-checks result of the red head.
-  if (ciStatus === "failure") {
-    const head = trimmedOrNull(input.currentHeadSha) ?? "<sha>";
-    const emit = (repo: unknown, pr: unknown) => `node <dev-loops-package-root>/scripts/loop/emit-fixer-work-order.mjs --repo ${repo} --pr ${pr} --head-sha ${head} --phase full --harness <claude|pi|codex> --ci-file <that file>`;
-    const remedy = remedyOrOperator(input, (repo, pr) => ({
-      command: `node <dev-loops-package-root>/scripts/github/wait-pr-checks.mjs --repo ${repo} --pr ${pr} --timeout 0`,
-      summary: `Read the red head's checks, save that JSON to a file, then emit the CI fixer order: ${emit(repo, pr)} (add --act-list-file <act list> --gate <the round's gate> when a round's act list is unposted). Then apply each \`prBodyItems\` entry the emitter prints with scripts/github/edit-pr.mjs (GATE-EXEC-THREAD-DISPOSITION). Re-run gate coordination once CI is green.`,
-    }));
-    // The recovery advances the loop: the wait command only saves the red head's checks, and the CI fixer order clears the block.
-    return remedy.agentRemedy ? { ...remedy, recovery: `route fix_ci_failure: run ${remedy.agentRemedy.command}, save that JSON to a file, then run ${emit(input.repo, input.pr)}` } : remedy;
-  }
-  return remedyOrOperator(input, (repo, pr) => ({
-    command: `node <dev-loops-package-root>/scripts/github/wait-pr-checks.mjs --repo ${repo} --pr ${pr} --timeout 600`,
-    summary: "Wait for the head checks to confirm CI, then re-run gate coordination. When the wait result lists `checkStateMismatches` and carries a `recovery` (rerun-failed-ci.mjs --check-state-mismatch), run that `recovery` once for the head, then wait again; hand back when the mismatch recurs after that rerun.",
-  }));
-}
-
-// A wait_for_ci result keeps the remedy command, never the operator-decision fallback of a missing repo or PR.
-const waitRemedy = (remedy: Remedy) => (remedy.agentRemedy ? { agentRemedy: remedy.agentRemedy } : {});
-
-// Issue 3105: strip the merge-blocking markers (see pr-title-markers.mts) and name the title edit.
-function titleMarkerAgentRemedy(input: ReadFacts) {
-  const title = stripBlockingTitleMarkers(input.prTitle);
-  // edit-pr.mjs rejects a --title value that starts with "--", even when shell-quoted.
-  if (!title || title.startsWith("--") || findBlockingTitleMarkers(title).length > 0) {
-    return { blockedOn: BLOCKED_ON.OPERATOR_DECISION };
-  }
-  return remedyOrOperator(input, (repo, pr) => ({
-    command: `node <dev-loops-package-root>/cli/index.mjs pr edit --repo ${repo} --pr ${pr} --title ${shellQuote(title)}`,
-    summary: "Remove the merge-blocking marker from the PR title.",
-  }));
-}
-
 // Issue 3105: type the stuck early-surface stop. An unresolved ref gets a fetch remedy;
 // a size block (an evidence failure) needs the operator.
 function stuckTyping(input: ReadFacts, fetchable: boolean) {
   return fetchable
-    ? remedyOrOperator(input, (_repo, pr) => ({
-      command: `git fetch origin && node <dev-loops-package-root>/cli/index.mjs loop startup --pr ${pr}`,
-      summary: "Fetch the base and head refs, then re-run startup so the size budget and ADR tripwire re-evaluate.",
-    }))
+    ? gateRemedy(input, "fetchRefs", {})
     : { blockedOn: BLOCKED_ON.OPERATOR_DECISION };
 }
 
@@ -1290,7 +1209,8 @@ export function evaluatePrGateCoordination(facts: GateCoordinationFacts) {
   });
 }
 
-function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
+/** The normalized facts and the result builder that the stages of the gate decision share. */
+function baseFacts(input: ReadFacts) {
   const currentHeadSha = trimmedOrNull(input.currentHeadSha);
   const lifecycleState = typeof input.lifecycleState === "string" ? input.lifecycleState.trim().toLowerCase() : "";
   const loopDisposition = typeof input.loopDisposition === "string" ? input.loopDisposition.trim().toLowerCase() : null;
@@ -1397,6 +1317,23 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
     ...fields,
   });
 
+  const isDraft = prDraft || effectiveLifecycleState === STATE.PR_DRAFT;
+  const draftReviewForbidden = draftReady ? DRAFT_REVIEW_FORBIDDEN : [READY, ...DRAFT_REVIEW_FORBIDDEN];
+
+  return {
+    input, currentHeadSha, lifecycleState, loopDisposition, prDraft, prClosed, prMerged, isDraft, draftReviewForbidden,
+    copilotConvergenceOk, postConvergenceReviewSuppressed, copilotReviewDisabled, reviewMode, mergeStateStatus, mergeable,
+    conflictFiles, ciStatus, draftGateRequireCi, preApprovalRequireCi, copilotReviewRoundCount, maxCopilotRounds,
+    roundCapReached, unresolvedThreadCount, roundCapNewCycleRequired, changedFiles, uiE2ePassed, designerReviewEvidence,
+    designerReviewExempt, refinementArtifact, refinementArtifactStatus, refinementLinkedIssue, effectiveLifecycleState,
+    sameHeadCleanConverged, invalidated, draftGate, preApprovalGate, draftGateCarried, draftReady,
+    allowedNextActions, forbiddenActions, result,
+  };
+}
+
+type BaseFacts = ReturnType<typeof baseFacts>;
+
+function doneStage({ prMerged, prClosed, effectiveLifecycleState, loopDisposition, allowedNextActions, forbiddenActions, result }: GateContext): StageResult {
   if (prMerged || prClosed || effectiveLifecycleState === STATE.DONE) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_DONE]);
     pushUnique(forbiddenActions, STOPPED_FORBIDDEN);
@@ -1408,7 +1345,11 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
       reason: "The pull request is already closed or merged, so no further gate entry is legal.",
     });
   }
+  return null;
+}
 
+/** The posted round of this head: its cap stop, its open act list and the binding of that list to the head. */
+function roundFacts({ input, currentHeadSha, draftReady, draftGate, invalidated }: BaseFacts) {
   // GATE-EXEC-CAP-BRAKES: `capBrakes` is `{ gate, round, cap, items, operatorCleared? }` for the gate whose round is posted at this head. The one policy
   // (decideCapRound) stops the lane before another fixer pass; only an operator focus decision that names the items clears the stop (`operatorCleared: true` routes past it), and a growth stop also exits by a forecast raise on the linked issue, by the orchestrator under the forecast raise rule or with the operator's approval.
   // Issue 3604: `bodyOnlyRetire` marks a posted round of PR-body act items whose PR body was edited since; the gate round is a body-only rerun, so it is no cap round and no fixer or body-only converged post applies.
@@ -1419,10 +1360,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
   // The detector supplies the current head's open act list for the active gate.
   // `!`: a read without `?.` sits behind actListHeadBound, which proves a list.
   const actList = input.draftOpenActList!;
-  const actListRemedy = (gate: string) => remedyOrOperator(input, (r, n) => ({
-    command: `node <dev-loops-package-root>/scripts/loop/emit-fixer-work-order.mjs --repo ${r} --pr ${n} --head-sha ${currentHeadSha} --phase full --act-list-file <judge-pass --out> --gate ${gate} --harness <claude|pi|codex>${actList.operatorCleared === true ? " --operator-focus-file <operator focus file>" : ""}`,
-    summary: "Emit the fixer work order for the open act list (the judge-pass --out file of this head's round) and dispatch it. Then apply each `prBodyItems` entry the emitter prints with scripts/github/edit-pr.mjs (GATE-EXEC-THREAD-DISPOSITION).",
-  }));
+  const actListRemedy = (gate: string) => gateRemedy(input, "actListFixer", { gate, headSha: currentHeadSha, operatorCleared: actList.operatorCleared === true });
   // A carried list (a base-only merge of the cap head A) keeps its findings_present marker at A: findings_present markers never carry across a merge.
   const carriedMarker = normalizeGateComment(input.draftGateMarker);
   // The poster composes blocked for a round with a blocker (a security-floor stop) and for an operator-cleared scoped round, so the list accepts that verdict in both cases.
@@ -1450,6 +1388,10 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
   const growthUnread = input.capBrakes?.growthReadError !== undefined && input.capBrakes.operatorCleared !== true;
   // `!`: a capStop exists only with brakes.
   const capStopApplies = capStop?.action === "operator" && input.capBrakes!.operatorCleared !== true;
+  return { bodyOnlyRetire, capStop, actList, actListRemedy, actListVerdict, actListHeadBound, nonDeferredGateThreads, deferredClean, headActList, bodyOnlyList, growthUnread, capStopApplies };
+}
+
+function capBrakeStage({ input, capStop, capStopApplies, growthUnread, allowedNextActions, forbiddenActions, result }: GateContext): StageResult {
   if (capStopApplies || growthUnread) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
     pushUnique(forbiddenActions, STOPPED_FORBIDDEN);
@@ -1470,7 +1412,10 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
         : `growth_unread: the growth limit${input.capBrakes!.forecastWloc > 0 ? ` against forecast wloc ${input.capBrakes!.forecastWloc}` : ""} could not be read (${input.capBrakes!.growthReadError}) (${input.capBrakes!.gate}).${named} A rerun of loop gate-coordination after a successful read re-evaluates growth. Or clear the stop with --operator-focus-file <path> on loop gate-coordination.`,
     });
   }
+  return null;
+}
 
+function blockedLifecycleStage({ effectiveLifecycleState, loopDisposition, allowedNextActions, forbiddenActions, result }: GateContext): StageResult {
   if (effectiveLifecycleState === STATE.BLOCKED_NEEDS_USER_DECISION || effectiveLifecycleState === STATE.REVIEW_REQUEST_UNAVAILABLE) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
     pushUnique(forbiddenActions, STOPPED_FORBIDDEN);
@@ -1483,7 +1428,10 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
       reason: "The PR is in a blocked lifecycle state, so gate progression must stop for a user decision.",
     });
   }
+  return null;
+}
 
+function mergeabilityUnknownStage({ mergeable, effectiveLifecycleState, allowedNextActions, forbiddenActions, result }: GateContext): StageResult {
   // Mergeability is a required precondition at every gate. GitHub
   // computes `mergeable` asynchronously, so an unsettled UNKNOWN must fail closed
   // to a recheck — never a pass. The detect layer already re-polls a bounded
@@ -1502,7 +1450,10 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
       reason: "GitHub has not yet computed mergeability (mergeable=UNKNOWN), so gate progression is held: recheck before proceeding rather than treating an unsettled merge state as clean.",
     });
   }
+  return null;
+}
 
+function blockerFacts({ input, actList, headActList }: BaseFacts & ReturnType<typeof roundFacts>) {
   const actBlockers = headActList && Array.isArray(actList.blockers) ? actList.blockers : [];
   const floorStopReason = (gate: string) => {
     const { cap, round, items = [] } = input.capBrakes ?? {};
@@ -1513,6 +1464,10 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
       : "Report blocked with blockedOn operator_decision.";
     return `the current head's act list names a human decision (GATE-EXEC-SOFT-CAP, GATE-EXEC-CAP-BRAKES): ${actList.blockers.map((b: Json) => b?.item).join("; ")}. Open act fingerprints: ${items.map((i: unknown) => String(i).split(" ")[0]).join(", ") || "none recorded"}. ${exit} No further ${gate} round runs for it.`;
   };
+  return { actBlockers, floorStopReason };
+}
+
+function mergeConflictStage({ mergeable, mergeStateStatus, conflictFiles, headActList, bodyOnlyList, actBlockers, prDraft, effectiveLifecycleState, allowedNextActions, forbiddenActions, result }: GateContext): StageResult {
   // An eligible draft act list wins over a BEHIND-only refresh; a real conflict (CONFLICTING, DIRTY, conflict files) still resolves first.
   const mergeability = classifyMergeability({ mergeable, mergeStateStatus } as Json as Parameters<typeof classifyMergeability>[0]);
   const actListWinsOverBehind = mergeability === "behind" && conflictFiles.length === 0
@@ -1530,7 +1485,10 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
       reason: formatBlockedMergeReason(mergeStateStatus, conflictFiles, mergeable),
     });
   }
+  return null;
+}
 
+function uiE2eStage({ changedFiles, uiE2ePassed, effectiveLifecycleState, allowedNextActions, forbiddenActions, result }: GateContext): StageResult {
   // UI e2e auto-scoping precondition. Path-triggered + fail-closed:
   // if the PR's changed files touch a rendered artifact (a deck under
   // docs/articles|presentations, or the inspect-run viewer source), it MUST be
@@ -1552,7 +1510,10 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
       reason: uiE2eScoping.reason,
     });
   }
+  return null;
+}
 
+function designerReviewStage({ changedFiles, designerReviewEvidence, designerReviewExempt, effectiveLifecycleState, allowedNextActions, forbiddenActions, result }: GateContext): StageResult {
   // Designer/vision recorded-evidence precondition (ADR 0041 UI half).
   // Path-triggered + fail-closed, modeled on the UI e2e scoping block above: if
   // the PR's changed files touch a rendered artifact (docs/articles|presentations
@@ -1576,8 +1537,11 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
       reason: uiDesignerScoping.reason,
     });
   }
+  return null;
+}
 
-  if (prDraft || effectiveLifecycleState === STATE.PR_DRAFT) {
+function draftRefinementStage({ isDraft, refinementArtifactStatus, refinementLinkedIssue, refinementArtifact, allowedNextActions, forbiddenActions, result }: GateContext): StageResult {
+  if (isDraft) {
     if (refinementArtifactStatus === REFINEMENT_ARTIFACT_STATUS.MISSING) {
       pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
       pushUnique(forbiddenActions, MISSING_REFINEMENT_FORBIDDEN);
@@ -1590,8 +1554,12 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
         reason: formatRefinementBlockedReason(refinementLinkedIssue, refinementArtifact),
       });
     }
-    const draftReviewForbidden = draftReady ? DRAFT_REVIEW_FORBIDDEN : [READY, ...DRAFT_REVIEW_FORBIDDEN];
+  }
+  return null;
+}
 
+function draftGateThreadStage({ isDraft, input, draftGate, currentHeadSha, lifecycleState, draftReviewForbidden, allowedNextActions, forbiddenActions, result }: GateContext): StageResult {
+  if (isDraft) {
     // ADR 0088: the round's draft_gate marker verdict is ALREADY clean — CI
     // pending/failing or re-running draft_gate can never clear a dangling
     // gate-authored thread (e.g. a judge-rejected `question`
@@ -1622,13 +1590,10 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
         loopDisposition: DISPOSITION.UNRESOLVED_FEEDBACK,
         gateBoundary: PR_CHECKPOINT.FEEDBACK_RESOLUTION,
         nextAction: PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS,
-        ...remedyOrOperator(input, (r, n) => verifyPreApproval ? {
-          command: `dev-loops-run --repo-root <checkout> cli/index.mjs gate verify-pre-approval-acts --repo ${r} --pr ${n} --head-sha ${currentHeadSha}`,
-          summary: "Plan the scoped pre-approval act verification at this draft head, then follow Verify prior pre-approval acts on a draft PR in skills/docs/gate-fixer-contract.md.",
-        } : closeConverged ? {
-          command: `node <dev-loops-package-root>/scripts/github/close-gate-findings.mjs --ledger '<draft_gate ledger of head ${convergedFrom}>' --allowed-refs '<governing issue number>'${input.operatorFocus === true ? " --operator-focus-file '<operator focus file>'" : ""}`,
-          summary: "Close the remaining gate threads of the converged draft_gate round with the findings log of its reviewed head. Leave out --allowed-refs only when the PR closes no issue. When a thread stays open, report blocked.",
-        } : sameHeadCloseRemedy(r, n, "draft_gate", currentHeadSha)),
+        ...(verifyPreApproval ? gateRemedy(input, "verifyPreApprovalActs", { headSha: currentHeadSha })
+          // `!`: closeConverged proved the reviewed head.
+          : closeConverged ? gateRemedy(input, "closeConvergedThreads", { reviewedHead: convergedFrom!, operatorFocus: input.operatorFocus === true })
+          : gateRemedy(input, "closeGateThreads", { gate: "draft_gate", headSha: currentHeadSha })),
         reason: verifyPreApproval
           ? "The PR is still draft with a clean current-head draft verdict and open code-act feedback from an earlier pre-approval round. Verify those findings at this head before marking ready."
           : closeConverged
@@ -1656,7 +1621,12 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
           + " this round's gate-authored review-thread count could not be read (API failure) — could not read review-thread state; re-run when API connectivity is restored, rather than treating an unreadable count as either clean or a real dangling thread.",
       });
     }
+  }
+  return null;
+}
 
+function draftCiStage({ isDraft, input, draftReady, draftGateCarried, draftGateRequireCi, ciStatus, draftReviewForbidden, allowedNextActions, forbiddenActions, result }: GateContext): StageResult {
+  if (isDraft) {
     if ((!draftReady || draftGateCarried) && draftGateRequireCi) {
       if (ciStatus === "failure") {
         pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
@@ -1684,7 +1654,12 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
         });
       }
     }
+  }
+  return null;
+}
 
+function draftLowOnlyStage({ isDraft, input, draftReady, currentHeadSha, draftReviewForbidden, allowedNextActions, forbiddenActions, result }: GateContext): StageResult {
+  if (isDraft) {
     // GATE-EXEC-NO-DEAD-END: a low-only draft round at A with a delivered fix clears with the converged post at A, never another draft round. It sits after the CI checks, so it is named only once CI is green.
     const lowOnly = input.lowOnlyExit;
     if (lowOnly && !draftReady && lowOnly.fixedHeadSha === String(currentHeadSha).toLowerCase()) {
@@ -1695,14 +1670,16 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
         loopDisposition: DISPOSITION.BLOCKED,
         gateBoundary: PR_CHECKPOINT.BLOCKED,
         nextAction: PR_CHECKPOINT_ACTION.REPORT_BLOCKED,
-        ...remedyOrOperator(input, (r, n) => ({
-          command: `node <dev-loops-package-root>/cli/index.mjs gate upsert-verdict --repo ${r} --pr ${n} --gate draft_gate --verdict clean --head-sha ${lowOnly.headSha} --findings-ledger '<draft_gate ledger of head ${lowOnly.headSha}>' --findings-summary '<text>' --next-action "mark ready for review"${lowOnly.operatorFocus === true ? " --operator-focus-file '<operator focus file>'" : ""} --execution-mode fanout_fanin --converged-json '<path to a file holding {"fixerCommit":"${lowOnly.fixedHeadSha}"}>'`,
-          summary: "Post the low-only converged draft_gate verdict (GATE-EXEC-NO-DEAD-END). Edit the PR body first through scripts/github/edit-pr.mjs when the round holds a PR-body item.",
-        })),
+        ...gateRemedy(input, "postLowOnly", { headSha: lowOnly.headSha, fixedHeadSha: lowOnly.fixedHeadSha, operatorFocus: lowOnly.operatorFocus === true }),
         reason: `The draft_gate round at ${lowOnly.headSha} accepted only low and nit findings and the fixer delivered the fix at this head, so post the converged verdict (upsert-checkpoint-verdict.mjs --converged-json with fixerCommit). No further draft_gate round runs for it; pre_approval_gate reviews this head.`,
       });
     }
+  }
+  return null;
+}
 
+function draftFixerStage({ isDraft, headActList, bodyOnlyList, actBlockers, actList, actListRemedy, draftReviewForbidden, allowedNextActions, forbiddenActions, result }: GateContext): StageResult {
+  if (isDraft) {
     // Issue 3105 AC15 (ADR 0288): a posted findings_present verdict at the current head with an open act list goes to the fixer, not to another round.
     if (headActList && !bodyOnlyList && actBlockers.length === 0) {
       pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK]);
@@ -1716,7 +1693,12 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
         reason: `The PR is still draft and the current head carries a posted \`draft_gate\` \`findings_present\` verdict with ${actList.openActCount} open act item(s) and no round-cap blocker, so the fixer runs before any further round or base integration.`,
       });
     }
+  }
+  return null;
+}
 
+function draftDeferredCleanStage({ isDraft, input, deferredClean, draftReady, actList, draftReviewForbidden, allowedNextActions, forbiddenActions, result }: GateContext): StageResult {
+  if (isDraft) {
     if (deferredClean && !draftReady) {
       pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
       pushUnique(forbiddenActions, [DRAFT_GATE, ...draftReviewForbidden]);
@@ -1725,14 +1707,16 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
         loopDisposition: DISPOSITION.BLOCKED,
         gateBoundary: PR_CHECKPOINT.BLOCKED,
         nextAction: PR_CHECKPOINT_ACTION.REPORT_BLOCKED,
-        ...remedyOrOperator(input, (r, n) => ({
-          command: `node <dev-loops-package-root>/cli/index.mjs gate upsert-verdict --repo ${r} --pr ${n} --gate draft_gate --verdict clean --head-sha ${actList.headSha} --findings-ledger '<draft_gate ledger of this round>' --findings-summary '<text>' --next-action "mark ready for review"${actList.operatorClosed === true ? " --operator-focus-file '<operator focus file>'" : ""} --execution-mode fanout_fanin`,
-          summary: "Post the clean draft_gate verdict for the round whose every open act item the operator deferred or rejected, or the coordinator declined (GATE-EXEC-OPERATOR-FOCUS, GATE-EXEC-THREAD-DISPOSITION); once it exists, the ready flip is legal.",
-        })),
+        ...gateRemedy(input, "postDeferredDraft", { headSha: actList.headSha, operatorClosed: actList.operatorClosed === true }),
         reason: `The PR is still draft and every open \`draft_gate\` act item of the current head is closed, by an operator decision to defer or reject it (GATE-EXEC-OPERATOR-FOCUS) or by a coordinator decline reply that resolved its gate thread (GATE-EXEC-THREAD-DISPOSITION). Post the clean draft_gate verdict through upsert-checkpoint-verdict.mjs${actList.operatorClosed === true ? " --operator-focus-file" : ""}; no further draft_gate round or fixer runs for it.`,
       });
     }
+  }
+  return null;
+}
 
+function draftRoundStopStage({ isDraft, input, bodyOnlyRetire, actBlockers, bodyOnlyList, draftReady, actList, floorStopReason, draftReviewForbidden, allowedNextActions, forbiddenActions, result }: GateContext): StageResult {
+  if (isDraft) {
     // Report blocked, never route to run_draft_gate, for: a round past the ceiling (the context writer refuses it), a security-floor blocker, and an all-PR-body act list (ADR 0332).
     if (((input.draftRoundRefused === true && !bodyOnlyRetire) || actBlockers.length > 0 || bodyOnlyList) && !draftReady) {
       const recovery = actBlockers.length || bodyOnlyList ? null : roundRefusalReason(input, "draft_gate", input.draftFocusSpent, input.draftRefusedItems, refusedRoundGrant(input));
@@ -1743,10 +1727,9 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
         loopDisposition: DISPOSITION.BLOCKED,
         gateBoundary: PR_CHECKPOINT.BLOCKED,
         nextAction: PR_CHECKPOINT_ACTION.REPORT_BLOCKED,
-        ...(actBlockers.length > 0 ? { blockedOn: BLOCKED_ON.OPERATOR_DECISION } : bodyOnlyList ? remedyOrOperator(input, (r, n) => ({
-          command: `node <dev-loops-package-root>/cli/index.mjs gate upsert-verdict --repo ${r} --pr ${n} --gate draft_gate --verdict clean --head-sha ${actList.headSha} --findings-ledger '<draft_gate ledger of the act list round>' --findings-summary '<text>' --next-action "mark ready for review" --execution-mode fanout_fanin --converged-json '<path to a file holding { fixerCommit${actList.carriedToHead ? ` (${actList.headSha})` : ""}, actList, bodyOnly: true }>'`,
-          summary: "Edit the PR body through scripts/github/edit-pr.mjs, then post the body-only converged draft_gate verdict (ADR 0271, ADR 0332); that verdict is the proof for ready-for-review and the ADR waiver.",
-        })) : { blockedOn: BLOCKED_ON.OPERATOR_DECISION }),
+        ...(actBlockers.length > 0 ? { blockedOn: BLOCKED_ON.OPERATOR_DECISION }
+          : bodyOnlyList ? gateRemedy(input, "postBodyOnly", { headSha: actList.headSha, carried: Boolean(actList.carriedToHead) })
+          : { blockedOn: BLOCKED_ON.OPERATOR_DECISION }),
         recovery,
         reason: actBlockers.length > 0
           ? `The PR is still draft and ${floorStopReason("draft_gate")}`
@@ -1755,7 +1738,12 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
             : recovery,
       });
     }
+  }
+  return null;
+}
 
+function draftRoundStage({ isDraft, draftReady, draftReviewForbidden, lifecycleState, loopDisposition, draftGateRequireCi, allowedNextActions, forbiddenActions, result }: GateContext): StageResult {
+  if (isDraft) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE]);
     if (draftReady) {
       pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW]);
@@ -1774,7 +1762,10 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
           : "The PR is still draft, and this repo does not require CI before `draft_gate`, so the draft gate is the next legal boundary before `node <dev-loops-package-root>/cli/index.mjs pr ready-for-review`."),
     });
   }
+  return null;
+}
 
+function invalidatedDraftStage({ input, prDraft, invalidated, allowedNextActions, forbiddenActions, result }: GateContext): StageResult {
   // A ready PR has no legal draft round, so an invalidated draft_gate verdict goes back to draft first. The list holds only a verdict at the current head, or one carried or converged to it.
   if (!prDraft && invalidated.includes("draft_gate")) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
@@ -1784,14 +1775,15 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
       loopDisposition: DISPOSITION.BLOCKED,
       gateBoundary: PR_CHECKPOINT.BLOCKED,
       nextAction: PR_CHECKPOINT_ACTION.REPORT_BLOCKED,
-      ...remedyOrOperator(input, (repo, pr) => ({
-        command: `node <dev-loops-package-root>/cli/index.mjs pr convert-to-draft --repo ${repo} --pr ${pr}`,
-        summary: "Convert the PR to draft, then run the full draft_gate round.",
-      })),
+      ...gateRemedy(input, "convertToDraft", {}),
       reason: "The PR carries the `gate:full` label, so the merge check refuses its inline `draft_gate` verdict. A ready PR has no legal draft round: convert it to draft and run the full `draft_gate`.",
     });
   }
+  return null;
+}
 
+/** What the posted pre_approval_gate round of a ready PR leaves open. */
+function preApprovalRoundFacts({ input, prDraft, invalidated, actList, actListHeadBound, actListVerdict, preApprovalGate, nonDeferredGateThreads, bodyOnlyRetire }: BaseFacts & ReturnType<typeof roundFacts>) {
   // GATE-EXEC-THREAD-DISPOSITION: a ready PR whose posted pre_approval_gate round at the current head has every open act item closed by a coordinator decline reply
   // takes the clean post, as the draft_gate route does; the detector supplies the list only for a ready PR (`gate: "pre_approval_gate"`).
   // `bodyOnlyRetire` takes the gate round instead: the round's ledger predates the edited PR body.
@@ -1804,6 +1796,10 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
     && Number.isInteger(actList.openActCount) && actList.openActCount > 0
     && preApprovalGate.currentHead && preApprovalGate.contractComplete && !preApprovalGate.currentHeadClean
     && actListVerdict(preApprovalGate.verdict);
+  return { preApprovalDeferredClean, preApprovalActList };
+}
+
+function preApprovalBlockerStage({ preApprovalActList, actList, floorStopReason, allowedNextActions, forbiddenActions, result }: GateContext): StageResult {
   if (preApprovalActList && actList.blockers?.length > 0) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
     pushUnique(forbiddenActions, POST_DRAFT_FORBIDDEN);
@@ -1816,7 +1812,10 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
       reason: `The PR is ready for review and ${floorStopReason("pre_approval_gate")}`,
     });
   }
+  return null;
+}
 
+function preApprovalFixerStage({ preApprovalActList, actList, actListRemedy, effectiveLifecycleState, allowedNextActions, forbiddenActions, result }: GateContext): StageResult {
   if (preApprovalActList && !actList.bodyOnly) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK]);
     pushUnique(forbiddenActions, POST_DRAFT_FORBIDDEN);
@@ -1829,7 +1828,10 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
       reason: `The current pre_approval_gate review has ${actList.openActCount} open act item(s). Run the fixer before another review.`,
     });
   }
+  return null;
+}
 
+function preApprovalDeferredCleanStage({ preApprovalDeferredClean, input, actList, allowedNextActions, forbiddenActions, result }: GateContext): StageResult {
   if (preApprovalDeferredClean) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
     pushUnique(forbiddenActions, POST_DRAFT_FORBIDDEN);
@@ -1838,19 +1840,31 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
       loopDisposition: DISPOSITION.BLOCKED,
       gateBoundary: PR_CHECKPOINT.BLOCKED,
       nextAction: PR_CHECKPOINT_ACTION.REPORT_BLOCKED,
-      ...remedyOrOperator(input, (r, n) => ({
-        command: `node <dev-loops-package-root>/cli/index.mjs gate upsert-verdict --repo ${r} --pr ${n} --gate pre_approval_gate --verdict clean --head-sha ${actList.headSha} --findings-ledger '<pre_approval_gate ledger of this round>' --findings-summary '<text>' --next-action "await final human approval"${actList.operatorClosed === true ? " --operator-focus-file '<operator focus file>'" : ""} --execution-mode fanout_fanin`,
-        summary: "Post the clean pre_approval_gate verdict for the round whose every open act item the operator deferred or rejected, or the coordinator declined (GATE-EXEC-OPERATOR-FOCUS, GATE-EXEC-THREAD-DISPOSITION).",
-      })),
+      ...gateRemedy(input, "postDeferredPreApproval", { headSha: actList.headSha, operatorClosed: actList.operatorClosed === true }),
       reason: `The PR is ready for review and every open \`pre_approval_gate\` act item of the current head is closed, by an operator decision to defer or reject it or by a coordinator decline reply that resolved its gate thread. Post the clean pre_approval_gate verdict through upsert-checkpoint-verdict.mjs${actList.operatorClosed === true ? " --operator-focus-file" : ""}; no further pre_approval_gate round runs for it.`,
     });
   }
+  return null;
+}
 
+/** Which open review threads are left, and whether the operator or a gate round closes all of them. */
+function threadFacts({ input, unresolvedThreadCount, currentHeadSha, invalidated, actList, actListHeadBound, effectiveLifecycleState }: BaseFacts & ReturnType<typeof roundFacts>) {
   // A ready PR whose current-head pre_approval_gate marker is clean and whose every open thread is gate-authored goes to the same-head clean repost first: it closes the defer, reject, evidence-only and pr_body threads.
   const gateThreadsOnly = Number.isInteger(input.unresolvedGateThreadCount) && input.unresolvedGateThreadCount! > 0 // `!`: isInteger proved it
     && input.unresolvedGateThreadCount === unresolvedThreadCount;
   // Marker cleanness without the gate:full invalidation: the close-only repost posts no verdict, and the full round follows once the threads are closed.
   const preApprovalMarkerClean = toGateStatus(input.preApprovalGate, input.preApprovalGateMarker, currentHeadSha).currentHeadClean;
+  // GATE-EXEC-THREAD-DISPOSITION: every open thread is a judge-act gate thread from an earlier round with a PR commit after it (a base merge alone does not count), so a fix pass or a rebase already ran; the fixed-act close needs a newer round's ledger, so the round itself is next.
+  // GATE-EXEC-OPERATOR-FOCUS: the poster found every open thread to be a gate thread of an operator-deferred or operator-rejected fingerprint, which the clean post resolves.
+  // A gate:full invalidation withholds the clean post, so the all-closed act list admits the full round while its gate threads are still open.
+  const operatorClosedOnly = input.operatorClosedGateThreadsOnly === true
+    || (invalidated.includes("pre_approval_gate") && actList?.deferredAll === true && actListHeadBound && gateThreadsOnly && input.unresolvedUndeferredGateThreadCount === 0);
+  // Operator-closed threads in this state take the READY_TO_REREQUEST_REVIEW checks (CI hold, Copilot re-request) below before the round is admitted. This is the stated exception to COPILOT-STATE-REPLY-BEFORE-REREQUEST: the clean post resolves these threads (GATE-EXEC-OPERATOR-FOCUS).
+  const operatorClosedReplyResolve = effectiveLifecycleState === STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE && operatorClosedOnly;
+  return { gateThreadsOnly, preApprovalMarkerClean, operatorClosedOnly, operatorClosedReplyResolve };
+}
+
+function closeOnlyRepostStage({ input, prDraft, preApprovalMarkerClean, gateThreadsOnly, effectiveLifecycleState, currentHeadSha, allowedNextActions, forbiddenActions, result }: GateContext): StageResult {
   if (!prDraft && preApprovalMarkerClean && gateThreadsOnly) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS, PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
     pushUnique(forbiddenActions, POST_DRAFT_FORBIDDEN);
@@ -1859,12 +1873,15 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
       loopDisposition: DISPOSITION.UNRESOLVED_FEEDBACK,
       gateBoundary: PR_CHECKPOINT.FEEDBACK_RESOLUTION,
       nextAction: PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS,
-      ...remedyOrOperator(input, (r, n) => sameHeadCloseRemedy(r, n, "pre_approval_gate", currentHeadSha)),
+      ...gateRemedy(input, "closeGateThreads", { gate: "pre_approval_gate", headSha: currentHeadSha }),
       reason: "The PR is ready for review and this head's pre_approval_gate verdict is clean, but every open review thread is gate-authored. The same-head clean gate verdict repost closes the threads the judge deferred or rejected, and those with an evidence-only or applied pr_body remedy. When the repost closes no thread (a judge-rejected high, an unjudged or ambiguous thread, or a repeated dispositionFailures entry), report blocked for an operator decision. A judge act thread with a code remedy that the repost leaves open goes to the fixer in a threads order.",
     });
   }
+  return null;
+}
 
-  // Required-CI hold shared by the pre-approval branches: failing or credibly-green CI blocks, pending or missing CI waits, anything else (or CI not required) falls through.
+// Required-CI hold shared by the pre-approval branches: failing or credibly-green CI blocks, pending or missing CI waits, anything else (or CI not required) falls through.
+function requiredCiHold({ input, preApprovalRequireCi, ciStatus, allowedNextActions, forbiddenActions, result }: BaseFacts) {
   function ciHold({ blockedReason, waitReason, remedy = {}, forbidden = POST_DRAFT_FORBIDDEN }: { blockedReason: string; waitReason: string; remedy?: Remedy; forbidden?: readonly string[] }) {
     if (!preApprovalRequireCi) {
       return null;
@@ -1895,7 +1912,10 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
     }
     return null;
   }
+  return { ciHold };
+}
 
+function noFeedbackStage({ input, effectiveLifecycleState, reviewMode, ciStatus, ciHold, preApprovalGate, loopDisposition, copilotReviewDisabled, allowedNextActions, forbiddenActions, result }: GateContext): StageResult {
   if (effectiveLifecycleState === STATE.PR_READY_NO_FEEDBACK) {
     if (reviewMode === "internal_only") {
       // Explicitly internal-only PR: skip the external Copilot review cycle
@@ -1947,7 +1967,10 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
       reason: "The PR is ready for review but the post-draft external review cycle has not started yet; request Copilot review before any `pre_approval_gate` entry.",
     });
   }
+  return null;
+}
 
+function waitingStage({ effectiveLifecycleState, loopDisposition, allowedNextActions, forbiddenActions, result }: GateContext): StageResult {
   if (effectiveLifecycleState === STATE.WAITING_FOR_COPILOT_REVIEW || effectiveLifecycleState === STATE.WAITING_FOR_CI) {
     const waitAction = effectiveLifecycleState === STATE.WAITING_FOR_CI
       ? PR_CHECKPOINT_ACTION.WAIT_FOR_CI
@@ -1965,12 +1988,10 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
         : "The post-draft review cycle is still pending on Copilot review, so `pre_approval_gate` remains illegal until the current-head review cycle settles.",
     });
   }
+  return null;
+}
 
-  // GATE-EXEC-THREAD-DISPOSITION: every open thread is a judge-act gate thread from an earlier round with a PR commit after it (a base merge alone does not count), so a fix pass or a rebase already ran; the fixed-act close needs a newer round's ledger, so the round itself is next.
-  // GATE-EXEC-OPERATOR-FOCUS: the poster found every open thread to be a gate thread of an operator-deferred or operator-rejected fingerprint, which the clean post resolves.
-  // A gate:full invalidation withholds the clean post, so the all-closed act list admits the full round while its gate threads are still open.
-  const operatorClosedOnly = input.operatorClosedGateThreadsOnly === true
-    || (invalidated.includes("pre_approval_gate") && actList?.deferredAll === true && actListHeadBound && gateThreadsOnly && input.unresolvedUndeferredGateThreadCount === 0);
+function closedThreadRoundStage({ input, effectiveLifecycleState, operatorClosedOnly, loopDisposition, allowedNextActions, forbiddenActions, result }: GateContext): StageResult {
   if (effectiveLifecycleState === STATE.UNRESOLVED_FEEDBACK_PRESENT && (input.staleGateRoundThreadsOnly === true || operatorClosedOnly)) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE]);
     pushUnique(forbiddenActions, PRE_APPROVAL_WINDOW_FORBIDDEN);
@@ -1984,7 +2005,10 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
         : "Every open thread is a gate-authored thread of a finding that the operator focus file defers or rejects, so the gate round itself is next: the clean post replies to and resolves each of those threads.",
     });
   }
+  return null;
+}
 
+function unresolvedFeedbackStage({ effectiveLifecycleState, loopDisposition, allowedNextActions, forbiddenActions, result }: GateContext): StageResult {
   if (effectiveLifecycleState === STATE.UNRESOLVED_FEEDBACK_PRESENT) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK]);
     pushUnique(forbiddenActions, POST_DRAFT_FORBIDDEN);
@@ -1996,10 +2020,10 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
       reason: "Actionable unresolved feedback exists, so follow-up work must stay in the review/fix cycle and cannot enter `pre_approval_gate` yet.",
     });
   }
+  return null;
+}
 
-  // Operator-closed threads in this state take the READY_TO_REREQUEST_REVIEW checks (CI hold, Copilot re-request) below before the round is admitted. This is the stated exception to COPILOT-STATE-REPLY-BEFORE-REREQUEST: the clean post resolves these threads (GATE-EXEC-OPERATOR-FOCUS).
-  const operatorClosedReplyResolve = effectiveLifecycleState === STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE && operatorClosedOnly;
-
+function replyResolveStage({ effectiveLifecycleState, operatorClosedReplyResolve, loopDisposition, allowedNextActions, forbiddenActions, result }: GateContext): StageResult {
   if (effectiveLifecycleState === STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE && !operatorClosedReplyResolve) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS]);
     pushUnique(forbiddenActions, POST_DRAFT_FORBIDDEN);
@@ -2011,7 +2035,14 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
       reason: "Fixes were applied, but unresolved threads still need reply/resolve handling before another gate boundary is legal.",
     });
   }
+  return null;
+}
 
+function settledReviewStage({
+  input, effectiveLifecycleState, operatorClosedReplyResolve, ciStatus, ciHold, roundCapReached, roundCapNewCycleRequired,
+  copilotReviewRoundCount, maxCopilotRounds, preApprovalRequireCi, sameHeadCleanConverged, postConvergenceReviewSuppressed,
+  reviewMode, loopDisposition, preApprovalGate, allowedNextActions, forbiddenActions, result,
+}: GateContext): StageResult {
   if (effectiveLifecycleState === STATE.READY_TO_REREQUEST_REVIEW || operatorClosedReplyResolve) {
     const windowCiHold = ciHold({
       blockedReason: ciStatus === "crediblyGreen"
@@ -2094,7 +2125,13 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
       gateEvidenceNote: roundCapReached ? roundExhaustionGateEvidenceNote : null,
     });
   }
+  return null;
+}
 
+function roundCapFallbackStage({
+  input, effectiveLifecycleState, unresolvedThreadCount, ciStatus, ciHold, copilotReviewRoundCount, maxCopilotRounds,
+  currentHeadSha, preApprovalGate, loopDisposition, preApprovalRequireCi, allowedNextActions, forbiddenActions, result,
+}: GateContext): StageResult {
   // Round-cap clean fallback: the Copilot review round cap is
   // exhausted and the current head is clean (zero unresolved threads + green CI)
   // — including a POST-CAP head Copilot has not (and will not) re-review, since
@@ -2151,7 +2188,14 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
         : buildRoundExhaustionGateEvidenceNote({ copilotReviewRoundCount, maxCopilotRounds, ciStatus, preApprovalRequireCi }),
     });
   }
+  return null;
+}
 
+function roundCapReachedStage({
+  input, effectiveLifecycleState, roundCapReached, ciStatus, preApprovalRequireCi, currentHeadSha, unresolvedThreadCount,
+  preApprovalGate, operatorClosedOnly, copilotConvergenceOk, loopDisposition, copilotReviewRoundCount, maxCopilotRounds,
+  allowedNextActions, forbiddenActions, result,
+}: GateContext): StageResult {
   // Defensive gate-entry re-check for ROUND_CAP_REACHED: the compound
   // "unresolved threads OR non-clean CI" state that copilot-loop-state.mts
   // emits has no dedicated boundary of its own, so without this branch the
@@ -2267,7 +2311,10 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
       });
     }
   }
+  return null;
+}
 
+function lowSignalStage({ input, effectiveLifecycleState, ciStatus, ciHold, preApprovalGate, allowedNextActions, forbiddenActions, result }: GateContext): StageResult {
   if (effectiveLifecycleState === STATE.LOW_SIGNAL_CONVERGED) {
     const lowSignalCiHold = ciHold({
       blockedReason: ciStatus === "crediblyGreen"
@@ -2300,7 +2347,65 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
       reason: "Low-signal heuristic indicates convergence (diminishing-returns signal detected), routing to pre_approval_gate instead of re-requesting Copilot.",
     });
   }
+  return null;
+}
 
+/** Every fact a stage reads; each group builds on the ones before it. */
+function gateContext(input: ReadFacts) {
+  const base = baseFacts(input);
+  const round = { ...base, ...roundFacts(base) };
+  return { ...round, ...blockerFacts(round), ...preApprovalRoundFacts(round), ...threadFacts(round), ...requiredCiHold(round) };
+}
+
+type GateContext = ReturnType<typeof gateContext>;
+type StageResult = GateResult | null;
+
+/** The stages of the gate decision. They run in this order, and the first result wins. */
+const GATE_STAGES: readonly ((context: GateContext) => StageResult)[] = Object.freeze([
+  doneStage,
+  capBrakeStage,
+  blockedLifecycleStage,
+  mergeabilityUnknownStage,
+  mergeConflictStage,
+  uiE2eStage,
+  designerReviewStage,
+  // The draft stages; draftRoundStage takes every draft that reaches it.
+  draftRefinementStage,
+  draftGateThreadStage,
+  draftCiStage,
+  draftLowOnlyStage,
+  draftFixerStage,
+  draftDeferredCleanStage,
+  draftRoundStopStage,
+  draftRoundStage,
+  // The ready PR.
+  invalidatedDraftStage,
+  preApprovalBlockerStage,
+  preApprovalFixerStage,
+  preApprovalDeferredCleanStage,
+  closeOnlyRepostStage,
+  noFeedbackStage,
+  waitingStage,
+  closedThreadRoundStage,
+  unresolvedFeedbackStage,
+  replyResolveStage,
+  settledReviewStage,
+  roundCapFallbackStage,
+  roundCapReachedStage,
+  lowSignalStage,
+]);
+
+function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
+  const context = gateContext(input);
+  for (const stage of GATE_STAGES) {
+    const result = stage(context);
+    if (result) return result;
+  }
+  return unmappedStage(context);
+}
+
+/** The last stage: no earlier stage took the input. */
+function unmappedStage({ input, effectiveLifecycleState, loopDisposition, allowedNextActions, forbiddenActions, result }: GateContext): GateResult {
   pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
   pushUnique(forbiddenActions, STOPPED_FORBIDDEN);
   return result({
