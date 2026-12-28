@@ -77,7 +77,7 @@ test("viewPr: a field without a gh-wire reader is read by gh, also beside a know
 });
 
 // Wiring: this command's parser + viewPr operation compose through the shared
-// runReadCommandCli shell to produce the `.pr.*` result shape. The generic shell
+// runCommandCli shell to produce the `.pr.*` result shape. The generic shell
 // matrix (--silent, invalid-filter refusal, parse-vs-runtime errors) is covered
 // once in test/lib/run-read-command-cli.test.mjs (#2037).
 test("runCli: parser + viewPr wire through the shared shell (--jq extracts mergeStateStatus)", async () => {

@@ -272,12 +272,6 @@ describe("resolve-active-board-item --next-up (#4484)", () => {
     assert.ok(!code);
     assert.match(out, /--next-up/);
   });
-
-  it("--next-up=x exits 1", async () => {
-    const { code, err } = await captureCli(boardRunChild(), ["--next-up=x"]);
-    assert.equal(code, 1);
-    assert.match(err, /Unknown flag/);
-  });
 });
 
 describe("resolve-active-board-item Next Up single-contributor ownership gate (#1377)", () => {

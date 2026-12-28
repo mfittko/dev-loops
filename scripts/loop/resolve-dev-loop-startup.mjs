@@ -69,7 +69,7 @@ import {
 } from "@dev-loops/core/loop/refinement-grill-state";
 import { LOGICAL_COLUMN, loadBoardConfig, loadStateColumnMap, syncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
 import { enqueueBoardItem } from "../github/create-pr.mjs";
-import { main as reconcileQueue } from "../projects/reconcile-queue.mts";
+import { main as reconcileQueue } from "../lib/reconcile-queue.mts";
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 

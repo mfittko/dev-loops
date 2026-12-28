@@ -326,7 +326,7 @@ export function unitBudgetBasis(artifact, angles, diffBlocks, rules = null) {
 }
 
 const FLAG_OPTIONS = {
-  help: { type: "boolean", short: "h" },
+  help: { type: "boolean", short: "h", inline: "refuse" },
   repo: { type: "string" },
   pr: { type: "string" },
   gate: { type: "string" },
@@ -349,6 +349,11 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   // Lenient read first: a strict-parse refusal must still remove the stale keyed emit plan, so the strict parse runs after that removal.
   const lenientParsed = parseArgs({ args: argv, options: FLAG_OPTIONS, allowPositionals: true, strict: false, tokens: true });
   const lenient = lenientParsed.values;
+  // A grouped -hs passes the literal check above; print the usage before any filesystem step.
+  if (lenient.help === true) {
+    process.stdout.write(`${USAGE}\n`);
+    return 0;
+  }
   const optionTokens = lenientParsed.tokens.filter((token) => token.kind === "option");
   // A flag-like next token is not a value: it maps to "" so the empty-value refusals fire before any filesystem step.
   const flagValue = (name) => (lenient[name] === undefined ? null : typeof lenient[name] === "string" && !lenient[name].startsWith("-") ? lenient[name] : "");
