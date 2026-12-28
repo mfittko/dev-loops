@@ -68,7 +68,7 @@ export function toReviewFact(r: any) {
  * draft never shadows an earlier submitted APPROVED review from the same login.
  */
 export function projectSubmittedReviewFacts(apiReviews: unknown) {
-  return (Array.isArray(apiReviews) ? apiReviews : []).filter((r) =>SUBMITTED_REVIEW_STATES.has(r?.state)).map(toReviewFact);
+  return (Array.isArray(apiReviews) ? apiReviews : []).filter((r) => SUBMITTED_REVIEW_STATES.has(r?.state)).map(toReviewFact);
 }
 
 export const MERGE_CLASS = Object.freeze({ DRAIN: "drain", ESCALATED: "escalated" });
@@ -229,7 +229,7 @@ export const COPILOT_ABSENT_REVIEW_DISPOSITION = Object.freeze({
   COPILOT_GATE_DISABLED: "copilot_gate_disabled",
   COPILOT_UNAVAILABLE: "copilot_unavailable",
 });
-const SANCTIONED_ABSENT_REVIEW_DISPOSITIONS = new Set(Object.values(COPILOT_ABSENT_REVIEW_DISPOSITION));
+const SANCTIONED_ABSENT_REVIEW_DISPOSITIONS = new Set<string | undefined>(Object.values(COPILOT_ABSENT_REVIEW_DISPOSITION));
 
 /**
  * Shared Copilot-convergence evaluation for pre-approval entry and merge.
@@ -272,7 +272,7 @@ const SANCTIONED_ABSENT_REVIEW_DISPOSITIONS = new Set(Object.values(COPILOT_ABSE
 export function evaluateCopilotConvergence({ currentHeadSha = null, reviews = [], absentReviewDisposition = null }: {
   currentHeadSha?: string | null;
   reviews?: any[];
-  absentReviewDisposition?: { kind?: any; headSha?: string } | null;
+  absentReviewDisposition?: { kind?: string; headSha?: string } | null;
 } = {}): CopilotConvergence {
   const head = typeof currentHeadSha === "string" ? currentHeadSha.trim() : "";
   // Head unknown: no current-head review can be pinned. Fail closed (matches
@@ -335,7 +335,8 @@ export function evaluateCopilotConvergence({ currentHeadSha = null, reviews = []
     const absent = COPILOT_CONVERGENCE_STATE.NO_CURRENT_HEAD_REVIEW;
     const kind = absentReviewDisposition?.kind;
     if (SANCTIONED_ABSENT_REVIEW_DISPOSITIONS.has(kind) && absentReviewDisposition?.headSha === head) {
-      return { ok: true, state: absent, disposition: kind, reason: null };
+      // The set holds strings only, so `kind` is one here.
+      return { ok: true, state: absent, disposition: kind!, reason: null };
     }
     return {
       ok: false,
@@ -359,14 +360,14 @@ export function evaluateCopilotConvergence({ currentHeadSha = null, reviews = []
 // Disposition blocking precedence, most-blocking first. Used to fold an
 // equal-timestamp same-head tie toward the most-blocking disposition so a tied
 // 🟡/unrecognized is never silently dropped by a co-timestamped 🟢/🔵.
-const COPILOT_DISPOSITION_BLOCKING_ORDER = [
+const COPILOT_DISPOSITION_BLOCKING_ORDER: readonly (string | null)[] = [
   COPILOT_DISPOSITION.CHANGES_RECOMMENDED,
   COPILOT_DISPOSITION.UNRECOGNIZED,
   COPILOT_DISPOSITION.NEEDS_CLOSER_LOOK,
   COPILOT_DISPOSITION.CLEAN,
   COPILOT_DISPOSITION.NONE,
 ];
-function moreBlockingDisposition(a: any, b: any) {
+function moreBlockingDisposition(a: string | null, b: string | null) {
   const ia = COPILOT_DISPOSITION_BLOCKING_ORDER.indexOf(a);
   const ib = COPILOT_DISPOSITION_BLOCKING_ORDER.indexOf(b);
   // A value absent from the order (defensive) sorts last.
@@ -498,12 +499,12 @@ export function evaluateMergePreconditions({
   comments?: any[];
   standingAuthorized?: boolean;
   stableRelease?: boolean;
-  copilotAbsentReviewDisposition?: { kind?: any; headSha?: string } | null;
+  copilotAbsentReviewDisposition?: { kind?: string; headSha?: string } | null;
   copilotBodyDisposition?: { headSha?: string; reviewId?: unknown } | null;
   copilotLaterReviewRefusal?: string | null;
-  retrospective?: { pendingRetrospectives?: any[]; recordedState?: string } | null;
+  retrospective?: { pendingRetrospectives?: { pr?: unknown; mergeCommit?: unknown; reason?: string }[]; recordedState?: string } | null;
 } = {}) {
-  const failures: { precondition: string; reason: any }[] = [];
+  const failures: { precondition: string; reason: string | null }[] = [];
 
   if (retrospective !== null) {
     const pending = retrospective?.pendingRetrospectives;
@@ -608,9 +609,12 @@ export function evaluateMergePreconditions({
   };
 }
 
-function describeApproval({ verdict, headSha, patchId = null, sizeClass }: { verdict: any; headSha: string; patchId?: string | null; sizeClass?: string | null }) {
-  const viaPath: Record<string, string> ={ standing_authorization: "standing_authorization", approved_review: "human_review", comment_marker: "comment_marker" };
-  const approvalPath = viaPath[verdict.approvalVia] ?? "comment_marker";
+type MergeVerdict = ReturnType<typeof evaluateMergePreconditions>;
+
+function describeApproval({ verdict, headSha, patchId = null, sizeClass }: { verdict: MergeVerdict; headSha: string; patchId?: string | null; sizeClass?: string | null }) {
+  const viaPath: Record<string, string> = { standing_authorization: "standing_authorization", approved_review: "human_review", comment_marker: "comment_marker" };
+  // A null `approvalVia` finds no key and takes the default.
+  const approvalPath = viaPath[verdict.approvalVia as string] ?? "comment_marker";
   return {
     mergeClass: verdict.mergeClass,
     approvalPath,
@@ -623,8 +627,8 @@ export function projectMergeApproval({
   verdict, askApproval, currentHeadSha, currentPatchId, evidence, evidenceHeadMismatch,
   stableRelease, unresolvedChangesRequestedCount, humanMergeOnly,
 }: {
-  // The verdict and the facts come from evaluateMergePreconditions and parsed gh output.
-  verdict: any;
+  // The verdict comes from evaluateMergePreconditions; `evidence` is parsed gh output.
+  verdict: MergeVerdict;
   askApproval: { codexRecovery?: string | null; refusals: string[] };
   currentHeadSha: string;
   currentPatchId?: string | null;
@@ -645,11 +649,11 @@ export function projectMergeApproval({
       ? { sizeClass: null, ...(stableRelease === true ? {} : { mergeClass: null, approvalPath: null, approveMergeLine: null }) }
       : {}),
   };
-  const reportCodexRecovery = askApproval.codexRecovery && verdict.failures.some(({ precondition, reason }: { precondition: string; reason: string }) =>
+  const reportCodexRecovery = askApproval.codexRecovery && verdict.failures.some(({ precondition, reason }) =>
     precondition === "merge_approval"
     || (precondition === "size_budget_human_approval" && unresolvedChangesRequestedCount === 0)
-    // The `&&` above checked codexRecovery.
-    || (precondition === "gate_evidence" && reason.includes(askApproval.codexRecovery!)));
+    // The `&&` above checked codexRecovery. A gate_evidence reason is always a string.
+    || (precondition === "gate_evidence" && reason!.includes(askApproval.codexRecovery!)));
   const codexApproval = reportCodexRecovery
     // reportCodexRecovery is truthy only with a codexRecovery text.
     ? consolidateSignedApprovalRecovery(verdict.failures, askApproval.codexRecovery!, askApproval.refusals)
@@ -660,7 +664,7 @@ export function projectMergeApproval({
     ? `If no recorded standing authorization applies, follow the fresh approval procedure. ${codexApproval.recovery}`
     : codexApproval.recovery;
   const preconditionFailures = codexApproval?.failures ?? verdict.failures;
-  const failures = preconditionFailures.map((f: any) => ({
+  const failures = preconditionFailures.map((f) => ({
     ...f,
     ...(askApproval.codexRecovery && (f.precondition === "merge_approval" || f.precondition === "size_budget_human_approval")
       ? { reason: f.precondition === "merge_approval" ? (eligibleDrain ? "The drain needs recorded standing authorization or fresh approval." : "The merge requires fresh approval.") : signedSizeApprovalBlocker(unresolvedChangesRequestedCount as number) } // a missing count compares false, the approval text
@@ -675,12 +679,13 @@ export function projectMergeApproval({
   return { approval, failures };
 }
 
-function consolidateSignedApprovalRecovery(failures: any[], recovery: string, refusals: string[]) {
+function consolidateSignedApprovalRecovery(failures: MergeVerdict["failures"], recovery: string, refusals: string[]) {
   const details = [...new Set([recovery, ...refusals])];
   return {
     recovery: details.join(" "),
     failures: failures.map((failure) => failure.precondition === "gate_evidence"
-      ? { ...failure, reason: details.reduce((reason, detail) => reason.replaceAll(` ${detail}`, ""), failure.reason) }
+      // A gate_evidence reason is always a string.
+      ? { ...failure, reason: details.reduce((reason, detail) => reason.replaceAll(` ${detail}`, ""), failure.reason!) }
       : failure),
   };
 }

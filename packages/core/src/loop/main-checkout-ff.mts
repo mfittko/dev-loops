@@ -37,12 +37,12 @@ export const MAIN_CHECKOUT_FF_MERGE_TIMEOUT_MS = 60_000;
 /** Stable diagnostic kind for a main checkout proven not to be on `main`. */
 export const MAIN_CHECKOUT_NOT_ON_MAIN_KIND = "main_checkout_not_on_main";
 
+type RunStep = (command: string) => Promise<{ ok: boolean; stdout?: string; reason?: string }>;
+
 /**
  * POSIX single-quote a path so spaces/shell metacharacters in a consumer's checkout
  * path cannot break or inject into the shell string.
  */
-type RunStep = (command: string) => Promise<{ ok: boolean; stdout?: string; reason?: string }>;
-
 function shellQuotePath(value: unknown) {
   return `'${String(value).replace(/'/g, "'\\''")}'`;
 }

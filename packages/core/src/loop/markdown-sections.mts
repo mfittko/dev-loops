@@ -39,6 +39,8 @@ export function extractSection(body: unknown, headingText: string): string | nul
   return body.slice(start, end).trim();
 }
 
+type Fence = { char: string; len: number } | null;
+
 /**
  * Fenced-code-span tracker. Given the previous fence state and the current
  * line, returns { fence, insideFence } where:
@@ -51,8 +53,6 @@ export function extractSection(body: unknown, headingText: string): string | nul
  * truth for the fence readers in this module and in
  * issue-refinement-artifact.mts, so their anti-spoof layers cannot drift.
  */
-type Fence = { char: string; len: number } | null;
-
 export function stepFence(fence: Fence, line: string): { fence: Fence; insideFence: boolean } {
   const openMatch = /^\s*(`{3,}|~{3,})/u.exec(line);
   if (openMatch) {

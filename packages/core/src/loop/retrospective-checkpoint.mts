@@ -220,8 +220,9 @@ export function resolveCheckpointStateFromArtifact(artifact: any, { hasNewerMerg
  * @param {object} input.proposedRouting - The routed result that resolveAuthoritativeStartupResumeBundle passes in before it builds the bundle
  * @returns {object} The original or replacement routing result
  */
-export function evaluateRetrospectiveGate({ checkpointState, proposedRouting }: { checkpointState?: unknown; proposedRouting?: any } = {}): any {
+export function evaluateRetrospectiveGate<T extends { routeKind?: string; waitSemantics?: string; issueAssignmentSeam?: string }>({ checkpointState, proposedRouting }: { checkpointState?: unknown; proposedRouting?: T } = {}): T {
   if (!proposedRouting || typeof proposedRouting !== "object") {
+    // The two reconcile results below have the route-result shape of the caller.
     return {
       publicEntrypoint: "dev-loop",
       routeKind: "needs_reconcile",
@@ -233,7 +234,7 @@ export function evaluateRetrospectiveGate({ checkpointState, proposedRouting }: 
       issueAssignmentSeam: "not_applicable",
       nextAction: "Reconcile the retrospective checkpoint state before routing.",
       reason: "Missing or invalid proposed routing result for retrospective gate evaluation.",
-    };
+    } as object as T;
   }
 
   // Already a terminal/inspect result — pass through regardless of checkpoint state.
@@ -268,5 +269,5 @@ export function evaluateRetrospectiveGate({ checkpointState, proposedRouting }: 
     issueAssignmentSeam: proposedRouting.issueAssignmentSeam ?? "not_applicable",
     nextAction: "Reconcile the retrospective checkpoint state before routing.",
     reason: `Unrecognized retrospective checkpoint state: "${String(checkpointState)}".`,
-  };
+  } as object as T;
 }

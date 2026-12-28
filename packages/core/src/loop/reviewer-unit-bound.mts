@@ -225,7 +225,7 @@ export function validateReviewerUnit(unit: any): { run: string; gateContext: any
  * @param {{assignedAngles?: string[]}} [options]
  * @returns {object} the operation, unchanged, when allowed.
  */
-export function assertReviewerOperationAllowed(operation: any, { assignedAngles = [] }: { assignedAngles?: string[] } = {}): any {
+export function assertReviewerOperationAllowed<T extends { kind: string; angle?: string }>(operation: T, { assignedAngles = [] }: { assignedAngles?: string[] } = {}): T {
   if (!operation || typeof operation !== "object" || !isNonEmptyString(operation.kind)) {
     // Malformed op fails closed — never silently allowed.
     throw new TypeError("assertReviewerOperationAllowed requires operation.kind to be a non-empty string");
@@ -244,7 +244,8 @@ export function assertReviewerOperationAllowed(operation: any, { assignedAngles 
     const assignedLower = new Set(
       assignedAngles.filter((a) => isNonEmptyString(a)).map((a) => a.trim().toLowerCase()),
     );
-    if (!isNonEmptyString(angle) || !assignedLower.has(angle.trim().toLowerCase())) {
+    // isNonEmptyString checks `angle` first.
+    if (!isNonEmptyString(angle) || !assignedLower.has(angle!.trim().toLowerCase())) {
       throw new Error(`review_unassigned_angle: ${JSON.stringify(angle ?? null)} is not assigned to this reviewer unit`);
     }
     return operation;

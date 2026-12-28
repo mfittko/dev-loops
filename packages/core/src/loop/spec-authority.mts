@@ -430,7 +430,7 @@ function validateRemediationScope(d: any) {
     throw Object.assign(new Error(`spec-authority decision ${d.index} remedyKind must be one of: ${REMEDY_KINDS_NO_SITE.join(", ")}`), { code: "spec_authority_decision_invalid", decisionIndex: d.index, field: "remedyKind" });
   }
   if (REMEDY_KINDS_NO_SITE.includes(d.remedyKind)) return { remedyKind: d.remedyKind };
-  const missing = (field: string, what: string) =>Object.assign(
+  const missing = (field: string, what: string) => Object.assign(
     new Error(`spec-authority valid_compliant decision ${d.index} requires a non-empty ${field} (${what})`),
     { code: "spec_authority_decision_invalid", decisionIndex: d.index, field },
   );
@@ -445,7 +445,7 @@ function validateRemediationScope(d: any) {
     throw new Error(`spec-authority decision.defectKind must be one of: ${DEFECT_KINDS.join(", ")}`);
   }
   // A list that does not match the kind would be dropped silently and skip its check, so it is refused.
-  const supplied = (v: unknown) =>v != null && !(Array.isArray(v) && v.length === 0);
+  const supplied = (v: unknown) => v != null && !(Array.isArray(v) && v.length === 0);
   if (defectKind !== "matcher" && (supplied(d.acceptedForms) || supplied(d.rejectedForms))) {
     throw new Error(`spec-authority decision supplies acceptedForms/rejectedForms but its defectKind is ${d.defectKind === undefined ? "absent (other)" : defectKind}; set defectKind "matcher"`);
   }

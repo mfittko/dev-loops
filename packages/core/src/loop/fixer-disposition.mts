@@ -26,8 +26,15 @@ export const FIXER_DISPOSITION_KIND = Object.freeze({
 /** The dispositions that claim a fixing commit in the PR head. */
 export const FIXER_COMMIT_CLAIM_KINDS: readonly string[] =Object.freeze([FIXER_DISPOSITION_KIND.TACKLED, FIXER_DISPOSITION_KIND.PARTIALLY_FIXED]);
 
+/** The fields that a reply body reads. */
+interface ReplyEntry {
+  disposition: string;
+  fixingCommitSha?: string;
+  replyNote?: string;
+}
+
 /** The `Fixed in commit <sha>.` text. Throws for any entry kind other than `tackled`. */
-export function composeFixedInCommitBody(entry: any) {
+export function composeFixedInCommitBody(entry: ReplyEntry) {
   if (entry.disposition !== FIXER_DISPOSITION_KIND.TACKLED) throw new Error(`A "Fixed in commit" body is composed for a tackled entry only, not "${entry.disposition}".`);
   return `Fixed in commit ${entry.fixingCommitSha}.`;
 }
@@ -36,7 +43,7 @@ export function composeFixedInCommitBody(entry: any) {
  * The one reply body for a thread entry. A `Fixed in commit` body is composed for a `tackled` entry only.
  * Returns null for a `deferred` or `rejected` entry without a replyNote: that entry posts no reply of its own.
  */
-export function composeFixerReplyBody(entry: any) {
+export function composeFixerReplyBody(entry: ReplyEntry) {
   const { disposition, fixingCommitSha: sha, replyNote: note } = entry;
   if (disposition === FIXER_DISPOSITION_KIND.TACKLED) return `${composeFixedInCommitBody(entry)}${note ? ` ${note}` : ""}`;
   if (disposition === FIXER_DISPOSITION_KIND.PARTIALLY_FIXED) return `Partially fixed in commit ${sha}. Not done: ${note}`;
@@ -44,8 +51,23 @@ export function composeFixerReplyBody(entry: any) {
   return disposition === FIXER_DISPOSITION_KIND.DEFERRED ? `Deferred, no code change in this PR: ${note}` : `Not changed: ${note}`;
 }
 
+interface Site {
+  site: string;
+  status: string;
+  reason?: string;
+  kind?: string;
+  test?: string;
+}
+
+interface LiveThread {
+  threadId: string;
+  isResolved?: boolean;
+  replyBodies?: string[];
+  claimedTackled?: boolean;
+}
+
 interface SiteCoverage {
-  sites?: any[];
+  sites?: Site[];
   returnedSites?: string[];
   noSitesReason?: string;
   ruleCitations?: string[];
@@ -142,12 +164,13 @@ function normalizeSiteCoverage(entry: any, label: string, ruleIds: Set<string> |
   if (!Array.isArray(rawSites) || !Array.isArray(returned)) {
     throw new Error(`${label} sites and returnedSites must be arrays, not counts; expected returnedSites: ["<site>", ...] and sites: [{ "site": "<site>", "status": "fixed"|"skipped", "reason": "<required for skipped>" }, ...]`);
   }
-  const sites: any[] = rawSites.map((site: any, i: number) => {
+  const sites: Site[] = rawSites.map((site: any, i: number) => {
     // An input form is an input, so "" and " 12 " are kept verbatim; other sites are locations.
     const verbatim = site?.kind === "input_form" && typeof site.site === "string";
     if (!site || typeof site !== "object" || !(verbatim || isNonEmptyString(site.site))) throw new Error(`${label} sites[${i}] needs a site`);
     const status = typeof site.status === "string" ? site.status.trim().toLowerCase() : "";
-    if (!(Object.values(SITE_STATUS) as string[]).includes(status))throw new Error(`${label} site ${JSON.stringify(site.site)} has status ${JSON.stringify(site.status)}, expected fixed or skipped`);
+    // Only the element type widens, so `includes` takes any string.
+    if (!(Object.values(SITE_STATUS) as string[]).includes(status)) throw new Error(`${label} site ${JSON.stringify(site.site)} has status ${JSON.stringify(site.status)}, expected fixed or skipped`);
     if (status === SITE_STATUS.SKIPPED && !isNonEmptyString(site.reason)) throw new Error(`${label} skipped site ${JSON.stringify(site.site)} records no skip reason; record the site as fixed with a test, or as skipped with a reason`);
     if (status === SITE_STATUS.FIXED && site.kind === "input_form" && !isNonEmptyString(site.test)) {
       throw new Error(`${label} fixed input form ${JSON.stringify(site.site)} names no test`);
@@ -222,7 +245,7 @@ function normalizeSiteCoverageRecords(raw: unknown, ruleIds: Set<string> | undef
  * @param {Array<object>|undefined} siteCoverage normalized `siteCoverage` of a handoff
  * @returns {string[]}
  */
-export function siteCoverageGaps(actItems: any[], siteCoverage: any[] | undefined) {
+export function siteCoverageGaps(actItems: any[], siteCoverage: (SiteCoverage & { fingerprint: string })[] | undefined) {
   const byFingerprint = new Map((siteCoverage ?? []).map((record) => [record.fingerprint, record]));
   const gaps: string[] = [];
   for (const item of actItems) {
@@ -231,14 +254,15 @@ export function siteCoverageGaps(actItems: any[], siteCoverage: any[] | undefine
     const record = byFingerprint.get(key);
     if (!record) continue;
     if (!record.returnedSites?.length && !record.noSitesReason) gaps.push(`act item ${key} records no returned sites and no noSitesReason for its site query`);
-    const disposed = new Map<unknown, any>((record.sites ?? []).map((site: any) => [site.site, site]));
+    const disposed = new Map<unknown, Site>((record.sites ?? []).map((site) => [site.site, site]));
     for (const surface of item.statedSurfaces ?? []) {
       if (!disposed.has(surface)) gaps.push(`act item ${key} records no fixed or skipped site for stated surface ${JSON.stringify(surface)}`);
     }
     for (const form of [...(item.acceptedForms ?? []), ...(item.rejectedForms ?? [])]) {
       const site = disposed.get(form);
       if (site?.kind !== "input_form") gaps.push(`act item ${key} records no input_form site for form ${JSON.stringify(form)}`);
-      else if (site.status === SITE_STATUS.SKIPPED && isNonEmptyString(site.reason) && !site.reason.trim().startsWith("FILL:")) continue;
+      // isNonEmptyString checked `reason`.
+      else if (site.status === SITE_STATUS.SKIPPED && isNonEmptyString(site.reason) && !site.reason!.trim().startsWith("FILL:")) continue;
       else if (site.status !== SITE_STATUS.FIXED || !isNonEmptyString(site.test)) gaps.push(`act item ${key} input_form site ${JSON.stringify(form)} needs a fixed status and a test; record the site as fixed with a test, or as skipped with a reason`);
     }
   }
@@ -364,9 +388,9 @@ function formatIncompleteReason(incomplete: IncompleteEntry[]) {
  */
 export function evaluateFixerDisposition({ handoff, liveThreads = [], containment = {}, liveReviews = [], fixAfterReview = {} }: {
   handoff?: unknown;
-  liveThreads?: any[];
+  liveThreads?: LiveThread[];
   containment?: Record<string, boolean>;
-  liveReviews?: any[];
+  liveReviews?: { reviewId: string; markerCommits?: string[] }[];
   fixAfterReview?: Record<string, boolean>;
 } = {}) {
   const normalizedHandoff = normalizeFixerDispositionHandoff(handoff ?? {});
@@ -430,7 +454,8 @@ export function evaluateFixerDisposition({ handoff, liveThreads = [], containmen
   for (const entry of threadEntries.filter((e) => !FIXER_COMMIT_CLAIM_KINDS.includes(e.disposition) && e.replyNote)) {
     const liveThread = liveByThreadId.get(entry.threadId) ?? null;
     const body = composeFixerReplyBody(entry);
-    const failedStep = !(liveThread?.replyBodies ?? []).includes(body) ? FIXER_DISPOSITION_FAILED_STEP.REPLY_MISSING
+    // The filter keeps entries with a replyNote, so `body` is a string.
+    const failedStep = !(liveThread?.replyBodies ?? []).includes(body!) ? FIXER_DISPOSITION_FAILED_STEP.REPLY_MISSING
       : liveThread?.isResolved !== true ? FIXER_DISPOSITION_FAILED_STEP.NOT_RESOLVED : null;
     if (failedStep) incomplete.push({ threadId: entry.threadId, expectedCommit: null, failedStep });
   }
@@ -441,7 +466,8 @@ export function evaluateFixerDisposition({ handoff, liveThreads = [], containmen
     const { reviewId, fixingCommitSha: expectedCommit } = entry;
     const failedStep = containment?.[expectedCommit] !== true ? FIXER_DISPOSITION_FAILED_STEP.COMMIT_NOT_CONTAINED
       : fixAfterReview?.[expectedCommit] === false ? FIXER_DISPOSITION_FAILED_STEP.FIX_NOT_AFTER_REVIEW
-      : !(markersByReview.get(reviewId) ?? []).some((commit: unknown) => String(commit).toLowerCase() === expectedCommit.toLowerCase()) ? FIXER_DISPOSITION_FAILED_STEP.REPLY_MISSING : null;
+      // The filter above keeps the entries that hold a reviewId.
+      : !(markersByReview.get(reviewId!) ?? []).some((commit: unknown) => String(commit).toLowerCase() === expectedCommit.toLowerCase()) ? FIXER_DISPOSITION_FAILED_STEP.REPLY_MISSING : null;
     if (failedStep) incomplete.push({ reviewId, expectedCommit, failedStep });
   }
 
@@ -464,20 +490,20 @@ export function operatorFocusActItems(operatorFocus: any) {
 }
 
 /** Only explicit PR-body remedies belong to the coordinator. Review-thread and operator-focus items stay with the fixer. */
-export const isDeltaBodyItem = (entry: any) =>entry?.remedyKind === "pr_body" && entry.angle !== "review-thread" && entry.angle !== OPERATOR_FOCUS_REF;
+export const isDeltaBodyItem = (entry: any) => entry?.remedyKind === "pr_body" && entry.angle !== "review-thread" && entry.angle !== OPERATOR_FOCUS_REF;
 
 const FULL_SHA_RE = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 export const convergedActItemKey = (item: any) => `${normalizeSeverity(item?.severity)}|${String(item?.summary).trim()}`;
 
 // An allowlist: a missing, blank or unknown severity blocks.
-export const isBlockedActItem = (item: any) =>!["medium", "low", "nit", "question"].includes(String(normalizeSeverity(item?.severity)).toLowerCase()) || item?.failOpen === true || isSecurityAngle(item?.angle);
+export const isBlockedActItem = (item: any) => !["medium", "low", "nit", "question"].includes(String(normalizeSeverity(item?.severity)).toLowerCase()) || item?.failOpen === true || isSecurityAngle(item?.angle);
 
 /** A finding the low-only draft exit may take: every severity (cluster severities included) is low or nit, and it is not fail-open. */
 export const isLowOnlyActItem = (item: any) => item?.failOpen !== true
-  && [item?.severity, ...(Array.isArray(item?.clusterSeverities) ? item.clusterSeverities : [])].every((s: unknown) =>["low", "nit"].includes(String(normalizeSeverity(s))));
+  && [item?.severity, ...(Array.isArray(item?.clusterSeverities) ? item.clusterSeverities : [])].every((s: unknown) => ["low", "nit"].includes(String(normalizeSeverity(s))));
 
 /** The converged marker of the low-only draft exit (GATE-EXEC-NO-DEAD-END): the fixed head and the act items it closes. */
-export const composeLowOnlyConvergedMarker = ({ fixerCommit, actItems }: { fixerCommit: string; actItems: unknown }) =>({ fixerCommit, deltaDigest: sha256Hex({ lowOnly: true, fixerCommit, actList: actItems }) });
+export const composeLowOnlyConvergedMarker = ({ fixerCommit, actItems }: { fixerCommit: string; actItems: unknown }) => ({ fixerCommit, deltaDigest: sha256Hex({ lowOnly: true, fixerCommit, actList: actItems }) });
 
 /**
  * Body-only round (ADR 0271 as amended by ADR 0332, GATE-EXEC-NO-DEAD-END): a draft_gate round at any round, below the cap or at it, whose open act items are all PR-body items clears with no commit.
@@ -507,7 +533,7 @@ export function composeBodyOnlyConvergedDraftGate({ gate, headSha, round, cap, r
   if (gate !== "draft_gate") throw new Error(`body-only converged verdict applies to draft_gate only, got ${JSON.stringify(gate)}`);
   if (!FULL_SHA_RE.test(headSha ?? "") || !FULL_SHA_RE.test(converged?.fixerCommit ?? "")) throw new Error("body-only converged verdict requires the full reviewed head sha and fixerCommit");
   const items = roundActItems ?? [];
-  const keys = (list: any[]) =>JSON.stringify(list.map(convergedActItemKey).sort());
+  const keys = (list: unknown[]) => JSON.stringify(list.map(convergedActItemKey).sort());
   if (items.length === 0 || !Array.isArray(converged?.actList) || keys(converged.actList) !== keys(items)) throw new Error("converged.actList must be the round's non-empty act list (same items as the posted act items)");
   // The cap-round blocking set (deferred high, fail-open, missing disposition, severity disagreement) holds for the whole round, not only its act items.
   const capBlockers = pastCapBlockers(roundFindings ?? items, { round, cap });

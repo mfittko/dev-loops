@@ -19,10 +19,6 @@
  * real seams (scripts/loop/run-post-merge-actions.mjs).
  */
 
-/**
- * True when at least one changed path contains at least one `onlyIfChanged`
- * pattern (plain substring match — never a shell-out, never a regex).
- */
 interface PostMergeAction {
   name: string;
   run: string;
@@ -36,6 +32,10 @@ interface PostMergeAction {
 type Exec = (command: string, opts: { cwd: string; timeoutMs: number }) => Promise<{ code: number | null; killed: boolean; stdout: string; stderr: string }>;
 type Clock = { delay: (ms: number) => Promise<unknown>; now: () => number };
 
+/**
+ * True when at least one changed path contains at least one `onlyIfChanged`
+ * pattern (plain substring match — never a shell-out, never a regex).
+ */
 function matchesOnlyIfChanged(patterns: string[], changedPaths: string[]) {
   return patterns.some((pattern) => changedPaths.some((changedPath) => changedPath.includes(pattern)));
 }
@@ -84,7 +84,7 @@ async function pollVerify(exec: Exec, verifyCommand: string, cwd: string, verify
     try {
       result = await exec(verifyCommand, { cwd, timeoutMs: attemptBudget });
     } catch (err: any) {
-      result ={ code: 1, killed: false, stdout: "", stderr: (err && err.message) || String(err) };
+      result = { code: 1, killed: false, stdout: "", stderr: (err && err.message) || String(err) };
     }
     if (!result?.killed && result?.code === 0) return { ok: true, detail: null };
     const verifyStderr = typeof result?.stderr === "string" ? result.stderr.trim() : "";

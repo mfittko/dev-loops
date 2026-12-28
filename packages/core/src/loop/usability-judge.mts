@@ -7,9 +7,9 @@ import { judgeCitationIds } from "./usability-rule-catalog.mts";
 
 const SEVERITIES = Object.freeze(["blocker", "major", "minor"]);
 
-/** The spike files of the `Design spike:` lines outside code fences. The hold writer and startup share it. */
 type Catalog = Parameters<typeof judgeCitationIds>[0];
 
+/** The spike files of the `Design spike:` lines outside code fences. The hold writer and startup share it. */
 export const designSpikeFiles = (body?: string | null) =>
   [...stripFencedCode(body ?? "").matchAll(/^Design spike:[ \t]*(.*?)[ \t]*$/gm)].map((match) => match[1]);
 
@@ -159,7 +159,7 @@ function judgeSchema({ taskCount, personaIds, ruleIds }: { taskCount: number; pe
     for (const id of new Set(clustered)) {
       if (!byId.has(id)) fail(["clusters"], `unknown finding ${id}`);
       // `has` is the check above.
-      else if (byId.get(id)!.state === "rejected")fail(["clusters"], `rejected finding ${id} belongs to no cluster`);
+      else if (byId.get(id)!.state === "rejected") fail(["clusters"], `rejected finding ${id} belongs to no cluster`);
     }
     for (const f of output.findings) {
       const count = clustered.filter((id) => id === f.id).length;
@@ -173,19 +173,22 @@ function judgeSchema({ taskCount, personaIds, ruleIds }: { taskCount: number; pe
   });
 }
 
+type Judged = z.infer<ReturnType<typeof judgeSchema>>;
+
 /** Clusters ranked by worst severity, then tester count, then id. */
-function rankClusters(clusters: any[], findings: any[]): any[] {
-  const byId = new Map(findings.map((f: any) => [f.id, f]));
+function rankClusters(clusters: Judged["clusters"], findings: Judged["findings"]) {
+  const byId = new Map(findings.map((f) => [f.id, f]));
   return clusters
-    .map((c: any) => {
-      const members = c.findings.map((id: string) => byId.get(id));
-      const severity = SEVERITIES[Math.min(...members.map((f: any) => SEVERITIES.indexOf(f.severity)))];
-      return { ...c, severity, testerCount: new Set(members.flatMap((f: any) => f.testers)).size };
+    .map((c) => {
+      // The schema refuses a cluster with an unknown finding id.
+      const members = c.findings.map((id) => byId.get(id)!);
+      const severity = SEVERITIES[Math.min(...members.map((f) => SEVERITIES.indexOf(f.severity)))];
+      return { ...c, severity, testerCount: new Set(members.flatMap((f) => f.testers)).size };
     })
-    .sort((a: any, b: any) =>SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity)
+    .sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity)
       || b.testerCount - a.testerCount
       || (a.id < b.id ? -1 : 1))
-    .map((c: any, i: number) => ({ rank: i + 1, ...c }));
+    .map((c, i) => ({ rank: i + 1, ...c }));
 }
 
 /** The parsed judge output with ranked clusters, or a throw that names every failing field. */
@@ -209,13 +212,14 @@ export function parseRunCosts(costs: unknown, personaIds: string[]) {
 const oneLine = (value: string) => value.replace(/\s+/gu, " ").trim();
 
 /** Question and findings of the redesign spike, or null when no cluster routes to one. */
-export function buildRedesignSpike({ flow, tasks }: { flow: string; tasks: string[] }, judged: { clusters: any[]; findings: any[] }) {
-  const clusters = judged.clusters.filter((c: any) => c.route.kind === "redesign-spike");
+export function buildRedesignSpike({ flow, tasks }: { flow: string; tasks: string[] }, judged: Pick<Judged, "clusters" | "findings">) {
+  const clusters = judged.clusters.filter((c) => c.route.kind === "redesign-spike");
   if (!clusters.length) return null;
-  const byId = new Map(judged.findings.map((f: any) => [f.id, f]));
-  const findings = clusters.flatMap((c: any) => c.findings.map((id: string) => byId.get(id)))
-    .filter((f: any) => f.state === "confirmed")
-    .map((f: any) =>`- ${f.severity}: ${oneLine(f.description)} (${oneLine(f.rule ?? f.heuristic)}; testers: ${f.testers.join(", ")}; confirmed by ${f.confirmedBy}: ${oneLine(f.confirmedBy === "recheck" ? f.recheck : f.screenshot)})`);
+  const byId = new Map(judged.findings.map((f) => [f.id, f]));
+  // The schema checked each id, the rule or heuristic, and the proof that `confirmedBy` names.
+  const findings = clusters.flatMap((c) => c.findings.map((id) => byId.get(id)!))
+    .filter((f) => f.state === "confirmed")
+    .map((f) => `- ${f.severity}: ${oneLine(f.description)} (${oneLine((f.rule ?? f.heuristic)!)}; testers: ${f.testers.join(", ")}; confirmed by ${f.confirmedBy}: ${oneLine((f.confirmedBy === "recheck" ? f.recheck : f.screenshot)!)})`);
   return {
     question: `How should the flow "${oneLine(flow)}" be redesigned so that a new user reaches these goals: ${tasks.map(oneLine).join("; ")}?`,
     findings: findings.join("\n"),

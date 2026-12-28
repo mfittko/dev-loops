@@ -26,13 +26,13 @@ export const GROWTH_FACTOR = 2;
 export function decideCapRound({ round, cap, wholeLogicLoc, forecastWloc, bodyOnlyRerun = false }: {
   round: number;
   cap: number;
-  wholeLogicLoc: number;
+  wholeLogicLoc?: number | null;
   forecastWloc?: number | null;
   bodyOnlyRerun?: boolean;
-}): { action: "full_round" | "scoped_final_round"; reason?: undefined; numbers?: undefined } | { action: "operator"; reason: CapStopReason; numbers: any } {
-  const operator = (reason: CapStopReason, numbers: object) => ({ action: "operator" as const, reason, numbers });
-  // `forecastWloc! > 0` is false for null and undefined.
-  if (forecastWloc! > 0 && wholeLogicLoc > GROWTH_FACTOR * forecastWloc!)return operator("growth_past_forecast", { wholeLogicLoc, forecastWloc });
+}): { action: "full_round" | "scoped_final_round"; reason?: undefined; numbers?: undefined } | { action: "operator"; reason: CapStopReason; numbers: CapNumbers } {
+  const operator = (reason: CapStopReason, numbers: CapNumbers) => ({ action: "operator" as const, reason, numbers });
+  // `forecastWloc! > 0` is false for null and undefined; a missing `wholeLogicLoc` compares false.
+  if (forecastWloc! > 0 && wholeLogicLoc! > GROWTH_FACTOR * forecastWloc!) return operator("growth_past_forecast", { wholeLogicLoc, forecastWloc });
   // A body-only rerun (GATE-EXEC-BODY-ONLY-RERUN) re-reviews a PR-body edit at the same head: it is no cap round.
   if (!(cap > 0) || round <= cap || bodyOnlyRerun) return { action: "full_round" };
   if (round > cap + 2) return operator("round_cap_reached", { round, cap });
@@ -47,8 +47,16 @@ export const isFocusFileSpent = (round: number, cap: number) => cap > 0 && round
 
 type CapStopReason = "round_cap_reached" | "growth_past_forecast";
 
-const CAP_STOP_TEXT: Record<CapStopReason, (numbers: any) => string> = {
-  round_cap_reached: ({ round, cap }) =>`round ${round} is past the round ceiling of ${cap + 2} (the cap ${cap} and its two scoped rounds)`,
+/** The numbers of an `operator` decision; each reason fills the two that its text reads. */
+interface CapNumbers {
+  round?: number;
+  cap?: number;
+  wholeLogicLoc?: number | null;
+  forecastWloc?: number | null;
+}
+
+const CAP_STOP_TEXT: Record<CapStopReason, (numbers: CapNumbers) => string> = {
+  round_cap_reached: ({ round, cap }) => `round ${round} is past the round ceiling of ${cap! + 2} (the cap ${cap} and its two scoped rounds)`,
   growth_past_forecast: ({ wholeLogicLoc, forecastWloc }) => `wholeLogicLoc ${wholeLogicLoc} is above ${GROWTH_FACTOR} times the forecast wloc ${forecastWloc}`,
 };
 
@@ -89,4 +97,4 @@ export function describeGrantExit({ gate, round, repo, pr, headSha = null, focus
 const GROWTH_EXIT = "or the orchestrator raises the forecast line under `## Size forecast` of the linked issue to this wholeLogicLoc once per PR when the forecast raise rule holds, or the operator approves that raise; the brake then stops again only above twice that value";
 
 /** One sentence naming the numbers of an `operator` decision and its exits, for the refusal and the `report_blocked` reason. */
-export const describeCapStop = ({ reason, numbers }: { reason: CapStopReason; numbers: any }) =>`${reason}: ${CAP_STOP_TEXT[reason](numbers)}; ${CAP_STOP_EXIT}${reason === "growth_past_forecast" ? `, ${GROWTH_EXIT}` : `; ${ROUND_CAP_ONCE_RULE}`} (GATE-EXEC-CAP-BRAKES)`;
+export const describeCapStop = ({ reason, numbers }: { reason: CapStopReason; numbers: CapNumbers }) => `${reason}: ${CAP_STOP_TEXT[reason](numbers)}; ${CAP_STOP_EXIT}${reason === "growth_past_forecast" ? `, ${GROWTH_EXIT}` : `; ${ROUND_CAP_ONCE_RULE}`} (GATE-EXEC-CAP-BRAKES)`;

@@ -142,7 +142,7 @@ export async function teardown(
     stopApp?: boolean;
   },
   { killProcess, dropRows, removeWorktree, deleteGist, log = () => {} }: Partial<TeardownSeams> = {},
-): Promise<{ ok: boolean; confirmed: boolean; ledger: any; errors: string[]; logs: string[] }> {
+) {
   const rowManifest = explicitRowManifest ?? driveResult?.rowManifest;
   const logs: string[] = [];
   const errors: string[] = [];
@@ -237,7 +237,7 @@ export async function teardown(
         fail(`dev-DB row drop FAILED: ${drop.detail}`);
       }
     } catch (err: any) {
-      rowsLedger ={ status: ROW_STATUS.DROP_FAILED, dropped: 0, candidates: rowManifest.length, detail: `drop seam threw: ${err?.message ?? err}` };
+      rowsLedger = { status: ROW_STATUS.DROP_FAILED, dropped: 0, candidates: rowManifest.length, detail: `drop seam threw: ${err?.message ?? err}` };
       fail(`dev-DB row drop FAILED: drop seam threw: ${err?.message ?? err}`);
     }
   } else if (hasManifest) {
@@ -274,7 +274,7 @@ export async function teardown(
         fail(`worktree removal FAILED: ${worktreePath} (${rm.detail})`);
       }
     } catch (err: any) {
-      worktreeLedger ={ path: worktreePath, removed: false, status: WORKTREE_STATUS.REMOVE_FAILED, detail: `removeWorktree seam threw: ${err?.message ?? err}` };
+      worktreeLedger = { path: worktreePath, removed: false, status: WORKTREE_STATUS.REMOVE_FAILED, detail: `removeWorktree seam threw: ${err?.message ?? err}` };
       fail(`worktree removal FAILED: ${worktreePath} (removeWorktree seam threw: ${err?.message ?? err})`);
     }
   }
@@ -319,7 +319,7 @@ export async function teardown(
         fail(`hosting gist delete FAILED: ${gistId} (${del.detail})`);
       }
     } catch (err: any) {
-      gistLedger ={ id: gistId, url: gist?.url ?? null, deleted: false, status: GIST_STATUS.DELETE_FAILED, detail: `deleteGist seam threw: ${err?.message ?? err}` };
+      gistLedger = { id: gistId, url: gist?.url ?? null, deleted: false, status: GIST_STATUS.DELETE_FAILED, detail: `deleteGist seam threw: ${err?.message ?? err}` };
       fail(`hosting gist delete FAILED: ${gistId} (deleteGist seam threw: ${err?.message ?? err})`);
     }
   }

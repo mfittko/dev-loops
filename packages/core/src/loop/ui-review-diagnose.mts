@@ -20,6 +20,7 @@
 
 import { parseDiffLines } from "../security/secret-scan.mts";
 import { MUST_FIX } from "./ui-review-drive.mts";
+import type { DriveFailure } from "./ui-review-drive.mts";
 
 const RIGHT = "RIGHT";
 
@@ -155,7 +156,7 @@ function matchDiffPaths(frameFile: string, anchorPaths: string[]) {
  * @param {Map<string,Set<number>>} anchorsByPath
  * @param {object|null} evidence - the reproduced-evidence reference to attach.
  */
-function diagnoseOne(failure: any, anchorsByPath: Map<string, Set<number>>, evidence: object | null) {
+function diagnoseOne(failure: DriveFailure, anchorsByPath: Map<string, Set<number>>, evidence: object | null) {
   // page-error carries `stack`; server-log-exception carries `context`; the
   // wire-level failures (error/request) carry neither -> no source location.
   const sourceText =
@@ -164,9 +165,9 @@ function diagnoseOne(failure: any, anchorsByPath: Map<string, Set<number>>, evid
     "";
   const exception = parseException(sourceText || failure.message || "");
   const finding: {
-    severity: any;
-    kind: any;
-    message: any;
+    severity: string | null;
+    kind: string;
+    message: string | null;
     exception: ReturnType<typeof parseException>;
     source: Frame | null;
     anchor: { path: string; line: number; side: string } | null;
@@ -218,9 +219,10 @@ function diagnoseOne(failure: any, anchorsByPath: Map<string, Set<number>>, evid
  * these), then kind, then source file, then source line. Every key is a total
  * order over the data so the result is stable for a given input set.
  */
-export function rankFindings<T extends Record<string, any>>(findings: T[]): T[] {
+export function rankFindings<T extends { severity?: string | null; anchorable?: boolean; kind?: string | null; source?: { file?: string; line?: number } | null }>(findings: T[]): T[] {
   const key = (f: T) => [
-    severityRank(f.severity),
+    // A missing severity ranks as `severityRank` ranks an unknown one.
+    severityRank(f.severity as string),
     f.anchorable ? 0 : 1,
     f.kind ?? "",
     f.source?.file ?? "",
@@ -248,7 +250,11 @@ export function rankFindings<T extends Record<string, any>>(findings: T[]): T[] 
  * @param {string} [input.diffOutput] - the PR's unified diff.
  * @returns {{ok:boolean, findings:object[], states:{flow:string|null,step:string|null,screenshotPath:string,snapshotSkipReason?:string}[], counts:{total:number,anchorable:number,nonAnchorable:number}}}
  */
-export function diagnoseFailures({ failures = [], captures = [], diffOutput = "" }: { failures?: object[]; captures?: any[]; diffOutput?: string } = {}) {
+export function diagnoseFailures({ failures = [], captures = [], diffOutput = "" }: {
+  failures?: DriveFailure[];
+  captures?: { flow?: string | null; step?: string | null; screenshotPath?: string | null; statePath?: string | null; snapshotSkipReason?: string }[];
+  diffOutput?: string;
+} = {}) {
   const anchorsByPath = parseDiffAnchors(diffOutput);
   // ponytail: one reproduced-evidence reference per finding — the drive's final
   // captured state (the last screenshot/state pair). Per-step attribution would

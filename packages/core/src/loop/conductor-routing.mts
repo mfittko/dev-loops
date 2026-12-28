@@ -150,7 +150,20 @@ interface RoutingContext {
   ownershipState: string | null;
 }
 
+/** The fields that this module reads from the statechart JSON. */
+interface Arrow {
+  target: string;
+  guard?: string;
+  meta: { rule: string | number; stopReason?: string; preCheck?: boolean };
+}
+
+interface ChartState {
+  always?: Arrow[];
+  meta?: { outerAction: string; loopFamily?: string; entrypoint?: string };
+}
+
 interface RoutingFacts {
+  // Parsed JSON; `normalizeTarget` validates it.
   target?: any;
   ownershipState?: string | null;
   copilotState: string;
@@ -240,7 +253,7 @@ const liveOwnerReason = ({ copilotState, reviewerState }: ReasonContext) =>
   `A live owner is already active for this scope; no new handoff issued: copilot_state=${copilotState}, reviewer_state=${reviewerState}`;
 const waitReason = ({ copilotState, reviewerState }: ReasonContext) =>
   `Outer-loop wait state: copilot_state=${copilotState}, reviewer_state=${reviewerState}`;
-const copilotActionReason = ({ copilotState }: ReasonContext) =>`Copilot loop requires action: copilot_state=${copilotState}`;
+const copilotActionReason = ({ copilotState }: ReasonContext) => `Copilot loop requires action: copilot_state=${copilotState}`;
 
 // Reason texts keyed by chart arrow rule.
 const REASONS = Object.freeze({
@@ -254,10 +267,10 @@ const REASONS = Object.freeze({
   5: () => "Copilot loop is blocked and requires human decision",
   6: () => "Reviewer loop is blocked and requires human decision",
   7: liveOwnerReason,
-  8: ({ copilotState }: ReasonContext) =>`PR is in draft state; copilot loop required: copilot_state=${copilotState}`,
+  8: ({ copilotState }: ReasonContext) => `PR is in draft state; copilot loop required: copilot_state=${copilotState}`,
   9: waitReason,
   10: liveOwnerReason,
-  11: ({ reviewerState }: ReasonContext) =>`Reviewer loop requires action: reviewer_state=${reviewerState}`,
+  11: ({ reviewerState }: ReasonContext) => `Reviewer loop requires action: reviewer_state=${reviewerState}`,
   12: liveOwnerReason,
   13: copilotActionReason,
   14: waitReason,
@@ -269,8 +282,8 @@ const REASONS = Object.freeze({
 
 // Freeze the shared JSON arrows so a consumer of selectRoutingArrow cannot mutate routing.
 // The chart is our own JSON file; its final states hold the `meta` that the evaluator reads.
-// The chart JSON is indexed by a state name it holds.
-const ROUTE_ARROWS: any[] = (routingChart.states as Record<string, any>)[routingChart.initial].always;
+// The casts name the chart fields that this module reads; the initial state holds `always`.
+const ROUTE_ARROWS = (routingChart.states as Record<string, ChartState>)[routingChart.initial].always!;
 for (const arrow of ROUTE_ARROWS) {
   Object.freeze(arrow.meta);
   Object.freeze(arrow);
@@ -279,7 +292,7 @@ Object.freeze(ROUTE_ARROWS);
 
 // First `always` arrow whose guard holds wins; the last arrow is unguarded.
 // Exported so tests can see which rule fired.
-export function selectRoutingArrow({ target, ownershipState, copilotState, reviewerState }: RoutingFacts): any {
+export function selectRoutingArrow({ target, ownershipState, copilotState, reviewerState }: RoutingFacts): Arrow {
   const context = {
     targetValid: normalizeTarget(target) !== null,
     copilotState,
@@ -287,7 +300,7 @@ export function selectRoutingArrow({ target, ownershipState, copilotState, revie
     ownershipState: ownershipState ?? null,
   };
   // `hasOwn` is the check for the guard key.
-  return ROUTE_ARROWS.find((arrow) => arrow.guard === undefined || (Object.hasOwn(ROUTING_GUARDS, arrow.guard) && ROUTING_GUARDS[arrow.guard as keyof typeof ROUTING_GUARDS](context)));
+  return ROUTE_ARROWS.find((arrow) => arrow.guard === undefined || (Object.hasOwn(ROUTING_GUARDS, arrow.guard) && ROUTING_GUARDS[arrow.guard as keyof typeof ROUTING_GUARDS](context)))!; // the last arrow is unguarded
 }
 
 // ---------------------------------------------------------------------------
@@ -332,14 +345,15 @@ export function evaluateConductorRouting({
   reviewerState,
   sourceMode,
   requiresLocalIsolation = false,
-}: RoutingInput): any {
+}: RoutingInput) {
   const confidence = resolveConfidence(sourceMode);
   const normalizedTarget = normalizeTarget(target);
   const context = { copilotState, reviewerState };
 
   const arrow = selectRoutingArrow({ target, ownershipState, copilotState, reviewerState });
   // An arrow target names a state of the chart.
-  const final = (routingChart.states as Record<string, any>)[arrow.target];
+  // A state that an arrow targets holds `meta`.
+  const final = (routingChart.states as Record<string, ChartState>)[arrow.target] as Required<Pick<ChartState, "meta">>;
   return {
     routingOutcome: arrow.target,
     outerAction: final.meta.outerAction,
@@ -480,7 +494,7 @@ export function interpretOuterLoopState({
   sourceMode,
   requiresLocalIsolation = false,
   routing = null,
-}: Partial<RoutingInput> & { routing?: any } = {}) {
+}: Partial<RoutingInput> & { routing?: ReturnType<typeof evaluateConductorRouting> | null } = {}) {
   const effectiveRouting = routing && typeof routing === "object" && typeof routing.routingOutcome === "string"
     ? routing
     : evaluateConductorRouting({

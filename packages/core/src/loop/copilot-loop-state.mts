@@ -448,7 +448,7 @@ export function applyConfirmedReviewRequest(snapshot: unknown, reviewRequestStat
  *   roundCapReopenEligible: boolean
  * }}
  */
-export function interpretLoopState(snapshot: unknown, refinementConfig?: any) {
+export function interpretLoopState(snapshot: unknown, refinementConfig?: RefinementConfig) {
   const s = normalizeSnapshot(snapshot);
 
   // Pre-approval CI opt-out: when `gates.preApproval.requireCi` is false, the CI
@@ -608,6 +608,15 @@ export function interpretLoopState(snapshot: unknown, refinementConfig?: any) {
   };
 }
 
+/** The refinement settings that the interpretation reads. */
+interface RefinementConfig {
+  preApprovalRequireCi?: boolean;
+  maxCopilotRounds?: number;
+  stopOnLowSignal?: boolean;
+  lowSignalRoundThreshold?: number;
+  lowSignalMaxComments?: number;
+}
+
 /**
  * Reopen a Copilot cycle at the round cap after a significant post-convergence
  * change landed on a newer head (see `roundCapReopenEligible`).
@@ -615,7 +624,7 @@ export function interpretLoopState(snapshot: unknown, refinementConfig?: any) {
  * @param {object} interpretation - interpretLoopState() output
  * @returns {object} the interpretation routed to READY_TO_REREQUEST_REVIEW
  */
-export function reopenRoundCapCycle(interpretation: any) {
+export function reopenRoundCapCycle(interpretation: ReturnType<typeof interpretLoopState>) {
   return {
     ...interpretation,
     state: STATE.READY_TO_REREQUEST_REVIEW,
@@ -634,7 +643,7 @@ export function reopenRoundCapCycle(interpretation: any) {
  * @param {object} snapshotOrInterpretation - raw snapshot, normalized snapshot, or interpretLoopState() output
  * @returns {{ loopDisposition: string, terminal: boolean }}
  */
-export function summarizeLoopInterpretation(snapshotOrInterpretation: any, refinementConfig?: any) {
+export function summarizeLoopInterpretation(snapshotOrInterpretation: any, refinementConfig?: RefinementConfig) {
   const interpretation = Array.isArray(snapshotOrInterpretation?.allowedTransitions)
     && typeof snapshotOrInterpretation?.state === "string"
     && typeof snapshotOrInterpretation?.nextAction === "string"

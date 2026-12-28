@@ -77,7 +77,6 @@ export function classifySafePoint(loopState: string): string {
 // Schema normalization
 // ---------------------------------------------------------------------------
 
-/** A positive finite number floored to an integer, or null. */
 interface SteeringEvent {
   eventId: string;
   runId: string;
@@ -108,6 +107,7 @@ interface SteeringState {
   nextSeq: number;
 }
 
+/** A positive finite number floored to an integer, or null. */
 function positiveIntOrNull(value: unknown) {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : null;
 }
@@ -365,7 +365,7 @@ function detectConflict(event: SteeringEvent, effectiveStack: SteeringEvent[], q
 }
 
 function hasStopAtNextSafeGate(events: SteeringEvent[]) {
-  return events.some((event) =>event.kind === STEERING_KIND.STOP_AT_NEXT_SAFE_GATE);
+  return events.some((event) => event.kind === STEERING_KIND.STOP_AT_NEXT_SAFE_GATE);
 }
 
 // ---------------------------------------------------------------------------
@@ -588,7 +588,7 @@ export function getEffectiveConstraints(steeringState: SteeringState) {
  *   `resolveRefinement(config)` so the base interpretation honors gates.preApproval.requireCi:false.
  * @returns {{ state: string, allowedTransitions: string[], nextAction: string, steeringApplied: boolean, pendingStopAtNextSafeGate: boolean, terminalStopAtNextSafeGate: boolean, effectiveConstraints: object }}
  */
-export function resolveEffectiveLoopState(snapshot: unknown, steeringState: SteeringState, refinementConfig?: unknown) {
+export function resolveEffectiveLoopState(snapshot: unknown, steeringState: SteeringState, refinementConfig?: Parameters<typeof interpretLoopState>[1]) {
   const base = interpretLoopState(snapshot, refinementConfig);
   const constraints = getEffectiveConstraints(steeringState);
   const category = classifySafePoint(base.state);

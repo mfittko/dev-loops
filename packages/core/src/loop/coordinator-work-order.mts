@@ -42,6 +42,18 @@ export const FRESH_STARTUP_VALUES = ["spike", "planFile", "lightweightText"];
 
 const FRESH_FORMS = "exactly one of --issue <n> [--lightweight | --ux-refine], --pr <n> [--review | --ui-review], --spike <path>, --plan-file <path>, or --lightweight --lightweight-text <text> (an issue-less start)";
 
+/** The route fields of `startup`. The function refuses a wrong value at run time. */
+interface FreshStartup {
+  review?: boolean;
+  uiReview?: boolean;
+  uxRefine?: boolean;
+  lightweight?: boolean;
+  auto?: boolean;
+  spike?: string;
+  planFile?: string;
+  lightweightText?: string;
+}
+
 /**
  * The context of a fresh coordinator entry (ADR 2482): a target, the route flags of `startup` and no handoff envelope. The
  * coordinator resolves state with `loop startup` itself (the fresh entry of its role template). The start identity is one of
@@ -50,9 +62,9 @@ const FRESH_FORMS = "exactly one of --issue <n> [--lightweight | --ux-refine], -
  * rejects: two identities, `review` and `uiReview` without `pr` or together, `uxRefine` without `issue` or with `lightweight`, `lightweight` with anything but `issue` or the
  * issue-less start, and for a missing or blank text of an issue-less start or a text anywhere else.
  */
-export function buildFreshCoordinatorWorkOrder({ repo, issue, pr, startup = {} }: { repo?: string; issue?: number; pr?: number; startup?: Record<string, any> } = {}) {
+export function buildFreshCoordinatorWorkOrder({ repo, issue, pr, startup = {} }: { repo?: string; issue?: number; pr?: number; startup?: FreshStartup } = {}) {
   const positive = (n: number) => Number.isInteger(n) && n > 0;
-  const refuse = (message: string) =>new CoordinatorWorkOrderRefusal(message, `re-run the emitter with ${FRESH_FORMS}`);
+  const refuse = (message: string) => new CoordinatorWorkOrderRefusal(message, `re-run the emitter with ${FRESH_FORMS}`);
   if (typeof repo !== "string" || !/^[^/\s#]+\/[^/\s#]+$/.test(repo)) throw refuse("a fresh coordinator target needs --repo <owner/name>");
   if ((issue !== undefined && !positive(issue)) || (pr !== undefined && !positive(pr))) throw refuse("--issue and --pr take a positive integer");
   const badField = Object.entries(startup).find(([key, value]) => FRESH_STARTUP_VALUES.includes(key) ? typeof value !== "string" || value.trim() === "" : !FRESH_STARTUP_FLAGS.includes(key) || value !== true);
@@ -68,7 +80,8 @@ export function buildFreshCoordinatorWorkOrder({ repo, issue, pr, startup = {} }
   if (issueless && startup.lightweightText === undefined) throw refuse("an issue-less --lightweight start needs --lightweight-text <text>: loop startup takes no text, so the context carries the task");
   if (!issueless && startup.lightweightText !== undefined) throw refuse("--lightweight-text applies only to an issue-less --lightweight start");
   // The key names the unit of an issue-less start, and `loop startup --lightweight-key` names its lane with it.
-  const typed = issueless ? { ...startup, lightweightKey: `light-${sha256Hex(startup.lightweightText.trim()).slice("sha256:".length, "sha256:".length + 16)}` } : startup;
+  // The refusals above require a text for an issue-less start.
+  const typed = issueless ? { ...startup, lightweightKey: `light-${sha256Hex(startup.lightweightText!.trim()).slice("sha256:".length, "sha256:".length + 16)}` } : startup;
   const workOrder = { role: "coordinator", operation: "coordinate", entry: "fresh", target: { repo, ...(issue !== undefined ? { issue } : pr !== undefined ? { pr } : {}) }, ...(Object.keys(typed).length > 0 ? { startup: typed } : {}), ruleReferences: RULE_REFERENCES };
   return { workOrder, workOrderDigest: workOrderDigest(workOrder) };
 }

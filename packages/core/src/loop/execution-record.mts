@@ -138,20 +138,22 @@ export function buildExecutionUnitRecord({
   waitOwner = null,
   outcome,
 }: {
-  harness?: any;
-  role?: any;
-  identity?: any;
+  // The function refuses a missing or unknown harness, role or identity.
+  harness: string;
+  role: string;
+  identity: { headSha: string; unitId?: unknown; unit?: unknown; round?: unknown; phase?: unknown };
   promptBytes?: number;
   contextBytes?: number;
   turns?: number;
   toolCalls?: number;
-  providerTokens?: any;
+  providerTokens?: { input?: unknown; output?: unknown; cacheRead?: unknown; reasons?: { input?: unknown; output?: unknown; cacheRead?: unknown } };
   localToolTimeMs?: number;
   childWallTimeMs?: number | null;
   childWallTimeMsReason?: string;
   waitOwner?: string | null;
   outcome?: string;
-} = {}) {
+  // The default only keeps the destructure safe; the checks below refuse an empty input.
+} = {} as { harness: string; role: string; identity: { headSha: string } }) {
   if (!HARNESS_VALUES.includes(harness)) {
     throw new TypeError(`buildExecutionUnitRecord requires harness to be one of ${HARNESS_VALUES.join(", ")}, got ${JSON.stringify(harness)}`);
   }

@@ -16,20 +16,20 @@ const MAX_HITS = 100;
 const MAX_FILES_PER_IDENTIFIER = 5;
 
 const isMarkdown = (file: string) => /\.md$/i.test(file);
-const isTestFile = (file: string) =>/(^|\/)test\/|\.(test|spec)\.[cm]?[jt]sx?$/.test(file);
+const isTestFile = (file: string) => /(^|\/)test\/|\.(test|spec)\.[cm]?[jt]sx?$/.test(file);
 // Tests and docs come first so the caps drop source hits before the hits that pin old text.
-const priority = (file: string) =>(isTestFile(file) ? 0 : isMarkdown(file) ? 1 : 2);
+const priority = (file: string) => (isTestFile(file) ? 0 : isMarkdown(file) ? 1 : 2);
 
-/**
- * Per file: the removed and added line texts of a unified diff. Hunk state is tracked so a removed
- * line that starts with `--` is content, and a deleted file (`+++ /dev/null`) keeps its old path.
- */
 interface DiffFile {
   file: string;
   removed: string[];
   added: string[];
 }
 
+/**
+ * Per file: the removed and added line texts of a unified diff. Hunk state is tracked so a removed
+ * line that starts with `--` is content, and a deleted file (`+++ /dev/null`) keeps its old path.
+ */
 function parseDiff(diffText: unknown) {
   const files: DiffFile[] = [];
   let current: DiffFile | null = null;
@@ -67,7 +67,7 @@ function codeOnly(line: string) {
 }
 
 const wordsOf = (lines: string[]): Set<string> => new Set<string>(lines.join("\n").match(/[A-Za-z_$][\w$]*/gu) ?? []);
-const escapeRe = (s: string) =>s.replace(/[$]/gu, "\\$");
+const escapeRe = (s: string) => s.replace(/[$]/gu, "\\$");
 
 // A removed identifier counts when a removed line declares it (function, class, binding, method or property).
 function isDeclaredIn(name: string, codeLines: string[]) {

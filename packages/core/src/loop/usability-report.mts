@@ -19,10 +19,6 @@ const ACTIONS = Object.freeze([
   ["fresh profile", "close the browser, delete the profile directory and open the browser again"],
 ]);
 
-/**
- * `first-time-user` first (the shipped entry when the list has none), the rest in
- * list order. `limit` only lowers the count.
- */
 interface Persona {
   id: string;
   brief?: string;
@@ -31,6 +27,10 @@ interface Persona {
 
 type Catalog = Parameters<typeof judgeCitationIds>[0];
 
+/**
+ * `first-time-user` first (the shipped entry when the list has none), the rest in
+ * list order. `limit` only lowers the count.
+ */
 export function selectStudyPersonas(personas: Persona[], shippedPersonas: Persona[], limit?: number | null) {
   const isFirstTime = (p: Persona) => p.id === FIRST_TIME_USER_ID;
   const first = personas.find(isFirstTime) ?? shippedPersonas.find(isFirstTime);
@@ -49,7 +49,7 @@ export function selectStudyPersonas(personas: Persona[], shippedPersonas: Person
 }
 
 /** Rubric keys of one task: the four points, then the consumer-app rules. */
-export const rubricKeys = (catalog: Catalog) =>[...RUBRIC_POINTS, ...testerRubricRules(catalog).map((r) => r.id)];
+export const rubricKeys = (catalog: Catalog) => [...RUBRIC_POINTS, ...testerRubricRules(catalog).map((r) => r.id)];
 
 function exampleReport(personaId: string, tasks: string[], keys: string[]) {
   const rubric = Object.fromEntries(keys.map((key) => [key, { rating: "pass|fail", reason: "why" }]));

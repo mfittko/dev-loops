@@ -182,7 +182,7 @@ export function resolveWatchOwnership({ boundary, evidence, now, staleAfterMs }:
   const owner = validateOwner(evidence.owner);
   const transition = validateTransition(evidence.transition);
 
-  const blocked = (reason: string) =>deepFreeze({
+  const blocked = (reason: string) => deepFreeze({
     ok: false,
     verdict: "blocked",
     reason,
@@ -262,7 +262,7 @@ export function resolveWatchOwnership({ boundary, evidence, now, staleAfterMs }:
  * @param {{kind:string}} operation
  * @returns {never}
  */
-export function assertNoOverlappingObserver(operation: any): never {
+export function assertNoOverlappingObserver(operation: { kind: string } | null | undefined): never {
   if (!operation || typeof operation !== "object" || !isNonEmptyString(operation.kind)) {
     throw new TypeError("assertNoOverlappingObserver requires operation.kind to be a non-empty string");
   }

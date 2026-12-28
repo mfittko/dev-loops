@@ -18,7 +18,6 @@ function normalizeReviewRequestEvents(events: unknown) {
     }))
     .filter((event) => event.createdAtMs !== null && isSanctionedCopilotReviewerLogin(event.requestedReviewerLogin))
     // The filter above drops a null time.
-    // The filter above drops a null time.
     .sort((left, right) => left.createdAtMs! - right.createdAtMs!);
 }
 

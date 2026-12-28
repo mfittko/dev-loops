@@ -32,6 +32,7 @@ async function countGate(countRounds: CountRounds, pr: number, gate: string, hea
 export async function buildLoopBoard({ now = Date.now(), readOpenPrs, readCoordinationStates, readGateCoordination, readLaneInfo, countRounds }: {
   now?: number;
   readOpenPrs: () => Promise<number[]>;
+  // The readers return parsed JSON: claim files and detector output.
   readCoordinationStates: () => Promise<{ pr: number; state?: any; error?: string }[]>;
   readGateCoordination: (pr: number) => Promise<any>;
   readLaneInfo: (pr: number) => Promise<any>;

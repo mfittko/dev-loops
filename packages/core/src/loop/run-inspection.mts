@@ -476,7 +476,7 @@ export function composeRunInspectionSnapshot({
   // Build layers (best-effort drill-down)
   // -------------------------------------------------------------------------
 
-  const layers: Record<string, any> = {};
+  const layers: { copilot?: { currentState: string; [key: string]: unknown }; reviewer?: object; steering?: object } = {};
 
   if (copilotLiveOk && copilotEvidence !== null) {
     const copilotSummary = summarizeLoopInterpretation(copilotEvidence.interpretation);

@@ -50,7 +50,7 @@ export function interpretTrackerLoopState(input: { trackerState?: string; prCont
   // Fail-closed: unrecognized/ambiguous states → needs_triage.
   // Only explicit "unknown" → the canonical `unknown` state.
   const lower = (raw || "").toLowerCase().trim();
-  let state = ("needs_triage") as TrackerState;
+  let state: TrackerState = ("needs_triage");
 
   if (lower === "draft" || lower === "drafting") state = "drafting";
   else if (lower === "open" || lower === "needs_triage") state = "needs_triage";

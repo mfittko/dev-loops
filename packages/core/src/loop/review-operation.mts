@@ -27,6 +27,8 @@
 import { resolveGateAngleContract, resolveGateAngles, resolveReviewerRole, resolveRoleModel } from "../config/config.mts";
 import { GATE_CONFIG_KEY } from "./gate-fanin.mts";
 
+type DevLoopConfig = Parameters<typeof resolveGateAngles>[0];
+
 /** The closed review-operation vocabulary. Standalone `review` is only ever selected by name, never inferred. */
 export const REVIEW_OPERATIONS = Object.freeze(["draft_gate", "pre_approval_gate", "review", "spike"]);
 
@@ -53,7 +55,7 @@ const OPERATION_GATE_KEY = Object.freeze({ ...GATE_CONFIG_KEY, spike: "spike" })
  * @param {"draft_gate"|"pre_approval_gate"|"review"|"spike"} operation
  * @returns {string[]}
  */
-export function resolveOperationAnglePool(config: any, operation: string): string[] {
+export function resolveOperationAnglePool(config: DevLoopConfig | undefined, operation: string): string[] {
   if (!REVIEW_OPERATIONS.includes(operation)) {
     throw new Error(`Unknown review operation: ${JSON.stringify(operation)} (expected one of ${REVIEW_OPERATIONS.join(", ")})`);
   }
@@ -97,7 +99,7 @@ interface OperationReviewerRoleResult {
  * @param {{ operation: "draft_gate"|"pre_approval_gate"|"review"|"spike", angle: string, harness: "claude"|"pi"|"codex" }} params
  * @returns {OperationReviewerRoleResult}
  */
-export function resolveOperationReviewerRole(loadResult: { config?: any; errors?: unknown[] } | null | undefined, { operation, angle, harness }: { operation: ReviewOperation; angle: string; harness: ReviewHarness }): OperationReviewerRoleResult {
+export function resolveOperationReviewerRole(loadResult: { config?: DevLoopConfig; errors?: unknown[] } | null | undefined, { operation, angle, harness }: { operation: ReviewOperation; angle: string; harness: ReviewHarness }): OperationReviewerRoleResult {
   const config = loadResult?.config;
   const configErrors = Array.isArray(loadResult?.errors) ? loadResult.errors : [];
   const configErrorPresent = configErrors.length > 0;

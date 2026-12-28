@@ -18,6 +18,13 @@ import { isNonEmptyString } from "./normalize.mts";
 // another component) can never be misread as spanning a boundary.
 const ROOT_CAUSE_KEY_SEPARATOR = "\u0000";
 
+interface Cluster {
+  key: string | null;
+  keyable: boolean;
+  memberIndices: number[];
+  representativeIndex: number;
+}
+
 /**
  * The canonical root-cause key for a finding: `(reviewed head, primary
  * location "file:line", normalized remediation target)`. A finding missing
@@ -29,13 +36,6 @@ const ROOT_CAUSE_KEY_SEPARATOR = "\u0000";
  *   finding never carries its own head, so this is always caller-supplied.
  * @returns {string|null}
  */
-interface Cluster {
-  key: string | null;
-  keyable: boolean;
-  memberIndices: number[];
-  representativeIndex: number;
-}
-
 export function computeRootCauseKey(finding: any, { headSha }: { headSha?: unknown } = {}): string | null {
   if (!finding || typeof finding !== "object") return null;
   if (!isNonEmptyString(headSha)) return null;
@@ -136,7 +136,7 @@ export function clustersFromStampedIds(findings: any): Cluster[] {
     throw new TypeError("clustersFromStampedIds requires findings to be an array");
   }
   const byClusterId = new Map<number, Cluster>();
-  findings.forEach((finding: any, index: number) => {
+  findings.forEach((finding, index: number) => {
     const clusterId = finding?.clusterId;
     if (!Number.isInteger(clusterId)) {
       throw new TypeError(`clustersFromStampedIds requires every finding to carry an integer clusterId (index ${index} does not)`);
@@ -165,14 +165,14 @@ export function clustersFromStampedIds(findings: any): Cluster[] {
  * @param {Array<{memberIndices: number[], representativeIndex: number}>} clusters
  * @returns {Array<object>} a new, deep-cloned array.
  */
-export function projectClusterDisposition(enrichedFindings: any, clusters: any): any[] {
+export function projectClusterDisposition(enrichedFindings: any[], clusters: Pick<Cluster, "memberIndices" | "representativeIndex">[]) {
   if (!Array.isArray(enrichedFindings)) {
     throw new TypeError("projectClusterDisposition requires enrichedFindings to be an array");
   }
   if (!Array.isArray(clusters)) {
     throw new TypeError("projectClusterDisposition requires clusters to be an array");
   }
-  const result = enrichedFindings.map((finding: any) => structuredClone(finding));
+  const result = enrichedFindings.map((finding) => structuredClone(finding));
   for (const cluster of clusters) {
     if (!cluster || !Array.isArray(cluster.memberIndices) || !Number.isInteger(cluster.representativeIndex)) {
       throw new TypeError("projectClusterDisposition requires every cluster to carry memberIndices[] and a representativeIndex");
@@ -239,7 +239,7 @@ export function projectClusterDisposition(enrichedFindings: any, clusters: any):
  * @param {Array<object>} allFindings
  * @returns {Array<object>}
  */
-export function dedupeActListByCluster(actFindings: any, clusters: any, allFindings: any): any[] {
+export function dedupeActListByCluster(actFindings: any[], clusters: Partial<Pick<Cluster, "memberIndices" | "representativeIndex">>[], allFindings: any[]) {
   if (!Array.isArray(actFindings)) {
     throw new TypeError("dedupeActListByCluster requires actFindings to be an array");
   }
@@ -256,7 +256,7 @@ export function dedupeActListByCluster(actFindings: any, clusters: any, allFindi
 
   const seenClusters = new Set();
   const keptSlot = new Map<number, number>();
-  const kept: any[] = [];
+  const kept: typeof actFindings = [];
   for (const finding of actFindings) {
     const position = findingsList.indexOf(finding);
     const representativeIndex = position === -1 ? undefined : representativeIndexByPosition.get(position);
@@ -289,7 +289,7 @@ const SCOPE_LIST_FIELDS = ["acceptedForms", "rejectedForms", "statedSurfaces"];
 function mergeRemediationScope(kept: any, sibling: any) {
   let merged = kept;
   const sibling_: Record<string, unknown> = {};
-  const set = (key: string, value: unknown) =>{ if (merged === kept) merged = { ...kept }; merged[key] = value; };
+  const set = (key: string, value: unknown) => { if (merged === kept) merged = { ...kept }; merged[key] = value; };
   for (const key of SCOPE_TEXT_FIELDS) {
     const a = typeof kept[key] === "string" ? kept[key].trim() : "";
     const b = typeof sibling[key] === "string" ? sibling[key].trim() : "";
@@ -333,7 +333,7 @@ function mergeRemediationScope(kept: any, sibling: any) {
  * @param {string[]} [blockingSeverities] — the gate's blocking severities (default ["high"]).
  * @returns {unknown} `overallVerdict`, unchanged.
  */
-export function assertCleanImpliesNoBlockingAct<T>(overallVerdict: T, actFindings: any, blockingSeverities?: string[]): T {
+export function assertCleanImpliesNoBlockingAct<T>(overallVerdict: T, actFindings: any[], blockingSeverities?: string[]): T {
   if (!Array.isArray(actFindings)) {
     throw new TypeError("assertCleanImpliesNoBlockingAct requires actFindings to be an array");
   }

@@ -28,6 +28,61 @@ import { MUST_FIX } from "./ui-review-drive.mts";
 
 type ClearablePromise<T> = Promise<T> & { clear?: () => void };
 
+/** The fields that this module reads from a resolved run recipe. */
+interface RunRecipe {
+  cwd?: string;
+  migrate?: unknown;
+  readyUrl: string;
+  readyTimeoutMs: number;
+  readyIntervalMs: number;
+}
+
+interface BootResult {
+  pid: number | null;
+  detail: string;
+  logFile?: string;
+  exited?: () => { code: number | null; signal: string | null } | null;
+  logTail?: () => string;
+  onExit?: Promise<unknown>;
+}
+
+interface MigrateArgs {
+  worktreePath: string;
+  recipe: RunRecipe;
+  runCwd: string;
+}
+
+interface Finding {
+  kind: string;
+  severity: string;
+  message: string;
+  recovery?: string;
+  requiresAck?: boolean;
+  destructive?: string[];
+  exitCode?: number | null;
+  exitSignal?: string | null;
+  logFile?: string | null;
+  logTail?: string;
+}
+
+interface ProvisionSeams {
+  ensureWorktree: (a: { repoRoot: string; pr?: number | null; branch?: string | null }) => Promise<{ path: string; created: boolean; reused: boolean }>;
+  assertNotPrimary: (a: { worktreePath: string; repoRoot: string }) => { ok: boolean; message?: string; mainWorktreePath?: string | null };
+  pinPrHead?: (a: { worktreePath: string; repoRoot: string; pr?: number | null }) => Promise<{ ok: boolean; sha?: string | null; detail?: string }>;
+  detectDepDelta: (a: { repoRoot: string; worktreePath: string }) => Promise<{ changed: boolean; detail: string }>;
+  installDeps: (a: { worktreePath: string }) => Promise<{ ok: boolean; detail: string }>;
+  resolveRunRecipe: (worktreePath: string) => Promise<RunRecipe | null>;
+  refuseRecipe?: (recipe: RunRecipe) => { stopReason: string; kind: string; message: string; recovery: string } | null;
+  inspectMigrations: (a: MigrateArgs) => Promise<{ pending: string[]; destructive: string[]; detail: string }>;
+  applyMigrations: (a: MigrateArgs) => Promise<{ ok: boolean; applied: number; detail: string }>;
+  bootApp: (a: MigrateArgs & { pr?: number | null }) => Promise<BootResult>;
+  probe: (url: string) => Promise<boolean>;
+  probeTimeout?: (ms: number) => ClearablePromise<unknown>;
+  delay?: (ms: number) => ClearablePromise<unknown>;
+  now?: () => number;
+  log?: (msg: string) => void;
+}
+
 /**
  * Run the provision+boot sequence.
  *
@@ -94,33 +149,18 @@ export async function provisionAndBoot(
     },
     delay = (ms: number) => {
       let t: ReturnType<typeof setTimeout>;
+      // `clear` is assigned on the next line.
       const p = (new Promise<void>((r) => { t = setTimeout(r, ms); })) as ClearablePromise<void>;
       p.clear = () => clearTimeout(t);
       return p;
     },
     now = () => Date.now(),
     log = () => {},
-  }: {
-    // The seams are the caller's IO; their payloads are untyped results.
-    ensureWorktree?: any;
-    assertNotPrimary?: any;
-    pinPrHead?: any;
-    detectDepDelta?: any;
-    installDeps?: any;
-    resolveRunRecipe?: any;
-    refuseRecipe?: any;
-    inspectMigrations?: any;
-    applyMigrations?: any;
-    bootApp?: any;
-    probe?: any;
-    probeTimeout?: (ms: number) => ClearablePromise<unknown>;
-    delay?: (ms: number) => ClearablePromise<unknown>;
-    now?: () => number;
-    log?: (msg: string) => void;
-  } = {},
-): Promise<any> {
+  // The default only keeps the destructure safe; a caller passes the required seams.
+  }: ProvisionSeams = {} as ProvisionSeams,
+) {
   const logs: string[] = [];
-  const findings: any[] = [];
+  const findings: Finding[] = [];
   const record = (msg: string) => {
     logs.push(msg);
     log(msg);
@@ -129,7 +169,7 @@ export async function provisionAndBoot(
   const targetKind = pr ? "PR" : "branch";
   const targetLabel = pr ? `PR #${pr}` : `branch ${branch}`;
   const base = () => ({ pr: pr ?? null, branch: branch ?? null, headSha, findings, logs });
-  const stop = (stopReason: string, finding: object | null, extra: object = {}) => {
+  const stop = (stopReason: string, finding: Finding | null, extra: object = {}) => {
     if (finding) findings.push(finding);
     record(`STOP: ${stopReason}`);
     return { ok: false, stopped: true, stopReason, ...base(), ...extra };
@@ -270,7 +310,7 @@ export async function provisionAndBoot(
 
   // 5. Dev-DB migrations. A destructive/blocked migration fails closed to a
   //    finding requiring explicit ack; nothing is applied until acknowledged.
-  let migrations = { pending: 0, applied: 0, destructive: [], detail: "no migrate recipe" };
+  let migrations: { pending: number; applied: number; destructive: string[]; detail: string } = { pending: 0, applied: 0, destructive: [], detail: "no migrate recipe" };
   if (recipe.migrate) {
     const mig = await inspectMigrations({ worktreePath, recipe, runCwd });
     record(`migration status: ${mig.pending.length} pending, ${mig.destructive.length} destructive (${mig.detail})`);

@@ -52,14 +52,15 @@ export function deriveReconcileColumn(facts: { itemKind?: string; issueState?: s
  * counted in `unchanged`. A card with no Status and no derived column moves to
  * `parkColumn`.
  */
-export function planReconcile(items: any[] = [], factsByItemId: Map<string, any> = new Map(), columnNames: Partial<Record<string, string>> = {}, parkColumn: string = DEFAULT_NON_SUCCESS_COLUMN) {
+export function planReconcile(items: BoardItem[] = [], factsByItemId: Map<string, ItemFacts> = new Map(), columnNames: Partial<Record<string, string>> = {}, parkColumn: string = DEFAULT_NON_SUCCESS_COLUMN) {
   const moves: { itemId: string; number: number; from: string | null; to: string }[] = [];
   const gaps: { number: number; error: string }[] = [];
   let unchanged = 0;
   for (const item of items) {
     const facts = factsByItemId.get(item.itemId);
     // `number` is kept only for reporting; the move is applied by node id.
-    const number = item.prNumber != null ? item.prNumber : item.issueNumber;
+    // A listed item holds one of the two numbers.
+    const number = (item.prNumber != null ? item.prNumber : item.issueNumber) as number;
     if (facts?.gap) { gaps.push({ number, error: facts.gap }); continue; }
     let logical: string | null = facts ? deriveReconcileColumn(facts) : null;
     if (logical == null && facts?.prState === "OPEN" && facts.liveClaim === false
@@ -86,10 +87,25 @@ export function planReconcile(items: any[] = [], factsByItemId: Map<string, any>
 
 // ── Local config loader ─────────────────────────────────────────────────
 
+interface BoardItem {
+  itemId: string;
+  prNumber?: number | null;
+  issueNumber?: number | null;
+  status?: string | null;
+}
+
+interface ItemFacts {
+  gap?: string;
+  itemKind?: string;
+  issueState?: string | null;
+  prState?: string | null;
+  liveClaim?: boolean;
+}
+
 interface BoardConfig {
   enabled: boolean;
   reason?: string;
-  projectNumber?: any;
+  projectNumber?: number;
   boardTitle?: string;
 }
 
@@ -112,7 +128,8 @@ export function loadBoardConfig(repoRoot: string): BoardConfig {
 // Board-sync tolerates null project nodes (defensive against a partial page);
 // the shared discovery returns raw nodes, so this caller keeps its own null
 // filter at the call site rather than in the shared traversal.
-async function listAllProjects(login: any, kind: any, client: any): Promise<any[]> {
+// The project nodes are parsed GraphQL JSON.
+async function listAllProjects(login: string, kind: Parameters<typeof discoverProjects>[1], client: Parameters<typeof discoverProjects>[2]): Promise<any[]> {
   const projects = await discoverProjects(login, kind, client);
   return projects.filter((n: unknown) => n != null);
 }
@@ -123,7 +140,7 @@ function projectCacheKey(repo: string, boardTitle: string) {
   return `${repo}::${boardTitle}`;
 }
 
-export async function resolveProjectNumber(repo: string, config: { projectNumber?: any; boardTitle?: string }, env?: Record<string, string | undefined>, bounds: { signal?: AbortSignal } = {}): Promise<any> {
+export async function resolveProjectNumber(repo: string, config: { projectNumber?: number; boardTitle?: string }, env?: Record<string, string | undefined>, bounds: { signal?: AbortSignal } = {}): Promise<number | null> {
   if (config.projectNumber) return config.projectNumber;
   if (config.boardTitle) {
     const key = projectCacheKey(repo, config.boardTitle);
@@ -134,7 +151,7 @@ export async function resolveProjectNumber(repo: string, config: { projectNumber
     const client = await openBoard({ env, ...bounds });
     const { kind } = await resolveBoardOwner(owner, client);
     const projects = await listAllProjects(owner, kind, client);
-    const match = projects.find((p: any) => p.title === config.boardTitle);
+    const match = projects.find((p) => p.title === config.boardTitle);
     if (!match) {
       throw Object.assign(
         new Error(`Board title "${config.boardTitle}" not found under "${owner}"`),
@@ -149,11 +166,20 @@ export async function resolveProjectNumber(repo: string, config: { projectNumber
 
 // ── Deadline of one caller ──────────────────────────────────────────────
 
+interface SyncDependencies {
+  log?: (msg: string) => void;
+  moveQueueItem?: typeof moveQueueItemMain;
+  runChild?: NonNullable<Parameters<typeof moveQueueItemMain>[1]>["runChild"];
+  signal?: AbortSignal;
+  cwd?: string;
+  expectedColumn?: string;
+}
+
 const BOARD_STEP_DEADLINE_MS = 60_000;
 const runnerDeadlines = new WeakMap<Function, AbortSignal>();
 
 // A caller with its own `runChild` and no `signal` has one deadline for all its moves, from the first one.
-function boardBounds({ runChild, signal }: any) {
+function boardBounds({ runChild, signal }: SyncDependencies) {
   if (signal || !runChild) return { signal };
   let shared = runnerDeadlines.get(runChild);
   if (!shared) runnerDeadlines.set(runChild, (shared = AbortSignal.timeout(BOARD_STEP_DEADLINE_MS)));
@@ -168,8 +194,8 @@ export async function syncBoardStatus(
   itemNumber: number | string,
   targetColumn: string,
   env: Record<string, string | undefined> = process.env,
-  dependencies: any = {},
-): Promise<{ ok: boolean; skipped: boolean; reason?: string; result?: any; code?: string }> {
+  dependencies: SyncDependencies = {},
+): Promise<{ ok: boolean; skipped: boolean; reason?: string; result?: Awaited<ReturnType<typeof moveQueueItemMain>>; code?: string }> {
   // AC4: the not-on-board / fail-open path is a logged no-op. Default to
   // console.error so it logs in real runs; tests inject their own stub. The
   // log fires at most once per syncBoardStatus call (single catch, no internal

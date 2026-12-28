@@ -139,7 +139,7 @@ export const SPEC_CHANGED_SINCE_GRILL_REASON = "spec_changed_since_grill";
 // a `<!-- dev-loops:` marker comment, a merge record, an operator-owned line,
 // and the grill's own results comment.
 // The approve-release matcher fires mid-prose; only a line that opens with it is the operator line.
-const isProseApproveRelease = (line: string) =>/approve\s+release/i.test(line) && !/^[ \t>*-]*approve\s+release/i.test(line);
+const isProseApproveRelease = (line: string) => /approve\s+release/i.test(line) && !/^[ \t>*-]*approve\s+release/i.test(line);
 
 function isLoopOwnedComment(body: string) {
   const first = firstNonEmptyLine(body);

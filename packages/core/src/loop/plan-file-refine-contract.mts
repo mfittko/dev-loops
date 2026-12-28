@@ -189,9 +189,7 @@ export function refinePlanFileInPlace({
   hasAcceptanceCriteria?: boolean;
   hasDefinitionOfDone?: boolean;
   payload?: any;
-} = {}): {
-  ok: boolean;
-  reason?: string;
+} = {}): ({ ok: false; reason: string } | { ok: true; reason?: undefined }) & {
   planFileIntakeState?: string;
   refinedMarkdown?: string;
   grillDispositions?: any[];
@@ -237,7 +235,8 @@ export function refinePlanFileInPlace({
   // `validatePhaseSizeEstimate` rejects only a present but invalid value.
   const sizeEstimateResult = validatePhaseSizeEstimate(payload.sizeEstimate);
   if (!sizeEstimateResult.ok) {
-    return { ok: false, reason: sizeEstimateResult.reason, planFileIntakeState: startState };
+    // A refused estimate names its reason.
+    return { ok: false, reason: sizeEstimateResult.reason!, planFileIntakeState: startState };
   }
 
   // The docs-grill runs as a step of refinement. The caller (the CLI, which owns

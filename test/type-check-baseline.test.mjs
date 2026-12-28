@@ -123,7 +123,7 @@ function uncheckedMts(cwd) {
 // tsc reports no error where one of these comments applies.
 function hiddenErrorComments(cwd) {
   return trackedMts(cwd).flatMap((file) => readFileSync(path.join(cwd, file), "utf8").split("\n").flatMap((line, i) => {
-    const match = /@ts-(?:ignore|expect-error|nocheck)/u.exec(line);
+    const match = /@ts-(?:ignore|expect-error|nocheck)/iu.exec(line);
     return match ? [`${file}:${i + 1}: ${match[0]} hides a type error: remove the comment and fix the type.`] : [];
   }));
 }
@@ -208,7 +208,8 @@ test("a .mts file with a type error fails the strict check, and the message name
 
 test("a tracked .mts file with a ts comment that hides an error fails the strict check by file and line", () => {
   strictFixture(({ repo, write }) => {
-    const comments = ["@ts-ignore", "@ts-expect-error", "@ts-nocheck"];
+    // tsc reads `@ts-nocheck` in any case.
+    const comments = ["@ts-ignore", "@ts-expect-error", "@ts-nocheck", "@TS-NoCheck"];
     comments.forEach((comment, i) => write(`scripts/${i}.mts`, `export const a = 1;\n// ${comment}\nexport const n: number = "text";\n`));
     runGitFixture(repo, ["add", "scripts"]);
     const message = strictFailure(repo);
