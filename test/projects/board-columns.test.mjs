@@ -66,13 +66,11 @@ describe("a board with a renamed Next Up column", () => {
     ["an old board column", ["Backlog", "Ready"], "Queue"],
   ]) {
     it(`add and move reach the pickup column by ${title}, with placement`, async () => {
-      for (const run of [
-        (deps) => add({ repo, project: "1", item: 10, column: word }, deps),
-        (deps) => move({ repo, project: "1", item: "10", toColumn: word }, deps),
+      for (const [run, card] of [
+        [(deps) => add({ repo, project: "1", item: 10, column: word }, deps), null],
+        [(deps) => move({ repo, project: "1", item: "10", toColumn: word }, deps), "Backlog"],
       ]) {
-        const moving = board(options, { card: null });
-        const moved = board(options, { card: "Backlog" });
-        const { writes, deps } = run.toString().includes("move(") ? moved : moving;
+        const { writes, deps } = board(options, { card });
         const result = await run(deps);
         assert.equal(result.placement.ok, true);
         assert.ok(writes.includes(options[1]));

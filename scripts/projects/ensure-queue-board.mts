@@ -410,7 +410,7 @@ async function classifyAndRepairColumns(
 
 // ── Column auto-repair ───────────────────────────────────────────────────
 
-// The columns of a board without settings. `main` reads it only after this line.
+// The columns of a board without settings.
 const STANDARD_COLUMNS = boardColumns().map(({ name, color, description }) => ({ name, color, description }));
 
 const EMPTY_REPAIRS = Object.freeze({ additive: [], renameCandidates: [], renamesApplied: [], conflicts: [] });
