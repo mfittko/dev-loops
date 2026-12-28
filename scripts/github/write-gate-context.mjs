@@ -464,7 +464,7 @@ export function parseWriteGateContextCliArgs(argv) {
       if (raw.length === 0) {
         throw parseError("--available-reviewers must not be empty/whitespace-only (pass a non-negative integer, or omit to leave the budget unexposed)");
       }
-      // Shared helper (packages/core/src/cli/primitives.mjs): a strict
+      // Shared helper (packages/core/src/cli/primitives.mts): a strict
       // `/^\d+$/` match, so non-canonical spellings Number() would silently
       // accept ("0x10", "1e2", "+3", "3.0") are rejected here too.
       options.availableReviewers = parseNonNegativeInteger(raw, "--available-reviewers", parseError);

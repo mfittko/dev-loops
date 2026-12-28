@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { mkdtemp, readdir as fsReaddir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
-import { loadDevLoopConfig } from "../../packages/core/src/config/config.mjs";
+import { loadDevLoopConfig } from "../../packages/core/src/config/config.mts";
 
 const MARKDOWN_EXTENSIONS = new Set([".md"]);
 // `.github/` carries identity-bearing config (workflow YAML), not just docs. Scan it for the

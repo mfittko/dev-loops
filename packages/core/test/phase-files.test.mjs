@@ -16,7 +16,7 @@ import {
   parseCliArgs,
   uniqueSortedStrings,
   upsertPhaseIndex,
-} from "../src/loop/phase-files.mjs";
+} from "../src/loop/phase-files.mts";
 
 test("normalizePhaseName validates expected phase format", () => {
   assert.equal(normalizePhaseName("phase-0"), "phase-0");
@@ -182,7 +182,7 @@ test("parseCliArgs rejects missing phase, missing option values, and unknown arg
 
 test("ensure-phase-files CLI emits stable machine-readable success output", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-phase-files-cli-"));
-  const cliPath = fileURLToPath(new URL("../bin/ensure-phase-files.mjs", import.meta.url));
+  const cliPath = fileURLToPath(new URL("../bin/ensure-phase-files.mts", import.meta.url));
 
   try {
     // The bin must run under Node, not under the Bun test runtime.

@@ -9,9 +9,9 @@ import { afterEach, beforeEach, describe, test } from "bun:test";
 
 import { runGitFixture } from "../../../test/_helpers.mjs";
 
-import "../src/config/gh-settings.mjs";
-import { acquireSlot, ghExecFileSync, resetThrottleCache, resolveIntervalMs, resolveMainRoot, takeGhSlot, takeGhSlotSync } from "../src/github/gh-throttle.mjs";
-import { GH_STUB_ATTESTATION_ENV } from "../src/github/test-mode-write-guard.mjs";
+import "../src/config/gh-settings.mts";
+import { acquireSlot, ghExecFileSync, resetThrottleCache, resolveIntervalMs, resolveMainRoot, takeGhSlot, takeGhSlotSync } from "../src/github/gh-throttle.mts";
+import { GH_STUB_ATTESTATION_ENV } from "../src/github/test-mode-write-guard.mts";
 
 let root;
 let clock;

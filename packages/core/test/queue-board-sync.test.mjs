@@ -13,7 +13,7 @@ import {
   DEFAULT_STATE_COLUMN_NAMES,
   deriveReconcileColumn,
   planReconcile,
-} from "../src/loop/queue-board-sync.mjs";
+} from "../src/loop/queue-board-sync.mts";
 
 async function makeRepo(configYaml) {
   const dir = await mkdtemp(path.join(tmpdir(), "queue-board-sync-"));

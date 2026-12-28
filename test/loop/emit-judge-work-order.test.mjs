@@ -10,14 +10,14 @@ import { DISPATCH_POINTER_MAX_BYTES, TEMPLATE_WORKER_RULES, buildDispatchPointer
 import { copilotBodyJudgePath } from "../../scripts/github/_copilot-body-disposition.mjs";
 import { buildGateContextPath, buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { renderPrBodyRead } from "../../scripts/github/_gate-context-reader.mts";
-import { setCommentTrustConfig } from "../../packages/core/src/github/comment-trust.mjs";
+import { setCommentTrustConfig } from "../../packages/core/src/github/comment-trust.mts";
 import { emitJudgeWorkOrder, main, renderWorkOrder } from "../../scripts/loop/emit-judge-work-order.mjs";
 import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
 import { ensureTrustConfigCheckout, initGitFixture, withTempDir, writeGhStub } from "../_helpers.mjs";
 import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mjs";
 import { bindEvidenceToPrBody, deliverJudge, seedJudgeSources, writeVerdictAfterPull } from "./_judge-delivery-fixture.mjs";
 import { waitForUnits } from "../../scripts/loop/wait-for-gate-units.mjs";
-import { SPEC_AUTHORITY_OUTCOME_VALUES, SPEC_AUTHORITY_VERDICT_SCHEMA, computeSpecDigest, validateSpecAuthorityVerdict } from "../../packages/core/src/loop/spec-authority.mjs";
+import { SPEC_AUTHORITY_OUTCOME_VALUES, SPEC_AUTHORITY_VERDICT_SCHEMA, computeSpecDigest, validateSpecAuthorityVerdict } from "../../packages/core/src/loop/spec-authority.mts";
 
 const HEAD = "d".repeat(40);
 const withDir = (fn) => withTempDir(async (dir) => fn(await realpath(dir)), { prefix: "dev-loops-judge-wo-" });

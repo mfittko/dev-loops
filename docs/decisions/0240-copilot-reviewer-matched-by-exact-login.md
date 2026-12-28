@@ -12,7 +12,7 @@ ADR 0233 identifies the Copilot author of a review body with `isCopilotLogin`, a
 
 ## Decision
 
-This ADR amends ADR 0233 and extends ADR 0238 by applying the same exact match, `isSanctionedCopilotReviewerLogin` from `packages/core/src/github/comment-trust.mjs`, at every site that decides whether an author is the Copilot reviewer: `probe-copilot-review`, `request-copilot-review`, `withdraw-copilot-review-request`, `copilot-loop-iterations` (reviewer, request and review-comment filters), `resolveCopilotReviewPresence`, `_copilot-review-request-status` and the requested-reviewer timeline check in `detect-pr-gate-coordination-state`. The probe also gates review and conversation text on the ADR 0238 trust predicate. The REST login `Copilot` and the GraphQL login `copilot-pull-request-reviewer` (with or without `[bot]`) both match.
+This ADR amends ADR 0233 and extends ADR 0238 by applying the same exact match, `isSanctionedCopilotReviewerLogin` from `packages/core/src/github/comment-trust.mts`, at every site that decides whether an author is the Copilot reviewer: `probe-copilot-review`, `request-copilot-review`, `withdraw-copilot-review-request`, `copilot-loop-iterations` (reviewer, request and review-comment filters), `resolveCopilotReviewPresence`, `_copilot-review-request-status` and the requested-reviewer timeline check in `detect-pr-gate-coordination-state`. The probe also gates review and conversation text on the ADR 0238 trust predicate. The REST login `Copilot` and the GraphQL login `copilot-pull-request-reviewer` (with or without `[bot]`) both match.
 
 `isCopilotLogin` stays at these sites:
 

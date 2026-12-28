@@ -23,7 +23,7 @@ model-call budget (HTTP 429) and the whole drive dies: a wave's burst is the dri
 plus up to `maxConcurrent` concurrently dispatched reviewer units, and this repo's shipped
 `.devloops` `maxConcurrent: 3` (from ADR 0056) means a full wave is 4 concurrent high-tier
 streams on a harness whose session budget cannot sustain that. `resolveFanoutEffectiveConcurrency`
-(`packages/core/src/config/config.mjs`) is the single choke point both dispatch callers
+(`packages/core/src/config/config.mts`) is the single choke point both dispatch callers
 (`scripts/github/write-gate-context.mjs`, `scripts/github/emit-fanout-dispatch.mjs`) route
 through, but it was not harness-aware — nothing scoped the value to the Claude harness, so the
 only prior mitigation (lowering `.devloops` or setting `sequential: true`) is an
@@ -50,7 +50,7 @@ misremember — the root cause of the retry "not reliably held" (issue 1971, AC2
   lower global default (regresses every other harness/repo, forbidden by issue 1971's
   non-goals) and a new tunable `gates.fanout.claudeMaxConcurrent` knob (YAGNI — one internal
   constant is the smaller fix; add a knob only when an operator needs to tune it).
-- **`planDispatchRetry(attempt, errorClass)`** (`packages/core/src/loop/gate-fanin.mjs`, next to
+- **`planDispatchRetry(attempt, errorClass)`** (`packages/core/src/loop/gate-fanin.mts`, next to
   `backoffMaxConcurrent`) encodes `GATE-EXEC-DISPATCH-RETRY-BACKOFF` as a pure, tested function:
   a transient error (429 or any 5xx) retries the same unit on delays `[30000, 60000, 120000]`ms
   and signals `reduceConcurrency: true` starting at the 3rd exhausted attempt (deferring the
@@ -76,9 +76,9 @@ misremember — the root cause of the retry "not reliably held" (issue 1971, AC2
 
 ## References
 
-- `packages/core/src/config/config.mjs`: `CLAUDE_MAX_EFFECTIVE_CONCURRENT`,
+- `packages/core/src/config/config.mts`: `CLAUDE_MAX_EFFECTIVE_CONCURRENT`,
   `resolveFanoutEffectiveConcurrency`
-- `packages/core/src/loop/gate-fanin.mjs`: `planDispatchRetry`, `backoffMaxConcurrent`
+- `packages/core/src/loop/gate-fanin.mts`: `planDispatchRetry`, `backoffMaxConcurrent`
 - `packages/core/src/loop/run-context.mjs`: `isClaudeHarness` (the existing harness-detection seam)
 - `skills/docs/gate-review-sub-loop-contract.md`: `GATE-EXEC-DISPATCH-RETRY-BACKOFF`,
   effective-concurrency paragraph

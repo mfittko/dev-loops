@@ -8,11 +8,11 @@ import { createHash } from "node:crypto";
 import { test } from "bun:test";
 import { initGitFixture, runNode } from "../_helpers.mjs";
 import { DISPATCH_POINTER_MAX_BYTES, TEMPLATE_WORKER_RULES, buildDispatchPointer, filterTemplateSections, pullReceiptPath, pullWorkOrder, renderTemplatePullRead } from "../../scripts/github/_work-order-protocol.mjs";
-import { RULE_REFERENCES } from "../../packages/core/src/loop/coordinator-work-order.mjs";
+import { RULE_REFERENCES } from "../../packages/core/src/loop/coordinator-work-order.mts";
 import { buildCoordinatorDispatchPayload, renderCoordinatorWorkOrder } from "../../scripts/loop/emit-coordinator-work-order.mjs";
 import { workOrderDigest } from "../../packages/core/src/loop/work-order-digest.mjs";
-import { resolveAuthoritativeStartupResumeBundle } from "../../packages/core/src/loop/public-dev-loop-routing.mjs";
-import { resolveWorktreePath } from "../../packages/core/src/loop/handoff-envelope.mjs";
+import { resolveAuthoritativeStartupResumeBundle } from "../../packages/core/src/loop/public-dev-loop-routing.mts";
+import { resolveWorktreePath } from "../../packages/core/src/loop/handoff-envelope.mts";
 
 const script = path.resolve("scripts/loop/emit-coordinator-work-order.mjs");
 const resolverOutput = { ok: true, bundle: {

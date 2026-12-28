@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
-import { gitEnvNoDirOverrides } from "../../packages/core/src/loop/git-env.mjs";
+import { gitEnvNoDirOverrides } from "../../packages/core/src/loop/git-env.mts";
 
 import {
   parseOfferCliArgs,

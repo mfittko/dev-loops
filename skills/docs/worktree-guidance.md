@@ -18,7 +18,7 @@ recomputable from the issue/PR number alone. Work with no issue or PR uses
 `tmp/worktrees/dev-loops/<slug>`, where the slug matches
 `^[A-Za-z0-9][A-Za-z0-9._-]*$`. `resolveWorktreePath({ repoRoot, kind,
 number })` or `resolveWorktreePath({ repoRoot, slug })` in
-`packages/core/src/loop/handoff-envelope.mjs` is the sole resolver for
+`packages/core/src/loop/handoff-envelope.mts` is the sole resolver for
 create, provision, and cleanup.
 
 This acquisition naming rule does not rename an existing PR checkout. Handoff
@@ -219,7 +219,7 @@ contract at commit time instead of leaving it to agent discipline:
 Same refusal/degraded-coverage shape as the default-branch guard (a
 pre-existing `commit-msg` hook is never clobbered; `core.hooksPath` pointing
 elsewhere refuses the install) — see `installCommitMsgGuard` in
-`packages/core/src/loop/commit-msg-guard.mjs`.
+`packages/core/src/loop/commit-msg-guard.mts`.
 
 ### Wrong-checkout file-mutation guard
 

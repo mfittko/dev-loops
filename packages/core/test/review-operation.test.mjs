@@ -4,13 +4,13 @@ import os from "node:os";
 import path from "node:path";
 import { describe, test } from "bun:test";
 
-import { loadDevLoopConfig } from "../src/config/config.mjs";
+import { loadDevLoopConfig } from "../src/config/config.mts";
 
 import {
   REVIEW_OPERATIONS,
   resolveOperationAnglePool,
   resolveOperationReviewerRole,
-} from "../src/loop/review-operation.mjs";
+} from "../src/loop/review-operation.mts";
 
 // ---------------------------------------------------------------------------
 // resolveOperationAnglePool — operation-pool fixtures

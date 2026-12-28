@@ -39,5 +39,5 @@ A refused load prints one JSON line `{ "ok": false, "error": "<message>", "state
 - `isNonHumanAuthor` in merge approval still excludes every Bot, so a `trust.reviewers` login never approves a merge. The size-budget human approval counts only entries with a maintainer association.
 - A `trust.reviewers` login is not a review-body fixer source. Only a trusted human by maintainer association or the sanctioned Copilot reviewer is.
 - The trust read binds to the origin of the cwd checkout, or to `--repo-root` where a script has that option. It does not bind to the `--repo` argument, so run a script from a checkout of the repo it inspects.
-- `packages/core/bin/parse-review-threads.mjs` runs with the built-in defaults and does not load the config.
+- `packages/core/bin/parse-review-threads.mts` runs with the built-in defaults and does not load the config.
 - A `trust.reviewers` login is a trusted author on every gate-evidence surface that calls the shared predicate: verdict comments, round inputs (`filterTrustedRoundInputs`), deferral markers, the carried-heads record and Copilot body-disposition records. This is the same ceiling ADR 0273 records for the GitHub Actions bot, so list only an app or person you accept as an author of gate evidence.

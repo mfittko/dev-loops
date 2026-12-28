@@ -12,7 +12,7 @@ import {
   COPILOT_CONVERGENCE_STATE,
   COPILOT_ABSENT_REVIEW_DISPOSITION,
   MERGE_CLASS,
-} from "../src/loop/merge-approval.mjs";
+} from "../src/loop/merge-approval.mts";
 
 const HEAD = "3f8a1c9d2b7e4a6f0c5d8e1b3a7f2c9d5e8b1a4c";
 const OLD = "0000000000000000000000000000000000000000";

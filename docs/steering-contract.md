@@ -28,7 +28,7 @@ in subsequent work.
 
 | Component | Location |
 |---|---|
-| Core steering module | `packages/core/src/loop/steering.mjs` |
+| Core steering module | `packages/core/src/loop/steering.mts` |
 | CLI entry-point | `scripts/loop/steer-loop.mjs` |
 | Core unit tests | `packages/core/test/steering.test.mjs` |
 | CLI integration tests | `test/loop/steer-loop.test.mjs` |
@@ -394,7 +394,7 @@ import {
   getEffectiveConstraints,
   resolveEffectiveLoopState,
   getSteeringStatus,
-} from "./packages/core/src/loop/steering.mjs";
+} from "./packages/core/src/loop/steering.mts";
 ```
 
 ### Integrating with the copilot loop

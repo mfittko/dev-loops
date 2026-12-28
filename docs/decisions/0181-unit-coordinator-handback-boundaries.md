@@ -38,7 +38,7 @@ as pure read/observe, so they emit none: a read-only round runs one round and po
 lifecycle gate evidence, a UI review observes, and a wait routes no unit at all. A
 terminal reconciliation envelope emits none either, because its stop rules are already
 terminal. Suppression is an explicit, named set: `STATELESS_UNIT_STRATEGIES` in
-`packages/core/src/loop/handoff-envelope.mjs` lists those three strategy names, mirroring
+`packages/core/src/loop/handoff-envelope.mts` lists those three strategy names, mirroring
 the routing contract's ownership exemption (`STRATEGY_OWNERSHIP_GATE` in
 `scripts/loop/resolve-dev-loop-startup.mjs`). The two must stay in step by hand, so
 classifying a new read-only route means adding it to that list — the field is not derived
@@ -52,8 +52,8 @@ number, and a phase-only unit is the no-number case. `resume` is not an exclusiv
 that is set, so the unit with more than one identity carries all of them, and the dominant
 issue-plus-linked-PR route in particular resumes with both `issue` and `pr` — the router
 re-targets that target to the PR route in `toRoutableCanonicalState`
-(`packages/core/src/loop/public-dev-loop-routing.mjs`) and `deriveTarget` keeps the issue as
-that unit's cross-link (`packages/core/src/loop/handoff-envelope.mjs`). Selecting a route is
+(`packages/core/src/loop/public-dev-loop-routing.mts`) and `deriveTarget` keeps the issue as
+that unit's cross-link (`packages/core/src/loop/handoff-envelope.mts`). Selecting a route is
 the resolver's job, not an XOR applied to this field, and no precedence rule is needed here:
 the validator requires a non-empty, well-typed identity set, and every identity it names
 must be one that target itself carries, so a resume can never point a successor at a

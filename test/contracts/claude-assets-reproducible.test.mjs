@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { collectGeneratedAssets, checkAssets, writeAssets } from "../../scripts/claude/generate-claude-assets.mjs";
-import { rewriteCliInvocation, stripPiOnlyBlocks, transformSkill } from "../../packages/core/src/claude/asset-generation.mjs";
+import { rewriteCliInvocation, stripPiOnlyBlocks, transformSkill } from "../../packages/core/src/claude/asset-generation.mts";
 import { decideBashGate } from "../../packages/core/src/claude/hook-decisions.mjs";
 import { PI_POLICY_HOOK_COMPLIANT_FORMS } from "../../extension/readonly-role-gate.ts";
 

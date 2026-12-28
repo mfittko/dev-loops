@@ -15,7 +15,7 @@ import {
   tryNormalizeRepoSlug,
   detectRepoSlug,
   parseGitHubRemoteSlug,
-} from "../src/github/repo-slug.mjs";
+} from "../src/github/repo-slug.mts";
 
 // ---------------------------------------------------------------------------
 // isSafeRepoSegment

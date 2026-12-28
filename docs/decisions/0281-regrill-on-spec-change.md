@@ -14,7 +14,7 @@ A grill pass posts a `🔬 Grill / refinement results` comment and folds its fin
 
 ## Decision
 
-`GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL` in [the refinement grill state graph](../refinement-grill-state-graph.md) owns the rule. `detectSpecChangedSinceGrill` in `packages/core/src/loop/refinement-grill-state.mjs` compares the `createdAt` of the latest results comment with each counted comment and with the body's GraphQL `lastEditedAt`. A later counted comment or a later body edit resolves a zero-gap pass to `detect_gaps` with reason `spec_changed_since_grill`. A grill pass writes its body edit first and posts its results comment second, so the edit dates before the comment and does not count as a change.
+`GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL` in [the refinement grill state graph](../refinement-grill-state-graph.md) owns the rule. `detectSpecChangedSinceGrill` in `packages/core/src/loop/refinement-grill-state.mts` compares the `createdAt` of the latest results comment with each counted comment and with the body's GraphQL `lastEditedAt`. A later counted comment or a later body edit resolves a zero-gap pass to `detect_gaps` with reason `spec_changed_since_grill`. A grill pass writes its body edit first and posts its results comment second, so the edit dates before the comment and does not count as a change.
 
 Loop-owned comments do not count. A comment counts unless its first non-empty line opens with `<!-- dev-loops:`, it is a merge record, it is a results comment, or its first non-empty line is an operator-owned line (`OPERATOR-OWNED-LINE`). An operator-owned line on any later line does not exempt the comment.
 

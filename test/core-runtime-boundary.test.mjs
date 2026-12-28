@@ -34,9 +34,9 @@ async function* walk(dirUrl) {
 }
 
 test("deep-import pattern catches real import specifiers only", () => {
-  assert.match(`import { x } from "../../packages/core/src/config/config.mjs";`, deepImportPattern);
+  assert.match(`import { x } from "../../packages/core/src/config/config.mts";`, deepImportPattern);
   assert.match(`import "../../packages/core/src/register-globals.mjs";`, deepImportPattern);
-  assert.match(`import {\n  a,\n  b,\n} from "../../packages/core/src/config/config.mjs";`, deepImportPattern);
+  assert.match(`import {\n  a,\n  b,\n} from "../../packages/core/src/config/config.mts";`, deepImportPattern);
   assert.match(`const m = await import("packages/core/src/loop/run-context.mjs");`, deepImportPattern);
   assert.match(`const m = require("../packages/core/src/x.mjs");`, deepImportPattern);
   assert.match(`export { y } from "../../packages/core/src/y.mjs";`, deepImportPattern);

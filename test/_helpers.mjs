@@ -690,7 +690,7 @@ export async function seedFaninProvenance(options, { repoRoot }) {
 }
 
 // Standard env for tests that spawn or in-process-call the dev-loop startup
-// resolver. The async-start contract (packages/core/src/loop/async-start-contract.mjs)
+// resolver. The async-start contract (packages/core/src/loop/async-start-contract.mts)
 // requires a recognized async-context marker (see run-context.mjs's
 // ASYNC_CONTEXT_ENV_MARKERS)
 // for async-dispatch strategies; hand-rolled env objects that omit it are

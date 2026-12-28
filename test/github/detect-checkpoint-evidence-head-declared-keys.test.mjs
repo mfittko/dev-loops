@@ -170,7 +170,7 @@ test("reporter output for a key inside an array entry composes with the detector
   const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-head-array-"));
   try {
     await mkdir(path.join(dir, "packages/core/src/config"), { recursive: true });
-    await writeFile(path.join(dir, "packages/core/src/config/config.mjs"), "export async function loadDevLoopConfig() { return { errors: [] }; }\n", "utf8");
+    await writeFile(path.join(dir, "packages/core/src/config/config.mts"), "export async function loadDevLoopConfig() { return { errors: [] }; }\n", "utf8");
     await symlink(path.join(REPO_ROOT, "node_modules"), path.join(dir, "node_modules"));
     await writeFile(path.join(dir, "package.json"), "{}", "utf8");
     await writeFile(path.join(dir, ".devloops"), devloops, "utf8");

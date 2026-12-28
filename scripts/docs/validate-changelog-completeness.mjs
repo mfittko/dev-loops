@@ -22,7 +22,7 @@ const CHANGELOG_PATH = "CHANGELOG.md";
 
 /**
  * Conventional-commit type vocabulary, pinned to the same set the worktree
- * commit-msg guard enforces (`packages/core/src/loop/commit-msg-guard.mjs`).
+ * commit-msg guard enforces (`packages/core/src/loop/commit-msg-guard.mts`).
  * Only the guard's TYPE vocabulary is pinned here, not its stricter subject
  * regex: the PR-seam parser below additionally accepts a scope-less subject
  * and a breaking-change `!` suffix, so `feat!: ...` classifies as notable

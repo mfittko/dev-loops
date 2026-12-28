@@ -216,7 +216,7 @@ test("every agent definition that grants Bash points to WORKTREE-NONINTERACTIVE-
 });
 
 test("WORKTREE-COMMIT-MSG-GUARD lists every merge subject the guard exempts", async () => {
-  const guard = await readRepo("packages/core/src/loop/commit-msg-guard.mjs");
+  const guard = await readRepo("packages/core/src/loop/commit-msg-guard.mts");
   const alternation = guard.match(/\/\^Merge \(([^)]+)\) \/u/);
   assert.ok(alternation, "expected the Merge exemption pattern in the guard");
   const subjects = alternation[1].split("|");

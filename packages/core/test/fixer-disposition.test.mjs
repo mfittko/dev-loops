@@ -12,8 +12,8 @@ import {
   isDeltaBodyItem,
   normalizeFixerDispositionHandoff,
   siteCoverageGaps,
-} from "../src/loop/fixer-disposition.mjs";
-import { PR_CHECKPOINT_ACTION } from "../src/loop/pr-gate-coordination.mjs";
+} from "../src/loop/fixer-disposition.mts";
+import { PR_CHECKPOINT_ACTION } from "../src/loop/pr-gate-coordination.mts";
 
 const SHA = "abc1234def567000000000000000000000000000";
 

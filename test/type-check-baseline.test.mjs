@@ -249,7 +249,7 @@ test("the compare passes on equal counts and names the recovery for each differe
 });
 
 test("output with hidden type errors gives the fix recovery and never the delete recovery", () => {
-  const steering = "packages/core/src/loop/steering.mjs";
+  const steering = "packages/core/src/loop/steering.mts";
   const baseline = { [steering]: 2, "packages/core/src/a.mjs": 1 };
   const forms = [
     [`${steering}(3,1): error TS1005: ';' expected.`, steering, "fix the JSDoc or the code that the tsc error names"],

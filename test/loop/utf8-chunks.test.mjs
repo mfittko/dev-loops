@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { PassThrough } from "node:stream";
 import { test } from "bun:test";
 
-import { readRecordFromStdin } from "../../packages/core/src/bash-exit-one.mjs";
-import { runChild } from "../../packages/core/src/cli/primitives.mjs";
-import { readInput } from "../../packages/core/src/github/review-threads.mjs";
+import { readRecordFromStdin } from "../../packages/core/src/bash-exit-one.mts";
+import { runChild } from "../../packages/core/src/cli/primitives.mts";
+import { readInput } from "../../packages/core/src/github/review-threads.mts";
 
 const E_ACUTE = Buffer.from("é");
 

@@ -75,7 +75,7 @@ The controller is one foreground Node process for one main checkout of one repos
 | Loop | Reads the state of each managed PR, runs one action, reads again. It never replaces a failed action with another one. | `ROUTINE_NEXT_ACTIONS` in `scripts/loop/_coordinator-handback.mjs` |
 | Decisions | Pure functions of the ported core that choose the next action and hold the merge, approval and gate rules | `detect-pr-gate-coordination-state.mjs`, `evaluateConductorRouting` ([ADR 0004](./0004-conductor-ownership-and-routing-authority.md)) |
 | Store | Claims, planned actions, results and requests (D3) | New, on `node:sqlite` |
-| Launcher | Starts, reads and stops a coordinator process (D2). Only this part knows a harness command line. | `packages/core/src/claude/headless-entry.mjs` |
+| Launcher | Starts, reads and stops a coordinator process (D2). Only this part knows a harness command line. | `packages/core/src/claude/headless-entry.mts` |
 | Lane operations | Base refresh and merge, with the same checks as v1 | `scripts/loop/refresh-pr-base.mjs`, `scripts/github/merge-pr.mjs` |
 
 gh-wire makes the GitHub API calls and reports the result of each write. It holds no controller rule. Pushes go through git.

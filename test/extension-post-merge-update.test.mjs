@@ -17,9 +17,9 @@ import {
   normalizeGitHubRepoSlug,
 } from "../extension/post-merge-update.ts";
 import { shellQuote } from "@dev-loops/core/cli/primitives";
-import { buildWorktreeCleanupCommand, buildPostMergeActionsCommand } from "../packages/core/src/loop/main-checkout-ff.mjs";
+import { buildWorktreeCleanupCommand, buildPostMergeActionsCommand } from "../packages/core/src/loop/main-checkout-ff.mts";
 
-// Mirrors the private `shellQuotePath` in packages/core/src/loop/main-checkout-ff.mjs so
+// Mirrors the private `shellQuotePath` in packages/core/src/loop/main-checkout-ff.mts so
 // these tests can assert the exact step commands `syncMainCheckout` submits, without
 // re-exporting an internal quoting helper from the shared module.
 function quotePath(value) {

@@ -4,8 +4,8 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-import { GENERATED_MIRROR_GLOBS, loadDevLoopConfig } from "../../packages/core/src/config/config.mjs";
-import { matchesGlob } from "../../packages/core/src/analysis/diff-analyzer.mjs";
+import { GENERATED_MIRROR_GLOBS, loadDevLoopConfig } from "../../packages/core/src/config/config.mts";
+import { matchesGlob } from "../../packages/core/src/analysis/diff-analyzer.mts";
 import { collectGeneratedAssets } from "../../scripts/claude/generate-claude-assets.mjs";
 
 // This repo drops the generated .claude mirror trees from the required

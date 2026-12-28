@@ -3,7 +3,7 @@ import { test } from "bun:test";
 
 import {
   collectStaleSurface,
-} from "../src/loop/stale-surface-hits.mjs";
+} from "../src/loop/stale-surface-hits.mts";
 
 const RULE_DIFF = [
   "diff --git a/skills/docs/gate-contract.md b/skills/docs/gate-contract.md",

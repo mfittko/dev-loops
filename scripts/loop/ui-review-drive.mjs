@@ -18,7 +18,7 @@
  * This is a thin adapter: it wires the real IO seams (WebKit browser/page, the
  * page-event listeners, captureNamedUiState, the login form driving, the
  * server-log tail) into the pure core orchestrator
- * (packages/core/src/loop/ui-review-drive.mjs). The decision logic (flow
+ * (packages/core/src/loop/ui-review-drive.mts). The decision logic (flow
  * selection, cap enforcement, failure classification) lives in core.
  */
 import { randomUUID } from "node:crypto";

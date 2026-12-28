@@ -48,7 +48,7 @@ test("the low/nit refusal and coercion code is pinned to the rule text", async (
   assert.match(text, /`low_floor`/);
   const code = "low_floor";
   assert.match(read("scripts/loop/_fixer-round-authority.mjs"), new RegExp(`"${code}", \`${code} \\(GATE-EXEC-LOW-ROUND-FLOOR\\)`));
-  assert.match(read("packages/core/src/loop/gate-fanin.mjs"), new RegExp(`"${code} \\(a low or nit finding closes without a fix after round 1\\)"`));
+  assert.match(read("packages/core/src/loop/gate-fanin.mts"), new RegExp(`"${code} \\(a low or nit finding closes without a fix after round 1\\)"`));
 });
 
 // A paraphrased restatement of a rule outcome is a second definition even when no verbatim body is pasted (AC10).

@@ -1,6 +1,6 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
-import { classifyValidationCommand, resolveTargetedValidation, selectAutoValidation } from "../src/loop/validation-classify.mjs";
+import { classifyValidationCommand, resolveTargetedValidation, selectAutoValidation } from "../src/loop/validation-classify.mts";
 
 test("validation commands have one shared classification", () => {
   const cases = [
@@ -51,7 +51,7 @@ test("validation commands have one shared classification", () => {
 
 test("changed surfaces select existing checks and unknown changes fail closed", () => {
   const cases = [
-    [["packages/core/src/loop/validation-classify.mjs"], ["bun run assets:check", "bun run test:core"], ["assets:check", "test:core"]],
+    [["packages/core/src/loop/validation-classify.mts"], ["bun run assets:check", "bun run test:core"], ["assets:check", "test:core"]],
     [["packages/core/src/loop/run-context.mjs"], ["bun run assets:check", "bun run test:core"], ["assets:check", "test:core"]],
     [["packages/core/package.json"], ["bun run test:core", "bun run test:pack"], ["test:core", "test:pack"]],
     [["packages/core/test/foo.test.mjs"], ["bun scripts/run-bun-test.mjs packages/core/test/foo.test.mjs"], ["test:core"]],
@@ -64,7 +64,7 @@ test("changed surfaces select existing checks and unknown changes fail closed", 
     [["skills/loop-grill/SKILL.md", "skills/docs/validation-contract.md"], ["bun run test:doc-guard", "bun run test:docs", "bun scripts/run-bun-test.mjs --referencing skills/docs/validation-contract.md", "bun scripts/run-bun-test.mjs --referencing skills/loop-grill/SKILL.md"], ["test:doc-guard", "test:docs"]],
     [["docs/x.md"], ["bun run test:doc-guard", "bun run test:docs"], ["test:doc-guard", "test:docs"]],
     [["changes/x.md"], ["bun run test:docs"], ["test:docs"]],
-    [["packages/core/src/loop/validation-classify.mjs", "changes/x.md"], ["bun run assets:check", "bun run test:core", "bun run test:docs"], ["assets:check", "test:core", "test:docs"]],
+    [["packages/core/src/loop/validation-classify.mts", "changes/x.md"], ["bun run assets:check", "bun run test:core", "bun run test:docs"], ["assets:check", "test:core", "test:docs"]],
     [["skills/docs/validation-contract.md", ".claude/skills/docs/validation-contract.md"], ["bun run assets:check", "bun run test:assets", "bun run test:doc-guard", "bun run test:docs", "bun scripts/run-bun-test.mjs --referencing skills/docs/validation-contract.md"], ["assets:check", "test:assets", "test:doc-guard", "test:docs"]],
     [[".github/workflows/ci.yml"], ["bun run test:workflows"], ["test:workflows"]],
     [["extension/index.ts"], ["bun run test:extension"], ["test:extension"]],
@@ -81,14 +81,14 @@ test("changed surfaces select existing checks and unknown changes fail closed", 
   for (const paths of [[], ["mystery.bin"], ["docs/articles/new-page.html"], ["test/playwright/ui-review-drive.spec.mjs"], ["skills/loop-grill/references/SKILL.md"], ["skills/loop-grill/notes.md"], ["packages/core/test/a;touch pwn.test.mjs"], ["test/loop/a;touch pwn.test.mjs"]]) {
     assert.deepEqual(resolveTargetedValidation(paths), { profile: "full-repository", commands: [], gateSuites: [] });
   }
-  const paths = ["packages/core/src/loop/validation-classify.mjs", "packages/core/test/foo.test.mjs"];
+  const paths = ["packages/core/src/loop/validation-classify.mts", "packages/core/test/foo.test.mjs"];
   const expected = { profile: "targeted", commands: ["bun run assets:check", "bun run test:core", "bun scripts/run-bun-test.mjs packages/core/test/foo.test.mjs"], gateSuites: ["assets:check", "test:core"] };
   assert.deepEqual(resolveTargetedValidation(paths), expected);
   assert.deepEqual(resolveTargetedValidation(paths.toReversed()), expected);
 });
 
 test("mixed core and docs checks form a sorted unique union independent of path order", () => {
-  const paths = ["packages/core/src/loop/validation-classify.mjs", "skills/docs/validation-contract.md", "packages/core/src/loop/validation-classify.mjs"];
+  const paths = ["packages/core/src/loop/validation-classify.mts", "skills/docs/validation-contract.md", "packages/core/src/loop/validation-classify.mts"];
   const expected = {
     profile: "targeted",
     commands: ["bun run assets:check", "bun run test:core", "bun run test:doc-guard", "bun run test:docs", "bun scripts/run-bun-test.mjs --referencing skills/docs/validation-contract.md"],
@@ -99,15 +99,15 @@ test("mixed core and docs checks form a sorted unique union independent of path 
 });
 
 test("a mapped path mixed with an unmapped path still needs full validation", () => {
-  assert.deepEqual(resolveTargetedValidation(["packages/core/src/loop/validation-classify.mjs", "mystery.bin"]), { profile: "full-repository", commands: [], gateSuites: [] });
+  assert.deepEqual(resolveTargetedValidation(["packages/core/src/loop/validation-classify.mts", "mystery.bin"]), { profile: "full-repository", commands: [], gateSuites: [] });
 });
 
 test("a mapped path mixed with an empty-command unregistered-ui path still needs full validation", () => {
-  assert.deepEqual(resolveTargetedValidation(["packages/core/src/loop/validation-classify.mjs", "docs/articles/new-page.html"]), { profile: "full-repository", commands: [], gateSuites: [] });
+  assert.deepEqual(resolveTargetedValidation(["packages/core/src/loop/validation-classify.mts", "docs/articles/new-page.html"]), { profile: "full-repository", commands: [], gateSuites: [] });
 });
 
 test("a mapped path mixed with an unsafe -rpwn templated path still needs full validation", () => {
-  assert.deepEqual(resolveTargetedValidation(["packages/core/src/loop/validation-classify.mjs", "packages/core/test/-rpwn.test.mjs"]), { profile: "full-repository", commands: [], gateSuites: [] });
+  assert.deepEqual(resolveTargetedValidation(["packages/core/src/loop/validation-classify.mts", "packages/core/test/-rpwn.test.mjs"]), { profile: "full-repository", commands: [], gateSuites: [] });
 });
 
 test("selectAutoValidation: targeted only when nothing is deleted and every changed path has its own gate suite", () => {
@@ -128,7 +128,7 @@ test("readValidationPaths probes the .devloops family and parses .json as JSON",
   const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
-  const { readValidationPaths } = await import("../src/loop/validation-classify.mjs");
+  const { readValidationPaths } = await import("../src/loop/validation-classify.mts");
   const rule = { match: "spec/**", surface: "models", commands: ["bundle exec rspec {path}"] };
   for (const [name, body] of [[".devloops.yaml", "validation:\n  paths:\n    - match: spec/**\n      surface: models\n      commands: [\"bundle exec rspec {path}\"]\n"], [".devloops.json", JSON.stringify({ validation: { paths: [rule] } })]]) {
     const dir = mkdtempSync(join(tmpdir(), "vc-family-"));

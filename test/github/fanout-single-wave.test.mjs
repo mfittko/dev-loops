@@ -695,7 +695,7 @@ describe("emitter-side GATE-EXEC-FANOUT-CAPACITY is scoped to a cross-harness pa
 // Copilot review (PR #2450): the reserved synthetic packed-bin name shape is
 // declared authoritatively in scripts/github/_dispatch-units.mjs
 // (PACKED_UNIT_NAME_RE, consumed by isPackedUnitName) and mirrored in
-// packages/core/src/config/config.mjs (config validation must not import
+// packages/core/src/config/config.mts (config validation must not import
 // scripts/ — see test/core-runtime-boundary.test.mjs). Pin both declarations
 // against the same samples so the two literals cannot silently drift.
 test("the core reserved packed-group pattern and the dispatch-unit packed-name predicate agree", () => {

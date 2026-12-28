@@ -4610,7 +4610,7 @@ test("detect-checkpoint-evidence: a genuine verdict comment whose findings summa
   // summary is not entity-encoded, and can legitimately quote the marker text
   // (e.g. describing this very mechanism) without the marker being the first
   // character of its own line. Round-2 negative case for the merge-point
-  // filter (packages/core/src/github/copilot-helpers.mjs).
+  // filter (packages/core/src/github/copilot-helpers.mts).
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-detect-quoted-marker-"));
   try {
     await writeFile(path.join(tempDir, ".devloops"), "version: 1\ngates:\n  requireFanoutEvidence: false\n", "utf8");

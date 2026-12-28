@@ -7,7 +7,7 @@ import {
   normalizeReviewerSnapshot,
   interpretReviewerLoopState,
   buildDraftReviewPayload,
-} from "../src/loop/reviewer-loop-state.mjs";
+} from "../src/loop/reviewer-loop-state.mts";
 
 test("normalizeReviewerSnapshot rejects non-object input", () => {
   assert.throws(() => normalizeReviewerSnapshot(null), /Snapshot must be a non-null object/);

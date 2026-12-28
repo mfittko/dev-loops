@@ -15,7 +15,7 @@ ADR 4089 and ADR 3380 name the labels `prio:0` to `prio:3` directly. A consumer 
 ## Decision
 
 1. The `.devloops` `priorities` key maps the levels `P0` to `P3` to GitHub label names. A level left out has no label. With no key, the levels are `prio:0` to `prio:3`.
-2. The Next Up placement of ADR 4089 ranks cards by level and reads the label names from the resolver in `packages/core/src/config/config.mjs`.
+2. The Next Up placement of ADR 4089 ranks cards by level and reads the label names from the resolver in `packages/core/src/config/config.mts`.
 3. The grill-clean promotion of ADR 3380 applies to an issue that has the label of level P0 or P1.
 4. The rule `ARTIFACT-PRIORITY-LEVELS` in `skills/docs/artifact-authority-contract.md` states the meaning of each level.
 

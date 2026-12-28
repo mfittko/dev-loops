@@ -43,7 +43,7 @@ must be acknowledged before they run.
 Provision an isolated worktree for the PR head and boot the branch's app via
 `node <dev-loops-package-root>/cli/index.mjs loop ui-review-provision --repo-root <p> --pr <n> [--out <p>]`
 (source-repo fallback: `node <dev-loops-package-root>/scripts/loop/ui-review-provision.mjs --repo-root <p> --pr <n> [--out <p>]`; pure orchestration in
-`packages/core/src/loop/ui-review-provision.mjs`). It refuses the primary
+`packages/core/src/loop/ui-review-provision.mts`). It refuses the primary
 checkout, runs the frozen install for the present lockfile (`bun.lock`,
 `pnpm-lock.yaml`, `package-lock.json` or `yarn.lock`) when the lock differs or the
 worktree has no `node_modules`, runs pending dev-DB migrations,
@@ -89,7 +89,7 @@ trusted-branch input.
 Drive the changed UI flows against the handed-off app URL via
 `node <dev-loops-package-root>/cli/index.mjs loop ui-review-drive --repo-root <p> --app-url <url> --output-dir <p> [--changed-path <p> ...] [--out <p>]`
 (source-repo fallback: `node <dev-loops-package-root>/scripts/loop/ui-review-drive.mjs ...`; pure
-orchestration in `packages/core/src/loop/ui-review-drive.mjs`). It authenticates
+orchestration in `packages/core/src/loop/ui-review-drive.mts`). It authenticates
 as the change's target role through the project's dev-login recipe, dismisses
 declared interstitials, walks the selected flows and captures a step
 screenshot + sibling `state.json` + `snapshot.json` + `axe.json` + `console.json` per step via `captureNamedUiState`. It fails
@@ -126,7 +126,7 @@ Converge the findings with `loop ui-review-converge --input <file>`; the converg
 Map each captured failure to a source line and then to a PR diff anchor via
 `node <dev-loops-package-root>/cli/index.mjs loop ui-review-diagnose --pr <n> --drive-result <p> [--repo <slug>] [--out <p>]`
 (source-repo fallback: `node <dev-loops-package-root>/scripts/loop/ui-review-diagnose.mjs ...`; pure
-mapping in `packages/core/src/loop/ui-review-diagnose.mjs`). It reuses PR
+mapping in `packages/core/src/loop/ui-review-diagnose.mts`). It reuses PR
 state from `loop info --pr`, parses the top in-repo stack frame (skipping
 `node_modules`/`gems`/`vendor` frames) and resolves the source `file:line` to a
 diff anchor `{ path, line, side: RIGHT }` on the head. Findings sort by severity,
@@ -147,7 +147,7 @@ finding.
 Produce a head-pinned PENDING PR review and self-contained screenshot artifact via
 `node <dev-loops-package-root>/cli/index.mjs loop ui-review-report --pr <n> --diagnose-result <p> --html-output <p> [--repo <slug>] [--out <p>]`
 (source-repo fallback: `node <dev-loops-package-root>/scripts/loop/ui-review-report.mjs ...`; pure
-decisions in `packages/core/src/loop/ui-review-report.mjs`). It reuses the
+decisions in `packages/core/src/loop/ui-review-report.mts`). It reuses the
 shared pending-review poster (`scripts/github/stage-reviewer-draft.mjs` +
 `buildDraftReviewPayload`). Each anchorable finding becomes an inline comment on
 its exact `{path,line,side:RIGHT}` anchor with the reproduced exception and a fix
@@ -203,7 +203,7 @@ The stage always produces a CSP-safe, fully inlined HTML artifact. The hosting p
 Teardown consumes prior-stage results and ALWAYS emits a side-effect ledger. Invoke
 `node <dev-loops-package-root>/cli/index.mjs loop ui-review-teardown --repo-root <p> --provision-result <p> [--drive-result <p>] [--report-result <p>] [--row-manifest <p>] [--confirm] [--no-stop-app] [--out <p>]`
 (source-repo fallback: `node <dev-loops-package-root>/scripts/loop/ui-review-teardown.mjs ...`; pure
-decisions in `packages/core/src/loop/ui-review-teardown.mjs`). When Stage 4
+decisions in `packages/core/src/loop/ui-review-teardown.mts`). When Stage 4
 published a gist, pass its report result as `--report-result`. The gist id comes
 from that file.
 

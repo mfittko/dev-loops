@@ -4,7 +4,7 @@ import {
   interpretTrackerLoopState,
   TRACKER_STATES,
   TRACKER_TRANSITIONS,
-} from "../src/loop/tracker-first-loop-state.mjs";
+} from "../src/loop/tracker-first-loop-state.mts";
 
 // ── State vocabulary ─────────────────────────────────────────────────────
 

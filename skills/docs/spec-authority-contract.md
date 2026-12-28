@@ -2,7 +2,7 @@
 
 Canonical owner for immutable spec authority across the review / judge / fixer / gate / re-entry pipeline. The canonical tracker artifact's Acceptance Criteria, Definition of Done, and Non-goals are the immutable spec authority for a run. Reviewers report evidence and propose remedies; judges decide dispositions; fixers choose and validate implementation. None of those roles may add, remove, weaken, override, silently reinterpret, or replace the canonical spec.
 
-The deterministic enforcement lives in `packages/core/src/loop/spec-authority.mjs`; the judge-pass bridge (`scripts/loop/judge-pass.mjs`) enforces it at the seam between fan-in and the fixer. This document is the normative source; other docs and harness prompts MAY summarize the outcomes and identities for operational guidance, but MUST NOT redefine, weaken, or override the rules defined here.
+The deterministic enforcement lives in `packages/core/src/loop/spec-authority.mts`; the judge-pass bridge (`scripts/loop/judge-pass.mjs`) enforces it at the seam between fan-in and the fixer. This document is the normative source; other docs and harness prompts MAY summarize the outcomes and identities for operational guidance, but MUST NOT redefine, weaken, or override the rules defined here.
 
 Adoption: a run engages the enforcement by invoking the judge-pass bridge with `--spec-file` (plus `--content-digest` and the judge's `--spec-authority-verdict`). The live dev-loop conductor passes those on every gate round by default (ADR 0061, `docs/decisions/0061-engage-spec-authority-in-live-conductor.md`): `skills/dev-loop/SKILL.md` Phase 3.5 and `gate-review-sub-loop-contract.md` always run the `scripts/loop/spec-context.mjs` CLI seam to derive the spec/digest identities and always invoke judge-pass with them.
 
@@ -55,7 +55,7 @@ The judge-pass bridge (`judge-pass.mjs`, engaged by `--spec-file`) ENFORCES the 
 `SPEC-AUTHORITY-STALE-REVISION-FAIL-CLOSED`: a decision pins its own `specDigest`, `headSha`, and `contentDigest`; any that is stale or mismatched against the run's current identities fails closed. A decision made against a superseded revision never authorizes a fix or a gate transition at the current one.
 
 <!-- rule: JUDGE-OUTPUT-SCHEMA-IN-WORK-ORDER -->
-`JUDGE-OUTPUT-SCHEMA-IN-WORK-ORDER`: the judge work order carries `outputSchemas`, keyed by verdict file name, and the spec-authority entry is `SPEC_AUTHORITY_VERDICT_SCHEMA` from `packages/core/src/loop/spec-authority.mjs`, whose value sets derive from the validator constants and whose field list is maintained beside the validators. The pull owns the required-read digest check, so a Pi or Claude judge computes no digest for its required reads. The Codex after-pull setup governs a Codex judge. The judge denial names only `Read` as always available.
+`JUDGE-OUTPUT-SCHEMA-IN-WORK-ORDER`: the judge work order carries `outputSchemas`, keyed by verdict file name, and the spec-authority entry is `SPEC_AUTHORITY_VERDICT_SCHEMA` from `packages/core/src/loop/spec-authority.mts`, whose value sets derive from the validator constants and whose field list is maintained beside the validators. The pull owns the required-read digest check, so a Pi or Claude judge computes no digest for its required reads. The Codex after-pull setup governs a Codex judge. The judge denial names only `Read` as always available.
 
 ## Last-resort human escalation
 
@@ -108,7 +108,7 @@ Low and nit findings receive the same whole-spec finding/remediation comparison 
 
 ## Cross-harness parity
 
-The authority comparison, disposition outcomes, revision identities, invalidation, and re-entry enforcement live in `packages/core/src/loop/spec-authority.mjs`, so Pi, Claude Code, and Codex call the same core. Harness prompts are never the sole enforcement. See `cross-harness-regression-contract.md`.
+The authority comparison, disposition outcomes, revision identities, invalidation, and re-entry enforcement live in `packages/core/src/loop/spec-authority.mts`, so Pi, Claude Code, and Codex call the same core. Harness prompts are never the sole enforcement. See `cross-harness-regression-contract.md`.
 
 ## Durable re-entry
 

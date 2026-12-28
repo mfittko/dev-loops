@@ -2,7 +2,7 @@
 
 The `/dev-loops:loop-review-ui` command (or `/loop-review-ui` in the dev-loops repo itself) reviews a pull request by proving the change in the **running app** from an isolated worktree. Each project declares its own recipe for booting the app, logging in as the change's target role and driving UI flows. This doc is the contract a **consuming repo** satisfies so the command can run against it.
 
-All keys below exist in the shipped config schema (`packages/core/src/config/config.mjs`) and are enforced at load time. `test/docs/ui-review-recipe-doc.test.mjs` fails CI if the [config key reference](#config-key-reference) drifts from the schema in either direction.
+All keys below exist in the shipped config schema (`packages/core/src/config/config.mts`) and are enforced at load time. `test/docs/ui-review-recipe-doc.test.mjs` fails CI if the [config key reference](#config-key-reference) drifts from the schema in either direction.
 
 Every value shown is a **generic example**. Replace it with your project's own. No downstream or private identifiers belong in this repo.
 

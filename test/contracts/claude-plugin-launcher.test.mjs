@@ -40,7 +40,7 @@ function runLauncher(launcher, args, cwd) {
 }
 
 test("launcher file: mode is executable, node shebang, no @dev-loops/core import, name matches WRAPPER_LAUNCHER", async () => {
-  const { WRAPPER_LAUNCHER } = await import("../../packages/core/src/claude/asset-generation.mjs");
+  const { WRAPPER_LAUNCHER } = await import("../../packages/core/src/claude/asset-generation.mts");
   const content = readFileSync(launcherSource, "utf8");
   assert.match(content, /^#!\/usr\/bin\/env node\n/);
   assert.equal(content.includes("@dev-loops/core"), false, "must not import @dev-loops/core (unresolvable pre-install)");

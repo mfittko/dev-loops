@@ -13,7 +13,7 @@ import {
   transformSkill,
   transformCommand,
   isSkillExcludedFromClaude,
-} from "../src/claude/asset-generation.mjs";
+} from "../src/claude/asset-generation.mts";
 
 test("rewriteCliInvocation renders the package-local CLI as the launcher form", () => {
   const body = "Run `node <dev-loops-package-root>/cli/index.mjs loop info` and `node <dev-loops-package-root>/cli/index.mjs loop startup`.";

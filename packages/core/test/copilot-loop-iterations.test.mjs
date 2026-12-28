@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { summarizeCopilotLoopIterations } from "../src/loop/copilot-loop-iterations.mjs";
+import { summarizeCopilotLoopIterations } from "../src/loop/copilot-loop-iterations.mts";
 
 test("summarizeCopilotLoopIterations returns deterministic completed/pending/comment/thread/fix counts", () => {
   const summary = summarizeCopilotLoopIterations({

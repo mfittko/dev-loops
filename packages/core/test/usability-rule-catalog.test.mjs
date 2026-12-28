@@ -6,7 +6,7 @@ import {
   judgeCitationIds,
   resolveUsabilityRuleCatalog,
   testerRubricRules,
-} from "../src/loop/usability-rule-catalog.mjs";
+} from "../src/loop/usability-rule-catalog.mts";
 
 const IDS = [
   "ux-named-heuristics",

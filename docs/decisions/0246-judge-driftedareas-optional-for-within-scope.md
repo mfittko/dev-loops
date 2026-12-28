@@ -6,7 +6,7 @@ Accepted — 2026-11-03 ([issue 3051](https://github.com/mfittko/dev-loops/issue
 
 ## Context
 
-`validateJudgeVerdict` in `packages/core/src/loop/gate-fanin.mjs` required `scopeDrift.driftedAreas` on every judge verdict. A `within_scope` verdict that omitted the field failed closed.
+`validateJudgeVerdict` in `packages/core/src/loop/gate-fanin.mts` required `scopeDrift.driftedAreas` on every judge verdict. A `within_scope` verdict that omitted the field failed closed.
 
 That rejection locked out PR 3043. The judge returned a valid `within_scope` verdict twice, both permitted dispatches were spent on the same validation failure, and the gate had no dispatch left to recover.
 

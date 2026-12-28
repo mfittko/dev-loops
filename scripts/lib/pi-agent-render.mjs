@@ -19,7 +19,7 @@ export const PROJECT_AGENTS_SUBPATH = path.join(".pi", "agents");
 
 /**
  * Pi tool-name map — mirrors the Claude `TOOL_NAME_MAP`
- * (`packages/core/src/claude/asset-generation.mjs`) but maps the harness-neutral
+ * (`packages/core/src/claude/asset-generation.mts`) but maps the harness-neutral
  * agent tool vocabulary to Pi builtins. Applied at session-start sync time so
  * `~/.agents/*.agent.md` lists only valid Pi builtin tool names (#1583).
  *

@@ -14,7 +14,7 @@ Evidence: PR 4069 (2026-12-15) ran draft round 1 at a head the tripwire already 
 
 ## Decision
 
-1. `applyEarlySurfaceGuard` (`packages/core/src/loop/pr-gate-coordination.mjs`) returns `nextAction: resolve_adr_tripwire` for a draft PR as soon as the tripwire outcome is `block`, even while `nextAction` would otherwise be `run_draft_gate` (no clean current-head `draft_gate` evidence yet). The return forbids both `run_draft_gate` and `mark_ready_for_review`, and its `reason` names both `ADR_TRIPWIRE_REMEDIES`: adding a decision record, or the operator's `adr-tripwire:allow` line.
+1. `applyEarlySurfaceGuard` (`packages/core/src/loop/pr-gate-coordination.mts`) returns `nextAction: resolve_adr_tripwire` for a draft PR as soon as the tripwire outcome is `block`, even while `nextAction` would otherwise be `run_draft_gate` (no clean current-head `draft_gate` evidence yet). The return forbids both `run_draft_gate` and `mark_ready_for_review`, and its `reason` names both `ADR_TRIPWIRE_REMEDIES`: adding a decision record, or the operator's `adr-tripwire:allow` line.
 2. The size budget and an `unknown` tripwire outcome stay advisory before a draft round, unchanged: the new return reads only the tripwire's `block` outcome. The existing ready-boundary behavior (a tripwire block, an unknown outcome, or a size block, each evaluated once current-head `draft_gate` evidence is clean) is untouched.
 3. No-resume clause: the orchestrator MUST NOT resume the coordinator at the same head and PR body while the result still reports `resolve_adr_tripwire`, except to add the decision record — a fresh coordinator writes the record, pushes it, waits for CI, and runs `loop gate-coordination` again at the new head.
 

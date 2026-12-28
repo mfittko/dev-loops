@@ -16,7 +16,7 @@ ADR 0295 makes the Claude Bash hook fail closed on the recorder. The hook also g
 
 The guess cannot close the gap. ADR 0295 already names a wrapper file, a shell function, `xargs` and a word built at run time as outside the hook.
 
-No gate reads the record-only kinds `accept`, `exempt` and `defer`. Only `scripts/github/record-operator-decision.mjs` imports `packages/core/src/github/operator-decision-record.mjs`. `approve merge` needs the HMAC record of [ADR 0315](./0315-ask-dialog-merge-approval-record.md).
+No gate reads the record-only kinds `accept`, `exempt` and `defer`. Only `scripts/github/record-operator-decision.mjs` imports `packages/core/src/github/operator-decision-record.mts`. `approve merge` needs the HMAC record of [ADR 0315](./0315-ask-dialog-merge-approval-record.md).
 
 ## Decision
 

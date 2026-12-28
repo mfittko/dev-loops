@@ -12,7 +12,7 @@ The size budget measured a deletion at full weight. A PR that removes a large am
 
 ## Decision
 
-- The key `gates.size.deletionDiscount` (`packages/core/src/config/config.mjs`, `extension-defaults.yaml`) is a number from 0 to 1. The default is 0.25.
+- The key `gates.size.deletionDiscount` (`packages/core/src/config/config.mts`, `extension-defaults.yaml`) is a number from 0 to 1. The default is 0.25.
 - The logic LOC formula is `logicLoc = (addedCode - addedComment) + deletionDiscount * (removedCode - removedComment) + testDiscount * test`.
 - The default 0.25 mirrors `testDiscount`. The orchestrator chose it on 2026-11-28 while the operator was away. The operator may change it in config without a code change.
 

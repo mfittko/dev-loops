@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
-import { spawnCreatePr } from "../../packages/core/src/github/pr-writes.mjs";
+import { spawnCreatePr } from "../../packages/core/src/github/pr-writes.mts";
 
 const scriptPath = (name) => fileURLToPath(new URL(`../../scripts/loop/${name}.mjs`, import.meta.url));
 const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));

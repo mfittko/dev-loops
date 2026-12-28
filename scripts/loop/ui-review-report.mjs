@@ -4,7 +4,7 @@
  *
  * Reads the Stage-3 diagnose output, builds the self-contained CSP-safe HTML
  * artifact + the pending draft-review input + the harness-aware hosting
- * directive via the pure core (packages/core/src/loop/ui-review-report.mjs),
+ * directive via the pure core (packages/core/src/loop/ui-review-report.mts),
  * then posts the head-pinned PENDING review by invoking the shared poster
  * (scripts/github/stage-reviewer-draft.mjs). The review always stays pending;
  * the severity->event decision is emitted as guidance — submitting is a separate

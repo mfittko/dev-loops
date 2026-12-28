@@ -296,7 +296,7 @@ export function runMachineConformance(machine) {
 // build-state-atlas.mjs's diagram), so that constant cannot drift from the doc
 // either.
 //
-// Code side: packages/core/src/loop/pr-gate-coordination.mjs exports
+// Code side: packages/core/src/loop/pr-gate-coordination.mts exports
 // PR_CHECKPOINT / PR_CHECKPOINT_ACTION but no state-to-state table in the
 // doc's vocabulary (a gate boundary is coarser than a lifecycle state, and
 // several lifecycle transitions belong to the copilot inner-loop state graph,
@@ -566,7 +566,7 @@ verified("waiting_for_merge->terminal_slice_complete", () => {
 
 // copilot_feedback_remediation / copilot_reply_resolve_pending / merge_conflict_resolution's
 // re-entry: these three transitions are decided by the copilot inner-loop state graph
-// (packages/core/src/loop/copilot-loop-state.mjs TRANSITIONS), which is out of scope for this
+// (packages/core/src/loop/copilot-loop-state.mts TRANSITIONS), which is out of scope for this
 // reference machine — pr-gate-coordination only reacts to whichever STATE
 // it is handed, it does not compute the STATE-to-STATE progression itself.
 for (const key of [
@@ -634,7 +634,7 @@ registerMachine(PR_GATE_COORDINATION_MACHINE);
 // outcome can be followed, next cycle, by any of the 7 outcomes) — the abstractRows
 // map below expands each row to its 7 concrete edges.
 //
-// Code side: packages/core/src/loop/conductor-routing.mjs exports OUTER_STATE,
+// Code side: packages/core/src/loop/conductor-routing.mts exports OUTER_STATE,
 // OUTER_TERMINAL_STATES, and getAllowedOuterTransitions. Each expanded edge is checked
 // by calling the real evaluateConductorRouting with a fixture drawn verbatim from the
 // doc's own "Scenario matrix" (one fixture per reachable `to` state, reused across every
@@ -718,7 +718,7 @@ registerMachine(CONDUCTOR_ROUTING_MACHINE);
 // Doc side: skills/docs/copilot-loop-state-graph.md's "## Required transitions" bullets,
 // parsed at load time via parseRequiredTransitions.
 //
-// Code side: packages/core/src/loop/copilot-loop-state.mjs exports STATE, TRANSITIONS,
+// Code side: packages/core/src/loop/copilot-loop-state.mts exports STATE, TRANSITIONS,
 // and interpretLoopState. Both STATE/TRANSITIONS are a plain lookup table (there is no
 // "evaluate a from->to edge" function), so each doc transition is checked two ways: (1)
 // structurally, TRANSITIONS[from] must include `to` (the real code table, not a hand-copied
@@ -831,7 +831,7 @@ registerMachine(COPILOT_LOOP_STATE_MACHINE);
 // branches into `submitted_review`. The two submission-guard abstract rows cover exactly the
 // pre-gate-passing states not already carried by the active-pass row / concrete bullets.
 //
-// Code side: packages/core/src/loop/reviewer-loop-state.mjs exports REVIEWER_STATE,
+// Code side: packages/core/src/loop/reviewer-loop-state.mts exports REVIEWER_STATE,
 // REVIEWER_TRANSITIONS, and interpretReviewerLoopState. Checked the same two ways as
 // copilot-loop-state above. `waiting_for_author_followup` / `waiting_for_re_request` are
 // legacy compatibility states `interpretReviewerLoopState` never assigns as its own output
@@ -983,7 +983,7 @@ registerMachine(REVIEWER_LOOP_STATE_MACHINE);
 // the unresolvedGapCount handoff (honest handoff outranks synthesis), then the
 // iterate-to-clean branches.
 //
-// Code side: packages/core/src/loop/refinement-grill-state.mjs exports GRILL_STATE,
+// Code side: packages/core/src/loop/refinement-grill-state.mts exports GRILL_STATE,
 // GRILL_TRANSITIONS, and interpretRefinementGrillState. Checked the same two ways as
 // copilot-loop-state / reviewer-loop-state above: structurally (the edge exists in the real
 // GRILL_TRANSITIONS table) and behaviorally (a fixture reaching `to` lands on `to`).
@@ -1145,7 +1145,7 @@ registerMachine({
 // non-terminal (route/wait) gate bullets one abstract row "`gate` -> any dev-loop gate",
 // expanded below to concrete edges into all gates.
 //
-// Code side: packages/core/src/loop/public-dev-loop-routing.mjs exports DEV_LOOP_GATE,
+// Code side: packages/core/src/loop/public-dev-loop-routing.mts exports DEV_LOOP_GATE,
 // PUBLIC_DEV_LOOP_GATE_CONTRACT, and resolveAuthoritativeStartupResumeBundle. Non-terminal vs terminal is
 // DERIVED from the gate contract's routeKind (route/wait = non-terminal; stop/needs_reconcile =
 // terminal), so a gate reclassification surfaces here instead of drifting silently. Each edge is

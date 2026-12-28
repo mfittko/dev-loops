@@ -112,7 +112,7 @@ describe("isNotableChange", () => {
 
   it("flags a code file change even with a chore subject", () => {
     assert.equal(
-      isNotableChange({ commitSubjects: ["chore: x"], files: ["packages/core/src/loop/commit-msg-guard.mjs"] }),
+      isNotableChange({ commitSubjects: ["chore: x"], files: ["packages/core/src/loop/commit-msg-guard.mts"] }),
       true,
     );
   });

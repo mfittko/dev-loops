@@ -8,7 +8,7 @@ import {
   extractStatus,
   classifyQueueExitCode,
 } from "@dev-loops/core/projects/projects-access";
-import { readFieldValue, resolveFieldOption, resolveProjectItem } from "../../packages/core/src/projects/board-access.mjs";
+import { readFieldValue, resolveFieldOption, resolveProjectItem } from "../../packages/core/src/projects/board-access.mts";
 
 // Mock runChild: returns queued gh-graphql payloads in order, and records the
 // `--field after=<cursor>` value seen on each call so cursor forwarding is

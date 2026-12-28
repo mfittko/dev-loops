@@ -5,7 +5,7 @@ import {
   countUnresolvedHumanChangesRequested,
   resolveHumanReviewDecision,
   resolveSizeBudgetHumanApprovalRequired,
-} from "../src/loop/size-budget-merge-gate.mjs";
+} from "../src/loop/size-budget-merge-gate.mts";
 
 // ---------------------------------------------------------------------------
 // resolveSizeBudgetHumanApprovalRequired

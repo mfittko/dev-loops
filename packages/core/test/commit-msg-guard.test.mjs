@@ -12,7 +12,7 @@ import {
   COMMIT_MSG_GUARD_MARKER,
   COMMIT_MSG_WAIVER_MARKER,
   installCommitMsgGuard,
-} from "../src/loop/commit-msg-guard.mjs";
+} from "../src/loop/commit-msg-guard.mts";
 
 // The hook is a real Node script that runs inside real git — asserting on
 // rendered text would pass while the guard silently never ran, the same

@@ -1,6 +1,6 @@
 import { assert, readRepo, test } from "../imported-assets-helpers.mjs";
 import { evaluateInlineFanoutMode } from "../../scripts/github/detect-checkpoint-evidence.mjs";
-import { parseMarkdownSections } from "../../packages/core/src/loop/issue-refinement-artifact.mjs";
+import { parseMarkdownSections } from "../../packages/core/src/loop/issue-refinement-artifact.mts";
 import { assertRuleOwned } from "./_rule-helpers.mjs";
 
 // The requirement is the owner rule's first sentence, located by the rule marker.

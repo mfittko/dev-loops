@@ -5,10 +5,10 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { guardCommentBodyNoIssuePrIds } from "../../packages/core/src/github/comment-id-guard.mjs";
-import { wrapOperatorOwnedPhrases, findOperatorOwnedLineRefusal } from "../../packages/core/src/github/operator-owned-lines.mjs";
-import { parseCopilotBodyDispositionMarker } from "../../packages/core/src/github/copilot-body-disposition-marker.mjs";
-import { verifyFreshHumanApproval } from "../../packages/core/src/loop/merge-approval.mjs";
+import { guardCommentBodyNoIssuePrIds } from "../../packages/core/src/github/comment-id-guard.mts";
+import { wrapOperatorOwnedPhrases, findOperatorOwnedLineRefusal } from "../../packages/core/src/github/operator-owned-lines.mts";
+import { parseCopilotBodyDispositionMarker } from "../../packages/core/src/github/copilot-body-disposition-marker.mts";
+import { verifyFreshHumanApproval } from "../../packages/core/src/loop/merge-approval.mts";
 import { extractWaiverLines } from "../../scripts/loop/adr-waiver-markers.mjs";
 import { resolveApprovalState } from "../../scripts/release/verify-release-approval.mjs";
 import { renderFindingLine, renderInlineCommentBody, buildDeferredFindingsComment } from "../../scripts/github/_gate-finding-surface.mjs";
@@ -17,7 +17,7 @@ import { buildMeritRationale } from "../../scripts/github/close-gate-findings.mj
 import { parseUpsertCheckpointVerdictCliArgs } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 import { runCli as runCommentIssue } from "../../scripts/github/comment-issue.mjs";
 import { captureStream, makeGhStub } from "../_helpers.mjs";
-import { sanitizeCopilotSummonTokens } from "../../packages/core/src/github/copilot-helpers.mjs";
+import { sanitizeCopilotSummonTokens } from "../../packages/core/src/github/copilot-helpers.mts";
 
 const SHA = "a".repeat(40);
 
@@ -35,10 +35,10 @@ test("a code span stays intact after escapeProse and then sanitizeCopilotSummonT
     ["x `a `` b` `c @copilot d`", "x ```a `` b``` `c @copilot d`"],
     ["x `a `` b` @copilot `c`", "x ```a `` b``` `@copilot` `c`"],
     ["x `c @copilot d` `a `` b`", "x `c @copilot d` ```a `` b```"],
-    ["x `a `` packages/core/src/github/copilot-helpers.mjs`", "x ```a `` packages/core/src/github/copilot-helpers.mjs```"],
+    ["x `a `` packages/core/src/github/copilot-helpers.mts`", "x ```a `` packages/core/src/github/copilot-helpers.mts```"],
     // No longer run than the delimiter: unchanged.
     ...[
-      "``node `x` packages/core/src/github/copilot-helpers.mjs``",
+      "``node `x` packages/core/src/github/copilot-helpers.mts``",
       "``a `b` @copilot c``",
     ].map((span) => [span, span]),
   ]) {

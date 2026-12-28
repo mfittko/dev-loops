@@ -5,7 +5,7 @@
  * Reads the drive stage's captured-failures result, reuses PR state from
  * `loop info --pr` (never a re-fetch), fetches the PR's unified diff, and maps
  * each failure to a diff-line anchor or an explicit non-anchorable flag via the
- * pure core (packages/core/src/loop/ui-review-diagnose.mjs). Emits a ranked
+ * pure core (packages/core/src/loop/ui-review-diagnose.mts). Emits a ranked
  * findings list for the poster stage on the shared --jq/--silent emit path.
  *
  * Thin adapter: the diff fetch and the loop-info read are the only IO. All

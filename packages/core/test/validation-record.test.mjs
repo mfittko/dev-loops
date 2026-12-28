@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { parseValidationRecord, validationRecordPath } from "../src/loop/validation-record.mjs";
+import { parseValidationRecord, validationRecordPath } from "../src/loop/validation-record.mts";
 
 const SHA = "a".repeat(40);
 const ID = { repo: "owner/repo", headSha: SHA };

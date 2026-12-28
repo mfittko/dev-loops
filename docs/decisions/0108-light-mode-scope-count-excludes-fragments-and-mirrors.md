@@ -14,7 +14,7 @@ Almost no real PR in this repo qualified for light mode. The scope count include
 
 ## Decision
 
-`SCOPE_COUNT_EXCLUDE_GLOBS` in `packages/core/src/config/config.mjs` is a frozen, hard-coded set of four globs: `changes/*.md`, `.claude/skills/**`, `.claude/agents/**` and `.claude/commands/**`. No config field can change it. The shared measurement in `scripts/loop/detect-change-scope.mjs` applies it for both callers. `detectScope` feeds dispatch. `detectMergeBaseScope` feeds the merge-gate re-verify. Both measure with `git diff --numstat -z` and drop excluded paths from `filesChanged` and `linesChanged`. ADR 0026's "genuinely under threshold" now means the counted merge-base diff.
+`SCOPE_COUNT_EXCLUDE_GLOBS` in `packages/core/src/config/config.mts` is a frozen, hard-coded set of four globs: `changes/*.md`, `.claude/skills/**`, `.claude/agents/**` and `.claude/commands/**`. No config field can change it. The shared measurement in `scripts/loop/detect-change-scope.mjs` applies it for both callers. `detectScope` feeds dispatch. `detectMergeBaseScope` feeds the merge-gate re-verify. Both measure with `git diff --numstat -z` and drop excluded paths from `filesChanged` and `linesChanged`. ADR 0026's "genuinely under threshold" now means the counted merge-base diff.
 
 The mirrors are safe to skip. `test/contracts/claude-assets-reproducible.test.mjs` proves byte parity with their sources and rejects orphaned mirrors. `.claude/hooks/**` has no such proof and stays counted. A rename is skipped only when both its old and new paths are excluded. Otherwise it counts. Any git failure still returns `ok: false`.
 

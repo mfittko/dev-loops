@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
-import { rethrowParseArgsError } from "../../packages/core/src/cli/primitives.mjs";
+import { rethrowParseArgsError } from "../../packages/core/src/cli/primitives.mts";
 import { ensureOriginHead } from "../_helpers.mjs";
 
 // Issue 3436 (ac:2): an unknown-flag refusal of a round step names its recovery (RECOVERY-COMMAND-REQUIRED).

@@ -5,7 +5,7 @@ import {
   GATE_EVIDENCE_STATUS_CONTEXT,
   parseRunIdFromTargetUrl,
   resolveGateEvidenceStatusReconcile,
-} from "../src/loop/gate-evidence-reconcile.mjs";
+} from "../src/loop/gate-evidence-reconcile.mts";
 
 describe("gate-evidence-reconcile — parseRunIdFromTargetUrl", () => {
   test("extracts the run id from an Actions-run target_url", () => {

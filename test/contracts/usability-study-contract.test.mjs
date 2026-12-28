@@ -1,9 +1,9 @@
-import { USABILITY_RULES } from "../../packages/core/src/loop/usability-rule-catalog.mjs";
+import { USABILITY_RULES } from "../../packages/core/src/loop/usability-rule-catalog.mts";
 import { assert, readRepo, test } from "../imported-assets-helpers.mjs";
 
 test("gate coordination reads no usability study output, so the study blocks no transition", async () => {
   for (const file of [
-    "packages/core/src/loop/pr-gate-coordination.mjs",
+    "packages/core/src/loop/pr-gate-coordination.mts",
     "scripts/loop/detect-pr-gate-coordination-state.mjs",
     "scripts/github/detect-checkpoint-evidence.mjs",
     "scripts/github/ready-for-review.mjs",

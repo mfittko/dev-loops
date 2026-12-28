@@ -5,7 +5,7 @@ import {
   evaluatePlanFileIntakeState,
   PLAN_FILE_INTAKE_STATE,
   PLAN_FILE_REFINEMENT_SECTIONS,
-} from "../src/loop/plan-file-intake-contract.mjs";
+} from "../src/loop/plan-file-intake-contract.mts";
 
 describe("evaluatePlanFileIntakeState (pure)", () => {
   test("base sections only classifies as new_plan_needs_refinement", () => {

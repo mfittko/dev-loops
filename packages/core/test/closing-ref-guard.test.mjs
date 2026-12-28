@@ -8,8 +8,8 @@ import {
   extractIssueFromBranchSlug,
   resolveExpectedIssueFromPrContext,
   resolveClosingRefMismatch,
-} from "../src/github/closing-ref-guard.mjs";
-import { keepSameRepoClosingRefs, parseIssueParent } from "../src/github/issue-ops.mjs";
+} from "../src/github/closing-ref-guard.mts";
+import { keepSameRepoClosingRefs, parseIssueParent } from "../src/github/issue-ops.mts";
 
 test("keepSameRepoClosingRefs keeps local and fact-less references and drops foreign or partial ones", () => {
   const local = { number: 1, repository: { name: "Dev-Loops", owner: { login: "MFittko" } } };

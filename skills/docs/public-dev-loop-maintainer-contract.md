@@ -60,7 +60,7 @@ Any conflict that would materially change artifact identity, ownership truth, or
 | `intent` | any existing public `dev-loop` intent | Disambiguates the supported public intent; maps to existing contract values |
 | `targetPreference` | `prefer_local` \| `prefer_github_first` | `prefer_local` routes an issue target without a linked PR to local implementation. An open linked or active PR keeps its route (`FACADE-LINKED-PR-SINGLE-ARTIFACT`). A call without the value does not steer |
 
-The bounded allow-list is exported from `packages/core/src/loop/public-dev-loop-routing.mjs` as `DEV_LOOP_VARIATION_PARAMETER_CONTRACT`.
+The bounded allow-list is exported from `packages/core/src/loop/public-dev-loop-routing.mts` as `DEV_LOOP_VARIATION_PARAMETER_CONTRACT`.
 
 `issueReadiness` and `issueAssignmentState` are **not** part of that bounded variation-parameter allow-list. They are authoritative issue-state facts used for the Copilot-first unassigned-issue seam during startup/status/routing resolution.
 The `GRILL-SUBLOOP-SIMPLICITY-REVIEW` pickup check stays in the [Public dev-loop contract](public-dev-loop-contract.md#bounded-variation-and-the-grill-pickup-check).

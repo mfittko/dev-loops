@@ -12,7 +12,7 @@
  * logged SIGKILL fallback), row drop, worktree removal (the shared
  * cleanup-worktree path), and gist deletion (`gh gist delete`) — into the pure
  * core orchestrator
- * (packages/core/src/loop/ui-review-teardown.mjs), reading the prior-stage
+ * (packages/core/src/loop/ui-review-teardown.mts), reading the prior-stage
  * result JSON from disk.
  */
 import { parseArgs } from "node:util";

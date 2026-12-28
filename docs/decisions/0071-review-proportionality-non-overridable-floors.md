@@ -31,7 +31,7 @@ tripwire wiring) is mechanism, not policy, and is not restated here.
 ## Decision
 
 - **A hard-coded, union-of-layers risk-path denylist is a floor, not a config
-  default.** `RISK_PATH_DENYLIST_DEFAULT` (`packages/core/src/config/config.mjs`)
+  default.** `RISK_PATH_DENYLIST_DEFAULT` (`packages/core/src/config/config.mts`)
   ships as a frozen JS constant — never sourced purely from `.devloops`/
   extension-defaults YAML layers — covering seven trees: gate/review (the
   dispatch-decision and fan-out/fan-in machinery itself, including its own
@@ -87,10 +87,10 @@ tripwire wiring) is mechanism, not policy, and is not restated here.
 
 ## References
 
-- `packages/core/src/config/config.mjs`: `RISK_PATH_DENYLIST_DEFAULT`,
+- `packages/core/src/config/config.mts`: `RISK_PATH_DENYLIST_DEFAULT`,
   `touchesRiskPath`, `resolveGateDispatchMode`, `resolveReviewProportionality`
 - `scripts/loop/check-size-budget.mjs`: `computeSizeBudget`, `evaluatePrSizeBudget` (reused, unchanged)
 - `scripts/github/detect-checkpoint-evidence.mjs`: `buildFanoutEnforcement`'s `scopeUnderThreshold` re-derivation
 - `scripts/loop/check-adr-tripwire.mjs`: `devloops-proportionality` / `unresolvable-devloops-scan` triggers
 - `skills/docs/gate-review-sub-loop-contract.md`: `GATE-EXEC-PROPORTIONALITY`
-- `packages/core/src/loop/review-dispatch-plan.mjs`: `DEFAULT_DIFF_EXCLUDE_GLOBS` (the precedent this record's denylist mechanism follows)
+- `packages/core/src/loop/review-dispatch-plan.mts`: `DEFAULT_DIFF_EXCLUDE_GLOBS` (the precedent this record's denylist mechanism follows)

@@ -117,7 +117,7 @@ const outerDiagram = renderStateDiagram(
 const gateDiagram = renderGateFlowchart(PUBLIC_DEV_LOOP_GATE_CONTRACT);
 
 // PR lifecycle: the 13-state vocabulary + required transitions exported by
-// packages/core/src/loop/pr-lifecycle.mjs. The L2/L3 state-machine
+// packages/core/src/loop/pr-lifecycle.mts. The L2/L3 state-machine
 // conformance harness (test/docs/_state-machine-conformance.mjs)
 // imports the same core module directly rather than through this one, so it
 // never pulls in this page generator's diagram-rendering work at load time.
@@ -175,7 +175,7 @@ const SECTIONS = [
   {
     id: 'public-gate-hub',
     title: 'Public dev-loop gate hub',
-    source: 'packages/core/src/loop/public-dev-loop-routing-contract.mjs — PUBLIC_DEV_LOOP_GATE_CONTRACT',
+    source: 'packages/core/src/loop/public-dev-loop-routing-contract.mts — PUBLIC_DEV_LOOP_GATE_CONTRACT',
     prose: [
       `The single public entrypoint, <code>dev-loop</code>, resolves the canonical current state to exactly one of ${PUBLIC_DEV_LOOP_GATE_CONTRACT.length} gates. Each gate carries a closed route-kind — <code>route</code> to an internal strategy, <code>stop</code> for a human decision or terminal work, or <code>wait</code> on an external signal — and the internal strategy it selects.`,
       'This is the table the startup resolver walks on every invocation: it is not a one-time setup step but the routing decision re-made each time. Ambiguous, conflicting, or unsupported state does not get a guessed route — it fails closed to <code>fail_closed_reconcile</code>. Edge labels below are the route-kind; each node names the gate and the strategy it selects.',
@@ -185,7 +185,7 @@ const SECTIONS = [
   {
     id: 'outer-routing',
     title: 'Outer conductor routing',
-    source: 'packages/core/src/loop/conductor-routing.mjs — OUTER_STATE + OUTER_TRANSITIONS',
+    source: 'packages/core/src/loop/conductor-routing.mts — OUTER_STATE + OUTER_TRANSITIONS',
     prose: [
       'Above the family-local machines, the outer conductor derives one routing outcome per tick: continue waiting, hand off to the Copilot loop, hand off to the reviewer loop, or stay with a live owner. The four active outcomes form a fully-connected core by design — routing is stateless per tick, so each tick re-derives the outcome from fresh detector state rather than following a remembered path.',
       'The three remaining outcomes — <code>stop_needs_human</code>, <code>done_terminal</code>, and <code>needs_reconcile</code> — are absorbing: once reached, the outer loop does not route onward on its own.',
@@ -195,7 +195,7 @@ const SECTIONS = [
   {
     id: 'pr-lifecycle',
     title: 'PR lifecycle contract',
-    source: 'packages/core/src/loop/pr-lifecycle.mjs — PR_LIFECYCLE_STATES + PR_LIFECYCLE_TRANSITIONS',
+    source: 'packages/core/src/loop/pr-lifecycle.mts — PR_LIFECYCLE_STATES + PR_LIFECYCLE_TRANSITIONS',
     prose: [
       'One PR moves through a stable thirteen-state vocabulary from draft to merge. These identifiers are part of the contract surface even as the helper implementations around them change. Two local gates guard the path — <code>draft_gate</code> (draft to ready-for-review) and <code>pre_approval_gate</code> (before final approval) — and both are fail-closed fan-out reviews that run independent angle chains and must produce clean current-head evidence to pass.',
       'All gate evidence is per-head: a new push re-opens the gates, and ready-to-draft resets the lifecycle back into draft-stage gating. A conflicted head detours through <code>merge_conflict_resolution</code> before any further gate progression — a conflicted PR is never treated as approval- or merge-ready, even if older gate comments and CI were green. Human approval and merge are explicit external waits, not hidden remediation states.',
@@ -205,7 +205,7 @@ const SECTIONS = [
   {
     id: 'copilot-loop',
     title: 'Copilot review/fix loop',
-    source: 'packages/core/src/loop/copilot-loop-state.mjs — STATE + TRANSITIONS',
+    source: 'packages/core/src/loop/copilot-loop-state.mts — STATE + TRANSITIONS',
     prose: [
       'The inner loop requests Copilot review, watches for it, and remediates — all scoped to one PR head. Unresolved feedback always routes into fix and reply/resolve, never into a wait: the loop does not sleep on a PR that has open threads. Only once threads are resolved and CI is settled does it re-request or converge.',
       'Re-requesting is bounded by <code>maxCopilotRounds</code>. At the cap a clean PR routes to <code>round_cap_clean_fallback</code> (proceed to the pre-approval gate) rather than dead-ending on a review that can never come, while for a not-clean PR the Copilot reviews end at <code>round_cap_reached</code> and <code>loop gate-coordination</code> names the next action; a significant head change is the escape hatch that re-opens auto re-request. A separate low-signal heuristic can end the loop early at <code>low_signal_converged</code> when extra rounds yield only minimal actionable feedback. These cap and convergence states are the ones older prose graphs omit.',
@@ -215,7 +215,7 @@ const SECTIONS = [
   {
     id: 'reviewer-loop',
     title: 'Reviewer loop',
-    source: 'packages/core/src/loop/reviewer-loop-state.mjs — REVIEWER_STATE + REVIEWER_TRANSITIONS',
+    source: 'packages/core/src/loop/reviewer-loop-state.mts — REVIEWER_STATE + REVIEWER_TRANSITIONS',
     prose: [
       'The reviewer side plans a bounded set of review angles, runs them in parallel, merges the results into one draft review, and posts it — then submits. The external-wait boundaries are explicitly named states (<code>waiting_for_review_request</code>, <code>waiting_for_user_submit</code>) rather than implicit pauses, so a wait on a human is always a distinct, inspectable state.',
       'If the reviewed head goes stale, <code>review_invalidated</code> discards the pending draft and re-enters at <code>review_requested</code> so the review is always produced for the current head.',
@@ -225,7 +225,7 @@ const SECTIONS = [
   {
     id: 'refinement-grill',
     title: 'Refinement / grill sub-loop',
-    source: 'packages/core/src/loop/refinement-grill-state.mjs — GRILL_STATE + GRILL_TRANSITIONS',
+    source: 'packages/core/src/loop/refinement-grill-state.mts — GRILL_STATE + GRILL_TRANSITIONS',
     prose: [
       'Before a slice enters the loop, the refinement grill runs as a closed, deterministic sub-loop over the issue, PR body, or plan file. It loads the target, detects spec gaps, and iterates detect-gaps to answer to synthesize to re-grill until it reaches a fixed point. The iteration lives entirely in the transition graph; the LLM answer and synthesis enter only as a bounded input consumed at the await_answers state, never as hidden orchestration in a coordinator script.',
       'Write-back synthesizes only sharpened Acceptance criteria, Definition of done, and Non-goals into the body — the raw Q&A transcript never lands in the artifact. An uncitable gap stops honestly at needs_human_handoff naming the question rather than fabricating an answer to force convergence, and any load or parse failure fails closed to blocked_needs_user_decision.',
@@ -235,7 +235,7 @@ const SECTIONS = [
   {
     id: 'fix-loop',
     title: 'Gate fix loop',
-    source: 'packages/core/src/loop/fix-loop-state.mjs — FIX_LOOP_STATE + FIX_LOOP_TRANSITIONS',
+    source: 'packages/core/src/loop/fix-loop-state.mts — FIX_LOOP_STATE + FIX_LOOP_TRANSITIONS',
     prose: [
       'One fix sequence for a PR head is one state machine: the fixer commits and pushes a candidate in the full phase, CI settles on the pushed candidate, and a fixer-written handoff, verified at the candidate or carried to a descendant, closes the sequence. Every fail-closed state has a sanctioned exit, and a foreign commit (developer, CI fix, base merge) enters the <code>head_moved</code> state, which exits to a full gate round.',
       'A full gate round on the live head is the fallback authority and always terminal. Transitions that later slices of issue 2787 implement are tracked as known gaps in the conformance harness.',

@@ -4,7 +4,7 @@ import { test } from "bun:test";
 import {
   enforceExternalHealthyWaitTimeout,
   enforcePersistentInternalWaitTimeout,
-} from "../src/loop/timeout-policy.mjs";
+} from "../src/loop/timeout-policy.mts";
 
 test("external healthy wait errors name their own policy, not the persistent one", () => {
   for (const timeoutMs of [0, 1]) {

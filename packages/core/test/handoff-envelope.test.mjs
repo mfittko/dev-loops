@@ -15,14 +15,14 @@ import {
   flattenSlugSegment,
   resolveWorktreePath,
   UNIT_BOUNDARY,
-} from "../src/loop/handoff-envelope.mjs";
+} from "../src/loop/handoff-envelope.mts";
 
 import {
   DEV_LOOP_TARGET_KIND,
   INTERNAL_DEV_LOOP_STRATEGY,
   DEV_LOOP_EXECUTION_MODE,
-} from "../src/loop/public-dev-loop-routing-contract.mjs";
-import { resolveAuthoritativeStartupResumeBundle } from "../src/loop/public-dev-loop-routing.mjs";
+} from "../src/loop/public-dev-loop-routing-contract.mts";
+import { resolveAuthoritativeStartupResumeBundle } from "../src/loop/public-dev-loop-routing.mts";
 
 // ---------------------------------------------------------------------------
 // Helpers to build fixture inputs

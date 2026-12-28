@@ -3,9 +3,9 @@ import { test } from "bun:test";
 import { createGitHubClient } from "@dev-loops/gh-wire";
 
 import { FAKE_GITHUB_ENV, fakeGitHubFetch } from "../../../test/_github-fake.mjs";
-import { createTrackerAdapter } from "../src/tracker/adapter.mjs";
-import { createGithubTrackerAdapter } from "../src/tracker/github-adapter.mjs";
-import { resolveTrackerAdapter } from "../src/tracker/index.mjs";
+import { createTrackerAdapter } from "../src/tracker/adapter.mts";
+import { createGithubTrackerAdapter } from "../src/tracker/github-adapter.mts";
+import { resolveTrackerAdapter } from "../src/tracker/index.mts";
 
 const STUB_IMPL = {
   getIssue: async () => ({ id: 1, title: "", body: "", url: "", state: "open", assignees: [] }),

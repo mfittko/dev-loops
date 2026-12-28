@@ -22,7 +22,7 @@ assumes.
 
 A new rule, `GATE-EXEC-FIXER-DISPOSITION-BOUNDARY`, closes this gap as a per-fixer fail-closed
 boundary distinct from (and sitting beside) `GATE-EXEC-THREAD-DISPOSITION`. The decision itself is
-one PURE evaluator, `evaluateFixerDisposition` (`packages/core/src/loop/fixer-disposition.mjs`):
+one PURE evaluator, `evaluateFixerDisposition` (`packages/core/src/loop/fixer-disposition.mts`):
 every GitHub/git fact it needs — live thread state, and whether the observed PR head CONTAINS a
 claimed fixing commit — is injected as plain data, never fetched inside the evaluator. That is what
 lets the same decision run identically across every harness (Pi, Claude Code, Codex) instead of
@@ -34,7 +34,7 @@ the observed PR head (`isCommitContainedByHead`, `scripts/github/_commit-contain
 compare` `identical`/`ahead` status only; a SHA alone, an uncontained SHA, a wrong-branch or
 superseded SHA, an API error, or a missing containment fact are all treated as NOT contained), the
 thread carries a reply naming that exact commit, and the thread reads resolved on a live re-read —
-never on the checkpoint's own claim. `packages/core/src/loop/pr-gate-coordination.mjs` accepts this
+never on the checkpoint's own claim. `packages/core/src/loop/pr-gate-coordination.mts` accepts this
 result as a `fixerDisposition: { complete, incomplete }` input and, when present and incomplete,
 forces a blocked `feedback_resolution` result AHEAD of every lifecycle-state branch — this fires
 even when the caller's own `unresolvedThreadCount` reads 0, because bogus or uncontained evidence

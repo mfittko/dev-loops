@@ -34,7 +34,7 @@ Issue 2210 found that `gate-evidence.yml` and the `merge-approval.mjs` parser ac
 - ADR 0100: a gate-outcome or merge-outcome condition goes on the `Merge conditions, outside the checklist:` line (`ARTIFACT-TRACKER-ISSUE-REFINEMENT-FLOOR`). The generator keeps rendering a legacy checklist row of that kind as prose.
 - ADR 0185 and ADR 0343: the findings-log writer keeps `resurfaces` on an act item whose fingerprint the operator decided, whatever file the reworded finding cites.
 - ADR 0197 and ADR 0298: the closure round diffs from `fromHead` merged with the current base (`closureDeltaFrom`). The merged-base ceiling is gone. A clean overlapping merge routes to the base-merge route, which reviews the full PR diff.
-- ADR 0213: the descendant checkpoint carry (`dispositionCarried` in `packages/core/src/loop/fix-loop-state.mjs`) stays in force. The contracts and agent briefs cite this record for it.
+- ADR 0213: the descendant checkpoint carry (`dispositionCarried` in `packages/core/src/loop/fix-loop-state.mts`) stays in force. The contracts and agent briefs cite this record for it.
 - ADR 0231: the `emit-fixer-work-order.mjs` refusal for resolved threads is deleted. `GATE-EXEC-ROUND-CAP-NO-DECLINE-RESOLVE` has `enforcement: agent`.
 - ADR 0314: a crashed unit recovers with `emit-fanout-dispatch.mjs --pending --retry-crashed <unit>`. `retire-gate-round.mjs` stays for a rebuilt briefing. The builder retires a whole posted body-only round.
 - ADR 0338: the discounted `wholeLogicLoc` also feeds the cap-brake growth check and the cap-round fix budget.

@@ -17,8 +17,8 @@ import {
 } from "../../scripts/loop/steer-loop.mjs";
 import { defaultStateFilePathForTarget } from "../../scripts/loop/_steering-state-file.mjs";
 
-import { STEERING_KIND, STEERING_RESULT } from "../../packages/core/src/loop/steering.mjs";
-import { STATE } from "../../packages/core/src/loop/copilot-loop-state.mjs";
+import { STEERING_KIND, STEERING_RESULT } from "../../packages/core/src/loop/steering.mts";
+import { STATE } from "../../packages/core/src/loop/copilot-loop-state.mts";
 import { shellQuote } from "../../scripts/_cli-primitives.mjs";
 
 const scriptPath = path.resolve("scripts/loop/steer-loop.mjs");

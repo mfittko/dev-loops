@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, test } from "bun:test";
 
 import { detectAcDodMatrix } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { renderCommitMsgGuardHook } from "../../packages/core/src/loop/commit-msg-guard.mjs";
+import { renderCommitMsgGuardHook } from "../../packages/core/src/loop/commit-msg-guard.mts";
 import { commandName, isSourceModule, runGitFixture, runNode, withFiles } from "../_helpers.mjs";
 import { buildSourceTemplate } from "../../scripts/github/_role-template.mjs";
 import { buildImplementationBrief } from "../../scripts/loop/implementation-brief.mjs";
@@ -707,7 +707,7 @@ test("the brief's import graph reaches no network module, so its offline claim i
   // The brief imports @dev-loops/core subpaths, so an un-followed workspace
   // package would leave their transitive imports outside the guard.
   assert.ok(
-    graph.modules.includes(path.join(repoRoot, "packages", "core", "src", "loop", "issue-refinement-artifact.mjs")),
+    graph.modules.includes(path.join(repoRoot, "packages", "core", "src", "loop", "issue-refinement-artifact.mts")),
     "the walk must reach a package-resolved transitive module",
   );
   assert.deepEqual(graph.specifiers.filter((specifier) => NETWORK_MODULES.has(specifier)), []);
@@ -776,8 +776,8 @@ test("no gate, judge or reviewer surface consumes the brief", async () => {
     "scripts/loop/emit-judge-work-order.mjs",
     "scripts/loop/resolve-gate-dispatch.mjs",
     "scripts/loop/validate-pr-body-spec.mjs",
-    "packages/core/src/loop/gate-fanin.mjs",
-    "packages/core/src/loop/review-dispatch-plan.mjs",
+    "packages/core/src/loop/gate-fanin.mts",
+    "packages/core/src/loop/review-dispatch-plan.mts",
     "agents/review.agent.md",
   ]) {
     assert.ok(surfaces.map(nameOf).includes(commandName(relPath)), `the scan must cover ${relPath}`);

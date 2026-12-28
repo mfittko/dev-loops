@@ -11,10 +11,10 @@ import {
   buildAdrTripwireField,
   buildSizeBudgetField,
   isCleanDraftVerdict,
-} from "../src/loop/pr-gate-coordination.mjs";
-import { renderCliText } from "../src/loop/cli-command.mjs";
-import { DISPOSITION, interpretLoopState, STATE } from "../src/loop/copilot-loop-state.mjs";
-import { REGISTERED_ARTIFACT_PATHS } from "../src/loop/ui-e2e-scoping.mjs";
+} from "../src/loop/pr-gate-coordination.mts";
+import { renderCliText } from "../src/loop/cli-command.mts";
+import { DISPOSITION, interpretLoopState, STATE } from "../src/loop/copilot-loop-state.mts";
+import { REGISTERED_ARTIFACT_PATHS } from "../src/loop/ui-e2e-scoping.mts";
 
 // The UI-scoping registry is a frozen module constant (no repo file is read), and
 // the evaluator takes no registry parameter, so the tests take their artifact
@@ -2243,7 +2243,7 @@ test("draft PR at the round cap waits for CI without a false-satisfied draft gat
 
 // ── LOW_SIGNAL_CONVERGED gate routing tests ─────────────────────────────
 
-import { normalizeSnapshot } from "../src/loop/copilot-loop-state.mjs";
+import { normalizeSnapshot } from "../src/loop/copilot-loop-state.mts";
 
 test("LOW_SIGNAL_CONVERGED routes to pre-approval gate when CI is green", () => {
   const result = evaluatePrGateCoordination({

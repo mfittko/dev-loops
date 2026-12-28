@@ -242,7 +242,7 @@ test("no pre-PR-reviewer role key remains in config, code or contract prose (no 
   const out = spawnSync(
     "git",
     // config.mjs names the old key only in its rename diagnostic.
-    ["grep", "-l", oldRole, "--", ".devloops", "packages", "scripts", "cli", "skills", "agents", ".claude", ":(exclude,glob)packages/*/test/**", ":!packages/core/src/config/config.mjs"],
+    ["grep", "-l", oldRole, "--", ".devloops", "packages", "scripts", "cli", "skills", "agents", ".claude", ":(exclude,glob)packages/*/test/**", ":!packages/core/src/config/config.mts"],
     { cwd: repoRoot, encoding: "utf8" },
   );
   assert.equal(out.stdout.trim(), "", `old role key found in: ${out.stdout}`);

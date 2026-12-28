@@ -177,7 +177,7 @@ Output (stdout, JSON):
   agentRemedy (when the repo and PR form an agent command) or blockedOn (when
   they cannot, or the state needs an operator decision; a reconcile_draft_gate
   result carries neither). Results listed in KNOWN_GAPS in
-  packages/core/src/loop/gate-no-dead-end.mjs carry neither until the
+  packages/core/src/loop/gate-no-dead-end.mts carry neither until the
   issue 3105 slices that remove them land)
   (the draft-branch and ciHold pending wait_for_ci results carry the wait
   agentRemedy when the repo and PR form an agent command; the waiting_for_ci

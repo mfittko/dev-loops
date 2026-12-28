@@ -1162,7 +1162,7 @@ async function loadPolicyConfig(repoRoot, baseRefName) {
  */
 // isSizeOutcomeT1Clean: the ONE shared T1-clean predicate for the
 // GATE-EXEC-PROPORTIONALITY size-outcome floor now lives in
-// packages/core/src/config/config.mjs (imported above) so this merge gate and
+// packages/core/src/config/config.mts (imported above) so this merge gate and
 // resolveGateDispatchMode never drift onto two independently-maintained floor
 // implementations. Re-exported here for import-path back-compat.
 export { isSizeOutcomeT1Clean };

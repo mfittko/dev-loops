@@ -3,7 +3,7 @@ import { test } from "bun:test";
 import { createGitHubClient } from "@dev-loops/gh-wire";
 
 import { FAKE_GITHUB_ENV, fakeGitHubFetch, githubAnswer } from "../../../test/_github-fake.mjs";
-import { listCommitRuns, readHeadCheckSuites, readHeadCi, readPrHead } from "../src/github/ci-reads.mjs";
+import { listCommitRuns, readHeadCheckSuites, readHeadCi, readPrHead } from "../src/github/ci-reads.mts";
 
 const COMMIT = "GET /repos/o/r/commits/abc";
 const EMPTY = { [`${COMMIT}/check-runs`]: { check_runs: [] }, [`${COMMIT}/status`]: { statuses: [] } };

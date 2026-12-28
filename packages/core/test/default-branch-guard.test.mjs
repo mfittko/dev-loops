@@ -12,7 +12,7 @@ import {
   GUARD_OVERRIDE_ENV,
   installDefaultBranchGuard,
   renderGuardHook,
-} from "../src/loop/default-branch-guard.mjs";
+} from "../src/loop/default-branch-guard.mts";
 
 
 // The hooks are shell, and the whole point is that they fire inside real git —

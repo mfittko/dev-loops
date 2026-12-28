@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { ALLOW_MARKER, allowlistReason, parseDiffLines, scanDiffText } from "../src/security/secret-scan.mjs";
+import { ALLOW_MARKER, allowlistReason, parseDiffLines, scanDiffText } from "../src/security/secret-scan.mts";
 
 // Fixture credentials are assembled from fragments at runtime so this file's
 // own committed diff carries no whole credential for the scanner to flag.

@@ -10,7 +10,7 @@
  *
  * This is a thin adapter: it wires real IO seams (git worktree, config, the
  * lockfile-matched install, shell migration commands, spawn, HTTP probe) into the pure core
- * orchestrator (packages/core/src/loop/ui-review-provision.mjs).
+ * orchestrator (packages/core/src/loop/ui-review-provision.mts).
  */
 import { execFileSync, spawn } from "node:child_process";
 import { closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync } from "node:fs";

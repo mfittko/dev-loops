@@ -13,7 +13,7 @@ import {
   classifyBenignGateEvidenceUnstable,
   LOOP_DERIVED_CI_CHECK_NAME,
   LOOP_DERIVED_CI_CHECK_NAMES,
-} from "../src/loop/copilot-ci-status.mjs";
+} from "../src/loop/copilot-ci-status.mts";
 
 // A gate-evidence commit status entry (StatusContext-shaped: `.state`).
 const gateEvidenceSuccess = { context: "gate-evidence", state: "SUCCESS" };

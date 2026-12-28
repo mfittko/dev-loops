@@ -5,7 +5,7 @@
 // The JSON schema file is a derived artifact: every config layer the loader
 // reads (shipped extension-defaults, repo .pi/dev-loop/defaults.*, consumer
 // .devloops) is validated with
-// FileConfigSchema (see applyLayer in packages/core/src/config/config.mjs),
+// FileConfigSchema (see applyLayer in packages/core/src/config/config.mts),
 // so the JSON schema is extracted from that schema rather than maintained by
 // hand. Cross-field refinements (roleTiers alias checks, per-action step
 // requirements, regex validity) are not representable in JSON Schema and are
@@ -87,7 +87,7 @@ export function generateConfigJsonSchema() {
     title: "dev-loops config",
     description:
       "GENERATED FILE — do not edit by hand; regenerate with `node scripts/generate-config-schema.mjs`. " +
-      "Extracted from FileConfigSchema in packages/core/src/config/config.mjs, the validator the loader " +
+      "Extracted from FileConfigSchema in packages/core/src/config/config.mts, the validator the loader " +
       "applies to every config file layer: the shipped defaults in packages/core/src/config/extension-defaults.yaml, " +
       "the repo-local .pi/dev-loop/defaults.* layer, and consumer .devloops (.yaml/.yml/.json). The zod loader remains authoritative: cross-field " +
       "refinements (models.roleTiers alias resolution, uiReview step per-action requirements, regex validity) " +

@@ -6,7 +6,7 @@ Canonical owner for the async Copilot review/fix loop state machine.
 
 The machine maps observable PR/GitHub/worktree facts (the **snapshot**) to exactly one **current state**, its **allowed next transitions**, and a **recommended next action**. [PR Lifecycle Contract](./pr-lifecycle-contract.md) defines the lifecycle that consumes it. Implementation:
 
-- **Pure logic**: `packages/core/src/loop/copilot-loop-state.mjs` — state constants, transition table, `normalizeSnapshot`, `interpretLoopState`
+- **Pure logic**: `packages/core/src/loop/copilot-loop-state.mts` — state constants, transition table, `normalizeSnapshot`, `interpretLoopState`
 - **CLI**: `scripts/loop/detect-copilot-loop-state.mjs` — auto-detect or `--input` snapshot interpretation
 
 ## State Definitions

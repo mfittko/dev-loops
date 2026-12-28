@@ -24,7 +24,7 @@ import {
   BARE_NODE_SCRIPTS_SOURCE,
   splitFrontmatter,
   WRAPPER_NS,
-} from "../../packages/core/src/claude/asset-generation.mjs";
+} from "../../packages/core/src/claude/asset-generation.mts";
 import { SUBCOMMAND_ROUTES } from "../../scripts/lib/command-routes.mjs";
 
 const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));

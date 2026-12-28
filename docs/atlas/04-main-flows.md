@@ -123,7 +123,7 @@ stateDiagram-v2
 
 Type: `stateDiagram-v2`
 
-The closed grill loop that turns an issue body into a refined spec. The insight is that iteration lives in the transition table: `re_grill` either finds a new gap and re-enters `detect_gaps` or reaches the `grill_clean` fixed point, and an uncitable gap ends honestly at `needs_human_handoff`. Any I/O or parse failure fails closed to `blocked_needs_user_decision`. Derived from `GRILL_STATE` and `GRILL_TRANSITIONS` in `packages/core/src/loop/refinement-grill-state.mjs`.
+The closed grill loop that turns an issue body into a refined spec. The insight is that iteration lives in the transition table: `re_grill` either finds a new gap and re-enters `detect_gaps` or reaches the `grill_clean` fixed point, and an uncitable gap ends honestly at `needs_human_handoff`. Any I/O or parse failure fails closed to `blocked_needs_user_decision`. Derived from `GRILL_STATE` and `GRILL_TRANSITIONS` in `packages/core/src/loop/refinement-grill-state.mts`.
 
 ```mermaid
 stateDiagram-v2
@@ -190,7 +190,7 @@ sequenceDiagram
 
 Type: `sequenceDiagram`
 
-How a trigger becomes a running coordinator. The insight is that the main agent never runs `loop startup`: the coordinator resolves the route, and the orchestrator builds every later dispatch from the startup-output path a coordinator names, through the digest-pinned work order. Derived from the "Dev-loop startup" and "Unit coordinator boundaries" sections of `skills/docs/main-agent-contract.md`, `scripts/loop/resolve-dev-loop-startup.mjs`, `deriveUnitBoundaries` in `packages/core/src/loop/handoff-envelope.mjs`, and `materializeCoordinatorWorkOrder` and `runCli` in `scripts/loop/emit-coordinator-work-order.mjs`.
+How a trigger becomes a running coordinator. The insight is that the main agent never runs `loop startup`: the coordinator resolves the route, and the orchestrator builds every later dispatch from the startup-output path a coordinator names, through the digest-pinned work order. Derived from the "Dev-loop startup" and "Unit coordinator boundaries" sections of `skills/docs/main-agent-contract.md`, `scripts/loop/resolve-dev-loop-startup.mjs`, `deriveUnitBoundaries` in `packages/core/src/loop/handoff-envelope.mts`, and `materializeCoordinatorWorkOrder` and `runCli` in `scripts/loop/emit-coordinator-work-order.mjs`.
 
 ```mermaid
 sequenceDiagram
@@ -222,7 +222,7 @@ sequenceDiagram
 
 Type: `flowchart`
 
-The order in which `selectGateForState` picks a gate and the router maps it to an internal strategy. The insight is that blocked, done, merge-authorization and final-approval checks run before any work route, an explicit review request outranks PR ownership, and an issue with a linked PR is re-targeted to that PR first. An issue without a linked PR routes to `issue_intake` unless the target prefers local work. A state that matches no branch fails closed to reconcile. Derived from `selectGateForState`, `toRoutableCanonicalState` and the `selectedGate` branches in `packages/core/src/loop/public-dev-loop-routing.mjs`.
+The order in which `selectGateForState` picks a gate and the router maps it to an internal strategy. The insight is that blocked, done, merge-authorization and final-approval checks run before any work route, an explicit review request outranks PR ownership, and an issue with a linked PR is re-targeted to that PR first. An issue without a linked PR routes to `issue_intake` unless the target prefers local work. A state that matches no branch fails closed to reconcile. Derived from `selectGateForState`, `toRoutableCanonicalState` and the `selectedGate` branches in `packages/core/src/loop/public-dev-loop-routing.mts`.
 
 ```mermaid
 flowchart TD
@@ -324,7 +324,7 @@ flowchart TD
 
 Type: `timeline`
 
-The chain of fresh coordinators that one issue passes through on one path. The insight is that before ADR 0325 each run ended at the first gate-round end or fix-pass end (a run now continues at routine boundaries up to the cap), and the `draft_pr_opened` report point never ends a run. In this path one draft\_gate round has findings and Copilot raises none, so the PR passed through five coordinator runs on the pre-ADR-0325 path. This is an illustrative sequence of run-ending cases, not measured data. Derived from `UNIT_BOUNDARY` and `deriveUnitBoundaries` in `packages/core/src/loop/handoff-envelope.mjs` and the run-ending case list in `skills/docs/main-agent-contract.md`.
+The chain of fresh coordinators that one issue passes through on one path. The insight is that before ADR 0325 each run ended at the first gate-round end or fix-pass end (a run now continues at routine boundaries up to the cap), and the `draft_pr_opened` report point never ends a run. In this path one draft\_gate round has findings and Copilot raises none, so the PR passed through five coordinator runs on the pre-ADR-0325 path. This is an illustrative sequence of run-ending cases, not measured data. Derived from `UNIT_BOUNDARY` and `deriveUnitBoundaries` in `packages/core/src/loop/handoff-envelope.mts` and the run-ending case list in `skills/docs/main-agent-contract.md`.
 
 ```mermaid
 timeline
@@ -342,7 +342,7 @@ timeline
 
 Type: `sequenceDiagram`
 
-The PR path after the draft PR exists. The insight is that `pr ready-for-review` refuses without clean draft\_gate evidence and a passing size budget, Copilot only reviews a ready PR, and `merge-pr.mjs` refuses without a named human approver. `gate request-copilot` returns `suppressed_draft` on a draft PR. Only a lightweight PR is auto-added to the board at creation; a tracker-backed PR never calls the board there. Derived from `PR_CHECKPOINT_ACTION` in `packages/core/src/loop/pr-gate-coordination.mjs`, `scripts/github/create-pr.mjs`, `scripts/github/ready-for-review.mjs`, `scripts/github/request-copilot-review.mjs`, the `gate` routes in `cli/index.mjs`, and `scripts/github/merge-pr.mjs`.
+The PR path after the draft PR exists. The insight is that `pr ready-for-review` refuses without clean draft\_gate evidence and a passing size budget, Copilot only reviews a ready PR, and `merge-pr.mjs` refuses without a named human approver. `gate request-copilot` returns `suppressed_draft` on a draft PR. Only a lightweight PR is auto-added to the board at creation; a tracker-backed PR never calls the board there. Derived from `PR_CHECKPOINT_ACTION` in `packages/core/src/loop/pr-gate-coordination.mts`, `scripts/github/create-pr.mjs`, `scripts/github/ready-for-review.mjs`, `scripts/github/request-copilot-review.mjs`, the `gate` routes in `cli/index.mjs`, and `scripts/github/merge-pr.mjs`.
 
 ```mermaid
 sequenceDiagram
@@ -378,7 +378,7 @@ sequenceDiagram
 
 Type: `flowchart`
 
-A simplified view of the order in which `evaluatePrGateCoordination` picks the next action for an open PR. The insight is that CI, merge conflicts and open review threads all outrank a new gate round, and `CONFLICT_FORBIDDEN_ACTIONS` blocks every gate and Copilot action while the head conflicts with the base. The view omits the blocked, UI e2e and designer-review branches. Derived from the return order in `evaluatePrGateCoordinationCore` and `CONFLICT_FORBIDDEN_ACTIONS` in `packages/core/src/loop/pr-gate-coordination.mjs`.
+A simplified view of the order in which `evaluatePrGateCoordination` picks the next action for an open PR. The insight is that CI, merge conflicts and open review threads all outrank a new gate round, and `CONFLICT_FORBIDDEN_ACTIONS` blocks every gate and Copilot action while the head conflicts with the base. The view omits the blocked, UI e2e and designer-review branches. Derived from the return order in `evaluatePrGateCoordinationCore` and `CONFLICT_FORBIDDEN_ACTIONS` in `packages/core/src/loop/pr-gate-coordination.mts`.
 
 ```mermaid
 flowchart TD
@@ -407,7 +407,7 @@ flowchart TD
 
 Type: `flowchart`
 
-How `merge-pr.mjs` decides which approval satisfies a merge. The insight is that a standing authorization covers only a drain merge, while a stable release, an escalated or blocked size outcome, or a T1 path forces a fresh human approval on the current head. A fresh approval is a head-pinned APPROVED review by the named login, else a head-pinned "approve merge" comment by that login, else an "approve merge" comment by that login whose patch-id matches the current diff; a bot login never satisfies it. Under Claude Code the hook posts that line from the operator's yes answer to the approval question. Derived from `MERGE_CLASS`, `resolveMergeClass` and `verifyFreshHumanApproval` in `packages/core/src/loop/merge-approval.mjs`, `GATE-EXEC-OPERATOR-LINE-APPROVE-MERGE` in `skills/docs/gate-review-sub-loop-contract.md`, and the usage text and argument parser in `scripts/github/merge-pr.mjs`.
+How `merge-pr.mjs` decides which approval satisfies a merge. The insight is that a standing authorization covers only a drain merge, while a stable release, an escalated or blocked size outcome, or a T1 path forces a fresh human approval on the current head. A fresh approval is a head-pinned APPROVED review by the named login, else a head-pinned "approve merge" comment by that login, else an "approve merge" comment by that login whose patch-id matches the current diff; a bot login never satisfies it. Under Claude Code the hook posts that line from the operator's yes answer to the approval question. Derived from `MERGE_CLASS`, `resolveMergeClass` and `verifyFreshHumanApproval` in `packages/core/src/loop/merge-approval.mts`, `GATE-EXEC-OPERATOR-LINE-APPROVE-MERGE` in `skills/docs/gate-review-sub-loop-contract.md`, and the usage text and argument parser in `scripts/github/merge-pr.mjs`.
 
 ```mermaid
 flowchart TD

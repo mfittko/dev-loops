@@ -7,7 +7,7 @@ import { test } from "bun:test";
 
 import { RISK_PATH_DENYLIST_DEFAULT, touchesRiskPath } from "@dev-loops/core/config";
 import { readValidationPaths } from "@dev-loops/core/loop/validation-classify";
-import { classifyRenderedArtifactPath, REGISTERED_ARTIFACT_PATHS, VIEWER_SOURCE_PATHS } from "../../packages/core/src/loop/ui-e2e-scoping.mjs";
+import { classifyRenderedArtifactPath, REGISTERED_ARTIFACT_PATHS, VIEWER_SOURCE_PATHS } from "../../packages/core/src/loop/ui-e2e-scoping.mts";
 import { classifyInspectRunViewerCiChanges, INSPECT_RUN_VIEWER_RELEVANT_EXACT_PATHS, INSPECT_RUN_VIEWER_RELEVANT_PREFIXES } from "../../scripts/loop/inspect-run-viewer-ci-changes.mjs";
 import { classifyRenderedArtifactCiChanges, COMMON_EXACT_PATHS, COMMON_PREFIXES, GH_WIRE_EXACT_PATHS } from "../../scripts/loop/rendered-artifact-ci-changes.mjs";
 

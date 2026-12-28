@@ -329,7 +329,7 @@ function validateFindingsArray(parsed, flagLabel) {
     }
     if (f.followUpDraft !== undefined && f.followUpDraft !== null) {
       // Mirrors validateJudgeVerdict's followUpDraft shape rule
-      // (packages/core/src/loop/gate-fanin.mjs): only undefined/null counts
+      // (packages/core/src/loop/gate-fanin.mts): only undefined/null counts
       // as absent, so a present-but-falsy draft ("", 0, false) is rejected
       // rather than silently dropped, and a present draft must have a
       // non-empty title plus a body string.

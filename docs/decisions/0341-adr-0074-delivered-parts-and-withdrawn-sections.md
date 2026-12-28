@@ -14,11 +14,11 @@ ADR 0074 has more than 1,200 lines. A search of `packages`, `scripts` and `skill
 
 The direction of sections 1 to 4, 6 to 18 and 25 stays accepted. Mechanical lifecycle decisions come from deterministic code over refreshed authorities, and a model decides only where judgment is needed. The parts that shipped, each under its own owner:
 
-- Carry-forward proof and pre-dispatch enforcement: `packages/core/src/loop/gate-carry-forward.mjs` and `packages/core/src/loop/base-merge-verdict-carry.mjs`.
+- Carry-forward proof and pre-dispatch enforcement: `packages/core/src/loop/gate-carry-forward.mts` and `packages/core/src/loop/base-merge-verdict-carry.mts`.
 - Validation identity before expensive validation: `scripts/loop/resolve-validation.mjs` and `scripts/loop/validation-record.mjs`.
-- Single-owner waits: `packages/core/src/loop/watcher-exclusivity.mjs`.
-- Bounded reviewer units and compact execution records: `packages/core/src/loop/reviewer-unit-bound.mjs` and `packages/core/src/loop/execution-record.mjs`.
-- Typed routing and gate selection: `packages/core/src/loop/public-dev-loop-routing.mjs` and `packages/core/src/loop/conductor-routing.mjs`.
+- Single-owner waits: `packages/core/src/loop/watcher-exclusivity.mts`.
+- Bounded reviewer units and compact execution records: `packages/core/src/loop/reviewer-unit-bound.mts` and `packages/core/src/loop/execution-record.mts`.
+- Typed routing and gate selection: `packages/core/src/loop/public-dev-loop-routing.mts` and `packages/core/src/loop/conductor-routing.mts`.
 
 Sections 5 and 19 to 24 are withdrawn and not scheduled:
 

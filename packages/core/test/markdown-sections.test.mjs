@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "bun:test";
 
-import { buildSectionHeadingPattern, extractSection, stripFencedCode } from "../src/loop/markdown-sections.mjs";
+import { buildSectionHeadingPattern, extractSection, stripFencedCode } from "../src/loop/markdown-sections.mts";
 
 describe("markdown-sections", () => {
   test("stripFencedCode keeps a backtick fence open on a mixed-marker line", () => {

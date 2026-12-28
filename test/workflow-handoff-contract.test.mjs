@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
-import * as handoffEnvelope from "../packages/core/src/loop/handoff-envelope.mjs";
+import * as handoffEnvelope from "../packages/core/src/loop/handoff-envelope.mts";
 
 const templatePath = path.resolve("skills/docs/workflow-handoff-contract.md");
 

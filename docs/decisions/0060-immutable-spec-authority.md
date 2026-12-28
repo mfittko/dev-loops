@@ -22,7 +22,7 @@ This change adds a new contract-doc surface (`skills/docs/spec-authority-contrac
 
 ## Decision
 
-Introduce one canonical shared contract surface, `packages/core/src/loop/spec-authority.mjs` (pure, fail-closed), owning:
+Introduce one canonical shared contract surface, `packages/core/src/loop/spec-authority.mts` (pure, fail-closed), owning:
 
 1. Two independent revision identities: `specDigest` (a digest of the normalized AC/DoD/Non-goals) and the reviewed implementation revision (`headSha` + `contentDigest`). `specDigest` is `sha256:`-prefixed and is never derived from `headSha`; the two are structurally distinguishable so a head SHA can never stand in for a spec digest (`SPEC-AUTHORITY-REVISION-IDENTITIES`).
 

@@ -737,7 +737,7 @@ test("fan-in join: consolidateGateFanin consumes per-angle findings artifacts fo
       assert.equal(pulled.status, 0, pulled.stdout + pulled.stderr);
     }
     // One per-angle findings artifact per emitted angle at the canonical
-    // per-angle path (packages/core/src/loop/gate-fanin.mjs header docs) —
+    // per-angle path (packages/core/src/loop/gate-fanin.mts header docs) —
     // including determinism/state-concurrency, the auto-chunk bundle's own
     // angles, even though that unit's emitted scope is the group form
     // "pre-approval-gate-group-determinism-state-concurrency".

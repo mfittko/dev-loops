@@ -7,7 +7,7 @@ Canonical owner for harness-agnostic non-regression across Pi and Claude Code.
 A change is harness-specific when it touches a seam that branches by runtime harness (Pi vs Claude Code), including:
 
 - Runner coordination (`scripts/loop/pr-runner-coordination.mjs`, `scripts/loop/_pr-runner-coordination.mjs`)
-- Run-id injection / async-start semantics (`packages/core/src/loop/async-start-contract.mjs`, `packages/core/src/loop/run-context.mjs`)
+- Run-id injection / async-start semantics (`packages/core/src/loop/async-start-contract.mts`, `packages/core/src/loop/run-context.mjs`)
 - Subagent / Task fan-out tool provisioning
 - Harness-specific environment variables (`PI_SUBAGENT_RUN_ID`, `DEVLOOPS_RUN_ID`)
 - Session/intercom wiring

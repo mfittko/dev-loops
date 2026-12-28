@@ -95,7 +95,7 @@ Follow the feedback edge: unanswered questions return to questioning and then an
 
 The slide is a proposed human-in-the-loop conceptual process. The actual dev-loops grill supports interactive answers and evidence-based auto-answering, synthesizes an acceptance-criterion/completion-evidence matrix and non-goals, then checks for remaining gaps. Its state machine includes clean, human-handoff and blocked outcomes; an already-refined artifact can take a zero-iteration path. Neither a clean structural artifact nor an agent's self-answer establishes human authorization for material spec changes.
 
-Sources: [Loop-grill skill](https://github.com/mfittko/dev-loops/blob/9b5f988e/skills/loop-grill/SKILL.md), [refinement-grill state machine](https://github.com/mfittko/dev-loops/blob/9b5f988e/packages/core/src/loop/refinement-grill-state.mjs), and [human-only spec authority](https://github.com/mfittko/dev-loops/blob/9b5f988e/skills/docs/spec-authority-contract.md), all verified at the existing source snapshot. <!-- secret-scan:allow source links pinned to inspected repository commit -->
+Sources: [Loop-grill skill](https://github.com/mfittko/dev-loops/blob/9b5f988e/skills/loop-grill/SKILL.md), [refinement-grill state machine](https://github.com/mfittko/dev-loops/blob/9b5f988e/packages/core/src/loop/refinement-grill-state.mts), and [human-only spec authority](https://github.com/mfittko/dev-loops/blob/9b5f988e/skills/docs/spec-authority-contract.md), all verified at the existing source snapshot. <!-- secret-scan:allow source links pinned to inspected repository commit -->
 
 
 ## 8. Check and approve before sending — 0:45
@@ -149,7 +149,7 @@ The new authoritative criteria produce a new `specDigest`, independently of the 
 
 This differs from an implementation-only change under the same spec. There, affected or unproven criterion approvals become stale; unaffected approvals can carry only with positive proof that their spec text and covered implementation surface are unchanged. Formatting-only edits preserving the normalized authoritative spec are not material AC changes.
 
-Source: [Immutable spec-authority contract](https://github.com/mfittko/dev-loops/blob/9b5f988e/skills/docs/spec-authority-contract.md), “Human-only spec change,” and `resolveCriterionInvalidation` in `packages/core/src/loop/spec-authority.mjs` (lines 512–553). A changed spec digest returns the full prior-approved set as stale and no carried criteria. This enforcement seam implements the authority contract. Tool credentials may still permit edits to tracker text. <!-- secret-scan:allow source link pinned to inspected repository commit -->
+Source: [Immutable spec-authority contract](https://github.com/mfittko/dev-loops/blob/9b5f988e/skills/docs/spec-authority-contract.md), “Human-only spec change,” and `resolveCriterionInvalidation` in `packages/core/src/loop/spec-authority.mts` (lines 512–553). A changed spec digest returns the full prior-approved set as stale and no carried criteria. This enforcement seam implements the authority contract. Tool credentials may still permit edits to tracker text. <!-- secret-scan:allow source link pinned to inspected repository commit -->
 
 ## 13. Advancement requires evidence. — 1:00
 
@@ -213,7 +213,7 @@ The diagram simplifies the lifecycle: define the work, implement it, pass a draf
 
 Each cycle, the outer router re-reads the artifact and derives the next route from current state. A resumed run continues from those facts.
 
-Source snapshot: [public routing contract](https://github.com/mfittko/dev-loops/blob/9b5f988e/skills/docs/public-dev-loop-contract.md) and [routing implementation](https://github.com/mfittko/dev-loops/blob/9b5f988e/packages/core/src/loop/public-dev-loop-routing.mjs). <!-- secret-scan:allow source links pinned to inspected repository commit -->
+Source snapshot: [public routing contract](https://github.com/mfittko/dev-loops/blob/9b5f988e/skills/docs/public-dev-loop-contract.md) and [routing implementation](https://github.com/mfittko/dev-loops/blob/9b5f988e/packages/core/src/loop/public-dev-loop-routing.mts). <!-- secret-scan:allow source links pinned to inspected repository commit -->
 
 
 ## 19. What does the router know? — 0:45
@@ -224,7 +224,7 @@ Ownership and next actor can differ. Copilot may own implementation while a revi
 
 The example pull-request number is invented for teaching. Real routing also consumes evidence and policy settings. It selects the next action from explicit, validated state.
 
-Source: public routing contract and `packages/core/src/loop/public-dev-loop-routing.mjs` at the inspected revision.
+Source: public routing contract and `packages/core/src/loop/public-dev-loop-routing.mts` at the inspected revision.
 
 ## 20. One state, one next action — 0:45
 
@@ -246,7 +246,7 @@ A fresh session can receive the contract and continue the bounded job. Malformed
 
 The card gives the worker instructions, which it can misunderstand. Runtime guards must enforce permission at protected actions.
 
-Source: `buildDevLoopHandoffEnvelope` and its validator in `packages/core/src/loop/handoff-envelope.mjs`.
+Source: `buildDevLoopHandoffEnvelope` and its validator in `packages/core/src/loop/handoff-envelope.mts`.
 
 ## 22. A loop can contain another loop — 1:30
 
@@ -268,7 +268,7 @@ The join is layered. First, coverage checks establish whether the required revie
 
 After required evidence is complete, the mandatory judge phase produces scope/relevance dispositions and the deterministic bridge derives the fixer's act list. The judge phase is mandatory even when consolidation returns clean. Only findings classified for action go to repair; other dispositions can defer or reject a finding. A repair creates a new revision; refreshed evidence and the required reviews/gates follow. If budget is exhausted, the workflow must stop or escalate.
 
-Sources: `packages/core/src/loop/gate-fanin.mjs`, `checkFanoutAngleCoverage`, `checkResolvedAngleEvidence`, the sanctioned fan-in CLI, and the gate-review sub-loop contract. The diagram summarizes the intended composition. Reviewers can still make mistakes.
+Sources: `packages/core/src/loop/gate-fanin.mts`, `checkFanoutAngleCoverage`, `checkResolvedAngleEvidence`, the sanctioned fan-in CLI, and the gate-review sub-loop contract. The diagram summarizes the intended composition. Reviewers can still make mistakes.
 
 
 ## 24. How this presentation was built — 1:45
@@ -333,7 +333,7 @@ The supported merge wrapper evaluates prerequisites and refuses when they fail. 
 
 The project has deterministic runtime checks, procedural rules, and harness-specific hooks. Some hooks are optional; some shell operations remain convention-enforced. Bypasses require attention to actual credentials, tools, and repository protections. The case study demonstrates enforcement at the named boundaries.
 
-Sources: [merge preconditions](https://github.com/mfittko/dev-loops/blob/9b5f988e/skills/docs/merge-preconditions.md), [merge evaluator](https://github.com/mfittko/dev-loops/blob/9b5f988e/packages/core/src/loop/merge-approval.mjs), [main-agent enforcement coverage](https://github.com/mfittko/dev-loops/blob/9b5f988e/skills/docs/main-agent-contract.md). <!-- secret-scan:allow source links pinned to inspected repository commit -->
+Sources: [merge preconditions](https://github.com/mfittko/dev-loops/blob/9b5f988e/skills/docs/merge-preconditions.md), [merge evaluator](https://github.com/mfittko/dev-loops/blob/9b5f988e/packages/core/src/loop/merge-approval.mts), [main-agent enforcement coverage](https://github.com/mfittko/dev-loops/blob/9b5f988e/skills/docs/main-agent-contract.md). <!-- secret-scan:allow source links pinned to inspected repository commit -->
 
 
 ## 30. The merge checks the actual version — 1:30
@@ -386,7 +386,7 @@ Additional workers repeat some reading, and their findings need deduplication an
 
 Compare valid unique findings, missed defects, false positives, review latency and human triage time on the same tasks. [Claude Code Review](https://code.claude.com/docs/en/code-review) documents a multi-stage review process, including verification and ranking of findings. Product documentation is an example of a mechanism, with no controlled proof that specialized reviewers always outperform one general reviewer.
 
-Implementation evidence: grouped review configuration and resolver in [config.mjs at the inspected revision](https://github.com/mfittko/dev-loops/blob/9b5f988e/packages/core/src/config/config.mjs). <!-- secret-scan:allow source link pinned to inspected repository commit -->
+Implementation evidence: grouped review configuration and resolver in [config.mjs at the inspected revision](https://github.com/mfittko/dev-loops/blob/9b5f988e/packages/core/src/config/config.mts). <!-- secret-scan:allow source link pinned to inspected repository commit -->
 
 ## 35. Match capability to the step — 1:15
 
@@ -396,7 +396,7 @@ Evaluate the entire route, including misrouting and retries. Choosing a cheap mo
 
 [RouteLLM](https://arxiv.org/abs/2406.18665) demonstrates learned routing between models on its benchmarks. Those historical results do not establish a current production savings percentage. The dev-loops snapshot provides configurable role tiers through its model resolver; defaults depend on the harness, and some inherit the current model. This talk presents no measured savings from these mechanisms.
 
-Implementation evidence: role-tier defaults and `resolveRoleModel` in [config.mjs at the inspected revision](https://github.com/mfittko/dev-loops/blob/9b5f988e/packages/core/src/config/config.mjs). <!-- secret-scan:allow source link pinned to inspected repository commit -->
+Implementation evidence: role-tier defaults and `resolveRoleModel` in [config.mjs at the inspected revision](https://github.com/mfittko/dev-loops/blob/9b5f988e/packages/core/src/config/config.mts). <!-- secret-scan:allow source link pinned to inspected repository commit -->
 
 ## 36. Return the facts needed to act — 1:15
 
@@ -479,10 +479,10 @@ These local paths pin the examined implementation to commit `9b5f988e`. The high
 
 | Added topic | Source | What the source establishes |
 | --- | --- | --- |
-| State and ordered routes | `packages/core/src/loop/public-dev-loop-routing.mjs` | Canonical state vocabulary and route decisions, including explicit current-head approval evidence |
-| Invalid state | `packages/core/src/loop/conductor-routing.mjs` | Missing/malformed targets or family-local state fail to reconciliation |
-| Job card | `packages/core/src/loop/handoff-envelope.mjs` | Envelope fields derived from resolver/settings; shape validation |
-| Review join | `packages/core/src/loop/gate-fanin.mjs` and sanctioned fan-in CLI | Required-coverage checks plus artifact validation and severity consolidation |
+| State and ordered routes | `packages/core/src/loop/public-dev-loop-routing.mts` | Canonical state vocabulary and route decisions, including explicit current-head approval evidence |
+| Invalid state | `packages/core/src/loop/conductor-routing.mts` | Missing/malformed targets or family-local state fail to reconciliation |
+| Job card | `packages/core/src/loop/handoff-envelope.mts` | Envelope fields derived from resolver/settings; shape validation |
+| Review join | `packages/core/src/loop/gate-fanin.mts` and sanctioned fan-in CLI | Required-coverage checks plus artifact validation and severity consolidation |
 | Review/fix composition | `skills/docs/gate-review-sub-loop-contract.md` | Review context, fan-in, judge dispositions, act list, repair and re-entry procedure |
 | Wait checkpoint | `scripts/loop/outer-loop.mjs` | Persisted interpreted state and conductor routing; identity/revision checks for carried state |
 | Action/version race | `scripts/github/merge-pr.mjs` | Evidence-head comparison and revision-pinned merge command |

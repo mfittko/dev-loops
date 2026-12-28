@@ -16,7 +16,7 @@ No sanctioned wrapper could add or remove a label on an existing issue, so the o
 
 ## Decision
 
-The `.devloops` key `workflow.labelAllowlist` holds the label names that agent-run wrappers may write. The default lives in `BUILT_IN_DEFAULTS` (`packages/core/src/config/config.mjs`) and in `packages/core/src/config/extension-defaults.yaml`: `prio:0`, `prio:1`, `prio:2`, `prio:3`, `gate:full`, `bug`, `enhancement`, `documentation`, `workflow`, `v2-input`, `deslag:superseded` and `deslag:rescope`. A configured value replaces the default list.
+The `.devloops` key `workflow.labelAllowlist` holds the label names that agent-run wrappers may write. The default lives in `BUILT_IN_DEFAULTS` (`packages/core/src/config/config.mts`) and in `packages/core/src/config/extension-defaults.yaml`: `prio:0`, `prio:1`, `prio:2`, `prio:3`, `gate:full`, `bug`, `enhancement`, `documentation`, `workflow`, `v2-input`, `deslag:superseded` and `deslag:rescope`. A configured value replaces the default list.
 
 `assertLabelsAllowed(labels, allowlist)` in `config.mjs` is the one check. It refuses a label outside the list before any `gh` call. The error names the refused label, the allowed labels and the `workflow.labelAllowlist` key, and carries a `recovery` text.
 

@@ -1,5 +1,5 @@
 // The ONE node:-builtins-only copy of the canonical CLI-error formatter
-// (packages/core/src/github/review-threads.mjs `formatCliError`) for scripts
+// (packages/core/src/github/review-threads.mts `formatCliError`) for scripts
 // whose import closure MUST stay @dev-loops/core-free: the release workflows
 // (release.yml / npm-publish.yml) run the release-script family with bare
 // `node` BEFORE any install, so any transitive `@dev-loops/core` import would

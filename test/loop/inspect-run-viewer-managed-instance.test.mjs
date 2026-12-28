@@ -761,7 +761,7 @@ test('classifyInspectRunViewerCiChanges matches the bounded inspect-run viewer s
     '.github/actions/playwright-webkit/action.yml',
     'test/playwright/ui-review-drive.spec.mjs',
     'scripts/loop/ui-review-drive.mjs',
-    'packages/core/src/loop/ui-review-drive.mjs',
+    'packages/core/src/loop/ui-review-drive.mts',
   ];
   const irrelevant = [
     'package-lock.json',

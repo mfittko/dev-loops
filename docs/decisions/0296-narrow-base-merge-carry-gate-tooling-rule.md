@@ -14,15 +14,15 @@ ADR 0096 keeps gate rounds on current gate tooling. The carry classifier of ADR 
 
 ## Decision
 
-`GATE_TOOLING_RE` in `packages/core/src/loop/base-merge-verdict-carry.mjs` keeps a single source list, now limited to outcome-relevant paths:
+`GATE_TOOLING_RE` in `packages/core/src/loop/base-merge-verdict-carry.mts` keeps a single source list, now limited to outcome-relevant paths:
 
 - the reviewer, judge, gate-coordinator and docs agent definitions and their `.claude/agents/` mirrors;
 - the gate, judge and review contracts under `skills/docs/` (file names with a `gate`, `judge` or `review` token), `acceptance-criteria-verification.md`, `structural-quality.md`, `validation-policy.md`, `spec-authority-contract.md`, `copilot-loop-operations.md` (it owns `OPS-PR-VALIDATION-STABLE-EVIDENCE`, which reviewers and the judge apply) and `contract-style-guide.md` (it owns `STYLE-CONTRADICTION-LENS`, which the contradiction-lens angle prompt applies), with their `.claude/` mirrors, and the `copilot-pr-followup`, `review`, `dev-loop` and `local-implementation` `SKILL.md` files;
 - `scripts/github/build-adjacent-bundle.mjs` (it builds reviewer input);
 - scripts (at any depth under `scripts/`) and `packages/core/src/loop/` modules whose file names hold one of the tokens `gate`, `fanin`, `fan-in`, `judge`, `verdict`, `carry`, `review`, `reviewer`, `finding`, `angle`, `dispatch`, `cluster`, `round-cap`, `prompt`, `unit-bound`, `disposition`, `evidence`, `checkpoint`, `convergence` or `pre-push-delta`, with an optional plural `s` on `gate`, `verdict`, `review`, `reviewer`, `finding`, `angle`, `cluster`, `prompt` and `disposition` only. A token matches as a whole word between `-`, `_` or `.`, so `navigate` or `preview` do not hit;
-- `packages/core/src/loop/spec-authority.mjs` (it owns the judge disposition outcomes);
-- `packages/core/src/analysis/diff-analyzer.mjs` (gate context uses `classifyFile` to choose the docs-only angle scope and the dispatch mode);
-- `packages/core/src/analysis/change-classifier.mjs` (it owns the category-to-angle map and `resolveDynamicAngles`, which choose the reviewer angles);
+- `packages/core/src/loop/spec-authority.mts` (it owns the judge disposition outcomes);
+- `packages/core/src/analysis/diff-analyzer.mts` (gate context uses `classifyFile` to choose the docs-only angle scope and the dispatch mode);
+- `packages/core/src/analysis/change-classifier.mts` (it owns the category-to-angle map and `resolveDynamicAngles`, which choose the reviewer angles);
 - `packages/core/src/config/` (angle, persona, prompt and judge-track resolution);
 - the dev-loops config (`isDevLoopConfigSourcePath`);
 - the installed dev-loops version: `package.json` and `packages/*/package.json`.
