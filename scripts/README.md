@@ -1062,8 +1062,8 @@ Local manual verification path:
    - `/dev-loops inspect resume`
    - `/dev-loops inspect stop`
 2. Script fallback for manual/debug verification:
-   - `node scripts/loop/inspect-run-viewer.mjs`
-   - `node scripts/loop/inspect-run-viewer.mjs --repo <owner/name>`
+   - `dev-loops-run scripts/loop/inspect-run-viewer.mjs`
+   - `dev-loops-run scripts/loop/inspect-run-viewer.mjs --repo <owner/name>`
 3. Open the printed/resolved URL in a local browser and verify the human-oriented `/` page
 4. Select a PR via the sidebar or by adding `?repo=<owner/name>&pr=<number>` to the viewer URL
 5. Open `/snapshot.json` for that selected/query-targeted PR and verify it returns the matching full inspection snapshot JSON

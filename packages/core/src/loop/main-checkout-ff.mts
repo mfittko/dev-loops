@@ -22,6 +22,7 @@
  * branch. No `git switch`/`checkout`/`reset` command is ever submitted for a non-main
  * checkout — only read-only inspection commands run.
  */
+import { existsSync } from "node:fs";
 import path from "node:path";
 
 /**
@@ -43,6 +44,13 @@ export const MAIN_CHECKOUT_NOT_ON_MAIN_KIND = "main_checkout_not_on_main";
  */
 function shellQuotePath(value) {
   return `'${String(value).replace(/'/g, "'\\''")}'`;
+}
+
+/** A script of the main checkout, which holds it as `.mjs` or, in a TypeScript source tree, as `.mts`. */
+function loopScript(mainCheckout: string, name: string) {
+  const mjs = path.join(mainCheckout, "scripts", "loop", `${name}.mjs`);
+  const mts = mjs.replace(/\.mjs$/, ".mts");
+  return shellQuotePath(!existsSync(mjs) && existsSync(mts) ? mts : mjs);
 }
 
 /**
@@ -239,7 +247,7 @@ export function buildWorktreeCleanupCommand(mainCheckout, prNumber) {
     return "";
   }
   const quotedMain = shellQuotePath(mainCheckout);
-  const script = shellQuotePath(path.join(mainCheckout, "scripts", "loop", "cleanup-worktree.mts"));
+  const script = loopScript(mainCheckout, "cleanup-worktree");
   // Guard the script's existence (consumer no-op) and keep the whole thing
   // non-fatal with `|| true` — removal must never break a merge-completion flow.
   return `if [ -f ${script} ]; then node ${script} --repo-root ${quotedMain} --pr "${pr}"; fi || true`;
@@ -273,7 +281,7 @@ export const POST_MERGE_ACTIONS_TIMEOUT_MS = 900_000;
  */
 export function buildPostMergeActionsCommand(mainCheckout, prNumber) {
   const quotedMain = shellQuotePath(mainCheckout);
-  const script = shellQuotePath(path.join(mainCheckout, "scripts", "loop", "run-post-merge-actions.mts"));
+  const script = loopScript(mainCheckout, "run-post-merge-actions");
   const pr = String(prNumber ?? "").trim();
   const prArg = /^[0-9]+$/u.test(pr) ? ` --pr "${pr}"` : "";
   return `if [ -f ${script} ]; then node ${script} --repo-root ${quotedMain}${prArg}; fi || true`;
