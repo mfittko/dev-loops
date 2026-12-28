@@ -113,8 +113,7 @@ test("native Codex discovery is bounded, header-only and rejects uncertain IO", 
 });
 
 test("native Codex discovery helper binds the one journal the header reader then reads", () => {
-  // Shared locator: the header-only identity reader and the terminal-evidence
-  // adapter must resolve the SAME single file, never two independent locators.
+  // The header-only identity reader reads the one journal file the locator binds.
   const { env, file } = codexFixture();
   assert.deepEqual(resolveCodexRolloutJournal({ threadId: codexId, env }), { ok: true, file });
   assert.deepEqual(resolveCodexRolloutJournal({ threadId: codexId.replace(/a3$/, "a4"), env }), { ok: false, code: "not_found" });

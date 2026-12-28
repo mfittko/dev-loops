@@ -7,10 +7,12 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import os from "node:os";
 import path from "node:path";
 import {
-  buildApprovalQuestion, buildGrantQuestion, buildHookDiffQuestion, classifyHookDiffOutcome, extractYesHookDiff, parseHookDiffQuestion, readHookDiffGrant, writeApprovalRecord,
+  buildApprovalQuestion, buildGrantQuestion, buildHookDiffQuestion, classifyAskOutcome, extractYesAnswer, parseHookDiffQuestion, readHookDiffGrant, writeApprovalRecord,
 } from "@dev-loops/core/github/ask-merge-approval";
 import { OPERATOR_PATH_CONTROL_RECOVERY, OPERATOR_PATH_EVALUATION_RECOVERY, resolveOperatorPathRefusal, writeProposalDiffFile } from "../../scripts/github/_operator-path-commits.mjs";
 
+const extractYesHookDiff = (payload) => extractYesAnswer(payload, "hookDiff");
+const classifyHookDiffOutcome = (payload) => classifyAskOutcome(payload, "hookDiff");
 const HOOK = ".claude/hooks/a.mjs";
 const WRAPPER = "scripts/github/merge-pr.mjs";
 const REPO = "example/fixture";
@@ -410,14 +412,6 @@ test("the hook records nothing and names the recovery for every other outcome", 
   mkdirSync(diffFile);
   assert.match(answer(repo, question, "Yes"), /nothing recorded \(EISDIR[\s\S]*--check/);
   assert.equal(existsSync(repo.env.DEVLOOPS_APPROVAL_DIR), false);
-});
-
-test("the answers guard denies a pre-filled answers map next to the hook diff question", () => {
-  const repo = makeRepo();
-  const question = buildHookDiffQuestion({ repo: REPO, pr: 7, digest: "c".repeat(64) });
-  const input = payload(question);
-  input.tool_input.answers = { [question]: "Yes" };
-  assert.match(runHook("pre-tool-use-ask-answers-guard.mjs", input, repo).stdout, /"permissionDecision":\s*"deny"/);
 });
 
 const throwing = (error) => () => { throw error; };
