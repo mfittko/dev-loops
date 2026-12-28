@@ -127,7 +127,7 @@ async function hasGreenHeadCi({ repo, pr, headSha }, readCi) {
   return false;
 }
 
-const NOT_CONFIGURED_WARNING ="validation not performed: no validation is configured and the PR head has no CI checks. Set validation.mode: local in .devloops (with validation.fullCommand when needed) to run validation locally, or configure CI for the default ci-only mode.";
+const NOT_CONFIGURED_WARNING = "validation not performed: no validation is configured and the PR head has no CI checks. Set validation.mode: local in .devloops (with validation.fullCommand when needed) to run validation locally, or configure CI for the default ci-only mode.";
 
 // The checkout's own `.devloops` family file (loader order, first existing file
 // wins), so both sides of the comparison read the same layer: the merged loader

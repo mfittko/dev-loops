@@ -732,7 +732,9 @@ test("a targeted request in a local repo without package.json runs the declared 
 test("local mode runs the declared non-Node full command without package.json", async () => {
   const { repoRoot, headSha } = await bareFixture("version: 1\nvalidation:\n  mode: local\n  fullCommand: echo cargo-test-ran\n");
   try {
-    const result = await resolveValidation(parseResolveValidationArgs(args(headSha)), { repoRoot, readCi: () => { throw new Error("local mode must not read CI"); } });
+    let reads = 0;
+    const result = await resolveValidation(parseResolveValidationArgs(args(headSha)), { repoRoot, readCi: async () => { reads++; return ciReader(headSha, "SUCCESS")(); } });
+    assert.equal(reads, 0, "local draft_gate reads no CI");
     assert.equal(result.status, "complete");
     assert.equal(result.artifact.allPassed, true);
     assert.equal(result.artifact.authority, undefined);
@@ -1529,7 +1531,9 @@ test("local pre_approval_gate records currentHeadCi only for green CI at the hea
 
     // a reused artifact with an old value
     await rm(path.join(repoRoot, green.artifactPath));
-    const draft = await resolveValidation(parseResolveValidationArgs(args(headSha)), { repoRoot, readPrTitle, readCi: async () => assert.fail("draft_gate reads no CI") });
+    reads = 0;
+    const draft = await resolveValidation(parseResolveValidationArgs(args(headSha)), { repoRoot, readPrTitle, readCi: async () => { reads++; return ciReader(headSha, "SUCCESS")(); } });
+    assert.equal(reads, 0, "draft_gate reads no CI");
     await writeFile(path.join(repoRoot, draft.artifactPath), JSON.stringify({ ...draft.artifact, currentHeadCi: "success" }));
     const reused = await approval(ciReader(headSha, "FAILURE"));
     assert.equal(reused.artifact.reusedFrom, "draft_gate");
