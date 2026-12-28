@@ -10808,7 +10808,7 @@ test("a same-head rebuild lists the same items, and a second base merge lists on
     const merged = await mergeConflicted(headSha);
     await writeRoundLedger(repoRoot, { gate, headSha, findings: [OPEN_ITEM, OPEN_NIT] });
     const first = await openBeforeMergeAt(repoRoot, merged, gate);
-    await writeRoundLedger(repoRoot, { gate, headSha: merged, loggedAt: "2026-11-03T00:00:00.000Z", findings: [OPEN_ITEM, { ...OPEN_NIT, judgeDisposition: "reject" }] });
+    await writeRoundLedger(repoRoot, { gate, headSha: merged, loggedAt: "2026-11-03T00:00:00.000Z", findings: [OPEN_ITEM, { ...OPEN_NIT, judgeDisposition: "reject" }, { ...OPEN_ITEM, angle: "copilot-body", summary: "body item" }] });
     assert.deepEqual(await openBeforeMergeAt(repoRoot, merged, gate), first);
 
     git(repoRoot, ["checkout", "-q", "mainline"]);

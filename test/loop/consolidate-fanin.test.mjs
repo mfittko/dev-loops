@@ -5346,6 +5346,18 @@ test("a listed item joins a repeated finding by fingerprint and never a cluster 
   });
 });
 
+test("a listed item of an unconfigured second-model angle stays in findings and gets no findingsJson section", async () => {
+  await withTempDir(async (tmpRoot) => {
+    const { contextPath, options } = await seedDraftRound(tmpRoot, { verdict: "clean", findings: [] });
+    const item = (angle) => ({ angle, severity: "low", summary: `${angle} defect`, file: "a.mjs", line: 3, recommendation: "guard it", failingCase: null, defectKey: null, failOpen: false });
+    await writeJson(contextPath, { scope: { openBeforeMerge: { fromHead: "a".repeat(40), items: [item("adversarial"), item("correctness")] } } });
+
+    const result = await consolidateGateFanin(options);
+    assert.deepEqual(result.findings.map((f) => f.angle), ["adversarial", "correctness"]);
+    assert.deepEqual(result.findingsJson.map((s) => s.angle), ["coverage", "correctness"]);
+  });
+});
+
 test("fan-in refuses gate_context_unreadable beside an emit plan and passes once the context is back", async () => {
   await withTempDir(async (tmpRoot) => {
     const { contextPath, options } = await seedDraftRound(tmpRoot, { verdict: "clean", findings: [] });
