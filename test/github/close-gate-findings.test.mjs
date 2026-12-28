@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { initGitFixture, makeGhMock, mergeBaseBranch, rewrittenCommit, runGitFixture, runIdFreeEnv, runNode, trustCommentFixtures, writeGhStub } from "../_helpers.mjs";
+import { initGitFixture, makeGhMock, mergeBaseBranch, rewrittenCommit, runGitFixture, runIdFreeEnv, runNode, trustCommentFixtures, useGhBridge, writeGhStub } from "../_helpers.mjs";
 
 import {
   buildMeritRationale,
@@ -3635,7 +3635,7 @@ test("a pr_body close reply carries only digest prefixes: no 40-hex run appears 
         return runChild(cmd, args, ...rest);
       };
       await writePrBodyActFixture(repoRoot, findings);
-      const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild: spy, repoRoot });
+      const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild: useGhBridge(spy), repoRoot });
       assert.equal(result.prBodyActClosed, 1);
       assert.equal(replyBodies.length, 1);
       assert.doesNotMatch(replyBodies[0], /[0-9a-f]{40}/);

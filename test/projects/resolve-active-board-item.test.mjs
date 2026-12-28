@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import nodePath from "node:path";
 import { collapseToTarget, main, runCli, attemptClaimAndArbitrate } from "../../scripts/projects/resolve-active-board-item.mts";
 import { useGhBridge } from "../_helpers.mjs";
-import { installGhBridge } from "../_github-fake.mjs";
 import { runGhStub } from "../_github-fake-preload.mjs";
 
 // Isolated default cwd (no .devloops): main() resolves statusColumns from cwd,
@@ -108,7 +107,7 @@ function ghBoard({
   };
 }
 
-const runArgs = (child) => main({ repo: "o/r", project: "7" }, { runChild: child, cwd: ISOLATED_CWD });
+const runArgs = (child) => main({ repo: "o/r", project: "7" }, { runChild: useGhBridge(child), cwd: ISOLATED_CWD });
 
 function runCliCaptured(argv, child, cwd = ISOLATED_CWD) {
   let out = "";
@@ -580,7 +579,8 @@ describe("resolve-active-board-item Next Up single-contributor ownership gate (#
 // Focused unit coverage for the extracted per-candidate helper, called
 // directly (no board/GraphQL fixture needed) since it only shells out to
 // `gh issue|pr view|edit` and `gh api user`.
-function directRunChild({ postClaimAssignees, viewerLogin = "test-viewer", claims = [] } = {}) {
+const directRunChild = (...args) => useGhBridge(stubDirectRunChild(...args));
+function stubDirectRunChild({ postClaimAssignees, viewerLogin = "test-viewer", claims = [] } = {}) {
   return async (_cmd, argv) => {
     if (argv[0] === "api" && argv[1] === "user") {
       return { code: 0, stdout: JSON.stringify({ login: viewerLogin }), stderr: "" };
@@ -835,8 +835,8 @@ process.stderr.write("shim: unexpected gh argv: " + JSON.stringify(argv)); proce
       // boundary — this run intentionally reaches the claim's `issue edit` write
       // via the DEFAULT (live) runChild against the PATH shim.
       const shimEnv = { ...process.env, PATH: `${binDir}${nodePath.delimiter}${process.env.PATH ?? ""}`, DEV_LOOPS_GH_STUB: "1" };
-      // The board reads of this process answer from the shim too.
-      installGhBridge(runGhStub(ghPath, shimEnv));
+      // The board reads and the claim write of this process answer from the shim too.
+      useGhBridge(runGhStub(ghPath, shimEnv));
       let out = "";
       let err = "";
       // See runCliCaptured above: Bun's process.exitCode does not reset to

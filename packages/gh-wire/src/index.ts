@@ -73,7 +73,33 @@ export {
 } from "./repo-slug.ts";
 export { assertGhSuccess, runChild, type ChildResult, type RunChild, type RunChildOptions } from "./run-child.ts";
 export { GH_STUB_ATTESTATION_ENV, assertGithubWriteStubbedInTestMode, isLiveExecutor } from "./test-mode-write-guard.ts";
-export { WRITE_RESULTS, sendWrite, type WriteOutcome, type WriteResult } from "./write-result.ts";
+export { WRITE_RESULTS, sendWrite, unwrapWrite, type RejectReason, type WriteOutcome, type WriteResult } from "./write-result.ts";
+export {
+  addSubIssue,
+  convertPullRequestToDraft,
+  createIssue,
+  createIssueComment,
+  createMilestone,
+  createPullRequest,
+  editIssue,
+  editPullRequest,
+  markPullRequestReady,
+  mergePullRequest,
+  removeSubIssue,
+  reorderSubIssue,
+  replyToReviewComment,
+  rerunWorkflowRun,
+  resolveReviewThread,
+  setIssueState,
+  setPullRequestState,
+  unresolveReviewThread,
+  updateIssueComment,
+  updateMilestone,
+  type IssueFields,
+  type MilestoneFields,
+  type NewIssue,
+  type PullRequestEdit,
+} from "./writes.ts";
 export { createGitHubClient, type GitHubClient, type GitHubClientOptions } from "./client.ts";
 export {
   getBranchProtection,

@@ -1,5 +1,5 @@
 import { assertGhSuccess, runChild as defaultRunChild } from "../cli/primitives.mts";
-import { NO_OVERRIDE_BODY_REMEDY, postIssueComment, resolveBodyOrFile } from "./issue-writes.mts";
+import { NO_OVERRIDE_BODY_REMEDY, postIssueComment, resolveBodyOrFile, type WriteRuntime } from "./issue-writes.mts";
 import { parseJsonText } from "./review-threads.mts";
 import { parseRepoSlug, repoSlugEquals } from "./repo-slug.mts";
 import { guardCommentBodyNoIssuePrIds } from "./comment-id-guard.mts";
@@ -63,7 +63,7 @@ export function resolveCommentBody(options) {
   return resolveBodyOrFile({ body: options.body, bodyFile: options.bodyFile, allowStdin: true, emptyBodyRemedy: NO_OVERRIDE_BODY_REMEDY });
 }
 
-export async function commentIssue(options, { env = process.env, ghCommand = "gh", run = defaultRunChild } = {}) {
+export async function commentIssue(options: any, { env = process.env, run = defaultRunChild, client, signal }: WriteRuntime = {}) {
   assertGithubWriteStubbedInTestMode(run, "issue comment", { env });
   const body = await resolveCommentBody(options);
   // ISSUE/PR-ID GUARD (#1731): a generated comment body must never emit a raw
@@ -71,7 +71,7 @@ export async function commentIssue(options, { env = process.env, ghCommand = "gh
   // the ONLY sanctioned escape for a deliberate cross-reference, threaded from
   // the generic CLI writers' --allowed-refs option.
   guardCommentBodyNoIssuePrIds(body, { ref: "issue comment body", allowedRefs: options.allowedRefs, standingAuthorization: options.standingAuthorization === true });
-  return postIssueComment({ repo: options.repo, issue: options.issue, body }, { env, ghCommand, run });
+  return postIssueComment({ repo: options.repo, issue: options.issue, body }, { env, run, client, signal });
 }
 
 // ── list-issues ─────────────────────────────────────────────────────────

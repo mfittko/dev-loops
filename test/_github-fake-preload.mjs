@@ -23,8 +23,8 @@ export const githubPreloadEnv = (ghPath, env = process.env) => ({
 });
 
 /** A `runChild` of the `gh` stub at `ghPath`; `env` is the environment of a stub that reads one. */
-export const runGhStub = (ghPath, env) => async (_command, args) => {
-  const { status, stdout, stderr } = spawnSync(ghPath, args, { env, encoding: "utf8", timeout: 30_000, maxBuffer: 64 * 1024 * 1024 });
+export const runGhStub = (ghPath, env) => async (_command, args, _env, input) => {
+  const { status, stdout, stderr } = spawnSync(ghPath, args, { env, input, encoding: "utf8", timeout: 30_000, maxBuffer: 64 * 1024 * 1024 });
   return { code: status, stdout, stderr };
 };
 

@@ -8,6 +8,7 @@ import {
 } from "@dev-loops/core/github/test-mode-write-guard";
 import { runChild as liveRunChild } from "@dev-loops/core/cli/primitives";
 import { createIssue, editIssue, commentIssue, updateIssueComment } from "@dev-loops/core/github/issue-ops";
+import { useGhBridge } from "../../../test/_helpers.mjs";
 
 // A run seam that must never actually execute: if the guard fails to fire, the
 // test fails loudly here instead of reaching a live `gh` call.
@@ -137,18 +138,18 @@ test("updateIssueComment throws unstubbed in test mode, before it calls gh", asy
 // ── AC2: a properly-stubbed call runs unaffected ─────────────────────────────
 
 test("AC2 createIssue with an injected run stub runs normally", async () => {
-  const result = await createIssue({ repo: "owner/repo", title: "t", body: "b" }, { run: okIssueCreate });
+  const result = await createIssue({ repo: "owner/repo", title: "t", body: "b" }, { run: useGhBridge(okIssueCreate) });
   assert.equal(result.ok, true);
   assert.equal(result.issueNumber, 7);
 });
 
 test("AC2 editIssue with an injected run stub runs normally", async () => {
-  const result = await editIssue({ repo: "owner/repo", issue: 7, title: "t" }, { run: okEditOrComment });
+  const result = await editIssue({ repo: "owner/repo", issue: 7, title: "t" }, { run: useGhBridge(okEditOrComment) });
   assert.equal(result.ok, true);
 });
 
 test("AC2 commentIssue with an injected run stub runs normally", async () => {
-  const result = await commentIssue({ repo: "owner/repo", issue: 7, body: "hi" }, { run: okEditOrComment });
+  const result = await commentIssue({ repo: "owner/repo", issue: 7, body: "hi" }, { run: useGhBridge(okEditOrComment) });
   assert.equal(result.ok, true);
 });
 
@@ -162,7 +163,7 @@ test("AC3 an unstubbed createIssue throws the guard error, and an injected run s
   // And when the sentinel IS injected it is a valid (non-live) stub, so the
   // guard passes and the sentinel runs (throwing its own distinct error).
   await assert.rejects(
-    () => createIssue({ repo: "owner/repo", title: "t", body: "b" }, { run: failIfCalled }),
+    () => createIssue({ repo: "owner/repo", title: "t", body: "b" }, { run: useGhBridge(failIfCalled) }),
     (err) => err.message === "run seam should not be invoked",
   );
 });

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 import { test } from "bun:test";
 
@@ -9,7 +9,7 @@ import {
   parseTickVerifiedCliArgs,
   runCli,
 } from "../../scripts/github/tick-verified-checkboxes.mjs";
-import { captureStream, makeGhStub } from "../_helpers.mjs";
+import { captureStream, makeGhStub, useGhBridge } from "../_helpers.mjs";
 
 const stubGh = (responses) => makeGhStub(responses);
 
@@ -192,13 +192,12 @@ test("runCli: --issue ticks the linked issue body via gh issue edit", async () =
   let editedBody;
   const runCapturing = async (cmd, args, env) => {
     if (args[0] === "issue" && args[1] === "edit") {
-      const idx = args.indexOf("--body-file");
-      if (idx !== -1) editedBody = readFileSync(args[idx + 1], "utf8");
+      editedBody = args[args.indexOf("--body") + 1];
     }
     return run(cmd, args, env);
   };
   const stdout = captureStream();
-  const code = await runCli(["--repo", "o/n", "--issue", "42", "--verified", "Alpha"], { run: runCapturing, stdout });
+  const code = await runCli(["--repo", "o/n", "--issue", "42", "--verified", "Alpha"], { run: useGhBridge(runCapturing), stdout });
   assert.equal(code, 0);
   assert.equal(calls.length, 4);
   assert.deepEqual(calls[0], ["issue", "view", "42", "--repo", "o/n", "--json", "body"]);
