@@ -2,7 +2,7 @@
 import { parseArgs } from "node:util";
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import {
   detectClosingKeyword,
   extractClosingIssueNumber,
@@ -11,11 +11,11 @@ import {
   extractSliceRef,
   resolveClosingRefMismatch,
 } from "@dev-loops/core/github/closing-ref-guard";
-import { booleanFlagValue, parseIssueNumber, resolveBodyOrFile, runChild as _runChild } from "../_cli-primitives.mjs";
-import { resolveSettings, applyDevloopsBoard } from "../projects/_resolve-project.mjs";
+import { booleanFlagValue, parseIssueNumber, resolveBodyOrFile, runChild as _runChild } from "../_cli-primitives.mts";
+import { resolveSettings, applyDevloopsBoard } from "../projects/_resolve-project.mts";
 import { loadDevLoopConfig, resolveBaseBranch } from "@dev-loops/core/config";
 import { gitEnvNoDirOverrides, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
-import { main as addQueueItemMain } from "../projects/add-queue-item.mjs";
+import { main as addQueueItemMain } from "../projects/add-queue-item.mts";
 import { loadStateColumnMap, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
 import { spawnCreatePr } from "@dev-loops/core/github/pr-writes";
 import { detectLinkedIssuePr } from "./detect-linked-issue-pr.mjs";
@@ -26,9 +26,9 @@ import { PRE_PR_REVIEW_MISSING, validatePrePrReview } from "../loop/_pre-pr-revi
 import { waiverLineChangeRefusal } from "../loop/adr-waiver-markers.mjs";
 import { validateTrackerBackedPrBodySpec } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { renderPrBodyFromIssue } from "../loop/detect-issue-refinement-artifact.mjs";
-import { createGitClient, main as validateChangelog } from "../docs/validate-changelog-completeness.mjs";
+import { createGitClient, main as validateChangelog } from "../docs/validate-changelog-completeness.mts";
 import { readFileSync } from "node:fs";
-import { validateSpikeExplorationSections } from "../refine/validate-spike-file.mjs";
+import { validateSpikeExplorationSections } from "../refine/validate-spike-file.mts";
 import { SPIKE_PR_MARKER, hasSpikePrMarker } from "./_spike-pr-marker.mjs";
 import { viewIssue } from "./view-issue.mjs";
 import { SECOND_MODEL_LABEL } from "./_second-model-review.mjs";

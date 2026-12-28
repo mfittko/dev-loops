@@ -10,7 +10,7 @@ import { wrapOperatorOwnedPhrases, findOperatorOwnedLineRefusal } from "../../pa
 import { parseCopilotBodyDispositionMarker } from "../../packages/core/src/github/copilot-body-disposition-marker.mts";
 import { verifyFreshHumanApproval } from "../../packages/core/src/loop/merge-approval.mts";
 import { extractWaiverLines } from "../../scripts/loop/adr-waiver-markers.mjs";
-import { resolveApprovalState } from "../../scripts/release/verify-release-approval.mjs";
+import { resolveApprovalState } from "../../scripts/release/verify-release-approval.mts";
 import { renderFindingLine, renderInlineCommentBody, buildDeferredFindingsComment } from "../../scripts/github/_gate-finding-surface.mjs";
 import { escapeProse, sanitizeInline, parseFindings, renderBoundedFindingsCommentBody } from "../../scripts/github/post-gate-findings.mjs";
 import { buildMeritRationale } from "../../scripts/github/close-gate-findings.mjs";

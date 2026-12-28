@@ -19,7 +19,7 @@
 // untrusted author, a fix commit not after the review commit or not in the
 // head, an unreadable comment stream, or a marker inside code or a quote all
 // leave the finding blocking. Nothing here writes a record.
-import { runChild as defaultRunChild } from "../_cli-primitives.mjs";
+import { runChild as defaultRunChild } from "../_cli-primitives.mts";
 import {
   classifyCopilotReviewBodyDisposition,
   COPILOT_DISPOSITION,

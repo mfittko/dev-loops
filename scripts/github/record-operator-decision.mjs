@@ -8,15 +8,15 @@
 import { parseArgs } from "node:util";
 import { readFile } from "node:fs/promises";
 
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { parseIssueNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { parseIssueNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { ghJson } from "@dev-loops/core/github/gh";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import { commentIssue } from "@dev-loops/core/github/issue-ops";
 import { isClaudeHarness } from "@dev-loops/core/loop/run-context";
 import { assertSupportedKind, buildDecisionComment, HEADER_MARKER, isFullHead, parseAnswerFile } from "@dev-loops/core/github/operator-decision-record";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 
 const USAGE = `Usage: dev-loops-run cli/index.mjs decision record --repo <owner/name> --target <pr|issue> <number> --kind <accept|exempt|defer> [--head <40-hex>] --operator-answer-file <path> --body-file <path>
 Post one operator decision comment: a reason line, a \`dev-loops:operator-decision\` header, the quoted question and answer, then the body.

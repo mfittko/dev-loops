@@ -15,7 +15,7 @@ import { parseArgs } from "node:util";
 import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { detectRepoSlug, parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { extractSection, stripFencedCode } from "@dev-loops/core/loop/markdown-sections";
-import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
+import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { detectAcDodMatrix } from "@dev-loops/core/loop/issue-refinement-artifact";
 import {
   FORWARD_RULE_REFERENCES,
@@ -23,9 +23,9 @@ import {
   RULE_ID_CITATION_RE,
   RULE_ID_SHAPE_RE,
   normalizeRuleEntry,
-} from "../docs/validate-rule-ownership.mjs";
-import { firstMeaningfulLine, isAcceptedOrSuperseded, splitStatus } from "../docs/validate-decision-records.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
+} from "../docs/validate-rule-ownership.mts";
+import { firstMeaningfulLine, isAcceptedOrSuperseded, splitStatus } from "../docs/validate-decision-records.mts";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mts";
 import { isConfigSource } from "./check-adr-tripwire.mjs";
 import { fetchIssueBody } from "./detect-issue-refinement-artifact.mjs";
 

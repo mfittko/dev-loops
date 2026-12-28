@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 import { ASYNC_CONTEXT_ENV_MARKERS, CLAUDE_HARNESS_MARKER, RUN_ID_MARKERS } from "@dev-loops/core/loop/run-context";
-import { buildBunTestArgs, childResult, createOutputCapture, createTestProgress, discoverRepositoryTests, parseBunSummary, PER_TEST_TIMEOUT_BASE_MS, resolveBunCommand, resolveBunTestFiles, resolveBunTestParallelism, resolveBunTestTimeoutMs, runBunTest, checkCoreResolutionBeforeImport, isEntryScript } from "../../scripts/run-bun-test.mjs";
+import { buildBunTestArgs, childResult, createOutputCapture, createTestProgress, discoverRepositoryTests, parseBunSummary, PER_TEST_TIMEOUT_BASE_MS, resolveBunCommand, resolveBunTestFiles, resolveBunTestParallelism, resolveBunTestTimeoutMs, runBunTest, checkCoreResolutionBeforeImport, isEntryScript } from "../../scripts/run-bun-test.mts";
 
 test("a nested worktree's test copies are never discovered as this checkout's own", () => {
   // Repo-root `worktrees/<name>` is a deprecated ad hoc worktree location (it is
@@ -1109,8 +1109,8 @@ test("the CLI refuses an unresolved worktree core before any @dev-loops/core imp
   try {
     await mkdir(path.join(fx, "scripts"), { recursive: true });
     await mkdir(path.join(fx, "packages", "core"), { recursive: true });
-    await writeFile(path.join(fx, "scripts", "run-bun-test.mjs"), await readFile(new URL("../../scripts/run-bun-test.mjs", import.meta.url), "utf8"));
-    const proc = Bun.spawn([process.execPath, path.join(fx, "scripts", "run-bun-test.mjs"), "x.test.mjs"], { cwd: fx, stdout: "pipe", stderr: "pipe" });
+    await writeFile(path.join(fx, "scripts", "run-bun-test.mts"), await readFile(new URL("../../scripts/run-bun-test.mts", import.meta.url), "utf8"));
+    const proc = Bun.spawn([process.execPath, path.join(fx, "scripts", "run-bun-test.mts"), "x.test.mjs"], { cwd: fx, stdout: "pipe", stderr: "pipe" });
     const [stderr, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
     assert.equal(code, 1);
     assert.match(stderr, /WORKTREE-DEPS-ISOLATED/);
@@ -1120,7 +1120,7 @@ test("the CLI refuses an unresolved worktree core before any @dev-loops/core imp
 });
 
 test.skipIf(Boolean(spawnSync("node", ["--version"]).error))("the Node entry re-executes the script under Bun so Bun.Glob discovery works", () => {
-  const script = path.resolve(import.meta.dir, "../../scripts/run-bun-test.mjs");
+  const script = path.resolve(import.meta.dir, "../../scripts/run-bun-test.mts");
   const r = spawnSync("node", [script, "--referencing", `unreferenced-${"needle"}-${process.pid}`], { encoding: "utf8", env: { ...process.env, BUN_BIN: process.execPath } });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout + r.stderr, /No tests reference/);
@@ -1130,8 +1130,8 @@ test.skipIf(Boolean(spawnSync("node", ["--version"]).error))("the Node entry re-
 });
 
 test("isEntryScript uses import.meta.main when defined and compares paths on Node 24.0 and 24.1", () => {
-  const url = new URL("../../scripts/run-bun-test.mjs", import.meta.url).href;
-  const script = path.resolve(import.meta.dir, "../../scripts/run-bun-test.mjs");
+  const url = new URL("../../scripts/run-bun-test.mts", import.meta.url).href;
+  const script = path.resolve(import.meta.dir, "../../scripts/run-bun-test.mts");
   assert.equal(isEntryScript(true, "/other.mjs", url), true);
   assert.equal(isEntryScript(false, script, url), false);
   assert.equal(isEntryScript(undefined, script, url), true);

@@ -10,11 +10,11 @@
 import { execFileSync } from "node:child_process";
 import { parseArgs } from "node:util";
 
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { assertPlausibleRef, requireTokenValue } from "../_cli-primitives.mjs";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { assertPlausibleRef, requireTokenValue } from "../_cli-primitives.mts";
 import { decodeGitDiffPathToken } from "@dev-loops/core/analysis/diff-analyzer";
-import { DIFF_ISOLATION_FLAGS } from "../lib/git-delta.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { DIFF_ISOLATION_FLAGS } from "../lib/git-delta.mts";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 
 export const ESCAPE_MARKER = "spawn-timeout:allow";

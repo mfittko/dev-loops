@@ -3,7 +3,7 @@ import { access, readFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
 import { parse } from "yaml";
-import { parseBunLock } from "../../scripts/release/assert-core-dependency-version.mjs";
+import { parseBunLock } from "../../scripts/release/assert-core-dependency-version.mts";
 
 const root = path.resolve(import.meta.dir, "../..");
 const read = (file) => readFile(path.join(root, file), "utf8");

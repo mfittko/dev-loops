@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { parseJsonText } from "../_core-helpers.mjs";
+import { parseJsonText } from "../_core-helpers.mts";
 import { autoDetectSnapshot as autoDetectCopilotSnapshot } from "./detect-copilot-loop-state.mjs";
 import { autoDetectReviewerSnapshot } from "./detect-reviewer-loop-state.mjs";
 import {

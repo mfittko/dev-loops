@@ -6,7 +6,7 @@ import { test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 
 import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
-import { containsBareCopilotSummon } from "../../scripts/_core-helpers.mjs";
+import { containsBareCopilotSummon } from "../../scripts/_core-helpers.mts";
 import { trustCommentFixtures, useGhBridge } from "../_helpers.mjs";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import {

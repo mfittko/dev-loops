@@ -58,7 +58,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { isDirectCliRun } from "../../scripts/_core-helpers.mjs";
+import { isDirectCliRun } from "../../scripts/_core-helpers.mts";
 import { evaluatePrGateCoordination, PR_CHECKPOINT, PR_CHECKPOINT_ACTION } from "@dev-loops/core/loop/pr-gate-coordination";
 import { isTypedOrKnownGap } from "@dev-loops/core/loop/gate-no-dead-end";
 import { DISPOSITION, interpretLoopState, STATE, TRANSITIONS } from "@dev-loops/core/loop/copilot-loop-state";

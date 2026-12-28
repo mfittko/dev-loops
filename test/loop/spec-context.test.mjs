@@ -13,7 +13,7 @@ import {
 } from "../../scripts/loop/spec-context.mjs";
 import { useGhBridge } from "../_helpers.mjs";
 import { computeContentDigest, computeSpecDigest, specCriterionIds } from "@dev-loops/core/loop/spec-authority";
-import { readSpecAuthorityIdentity } from "../../scripts/lib/spec-authority-stamp.mjs";
+import { readSpecAuthorityIdentity } from "../../scripts/lib/spec-authority-stamp.mts";
 import { GRAPHQL_RATE_LIMIT_MAX_WAIT_MS } from "@dev-loops/core/loop/policy-constants";
 
 const BODY = [

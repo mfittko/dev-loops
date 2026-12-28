@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
-import { isDirectCliRun } from "../../scripts/lib/direct-run.mjs";
+import { isDirectCliRun } from "../../scripts/lib/direct-run.mts";
 import { withTempDir } from "../_helpers.mjs";
 
 // The release-workflow scripts (release.yml / npm-publish.yml, before `npm ci`)

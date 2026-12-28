@@ -19,15 +19,15 @@ import https from "node:https";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseArgs, stripVTControlCharacters } from "node:util";
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { requireTokenValue } from "../_cli-primitives.mjs";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { requireTokenValue } from "../_cli-primitives.mts";
 import { loadDevLoopConfig, resolveUiReviewRunRecipe } from "@dev-loops/core/config";
 import { provisionAndBoot } from "@dev-loops/core/loop/ui-review-provision";
 import { isMainCheckout, isListedWorktree, parseMainWorktreePath, parseAllWorktreePaths } from "@dev-loops/core/loop/worktree-guard";
 import { ensureWorktree } from "./ensure-worktree.mjs";
 import { INSTALL_ENV_HINT, installEnv } from "./_worktree-deps.mjs";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
   ui-review-provision.mjs --repo-root <p> --pr <n> [--branch <name>] [--ack-destructive-migration] [--out <p>]

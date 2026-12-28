@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { discoverRepositoryTests } from "../../scripts/run-bun-test.mjs";
-import { VERIFY_SUITES } from "../../scripts/verify.mjs";
+import { discoverRepositoryTests } from "../../scripts/run-bun-test.mts";
+import { VERIFY_SUITES } from "../../scripts/verify.mts";
 
 test("verify reaches the canonical complete-inventory launcher", async () => {
   const scripts = (await Bun.file("package.json").json()).scripts;

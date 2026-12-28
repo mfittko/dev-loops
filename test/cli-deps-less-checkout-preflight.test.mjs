@@ -35,7 +35,7 @@ function buildDepsLessCheckout() {
   mkdirSync(path.join(dir, "cli"));
   mkdirSync(path.join(dir, "lib"));
   copyFileSync(CLI_SOURCE, path.join(dir, "cli/index.mjs"));
-  copyFileSync(path.join(REPO_ROOT, "lib/dev-loops-core.mjs"), path.join(dir, "lib/dev-loops-core.mjs"));
+  copyFileSync(path.join(REPO_ROOT, "lib/dev-loops-core.mts"), path.join(dir, "lib/dev-loops-core.mts"));
   mkdirSync(path.join(dir, "scripts/lib"), { recursive: true });
   for (const leaf of ["scripts/lib/command-routes.mjs", "scripts/lib/semver.mjs"]) copyFileSync(path.join(REPO_ROOT, leaf), path.join(dir, leaf));
   // Deliberately no node_modules/, no packages/, no routed script — @dev-loops/core

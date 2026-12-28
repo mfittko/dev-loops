@@ -21,13 +21,13 @@
 import { parseArgs } from "node:util";
 
 import { ghJson } from "@dev-loops/core/github/gh";
-import { formatCliError, isDirectCliRun, summarizeGateReviewCommentMarkers, summarizeGateReviewComments } from "../_core-helpers.mjs";
+import { formatCliError, isDirectCliRun, summarizeGateReviewCommentMarkers, summarizeGateReviewComments } from "../_core-helpers.mts";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { carryFromPostedVerdict } from "./_carried-verdict.mjs";
-import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
-import { fetchPrHeadRefOid, normalizeFullHeadSha } from "../lib/head-sha.mjs";
+import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { fetchPrHeadRefOid, normalizeFullHeadSha } from "../lib/head-sha.mts";
 import { fetchGateEvidenceComments } from "./_gate-finding-surface.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 

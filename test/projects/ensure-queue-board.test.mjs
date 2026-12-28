@@ -1,6 +1,6 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import { main, STANDARD_COLUMNS } from "../../scripts/projects/ensure-queue-board.mjs";
+import { main, STANDARD_COLUMNS } from "../../scripts/projects/ensure-queue-board.mts";
 import { userPayload, orgPayload, noUserPayload, statusField, existingProject } from "./_fixtures.mjs";
 
 // ── Helpers ─────────────────────────────────────────────────────────────

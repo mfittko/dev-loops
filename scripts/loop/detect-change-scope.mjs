@@ -2,10 +2,10 @@
 import { execFileSync } from "node:child_process";
 import process from "node:process";
 import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { requireTokenValue } from "../_cli-primitives.mjs";
-import { DIFF_ISOLATION_FLAGS } from "../lib/git-delta.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { requireTokenValue } from "../_cli-primitives.mts";
+import { DIFF_ISOLATION_FLAGS } from "../lib/git-delta.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { isScopeCountExcluded, isVersionOnlyManifestChange } from "@dev-loops/core/config";
 

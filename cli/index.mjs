@@ -16,9 +16,9 @@ import {
   DEV_LOOP_CHECK_IDS,
   SETUP_GUIDANCE,
   findRecorderSettingsProblems,
-} from "../lib/dev-loops-core.mjs";
-import { resolveScriptPath, SUBCOMMAND_DESCRIPTIONS, SUBCOMMAND_ROUTES } from "../scripts/lib/command-routes.mjs";
-import { compareSemver, fetchLatestPublishedVersion } from "../scripts/lib/semver.mjs";
+} from "../lib/dev-loops-core.mts";
+import { resolveScriptPath, SUBCOMMAND_DESCRIPTIONS, SUBCOMMAND_ROUTES } from "../scripts/lib/command-routes.mts";
+import { compareSemver, fetchLatestPublishedVersion } from "../scripts/lib/semver.mts";
 
 // Zero-dep preflight: a Claude Code plugin marketplace checkout ships
 // `.claude/` (and this `cli/`) with no `node_modules` — no install hook runs.
@@ -504,7 +504,7 @@ async function delegateToCheckout({ argv, cwd, env, stdout, stderr, spawnMaxBuff
   }
   if (result.error) {
     // Lazy: the refusal module loads only on this error path and has no @dev-loops/core dependency.
-    const { checkoutDelegationRefusal } = await import("../scripts/lib/checkout-delegation-refusal.mjs");
+    const { checkoutDelegationRefusal } = await import("../scripts/lib/checkout-delegation-refusal.mts");
     writeLines(stderr, [checkoutDelegationRefusal({ installed, checkoutVersion: checkout.version, root: checkout.root, code: result.error.code ?? result.error.message, argv })]);
     return 1;
   }

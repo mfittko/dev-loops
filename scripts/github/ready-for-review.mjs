@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
-import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mjs";
-import { parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mjs";
+import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
+import { parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mts";
 import { markPrReady } from "./_draft-transition.mjs";
 import { fetchDraftGateEvidence } from "./_gate-finding-surface.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
@@ -13,7 +13,7 @@ import { evaluateAdrTripwire } from "../loop/check-adr-tripwire.mjs";
 import { verifyPolicyChangeApproval, policyChangeApprovalRefusal } from "./_policy-change-approval.mjs";
 import { evaluateCommentDiscipline as realEvaluateCommentDiscipline } from "../loop/check-comment-discipline.mjs";
 import { extractSliceRef, validateTrackerBackedPrBodySpec } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 import { hasSpikePrMarker, spikePrRefusal } from "./_spike-pr-marker.mjs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 import { buildDecisionHandoff } from "./_signed-decision-handoff.mjs";

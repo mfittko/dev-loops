@@ -1,4 +1,4 @@
-import { runChild as defaultRunChild } from "../_cli-primitives.mjs";
+import { runChild as defaultRunChild } from "../_cli-primitives.mts";
 
 // GATE-EXEC-FIXER-DISPOSITION-BOUNDARY containment primitive: is a fixing
 // commit provably part of the observed PR head's history? A SHA alone is

@@ -11,7 +11,7 @@ import {
   isChangelogFragmentPath,
   readFragments,
   unreleasedFormatErrors,
-} from "../../scripts/release/assemble-changelog-fragments.mjs";
+} from "../../scripts/release/assemble-changelog-fragments.mts";
 
 const CHANGELOG = `# Changelog
 

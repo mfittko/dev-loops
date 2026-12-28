@@ -4,7 +4,7 @@ import {
   test,
 } from "../imported-assets-helpers.mjs";
 import { assertRuleOwned } from "./_rule-helpers.mjs";
-import { extractRelativeMarkdownLinks } from "../../scripts/docs/validate-links.mjs";
+import { extractRelativeMarkdownLinks } from "../../scripts/docs/validate-links.mts";
 import { parseReadyForReviewCliArgs } from "../../scripts/github/ready-for-review.mjs";
 import { parseEditPrCliArgs } from "../../scripts/github/edit-pr.mjs";
 

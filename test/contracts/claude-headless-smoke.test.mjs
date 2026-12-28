@@ -24,7 +24,7 @@ test("headless-info-smoke runs the offline read-only status path and exits 0 (no
   delete env.GITHUB_TOKEN;
   await withTempDir(async (dir) => {
     const { env: ghEnv } = await writeGhStub(dir, [{ assertArgs: ["auth", "status"], exitCode: 1 }]);
-    const res = spawnSync((Bun.which("node") ?? "node"), [path.join(repoRoot, "scripts/claude/headless-info-smoke.mjs")], {
+    const res = spawnSync((Bun.which("node") ?? "node"), [path.join(repoRoot, "scripts/claude/headless-info-smoke.mts")], {
       cwd: repoRoot,
       encoding: "utf8",
       env: { ...env, ...ghEnv },

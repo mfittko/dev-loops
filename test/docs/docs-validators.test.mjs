@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
-import { DOCS_VALIDATORS, runDocsValidators } from "../../scripts/docs/docs-validators.mjs";
+import { DOCS_VALIDATORS, runDocsValidators } from "../../scripts/docs/docs-validators.mts";
 
 test("runDocsValidators maps a throwing validator to crashed: true with a nonzero code", async () => {
   const [result] = await runDocsValidators({ root: "/nonexistent/docs-validators-root", ids: ["rule-ownership"] });

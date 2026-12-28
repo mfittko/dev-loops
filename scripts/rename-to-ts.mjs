@@ -7,8 +7,8 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { shellQuote } from "./_cli-primitives.mjs";
-import { isDirectCliRun } from "./lib/direct-run.mjs";
+import { shellQuote } from "./_cli-primitives.mts";
+import { isDirectCliRun } from "./lib/direct-run.mts";
 import { gitEnvNoDirOverrides } from "./loop/_repo-root-resolver.mjs";
 
 const EXCEPTIONS_FILE = "scripts/rename-to-ts-exceptions.json";

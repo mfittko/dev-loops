@@ -28,8 +28,8 @@
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 
-import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
+import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import {
@@ -37,7 +37,7 @@ import {
   parseRunIdFromTargetUrl,
   resolveGateEvidenceStatusReconcile,
 } from "@dev-loops/core/loop/gate-evidence-reconcile";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 
 const DETECT_EVIDENCE_SCRIPT = fileURLToPath(new URL("./detect-checkpoint-evidence.mjs", import.meta.url));
 

@@ -23,7 +23,7 @@ import {
   normalizeRuleEntry,
   ruleOwnerIndex,
   validateRuleOwnership,
-} from "../../scripts/docs/validate-rule-ownership.mjs";
+} from "../../scripts/docs/validate-rule-ownership.mts";
 
 async function fixture(files, requiredRules = [], optOutRules = []) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-rule-ownership-"));

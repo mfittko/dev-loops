@@ -12,8 +12,8 @@ import { parseArgs } from "node:util";
 import { selectAutoValidation } from "@dev-loops/core/loop/validation-classify";
 import { parseValidationRecord, validationRecordPath } from "@dev-loops/core/loop/validation-record";
 
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mjs";
-import { buildParseError,formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mts";
+import { buildParseError,formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { gitEnvNoDirOverrides, resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { staleBaseReason } from "./pre-write-remote-freshness-guard.mjs";
 import { readBaseValidation, readCheckoutValidation, validationDifferenceRefusal } from "./resolve-validation.mjs";

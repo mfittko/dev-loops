@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
-import { SUBCOMMAND_ROUTES } from "../../scripts/lib/command-routes.mjs";
+import { SUBCOMMAND_ROUTES } from "../../scripts/lib/command-routes.mts";
 import { main, parseWaitUntilArgs, waitUntil } from "../../scripts/loop/wait-until.mjs";
 
 const SCRIPT = fileURLToPath(new URL("../../scripts/loop/wait-until.mjs", import.meta.url));

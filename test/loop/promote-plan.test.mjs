@@ -6,9 +6,9 @@ import path from "node:path";
 import { describe, test } from "bun:test";
 
 import { runNode, writeGhStub } from "../_helpers.mjs";
-import { runCli } from "../../scripts/refine/promote-plan.mjs";
+import { runCli } from "../../scripts/refine/promote-plan.mts";
 
-const cliPath = path.resolve("scripts/refine/promote-plan.mjs");
+const cliPath = path.resolve("scripts/refine/promote-plan.mts");
 
 const BASE_PLAN = [
   "# Plan",

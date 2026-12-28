@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
-import { renderPiAgent } from "../../scripts/lib/pi-agent-render.mjs";
+import { renderPiAgent } from "../../scripts/lib/pi-agent-render.mts";
 import { buildAngleNamingSuffix } from "../../scripts/github/emit-fanout-dispatch.mjs";
 import { TEMPLATE_WORKER_RULES } from "../../scripts/github/_work-order-protocol.mjs";
 import { roleTemplateBuilder } from "../../scripts/github/_role-template.mjs";

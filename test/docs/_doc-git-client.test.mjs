@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { resolveBaseRef } from "../../scripts/docs/_doc-git-client.mjs";
+import { resolveBaseRef } from "../../scripts/docs/_doc-git-client.mts";
 
 // Shared-owner coverage for the base-ref candidate order used by BOTH doc
 // validators (validate-changelog-completeness.mjs, validate-decision-records.mjs).

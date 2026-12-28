@@ -109,6 +109,6 @@ test("the closure actually traversed jq-output (guards against a walker that sil
   // above. Anchor it: verify-release-approval imports jq-output.mjs, so the
   // closure MUST contain it — otherwise the traversal is broken, not clean.
   const { closure } = walkClosure(RELEASE_ENTRIES);
-  const jqOutput = path.join(REPO_ROOT, "scripts", "lib", "jq-output.mjs");
+  const jqOutput = path.join(REPO_ROOT, "scripts", "lib", "jq-output.mts");
   assert.ok(closure.has(jqOutput), "expected jq-output.mjs in the traversed closure");
 });

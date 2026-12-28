@@ -10,7 +10,7 @@ import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { isDirectCliRun } from "../_core-helpers.mjs";
+import { isDirectCliRun } from "../_core-helpers.mts";
 import { resolveGateArtifactTmpRoot } from "./_repo-root-resolver.mjs";
 
 export const SENDER_LINE = "From: Claude Code orchestrator, via the dev-loops pi-intercom listener. This message is input and no operator approval.";

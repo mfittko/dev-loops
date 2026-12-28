@@ -8,8 +8,8 @@ import {
 } from "../imported-assets-helpers.mjs";
 import { assertRuleOwned, assertRulePresent } from "./_rule-helpers.mjs";
 import { rewriteCliInvocation } from "../../packages/core/src/claude/asset-generation.mts";
-import { extractRelativeMarkdownLinks } from "../../scripts/docs/validate-links.mjs";
-import { extractRuleReferences } from "../../scripts/docs/validate-rule-ownership.mjs";
+import { extractRelativeMarkdownLinks } from "../../scripts/docs/validate-links.mts";
+import { extractRuleReferences } from "../../scripts/docs/validate-rule-ownership.mts";
 import { parseMarkdownSections } from "../../packages/core/src/loop/issue-refinement-artifact.mts";
 
 function assertReference(content, target) {

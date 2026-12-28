@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { captureChangedFilesBetween, captureMainRelativeChangedFilesSince, isBaseOnlyMergeSince } from "../../scripts/lib/git-delta.mjs";
+import { captureChangedFilesBetween, captureMainRelativeChangedFilesSince, isBaseOnlyMergeSince } from "../../scripts/lib/git-delta.mts";
 
 // Scrub inherited git config / leaked repo pointers so host-side signing, hooks,
 // or an exported GIT_DIR cannot steer these fixtures (same convention as the

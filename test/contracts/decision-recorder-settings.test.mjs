@@ -7,7 +7,7 @@ import path from "node:path";
 import { test } from "bun:test";
 import { fileURLToPath } from "node:url";
 
-import { RECORDER_ASK_RULES } from "../../lib/dev-loops-core.mjs";
+import { RECORDER_ASK_RULES } from "../../lib/dev-loops-core.mts";
 
 const settings = JSON.parse(fs.readFileSync(path.resolve(fileURLToPath(new URL("../../", import.meta.url)), ".claude/settings.json"), "utf8"));
 const [PLAIN, REPO_ROOT] = RECORDER_ASK_RULES;

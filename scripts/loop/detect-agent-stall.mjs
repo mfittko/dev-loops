@@ -21,7 +21,7 @@ import { stat } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 import {
   detectAgentStall,
   resolveAgentStallThresholdMs,
@@ -30,8 +30,8 @@ import {
   DEFAULT_AGENT_STALL_THRESHOLD_MS,
 } from "@dev-loops/core/loop/agent-stall";
 import { loadDevLoopConfig, resolveWorkflowConfig } from "@dev-loops/core/config";
-import { buildParseError, formatCliError } from "../_core-helpers.mjs";
-import { requireTokenValue } from "../_cli-primitives.mjs";
+import { buildParseError, formatCliError } from "../_core-helpers.mts";
+import { requireTokenValue } from "../_cli-primitives.mts";
 import { resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { loadRunnerCoordinationState } from "./_pr-runner-coordination.mjs";
 

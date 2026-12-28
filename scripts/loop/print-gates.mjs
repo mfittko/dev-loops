@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import process from "node:process";
-import { isDirectCliRun } from "../_core-helpers.mjs";
+import { isDirectCliRun } from "../_core-helpers.mts";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { resolveGateConfig } from "@dev-loops/core/config";
 import { resolveGateAngles, resolveReviewerRole } from "@dev-loops/core/config";

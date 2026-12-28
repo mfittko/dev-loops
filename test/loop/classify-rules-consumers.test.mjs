@@ -14,7 +14,7 @@ import {
 import { resolveAngleCarryForward, resolveConvergenceCarryForward } from "@dev-loops/core/loop/gate-carry-forward";
 
 import { computeSizeBudget } from "../../scripts/loop/check-size-budget.mjs";
-import { isNotableChange } from "../../scripts/docs/validate-changelog-completeness.mjs";
+import { isNotableChange } from "../../scripts/docs/validate-changelog-completeness.mts";
 import { isTrivialDocumentationOnlyPath } from "../../scripts/loop/_post-convergence-change.mjs";
 import { unitBudgetBasis } from "../../scripts/github/emit-fanout-dispatch.mjs";
 

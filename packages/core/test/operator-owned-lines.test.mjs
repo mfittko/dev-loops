@@ -5,7 +5,7 @@ import { OPERATOR_OWNED_LINES, findOperatorOwnedLineRefusal, wrapOperatorOwnedPh
 import { guardCommentBodyNoIssuePrIds } from "../src/github/comment-id-guard.mts";
 import { parseCopilotBodyDispositionMarker } from "../src/github/copilot-body-disposition-marker.mts";
 import { verifyFreshHumanApproval } from "../src/loop/merge-approval.mts";
-import { resolveApprovalState, stripNonAssertionMarkdown as releaseStrip } from "../../../scripts/release/verify-release-approval.mjs";
+import { resolveApprovalState, stripNonAssertionMarkdown as releaseStrip } from "../../../scripts/release/verify-release-approval.mts";
 import { stripNonAssertionMarkdown } from "../src/github/non-assertion-markdown.mts";
 import { APPROVAL_CODE_SPAN_FIXTURES } from "../../../test/fixtures/code-span-fixtures.mjs";
 import { extractWaiverLines } from "../../../scripts/loop/adr-waiver-markers.mjs";

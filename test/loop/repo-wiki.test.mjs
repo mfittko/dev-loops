@@ -12,7 +12,7 @@ import {
   assertSupportedNodeVersion,
   buildNpxInvocation,
   parseCliArgs,
-} from "../../scripts/repo-wiki.mjs";
+} from "../../scripts/repo-wiki.mts";
 
 test("parseCliArgs defaults to help passthrough when no args are given", () => {
   assert.deepEqual(parseCliArgs([]), { source: "npm",
@@ -91,7 +91,7 @@ test("npm package and version are pinned and non-empty", () => {
 });
 
 test("runRepoWiki returns a structured result without calling process.exit", async () => {
-  const { runRepoWiki } = await import("../../scripts/repo-wiki.mjs");
+  const { runRepoWiki } = await import("../../scripts/repo-wiki.mts");
   let invocation;
   const result = await runRepoWiki(["--help"], process.cwd(), {
     runNpx: (options) => {

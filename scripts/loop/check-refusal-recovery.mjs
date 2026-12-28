@@ -14,7 +14,7 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isDirectCliRun } from "../lib/direct-run.mjs";
+import { isDirectCliRun } from "../lib/direct-run.mts";
 
 const root = join(fileURLToPath(import.meta.url), "..", "..", "..");
 const DIRS = ["scripts/github", "scripts/loop", "scripts/lib", "cli", "lib", "packages/core/src", "packages/gh-wire/src"];

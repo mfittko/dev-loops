@@ -9,7 +9,7 @@ import {
   parseDuration,
   selectArchivable,
   resolveSettings,
-} from "../../scripts/projects/archive-done-items.mjs";
+} from "../../scripts/projects/archive-done-items.mts";
 
 // Isolated default cwd (no .devloops): main() resolves statusColumns from cwd,
 // so tests must never read THIS repo's real config as a hidden dependency —

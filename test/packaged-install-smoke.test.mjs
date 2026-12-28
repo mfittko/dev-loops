@@ -23,7 +23,7 @@ const npmEnv = ensureWritableNpmCacheEnv(process.env);
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
-const BUILD_SCRIPT = path.join(REPO_ROOT, "scripts/release/build-packages.mjs");
+const BUILD_SCRIPT = path.join(REPO_ROOT, "scripts/release/build-packages.mts");
 // The loader release of the supported Pi release (Pi 1.11.0).
 const JITI_VERSION = "2.7.0";
 

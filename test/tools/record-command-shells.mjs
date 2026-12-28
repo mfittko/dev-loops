@@ -20,8 +20,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-import { listHelpScripts, LIBRARY_MODULES } from "../../scripts/docs/lint-command-usage.mjs";
-import { isDirectCliRun } from "../../scripts/lib/direct-run.mjs";
+import { listHelpScripts, LIBRARY_MODULES } from "../../scripts/docs/lint-command-usage.mts";
+import { isDirectCliRun } from "../../scripts/lib/direct-run.mts";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url)).replace(/\/$/u, "");
 export const RECORD_PATH = "test/fixtures/recorded/command-shells.json";

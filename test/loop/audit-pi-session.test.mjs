@@ -11,7 +11,7 @@ import {
   deriveSessionRole,
   auditPiSession,
   formatMarkdownSummary,
-} from "../../scripts/lib/audit-pi-session.mjs";
+} from "../../scripts/lib/audit-pi-session.mts";
 import { runAuditCli } from "../../scripts/loop/audit-pi-session.mjs";
 import { DISPATCH_POINTER_MAX_BYTES, buildDispatchPointer } from "../../scripts/github/_work-order-protocol.mjs";
 

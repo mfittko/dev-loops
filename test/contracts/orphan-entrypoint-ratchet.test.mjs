@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
-import { resolveScriptPath } from "../../scripts/lib/command-routes.mjs";
+import { resolveScriptPath } from "../../scripts/lib/command-routes.mts";
 import { commandName, isSourceModule, withFiles } from "../_helpers.mjs";
 
 // ── Orphan-verifier ratchet (issue #1620) ────────────────────────────────────

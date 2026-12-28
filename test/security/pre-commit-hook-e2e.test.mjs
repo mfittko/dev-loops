@@ -58,14 +58,14 @@ async function repoFixtureWithScanner() {
   const gitDir = git(dir, ["rev-parse", "--absolute-git-dir"]).trim();
 
   await mkdir(path.join(dir, "scripts", "security"), { recursive: true });
-  await cp(path.join(REPO_ROOT, "scripts", "security", "scan-staged-diff.mjs"), path.join(dir, "scripts", "security", "scan-staged-diff.mjs"));
-  await cp(path.join(REPO_ROOT, "scripts", "_core-helpers.mjs"), path.join(dir, "scripts", "_core-helpers.mjs"));
-  await cp(path.join(REPO_ROOT, "scripts", "_cli-primitives.mjs"), path.join(dir, "scripts", "_cli-primitives.mjs"));
+  await cp(path.join(REPO_ROOT, "scripts", "security", "scan-staged-diff.mts"), path.join(dir, "scripts", "security", "scan-staged-diff.mts"));
+  await cp(path.join(REPO_ROOT, "scripts", "_core-helpers.mts"), path.join(dir, "scripts", "_core-helpers.mts"));
+  await cp(path.join(REPO_ROOT, "scripts", "_cli-primitives.mts"), path.join(dir, "scripts", "_cli-primitives.mts"));
   await mkdir(path.join(dir, "scripts", "lib"), { recursive: true });
-  await cp(path.join(REPO_ROOT, "scripts", "lib", "jq-output.mjs"), path.join(dir, "scripts", "lib", "jq-output.mjs"));
+  await cp(path.join(REPO_ROOT, "scripts", "lib", "jq-output.mts"), path.join(dir, "scripts", "lib", "jq-output.mts"));
   // jq-output.mjs and _core-helpers.mjs both import the node:-pure formatCliError
   // copy; the fixture must carry it or the hook's module load ERR_MODULE_NOT_FOUNDs.
-  await cp(path.join(REPO_ROOT, "scripts", "lib", "format-cli-error.mjs"), path.join(dir, "scripts", "lib", "format-cli-error.mjs"));
+  await cp(path.join(REPO_ROOT, "scripts", "lib", "format-cli-error.mts"), path.join(dir, "scripts", "lib", "format-cli-error.mts"));
   await mkdir(path.join(dir, "node_modules", "@dev-loops"), { recursive: true });
   await symlink(path.join(REPO_ROOT, "packages", "core"), path.join(dir, "node_modules", "@dev-loops", "core"), "dir");
 
@@ -147,7 +147,7 @@ test("pre-commit hook e2e: a scanner internal error prints to stderr and the com
   const dir = await repoFixtureWithScanner();
   try {
     // Corrupt the scanner so it throws instead of scanning.
-    await writeFile(path.join(dir, "scripts", "security", "scan-staged-diff.mjs"), "throw new Error('scanner boom');\n");
+    await writeFile(path.join(dir, "scripts", "security", "scan-staged-diff.mts"), "throw new Error('scanner boom');\n");
     const result = commitAttempt(dir, "clean.txt", "nothing sensitive here\n");
     assert.equal(result.blocked, false, `the hook warns; the merge gate blocks: ${result.stderr}`);
     assert.match(result.stderr, /scanner boom/);

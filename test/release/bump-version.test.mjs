@@ -22,8 +22,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { bumpVersion, inspectSurfaces, run, stampChangelog, writeClaudePluginPin, writeManifestSurfaces } from "../../scripts/release/bump-version.mjs";
-import { extractChangelogSection } from "../../scripts/release/extract-changelog-section.mjs";
+import { bumpVersion, inspectSurfaces, run, stampChangelog, writeClaudePluginPin, writeManifestSurfaces } from "../../scripts/release/bump-version.mts";
+import { extractChangelogSection } from "../../scripts/release/extract-changelog-section.mts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const CORE_DEP = "@dev-loops/core";
@@ -457,7 +457,7 @@ test("bumpVersion fails closed when a surface still drifts after regen", () => {
 
 // The real fail-closed lockstep guard the bump runs, driven directly (node:-pure,
 // no node_modules needed): exit 0 in lockstep, non-zero on a stale bun.lock field.
-const ASSERT_CLI = path.join(REPO_ROOT, "scripts/release/assert-core-dependency-version.mjs");
+const ASSERT_CLI = path.join(REPO_ROOT, "scripts/release/assert-core-dependency-version.mts");
 
 test("the real lockstep guard accepts a prerelease-token bump and fails closed on residual drift", () => {
   const dir = makeFixture("1.0.0-pre.0");
@@ -553,7 +553,7 @@ test("run(..., silent=true) suppresses a successful child's stdout and stderr en
   // fd-level buffers `spawnSync` captures for it — those DO catch a
   // fd-inherit leak.
   const dir = mkdtempSync(path.join(tmpdir(), "bump-version-run-"));
-  const bumpVersionUrl = new URL("../../scripts/release/bump-version.mjs", import.meta.url).href;
+  const bumpVersionUrl = new URL("../../scripts/release/bump-version.mts", import.meta.url).href;
   const workerPath = path.join(dir, "worker.mjs");
   writeFileSync(
     workerPath,
@@ -752,7 +752,7 @@ test("the fold fails closed and changes no file on a malformed prerelease sectio
 });
 
 test("bump-version CLI: an unknown flag or a valueless --repo-root or --jq exits 2 with the usage line", () => {
-  const script = fileURLToPath(new URL("../../scripts/release/bump-version.mjs", import.meta.url));
+  const script = fileURLToPath(new URL("../../scripts/release/bump-version.mts", import.meta.url));
   for (const args of [["1.2.3", "--bogus"], ["1.2.3", "--repo-root"], ["1.2.3", "--jq"], []]) {
     const res = spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
     assert.equal(res.status, 2, args.join(" "));

@@ -21,7 +21,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { detectRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
-import { shellQuote } from "../_cli-primitives.mjs";
+import { shellQuote } from "../_cli-primitives.mts";
 import { parseAllWorktreePaths, parseMainWorktreePath, realpathNearestExisting, resolveContainingWorktreeRoot } from "@dev-loops/core/loop/worktree-guard";
 import { gitEnvNoDirOverrides } from "@dev-loops/core/loop/git-env";
 

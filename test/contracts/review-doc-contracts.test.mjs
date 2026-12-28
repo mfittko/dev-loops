@@ -9,7 +9,7 @@ import {
   USER_FACING_AGENT_SURFACE,
 } from "../imported-assets-helpers.mjs";
 import { assertRuleOwned } from "./_rule-helpers.mjs";
-import { extractRelativeMarkdownLinks } from "../../scripts/docs/validate-links.mjs";
+import { extractRelativeMarkdownLinks } from "../../scripts/docs/validate-links.mts";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";

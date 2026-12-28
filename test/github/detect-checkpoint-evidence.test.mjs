@@ -32,7 +32,7 @@ import {
   parseReviewThreads,
   summarizeGateReviewCommentMarkers,
   summarizeGateReviewComments,
-} from "../../scripts/_core-helpers.mjs";
+} from "../../scripts/_core-helpers.mts";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 import {
   parseDetectCheckpointEvidenceCliArgs,

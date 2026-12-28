@@ -10,7 +10,7 @@ import { access } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
-import { resolveScriptPath } from "../../scripts/lib/command-routes.mjs";
+import { resolveScriptPath } from "../../scripts/lib/command-routes.mts";
 import {
   SANCTIONED_COMMANDS,
   listSanctionedWrapperPaths,

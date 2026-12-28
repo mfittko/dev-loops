@@ -18,7 +18,7 @@
 // warn-and-skip path; they rely on the PR matrix leg having already enforced
 // this before merge.
 import { spawnSync } from "node:child_process";
-import { isDirectCliRun } from "../_core-helpers.mjs";
+import { isDirectCliRun } from "../_core-helpers.mts";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 
 // Single source of truth for the pinned version + archive checksum; a test

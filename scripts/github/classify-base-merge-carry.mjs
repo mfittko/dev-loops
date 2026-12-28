@@ -14,9 +14,9 @@ import { parseArgs } from "node:util";
 
 import { classifyBaseMergeCarry } from "@dev-loops/core/loop/base-merge-verdict-carry";
 
-import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { normalizeFullHeadSha } from "../lib/head-sha.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
+import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { normalizeFullHeadSha } from "../lib/head-sha.mts";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mts";
 import { buildGateArtifactPath } from "./_gate-artifact-paths.mjs";
 
 const USAGE = `Usage: classify-base-merge-carry.mjs --repo <owner/name> --pr <number> --gate <draft_gate|pre_approval_gate> --prev-head <full sha> --head-sha <full sha> --base-ref <ref, e.g. origin/main> [--tmp-root <path>]

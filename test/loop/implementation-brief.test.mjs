@@ -784,8 +784,8 @@ test("no gate, judge or reviewer surface consumes the brief", async () => {
   }
   // The rule-ownership validator lists agent docs as contract files to parse for
   // rule markers; it is the brief's own import and no gate input.
-  const BRIEF_NAMERS = new Set([path.join("scripts", "docs", "lint-command-usage.mjs")].map(commandName));
-  const AGENT_DOC_LISTERS = new Set([path.join("scripts", "docs", "validate-rule-ownership.mjs")].map(commandName));
+  const BRIEF_NAMERS = new Set([path.join("scripts", "docs", "lint-command-usage.mts")].map(commandName));
+  const AGENT_DOC_LISTERS = new Set([path.join("scripts", "docs", "validate-rule-ownership.mts")].map(commandName));
   for (const file of surfaces) {
     const content = await readFile(file, "utf8");
     // The help-safety lint only names the brief module as a non-CLI library to skip.

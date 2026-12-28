@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { parsePositiveInteger, requireTokenValue, runChild } from "../_cli-primitives.mjs";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { parsePositiveInteger, requireTokenValue, runChild } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { assertGithubWriteStubbedInTestMode } from "@dev-loops/core/github/test-mode-write-guard";
 import { strictIsoDay } from "../loop/adr-waiver-markers.mjs";
@@ -13,7 +13,7 @@ import {
   matchJqOutputToken,
   preflightFieldsSpec,
   preflightJqFilter,
-} from "../lib/jq-output.mjs";
+} from "../lib/jq-output.mts";
 
 const USAGE = `Usage: milestone.mjs create --repo <owner/name> --title <t> [--due-on YYYY-MM-DD] [--description <d>]
        milestone.mjs edit   --repo <owner/name> --milestone <number> [--title <t>] [--due-on YYYY-MM-DD] [--description <d>] [--state open|closed]

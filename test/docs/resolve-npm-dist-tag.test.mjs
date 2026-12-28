@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
-import { resolveNpmDistTag } from "../../scripts/release/resolve-npm-dist-tag.mjs";
+import { resolveNpmDistTag } from "../../scripts/release/resolve-npm-dist-tag.mts";
 
 const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "scripts", "release", "resolve-npm-dist-tag.mjs");
 const runCli = (...args) => spawnSync("node", [CLI, ...args], { encoding: "utf8" });

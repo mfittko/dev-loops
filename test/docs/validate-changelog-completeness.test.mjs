@@ -12,7 +12,7 @@ import {
   main,
   parseConventionalType,
   validateChangelogCompleteness,
-} from "../../scripts/docs/validate-changelog-completeness.mjs";
+} from "../../scripts/docs/validate-changelog-completeness.mts";
 
 const BASE_CHANGELOG = `# Changelog
 

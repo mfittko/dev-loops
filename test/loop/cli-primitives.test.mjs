@@ -5,7 +5,7 @@ import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { buildParseError, formatCliError } from "../../scripts/_core-helpers.mjs";
+import { buildParseError, formatCliError } from "../../scripts/_core-helpers.mts";
 import {
   parseCliTokens,
   parseIssueNumber,
@@ -19,7 +19,7 @@ import {
   booleanFlagValue,
   assertPlausibleRef,
   shellQuote,
-} from "../../scripts/_cli-primitives.mjs";
+} from "../../scripts/_cli-primitives.mts";
 
 test("buildParseError attaches usage to returned errors", () => {
   const parseError = buildParseError("usage text");

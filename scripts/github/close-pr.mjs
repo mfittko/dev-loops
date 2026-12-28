@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { assertGhSuccess, booleanFlagValue, parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mjs";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { assertGhSuccess, booleanFlagValue, parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { commentIssue } from "@dev-loops/core/github/issue-ops";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
@@ -15,7 +15,7 @@ import {
   matchJqOutputToken,
   preflightFieldsSpec,
   preflightJqFilter,
-} from "../lib/jq-output.mjs";
+} from "../lib/jq-output.mts";
 
 const REASONS = ["superseded", "replaced", "abandoned"];
 

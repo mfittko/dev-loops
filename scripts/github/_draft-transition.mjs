@@ -16,7 +16,7 @@
 // statically, with no back-reference) removes the deadlock at its source instead
 // of working around it with retries or a load timeout.
 import { convertPullRequestToDraft, markPullRequestReady } from "@dev-loops/core/github/pr-writes";
-import { runChild as defaultRunChild } from "../_cli-primitives.mjs";
+import { runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { deletePrGateCoordinationSnapshot } from "../loop/detect-pr-gate-coordination-state.mjs";
 export async function convertPrToDraft({ repo, pr }, { env, ghCommand, runChild = defaultRunChild, repoRoot, coordinationSnapshotRoot }) {
   const result = await convertPullRequestToDraft({ repo, pr }, { env, ghCommand, runChild });

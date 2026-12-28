@@ -10,10 +10,10 @@ import {
   assertBunLockInLockstep,
   extractFullVersion,
   parseBunLock,
-} from "../../scripts/release/assert-core-dependency-version.mjs";
+} from "../../scripts/release/assert-core-dependency-version.mts";
 
 const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
-const scriptPath = path.join(repoRoot, "scripts/release/assert-core-dependency-version.mjs");
+const scriptPath = path.join(repoRoot, "scripts/release/assert-core-dependency-version.mts");
 
 test("Bun lock parsing preserves trailing-comma text inside strings", () => {
   assert.deepEqual(parseBunLock('{"url":"https://example.test/a,]",}'), { url: "https://example.test/a,]" });

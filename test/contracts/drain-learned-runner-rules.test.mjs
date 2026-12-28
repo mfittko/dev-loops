@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WORKER_CONTEXT_ROLES } from "@dev-loops/core/claude/hook-decisions";
 
-import { collectContractMarkdownFiles, extractRuleDefinitions, findEmbeddedRuleBodies } from "../../scripts/docs/validate-rule-ownership.mjs";
+import { collectContractMarkdownFiles, extractRuleDefinitions, findEmbeddedRuleBodies } from "../../scripts/docs/validate-rule-ownership.mts";
 import { assert, fromRepoRoot, readRepo, test } from "../imported-assets-helpers.mjs";
 import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mjs";
 import { assertRuleOwned, assertRulePresent } from "./_rule-helpers.mjs";

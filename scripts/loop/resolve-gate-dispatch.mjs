@@ -12,8 +12,8 @@ import { detectMergeBaseChangedFiles, detectScope, detectVersionOnlyManifests, d
 import { evaluatePrSizeBudget } from "./check-size-budget.mjs";
 import { readFullLabel } from "../github/write-gate-context.mjs";
 import { readLightTrack } from "../github/_gate-light-track-grant.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
-import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mts";
+import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 
 const USAGE = `Usage: resolve-gate-dispatch.mjs --gate <draft|preApproval> [--base <ref>] [--head <ref>] [--full-label] [--inline-severities <csv>] [--repo <owner/name> --pr <number>]
 Compute the gate-coordinator-owned deterministic review-proportionality plan

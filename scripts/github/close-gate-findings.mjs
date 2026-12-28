@@ -2,13 +2,13 @@
 import { parseArgs } from "node:util";
 import { randomUUID } from "node:crypto";
 import { isSameDefect } from "./_gate-finding-text.mjs";
-import { parseAllowedRefsCsv, parsePrNumber, requireTokenValue } from "../_cli-primitives.mjs";
-import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
+import { parseAllowedRefsCsv, parsePrNumber, requireTokenValue } from "../_cli-primitives.mts";
+import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 import { listIssueComments, resolveAuthenticatedLogin, escapeProse } from "./post-gate-findings.mjs";
 import { ghJson as runGhJson } from "@dev-loops/core/github/gh";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { normalizeFullHeadSha } from "../lib/head-sha.mjs";
+import { normalizeFullHeadSha } from "../lib/head-sha.mts";
 import {
   FINDING_MARKER_RE,
   countUnresolvedGateAuthoredThreads,

@@ -133,7 +133,7 @@
     "bin/**/*.mjs"
   ],
   "scripts": {
-    "test": "bun ../../scripts/run-bun-test.mjs ./test/*.test.mjs"
+    "test": "bun ../../scripts/run-bun-test.mts ./test/*.test.mjs"
   },
   "publishConfig": {
     "access": "public",

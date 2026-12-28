@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { shellQuote } from "../../scripts/_cli-primitives.mjs";
+import { shellQuote } from "../../scripts/_cli-primitives.mts";
 import { checkRenames, renameFolders, runCli } from "../../scripts/rename-to-ts.mjs";
 import { runGitFixture } from "../_helpers.mjs";
 

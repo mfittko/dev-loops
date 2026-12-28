@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { resolveScriptPath, SUBCOMMAND_ROUTES } from "../../scripts/lib/command-routes.mjs";
+import { resolveScriptPath, SUBCOMMAND_ROUTES } from "../../scripts/lib/command-routes.mts";
 import { CONTRACT_FILE, CONTRACT_PINS, GATE_DOCS } from "../../scripts/loop/gate-runbook.mjs";
 import { buildSourceTemplate, ruleIdsIn as runbookRuleIds } from "../../scripts/github/_role-template.mjs";
 import { filterTemplateSections } from "../../scripts/github/_work-order-protocol.mjs";

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import nodePath from "node:path";
-import { main as mainInCwd, parseCliArgs, runCli } from "../../scripts/projects/add-queue-item.mjs";
+import { main as mainInCwd, parseCliArgs, runCli } from "../../scripts/projects/add-queue-item.mts";
 import {
   userPayload,
   noUserPayload,

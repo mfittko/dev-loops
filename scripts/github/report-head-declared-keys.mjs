@@ -9,7 +9,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
-import { isDirectCliRun } from "../lib/direct-run.mjs";
+import { isDirectCliRun } from "../lib/direct-run.mts";
 
 function collectKeyPaths(value, prefix, out) {
   // Arrays recurse with the numeric index as the path segment, matching the zod issue path of the base schema.

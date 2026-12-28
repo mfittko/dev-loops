@@ -17,9 +17,9 @@
 //   - `request-copilot-review.mjs` (re-derivation in sameHeadCleanConvergence /
 //     roundCapAutoRerequestEligibility)
 
-import { runChild as defaultRunChild } from "../_cli-primitives.mjs";
+import { runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment-trust";
-import { parseJsonText } from "../_core-helpers.mjs";
+import { parseJsonText } from "../_core-helpers.mts";
 
 // Whether Copilot is currently listed in the PR's `requested_reviewers`.
 export async function fetchCopilotRequested({ repo, pr }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {

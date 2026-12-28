@@ -114,7 +114,7 @@ test("repo-wiki starts npx without an inherited GIT_DIR", () => {
   const tmp = mkdtempSync(path.join(os.tmpdir(), "dev-loops-git-env-"));
   try {
     writeStub(tmp, "npx");
-    const script = fileURLToPath(new URL("../../scripts/repo-wiki.mjs", import.meta.url));
+    const script = fileURLToPath(new URL("../../scripts/repo-wiki.mts", import.meta.url));
     const result = spawnSync("node", [script, "--help"], {
       env: { ...cleanEnv, GIT_DIR: path.join(tmp, "elsewhere"), REPO_WIKI_SOURCE: "npm", PATH: `${tmp}${path.delimiter}${cleanEnv.PATH}` },
       encoding: "utf8", timeout: 60_000,

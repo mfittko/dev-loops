@@ -20,7 +20,7 @@ import path from "node:path";
 import { test } from "bun:test";
 import { fileURLToPath } from "node:url";
 
-import { resolveScriptPath } from "../../scripts/lib/command-routes.mjs";
+import { resolveScriptPath } from "../../scripts/lib/command-routes.mts";
 import { withFiles } from "../_helpers.mjs";
 import { ALWAYS_EXCLUDED_DIR_NAMES, flatDir, walkByExt } from "./_walk-helpers.mjs";
 
@@ -89,7 +89,7 @@ function surfaceFiles(repoRoot) {
     // dangling-reference symptom this contract guards against, and nothing else
     // validates those route targets.
     path.join(repoRoot, "cli/index.mjs"),
-    path.join(repoRoot, "scripts/lib/command-routes.mjs"),
+    path.join(repoRoot, "scripts/lib/command-routes.mts"),
     ...walkByExt(path.join(repoRoot, "packages/core/src"), [".mjs", ".mts"], []),
   ];
 }

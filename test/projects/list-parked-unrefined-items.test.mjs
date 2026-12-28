@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import nodePath from "node:path";
-import { main, parseCliArgs } from "../../scripts/projects/list-parked-unrefined-items.mjs";
+import { main, parseCliArgs } from "../../scripts/projects/list-parked-unrefined-items.mts";
 
 // Isolated default cwd (no .devloops): main() resolves the park column
 // (nonSuccessBoardColumn) from cwd, so the default park column is "Backlog".

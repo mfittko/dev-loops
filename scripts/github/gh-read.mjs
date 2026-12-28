@@ -7,10 +7,10 @@ import {
   listPullRequestCommits, listPullRequestFiles, listPullRequests, listRulesetsPage, listRunJobsPage, listTimelinePage,
   listWorkflowRuns, searchIssues,
 } from "@dev-loops/core/github/rest-reads";
-import { buildParseError, isDirectCliRun } from "../_core-helpers.mjs";
-import { requireTokenValue } from "../_cli-primitives.mjs";
-import { isBranchName } from "../lib/anchor-base-ref.mjs";
-import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, matchJqOutputToken, runReadCommandCli } from "../lib/jq-output.mjs";
+import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
+import { requireTokenValue } from "../_cli-primitives.mts";
+import { isBranchName } from "../lib/anchor-base-ref.mts";
+import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, matchJqOutputToken, runReadCommandCli } from "../lib/jq-output.mts";
 import { SANCTIONED_COMMANDS } from "../loop/sanctioned-commands.mjs";
 
 const DEFAULT_LIMIT = 100;

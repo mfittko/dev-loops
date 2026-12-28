@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { extractRelativeMarkdownLinks } from "../../scripts/docs/validate-links.mjs";
+import { extractRelativeMarkdownLinks } from "../../scripts/docs/validate-links.mts";
 
 // #1361/#1381: the installed Claude plugin ships only the `.claude/` tree (the plugin manifest's
 // `source`); repo-root `docs/` is never installed. `validate-links` resolves links against the

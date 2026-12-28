@@ -9,8 +9,8 @@ import { parseArgs } from "node:util";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { detectRepoSlug, parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mts";
 import { buildLogPath } from "../github/_gate-artifact-paths.mjs";
 import { resolveGateArtifactTmpRoot } from "./_repo-root-resolver.mjs";
 

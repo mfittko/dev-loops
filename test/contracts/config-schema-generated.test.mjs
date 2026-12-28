@@ -10,7 +10,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "bun:test";
 import { parse as parseYaml } from "yaml";
 import { FileConfigSchema } from "@dev-loops/core/config";
-import { generateConfigJsonSchema, renderConfigJsonSchema } from "../../scripts/generate-config-schema.mjs";
+import { generateConfigJsonSchema, renderConfigJsonSchema } from "../../scripts/generate-config-schema.mts";
 
 const schemaFileUrl = new URL("../../schemas/dev-loop-config.schema.json", import.meta.url);
 
@@ -150,7 +150,7 @@ test("shipped config layers parse under the validator the schema is extracted fr
 });
 
 test("a mistyped flag exits 1 before the generator writes the schema", () => {
-  const script = new URL("../../scripts/generate-config-schema.mjs", import.meta.url).pathname;
+  const script = new URL("../../scripts/generate-config-schema.mts", import.meta.url).pathname;
   const res = spawnSync(process.execPath, [script, "--chek"], { encoding: "utf8" });
   assert.equal(res.status, 1, res.stderr);
   assert.doesNotMatch(res.stdout, /wrote/);

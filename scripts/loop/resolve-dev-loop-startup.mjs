@@ -12,9 +12,9 @@ import { CHECKPOINT_FILE, resolveCheckpointRepoRoot } from "./checkpoint-contrac
 import { ensureLaneRunContext, refreshRunContextHeartbeat, resolveNativeCodexContext, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { resolveWorktreePath } from "@dev-loops/core/loop/handoff-envelope";
 import { gitEnvNoDirOverrides, listWorktreeEntries } from "./_repo-root-resolver.mjs";
-import { shellWord } from "../lib/timeout-flag.mjs";
-import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mjs";
-import { isPlainBranchName, requireTokenValue, parsePositiveInteger, runChild as liveRunChild } from "../_cli-primitives.mjs";
+import { shellWord } from "../lib/timeout-flag.mts";
+import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
+import { isPlainBranchName, requireTokenValue, parsePositiveInteger, runChild as liveRunChild } from "../_cli-primitives.mts";
 import { execFileSync } from "node:child_process";
 import { ghSync } from "@dev-loops/core/github/gh-call-log";
 import { ghCommandFailed } from "@dev-loops/core/github/gh";
@@ -48,12 +48,12 @@ import { repoLinkedDocResolver } from "./detect-issue-refinement-artifact.mjs";
 import { detectScope, detectWorkingTreeChangedFiles } from "./detect-change-scope.mjs";
 import { evaluateWorkingTreeSizeBudget } from "./check-size-budget.mjs";
 import { createPiAdapter } from "@dev-loops/core/harness";
-import { validatePlanFile } from "../refine/validate-plan-file.mjs";
+import { validatePlanFile } from "../refine/validate-plan-file.mts";
 import {
   validateSpikeExplorationSections,
   SPIKE_FILE_EXIT_MARKER_SECTION,
-} from "../refine/validate-spike-file.mjs";
-import { extractSection } from "../refine/_refine-helpers.mjs";
+} from "../refine/validate-spike-file.mts";
+import { extractSection } from "../refine/_refine-helpers.mts";
 import {
   evaluatePlanFileIntakeState,
   PLAN_FILE_REFINEMENT_SECTIONS,
@@ -69,9 +69,9 @@ import {
 } from "@dev-loops/core/loop/refinement-grill-state";
 import { LOGICAL_COLUMN, loadBoardConfig, loadStateColumnMap, syncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
 import { enqueueBoardItem } from "../github/create-pr.mjs";
-import { main as reconcileQueue } from "../projects/reconcile-queue.mjs";
+import { main as reconcileQueue } from "../projects/reconcile-queue.mts";
 import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 
 // detect-linked-issue-pr.mjs is a BUNDLED helper (package.json `files` ships
 // scripts/), so it must resolve from this module's own installed location, not
@@ -515,7 +515,7 @@ function refuseOpenDesignSpike(body, { repo, issue, repoRoot, env }) {
   // The launcher runs in --repo-root, and the spike path is relative to the study checkout, which startup does not know.
   const exitSpike = resolveRuntimeHarness(env) === "claude"
     ? "dev-loops-run --repo-root <checkout that ran the study> scripts/refine/exit-spike.mjs"
-    : `node ${shellWord(fileURLToPath(new URL("../refine/exit-spike.mjs", import.meta.url)))}`;
+    : `node ${shellWord(fileURLToPath(new URL("../refine/exit-spike.mts", import.meta.url)))}`;
   const recovery = `Complete the Recommendation of the spike file, run \`${exitSpike} --spike-file ${shellWord(file)} --disposition discard\` (or \`--disposition graduate --plan-file <path>\`) in the checkout that ran the study, remove the \`Design spike:\` line with \`${cliLauncher(shellWord(repoRoot), env)} issue edit --repo ${repo} --issue ${issue} --body-file <file>\`, and run startup again. When the spike file is not reachable from the checkout that ran the study or from this one, remove the line and record the reason in an issue comment.`;
   throw startupRefusal("open_design_spike",
     `issue #${issue} has an open design spike (${JSON.stringify(file)}), so implementation does not start. ${recovery}`,

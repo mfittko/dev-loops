@@ -8,7 +8,7 @@ import { runChild } from "@dev-loops/core/cli/primitives";
 import { classifyGhCall, execFileSyncRecorded, ghAsync, ghSync, GH_CALL_LOG_ENV, recordGhCall, resolveGhCallLogPath, spawnRecorded, summarizeGhCallLog, summarizeGhCalls } from "@dev-loops/core/github/gh-call-log";
 import { EventEmitter } from "node:events";
 import { runCli } from "../../scripts/loop/gh-calls.mjs";
-import { verifyReleaseApproval } from "../../scripts/release/verify-release-approval.mjs";
+import { verifyReleaseApproval } from "../../scripts/release/verify-release-approval.mts";
 import { postGateVerdictViaGh } from "../../skills/dev-loop/scripts/post-gate-verdict-fallback.mjs";
 import { readdirSync, statSync } from "node:fs";
 import { commandName, isSourceModule, withFiles, withTempDir } from "../_helpers.mjs";

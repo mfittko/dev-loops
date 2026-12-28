@@ -32,12 +32,12 @@
 import { execFileSync } from "node:child_process";
 import fsp from "node:fs/promises";
 import path from "node:path";
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { requireTokenValue } from "../_cli-primitives.mjs";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { requireTokenValue } from "../_cli-primitives.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { parseArgs } from "node:util";
 import { loadDevLoopConfig, resolveRoleModel, resolveWorktreeConfig } from "@dev-loops/core/config";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
   provision-worktree.mjs --worktree-path <p> --repo-root <p>
@@ -351,7 +351,7 @@ export async function provisionWorktree({ worktreePath, repoRoot }, { loadConfig
       if (trackedPiAgents()) {
         actions.push({ entry: ".pi/agents", mode: "skip", reason: "pi-agents-tracked: .pi/agents is tracked in the worktree index; rebase or merge onto main first, then provision again" });
       } else {
-        const { renderProjectAgents } = await import("../lib/pi-agent-render.mjs");
+        const { renderProjectAgents } = await import("../lib/pi-agent-render.mts");
         // The worktree branch may change Pi model/role mapping: pin from the worktree's own config, not the main checkout's.
         const { config: dstConfig, errors: dstErrors } = await loadConfig({ repoRoot: dst });
         const dstSafeConfig = dstErrors && dstErrors.length > 0 ? null : dstConfig;

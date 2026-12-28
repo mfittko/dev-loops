@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 import { lstat, mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { buildParseError, isDirectCliRun, formatCliError } from "../_core-helpers.mjs";
-import { parseCliTokens, parsePrNumber } from "../_cli-primitives.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
-import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mjs";
+import { buildParseError, isDirectCliRun, formatCliError } from "../_core-helpers.mts";
+import { parseCliTokens, parsePrNumber } from "../_cli-primitives.mts";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
+import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mts";
 import { CHECKPOINT_SENTINEL_PREFIX } from "./verify-fresh-review-context.mjs";
 import { GATE_NAMES, gateScopePrefix } from "./_gate-names.mjs";
 import { buildGateEmitPlanPath, buildGateReviewsDir } from "./_gate-artifact-paths.mjs";

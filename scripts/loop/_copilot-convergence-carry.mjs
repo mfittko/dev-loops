@@ -18,7 +18,7 @@
 // submitted Copilot review on an earlier head, or a body-only
 // changes-recommended/unrecognized latest review with no thread of its own
 // and no trusted disposition record all refuse to carry.
-import { runChild as defaultRunChild } from "../_cli-primitives.mjs";
+import { runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { resolveConvergenceCarryForward } from "@dev-loops/core/loop/gate-carry-forward";
 import { parseReviewThreads } from "@dev-loops/core/github/review-threads";
 import { extractReviewCommitSha, isCopilotErrorReview, summarizeGateReviewCommentMarkers } from "@dev-loops/core/github/copilot-helpers";

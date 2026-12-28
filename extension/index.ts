@@ -1,4 +1,4 @@
-import { executeDevLoopsCommand, inspectResultSeverity } from '../lib/dev-loops-core.mjs';
+import { executeDevLoopsCommand, inspectResultSeverity } from '../lib/dev-loops-core.mts';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';

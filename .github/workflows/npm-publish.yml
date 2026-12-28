@@ -77,10 +77,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          node scripts/release/verify-release-approval.mjs \
+          node scripts/release/verify-release-approval.mts \
             --version "$(jq -r .version package.json)" \
             --repo "${{ github.repository }}"
-          node scripts/release/verify-release-approval.mjs \
+          node scripts/release/verify-release-approval.mts \
             --version "$(jq -r .version packages/core/package.json)" \
             --repo "${{ github.repository }}"
 
@@ -89,7 +89,7 @@ jobs:
 
       # Both packages are packed and published from the built folders.
       - name: Build packages
-        run: node scripts/release/build-packages.mjs "${RUNNER_TEMP}/packages"
+        run: node scripts/release/build-packages.mts "${RUNNER_TEMP}/packages"
 
       - name: Dry-run pack core package
         run: npm pack --dry-run "${RUNNER_TEMP}/packages/core"
@@ -104,7 +104,7 @@ jobs:
           # jq, not `npm pkg get`: inside a workspace npm prints a name->version
           # map, not the bare version.
           VERSION=$(jq -r .version packages/core/package.json)
-          DIST_TAG=$(node scripts/release/resolve-npm-dist-tag.mjs --version "${VERSION}")
+          DIST_TAG=$(node scripts/release/resolve-npm-dist-tag.mts --version "${VERSION}")
           if npm view "@dev-loops/core@${VERSION}" version >/dev/null 2>&1; then
             echo "::notice::@dev-loops/core@${VERSION} already published; skipping."
           else
@@ -114,7 +114,7 @@ jobs:
       - name: Publish root package to npm
         run: |
           VERSION=$(npm pkg get version | tr -d '"')
-          DIST_TAG=$(node scripts/release/resolve-npm-dist-tag.mjs --version "${VERSION}")
+          DIST_TAG=$(node scripts/release/resolve-npm-dist-tag.mts --version "${VERSION}")
           if npm view "dev-loops@${VERSION}" version >/dev/null 2>&1; then
             echo "::notice::dev-loops@${VERSION} already published; skipping."
           else

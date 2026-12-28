@@ -27,7 +27,7 @@ import { FIXER_CONTRACTS, emitFixerWorkOrder } from "../../scripts/loop/emit-fix
 import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mjs";
 import { ensureTrustConfigCheckout, initGitFixture, runInProcess } from "../_helpers.mjs";
 import { seedJudgeSources } from "../loop/_judge-delivery-fixture.mjs";
-import { resolveBunTestTimeoutMs } from "../../scripts/run-bun-test.mjs";
+import { resolveBunTestTimeoutMs } from "../../scripts/run-bun-test.mts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 const PULL = path.join(REPO_ROOT, "scripts/github/pull-work-order.mjs");

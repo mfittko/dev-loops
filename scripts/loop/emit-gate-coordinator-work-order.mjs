@@ -10,13 +10,13 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { loadDevLoopConfigStrict, resolveRoleDispatch, resolveRoleModel } from "@dev-loops/core/config";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { parsePrNumber } from "../_cli-primitives.mjs";
+import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { parsePrNumber } from "../_cli-primitives.mts";
 import { repoSlugFor } from "../github/_gate-artifact-paths.mjs";
 import { assertContextReads, pinRoleTemplate } from "../github/_role-template.mjs";
 import { WorkOrderRefusal, assertDispatchAdapter, buildDispatchPayload, gateChildAgentTypes, materializationHash, publishExecution, registerWorkOrderRole, renderTemplatePullRead, workOrderDigest } from "../github/_work-order-protocol.mjs";
 import { viewPr } from "../github/view-pr.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 import { resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { checkBaseFreshness } from "./pre-write-remote-freshness-guard.mjs";
 

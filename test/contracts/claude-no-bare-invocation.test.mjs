@@ -25,7 +25,7 @@ import {
   splitFrontmatter,
   WRAPPER_NS,
 } from "../../packages/core/src/claude/asset-generation.mts";
-import { SUBCOMMAND_ROUTES } from "../../scripts/lib/command-routes.mjs";
+import { SUBCOMMAND_ROUTES } from "../../scripts/lib/command-routes.mts";
 
 const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
 

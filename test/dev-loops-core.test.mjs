@@ -1,7 +1,7 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
 
-import { collectDevLoopChecks, findRecorderSettingsProblems, executeDevLoopsCommand, inspectResultSeverity, parseDevLoopsCommand } from "../lib/dev-loops-core.mjs";
+import { collectDevLoopChecks, findRecorderSettingsProblems, executeDevLoopsCommand, inspectResultSeverity, parseDevLoopsCommand } from "../lib/dev-loops-core.mts";
 
 function createRuntime(overrides = {}) {
   return {

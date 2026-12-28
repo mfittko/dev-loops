@@ -5,9 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { formatBrokenLinkReport, validateMarkdownLinks } from "../../scripts/docs/validate-links.mjs";
+import { formatBrokenLinkReport, validateMarkdownLinks } from "../../scripts/docs/validate-links.mts";
 
-const scriptPath = path.resolve("scripts/docs/validate-links.mjs");
+const scriptPath = path.resolve("scripts/docs/validate-links.mts");
 
 async function createRepo(files) {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "dev-loops-validate-links-"));

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-import { buildParseError, isDirectCliRun } from "../_core-helpers.mjs";
-import "../_cli-primitives.mjs"; // loads config/gh-settings for the gh throttle
+import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
+import "../_cli-primitives.mts"; // loads config/gh-settings for the gh throttle
 import { viewPr } from "@dev-loops/core/github/pr-reads";
-import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE, runReadCommandCli } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE, runReadCommandCli } from "../lib/jq-output.mts";
 import { parseViewCliArgs } from "./view-issue.mjs";
 
 // Default PR facts a follow-up run reads: the fields loop info surfaces plus the

@@ -9,10 +9,10 @@ import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 
 import { createCliRuntime, runCli } from "../cli/index.mjs";
-import { SUBCOMMAND_ROUTES } from "../scripts/lib/command-routes.mjs";
-import { compareSemver, fetchLatestPublishedVersion, isPlausibleDistTagVersion } from "../scripts/lib/semver.mjs";
+import { SUBCOMMAND_ROUTES } from "../scripts/lib/command-routes.mts";
+import { compareSemver, fetchLatestPublishedVersion, isPlausibleDistTagVersion } from "../scripts/lib/semver.mts";
 import { EventEmitter } from "node:events";
-import { SETUP_GUIDANCE } from "../lib/dev-loops-core.mjs";
+import { SETUP_GUIDANCE } from "../lib/dev-loops-core.mts";
 import { gitEnvNoDirOverrides } from "../scripts/loop/_repo-root-resolver.mjs";
 import { runGitFixture, writeGhStub } from "./_helpers.mjs";
 

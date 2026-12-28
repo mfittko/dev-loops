@@ -19,7 +19,7 @@ import { defaultStateFilePathForTarget } from "../../scripts/loop/_steering-stat
 
 import { STEERING_KIND, STEERING_RESULT } from "../../packages/core/src/loop/steering.mts";
 import { STATE } from "../../packages/core/src/loop/copilot-loop-state.mts";
-import { shellQuote } from "../../scripts/_cli-primitives.mjs";
+import { shellQuote } from "../../scripts/_cli-primitives.mts";
 
 const scriptPath = path.resolve("scripts/loop/steer-loop.mjs");
 const statusCommand = `node ${shellQuote(scriptPath)} status`;

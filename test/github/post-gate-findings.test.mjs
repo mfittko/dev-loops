@@ -377,7 +377,7 @@ test("renderFindingsCommentBody sanitizes file refs (collapses whitespace/newlin
 });
 
 test("renderFindingsCommentBody neutralizes bare @copilot/`/copilot`* tokens so the rendered body cannot arm the anti-summon guard", async () => {
-  const { containsBareCopilotSummon } = await import("../../scripts/_core-helpers.mjs");
+  const { containsBareCopilotSummon } = await import("../../scripts/_core-helpers.mts");
   const findings = parseFindings(JSON.stringify([
     {
       severity: "must-fix",

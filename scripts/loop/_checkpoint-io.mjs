@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { parseJsonText } from "../_core-helpers.mjs";
+import { parseJsonText } from "../_core-helpers.mts";
 import {
   buildCheckpointFilePath,
   buildDefaultCheckpointDir,
