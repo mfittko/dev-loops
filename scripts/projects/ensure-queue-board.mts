@@ -134,7 +134,8 @@ async function resolveRepoId(slug, client) {
 }
 
 // `queue list` shows none of the writes of this command; a second run reads the board first.
-const send = async (client, mutation) => writtenData(await boardWire.sendBoardMutation(client, mutation), "run `queue ensure` again, because it reads the board before it writes");
+// A second run finds a new board by title as an existing one, so only `--repair-rename` renames its columns.
+const send = async (client, mutation, created) => writtenData(await boardWire.sendBoardMutation(client, mutation), `run \`queue ensure${created ? " --repair-rename" : ""}\` again, because it reads the board before it writes`);
 
 
 // ── Column rename/reconcile helpers ──────────────────────────────────────
@@ -297,7 +298,8 @@ async function classifyAndRepairColumns(
     classification.options.sort((a, b) => rank(a) - rank(b));
   }
 
-  const data = await send(client, boardWire.updateFieldMutation(fieldId, classification.options));
+  // `sortStandard` is set only for a board that this run created.
+  const data = await send(client, boardWire.updateFieldMutation(fieldId, classification.options), sortStandard);
 
   const updatedField = data?.updateProjectV2Field?.projectV2Field;
   if (!updatedField) {
@@ -363,7 +365,7 @@ async function main(args, { env = process.env, cwd = null }: any = {}) {
   const link = async (proj) => {
     if (!linkRepo) return null;
     const repoId = await resolveRepoId(linkRepo, client);
-    await send(client, boardWire.linkProjectMutation(proj.id, repoId));
+    await send(client, boardWire.linkProjectMutation(proj.id, repoId), created);
     return linkRepo;
   };
   const report = (proj, statusFieldId, linkedRepo, repairs) => ({
@@ -382,7 +384,7 @@ async function main(args, { env = process.env, cwd = null }: any = {}) {
   // 3. Create the project when none exists
   const created = !project;
   if (created) {
-    project = (await send(client, boardWire.createProjectMutation(ownerId, title)))?.createProjectV2?.projectV2;
+    project = (await send(client, boardWire.createProjectMutation(ownerId, title), created))?.createProjectV2?.projectV2;
     if (!project) {
       throw Object.assign(new Error("Failed to create project board"), { code: "CREATE_PROJECT_FAILED" });
     }
@@ -408,7 +410,7 @@ async function main(args, { env = process.env, cwd = null }: any = {}) {
   }
 
   // No Status field — create it
-  const data = await send(client, boardWire.createFieldMutation(project.id, "Status", columns));
+  const data = await send(client, boardWire.createFieldMutation(project.id, "Status", columns), created);
   const newField = data?.createProjectV2Field?.projectV2Field;
   if (!newField) {
     throw Object.assign(new Error("Failed to create Status field"), { code: "CREATE_FIELD_FAILED" });

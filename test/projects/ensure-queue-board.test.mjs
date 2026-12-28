@@ -582,7 +582,7 @@ describe("ensure-queue-board", () => {
       const responses = [{ payload: userPayload() }, { payload: listUserProjectsResponse([]) }, { payload: { errors: [{ message: "Something went wrong" }] } }];
       await assert.rejects(
         () => main({ repo: "mfittko/dev-loops" }, { env: {}, runChild: mockRunChild(responses) }),
-        /result of the write is unknown: run `queue ensure` again/,
+        /result of the write is unknown: run `queue ensure --repair-rename` again/,
       );
     });
 

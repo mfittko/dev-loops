@@ -73,7 +73,7 @@ its default name or under the name that `queue.statusColumns` sets for it:
 Columns are case-sensitive exact matches. `"backlog"`, `"BACKLOG"`, or `"Backlog "` do not
 match. The bootstrap wrapper creates these four columns, and also a configured Ready for Review
 column (`queue.statusColumns.ready_for_review`, other than the In Progress name). Operators may add
-additional Status options. With a readable `.devloops` file, `queue add`, `queue move`, `queue list --column`, `queue resolve-active` and `queue reorder by-priority` also accept the default name of a renamed column (for example `Next Up`) and an old name of a column (for example `Todo` for `Backlog` or `Ready` for `Next Up`); on a board that holds both such a name and the wanted name, each word names only its own column. `queue reorder by-priority` stops with `COLUMN_NOT_FOUND` when the board has no Next Up column.
+additional Status options. With a readable `.devloops` file, `queue add`, `queue move`, `queue sync-status`, `queue list --column`, `queue resolve-active` and `queue reorder by-priority` also accept the default name of a renamed column (for example `Next Up`) and an old name of a column (for example `Todo` for `Backlog` or `Ready` for `Next Up`); on a board that holds both such a name and the wanted name, each word names only its own column. `queue reorder by-priority` stops with `COLUMN_NOT_FOUND` when the board has no Next Up column.
 
 <!-- rule: QUEUE-COLUMN-NO-REMOVE -->
 Operators **MUST NOT remove or rename** the four conventional columns — tooling fails closed

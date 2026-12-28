@@ -66,7 +66,7 @@ async function parkOnHold({ target, cwd, env, runChild, budgetMs, stderr }) {
         item = selectPrClosingIssue(keepSameRepoClosingRefs(JSON.parse(view.stdout), repo)) ?? target.pr;
       }
       // expectedColumn: only a card that sits in In Progress is parked.
-      const moved = await syncBoardStatus(repo, root, item, column, env, { runChild: run, log: () => {}, expectedColumn: columnNames[LOGICAL_COLUMN.IN_PROGRESS], signal });
+      const moved = await syncBoardStatus(repo, root, item, column, env, { runChild: run, log: () => {}, cwd: root, expectedColumn: columnNames[LOGICAL_COLUMN.IN_PROGRESS], signal });
       return moved.skipped ? moved.reason : null;
     };
     const expired = new Promise((resolve) => { timer = setTimeout(() => resolve(`no answer within ${budgetMs} ms`), budgetMs); });

@@ -104,6 +104,7 @@ for (const [name, opts, accepted] of [
 for (const [name, opts, reason] of [
   ["a failing move", { failOn: "updateProjectV2ItemFieldValue" }, /simulated board failure/],
   ["a missing column", { columns: [] }, /Waiting/],
+  ["a missing column whose name the defaults read as Backlog", { columns: [], config: `${BOARD}queue:\n  statusColumns:\n    on_hold: Pending\n` }, /Pending/],
   ["a hanging gh call", { override: () => new Promise(() => {}), budgetMs: 50 }, /no answer within 50 ms/],
 ]) {
   test(`${name} leaves stdout and the exit code unchanged and writes one failure line`, async () => {
@@ -111,10 +112,10 @@ for (const [name, opts, reason] of [
     assert.equal(r.code, 0);
     assert.deepEqual(JSON.parse(r.stdout), { ok: true });
     assert.equal(r.lines.length, 2);
-    assert.match(r.lines[1], /^handback: board move of item 41 to "Waiting" failed: /);
+    assert.match(r.lines[1], /^handback: board move of item 41 to "(Waiting|Pending)" failed: /);
     assert.match(r.lines[1], reason);
     assert.equal(r.board.get(41), "In Progress");
-    if (name === "a missing column") assert.equal(r.moves, 0);
+    if (name.startsWith("a missing column")) assert.equal(r.moves, 0);
   });
 }
 

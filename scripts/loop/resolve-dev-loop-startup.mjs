@@ -1976,7 +1976,7 @@ async function claimLaneOnBoard({ item, repo, root, env, runChild }) {
     if (!board.enqueued) {
       failure = board.reason;
     } else if (board.alreadyPresent && board.status !== column) {
-      const moved = await syncBoardStatus(repo, root, item, column, env, { runChild: boundedRunChild, log: () => {}, signal });
+      const moved = await syncBoardStatus(repo, root, item, column, env, { runChild: boundedRunChild, log: () => {}, cwd: root, signal });
       if (moved.skipped) failure = moved.reason;
     }
   } catch (error) {

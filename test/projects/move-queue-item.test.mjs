@@ -1352,10 +1352,12 @@ describe("move-queue-item", () => {
       });
     });
 
-    it("places the card when no cwd is supplied (default Next Up name, no refinement gate)", async () => {
+    it("places a pull request card with cwd: null by the default Next Up name and labels", async () => {
       const calls = [];
       const board = itemsByContentResponse([listed("PVTI_a", 1, "Next Up", "prio:0")]);
-      const result = await main(ARGS, { env: {}, runChild: mockRunChild(responses({ pickup: false, tail: [{ payload: board }, positionResponse] }), { calls }) });
+      const replies = responses({ pickup: false, tail: [{ payload: board }, positionResponse] });
+      replies[3] = { payload: issueSideItemsResponse([makeItemNode("PVTI_1", makeContent("PR", 10), "Backlog")]) };
+      const result = await main(ARGS, { env: {}, cwd: null, runChild: mockRunChild(replies, { calls }) });
       assert.deepEqual(result.placement, { ok: true, afterId: "PVTI_a" });
       assert.equal(calls.filter(isPosition).length, 1);
     });

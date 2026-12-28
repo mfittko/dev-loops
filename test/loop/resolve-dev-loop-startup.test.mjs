@@ -5974,6 +5974,14 @@ for (const [label, initial, lookups, adds] of [
   });
 }
 
+test("4628: the board claim reads a configured In Progress name that is an old name of Next Up from the settings", async () => {
+  await withBoardRepo(async (tempDir) => {
+    const lane = await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries(), board: new Map([[735, "Backlog"]]) });
+    assert.equal(lane.stderr, "");
+    assert.equal(lane.board.get(735), "In Progress");
+  }, { devloops: `${BOARD_DEVLOOPS}queue:\n  statusColumns:\n    in_progress: Ready\n` });
+});
+
 test("3380: a started PR lane claims its closing issue, or the PR when it closes none, with or without --claim", async () => {
   await withBoardRepo(async (tempDir) => {
     const closing = await runBoardLane(tempDir, ["--pr", "740"], { entries: ownedPrEntries([{ number: 41 }]), board: new Map([[41, "Backlog"]]) });
