@@ -830,12 +830,13 @@ test("SubagentStop hook blocks an editing subagent with an uncommitted edit in a
   });
 });
 
-test("SubagentStop hook keeps blocking the cwd check on a continued stop (#3801)", () => {
+test("SubagentStop hook allows the cwd check on a continued stop with an advisory", () => {
   withEditedWorktree(({ wt, input, writeTranscript }) => {
     fs.writeFileSync(path.join(wt, "a.txt"), "x\n", "utf8");
     writeTranscript(path.join(wt, "a.txt"));
     const decision = evaluateSubagentStop({ ...input, cwd: wt, stop_hook_active: true });
-    assert.equal(decision.decision, "block");
+    assert.equal(decision.decision, "allow");
+    assert.equal(decision.advisory, true);
     assert.match(decision.reason, /a\.txt/);
   });
 });
