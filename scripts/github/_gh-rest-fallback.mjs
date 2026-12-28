@@ -1,4 +1,4 @@
-// Minimal REST fallback transport for gh-less sessions (issue #1358):
+// Minimal REST fallback transport for gh-less sessions:
 // gate-evidence reads normally shell out to the `gh` binary. When that binary is
 // not on PATH (spawn ENOENT — never an auth/rate-limit/network failure, which must
 // still surface as a real error), the read-only evidence detector falls back to
