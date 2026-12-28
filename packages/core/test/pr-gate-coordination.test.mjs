@@ -602,7 +602,7 @@ test("#1190: outstanding Copilot review request refuses pre_approval_gate entry 
   assert(!result.allowedNextActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE));
   assert.match(result.reason, /outstanding/i);
   // Bypass regression: the synthesized wait result must forbid the FULL
-  // postDraftForbidden set — dropping run_draft_gate here would let
+  // POST_DRAFT_FORBIDDEN set — dropping run_draft_gate here would let
   // upsert-checkpoint-verdict post a draft_gate verdict on a non-draft PR
   // (gate=draft_gate, no clean draft evidence, outstanding request) where the
   // replaced boundary result would have refused it.
