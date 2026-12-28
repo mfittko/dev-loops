@@ -66,7 +66,7 @@ Beyond the per-issue loop entrypoints, the Pi `/dev-loops` command and the `dev-
 
 ## Install
 
-All examples pin to `<version>` = the `dev-loops` version you installed; keep the CLI, plugin, and extension on the same version so behavior can't drift.
+All examples pin to `<version>` = the `dev-loops` version you installed, except the [pre-release channel](#pre-release-channel); keep the CLI, plugin, and extension on the same version so behavior can't drift.
 
 ### Claude Code plugin
 
@@ -140,6 +140,21 @@ Gate reviewers write their findings artifacts under `tmp/gate-reviews/` with the
 
 **Consumer entry contract.** The plugin ships prompts, skills, agents, and hooks, plus a hand-authored `.claude/package.json` + `.claude/package-lock.json` that pin the published `dev-loops` npm package to the release version. Claude Code's native plugin dependency auto-install runs `npm ci --ignore-scripts` at cache time, landing the full toolchain under `.claude/node_modules/dev-loops/` (only the manifest and lockfile are committed — never `node_modules`). Every generated skill/command/agent invocation runs through the `dev-loops-run` launcher on the plugin `bin/` PATH, which resolves the dev-loops root in order (an absolute script path selects its own root instead, see [ADR 4257](docs/decisions/4257-absolute-script-path-selects-the-toolchain-root.md)): a live source checkout found by walking up from the current directory wins when it passes the main-worktree trust rule of `CLI-CHECKOUT-DELEGATION` (so local edits are dogfooded with no release; see [ADR 3920](docs/decisions/3920-main-worktree-decides-the-toolchain.md)), else a live source checkout found by walking up from the launcher's own real binary location, else the installed `dev-loops` package (the npm package that holds the launcher when it lies directly in a `node_modules` folder, which skips the binary-location step, else the plugin's auto-installed `.claude/node_modules/dev-loops`; see [ADR 4612](docs/decisions/4612-npm-package-holding-the-launcher-is-the-installed-package.md)), else a loud hard-stop that names the unresolved wrapper — never a raw `node scripts/*.mjs` against the checkout, and never a silent raw-`gh` fallback. The single-source CLI subcommand reference is the [command catalog](skills/docs/command-catalog.md).
 
+#### Pre-release channel
+
+To run the pre-release channel as a Claude Code plugin, install it from npm:
+
+```bash
+npm install -g dev-loops@pre
+claude plugin marketplace remove dev-loops    # only if the marketplace is configured
+claude plugin marketplace add "$(npm root -g)/dev-loops"
+claude plugin install dev-loops@dev-loops
+```
+
+The npm package holds the plugin and its toolchain in one version, and Claude Code reads the plugin from that folder.
+
+To update, run `npm install -g dev-loops@pre` again and start a new session. To go back to the stable version, run `npm install -g dev-loops@latest`. This works from stable 1.4.0 on.
+
 ### Pi extension
 
 ```bash
@@ -182,7 +197,7 @@ Run the CLI version-pinned:
 npx dev-loops@<version> --help
 ```
 
-A global `npm install -g dev-loops` is an optional bare-shell convenience only — it is not version-pinned, updates independently of the plugin/extension, and can silently drift out of sync (#833/#1036). Prefer the pinned `npx` invocation. The exception is the [Codex setup](#codex), which needs a global install at the plugin's version.
+A global `npm install -g dev-loops` is an optional bare-shell convenience only — it is not version-pinned, updates independently of the plugin/extension, and can silently drift out of sync (#833/#1036). Prefer the pinned `npx` invocation. The exceptions are the [Codex setup](#codex), which needs a global install at the plugin's version, and the Claude Code [pre-release channel](#pre-release-channel), which runs the plugin from the global install.
 
 ## Requirements
 
