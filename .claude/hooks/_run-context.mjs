@@ -362,6 +362,7 @@ function resolveRunIdCarrier(env) {
  * is a synthesized id from the child's own session id, if available, or its parent. Only on the
  * Pi runtime can a proven descendant use the id from the local, non-redirected lane file instead.
  * Without those markers, fall back to the linked-worktree file written by `loop startup --claim`.
+ * A Claude Code session that did not mint that file's id gets it with its own session key.
  * Without `cwd`, Pi and Claude callers stay env-only. No run id at all returns null.
  *
  * @param {Record<string, string|undefined>} [env]
@@ -381,29 +382,54 @@ export function resolveRunId(env = process.env, { cwd = null, fs = fsDefault } =
     const ownRunId = synthesizePiRunId(childSessionId ?? env[NATIVE_PI_PARENT_SESSION_MARKER]);
     const sessionFile = env.PI_SESSION_FILE;
     if (harness !== "pi" || !sessionFile) return ownRunId;
-    const laneRunId = resolveLaneFileRunId(cwd, fs, { rejectRedirects: true });
+    const laneRunId = resolveLaneFileRunId(cwd, env, fs, { rejectRedirects: true });
     if (laneRunId?.startsWith(NATIVE_PI_RUN_ID_PREFIX) && laneRunId !== ownRunId &&
         isPiSessionDescendant(sessionFile, childSessionId, laneRunId.slice(NATIVE_PI_RUN_ID_PREFIX.length), fs)) {
       return laneRunId;
     }
     return ownRunId;
   }
-  return resolveLaneFileRunId(cwd, fs);
+  return resolveLaneFileRunId(cwd, env, fs);
 }
 
-function resolveLaneFileRunId(cwd, fs, { rejectRedirects = false } = {}) {
+function resolveLaneFileRunId(cwd, env, fs, { rejectRedirects = false } = {}) {
   const root = typeof cwd === "string" && cwd.length > 0 ? resolveRunContextRoot(cwd, { fs }) : null;
   if (root === null) return null;
   if (rejectRedirects) {
     try { assertNoRedirectedRunContext(runContextPath(root), fs); }
     catch { return null; } // A redirected or unverifiable path supplies no local ancestry evidence.
   }
-  const fileRunId = readRunContext({ root, fs })?.runId ?? null;
+  const fileRunId = laneRunIdForSession(readRunContext({ root, fs })?.runId, env);
   // The file can arrive with PR content, so only a well-formed id becomes the lane identity.
   return fileRunId !== null && FILE_RUN_ID_PATTERN.test(fileRunId) ? fileRunId : null;
 }
 
 const FILE_RUN_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
+// `devloops-<uuid>.<session key>`: an id that a Claude Code session minted.
+const SESSION_RUN_ID_PATTERN = /^(devloops-[0-9a-f-]{36})\.([0-9a-f]{12})$/;
+
+// Short hash of the Claude Code session id; null on another harness or without the variable.
+function claudeSessionKey(env) {
+  const session = isClaudeHarness(env) ? env.CLAUDE_CODE_SESSION_ID?.trim() : null;
+  return session ? crypto.createHash("sha256").update(session).digest("hex").slice(0, 12) : null;
+}
+
+// The lane file's id, with the caller's session key when another Claude Code session minted it.
+function laneRunIdForSession(fileRunId, env) {
+  const key = claudeSessionKey(env);
+  return (key && fileRunId?.replace(SESSION_RUN_ID_PATTERN, `$1.${key}`)) ?? fileRunId ?? null;
+}
+
+// The raw match covers an env carrier that holds the file's id under another session id.
+function laneFileHolds(fileRunId, runId, env) {
+  return fileRunId === runId || laneRunIdForSession(fileRunId, env) === runId;
+}
+
+/** True when two different run ids name two Claude Code sessions of one lane file. */
+export function isOtherSessionOfLane(a, b) {
+  const lane = SESSION_RUN_ID_PATTERN.exec(a)?.[1];
+  return a !== b && lane !== undefined && lane === SESSION_RUN_ID_PATTERN.exec(b)?.[1];
+}
 
 // A linked worktree's `.git` file points at `<git dir>/worktrees/<name>`; a submodule's points at `<git dir>/modules/<name>`.
 function linkedWorktreeGitDir(dir, fs) {
@@ -569,13 +595,14 @@ export function readRunContext({ root, fs = fsDefault }) {
  * @param {object} params
  * @param {string} params.runId
  * @param {string} params.cwd
+ * @param {Record<string, string|undefined>} [params.env] - The caller's env; its session id selects the id the file holds for it.
  * @param {typeof import("node:fs")} [params.fs]
  * @returns {boolean} true when the file was deleted
  */
-export function clearRunContextForRun({ runId, cwd, fs = fsDefault }) {
+export function clearRunContextForRun({ runId, cwd, env = process.env, fs = fsDefault }) {
   try {
     const root = resolveRunContextRoot(cwd, { fs });
-    if (root === null || readRunContext({ root, fs })?.runId !== runId) return false;
+    if (root === null || !laneFileHolds(readRunContext({ root, fs })?.runId, runId, env)) return false;
     const file = runContextPath(root);
     assertNoRedirectedRunContext(file, fs);
     fs.rmSync(file);
@@ -631,12 +658,12 @@ export function ensureRunId({ env = process.env, root, mintedAt, atomic = false,
     return { runId: existing, minted: false, statePath: null };
   }
   if (resolveRuntimeHarness(env) === "codex") throw new Error("Cannot mint a run identity for unverified native Codex context.");
-  const runId = mintRunId();
+  const runId = [mintRunId(), claudeSessionKey(env)].filter(Boolean).join(".");
   let statePath = null;
   if (typeof root === "string" && root.length > 0) {
     statePath = writeRunContext({ runId, root, mintedAt, atomic, fs });
     if (statePath === null) {
-      return { runId: readRunContext({ root, fs }).runId, minted: false, statePath: null };
+      return { runId: laneRunIdForSession(readRunContext({ root, fs }).runId, env), minted: false, statePath: null };
     }
   }
   return { runId, minted: true, statePath };
@@ -669,7 +696,7 @@ export function ensureLaneRunContext({ env = process.env, cwd, mintedAt, fs = fs
   if (existing) {
     if (root === null) return { runId: existing, minted: false, statePath: null };
     // Reuse of the id the lane file holds reports that file, so a repeat startup shows the reuse.
-    if (readRunContext({ root, fs })?.runId === existing) {
+    if (laneFileHolds(readRunContext({ root, fs })?.runId, existing, env)) {
       assertNoRedirectedRunContext(runContextPath(root), fs);
       return { runId: existing, minted: false, statePath: runContextPath(root) };
     }

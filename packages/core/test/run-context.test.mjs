@@ -1030,3 +1030,56 @@ test("readRunContext returns lastHeartbeatAt only when it is a string (issue 196
   fs.writeFileSync(runContextPath(root), JSON.stringify({ runId: "r", mintedAt: "m", lastHeartbeatAt: 5 }));
   assert.equal("lastHeartbeatAt" in readRunContext({ root }), false);
 });
+
+// A made-up Claude Code session id stands for each session.
+const claudeSession = (session) => ({ [CLAUDE_HARNESS_MARKER]: "1", CLAUDE_CODE_SESSION_ID: session });
+
+test("a lane id of the earlier format resolves unchanged, and an older writer's stamp keeps the session key", () => {
+  const { root } = laneWorktree("devloops-lane");
+  for (const env of [claudeSession("session-a"), claudeSession("session-b"), {}]) {
+    assert.equal(ensureLaneRunContext({ env, cwd: root }).runId, "devloops-lane");
+  }
+  const keyed = laneWorktree(null).root;
+  const { runId } = ensureLaneRunContext({ env: claudeSession("session-a"), cwd: keyed });
+  assert.match(runId, /^devloops-[0-9a-f-]{36}\.[0-9a-f]{12}$/);
+  // An older version stamps the file with these three fields.
+  const { mintedAt } = readRunContext({ root: keyed });
+  fs.writeFileSync(runContextPath(keyed), JSON.stringify({ runId, mintedAt, lastHeartbeatAt: "2026-11-30T10:00:00.000Z" }));
+  const other = resolveRunId(claudeSession("session-b"), { cwd: keyed });
+  assert.notEqual(other, runId);
+  assert.equal(other.slice(0, -12), runId.slice(0, -12));
+});
+
+test("contexts without a Claude Code session id resolve beside a keyed lane file as before", () => {
+  const { root } = laneWorktree(null);
+  const { runId } = ensureLaneRunContext({ env: claudeSession("session-a"), cwd: root });
+  // A Claude Code caller without a session id, and a caller without the harness marker, read the file.
+  assert.equal(resolveRunId({ [CLAUDE_HARNESS_MARKER]: "1" }, { cwd: root }), runId);
+  assert.equal(resolveRunId({ CLAUDE_CODE_SESSION_ID: "session-b" }, { cwd: root }), runId);
+  // Pi, Codex and a DEVLOOPS_RUN_ID carrier keep their own sources.
+  assert.equal(resolveRunId({ [NATIVE_PI_CHILD_MARKER]: "1", [NATIVE_PI_PARENT_SESSION_MARKER]: "p" }, { cwd: root }), "pi-session-p");
+  assert.equal(resolveRunId({ CODEX_THREAD_ID: "not-a-thread" }, { cwd: root }), null);
+  assert.equal(resolveRunId({ ...claudeSession("session-b"), DEVLOOPS_RUN_ID: "carrier" }, { cwd: root }), "carrier");
+  // The main checkout never reads the file.
+  const main = makeTempRoot();
+  fs.mkdirSync(path.join(main, ".git"));
+  fs.cpSync(path.join(root, ".pi"), path.join(main, ".pi"), { recursive: true });
+  assert.equal(resolveRunId(claudeSession("session-b"), { cwd: main }), null);
+});
+
+test("two sessions that start at the same time without a lane file get two run ids", () => {
+  const { root } = laneWorktree(null);
+  let winner = null;
+  // The first session publishes between the second session's read and its link.
+  const racing = {
+    ...fs,
+    linkSync(src, dest) {
+      winner = ensureLaneRunContext({ env: claudeSession("session-a"), cwd: root });
+      return fs.linkSync(src, dest);
+    },
+  };
+  const loser = ensureLaneRunContext({ env: claudeSession("session-b"), cwd: root, fs: racing });
+  assert.equal(loser.minted, false);
+  assert.equal(readRunContext({ root }).runId, winner.runId);
+  assert.notEqual(loser.runId, winner.runId);
+});
