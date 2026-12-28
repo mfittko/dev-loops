@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { parseCliArgs, unresolveReviewThread } from "../../scripts/github/unresolve-review-thread.mjs";
+import { parseCliArgs, unresolveReviewThread } from "../../scripts/github/unresolve-review-thread.mts";
 
 const target = { repo: "owner/repo", pr: 7, threadId: "T1" };
 

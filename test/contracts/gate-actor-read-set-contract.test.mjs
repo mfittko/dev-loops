@@ -5,7 +5,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { FIXER_CONTRACTS } from "../../scripts/loop/emit-fixer-work-order.mjs";
 import { JUDGE_CONTRACTS } from "../../scripts/loop/emit-judge-work-order.mjs";
-import { buildSourceTemplate } from "../../scripts/github/_role-template.mjs";
+import { buildSourceTemplate } from "../../scripts/github/_role-template.mts";
 import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));

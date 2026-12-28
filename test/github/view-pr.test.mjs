@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { parseViewPrCliArgs, viewPr, runCli } from "../../scripts/github/view-pr.mjs";
-import { readFullLabel } from "../../scripts/github/write-gate-context.mjs";
+import { parseViewPrCliArgs, viewPr, runCli } from "../../scripts/github/view-pr.mts";
+import { readFullLabel } from "../../scripts/github/write-gate-context.mts";
 import { defaultReadCi } from "../../scripts/loop/resolve-validation.mjs";
 import { captureStream, makeJsonGhStub as stubGh } from "../_helpers.mjs";
 

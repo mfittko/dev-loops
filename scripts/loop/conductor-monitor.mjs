@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mjs";
+import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mts";
 import { requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";

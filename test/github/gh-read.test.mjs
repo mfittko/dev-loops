@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { runCli } from "../../scripts/github/gh-read.mjs";
+import { runCli } from "../../scripts/github/gh-read.mts";
 import { FAKE_GITHUB_ENV, fakeGitHubFetch, githubAnswer } from "../_github-fake.mjs";
 import { captureStream } from "../_helpers.mjs";
 

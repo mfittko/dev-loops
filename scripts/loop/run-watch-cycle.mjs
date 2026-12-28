@@ -1,14 +1,14 @@
 #!/usr/bin/env node
-import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mjs";
+import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mts";
 import { spawnRecorded } from "@dev-loops/core/github/gh-call-log";
 import { isUnpaced, takeGhSlot } from "@dev-loops/core/github/gh-throttle";
 import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
 import { DEV_LOOP_CONTRACT_TRACE_CLASSIFICATION } from "@dev-loops/core/loop/public-dev-loop-routing";
-import { watchCopilotReview } from "../github/probe-copilot-review.mjs";
-import { watchCiStatus } from "../github/probe-ci-status.mjs";
-import { parseDecisionWatch, watchSignedDecision } from "../github/_signed-decision-handoff.mjs";
+import { watchCopilotReview } from "../github/probe-copilot-review.mts";
+import { watchCiStatus } from "../github/probe-ci-status.mts";
+import { parseDecisionWatch, watchSignedDecision } from "../github/_signed-decision-handoff.mts";
 import { runHandoff } from "./copilot-pr-handoff.mjs";
 import { STATE } from "@dev-loops/core/loop/copilot-loop-state";
 import { DEFAULT_POLL_INTERVAL_MS } from "@dev-loops/core/loop/policy-constants";

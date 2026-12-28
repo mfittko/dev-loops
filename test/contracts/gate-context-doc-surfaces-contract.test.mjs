@@ -7,9 +7,9 @@ import { readFile } from "node:fs/promises";
 import { test } from "bun:test";
 
 import { PR_BODY_ABSENT_SENTINEL } from "../../scripts/github/_gate-context-reader.mts";
-import { ISSUE_BODY_ABSENT_SENTINEL } from "../../scripts/github/write-gate-context.mjs";
+import { ISSUE_BODY_ABSENT_SENTINEL } from "../../scripts/github/write-gate-context.mts";
 
-const srcUrl = new URL("../../scripts/github/write-gate-context.mjs", import.meta.url);
+const srcUrl = new URL("../../scripts/github/write-gate-context.mts", import.meta.url);
 
 test("write-gate-context --help: --acceptance-criteria and --issue-body describe multi-issue resolution and fail-closed (#1541)", async () => {
   const src = await readFile(srcUrl, "utf8");

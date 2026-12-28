@@ -5,8 +5,8 @@
  */
 import { BLOCKED_BY_OPERATOR_STEPS, normalizeSeverity, pastCapBlockers } from "@dev-loops/core/loop/gate-fanin";
 import { decideCapRound } from "@dev-loops/core/loop/review-round-cap";
-import { WorkOrderRefusal } from "../github/_work-order-protocol.mjs";
-import { closureFromHeadOf } from "../github/write-gate-context.mjs";
+import { WorkOrderRefusal } from "../github/_work-order-protocol.mts";
+import { closureFromHeadOf } from "../github/write-gate-context.mts";
 import { Refusal } from "./_fixer-admission.mjs";
 
 /** The cap-round ledger findings at ledgerFile: a missing ledger skips only the round being posted (io.missingCapLedgerRefusal decides), an unreadable one fails closed. */

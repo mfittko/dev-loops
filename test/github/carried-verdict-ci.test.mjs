@@ -6,11 +6,11 @@ import path from "node:path";
 import { test } from "bun:test";
 
 import { trustCommentFixtures, useGhBridge } from "../_helpers.mjs";
-import { evidenceDigest, renderCarriedHeadsBody } from "../../scripts/github/_carried-verdict.mjs";
-import { computeBaseMergeCarry } from "../../scripts/github/classify-base-merge-carry.mjs";
-import { readyForReview } from "../../scripts/github/ready-for-review.mjs";
-import { restoreReady } from "../../scripts/github/restore-ready.mjs";
-import { renderGateReviewCommentBody, summarizeExistingComment } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
+import { evidenceDigest, renderCarriedHeadsBody } from "../../scripts/github/_carried-verdict.mts";
+import { computeBaseMergeCarry } from "../../scripts/github/classify-base-merge-carry.mts";
+import { readyForReview } from "../../scripts/github/ready-for-review.mts";
+import { restoreReady } from "../../scripts/github/restore-ready.mts";
+import { renderGateReviewCommentBody, summarizeExistingComment } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import { prePrReadyGate } from "../../scripts/loop/pre-pr-ready-gate.mjs";
 
 const ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", GIT_DIR: undefined, GIT_WORK_TREE: undefined };

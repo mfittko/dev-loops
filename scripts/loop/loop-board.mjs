@@ -8,7 +8,7 @@ import { ASYNC_CONTEXT_ENV_MARKERS } from "@dev-loops/core/loop/run-context";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { assertGhSuccess, runChild } from "../_cli-primitives.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
-import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mjs";
+import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mts";
 import { countCompletedRounds } from "../github/_gate-rounds.mts";
 import { defaultRunnerCoordinationFilePathForTarget, loadRunnerCoordinationState, resolveRepoCoordinationRoot } from "./_pr-runner-coordination.mjs";
 import { resolveRepoRoot } from "./_repo-root-resolver.mjs";

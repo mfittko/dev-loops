@@ -14,11 +14,11 @@ import { IDENTITY_ROLES } from "@dev-loops/core/loop/work-order-digest";
 import { PROHIBITED_REVIEWER_OPERATIONS, REVIEWER_UNIT_BUDGET_CAP, REVIEWER_UNIT_BUDGET_PER_EXTRA_ANGLE, REVIEWER_UNIT_MAX_ANGLES } from "@dev-loops/core/loop/reviewer-unit-bound";
 import {
   DELIVERY_WAIT_SECONDS, DISPATCH_HARNESSES, EMITTED_WORKER_ROLES, TEMPLATE_WORKER_RULES, executionIndexPath, verifyExecutionReceipts, writeExecutionIndex, WORK_ORDER_ROLES, assertDispatchPayload, buildDispatchPayload, buildDispatchPointer, filterTemplateSections, materializationHash, pullReceiptPath, pullWorkOrder, templateReceiptPath, verifyPullReceipt, verifyPulledResult, workOrderDigest,
-} from "../../scripts/github/_work-order-protocol.mjs";
-import { ROLE_STEPS, assertContextReads, assertPinnedKeys, buildSourceTemplate, pinRoleTemplate, registerRoleTemplate, roleTemplateBuilder, ruleBlock, ruleIdsIn } from "../../scripts/github/_role-template.mjs";
+} from "../../scripts/github/_work-order-protocol.mts";
+import { ROLE_STEPS, assertContextReads, assertPinnedKeys, buildSourceTemplate, pinRoleTemplate, registerRoleTemplate, roleTemplateBuilder, ruleBlock, ruleIdsIn } from "../../scripts/github/_role-template.mts";
 import { runCli as validateHandback } from "../../scripts/loop/validate-coordinator-handback.mjs";
-import { main as pullMain } from "../../scripts/github/pull-work-order.mjs"; // registers the review role; its imports register the judge, fixer and coordinator roles
-import { main as emitFanout } from "../../scripts/github/emit-fanout-dispatch.mjs";
+import { main as pullMain } from "../../scripts/github/pull-work-order.mts"; // registers the review role; its imports register the judge, fixer and coordinator roles
+import { main as emitFanout } from "../../scripts/github/emit-fanout-dispatch.mts";
 import { materializeCoordinatorWorkOrder, runCli as emitCoordinator } from "../../scripts/loop/emit-coordinator-work-order.mjs";
 import { runCli as emitGateCoordinator } from "../../scripts/loop/emit-gate-coordinator-work-order.mjs";
 import { runCli as emitWorker } from "../../scripts/loop/emit-worker-work-order.mjs";
@@ -30,7 +30,7 @@ import { seedJudgeSources } from "../loop/_judge-delivery-fixture.mjs";
 import { resolveBunTestTimeoutMs } from "../../scripts/run-bun-test.mts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
-const PULL = path.join(REPO_ROOT, "scripts/github/pull-work-order.mjs");
+const PULL = path.join(REPO_ROOT, "scripts/github/pull-work-order.mts");
 const BASH_HOOK = path.join(REPO_ROOT, ".claude/hooks/pre-tool-use-bash-gate.mjs");
 const spawnRun = (script, args, cwd) => {
   ensureTrustConfigCheckout(cwd, script);
@@ -74,7 +74,7 @@ const emitters = {
     await writeFile(path.join(dir, `${gate}-${head}.json`), JSON.stringify({ fanout: { groups: [{ name: angle, angles: [angle] }] }, requiredReads: [
       { kind: "evidence", path: "tmp/evidence.md", sha256: materializationHash(evidence), bytes: evidence.length, required: true },
     ] }), "utf8");
-    const emitted = await run(path.join(REPO_ROOT, "scripts/github/emit-fanout-dispatch.mjs"), ["--repo", "o/r", "--pr", String(pr), "--gate", gate, "--head-sha", head], root);
+    const emitted = await run(path.join(REPO_ROOT, "scripts/github/emit-fanout-dispatch.mts"), ["--repo", "o/r", "--pr", String(pr), "--gate", gate, "--head-sha", head], root);
     assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
     return JSON.parse(emitted.stdout).units[0];
   },

@@ -6,7 +6,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { afterAll as after, beforeAll as before, test } from "bun:test";
 import { evaluatePrSizeBudget as realEvaluatePrSizeBudget } from "../../scripts/loop/check-size-budget.mjs";
-import { readyForReview } from "../../scripts/github/ready-for-review.mjs";
+import { readyForReview } from "../../scripts/github/ready-for-review.mts";
 import { DEFAULT_TEST_PR_BODY, initGitFixture, initSizeBudgetFixtureRepo, repeatedLinesContent, makeGhMock as makeGhMockRaw, runGitFixture, runIdFreeEnv, runMain, runNode as runNodeHelper, trustCommentFixtures, trustGhEntries, useGhBridge, withTempDir, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 
 import {
@@ -22,7 +22,7 @@ import {
   summarizeExistingComment,
   main as mainUnderTest,
   upsertCheckpointVerdict as upsertWithCap,
-} from "../../scripts/github/upsert-checkpoint-verdict.mjs";
+} from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import {
   normalizeStructuredFindings,
   renderAngleVerdictDigest,
@@ -35,18 +35,18 @@ import { recordUnobservableRequest } from "../../scripts/loop/_unobservable-revi
 import { claimRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mjs";
 import { detectStaleRunner } from "../../scripts/loop/_stale-runner-detection.mjs";
 import { writeRunContext } from "@dev-loops/core/loop/run-context";
-import { buildFanoutEnforcement, buildPreMergeGateCheck, deriveEvidenceState, detectCheckpointEvidence, EVIDENCE_STATE, evaluateInlineFanoutMode } from "../../scripts/github/detect-checkpoint-evidence.mjs";
-import { buildLogPath, writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
-import { buildGateEmitPlanPath, buildGateFaninLedgerPath } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
-import { buildGateContextPath, buildValidationResultsPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { buildFanoutEnforcement, buildPreMergeGateCheck, deriveEvidenceState, detectCheckpointEvidence, EVIDENCE_STATE, evaluateInlineFanoutMode } from "../../scripts/github/detect-checkpoint-evidence.mts";
+import { buildLogPath, writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
+import { buildGateEmitPlanPath, buildGateFaninLedgerPath } from "../../scripts/github/_gate-artifact-paths.mts";
+import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
+import { buildGateContextPath, buildValidationResultsPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import { loadPrGateCoordinationContext, writePrGateCoordinationSnapshot } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { evaluatePrGateCoordination, PR_CHECKPOINT_ACTION } from "@dev-loops/core/loop/pr-gate-coordination";
 import { renderFallbackGateReviewCommentBody } from "../../skills/dev-loop/scripts/post-gate-verdict-fallback.mjs";
 import { computeSpecDigest, extractSpecFromBody } from "@dev-loops/core/loop/spec-authority";
 import { QUESTION_DEFER_REASON } from "@dev-loops/core/loop/gate-fanin";
-import { collectFingerprints } from "../../scripts/github/_gate-finding-surface.mjs";
+import { collectFingerprints } from "../../scripts/github/_gate-finding-surface.mts";
 
 // The legacy input shapes in this file predate the round cap. A fixture repo root that does not set the cap gets
 // maxReviewRounds: 0 (the cap has its own tests in upsert-checkpoint-verdict-round-cap.test.mjs).
@@ -74,9 +74,9 @@ const upsertCheckpointVerdict = async (options, deps = {}) => {
 // summarizers' machine-artifact filter has to recognize the same line the
 // producer renders.
 import { GATE_REVIEW_COMMENT_HEADER_RE, isGateMachineArtifactBody, matchGateReviewCommentHeader, parseGateReviewCommentBody, summarizeGateReviewComments } from "@dev-loops/core/github/copilot-helpers";
-import { buildFindingMarker, collectSuppressedFingerprints, FINDING_MARKER_RE, findOwnPendingReview, findOwnSubmittedReview, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
+import { buildFindingMarker, collectSuppressedFingerprints, FINDING_MARKER_RE, findOwnPendingReview, findOwnSubmittedReview, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
 
-const scriptPath = path.resolve("scripts/github/upsert-checkpoint-verdict.mjs");
+const scriptPath = path.resolve("scripts/github/upsert-checkpoint-verdict.mts");
 
 // Hermetic in-process runtime: the cascade (repo-root/ledger/coordination
 // resolution) shells read-only `git` metadata reads via execFileSync, which

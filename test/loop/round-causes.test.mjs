@@ -5,10 +5,10 @@ import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
 import { runCli } from "../../scripts/loop/round-causes.mjs";
-import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
+import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
 import { runGitFixture, withTempDir } from "../_helpers.mjs";
-import { buildGateContextPath, buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
+import { buildGateContextPath, buildLogPath } from "../../scripts/github/_gate-artifact-paths.mts";
+import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
 
 const sha = (c) => c.repeat(40);
 const ZERO = { first: 0, developer_findings: 0, system_rerun: 0, base_refresh: 0, body_only: 0, other_head_move: 0 };

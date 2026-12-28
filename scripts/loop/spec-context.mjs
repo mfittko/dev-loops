@@ -35,8 +35,8 @@ import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { captureChangedFilesBetween } from "../lib/git-delta.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
-import { resolveTrackerLocalSpec } from "../github/resolve-tracker-local-spec.mjs";
-import { viewPr } from "../github/view-pr.mjs";
+import { resolveTrackerLocalSpec } from "../github/resolve-tracker-local-spec.mts";
+import { viewPr } from "../github/view-pr.mts";
 import { SLICE_LINKAGE_SENTENCE, hasReopenLine } from "./_slice-linkage.mjs";
 const USAGE = `Usage:
   spec-context.mjs --repo <owner/name> (--issue <number> | --pr <number> | --body-file <path>) --content-file <path> [--head-sha <sha>] [--spec-out <path>] [--identity-out <path>]

@@ -9,7 +9,7 @@ import { afterEach, test } from "bun:test";
 import { detectAcDodMatrix } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { renderCommitMsgGuardHook } from "../../packages/core/src/loop/commit-msg-guard.mts";
 import { commandName, isSourceModule, runGitFixture, runNode, withFiles } from "../_helpers.mjs";
-import { buildSourceTemplate } from "../../scripts/github/_role-template.mjs";
+import { buildSourceTemplate } from "../../scripts/github/_role-template.mts";
 import { buildImplementationBrief } from "../../scripts/loop/implementation-brief.mjs";
 
 const repoRoot = fileURLToPath(new URL("../..", import.meta.url));

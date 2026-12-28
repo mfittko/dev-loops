@@ -10,9 +10,9 @@ import { shellQuote } from "@dev-loops/core/cli/primitives";
 import { initGitFixture, runGitFixture } from "../_helpers.mjs";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { dropBodyReadingCarriedAngles, prBodySha256, readsPrBody } from "../../scripts/github/_gate-context-reader.mts";
-import { parseWriteGateContextCliArgs, resolveFanoutDispatch, resolvePrSpecContext, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
-import { buildRetireCommand, findUnfinishedSentinels, retireStaleRound } from "../../scripts/github/_stale-round-retirement.mjs";
-import { buildGateArtifactPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { parseWriteGateContextCliArgs, resolveFanoutDispatch, resolvePrSpecContext, writeGateContext } from "../../scripts/github/write-gate-context.mts";
+import { buildRetireCommand, findUnfinishedSentinels, retireStaleRound } from "../../scripts/github/_stale-round-retirement.mts";
+import { buildGateArtifactPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath } from "../../scripts/github/_gate-artifact-paths.mts";
 
 const HEAD = "d".repeat(40);
 const KEY = { repo: "owner/repo", pr: 7, gate: "draft_gate", headSha: HEAD };
@@ -571,7 +571,7 @@ test("a findings log at the head keeps the refusal even when the spec decision f
 // Builder-level shape: the lane worktree is one git checkout, the builder scans its tmp/ and the guard creates sentinels there.
 const SPEC_BODY = (nonGoal) => `## Acceptance criteria\n\n- [ ] a\n\n## Definition of done\n- b\n\n\n## Non-goals\n- ${nonGoal}`;
 const BUILDER_SCOPE = "draft-gate-scope";
-const GUARD = path.resolve("scripts/github/verify-fresh-review-context.mjs");
+const GUARD = path.resolve("scripts/github/verify-fresh-review-context.mts");
 
 async function withLaneWorktree(fn) {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "stale-round-lane-"));

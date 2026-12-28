@@ -9,7 +9,7 @@ import { describe, test } from "bun:test";
 import { DevLoopConfigSchema, FileConfigSchema, resolveExtraToolsGuidance, resolveRoleExtraTools, resolveRoleModel } from "../src/config/config.mts";
 import { buildAgentOverrides, buildClaudeLaunch, buildHeadlessClaudeInvocation, detectSessionMcpServers } from "../src/claude/headless-entry.mts";
 import { decideAgentDispatch } from "../src/claude/hook-decisions.mjs";
-import { buildDispatchPointer } from "../../../scripts/github/_work-order-protocol.mjs";
+import { buildDispatchPointer } from "../../../scripts/github/_work-order-protocol.mts";
 
 const repoRoot = path.resolve(fileURLToPath(new URL("../../../", import.meta.url)));
 const withTools = (extraTools) => ({ version: 1, extraTools });

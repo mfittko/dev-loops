@@ -6,8 +6,8 @@ import { mkdtempSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { parseEditIssueCliArgs, editIssue, runCli } from "../../scripts/github/edit-issue.mjs";
-import { runCli as commentRunCli } from "../../scripts/github/comment-issue.mjs";
+import { parseEditIssueCliArgs, editIssue, runCli } from "../../scripts/github/edit-issue.mts";
+import { runCli as commentRunCli } from "../../scripts/github/comment-issue.mts";
 import { BRIDGE_IMPORT, captureStream, makeGhStub, useGhBridge } from "../_helpers.mjs";
 import { githubAnswer } from "../_github-fake.mjs";
 
@@ -207,7 +207,7 @@ test("editIssue: --body-file - reads stdin and passes it inline as --body (never
   // would make gh re-read an already-drained stdin and clear the issue body. So the
   // resolved stdin content must be passed inline via --body. Exercised in a child
   // process because resolveBody reads the real fd 0 (stdin).
-  const modUrl = new URL("../../scripts/github/edit-issue.mjs", import.meta.url).href;
+  const modUrl = new URL("../../scripts/github/edit-issue.mts", import.meta.url).href;
   const dir = mkdtempSync(join(tmpdir(), "edit-issue-stdin-"));
   const driver = join(dir, "driver.mjs");
   writeFileSync(
@@ -431,7 +431,7 @@ test("parseEditIssueCliArgs: --enforce-grill flag is wired", () => {
 test("editIssue: --enforce-grill with --body-file - forwards stdin inline (no fd 0 double-read), not --body-file -", () => {
   // Under --enforce-grill the grill check reads stdin first; the fix forwards
   // the resolved text inline so the gh call never re-reads the exhausted fd 0.
-  const modUrl = new URL("../../scripts/github/edit-issue.mjs", import.meta.url).href;
+  const modUrl = new URL("../../scripts/github/edit-issue.mts", import.meta.url).href;
   const dir = mkdtempSync(join(tmpdir(), "edit-issue-grill-stdin-"));
   const driver = join(dir, "driver.mjs");
   writeFileSync(
@@ -451,7 +451,7 @@ test("editIssue: --enforce-grill with --body-file - forwards stdin inline (no fd
 });
 
 test("editIssue: --enforce-grill with empty stdin fails closed (blank --body-file - cannot clear the body)", () => {
-  const modUrl = new URL("../../scripts/github/edit-issue.mjs", import.meta.url).href;
+  const modUrl = new URL("../../scripts/github/edit-issue.mts", import.meta.url).href;
   const dir = mkdtempSync(join(tmpdir(), "edit-issue-grill-empty-"));
   const driver = join(dir, "driver.mjs");
   writeFileSync(

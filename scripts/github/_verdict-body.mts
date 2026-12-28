@@ -26,7 +26,7 @@ import {
   sanitizeCodeSpan,
   sanitizeInline,
   stripHumanLead,
-} from "./_gate-finding-text.mjs";
+} from "./_gate-finding-text.mts";
 
 /** A finding, a ledger item or a render option bag: loose data that each function checks where it reads it. */
 type Loose = Record<string, any>;

@@ -6,10 +6,10 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { computeContentDigest, computeSpecDigest, specCriterionIds } from "@dev-loops/core/loop/spec-authority";
-import { pullWorkOrder } from "../../scripts/github/_work-order-protocol.mjs";
-import { buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { pullWorkOrder } from "../../scripts/github/_work-order-protocol.mts";
+import { buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import { renderPrBodyRead } from "../../scripts/github/_gate-context-reader.mts";
-import { renderBriefingEvidence } from "../../scripts/github/write-gate-context.mjs";
+import { renderBriefingEvidence } from "../../scripts/github/write-gate-context.mts";
 import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mjs";
 import { judgePassCli } from "../../scripts/loop/judge-pass.mjs";
 

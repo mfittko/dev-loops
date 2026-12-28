@@ -8,11 +8,11 @@ import { DEFAULT_TEST_PR_BODY, NO_APPROVAL_KEY_ENV, makeRoundGrantEnv, runIdFree
 import { buildGrantQuestion } from "@dev-loops/core/github/ask-merge-approval";
 import { prBodySha256 } from "../../scripts/github/_gate-context-reader.mts";
 import { actFingerprintSet } from "../../scripts/github/_gate-rounds.mts";
-import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
-import { buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
-import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
-import { parseUpsertCheckpointVerdictCliArgs, renderGateReviewCommentBody, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
+import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
+import { buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mts";
+import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
+import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
+import { parseUpsertCheckpointVerdictCliArgs, renderGateReviewCommentBody, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 
 // GATE-EXEC-ROUND-CAP + GATE-EXEC-SOFT-CAP: the cap reads only the judged ledger and counts completed rounds. Past the cap round
 // only a high act item from a security angle or a closed finding with a named human decision blocks;
@@ -619,7 +619,7 @@ test("a judge-marked failOpen act item with a judgeFix at the cap round goes to 
 
 
 test("closureFromHeadOf, shared by the poster and resolveClosureRound, refuses a blank or non-string last head with one message", async () => {
-  const { closureFromHeadOf } = await import("../../scripts/github/write-gate-context.mjs");
+  const { closureFromHeadOf } = await import("../../scripts/github/write-gate-context.mts");
   const message = /closure round reached but the latest closed prior round's head cannot be recovered/;
   for (const headSha of ["", "  ", 7, undefined]) assert.throws(() => closureFromHeadOf([{ headSha }]), message);
   assert.throws(() => closureFromHeadOf([]), message);

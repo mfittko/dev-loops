@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, test } from "bun:test";
 import { summarizeGateReviewCommentMarkers } from "@dev-loops/core/github/copilot-helpers";
-import { buildGateContextPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath, repoSlugFor } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { buildGateContextPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath, repoSlugFor } from "../../scripts/github/_gate-artifact-paths.mts";
 import { emitFixerWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mjs";
 import { addLocalOrigin, runGitFixture, runIdFreeEnv } from "../_helpers.mjs";
 import { githubPreloadEnv } from "../_github-fake-preload.mjs";

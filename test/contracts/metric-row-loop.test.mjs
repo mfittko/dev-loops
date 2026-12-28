@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "bun:test";
-import { buildSourceTemplate } from "../../scripts/github/_role-template.mjs";
+import { buildSourceTemplate } from "../../scripts/github/_role-template.mts";
 
 const ID = "LOCAL-DEV-METRIC-LOOP";
 

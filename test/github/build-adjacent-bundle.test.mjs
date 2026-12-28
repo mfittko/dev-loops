@@ -13,7 +13,7 @@ import {
   listRepoFiles,
   resolveRelativeImport,
   resolveSafeRepoPath,
-} from "../../scripts/github/build-adjacent-bundle.mjs";
+} from "../../scripts/github/build-adjacent-bundle.mts";
 
 async function writeFiles(root, files) {
   for (const [rel, content] of Object.entries(files)) {

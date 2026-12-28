@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { parseReconcileCliArgs, reconcileGateEvidenceStatus } from "../../scripts/github/reconcile-gate-evidence-status.mjs";
+import { parseReconcileCliArgs, reconcileGateEvidenceStatus } from "../../scripts/github/reconcile-gate-evidence-status.mts";
 
 test("parseReconcileCliArgs: an invalid --repo is a usage error (exit 1 envelope), not the invalid-jq exit", () => {
   // Copilot review: parseRepoSlug throws a plain Error; it must be re-wrapped in

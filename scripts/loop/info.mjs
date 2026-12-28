@@ -417,7 +417,7 @@ function buildPrInfo(prNumber, repo, cwd, { gh, readback }) {
 
 function detectLinkage(issueNumber, repo, cwd) {
   try {
-    return runNode(path.join(REPO_ROOT, "scripts/github/detect-linked-issue-pr.mjs"), ["--repo", repo, "--issue", String(issueNumber)], cwd);
+    return runNode(path.join(REPO_ROOT, "scripts/github/detect-linked-issue-pr.mts"), ["--repo", repo, "--issue", String(issueNumber)], cwd);
   } catch {
     return null; // Linked PR detection unavailable
   }

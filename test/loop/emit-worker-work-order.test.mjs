@@ -5,16 +5,16 @@ import path from "node:path";
 import { mock, test } from "bun:test";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { addLocalOrigin, initGitFixture, runGitFixture, runNode, withTempDir, writeGhStub } from "../_helpers.mjs";
-import { materializationHash, pullReceiptPath, pullWorkOrder, templateReceiptPath, WORK_ORDER_ROLES } from "../../scripts/github/_work-order-protocol.mjs";
+import { materializationHash, pullReceiptPath, pullWorkOrder, templateReceiptPath, WORK_ORDER_ROLES } from "../../scripts/github/_work-order-protocol.mts";
 import { captureDiffFromBase } from "../../scripts/lib/git-delta.mts";
-import { readSizeOutcome, resolveHeadAngles } from "../../scripts/github/write-gate-context.mjs";
+import { readSizeOutcome, resolveHeadAngles } from "../../scripts/github/write-gate-context.mts";
 import { buildImplementationBrief } from "../../scripts/loop/implementation-brief.mjs";
 import { resolveImplementationAngles } from "../../scripts/loop/_self-check-items.mjs";
 import { lintSpec } from "../../scripts/loop/spec-lint.mjs";
 import "../../scripts/loop/emit-worker-work-order.mjs";
 
 const emitter = path.resolve("scripts/loop/emit-worker-work-order.mjs");
-const puller = path.resolve("scripts/github/pull-work-order.mjs");
+const puller = path.resolve("scripts/github/pull-work-order.mts");
 const verifier = path.resolve("scripts/loop/verify-worker-handback.mjs");
 const spec = "\n## Objective\n\nPreserve the complete scope.\n\n## In scope\n\nWorker dispatch.\n\n## Acceptance criteria\n\n- [ ] Return the scope.\n\n## Definition of done\n\n- [ ] Targeted checks pass.\n\n## Non-goals\n\n- Scope edits.\n\n";
 

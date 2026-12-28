@@ -50,7 +50,7 @@ import { parseArgs } from "node:util";
 import { resolveWorktreePath } from "@dev-loops/core/loop/handoff-envelope";
 import { normalizeToBareBranch, resolveBaseBranch } from "@dev-loops/core/config";
 import { detectRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { viewPr } from "../github/view-pr.mjs";
+import { viewPr } from "../github/view-pr.mts";
 import { provisionWorktree } from "./provision-worktree.mjs";
 import { defaultInstallDeps, ensureDeps, refreshDepsIfChanged } from "./_worktree-deps.mjs";
 import { GUARDED_HOOKS, installDefaultBranchGuard } from "@dev-loops/core/loop/default-branch-guard";

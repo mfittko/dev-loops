@@ -8,7 +8,7 @@ import { assertGithubWriteStubbedInTestMode } from "@dev-loops/core/github/test-
 import { LOGICAL_COLUMN, loadBoardConfig, loadStateColumnMap, syncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
 import { runChild as liveRunChild } from "../_cli-primitives.mts";
 import { isDirectCliRun } from "../_core-helpers.mts";
-import { WorkOrderRefusal, verifyExecutionReceipts } from "../github/_work-order-protocol.mjs";
+import { WorkOrderRefusal, verifyExecutionReceipts } from "../github/_work-order-protocol.mts";
 import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { OPERATOR_QUESTION_SCOPES, validateCoordinatorHandback } from "./_coordinator-handback.mjs";
 import "./emit-coordinator-work-order.mjs"; // registers the coordinator role adapter that names the work order's target

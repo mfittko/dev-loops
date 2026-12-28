@@ -3,10 +3,10 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { beginFixerEmission } from "../../scripts/github/_fixer-emission-evidence.mjs";
-import { workOrderDigest } from "../../scripts/github/_work-order-protocol.mjs";
-import { retireStaleRound } from "../../scripts/github/_stale-round-retirement.mjs";
-import { buildGateContextPath, buildGateFaninLedgerPath, buildGateReviewsDir, repoSlugFor } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { beginFixerEmission } from "../../scripts/github/_fixer-emission-evidence.mts";
+import { workOrderDigest } from "../../scripts/github/_work-order-protocol.mts";
+import { retireStaleRound } from "../../scripts/github/_stale-round-retirement.mts";
+import { buildGateContextPath, buildGateFaninLedgerPath, buildGateReviewsDir, repoSlugFor } from "../../scripts/github/_gate-artifact-paths.mts";
 
 const [unit, root] = process.argv.slice(2);
 const consolidateScript = new URL("../../scripts/loop/consolidate-fanin.mjs", import.meta.url).pathname;
@@ -22,7 +22,7 @@ const contextFile = buildGateContextPath(gateKey);
 const angleFile = path.join(buildGateReviewsDir(gateKey), "coverage.json");
 const ledgerFile = buildGateFaninLedgerPath(gateKey);
 const angleArtifact = JSON.stringify({ angle: "coverage", verdict: "clean", headSha: HEAD, findings: [] });
-const sentinelScript = new URL("../../scripts/github/verify-fresh-review-context.mjs", import.meta.url).pathname;
+const sentinelScript = new URL("../../scripts/github/verify-fresh-review-context.mts", import.meta.url).pathname;
 const atomicWrite = (file, text) => { mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(`${file}.tmp`, text); renameSync(`${file}.tmp`, file); };
 // The plan dir the coordinator reads (detect-pr-gate-coordination-state.mjs). The temporary plan name is the real
 // emitter's `<plan>.tmp-<executionIdentity>`, with a fresh identity per process.

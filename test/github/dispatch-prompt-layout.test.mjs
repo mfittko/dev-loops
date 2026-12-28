@@ -6,14 +6,14 @@ import path from "node:path";
 import { test } from "bun:test";
 
 import { renderBriefingPointerLine, sha256Hex, DISPATCH_PROMPT_LEADING_CAP_BYTES } from "@dev-loops/core/loop/review-dispatch-plan";
-import { evaluateDispatchPromptLayout, verifyDispatchPromptLayoutForHead } from "../../scripts/github/verify-dispatch-prompt-layout.mjs";
-import { validateBriefingPrefixPath, dispatchPromptLayoutRecordPath, recordDispatchPromptLayout } from "../../scripts/github/record-dispatch-prompt-layout.mjs";
-import { canonicalizeScope } from "../../scripts/github/_gate-names.mjs";
+import { evaluateDispatchPromptLayout, verifyDispatchPromptLayoutForHead } from "../../scripts/github/verify-dispatch-prompt-layout.mts";
+import { validateBriefingPrefixPath, dispatchPromptLayoutRecordPath, recordDispatchPromptLayout } from "../../scripts/github/record-dispatch-prompt-layout.mts";
+import { canonicalizeScope } from "../../scripts/github/_gate-names.mts";
 import { bindCompactReference } from "../_helpers.mjs";
 
 const COMPACT_REFERENCE = { workOrderRef: `review:o/r#1:draft_gate:abc:draft-gate-coverage`, workOrderDigest: "sha256:d", executionIdentity: "r1-ab-u0" };
 
-const verifyCliPath = path.resolve("scripts/github/verify-dispatch-prompt-layout.mjs");
+const verifyCliPath = path.resolve("scripts/github/verify-dispatch-prompt-layout.mts");
 
 function recordPrompt(tmpDir, scope, prefixPath, promptText) {
   return recordDispatchPromptLayout({ scope, headSha: HEAD_SHA, prefixPath, promptText, tmpRoot: path.join(tmpDir, "tmp") });

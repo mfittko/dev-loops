@@ -19,7 +19,7 @@ const root = path.resolve(".");
 const cli = path.join(root, "cli/index.mjs");
 const builder = path.join(root, "scripts/loop/build-handoff-envelope.mjs");
 const emitter = path.join(root, "scripts/loop/emit-coordinator-work-order.mjs");
-const puller = path.join(root, "scripts/github/pull-work-order.mjs");
+const puller = path.join(root, "scripts/github/pull-work-order.mts");
 const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
 
 async function fixture(fn, { directory = "tmp/worktrees/dev-loops/issue-2588", prChanges = {} } = {}) {

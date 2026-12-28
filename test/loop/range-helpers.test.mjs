@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { setDefaultTimeout, test } from "bun:test";
 
-import { countPrOwnCommits } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
+import { countPrOwnCommits } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import { gitStaleSurfaceHits } from "../../scripts/loop/_pre-pr-stale-surface.mjs";
 import { initGitFixture, runGitFixture } from "../_helpers.mjs";
 

@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { test } from "bun:test";
 import { runCli } from "../../scripts/loop/emit-gate-coordinator-work-order.mjs";
-import { buildSourceTemplate, registerRoleTemplate } from "../../scripts/github/_role-template.mjs";
+import { buildSourceTemplate, registerRoleTemplate } from "../../scripts/github/_role-template.mts";
 import { CONTRACT_FILE, CONTRACT_PINS } from "../../scripts/loop/gate-runbook.mjs";
 import { checkBaseFreshness } from "../../scripts/loop/pre-write-remote-freshness-guard.mjs";
 import { addLocalOrigin, ensureTrustConfigCheckout, initGitFixture, runGitFixture, useGhBridge } from "../_helpers.mjs";
@@ -277,7 +277,7 @@ test("a malformed --angles value makes the emitter refuse angles_invalid", async
 
 test("the context pull passes for an unchanged operator focus file and refuses once the file changes", async () => {
   await withRoot((root) => {
-    const PULL = path.join(ROOT, "scripts/github/pull-work-order.mjs");
+    const PULL = path.join(ROOT, "scripts/github/pull-work-order.mts");
     const pull = (id) => { ensureTrustConfigCheckout(root, PULL); return spawnSync(process.execPath, [PULL, id], { cwd: root, encoding: "utf8" }); };
     const focus = path.join(root, "focus.json");
     writeFileSync(focus, JSON.stringify({ round: "check the migration first" }));

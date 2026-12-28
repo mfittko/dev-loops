@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import { test } from "bun:test";
 import { runNode as runNodeHelper, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 
-const scriptPath = path.resolve("scripts/github/stage-reviewer-draft.mjs");
+const scriptPath = path.resolve("scripts/github/stage-reviewer-draft.mts");
 
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
 

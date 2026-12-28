@@ -9,9 +9,9 @@ import { runNode as runNodeHelper, writeGhStub as writeGhStubHelper } from "../_
 import {
   computeVerifyResult,
   parseManageSubIssuesCliArgs,
-} from "../../scripts/github/manage-sub-issues.mjs";
+} from "../../scripts/github/manage-sub-issues.mts";
 
-const scriptPath = path.resolve("scripts/github/manage-sub-issues.mjs");
+const scriptPath = path.resolve("scripts/github/manage-sub-issues.mts");
 
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
 

@@ -7,7 +7,7 @@
 // the request tool would re-request.
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, it, test } from "bun:test";
@@ -15,19 +15,19 @@ import { makeGhMock as makeGhMockRaw, runIdFreeEnv, trustGhEntries, useGhBridge 
 
 // Gate-formatted fixture comments need a maintainer identity (ADR 0248).
 const makeGhMock = (entries, options) => makeGhMockRaw(trustGhEntries(entries), options);
-import { performCopilotReviewRequest } from "../../scripts/github/request-copilot-review.mjs";
-import { resolveDraftGateAdjustedRoundCount } from "../../scripts/github/_gate-finding-surface.mjs";
+import { performCopilotReviewRequest } from "../../scripts/github/request-copilot-review.mts";
+import { resolveDraftGateAdjustedRoundCount } from "../../scripts/github/_gate-finding-surface.mts";
 import { mergePr } from "../../scripts/github/merge-pr.mjs";
 import { detectPrGateCoordinationState, loadPrGateCoordinationContext } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
 import { runHandoff } from "../../scripts/loop/copilot-pr-handoff.mjs";
 import { autoDetectSnapshot } from "../../scripts/loop/detect-copilot-loop-state.mjs";
-import { buildCoordinationEvaluatorInput } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
+import { buildCoordinationEvaluatorInput } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import {
   isTrustedDispositionAuthor,
   parseCopilotBodyDispositionMarker,
   resolveCopilotBodyDisposition,
   resolveLatestCopilotReview,
-} from "../../scripts/github/_copilot-body-disposition.mjs";
+} from "../../scripts/github/_copilot-body-disposition.mts";
 import { fetchDeltaChangedFiles, hasCurrentHeadCopilotReview, isBelowCopilotRoundCap, resolveCarriedConvergence, resolvePostConvergenceReviewSuppressed } from "../../scripts/loop/_copilot-convergence-carry.mjs";
 import { writeSuppressionMarker } from "../../scripts/loop/_post-convergence-review-suppression.mjs";
 import { summarizeCopilotReviews } from "@dev-loops/core/github/copilot-helpers";

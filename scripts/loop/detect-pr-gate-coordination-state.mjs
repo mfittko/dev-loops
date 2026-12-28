@@ -23,8 +23,8 @@ import { checkBaseFreshness } from "./pre-write-remote-freshness-guard.mjs";
 import { applyFormalRequestGuard, applyStaleBase, buildAdrTripwireField, buildSizeBudgetField, evaluatePrGateCoordination, isRoundCapReachedCleanGrant, PR_CHECKPOINT, PR_CHECKPOINT_ACTION, PRE_APPROVAL_BOUNDARIES, REFINEMENT_ARTIFACT_SPEC_SOURCE } from "@dev-loops/core/loop/pr-gate-coordination";
 import { PLAN_FILE_PROMOTION_DOC_PATH_PATTERN } from "@dev-loops/core/loop/plan-file-promote-contract";
 import { UI_E2E_CHECK_NAMES } from "@dev-loops/core/loop/ui-e2e-scoping";
-import { repoSlugFor } from "../github/_gate-artifact-paths.mjs";
-import { OUT_OF_BAND_WRITE, readSealed, writeSealed } from "../github/_gate-artifact-seal.mjs";
+import { repoSlugFor } from "../github/_gate-artifact-paths.mts";
+import { OUT_OF_BAND_WRITE, readSealed, writeSealed } from "../github/_gate-artifact-seal.mts";
 import {
   evaluateFixerDisposition,
   FIXER_DISPOSITION_FAILED_STEP,
@@ -33,26 +33,26 @@ import {
   isDeltaBodyItem,
   normalizeFixerDispositionHandoff,
 } from "@dev-loops/core/loop/fixer-disposition";
-import { buildLogPath } from "../github/write-gate-findings-log.mjs";
-import { fixerEmitCarryAccepts } from "../github/_carried-verdict.mjs";
+import { buildLogPath } from "../github/write-gate-findings-log.mts";
+import { fixerEmitCarryAccepts } from "../github/_carried-verdict.mts";
 import { capRoundActList, countCapRounds, isBaseMergeRound, isBodyOnlyRerun, latestActFingerprints, readClosedPriorRoundLogs } from "../github/_gate-rounds.mts";
-import { operatorClearsCapStop, readOperatorRoundGrant, refusesPastScopedRound } from "../github/write-gate-context.mjs";
+import { operatorClearsCapStop, readOperatorRoundGrant, refusesPastScopedRound } from "../github/write-gate-context.mts";
 import { prBodySha256 } from "../github/_gate-context-reader.mts";
 import { closedFingerprints, readOperatorFocusFile } from "./_operator-focus.mjs";
 import { isFixerActItem, isPastRoundCap, listOpenActItems, normalizeSeverity, pastCapBlockers } from "@dev-loops/core/loop/gate-fanin";
 import { decideCapRound, isFocusFileSpent } from "@dev-loops/core/loop/review-round-cap";
 import { HUMAN_DECISION_RECOVERY, specDigestFromBody } from "@dev-loops/core/loop/spec-authority";
-import { buildContainmentMap, isCommitContainedByHead } from "../github/_commit-containment.mjs";
-import { workOrderDigest } from "../github/_work-order-protocol.mjs";
-import { checkLowOnlyDraftExit, loadDeliveredHandoff, verifyFixerDisposition } from "../github/verify-fixer-disposition.mjs";
-import { fetchGithubReviewThreadsPayload } from "../github/capture-review-threads.mjs";
-import { collectFingerprints, isDeferredGateThread, countUnresolvedGateAuthoredThreadsFromRawNodes, declineClosedFingerprints, fingerprintFinding, fixedActThreadMembers, isStaleJudgeActFingerprint, parseFindingMarker, priorPreApprovalCodeAct, resolvedGateThreadsOf } from "../github/_gate-finding-surface.mjs";
-import { resolveAuthenticatedLogin } from "../github/post-gate-findings.mjs";
+import { buildContainmentMap, isCommitContainedByHead } from "../github/_commit-containment.mts";
+import { workOrderDigest } from "../github/_work-order-protocol.mts";
+import { checkLowOnlyDraftExit, loadDeliveredHandoff, verifyFixerDisposition } from "../github/verify-fixer-disposition.mts";
+import { fetchGithubReviewThreadsPayload } from "../github/capture-review-threads.mts";
+import { collectFingerprints, isDeferredGateThread, countUnresolvedGateAuthoredThreadsFromRawNodes, declineClosedFingerprints, fingerprintFinding, fixedActThreadMembers, isStaleJudgeActFingerprint, parseFindingMarker, priorPreApprovalCodeAct, resolvedGateThreadsOf } from "../github/_gate-finding-surface.mts";
+import { resolveAuthenticatedLogin } from "../github/post-gate-findings.mts";
 import { detectPostConvergenceSignificantChange } from "./_post-convergence-change.mjs";
-import { detectCheckpointEvidence } from "../github/detect-checkpoint-evidence.mjs";
+import { detectCheckpointEvidence } from "../github/detect-checkpoint-evidence.mts";
 import { evaluateCopilotConvergence } from "@dev-loops/core/loop/merge-approval";
 import { resolveCarriedConvergence, resolvePostConvergenceReviewSuppressed } from "./_copilot-convergence-carry.mjs";
-import { copilotBodyJudgePath, readReviewMarkerCommits, resolveCurrentHeadBodyFeedback } from "../github/_copilot-body-disposition.mjs";
+import { copilotBodyJudgePath, readReviewMarkerCommits, resolveCurrentHeadBodyFeedback } from "../github/_copilot-body-disposition.mts";
 import { evaluateToolchainAuthority, gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { releaseAsyncRunnerOwnership } from "./_pr-runner-coordination.mjs";
 import { fetchCopilotRequested, resolveCopilotReviewRequestStatus } from "./_copilot-review-request-status.mjs";
@@ -62,7 +62,7 @@ import { existsSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
-import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mjs";
+import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mts";
 // Gate-coordination terminal stop actions where the dev-loop run is completing
 // or stopping (success OR stop). The runner-coordination lock is auto-released
 // at these boundaries so a fresh re-dispatch on the same PR acquires the lock

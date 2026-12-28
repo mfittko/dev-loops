@@ -17,9 +17,9 @@ import {
   COPILOT_DISPOSITION_QUESTION_TEMPLATE, buildCopilotDispositionQuestion, parseCopilotDispositionQuestion,
 } from "@dev-loops/core/github/ask-merge-approval";
 import { parseCopilotBodyDispositionMarker } from "@dev-loops/core/github/copilot-body-disposition-marker";
-import { verifyPolicyChangeApproval, policyChangeApprovalRefusal } from "../../scripts/github/_policy-change-approval.mjs";
+import { verifyPolicyChangeApproval, policyChangeApprovalRefusal } from "../../scripts/github/_policy-change-approval.mts";
 import { NO_APPROVAL_KEY_ENV } from "../_helpers.mjs";
-import { buildPreMergeGateCheck } from "../../scripts/github/detect-checkpoint-evidence.mjs";
+import { buildPreMergeGateCheck } from "../../scripts/github/detect-checkpoint-evidence.mts";
 import { projectMergeApproval, evaluateMergePreconditions, verifyFreshHumanApproval } from "@dev-loops/core/loop/merge-approval";
 import { GRANT_KEY_RECOVERY_TEXT } from "@dev-loops/core/loop/review-round-cap";
 import { countUnresolvedHumanChangesRequested, signedSizeApprovalBlocker } from "@dev-loops/core/loop/size-budget-merge-gate";

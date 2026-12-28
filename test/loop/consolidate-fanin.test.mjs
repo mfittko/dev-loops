@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { readSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
+import { readSealed } from "../../scripts/github/_gate-artifact-seal.mts";
 
 import {
   consolidateGateFanin as consolidateGateFaninAt,
@@ -17,17 +17,17 @@ import {
 } from "../../scripts/loop/consolidate-fanin.mjs";
 import { execFileSync } from "node:child_process";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
-import { buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { parseWriteGateContextCliArgs, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
-import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { retireGateRound } from "../../scripts/github/retire-gate-round.mjs";
-import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
-import { normalizeStructuredFindings, renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
+import { buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir } from "../../scripts/github/_gate-artifact-paths.mts";
+import { parseWriteGateContextCliArgs, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mts";
+import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mts";
+import { retireGateRound } from "../../scripts/github/retire-gate-round.mts";
+import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
+import { normalizeStructuredFindings, renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import { checkFanoutAngleCoverage } from "@dev-loops/core/loop/gate-fanin";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import { renderBriefingPointerLine, sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
-import { dispatchPromptLayoutRecordPath } from "../../scripts/github/record-dispatch-prompt-layout.mjs";
-import { pullReceiptPath, templateReceiptPath } from "../../scripts/github/_work-order-protocol.mjs";
+import { dispatchPromptLayoutRecordPath } from "../../scripts/github/record-dispatch-prompt-layout.mts";
+import { pullReceiptPath, templateReceiptPath } from "../../scripts/github/_work-order-protocol.mts";
 import { writeJson } from "@dev-loops/core/loop/phase-files";
 import { addLocalOrigin, initGitFixture, runNode, withTempDir } from "../_helpers.mjs";
 
@@ -1637,7 +1637,7 @@ test("emit CLI then consolidate-fanin CLI with --emit-plan: one round end to end
       "utf8",
     );
     const emit = await runNode(
-      path.join(import.meta.dirname, "..", "..", "scripts", "github", "emit-fanout-dispatch.mjs"),
+      path.join(import.meta.dirname, "..", "..", "scripts", "github", "emit-fanout-dispatch.mts"),
       ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA],
       { cwd: workDir },
     );
@@ -1648,12 +1648,12 @@ test("emit CLI then consolidate-fanin CLI with --emit-plan: one round end to end
     assert.ok(existsSync(planPath), "the keyed emit-plan artifact exists");
     const [unit] = emitPayload.units;
     const pulled = await runNode(
-      path.join(import.meta.dirname, "..", "..", "scripts", "github", "pull-work-order.mjs"),
+      path.join(import.meta.dirname, "..", "..", "scripts", "github", "pull-work-order.mts"),
       [unit.executionIdentity],
       { cwd: workDir },
     );
     assert.equal(pulled.code, 0, pulled.stdout + pulled.stderr);
-    const templatePulled = await runNode(path.join(import.meta.dirname, "..", "..", "scripts", "github", "pull-work-order.mjs"), ["--role", "review", unit.executionIdentity], { cwd: workDir });
+    const templatePulled = await runNode(path.join(import.meta.dirname, "..", "..", "scripts", "github", "pull-work-order.mts"), ["--role", "review", unit.executionIdentity], { cwd: workDir });
     assert.equal(templatePulled.code, 0, templatePulled.stdout + templatePulled.stderr);
 
     // The canonical per-angle findings dir, stamped for the head.
@@ -2763,7 +2763,7 @@ test("fitsRenderBudget rethrows a non-length-bound error instead of misreporting
 // and fails closed above it — so a large fan-in must be shrunk as a whole,
 // not just per field. Prove acceptance by driving the REAL renderer.
 test("large fan-ins are budgeted so upsert-verdict's whole-block render bound accepts them", async () => {
-  const { renderGateReviewCommentBody } = await import("../../scripts/github/upsert-checkpoint-verdict.mjs");
+  const { renderGateReviewCommentBody } = await import("../../scripts/github/upsert-checkpoint-verdict.mts");
   const files = {};
   for (let i = 0; i < 6; i++) {
     files[`angle-${i}.json`] = {
@@ -4238,7 +4238,7 @@ test("issue 2511: a mixed-unit carry round-trips through consolidateGateFanin an
     await writeGateContext({ ...contextOptions, config, fanoutDispatch: fanout }, { repoRoot });
     const ciFile = path.join(repoRoot, "green-ci.json");
     await writeFile(ciFile, JSON.stringify({ ok: true, status: "success", settled: true, ciStatus: "success", headSha }), "utf8");
-    const emitted = await runNode(path.join(import.meta.dirname, "..", "..", "scripts", "github", "emit-fanout-dispatch.mjs"), ["--repo", repo, "--pr", "7", "--gate", gate, "--head-sha", headSha, "--pending", "--ci-file", ciFile], { cwd: repoRoot });
+    const emitted = await runNode(path.join(import.meta.dirname, "..", "..", "scripts", "github", "emit-fanout-dispatch.mts"), ["--repo", repo, "--pr", "7", "--gate", gate, "--head-sha", headSha, "--pending", "--ci-file", ciFile], { cwd: repoRoot });
     assert.equal(emitted.code, 0, emitted.stderr || emitted.stdout);
     const emitPlan = buildGateEmitPlanPath({ repo, pr: "7", gate, headSha, tmpRoot: path.join(repoRoot, "tmp") });
     const plan = JSON.parse(await readFile(emitPlan, "utf8"));

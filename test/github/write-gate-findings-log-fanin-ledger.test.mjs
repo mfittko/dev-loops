@@ -8,11 +8,11 @@ import path from "node:path";
 import { test } from "bun:test";
 
 import { provenanceConsistencyError } from "@dev-loops/core/loop/gate-fanin";
-import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
-import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
+import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
+import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
 import { runNode } from "../_helpers.mjs";
-import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mjs";
-import { buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mts";
+import { buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir } from "../../scripts/github/_gate-artifact-paths.mts";
 
 const HEAD = "a1".repeat(20);
 const KEY = { repo: "owner/repo", pr: 42, gate: "pre_approval_gate", headSha: HEAD, tmpRoot: "tmp" };
@@ -179,7 +179,7 @@ test("the CLI renders code gate_artifact_out_of_band_write and no usage hint for
     await mkdir(path.dirname(ledgerPath), { recursive: true });
     await writeSealed(ledgerPath, JSON.stringify(LEDGER));
     await writeFile(ledgerPath, JSON.stringify({ ...LEDGER, verifiedItems: ["forged"] }), "utf8");
-    const result = await runNode(path.resolve("scripts/github/write-gate-findings-log.mjs"), [
+    const result = await runNode(path.resolve("scripts/github/write-gate-findings-log.mts"), [
       "--repo", KEY.repo, "--pr", String(KEY.pr), "--gate", KEY.gate, "--head-sha", HEAD,
       "--execution-mode", "fanout_fanin", "--findings", "[]", "--tmp-root", path.join(repoRoot, "tmp"),
     ], { cwd: repoRoot });

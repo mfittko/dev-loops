@@ -7,7 +7,7 @@ import {
   isCommentOnlyFileChange,
   isTrivialDocumentationOnlyPath,
 } from "../../scripts/loop/_post-convergence-change.mjs";
-import { resolveLatestCopilotReview } from "../../scripts/github/_copilot-body-disposition.mjs";
+import { resolveLatestCopilotReview } from "../../scripts/github/_copilot-body-disposition.mts";
 
 // Minimal unified-diff patch builder: each line carries its diff marker —
 // `+` (added), `-` (removed), or a leading space (context line).

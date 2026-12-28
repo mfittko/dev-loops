@@ -68,7 +68,7 @@ import {
   parseSpecChangeFacts,
 } from "@dev-loops/core/loop/refinement-grill-state";
 import { LOGICAL_COLUMN, loadBoardConfig, loadStateColumnMap, syncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
-import { enqueueBoardItem } from "../github/create-pr.mjs";
+import { enqueueBoardItem } from "../github/create-pr.mts";
 import { main as reconcileQueue } from "../projects/reconcile-queue.mts";
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
@@ -82,7 +82,7 @@ const SPEC_CHANGE_READ_FAILED_REASON = "spec_change_read_failed";
 const regrillCommand = (issue) => `\`/dev-loops:loop-grill ${issue} --auto\` (or \`/loop-grill ${issue} --auto\` in the dev-loops repo itself)`;
 const DETECT_LINKED_ISSUE_PR_SCRIPT = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
-  "../github/detect-linked-issue-pr.mjs",
+  "../github/detect-linked-issue-pr.mts",
 );
 const USAGE = `Usage:
   resolve-dev-loop-startup.mjs --issue <number>

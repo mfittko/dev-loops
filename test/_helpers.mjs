@@ -9,9 +9,9 @@ import { ASYNC_CONTEXT_ENV_MARKERS, CLAUDE_HARNESS_MARKER, ensureLaneRunContext 
 import { buildGrantQuestion, writeApprovalRecord } from "@dev-loops/core/github/ask-merge-approval";
 import { resolveScriptPath } from "../scripts/lib/command-routes.mts";
 import { writePrePrReviewRecord } from "../scripts/loop/_pre-pr-review-record.mjs";
-import { dispatchPromptLayoutRecordPath } from "../scripts/github/record-dispatch-prompt-layout.mjs";
-import { buildGateFaninLedgerPath } from "../scripts/github/_gate-artifact-paths.mjs";
-import { writeSealed } from "../scripts/github/_gate-artifact-seal.mjs";
+import { dispatchPromptLayoutRecordPath } from "../scripts/github/record-dispatch-prompt-layout.mts";
+import { buildGateFaninLedgerPath } from "../scripts/github/_gate-artifact-paths.mts";
+import { writeSealed } from "../scripts/github/_gate-artifact-seal.mts";
 import { formatCliError } from "../scripts/_core-helpers.mts";
 import { installGhBridge } from "./_github-fake.mjs";
 import { githubPreloadEnv, runGhStub } from "./_github-fake-preload.mjs";

@@ -8,9 +8,9 @@ import path from "node:path";
 import { afterEach, test } from "bun:test";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { buildLightTrackComment, buildLightTrackQuestion, extractYesLightTrack, writeApprovalRecord } from "@dev-loops/core/github/ask-merge-approval";
-import { buildFanoutEnforcement, buildPreMergeGateCheck, evaluateInlineFanoutMode } from "../../scripts/github/detect-checkpoint-evidence.mjs";
-import { enforcePostTimeFanoutMode } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
-import { readLightTrack } from "../../scripts/github/_gate-light-track-grant.mjs";
+import { buildFanoutEnforcement, buildPreMergeGateCheck, evaluateInlineFanoutMode } from "../../scripts/github/detect-checkpoint-evidence.mts";
+import { enforcePostTimeFanoutMode } from "../../scripts/github/upsert-checkpoint-verdict.mts";
+import { readLightTrack } from "../../scripts/github/_gate-light-track-grant.mts";
 import { NO_APPROVAL_KEY_ENV } from "../_helpers.mjs";
 
 const REPO = "owner/repo";

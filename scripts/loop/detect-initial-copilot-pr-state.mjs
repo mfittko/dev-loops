@@ -2,7 +2,7 @@
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
 import { assertGhSuccess, parseIssueNumber, requireTokenValue, runChild } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { detectLinkedIssuePr } from "../github/detect-linked-issue-pr.mjs";
+import { detectLinkedIssuePr } from "../github/detect-linked-issue-pr.mts";
 import { detectCopilotSessionActivity } from "./detect-copilot-session-activity.mjs";
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";

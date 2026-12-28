@@ -10,7 +10,7 @@
 // from a `gh api .../compare` diff — gh I/O that does not belong in core.
 import { classifyFile } from "@dev-loops/core/analysis/diff-analyzer";
 import { extractReviewCommitSha, parseJsonText } from "../_core-helpers.mts";
-import { resolveLatestCopilotReview } from "../github/_copilot-body-disposition.mjs";
+import { resolveLatestCopilotReview } from "../github/_copilot-body-disposition.mts";
 import { runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { COMPARE_FILES_PAGE_CAP } from "./_copilot-convergence-carry.mjs";
 

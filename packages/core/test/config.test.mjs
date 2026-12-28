@@ -4994,7 +4994,7 @@ describe("resolveGateAnglesDynamic: SECURITY_SENSITIVE_SEAM threat-model overrid
     assert.deepEqual(result.addedAngles, ["threat-model"]);
     assert.equal(result.addedReasons["threat-model"], "SECURITY_SENSITIVE_SEAM");
     assert.ok(resolveGateAngleContract(config, "draft").pool.includes("threat-model"));
-    const { rationaleFromResolver } = await import("../../../scripts/github/write-gate-context.mjs");
+    const { rationaleFromResolver } = await import("../../../scripts/github/write-gate-context.mts");
     assert.deepEqual(
       rationaleFromResolver(result).rationale.find((r) => r.angle === "threat-model"),
       { angle: "threat-model", action: "added", reason: "SECURITY_SENSITIVE_SEAM" },
@@ -5006,7 +5006,7 @@ describe("resolveGateAnglesDynamic: SECURITY_SENSITIVE_SEAM threat-model overrid
     const result = await resolveGateAnglesDynamic(staticConfig, "draft", { diff: seamDiff });
     assert.ok(result.recommendedAngles.includes("threat-model"));
     assert.deepEqual(result.addedAngles, ["threat-model"]);
-    const { rationaleFromResolver } = await import("../../../scripts/github/write-gate-context.mjs");
+    const { rationaleFromResolver } = await import("../../../scripts/github/write-gate-context.mts");
     assert.deepEqual(
       rationaleFromResolver(result).rationale.find((r) => r.angle === "threat-model"),
       { angle: "threat-model", action: "added", reason: "SECURITY_SENSITIVE_SEAM" },

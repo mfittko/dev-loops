@@ -10,8 +10,8 @@ import {
 } from "@dev-loops/core/config";
 import { detectMergeBaseChangedFiles, detectScope, detectVersionOnlyManifests, detectWorkingTreeChangedFiles } from "./detect-change-scope.mjs";
 import { evaluatePrSizeBudget } from "./check-size-budget.mjs";
-import { readFullLabel } from "../github/write-gate-context.mjs";
-import { readLightTrack } from "../github/_gate-light-track-grant.mjs";
+import { readFullLabel } from "../github/write-gate-context.mts";
+import { readLightTrack } from "../github/_gate-light-track-grant.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mts";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 

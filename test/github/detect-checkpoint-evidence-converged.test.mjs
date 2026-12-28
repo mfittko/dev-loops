@@ -6,8 +6,8 @@ import { test } from "bun:test";
 
 import { execFileSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
-import { buildFanoutEnforcement, carriedFanoutMarker, EVIDENCE_STATE } from "../../scripts/github/detect-checkpoint-evidence.mjs";
-import { carryGateMarker, renderCarriedHeadsBody } from "../../scripts/github/_carried-verdict.mjs";
+import { buildFanoutEnforcement, carriedFanoutMarker, EVIDENCE_STATE } from "../../scripts/github/detect-checkpoint-evidence.mts";
+import { carryGateMarker, renderCarriedHeadsBody } from "../../scripts/github/_carried-verdict.mts";
 import { initGitFixture, runIdFreeEnv, runNode as runNodeHelper, trustGhEntries, writeGhStub as writeGhStubRaw } from "../_helpers.mjs";
 
 const writeGhStubHelper = (tempDir, entries, options) => writeGhStubRaw(tempDir, trustGhEntries(entries), options);
@@ -16,7 +16,7 @@ const writeGhStubHelper = (tempDir, entries, options) => writeGhStubRaw(tempDir,
 // converged PR from GitHub-visible state alone. The temp dir holds no ledger, context, plan or config, so every
 // answer below comes from the stubbed PR comments.
 
-const scriptPath = path.resolve("scripts/github/detect-checkpoint-evidence.mjs");
+const scriptPath = path.resolve("scripts/github/detect-checkpoint-evidence.mts");
 const A = "a".repeat(40);
 const FIX = "b".repeat(40);
 const DIGEST = `sha256:${"c".repeat(64)}`;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { buildContainmentMap, isCommitContainedByHead } from "../../scripts/github/_commit-containment.mjs";
+import { buildContainmentMap, isCommitContainedByHead } from "../../scripts/github/_commit-containment.mts";
 
 const REPO = "owner/repo";
 const COMMIT_SHA = "abc1234def5670000000000000000000000000000";

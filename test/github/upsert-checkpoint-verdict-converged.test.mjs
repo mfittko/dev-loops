@@ -5,13 +5,13 @@ import path from "node:path";
 import { afterAll as after, beforeAll as before, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { DEFAULT_TEST_PR_BODY, initGitFixture, runIdFreeEnv, useGhBridge, withTempDir } from "../_helpers.mjs";
-import { parseUpsertCheckpointVerdictCliArgs, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
-import { buildGateArtifactPath, buildGateContextPath, prBodyReadSuffix } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { parseUpsertCheckpointVerdictCliArgs, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mts";
+import { buildGateArtifactPath, buildGateContextPath, prBodyReadSuffix } from "../../scripts/github/_gate-artifact-paths.mts";
 import { writeFixerDelivery } from "../_fixer-delivery.mjs";
 import { releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mjs";
-import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
+import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
 import { prBodySha256 } from "../../scripts/github/_gate-context-reader.mts";
-import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
+import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
 
 // The body-only converged post (GATE-EXEC-NO-DEAD-END): a draft_gate round whose act items are all PR-body items
 // updates the comment at A to clean with the Converged field while the PR head is the fixer commit. Everything

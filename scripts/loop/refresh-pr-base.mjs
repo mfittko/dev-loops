@@ -5,7 +5,7 @@ import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 
 import { isDirectCliRun } from "../_core-helpers.mts";
 import { parsePrNumber, runChild as defaultRunChild } from "../_cli-primitives.mts";
-import { reconcileGateEvidenceStatus } from "../github/reconcile-gate-evidence-status.mjs";
+import { reconcileGateEvidenceStatus } from "../github/reconcile-gate-evidence-status.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { resolvePrConflicts } from "./resolve-pr-conflicts.mjs";

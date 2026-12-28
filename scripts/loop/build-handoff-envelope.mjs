@@ -33,7 +33,7 @@ import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToke
 import { SANCTIONED_COMMANDS } from "./sanctioned-commands.mjs";
 import { gitEnvNoDirOverrides, listWorktreeEntries } from "./_repo-root-resolver.mjs";
 import { classifyWorktreeIsolation, resolveContainingWorktreeRoot } from "@dev-loops/core/loop/worktree-guard";
-import { viewPr } from "../github/view-pr.mjs";
+import { viewPr } from "../github/view-pr.mts";
 import { loadRefinementArtifact } from "./detect-pr-gate-coordination-state.mjs";
 
 const USAGE = `Usage: build-handoff-envelope.mjs --input <path>

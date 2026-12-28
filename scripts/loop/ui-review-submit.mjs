@@ -17,9 +17,9 @@ import { requireTokenValue, parsePositiveInteger, runChild as defaultRunChild } 
 import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { ghJson } from "@dev-loops/core/github/gh";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
-import { flattenPaginatedSlurp, resolveAuthenticatedLogin } from "../github/post-gate-findings.mjs";
-import { submitPendingReview } from "../github/_gate-finding-surface.mjs";
-import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mjs";
+import { flattenPaginatedSlurp, resolveAuthenticatedLogin } from "../github/post-gate-findings.mts";
+import { submitPendingReview } from "../github/_gate-finding-surface.mts";
+import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 
 const GH_TIMEOUT_MS = 60_000;

@@ -12,19 +12,19 @@ const writeGhStubHelper = (tempDir, entries, options) => writeGhStubRaw(tempDir,
 import { runChild as defaultRunChild } from "../../scripts/_cli-primitives.mts";
 import { claimRunnerOwnership, loadRunnerCoordinationState } from "../../scripts/loop/_pr-runner-coordination.mjs";
 
-import { buildGateContextPath, buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { buildGateContextPath, buildLogPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import { renderCliText } from "@dev-loops/core/loop/cli-command";
 import { main, detectPrGateCoordinationState, onlyStaleGateRoundThreadsOpen, resolveFixerDispositionInput, loadPrGateCoordinationContext, parseDetectPrGateCoordinationCliArgs, fetchPrFactsWithSettledMergeable, parseGitStatusConflictFiles, extractChangedFiles, deriveUiE2ePassed, deriveUiDesignerReviewExempt, loadRecordedDesignerEvidence, loadRefinementArtifact, resolveRoundCapCleanFallback, fetchCopilotEverFormallyRequested, buildGateCoordinationEvaluatorInput, buildSharedEvaluatorInput, countPrChangedLines, resolveBodyOnlyRetire, resolveCapBrakes, resolveDraftOpenActList, TERMINAL_RUNNER_RELEASE_ACTIONS, writePrGateCoordinationSnapshot, deletePrGateCoordinationSnapshot, loadPrGateCoordinationContextReusingSnapshot,PR_GATE_COORDINATION_SNAPSHOT_MAX_AGE_MS } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
 import { recordUnobservableRequest } from "../../scripts/loop/_unobservable-review-request-record.mjs";
-import { copilotBodyJudgePath } from "../../scripts/github/_copilot-body-disposition.mjs";
+import { copilotBodyJudgePath } from "../../scripts/github/_copilot-body-disposition.mts";
 import { detectPostConvergenceSignificantChange } from "../../scripts/loop/_post-convergence-change.mjs";
 import { writeSuppressionMarker } from "../../scripts/loop/_post-convergence-review-suppression.mjs";
 import { resolvePostConvergenceReviewSuppressed } from "../../scripts/loop/_copilot-convergence-carry.mjs";
-import { buildFindingMarker, countUnresolvedGateAuthoredThreadsFromRawNodes, fingerprintFinding, resolvedGateThreadsOf } from "../../scripts/github/_gate-finding-surface.mjs";
-import { parseUpsertCheckpointVerdictCliArgs, renderGateReviewCommentBody, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
+import { buildFindingMarker, countUnresolvedGateAuthoredThreadsFromRawNodes, fingerprintFinding, resolvedGateThreadsOf } from "../../scripts/github/_gate-finding-surface.mts";
+import { parseUpsertCheckpointVerdictCliArgs, renderGateReviewCommentBody, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import { isRoundCapReachedCleanGrant } from "@dev-loops/core/loop/pr-gate-coordination";
 import { prBodySha256 } from "../../scripts/github/_gate-context-reader.mts";
-import { main as writeGateContextMain } from "../../scripts/github/write-gate-context.mjs";
+import { main as writeGateContextMain } from "../../scripts/github/write-gate-context.mts";
 import { evaluateToolchainAuthority, TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mjs";
 import { evaluateMergePreconditions } from "@dev-loops/core/loop/merge-approval";
 import { buildAdrTripwireField, buildSizeBudgetField, PR_CHECKPOINT, PR_CHECKPOINT_ACTION, shouldGuardCopilotReviewRequest, evaluatePrGateCoordination } from "@dev-loops/core/loop/pr-gate-coordination";
@@ -33,10 +33,10 @@ import { evaluateUiDesignerReviewScoping, DESIGNER_REVIEW_SATISFIED_OUTCOME } fr
 import { decideCapRound } from "../../packages/core/src/loop/review-round-cap.mts";
 import { forecastWlocs } from "../../scripts/loop/spec-lint.mjs";
 import { buildPlanFilePromotionMarker, buildPromotionPrBody } from "@dev-loops/core/loop/plan-file-promote-contract";
-import { pullReceiptPath, templateReceiptPath, workOrderDigest } from "../../scripts/github/_work-order-protocol.mjs";
+import { pullReceiptPath, templateReceiptPath, workOrderDigest } from "../../scripts/github/_work-order-protocol.mts";
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 import { specDigestFromBody } from "@dev-loops/core/loop/spec-authority";
-import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
+import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
 import { writeFixerDelivery } from "../_fixer-delivery.mjs";
 
 const scriptPath = path.resolve("scripts/loop/detect-pr-gate-coordination-state.mjs");
@@ -3716,7 +3716,7 @@ for (const [location, step] of [["main", "reply_missing"], ["linked", "reply_mis
     initGitFixture(tempDir);
     const linked = path.join(tempDir, "tmp/worktrees/dev-loops/pr-3001");
     execFileSync("git", ["worktree", "add", "-q", "-b", "pr-3001", linked], { cwd: tempDir, stdio: "ignore", env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined } });
-    const { buildLogPath } = await import("../../scripts/github/write-gate-findings-log.mjs");
+    const { buildLogPath } = await import("../../scripts/github/write-gate-findings-log.mts");
     const { normalizeFixerDispositionHandoff } = await import("@dev-loops/core/loop/fixer-disposition");
     const logPath = buildLogPath({ repo: REPO, pr: PR, gate: "fixer-disposition", headSha: HEAD_SHA, tmpRoot: "tmp" });
     const fullPath = path.join(location === "main" ? tempDir : linked, logPath);
@@ -3839,7 +3839,7 @@ for (const withMarker of [true, false]) test(`detect-pr-gate-coordination-state 
 
   try {
     initGitFixture(tempDir);
-    const { buildLogPath } = await import("../../scripts/github/write-gate-findings-log.mjs");
+    const { buildLogPath } = await import("../../scripts/github/write-gate-findings-log.mts");
     const { normalizeFixerDispositionHandoff } = await import("@dev-loops/core/loop/fixer-disposition");
     const fullPath = path.join(tempDir, buildLogPath({ repo: REPO, pr: PR, gate: "fixer-disposition", headSha: HEAD_SHA, tmpRoot: "tmp" }));
     await mkdir(path.dirname(fullPath), { recursive: true });
@@ -3893,7 +3893,7 @@ test("detect-pr-gate-coordination-state formats a legible reason (no raw null th
   const HEAD_SHA = "abc1122334";
 
   try {
-    const { buildLogPath } = await import("../../scripts/github/write-gate-findings-log.mjs");
+    const { buildLogPath } = await import("../../scripts/github/write-gate-findings-log.mts");
     const logPath = buildLogPath({ repo: REPO, pr: PR, gate: "fixer-disposition", headSha: HEAD_SHA, tmpRoot: "tmp" });
     const fullPath = path.join(tempDir, logPath);
     await mkdir(path.dirname(fullPath), { recursive: true });
@@ -3972,7 +3972,7 @@ test("detect-pr-gate-coordination-state fails closed (not silently absent) when 
   const HEAD_SHA = "abc9998887";
 
   try {
-    const { buildLogPath } = await import("../../scripts/github/write-gate-findings-log.mjs");
+    const { buildLogPath } = await import("../../scripts/github/write-gate-findings-log.mts");
     const logPath = buildLogPath({ repo: REPO, pr: PR, gate: "fixer-disposition", headSha: HEAD_SHA, tmpRoot: "tmp" });
     const fullPath = path.join(tempDir, logPath);
     // Simulate a genuinely unreadable checkpoint (EACCES/EIO-shaped, not

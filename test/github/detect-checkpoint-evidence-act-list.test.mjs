@@ -8,12 +8,12 @@ import { test } from "bun:test";
 
 import { shellQuote } from "@dev-loops/core/cli/primitives";
 
-import { buildFanoutEnforcement, buildPreMergeGateCheck, parseDetectCheckpointEvidenceCliArgs } from "../../scripts/github/detect-checkpoint-evidence.mjs";
-import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
+import { buildFanoutEnforcement, buildPreMergeGateCheck, parseDetectCheckpointEvidenceCliArgs } from "../../scripts/github/detect-checkpoint-evidence.mts";
+import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
 import { rejectedFingerprints } from "../../scripts/loop/_operator-focus.mjs";
-import { buildLogPath, writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
-import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
-import { quarantineGateFindingsLog } from "../../scripts/github/quarantine-gate-findings-log.mjs";
+import { buildLogPath, writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
+import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
+import { quarantineGateFindingsLog } from "../../scripts/github/quarantine-gate-findings-log.mts";
 import { initGitFixture, spawnSyncTrusted } from "../_helpers.mjs";
 
 // Merge's evidence probe refuses a current-head pre_approval_gate ledger whose
@@ -94,7 +94,7 @@ test("a decline-closed act item with no operator closure keeps the failure and n
   });
 });
 
-const CLI = fileURLToPath(new URL("../../scripts/github/detect-checkpoint-evidence.mjs", import.meta.url));
+const CLI = fileURLToPath(new URL("../../scripts/github/detect-checkpoint-evidence.mts", import.meta.url));
 const runCli = (args, cwd) => spawnSyncTrusted(process.execPath, [CLI, ...args], { cwd, encoding: "utf8", timeout: 30_000 });
 
 test("CLI: --operator-focus-file parses a path, refuses an empty one and is documented in --help", () => {

@@ -6,8 +6,8 @@ import { test } from "bun:test";
 
 import { composeReviewVerdict, listOpenActItems } from "@dev-loops/core/loop/gate-fanin";
 import { computeContentDigest, computeSpecDigest, specCriterionIds, validateSpecAuthorityVerdict } from "@dev-loops/core/loop/spec-authority";
-import { withoutCopilotBodyDecision } from "../../scripts/github/_copilot-body-disposition.mjs";
-import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
+import { withoutCopilotBodyDecision } from "../../scripts/github/_copilot-body-disposition.mts";
+import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
 
 // The durable ledger carries the judge pass's spec-authority finding_conflicts
 // reject, so the posted verdict and merge do not block on that finding.

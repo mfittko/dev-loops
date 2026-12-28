@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mjs";
+import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mts";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import process from "node:process";

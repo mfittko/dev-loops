@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { buildDispatchPointer, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
+import { buildDispatchPointer, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mts";
 import { decideAgentDispatch, isRootPullLineWithIndexEntry } from "../../packages/core/src/claude/hook-decisions.mjs";
 
 const ID = "j1790000000000-abcdef12";

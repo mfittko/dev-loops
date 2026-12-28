@@ -11,7 +11,7 @@ import path from "node:path";
 import { detectRepoSlug, parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mts";
-import { buildLogPath } from "../github/_gate-artifact-paths.mjs";
+import { buildLogPath } from "../github/_gate-artifact-paths.mts";
 import { resolveGateArtifactTmpRoot } from "./_repo-root-resolver.mjs";
 
 const USAGE = `Usage: dev-loops gate finding-classes [--repo <owner/name>] [--top <n>] [--tmp-root <path>] [--copilot-file <path>]

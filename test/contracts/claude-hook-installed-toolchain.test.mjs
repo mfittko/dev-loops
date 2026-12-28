@@ -5,7 +5,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { afterAll, beforeAll, test } from "bun:test";
 import { buildGhWireDist, initSizeBudgetFixtureRepo, runIdFreeEnv, runGitFixture } from "../_helpers.mjs";
-import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
+import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import { githubPreloadEnv } from "../_github-fake-preload.mjs";
 
 const source = path.resolve(import.meta.dirname, "../..");

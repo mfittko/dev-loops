@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 import { buildParseError, formatCliError, isCopilotLogin, isDirectCliRun, isGateMachineArtifactBody, normalizeTimestamp, parseJsonText } from "../_core-helpers.mts";
-import { resolveDraftGateAdjustedRoundCount as sharedDraftGateAdjustedRoundCount } from "../github/_gate-finding-surface.mjs";
-import { isCarriedHeadsRecordBody } from "../github/_carried-verdict.mjs";
+import { resolveDraftGateAdjustedRoundCount as sharedDraftGateAdjustedRoundCount } from "../github/_gate-finding-surface.mts";
+import { isCarriedHeadsRecordBody } from "../github/_carried-verdict.mts";
 import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { detectPostConvergenceSignificantChange } from "./_post-convergence-change.mjs";
 import { resolveCarriedConvergence, resolvePostConvergenceReviewSuppressed } from "./_copilot-convergence-carry.mjs";
 import { resolvePrConflicts } from "./resolve-pr-conflicts.mjs";
-import { parseCopilotBodyDispositionMarker, parseReviewBodyDispositionMarkers } from "../github/_copilot-body-disposition.mjs";
+import { parseCopilotBodyDispositionMarker, parseReviewBodyDispositionMarkers } from "../github/_copilot-body-disposition.mts";
 import { isTrustedRestComment, UNTRUSTED_CONVERSATION_COMMENT_REMEDY } from "@dev-loops/core/github/comment-trust";
 import { detectRepoSlug, parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { resolveRunId, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
@@ -15,7 +15,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { loadDevLoopConfigStrict, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveRefinement } from "@dev-loops/core/config";
 import { autoDetectSnapshot } from "./detect-copilot-loop-state.mjs";
-import { performCopilotReviewRequest } from "../github/request-copilot-review.mjs";
+import { performCopilotReviewRequest } from "../github/request-copilot-review.mts";
 import { detectInternalOnly as detectPrInternalOnly } from "./detect-internal-only-pr.mjs";
 import { applyConfirmedReviewRequest, classifyMergeability, interpretLoopState, NEXT_ACTIONS, reopenRoundCapCycle, STATE, summarizeLoopInterpretation, toSharedRequestStatus, TRANSITIONS } from "@dev-loops/core/loop/copilot-loop-state";
 import { PR_LIFECYCLE_STATE } from "@dev-loops/core/loop/pr-lifecycle";
@@ -33,7 +33,7 @@ import {
   DEFAULT_POLL_INTERVAL_MS,
   COPILOT_REVIEW_WAIT_TIMEOUT_MS,
 } from "@dev-loops/core/loop/policy-constants";
-import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mjs";
+import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mts";
 const VALID_WATCH_STATUSES = new Set(["changed", "timeout", "idle"]);
 const REMOVED_FLAGS = new Set([
   "--force-rerequest-review",
@@ -562,7 +562,7 @@ export async function runHandoff(options, { env = process.env, ghCommand = "gh",
     const route = read("./detect-pr-gate-coordination-state.mjs", [...target, ...(options.lightweight ? ["--lightweight"] : [])]);
     const gate = { run_draft_gate: "draft_gate", run_pre_approval_gate: "pre_approval_gate" }[route.nextAction];
     if (route.ok === true && gate) {
-      const { pr } = read("../github/view-pr.mjs", [...target, "--json", "headRefOid,baseRefName,labels"]);
+      const { pr } = read("../github/view-pr.mts", [...target, "--json", "headRefOid,baseRefName,labels"]);
       // A moved head goes through ordinary handoff and final runbook rechecks, never a stale refusal.
       if (pr.headRefOid === route.currentHeadSha) {
         const dispatch = read("./resolve-gate-dispatch.mjs", ["--gate", gate === "draft_gate" ? "draft" : "preApproval",

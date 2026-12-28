@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { executionIndexPath } from "../../scripts/github/_work-order-protocol.mjs";
+import { executionIndexPath } from "../../scripts/github/_work-order-protocol.mts";
 import { initGitFixture, runNode } from "../_helpers.mjs";
 
 // An explicit --tmp-root inside a LINKED worktree is refused: the fixer grant hook reads

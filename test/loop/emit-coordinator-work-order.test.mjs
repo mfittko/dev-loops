@@ -146,7 +146,7 @@ test("a pinned handoff read that changed after emission refuses the context pull
     const emitted = await runNodeHelper(path.resolve("scripts/loop/emit-coordinator-work-order.mjs"), ["--input", input, "--repo", "o/r", "--harness", "claude", "--entry", "queue", "--tmp-root", tmpRoot], { cwd: dir });
     assert.equal(emitted.code, 0, emitted.stderr);
     const out = JSON.parse(emitted.stdout);
-    const pull = () => runNodeHelper(path.resolve("scripts/github/pull-work-order.mjs"), [out.executionIdentity, "--tmp-root", tmpRoot], { cwd: dir });
+    const pull = () => runNodeHelper(path.resolve("scripts/github/pull-work-order.mts"), [out.executionIdentity, "--tmp-root", tmpRoot], { cwd: dir });
     const first = await pull();
     assert.equal(first.code, 0, first.stderr);
     assert.ok(first.stdout.includes("public-dev-loop-contract.md"), "the unchanged read prints in the context");
@@ -173,14 +173,14 @@ test("a pinned handoff read that changed after both pulls leaves the hand-back a
     const emitted = await runNodeHelper(path.resolve("scripts/loop/emit-coordinator-work-order.mjs"), ["--input", input, "--repo", "o/r", "--harness", "claude", "--entry", "queue", "--tmp-root", tmpRoot], { cwd: dir });
     assert.equal(emitted.code, 0, emitted.stderr);
     const out = JSON.parse(emitted.stdout);
-    const pull = (...role) => runNodeHelper(path.resolve("scripts/github/pull-work-order.mjs"), [...role, out.executionIdentity, "--tmp-root", tmpRoot], { cwd: dir });
+    const pull = (...role) => runNodeHelper(path.resolve("scripts/github/pull-work-order.mts"), [...role, out.executionIdentity, "--tmp-root", tmpRoot], { cwd: dir });
     assert.equal((await pull()).code, 0);
     assert.equal((await pull("--role", "coordinator")).code, 0);
     const plan = JSON.parse(await readFile(out.planPath, "utf8"));
     plan.workOrder.handoff.requiredReads[0].sha256 = "0".repeat(64);
     await writeFile(out.planPath, JSON.stringify(plan));
     await import("../../scripts/loop/emit-coordinator-work-order.mjs");
-    const { verifyExecutionReceipts } = await import("../../scripts/github/_work-order-protocol.mjs");
+    const { verifyExecutionReceipts } = await import("../../scripts/github/_work-order-protocol.mts");
     const check = await verifyExecutionReceipts({ execution: out.executionIdentity, cwd: dir, tmpRoots: [tmpRoot], receiptTmpRoot: tmpRoot, role: "coordinator" });
     assert.equal(check.ok, true, JSON.stringify(check));
   } finally {

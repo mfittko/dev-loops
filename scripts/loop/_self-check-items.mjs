@@ -1,8 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { CATEGORY_ANGLE_MAP, resolveBaseBranch, resolveGateAngleContract, resolveGateConfig } from "@dev-loops/core/config";
-import { WorkOrderRefusal } from "../github/_work-order-protocol.mjs";
+import { WorkOrderRefusal } from "../github/_work-order-protocol.mts";
 import { captureDiffFromBase } from "../lib/git-delta.mts";
-import { readSizeOutcome, resolveHeadAngles } from "../github/write-gate-context.mjs";
+import { readSizeOutcome, resolveHeadAngles } from "../github/write-gate-context.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 
 const CONTENT_TRIGGERS = {

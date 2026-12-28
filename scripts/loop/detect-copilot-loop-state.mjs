@@ -12,7 +12,7 @@ import {
   parseReviewThreads,
   summarizeCopilotReviews,
 } from "../_core-helpers.mts";
-import { fetchGithubReviewThreadsPayload } from "../github/capture-review-threads.mjs";
+import { fetchGithubReviewThreadsPayload } from "../github/capture-review-threads.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { loadDevLoopConfigStrict, resolveEffectiveCopilotRoundCap, resolveRefinement } from "@dev-loops/core/config";
 import {
@@ -25,13 +25,13 @@ import {
   normalizeHeadScopedCiContract,
   deriveLoopCiStatusFromRollup,
 } from "@dev-loops/core/loop/copilot-ci-status";
-import { observeHeadCiSignals } from "../github/observe-head-ci.mjs";
+import { observeHeadCiSignals } from "../github/observe-head-ci.mts";
 import { resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { resolveCopilotReviewRequestStatus } from "./_copilot-review-request-status.mjs";
 import { readRequestNotObservable } from "./_unobservable-review-request-record.mjs";
-import { resolveCurrentHeadBodyFeedback } from "../github/_copilot-body-disposition.mjs";
+import { resolveCurrentHeadBodyFeedback } from "../github/_copilot-body-disposition.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
-import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mjs";
+import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mts";
 const USAGE = `Usage:
   detect-copilot-loop-state.mjs --repo <owner/name> --pr <number>
   detect-copilot-loop-state.mjs --input <path>

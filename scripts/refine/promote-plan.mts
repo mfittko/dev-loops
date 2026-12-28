@@ -22,7 +22,7 @@ import {
 } from "@dev-loops/core/loop/plan-file-promote-contract";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, matchJqOutputToken } from "../lib/jq-output.mts";
 
-const CREATE_PR_PATH = fileURLToPath(new URL("../github/create-pr.mjs", import.meta.url));
+const CREATE_PR_PATH = fileURLToPath(new URL("../github/create-pr.mts", import.meta.url));
 
 const USAGE = `Usage:
   promote-plan.mjs --plan-file <path> [--base <branch>] [--branch <name>] [--json]

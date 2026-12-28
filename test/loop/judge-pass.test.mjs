@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, utimes, write
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { readSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
+import { readSealed } from "../../scripts/github/_gate-artifact-seal.mts";
 
 import {
   judgePassCli as judgePassCliRaw,
@@ -15,24 +15,24 @@ import {
   validateCliArgs,
 } from "../../scripts/loop/judge-pass.mjs";
 import { trustCommentFixtures, useGhBridge } from "../_helpers.mjs";
-import { buildDeferredFindingsComment, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
-import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
+import { buildDeferredFindingsComment, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
+import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath } from "../../scripts/github/_gate-artifact-paths.mts";
+import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
 import { hasReopenLine, rejectClosingRefRemoval, sliceLinkageIssues } from "../../scripts/loop/_slice-linkage.mjs";
-import { resolveDraftRoundCap } from "../../scripts/github/write-gate-context.mjs";
+import { resolveDraftRoundCap } from "../../scripts/github/write-gate-context.mts";
 import { dedupeActListByCluster } from "@dev-loops/core/loop/finding-cluster";
 import { shellQuote } from "../../scripts/_cli-primitives.mts";
 import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mjs";
-import { executionIndexPath, pullWorkOrder, templateReceiptPath } from "../../scripts/github/_work-order-protocol.mjs";
+import { executionIndexPath, pullWorkOrder, templateReceiptPath } from "../../scripts/github/_work-order-protocol.mts";
 import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mjs";
-import { copilotBodyJudgePath, withPinnedCopilotBodyCluster } from "../../scripts/github/_copilot-body-disposition.mjs";
+import { copilotBodyJudgePath, withPinnedCopilotBodyCluster } from "../../scripts/github/_copilot-body-disposition.mts";
 import { createHash } from "node:crypto";
 import { writeJson } from "@dev-loops/core/loop/phase-files";
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 import { consolidateGateFanin } from "../../scripts/loop/consolidate-fanin.mjs";
-import { buildGateReviewsDir } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { dispatchPromptLayoutRecordPath } from "../../scripts/github/record-dispatch-prompt-layout.mjs";
-import { pullReceiptPath } from "../../scripts/github/_work-order-protocol.mjs";
+import { buildGateReviewsDir } from "../../scripts/github/_gate-artifact-paths.mts";
+import { dispatchPromptLayoutRecordPath } from "../../scripts/github/record-dispatch-prompt-layout.mts";
+import { pullReceiptPath } from "../../scripts/github/_work-order-protocol.mts";
 import { deliveredJudgePassCli as judgePassCli, deliverJudge, seedJudgeSources, writeVerdictAfterPull } from "./_judge-delivery-fixture.mjs";
 
 const HEAD = "0123456789abcdef".padEnd(40, "0");

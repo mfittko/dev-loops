@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mjs";
+import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mts";
 import { parseInspectRunViewerCliArgs, USAGE } from "./inspect-run-viewer/cli.mjs";
 import {
   formatInspectRunViewerUrl,

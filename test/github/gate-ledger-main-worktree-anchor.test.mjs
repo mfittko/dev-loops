@@ -5,8 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { buildFanoutEnforcement, buildPreMergeGateCheck } from "../../scripts/github/detect-checkpoint-evidence.mjs";
-import { buildLogPath, writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
+import { buildFanoutEnforcement, buildPreMergeGateCheck } from "../../scripts/github/detect-checkpoint-evidence.mts";
+import { buildLogPath, writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
 import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveMainWorktreeRoot } from "../../scripts/loop/_repo-root-resolver.mjs";
 import { initGitFixture, seedFaninProvenance } from "../_helpers.mjs";
 
@@ -213,7 +213,7 @@ test("reader-side (load-bearing): emit-fanout-dispatch's re-gate guard fires off
   // this test pass exit 0 (no refusal) — so it fails closed on that regression.
   const { base, main, linked } = await makeRepoWithWorktrees();
   try {
-    const emitCli = path.resolve("scripts/github/emit-fanout-dispatch.mjs");
+    const emitCli = path.resolve("scripts/github/emit-fanout-dispatch.mts");
     const repo = "owner/repo";
     const pr = "42";
     const gate = "pre_approval_gate";

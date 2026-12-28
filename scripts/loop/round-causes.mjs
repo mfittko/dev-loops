@@ -8,10 +8,10 @@ import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mts";
 import { isBaseOnlyMergeSince, runGitCommand } from "../lib/git-delta.mts";
-import { ROUND_CAUSES, deriveRoundCause, findSameHeadRerun } from "../github/_round-cause.mjs";
-import { GATE_NAMES } from "../github/_gate-names.mjs";
-import { buildLogPath } from "../github/_gate-artifact-paths.mjs";
-import { OUT_OF_BAND_WRITE } from "../github/_gate-artifact-seal.mjs";
+import { ROUND_CAUSES, deriveRoundCause, findSameHeadRerun } from "../github/_round-cause.mts";
+import { GATE_NAMES } from "../github/_gate-names.mts";
+import { buildLogPath } from "../github/_gate-artifact-paths.mts";
+import { OUT_OF_BAND_WRITE } from "../github/_gate-artifact-seal.mts";
 import { readClosedPriorRoundLogs } from "../github/_gate-rounds.mts";
 import { listWorktreeEntries, resolveGateArtifactTmpRoot, resolveRepoRoot } from "./_repo-root-resolver.mjs";
 

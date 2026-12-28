@@ -23,9 +23,9 @@ const makeGhMock = (entries, options) => makeGhMockRaw(trustGhEntries(entries), 
 import {
   parseReconcileDraftGateCliArgs,
   reconcileDraftGate,
-} from "../../scripts/github/reconcile-draft-gate.mjs";
+} from "../../scripts/github/reconcile-draft-gate.mts";
 
-const scriptPath = path.resolve("scripts/github/reconcile-draft-gate.mjs");
+const scriptPath = path.resolve("scripts/github/reconcile-draft-gate.mts");
 
 const GH_RUNNER = Symbol("reconcile-draft-gate-gh-runner");
 const ghCallsByRoot = new Map();

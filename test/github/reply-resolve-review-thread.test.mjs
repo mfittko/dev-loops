@@ -6,9 +6,9 @@ import { execFileSync } from "node:child_process";
 import { afterAll, test } from "bun:test";
 import { initGitFixture, runNode as runNodeHelper, writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
 import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mjs";
-import { hasCommitShaReference } from "../../scripts/github/reply-resolve-review-thread.mjs";
+import { hasCommitShaReference } from "../../scripts/github/reply-resolve-review-thread.mts";
 
-const scriptPath = path.resolve("scripts/github/reply-resolve-review-thread.mjs");
+const scriptPath = path.resolve("scripts/github/reply-resolve-review-thread.mts");
 
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
 

@@ -6,13 +6,13 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
-import { DISPATCH_POINTER_MAX_BYTES, TEMPLATE_WORKER_RULES, buildDispatchPointer, executionIndexPath, filterTemplateSections, pullReceiptPath, pullWorkOrder, verifyPullReceipt, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
-import { copilotBodyJudgePath } from "../../scripts/github/_copilot-body-disposition.mjs";
-import { buildGateContextPath, buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { DISPATCH_POINTER_MAX_BYTES, TEMPLATE_WORKER_RULES, buildDispatchPointer, executionIndexPath, filterTemplateSections, pullReceiptPath, pullWorkOrder, verifyPullReceipt, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mts";
+import { copilotBodyJudgePath } from "../../scripts/github/_copilot-body-disposition.mts";
+import { buildGateContextPath, buildLogPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import { renderPrBodyRead } from "../../scripts/github/_gate-context-reader.mts";
 import { setCommentTrustConfig } from "../../packages/core/src/github/comment-trust.mts";
 import { emitJudgeWorkOrder, main, renderWorkOrder } from "../../scripts/loop/emit-judge-work-order.mjs";
-import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
+import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
 import { ensureTrustConfigCheckout, initGitFixture, withTempDir, writeGhStub } from "../_helpers.mjs";
 import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mjs";
 import { bindEvidenceToPrBody, deliverJudge, seedJudgeSources, writeVerdictAfterPull } from "./_judge-delivery-fixture.mjs";
@@ -280,8 +280,8 @@ test("J2: every dispatch is the fixed compact pointer under the shared cap, reus
     // Initial, resumed and replacement dispatches pull the same unit through the same path.
     const args = plan.dispatchPrompt.match(/`dev-loops-run --repo-root \S+ scripts\/github\/pull-work-order\.mjs ([^`]+)`/)[1];
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      ensureTrustConfigCheckout(root, path.resolve("scripts/github/pull-work-order.mjs"));
-      const result = spawnSync("sh", ["-c", `node ${path.resolve("scripts/github/pull-work-order.mjs")} ${args}`], { cwd: root, encoding: "utf8" });
+      ensureTrustConfigCheckout(root, path.resolve("scripts/github/pull-work-order.mts"));
+      const result = spawnSync("sh", ["-c", `node ${path.resolve("scripts/github/pull-work-order.mts")} ${args}`], { cwd: root, encoding: "utf8" });
       assert.equal(result.stdout, await readFile(plan.promptPath, "utf8"), result.stderr);
     }
   });

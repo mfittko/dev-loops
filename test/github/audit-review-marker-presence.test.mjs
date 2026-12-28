@@ -8,9 +8,9 @@ import { runNode as runNodeHelper, withTempDir, writeGhStub as writeGhStubHelper
 import {
   auditReviewMarkerPresence,
   parseAuditReviewMarkerPresenceCliArgs,
-} from "../../scripts/github/audit-review-marker-presence.mjs";
+} from "../../scripts/github/audit-review-marker-presence.mts";
 
-const scriptPath = path.resolve("scripts/github/audit-review-marker-presence.mjs");
+const scriptPath = path.resolve("scripts/github/audit-review-marker-presence.mts");
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
 const writeGhStub = (tempDir, entries) => writeGhStubHelper(tempDir, entries);
 

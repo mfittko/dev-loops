@@ -37,7 +37,7 @@ const RELEASE_ENTRIES = [
 // verify-release-approval spawns this child by path before every gh call, so its static closure must stay node:-pure too.
 RELEASE_ENTRIES.push(path.join(REPO_ROOT, "packages", "gh-wire", "src", "gh-throttle-slot.ts"));
 // gate-evidence.yml runs this script from the `trusted/` checkout, where nothing is installed.
-RELEASE_ENTRIES.push(path.join(REPO_ROOT, "scripts", "github", "report-head-declared-keys.mjs"));
+RELEASE_ENTRIES.push(path.join(REPO_ROOT, "scripts", "github", "report-head-declared-keys.mts"));
 
 // Static `import ... from`, side-effect `import "x"`, and `export ... from`
 // specifiers — the imports that execute at module load. The match is anchored

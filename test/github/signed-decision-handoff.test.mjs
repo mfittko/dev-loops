@@ -8,7 +8,7 @@ import {
   buildDecisionHandoff,
   parseDecisionWatch,
   watchSignedDecision,
-} from "../../scripts/github/_signed-decision-handoff.mjs";
+} from "../../scripts/github/_signed-decision-handoff.mts";
 import { parseWatchCycleCliArgs, runWatchCycle } from "../../scripts/loop/run-watch-cycle.mjs";
 
 const repo = "example/project";

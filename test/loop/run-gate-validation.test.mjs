@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
-import { buildValidationResultsPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { buildValidationResultsPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import {
   parseRunGateValidationCliArgs,
   readPackageScripts,
@@ -322,7 +322,7 @@ test("a suite name containing ':' writes its log under a '-'-mapped filename (Wi
       "utf8",
     );
     await mkdir(path.join(repoRoot, "scripts", "claude"));
-    await writeFile(path.join(repoRoot, "scripts", "claude", "generate-claude-assets.mjs"), "console.log('colon-ran')");
+    await writeFile(path.join(repoRoot, "scripts", "claude", "generate-claude-assets.mts"), "console.log('colon-ran')");
     const { code, stdout, stderr } = await runNode(SCRIPT, [
       "--repo", "owner/repo", "--pr", "10", "--gate", "draft_gate", "--head-sha", headSha,
       "--suite", "assets:check",

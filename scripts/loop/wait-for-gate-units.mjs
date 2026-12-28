@@ -20,12 +20,12 @@ import { rethrowParseArgsError } from "@dev-loops/core/cli/primitives";
 import { WAIT_CAP_MS, capWait, pendingFields, resolveTimeoutMs, scriptCommand } from "../lib/timeout-flag.mts";
 import { isDirectCliRun } from "../_core-helpers.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mts";
-import { resultCarriesExecutionStamp, verifyPullReceipt, verifyPulledResult } from "../github/_work-order-protocol.mjs";
-import { CHECKPOINT_SENTINEL_PREFIX } from "../github/verify-fresh-review-context.mjs";
+import { resultCarriesExecutionStamp, verifyPullReceipt, verifyPulledResult } from "../github/_work-order-protocol.mts";
+import { CHECKPOINT_SENTINEL_PREFIX } from "../github/verify-fresh-review-context.mts";
 import { ANY_SCOPE, findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement";
 import { resolveGateArtifactTmpRoot } from "./_repo-root-resolver.mjs";
 import { ensureAsyncRunnerOwnership } from "./_pr-runner-coordination.mjs";
-import { WATCH_HEARTBEAT_MS } from "../github/_watch-heartbeat.mjs";
+import { WATCH_HEARTBEAT_MS } from "../github/_watch-heartbeat.mts";
 
 export const DEFAULT_TIMEOUT_MS = 540000;
 export const MAX_TIMEOUT_MS = 570000;

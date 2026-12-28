@@ -9,7 +9,7 @@ import path from "node:path";
 import {
   buildApprovalQuestion, buildGrantQuestion, buildHookDiffQuestion, classifyHookDiffOutcome, extractYesHookDiff, parseHookDiffQuestion, readHookDiffGrant, writeApprovalRecord,
 } from "@dev-loops/core/github/ask-merge-approval";
-import { OPERATOR_PATH_CONTROL_RECOVERY, OPERATOR_PATH_EVALUATION_RECOVERY, resolveOperatorPathRefusal, writeProposalDiffFile } from "../../scripts/github/_operator-path-commits.mjs";
+import { OPERATOR_PATH_CONTROL_RECOVERY, OPERATOR_PATH_EVALUATION_RECOVERY, resolveOperatorPathRefusal, writeProposalDiffFile } from "../../scripts/github/_operator-path-commits.mts";
 
 const HOOK = ".claude/hooks/a.mjs";
 const WRAPPER = "scripts/github/merge-pr.mjs";

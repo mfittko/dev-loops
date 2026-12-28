@@ -13,7 +13,7 @@ import { buildRedesignSpike, designSpikeFiles, parseJudgeOutput, parseRunCosts, 
 import { parseTesterReport } from "@dev-loops/core/loop/usability-report";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parsePositiveInteger, runChild } from "../_cli-primitives.mts";
-import { editIssue } from "../github/edit-issue.mjs";
+import { editIssue } from "../github/edit-issue.mts";
 import { JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mts";
 import { main as scaffoldSpikeFile } from "../refine/scaffold-spike-file.mts";
 import { validateSpikeExplorationSections, validateSpikeFile } from "../refine/validate-spike-file.mts";

@@ -7,7 +7,7 @@ import {
   ownersForPaths,
   loginFromCommitEmail,
   resolveHandoffCandidates,
-} from "../../scripts/github/resolve-handoff-candidates.mjs";
+} from "../../scripts/github/resolve-handoff-candidates.mts";
 
 // A fake injected run() that dispatches on command + args.
 function fakeRun(handlers) {

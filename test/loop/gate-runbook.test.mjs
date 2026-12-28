@@ -8,8 +8,8 @@ import { fileURLToPath } from "node:url";
 
 import { resolveScriptPath, SUBCOMMAND_ROUTES } from "../../scripts/lib/command-routes.mts";
 import { CONTRACT_FILE, CONTRACT_PINS, GATE_DOCS } from "../../scripts/loop/gate-runbook.mjs";
-import { buildSourceTemplate, ruleIdsIn as runbookRuleIds } from "../../scripts/github/_role-template.mjs";
-import { filterTemplateSections } from "../../scripts/github/_work-order-protocol.mjs";
+import { buildSourceTemplate, ruleIdsIn as runbookRuleIds } from "../../scripts/github/_role-template.mts";
+import { filterTemplateSections } from "../../scripts/github/_work-order-protocol.mts";
 import { decideAgentDispatch } from "../../packages/core/src/claude/hook-decisions.mjs";
 import { shellWriteTargets } from "../../packages/core/src/loop/bash-command-classify.mjs";
 import { ensureTrustConfigCheckout, initGitFixture } from "../_helpers.mjs";

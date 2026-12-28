@@ -16,7 +16,7 @@ import { resolveAngleCarryForward, resolveConvergenceCarryForward } from "@dev-l
 import { computeSizeBudget } from "../../scripts/loop/check-size-budget.mjs";
 import { isNotableChange } from "../../scripts/docs/validate-changelog-completeness.mts";
 import { isTrivialDocumentationOnlyPath } from "../../scripts/loop/_post-convergence-change.mjs";
-import { unitBudgetBasis } from "../../scripts/github/emit-fanout-dispatch.mjs";
+import { unitBudgetBasis } from "../../scripts/github/emit-fanout-dispatch.mts";
 
 // One `classify` fixture in a temporary directory drives every consumer entry
 // point, so a consumer that forgets to pass the rules disagrees here.

@@ -7,7 +7,7 @@ import { parseArgs } from "node:util";
 import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mts";
-import { OUT_OF_BAND_WRITE } from "../github/_gate-artifact-seal.mjs";
+import { OUT_OF_BAND_WRITE } from "../github/_gate-artifact-seal.mts";
 import { readClosedPriorRoundLogs } from "../github/_gate-rounds.mts";
 import { resolveGateArtifactTmpRoot } from "./_repo-root-resolver.mjs";
 

@@ -2,7 +2,7 @@
 // (RFC issue #1438, decision #0041), tracked by issue #1443.
 //
 // Deterministic, path-triggered, fail-closed criterion modeled on the UI e2e
-// scoping check (./ui-e2e-scoping.mjs, issue #976): a PR that adds or modifies
+// scoping check (./ui-e2e-scoping.mts, issue #976): a PR that adds or modifies
 // a *rendered* HTML artifact (docs/articles/*.html or docs/presentations/*.html)
 // MUST carry recorded designer/vision review evidence for every touched
 // rendered artifact, and each recorded outcome MUST be the loop's satisfied

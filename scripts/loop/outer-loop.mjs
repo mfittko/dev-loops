@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mjs";
+import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mts";
 import { mkdir, writeFile } from "node:fs/promises";
 import { parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mts";
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";

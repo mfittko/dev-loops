@@ -8,13 +8,13 @@ import { cp, mkdir, readFile, readdir, realpath, rename, rm, stat, symlink, utim
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { test } from "bun:test";
-import { DISPATCH_POINTER_MAX_BYTES, WORK_ORDER_ROLES, WorkOrderRefusal, buildDispatchPointer, codeTreeSkewNote, executionIndexPath, materializationHash, pullReceiptPath, pullWorkOrder, registerWorkOrderRole, templateReceiptPath, verifyPullReceipt, verifyPulledResult, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
+import { DISPATCH_POINTER_MAX_BYTES, WORK_ORDER_ROLES, WorkOrderRefusal, buildDispatchPointer, codeTreeSkewNote, executionIndexPath, materializationHash, pullReceiptPath, pullWorkOrder, registerWorkOrderRole, templateReceiptPath, verifyPullReceipt, verifyPulledResult, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mts";
 import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mjs";
 import { seedJudgeSources } from "../loop/_judge-delivery-fixture.mjs";
 import { ensureOriginHead, ensureTrustConfigCheckout, withTempDir, writeGhStub } from "../_helpers.mjs";
-import { findRetirementAfter, main as pullMain, pullDelegationTarget, shouldRetryFixerPullLocally } from "../../scripts/github/pull-work-order.mjs";
+import { findRetirementAfter, main as pullMain, pullDelegationTarget, shouldRetryFixerPullLocally } from "../../scripts/github/pull-work-order.mts";
 import { shellQuote } from "../../scripts/lib/checkout-delegation-refusal.mts";
-import { buildGateEmitPlanPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { buildGateEmitPlanPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import { decideFixerWriteGuard } from "../../packages/core/src/claude/hook-decisions.mjs";
 import { TOOLCHAIN_ROOT, resolveGateArtifactTmpRoot, resolveMainWorktreeRoot } from "../../scripts/loop/_repo-root-resolver.mjs";
 
@@ -453,12 +453,12 @@ test("a digest mismatch across two code trees names both roots, both versions an
         const body = refusal(result);
         assert.equal(body.refusal, "semantic_identity_mismatch");
         assert.match(body.error, /no longer reproduces workOrderDigest/);
-        for (const part of [emitter, "dev-loops 9.9.9", TOOLCHAIN_ROOT, `dev-loops ${pullerVersion}`, `DEV_LOOPS_PULL_DELEGATED=1 node ${shellQuote(path.join(emitter, "scripts/github/pull-work-order.mjs"))} ${unit.executionIdentity}`]) assert.ok(body.error.includes(part), part);
+        for (const part of [emitter, "dev-loops 9.9.9", TOOLCHAIN_ROOT, `dev-loops ${pullerVersion}`, `DEV_LOOPS_PULL_DELEGATED=1 node ${shellQuote(path.join(emitter, "scripts/github/pull-work-order.mts"))} ${unit.executionIdentity}`]) assert.ok(body.error.includes(part), part);
       }
       // A caller-supplied --tmp-root rides the rerun command as an absolute, quoted path.
       const tmpRoot = path.join(root, "tmp");
       const scoped = refusal(run("pull-work-order.mjs", [unit.executionIdentity, "--tmp-root", tmpRoot], root));
-      assert.ok(scoped.error.includes(`node ${shellQuote(path.join(emitter, "scripts/github/pull-work-order.mjs"))} ${unit.executionIdentity} --tmp-root ${shellQuote(tmpRoot)}`), scoped.error);
+      assert.ok(scoped.error.includes(`node ${shellQuote(path.join(emitter, "scripts/github/pull-work-order.mts"))} ${unit.executionIdentity} --tmp-root ${shellQuote(tmpRoot)}`), scoped.error);
     });
   });
 });
@@ -473,7 +473,7 @@ test("codeTreeSkewNote quotes the emitter root, says the identity code may diffe
     await writeFile(executionIndexPath(bad, execution), "{not json", "utf8");
     await writeExecutionIndex(good, { executionIdentity: execution, workOrderRef: "review:o/r#7:x", workOrderDigest: "sha256:0", emitterRoot: emitter });
     const note = await codeTreeSkewNote({ execution, tmpRoots: [bad, good], script: "scripts/github/pull-work-order.mjs", args: execution, env: "E=1 " });
-    assert.ok(note.includes(`E=1 node ${shellQuote(path.join(emitter, "scripts/github/pull-work-order.mjs"))} ${execution}`), note);
+    assert.ok(note.includes(`E=1 node ${shellQuote(path.join(emitter, "scripts/github/pull-work-order.mts"))} ${execution}`), note);
     // An emitter that holds the script as `.mts` only: the printed command names that file.
     await mkdir(path.join(emitter, "scripts/github"), { recursive: true });
     await writeFile(path.join(emitter, "scripts/github/probe.mts"), "", "utf8");
@@ -481,7 +481,7 @@ test("codeTreeSkewNote quotes the emitter root, says the identity code may diffe
     assert.ok(sourceNote.includes(shellQuote(path.join(emitter, "scripts/github/probe.mts"))), sourceNote);
     // The printed command runs as written from a separate consumer cwd and keeps that cwd (#2662 review).
     await mkdir(path.join(emitter, "scripts/github"), { recursive: true });
-    await writeFile(path.join(emitter, "scripts/github/pull-work-order.mjs"), "console.log(JSON.stringify({ cwd: process.cwd(), args: process.argv.slice(2), env: process.env.E }));\n", "utf8");
+    await writeFile(path.join(emitter, "scripts/github/pull-work-order.mts"), "console.log(JSON.stringify({ cwd: process.cwd(), args: process.argv.slice(2), env: process.env.E }));\n", "utf8");
     const consumer = path.join(root, "consumer");
     await mkdir(consumer);
     const printed = note.match(/`(E=1 node [^`]+)`/)[1];
@@ -663,7 +663,7 @@ test("historical judge pull delegates to the index-owning new renderer and its p
     try {
       const previous = await emit(old);
       receipts.push(previous);
-      const oldPull = spawnSync("node", [path.join(old, "scripts/github/pull-work-order.mjs"), previous.executionIdentity], { cwd: old, encoding: "utf8" });
+      const oldPull = spawnSync("node", [path.join(old, "scripts/github/pull-work-order.mts"), previous.executionIdentity], { cwd: old, encoding: "utf8" });
       assert.equal(oldPull.status, 0, oldPull.stdout + oldPull.stderr);
       assert.ok(existsSync(formerReceipt(previous)), "the cleanup names the old puller's receipt");
       assert.equal(oldPull.stdout.includes("## Codex after-pull setup"), false, "real historical renderer is served");
@@ -674,7 +674,7 @@ test("historical judge pull delegates to the index-owning new renderer and its p
         assert.equal(contract.digest, createHash("sha256").update(await readFile(path.join(current, contract.path))).digest("hex"));
       }
       const coverage = path.join(base, "coverage");
-      const pulled = spawnSync("node", [path.join(old, "scripts/github/pull-work-order.mjs"), plan.executionIdentity], { cwd: old, encoding: "utf8", env: { ...process.env, NODE_V8_COVERAGE: coverage } });
+      const pulled = spawnSync("node", [path.join(old, "scripts/github/pull-work-order.mts"), plan.executionIdentity], { cwd: old, encoding: "utf8", env: { ...process.env, NODE_V8_COVERAGE: coverage } });
       assert.equal(pulled.status, 0, pulled.stdout + pulled.stderr);
       assert.equal(pulled.stdout, await readFile(plan.promptPath, "utf8"));
       assert.deepEqual(plan.workOrder.roleTemplate.keys, ["harness:codex"], "the Codex setup section moved into the template");
@@ -682,13 +682,13 @@ test("historical judge pull delegates to the index-owning new renderer and its p
       const evidence = plan.workOrder.requiredReads.find((read) => read.kind === "evidence");
       assert.ok((await readFile(evidence.path, "utf8")).includes(`worktree: ${current}\n`));
       const loaded = (await Promise.all((await readdir(coverage)).map(async (file) => JSON.parse(await readFile(path.join(coverage, file), "utf8")).result.map((entry) => entry.url)))).flat();
-      for (const file of [path.join(old, "scripts/github/pull-work-order.mjs"), path.join(current, "scripts/github/pull-work-order.mjs"), path.join(current, "scripts/loop/emit-judge-work-order.mjs")]) assert.ok(loaded.includes(pathToFileURL(file).href), file);
+      for (const file of [path.join(old, "scripts/github/pull-work-order.mts"), path.join(current, "scripts/github/pull-work-order.mts"), path.join(current, "scripts/loop/emit-judge-work-order.mjs")]) assert.ok(loaded.includes(pathToFileURL(file).href), file);
       // The historical puller predates the template forms: the current puller serves the bound template pull.
-      const templatePulled = spawnSync("node", [path.join(current, "scripts/github/pull-work-order.mjs"), "--role", "judge", plan.executionIdentity], { cwd: current, encoding: "utf8" });
+      const templatePulled = spawnSync("node", [path.join(current, "scripts/github/pull-work-order.mts"), "--role", "judge", plan.executionIdentity], { cwd: current, encoding: "utf8" });
       assert.equal(templatePulled.status, 0, templatePulled.stdout + templatePulled.stderr);
       assert.equal((await verifyPullReceipt({ receiptTmpRoot: path.join(resolveMainWorktreeRoot(checkout), "tmp"), role: "judge", ...plan })).ok, true);
       await writeFile(plan.promptPath, `${pulled.stdout}\nForged setup\n`);
-      const tampered = spawnSync("node", [path.join(old, "scripts/github/pull-work-order.mjs"), plan.executionIdentity], { cwd: old, encoding: "utf8" });
+      const tampered = spawnSync("node", [path.join(old, "scripts/github/pull-work-order.mts"), plan.executionIdentity], { cwd: old, encoding: "utf8" });
       assert.equal(refusal(tampered).refusal, "local_materialization_integrity_failure");
     } finally {
       for (const plan of receipts) {
@@ -745,7 +745,7 @@ test("pullDelegationTarget: no delegation for the own checkout, a non-dev-loops 
     await seedDelegateCheckout(c);
     assert.equal(pullDelegationTarget(DELEGATE_ID, tmp(c), { env: {} }), null);
     // A checkout that holds the pull script as `.mts` only still serves the pull.
-    await rename(path.join(a, "scripts/github/pull-work-order.mjs"), path.join(a, "scripts/github/pull-work-order.mts"));
+    await rename(path.join(a, "scripts/github/pull-work-order.mts"), path.join(a, "scripts/github/pull-work-order.mts"));
     assert.equal(pullDelegationTarget(DELEGATE_ID, tmp(a), { env: {} }), a);
   }))));
 });
@@ -772,7 +772,7 @@ test("self-hosting pull: a relative --tmp-root delegates as the absolute path, s
   await withDir(async (base) => withRealLinkedWorktree(base, "linked", async (linked) => {
     await seedDelegateCheckout(linked);
     // This stub succeeds only when the forwarded --tmp-root resolves, under its own cwd, to a real tmp root.
-    await writeFile(path.join(linked, "scripts/github/pull-work-order.mjs"), `import { existsSync } from "node:fs";\nconst tmpRoot = process.argv[process.argv.indexOf("--tmp-root") + 1];\nconsole.log(tmpRoot);\nprocess.exit(existsSync(tmpRoot + "/work-order-executions") ? 0 : 9);\n`, "utf8");
+    await writeFile(path.join(linked, "scripts/github/pull-work-order.mts"), `import { existsSync } from "node:fs";\nconst tmpRoot = process.argv[process.argv.indexOf("--tmp-root") + 1];\nconsole.log(tmpRoot);\nprocess.exit(existsSync(tmpRoot + "/work-order-executions") ? 0 : 9);\n`, "utf8");
     for (const rel of ["linked/tmp", "linked/tmp/"]) {
       const r = run("pull-work-order.mjs", [DELEGATE_ID, "--tmp-root", rel], base);
       assert.equal(r.status, 0, `${rel}: ${r.stdout}${r.stderr}`);
@@ -930,7 +930,7 @@ test("self-hosting fixer pull: a delegated skew refusal falls through to the loc
     await withRealLinkedWorktree(base, "linked", async (linked) => {
       await seedDelegateCheckout(linked);
       await writeExecutionIndex(path.join(linked, "tmp"), { executionIdentity: FIXER_ID, workOrderRef: `fixer:o/r#7:${HEAD}:${FIXER_ID}`, workOrderDigest: `sha256:${"0".repeat(64)}` });
-      const stub = path.join(linked, "scripts/github/pull-work-order.mjs");
+      const stub = path.join(linked, "scripts/github/pull-work-order.mts");
       const skew = { ok: false, refusal: "local_materialization_integrity_failure", error: "STUB_SKEW" };
       await writeFile(stub, `console.log(${JSON.stringify(JSON.stringify(skew))});\nprocess.exit(1);\n`, "utf8");
       const retried = pullShort(FIXER_ID, main);
@@ -966,7 +966,7 @@ test("self-hosting fixer pull: a successful delegated pull returns the worktree 
     git(["worktree", "add", "-q", "--no-checkout", "-b", branch, linked]);
     try {
       await seedDelegateCheckout(linked);
-      await writeFile(path.join(linked, "scripts/github/pull-work-order.mjs"), `console.log("WORKTREE TEXT");\nprocess.exit(0);\n`, "utf8");
+      await writeFile(path.join(linked, "scripts/github/pull-work-order.mts"), `console.log("WORKTREE TEXT");\nprocess.exit(0);\n`, "utf8");
       const workOrder = { mutationAuthority: { branch, allowedPaths: ["."] } };
       await writeExecutionIndex(mainTmp, { executionIdentity: id, workOrderRef, workOrderDigest: workOrderDigest(workOrder) });
       await mkdir(planDir, { recursive: true });

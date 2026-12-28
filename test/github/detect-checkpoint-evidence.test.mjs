@@ -33,7 +33,7 @@ import {
   summarizeGateReviewCommentMarkers,
   summarizeGateReviewComments,
 } from "../../scripts/_core-helpers.mts";
-import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
+import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import {
   parseDetectCheckpointEvidenceCliArgs,
   buildPreMergeGateCheck,
@@ -44,7 +44,7 @@ import {
   coerceUnresolvedThreadCount,
   EVIDENCE_STATE,
   readHeadDevloopsSource,
-} from "../../scripts/github/detect-checkpoint-evidence.mjs";
+} from "../../scripts/github/detect-checkpoint-evidence.mts";
 import { evaluatePrGateCoordination } from "@dev-loops/core/loop/pr-gate-coordination";
 import { STATE, DISPOSITION } from "@dev-loops/core/loop/copilot-loop-state";
 import { claimRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mjs";
@@ -52,10 +52,10 @@ import { execFileSync } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { consolidateGateFanin } from "../../scripts/loop/consolidate-fanin.mjs";
-import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
-import { buildGateReviewsDir } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
+import { buildGateReviewsDir } from "../../scripts/github/_gate-artifact-paths.mts";
 
-const scriptPath = path.resolve("scripts/github/detect-checkpoint-evidence.mjs");
+const scriptPath = path.resolve("scripts/github/detect-checkpoint-evidence.mts");
 
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, {
   ...options,
@@ -5010,7 +5010,7 @@ test("buildFanoutEnforcement + buildPreMergeGateCheck PASSES on an auto-chunked 
 // ~line 924) — both are exercised by buildFanoutEnforcement +
 // buildPreMergeGateCheck here.
 test("buildFanoutEnforcement + buildPreMergeGateCheck PASSES a ledger built from the REAL emitter's expandDispatchUnits output for an auto-chunk bundle (issue 2180 / ADR 0048)", async () => {
-  const { expandDispatchUnits } = await import("../../scripts/github/_dispatch-units.mjs");
+  const { expandDispatchUnits } = await import("../../scripts/github/_dispatch-units.mts");
   const { resolveFanoutGroups } = await import("@dev-loops/core/config");
   const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-fanout-emitter-autochunk-"));
   try {
@@ -5082,9 +5082,9 @@ test("buildFanoutEnforcement + buildPreMergeGateCheck PASSES a ledger built from
 });
 
 test("buildFanoutEnforcement selects and passes a one-reviewer ledger for a single size-tier unit with a corroborating context artifact (#3166)", async () => {
-  const { expandDispatchUnits } = await import("../../scripts/github/_dispatch-units.mjs");
+  const { expandDispatchUnits } = await import("../../scripts/github/_dispatch-units.mts");
   const { resolveFanoutGroups } = await import("@dev-loops/core/config");
-  const { buildGateContextPath } = await import("../../scripts/github/_gate-artifact-paths.mjs");
+  const { buildGateContextPath } = await import("../../scripts/github/_gate-artifact-paths.mts");
   const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-fanout-onetier-"));
   try {
     await writeFile(
@@ -5153,7 +5153,7 @@ test("buildFanoutEnforcement selects and passes a one-reviewer ledger for a sing
 });
 
 test("buildFanoutEnforcement passes a one-reviewer ledger for a tier-5 single unit when sizeTiers is configured and the context records the applied tier (#3166)", async () => {
-  const { buildGateContextPath } = await import("../../scripts/github/_gate-artifact-paths.mjs");
+  const { buildGateContextPath } = await import("../../scripts/github/_gate-artifact-paths.mts");
   const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-fanout-tier5-on-"));
   try {
     await writeFile(path.join(dir, ".devloops"), ["version: 1", "gates:", "  requireFanoutEvidence: true", "  requireFanoutProvenance: true", "  preApproval:", "    angles:", "      - a", "      - b", "      - name: pr-checklist", "        mandatory: true", "      - name: holistic", "        enabled: false", "  fanout:", "    sizeTiers:", "      - maxWholeLogicLoc: 100", "        maxAnglesPerUnit: 5", ""].join("\n"), "utf8");
@@ -5187,7 +5187,7 @@ test("buildFanoutEnforcement passes a one-reviewer ledger for a tier-5 single un
 });
 
 test("buildFanoutEnforcement keeps the 2-reviewer floor when the context records a tier but the repo configures no sizeTiers (#3166)", async () => {
-  const { buildGateContextPath } = await import("../../scripts/github/_gate-artifact-paths.mjs");
+  const { buildGateContextPath } = await import("../../scripts/github/_gate-artifact-paths.mts");
   const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-fanout-tier5-off-"));
   try {
     await writeFile(path.join(dir, ".devloops"), ["version: 1", "gates:", "  requireFanoutEvidence: true", "  requireFanoutProvenance: true", "  preApproval:", "    angles:", "      - a", "      - b", "      - name: pr-checklist", "        mandatory: true", "      - name: holistic", "        enabled: false", "  fanout:", "    sizeTiers: []", ""].join("\n"), "utf8");
@@ -5221,7 +5221,7 @@ test("buildFanoutEnforcement keeps the 2-reviewer floor when the context records
 });
 
 test("buildFanoutEnforcement keeps the 2-reviewer floor when only the PR head config sets sizeTiers (#3166)", async () => {
-  const { buildGateContextPath } = await import("../../scripts/github/_gate-artifact-paths.mjs");
+  const { buildGateContextPath } = await import("../../scripts/github/_gate-artifact-paths.mts");
   const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-fanout-tier5-head-only-"));
   try {
     const g = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" });

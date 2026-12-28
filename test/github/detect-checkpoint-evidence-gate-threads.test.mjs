@@ -6,11 +6,11 @@ import { onTestFinished, test } from "bun:test";
 import { runIdFreeEnv, runNode as runNodeHelper, trustGhEntries, writeGhStub as writeGhStubRaw } from "../_helpers.mjs";
 
 const writeGhStubHelper = (tempDir, entries, options) => writeGhStubRaw(tempDir, trustGhEntries(entries), options);
-import { buildFindingMarker, countUnresolvedGateAuthoredThreadsFromRawNodes } from "../../scripts/github/_gate-finding-surface.mjs";
-import { detectCheckpointEvidence } from "../../scripts/github/detect-checkpoint-evidence.mjs";
+import { buildFindingMarker, countUnresolvedGateAuthoredThreadsFromRawNodes } from "../../scripts/github/_gate-finding-surface.mts";
+import { detectCheckpointEvidence } from "../../scripts/github/detect-checkpoint-evidence.mts";
 import { RUN_ID_MARKERS } from "@dev-loops/core/loop/run-context";
 
-const scriptPath = path.resolve("scripts/github/detect-checkpoint-evidence.mjs");
+const scriptPath = path.resolve("scripts/github/detect-checkpoint-evidence.mts");
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, {
   ...options,
   env: runIdFreeEnv({ ...(options.env ?? {}), DEVLOOPS_RUN_ID: "" }),

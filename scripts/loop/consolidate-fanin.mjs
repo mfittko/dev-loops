@@ -39,7 +39,7 @@
  * "Consolidation: fan-in synthesis and disposition ledger"
  * (skills/docs/gate-review-sub-loop-contract.md).
  */
-import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mjs";
+import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mts";
 import { readFileSync } from "node:fs";
 import { mkdir, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
@@ -51,21 +51,21 @@ import { shellQuote, unknownArgumentError } from "@dev-loops/core/cli/primitives
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
-import { GATE_NAMES, LIFECYCLE_GATES, gateScopePrefix } from "../github/_gate-names.mjs";
-import { buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath } from "../github/_gate-artifact-paths.mjs";
+import { GATE_NAMES, LIFECYCLE_GATES, gateScopePrefix } from "../github/_gate-names.mts";
+import { buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath } from "../github/_gate-artifact-paths.mts";
 import { readGateContext } from "../github/_gate-context-reader.mts";
-import { fingerprintFinding } from "../github/_gate-finding-surface.mjs";
-import { verifiedItemsMismatchError } from "../github/_verified-items-refusal.mjs";
-import { buildFullEmissionRecovery } from "../github/_stale-round-retirement.mjs";
+import { fingerprintFinding } from "../github/_gate-finding-surface.mts";
+import { verifiedItemsMismatchError } from "../github/_verified-items-refusal.mts";
+import { buildFullEmissionRecovery } from "../github/_stale-round-retirement.mts";
 import { findUnknownVerifiedItems } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { writeSealed } from "../github/_gate-artifact-seal.mjs";
-import { lintFillerPhrases } from "../github/_gate-finding-text.mjs";
-import { normalizeCarriedAngleElements, parseCarriedAnglesJsonArray, requireAbsolutePlanFilePath, validateCarryForwardPlanEntries, validateCarryForwardPlanShape, validateZeroUnitCarryProof, verifyCarryForwardPlanIdentity } from "../github/_carried-angles.mjs";
+import { writeSealed } from "../github/_gate-artifact-seal.mts";
+import { lintFillerPhrases } from "../github/_gate-finding-text.mts";
+import { normalizeCarriedAngleElements, parseCarriedAnglesJsonArray, requireAbsolutePlanFilePath, validateCarryForwardPlanEntries, validateCarryForwardPlanShape, validateZeroUnitCarryProof, verifyCarryForwardPlanIdentity } from "../github/_carried-angles.mts";
 import { neutralizeBareIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import { isPostedCommentLimitError, normalizeStructuredFindings, renderStructuredFindings } from "../github/_verdict-body.mts";
-import { verifyBriefingPrefixesForHead } from "../github/verify-briefing-prefixes.mjs";
-import { isDispatchPromptRecordEntry, verifyDispatchPromptLayoutForHead } from "../github/verify-dispatch-prompt-layout.mjs";
-import { carriesExecutionStamp, verifyPullReceipt, verifyPulledResult } from "../github/_work-order-protocol.mjs";
+import { verifyBriefingPrefixesForHead } from "../github/verify-briefing-prefixes.mts";
+import { isDispatchPromptRecordEntry, verifyDispatchPromptLayoutForHead } from "../github/verify-dispatch-prompt-layout.mts";
+import { carriesExecutionStamp, verifyPullReceipt, verifyPulledResult } from "../github/_work-order-protocol.mts";
 import { resolveGateArtifactTmpRoot, toolchainRootMismatch } from "./_repo-root-resolver.mjs";
 import { loadDevLoopConfig, resolveGateAngleContract, resolveGateConfig } from "@dev-loops/core/config";
 import { angleReviewSurface } from "@dev-loops/core/loop/gate-carry-forward";

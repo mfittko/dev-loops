@@ -5,9 +5,9 @@ import path from "node:path";
 import { test } from "bun:test";
 
 import { runNode as runNodeHelper, trustCommentFixtures, trustGhEntries, useGhBridge, writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
-import { auditGateEvidence, parseAuditGateEvidenceCliArgs } from "../../scripts/github/audit-gate-evidence.mjs";
+import { auditGateEvidence, parseAuditGateEvidenceCliArgs } from "../../scripts/github/audit-gate-evidence.mts";
 
-const scriptPath = path.resolve("scripts/github/audit-gate-evidence.mjs");
+const scriptPath = path.resolve("scripts/github/audit-gate-evidence.mts");
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
 const writeGhStub = (tempDir, entries) => writeGhStubHelper(tempDir, trustGhEntries(entries));
 

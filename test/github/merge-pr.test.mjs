@@ -1,15 +1,15 @@
 import { test, mock, spyOn } from "bun:test";
 import assert from "node:assert/strict";
-import { parseDecisionWatch } from "../../scripts/github/_signed-decision-handoff.mjs";
+import { parseDecisionWatch } from "../../scripts/github/_signed-decision-handoff.mts";
 import { recordUnobservableRequest } from "../../scripts/loop/_unobservable-review-request-record.mjs";
-import { fetchHeadDeclaredKeys } from "../../scripts/github/fetch-head-declared-keys.mjs";
+import { fetchHeadDeclaredKeys } from "../../scripts/github/fetch-head-declared-keys.mts";
 import { boundedHeadKeysExec, mergePr, parseMergePrCliArgs, main, defaultReadMergeDiff, defaultIsAncestor, defaultComputePatchId, defaultFetchPrHead, buildDetectEvidenceArgv, defaultPostMergeComment } from "../../scripts/github/merge-pr.mjs";
 import * as askMergeApproval from "@dev-loops/core/github/ask-merge-approval";
 import { extractYesApproval, buildApprovalQuestion, writeApprovalRecord, buildApprovalComment } from "@dev-loops/core/github/ask-merge-approval";
 import { runChild, shellQuote } from "../../scripts/_cli-primitives.mts";
 import { NATIVE_PI_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
-import { detectStableRelease } from "../../scripts/github/_merge-stable-release.mjs";
-import { readHeadDevloopsSource } from "../../scripts/github/detect-checkpoint-evidence.mjs";
+import { detectStableRelease } from "../../scripts/github/_merge-stable-release.mts";
+import { readHeadDevloopsSource } from "../../scripts/github/detect-checkpoint-evidence.mts";
 import { captureStream, useGhBridge } from "../_helpers.mjs";
 import { ghJson as defaultGhJson } from "@dev-loops/core/github/gh";
 import { scanDiffText } from "@dev-loops/core/security/secret-scan";
@@ -18,7 +18,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { chmodSync, readdirSync } from "node:fs";
-import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import { parseResolveValidationArgs } from "../../scripts/loop/resolve-validation.mjs";
 
 // The ask-approval directory is isolated and absent, so no host hook key makes every plain approve-merge comment need a record (MERGE-ASK-APPROVAL).

@@ -24,14 +24,14 @@ import { parseReviewThreads } from "@dev-loops/core/github/review-threads";
 import { extractReviewCommitSha, isCopilotErrorReview, summarizeGateReviewCommentMarkers } from "@dev-loops/core/github/copilot-helpers";
 import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment-trust";
 import { isRoundRefused } from "@dev-loops/core/loop/review-round-cap";
-import { fetchGithubReviewThreadsPayload } from "../github/capture-review-threads.mjs";
+import { fetchGithubReviewThreadsPayload } from "../github/capture-review-threads.mts";
 import {
   isBodyOnlyBlockingReview,
   resolveCopilotBodyDisposition,
   resolveLatestCopilotReview,
   reviewHasOwnThread,
-} from "../github/_copilot-body-disposition.mjs";
-import { fetchGateEvidenceComments } from "../github/_gate-finding-surface.mjs";
+} from "../github/_copilot-body-disposition.mts";
+import { fetchGateEvidenceComments } from "../github/_gate-finding-surface.mts";
 import { readSuppressionMarker } from "./_post-convergence-review-suppression.mjs";
 
 // The compare API caps `files` at 300 entries per page; a returned list AT

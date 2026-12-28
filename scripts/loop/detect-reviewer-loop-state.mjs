@@ -6,7 +6,7 @@ import { formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.
 import { matchGateReviewCommentHeader, SUBMITTED_REVIEW_STATES } from "@dev-loops/core/github/copilot-helpers";
 import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment-trust";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { flattenPaginatedSlurp } from "../github/post-gate-findings.mjs";
+import { flattenPaginatedSlurp } from "../github/post-gate-findings.mts";
 import { ghJson as runGhJson } from "@dev-loops/core/github/gh";
 import {
   interpretReviewerLoopState,

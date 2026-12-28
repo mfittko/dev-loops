@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { parseCopilotBodyDispositionMarker, parseReviewBodyDispositionMarkers } from "../../scripts/github/_copilot-body-disposition.mjs";
+import { parseCopilotBodyDispositionMarker, parseReviewBodyDispositionMarkers } from "../../scripts/github/_copilot-body-disposition.mts";
 
 const FIX = "b".repeat(40);
 const marker = (review = "PRR_R1", fix = FIX) => `<!-- dev-loops:review-body-disposition review=${review} fix=${fix} -->`;

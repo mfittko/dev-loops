@@ -11,11 +11,11 @@ import { parseCopilotBodyDispositionMarker } from "../../packages/core/src/githu
 import { verifyFreshHumanApproval } from "../../packages/core/src/loop/merge-approval.mts";
 import { extractWaiverLines } from "../../scripts/loop/adr-waiver-markers.mjs";
 import { resolveApprovalState } from "../../scripts/release/verify-release-approval.mts";
-import { renderFindingLine, renderInlineCommentBody, buildDeferredFindingsComment } from "../../scripts/github/_gate-finding-surface.mjs";
-import { escapeProse, sanitizeInline, parseFindings, renderBoundedFindingsCommentBody } from "../../scripts/github/post-gate-findings.mjs";
-import { buildMeritRationale } from "../../scripts/github/close-gate-findings.mjs";
-import { parseUpsertCheckpointVerdictCliArgs } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
-import { runCli as runCommentIssue } from "../../scripts/github/comment-issue.mjs";
+import { renderFindingLine, renderInlineCommentBody, buildDeferredFindingsComment } from "../../scripts/github/_gate-finding-surface.mts";
+import { escapeProse, sanitizeInline, parseFindings, renderBoundedFindingsCommentBody } from "../../scripts/github/post-gate-findings.mts";
+import { buildMeritRationale } from "../../scripts/github/close-gate-findings.mts";
+import { parseUpsertCheckpointVerdictCliArgs } from "../../scripts/github/upsert-checkpoint-verdict.mts";
+import { runCli as runCommentIssue } from "../../scripts/github/comment-issue.mts";
 import { captureStream, makeGhStub } from "../_helpers.mjs";
 import { sanitizeCopilotSummonTokens } from "../../packages/core/src/github/copilot-helpers.mts";
 
