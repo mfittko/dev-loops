@@ -16,7 +16,7 @@ export function isBranchName(base, { allowSlash = false } = {}) {
 
 /** Prefer the remote counterpart only for a bare branch, never a revision expression. */
 export function anchorBaseRef(base, { repoRoot = process.cwd(), env = process.env } = {}) {
-  if (!isBranchName(base)) return base;
+  if (!isBranchName(base, { allowSlash: true }) || /^(?:origin|refs)\//u.test(base)) return base;
   const gitEnv = gitEnvNoDirOverrides(env);
   const probe = spawnSync("git", ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${base}^{commit}`], {
     cwd: repoRoot, env: gitEnv, encoding: "utf8",

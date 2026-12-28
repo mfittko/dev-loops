@@ -3096,6 +3096,48 @@ test("buildFanoutEnforcement (#1984): a tiny diff touching a risk path is REJECT
   }
 });
 
+test("buildFanoutEnforcement (#4693): with a base ref name the size budget reads origin/<base>, not the recorded base commit", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-fanout-sizebase-"));
+  try {
+    const g = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" });
+    g("init", "-q", "-b", "main");
+    g("config", "user.email", "t@t.t");
+    g("config", "user.name", "t");
+    g("config", "commit.gpgsign", "false");
+    const devloops = (size) => writeFile(
+      path.join(dir, ".devloops"),
+      `version: 1\ngates:\n  requireFanoutEvidence: true\n${size}localImplementation:\n  lightMode:\n    enabled: true\n    maxFiles: 3\n    maxLines: 200\n`,
+      "utf8",
+    );
+    // The recorded base commit marks src/** as T1; the base branch tip no longer does.
+    await devloops("  size:\n    tiers:\n      t1:\n        patterns: [\"src/**\"]\n");
+    g("add", "-A");
+    g("commit", "-qm", "base");
+    const baseRef = g("rev-parse", "HEAD").trim();
+    await devloops("");
+    g("add", "-A");
+    g("commit", "-qm", "base tip");
+    g("update-ref", "refs/remotes/origin/main", "HEAD");
+    g("checkout", "-q", "-b", "feature", baseRef);
+    await mkdir(path.join(dir, "src"), { recursive: true });
+    await writeFile(path.join(dir, "src", "a.mjs"), "export const a = () => 1;\n", "utf8");
+    g("add", "-A");
+    g("commit", "-qm", "head");
+    const headSha = g("rev-parse", "HEAD").trim();
+
+    const { config } = await loadDevLoopConfig({ repoRoot: dir });
+    const marker = { visible: true, headSha, executionMode: "inline_single_agent", inlineReason: "under_threshold" };
+    const scope = async (baseRefName) => (await buildFanoutEnforcement({
+      repo: "owner/repo", pr: 19, currentHeadSha: headSha, draftGateMarker: marker, preApprovalGateMarker: marker,
+      config, cwd: dir, hasFullLabel: false, baseRef, baseRefName,
+    })).gates.map((gate) => gate.scopeUnderThreshold);
+    assert.deepEqual(await scope(null), [false, false]);
+    assert.deepEqual(await scope("main"), [true, true]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("buildFanoutEnforcement (#1984): a tiny diff whose size-budget outcome touches the T1 risk tier is REJECTED at merge-gate re-verify", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-fanout-t1-"));
   try {
