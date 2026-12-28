@@ -5,6 +5,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { keepSameRepoClosingRefs, selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
 import { assertGithubWriteStubbedInTestMode } from "@dev-loops/core/github/test-mode-write-guard";
+import { gateActionsWith } from "@dev-loops/core/loop/gate-actions";
 import { LOGICAL_COLUMN, loadBoardConfig, loadStateColumnMap, syncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
 import { runChild as liveRunChild } from "../_cli-primitives.mts";
 import { isDirectCliRun } from "../_core-helpers.mts";
@@ -28,7 +29,7 @@ Board: with queue.statusColumns.on_hold set in .devloops and a board configured,
 
 ${JQ_OUTPUT_USAGE}`;
 
-const PARK_NEXT_ACTIONS = ["await_final_human_approval", "report_blocked"];
+const PARK_NEXT_ACTIONS = gateActionsWith("park");
 const BOARD_BUDGET_MS = 20000;
 
 /** Best-effort move of the target item from In Progress to the configured On hold column. Writes at most one failure line and never throws. */

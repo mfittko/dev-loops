@@ -57,7 +57,7 @@ test("derives one operator action per operator wait and none for agent-clearable
         1: gate("await_final_human_approval"),
         2: gate("report_blocked", { blockedOn: "operator_decision" }),
         3: gate("resolve_adr_tripwire"),
-        4: gate("resolve_size_budget"),
+        4: gate("declare_merge_ready"),
         6: gate("wait_for_ci"),
         7: gate("report_blocked", { agentRemedy: { command: "x" } }),
       },
@@ -69,7 +69,6 @@ test("derives one operator action per operator wait and none for agent-clearable
     fromGate(1, "approve merge"),
     fromGate(2, "unblock", "operator_decision: why"),
     fromGate(3, "ADR tripwire decision"),
-    fromGate(4, "size budget decision"),
     { pr: 5, action: "check or take over stale run", detail: "no activity for 180 min", source: "runner-coordination" },
   ]);
 });
