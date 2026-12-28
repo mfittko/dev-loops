@@ -2450,9 +2450,11 @@ test("a second Claude Code session is refused by every claim command and changes
     assert.match(refusal.message, /operator confirms/);
     assert.match(refusal.message, /Otherwise stop: your lane does not own the PR\.$/);
     assert.doesNotMatch(refusal.message, CLAIM_COMMAND);
+    assert.doesNotMatch(refusal.message, /Wait for it or ask the operator/);
   }
   const claim = await startup(SESSION_B);
   assert.equal(claim.error, "active_run_exists");
+  assert.doesNotMatch(claim.message, /Wait for it or ask the operator/);
   assert.equal(releaseIdFrom(claim.message), first.runId);
   assert.doesNotMatch(claim.message, CLAIM_COMMAND);
   assert.equal((await run("takeover", SESSION_B)).error, "active_run_exists");
@@ -2526,11 +2528,12 @@ test("a handoff with no active claim keeps another session's lane file and delet
   await assert.rejects(readFile(file), { code: "ENOENT" });
 }));
 
-test("a headless lane refreshes its claim from two sessions, and the driver releases it by run id",() => withSessionLane(async ({ startup, run }) => {
+test("a headless lane refreshes its claim from two sessions, and the driver releases it by run id",() => withSessionLane(async ({ cwd, startup, activeRun }) => {
   const carrier = { DEVLOOPS_RUN_ID: "devloops-headless" };
   assert.equal((await startup({ ...SESSION_A, ...carrier })).status, "claimed_new");
   assert.equal((await startup({ ...SESSION_B, ...carrier })).status, "refreshed");
-  assert.equal((await run("release", {}, carrier.DEVLOOPS_RUN_ID)).status, "released");
+  assert.equal((await releaseClaimsFromKnownRoot({ runId: carrier.DEVLOOPS_RUN_ID, root: cwd })).status, "released");
+  assert.equal(await activeRun(), null);
 }));
 
 test("a carrier that equals the lane file's id neither rewrites the file nor blocks its handoff delete", () => withSessionLane(async ({ cwd, file, startup, run }) => {

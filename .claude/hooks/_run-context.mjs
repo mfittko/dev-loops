@@ -685,7 +685,8 @@ export function ensureRunId({ env = process.env, root, mintedAt, atomic = false,
  * @param {string} [params.mintedAt]
  * @param {typeof import("node:fs")} [params.fs]
  * @returns {{ runId: string, minted: boolean, statePath: string|null }|null} `statePath` is the
- *   run-context file path when that file holds the id (minted, persisted or reused), else null.
+ *   run-context file path when that file holds the id, or the same lane id with the key of
+ *   another session (minted, persisted or reused), else null.
  *   The result is null on native Codex, or when neither an id nor a linked worktree resolves.
  */
 export function ensureLaneRunContext({ env = process.env, cwd, mintedAt, fs = fsDefault } = {}) {
@@ -714,7 +715,7 @@ export function ensureLaneRunContext({ env = process.env, cwd, mintedAt, fs = fs
   // Mint through ensureRunId with an atomic publish: a concurrent startup's winner id is reused.
   const result = ensureRunId({ env, root, mintedAt, atomic: true, fs });
   if (result.minted) excludeRunContextFile(root, fs);
-  // A lost race reports no path, but the winner's file holds the id.
+  // A lost race reports no path, but the winner's file holds the id, or the same lane id with the key of another session.
   return result.statePath === null ? { ...result, statePath: runContextPath(root) } : result;
 }
 
