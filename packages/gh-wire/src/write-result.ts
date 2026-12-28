@@ -62,19 +62,23 @@ export async function sendRead<T>(read: () => Promise<T>): Promise<{ result: "co
 }
 
 /**
- * The data of a write that landed, or an error with `result`, `writeReason` and `recovery`. `unconfirmed`
- * marks a write that may have landed: `recovery` names the read before a retry, and the message ends with it.
+ * The data of a write that landed, or an error with `result` and `writeReason`. A partial write also has
+ * `applied` and `recovery`. `unconfirmed` marks a write that may have landed, and it has `recovery` too.
+ * A message with a recovery ends with it.
  */
 export function unwrapWrite<T>(outcome: WriteOutcome<T>, label: string, recovery: string): T {
   if (outcome.result === "confirmed" || outcome.result === "already satisfied") return outcome.data;
   const { result, reason } = outcome;
-  const applied = outcome.result === "partial" ? ` after edits were applied: ${outcome.applied.join(", ")}` : "";
-  const next = reason === "unknown" ? ` ${recovery}` : "";
-  const head = (outcome.error as { ownSentence?: boolean }).ownSentence ? "" : `${label}${applied}: `;
+  const applied = outcome.result === "partial" ? outcome.applied : undefined;
+  const { message } = outcome.error;
+  const retry = applied !== undefined || reason === "unknown";
+  const next = retry ? `${/[.!?]$/u.test(message) ? "" : "."} ${recovery}` : "";
   // Not `reason`: commands print that property for their own refusals.
-  throw Object.assign(new Error(`${head}${outcome.error.message}${next}`, { cause: outcome.error }), {
+  throw Object.assign(new Error(`${label}${applied ? ` after edits were applied: ${applied.join(", ")}` : ""}: ${message}${next}`, { cause: outcome.error }), {
     result,
     writeReason: reason,
-    ...(reason === "unknown" && { unconfirmed: true, recovery }),
+    ...(applied && { applied }),
+    ...(retry && { recovery }),
+    ...(reason === "unknown" && { unconfirmed: true }),
   });
 }

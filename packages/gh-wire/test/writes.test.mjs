@@ -112,10 +112,12 @@ test("each rejected write has a typed reason", async () => {
 
 test("an unknown label, assignee or milestone is refused before any write", async () => {
   const known = { "GET /repos/o/r/labels/bug": {}, "GET /repos/o/r/milestones": [] };
-  for (const fields of [{ addLabels: ["rogue"] }, { addLabels: ["bug"], addAssignees: ["nobody"] }, { milestone: "v9" }]) {
+  // A name that would change the request path is refused too.
+  const paths = ["", ".", ".."].flatMap((name) => [[{ removeLabels: [name] }, "invalid"], [{ addLabels: [name] }, "invalid"], [{ addAssignees: [name] }, "invalid"]]);
+  for (const [fields, reason] of [[{ addLabels: ["rogue"] }, "not found"], [{ addLabels: ["bug"], addAssignees: ["nobody"] }, "not found"], [{ milestone: "v9" }, "not found"], ...paths]) {
     const { client, sent } = await github(known);
     for (const outcome of [await wire.editIssue(client, { ...one, title: "t", ...fields }), await wire.editPullRequest(client, { ...one, title: "t", ...fields })]) {
-      assert.deepEqual([outcome.result, outcome.reason], ["rejected", "not found"]);
+      assert.deepEqual([outcome.result, outcome.reason], ["rejected", reason], JSON.stringify(fields));
     }
     assert.deepEqual(sent, []);
   }
@@ -127,7 +129,7 @@ test("an edit sends its parts in order, and a failure after the first one is par
     "GET /user": { login: "me" },
     "GET /repos/o/r/assignees/me": {},
     "PATCH /repos/o/r/issues/7": {},
-    "POST /repos/o/r/issues/7/assignees": {},
+    "POST /repos/o/r/issues/7/assignees": { assignees: [{ login: "me" }] },
     "POST /repos/o/r/issues/7/labels": json({ message: "Forbidden" }, 403),
   });
   const outcome = await wire.editIssue(client, { ...one, title: "t", addAssignees: ["@me"], addLabels: ["bug"] });
@@ -137,7 +139,42 @@ test("an edit sends its parts in order, and a failure after the first one is par
     'POST /repos/o/r/issues/7/assignees {"assignees":["me"]}',
     'POST /repos/o/r/issues/7/labels {"labels":["bug"]}',
   ]);
-  assert.throws(() => wire.unwrapWrite(outcome, "edit failed", "Read it."), (error) => error.writeReason === "blocked by policy" && !("reason" in error) && /after edits were applied: title, add-assignee: Forbidden/.test(error.message));
+  assert.throws(() => wire.unwrapWrite(outcome, "edit failed", "Read it."), (error) => error.writeReason === "blocked by policy" && !("reason" in error) && !("unconfirmed" in error)
+    && error.recovery === "Read it." && error.applied.join() === "title,add-assignee" && /after edits were applied: title, add-assignee: Forbidden.*\. Read it\.$/su.test(error.message));
+
+  const removal = await github({
+    "GET /repos/o/r/labels/bug": {},
+    "GET /repos/o/r/labels/v1.0": {},
+    "DELETE /repos/o/r/issues/7/labels/bug": [{ name: "v1.0" }],
+    "DELETE /repos/o/r/issues/7/labels/v1.0": json({ message: "Forbidden" }, 403),
+  });
+  const removed = await wire.editIssue(removal.client, { ...one, removeLabels: ["bug", "v1.0"] });
+  assert.deepEqual([removed.result, removed.applied], ["partial", ["remove-label bug"]]);
+});
+
+test("a write answer without a requested field is not confirmed", async () => {
+  const reads = { "GET /repos/o/r/labels/bug": {}, "GET /repos/o/r/assignees/me": {}, "GET /repos/o/r/milestones": [{ title: "v1", number: 2 }] };
+  const issue = { number: 8, html_url: "https://x/8", labels: [{ name: "bug" }], assignees: [{ login: "me" }], milestone: { number: 2 } };
+  const fields = { milestone: "v1", labels: ["bug"], assignees: ["me"] };
+  for (const [dropped, named] of [[{ labels: [] }, "label bug"], [{ assignees: [] }, "assignee me"], [{ milestone: null }, "milestone"]]) {
+    const { client } = await github({ ...reads, "POST /repos/o/r/issues": { ...issue, ...dropped } });
+    const outcome = await wire.createIssue(client, { ...at, title: "t", body: "b", ...fields });
+    assert.deepEqual([outcome.result, outcome.applied, outcome.error.message], ["partial", ["issue https://x/8"], `GitHub did not apply: ${named}`]);
+  }
+  for (const [edit, route, answer, result, applied] of [
+    [{ addLabels: ["bug"] }, "POST /repos/o/r/issues/7/labels", [], "rejected"],
+    [{ addAssignees: ["me"] }, "POST /repos/o/r/issues/7/assignees", { assignees: [] }, "rejected"],
+    [{ removeAssignees: ["me"] }, "DELETE /repos/o/r/issues/7/assignees", { assignees: [{ login: "me" }] }, "rejected"],
+    [{ removeLabels: ["bug"] }, "DELETE /repos/o/r/issues/7/labels/bug", [{ name: "bug" }], "rejected"],
+    [{ milestone: "v1" }, "PATCH /repos/o/r/issues/7", { milestone: null }, "rejected"],
+    [{ title: "t", milestone: "v1" }, "PATCH /repos/o/r/issues/7", { milestone: null }, "partial", ["title"]],
+  ]) {
+    const { client } = await github({ ...reads, [route]: answer });
+    const outcome = await wire.editIssue(client, { ...one, ...edit });
+    assert.deepEqual([outcome.result, outcome.reason, outcome.applied], [result, "blocked by policy", applied], JSON.stringify(edit));
+  }
+  const { client } = await github({ ...reads, "PATCH /repos/o/r/issues/7": { milestone: null } });
+  assert.equal((await wire.editPullRequest(client, { ...one, milestone: "v1" })).result, "rejected");
 });
 
 test("a throw after a first part keeps the applied names", async () => {
@@ -149,14 +186,24 @@ test("a throw after a first part keeps the applied names", async () => {
 });
 
 for (const name of ["@copilot", "copilot-swe-agent"]) {
-  test(`${name} assigns the Copilot bot without the assignable check`, async () => {
+  test(`${name} assigns the Copilot bot, and only where GitHub lists it as assignable`, async () => {
     const route = "POST /repos/o/r/issues/7/assignees";
+    const actors = (...logins) => ({ data: { repository: { suggestedActors: { nodes: logins.map((login) => ({ login })), pageInfo: { hasNextPage: false } } } } });
+    const listed = { suggestedActors: actors("me", "copilot-swe-agent") };
     for (const [assignees, result] of [[[{ login: "Copilot" }], "confirmed"], [[], "rejected"]]) {
-      const { client, sent } = await github({ [route]: { assignees } });
+      const { client, sent } = await github({ ...listed, [route]: { assignees } });
       assert.equal((await wire.editIssue(client, { ...one, addAssignees: [name] })).result, result);
       assert.deepEqual(sent, [`${route} {"assignees":["copilot-swe-agent[bot]"]}`]);
     }
-    const { client } = await github({ "POST /repos/o/r/issues": { number: 8, html_url: "https://x/8", assignees: [] } });
+    const both = await github({ ...listed, "GET /repos/o/r/assignees/me": {}, [route]: { assignees: [{ login: "me" }] } });
+    const some = await wire.editIssue(both.client, { ...one, addAssignees: ["me", name] });
+    assert.deepEqual([some.result, some.reason, some.applied], ["partial", "blocked by policy", ["add-assignee me"]]);
+    const absent = await github({ suggestedActors: actors("me") });
+    for (const outcome of [await wire.createIssue(absent.client, { ...at, title: "t", body: "b", assignees: [name] }), await wire.editIssue(absent.client, { ...one, title: "t", addAssignees: [name] })]) {
+      assert.deepEqual([outcome.result, outcome.reason], ["rejected", "blocked by policy"]);
+    }
+    assert.deepEqual(absent.sent, []);
+    const { client } = await github({ ...listed, "POST /repos/o/r/issues": { number: 8, html_url: "https://x/8", assignees: [] } });
     const created = await wire.createIssue(client, { ...at, title: "t", body: "b", assignees: [name] });
     assert.deepEqual([created.result, created.applied], ["partial", ["issue https://x/8"]]);
   });
@@ -211,5 +258,5 @@ test("an answer without the data of the write is unknown", async () => {
 test("an unknown write names the read as its recovery", async () => {
   const { client } = await github({ "POST /repos/o/r/issues/7/comments": LOST });
   const outcome = await wire.createIssueComment(client, { ...one, body: "b" });
-  assert.throws(() => wire.unwrapWrite(outcome, "comment failed", "Read the comments."), { writeReason: "unknown", unconfirmed: true, recovery: "Read the comments.", message: /connection lost Read the comments\.$/u });
+  assert.throws(() => wire.unwrapWrite(outcome, "comment failed", "Read the comments."), { writeReason: "unknown", unconfirmed: true, recovery: "Read the comments.", message: /connection lost\. Read the comments\.$/u });
 });

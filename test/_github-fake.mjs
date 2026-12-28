@@ -248,6 +248,9 @@ function ghWriteOf(method, url, body = {}) {
       // No known state: every state write goes on to the stub.
       return { body: { data: { repository: { issueOrPullRequest: { id: `WS:${variables.owner}/${variables.name}:${variables.number}`, state: "UNKNOWN", isDraft: true } } } } };
     }
+    if (query.startsWith("query AssignableActors(")) {
+      return { body: { data: { repository: { suggestedActors: { nodes: [{ login: "copilot-swe-agent" }], pageInfo: { hasNextPage: false, endCursor: null } } } } } };
+    }
     if (query.includes("markPullRequestReadyForReview")) {
       const [, repo, number] = variables.pullRequestId.split(":");
       return { args: ["pr", "ready", number, "--repo", repo], answer: () => ({ data: {} }) };
@@ -273,12 +276,16 @@ function ghWriteOf(method, url, body = {}) {
   const run = (args, answer = () => ({}), stdin) => ({ args, answer, stdin });
   const lastLine = (stdout) => stdout.split(/\r?\n/u).map((line) => line.trim()).filter(Boolean).pop() ?? "";
   let match;
+  // A write answers with the resulting fields, as GitHub does.
+  const logins = (names = []) => names.map((login) => ({ login }));
+  const labelRows = (names = []) => names.map((name) => ({ name }));
+  const milestone = body.milestone ? { number: body.milestone } : null;
   if (rest === "issues") {
     const args = [
       "issue", "create", "--repo", repo, "--title", body.title, "--body", body.body,
       ...given([["--milestone", body.milestone && milestoneTitle(body.milestone)]]), ...flags("--label", body.labels), ...flags("--assignee", body.assignees),
     ];
-    return run(args, (stdout) => ({ html_url: lastLine(stdout), number: Number(lastLine(stdout).match(/\/issues\/(\d+)/u)?.[1]) }));
+    return run(args, (stdout) => ({ html_url: lastLine(stdout), number: Number(lastLine(stdout).match(/\/issues\/(\d+)/u)?.[1]), labels: labelRows(body.labels), assignees: logins(body.assignees), milestone }));
   }
   if ((match = rest.match(/^issues\/(\d+)\/comments$/u))) return run(["issue", "comment", match[1], "--repo", repo, "--body", body.body], (stdout) => ({ html_url: lastLine(stdout) }));
   if (/^issues\/comments\/\d+$/u.test(rest)) return run(["api", "-X", "PATCH", path, "-f", `body=${body.body}`], (stdout) => parsed(stdout) ?? {});
@@ -294,12 +301,14 @@ function ghWriteOf(method, url, body = {}) {
     if (body.state) {
       return run([noun, body.state === "closed" ? "close" : "reopen", match[2], "--repo", repo, ...given([["--reason", body.state_reason?.replace("_", " ")]])]);
     }
-    return run([noun, "edit", match[2], "--repo", repo, ...given([["--title", body.title], ["--body", body.body], ["--base", body.base], ["--milestone", body.milestone === undefined ? undefined : milestoneTitle(body.milestone)]])]);
+    return run([noun, "edit", match[2], "--repo", repo, ...given([["--title", body.title], ["--body", body.body], ["--base", body.base], ["--milestone", body.milestone === undefined ? undefined : milestoneTitle(body.milestone)]])], () => ({ milestone }));
   }
   if ((match = rest.match(/^issues\/(\d+)\/(assignees|labels)(?:\/(.+))?$/u))) {
     const kind = match[2] === "labels" ? "label" : "assignee";
     const names = match[3] ? [decodeURIComponent(match[3])] : body[match[2]];
-    return run(["issue", "edit", match[1], "--repo", repo, ...flags(`--${method === "DELETE" ? "remove" : "add"}-${kind}`, names)]);
+    const left = method === "DELETE" ? [] : names;
+    const answer = () => (kind === "label" ? labelRows(left) : { assignees: logins(left) });
+    return run(["issue", "edit", match[1], "--repo", repo, ...flags(`--${method === "DELETE" ? "remove" : "add"}-${kind}`, names)], answer);
   }
   return undefined;
 }

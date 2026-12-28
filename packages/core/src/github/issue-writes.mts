@@ -11,13 +11,13 @@ import { createIssue as sendIssue, createIssueComment, editIssue as sendEdit, se
  * group, so it imports only the transport and Node modules.
  *
  * A failed write throws an error with `result` and `writeReason`;`unconfirmed` marks a write that may have
- * landed, and `recovery` then names the read before a retry. `runtime.client` replaces the client.
+ * landed. It and a partial write have `recovery`, the step before a retry. `runtime.client` replaces the client.
  */
 
 /** The `null`-refusal recovery of a writer that has no `--allow-empty-body` flag. */
 export const NO_OVERRIDE_BODY_REMEDY = " Fix the body source and retry.";
 
-/** `run` and `runChild` only attest a stub to the test-mode write guard; `client` replaces the client. */
+/** `run` and `runChild` only attest a stub to the test-mode write guard, `ghCommand` is ignored, and `client` replaces the client. */
 export interface WriteRuntime {
   env?: NodeJS.ProcessEnv;
   run?: unknown;
@@ -98,7 +98,10 @@ export async function createIssue(options: any, { env = process.env, run = defau
   const github = await open(options.repo, { env, client, signal });
   const { title, milestone, labels, assignees } = options;
   const outcome = await sendIssue(github.client, { ...github.target, title, body, milestone, labels, assignees });
-  const { number, url } = unwrapWrite(outcome, "gh issue create failed", readFirst(`the issues of ${options.repo}`));
+  const recovery = outcome.result === "partial"
+    ? "The issue exists: change it with edit-issue, and do not run the create command again."
+    : readFirst(`the issues of ${options.repo}`);
+  const { number, url } = unwrapWrite(outcome, "gh issue create failed", recovery);
   return { ok: true, issueNumber: number, url };
 }
 
