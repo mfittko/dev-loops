@@ -229,14 +229,89 @@ function ghCommandOf(url, { query = "", variables = {} }) {
   return undefined;
 }
 
+const flags = (name, values = []) => values.flatMap((value) => [name, String(value)]);
+const given = (entries) => entries.flatMap(([name, value]) => (value === undefined ? [] : [name, String(value)]));
+
+// The milestones that a stubbed repository has.
+const MILESTONES = ["v1", "v1.0", "4"];
+const milestoneTitle = (number) => (number === null ? "" : MILESTONES[number - 1]);
+
+// The `gh` command that a write stood for. A read that only prepares a write has a fixed answer, so it
+// takes no entry of a sequential stub.
+function ghWriteOf(method, url, body = {}) {
+  const { query = "", variables = {} } = body;
+  const path = url.pathname.slice(1);
+  if (path === "graphql") {
+    const fields = (answer) => ({ answer: (stdout) => parsed(stdout) ?? {}, ...answer });
+    if (query.startsWith("query WriteState(")) {
+      // No known state: every state write goes on to the stub.
+      return { body: { data: { repository: { issueOrPullRequest: { id: `WS:${variables.owner}/${variables.name}:${variables.number}`, state: "UNKNOWN", isDraft: true } } } } };
+    }
+    if (query.includes("markPullRequestReadyForReview")) {
+      const [, repo, number] = variables.pullRequestId.split(":");
+      return { args: ["pr", "ready", number, "--repo", repo], answer: () => ({ data: {} }) };
+    }
+    if (query.includes("convertPullRequestToDraft")) {
+      return fields({ args: ["api", "graphql", "-f", `query=${query}`, "-F", `pullRequestId=${variables.pullRequestId}`] });
+    }
+    if (query.includes("resolveReviewThread(") && !query.includes("unresolveReviewThread(")) {
+      return fields({ args: ["api", "graphql", "--field", `threadId=${variables.threadId}`, "--field", `query=${query}`] });
+    }
+    if (/^query\(\$owner:String!, \$name:String!, \$number:Int!\)/u.test(query) && /id\s+isDraft\s*\}/u.test(query)) {
+      return fields({ args: ["api", "graphql", "-f", `query=${query}`, "-f", `owner=${variables.owner}`, "-f", `name=${variables.name}`, "-F", `number=${variables.number}`] });
+    }
+    return undefined;
+  }
+  if (method === "GET") {
+    if (path === "user") return { body: { login: "@me" } };
+    if (/^repos\/[^/]+\/[^/]+\/milestones$/u.test(path)) return { body: MILESTONES.map((title, index) => ({ title, number: index + 1 })) };
+    return /^repos\/[^/]+\/[^/]+\/(?:labels|assignees)\/[^/]+$/u.test(path) ? { body: {} } : undefined;
+  }
+  const [, repo, rest] = path.match(/^repos\/([^/]+\/[^/]+)\/(.+)$/u) ?? [];
+  if (!repo) return undefined;
+  const run = (args, answer = () => ({}), stdin) => ({ args, answer, stdin });
+  const lastLine = (stdout) => stdout.split(/\r?\n/u).map((line) => line.trim()).filter(Boolean).pop() ?? "";
+  let match;
+  if (rest === "issues") {
+    const args = [
+      "issue", "create", "--repo", repo, "--title", body.title, "--body", body.body,
+      ...given([["--milestone", body.milestone && milestoneTitle(body.milestone)]]), ...flags("--label", body.labels), ...flags("--assignee", body.assignees),
+    ];
+    return run(args, (stdout) => ({ html_url: lastLine(stdout), number: Number(lastLine(stdout).match(/\/issues\/(\d+)/u)?.[1]) }));
+  }
+  if ((match = rest.match(/^issues\/(\d+)\/comments$/u))) return run(["issue", "comment", match[1], "--repo", repo, "--body", body.body], (stdout) => ({ html_url: lastLine(stdout) }));
+  if (/^issues\/comments\/\d+$/u.test(rest)) return run(["api", "-X", "PATCH", path, "-f", `body=${body.body}`], (stdout) => parsed(stdout) ?? {});
+  if ((match = rest.match(/^pulls\/\d+\/comments\/\d+\/replies$/u))) {
+    return run(["api", "-X", "POST", path, "--input", "-"], (stdout) => parsed(stdout) ?? {}, `${JSON.stringify(body)}\n`);
+  }
+  if ((match = rest.match(/^actions\/runs\/(\d+)\/(rerun|rerun-failed-jobs)$/u))) {
+    return run(["run", "rerun", match[1], "--repo", repo, ...(match[2] === "rerun" ? [] : ["--failed"])]);
+  }
+  if ((match = rest.match(/^(issues|pulls)\/(\d+)$/u))) {
+    if (method !== "PATCH") return undefined;
+    const noun = match[1] === "pulls" ? "pr" : "issue";
+    if (body.state) {
+      return run([noun, body.state === "closed" ? "close" : "reopen", match[2], "--repo", repo, ...given([["--reason", body.state_reason?.replace("_", " ")]])]);
+    }
+    return run([noun, "edit", match[2], "--repo", repo, ...given([["--title", body.title], ["--body", body.body], ["--base", body.base], ["--milestone", body.milestone === undefined ? undefined : milestoneTitle(body.milestone)]])]);
+  }
+  if ((match = rest.match(/^issues\/(\d+)\/(assignees|labels)(?:\/(.+))?$/u))) {
+    const kind = match[2] === "labels" ? "label" : "assignee";
+    const names = match[3] ? [decodeURIComponent(match[3])] : body[match[2]];
+    return run(["issue", "edit", match[1], "--repo", repo, ...flags(`--${method === "DELETE" ? "remove" : "add"}-${kind}`, names)]);
+  }
+  return undefined;
+}
+
 // Restores the real `fetch`, not the one before a bridge: hooks of a test can run in any order.
 export function removeGhBridge() {
   if (FAKE_FETCH in globalThis.fetch) globalThis.fetch = REAL_FETCH;
 }
 
 /**
- * The CI and issue reads of this process answer from a `gh` stub until `removeGhBridge`: `runChild(command, args)`
- * gets the `gh` arguments of each read, and its stdout or stderr becomes the answer of GitHub.
+ * The reads and writes of the package in this process answer from a `gh` stub until `removeGhBridge`:
+ * `runChild(command, args, env, stdin)` gets the `gh` arguments of each one, and its stdout or stderr becomes
+ * the answer of GitHub.
  */
 export function installGhBridge(runChild) {
   const fetch = async (address, { method, body, signal } = {}) => {
@@ -245,17 +320,19 @@ export function installGhBridge(runChild) {
     // An abort after the race, or on a route without one, is not an unhandled rejection.
     aborted.catch(() => {});
     const url = new URL(address);
-    const command = ghCommandOf(url, body ? JSON.parse(body) : {});
+    const sent = body ? JSON.parse(body) : {};
+    const command = ghWriteOf(method, url, sent) ?? (method === "GET" || url.pathname === "/graphql" ? ghCommandOf(url, sent) : undefined);
     let answer = command && "body" in command ? githubAnswer(command.body) : undefined;
     if (!answer) {
       // A throw of the stub keeps its text: with this code the client neither wraps nor repeats it.
-      const run = async () => runChild("gh", command.args, {});
+      const run = async () => runChild("gh", command.args, {}, command.stdin);
       const result = command
         ? await Promise.race([run().catch((error) => { throw Object.assign(error, { code: "GH_API_ERROR" }); }), aborted])
         : { code: 1, stderr: `fake GitHub: no gh command for ${method} ${url.pathname}` };
       const message = result.stderr?.trim() || `exit code ${result.code}`;
       // 422 is a status the client neither repeats nor waits for; a used-up limit on a commit check read is a 403.
-      const status = url.pathname.includes("/commits/") && message.includes("API rate limit exceeded") ? 403 : 422;
+      // "Something went wrong" is the answer of GitHub that leaves a write open.
+      const status = url.pathname.includes("/commits/") && message.includes("API rate limit exceeded") ? 403 : message.includes("Something went wrong") ? 500 : 422;
       answer = result.code === 0 ? githubAnswer(command.answer(result.stdout)) : githubAnswer({ message }, status);
     }
     return Object.defineProperty(answer, "url", { value: url.href });

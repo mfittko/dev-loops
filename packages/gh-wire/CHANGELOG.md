@@ -17,3 +17,5 @@
 - Typed CI reads (the check rollup and head of a pull request; check runs, statuses, check suites and workflow runs of a commit) and issue reads (`getIssue`, `listIssues`) with the field names of `gh`. `createGitHubClient` takes a `signal` as a deadline.
 - The reads `listReviewThreads`, `listAllIssueComments` and `listPullRequestReviews`, and the fields `comments` and `reviews` of `getPullRequest`. A missing field or a cut list is an error.
 - The pull request read `getPullRequest` with the field names of `gh pr view --json`, also the whole `statusCheckRollup`, and `isPrViewField`, which names the fields it reads.
+- Typed writes on the client: issues, pull requests (create, edit, state, draft, ready, merge), comments, replies, review threads, workflow reruns, milestones and sub-issues. Each is sent once. A lost answer is read back where a read can decide it.
+- A rejected write has a reason of type `RejectReason`, and `unwrapWrite` turns a failed outcome into an error with `result`, `reason` and `recovery`.

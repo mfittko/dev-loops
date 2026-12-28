@@ -3,31 +3,67 @@ export const WRITE_RESULTS = ["confirmed", "already satisfied", "rejected", "par
 
 export type WriteResult = (typeof WRITE_RESULTS)[number];
 
-export type WriteOutcome<T> = { result: "confirmed"; data: T } | { result: "rejected" | "unknown"; error: Error };
+/** Why GitHub, or a check before the write, refused a write. A command compares this and no text. */
+export type RejectReason = "not found" | "already exists" | "blocked by policy" | "conflict" | "invalid";
+
+export type Rejected = { result: "rejected"; reason: RejectReason; error: Error };
+export type Unknown = { result: "unknown"; reason: "unknown"; error: Error };
+
+export type WriteOutcome<T> =
+  /** `readBack`: the answer of the write was lost, and a second read found the wanted state. */
+  | { result: "confirmed"; data: T; readBack?: boolean }
+  | { result: "already satisfied"; data: T }
+  | Rejected
+  /** `applied` landed. `reason` says why the next part did not. */
+  | { result: "partial"; applied: string[]; reason: RejectReason | "unknown"; error: Error }
+  | Unknown;
 
 // The GraphQL error types that prove a refusal.
-const REFUSAL_TYPES = new Set(["NOT_FOUND", "FORBIDDEN", "UNPROCESSABLE", "INSUFFICIENT_SCOPES"]);
+const REFUSAL_TYPES: Record<string, RejectReason> = { NOT_FOUND: "not found", FORBIDDEN: "blocked by policy", UNPROCESSABLE: "invalid", INSUFFICIENT_SCOPES: "blocked by policy" };
+const STATUS_REASONS: Record<number, RejectReason> = { 401: "blocked by policy", 403: "blocked by policy", 404: "not found", 405: "blocked by policy", 409: "conflict", 451: "blocked by policy" };
+
+const reasonOf = (reason: RejectReason, message: string): RejectReason => (reason === "invalid" && /already[ _]exists/iu.test(message) ? "already exists" : reason);
 
 /** Whether the `data` of a GraphQL answer shows that a mutation field ran. */
 export const holdsValue = (data: object | null | undefined) => Object.values(data ?? {}).some((value) => value !== null);
+
+export const rejected = (reason: RejectReason, message: string): Rejected => ({ result: "rejected", reason, error: new Error(message) });
 
 /**
  * Send one Octokit write and name its result. `send` passes `request` on, which turns the retry plugin off.
  * A refusal by GitHub is `rejected`. A server error, a lost connection or a GraphQL error that leaves the
  * write open is `unknown`. A write that was never sent, and `RATE_LIMITED`, throw.
  */
-export async function sendWrite<T>(send: (request: { retries: 0 }) => Promise<T>): Promise<WriteOutcome<T>> {
+export async function sendWrite<T>(send: (request: { retries: 0 }) => Promise<T>): Promise<{ result: "confirmed"; data: T } | Rejected | Unknown> {
   try {
     return { result: "confirmed", data: await send({ retries: 0 }) };
   } catch (error: any) {
     if (error.code === "RATE_LIMITED") throw error;
+    const unknown: Unknown = { result: "unknown", reason: "unknown", error };
     if (error.name === "GraphqlResponseError") {
       // A refusal has only listed types, at most on the mutation field itself, and no data. A deeper path
       // means the mutation ran and only its answer failed.
-      const refused = error.errors.every((entry: any) => REFUSAL_TYPES.has(entry.type) && !(entry.path?.length > 1)) && !holdsValue(error.data);
-      return { result: refused ? "rejected" : "unknown", error };
+      const refused = error.errors.every((entry: any) => Object.hasOwn(REFUSAL_TYPES, entry.type) && !(entry.path?.length > 1)) && !holdsValue(error.data);
+      return refused ? { result: "rejected", reason: reasonOf(REFUSAL_TYPES[error.errors[0].type]!, error.message), error } : unknown;
     }
     if (typeof error.status !== "number") throw error;
-    return { result: error.status < 500 && error.status !== 408 ? "rejected" : "unknown", error };
+    if (error.status >= 500 || error.status === 408) return unknown;
+    // REST names a duplicate in `errors`, which Octokit appends to the message.
+    return { result: "rejected", reason: reasonOf(STATUS_REASONS[error.status] ?? "invalid", error.message), error };
   }
+}
+
+/**
+ * The data of a write that landed, or an error with `result`, `reason` and `recovery`. `unconfirmed` marks
+ * a write that may have landed: `recovery` names the read before a retry.
+ */
+export function unwrapWrite<T>(outcome: WriteOutcome<T>, label: string, recovery: string): T {
+  if (outcome.result === "confirmed" || outcome.result === "already satisfied") return outcome.data;
+  const { result, reason } = outcome;
+  const applied = outcome.result === "partial" ? ` after edits were applied: ${outcome.applied.join(", ")}` : "";
+  throw Object.assign(new Error(`${label}${applied}: ${outcome.error.message}`, { cause: outcome.error }), {
+    result,
+    reason,
+    ...(reason === "unknown" && { unconfirmed: true, recovery }),
+  });
 }

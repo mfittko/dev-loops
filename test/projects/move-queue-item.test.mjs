@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import nodePath from "node:path";
 import { main } from "../../scripts/projects/move-queue-item.mts";
 import { main as syncStatus } from "../../scripts/projects/sync-item-status.mts";
+import { useGhBridge } from "../_helpers.mjs";
 import {
   userPayload,
   noUserPayload,
@@ -22,7 +23,8 @@ import {
 // Ownership reads and the claim edit are answered by argv so they never shift the
 // positional graphql responses. Default: Copilot-assigned, so no claim runs.
 // `calls` records every gh argv in order.
-function mockRunChild(responses, { assignees = [{ login: "copilot-swe-agent" }], viewer = "me", calls = [], rawAssignees = null } = {}) {
+const mockRunChild = (...args) => useGhBridge(stubRunChild(...args));
+function stubRunChild(responses, { assignees = [{ login: "copilot-swe-agent" }], viewer = "me", calls = [], rawAssignees = null } = {}) {
   let callIndex = 0;
   return async (_cmd, args, _env) => {
     calls.push(args);
