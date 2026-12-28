@@ -1294,6 +1294,7 @@ function roundRefusalReason(input: ReadFacts, gate: string, spent: boolean | und
  */
 export function evaluatePrGateCoordination(facts: GateCoordinationFacts) {
   // A JavaScript caller can still leave out a fact, or all of them; the spread takes that too.
+  // The cast trusts the caller's fact types; the filter removes only NOT_READ.
   const input = Object.fromEntries(Object.entries({ ...facts }).filter(([, value]) => value !== NOT_READ)) as ReadFacts;
   const result = applyEarlySurfaceGuard(evaluateWithTitleGuard(input), input);
   // Only a new review consumes a round. Leave fixer, clean-post and merge routes alone.
@@ -1447,8 +1448,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
   // Cast: review-round-cap.mts is not typed yet, and `capBrakes` carries the round facts.
   const capStop = input.capBrakes ? decideCapRound({ ...input.capBrakes, bodyOnlyRerun: bodyOnlyRetire } as Parameters<typeof decideCapRound>[0]) : null;
   // The detector supplies the current head's open act list for the active gate.
-  // `!`: a read without `?.` sits behind actListHeadBound, which proves a list. One read does not: a visible draft_gate marker
-  // with no current head and no list throws at markerAtCarriedList (defect to file).
+  // `!`: a read without `?.` sits behind actListHeadBound, which proves a list.
   const actList = input.draftOpenActList!;
   const actListRemedy = (gate: string) => remedyOrOperator(input, (r, n) => ({
     command: `node <dev-loops-package-root>/scripts/loop/emit-fixer-work-order.mjs --repo ${r} --pr ${n} --head-sha ${currentHeadSha} --phase full --act-list-file <judge-pass --out> --gate ${gate} --harness <claude|pi|codex>${actList.operatorCleared === true ? " --operator-focus-file <operator focus file>" : ""}`,
@@ -1460,7 +1460,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
   const actListVerdict = (verdict: string | null) => verdict === "findings_present"
     || (verdict === "blocked" && (actList?.operatorCleared === true || (Array.isArray(actList?.blockers) && actList.blockers.length > 0)));
   const markerAtCarriedList = trimmedOrNull(actList?.carriedToHead)?.toLowerCase() === currentHeadSha?.toLowerCase() && carriedMarker.visible && carriedMarker.contractComplete
-    && actListVerdict(carriedMarker.verdict) && carriedMarker.headSha !== null && String(actList.headSha ?? "").toLowerCase().startsWith(carriedMarker.headSha.toLowerCase());
+    && actListVerdict(carriedMarker.verdict) && carriedMarker.headSha !== null && String(actList?.headSha ?? "").toLowerCase().startsWith(carriedMarker.headSha.toLowerCase());
   // The one head binding of the open act list: a full current head SHA that the list names as its head or its carried head.
   const actListHeadBound = /^[0-9a-f]{40,64}$/i.test(currentHeadSha ?? "") && [actList?.headSha, actList?.carriedToHead].some((h) => String(h ?? "").toLowerCase() === currentHeadSha!.toLowerCase()); // `!`: the pattern rejects a null head
   // GATE-EXEC-OPERATOR-FOCUS: a posted round whose every open act item the operator deferred or rejected routes to the clean-verdict post, then the ready flip.

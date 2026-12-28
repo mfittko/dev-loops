@@ -339,7 +339,7 @@ export const FANOUT_UNAVAILABLE_MESSAGE = "fan-out unavailable — route to cond
 export function fanoutUnavailableError(detail?: string) {
   const suffix = typeof detail === "string" && detail.trim().length > 0 ? ` (${detail.trim()})` : "";
   const error = new Error(`${FANOUT_UNAVAILABLE_MESSAGE}${suffix}`);
-  return Object.assign(error, { routeToConductor: (true) as true, code: ("FANOUT_UNAVAILABLE") as "FANOUT_UNAVAILABLE" });
+  return Object.assign(error, { routeToConductor: (true) as const, code: ("FANOUT_UNAVAILABLE") as const });
 }
 
 /**
@@ -403,13 +403,13 @@ export function provenanceConsistencyError(prov: unknown) {
   }
   // Parsed JSON; each field is checked below.
   const p = (prov) as Record<string, any>;
-  if (!Number.isInteger(p.distinctReviewers) || /** @type {number} */ (p.distinctReviewers) < 0) {
+  if (!Number.isInteger(p.distinctReviewers) || (p.distinctReviewers) < 0) {
     return "provenance.distinctReviewers must be a non-negative integer";
   }
   if (!Array.isArray(p.perAngle)) {
     return "provenance.perAngle must be an array";
   }
-  const claimed = /** @type {number} */ (p.distinctReviewers);
+  const claimed = (p.distinctReviewers);
   if (claimed > 0 && p.perAngle.length === 0) {
     return "provenance.perAngle must be non-empty when distinctReviewers > 0";
   }
@@ -916,7 +916,6 @@ export function consolidateFanin({ angleResults, blockCleanOnFindingSeverities }
     if (err) malformed.push({ index, reason: err });
   });
 
-  /** @type {import("./finding.mts").Finding[]} */
   const findings: Finding[] = [];
   let blockingCount = 0;
 
