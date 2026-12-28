@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, open, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { constants as fsConstants, realpathSync } from "node:fs";
 import os from "node:os";
@@ -32,6 +33,7 @@ import {
   ensureLaneRunContext,
   NATIVE_PI_PARENT_SESSION_MARKER,
   NATIVE_PI_SESSION_MARKER,
+  refreshRunContextHeartbeat,
   resolveRunId,
   synthesizePiRunId,
 } from "@dev-loops/core/loop/run-context";
@@ -2403,3 +2405,144 @@ test("a handoff from a main checkout reports handoff_recorded and leaves the run
     await rm(cwd, { recursive: true, force: true });
   }
 });
+
+// Two Claude Code sessions of one linked worktree. A made-up session id stands for each.
+const claude = (session) => ({ CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: session });
+const SESSION_A = claude("session-a");
+const SESSION_B = claude("session-b");
+const SESSION_C = claude("session-c");
+const laneTarget = { repo: "owner/repo", pr: 4718 };
+const CLAIM_COMMAND = /\.mjs claim|runner-coordination claim|claim --run-id/;
+
+async function withSessionLane(fn) {
+  const cwd = realpathSync(await mkdtemp(path.join(os.tmpdir(), "runner-two-sessions-")));
+  try {
+    await writeFile(path.join(cwd, ".git"), "gitdir: ./.git-common/worktrees/lane\n");
+    const file = path.join(cwd, ".pi", "dev-loop-run-context.json");
+    await fn({
+      cwd,
+      file,
+      // What `loop startup --claim` does: resolve or mint the lane run id, then claim.
+      startup: (env, options = {}) => claimRunnerOwnership({ ...laneTarget, runId: ensureLaneRunContext({ env, cwd }).runId, cwd, ...options }),
+      run: (command, env, runId) => runPrRunnerCoordination({ command, ...laneTarget, runId }, { env, cwd }),
+      activeRun: async () => (await loadRunnerCoordinationState({ ...laneTarget, cwd })).state?.activeRun ?? null,
+    });
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+}
+const releaseIdFrom = (message) => /pr-runner-coordination\.mjs release --repo owner\/repo --pr 4718 --run-id (\S+), then loop startup --claim/.exec(message)?.[1];
+
+test("a second Claude Code session is refused by every claim command and changes nothing", () => withSessionLane(async ({ cwd, file, startup, run, activeRun }) => {
+  const first = await startup(SESSION_A);
+  const before = [await activeRun(), await readFile(file, "utf8")];
+
+  const lost = [
+    await ensureAsyncRunnerOwnership({ ...laneTarget, env: SESSION_B, cwd }),
+    await run("assert", SESSION_B),
+    await recordWatchClaim({ ...laneTarget, runId: resolveRunId(SESSION_B, { cwd }), head: "h", waitKind: "ci", cwd }),
+    await run("release", SESSION_B),
+    await run("handoff", SESSION_B),
+  ];
+  for (const refusal of lost) {
+    assert.equal(refusal.error, "ownership_lost");
+    assert.equal(releaseIdFrom(refusal.message), first.runId, refusal.message);
+    assert.match(refusal.message, /operator confirms/);
+    assert.match(refusal.message, /Otherwise stop: your lane does not own the PR\.$/);
+    assert.doesNotMatch(refusal.message, CLAIM_COMMAND);
+    assert.doesNotMatch(refusal.message, /Wait for it or ask the operator/);
+  }
+  const claim = await startup(SESSION_B);
+  assert.equal(claim.error, "active_run_exists");
+  assert.doesNotMatch(claim.message, /Wait for it or ask the operator/);
+  assert.equal(releaseIdFrom(claim.message), first.runId);
+  assert.doesNotMatch(claim.message, CLAIM_COMMAND);
+  assert.equal((await run("takeover", SESSION_B)).error, "active_run_exists");
+  assert.equal((await releaseAsyncRunnerOwnership({ ...laneTarget, env: SESSION_B, cwd })).status, "release_skipped");
+  assert.equal(refreshRunContextHeartbeat({ env: SESSION_B, cwd }), null);
+
+  assert.deepEqual([await activeRun(), await readFile(file, "utf8")], before);
+  assert.equal((await run("assert", SESSION_A)).status, "owner_confirmed");
+}));
+
+test("an equal Claude Code session id shares one run id, and a successor after a handoff gets a new one", () => withSessionLane(async ({ cwd, startup, run }) => {
+  const first = await startup(SESSION_A);
+  const ids = [1, 2, 3].map(() => resolveRunId({ ...SESSION_A }, { cwd }));
+  assert.deepEqual(ids, [first.runId, first.runId, first.runId]);
+  assert.equal((await run("handoff", SESSION_A)).status, "handoff_recorded");
+  const next = await startup(SESSION_A);
+  assert.equal(next.status, "claimed_new");
+  assert.notEqual(next.runId, first.runId);
+}));
+
+test("a changed session id continues with the refusal's release command, and the first session cannot return", () => withSessionLane(async ({ file, startup, run }) => {
+  const first = await startup(SESSION_A);
+  const lost = await run("assert", SESSION_C);
+  assert.equal(lost.error, "ownership_lost");
+  assert.doesNotMatch(lost.message, CLAIM_COMMAND);
+  assert.equal((await run("release", SESSION_C, releaseIdFrom(lost.message))).status, "released");
+
+  const successor = await startup(SESSION_C);
+  assert.equal(successor.status, "claimed_new");
+  assert.equal(successor.runId.slice(0, -12), first.runId.slice(0, -12));
+  assert.equal(successor.runId.slice(-12), createHash("sha256").update("session-c").digest("hex").slice(0, 12));
+
+  for (const [refusal, error] of [[await run("assert", SESSION_A), "ownership_lost"], [await startup(SESSION_A), "active_run_exists"]]) {
+    assert.equal(refusal.error, error);
+    assert.equal(releaseIdFrom(refusal.message), successor.runId);
+    assert.ok(!refusal.message.includes(`reported run ${first.runId}`), refusal.message);
+    assert.ok(!refusal.message.includes(`--run-id ${first.runId}`), refusal.message);
+    assert.doesNotMatch(refusal.message, CLAIM_COMMAND);
+  }
+  assert.equal((await run("handoff", SESSION_C)).status, "handoff_recorded");
+  await assert.rejects(readFile(file), { code: "ENOENT" });
+}));
+
+test("a stale claim of another session is taken over with the refusal's takeover command", () => withSessionLane(async ({ file, startup, run }) => {
+  await startup(SESSION_A, { now: new Date(Date.now() - 31 * 60_000).toISOString() });
+  // A stale owner gets no release recovery, on the takeover route or on the others.
+  assert.equal(releaseIdFrom((await run("release", SESSION_B)).message), undefined);
+  assert.equal(releaseIdFrom((await run("handoff", SESSION_B)).message), undefined);
+  const refusal = await startup(SESSION_B);
+  assert.equal(refusal.error, "active_run_exists");
+  assert.equal(releaseIdFrom(refusal.message), undefined);
+  const runId = /pr-runner-coordination\.mjs takeover --repo owner\/repo --pr 4718 --run-id (\S+)\./.exec(refusal.message)[1];
+  assert.equal((await run("takeover", SESSION_B, runId)).status, "taken_over");
+  assert.equal((await startup(SESSION_B)).status, "refreshed");
+  assert.equal((await run("assert", SESSION_A)).error, "ownership_lost");
+  assert.equal((await run("handoff", SESSION_B)).status, "handoff_recorded");
+  await assert.rejects(readFile(file), { code: "ENOENT" });
+}));
+
+test("a handoff with no active claim keeps another session's lane file and deletes it after the caller's own release", () => withSessionLane(async ({ cwd, file, startup, run }) => {
+  const minted = ensureLaneRunContext({ env: SESSION_A, cwd }).runId;
+  const before = await readFile(file, "utf8");
+  assert.equal((await run("handoff", SESSION_B)).status, "handoff_noop");
+  assert.equal(await readFile(file, "utf8"), before);
+
+  await startup(SESSION_A);
+  assert.equal((await run("release", SESSION_B, minted)).status, "released");
+  await startup(SESSION_B);
+  assert.equal((await run("release", SESSION_B)).status, "released");
+  assert.equal((await run("handoff", SESSION_B)).status, "handoff_noop");
+  await assert.rejects(readFile(file), { code: "ENOENT" });
+}));
+
+test("a headless lane refreshes its claim from two sessions, and the driver releases it by run id",() => withSessionLane(async ({ cwd, startup, activeRun }) => {
+  const carrier = { DEVLOOPS_RUN_ID: "devloops-headless" };
+  assert.equal((await startup({ ...SESSION_A, ...carrier })).status, "claimed_new");
+  assert.equal((await startup({ ...SESSION_B, ...carrier })).status, "refreshed");
+  assert.equal((await releaseClaimsFromKnownRoot({ runId: carrier.DEVLOOPS_RUN_ID, root: cwd })).status, "released");
+  assert.equal(await activeRun(), null);
+}));
+
+test("a carrier that equals the lane file's id neither rewrites the file nor blocks its handoff delete", () => withSessionLane(async ({ cwd, file, startup, run }) => {
+  const { runId } = await startup(SESSION_A);
+  const carried = { ...SESSION_B, DEVLOOPS_RUN_ID: runId };
+  refreshRunContextHeartbeat({ env: SESSION_A, cwd });
+  const before = await readFile(file, "utf8");
+  assert.equal((await startup(carried)).status, "refreshed");
+  assert.equal(await readFile(file, "utf8"), before);
+  assert.equal((await run("handoff", carried)).status, "handoff_recorded");
+  await assert.rejects(readFile(file), { code: "ENOENT" });
+}));

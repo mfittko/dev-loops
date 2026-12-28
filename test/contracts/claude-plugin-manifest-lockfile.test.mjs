@@ -3,8 +3,9 @@
 // to provide the whole dev-loops toolchain to a plugin-only install. This locks: the manifest pins
 // `dev-loops` exactly to the root package.json version; the committed lock is a valid, internally
 // consistent npm v3 lock whose two first-party entries (`dev-loops`, `@dev-loops/core`) carry NO
-// `integrity` (unknown pre-publish — recomputed by npm on download) while every OTHER entry still
-// carries its real integrity; no `bun.lock` exists under `.claude/` (lockfile precedence would
+// `resolved` and NO `integrity` (the hash is unknown pre-publish and Claude Code refuses a link
+// without one; npm takes both from the registry) while every OTHER entry still carries its real
+// integrity; no `bun.lock` exists under `.claude/` (lockfile precedence would
 // pick bun over npm); and `.claude/node_modules` is untracked in git and outside the publish tree.
 import assert from "node:assert/strict";
 import { test } from "bun:test";
@@ -47,15 +48,14 @@ function nearestAncestorKey(key) {
   return segments.slice(0, -1).join("/node_modules/");
 }
 
-test("the two first-party lock entries carry resolved + NO integrity; every other entry HAS integrity (or is covered by an ancestor's own bundled shrinkwrap)", () => {
-  const rootVersion = readJson(path.join(repoRoot, "package.json")).version;
+test("the two first-party lock entries carry NO resolved and NO integrity; every other entry HAS integrity (or is covered by an ancestor's own bundled shrinkwrap)", () => {
   const lock = readJson(path.join(claudeDir, "package-lock.json"));
   const dl = lock.packages["node_modules/dev-loops"];
   const core = lock.packages["node_modules/@dev-loops/core"];
 
-  assert.equal(dl.resolved, `https://registry.npmjs.org/dev-loops/-/dev-loops-${rootVersion}.tgz`);
+  assert.equal("resolved" in dl, false, "first-party dev-loops entry must not carry resolved");
   assert.equal("integrity" in dl, false, "first-party dev-loops entry must not carry integrity");
-  assert.equal(core.resolved, `https://registry.npmjs.org/@dev-loops/core/-/core-${rootVersion}.tgz`);
+  assert.equal("resolved" in core, false, "first-party @dev-loops/core entry must not carry resolved");
   assert.equal("integrity" in core, false, "first-party @dev-loops/core entry must not carry integrity");
 
   // npm itself omits integrity for a package nested under a dependency that ships its own
