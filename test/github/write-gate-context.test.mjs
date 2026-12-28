@@ -10745,6 +10745,88 @@ async function conflictedBaseMergeRepo({ mainLines = 1 } = {}) {
   return { ...fixture, mergeConflicted, fix };
 }
 
+const OPEN_ITEM = { angle: "correctness", severity: "low", summary: "guard missing", files: ["src/changed.mjs"], line: 2, judgeDisposition: "act", judgeTitle: "Guard is missing" };
+const OPEN_NIT = { ...OPEN_ITEM, severity: "nit", summary: "name is unclear", failOpen: true };
+
+async function writeRoundLedger(repoRoot, { gate, headSha, findings, loggedAt = "2026-11-01T00:00:00.000Z" }) {
+  const dir = path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-77");
+  await mkdir(dir, { recursive: true });
+  await writeFile(path.join(dir, `${gate}-${headSha}.json`), JSON.stringify({ repo: "owner/repo", pr: 77, gate, headSha, verdict: "findings_present", loggedAt, findings }), "utf8");
+}
+
+// Builds the context of `headSha` and returns its `scope.openBeforeMerge`.
+async function openBeforeMergeAt(repoRoot, headSha, gate, { extra = [], posted = null, resolvedGateThreads = [] } = {}) {
+  git(repoRoot, ["checkout", "-q", "--detach", headSha]);
+  const clean = { visible: true, verdict: "clean", headSha: "0ld1234" };
+  const gateEvidence = gate === "draft_gate" ? { draftGate: posted ?? { visible: false } } : { draftGate: clean, preApprovalGate: posted ?? { visible: false } };
+  const loadCoordination = async () => ({ prData: { isDraft: gate === "draft_gate" }, gateEvidence, resolvedGateThreads });
+  const built = await runPreApprovalContext(repoRoot, 77, headSha, "origin/main", gate, extra, { loadCoordination });
+  assert.notEqual(built.exitCode, 1, built.out);
+  return (await readGateContext({ repo: "owner/repo", pr: 77, gate, headSha }, { repoRoot })).scope.openBeforeMerge;
+}
+
+for (const gate of ["draft_gate", "pre_approval_gate"]) test(`a ${gate} context after a conflicted base merge lists the open act items of the latest closed round`, async () => {
+  const { repoRoot, headSha, mergeConflicted } = await conflictedBaseMergeRepo();
+  try {
+    const merged = await mergeConflicted(headSha);
+    await writeRoundLedger(repoRoot, { gate, headSha, findings: [OPEN_ITEM, OPEN_NIT, { ...OPEN_ITEM, summary: "rejected one", judgeDisposition: "reject" }] });
+    const open = await openBeforeMergeAt(repoRoot, merged, gate);
+    assert.equal(open.fromHead, headSha);
+    assert.deepEqual(open.items.map((i) => [i.summary, i.file, i.failOpen]), [["guard missing", "src/changed.mjs", false], ["name is unclear", "src/changed.mjs", true]]);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("an item closed by a PR commit, a posted clean verdict, an operator defer or reject, or a coordinator decline does not come back", async () => {
+  const { repoRoot, headSha, mergeConflicted, fix } = await conflictedBaseMergeRepo();
+  try {
+    const gate = "draft_gate";
+    const merged = await mergeConflicted(headSha);
+    const fixedThenMerged = await mergeConflicted(await fix(headSha));
+    await writeRoundLedger(repoRoot, { gate, headSha, findings: [OPEN_ITEM, OPEN_NIT] });
+    const summaries = async (head, opts) => (await openBeforeMergeAt(repoRoot, head, gate, opts))?.items.map((i) => i.summary) ?? [];
+    assert.deepEqual(await summaries(fixedThenMerged), [], "a PR commit after the round");
+    assert.deepEqual(await summaries(merged, { posted: { visible: true, verdict: "clean", headSha } }), [], "a posted clean verdict at the earlier head");
+    const fingerprint = fingerprintFinding(OPEN_ITEM);
+    for (const decision of ["defer", "reject: not a defect"]) {
+      const focus = path.join(repoRoot, "tmp", "focus.json");
+      await writeFile(focus, JSON.stringify({ items: [{ fingerprint, decision }] }), "utf8");
+      assert.deepEqual(await summaries(merged, { extra: ["--operator-focus-file", focus] }), ["name is unclear"], decision);
+    }
+    const resolvedGateThreads = [{ fps: [fingerprint], repliedAt: [Date.parse("2026-11-02T00:00:00.000Z")] }];
+    assert.deepEqual(await summaries(merged, { resolvedGateThreads }), ["name is unclear"], "a coordinator decline after the ledger");
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("a same-head rebuild lists the same items, and a second base merge lists only those still open at the newest earlier round", async () => {
+  const { repoRoot, headSha, mergeConflicted } = await conflictedBaseMergeRepo();
+  try {
+    const gate = "draft_gate";
+    const merged = await mergeConflicted(headSha);
+    await writeRoundLedger(repoRoot, { gate, headSha, findings: [OPEN_ITEM, OPEN_NIT] });
+    const first = await openBeforeMergeAt(repoRoot, merged, gate);
+    await writeRoundLedger(repoRoot, { gate, headSha: merged, loggedAt: "2026-11-03T00:00:00.000Z", findings: [OPEN_ITEM, { ...OPEN_NIT, judgeDisposition: "reject" }] });
+    assert.deepEqual(await openBeforeMergeAt(repoRoot, merged, gate), first);
+
+    git(repoRoot, ["checkout", "-q", "mainline"]);
+    await writeFile(path.join(repoRoot, "src/other.mjs"), "export const other = 1;\n", "utf8");
+    git(repoRoot, ["add", "src/other.mjs"]);
+    git(repoRoot, ["commit", "-q", "-m", "main advances again"]);
+    const mainSha = git(repoRoot, ["rev-parse", "HEAD"]).trim();
+    git(repoRoot, ["update-ref", "refs/remotes/origin/main", mainSha]);
+    git(repoRoot, ["checkout", "-q", "--detach", merged]);
+    git(repoRoot, ["merge", "--no-ff", "-q", "-m", "merge main again", mainSha]);
+    const again = await openBeforeMergeAt(repoRoot, git(repoRoot, ["rev-parse", "HEAD"]).trim(), gate);
+    assert.equal(again.fromHead, merged);
+    assert.deepEqual(again.items.map((i) => i.summary), ["guard missing"]);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
 test("a conflicted merge-only head after the cap round does not count as a round, while a fix commit before it does (#3630 AC1)", async () => {
   const { repoRoot, headSha, mergeConflicted, fix } = await conflictedBaseMergeRepo();
   try {

@@ -27,6 +27,12 @@ import { executionIndexPath, pullWorkOrder, templateReceiptPath } from "../../sc
 import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mjs";
 import { copilotBodyJudgePath, withPinnedCopilotBodyCluster } from "../../scripts/github/_copilot-body-disposition.mjs";
 import { createHash } from "node:crypto";
+import { writeJson } from "@dev-loops/core/loop/phase-files";
+import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
+import { consolidateGateFanin } from "../../scripts/loop/consolidate-fanin.mjs";
+import { buildGateReviewsDir } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { dispatchPromptLayoutRecordPath } from "../../scripts/github/record-dispatch-prompt-layout.mjs";
+import { pullReceiptPath } from "../../scripts/github/_work-order-protocol.mjs";
 import { deliveredJudgePassCli as judgePassCli, deliverJudge, seedJudgeSources, writeVerdictAfterPull } from "./_judge-delivery-fixture.mjs";
 
 const HEAD = "0123456789abcdef".padEnd(40, "0");
@@ -2850,5 +2856,56 @@ test("judgePassCli seals --ledger-out, stamps judgeExecution and replaces a stal
     assert.equal(record.findings[0].judgeDisposition, "act");
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("a listed high whose angle did not run reaches the act list and the accepted findings log beside a clean reviewer", async () => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "judge-pass-open-before-merge-")));
+  try {
+    const repo = "o/r";
+    const pr = 7;
+    const gate = "draft_gate";
+    const tmpRoot = path.join(root, "tmp");
+    // The one reviewer covers `coverage` only, so no shipped angle is mandatory here.
+    await writeFile(path.join(root, ".devloops"), "version: 1\ngates:\n  draft:\n    angles:\n      - { name: pr-description, enabled: false }\n      - { name: holistic, enabled: false }\n");
+    const unit = { scope: "draft-gate-coverage", angles: ["coverage"], group: null, promptPath: "tmp/x", workOrderRef: `review:o/r#7:${gate}:${HEAD}:draft-gate-coverage`, workOrderDigest: "sha256:d", executionIdentity: "r1-ab-u0" };
+    const planPath = buildGateEmitPlanPath({ repo, pr, gate, headSha: HEAD, tmpRoot });
+    await writeJson(planPath, { ok: true, gate, headSha: HEAD, repo, pr: "7", count: 1, maxConcurrent: 4, units: [unit] });
+    const item = { angle: "correctness", severity: "high", summary: "lost act item", file: "a.mjs", line: 3, recommendation: null, failingCase: null, defectKey: null, failOpen: false };
+    await writeJson(buildGateContextPath({ repo, pr, gate, headSha: HEAD, tmpRoot }), { scope: { openBeforeMerge: { fromHead: "a".repeat(40), items: [item] } } });
+    const receipt = { role: "review", workOrderRef: unit.workOrderRef, workOrderDigest: unit.workOrderDigest, executionIdentity: unit.executionIdentity, templateDigest: "sha256:template", pulledAt: new Date(Date.now() - 60_000).toISOString() };
+    for (const file of [pullReceiptPath(tmpRoot, unit.workOrderRef, unit.executionIdentity), templateReceiptPath(tmpRoot, unit.workOrderRef, unit.executionIdentity)]) {
+      await writeJson(file, receipt);
+      await utimes(file, new Date(receipt.pulledAt), new Date(receipt.pulledAt));
+    }
+    const prefix = "## Invariant prefix\n";
+    const contextDir = path.dirname(buildGateContextPath({ repo, pr, gate, headSha: HEAD, tmpRoot }));
+    const prefixPath = path.join(contextDir, `${gate}-${HEAD}.briefing-prefix.txt`);
+    await writeFile(prefixPath, prefix);
+    const leading = `${prefix}## Angle: coverage\n`;
+    await writeFile(dispatchPromptLayoutRecordPath(tmpRoot, unit.scope, HEAD), JSON.stringify({ scope: unit.scope, headSha: HEAD, prefixPath, leading, promptContentHash: sha256Hex(leading), compactReference: { workOrderRef: unit.workOrderRef, workOrderDigest: unit.workOrderDigest, executionIdentity: unit.executionIdentity } }));
+    await writeFile(path.join(contextDir, `${gate}-${HEAD}.dispatch-prompt-${unit.scope}.txt`), leading);
+    const reviewsDir = buildGateReviewsDir({ repo, pr, gate, headSha: HEAD, tmpRoot });
+    await writeJson(path.join(reviewsDir, "coverage.json"), { angle: "coverage", verdict: "clean", findings: [], headSha: HEAD, executionIdentity: unit.executionIdentity });
+
+    const fanin = await consolidateGateFanin({ findingsDir: reviewsDir, emitPlan: planPath, gate, headSha: HEAD, tmpRoot, receiptTmpRoot: tmpRoot, repoRoot: root, ledgerOut: path.join(root, "ledger.json") });
+    assert.equal(fanin.overallVerdict, "findings_present");
+    assert.equal(fanin.severityCounts.high, 1);
+    assert.equal(fanin.findingsJson.find((a) => a.angle === "correctness").findings.length, 1);
+    assert.equal(JSON.parse(await readFile(path.join(root, "ledger.json"), "utf8")).provenance.perAngle.some((a) => a.angle === "correctness"), false);
+
+    await writeFile(path.join(root, "judge-verdict.json"), JSON.stringify(verdict()));
+    const judged = await judgePassCli({ repo, pr: "7", gate, headSha: HEAD, findingsFile: "./ledger.json", judgeVerdict: "./judge-verdict.json", out: "./act.json", ledgerOut: "./enriched.json" }, { repoRoot: root, ...stubDeferralDeps().deps });
+    assert.equal(judged.ok, true);
+    assert.equal(JSON.parse(await readFile(path.join(root, "act.json"), "utf8")).length, 1);
+
+    const judgeDir = buildGateArtifactPath({ repo, pr, gate, headSha: HEAD, tmpRoot, dir: "gate-judge" });
+    const [execution] = (await readdir(judgeDir)).filter((name) => /^j\d+-[0-9a-f]+$/.test(name));
+    const written = await writeGateFindingsLog({ repo, pr, gate, headSha: HEAD, findingsFile: path.join(root, "enriched.json"), judgeVerdict: path.join(judgeDir, execution, "judge-verdict.json"), tmpRoot }, { repoRoot: root });
+    const log = JSON.parse(await readFile(written.path, "utf8"));
+    assert.equal(log.verdict, "findings_present");
+    assert.deepEqual(log.findings.map((f) => [f.summary, f.judgeDisposition]), [["lost act item", "act"]]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });

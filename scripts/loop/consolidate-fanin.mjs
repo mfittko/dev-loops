@@ -51,7 +51,8 @@ import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helper
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 import { GATE_NAMES, gateScopePrefix } from "../github/_gate-names.mjs";
-import { buildGateEmitPlanPath, buildGateFaninLedgerPath, readGateContext } from "../github/write-gate-context.mjs";
+import { buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, readGateContext } from "../github/write-gate-context.mjs";
+import { fingerprintFinding } from "../github/_gate-finding-surface.mjs";
 import { verifiedItemsMismatchError } from "../github/_verified-items-refusal.mjs";
 import { buildFullEmissionRecovery } from "../github/_stale-round-retirement.mjs";
 import { findUnknownVerifiedItems } from "@dev-loops/core/loop/issue-refinement-artifact";
@@ -254,7 +255,11 @@ Optional:
                                  measured create-then-read sequence, or when the aggregate/token
                                  report contradicts the recorded events. Absent the flag, the fan-in
                                  proceeds unchanged (recording telemetry is progressive/optional).
-  --emit-plan <path>            emit-fanout-dispatch.mjs's keyed emit-plan artifact
+  --emit-plan <path>            emit-fanout-dispatch.mjs's keyed emit-plan artifact. On draft_gate and
+                                 pre_approval_gate with at least one unit, the round's gate context under --tmp-root
+                                 must be readable, else the run refuses (exit 1, gate_context_unreadable, with a
+                                 recovery). Each scope.openBeforeMerge item of that context joins the findings as
+                                 unjudged, with openSince.
                                  (<gate>-<headSha>.emit-plan.json, GATE-EXEC-FANOUT-DISPATCH-EMIT) as a
                                  path. Required once the head has dispatch-prompt records, and also (with --gate and
                                  at least one fresh dispatch record for that gate) at a head whose gate round was
@@ -1079,6 +1084,22 @@ async function refuseVerifiedItemsOutsideContext(rawArtifacts, options, emitPlan
   );
 }
 
+/**
+ * `scope.openBeforeMerge` of the round's gate context. With an emit plan of draft_gate or pre_approval_gate the context must be readable:
+ * without it the listed items would be lost without a sign.
+ */
+async function readOpenBeforeMerge(options, emitPlan) {
+  // shortcut: a round with no fresh unit gets no item, because write-gate-findings-log.mjs refuses a finding there; lift it when that writer accepts one.
+  if (emitPlan === undefined || emitPlan.units?.length === 0 || !["draft_gate", "pre_approval_gate"].includes(options.gate)) return undefined;
+  const key = { repo: emitPlan.repo, pr: emitPlan.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot ?? path.join(process.cwd(), "tmp") };
+  const context = await readGateContext(key).catch(() => null);
+  if (context) return context.scope?.openBeforeMerge;
+  const contextPath = path.resolve(buildGateContextPath(key));
+  const message = `gate_context_unreadable: ${contextPath} is missing or unreadable, so the open act items of an earlier round cannot be listed (fail-closed)`;
+  const recovery = `delete ${shellQuote(contextPath)} if it exists, run dev-loops-run scripts/github/write-gate-context.mjs --repo ${emitPlan.repo} --pr ${emitPlan.pr} --gate ${options.gate} --head-sha ${options.headSha}${tmpRootFlag(options.tmpRoot)} from the current-head worktree with --base <the PR's base branch> and the other flags of this round's context build, then rerun the same consolidate-fanin command`;
+  throw Object.assign(new Error(message), { recovery, refusalPayload: { ok: false, refusal: "gate_context_unreadable", error: message, recovery } });
+}
+
 const emitCommand = (repo, pr, gate, headSha, flags = "") => `dev-loops-run scripts/github/emit-fanout-dispatch.mjs --repo ${repo} --pr ${pr} --gate ${gate} --head-sha ${headSha}${flags}`;
 const tmpRootFlag = (tmpRoot) => (tmpRoot ? ` --tmp-root ${shellQuote(tmpRoot)}` : "");
 const retryPendingCommand = (repo, pr, gate, { headSha, tmpRoot }) => emitCommand(repo, pr, gate, headSha, ` --pending --retry-pending${tmpRootFlag(tmpRoot)}`);
@@ -1289,6 +1310,8 @@ export async function consolidateGateFanin(options) {
       .join("; ");
     throw new Error(`--findings-dir "${dir}" has duplicate angle name(s) across multiple artifact files (ambiguous fan-out): ${detail}`);
   }
+  // Read before any other context reader, so a lost context refuses with its recovery.
+  const openBeforeMerge = await readOpenBeforeMerge(options, emitPlan);
   await refuseVerifiedItemsOutsideContext(rawArtifacts, options, emitPlan);
   if (emitPlan !== undefined) {
     // Receipts live under the MAIN checkout's tmp root (pull-work-order.mjs).
@@ -1572,7 +1595,14 @@ export async function consolidateGateFanin(options) {
     ...(typeof a.carriedFromHead === "string" ? { carriedFromHead: a.carriedFromHead } : {}),
   }));
 
-  const consolidated = consolidateFanin({ angleResults: rawArtifacts, blockCleanOnFindingSeverities });
+  // The listed items join the findings after the reviewer results. They are no artifact: `angles`, provenance and digests stay as they are.
+  const listed = openBeforeMerge?.items ?? [];
+  const listedResults = listed.map((item) => ({
+    angle: item.angle, verdict: "findings_present",
+    findings: [Object.fromEntries(Object.entries(item).filter(([key, value]) => key !== "angle" && key !== "failOpen" && value !== null))],
+  }));
+  const consolidated = consolidateFanin({ angleResults: [...rawArtifacts, ...listedResults], blockCleanOnFindingSeverities });
+  const reviewerFindingCount = consolidated.findings.length - (consolidated.verdict === "blocked" ? 0 : listed.length);
   // Cluster on the LOSSLESS, pre-truncation finding data — before the
   // neutralize+truncate loop below bounds each finding's summary/
   // recommendation/file. Two distinct remediations that merely SHARE a long
@@ -1585,7 +1615,7 @@ export async function consolidateGateFanin(options) {
   // after truncation. When --head-sha was not given, clusterFindings fails
   // open (each finding its own singleton), which is correct here too:
   // nothing to key on.
-  const { clusters } = clusterFindings(consolidated.findings, { headSha: options.headSha });
+  const { clusters } = clusterFindings(consolidated.findings.slice(0, reviewerFindingCount), { headSha: options.headSha });
   // Neutralize + bound each finding's free-text fields before they reach
   // either output shape. This is the ONE canonical pipeline seam: both the
   // flat ledger (toFindingsLogShape below) and the nested findingsJson (--out)
@@ -1619,6 +1649,13 @@ export async function consolidateGateFanin(options) {
       findings[memberIndex].clusterId = cluster.representativeIndex;
     }
   }
+  // A listed item joins a cluster by fingerprint only, never by root-cause key.
+  findings.slice(reviewerFindingCount).forEach((finding, offset) => {
+    const index = reviewerFindingCount + offset;
+    const fingerprint = fingerprintFinding(finding);
+    const first = findings.slice(0, index).find((f) => fingerprintFinding(f) === fingerprint);
+    Object.assign(finding, { clusterId: first ? first.clusterId : index, openSince: openBeforeMerge.fromHead }, listed[offset].failOpen ? { failOpen: true } : {});
+  });
   // The nested per-angle shape upsert-checkpoint-verdict.mjs's --findings-json
   // natively accepts: one section per source artifact, including clean
   // angles with an empty findings array, so an all-clean fan-out and
@@ -1745,7 +1782,10 @@ export async function consolidateGateFanin(options) {
     }
   }
 
-  const findingsJson = rawArtifacts.map((a) => {
+  // A listed item whose angle wrote no artifact still needs its section, so the posted review shows it.
+  const artifactAngles = new Set(rawArtifacts.map((a) => a.angle.trim()));
+  const listedOnly = [...findingsByAngle.keys()].filter((angle) => !artifactAngles.has(angle)).map((angle) => ({ angle }));
+  const findingsJson = [...rawArtifacts, ...listedOnly].map((a) => {
     const angle = a.angle.trim();
     const angleFindings = findingsByAngle.get(angle) ?? [];
     return {
