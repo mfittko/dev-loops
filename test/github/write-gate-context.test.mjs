@@ -9613,9 +9613,15 @@ test("issue 4716: only the log of the same round retires it", async () => {
   }
 });
 
-test("issue 4716: without a previous context the findings log supplies the reviewed body digest", async () => {
+test("issue 4716: without a previous context the findings log or the .pr-body-baseline file supplies the reviewed body digest", async () => {
   const gate = "pre_approval_gate";
-  const dropContext = (repoRoot, headSha = BODY_RERUN_SHA) => rm(path.join(repoRoot, buildGateContextPath({ ...specIds(gate), headSha })));
+  // The pr-body reads go too: they rank above the log and the baseline file.
+  const dropContext = async (repoRoot, headSha = BODY_RERUN_SHA) => {
+    const context = path.join(repoRoot, buildGateContextPath({ ...specIds(gate), headSha }));
+    await rm(context);
+    const reads = (await readdir(path.dirname(context))).filter((name) => name.startsWith(`${gate}-${headSha}.pr-body-`) && /\.pr-body-[0-9a-f]{12}\.md$/.test(name));
+    for (const name of reads) await rm(path.join(path.dirname(context), name));
+  };
   await withSpecRoot(gate, async ({ repoRoot, rebuild, first }) => {
     await seedSpecRound(repoRoot, gate);
     await postSpecRound(repoRoot, gate, first);
