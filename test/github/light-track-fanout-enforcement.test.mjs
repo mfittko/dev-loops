@@ -50,7 +50,7 @@ const OPTIONS = [{ label: "Yes", description: "Approve the light track" }, { lab
 function grant(env, { targetType = "issue", pr = 42 } = {}) {
   const text = buildLightTrackQuestion({ repo: REPO, targetType, pr });
   const q = { question: text, header: "Light track", options: OPTIONS, multiSelect: false };
-  return writeApprovalRecord({ approval: extractYesAnswer({ tool_input: { questions: [q] }, tool_response: { questions: [q], answers: { [text]: "Yes" } } }, "lightTrack"),session: "s1" }, env);
+  return writeApprovalRecord({ approval: extractYesAnswer({ tool_input: { questions: [q] }, tool_response: { questions: [q], answers: { [text]: "Yes" } } }, "lightTrack"), session: "s1" }, env);
 }
 const LINKED = { body: "", closingIssuesReferences: [{ number: 42, repository: { name: "repo", owner: { login: "owner" } } }], isCrossRepository: false };
 function ghStub({ baseRef, labels = [], facts = LINKED, calls = [], comments = {} }) {

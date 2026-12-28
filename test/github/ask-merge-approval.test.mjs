@@ -1653,6 +1653,7 @@ test("every record kind: each changed field and each record of another kind is r
       const result = row.read(f.env, row.facts, id);
       assert.equal(result.granted, false, `${row.id} reads a ${other.id} record`);
       if (row.id === "approval") assert.match(result.refusals[0], /signed question is not the merge approval question/, other.id);
+      else assert.equal(result.keyProblem, null, other.id);
     }
   }
 });

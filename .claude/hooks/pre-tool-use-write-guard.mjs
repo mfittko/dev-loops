@@ -105,7 +105,8 @@ if (typeof input?.agent_type === "string" && normalizeAgentType(input.agent_type
   } catch { /* no git context: no listed checkout, so only the emitter layout can pass */ }
   const judgeReal = judgeAbs ? realpathNearestExisting(judgeAbs) : null;
   // The round's own root, read from the emitter layout of the target. It only ends the symlink walk;
-  // decideJudgeWriteGuard checks that root and its index entry itself, so it never joins gateJudgeRoots.
+  // isIndexedEmitterVerdict, passed to decideJudgeWriteGuard, checks that root and its index entry,
+  // so the root never joins gateJudgeRoots.
   // A target under a listed gate-judge root has no layout root: its walk ends only at that listed root.
   const layoutRoot = gateJudgeRoots.some((r) => judgeReal?.startsWith(`${r}/`)) ? null : judgeVerdictRoot(judgeReal);
   const layoutGateJudge = layoutRoot ? `${layoutRoot}/tmp/gate-judge` : null;
