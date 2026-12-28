@@ -37,7 +37,7 @@ durable log with `write-gate-findings-log.mjs` without `--judge-verdict` and wit
 This is the same rule as `REVIEW-GATE-JUDGE-PHASE` on the review gate. A skipped round has no
 `judge-emit-plan.json` and no approvals record.
 
-**Open items across a base merge:** when only base merges (a conflicted one included) follow the latest closed round of the same gate, the gate context lists that round's open act items in `scope.openBeforeMerge`, and `consolidate-fanin` adds each one to the ledger as an `unjudged` finding with `openSince: <head of that round>`. The judge disposes it like any other cluster: it checks the item at the reviewed head and rejects it when that head already fixes it. The round number and a missing repeat are no reason to reject it, and a `high` stays `act`.
+**Open items across a base merge:** when only base merges (a conflicted one included) follow the latest closed round of the same gate, the gate context lists that round's open act items in `scope.openBeforeMerge`, and `consolidate-fanin` adds each one to the ledger as an `unjudged` finding with `openSince: <head of that round>`. The judge disposes it like any other cluster: it checks the item at the reviewed head and rejects it when that head already fixes it. The round number and a missing repeat are no reason to reject it, and a `high` stays `act`. For an item with `openSince` below `high`, this check of the reviewed head is an exception to `GATE-EXEC-JUDGE-AUTHORITY-SPLIT`.
 
 **Inputs:** the consolidated disposition ledger (`consolidate-fanin`'s `{overallVerdict,
 findings}`), the linked issue's AC / DoD / non-goals, the PR's declared scope, the
