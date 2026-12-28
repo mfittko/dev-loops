@@ -1018,9 +1018,16 @@ test("reconcile-draft-gate succeeds for a light-mode under-threshold PR under ac
     // now also re-verifies at merge time, and an unclassified-only diff would
     // block on "substantially unclassified" regardless of its trivial size.
     await writeFile(path.join(tempDir, "a.md"), "one\n", "utf8");
+    // The recorded base commit holds a broken base config that origin/main repairs: only the base branch name accepts the post.
+    await mkdir(path.join(tempDir, ".pi/dev-loop"), { recursive: true });
+    await writeFile(path.join(tempDir, ".pi/dev-loop/defaults.yaml"), "gates: [unclosed\n", "utf8");
     g("add", "-A");
     g("commit", "-qm", "base");
     const baseRef = g("rev-parse", "HEAD").trim();
+    await writeFile(path.join(tempDir, ".pi/dev-loop/defaults.yaml"), "version: 1\n", "utf8");
+    g("add", "-A");
+    g("commit", "-qm", "fix base config");
+    g("update-ref", "refs/remotes/origin/main", "HEAD");
     await writeFile(path.join(tempDir, "a.md"), "one\ntwo\n", "utf8");
     g("add", "-A");
     g("commit", "-qm", "head");
@@ -1055,7 +1062,7 @@ test("reconcile-draft-gate succeeds for a light-mode under-threshold PR under ac
       },
       {
         assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "number,state,isDraft,headRefOid,baseRefName,mergeable,mergeStateStatus,body,title,closingIssuesReferences,reviews,statusCheckRollup,files"],
-        stdout: JSON.stringify({ number: 17, state: "OPEN", isDraft: true, headRefOid: headSha, body: DEFAULT_TEST_PR_BODY, closingIssuesReferences: [], reviews: [], statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }] }) + "\n",
+        stdout: JSON.stringify({ number: 17, state: "OPEN", isDraft: true, headRefOid: headSha, baseRefName: "main", body: DEFAULT_TEST_PR_BODY, closingIssuesReferences: [], reviews: [], statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }] }) + "\n",
       },
       {
         assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],

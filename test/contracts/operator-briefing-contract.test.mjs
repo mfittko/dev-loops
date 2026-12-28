@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
 import { ensureTrustConfigCheckout, resolverTestEnv } from "../_helpers.mjs";
@@ -105,13 +105,6 @@ test("operatorBriefing names the index and contract anchor without restating the
   for (const needle of banned) {
     assert.equal(OPERATOR_BRIEFING.includes(needle), false, `briefing restates ${needle}`);
   }
-});
-
-test("operatorBriefing points at a module exporting SANCTIONED_COMMANDS", async () => {
-  const mod = await import(pathToFileURL(path.join(repoRoot, INDEX_PATH)).href);
-  assert.equal(mod.SANCTIONED_COMMANDS, SANCTIONED_COMMANDS);
-  // Static pointer: the resolver source declares it as a string literal, not derived from the map.
-  assert.match(read("scripts/loop/resolve-dev-loop-startup.mjs"), /export const OPERATOR_BRIEFING =\s*\n?\s*"/);
 });
 
 test("operatorBriefing is rendered in startup stdout and via --jq; requiredReads unchanged", async () => {

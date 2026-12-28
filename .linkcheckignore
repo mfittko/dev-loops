@@ -8,5 +8,4 @@ docs/IMPLEMENTATION_WORKFLOW.md # bootstrap-implementation-state.md links the co
 # Bundled agent links point at the generated `.claude/agents/<name>.md` filename (source is
 # `agents/<name>.agent.md`); only the generated tree resolves them, so the source-tree checker
 # tolerates the miss here.
-agents/docs.md # skills/docs/docs-grill-step.md links the generated docs agent form
 agents/review.md # skills/docs/gate-review-sub-loop-contract.md links the generated review agent form

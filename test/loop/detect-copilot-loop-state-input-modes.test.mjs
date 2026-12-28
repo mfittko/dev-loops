@@ -279,7 +279,7 @@ test("detect-copilot-loop-state --input routes blocked exhausted rounds to round
     const output = JSON.parse(result.stdout);
     assert.equal(output.state, "round_cap_reached");
     assert.equal(output.terminal, true);
-    assert.match(output.nextAction, /do not re-request review/i);
+    assert.match(output.nextAction, /request no further Copilot review and follow the next action of `loop gate-coordination`/);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }

@@ -6,6 +6,8 @@ Accepted, 2026-12-22 ([issue 4127](https://github.com/mfittko/dev-loops/issues/4
 
 Amended by [4312](4312-merge-policy-defaults-from-base.md): with a base ref name, `.pi/dev-loop/defaults` comes from the base branch too.
 
+Amended by [4693](4693-size-budget-config-from-base.md): the size budget reads `gates.size` and `classify` from the base commit.
+
 ## Context
 
 The gate-evidence detector loaded its policy config from the `.devloops` file on the disk of its working directory. `merge-pr` starts the detector in the caller's directory. From a PR worktree that file is the PR head's, so a PR could turn off fan-out evidence, enable light mode or drop a gate for its own merge.

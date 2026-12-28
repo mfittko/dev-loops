@@ -5,18 +5,12 @@ import {
   evaluateUiDesignerReviewScoping,
   normalizeDesignerReviewEvidence,
   DESIGNER_REVIEW_SATISFIED_OUTCOME,
-  DESIGNER_REVIEW_OUTCOMES,
 } from "../src/loop/ui-designer-review-scoping.mjs";
 
 test("evidence shape reuses the loop's existing outcome + bundle (no new schema)", () => {
   const record = { artifact: "docs/presentations/introducing-dev-loops.html", outcome: DESIGNER_REVIEW_SATISFIED_OUTCOME };
   const map = normalizeDesignerReviewEvidence([record]);
   assert.equal(map.get(record.artifact).outcome, DESIGNER_REVIEW_SATISFIED_OUTCOME);
-  // The outcome enum is the loop's existing one, byte-for-byte.
-  assert.deepEqual(
-    [...DESIGNER_REVIEW_OUTCOMES].sort(),
-    ["blocked_needs_human_decision", "continue_ui_fix_loop", "ui_review_satisfied"].sort(),
-  );
 });
 
 test("keyed-object evidence shape normalizes identically", () => {

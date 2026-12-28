@@ -2,6 +2,31 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.4.0-pre.3
+
+### Changed
+
+- The published package no longer holds the diagram library that only the public-site build reads (#4620)
+- `dev-loops-run` starts `x.mts` for `x.mjs` when only `x.mts` exists; the Bash guard and operator approval treat both alike, but `decision record` runs only as `.mjs` (#4621)
+- CI config-key report, installed commit hook and work order pull also work when a checkout's scripts are `.mts`; refresh hooks with `ensure-worktree` (#4621)
+
+### Fixed
+
+- A compare answer that cannot be used counts as an open change, and the message names the command to check (#4620)
+- Every reader of the gate diff now gets the same text for a file name, including names that git quotes, and a backslash stays part of the name (#4620)
+- Commands act on the checkout that the caller names when the environment holds another repository's `GIT_DIR`, `GIT_INDEX_FILE` or `GIT_OBJECT_DIRECTORY` (#4620)
+- `dev-loops queue add` sends a Status option ID of digits as text (#4620)
+- A malformed `--jq` or `--fields` stops seven state-changing commands with exit 2 before they change anything (#4620)
+- `resolve-pr-conflicts` (`--push`, `--no-verify`) and `write-gate-findings-log` (`--full-label`, `--rejudge-same-round`) read `=false` as off (#4620)
+- The refinement floor, the spec extraction and `refine verify` accept the same section headings, and an exact name wins over another accepted form. (#4620)
+- The spec digest of an open pull request changes once when its body or its linked issue body uses another accepted heading. (#4620)
+- A non-ASCII character that arrives in two chunks from a child process or standard input is no longer replaced (#4620)
+- UI review writes the accessibility snapshot of each state instead of `null`, and the review names states that have none (#4662)
+- UI review steps with the same name no longer overwrite each other's screenshot and other evidence files (#4681)
+- The outer loop no longer waits for a human reviewer because of Copilot reviews, gate verdicts, thread replies or a Copilot review request (#4683)
+- PRs in five Copilot states, such as `round_cap_reached`, no longer stop with `unknown_state` (#4683)
+- The guards read the target repository of a `gh pr` command as gh reads it, and compare it with one shared function (#4658)
+
 ## 1.4.0-pre.2
 
 ### Added

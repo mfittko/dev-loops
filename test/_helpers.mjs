@@ -903,15 +903,6 @@ export async function runNodeWithPrePrRecord(scriptPath, args = [], options = {}
   }
 }
 
-/** Run `fn` while capturing process.stderr writes; returns the captured text. */
-export function captureStderr(fn) {
-  const original = process.stderr.write;
-  let out = "";
-  process.stderr.write = (chunk) => { out += String(chunk); return true; };
-  try { fn(); } finally { process.stderr.write = original; }
-  return out;
-}
-
 // Issue 3224: run `fn` with the process cwd inside a fake linked worktree whose run-context file
 // (minted by `loop startup --claim`) is the only run id source. Callers pass `env: runIdFreeEnv()`.
 export async function withLaneRunContext(fn) {
