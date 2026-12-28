@@ -44,15 +44,22 @@ export async function readThreadPages(readPage: (after: string | null) => Promis
   }
 }
 
+// A deleted actor is null and stays valid. Any other actor holds the `fields` that decide its trust.
+function needActor(row: any, key: string, fields: string[]): void {
+  const actor = need(row, key);
+  if (actor !== null) for (const field of fields) need(actor, field);
+}
+
 // The fields that decide the trust and the state of a thread. A missing one is never read as trusted or resolved.
 function checkThread(node: any): void {
   need(node, "id");
   if (typeof need(node, "isResolved") !== "boolean") throw new Error("The field isResolved of the answer of GitHub is not a boolean.");
   const comments = need(node, "comments");
   for (const comment of needList(comments, "nodes")) {
-    need(comment, "author");
+    needActor(comment, "author", ["login", "__typename"]);
     need(comment, "authorAssociation");
     need(comment, "body");
+    need(comment, "viewerDidAuthor");
   }
   // True means the thread holds more comments than the read; a trust filter keeps such a thread listed.
   if (typeof need(need(comments, "pageInfo"), "hasNextPage") !== "boolean") throw new Error("A thread of the answer of GitHub has no pageInfo for its comments.");
@@ -71,13 +78,28 @@ export async function listReviewThreads(
   }, maxPages);
 }
 
-/** The rows of all pages of a REST list, by the `Link` header. Each row holds the `required` keys. */
-const restList = (client: GitHubClient, route: string, params: object, required: string[]): Promise<any[]> =>
-  (client.paginate as any)(route, { ...params, per_page: 100 }, (response: { data: unknown }) => {
+/**
+ * The rows of all pages of a REST list, by the `Link` header. Each row holds the `required` keys.
+ * `client.paginate` is not used: it turns a 409 and an answer without a body into an empty page.
+ */
+async function restList(client: GitHubClient, route: string, params: object, required: string[]): Promise<any[]> {
+  const rows: any[] = [];
+  const seen = new Set<string>();
+  let response: any = await client.request(route, { ...params, per_page: 100 } as any);
+  for (;;) {
     if (!Array.isArray(response.data)) throw new Error("The answer of GitHub is not a list. Run the command again.");
-    for (const row of response.data) for (const key of required) need(row, key);
-    return response.data;
-  });
+    for (const row of response.data) {
+      for (const key of required) need(row, key);
+      needActor(row, "user", ["login", "type"]);
+    }
+    rows.push(...response.data);
+    const next = /<([^<>]+)>;\s*rel="next"/u.exec(response.headers.link ?? "")?.[1];
+    if (!next) return rows;
+    if (seen.has(next)) throw new Error("GitHub repeated the next page of a list. Run the command again.");
+    seen.add(next);
+    response = await client.request(`GET ${next}`);
+  }
+}
 
 /** The issue comments of an issue or pull request, as REST answers them. */
 export const listAllIssueComments = (client: GitHubClient, { owner, repo, issue }: RepoTarget & { issue: number }) =>

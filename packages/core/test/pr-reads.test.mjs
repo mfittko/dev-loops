@@ -91,16 +91,22 @@ test("readReviewThreads reads a second page and refuses a missing field, a cut l
   await assert.rejects(read(payload([node("T1", { comments: { pageInfo: { hasNextPage: false } } })])), /no field nodes/u);
   const noAssociation = { pageInfo: { hasNextPage: false }, nodes: [{ author: null, body: "b" }] };
   await assert.rejects(read(payload([node("T1", { comments: noAssociation })])), /no field authorAssociation/u);
+  // A deleted author is null and stays valid. Any other author holds what the trust filter reads.
+  const withComment = (over) => payload([node("T1", { comments: { pageInfo: { hasNextPage: false }, nodes: [{ author: { login: "u", __typename: "User" }, authorAssociation: "NONE", body: "b", viewerDidAuthor: false, ...over }] } })]);
+  assert.equal((await read(withComment({ author: null }))).length, 1);
+  await assert.rejects(read(withComment({ viewerDidAuthor: undefined })), /no field viewerDidAuthor/u);
+  await assert.rejects(read(withComment({ author: { __typename: "Bot" } })), /no field login/u);
+  await assert.rejects(read(withComment({ author: { login: "u" } })), /no field __typename/u);
   await assert.rejects(read(payload([node("T1")], {})), /hasNextPage is missing/u);
   await assert.rejects(read(() => githubAnswer({ message: "Resource not accessible" }, 403)), /Resource not accessible/u);
 });
 
 test("the issue comment and review reads follow the next page and refuse a missing field and a refused permission", async () => {
-  const row = { user: { login: "u" }, author_association: "OWNER", state: "COMMENTED", body: "b" };
+  const row = { user: { login: "u", type: "User" }, author_association: "OWNER", state: "COMMENTED", body: "b" };
   for (const [read, path] of [[listIssueComments, "/repos/o/r/issues/1/comments"], [listRestPrReviews, "/repos/o/r/pulls/1/reviews"]]) {
-    const run = (route) => {
-      fakeGlobalGitHub({ [`GET ${path}`]: route });
-      return read(TARGET, { env: {} });
+    const run = async (route) => {
+      const { fetch } = fakeGitHubFetch({ [`GET ${path}`]: route });
+      return read(TARGET, { env: FAKE_GITHUB_ENV, client: await createGitHubClient({ env: FAKE_GITHUB_ENV, fetch, retryBaseMs: 1 }) });
     };
     const next = { link: `<https://api.github.com${path}?page=2>; rel="next"`, "content-type": "application/json" };
     const two = (url) => (url.searchParams.has("page") ? [{ ...row, body: "2" }] : new Response(JSON.stringify([row]), { headers: next }));
@@ -108,11 +114,21 @@ test("the issue comment and review reads follow the next page and refuse a missi
     await assert.rejects(run([{ ...row, author_association: undefined }]), /no field author_association/u);
     await assert.rejects(run({ message: "nothing" }), /not a list/u);
     await assert.rejects(run(() => githubAnswer({ message: "Resource not accessible" }, 403)), /Resource not accessible/u);
+    assert.equal((await run([{ ...row, user: null }])).length, 1);
+    await assert.rejects(run([{ ...row, user: { type: "User" } }]), /no field login/u);
+    await assert.rejects(run([{ ...row, user: { login: "u" } }]), /no field type/u);
+    // None of these is an empty or a shorter list.
+    const conflict = () => githubAnswer({ message: "Conflict" }, 409);
+    await assert.rejects(run(conflict), /Conflict/u);
+    await assert.rejects(run((url) => (url.searchParams.has("page") ? conflict() : new Response(JSON.stringify([row]), { headers: next }))), /Conflict/u);
+    await assert.rejects(run(() => new Response(null, { status: 204 })), /not a list/u);
+    await assert.rejects(run(() => githubAnswer("null")), /not a list/u);
+    await assert.rejects(run(() => new Response(JSON.stringify([row]), { headers: next })), /repeated/u);
   }
 });
 
 test("viewPr reads every page of the comments and reviews in the shape of gh, and refuses a missing field", async () => {
-  const comment = (body, over = {}) => ({ id: body, author: null, authorAssociation: "NONE", body, isMinimized: true, minimizedReason: null, reactionGroups: [{ content: "EYES", users: { totalCount: 0 } }], ...over });
+  const comment = (body, over = {}) => ({ id: body, author: null, authorAssociation: "NONE", body, isMinimized: true, minimizedReason: null, reactionGroups: [{ content: "EYES", users: { totalCount: 0 } }], commit: { oid: "abc" }, ...over });
   const graphql = (_url, { query, variables }) => {
     const name = query.includes("reviews(") ? "reviews" : "comments";
     const first = variables.after === null;
@@ -126,4 +142,8 @@ test("viewPr reads every page of the comments and reviews in the shape of gh, an
   for (const name of ["author", "authorAssociation", "isMinimized"]) {
     await assert.rejects(view("comments", page(comment("b", { [name]: undefined }))), new RegExp(`no field ${name}`, "u"));
   }
+  await assert.rejects(view("comments", page(comment("b", { author: {} }))), /no field login/u);
+  // As `gh` prints a review without a commit and a row without reaction groups.
+  const [review] = (await view("reviews", () => pullAnswer({ reviews: { pageInfo: { hasNextPage: false }, nodes: [comment("r", { commit: null, reactionGroups: null })] } }))).reviews;
+  assert.deepEqual([review.commit, review.reactionGroups], [{ oid: "" }, []]);
 });

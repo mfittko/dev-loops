@@ -5,7 +5,7 @@ import {
   restFetchPrView,
   restGetJson,
   restGetPaginatedJson,
-}from "../../scripts/github/_gh-rest-fallback.mjs";
+} from "../../scripts/github/_gh-rest-fallback.mjs";
 
 function jsonResponse(body, { ok = true, status = 200, headers = {} } = {}) {
   return {
@@ -27,7 +27,7 @@ test("isGhBinaryMissing is true only for an ENOENT-coded error", () => {
 test("restGetJson requires a GH_TOKEN/GITHUB_TOKEN and calls the expected URL", async () => {
   await assert.rejects(
     () => restGetJson("repos/o/r/pulls/1", {}),
-    /gh binary not found and no GH_TOKEN\/GITHUB_TOKEN set/,
+    /gh binary not found and no GH_TOKEN\/GITHUB_TOKEN set for the REST fallback/,
   );
 
   const calls = [];

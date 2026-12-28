@@ -76,8 +76,9 @@ const paged = (name: string, nodes: string, map: (row: any) => object) => ({
     return {
       ...row,
       ...map(row),
-      author: { login: author?.login ?? "" },
-      reactionGroups: needList(row, "reactionGroups").filter((group) => group.users.totalCount > 0),
+      author: { login: author === null ? "" : need(author, "login") },
+      // `gh` prints a null list of reaction groups as empty.
+      reactionGroups: (need(row, "reactionGroups") === null ? [] : needList(row, "reactionGroups")).filter((group) => group.users.totalCount > 0),
     };
   }),
 });
@@ -92,7 +93,9 @@ export const PAGED_FIELDS = {
     // A missing minimized state is an error; no reason is an empty text.
     (row) => (need(row, "isMinimized"), { minimizedReason: row.minimizedReason ?? "" }),
   ),
-  reviews: paged("reviews", `id author{login} authorAssociation body submittedAt includesCreatedEdit ${REACTIONS} state commit{oid}`, () => ({})),
+  reviews: paged("reviews", `id author{login} authorAssociation body submittedAt includesCreatedEdit ${REACTIONS} state commit{oid}`,
+    // `gh` prints a review without a commit with an empty oid.
+    (row) => ({ commit: { oid: need(row, "commit")?.oid ?? "" } })),
 };
 
 /** The selection and the mapping of the named fields of one object. */

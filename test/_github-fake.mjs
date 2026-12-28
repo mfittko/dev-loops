@@ -86,7 +86,10 @@ const threadNode = (thread) => ({
   comments: {
     pageInfo: { hasNextPage: false },
     ...thread.comments,
-    nodes: (thread.comments?.nodes ?? []).map((comment) => ({ author: null, authorAssociation: null, body: null, ...comment })),
+    nodes: (thread.comments?.nodes ?? []).map((comment) => ({
+      authorAssociation: null, body: null, viewerDidAuthor: false, ...comment,
+      author: comment.author ? { __typename: comment.author.type ?? "User", ...comment.author } : null,
+    })),
   },
 });
 
@@ -98,7 +101,8 @@ function pullNode(view) {
   const node = { ...view };
   for (const name of ["author", "mergedBy"]) if (name in node) node[name] = actorNode(node[name]);
   for (const name of ["labels", "assignees", "closingIssuesReferences"]) if (Array.isArray(node[name])) node[name] = pageOf(node[name]);
-  for (const name of ["comments", "reviews"]) if (Array.isArray(node[name])) node[name] = pageOf(node[name].map(pagedRow));
+  if (Array.isArray(node.comments)) node.comments = pageOf(node.comments.map(pagedRow));
+  if (Array.isArray(node.reviews)) node.reviews = pageOf(node.reviews.map((review) => pagedRow({ commit: null, ...review })));
   return node;
 }
 
@@ -137,11 +141,14 @@ function ghCommandOf(url, { query = "", variables = {} }) {
         // Output that is no JSON stays an error. JSON of another shape is an empty list, as for `flattenPaginatedSlurp`.
         if (payload === undefined) return {};
         // A field that a stub leaves out reads as GitHub's null, which no trust filter accepts.
-        return (Array.isArray(payload) ? payload.flat() : []).map((row) => ({ user: null, author_association: null, state: null, body: null, ...row }));
+        return (Array.isArray(payload) ? payload.flat() : []).map((row) => ({
+          author_association: null, state: null, body: null, ...row,
+          user: row.user ? { type: "User", ...row.user } : null,
+        }));
       },
     };
   }
-  if (/^repos\/.+\/pulls\/\d+$/u.test(path))return { args: ["api", path], answer: (stdout) => parsed(stdout) ?? {} };
+  if (/^repos\/.+\/pulls\/\d+$/u.test(path)) return { args: ["api", path], answer: (stdout) => parsed(stdout) ?? {} };
   const runs = path.match(/^repos\/(.+)\/actions\/runs$/u);
   if (runs) {
     return {

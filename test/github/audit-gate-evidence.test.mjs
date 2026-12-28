@@ -143,6 +143,14 @@ test("audit-gate-evidence: a failed reviews read is surfaced truthfully (surface
   assert.equal(result.allVerdictsPosted, false);
 });
 
+test("audit-gate-evidence: without the gh program the audit fails and does not report one surface", async () => {
+  const runChild = useGhBridge(async function runChild(command, args) {
+    if (args.join(" ").includes(`repos/owner/repo/issues/17/comments`)) return { code: 0, stdout: "[]\n", stderr: "" };
+    throw Object.assign(new Error(`spawn ${command} ENOENT`), { code: "ENOENT" });
+  });
+  await assert.rejects(auditGateEvidence({ repo: "owner/repo", pr: 17, headSha: "3d4f0389" }, { runChild }), { code: "ENOENT" });
+});
+
 test("audit-gate-evidence: missing verdicts are reported in the missing list", async () => {
   const result = await auditGateEvidence(
     { repo: "owner/repo", pr: 17, headSha: "3d4f0389" },

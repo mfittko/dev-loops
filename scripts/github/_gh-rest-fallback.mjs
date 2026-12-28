@@ -19,7 +19,7 @@ function resolveToken(env) {
 function authHeaders(env) {
   const token = resolveToken(env);
   if (!token) {
-    throw new Error("gh binary not found and no GH_TOKEN/GITHUB_TOKEN set for the REST/GraphQL fallback");
+    throw new Error("gh binary not found and no GH_TOKEN/GITHUB_TOKEN set for the REST fallback");
   }
   return {
     Authorization: `Bearer ${token}`,
