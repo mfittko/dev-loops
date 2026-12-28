@@ -862,10 +862,10 @@ test("dual descriptor-close failure restores the removed spool before retention"
 test("all package scripts that invoke Bun's test runner route through the wrapper", async () => {
   const pkg = JSON.parse(await readFile(path.resolve(import.meta.dir, "../../package.json"), "utf8"));
   for (const [name, script] of Object.entries(pkg.scripts)) {
-    if (/\bbun\s+test\b/.test(script)) assert.match(script, /scripts\/run-bun-test\.mjs/, name);
+    if (/\bbun\s+test\b/.test(script)) assert.match(script, /scripts\/run-bun-test\.mts/, name);
   }
   for (const name of ["test:all", "test:assets", "test:doc-guard", "test:extension", "test:scripts", "test:core", "test:dev-loop", "test:pack"]) {
-    assert.match(pkg.scripts[name], /scripts\/run-bun-test\.mjs/, name);
+    assert.match(pkg.scripts[name], /scripts\/run-bun-test\.mts/, name);
   }
 });
 

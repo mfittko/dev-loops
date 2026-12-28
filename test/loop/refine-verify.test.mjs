@@ -621,11 +621,11 @@ test("verify script online mode fetches tree via GitHub API", async () => {
 
 test("all refine scripts have shebangs", async () => {
   const scripts = [
-    "scripts/refine/prose-linkage-detector.mjs",
-    "scripts/refine/scope-boundary-cross-checker.mjs",
-    "scripts/refine/refinement-completeness-checker.mjs",
-    "scripts/refine/tree-integrity-validator.mjs",
-    "scripts/refine/verify.mjs",
+    "scripts/refine/prose-linkage-detector.mts",
+    "scripts/refine/scope-boundary-cross-checker.mts",
+    "scripts/refine/refinement-completeness-checker.mts",
+    "scripts/refine/tree-integrity-validator.mts",
+    "scripts/refine/verify.mts",
   ];
 
   for (const relativePath of scripts) {

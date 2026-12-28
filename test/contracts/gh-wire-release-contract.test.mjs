@@ -59,9 +59,9 @@ test("the tested file is the uploaded file and the published file", () => {
 test("the check job verifies the tag, the gh-wire approval and the release notes before the upload", () => {
   const upload = stepIndex(check, /^actions\/upload-artifact@/);
   for (const pattern of [
-    /assert-gh-wire-release\.mjs --tag "\$\{GITHUB_REF_NAME\}"/,
-    /verify-release-approval\.mjs \\\n\s*--package gh-wire/,
-    /extract-changelog-section\.mjs[\s\S]*--changelog packages\/gh-wire\/CHANGELOG\.md/,
+    /assert-gh-wire-release\.mts --tag "\$\{GITHUB_REF_NAME\}"/,
+    /verify-release-approval\.mts \\\n\s*--package gh-wire/,
+    /extract-changelog-section\.mts[\s\S]*--changelog packages\/gh-wire\/CHANGELOG\.md/,
   ]) assert.ok(stepIndex(check, pattern) < upload, String(pattern));
   assert.equal(check.steps[0].with["fetch-depth"], 0);
 });

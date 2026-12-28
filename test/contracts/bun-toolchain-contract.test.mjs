@@ -24,7 +24,7 @@ test("Bun owns development while Node and npm retain consumer boundaries", async
   assert.match(bunfig, /^auto\s*=\s*"disable"$/m);
   assert.doesNotMatch(bunfig, /^peer\s*=/m);
   await assert.rejects(access(path.join(root, "package-lock.json")));
-  assert.equal(pkg.scripts.verify, "bun scripts/verify.mjs");
+  assert.equal(pkg.scripts.verify, "bun scripts/verify.mts");
   assert.equal(pkg.devDependencies["npm-run-all2"], undefined);
   assert.equal(pkg.devDependencies.tsx, undefined);
 });

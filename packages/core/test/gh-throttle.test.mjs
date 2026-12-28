@@ -224,7 +224,7 @@ describe("gh-throttle", () => {
     await writeFile(path.join(root, ".devloops.json"), JSON.stringify({ version: 1, queue: { ghMinIntervalMs: 0 } }));
     const script = path.join(root, "take.mjs");
     const source = (name) => JSON.stringify(new URL(`../src/${name}`, import.meta.url).href);
-    await writeFile(script, `import ${source("config/gh-settings.mjs")};\nimport { takeGhSlotSync } from ${source("github/gh-throttle.mjs")};\ntakeGhSlotSync();\n`);
+    await writeFile(script, `import ${source("config/gh-settings.mts")};\nimport { takeGhSlotSync } from ${source("github/gh-throttle.mts")};\ntakeGhSlotSync();\n`);
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_") && key !== GH_STUB_ATTESTATION_ENV));
     execFileSync(Bun.which("node"), [script], { cwd: root, env, stdio: ["ignore", "ignore", "pipe"], timeout: 60_000 });
     assert.equal(existsSync(slotFile()), false);

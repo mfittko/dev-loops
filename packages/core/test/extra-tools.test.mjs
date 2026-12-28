@@ -325,7 +325,7 @@ process.exit(3);
     const dir = mkdtempSync(path.join(tmpdir(), "extra-tools-"));
     try {
       writeFileSync(path.join(dir, ".devloops"), "version: 1\nextraTools:\n  judge: [mcp__a]\n");
-      const res = run("scripts/claude/headless-dev-loop.mjs", ["--issue", "1", "--dry-run"], dir);
+      const res = run("scripts/claude/headless-dev-loop.mts", ["--issue", "1", "--dry-run"], dir);
       assert.equal(res.status, 1);
       assert.match(res.stderr, /invalid .devloops config: .*hook-guarded/);
     } finally {

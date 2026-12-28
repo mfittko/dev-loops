@@ -326,7 +326,7 @@ test("Codex bootstrap refuses missing, empty, directory and redirected emitting 
     const loop = path.join(toolchain, "scripts/loop");
     await mkdir(loop, { recursive: true });
     await copyFile(script, path.join(loop, path.basename(script)));
-    for (const relative of ["scripts/_core-helpers.mjs", "scripts/lib", "scripts/github", "scripts/loop/_repo-root-resolver.mjs", "scripts/loop/_operator-focus.mjs", "scripts/loop/build-handoff-envelope.mjs", "node_modules"]) {
+    for (const relative of ["scripts/_core-helpers.mts", "scripts/lib", "scripts/github", "scripts/loop/_repo-root-resolver.mjs", "scripts/loop/_operator-focus.mjs", "scripts/loop/build-handoff-envelope.mjs", "node_modules"]) {
       await symlink(path.resolve(relative), path.join(toolchain, relative));
     }
     const args = ["--input", ctx.input, "--repo", "o/r", "--harness", "codex", "--entry", "direct"];
@@ -352,7 +352,7 @@ test("Codex contract-only changes get a new reference and preserve the original 
     await mkdir(loop, { recursive: true });
     const isolatedScript = path.join(loop, path.basename(script));
     await copyFile(script, isolatedScript);
-    for (const relative of ["scripts/_core-helpers.mjs", "scripts/lib", "scripts/github", "scripts/loop/_repo-root-resolver.mjs", "scripts/loop/_operator-focus.mjs", "scripts/loop/build-handoff-envelope.mjs", "node_modules"]) {
+    for (const relative of ["scripts/_core-helpers.mts", "scripts/lib", "scripts/github", "scripts/loop/_repo-root-resolver.mjs", "scripts/loop/_operator-focus.mjs", "scripts/loop/build-handoff-envelope.mjs", "node_modules"]) {
       await symlink(path.resolve(relative), path.join(toolchain, relative));
     }
     // The fourth file is the handoff read the context pins from the emitting toolchain.

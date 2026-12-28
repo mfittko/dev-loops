@@ -299,7 +299,7 @@ test("every emitResult call in a --fields-accepting script passes fields (or the
 });
 
 test("runReadCommandCli passes fields", async () => {
-  const shell = await readFile(path.join(scriptsRoot, "lib/jq-output.mjs"), "utf8");
+  const shell = await readFile(path.join(scriptsRoot, "lib/jq-output.mts"), "utf8");
   const readShellCall = emitResultCallTexts(shell).find((call) => call.includes("jqRoot, strictPaths"));
   assert.match(readShellCall ?? "", /fields: options\.fields/);
 });

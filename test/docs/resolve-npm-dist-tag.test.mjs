@@ -6,7 +6,7 @@ import path from "node:path";
 
 import { resolveNpmDistTag } from "../../scripts/release/resolve-npm-dist-tag.mts";
 
-const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "scripts", "release", "resolve-npm-dist-tag.mjs");
+const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "scripts", "release", "resolve-npm-dist-tag.mts");
 const runCli = (...args) => spawnSync("node", [CLI, ...args], { encoding: "utf8" });
 
 test("resolveNpmDistTag: stable release -> latest", () => {

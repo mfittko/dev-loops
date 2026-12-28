@@ -253,7 +253,7 @@ function makeRegenRunner(dir, version, { regenPlugin = true } = {}) {
     if (command === "bun" && args.includes("--lockfile-only")) {
       writeFileSync(path.join(dir, "bun.lock"), lockfile(version));
     }
-    if (command === "node" && args.some((a) => a.endsWith("generate-claude-assets.mjs")) && !args.includes("--check")) {
+    if (command === "node" && args.some((a) => a.endsWith("generate-claude-assets.mts")) && !args.includes("--check")) {
       if (regenPlugin) {
         writeJson(path.join(dir, ".claude/.claude-plugin/plugin.json"), { name: "dev-loops", version });
       }
@@ -276,10 +276,10 @@ test("bumpVersion drives surfaces → guards → staging in order and stages onl
     // core-dep lockstep guard → reproducibility --check → staging, in order.
     const seq = calls.map((c) => {
       if (c.includes("--lockfile-only")) return "lockfile";
-      if (c.includes("generate-claude-assets.mjs --check")) return "check";
-      if (c.includes("generate-claude-assets.mjs")) return "generate";
+      if (c.includes("generate-claude-assets.mts --check")) return "check";
+      if (c.includes("generate-claude-assets.mts")) return "generate";
       if (c.includes("--frozen-lockfile")) return "frozen";
-      if (c.includes("assert-core-dependency-version.mjs")) return "assert";
+      if (c.includes("assert-core-dependency-version.mts")) return "assert";
       if (c.startsWith("git add")) return "stage";
       return c;
     });

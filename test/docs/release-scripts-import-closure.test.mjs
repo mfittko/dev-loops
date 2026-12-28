@@ -28,11 +28,11 @@ const RELEASE_DIR = path.join(REPO_ROOT, "scripts", "release");
 
 // The release scripts the release workflows invoke with bare node.
 const RELEASE_ENTRIES = [
-  "assert-gh-wire-release.mjs",
-  "verify-release-approval.mjs",
-  "assert-core-dependency-version.mjs",
-  "extract-changelog-section.mjs",
-  "resolve-npm-dist-tag.mjs",
+  "assert-gh-wire-release.mts",
+  "verify-release-approval.mts",
+  "assert-core-dependency-version.mts",
+  "extract-changelog-section.mts",
+  "resolve-npm-dist-tag.mts",
 ].map((f) => path.join(RELEASE_DIR, f));
 // verify-release-approval spawns this child by path before every gh call, so its static closure must stay node:-pure too.
 RELEASE_ENTRIES.push(path.join(REPO_ROOT, "packages", "gh-wire", "src", "gh-throttle-slot.ts"));
