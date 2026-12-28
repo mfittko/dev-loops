@@ -378,7 +378,7 @@ sequenceDiagram
 
 Type: `flowchart`
 
-A simplified view of the order in which `evaluatePrGateCoordination` picks the next action for an open PR. The insight is that merge conflicts, CI and open review threads all outrank a new gate round, and `CONFLICT_FORBIDDEN_ACTIONS` blocks every gate and Copilot action while the head conflicts with the base. The view omits the blocked, UI e2e, designer-review and late stale-base check branches. Derived from the stage order in `GATE_STAGES` and `CONFLICT_FORBIDDEN_ACTIONS` in `packages/core/src/loop/pr-gate-coordination.mts`.
+A simplified view of the order in which `evaluatePrGateCoordination` picks the next action for an open PR. The insight is that merge conflicts come first and then the path splits on draft. On a draft, a clean `draft_gate` verdict with an open gate thread asks for reply and resolve, and a clean verdict posted at the current head goes ready without a CI check. On a ready PR, the order is open review threads, then a pending Copilot request, then CI. `CONFLICT_FORBIDDEN_ACTIONS` blocks every gate and Copilot action while the head conflicts with the base. The view omits the blocked, mergeability-unknown, UI e2e, designer-review, posted-round act-list, closed-thread, round-cap, low-signal, re-request and late stale-base check branches. Derived from the stage order in `GATE_STAGES` and `CONFLICT_FORBIDDEN_ACTIONS` in `packages/core/src/loop/pr-gate-coordination.mts` and `interpretLoopState` in `packages/core/src/loop/copilot-loop-state.mts`.
 
 ```mermaid
 flowchart TD
@@ -386,16 +386,27 @@ flowchart TD
   M -->|yes| DONE["report_done"]
   M -->|no| CF{"conflicting or behind?"}
   CF -->|yes| RMC["resolve_merge_conflicts"]
-  CF -->|no| CI{"CI pending?"}
-  CI -->|yes| WCI["wait_for_ci"]
-  CI -->|no| DR{"draft?"}
-  DR -->|no clean draft_gate| RDG["run_draft_gate"]
-  DR -->|clean draft_gate| MRR["mark_ready_for_review"]
-  DR -->|ready| CR{"Copilot reviewed head?"}
-  CR -->|Copilot disabled, internal-only or unavailable| PA
-  CR -->|not requested| RQC["request_copilot_review"]
-  CR -->|threads open| ARF["address_review_feedback"]
-  CR -->|threads fixed| RRT["reply_resolve_review_threads"]
+  CF -->|no| DR{"draft?"}
+  DR -->|yes| GT{"draft_gate verdict clean, gate thread open?"}
+  GT -->|yes| RRT["reply_resolve_review_threads"]
+  GT -->|no| DG{"clean current-head draft_gate?"}
+  DG -->|yes, posted at this head| MRR["mark_ready_for_review"]
+  DG -->|yes, carried from an earlier head| CCI{"required CI pending?"}
+  CCI -->|yes| WCI["wait_for_ci"]
+  CCI -->|no| MRR
+  DG -->|no| DCI{"required CI pending?"}
+  DCI -->|yes| WCI
+  DCI -->|no| RDG["run_draft_gate"]
+  DR -->|no| TH{"open review threads?"}
+  TH -->|yes, not fixed| ARF["address_review_feedback"]
+  TH -->|yes, fixed| RRT
+  TH -->|no| RQ{"Copilot request pending?"}
+  RQ -->|yes| WCR["wait_for_copilot_review"]
+  RQ -->|no| CI{"required CI pending?"}
+  CI -->|yes| WCI
+  CI -->|no| CR{"Copilot review"}
+  CR -->|disabled, internal-only or unavailable| PA
+  CR -->|none yet| RQC["request_copilot_review"]
   CR -->|converged| PA{"pre_approval clean?"}
   PA -->|no| RPG["run_pre_approval_gate"]
   PA -->|yes| AFA["await_final_human_approval"]
