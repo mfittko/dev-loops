@@ -1042,6 +1042,10 @@ async function writeEmitPlan(dir, plan, filename = "emit-plan.json") {
   }
   await mkdir(path.dirname(planPath), { recursive: true });
   await writeFile(planPath, typeof plan === "string" ? plan : JSON.stringify(plan), "utf8");
+  // A draft_gate or pre_approval_gate fan-in reads the gate context beside its plan.
+  if (typeof plan === "object" && ["draft_gate", "pre_approval_gate"].includes(plan.gate) && planPath !== path.join(dir, filename)) {
+    await writeJson(buildGateContextPath({ repo: plan.repo, pr: plan.pr, gate: plan.gate, headSha: plan.headSha.toLowerCase(), tmpRoot: dir }), { scope: {} });
+  }
   return planPath;
 }
 
@@ -4853,5 +4857,60 @@ test("the toolchain_root_mismatch refusal names its rerun as recovery", async ()
       const target = path.join(root === "." ? real : dir, "scripts/loop/consolidate-fanin.mjs");
       assert.equal(JSON.parse(run.stderr).recovery, `dev-loops-run ${target} --findings-dir ${dir} --repo-root ${root}`);
     }
+  });
+});
+
+// A draft_gate round with one fresh `coverage` unit, ready to consolidate under `tmpRoot`.
+async function seedDraftRound(tmpRoot, artifact) {
+  const plan = { ...matchingEmitPlan(), gate: "draft_gate" };
+  plan.units[0].scope = "draft-gate-coverage";
+  const planPath = await writeEmitPlan(tmpRoot, plan);
+  await writeEmitPlanReceipt(tmpRoot);
+  await writeEmitPlanLayoutRecord(tmpRoot, plan.units[0], "draft_gate");
+  const findingsDir = buildGateReviewsDir({ repo: plan.repo, pr: plan.pr, gate: plan.gate, headSha: EMIT_HEAD, tmpRoot });
+  await writeJson(path.join(findingsDir, "coverage.json"), { angle: "coverage", headSha: EMIT_HEAD, executionIdentity: plan.units[0].executionIdentity, ...artifact });
+  const contextPath = buildGateContextPath({ repo: plan.repo, pr: plan.pr, gate: plan.gate, headSha: EMIT_HEAD, tmpRoot });
+  return { contextPath, options: { findingsDir, emitPlan: planPath, gate: "draft_gate", headSha: EMIT_HEAD, tmpRoot, receiptTmpRoot: tmpRoot } };
+}
+
+test("a listed item joins a repeated finding by fingerprint and never a cluster by root-cause key", async () => {
+  await withTempDir(async (tmpRoot) => {
+    const shared = { file: "a.mjs", line: 3, recommendation: "guard it" };
+    const { contextPath, options } = await seedDraftRound(tmpRoot, { verdict: "findings_present", findings: [{ severity: "nit", summary: "same defect", ...shared }] });
+    const item = (over) => ({ angle: "correctness", severity: "low", failingCase: null, defectKey: null, failOpen: false, ...shared, ...over });
+    await writeJson(contextPath, { scope: { openBeforeMerge: { fromHead: "a".repeat(40), items: [item({ summary: "same defect" }), item({ summary: "another defect", failOpen: true })] } } });
+
+    await consolidateGateFanin({ ...options, ledgerOut: path.join(tmpRoot, "ledger.json") });
+    const { findings } = JSON.parse(await readFile(path.join(tmpRoot, "ledger.json"), "utf8"));
+    assert.deepEqual(findings.map((f) => [f.summary, f.clusterId, f.openSince, f.failOpen]), [
+      ["same defect", 0, undefined, undefined],
+      ["same defect", 0, "a".repeat(40), undefined],
+      ["another defect", 2, "a".repeat(40), true],
+    ]);
+  });
+});
+
+test("a listed item of an angle outside the configured pool stays in findings and gets no findingsJson section", async () => {
+  await withTempDir(async (tmpRoot) => {
+    const { contextPath, options } = await seedDraftRound(tmpRoot, { verdict: "clean", findings: [] });
+    const item = (angle) => ({ angle, severity: "low", summary: `${angle} defect`, file: "a.mjs", line: 3, recommendation: "guard it", failingCase: null, defectKey: null, failOpen: false });
+    await writeJson(contextPath, { scope: { openBeforeMerge: { fromHead: "a".repeat(40), items: [item("adversarial"), item("removed-angle"), item("correctness")] } } });
+
+    const result = await consolidateGateFanin(options);
+    assert.deepEqual(result.findings.map((f) => f.angle), ["adversarial", "removed-angle", "correctness"]);
+    assert.deepEqual(result.findingsJson.map((s) => s.angle), ["coverage", "correctness"]);
+  });
+});
+
+test("fan-in refuses gate_context_unreadable beside an emit plan and passes once the context is back", async () => {
+  await withTempDir(async (tmpRoot) => {
+    const { contextPath, options } = await seedDraftRound(tmpRoot, { verdict: "clean", findings: [] });
+    for (const bytes of [null, "{ truncated"]) {
+      await rm(contextPath, { force: true });
+      if (bytes !== null) await writeFile(contextPath, bytes);
+      await assert.rejects(consolidateGateFanin(options), ({ refusalPayload }) => refusalPayload.refusal === "gate_context_unreadable" && refusalPayload.recovery.includes("write-gate-context.mjs --repo o/r --pr 7 --gate draft_gate") && /emit-fanout-dispatch\.mjs --repo o\/r --pr 7 --gate draft_gate .* --pending\b/.test(refusalPayload.recovery));
+    }
+    await writeJson(contextPath, { scope: {} });
+    assert.equal((await consolidateGateFanin(options)).overallVerdict, "clean");
   });
 });

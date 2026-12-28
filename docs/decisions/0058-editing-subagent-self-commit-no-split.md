@@ -4,6 +4,8 @@
 
 Accepted — 2026-09-04 ([issue 1936](https://github.com/mfittko/dev-loops/issues/1936))
 
+Amended by [4698](4698-stop-guard-refuses-once-for-both-sources.md): the guard refuses once per stop sequence for both dirt sources.
+
 ## Context
 
 The `SubagentStop` data-loss guard (`decideSubagentStopGuard` / `.claude/hooks/subagent-stop-uncommitted-guard.mjs`, issue #1619) blocks a subagent stop when its worktree under `tmp/worktrees/` has uncommitted changes, so post-merge `cleanup-worktree.mjs --force` cannot destroy uncommitted work. Issue #1925 made it role-aware for read-only roles (`judge`/`review`), whose contract forbids commits.

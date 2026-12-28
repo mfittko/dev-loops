@@ -5,7 +5,8 @@
  * produced and consolidates them into the JSON shapes write-gate-findings-log.mjs,
  * post-gate-findings.mjs, and upsert-checkpoint-verdict.mjs accept directly.
  * "findingsJson"/--out is the NESTED per-angle shape (one section per source
- * artifact, clean angles included with an empty findings array); the stdout
+ * artifact, clean angles included with an empty findings array, plus one per listed openBeforeMerge angle
+ * without an artifact, except an angle outside the configured pool); the stdout
  * "findings" result is the FLAT per-finding bare array, and --ledger-out
  * writes that same flat array wrapped as { overallVerdict, overallVerdictBasis, findings, verifiedItems?, artifactDigests?, priorItems?, followUpFromHead?, provenance? } (provenance only with --emit-plan; priorItems and followUpFromHead only on review).
  *
@@ -50,9 +51,10 @@ import { shellQuote, unknownArgumentError } from "@dev-loops/core/cli/primitives
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
-import { GATE_NAMES, gateScopePrefix } from "../github/_gate-names.mjs";
-import { buildGateEmitPlanPath, buildGateFaninLedgerPath } from "../github/_gate-artifact-paths.mjs";
+import { GATE_NAMES, LIFECYCLE_GATES, gateScopePrefix } from "../github/_gate-names.mjs";
+import { buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath } from "../github/_gate-artifact-paths.mjs";
 import { readGateContext } from "../github/_gate-context-reader.mts";
+import { fingerprintFinding } from "../github/_gate-finding-surface.mjs";
 import { verifiedItemsMismatchError } from "../github/_verified-items-refusal.mjs";
 import { buildFullEmissionRecovery } from "../github/_stale-round-retirement.mjs";
 import { findUnknownVerifiedItems } from "@dev-loops/core/loop/issue-refinement-artifact";
@@ -67,7 +69,7 @@ import { carriesExecutionStamp, verifyPullReceipt, verifyPulledResult } from "..
 import { resolveGateArtifactTmpRoot, toolchainRootMismatch } from "./_repo-root-resolver.mjs";
 import { loadDevLoopConfig, resolveGateAngleContract, resolveGateConfig } from "@dev-loops/core/config";
 import { angleReviewSurface } from "@dev-loops/core/loop/gate-carry-forward";
-import { FANIN_SYNTHETIC_ANGLES, SEVERITY_ORDER, VALID_SEVERITIES, baseAngleName, checkResolvedAngleEvidence, consolidateFanin, countDistinctReviewers, normalizeSeverity, toFindingsLogShape, VERIFIED_ITEMS_ANGLES } from "@dev-loops/core/loop/gate-fanin";
+import { FANIN_SYNTHETIC_ANGLES, SEVERITY_ORDER, VALID_SEVERITIES, baseAngleName, checkFanoutAngleCoverage, checkResolvedAngleEvidence, consolidateFanin,countDistinctReviewers, normalizeSeverity, toFindingsLogShape, VERIFIED_ITEMS_ANGLES } from "@dev-loops/core/loop/gate-fanin";
 import { clusterFindings } from "@dev-loops/core/loop/finding-cluster";
 import { normalizeFullHeadSha } from "../lib/head-sha.mts";
 import { readSpecAuthorityIdentity, stampOptionalSpecAuthority } from "../lib/spec-authority-stamp.mts";
@@ -247,7 +249,11 @@ Optional:
                                  records-floor (a plan with a fresh unit needs this gate's dispatch records).
   --emit-plan <path>            emit-fanout-dispatch.mjs's keyed emit-plan artifact
                                  (<gate>-<headSha>.emit-plan.json, GATE-EXEC-FANOUT-DISPATCH-EMIT) as a
-                                 path. Required once the head has dispatch-prompt records, and also (with --gate and
+                                 path. On draft_gate and
+                                 pre_approval_gate with at least one unit, the round's gate context under --tmp-root
+                                 must be readable, else the run refuses (exit 1, gate_context_unreadable, with a
+                                 recovery). Each scope.openBeforeMerge item of that context joins the findings as
+                                 unjudged, with openSince. Required once the head has dispatch-prompt records, and also (with --gate and
                                  at least one fresh dispatch record for that gate) at a head whose gate round was
                                  retired with archived dispatch records. Fan-in refuses (GATE-EXEC-FANOUT-DISPATCH-EMIT,
                                  exit 1) a retired head without --gate, a fresh plan or fresh records, a plan unit that
@@ -302,7 +308,8 @@ Output (stdout, JSON):
   provenance. The renderer in _verdict-body.mts ignores unrecognized per-angle fields, so this
   never affects the rendered gate comment.
   "findingsJson" is the nested per-angle shape (one section per source artifact, including clean
-  angles with an empty findings array) — pass --out's file straight to
+  angles with an empty findings array, plus one section per listed openBeforeMerge angle without an
+  artifact, except an angle outside the configured pool; "angles" has no entry for such a section) — pass --out's file straight to
   upsert-checkpoint-verdict.mjs's --findings-json. "findings" is the FLAT per-finding shape — pass
   --ledger-out's file straight to write-gate-findings-log.mjs/post-gate-findings.mjs's
   --findings-file (a { overallVerdict, findings } wrapper object — both tools
@@ -1059,6 +1066,22 @@ async function refuseVerifiedItemsOutsideContext(rawArtifacts, options, emitPlan
   );
 }
 
+/**
+ * `scope.openBeforeMerge` of the round's gate context. With an emit plan of draft_gate or pre_approval_gate the context must be readable:
+ * without it the listed items would be lost without a sign.
+ */
+async function readOpenBeforeMerge(options, emitPlan) {
+  // shortcut: a round with no fresh unit gets no item, because write-gate-findings-log.mjs refuses a finding there; lift it when that writer accepts one.
+  if (emitPlan === undefined || emitPlan.units?.length === 0 || !LIFECYCLE_GATES.includes(options.gate)) return undefined;
+  const key = { repo: emitPlan.repo, pr: emitPlan.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot ?? path.join(process.cwd(), "tmp") };
+  const context = await readGateContext(key).catch(() => null);
+  if (context) return context.scope?.openBeforeMerge;
+  const contextPath = path.resolve(buildGateContextPath(key));
+  const message = `gate_context_unreadable: ${contextPath} is missing or unreadable, so the open act items of an earlier round cannot be listed (fail-closed)`;
+  const recovery = `delete ${shellQuote(contextPath)} if it exists, run dev-loops-run scripts/github/write-gate-context.mjs --repo ${emitPlan.repo} --pr ${emitPlan.pr} --gate ${options.gate} --head-sha ${options.headSha}${tmpRootFlag(options.tmpRoot)} from the current-head worktree with --base <the PR's base branch> and the other flags of this round's context build; when that build retired units, run ${emitCommand(emitPlan.repo, emitPlan.pr, options.gate, options.headSha, ` --pending${tmpRootFlag(options.tmpRoot)}`)} and dispatch the pending units; then rerun the same consolidate-fanin command`;
+  throw Object.assign(new Error(message), { recovery, refusalPayload: { ok: false, refusal: "gate_context_unreadable", error: message, recovery } });
+}
+
 const emitCommand = (repo, pr, gate, headSha, flags = "") => `dev-loops-run scripts/github/emit-fanout-dispatch.mjs --repo ${repo} --pr ${pr} --gate ${gate} --head-sha ${headSha}${flags}`;
 const tmpRootFlag = (tmpRoot) => (tmpRoot ? ` --tmp-root ${shellQuote(tmpRoot)}` : "");
 const retryPendingCommand = (repo, pr, gate, { headSha, tmpRoot }) => emitCommand(repo, pr, gate, headSha, ` --pending --retry-pending${tmpRootFlag(tmpRoot)}`);
@@ -1269,6 +1292,8 @@ export async function consolidateGateFanin(options) {
       .join("; ");
     throw new Error(`--findings-dir "${dir}" has duplicate angle name(s) across multiple artifact files (ambiguous fan-out): ${detail}`);
   }
+  // Read before any other context reader, so a lost context refuses with its recovery.
+  const openBeforeMerge = await readOpenBeforeMerge(options, emitPlan);
   await refuseVerifiedItemsOutsideContext(rawArtifacts, options, emitPlan);
   if (emitPlan !== undefined) {
     // Receipts live under the MAIN checkout's tmp root (pull-work-order.mjs).
@@ -1371,6 +1396,7 @@ export async function consolidateGateFanin(options) {
   // this same config's mandatory-angle contract.
   let blockCleanOnFindingSeverities;
   let mandatoryAngles; // raw configured mandatory-angle names (resolveGateAngleContract) — only set when --gate is given; fed to angleReviewSurface's alwaysRerun below
+  let anglePool = [];
   if (options.gate !== undefined) {
     const repoRoot = options.repoRoot ?? process.cwd();
     // A nonexistent/non-directory root would make loadDevLoopConfig silently
@@ -1402,7 +1428,9 @@ export async function consolidateGateFanin(options) {
       // Lowercased to match the base+lowercase key compared against
       // alwaysRerun below — a mandatory angle configured with case drift
       // (e.g. "Correctness") must be refused exactly like its lowercase form.
-      mandatoryAngles = resolveGateAngleContract(config, gateKey).mandatoryAngles.map((name) => String(name).trim().toLowerCase());
+      const contract = resolveGateAngleContract(config, gateKey);
+      mandatoryAngles = contract.mandatoryAngles.map((name) => String(name).trim().toLowerCase());
+      anglePool = contract.pool ?? [];
     }
   }
 
@@ -1503,7 +1531,14 @@ export async function consolidateGateFanin(options) {
     ...(typeof a.carriedFromHead === "string" ? { carriedFromHead: a.carriedFromHead } : {}),
   }));
 
-  const consolidated = consolidateFanin({ angleResults: rawArtifacts, blockCleanOnFindingSeverities });
+  // The listed items join the findings after the reviewer results. They are no artifact: `angles`, provenance and digests stay as they are.
+  const listed = openBeforeMerge?.items ?? [];
+  const listedResults = listed.map((item) => ({
+    angle: item.angle, verdict: "findings_present",
+    findings: [Object.fromEntries(Object.entries(item).filter(([key, value]) => key !== "angle" && key !== "failOpen" && value !== null))],
+  }));
+  const consolidated = consolidateFanin({ angleResults: [...rawArtifacts, ...listedResults], blockCleanOnFindingSeverities });
+  const reviewerFindingCount = consolidated.findings.length - (consolidated.verdict === "blocked" ? 0 : listed.length);
   // Cluster on the LOSSLESS, pre-truncation finding data — before the
   // neutralize+truncate loop below bounds each finding's summary/
   // recommendation/file. Two distinct remediations that merely SHARE a long
@@ -1516,7 +1551,7 @@ export async function consolidateGateFanin(options) {
   // after truncation. When --head-sha was not given, clusterFindings fails
   // open (each finding its own singleton), which is correct here too:
   // nothing to key on.
-  const { clusters } = clusterFindings(consolidated.findings, { headSha: options.headSha });
+  const { clusters } = clusterFindings(consolidated.findings.slice(0, reviewerFindingCount), { headSha: options.headSha });
   // Neutralize + bound each finding's free-text fields before they reach
   // either output shape. This is the ONE canonical pipeline seam: both the
   // flat ledger (toFindingsLogShape below) and the nested findingsJson (--out)
@@ -1550,10 +1585,18 @@ export async function consolidateGateFanin(options) {
       findings[memberIndex].clusterId = cluster.representativeIndex;
     }
   }
+  // A listed item joins a cluster by fingerprint only, never by root-cause key.
+  findings.slice(reviewerFindingCount).forEach((finding, offset) => {
+    const index = reviewerFindingCount + offset;
+    const fingerprint = fingerprintFinding(finding);
+    const first = findings.slice(0, index).find((f) => fingerprintFinding(f) === fingerprint);
+    Object.assign(finding, { clusterId: first ? first.clusterId : index, openSince: openBeforeMerge.fromHead }, listed[offset].failOpen ? { failOpen: true } : {});
+  });
   // The nested per-angle shape upsert-checkpoint-verdict.mjs's --findings-json
   // natively accepts: one section per source artifact, including clean
   // angles with an empty findings array, so an all-clean fan-out and
-  // mandatory-angle coverage both validate.
+  // mandatory-angle coverage both validate. listedOnly below adds the sections
+  // of listed openBeforeMerge items whose angle wrote no artifact.
   const findingsByAngle = new Map();
   for (const f of consolidated.findings) {
     if (!findingsByAngle.has(f.angle)) findingsByAngle.set(f.angle, []);
@@ -1676,7 +1719,13 @@ export async function consolidateGateFanin(options) {
     }
   }
 
-  const findingsJson = rawArtifacts.map((a) => {
+  // A listed item whose angle wrote no artifact still needs its section, so the posted review shows it.
+  // An angle outside the configured pool gets none: upsert-checkpoint-verdict.mjs --findings-json refuses a foreign angle.
+  const artifactAngles = new Set(rawArtifacts.map((a) => a.angle.trim()));
+  const listedOnly = [...findingsByAngle.keys()]
+    .filter((angle) => !artifactAngles.has(angle) && checkFanoutAngleCoverage([{ angle }], { pool: anglePool }).foreignAngles.length === 0)
+    .map((angle) => ({ angle }));
+  const findingsJson = [...rawArtifacts, ...listedOnly].map((a) => {
     const angle = a.angle.trim();
     const angleFindings = findingsByAngle.get(angle) ?? [];
     return {
