@@ -15,7 +15,8 @@ import {
   writeGateFindingsLog,
 } from "../../scripts/github/write-gate-findings-log.mjs";
 import { claimRetainedRound, readSealed, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
-import { countCompletedRounds, resolveDraftRoundCap } from "../../scripts/github/write-gate-context.mjs";
+import { countCompletedRounds } from "../../scripts/github/_gate-rounds.mts";
+import { resolveDraftRoundCap } from "../../scripts/github/write-gate-context.mjs";
 import { resolveDraftOpenActList } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
 import { buildGateArtifactPath, buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { existsSync } from "node:fs";

@@ -22,7 +22,8 @@ import { resolveOperationAnglePool } from "@dev-loops/core/loop/review-operation
 import { loadDevLoopConfigStrict, resolveFanoutGroups, resolveGateConfig, resolveGateAngleContract, resolveRejectForeignAngles } from "@dev-loops/core/config";
 import { capClosedFor } from "@dev-loops/core/loop/gate-fanin";
 import { readGateContext, readReviewedBodySha256 } from "./_gate-context-reader.mts";
-import { isInRoundRewrite, listPriorActItems, resolveDraftRoundCap } from "./write-gate-context.mjs";
+import { isInRoundRewrite, listPriorActItems } from "./_gate-rounds.mts";
+import { resolveDraftRoundCap } from "./write-gate-context.mjs";
 import { findUnknownVerifiedItems } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { verifiedItemsMismatchError } from "./_verified-items-refusal.mjs";
 import { buildFullEmissionRecovery } from "./_stale-round-retirement.mjs";

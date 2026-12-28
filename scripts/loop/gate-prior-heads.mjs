@@ -8,7 +8,7 @@ import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
 import { OUT_OF_BAND_WRITE } from "../github/_gate-artifact-seal.mjs";
-import { readClosedPriorRoundLogs } from "../github/write-gate-context.mjs";
+import { readClosedPriorRoundLogs } from "../github/_gate-rounds.mts";
 import { resolveGateArtifactTmpRoot } from "./_repo-root-resolver.mjs";
 
 const USAGE = `Usage: dev-loops gate prior-heads --repo <owner/name> --pr <n> --gate <gate> --head-sha <sha> [--tmp-root <path>]

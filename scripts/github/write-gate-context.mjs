@@ -24,20 +24,20 @@ import { createHash, randomUUID } from "node:crypto";
 import { link, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { OUT_OF_BAND_WRITE, readSealed } from "./_gate-artifact-seal.mjs";
+import { readSealed } from "./_gate-artifact-seal.mjs";
 import { readOperatorFocusFile } from "../loop/_operator-focus.mjs";
 
 import { GATE_ANGLE_SCOPES, GATE_FULL_LABEL, findAngleEntry, loadDevLoopConfigStrict, resolveGateConfig, resolveClassifyRules, resolveFanoutGroups, resolveFanoutMaxConcurrent, resolveFanoutSequential, resolveFanoutEffectiveConcurrency, resolveFanoutSizeTier, resolveGateAngleContract, resolveGateAngleScope, resolveGateAnglesDynamic, resolveMaxAnglesPerGroup, resolveReviewerRole, resolveRoleModel } from "@dev-loops/core/config";
 import { evaluatePrSizeBudget } from "../loop/check-size-budget.mjs";
 import { angleReviewSurface } from "@dev-loops/core/loop/gate-carry-forward";
-import { baseAngleName, isFixerActItem, isOpenActItem, isPastRoundCap, listOpenActItems, orderAnglesByCatalog, pastCapBlockers, resolveFindingFile, resolveGateAngleCatalogKey, reviewerBudgetPreflight, scheduleFanoutWaves } from "@dev-loops/core/loop/gate-fanin";
+import { baseAngleName,isOpenActItem, isPastRoundCap, listOpenActItems, orderAnglesByCatalog, pastCapBlockers, resolveFindingFile, resolveGateAngleCatalogKey, reviewerBudgetPreflight, scheduleFanoutWaves } from "@dev-loops/core/loop/gate-fanin";
 import { anchorBaseRef, normalizeBaseBranch } from "../lib/anchor-base-ref.mjs";
 import { checkBaseFreshness as checkBaseFreshnessDefault } from "../loop/pre-write-remote-freshness-guard.mjs";
 import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mjs";
 import { HARNESS_VALUES, REVIEWER_UNIT_MAX_ANGLES, resolveReviewerUnitBound } from "@dev-loops/core/loop/reviewer-unit-bound";
 import { configuredFanoutGroupNames, dispatchUnitScope, expandDispatchUnits, packDispatchUnits, sanitizeScopeSegment } from "./_dispatch-units.mjs";
 import { retireGateRound } from "./retire-gate-round.mjs";
-import { bodyOnlySupersededDigest, buildLiveRoundRecovery, buildRetireCommand, findUnfinishedSentinels, isFinishedArtifact, readBoundRoundId, retireStaleRound } from "./_stale-round-retirement.mjs";
+import { buildLiveRoundRecovery, buildRetireCommand, findUnfinishedSentinels, isFinishedArtifact, readBoundRoundId, retireStaleRound } from "./_stale-round-retirement.mjs";
 import { buildAngleRequestGroups, buildReviewDispatchPlan, filterDiffForInline, splitDiffIntoParts, DIFF_PART_MAX_BYTES, DIFF_PART_MAX_LINES } from "@dev-loops/core/loop/review-dispatch-plan";
 import { resolveOperationAnglePool } from "@dev-loops/core/loop/review-operation";
 import { classifyFile, diffBlockPaths } from "@dev-loops/core/analysis/diff-analyzer";
@@ -60,13 +60,13 @@ import { normalizeCarriedAngleElements, parseCarriedAnglesJsonArray } from "./_c
 import { isCleanDraftVerdict } from "@dev-loops/core/loop/pr-gate-coordination";
 import { resolveLinkedIssuesFromPr, loadPrGateCoordinationContextReusingSnapshot } from "../loop/detect-pr-gate-coordination-state.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
-import { buildCarryForwardPlanPath, buildGateArtifactPath, buildGateBriefingEvidencePath, buildGateBriefingPrefixPath, buildGateBriefingScopePath, buildGateBriefingVolatilePath, buildGateContextPath, buildGateDiffPath, buildGateEmitPlanPath, buildGateRequestPlanPath, buildGateReviewsDir, buildLogPath, buildPrBodyBaselinePath, buildPreApprovalVerificationPath, buildValidationResultsPath, mapGateToConfigKey, prBodyReadSuffix } from "./_gate-artifact-paths.mjs";
+import { buildCarryForwardPlanPath, buildGateArtifactPath, buildGateBriefingEvidencePath, buildGateBriefingPrefixPath, buildGateBriefingScopePath, buildGateBriefingVolatilePath, buildGateContextPath, buildGateDiffPath, buildGateEmitPlanPath, buildGateRequestPlanPath, buildGateReviewsDir, buildPrBodyBaselinePath, buildPreApprovalVerificationPath, buildValidationResultsPath, mapGateToConfigKey, prBodyReadSuffix } from "./_gate-artifact-paths.mjs";
 import { dropBodyReadingCarriedAngles, prBodySha256, readCompletedAnglesForHead, readGateContext, readPrBodyBaselineSha256, readPriorPrBodySha256, readsPrBody, renderPrBodyRead, renderRequiredReadLine } from "./_gate-context-reader.mts";
-import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
+import { resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
+import { actFingerprintSet, completedRoundState, countCapRounds, countCompletedRounds, isBodyOnlyRerun, isCleanCapRound, latestActFingerprints, listPriorActItems, readClosedPriorRoundLogs, readRoundBase } from "./_gate-rounds.mts";
 import { collectFingerprints, fingerprintFinding, listPrReviews, normalizePriorItems } from "./_gate-finding-surface.mjs";
 import { resolveAuthenticatedLogin } from "./post-gate-findings.mjs";
 import { readReviewLedgerLine } from "./audit-review-marker-presence.mjs";
-import { clusterFindings, clustersFromStampedIds, dedupeActListByCluster } from "@dev-loops/core/loop/finding-cluster";
 import { FOCUS_FILE_SPENT_TEXT, OPERATOR_FOCUS_COMMANDS, ROUND_CAP_ONCE_RULE, decideCapRound, describeCapStop, describeGrantExit, isFocusFileSpent, isOperatorClearRound } from "@dev-loops/core/loop/review-round-cap";
 import { readRoundGrant } from "@dev-loops/core/github/ask-merge-approval";
 import { assertWorktreeAtHead, captureDiffFromBase, captureMainRelativeChangedFilesSince, isBaseOnlyMergeSince, normalizeBaseRef, parseChangedFiles, reviewedWorktreeRoot, runGitCommand } from "../lib/git-delta.mjs";
@@ -1285,144 +1285,6 @@ export function resolvePriorDispositions({ logs, rerunningAngles }) {
 }
 
 /**
- * The shared finished-round predicate. The writer stamps `roundIdentity: { roundId, judgeExecution, completed }` on each ledger (the emit-plan round id and the judge execution identity, `null` when absent; `completed: true` on a finished round).
- * A stamp without `completed: true` (an intermediate or aborted write) is always an in-round rewrite: replaced, not retained, not counted.
- * A completed stamp is a rewrite only against a completed `incoming` write (`incoming.completed === true`) that shares its non-null `roundId` or `judgeExecution` (a repeated write of one round);
- * for a reader or an identity-less incoming write it is a finished round that counts and is retained.
- * Only a ledger written before the stamp (no `roundIdentity`) uses the earlier shape: at least one finding and no `judgeDisposition`.
- * Every other closed ledger, including a clean one with `findings: []`, is a finished round.
- */
-export function isInRoundRewrite(log, incoming) {
-  const stamp = log?.roundIdentity;
-  if (stamp === undefined) return Array.isArray(log?.findings) && log.findings.length > 0 && !log.findings.some((f) => f?.judgeDisposition !== undefined);
-  // An unfinished stamp (an intermediate or aborted unjudged write) is always replaced; the writer stamps `completed` on a finished round.
-  if (stamp?.completed !== true) return true;
-  const same = (a, b) => typeof a === "string" && a === b;
-  return incoming?.completed === true && (same(stamp?.roundId, incoming.roundId) || same(stamp?.judgeExecution, incoming.judgeExecution));
-}
-
-/**
- * Discover the closed prior rounds of this gate on this PR: every
- * `<gate>-<fullSha>.json` findings-log ledger in the gate-findings directory
- * at a head other than `options.headSha` (either prefix direction, since
- * --head-sha may be abbreviated), plus, with `includeLiveCurrentHead`, the live
- * current-head ledger once it is a finished round (not an {@link isInRoundRewrite}). The ledgers live under the MAIN worktree
- * tmp/, so a re-gate inside a linked worktree still finds them; --tmp-root
- * still wins. Ordered oldest round first by the ledger's `loggedAt` (ties
- * by SHA) for {@link resolvePriorDispositions}'s latest-wins fold.
- *
- * A retained same-head round (`<gate>-<sha>.round-<n>.json`, kept when a head is
- * re-written) is a closed round at any other head. At the current head it is read only
- * with `includeRetainedCurrentHead` (the round count and {@link resolveCapRound}), so the disposition and act-item
- * readers keep their pre-retention view of the current head.
- * `includeLiveCurrentHead` reads the live current-head ledger (`<gate>-<sha>.json`) only when the shared finished-round
- * predicate holds, so it counts exactly when the writer will retain it.
- *
- * Filename SHAs match case-insensitively. FAIL OPEN on a path-resolution
- * error (no prior rounds). Per ledger: an unparseable or non-object file is
- * dropped and reported through `onUnreadable`. FAIL CLOSED on identity: a ledger whose recorded headSha differs
- * from its filename SHA, or whose recorded repo/pr/gate is absent or differs
- * from this invocation, is dropped (mirrors resolve-angle-carry-forward.mjs's own
- * recordedHead guard). FAIL CLOSED on verdict eligibility: only a `clean` or
- * `findings_present` verdict is a CLOSED round whose reject/defer
- * dispositions are settled memory; a `blocked` verdict is skipped silently,
- * and a missing or unknown verdict (a truncated write, a hand-edited ledger)
- * is dropped and reported through `onUnreadable` when its identity matches. A
- * missing directory (first round) yields `[]`. A sealed-ledger mismatch throws OUT_OF_BAND_WRITE, unless the caller passes `onOutOfBand`
- * (telemetry readers only): it receives the ledger file name and the read continues without that ledger.
- *
- * @returns {Promise<object[]>}
- */
-export async function readClosedPriorRoundLogs(options, { repoRoot, onUnreadable, onOutOfBand, includeRetainedCurrentHead = false, includeLiveCurrentHead = false, withPaths = false }) {
-  let ledgerDir;
-  try {
-    const sampleLogPath = buildLogPath({
-      repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha,
-      tmpRoot: options.tmpRoot || resolveGateArtifactTmpRoot(repoRoot),
-    });
-    ledgerDir = path.resolve(repoRoot, path.dirname(sampleLogPath));
-  } catch {
-    return [];
-  }
-  const names = (await readdir(ledgerDir).catch(() => [])).sort();
-  const head = String(options.headSha).trim().toLowerCase();
-  const namePrefix = `${options.gate}-`;
-  const repo = options.repo.trim().toLowerCase();
-  const gate = options.gate.trim().toLowerCase();
-  const rounds = [];
-  for (const name of names) {
-    if (!name.startsWith(namePrefix) || !name.endsWith(".json")) continue;
-    const retained = /\.round-\d+\.json$/.test(name);
-    const sha = name.slice(namePrefix.length, -".json".length).replace(/\.round-\d+$/, "").toLowerCase();
-    if (!FULL_HEAD_SHA_RE.test(sha) || ((retained ? !includeRetainedCurrentHead : !includeLiveCurrentHead) && (sha.startsWith(head) || head.startsWith(sha)))) continue;
-    let log;
-    try {
-      log = JSON.parse(await readSealed(path.join(ledgerDir, name)));
-    } catch (err) {
-      if (err?.code === OUT_OF_BAND_WRITE) {
-        if (!onOutOfBand) throw err;
-        onOutOfBand(name);
-        continue;
-      }
-      onUnreadable?.(name);
-      continue;
-    }
-    if (!log || typeof log !== "object") {
-      onUnreadable?.(name);
-      continue;
-    }
-    const recordedHead = typeof log.headSha === "string" ? log.headSha.trim().toLowerCase() : null;
-    const recordedRepo = typeof log.repo === "string" ? log.repo.trim().toLowerCase() : null;
-    const recordedGate = typeof log.gate === "string" ? log.gate.trim().toLowerCase() : null;
-    // An absent field fails closed: the repo slug in the ledger path is not injective.
-    const identityMismatch =
-      recordedHead !== sha
-      || recordedRepo !== repo
-      || recordedGate !== gate
-      || log.pr === undefined || log.pr === null || Number(log.pr) !== Number(options.pr);
-    if (identityMismatch) continue;
-    const verdict = typeof log.verdict === "string" ? log.verdict.trim() : "";
-    // A readable `blocked` ledger is a well-formed unclosed round: neither completed nor unreadable.
-    if (verdict === "blocked") continue;
-    if (verdict !== "clean" && verdict !== "findings_present") {
-      onUnreadable?.(name);
-      continue;
-    }
-    // A stamped ledger that never finished (an aborted or intermediate write) is no round at any head, current or earlier.
-    if (log.roundIdentity !== undefined && log.roundIdentity?.completed !== true) continue;
-    if (!retained && (sha.startsWith(head) || head.startsWith(sha)) && isInRoundRewrite(log, options.roundIdentity)) continue;
-    // Rounds order by loggedAt, then head, then retained number; the live ledger (Infinity) sorts last among rounds of equal loggedAt and head.
-    const retainedNumber = /\.round-(\d+)\.json$/.exec(name);
-    rounds.push({ sha, loggedAt: typeof log.loggedAt === "string" ? log.loggedAt : "", round: retainedNumber ? Number(retainedNumber[1]) : Infinity, log, ledgerPath: path.join(ledgerDir, name) });
-  }
-  const cmp = (x, y) => (x < y ? -1 : x > y ? 1 : 0);
-  rounds.sort((a, b) => cmp(a.loggedAt, b.loggedAt) || cmp(a.sha, b.sha) || cmp(a.round, b.round));
-  return rounds.map((round) => (withPaths ? { log: round.log, ledgerPath: round.ledgerPath } : round.log));
-}
-
-/** Closed rounds plus the current round. Unreadable ledgers count conservatively. */
-async function completedRoundState(options, { repoRoot, includeLiveCurrentHead = false }) {
-  let unreadable = 0;
-  const closed = await readClosedPriorRoundLogs(options, { repoRoot, includeRetainedCurrentHead: true, includeLiveCurrentHead, onUnreadable: () => { unreadable += 1; } });
-  // GATE-EXEC-BODY-ONLY-RERUN: a ledger written at the same head right after a body-only superseded round is that round's rerun, no cap round; the superseded round itself counts.
-  const isBodyOnlyRerunLog = (log, i) => i > 0 && String(closed[i - 1].headSha).trim().toLowerCase() === String(log.headSha).trim().toLowerCase() && bodyOnlySupersededDigest(closed[i - 1], log.prBodySha256) !== null;
-  const count = effectiveRounds(closed.filter((log, i) => !isBodyOnlyRerunLog(log, i))).length + unreadable + 1;
-  return { count, fromHead: closed.at(-1)?.headSha?.trim().toLowerCase() };
-}
-
-export async function countCompletedRounds(options, context) {
-  return (await completedRoundState(options, context)).count;
-}
-
-/** The cap and the persisted cause must select the same context across checkouts. */
-export async function readRoundBase(options, { repoRoot, contextTmpRoot }) {
-  for (const root of new Set([contextTmpRoot, options.tmpRoot || resolveGateArtifactTmpRoot(repoRoot), undefined])) {
-    const recorded = (await readGateContext({ ...options, tmpRoot: root }, { repoRoot }).catch(() => null))?.baseFreshness?.base;
-    if (typeof recorded === "string" && recorded) return recorded;
-  }
-}
-
-/**
  * Round-cap state of the round being posted (GATE-EXEC-ROUND-CAP). This resolves the draft_gate cap only, so any
  * other gate is never past it; the pre_approval_gate cap lives in countCapRounds and decideCapRound (GATE-EXEC-CAP-BRAKES). One resolver for the judge pass, the ledger writer and the fixer emitter.
  * The round is a {@link countCapRounds} count, so a base-merge-forced round never counts. The PR base is `prBase`, else the base the head's gate-context artifact (under `contextTmpRoot`) recorded; with neither it refuses when a merge commit lies between the latest round and this head or the merge probe fails (an unknown head, a shallow clone, a timeout); `prBase: null` keeps the raw count.
@@ -1455,18 +1317,6 @@ export async function resolveDraftRoundCap(options, { repoRoot, includeLiveCurre
   return { pastCap, round, cap, lowFixCapped: false };
 }
 
-/** Act items of the closed prior rounds as `{ fingerprint, file, line, title }`, one per fingerprint. */
-export async function listPriorActItems(options, { repoRoot }) {
-  const items = new Map();
-  for (const log of await readClosedPriorRoundLogs(options, { repoRoot })) {
-    for (const f of listOpenActItems(log.findings)) {
-      const fingerprint = fingerprintFinding(f);
-      if (!items.has(fingerprint)) items.set(fingerprint, { fingerprint, file: resolveFindingFile(f) ?? null, line: Number.isInteger(f.line) ? f.line : null, title: f.judgeTitle ?? f.summary });
-    }
-  }
-  return [...items.values()];
-}
-
 const CAP_STOP_RECOVERY = "stop: report_blocked with blockedOn operator_decision; the operator raises gates.<draft|preApproval>.maxReviewRounds (0 disables the ceiling) or retires the PR route (GATE-EXEC-CAP-BRAKES)";
 
 /** The one closure-round fromHead derivation: the head of the latest closed ledger; throws when it is not a non-blank string. */
@@ -1495,38 +1345,12 @@ export async function resolveClosureRound(options, { repoRoot, cap, round }) {
   return { fromHead: closureFromHeadOf(closed), priorActItems: await listPriorActItems(options, { repoRoot }) };
 }
 
-/** `head` is reached from `fromHead` by merges only (no non-merge commit outside the base), so a conflicted merge resolution is a forced round too. */
-export async function isBaseMergeRound({ fromHead, head, mainRef, repoRoot }) {
-  if (!fromHead || !head || fromHead === head) return false;
-  const git = { repoRoot, timeout: 30_000 };
-  const ancestor = await runGitCommand(["merge-base", "--is-ancestor", fromHead, head], git);
-  if (ancestor.code !== 0) return false;
-  // The range must advance the merged base: a merge-base already reachable from fromHead means no new base content.
-  const base = await runGitCommand(["merge-base", head, mainRef], git);
-  if (base.code !== 0) return false;
-  const merged = await runGitCommand(["merge-base", "--is-ancestor", base.stdout.trim(), fromHead], git);
-  if (merged.code !== 1) return false;
-  const nonMerges = await runGitCommand(["rev-list", "--no-merges", "--count", `${fromHead}..${head}`, `^${mainRef}`], git);
-  return nonMerges.code === 0 && nonMerges.stdout.trim() === "0";
-}
-
-/** Both gates discount a current base merge when the PR base is available. */
-export async function countCapRounds(options, { repoRoot, prBase, includeLiveCurrentHead = false }) {
-  const { count, fromHead } = await completedRoundState(options, { repoRoot, includeLiveCurrentHead });
-  if (!prBase) return count;
-  const head = String(options.headSha).trim().toLowerCase();
-  return await isBaseMergeRound({ fromHead, head, mainRef: `origin/${prBase}`, repoRoot }) ? count - 1 : count;
-}
-
 /** The delta's start tree: `fromHead` merged with the current base, so what a base merge brought is not in the closure diff. A conflicted merge-tree, or a failed one (exit 128 or older git), keeps `fromHead`, so the diff then holds base hunks (an over-count). */
 export async function closureDeltaFrom({ fromHead, headSha, prBase, repoRoot, runGit = runGitCommand }) {
   const mergedBase = await runGit(["merge-base", headSha, `origin/${prBase}`], { repoRoot, timeout: 30_000 });
   const virtual = mergedBase.code === 0 ? await runGit(["merge-tree", "--write-tree", "--no-messages", fromHead, mergedBase.stdout.trim()], { repoRoot, timeout: 30_000 }) : { code: 128 };
   return { conflicted: virtual.code === 1 && !virtual.signal, merged: virtual.code === 0, from: virtual.code === 0 ? virtual.stdout.split("\n")[0].trim() || fromHead : fromHead };
 }
-
-/** Sorted fingerprints of the acted clusters of one round ledger: the act list's unit (capRoundActList), the only fingerprints the emitter binds a focus item to. */
-export const actFingerprintSet = (log) => capRoundActList(log.findings, log.headSha).map((a) => a.fingerprint).sort();
 
 /** Whether the closed round at `fromHead`, another head than `options.headSha`, is clean (with a base-only merge since it, the round reviews the whole PR-own diff). */
 async function isCleanRoundBefore(options, { repoRoot, fromHead, coordination }) {
@@ -1542,11 +1366,6 @@ async function isCleanRoundBefore(options, { repoRoot, fromHead, coordination })
 const emptyClosureDeltaRecovery = ({ repo, pr, gate, headSha, closureRound }) =>
   `rerun loop gate-coordination --repo ${repo} --pr ${pr} to route the act items of ${closureRound.fromHead} to the fixer; if it names no fixer step, run dev-loops-run scripts/loop/emit-fixer-work-order.mjs --harness <claude|pi|codex> --phase full --repo ${repo} --pr ${pr} --gate ${gate} --head-sha ${headSha} --act-list-file <judge-pass --out of the ${closureRound.fromHead} round>; or operator: close them with --operator-focus-file <path> (GATE-EXEC-CAP-BRAKES)`;
 
-/** Old and unstamped ledgers keep their recorded history. */
-export function effectiveRounds(closed) {
-  return closed.filter((log) => log.roundCause !== "base_refresh");
-}
-
 /** Whether the direct operator focus file (`options.operatorFocusFile`) holds an operator focus decision for each act fingerprint `last` of the latest closed round. An issued fixer plan decides nothing. */
 export async function operatorDecidedLatestRound(options, { repoRoot, last }) {
   const decided = new Set(((await readOperatorFocusFile(options.operatorFocusFile ? path.resolve(repoRoot, options.operatorFocusFile) : undefined))?.items ?? []).filter((item) => item.decision !== undefined).map((item) => item.fingerprint));
@@ -1558,12 +1377,6 @@ export async function operatorDecidedLatestRound(options, { repoRoot, last }) {
  * The decision names the round's own act items by fingerprint; nothing else is read, so a rerun at the same head gives the same answer.
  */
 export const operatorClearsCapStop = (options, { repoRoot, logs }) => operatorDecidedLatestRound(options, { repoRoot, last: actFingerprintSet(logs.at(-1)) });
-
-/** The act fingerprints of the latest closed round: the items a past-ceiling refusal names for the operator decision. */
-export async function latestActFingerprints(options, { repoRoot, includeLiveCurrentHead = false }) {
-  const latest = (await readClosedPriorRoundLogs(options, { repoRoot, includeLiveCurrentHead, includeRetainedCurrentHead: true })).at(-1);
-  return latest ? actFingerprintSet(latest) : [];
-}
 
 /**
  * The grant facts of `round` (a countCapRounds value) of the gate and head in `options`, and whether the operator granted that round.
@@ -1629,33 +1442,6 @@ export async function refusesPastScopedRound(options, { repoRoot, cap, round, in
 }
 
 /**
- * Whether the head's latest ledger (live, or retained once the automatic retirement moved it) is a round of PR-body act items that read a PR body other than `bodySha256` (default: `options.prBody`'s digest; GATE-EXEC-BODY-ONLY-RERUN).
- * With a `config` (issue 3667) it also requires a body-reading angle in the head's gate context `resolvedAngles`, read from the writer's checkout tmp or the ledger tmp root; a missing or unreadable context, or a non-array `resolvedAngles`, gives false.
- */
-export async function isBodyOnlyRerun(options, { repoRoot, bodySha256 = prBodySha256(options.prBody), includeLiveCurrentHead = true, config = null }) {
-  if (typeof bodySha256 !== "string") return false;
-  const head = String(options.headSha).trim().toLowerCase();
-  const closed = await readClosedPriorRoundLogs(options, { repoRoot, includeRetainedCurrentHead: true, includeLiveCurrentHead });
-  const latest = closed.filter((log) => String(log.headSha).trim().toLowerCase().startsWith(head)).at(-1);
-  if (!latest || bodyOnlySupersededDigest(latest, bodySha256) === null) return false;
-  if (config === null) return true;
-  // The emitter retires only when a unit holds a body-reading angle (issue 3667); a missing or unreadable context keeps the earlier routing.
-  // shortcut: reads the context's resolvedAngles, not the pending units after carry; upgrade if carried-only rounds matter.
-  // The worktree-local live context wins: the writer keeps it under the tmp of the checkout it ran in, while the ledger is main-anchored, so probe every checkout's tmp and then the ledger tmp root.
-  const contextPaths = [
-    ...resolveLedgerCheckouts(repoRoot).map((root) => path.resolve(root, buildGateContextPath({ ...options, tmpRoot: options.tmpRoot || "tmp" }))),
-    path.resolve(repoRoot, buildGateContextPath({ ...options, tmpRoot: options.tmpRoot || resolveGateArtifactTmpRoot(repoRoot) })),
-  ];
-  for (const contextPath of new Set(contextPaths)) {
-    try {
-      const { resolvedAngles } = JSON.parse(await readFile(contextPath, "utf8"));
-      return Array.isArray(resolvedAngles) && resolvedAngles.some((angle) => readsPrBody(angle, config));
-    } catch { /* absent or unreadable at this root: try the next */ }
-  }
-  return false;
-}
-
-/**
  * The scoped final round of a draft_gate or pre_approval_gate (GATE-EXEC-CAP-BRAKES): the one cap decision of the context writer.
  * Returns `{ fromHead, priorActItems }` for the scoped round, null for a full round, and throws the policy reason (with a `recovery` stop route) when the round goes to the operator.
  */
@@ -1689,56 +1475,6 @@ export async function resolveScopedFinalRound(options, { repoRoot, prBase, confi
     throw addGrantExit(error, grant);
   }
 }
-
-/**
- * The act refs of a ledger's open act items, as the fixer act list yields them: clusters reduce as judge-pass.mjs does (the stamped grouping only when
- * every finding is stamped, else clusterFindings), dedupeActListByCluster keeps one finding per cluster, and a repeated
- * fingerprint gets a numeric suffix from its second occurrence. Returns a Map from each open act finding (every cluster member) to its cluster's ref.
- */
-function capRoundActSet(findings, headSha) {
-  const all = Array.isArray(findings) ? findings : [];
-  const clusters = all.every((f) => Number.isInteger(f?.clusterId)) ? clustersFromStampedIds(all) : clusterFindings(all, { headSha }).clusters;
-  const act = all.filter(isFixerActItem);
-  const kept = dedupeActListByCluster(act, clusters, all);
-  const counts = new Map();
-  const refs = kept.map((f) => { const fp = fingerprintFinding(f), n = (counts.get(fp) ?? 0) + 1; counts.set(fp, n); return n > 1 ? `${fp}#${n}` : fp; });
-  return { all, clusters, act, kept, refs };
-}
-
-function capRoundActRefs(findings, headSha) {
-  const { all, clusters, act, refs } = capRoundActSet(findings, headSha);
-  // kept follows first appearance of each cluster in act order; unresolvable membership stays one entry per finding.
-  const clusterOf = new Map();
-  clusters.forEach((c, ci) => c.memberIndices?.forEach((m) => clusterOf.set(all[m], ci)));
-  const slotOfCluster = new Map();
-  const out = new Map();
-  let slot = 0;
-  for (const f of act) {
-    const ci = clusterOf.get(f);
-    if (ci === undefined) { out.set(f, refs[slot++]); continue; }
-    if (!slotOfCluster.has(ci)) slotOfCluster.set(ci, slot++);
-    out.set(f, refs[slotOfCluster.get(ci)]);
-  }
-  return out;
-}
-
-/**
- * The cap round's open act list in the fixer act-list shape: one entry per acted cluster, its `ref` the same cluster ref capRoundActRefs yields.
- * Remediation scope fields are left out: there is no fixer plan or coverage record.
- */
-export function capRoundActList(findings, headSha) {
-  const { kept, refs } = capRoundActSet(findings, headSha);
-  return kept.map((f, i) => ({
-    ref: refs[i], fingerprint: fingerprintFinding(f), judgeDisposition: "act", angle: f.angle, severity: f.severity, summary: f.judgeTitle ?? f.summary,
-    judgeRationale: f.judgeRationale, file: resolveFindingFile(f) ?? undefined, line: f.line,
-    ...(f.remedyKind ? { remedyKind: f.remedyKind } : {}),
-  }));
-}
-
-/**
- * A clean cap round (ADR 0250): the ledger verdict is `clean` and it holds no open act ref. `capClosed` residue (a past-cap judge defer or reject) does not make a round unclean.
- */
-export const isCleanCapRound = (capRound) => capRound?.log?.verdict === "clean" && capRoundActRefs(capRound.log.findings, capRound.log.headSha).size === 0;
 
 /**
  * The cap round of a draft_gate (ADR 0208): the last closed ledger when the completed rounds reached the cap (the count includes a finished live ledger at the current head; an unfinished or in-rewrite ledger never counts) and
