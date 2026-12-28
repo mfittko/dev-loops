@@ -4212,7 +4212,7 @@ test("resolvePrSpecContext: a linked issue with a real Acceptance criteria secti
 
 test("resolvePrSpecContext: all three spec flags provided short-circuits before any gh call", async () => {
   const options = { repo: "owner/repo", pr: 7, prBody: "flag body", issueBody: "flag issue", acceptanceCriteria: "docs/plan.md" };
-  const run = async () => { throw new Error("must not call gh"); };
+  const run = useGhBridge(async () => { throw new Error("must not call gh"); });
   await resolvePrSpecContext(options, { run });
   assert.equal(options.prBody, "flag body");
   assert.equal(options.issueBody, "flag issue");
@@ -4258,11 +4258,11 @@ test("main: whitespace-only spec flags resolve as if omitted — live body fetch
 });
 
 test("resolvePrSpecContext: --acceptance-criteria provided without --issue-body never fetches an issue body and keeps source=provided", async () => {
-  const options = { repo: "owner/repo", pr: 7, prBody: "flag body", issueBody: null, acceptanceCriteria: "docs/plan.md" };
-  const run = async (_command, args) => {
+  const options = { repo: "owner/repo", pr: 7, prBody: null, issueBody: null, acceptanceCriteria: "docs/plan.md" };
+  const run = useGhBridge(async (_command, args) => {
     if (args[0] === "issue") throw new Error("must not fetch an issue body when the AC pointer was caller-provided");
     return { code: 0, stdout: JSON.stringify({ body: "unused", closingIssuesReferences: [{ number: 42 }] }), stderr: "" };
-  };
+  });
   await resolvePrSpecContext(options, { run });
   assert.equal(options.acceptanceCriteria, "docs/plan.md", "caller pointer is never overwritten");
   assert.equal(options.issueBody, null, "no issue body attached under an unrelated pointer");
@@ -7699,7 +7699,7 @@ test("resolvePrSpecContext (review): a closing issue whose body is not formal, s
 
 test("resolvePrSpecContext (review): caller-supplied spec flags leave the formal-spec facts unknown", async () => {
   const options = { gate: "review", repo: "owner/repo", pr: 7, prBody: "flag body", issueBody: "flag issue", acceptanceCriteria: "docs/plan.md" };
-  await resolvePrSpecContext(options, { run: async () => { throw new Error("must not call gh"); } });
+  await resolvePrSpecContext(options, { run: useGhBridge(async () => { throw new Error("must not call gh"); }) });
   assert.equal(options.hasFormalIssueSpec, undefined);
   assert.equal(options.hasFormalPrSpec, undefined);
 });
