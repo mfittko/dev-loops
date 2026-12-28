@@ -244,7 +244,11 @@ export async function resolveProjectItem({ projectId, projectTitle, repo, itemRe
     const seen = new Set<string>();
     while (true) {
       const payload = await getItemsOfContent(client, { owner, name, number: itemRef.value, fieldName, after });
-      const connection = payload?.data?.repository?.issueOrPullRequest?.projectItems;
+      const content = payload?.data?.repository?.issueOrPullRequest;
+      const connection = content?.projectItems;
+      if (content && !connection && !payload.errors?.length) {
+        throw Object.assign(new Error("Invalid projectItems payload: projectItems is missing"), { code: "GH_API_ERROR" });
+      }
       // A page without `nodes` is never an empty page: the add would move a present card.
       if (connection && !Array.isArray(connection.nodes)) {
         throw Object.assign(new Error("Invalid projectItems payload: nodes is missing"), { code: "GH_API_ERROR" });

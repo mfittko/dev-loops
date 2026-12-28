@@ -27,6 +27,13 @@ async function main(args, { env = process.env, runChild, cwd = null, expectedCol
   const client = await openBoard({ env, signal });
   const project = await resolveBoardProject({ owner, selector, client });
   const { statusField, option: targetOption, columnRef } = await resolveStatusColumn({ project, column: toColumn, columnNames, client });
+  // An unparseable `.devloops` hides renamed columns, so only an exact name outside the pickup column counts.
+  if (columnError && (columnRef.logical === "next_up" || columnRef.name !== toColumn)) {
+    throw Object.assign(
+      new Error(`could not resolve the pickup column (config read/parse error: ${columnError})`),
+      { code: "CONFIG_ERROR" },
+    );
+  }
 
   // 4. Find the item from the issue side or by node, never from the board
   // listing: `ProjectV2.items` can lag behind GitHub and omit new items.
@@ -63,13 +70,6 @@ async function main(args, { env = process.env, runChild, cwd = null, expectedCol
   let refinement = null;
   let priorities; // undefined without cwd: placement uses the default levels
   if (columnRef.logical === "next_up") {
-    // An unparseable `.devloops` hides a renamed pickup column, so this covers only the default name.
-    if (columnError) {
-      throw Object.assign(
-        new Error(`could not resolve the pickup column (config read/parse error: ${columnError})`),
-        { code: "CONFIG_ERROR" },
-      );
-    }
     // Refuses a malformed `priorities` key before any write into the pickup column.
     if (repoRoot) priorities = resolvePriorities(readDevloopsSettings(repoRoot).priorities);
     if (issueNumber !== null) {

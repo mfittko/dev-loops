@@ -120,6 +120,10 @@ describe("board-access with a field other than Status", () => {
     await assert.rejects(lookup({ kind: "number", value: 1 }, page({ hasNextPage: true, endCursor: "c" })), { code: "GH_API_ERROR", message: /endCursor repeated/ });
   });
 
+  it("refuses a content lookup without projectItems, so a present item never reads as absent", async () => {
+    await assert.rejects(lookup({ kind: "number", value: 1 }, { data: { repository: { issueOrPullRequest: {} } } }), { code: "GH_API_ERROR", message: /projectItems is missing/ });
+  });
+
   it("probes the organization only after a GraphQL error of the user probe", async () => {
     let probes = 0;
     const client = await clientOf(() => {

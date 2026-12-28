@@ -214,8 +214,8 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd(), si
   const client = await openBoard({ env, signal });
   const project = await resolveBoardProject({ owner, selector, client });
   const { statusField, option: targetOption, columnRef } = await resolveStatusColumn({ project, column: targetStatus, columnNames, client });
-  // An old column name also names the pickup column; the board shows that only now.
-  if (configError && columnRef.logical === "next_up") throw unresolved();
+  // Without readable settings only an exact name counts: an alias can reach a column the settings rename.
+  if (configError && (columnRef.logical === "next_up" || columnRef.name !== targetStatus)) throw unresolved();
 
   // 2. Check if the item is already on the board, from the item's own projectItems
   // (not the whole-board listing, which lags and pages by board position).

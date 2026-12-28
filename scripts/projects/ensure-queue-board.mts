@@ -150,6 +150,8 @@ function boardColumns(columnNames: Record<string, string> = {}): SetupColumn[] {
   for (const key of Object.keys(BOARD_COLUMNS) as BoardColumnKey[]) {
     const { name, color, oldNames } = BOARD_COLUMNS[key];
     const wanted = columnNames[key] ?? name;
+    // Without a setting it shares In Progress, which a renamed In Progress must not leave behind as its own column.
+    if (key === "ready_for_review" && wanted === name) continue;
     if (!columns.some((c) => c.name === wanted)) columns.push({ name: wanted, color, description: "", names: [name, ...oldNames] });
   }
   return columns;

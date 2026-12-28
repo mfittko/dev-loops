@@ -40,7 +40,8 @@ async function main(args, { env = process.env, cwd = null }: any = {}) {
   // 1. Resolve the project, its Status field and the optional target column
   const client = await openBoard({ env });
   const project = await resolveBoardProject({ owner, selector, client });
-  const columnNames = cwd ? loadStateColumnMap(cwd).columnNames : undefined;
+  const settings = cwd ? loadStateColumnMap(cwd) : undefined;
+  const columnNames = settings?.error ? null : settings?.columnNames;
   const { statusField, columnRef } = await resolveStatusColumn({ project, column: args.column || null, columnNames, client });
 
   // 4. List and filter items (ordered by position ascending, GraphQL default)

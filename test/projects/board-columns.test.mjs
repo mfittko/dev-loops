@@ -8,6 +8,7 @@ import { main as add } from "../../scripts/projects/add-queue-item.mts";
 import { main as ensure } from "../../scripts/projects/ensure-queue-board.mts";
 import { main as list } from "../../scripts/projects/list-queue-items.mts";
 import { main as move } from "../../scripts/projects/move-queue-item.mts";
+import { main as parked } from "../../scripts/projects/list-parked-unrefined-items.mts";
 import { decideAdmission, NOT_READ } from "../../packages/core/src/projects/next-up-placement.mts";
 import { resolveColumnRef, DEFAULT_STATE_COLUMN_NAMES } from "../../packages/core/src/projects/board-columns.mts";
 import { existingProject, fieldsResponse, issueSideItemsResponse, itemsByContentResponse } from "./_fixtures.mjs";
@@ -107,6 +108,35 @@ describe("board column settings", () => {
   it("setup renames In Progress to the in_progress name when Ready for Review has its own column", async () => {
     const cwd = checkoutWith("version: 1\nqueue:\n  statusColumns:\n    in_progress: Doing\n    ready_for_review: Review\n");
     const { deps } = board(["Backlog", "Next Up", "In Progress", "Done", "Review"]);
+    const { repairs } = await ensure({ repo, project: 1 }, { ...deps, cwd });
+    assert.deepEqual(repairs.renameCandidates, [{ from: "In Progress", to: "Doing" }]);
+    rmSync(cwd, { recursive: true, force: true });
+  });
+
+  it("add and move take only an exact column name when the settings file cannot be read", async () => {
+    const cwd = checkoutWith("version: 1\nqueue: [\n");
+    for (const [run, card] of [
+      [(deps) => add({ repo, project: "1", item: 10 }, deps), null],
+      // The park move of reconcile is this move.
+      [(deps) => move({ repo, project: "1", item: "10", toColumn: "Backlog" }, deps), "Doing"],
+    ]) {
+      const { writes, deps } = board(["Todo", "Doing", "Done"], { card });
+      await assert.rejects(run({ ...deps, cwd }), { code: "CONFIG_ERROR" });
+      assert.deepEqual(writes, []);
+    }
+    rmSync(cwd, { recursive: true, force: true });
+  });
+
+  it("the parked list does not reach a column by alias when the settings file cannot be read", async () => {
+    const cwd = checkoutWith("version: 1\nqueue: [\n");
+    const { deps } = board(["Todo", "Doing", "Done"]);
+    await assert.rejects(parked({ repo, project: "1" }, { ...deps, cwd }), { code: "COLUMN_NOT_FOUND" });
+    rmSync(cwd, { recursive: true, force: true });
+  });
+
+  it("setup renames In Progress to the in_progress name when Ready for Review has no setting", async () => {
+    const cwd = checkoutWith("version: 1\nqueue:\n  statusColumns:\n    in_progress: Doing\n");
+    const { deps } = board(["Backlog", "Next Up", "In Progress", "Done"]);
     const { repairs } = await ensure({ repo, project: 1 }, { ...deps, cwd });
     assert.deepEqual(repairs.renameCandidates, [{ from: "In Progress", to: "Doing" }]);
     rmSync(cwd, { recursive: true, force: true });
