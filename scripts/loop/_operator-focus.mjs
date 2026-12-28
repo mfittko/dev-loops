@@ -65,7 +65,7 @@ export const rejectedFingerprints = (focus) => new Set((focus?.items ?? []).filt
 export const closedFingerprints = (focus) => new Set([...deferredFingerprints(focus), ...rejectedFingerprints(focus)]);
 
 /** The `recovery` for an item that binds nothing: the emitter cannot tell an old decision about a fixed finding from a new order. */
-export const UNBOUND_FOCUS_RECOVERY = "The orchestrator corrects the operator focus file. Wrong fingerprint: use the one of the current round. Finding already fixed: remove the item. Finding of an earlier round still open: remove the item and describe the finding in `round`, which the reviewers of the next gate round read. Then emit the coordinator order again with emit-coordinator-work-order.mjs --operator-focus-file <corrected file>. If the current round has no findings ledger, re-run judge-pass first and keep the item.";
+export const UNBOUND_FOCUS_RECOVERY = "The orchestrator corrects the operator focus file. Wrong fingerprint: use the one of the current round. Finding already fixed: remove the item. Finding of an earlier round still open: remove the item and describe the finding in `round`, which the reviewers of the next gate round read. Then emit the coordinator order again with emit-coordinator-work-order.mjs --operator-focus-file <corrected file>. If the current round has no findings ledger, write it first (re-run judge-pass and write-gate-findings-log.mjs) and keep the item.";
 
 /**
  * Bind each item to the act list: it records the act item's summary. An item the act list lacks refuses.

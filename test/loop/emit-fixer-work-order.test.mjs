@@ -2352,7 +2352,7 @@ test("operator focus CLI: a refusing focus file exits 1 with ok false and a GATE
     assert.equal(code, 1);
     assert.equal(body.ok, false);
     assert.match(body.error, /^GATE-EXEC-OPERATOR-FOCUS:/);
-    assert.equal(body.recovery, "The orchestrator corrects the operator focus file. Wrong fingerprint: use the one of the current round. Finding already fixed: remove the item. Finding of an earlier round still open: remove the item and describe the finding in `round`, which the reviewers of the next gate round read. Then emit the coordinator order again with emit-coordinator-work-order.mjs --operator-focus-file <corrected file>. If the current round has no findings ledger, re-run judge-pass first and keep the item.");
+    assert.equal(body.recovery, "The orchestrator corrects the operator focus file. Wrong fingerprint: use the one of the current round. Finding already fixed: remove the item. Finding of an earlier round still open: remove the item and describe the finding in `round`, which the reviewers of the next gate round read. Then emit the coordinator order again with emit-coordinator-work-order.mjs --operator-focus-file <corrected file>. If the current round has no findings ledger, write it first (re-run judge-pass and write-gate-findings-log.mjs) and keep the item.");
     assert.ok(!existsSync(path.join(root, "tmp", "gate-fixer", "o-r", `pr-${PR}`, "fixer-emit-plan.json")), "no plan is written");
   });
 });
