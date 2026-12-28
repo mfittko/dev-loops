@@ -3466,15 +3466,14 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
     const reviewedPrBodySha256 = bodyIsSpec && !rejudge ? await readPriorPrBodySha256(options, { repoRoot }) : null;
     if (reviewedPrBodySha256 !== null && reviewedPrBodySha256 !== currentPrBodySha256) {
       const { names: liveSentinels, scanError } = await scanLiveSentinels(); // a failed scan refuses in the body-only rebuild below
-      const supersedes = (bodySha256) => isBodyOnlyRerun({ ...options, tmpRoot: undefined }, { repoRoot, bodySha256 });
-      // The latest log (live, or retained when a retirement stopped halfway) must be the log of the round this context briefed: it recorded the reviewed digest, so that digest does not supersede it.
-      let superseded = await supersedes(currentPrBodySha256) && !(await supersedes(reviewedPrBodySha256));
+      // The latest log (live, or retained when a retirement stopped halfway) must be the log of the round this context briefed: it recorded the reviewed digest.
+      const logs = await readClosedPriorRoundLogs({ ...options, tmpRoot: undefined }, { repoRoot, includeRetainedCurrentHead: true, includeLiveCurrentHead: true });
+      const log = logs.filter((entry) => String(entry.headSha).trim().toLowerCase().startsWith(String(options.headSha).trim().toLowerCase())).at(-1);
+      let superseded = log?.prBodySha256 === reviewedPrBodySha256 && bodyOnlySupersededDigest(log, currentPrBodySha256) !== null;
       if (superseded) {
-        // An earlier round can record the same digest, so the log must also be newer than every live sentinel.
-        const logs = await readClosedPriorRoundLogs({ ...options, tmpRoot: undefined }, { repoRoot, includeRetainedCurrentHead: true, includeLiveCurrentHead: true, withPaths: true });
-        const { ledgerPath } = logs.filter(({ log }) => String(log.headSha).trim().toLowerCase().startsWith(String(options.headSha).trim().toLowerCase())).at(-1);
-        const loggedMs = (await stat(ledgerPath)).mtimeMs;
-        superseded = (await Promise.all(liveSentinels.map((name) => stat(path.join(scanRoot, name))))).every((sentinel) => sentinel.mtimeMs < loggedMs);
+        // An earlier round can record the same digest, so loggedAt (a retained copy keeps it, unlike the file time) must be later than every sentinel of the gate at the head, finished or not.
+        const loggedMs = Date.parse(log.loggedAt);
+        superseded = Number.isFinite(loggedMs) && (await Promise.all(liveSentinels.map((name) => stat(path.join(scanRoot, name))))).every((sentinel) => sentinel.mtimeMs < loggedMs);
       }
       const posted = liveSentinels.length > 0 && staleRoundArgs.verdictRoots.some((tmpRoot) => existsSync(buildLogPath({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot })));
       if (scanError === null && (superseded || posted)) {

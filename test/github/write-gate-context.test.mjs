@@ -76,12 +76,12 @@ import {
   resolveReviewFollowUp,
   resolveReviewGateAngles,
   writeGateContext,
+  listPriorActItems,
 } from "../../scripts/github/write-gate-context.mjs";
 import { buildSourceTemplate } from "../../scripts/github/_role-template.mjs";
 import { parseChangedFiles } from "../../scripts/lib/git-delta.mjs";
 import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mjs";
 import { resolveBodyOnlyRetire, writePrGateCoordinationSnapshot } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
-import { listPriorActItems } from "../../scripts/github/write-gate-context.mjs";
 import { retireGateRound } from "../../scripts/github/retire-gate-round.mjs";
 import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
 import { workOrderDigest } from "../../packages/core/src/loop/work-order-digest.mjs";
@@ -9455,10 +9455,11 @@ async function seedSpecFiles(repoRoot, gate, scopes) {
   }
 }
 
-async function postSpecRound(repoRoot, gate, context, { findings = [PR_BODY_ITEM], round = 1, ...overrides } = {}) {
+async function postSpecRound(repoRoot, gate, context, { findings = [PR_BODY_ITEM], ...overrides } = {}) {
   const ledger = specLedger(repoRoot, gate);
   await mkdir(path.dirname(ledger), { recursive: true });
-  await writeFile(ledger, JSON.stringify({ ...specIds(gate), verdict: "findings_present", loggedAt: `2026-01-0${round}T00:00:00.000Z`, prBodySha256: bodyShaOf(context), findings, ...overrides }), "utf8");
+  // loggedAt is later than the seeded sentinels, as in a real posted round.
+  await writeFile(ledger, JSON.stringify({ ...specIds(gate), verdict: "findings_present", loggedAt: new Date().toISOString(),prBodySha256: bodyShaOf(context), findings, ...overrides }), "utf8");
 }
 
 async function withSpecRoot(gate, run) {
@@ -9505,7 +9506,7 @@ test("issue 4716: three PR-body fixes at one head", async () => {
     emit();
     for (const round of [1, 2, 3]) {
       await seedSpecFiles(repoRoot, gate, specUnitScopes(gate));
-      await postSpecRound(repoRoot, gate, context, { round, findings: [{ ...PR_BODY_ITEM, summary: `body fix ${round}` }] });
+      await postSpecRound(repoRoot, gate, context, { findings:[{ ...PR_BODY_ITEM, summary: `body fix ${round}` }] });
       const body = `Fixed ${round}`;
       assert.equal(await resolveBodyOnlyRetire({ repo: "owner/repo", pr: 90, currentHeadSha: BODY_RERUN_SHA, prData: { body, isDraft: false } }, { repoRoot }), true);
       context = await rebuild(body);
@@ -9565,8 +9566,10 @@ test("issue 4716: only the log of the same round retires it", async () => {
     await seedSpecRound(repoRoot, gate);
     await postSpecRound(repoRoot, gate, first);
     await retire();
-    const older = new Date(Date.now() - 20_000);
-    for (const file of [specLedger(repoRoot, gate), retainedLedger(repoRoot, gate, 1)]) if (existsSync(file)) await utimes(file, older, older);
+    const older = new Date(Date.now() - 20_000).toISOString();
+    for (const file of [specLedger(repoRoot, gate), retainedLedger(repoRoot, gate, 1)]) {
+      if (existsSync(file)) await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, "utf8")), loggedAt: older }), "utf8");
+    }
     await rebuild(body);
     await seedSpecFiles(repoRoot, gate, specUnitScopes(gate));
   };
@@ -9588,6 +9591,13 @@ test("issue 4716: only the log of the same round retires it", async () => {
       assert.ok(existsSync(specLedger(round.repoRoot, gate)));
     },
     "round 2 under the digest of round 1, retired by hand without a body edit": async (round) => secondRound(round, () => retireByHand(round), "Original"),
+    // A retention copy gets a fresh file time but keeps loggedAt.
+    "only a retained copy of the round-1 log, with a fresh file time": async (round) => {
+      await secondRound(round, () => retireByHand(round), "Original");
+      const retained = retainedLedger(round.repoRoot, gate, 1);
+      await rename(specLedger(round.repoRoot, gate), retained);
+      await utimes(retained, new Date(), new Date());
+    },
     "round 2 under a reverted body":async (round) => secondRound(round, () => round.rebuild("Edited"), "Original"),
   };
   for (const [label, arrange] of Object.entries(cases)) {
