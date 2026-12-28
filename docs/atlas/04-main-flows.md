@@ -378,7 +378,7 @@ sequenceDiagram
 
 Type: `flowchart`
 
-A simplified view of the order in which `evaluatePrGateCoordination` picks the next action for an open PR. The insight is that CI, merge conflicts and open review threads all outrank a new gate round, and `CONFLICT_FORBIDDEN_ACTIONS` blocks every gate and Copilot action while the head conflicts with the base. The view omits the blocked, UI e2e and designer-review branches. Derived from the return order in `evaluatePrGateCoordinationCore` and `CONFLICT_FORBIDDEN_ACTIONS` in `packages/core/src/loop/pr-gate-coordination.mts`.
+A simplified view of the order in which `evaluatePrGateCoordination` picks the next action for an open PR. The insight is that CI, merge conflicts and open review threads all outrank a new gate round, and `CONFLICT_FORBIDDEN_ACTIONS` blocks every gate and Copilot action while the head conflicts with the base. The view omits the blocked, UI e2e and designer-review branches. Derived from the stage order in `GATE_STAGES` and `CONFLICT_FORBIDDEN_ACTIONS` in `packages/core/src/loop/pr-gate-coordination.mts`.
 
 ```mermaid
 flowchart TD
