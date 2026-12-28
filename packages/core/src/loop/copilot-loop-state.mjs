@@ -112,7 +112,7 @@ export const TRANSITIONS = Object.freeze({
   [STATE.COPILOT_UNAVAILABLE]: [],
 });
 
-const row =(routerClass, safePoint, lifecyclePhase, nextAction) =>
+const row = (routerClass,safePoint, lifecyclePhase, nextAction) =>
   Object.freeze({ nextAction, routerClass, safePoint, lifecyclePhase });
 
 /**
