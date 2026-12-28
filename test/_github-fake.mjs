@@ -64,11 +64,36 @@ const parsed = (text) => {
   }
 };
 
-// The names of the top-level fields of the `... on Issue{}` selection.
-function selectedFields(query) {
-  let flat = query.slice(query.indexOf("... on Issue{") + 13, query.indexOf("... on PullRequest{")).replace(/\([^)]*\)/gu, "");
+// The names of the top-level fields of one selection.
+function selectedFields(selection) {
+  let flat = selection.replace(/\([^)]*\)/gu, "");
   while (/\{[^{}]*\}/u.test(flat)) flat = flat.replace(/\{[^{}]*\}/gu, "");
   return flat.match(/\w+/gu).join(",");
+}
+
+// An actor of `gh pr view --json` as GraphQL answers it: a user has an id, a bot has none.
+const actorNode = (actor) => actor && {
+  ...actor,
+  id: actor.id ?? (actor.is_bot || actor.login?.startsWith("app/") ? undefined : `U_${actor.login}`),
+  login: actor.login?.replace(/^app\//u, ""),
+};
+
+// A pull request in the shape of `gh pr view --json`, as GraphQL answers it. A missing field stays missing.
+function pullNode(view) {
+  const node = { ...view };
+  for (const name of ["author", "mergedBy"]) if (name in node) node[name] = actorNode(node[name]);
+  for (const name of ["labels", "assignees", "closingIssuesReferences"]) if (Array.isArray(node[name])) node[name] = pageOf(node[name]);
+  return node;
+}
+
+// A check of `gh pr view --json statusCheckRollup` as GraphQL answers it.
+function contextNode(row) {
+  const type = row.__typename ?? (row.context ? "StatusContext" : "CheckRun");
+  if (type === "StatusContext") return { createdAt: row.startedAt ?? null, state: "", targetUrl: null, ...row, __typename: type };
+  return {
+    completedAt: null, conclusion: null, detailsUrl: null, startedAt: null, status: "", ...row, __typename: type,
+    checkSuite: { workflowRun: { workflow: { name: row.workflowName ?? "" } } },
+  };
 }
 
 // The `gh` command that a read stood for, and the answer of GitHub that its output stands for.
@@ -106,14 +131,28 @@ function ghCommandOf(url, { query = "", variables = {} }) {
       args: ["pr", "view", String(variables.pr), "--repo", repo, "--json", "headRefOid,statusCheckRollup"],
       answer: (stdout) => {
         const view = parsed(stdout);
-        const contexts = Array.isArray(view?.statusCheckRollup) ? pageOf(view.statusCheckRollup) : null;
+        // Only the `pr view` read asks for more than the names of the checks.
+        const rows = query.includes("detailsUrl") ? view?.statusCheckRollup?.map?.(contextNode) : view?.statusCheckRollup;
+        const contexts = Array.isArray(rows) ? pageOf(rows) : null;
         return { data: { repository: { pullRequest: { headRefOid: view?.headRefOid ?? "", commits: { nodes: [{ commit: { statusCheckRollup: contexts && { contexts } } }] } } } } };
       },
     };
   }
-  if (query.includes("issueOrPullRequest(")) {
+  if (query.startsWith("query PullRequestView(")) {
+    const selection = query.slice(query.indexOf("pullRequest(number:$pr){") + "pullRequest(number:$pr){".length, -3);
     return {
-      args: ["issue", "view", String(variables.number), "--repo", repo, "--json", selectedFields(query)],
+      args: ["pr", "view", String(variables.pr), "--repo", repo, "--json", selectedFields(selection)],
+      answer: (stdout) => {
+        const view = parsed(stdout);
+        const found = view !== null && typeof view === "object" && !Array.isArray(view);
+        return { data: { repository: { pullRequest: found ? pullNode(view) : null } } };
+      },
+    };
+  }
+  if (query.includes("issueOrPullRequest(")) {
+    const issueSelection = query.slice(query.indexOf("... on Issue{") + 13, query.indexOf("... on PullRequest{"));
+    return {
+      args: ["issue", "view", String(variables.number), "--repo", repo, "--json", selectedFields(issueSelection)],
       answer: (stdout) => {
         const issue = parsed(stdout);
         const found = issue !== null && typeof issue === "object" && !Array.isArray(issue);

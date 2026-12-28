@@ -3301,12 +3301,11 @@ const FULL_LABEL_READ_TIMEOUT_MS = 30_000;
 /**
  * The live PR's gate:full label, shared by the context builder and the carry-forward resolver so both resolve the same angles.
  * `secondModelLabel` is present only on a PR that carries gate:adversarial; the dispatch resolver reads it.
- * Any failure of the bounded read (gh, spawn, timeout, bad JSON) fails closed to labelled (`error` carries the cause); only a programming error (TypeError, ReferenceError, RangeError) propagates.
+ * Any failure of the bounded read (GitHub, login, timeout) fails closed to labelled (`error` carries the cause); only a programming error (TypeError, ReferenceError, RangeError) propagates.
  */
-export async function readFullLabel({ repo, pr }, { run = runChild } = {}) {
-  const bounded = (command, args, env, stdin) => run(command, args, env, stdin, { timeoutMs: FULL_LABEL_READ_TIMEOUT_MS });
+export async function readFullLabel({ repo, pr }) {
   try {
-    const { pr: view } = await viewPr({ repo, pr, fields: "labels" }, { run: bounded });
+    const { pr: view } = await viewPr({ repo, pr, fields: "labels" }, { signal: AbortSignal.timeout(FULL_LABEL_READ_TIMEOUT_MS) });
     const has = (wanted) => Array.isArray(view?.labels) && view.labels.some((label) => (label?.name ?? label) === wanted);
     return { fullLabel: has(GATE_FULL_LABEL), ...(has(SECOND_MODEL_LABEL) ? { secondModelLabel: true } : {}) };
   } catch (error) {
@@ -3376,10 +3375,10 @@ async function recordedUnitBound(input, repoRoot) {
  * is that "the caller passed nothing" was rendered as "the PR has nothing".
  *
  * @param {object} options — parsed CLI options shape (mutated in place)
- * @param {{ run?: Function, env?: object, ghCommand?: string }} [deps]
+ * @param {{ env?: object }} [deps]
  * @returns {Promise<object>} the same options object
  */
-export async function resolvePrSpecContext(options, { run = runChild, env = process.env, ghCommand = "gh" } = {}) {
+export async function resolvePrSpecContext(options, { env = process.env } = {}) {
   // `== null` on purpose: an omitted field (undefined) means the caller
   // supplied nothing just as much as an explicit null does. Treating undefined
   // as "provided" would skip resolution and stamp the artifact `provided`
@@ -3400,7 +3399,7 @@ export async function resolvePrSpecContext(options, { run = runChild, env = proc
   try {
     ({ pr } = await viewPr(
       { repo: options.repo, pr: options.pr, fields: "body,closingIssuesReferences" },
-      { env, ghCommand, run },
+      { env },
     ));
   } catch (error) {
     const missing = needsBody && needsIssue
@@ -3637,7 +3636,7 @@ export async function main(
     // that can never reach the record — an orchestrator that already rendered
     // its own prefix must not gain a new hard GitHub dependency for the spec (the baseRefName read still runs).
     if (!options.prefixFile) {
-      await resolvePrSpecContext(options, { run });
+      await resolvePrSpecContext(options);
     }
     // AC3: the CLI only produces the full build-once bundle
     // (scope.diffPath + scope.changedFiles + adjacentCode) when it has a
@@ -3661,7 +3660,7 @@ export async function main(
     // whatever --base is (absent, SHA, revision, remote ref). pre_approval_gate refuses (no artifact) on anything but base_current; draft_gate records base_stale_integrate_first and continues; the review gate records any status and continues; base_unresolved refuses on every gate.
     let prBase;
     try {
-      ({ pr: { baseRefName: prBase } } = await viewPr({ repo: options.repo, pr: options.pr, fields: "baseRefName" }, { env, run }));
+      ({ pr: { baseRefName: prBase } } = await viewPr({ repo: options.repo, pr: options.pr, fields: "baseRefName" }, { env }));
     } catch (error) {
       throw new Error(`base_unresolved: could not read the base branch of PR #${options.pr} in ${options.repo} (${error?.message ?? error}); refusing to dispatch without a base freshness check.`);
     }
@@ -3835,7 +3834,7 @@ export async function main(
         resolverResult = reviewResolverResult;
       } else {
         if (options.fullLabel !== true && !options.prefixFile) {
-          const { fullLabel, error } = await readFullLabel({ repo: options.repo, pr: options.pr }, { run });
+          const { fullLabel, error } = await readFullLabel({ repo: options.repo, pr: options.pr });
           options.fullLabel = fullLabel;
           if (error) {
             process.stderr.write(
@@ -3870,7 +3869,7 @@ export async function main(
         // and a failed read or a --prefix-file build counts as labelled.
         let fullLabel = options.fullLabel === true || Boolean(options.prefixFile);
         if (!fullLabel) {
-          const labelRead = await readFullLabel({ repo: options.repo, pr: options.pr }, { run });
+          const labelRead = await readFullLabel({ repo: options.repo, pr: options.pr });
           fullLabel = labelRead.fullLabel;
           if (labelRead.error) {
             process.stderr.write(`[write-gate-context] warning: could not read PR labels to check for ${GATE_FULL_LABEL} (${labelRead.error?.message ?? labelRead.error}); failing closed to the untriered follow-up angle set.\n`);

@@ -57,6 +57,7 @@ export {
   type CommitTarget,
 } from "./ci-reads.ts";
 export { getIssue, listIssues, type IssueFilter } from "./issue-reads.ts";
+export { getPullRequest, isPrViewField } from "./pr-reads.ts";
 export {
   dedupeRepoSlugOptions,
   detectRepoSlug,

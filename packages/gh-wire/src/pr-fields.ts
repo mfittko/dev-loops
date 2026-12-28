@@ -56,7 +56,7 @@ export const PR_FIELDS: Record<string, Field> = {
   assignees: { select: "assignees(first:100){nodes{id login name databaseId}}", map: (value) => connection(value).map(withText("name")) },
   labels: { select: "labels(first:100){nodes{id name description color}}", map: (value) => connection(value).map(withText("description")) },
   closingIssuesReferences: {
-    select: "closingIssuesReferences(first:100){nodes{id number url repository{id name owner{id login}}}}",
+    select: "closingIssuesReferences(first:100){pageInfo{hasNextPage} nodes{id number url repository{id name owner{id login}}}}",
     map: connection,
   },
   headRepository: { select: "headRepository{id name nameWithOwner}" },

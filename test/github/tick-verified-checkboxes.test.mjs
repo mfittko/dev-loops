@@ -249,7 +249,7 @@ test("runCli: --pr and --issue with a failing gh pr view edits neither body", as
   const stderr = captureStream();
   const code = await runCli(["--repo", "o/n", "--pr", "17", "--issue", "42", "--verified", "Alpha"], { run, stderr, stdout: captureStream() });
   assert.equal(code, 1);
-  assert.match(stderr.get(), /gh pr view failed: no such PR/);
+  assert.match(stderr.get(), /no such PR/);
   assert.equal(calls.filter((args) => args[1] === "edit").length, 0);
 });
 
@@ -282,7 +282,7 @@ test("runCli: --pr and --issue with a failing second gh pr view keeps the issue 
   const stderr = captureStream();
   const code = await runCli(combinedArgs, { run, stderr, stdout: captureStream() });
   assert.equal(code, 1);
-  assert.match(stderr.get(), /gh pr view failed after the issue 42 tick: rate limited; rerun the same command/);
+  assert.match(stderr.get(), /The PR body read failed after the issue 42 tick: rate limited.*; rerun the same command/);
   assert.deepEqual(calls.filter((args) => args[1] === "edit").map((args) => args[0]), ["issue"]);
 });
 
@@ -338,7 +338,7 @@ test("runCli: gh pr view failure returns exit 1", async () => {
   const stderr = captureStream();
   const code = await runCli(["--repo", "o/n", "--pr", "17", "--verified", "Alpha"], { run, stderr, stdout: captureStream() });
   assert.equal(code, 1);
-  assert.match(stderr.get(), /gh pr view failed: no such PR/);
+  assert.match(stderr.get(), /no such PR/);
 });
 
 test("runCli: gh pr edit failure returns exit 1 with stderr JSON", async () => {

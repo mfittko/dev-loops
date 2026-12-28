@@ -36,7 +36,7 @@ import {
 } from "@dev-loops/core/loop/gate-carry-forward";
 import { baseAngleName, checkFanoutAngleCoverage, ledgerAngleNames, orderAnglesByCatalog, resolveGateAngleCatalogKey } from "@dev-loops/core/loop/gate-fanin";
 
-import { parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mjs";
+import { parsePrNumber, requireTokenValue } from "../_cli-primitives.mjs";
 import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { assertWorktreeAtHead, captureDiffFromBase, captureMainRelativeChangedFilesSince, runGitCommand } from "../lib/git-delta.mjs";
@@ -76,8 +76,8 @@ Optional:
   --rerun-angle <angle>         Repeatable. Force the named angle (a perAngle row or an orphan finding
                                  angle in the prior log) into mustRerun with reason operator_rerun; an unknown angle is refused.
                                  A carried angle whose base unit has a re-run member re-runs with reason
-                                 base_unit_rerun. The resolver reads the live gate:full label through gh
-                                 (30 s bound; a gh failure or timeout fails closed to labelled; a TypeError,
+                                 base_unit_rerun. The resolver reads the live gate:full label from GitHub
+                                 (30 s bound; a failed or timed-out read fails closed to labelled; a TypeError,
                                  ReferenceError or RangeError exits 1).
   --tmp-root <path>             Root tmp directory. Omitted, the prior findings-log ledger is read
                                  from the MAIN worktree's tmp/ (the stable per-repo ledger location)
@@ -440,8 +440,8 @@ async function persistCarryForwardPlan(planBody, { repoRoot, repo, pr, gate, hea
 }
 
 // The base-merge classifier (computeBaseMergeCarry) always runs git through the pinned runner and ignores the injected runGit.
-// `run` is the gh runner of the gate:full label read and `evaluateSize` the size-budget read; tests stub both so no CLI test spawns gh.
-export async function main(argv = process.argv.slice(2), { repoRoot = process.cwd(), runGit = runGitCommand, run = runChild, evaluateSize = evaluatePrSizeBudget } = {}) {
+// Tests stub the gate:full label read through the GitHub bridge and the size-budget read through `evaluateSize`, so no CLI test spawns gh.
+export async function main(argv = process.argv.slice(2), { repoRoot = process.cwd(), runGit = runGitCommand, evaluateSize = evaluatePrSizeBudget } = {}) {
   let options;
   try {
     options = parseResolveAngleCarryForwardCliArgs(argv);
@@ -586,7 +586,7 @@ export async function main(argv = process.argv.slice(2), { repoRoot = process.cw
     const pool = resolveGateAngleContract(config, catalogKey).pool ?? [];
     let resolvedAngles = [];
     if (reduced) {
-      const { fullLabel } = await readFullLabel({ repo: options.repo, pr: options.pr }, { run });
+      const { fullLabel } = await readFullLabel({ repo: options.repo, pr: options.pr });
       resolvedAngles = (await resolveHeadAngles(config, options.gate, {
         diff: captureDiffFromBase(mainRef, { repoRoot }), fullLabel, sizeOutcome: await readSizeOutcome({ base: mainRef, repoRoot }, { evaluateSize }), checkFloors: true, seamInput: options,
       }, repoRoot)).recommendedAngles ?? [];
