@@ -72,7 +72,7 @@ export function buildFullEmissionRecovery({ repo, pr, gate, headSha, tmpRoot }) 
  * judge plan newer than every sentinel and dispatch record of the round, and the pinned digest to differ from the issue body and
  * the PR body digest (`currentSpecDigest` and `otherSpecDigests`); the retirement reason names every candidate as the new digest. `specDecisionOnly`
  * (the unchanged-prefix rebuild) retires nothing: a proven stop returns `{ retiredRound: null, rejudge: { pinnedDigest } }` and the judge re-runs
- * on the kept round, and every other round returns `{ retiredRound: null }`, so an unchanged rebuild never refuses on an ordinary posted verdict.
+ * on the kept round, and every other round returns `{ retiredRound: null }`, so a `specDecisionOnly` call never refuses on an ordinary posted verdict.
  * Returns `{ retiredRound }` (null when nothing was live), `{ retiredRound: null, rejudge }` or `{ refusal: { error, recovery } }`.
  */
 export async function retireStaleRound(args) {
@@ -203,7 +203,7 @@ async function retireStaleRoundProbed({ repo, pr, gate, headSha, tmpRoot, verdic
     : "automatic: the gate context was rebuilt or the round re-emitted at the same head before any verdict was recorded";
   const distinctRecords = recordsTmpRoot !== tmpRoot && recordNames.some((n) => n.endsWith(suffix) && n.startsWith(recordPrefix));
   // A body-only round retires only the units that hold a body-reading angle or an angle of an open PR-body act item (GATE-EXEC-BODY-ONLY-RERUN): their sentinels, dispatch records and artifacts move; every other unit keeps its own.
-  // `wholeRound` (the writer's prefix change reruns every unit) skips the scoping: every sentinel, record and the findings dir move under an unscoped record.
+  // `wholeRound` (a prefix change, or a changed PR body that is the spec, reruns every unit) skips the scoping: every sentinel, record and the findings dir move under an unscoped record.
   let scopedUnits = null;
   if (supersededBodies.length > 0 && !wholeRound) {
     const itemAngles = new Set(supersededBodies.flatMap((body) => body.itemAngles));
