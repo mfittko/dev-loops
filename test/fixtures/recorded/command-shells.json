@@ -13341,25 +13341,45 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --status\",\"hint\":\"run with --help for usage\"}\n"
    },
+   "--next-up=false": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Unknown flag: --next-up=false\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--auto=false": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Unknown flag: --auto=false\",\"hint\":\"run with --help for usage\"}\n"
+   },
    "--jq": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --jq\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--silent=false": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"--repo is required\",\"code\":\"INVALID_REPO\"}\n"
    },
    "--fields": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--item 1": {
+   "--project 1 --item 1": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"--repo is required\",\"code\":\"INVALID_REPO\"}\n"
    },
-   "--repo o/r": {
+   "--repo o/r --item 1": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"--project is required (or set tracker.board number / title in .devloops)\",\"code\":\"INVALID_PROJECT\"}\n"
+   },
+   "--repo o/r --project 1": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"--item is required and must be a positive integer\",\"code\":\"INVALID_ITEM\"}\n"
    }
   },
   "scripts/projects/archive-done-items.mjs": {

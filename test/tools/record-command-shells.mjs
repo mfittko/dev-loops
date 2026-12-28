@@ -93,6 +93,7 @@ export const BARE_FORMS = Object.freeze({
   "scripts/loop/detect-refinement-grill-state.mjs": "--input <path>",
   "scripts/loop/detect-reviewer-loop-state.mjs": "--input <path>",
   "scripts/loop/spec-context.mjs": `${REPO} --issue <number> --content-file <path>`,
+  "scripts/projects/add-queue-item.mjs": `${PROJECT} --item <number>`,
   "scripts/projects/sync-item-status.mjs": `${REPO} --item <number> --to-column <name>`,
   "scripts/projects/reorder-queue-item.mjs": `${PROJECT} --item <number>`,
   "scripts/release/resolve-npm-dist-tag.mjs": "--version <v>",
