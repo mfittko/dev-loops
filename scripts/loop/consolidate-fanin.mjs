@@ -6,7 +6,7 @@
  * post-gate-findings.mjs, and upsert-checkpoint-verdict.mjs accept directly.
  * "findingsJson"/--out is the NESTED per-angle shape (one section per source
  * artifact, clean angles included with an empty findings array, plus one per listed openBeforeMerge angle
- * without an artifact, except an unconfigured adversarial angle); the stdout
+ * without an artifact, except an angle outside the configured pool); the stdout
  * "findings" result is the FLAT per-finding bare array, and --ledger-out
  * writes that same flat array wrapped as { overallVerdict, overallVerdictBasis, findings, verifiedItems?, artifactDigests?, priorItems?, followUpFromHead?, provenance? } (provenance only with --emit-plan; priorItems and followUpFromHead only on review).
  *
@@ -52,7 +52,6 @@ import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helper
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 import { GATE_NAMES, LIFECYCLE_GATES, gateScopePrefix } from "../github/_gate-names.mjs";
-import { SECOND_MODEL_ANGLE } from "../github/_second-model-review.mjs";
 import { buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, readGateContext } from "../github/write-gate-context.mjs";
 import { fingerprintFinding } from "../github/_gate-finding-surface.mjs";
 import { verifiedItemsMismatchError } from "../github/_verified-items-refusal.mjs";
@@ -69,7 +68,7 @@ import { carriesExecutionStamp, verifyPullReceipt, verifyPulledResult } from "..
 import { resolveGateArtifactTmpRoot, toolchainRootMismatch } from "./_repo-root-resolver.mjs";
 import { loadDevLoopConfig, resolveGateAngleContract, resolveGateConfig } from "@dev-loops/core/config";
 import { angleReviewSurface } from "@dev-loops/core/loop/gate-carry-forward";
-import { FANIN_SYNTHETIC_ANGLES, SEVERITY_ORDER, VALID_SEVERITIES, baseAngleName, checkResolvedAngleEvidence, consolidateFanin, countDistinctReviewers, normalizeSeverity, toFindingsLogShape, VERIFIED_ITEMS_ANGLES } from "@dev-loops/core/loop/gate-fanin";
+import { FANIN_SYNTHETIC_ANGLES, SEVERITY_ORDER, VALID_SEVERITIES, baseAngleName, checkFanoutAngleCoverage, checkResolvedAngleEvidence, consolidateFanin,countDistinctReviewers, normalizeSeverity, toFindingsLogShape, VERIFIED_ITEMS_ANGLES } from "@dev-loops/core/loop/gate-fanin";
 import { clusterFindings } from "@dev-loops/core/loop/finding-cluster";
 import { enforceCacheTelemetryEvidence } from "@dev-loops/core/loop/cache-telemetry-evidence";
 import { normalizeFullHeadSha } from "../lib/head-sha.mjs";
@@ -257,9 +256,7 @@ Optional:
                                  measured create-then-read sequence, or when the aggregate/token
                                  report contradicts the recorded events. Absent the flag, the fan-in
                                  proceeds unchanged (recording telemetry is progressive/optional).
-  --emit-plan <path>            emit-fanout-dispatch.mjs's keyed emit-plan artifact. On draft_gate and
-                                 pre_approval_gate with at least one unit, the round's gate context under --tmp-root
-                                 must be readable, else the run refuses (exit 1, gate_context_unreadable, with a
+  --emit-plan <path>            emit-fanout-dispatch.mjs's keyed emit-plan artifact
                                  (<gate>-<headSha>.emit-plan.json, GATE-EXEC-FANOUT-DISPATCH-EMIT) as a
                                  path. On draft_gate and
                                  pre_approval_gate with at least one unit, the round's gate context under --tmp-root
@@ -321,7 +318,7 @@ Output (stdout, JSON):
   never affects the rendered gate comment.
   "findingsJson" is the nested per-angle shape (one section per source artifact, including clean
   angles with an empty findings array, plus one section per listed openBeforeMerge angle without an
-  artifact, except an unconfigured adversarial angle; "angles" has no entry for such a section) — pass --out's file straight to
+  artifact, except an angle outside the configured pool; "angles" has no entry for such a section) — pass --out's file straight to
   upsert-checkpoint-verdict.mjs's --findings-json. "findings" is the FLAT per-finding shape — pass
   --ledger-out's file straight to write-gate-findings-log.mjs/post-gate-findings.mjs's
   --findings-file (a { overallVerdict, findings } wrapper object — both tools
@@ -1468,7 +1465,7 @@ export async function consolidateGateFanin(options) {
   // this same config's mandatory-angle contract.
   let blockCleanOnFindingSeverities;
   let mandatoryAngles; // raw configured mandatory-angle names (resolveGateAngleContract) — only set when --gate is given; fed to angleReviewSurface's alwaysRerun below
-  let secondModelConfigured = false;
+  let anglePool = [];
   if (options.gate !== undefined) {
     const repoRoot = options.repoRoot ?? process.cwd();
     // A nonexistent/non-directory root would make loadDevLoopConfig silently
@@ -1502,7 +1499,7 @@ export async function consolidateGateFanin(options) {
       // (e.g. "Correctness") must be refused exactly like its lowercase form.
       const contract = resolveGateAngleContract(config, gateKey);
       mandatoryAngles = contract.mandatoryAngles.map((name) => String(name).trim().toLowerCase());
-      secondModelConfigured = (contract.pool ?? []).some((name) => String(name).toLowerCase() === SECOND_MODEL_ANGLE);
+      anglePool = contract.pool ?? [];
     }
   }
 
@@ -1792,10 +1789,10 @@ export async function consolidateGateFanin(options) {
   }
 
   // A listed item whose angle wrote no artifact still needs its section, so the posted review shows it.
-  // An unconfigured second-model angle gets none: upsert-checkpoint-verdict.mjs --findings-json refuses a foreign angle.
+  // An angle outside the configured pool gets none: upsert-checkpoint-verdict.mjs --findings-json refuses a foreign angle.
   const artifactAngles = new Set(rawArtifacts.map((a) => a.angle.trim()));
   const listedOnly = [...findingsByAngle.keys()]
-    .filter((angle) => !artifactAngles.has(angle) && (angle !== SECOND_MODEL_ANGLE || secondModelConfigured))
+    .filter((angle) => !artifactAngles.has(angle) && checkFanoutAngleCoverage([{ angle }], { pool: anglePool }).foreignAngles.length === 0)
     .map((angle) => ({ angle }));
   const findingsJson = [...rawArtifacts, ...listedOnly].map((a) => {
     const angle = a.angle.trim();
