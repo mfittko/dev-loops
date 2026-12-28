@@ -192,7 +192,7 @@ export const BLOCKED_ON = Object.freeze({
 
 // Issue 3105: an agentRemedy needs a real repo and integer PR; otherwise the result names the operator.
 // The repo must be a plain owner/name slug and the PR positive: the command is run by an agent.
-const isPlainRepoSlug = (repo: unknown) =>typeof repo === "string"
+const isPlainRepoSlug = (repo: unknown) => typeof repo === "string"
   && /^[\w.-]+\/[\w.-]+$/.test(repo)
   && repo.split("/").every(isSafeRepoSegment);
 
@@ -212,14 +212,14 @@ function remedyOrOperator(input: ReadFacts, build: (repo: string, pr: number) =>
   return { blockedOn: BLOCKED_ON.OPERATOR_DECISION };
 }
 
-const shellQuote = (text: string) =>`'${text.replaceAll("'", "'\\''")}'`;
+const shellQuote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
 
 // Issue 3105: the command an agent can run to clear a report_blocked CI result.
 function ciAgentRemedy(input: ReadFacts, ciStatus: string): Remedy {
   // Failing CI routes to a ci-failure fixer order (emit-fixer-work-order.mjs --ci-file), fed by the wait-pr-checks result of the red head.
   if (ciStatus === "failure") {
     const head = trimmedOrNull(input.currentHeadSha) ?? "<sha>";
-    const emit = (repo: unknown, pr: unknown) =>`node <dev-loops-package-root>/scripts/loop/emit-fixer-work-order.mjs --repo ${repo} --pr ${pr} --head-sha ${head} --phase full --harness <claude|pi|codex> --ci-file <that file>`;
+    const emit = (repo: unknown, pr: unknown) => `node <dev-loops-package-root>/scripts/loop/emit-fixer-work-order.mjs --repo ${repo} --pr ${pr} --head-sha ${head} --phase full --harness <claude|pi|codex> --ci-file <that file>`;
     const remedy = remedyOrOperator(input, (repo, pr) => ({
       command: `node <dev-loops-package-root>/scripts/github/wait-pr-checks.mjs --repo ${repo} --pr ${pr} --timeout 0`,
       summary: `Read the red head's checks, save that JSON to a file, then emit the CI fixer order: ${emit(repo, pr)} (add --act-list-file <act list> --gate <the round's gate> when a round's act list is unposted). Then apply each \`prBodyItems\` entry the emitter prints with scripts/github/edit-pr.mjs (GATE-EXEC-THREAD-DISPOSITION). Re-run gate coordination once CI is green.`,
@@ -234,7 +234,7 @@ function ciAgentRemedy(input: ReadFacts, ciStatus: string): Remedy {
 }
 
 // A wait_for_ci result keeps the remedy command, never the operator-decision fallback of a missing repo or PR.
-const waitRemedy = (remedy: Remedy) =>(remedy.agentRemedy ? { agentRemedy: remedy.agentRemedy } : {});
+const waitRemedy = (remedy: Remedy) => (remedy.agentRemedy ? { agentRemedy: remedy.agentRemedy } : {});
 
 // Issue 3105: strip the merge-blocking markers (see pr-title-markers.mts) and name the title edit.
 function titleMarkerAgentRemedy(input: ReadFacts) {
@@ -1273,7 +1273,7 @@ function evaluateWithTitleGuard(input: ReadFacts = {}): GateResult {
 }
 
 /** The grant facts of the round the detector refused: `input.roundGrant` is `{ round, keyProblem }`, and the question names the current head. */
-const refusedRoundGrant = (input: ReadFacts) =>(input.roundGrant ? { ...input.roundGrant, headSha: input.currentHeadSha ?? null } : null);
+const refusedRoundGrant = (input: ReadFacts) => (input.roundGrant ? { ...input.roundGrant, headSha: input.currentHeadSha ?? null } : null);
 
 /**
  * `grant` is `{ round, headSha, keyProblem }` of the refused round: its filled grant question follows the exits. A null `headSha` (the stop past a posted
@@ -1295,7 +1295,7 @@ function roundRefusalReason(input: ReadFacts, gate: string, spent: boolean | und
 export function evaluatePrGateCoordination(facts: GateCoordinationFacts) {
   // A JavaScript caller can still leave out a fact, or all of them; the spread takes that too.
   const input = Object.fromEntries(Object.entries({ ...facts }).filter(([, value]) => value !== NOT_READ)) as ReadFacts;
-  const result =applyEarlySurfaceGuard(evaluateWithTitleGuard(input), input);
+  const result = applyEarlySurfaceGuard(evaluateWithTitleGuard(input), input);
   // Only a new review consumes a round. Leave fixer, clean-post and merge routes alone.
   if (!input.preApprovalRefusal || input.bodyOnlyRetire || result.nextAction !== PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE) return result;
   const { spent, items } = input.preApprovalRefusal;
@@ -1450,14 +1450,14 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
   // `!`: a read without `?.` sits behind actListHeadBound, which proves a list. One read does not: a visible draft_gate marker
   // with no current head and no list throws at markerAtCarriedList (defect to file).
   const actList = input.draftOpenActList!;
-  const actListRemedy = (gate: string) =>remedyOrOperator(input, (r, n) => ({
+  const actListRemedy = (gate: string) => remedyOrOperator(input, (r, n) => ({
     command: `node <dev-loops-package-root>/scripts/loop/emit-fixer-work-order.mjs --repo ${r} --pr ${n} --head-sha ${currentHeadSha} --phase full --act-list-file <judge-pass --out> --gate ${gate} --harness <claude|pi|codex>${actList.operatorCleared === true ? " --operator-focus-file <operator focus file>" : ""}`,
     summary: "Emit the fixer work order for the open act list (the judge-pass --out file of this head's round) and dispatch it. Then apply each `prBodyItems` entry the emitter prints with scripts/github/edit-pr.mjs (GATE-EXEC-THREAD-DISPOSITION).",
   }));
   // A carried list (a base-only merge of the cap head A) keeps its findings_present marker at A: findings_present markers never carry across a merge.
   const carriedMarker = normalizeGateComment(input.draftGateMarker);
   // The poster composes blocked for a round with a blocker (a security-floor stop) and for an operator-cleared scoped round, so the list accepts that verdict in both cases.
-  const actListVerdict = (verdict: string | null) =>verdict === "findings_present"
+  const actListVerdict = (verdict: string | null) => verdict === "findings_present"
     || (verdict === "blocked" && (actList?.operatorCleared === true || (Array.isArray(actList?.blockers) && actList.blockers.length > 0)));
   const markerAtCarriedList = trimmedOrNull(actList?.carriedToHead)?.toLowerCase() === currentHeadSha?.toLowerCase() && carriedMarker.visible && carriedMarker.contractComplete
     && actListVerdict(carriedMarker.verdict) && carriedMarker.headSha !== null && String(actList.headSha ?? "").toLowerCase().startsWith(carriedMarker.headSha.toLowerCase());
@@ -1562,7 +1562,7 @@ function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
     const exit = clearable
       ? `The operator clears it by passing --operator-focus-file <path> with a decision for every open act fingerprint of the latest closed round to ${OPERATOR_FOCUS_COMMANDS}.`
       : "Report blocked with blockedOn operator_decision.";
-    return `the current head's act list names a human decision (GATE-EXEC-SOFT-CAP, GATE-EXEC-CAP-BRAKES): ${actList.blockers.map((b: Json) => b?.item).join("; ")}. Open act fingerprints: ${items.map((i: unknown) =>String(i).split(" ")[0]).join(", ") || "none recorded"}. ${exit} No further ${gate} round runs for it.`;
+    return `the current head's act list names a human decision (GATE-EXEC-SOFT-CAP, GATE-EXEC-CAP-BRAKES): ${actList.blockers.map((b: Json) => b?.item).join("; ")}. Open act fingerprints: ${items.map((i: unknown) => String(i).split(" ")[0]).join(", ") || "none recorded"}. ${exit} No further ${gate} round runs for it.`;
   };
   // An eligible draft act list wins over a BEHIND-only refresh; a real conflict (CONFLICTING, DIRTY, conflict files) still resolves first.
   const mergeability = classifyMergeability({ mergeable, mergeStateStatus } as Json as Parameters<typeof classifyMergeability>[0]);

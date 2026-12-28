@@ -671,7 +671,7 @@ export function isGateOutcomeItem(item: unknown) {
     || (clauses.length > 0 && clauses.every((clause) => GATE_OUTCOME_RE.test(clause) || MERGE_OUTCOME_RE.test(clause)));
 }
 
-const sliceRefusal = (message: string) =>Object.assign(new Error(`derivePrChecklistsFromIssueMatrix: ${message}`), { code: "SLICE_UNRESOLVED" });
+const sliceRefusal = (message: string) => Object.assign(new Error(`derivePrChecklistsFromIssueMatrix: ${message}`), { code: "SLICE_UNRESOLVED" });
 
 // The rows a PR renders: no Slice column or no slice line renders every row; a slice PR renders its own rows, and a closing PR also the whole-issue rows.
 function selectSliceRows(rows: MatrixRow[], slice: SliceRef | null) {
@@ -722,7 +722,7 @@ export function derivePrChecklistsFromIssueMatrix({ matrix = null, body = "", sl
   }
   const dedupe = (items: string[]) => [...new Set(items.map((s) => s.trim()).filter((s) => s.length > 0))];
   const rows = selectSliceRows(m.rows, slice);
-  const isOutcomeRow = (r: MatrixRow) =>isGateOutcomeItem(r.criterion) || isGateOutcomeItem(r.evidence);
+  const isOutcomeRow = (r: MatrixRow) => isGateOutcomeItem(r.criterion) || isGateOutcomeItem(r.evidence);
   const acChecklist = dedupe(rows.filter((r) => !isOutcomeRow(r)).map((r) => r.criterion));
   const dodChecklist = dedupe(rows.filter((r) => !isOutcomeRow(r)).map((r) => r.evidence));
   const gateOutcomes = dedupe(rows.filter(isOutcomeRow).flatMap((r) => [r.criterion, r.evidence]));
@@ -752,7 +752,7 @@ function replaceOrAppendSection(body: string, patterns: readonly RegExp[], text:
   for (const line of lines.slice(sections[index].line + 1, end)) {
     const isRow = /^\s*[-*+]\s/u.test(line) || CHECKBOX_ROW_RE.test(line);
     // An indented line right after a dropped row continues that row.
-    const drop: boolean =isRow || (afterDropped && /^\s+\S/u.test(line)) || line.startsWith("Gate and merge outcomes are not checkboxes;");
+    const drop: boolean = isRow || (afterDropped && /^\s+\S/u.test(line)) || line.startsWith("Gate and merge outcomes are not checkboxes;");
     afterDropped = drop;
     // Keep one blank line between kept lines; the ends are trimmed below.
     if (!drop && (line.trim() !== "" || (kept.length > 0 && kept.at(-1) !== ""))) kept.push(line.trim() === "" ? "" : line);
@@ -1201,7 +1201,7 @@ function scanTopLevelNonCheckboxBulletLines(text: unknown) {
  */
 function collectDeep<T>(sections: Section[], patterns: readonly RegExp[], parse: (text: string) => T[]): T[] {
   const matched = findAllSectionsByPatterns(sections, patterns);
-  return sections.flatMap((section, i) =>(matched.includes(section) ? parse(flattenSectionDeep(sections, i)) : []));
+  return sections.flatMap((section, i) => (matched.includes(section) ? parse(flattenSectionDeep(sections, i)) : []));
 }
 
 // ---------------------------------------------------------------------------
@@ -1499,7 +1499,7 @@ export function readSpecSectionBodies(body: unknown) {
   const selected = new Set(Object.values(indices).filter((index) => index !== -1));
   // With a valid matrix the AC and DoD sections are unused, so only an exact name leaves the Non-goals text.
   const nonGoalsSkip = !detectAcDodMatrix(body).valid ? selected : new Set((["acceptanceCriteria", "definitionOfDone"] as const)
-    .map((family) =>findSpecSectionIndex(sections, SPEC_SECTION_NAME_PATTERNS[family])));
+    .map((family) => findSpecSectionIndex(sections, SPEC_SECTION_NAME_PATTERNS[family])));
   const withoutMatrix = sections.map((section) => {
     // The added heading is line 0, so body line i is table line i + 1.
     const tables = findMatrixTables(`## ${section.name}\n${section.bodyLines.join("\n")}`);
@@ -1576,7 +1576,7 @@ function collectPrBodyChecklistItems(body: unknown, patterns: readonly RegExp[],
  * @returns {string[]}
  */
 export function extractPrBodyChecklistLabels({ body = "" } = {}) {
-  const hasCheckbox = (item: ChecklistItem) =>item.checked !== null;
+  const hasCheckbox = (item: ChecklistItem) => item.checked !== null;
   return [...new Set([
     ...collectPrBodyChecklistItems(body, ACCEPTANCE_SECTION_PATTERNS, hasCheckbox),
     ...collectPrBodyChecklistItems(body, DOD_SECTION_PATTERNS, hasCheckbox),
@@ -1659,7 +1659,7 @@ export function checklistLineScopes(body: unknown) {
   for (const section of sections) {
     // `!`: the length check proved an entry.
     while (stack.length > 0 && stack.at(-1)!.level >= section.level) stack.pop();
-    const own =ACCEPTANCE_SECTION_PATTERNS.some((p) => p.test(section.name))
+    const own = ACCEPTANCE_SECTION_PATTERNS.some((p) => p.test(section.name))
       ? "ac"
       : DOD_SECTION_PATTERNS.some((p) => p.test(section.name)) ? "dod" : (stack.at(-1)?.scope ?? null);
     stack.push({ level: section.level, scope: own });
@@ -1823,7 +1823,7 @@ export function readNonGoalItems(body: unknown) {
   return sectionItems(parseMarkdownSections(typeof body === "string" ? body : ""), NON_GOAL_PATTERNS);
 }
 
-const normalizeSpecItem =(text: unknown) =>
+const normalizeSpecItem = (text: unknown) =>
   String(text).replace(/^\s*(?:[-*+]|\d+[.)])\s+/u, "").replace(/^\[[ xX]\]\s*/u, "").replace(/\s+/gu, " ").trim().toLowerCase();
 
 /**

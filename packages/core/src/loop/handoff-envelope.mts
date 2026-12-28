@@ -1333,7 +1333,7 @@ export function validateHandoffEnvelope(envelope: Json | null | undefined) {
         || new Set(ub.reportAfter).size !== ub.reportAfter.length
         // The contract makes the list ordered, so a reversed list would report a point
         // before the unit can reach it. Declaration order is the canonical order.
-        || ub.reportAfter.some((b: any, i: number) => i > 0 &&boundaryNames.indexOf(b) < boundaryNames.indexOf(ub.reportAfter[i - 1]))) {
+        || ub.reportAfter.some((b: any, i: number) => i > 0 && boundaryNames.indexOf(b) < boundaryNames.indexOf(ub.reportAfter[i - 1]))) {
         errors.push({ field: "unitBoundaries.reportAfter", reason: `must be a non-empty array of distinct boundaries in canonical order: ${boundaryNames.join(" then ")}`, got: ub.reportAfter });
       }
       const resume = ub.resume;
@@ -1387,7 +1387,7 @@ export function validateHandoffEnvelope(envelope: Json | null | undefined) {
             });
           }
         }
-        const identityText = (v: unknown) =>(typeof v === "string" && v.trim() ? v.trim() : null);
+        const identityText = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
         const resumeIssue = Number.isInteger(resume?.issue) && resume.issue > 0 ? resume.issue : null;
         const resumePr = Number.isInteger(resume?.pr) && resume.pr > 0 ? resume.pr : null;
         // Each resume identity must be one the target itself carries. An issue target's own PR

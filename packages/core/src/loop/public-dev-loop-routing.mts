@@ -1293,7 +1293,7 @@ export function resolveAuthoritativeStartupResumeBundle(input: Json = {}) {
     });
   }
 
-  // `canonicalState!` here and below: routeForState always returns the state it was given.
+  // `canonicalState!` here and below: routeForState always returns a non-null state, and the retrospective gate keeps it.
   if (!isArtifactStateCompatible(routed.canonicalState!, artifactState)) {
     return buildStartupResumeBundleReconcile({
       reason: "Canonical current state conflicts with the provided artifact state; reconcile before routing startup/resume state.",

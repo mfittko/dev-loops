@@ -277,7 +277,8 @@ export function zeroSeverityCounts() {
 export function tallySeverities(findings: Iterable<{ severity?: unknown }>) {
   const counts: Record<string, number> = zeroSeverityCounts();
   for (const f of findings) {
-    const severity = /** @type {string} */ (normalizeSeverity(f.severity)) as string;
+    // cast: a non-string severity passes through unchanged and matches no bucket
+    const severity = (normalizeSeverity(f.severity)) as string;
     if (Object.hasOwn(counts, severity)) counts[severity] += 1;
   }
   return counts;
@@ -293,7 +294,8 @@ export function tallySeverities(findings: Iterable<{ severity?: unknown }>) {
 export function normalizeSeverityCounts(counts: Record<string, number>) {
   const normalized: Record<string, number> = Object.create(null);
   for (const [key, value] of Object.entries(counts)) {
-    const canonicalKey = /** @type {string} */ (normalizeSeverity(key)) as string;
+    // cast: the input is a string key, so the normalized value is a string
+    const canonicalKey = (normalizeSeverity(key)) as string;
     normalized[canonicalKey] = (normalized[canonicalKey] ?? 0) + value;
   }
   return normalized;
@@ -312,7 +314,7 @@ export function hasLocatableShape(finding: { file?: unknown; files?: unknown; li
   const file = resolveFindingFile(finding);
   // `finding!`: a finding without a file never reaches the line check.
   return typeof file === "string" && file.trim().length > 0
-    && Number.isInteger(finding?.line) && /** @type {number} */ (finding!.line) as number >= 1;
+    && Number.isInteger(finding?.line) && (finding!.line) as number >= 1;
 }
 
 const VALID_VERDICTS = new Set(["clean", "findings_present"]);
@@ -337,7 +339,7 @@ export const FANOUT_UNAVAILABLE_MESSAGE = "fan-out unavailable — route to cond
 export function fanoutUnavailableError(detail?: string) {
   const suffix = typeof detail === "string" && detail.trim().length > 0 ? ` (${detail.trim()})` : "";
   const error = new Error(`${FANOUT_UNAVAILABLE_MESSAGE}${suffix}`);
-  return Object.assign(error, { routeToConductor: /** @type {const} */ (true) as true, code: /** @type {const} */ ("FANOUT_UNAVAILABLE") as "FANOUT_UNAVAILABLE" });
+  return Object.assign(error, { routeToConductor: (true) as true, code: ("FANOUT_UNAVAILABLE") as "FANOUT_UNAVAILABLE" });
 }
 
 /**
@@ -400,7 +402,7 @@ export function provenanceConsistencyError(prov: unknown) {
     return "provenance must be an object";
   }
   // Parsed JSON; each field is checked below.
-  const p = /** @type {Record<string, unknown>} */ (prov) as Record<string, any>;
+  const p = (prov) as Record<string, any>;
   if (!Number.isInteger(p.distinctReviewers) || /** @type {number} */ (p.distinctReviewers) < 0) {
     return "provenance.distinctReviewers must be a non-negative integer";
   }
@@ -723,7 +725,7 @@ function recordedUnitError(unit: DispatchGroup, baseUnits: string[][], baseOf: M
 
 // Matched base+lowercase (per-angle artifacts are independently authored, so a case difference
 // must not read as missing); the one rule of both coverage checks (checkFanoutAngleCoverage and checkResolvedAngleEvidence).
-const normalizeAngleBase = (a: unknown) =>baseAngleName(String(a)).toLowerCase();
+const normalizeAngleBase = (a: unknown) => baseAngleName(String(a)).toLowerCase();
 
 /**
  * Validate a recorded fan-out angle list against a gate's angle contract: every
@@ -823,7 +825,7 @@ export function validateAngleResult(result: unknown) {
     return "angle result must be an object";
   }
   // Parsed JSON; each field is checked below.
-  const r = /** @type {Record<string, unknown>} */ (result) as Record<string, any>;
+  const r = (result) as Record<string, any>;
   if (typeof r.angle !== "string" || r.angle.trim().length === 0) {
     return "angle result is missing a non-empty 'angle'";
   }
@@ -840,7 +842,7 @@ export function validateAngleResult(result: unknown) {
     if (!f || typeof f !== "object" || Array.isArray(f)) {
       return `angle '${r.angle}' has a non-object finding`;
     }
-    const finding = /** @type {Record<string, unknown>} */ (f) as Record<string, any>;
+    const finding = (f) as Record<string, any>;
     if (typeof finding.severity !== "string" || !VALID_SEVERITIES.has(normalizeSeverity(finding.severity))) {
       return `angle '${r.angle}' has a finding with invalid severity (expected ${SEVERITY_ORDER.join("|")})`;
     }
@@ -922,7 +924,8 @@ export function consolidateFanin({ angleResults, blockCleanOnFindingSeverities }
     for (const r of results) {
       const angle = r.angle.trim();
       for (const f of r.findings) {
-        const severity = /** @type {string} */ (normalizeSeverity(f.severity)) as string;
+        // cast: no malformed result reaches this loop, so the severity is a string
+        const severity = (normalizeSeverity(f.severity)) as string;
         const isBlocking = blocking.has(severity);
         if (isBlocking) blockingCount += 1;
         const entry: Finding = {
@@ -1031,17 +1034,17 @@ export function validateJudgeVerdict(verdict: unknown) {
     throw new Error("judge verdict must be a JSON object");
   }
   // Parsed JSON; each field is checked below.
-  const v = /** @type {Record<string, unknown>} */ (verdict) as Record<string, any>;
+  const v = (verdict) as Record<string, any>;
   if (typeof v.headSha !== "string" || v.headSha.trim().length === 0) {
     throw new Error("judge verdict.headSha must be a non-empty string");
   }
   if (!v.scopeDrift || typeof v.scopeDrift !== "object" || Array.isArray(v.scopeDrift)) {
     throw new Error("judge verdict.scopeDrift must be an object");
   }
-  const sd = /** @type {Record<string, unknown>} */ (v.scopeDrift) as Record<string, any>;
+  const sd = (v.scopeDrift) as Record<string, any>;
   const normalizedVerdict = normalizeScopeDriftVerdict(sd.verdict);
   // `includes` answers false for a value that is no string.
-  if (!SCOPE_DRIFT_VERDICTS.includes(/** @type {string} */ (normalizedVerdict) as string)) {
+  if (!SCOPE_DRIFT_VERDICTS.includes((normalizedVerdict) as string)) {
     throw new Error(`judge verdict.scopeDrift.verdict must be one of: ${SCOPE_DRIFT_VERDICTS.join(", ")}`);
   }
   if (typeof sd.rationale !== "string" || sd.rationale.trim().length === 0) {
@@ -1065,7 +1068,7 @@ export function validateJudgeVerdict(verdict: unknown) {
     if (!d || typeof d !== "object" || Array.isArray(d)) {
       throw new Error(`judge verdict.dispositions[${i}] must be an object`);
     }
-    const entry = /** @type {Record<string, unknown>} */ (d) as Record<string, any>;
+    const entry = (d) as Record<string, any>;
     if (!Number.isInteger(entry.index) || entry.index < 0) {
       throw new Error(`judge verdict.dispositions[${i}].index must be a non-negative integer`);
     }
@@ -1099,7 +1102,7 @@ export function validateJudgeVerdict(verdict: unknown) {
       if (!entry.followUpDraft || typeof entry.followUpDraft !== "object" || Array.isArray(entry.followUpDraft)) {
         throw new Error(`judge verdict.dispositions[${i}].followUpDraft is required on a defer disposition`);
       }
-      const draft = /** @type {Record<string, unknown>} */ (entry.followUpDraft) as Record<string, unknown>;
+      const draft = (entry.followUpDraft) as Record<string, unknown>;
       if (typeof draft.title !== "string" || draft.title.trim().length === 0 || typeof draft.body !== "string") {
         throw new Error(`judge verdict.dispositions[${i}].followUpDraft must have a non-empty title and a body string`);
       }
@@ -1170,7 +1173,7 @@ export function applyJudgeDispositions(findings: unknown, judgeVerdict: unknown,
   const stamped = enriched.every((f) => Number.isInteger(f?.clusterId));
   // An unstamped ledger with appended stamped findings (the pinned Copilot body cluster) keeps each stamped finding in its own cluster.
   // `!`: Number.isInteger proved the id.
-  const clusterOf = (i: number) =>(Number.isInteger(enriched[i]?.clusterId) ? enriched[i].clusterId! : i);
+  const clusterOf = (i: number) => (Number.isInteger(enriched[i]?.clusterId) ? enriched[i].clusterId! : i);
   const clusterIds = new Set(enriched.map((_f, i) => clusterOf(i)));
   // Unstamped (legacy) ledgers cluster later (judge-pass and the ledger writer), so the coercion reads the same clusters up front.
   const projectedClusters = stamped ? [] : clusterFindings(enriched, { headSha: validated.headSha }).clusters;
@@ -1295,11 +1298,11 @@ export function applyJudgeDispositions(findings: unknown, judgeVerdict: unknown,
 type ActFields = { judgeDisposition?: unknown; remedyKind?: unknown; pendingHumanDecision?: unknown };
 
 /** Whether one finding is an open act item (judge act, not evidence-only). */
-export const isOpenActItem = (f: ActFields | null | undefined) =>Boolean(f) && f!.judgeDisposition === "act" && f!.remedyKind !== "evidence_only"; // `f!`: Boolean(f) does not narrow
+export const isOpenActItem = (f: ActFields | null | undefined) => Boolean(f) && f!.judgeDisposition === "act" && f!.remedyKind !== "evidence_only"; // `f!`: Boolean(f) does not narrow
 
 /** Whether an open act item reaches the fixer: one pending a human spec decision stays open and is left out. */
 // `f!`: isOpenActItem is false for a missing finding.
-export const isFixerActItem = (f: ActFields | null | undefined) =>isOpenActItem(f) && !f!.pendingHumanDecision;
+export const isFixerActItem = (f: ActFields | null | undefined) => isOpenActItem(f) && !f!.pendingHumanDecision;
 
 /**
  * The judge's act list: the findings this PR must still fix. Pure.
@@ -1314,7 +1317,7 @@ export function listOpenActItems(findings: unknown): FindingRecord[] {
 export const isPastRoundCap = (round: number, cap: number) => cap > 0 && round >= cap;
 
 /** Whether a finding carries a non-blank severity string (the fixer act-list matcher refuses anything else). */
-export const hasSeverityText = (f: { severity?: unknown } | null | undefined) =>typeof f?.severity === "string" && f.severity.trim() !== "";
+export const hasSeverityText = (f: { severity?: unknown } | null | undefined) => typeof f?.severity === "string" && f.severity.trim() !== "";
 
 /**
  * The `capClosed` record of a past-cap judge defer or reject, or null for any other finding. A locatable question
@@ -1340,7 +1343,7 @@ export function pastCapBlockers(findings: unknown, { round, cap }: { round?: num
   // `!`: an absent cap or round compares false.
   const pastCap = cap! > 0 && round! > cap!;
   const list: Array<FindingRecord | null | undefined> = Array.isArray(findings) ? findings : [];
-  const label = (f: FindingRecord | null | undefined, reason: string) =>`[${normalizeSeverity(f?.severity)}] ${String(f?.summary ?? "").trim()} (${reason})`;
+  const label = (f: FindingRecord | null | undefined, reason: string) => `[${normalizeSeverity(f?.severity)}] ${String(f?.summary ?? "").trim()} (${reason})`;
   const blockers: Array<{ kind: "round_cap_reached"; reason: string; item: string }> = [];
   for (const f of list) {
     const severity = normalizeSeverity(f?.severity);
