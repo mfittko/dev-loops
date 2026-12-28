@@ -217,7 +217,7 @@ function isBlockedCiStatus(status: string) {
  * @param {number|null} [params.maxCopilotRounds]
  * @returns {boolean}
  */
-export function isCopilotRoundCapReached({ copilotReviewRoundCount, maxCopilotRounds }: { copilotReviewRoundCount: number; maxCopilotRounds?: number | null }): boolean {
+export function isCopilotRoundCapReached({ copilotReviewRoundCount, maxCopilotRounds }: { copilotReviewRoundCount?: number | null; maxCopilotRounds?: number | null }): boolean {
   return typeof maxCopilotRounds === "number" && maxCopilotRounds > 0
     && typeof copilotReviewRoundCount === "number"
     && copilotReviewRoundCount >= maxCopilotRounds;

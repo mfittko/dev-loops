@@ -255,10 +255,12 @@ export function parseSpecChangeFacts(node: any): { body: string; lastEditedAt: s
 export async function fetchSpecChangeFacts({ repo, number, env, runChild }: {
   repo: string;
   number: number | string;
-  env?: Record<string, string | undefined>;
-  runChild: (command: string, args: string[], env?: Record<string, string | undefined>) => Promise<{ code: number; stdout: string; stderr?: string }>;
+  env?: object;
+  runChild: Function;
 }) {
-  const result = await runChild("gh", buildSpecChangeFactsGhArgs({ repo, number }), env);
+  // Unchecked cast: `runPickupRefinementGate` declares `env: object` and `runChild: Function`, and its callers
+  // pass `process.env` and a `runChild` of this signature.
+  const result = await (runChild as (command: string, args: string[], env?: object) => Promise<{ code: number; stdout: string; stderr?: string }>)("gh", buildSpecChangeFactsGhArgs({ repo, number }), env);
   if (result.code !== 0) {
     const detail = result.stderr?.trim() || `exit code ${result.code}`;
     throw Object.assign(new Error(`gh api graphql failed: ${detail}`), { code: "GH_API_ERROR" });

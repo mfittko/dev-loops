@@ -220,7 +220,7 @@ export function resolveCheckpointStateFromArtifact(artifact: any, { hasNewerMerg
  * @param {object} input.proposedRouting - The routed result that resolveAuthoritativeStartupResumeBundle passes in before it builds the bundle
  * @returns {object} The original or replacement routing result
  */
-export function evaluateRetrospectiveGate({ checkpointState, proposedRouting }: { checkpointState?: string | null; proposedRouting?: any } = {}): any {
+export function evaluateRetrospectiveGate({ checkpointState, proposedRouting }: { checkpointState?: unknown; proposedRouting?: any } = {}): any {
   if (!proposedRouting || typeof proposedRouting !== "object") {
     return {
       publicEntrypoint: "dev-loop",
