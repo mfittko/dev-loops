@@ -346,7 +346,7 @@ test("copilot-pr-handoff reports copilot_unavailable and stops when the request 
 });
 
 // ADR 0155: an incomplete tackled disposition places the request and the handoff output carries the warning.
-test("copilot-pr-handoff places the request and carries fixerDispositionWarning for an incomplete disposition", async () => {
+test("copilot-pr-handoff carries fixerDispositionWarning from its request and prints none when it does not call the requester", async () => {
   const head = "abc9988776";
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "dev-loops-handoff-fixer-warning-"));
   try {
@@ -382,6 +382,21 @@ test("copilot-pr-handoff places the request and carries fixerDispositionWarning 
     assert.equal(output.reviewRequestStatus, "requested");
     assert.equal(output.action, "watch");
     assert.equal(output.fixerDispositionWarning.incomplete[0].threadId, "PRRT_T1");
+
+    // Same disposition on disk, but an open thread means no request.
+    const stubDir = path.join(repoRoot, "no-request");
+    await mkdir(stubDir);
+    const { env: noRequestEnv } = await writeGhStubHelper(stubDir, [
+      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo"], stdout: JSON.stringify({ ...JSON.parse(OPEN_PR), headRefOid: head }) + "\n" },
+      { assertArgs: requestedReviewers, stdout: '{"users":[],"teams":[]}\n' },
+      { assertArgs: ["api", "graphql"], stdout: threads + "\n" },
+    ], { matchMode: "claims" });
+    const noRequest = await runNode(["--repo", "owner/repo", "--pr", "17"], { env: { ...noRequestEnv, DEVLOOPS_RUN_ID: "" }, cwd: repoRoot });
+    assert.equal(noRequest.stderr, "");
+    const withoutRequest = JSON.parse(noRequest.stdout);
+    assert.equal(withoutRequest.action, "fix");
+    assert.equal(withoutRequest.reviewRequestStatus, undefined);
+    assert.equal(withoutRequest.fixerDispositionWarning, undefined);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
