@@ -95,7 +95,7 @@ Follow the feedback edge: unanswered questions return to questioning and then an
 
 The slide is a proposed human-in-the-loop conceptual process. The actual dev-loops grill supports interactive answers and evidence-based auto-answering, synthesizes an acceptance-criterion/completion-evidence matrix and non-goals, then checks for remaining gaps. Its state machine includes clean, human-handoff and blocked outcomes; an already-refined artifact can take a zero-iteration path. Neither a clean structural artifact nor an agent's self-answer establishes human authorization for material spec changes.
 
-Sources: [Loop-grill skill](https://github.com/mfittko/dev-loops/blob/9b5f988e/skills/loop-grill/SKILL.md), [refinement-grill state machine](https://github.com/mfittko/dev-loops/blob/9b5f988e/packages/core/src/loop/refinement-grill-state.mts), and [human-only spec authority](https://github.com/mfittko/dev-loops/blob/9b5f988e/skills/docs/spec-authority-contract.md), all verified at the existing source snapshot. <!-- secret-scan:allow source links pinned to inspected repository commit -->
+Sources: [Loop-grill skill](https://github.com/mfittko/dev-loops/blob/9b5f988e/skills/loop-grill/SKILL.md), [refinement-grill state machine](https://github.com/mfittko/dev-loops/blob/9b5f988e/packages/core/src/loop/refinement-grill-state.mjs), and [human-only spec authority](https://github.com/mfittko/dev-loops/blob/9b5f988e/skills/docs/spec-authority-contract.md), all verified at the existing source snapshot. <!-- secret-scan:allow source links pinned to inspected repository commit -->
 
 
 ## 8. Check and approve before sending — 0:45
@@ -213,7 +213,7 @@ The diagram simplifies the lifecycle: define the work, implement it, pass a draf
 
 Each cycle, the outer router re-reads the artifact and derives the next route from current state. A resumed run continues from those facts.
 
-Source snapshot: [public routing contract](https://github.com/mfittko/dev-loops/blob/9b5f988e/skills/docs/public-dev-loop-contract.md) and [routing implementation](https://github.com/mfittko/dev-loops/blob/9b5f988e/packages/core/src/loop/public-dev-loop-routing.mts). <!-- secret-scan:allow source links pinned to inspected repository commit -->
+Source snapshot: [public routing contract](https://github.com/mfittko/dev-loops/blob/9b5f988e/skills/docs/public-dev-loop-contract.md) and [routing implementation](https://github.com/mfittko/dev-loops/blob/9b5f988e/packages/core/src/loop/public-dev-loop-routing.mjs). <!-- secret-scan:allow source links pinned to inspected repository commit -->
 
 
 ## 19. What does the router know? — 0:45
@@ -333,7 +333,7 @@ The supported merge wrapper evaluates prerequisites and refuses when they fail. 
 
 The project has deterministic runtime checks, procedural rules, and harness-specific hooks. Some hooks are optional; some shell operations remain convention-enforced. Bypasses require attention to actual credentials, tools, and repository protections. The case study demonstrates enforcement at the named boundaries.
 
-Sources: [merge preconditions](https://github.com/mfittko/dev-loops/blob/9b5f988e/skills/docs/merge-preconditions.md), [merge evaluator](https://github.com/mfittko/dev-loops/blob/9b5f988e/packages/core/src/loop/merge-approval.mts), [main-agent enforcement coverage](https://github.com/mfittko/dev-loops/blob/9b5f988e/skills/docs/main-agent-contract.md). <!-- secret-scan:allow source links pinned to inspected repository commit -->
+Sources: [merge preconditions](https://github.com/mfittko/dev-loops/blob/9b5f988e/skills/docs/merge-preconditions.md), [merge evaluator](https://github.com/mfittko/dev-loops/blob/9b5f988e/packages/core/src/loop/merge-approval.mjs), [main-agent enforcement coverage](https://github.com/mfittko/dev-loops/blob/9b5f988e/skills/docs/main-agent-contract.md). <!-- secret-scan:allow source links pinned to inspected repository commit -->
 
 
 ## 30. The merge checks the actual version — 1:30
@@ -386,7 +386,7 @@ Additional workers repeat some reading, and their findings need deduplication an
 
 Compare valid unique findings, missed defects, false positives, review latency and human triage time on the same tasks. [Claude Code Review](https://code.claude.com/docs/en/code-review) documents a multi-stage review process, including verification and ranking of findings. Product documentation is an example of a mechanism, with no controlled proof that specialized reviewers always outperform one general reviewer.
 
-Implementation evidence: grouped review configuration and resolver in [config.mjs at the inspected revision](https://github.com/mfittko/dev-loops/blob/9b5f988e/packages/core/src/config/config.mts). <!-- secret-scan:allow source link pinned to inspected repository commit -->
+Implementation evidence: grouped review configuration and resolver in [config.mjs at the inspected revision](https://github.com/mfittko/dev-loops/blob/9b5f988e/packages/core/src/config/config.mjs). <!-- secret-scan:allow source link pinned to inspected repository commit -->
 
 ## 35. Match capability to the step — 1:15
 
@@ -396,7 +396,7 @@ Evaluate the entire route, including misrouting and retries. Choosing a cheap mo
 
 [RouteLLM](https://arxiv.org/abs/2406.18665) demonstrates learned routing between models on its benchmarks. Those historical results do not establish a current production savings percentage. The dev-loops snapshot provides configurable role tiers through its model resolver; defaults depend on the harness, and some inherit the current model. This talk presents no measured savings from these mechanisms.
 
-Implementation evidence: role-tier defaults and `resolveRoleModel` in [config.mjs at the inspected revision](https://github.com/mfittko/dev-loops/blob/9b5f988e/packages/core/src/config/config.mts). <!-- secret-scan:allow source link pinned to inspected repository commit -->
+Implementation evidence: role-tier defaults and `resolveRoleModel` in [config.mjs at the inspected revision](https://github.com/mfittko/dev-loops/blob/9b5f988e/packages/core/src/config/config.mjs). <!-- secret-scan:allow source link pinned to inspected repository commit -->
 
 ## 36. Return the facts needed to act — 1:15
 

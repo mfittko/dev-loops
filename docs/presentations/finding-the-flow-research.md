@@ -194,13 +194,13 @@ Design example: the slide's unknown validation result names the unchecked item, 
 
 The new dev-loops references use the existing inspected revision, `9b5f988e`, verified again on 2026-09-16.
 
-- [Model and fan-out configuration](https://github.com/mfittko/dev-loops/blob/9b5f988e/packages/core/src/config/config.mts): role-tier resolution, per-role/per-angle overrides, grouped and per-angle review dispatch. Defaults are harness-dependent; inheritance can mean no model change. <!-- secret-scan:allow source link pinned to inspected repository commit -->
+- [Model and fan-out configuration](https://github.com/mfittko/dev-loops/blob/9b5f988e/packages/core/src/config/config.mjs): role-tier resolution, per-role/per-angle overrides, grouped and per-angle review dispatch. Defaults are harness-dependent; inheritance can mean no model change. <!-- secret-scan:allow source link pinned to inspected repository commit -->
 - [Dev-loop skill](https://github.com/mfittko/dev-loops/blob/9b5f988e/skills/dev-loop/SKILL.md): stable handoff content with changing gate state at the end; concise output, field selection and silent predicates. <!-- secret-scan:allow source link pinned to inspected repository commit -->
 - These seams show configurable mechanisms. They supply no cache-hit rate, cost reduction, universal resource-budget controller or proof of review effectiveness.
 
 ## 19. Grilling makes the intended outcome explicit
 
-Sources at the existing inspected revision: [Loop-grill skill](https://github.com/mfittko/dev-loops/blob/9b5f988e/skills/loop-grill/SKILL.md), [refinement-grill state machine](https://github.com/mfittko/dev-loops/blob/9b5f988e/packages/core/src/loop/refinement-grill-state.mts), and [spec-authority contract](https://github.com/mfittko/dev-loops/blob/9b5f988e/skills/docs/spec-authority-contract.md). Verified 2026-09-16. <!-- secret-scan:allow source links pinned to inspected repository commit -->
+Sources at the existing inspected revision: [Loop-grill skill](https://github.com/mfittko/dev-loops/blob/9b5f988e/skills/loop-grill/SKILL.md), [refinement-grill state machine](https://github.com/mfittko/dev-loops/blob/9b5f988e/packages/core/src/loop/refinement-grill-state.mjs), and [spec-authority contract](https://github.com/mfittko/dev-loops/blob/9b5f988e/skills/docs/spec-authority-contract.md). Verified 2026-09-16. <!-- secret-scan:allow source links pinned to inspected repository commit -->
 
 Documented mechanism: interactive questions or evidence-based auto-answers expose specification gaps. Synthesis records an acceptance-criterion/completion-evidence matrix and non-goals. Rechecking can find further gaps. Unresolved gaps require human handoff; failed reads or parsing block the workflow pending a user decision. An already-refined artifact can return clean without another interview.
 
