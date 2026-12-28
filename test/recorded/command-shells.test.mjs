@@ -4,18 +4,28 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { callsOf, EXCEPTIONS, RECORD_PATH, requiredOptions } from "../tools/record-command-shells.mjs";
+import { callsOf, CODE_ONLY, dummyValue, EXCEPTIONS, RECORD_PATH, requiredOptions, SUBCOMMANDS } from "../tools/record-command-shells.mjs";
 
 const text = readFileSync(path.resolve(import.meta.dirname, "../..", RECORD_PATH), "utf8");
+// A home or temporary path. The help texts name https://github.com/users/.
+const LOCAL_PATH = /(?<!github\.com)\/users\/|\/home\/|\/private\/|\/var\/folders/iu;
 
-test("the record holds --help and a wrong option of each command, no excepted command and no local path", () => {
-  const { commands, exceptions } = JSON.parse(text);
+test("the record holds every call of each command and subcommand, no excepted command and no local path", () => {
+  const { commands, exceptions, codeOnly } = JSON.parse(text);
   assert.deepEqual(exceptions, EXCEPTIONS);
+  assert.deepEqual(codeOnly, CODE_ONLY);
+  assert.ok(Object.keys(commands).length >= 195, "commands");
   for (const [command, calls] of Object.entries(commands)) {
     assert.ok(calls["--help"] && calls["--no-such-option"], command);
     assert.ok(!Object.hasOwn(exceptions, command), command);
+    for (const sub of Object.keys(SUBCOMMANDS[command] ?? {})) assert.ok(calls[`${sub} --help`], `${command} ${sub}`);
+    for (const [args, { code, stdout, stderr }] of Object.entries(calls)) {
+      assert.equal(typeof code, "number", `${command} ${args}`);
+      if (!Object.hasOwn(codeOnly, command)) assert.ok(typeof stdout === "string" && typeof stderr === "string", `${command} ${args}`);
+    }
   }
-  assert.doesNotMatch(text, /\/Users\/[A-Z]|\/home\/runner|\/private\/var|\/var\/folders/u);
+  assert.match("at /Users/alice/x.mjs", LOCAL_PATH);
+  assert.doesNotMatch(text, LOCAL_PATH);
 });
 
 test("an option outside brackets in the first synopsis form is required", () => {
@@ -24,8 +34,24 @@ test("an option outside brackets in the first synopsis form is required", () => 
   assert.deepEqual(requiredOptions("Usage:\n  x.mjs\n    --repo <owner/name>\n\n--other <x>"), { repo: "<owner/name>" });
 });
 
-test("a command without a required option gets no =false call", () => {
+test("prose after or inside a synopsis names no required option", () => {
+  const sync = `Usage: dev-loops queue sync-status --repo <owner/name> [--item <number>] [--pr <number>]
+                                  (--to-column <name> | --logical-column <name>)
+       --item wins when both targets are given; --pr is the fallback when
+       --item is omitted, empty, or left as a bare flag by a dropped`;
+  assert.deepEqual(requiredOptions(sync), { repo: "<owner/name>", "to-column": "<name>" });
+  const fixer = "Usage: emit-fixer-work-order.mjs --harness <claude|pi|codex> --phase full (--act-list-file <path> --gate <draft_gate|pre_approval_gate> | --threads-file <path>) [--completion-only] (--completion-only source: --act-list-file, --threads-file or --ci-file)";
+  assert.deepEqual(requiredOptions(fixer), { harness: "<claude|pi|codex>", phase: "full", "act-list-file": "<path>", gate: "<draft_gate|pre_approval_gate>" });
+});
+
+test("a dummy value passes the shape check of its placeholder", () => {
+  const rows = [["head-sha", "<full SHA>", "0".repeat(40)], ["item", "<number|id|board-uri>", "1"], ["gate", "<gate>", "draft_gate"], ["phase", "full", "full"], ["repo", "<owner/name>", "o/r"], ["body", "<text>", "missing-value"]];
+  for (const [name, placeholder, value] of rows) assert.equal(dummyValue(name, placeholder), value, name);
+});
+
+test("=false is sent only with a required option and one usage form", () => {
   const options = [["repo", "string"], ["dry-run", "boolean"]];
   assert.deepEqual(callsOf("Usage: x.mjs [--repo <r>] [--dry-run]", options), [["--help"], ["--no-such-option"], ["--repo"]]);
   assert.deepEqual(callsOf("Usage: x.mjs --repo <owner/name> --pr <n> [--dry-run]", options).slice(3), [["--dry-run=false"], ["--pr", "1"], ["--repo", "o/r"]]);
+  assert.ok(!callsOf("Usage:\n  x.mjs --issue <n>\n  x.mjs --pr <n>", options).some((args) => args.includes("--dry-run=false")));
 });
