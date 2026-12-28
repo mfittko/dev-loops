@@ -104,6 +104,11 @@ export async function main(argv = process.argv.slice(2), { mkdirFn = mkdir, writ
     process.stderr.write(`${formatCliError(err)}\n`);
     return 2;
   }
+  // A grouped -hs ends the parsing too, so no later option was read.
+  if (values.get("help") === true) {
+    process.stdout.write(`${USAGE}\n`);
+    return 0;
+  }
   const flagValue = (name) => values.get(name) ?? null;
   const headShaArg = flagValue("head-sha");
   if (headShaArg === null || !HEAD_SHA_RE.test(headShaArg)) {

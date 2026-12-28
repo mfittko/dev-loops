@@ -389,6 +389,11 @@ export async function main(argv = process.argv.slice(2), { tmpRoot = path.join(p
     process.stderr.write(`${formatCliError(err)}\n`);
     return 2;
   }
+  // A grouped -hs ends the parsing too, so no later option was read.
+  if (values.get("help") === true) {
+    process.stdout.write(`${USAGE}\n`);
+    return 0;
+  }
   const headShaArg = values.get("head-sha") ?? null;
   if (headShaArg === null || !FULL_HEAD_SHA_RE.test(headShaArg.toLowerCase())) {
     process.stderr.write(`${formatCliError(

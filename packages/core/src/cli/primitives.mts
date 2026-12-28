@@ -121,7 +121,8 @@ function readOptionValue(value: string, rawName: string, spec: OptionSpec, parse
   }
   if (spec.repo) {
     try {
-      parseRepoSlug(value, { errorMessage: `${rawName} must match <owner/name>` });
+      const { owner, name } = parseRepoSlug(value, { errorMessage: `${rawName} must match <owner/name>` });
+      return `${owner}/${name}`;
     } catch (error) {
       throw toCliError(error instanceof Error ? error.message : String(error), parseError);
     }

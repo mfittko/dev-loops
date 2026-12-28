@@ -341,6 +341,11 @@ async function main(argv = process.argv.slice(2)) {
     process.stderr.write(`${formatCliError(err)}\n`);
     return 2;
   }
+  // A grouped -hs ends the parsing too, so no later option was read.
+  if (values.get("help") === true) {
+    process.stdout.write(`${USAGE}\n`);
+    return 0;
+  }
   const scope = resolveValidatedScope(values);
   if (scope === undefined) return 2;
   const contextPathArg = values.get("context-path") ?? null;

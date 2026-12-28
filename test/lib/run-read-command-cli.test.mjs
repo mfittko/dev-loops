@@ -46,13 +46,15 @@ test("help precedence: prints usage and returns 0 before any operation runs", as
 
 test("a wrong --jq or --fields exits 2 before the operation and names the filter", async () => {
   for (const [options, filter] of [[{ jq: "bogus!!" }, /--jq/], [{ fields: "a.b" }, /--fields/]]) {
+    const stdout = captureStream();
     const stderr = captureStream();
     let operated = false;
     const code = await runCommandCli(
       { parse: () => options, operate: async () => { operated = true; return { ok: true }; }, usage: USAGE },
       [],
-      { stderr },
+      { stdout, stderr },
     );
+    assert.equal(stdout.get(), "");
     assert.equal(code, 2);
     assert.equal(operated, false);
     assert.match(stderr.get(), filter);
@@ -111,19 +113,6 @@ test("--silent + --jq predicate maps to exit code only, no stdout", async () => 
   );
   assert.equal(code, 0);
   assert.equal(stdout.get(), "");
-});
-
-test("invalid --jq filter fails closed with exit 2 and a stderr envelope", async () => {
-  const stdout = captureStream();
-  const stderr = captureStream();
-  const code = await runCommandCli(
-    { parse: makeParse({ jq: "bogus!!" }), operate: async () => ({ ok: true }), usage: USAGE },
-    [],
-    { stdout, stderr },
-  );
-  assert.equal(code, 2);
-  assert.equal(stdout.get(), "");
-  assert.match(stderr.get(), /--jq/);
 });
 
 test("runtime/operation error: plain {ok:false,error} envelope, exit 1, no usage/retry hint", async () => {

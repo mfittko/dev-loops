@@ -39,12 +39,17 @@ test("parseCommandArgs with COMMAND_OPTIONS refuses a wrong form of an option", 
 
 test("--help=true is refused, so it does not drop the options after it", async () => {
   const dir = await mkdtemp(join(tmpdir(), "primitives-help-"));
-  for (const name of ["emit-fanout-dispatch", "emit-reviewer-blocked", "verify-fresh-review-context", "verify-briefing-prefixes", "verify-dispatch-prompt-layout"]) {
+  for (const name of ["emit-fanout-dispatch", "emit-reviewer-blocked", "verify-fresh-review-context", "verify-briefing-prefixes", "verify-dispatch-prompt-layout", "retire-gate-round"]) {
     // The fan-out command checks its round key first, so the call carries one.
     const roundKey = name === "emit-fanout-dispatch" ? ["--repo", "o/n", "--pr", "1", "--gate", "draft_gate", "--head-sha", "a".repeat(40), "--tmp-root", dir] : [];
-    const { code, stderr } = await runNode(join(import.meta.dirname, "../../scripts/github", `${name}.mjs`), [...roundKey, "--help=true"], { cwd: dir });
-    assert.equal(code, 2, name);
+    const script = join(import.meta.dirname, "../../scripts/github", `${name}.mjs`);
+    const { code, stderr } = await runNode(script, [...roundKey, "--help=true"], { cwd: dir });
+    assert.equal(code, name === "retire-gate-round" ? 1 : 2, name);
     assert.match(stderr, /Unknown argument: --help=true/, name);
+    // A grouped -hs ends the parsing too: it prints the usage and runs nothing.
+    const grouped = await runNode(script, [...roundKey, "-hs"], { cwd: dir });
+    assert.equal(grouped.code, 0, name);
+    assert.match(grouped.stdout, /^Usage: /, name);
   }
   await rm(dir, { recursive: true, force: true });
 });
@@ -172,6 +177,7 @@ test("parseCliTokens reads the option table: repeats, integers, slug, required, 
     parse("--repo", "o/r", "--label", "a", "--label=b", "--limit", "2", "--skip", "0", "--quiet=false", "--item", " "),
     { repo: "o/r", label: ["a", "b"], limit: 2, skip: 0, quiet: true },
   );
+  assert.deepEqual(parse("--repo", " o/r "), { repo: "o/r" });
   // --help ends the parsing: the later words and the missing --repo are not read.
   assert.deepEqual(parse("--help", "--bogus"), { help: true });
   for (const [argv, message] of [
