@@ -79,9 +79,10 @@ export function issueSideItemsResponse(nodes, projectId = "PVT_proj1", pageInfo 
 // listing, keyed on the query text. `board` maps an item number to its Status name (null: a card with
 // no Status); a number missing from it has no card. `log` receives one { kind, number } per call.
 // `failOn` names a kind ("addProjectV2ItemById" or "updateProjectV2ItemFieldValue") that exits 1.
-export function boardRunChild({ board, log = [], failOn = null, repo = "owner/repo", done = "Done", labels = [], columns = [] }) {
+export function boardRunChild({ board, log = [], failOn = null, repo = "owner/repo", done = "Done", labels = [], columns = [], inProgress = "In Progress" }) {
   const labelNodes = { nodes: labels.map((name) => ({ name })) };
   const field = statusField(undefined, done);
+  field.options[2].name = inProgress;
   field.options.push(...columns.map((name, i) => ({ id: `extra${i}`, name })));
   const optionNames = new Map(field.options.map((o) => [o.id, o.name]));
   const project = { ...existingProject(), number: 7 };

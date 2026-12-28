@@ -59,7 +59,7 @@ strategy: tracker-first          # renamed from "github-first" (still accepted, 
   `packages/core/src/config/config.mts`).
 - **No `tracker.fieldMappings` key.** The GitHub board's logical-column ->
   Status mapping is `queue.statusColumns` (read by `loadStateColumnMap` in
-  `packages/core/src/loop/queue-board-sync.mts`, keyed by the
+  `packages/core/src/projects/board-columns.mts`, keyed by the
   `LOGICAL_COLUMN` values `next_up`, `in_progress`, `ready_for_review` and
   `done`; unset keys fall back to `DEFAULT_STATE_COLUMN_NAMES`). The optional
   `on_hold` key has no default and no loop state maps to it.

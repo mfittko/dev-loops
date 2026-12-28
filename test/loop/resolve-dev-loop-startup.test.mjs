@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll as after, test } from "bun:test";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
-import { captureStream, initGitFixture, resolverTestEnv, runNode as runNodeHelper, withTempDir, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
+import { captureStream, initGitFixture, resolverTestEnv, runNode as runNodeHelper, useGhBridge, withTempDir,writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 import { createPiAdapter } from "@dev-loops/core/harness";
 import { runCli as runDetectorCli } from "../../scripts/loop/detect-refinement-grill-state.mjs";
 import { boardRunChild } from "../projects/_fixtures.mjs";
@@ -5929,7 +5929,8 @@ async function runBoardLane(tempDir, argv, { entries, board = new Map(), failOn 
     const adapter = createPiAdapter({ cwd: tempDir, env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined, ...env }) } });
     const board0 = boardRunChild({ board, log, failOn, repo: "mfittko/dev-loops" });
     // `overrideAdd` replaces the answer of the add mutation: a never-settling promise or a canned child result.
-    const runChild = overrideAdd === null ? board0 : (command, args, childEnv, stdinText, opts) => (args.some((arg) => arg.includes("addProjectV2ItemById")) ? overrideAdd(opts) : board0(command, args));
+    const runChild = overrideAdd === null ? board0 : (command, args) => (args.some((arg) => arg.includes("addProjectV2ItemById")) ? overrideAdd() : board0(command, args));
+    useGhBridge(runChild);
     await runCli(argv, { stdout, stderr, adapter, runChild });
     return { code: process.exitCode ?? 0, parsed: JSON.parse(stdout.get()), stderr: stderr.get(), emittedAt, log, board };
   } finally {
@@ -5972,6 +5973,14 @@ for (const [label, initial, lookups, adds] of [
     });
   });
 }
+
+test("4628: the board claim reads a configured In Progress name that is an old name of Next Up from the settings", async () => {
+  await withBoardRepo(async (tempDir) => {
+    const lane = await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries(), board: new Map([[735, "Backlog"]]) });
+    assert.equal(lane.stderr, "");
+    assert.equal(lane.board.get(735), "In Progress");
+  }, { devloops: `${BOARD_DEVLOOPS}queue:\n  statusColumns:\n    in_progress: Ready\n` });
+});
 
 test("3380: a started PR lane claims its closing issue, or the PR when it closes none, with or without --claim", async () => {
   await withBoardRepo(async (tempDir) => {
@@ -6048,8 +6057,15 @@ test("3380: a board claim whose first call answers just before the budget starts
   await withBoardRepo(async (tempDir) => {
     const log = [];
     const realNow = Date.now;
-    // The clock jumps past the 20 s budget once the item lookup has answered.
-    Date.now = () => realNow() + (countKind(log, "projectItems(") >= 1 ? 25000 : 0);
+    const realTimeout = AbortSignal.timeout;
+    const budget = new AbortController();
+    AbortSignal.timeout = (ms) => (ms === 20000 ? budget.signal : realTimeout.call(AbortSignal, ms));
+    // The clock jumps past the 20 s budget once the item lookup has answered, and its signal fires.
+    Date.now = () => {
+      const late = countKind(log, "projectItems(") >= 1;
+      if (late) budget.abort(new Error("board claim deadline of 20000 ms passed"));
+      return realNow() + (late ? 25000 : 0);
+    };
     try {
       const late = await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries(), log });
       assert.equal(late.code, 0);
@@ -6059,20 +6075,16 @@ test("3380: a board claim whose first call answers just before the budget starts
       assert.match(late.stderr, /^loop startup: board claim for item 735 failed: [^\n]*deadline[^\n]*\n$/);
     } finally {
       Date.now = realNow;
+      AbortSignal.timeout = realTimeout;
     }
   });
 });
 
-test("3380: the board claim passes a backoff sleep that refuses every backoff retry", async () => {
+test("3380: the board claim refuses the backoff retry of a secondary rate limit", async () => {
   await withBoardRepo(async (tempDir) => {
-    let sleepOutcome = null;
-    const overrideAdd = async (opts) => {
-      sleepOutcome = await opts.sleep(30000).then(() => "resolved", (error) => error.message);
-      return { code: 0, stdout: "{}", stderr: "" };
-    };
-    await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries(), overrideAdd });
-    assert.match(sleepOutcome, /deadline/);
-    assert.match(sleepOutcome, /rate limit or transport failure/);
+    const limited = async () => ({ code: 1, stdout: JSON.stringify({ errors: [{ message: "You have exceeded a secondary rate limit" }] }), stderr: "gh: limited" });
+    const lane = await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries(), overrideAdd: limited });
+    assert.match(lane.stderr, /rate limit or transport failure: the backoff retry would end after the board deadline/);
   });
 });
 

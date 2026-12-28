@@ -1,11 +1,10 @@
 #!/usr/bin/env node
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { runChild as _runChild, requireTokenValue } from "../_cli-primitives.mts";
+import { requireTokenValue } from "../_cli-primitives.mts";
 import { applyDevloopsBoard, resolveProjectSelector, parseItemRef } from "./_resolve-project.mts";
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
-import { ghGraphql } from "@dev-loops/core/github/gh";
-import { validateProjectsRepo, resolveProjectItem, resolveBoardProject, classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";
+import { validateProjectsRepo, resolveProjectItem, resolveBoardProject, classifyQueueExitCode, openBoard, boardWire, writtenData } from "@dev-loops/core/projects/projects-access";
 
 const USAGE = `Usage: dev-loops queue remove --repo <owner/name> --project <number|id|board-uri> --item <number|node-id>
        (dev-loops project remove … is a back-compat alias)
@@ -34,14 +33,6 @@ Exit codes:
   2 — GitHub API error / invalid --jq filter / item still present after delete
   3 — project or item not found
 `.trim();
-
-const DELETE_ITEM = [
-  "mutation($projectId:ID!, $itemId:ID!) {",
-  "  deleteProjectV2Item(input:{projectId:$projectId, itemId:$itemId}) {",
-  "    deletedItemId",
-  "  }",
-  "}",
-].join("\n");
 
 export function parseCliArgs(argv) {
   const parseError = (message) => Object.assign(new Error(message), { usage: USAGE });
@@ -83,28 +74,28 @@ export function parseCliArgs(argv) {
   return args;
 }
 
-export async function main(args, { env = process.env, runChild } = {}) {
-  const child = runChild ?? _runChild;
+export async function main(args, { env = process.env } = {}) {
   const repo = validateProjectsRepo(args.repo);
   const [owner] = repo.split("/");
   const selector = resolveProjectSelector(args);
   const itemRef = parseItemRef(args.item);
 
-  const project = await resolveBoardProject({ owner, selector, env, runChild: child });
+  const client = await openBoard({ env });
+  const project = await resolveBoardProject({ owner, selector, client });
 
-  const match = await resolveProjectItem({ projectId: project.id, projectTitle: project.title, repo, itemRef, env, runChild: child });
+  const match = await resolveProjectItem({ projectId: project.id, projectTitle: project.title, repo, itemRef, client });
   const issueNumber = match.content?.__typename === "PullRequest" ? null : (match.content?.number ?? null);
   const prNumber = match.content?.__typename === "PullRequest" ? match.content.number : null;
 
-  const payload = await ghGraphql(DELETE_ITEM, { projectId: project.id, itemId: match.id }, env, child);
-  if (!payload?.data?.deleteProjectV2Item?.deletedItemId) {
+  const data = writtenData(await boardWire.sendBoardMutation(client, boardWire.deleteItemMutation(project.id, match.id)));
+  if (!data?.deleteProjectV2Item?.deletedItemId) {
     throw Object.assign(new Error("Failed to remove item from project"), { code: "MUTATION_FAILED" });
   }
 
   // The direct lookup (not the eventually consistent board listing) must now
   // report the item absent; the lookup throws ITEM_NOT_FOUND exactly then.
   try {
-    await resolveProjectItem({ projectId: project.id, projectTitle: project.title, repo, itemRef, env, runChild: child });
+    await resolveProjectItem({ projectId: project.id, projectTitle: project.title, repo, itemRef, client });
   } catch (err) {
     if (err?.code === "ITEM_NOT_FOUND") {
       return { ok: true, item: { itemId: match.id, issueNumber, prNumber, removed: true, verifiedAbsent: true } };

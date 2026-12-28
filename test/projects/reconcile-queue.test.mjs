@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { main, gatherLiveFacts, runCli } from "../../scripts/projects/reconcile-queue.mts";
 import { boardRunChild, itemNodeResponse } from "./_fixtures.mjs";
+import { useGhBridge } from "../_helpers.mjs";
 import { claimRunnerOwnership, defaultRunnerCoordinationFilePathForTarget, loadRunnerCoordinationState, recordExitSignalForRunner, releaseRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mjs";
 import { describeRunnerLiveness, resolveStaleRunnerMaxAgeMs } from "../../scripts/loop/_stale-runner-detection.mjs";
 
@@ -261,13 +262,13 @@ describe("reconcile-queue main (#1069)", () => {
         env: {},
         listItems: async () => ({ items: [{ itemId, issueNumber: 1, prNumber: null, status: null }] }),
         gatherFacts: async () => new Map([[itemId, UNTOUCHED]]),
-        runChild: async (cmd, args) => {
+        runChild: useGhBridge(async (cmd, args) => {
           const query = args.find((arg) => arg.startsWith("query="));
           if (!query.includes("... on ProjectV2Item {")) return discover(cmd, args);
           if (lookup && atMove) payload.data.node.fieldValueByName = { name: atMove };
           lookup = query;
           return { code: 0, stdout: JSON.stringify(payload), stderr: "" };
-        },
+        }),
       });
       assert.match(lookup, /fieldValueByName\(name:\s*"Status"\)/);
       assert.deepEqual([...board.values()], atMove === null ? ["Backlog"] : []);
@@ -426,6 +427,7 @@ describe("reconcile-queue main (#1069)", () => {
       }
       return { code: 0, stdout: JSON.stringify(payload), stderr: "" };
     };
+    useGhBridge(runChild);
     const moveCalls = [];
     const result = await main(
       { repo: "o/r", project: "7" },
@@ -525,6 +527,7 @@ describe("reconcile-queue main (#1069)", () => {
       const payload = ghResponses[ghCall++];
       return { code: 0, stdout: JSON.stringify(payload), stderr: "" };
     };
+    useGhBridge(runChild);
 
     const result = await main(
       { repo: "o/r", project: "7" },
@@ -568,6 +571,7 @@ describe("reconcile-queue main (#1069)", () => {
       if (graphqlCall >= graphql.length) throw new Error(`Unexpected gh call: ${argv.join(" ")}`);
       return { code: 0, stdout: JSON.stringify(graphql[graphqlCall++]), stderr: "" };
     };
+    useGhBridge(runChild);
 
     const result = await main(
       { repo: "o/r", project: "7" },
@@ -687,6 +691,12 @@ describe("reconcile-queue main (#1069)", () => {
         assert.deepEqual(result.reconciled.map((e) => [e.number, e.to, e.ok]), [[1, "Done", true], [2, "Done", true]]);
         assert.deepEqual(moveCalls.map((c) => c.item), ["P_1", "I_2"]);
       }
+    });
+
+    it("moves an idle card in an old-named In Progress column to Next Up", async () => {
+      useGhBridge(boardRunChild({ board: new Map(), inProgress: "Doing" }));
+      const { result } = await reconcile([prItem(1, "Doing")], tmp());
+      assert.deepEqual(result.reconciled, [{ number: 1, from: "Doing", to: "Next Up", ok: true }]);
     });
 
     it("an unreadable claim record is a fact gap while the other items still move", async () => {

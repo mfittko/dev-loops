@@ -1,11 +1,19 @@
 #!/usr/bin/env node
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { applyDevloopsBoard } from "./_resolve-project.mts";
+import { applyDevloopsBoard, parseItemRef, resolveProjectSelector } from "./_resolve-project.mts";
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 import { requireTokenValue } from "../_cli-primitives.mts";
-import { main } from "@dev-loops/core/projects/move-queue-item";
-import { classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";
+import { main as moveItem, type MoveQueueItemOptions } from "@dev-loops/core/projects/move-queue-item";
+import { classifyQueueExitCode, validateProjectsRepo } from "@dev-loops/core/projects/projects-access";
+
+/** The command layer of the move: parse the words into the typed request of core. */
+async function main(args: { repo?: string; project?: string; projectTitle?: string; item?: string; toColumn?: string }, options?: MoveQueueItemOptions) {
+  return moveItem(
+    { repo: validateProjectsRepo(args.repo), project: resolveProjectSelector(args), item: parseItemRef(args.item), toColumn: args.toColumn ?? "" },
+    options,
+  );
+}
 
 const USAGE = `Usage: dev-loops queue move --repo <owner/name> --project <number|id|board-uri> --item <number|node-id> --to-column <name>
        (dev-loops project move … is a back-compat alias)
@@ -20,6 +28,8 @@ Options:
                                       tracker.board number / title.
   --item <number|node-id>             Required. Item to move: issue/PR number, or project item node ID.
   --to-column <name>                  Required. Target Status column (e.g. "Next Up", "In Progress").
+                                      Takes the configured, default or old name of a column; each
+                                      name of Next Up has the same checks.
   --help, -h                          Show this help.
 
 Output (stdout):

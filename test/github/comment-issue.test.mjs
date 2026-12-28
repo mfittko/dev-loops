@@ -12,7 +12,7 @@ import {
   runCli,
 } from "../../scripts/github/comment-issue.mjs";
 import { detectGrillProvenance, detectSpecChangedSinceGrill } from "@dev-loops/core/loop/refinement-grill-state";
-import { captureStream, makeGhStub, writeGhStub } from "../_helpers.mjs";
+import { captureStream, makeGhStub, useGhBridge, writeGhStub } from "../_helpers.mjs";
 import { boardRunChild } from "../projects/_fixtures.mjs";
 
 const COMMENT_URL = "https://github.com/o/n/issues/7#issuecomment-123";
@@ -303,6 +303,7 @@ async function postGrillResults({ labels = ["prio:1"], pr = false, board = new M
     };
     const stdout = captureStream();
     const stderr = captureStream();
+    useGhBridge(run);
     const code = await runCli(["--repo", "o/n", "--issue", "7", "--body", GRILL_CLEAN_RESULTS], { run, cwd: dir, stdout, stderr });
     return { code, stdout: stdout.get(), stderr: stderr.get(), board, calls, reordered };
   } finally {
@@ -371,7 +372,12 @@ test("runCli: a prio:0 card already in Next Up keeps its position", async () => 
   assert.equal(r.reordered.length, 0);
 });
 
-for (const column of ["In Progress", "Done", "On hold"]) {
+test("runCli: a grill-clean prio:0 card in Todo moves to Next Up", async () => {
+  const r = await postGrillResults({ labels: ["prio:0"], board: new Map([[7, "Todo"]]) });
+  assert.equal(r.board.get(7), "Next Up");
+});
+
+for (const column of ["In Progress", "In progress", "Doing", "Done", "Completed", "On hold"]) {
   test(`runCli: a grill-clean prio:0 card in ${column} does not move`, async () => {
     const r = await postGrillResults({ labels: ["prio:0"], board: new Map([[7, column]]) });
     assert.equal(r.board.get(7), column);
@@ -468,6 +474,7 @@ test("runCli: run from a checkout subdirectory, the grill-clean card still moves
       }
       return inner(cmd, args, env);
     };
+    useGhBridge(run);
     const code = await runCli(["--repo", "o/n", "--issue", "7", "--body", GRILL_CLEAN_RESULTS], { run, cwd: join(dir, "scripts"), stdout: captureStream(), stderr: captureStream() });
     assert.equal(code, 0);
     assert.equal(board.get(7), "Next Up");
@@ -485,6 +492,7 @@ test("runCli: a board call that never answers hits the deadline, exits 0 with it
       if (args.includes("assignees")) return { code: 0, stdout: '{"assignees":[]}', stderr: "" };
       return new Promise(() => {});
     };
+    useGhBridge(run);
     const stdout = captureStream();
     const stderr = captureStream();
     const code = await runCli(["--repo", "o/n", "--issue", "7", "--body", GRILL_CLEAN_RESULTS], { run, cwd: dir, stdout, stderr, boardBudgetMs: 50 });

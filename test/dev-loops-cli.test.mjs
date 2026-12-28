@@ -15,6 +15,7 @@ import { EventEmitter } from "node:events";
 import { SETUP_GUIDANCE } from "../lib/dev-loops-core.mts";
 import { gitEnvNoDirOverrides } from "../scripts/loop/_repo-root-resolver.mjs";
 import { runGitFixture, writeGhStub } from "./_helpers.mjs";
+import { githubPreloadEnv } from "./_github-fake-preload.mjs";
 
 // createCliRuntime's git probes read the process env, so ambient repo redirects are removed for the whole file.
 const AMBIENT_GIT_VARS = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"];
@@ -704,7 +705,7 @@ node "$(dirname "$0")/gh-impl.mjs" "$@"
   await chmod(ghPath, 0o755);
 
   try {
-    const env = { ...gitEnvNoDirOverrides(), GIT_INDEX_FILE: undefined, PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ""}` };
+    const env = githubPreloadEnv(ghPath, { ...gitEnvNoDirOverrides(), GIT_INDEX_FILE: undefined, PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ""}` });
     const success = spawnSync("node", ["./cli/index.mjs", "project", "list", "--repo", "mfittko/dev-loops", "--project", "1", "--column", "Next Up"], {
       cwd: repoRoot,
       env,

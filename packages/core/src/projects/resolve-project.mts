@@ -1,6 +1,9 @@
 import { lstatSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
+import type { ItemRef, ProjectRef, ProjectSelector } from "./board-access.mts";
+
+export type { ItemRef, ProjectRef, ProjectSelector };
 
 // Read .devloops (and extension variants). Returns { settings: <queue>, tracker, priorities }
 // (priorities raw, for resolvePriorities) from the first usable file, { error } when files
@@ -80,7 +83,7 @@ const NODE_ID_RE = /^[A-Za-z]+_[A-Za-z0-9_-]+$/;
 // GitHub Projects V2 board URI pattern (user- or org-scoped boards).
 const BOARD_URI_RE = /^https:\/\/github\.com\/(users|orgs)\/([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)\/projects\/(\d+)$/;
 
-function parseProjectRef(raw) {
+function parseProjectRef(raw): ProjectRef {
   if (!raw || typeof raw !== "string" || raw.trim().length === 0) {
     throw Object.assign(new Error("--project is required"), { code: "INVALID_PROJECT" });
   }
@@ -124,7 +127,7 @@ function parseProjectRef(raw) {
 // Supported forms:
 //   <n>           positive integer → { kind:"number", value:<n> }
 //   <NODE_ID>     item node ID      → { kind:"id", value:<NODE_ID> }
-function parseItemRef(raw, label = "--item") {
+function parseItemRef(raw, label = "--item"): ItemRef {
   if (!raw || typeof raw !== "string" || raw.trim().length === 0) {
     throw Object.assign(new Error(`${label} is required`), { code: "INVALID_ITEM" });
   }
@@ -141,7 +144,7 @@ function parseItemRef(raw, label = "--item") {
 
 // Selector precedence: explicit --project ref wins; else resolve by board title
 // from .devloops (passed as args.projectTitle by runCli). Fail closed if neither.
-function resolveProjectSelector(args) {
+function resolveProjectSelector(args: { project?: unknown; projectTitle?: unknown }): ProjectSelector {
   const hasProjectRef = typeof args.project === "string" && args.project.trim().length > 0;
   const projectRef = hasProjectRef ? parseProjectRef(args.project) : null;
   const projectTitle = !hasProjectRef && typeof args.projectTitle === "string" && args.projectTitle.trim().length > 0
@@ -167,4 +170,5 @@ function applyDevloopsBoard(args, cwd, config) {
 }
 
 export { resolveSettings, parseProjectRef, parseItemRef, resolveProjectSelector, applyDevloopsBoard };
-export { findProject } from "./queue-board-access.mts";
+import "../config/gh-settings.mts";
+export { findProject } from "./board-access.mts";

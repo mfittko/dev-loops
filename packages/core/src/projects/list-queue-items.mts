@@ -1,17 +1,28 @@
-import { runChild as _runChild } from "../cli/primitives.mts";
 import { resolveProjectSelector } from "./resolve-project.mts";
+import { loadStateColumnMap } from "./board-columns.mts";
 import {
   validateProjectsRepo,
   extractStatus,
   resolveBoardProject,
   resolveStatusColumn,
-  listItemsWithState,
+  openBoard,
+  boardWire,
 } from "./queue-board-access.mts";
 
 // ── Main logic ──────────────────────────────────────────────────────────
 
-async function main(args, { env = process.env, runChild } = {}) {
-  const child = runChild ?? _runChild;
+/** The list request: the parsed flags of `queue list`. */
+export interface ListQueueItemsRequest {
+  repo: string;
+  project?: string;
+  projectTitle?: string | null;
+  column?: string | null;
+  summary?: boolean;
+  limit?: number;
+  doneLimit?: number;
+}
+
+async function main(args: ListQueueItemsRequest, { env = process.env, cwd = null }: { env?: NodeJS.ProcessEnv; cwd?: string | null } = {}) {
   const repo = validateProjectsRepo(args.repo);
   const [owner] = repo.split("/");
   const selector = resolveProjectSelector(args);
@@ -38,11 +49,14 @@ async function main(args, { env = process.env, runChild } = {}) {
   }
 
   // 1. Resolve the project, its Status field and the optional target column
-  const project = await resolveBoardProject({ owner, selector, env, runChild: child });
-  const { statusField } = await resolveStatusColumn({ project, column: args.column || null, env, runChild: child });
+  const client = await openBoard({ env });
+  const project = await resolveBoardProject({ owner, selector, client });
+  const settings = cwd ? loadStateColumnMap(cwd) : undefined;
+  const columnNames = settings?.error ? null : settings?.columnNames;
+  const { statusField, columnRef } = await resolveStatusColumn({ project, column: args.column || null, columnNames, client });
 
   // 4. List and filter items (ordered by position ascending, GraphQL default)
-  const rawItems = await listItemsWithState(project.id, env, child);
+  const rawItems = await boardWire.listProjectItems(client, project.id);
 
   const results = [];
   for (const item of rawItems) {
@@ -53,7 +67,7 @@ async function main(args, { env = process.env, runChild } = {}) {
     const status = extractStatus(item);
 
     // Filter by column
-    if (args.column && status !== args.column) continue;
+    if (columnRef && status !== columnRef.name) continue;
 
     const isPr = content.__typename === "PullRequest";
 

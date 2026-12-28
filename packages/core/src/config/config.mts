@@ -774,10 +774,10 @@ function boardRefConfig(ownerKey) {
 
 /**
  * Logical board columns the queue status-column config recognizes. Mirrors
- * LOGICAL_COLUMN in loop/queue-board-sync.mts; kept inline (a frozen 4-value
+ * LOGICAL_COLUMN in projects/board-columns.mts; kept inline (a frozen 4-value
  * list) so this low-level config-schema module does not depend on
- * queue-board-sync, which pulls in the projects/GitHub-access modules through
- * its own imports. The two lists are pinned in lockstep by the schema test.
+ * board-columns, which imports the settings reader of the projects modules.
+ * The two lists are pinned in lockstep by the schema test.
  */
 const QueueLogicalColumn = z.enum(["next_up", "in_progress", "ready_for_review", "done"]);
 
@@ -795,7 +795,7 @@ const QueueConfig = z.strictObject({
       done: z.string().trim().min(1).optional(),
       on_hold: z.string().trim().min(1).describe("On hold column display name. No default: when set, an accepted coordinator hand-back that waits on the operator moves its card there.").optional(),
     })
-    .describe("Logical-column -> board display-name overrides. Consumed by loadStateColumnMap (loop/queue-board-sync.mts).")
+    .describe("Logical-column -> board display-name overrides. Consumed by loadStateColumnMap (projects/board-columns.mts).")
     .optional(),
   stateColumnMap: z
     .record(z.string().trim().min(1), QueueLogicalColumn)

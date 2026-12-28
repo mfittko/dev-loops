@@ -19,9 +19,8 @@ import { detectLinkedIssuePrs } from "@dev-loops/core/github/issue-ops";
 import { loadRunnerCoordinationState } from "../loop/_pr-runner-coordination.mjs";
 import { describeRunnerLiveness, resolveStaleRunnerMaxAgeMs } from "../loop/_stale-runner-detection.mjs";
 import { planReconcile, loadStateColumnMap, nonSuccessBoardColumn, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
-import { classifyQueueExitCode, validateProjectsRepo, resolveBoardProject, resolveProjectItem, extractStatus } from "@dev-loops/core/projects/projects-access";
+import { classifyQueueExitCode, validateProjectsRepo, resolveBoardProject, resolveProjectItem, extractStatus, openBoard, resolveBoardColumnNames } from "@dev-loops/core/projects/projects-access";
 import { applyDevloopsBoard, readDevloopsSettings, resolveProjectSelector, parseItemRef } from "@dev-loops/core/projects/resolve-project";
-import { runChild as _runChild } from "@dev-loops/core/cli/primitives";
 
 const USAGE = `Usage: dev-loops queue reconcile --repo <owner/name> [--project <number|id|board-uri>]
        (dev-loops project reconcile … is a back-compat alias)
@@ -178,11 +177,11 @@ export async function gatherLiveFacts(items, repo, { env, runChild, doneColumn, 
 }
 
 // Current Status of one card by node id, never from the lagging board listing.
-async function defaultReadStatus(args, itemId, { env, runChild }) {
-  const child = runChild ?? _runChild;
+async function defaultReadStatus(args, itemId, { env }) {
   const repo = validateProjectsRepo(args.repo);
-  const project = await resolveBoardProject({ owner: repo.split("/")[0], selector: resolveProjectSelector(args), env, runChild: child });
-  const match = await resolveProjectItem({ projectId: project.id, projectTitle: project.title, repo, itemRef: parseItemRef(itemId), env, runChild: child });
+  const client = await openBoard({ env });
+  const project = await resolveBoardProject({ owner: repo.split("/")[0], selector: resolveProjectSelector(args), client });
+  const match = await resolveProjectItem({ projectId: project.id, projectTitle: project.title, repo, itemRef: parseItemRef(itemId), client });
   return extractStatus(match);
 }
 
@@ -203,11 +202,19 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd(), li
 
   const list = await (listItems ?? ((a, o) => listQueueItems(a, o)))(
     { repo: args.repo, project: args.project, projectTitle: args.projectTitle },
-    { env, runChild },
+    { env },
   );
   const items = list.items ?? [];
 
-  const { columnNames } = loadStateColumnMap(cwd);
+  const { columnNames: configuredNames, error: columnError } = loadStateColumnMap(cwd);
+  // Unreadable settings hide renamed columns, so only the exact names count then.
+  const columnNames = columnError ? configuredNames : await resolveBoardColumnNames({
+    statuses: items.map((item) => item.status),
+    columnNames: configuredNames,
+    owner: args.repo.split("/")[0],
+    selector: resolveProjectSelector(args),
+    env,
+  });
 
   // Loop startup (skipTerminalColumn: true) skips Done items for speed and reads
   // no claim, so it never moves an In Progress card to Next Up. An explicit CLI
