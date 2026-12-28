@@ -219,7 +219,7 @@ export function buildRedesignSpike({ flow, tasks }: { flow: string; tasks: strin
   // The schema checked each id, the rule or heuristic, and the proof that `confirmedBy` names.
   const findings = clusters.flatMap((c) => c.findings.map((id) => byId.get(id)!))
     .filter((f) => f.state === "confirmed")
-    .map((f) => `- ${f.severity}: ${oneLine(f.description)} (${oneLine((f.rule ?? f.heuristic)!)}; testers: ${f.testers.join(", ")}; confirmed by ${f.confirmedBy}: ${oneLine((f.confirmedBy === "recheck" ? f.recheck : f.screenshot)!)})`);
+    .map((f) => `- ${f.severity}: ${oneLine(f.description)} (${oneLine(f.rule ?? f.heuristic!)}; testers: ${f.testers.join(", ")}; confirmed by ${f.confirmedBy}: ${oneLine(f.confirmedBy === "recheck" ? f.recheck! : f.screenshot!)})`);
   return {
     question: `How should the flow "${oneLine(flow)}" be redesigned so that a new user reaches these goals: ${tasks.map(oneLine).join("; ")}?`,
     findings: findings.join("\n"),

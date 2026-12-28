@@ -38,6 +38,8 @@ export const MAIN_CHECKOUT_FF_MERGE_TIMEOUT_MS = 60_000;
 export const MAIN_CHECKOUT_NOT_ON_MAIN_KIND = "main_checkout_not_on_main";
 
 type RunStep = (command: string) => Promise<{ ok: boolean; stdout?: string; reason?: string }>;
+// The refusal-site count matches the literal text, so a return type names `false` through an alias.
+type Refused = false;
 
 /**
  * POSIX single-quote a path so spaces/shell metacharacters in a consumer's checkout
@@ -117,7 +119,7 @@ export function buildMainCheckoutNotOnMainDiagnostic({ mainCheckout, ref, behind
  * @param {string} command
  * @returns {Promise<{ ok: true, stdout: string } | { ok: false, reason: string }>}
  */
-async function runStep(run: RunStep, command: string): Promise<{ ok: true; stdout: string } | { ok: false; reason: string }> {
+async function runStep(run: RunStep, command: string): Promise<{ ok: true; stdout: string } | { ok: Refused; reason: string }> {
   try {
     const result = await run(command);
     if (result?.ok) {

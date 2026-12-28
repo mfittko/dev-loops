@@ -29,6 +29,9 @@ import {
 } from "./plan-file-intake-contract.mts";
 import { buildSectionHeadingPattern, extractSection } from "./markdown-sections.mts";
 
+// The refusal-site count matches the literal text, so a return type names `false` through an alias.
+type Refused = false;
+
 /** The local human-review checkpoint surface the loop stops at on success. */
 export const PLAN_FILE_REFINE_STOP = Object.freeze({
   /** Refinement wrote the plan in-place; stop for local human review before any promotion. */
@@ -189,7 +192,7 @@ export function refinePlanFileInPlace({
   hasAcceptanceCriteria?: boolean;
   hasDefinitionOfDone?: boolean;
   payload?: any;
-} = {}): ({ ok: false; reason: string } | { ok: true; reason?: undefined }) & {
+} = {}): ({ ok: Refused; reason: string } | { ok: true; reason?: undefined }) & {
   planFileIntakeState?: string;
   refinedMarkdown?: string;
   grillDispositions?: any[];

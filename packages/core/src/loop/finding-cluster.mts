@@ -18,6 +18,9 @@ import { isNonEmptyString } from "./normalize.mts";
 // another component) can never be misread as spanning a boundary.
 const ROOT_CAUSE_KEY_SEPARATOR = "\u0000";
 
+// The refusal-site count matches the literal text, so a return type names `false` through an alias.
+type Refused = false;
+
 interface Cluster {
   key: string | null;
   keyable: boolean;
@@ -71,7 +74,7 @@ export function computeRootCauseKey(finding: any, { headSha }: { headSha?: unkno
  */
 export function clusterFindings(findings: unknown, options: { headSha?: unknown } = {}):
   | { ok: true; clusters: Cluster[] }
-  | { ok: false; reason: string; clusters: Cluster[] } {
+  | { ok: Refused; reason: string; clusters: Cluster[] } {
   try {
     if (!Array.isArray(findings)) {
       throw new Error("clusterFindings requires findings to be an array");

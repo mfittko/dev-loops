@@ -60,7 +60,7 @@ export function planReconcile(items: BoardItem[] = [], factsByItemId: Map<string
     const facts = factsByItemId.get(item.itemId);
     // `number` is kept only for reporting; the move is applied by node id.
     // A listed item holds one of the two numbers.
-    const number = (item.prNumber != null ? item.prNumber : item.issueNumber) as number;
+    const number: number = item.prNumber != null ? item.prNumber : item.issueNumber!;
     if (facts?.gap) { gaps.push({ number, error: facts.gap }); continue; }
     let logical: string | null = facts ? deriveReconcileColumn(facts) : null;
     if (logical == null && facts?.prState === "OPEN" && facts.liveClaim === false
