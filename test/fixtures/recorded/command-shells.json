@@ -551,6 +551,26 @@
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required argument: --ledger <path>\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--repo o/r --pr 1 --head-sha 0000000000000000000000000000000000000000": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"--repo, --pr and --head-sha require --verify-pre-approval\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--verify-pre-approval --pr 1 --head-sha 0000000000000000000000000000000000000000": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"--verify-pre-approval requires --repo, --pr and --head-sha\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--verify-pre-approval --repo o/r --head-sha 0000000000000000000000000000000000000000": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"--verify-pre-approval requires --repo, --pr and --head-sha\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--verify-pre-approval --repo o/r --pr 1": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"--verify-pre-approval requires --repo, --pr and --head-sha\",\"hint\":\"run with --help for usage\"}\n"
    }
   },
   "scripts/github/close-pr.mjs": {
@@ -608,6 +628,16 @@
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"--reason must be one of superseded, replaced, abandoned\",\"recovery\":\"Rerun with --reason superseded|replaced|abandoned.\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--pr 1 --reopen": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Closing a PR requires both --repo <owner/name> and --pr <number>\",\"recovery\":\"Rerun with --repo <owner/name> --pr <number>.\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--repo o/r --reopen": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Closing a PR requires both --repo <owner/name> and --pr <number>\",\"recovery\":\"Rerun with --repo <owner/name> --pr <number>.\",\"hint\":\"run with --help for usage\"}\n"
    }
   },
   "scripts/github/comment-issue.mjs": {
@@ -4552,6 +4582,11 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"A milestone command needs an action (create|edit) and --repo <owner/name>\",\"recovery\":\"Rerun with create|edit and --repo <owner/name>.\",\"hint\":\"run with --help for usage\"}\n"
    },
+   "--milestone 1": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"A milestone command needs an action (create|edit) and --repo <owner/name>\",\"recovery\":\"Rerun with create|edit and --repo <owner/name>.\",\"hint\":\"run with --help for usage\"}\n"
+   },
    "create --help": {
     "code": 0,
     "stdout": "Usage: milestone.mjs create --repo <owner/name> --title <t> [--due-on YYYY-MM-DD] [--description <d>]\n       milestone.mjs edit   --repo <owner/name> --milestone <number> [--title <t>] [--due-on YYYY-MM-DD] [--description <d>] [--state open|closed]\nCreate or edit a GitHub milestone. Main agent only: a spawned dev-loop subagent never runs it.\nRaw `gh api` milestone writes are not the sanctioned path.\n  edit takes the milestone number. Read it with\n  `view-issue.mjs --repo <owner/name> --issue <number> --json milestone` on any issue in the\n  milestone, or from the milestone.number field of an earlier result.\n  edit needs at least one change. --due-on is a real calendar day, sent as <day>T00:00:00Z.\n  A title that is already in use (open or closed) is refused with reason title_exists.\nOutput (stdout, JSON):\n  { \"ok\": true, \"action\": \"created\", \"repo\": \"owner/repo\", \"milestone\": { \"number\": 3, \"title\": \"v1.2.0\", \"state\": \"open\", \"dueOn\": null, \"description\": null, \"url\": \"https://...\" } }\nError output (stderr, JSON):\n  { \"ok\": false, \"error\": \"...\", \"recovery\"?: \"...\", \"hint\"?: \"...\" }\nOutput filtering:\n  --jq <filter>             Apply a jq-subset filter to the result and print it\n                            (field access, .[]/.[N], pipes, select(...), ==,!=,<,<=,>,>=, length, keys).\n                            Invalid filter fails closed (stderr + exit 2).\n  --silent, -s              Suppress stdout; map result to exit code only\n                            (0 = pass/truthy, 1 = fail/falsy). Composes with --jq as a predicate.\n  --fields <a,b,c>          Print the named top-level scalar fields as one\n                            tab-separated line in the requested order, directly\n                            shell-consumable. Use `cut -f<n>` when a field may\n                            be null/empty: it handles an empty/leading cell\n                            correctly. `IFS=$'\\t' read -r A B C` is safe only\n                            when every cell is known non-empty (empty/leading\n                            tabs are IFS whitespace and get collapsed, so a\n                            null cell misbinds the rest).\n                            Unknown/non-scalar field, or combining with\n                            --jq/--silent, fails closed (stderr + exit 2).\nExit codes:\n  0  Success\n  1  Argument error, refusal or gh failure\n  2  Invalid --jq filter\n",
@@ -5011,6 +5046,11 @@
     "code": 2,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Option '--execution <value>' argument missing\"}\n"
+   },
+   "": {
+    "code": 2,
+    "stdout": "",
+    "stderr": "pass one <executionIdentity> or --role <role>, and no --ref, --digest or --execution\n<help>\n"
    }
   },
   "scripts/github/quarantine-gate-findings-log.mjs": {
@@ -8131,6 +8171,11 @@
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Auto-detect mode requires both --repo <owner/name> and --pr <number>\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Provide either --input <path> or --repo <owner/name> --pr <number>\",\"hint\":\"run with --help for usage\"}\n"
    }
   },
   "scripts/loop/detect-copilot-session-activity.mjs": {
@@ -8321,6 +8366,11 @@
     "stderr": "{\"ok\":false,\"error\":\"Provide exactly one of --input <path> or --repo <owner/name> --issue <number>\",\"hint\":\"run with --help for usage\"}\n"
    },
    "--repo o/r": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Provide exactly one of --input <path> or --repo <owner/name> --issue <number>\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Provide exactly one of --input <path> or --repo <owner/name> --issue <number>\",\"hint\":\"run with --help for usage\"}\n"
@@ -8686,6 +8736,26 @@
     "code": 1,
     "stdout": "{\"ok\":false,\"error\":\"--input is required\",\"recovery\":\"run `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --help` and re-run the emitter with one of its forms\"}\n",
     "stderr": "<help>\n"
+   },
+   "--harness claude --repo o/r --issue 1": {
+    "code": 1,
+    "stdout": "{\"ok\":false,\"error\":\"--input is required\",\"recovery\":\"run `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --help` and re-run the emitter with one of its forms\"}\n",
+    "stderr": "<help>\n"
+   },
+   "--entry fresh --repo o/r --issue 1": {
+    "code": 1,
+    "stdout": "{\"ok\":false,\"error\":\"--entry fresh takes --harness and one start (--repo with --issue, --pr, --spike, --plan-file or an issue-less --lightweight), and no --input\",\"recovery\":\"run `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --help` and re-run the emitter with one of its forms\"}\n",
+    "stderr": "<help>\n"
+   },
+   "--entry fresh --harness claude --issue 1": {
+    "code": 1,
+    "stdout": "{\"ok\":false,\"error\":\"a fresh coordinator target needs --repo <owner/name>\",\"recovery\":\"re-run the emitter with exactly one of --issue <n> [--lightweight | --ux-refine], --pr <n> [--review | --ui-review], --spike <path>, --plan-file <path>, or --lightweight --lightweight-text <text> (an issue-less start)\"}\n",
+    "stderr": "{\"ok\":false,\"error\":\"a fresh coordinator target needs --repo <owner/name>\",\"recovery\":\"re-run the emitter with exactly one of --issue <n> [--lightweight | --ux-refine], --pr <n> [--review | --ui-review], --spike <path>, --plan-file <path>, or --lightweight --lightweight-text <text> (an issue-less start)\"}\n"
+   },
+   "--entry fresh --harness claude --repo o/r": {
+    "code": 1,
+    "stdout": "{\"ok\":false,\"error\":\"a fresh coordinator target needs a start identity\",\"recovery\":\"re-run the emitter with exactly one of --issue <n> [--lightweight | --ux-refine], --pr <n> [--review | --ui-review], --spike <path>, --plan-file <path>, or --lightweight --lightweight-text <text> (an issue-less start)\"}\n",
+    "stderr": "{\"ok\":false,\"error\":\"a fresh coordinator target needs a start identity\",\"recovery\":\"re-run the emitter with exactly one of --issue <n> [--lightweight | --ux-refine], --pr <n> [--review | --ui-review], --spike <path>, --plan-file <path>, or --lightweight --lightweight-text <text> (an issue-less start)\"}\n"
    }
   },
   "scripts/loop/emit-fixer-work-order.mjs": {
@@ -10474,6 +10544,11 @@
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"pre-pr-review requires --verdict and --disposition (or --scan)\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"pre-pr-review requires --verdict and --disposition (or --scan)\",\"hint\":\"run with --help for usage\"}\n"
    }
   },
   "scripts/loop/refresh-pr-base.mjs": {
@@ -11277,6 +11352,11 @@
     "code": 2,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"missing --spec-file\",\"recovery\":\"Run run-second-model-review.mjs --help and pass each flag as it shows.\"}\n"
+   },
+   "": {
+    "code": 2,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"missing --repo\",\"recovery\":\"Run run-second-model-review.mjs --help and pass each flag as it shows.\"}\n"
    }
   },
   "scripts/loop/run-watch-cycle.mjs": {
@@ -11949,6 +12029,31 @@
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing required --output-dir\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--app-url missing-app-url --output-dir missing-output-dir --profile light --pr 1": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Missing required --repo-root\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--repo-root missing-repo-root --output-dir missing-output-dir --profile light --pr 1": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Missing required --app-url\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--repo-root missing-repo-root --app-url missing-app-url --profile light --pr 1": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Missing required --output-dir\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--repo-root missing-repo-root --app-url missing-app-url --output-dir missing-output-dir --pr 1": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"--pr and --repo apply to --profile light only (accepted form: --profile light --pr <n> [--repo <slug>])\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--repo-root missing-repo-root --app-url missing-app-url --output-dir missing-output-dir --profile light": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"--profile light requires --pr <n> (accepted form: --profile light --pr <n> [--repo <slug>])\",\"hint\":\"run with --help for usage\"}\n"
    }
   },
   "scripts/loop/ui-review-lenses.mjs": {
@@ -12322,6 +12427,31 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Name a subcommand: brief or write\",\"hint\":\"run with --help for usage\"}\n"
    },
+   "--run-dir missing-run-dir --input missing-input --costs missing-costs --pr 1": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Name a subcommand: brief or write\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--repo-root missing-repo-root --input missing-input --costs missing-costs --pr 1": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Name a subcommand: brief or write\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--repo-root missing-repo-root --run-dir missing-run-dir --costs missing-costs --pr 1": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Name a subcommand: brief or write\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--repo-root missing-repo-root --run-dir missing-run-dir --input missing-input --pr 1": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Name a subcommand: brief or write\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--repo-root missing-repo-root --run-dir missing-run-dir --input missing-input --costs missing-costs": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Name a subcommand: brief or write\",\"hint\":\"run with --help for usage\"}\n"
+   },
    "brief --help": {
     "code": 0,
     "stdout": "Usage:\n  usability-judge.mjs brief --run-dir <p>\n  usability-judge.mjs write --repo-root <p> --run-dir <p> --input <p> --costs <p> (--pr <n> | --branch <name>)\nbrief writes judge-brief.md into the run directory. Every persona needs its report first.\nwrite validates the judge output, writes judge.json and completes run-summary.json. A\ncluster routed to a redesign spike seeds spike.md in the run directory. With --pr, write\nthen adds the line \"Design spike: <path>\" to the body of each issue that the PR closes, or\nthat its \"Refs #<n> [slice: <id>]\" line names, which holds implementation on that issue.\n  --repo-root <p>  Root of the checkout that holds the run directory.\n  --run-dir <p>    The runDir that usability-report brief printed.\n  --input <p>      JSON file with the output the judge returned.\n  --costs <p>      JSON file: { \"<persona>\": { \"tokens\": <n|null>, \"seconds\": <n> }, \"judge\": {...} }.\n  --pr <n>         The studied PR.\n  --branch <name>  The studied branch without a PR. No hold is set.\nOutput (stdout, JSON):\n  brief: { ok, briefPath }\n  write: { ok, judgePath, summaryPath, spikePath, hold: [{ issue, set, note }] }\n\nOutput filtering:\n  --jq <filter>             Apply a jq-subset filter to the result and print it\n                            (field access, .[]/.[N], pipes, select(...), ==,!=,<,<=,>,>=, length, keys).\n                            Invalid filter fails closed (stderr + exit 2).\n  --silent, -s              Suppress stdout; map result to exit code only\n                            (0 = pass/truthy, 1 = fail/falsy). Composes with --jq as a predicate.\n  --fields <a,b,c>          Print the named top-level scalar fields as one\n                            tab-separated line in the requested order, directly\n                            shell-consumable. Use `cut -f<n>` when a field may\n                            be null/empty: it handles an empty/leading cell\n                            correctly. `IFS=$'\\t' read -r A B C` is safe only\n                            when every cell is known non-empty (empty/leading\n                            tabs are IFS whitespace and get collapsed, so a\n                            null cell misbinds the rest).\n                            Unknown/non-scalar field, or combining with\n                            --jq/--silent, fails closed (stderr + exit 2).\n",
@@ -12547,6 +12677,21 @@
     "stderr": "{\"ok\":false,\"error\":\"Name a subcommand: brief or write\",\"hint\":\"run with --help for usage\"}\n"
    },
    "--repo-root missing-repo-root --flow missing-flow": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Name a subcommand: brief or write\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--persona 1 --input missing-input": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Name a subcommand: brief or write\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--run-dir missing-run-dir --input missing-input": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Name a subcommand: brief or write\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--run-dir missing-run-dir --persona 1": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Name a subcommand: brief or write\",\"hint\":\"run with --help for usage\"}\n"
@@ -12809,6 +12954,11 @@
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Provide exactly one of --input <path> or --repo <owner/name> --pr <number>\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"Provide exactly one of --input <path> or --repo <owner/name> --pr <number>\",\"hint\":\"run with --help for usage\"}\n"
    }
   },
   "scripts/loop/validation-record.mjs": {
@@ -13041,6 +13191,16 @@
    "": {
     "code": 1,
     "stdout": "{\"ok\":false,\"error\":\"pass exactly one of --emit-plan, --judge-plan and --artifact\"}\n",
+    "stderr": ""
+   },
+   "--after missing-after": {
+    "code": 1,
+    "stdout": "{\"ok\":false,\"error\":\"--after applies only to --artifact; drop --after, or pass --artifact <absolute hand-back path>\"}\n",
+    "stderr": ""
+   },
+   "--artifact missing-artifact": {
+    "code": 1,
+    "stdout": "{\"ok\":false,\"error\":\"--artifact must be a non-empty absolute path; pass the child's absolute hand-back path\"}\n",
     "stderr": ""
    }
   },
@@ -13403,6 +13563,11 @@
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"--repo is required and could not be auto-detected from the git origin remote. Set an origin remote pointing at a github.com repo, or pass --repo <owner/name>.\",\"code\":\"INVALID_REPO\"}\n"
    }
   },
   "scripts/projects/move-queue-item.mjs": {
@@ -13966,15 +14131,20 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--to-column missing-to-column": {
+   "--item 1 --to-column missing-to-column": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"--repo is required\"}\n"
    },
-   "--repo o/r": {
+   "--repo o/r --to-column missing-to-column": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"--item is required (or --pr as the move target)\"}\n"
+   },
+   "--repo o/r --item 1": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"one of --to-column or --logical-column is required\"}\n"
    }
   },
   "scripts/refine/exit-spike.mjs": {

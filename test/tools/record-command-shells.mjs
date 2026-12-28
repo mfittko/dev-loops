@@ -21,6 +21,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import { listHelpScripts, LIBRARY_MODULES } from "../../scripts/docs/lint-command-usage.mjs";
+import { isDirectCliRun } from "../../scripts/lib/direct-run.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url)).replace(/\/$/u, "");
 export const RECORD_PATH = "test/fixtures/recorded/command-shells.json";
@@ -92,6 +93,7 @@ export const BARE_FORMS = Object.freeze({
   "scripts/loop/detect-refinement-grill-state.mjs": "--input <path>",
   "scripts/loop/detect-reviewer-loop-state.mjs": "--input <path>",
   "scripts/loop/spec-context.mjs": `${REPO} --issue <number> --content-file <path>`,
+  "scripts/projects/sync-item-status.mjs": `${REPO} --item <number> --to-column <name>`,
   "scripts/projects/reorder-queue-item.mjs": `${PROJECT} --item <number>`,
   "scripts/release/resolve-npm-dist-tag.mjs": "--version <v>",
 });
@@ -180,17 +182,20 @@ export function dummyValue(name, placeholder) {
 
 /** The argument lists to record for one command or subcommand. `options` holds `[name, type]` pairs. */
 export function callsOf(help, options, { prefix = [], synopsis } = {}) {
-  const required = requiredOptions(synopsis === undefined ? help : `Usage: x ${synopsis}`);
+  const forms = synopsis === undefined ? usageForms(help) : [synopsis];
+  const requiredSets = forms.map((form) => requiredOptions(`Usage: x ${form}`));
   // Without a required option, `=false` could start the real operation. With several usage forms no option is surely required.
-  const refusable = Object.keys(required).length > 0 && (synopsis !== undefined || usageForms(help).length === 1);
+  const refusable = forms.length === 1 && Object.keys(requiredSets[0]).length > 0;
   const calls = [["--help"], [WRONG_OPTION]];
   for (const [name, type] of options) {
     if (name === "help") continue;
     if (type === "string") calls.push([`--${name}`]);
     else if (refusable) calls.push([`--${name}=false`]);
   }
-  for (const missing of Object.keys(required)) {
-    calls.push(Object.entries(required).filter(([name]) => name !== missing).flatMap(([name, value]) => (value === null ? [`--${name}`] : [`--${name}`, ...dummyValue(name, value).split(" ")])));
+  for (const required of requiredSets) {
+    for (const missing of Object.keys(required)) {
+      calls.push(Object.entries(required).filter(([name]) => name !== missing).flatMap(([name, value]) => (value === null ? [`--${name}`] : [`--${name}`, ...dummyValue(name, value).split(" ")])));
+    }
   }
   return [...new Map(calls.map((args) => [args.join(" "), [...prefix, ...args]])).values()];
 }
@@ -380,7 +385,7 @@ async function record() {
   }
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isDirectCliRun(import.meta.url)) {
   // Strict: an unknown option or a missing value must not replace the committed record.
   const { values } = parseArgs({ options: { out: { type: "string" } } });
   const results = await record();
