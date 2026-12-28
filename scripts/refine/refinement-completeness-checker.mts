@@ -1,12 +1,13 @@
 #!/usr/bin/env node
-import { formatCliError } from "../_core-helpers.mts";
 import { detectAcDodMatrix, hasNonGoalsContent } from "@dev-loops/core/loop/issue-refinement-artifact";
 import {
+  CHECKER_SHELL,
   DEFAULT_USAGE_SUFFIX,
   loadTreeFromInput,
-  runChecker,
+  parseCheckerCliArgs,
   isDirectCliRun,
 } from "./_refine-helpers.mts";
+import { runCommandCli } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
   refinement-completeness-checker.mjs --input <path> [--json]
@@ -66,13 +67,15 @@ export function runRefinementCompletenessChecker(tree) {
   };
 }
 
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout } = {}) {
-  return runChecker(argv, { usage: USAGE, name: "refinement-completeness-checker", load: loadTreeFromInput, check: runRefinementCompletenessChecker, stdout });
+const SHELL = {
+  ...CHECKER_SHELL,
+  usage: `${USAGE}\n`,
+  parse: (argv) => parseCheckerCliArgs(argv, USAGE, "refinement-completeness-checker"),
+  operate: async (options) => runRefinementCompletenessChecker(await loadTreeFromInput(options.input)),
+};
+
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

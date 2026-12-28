@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 import { readFile } from "node:fs/promises";
 
-import { formatCliError } from "../_core-helpers.mts";
 import {
+  CHECKER_SHELL,
   DEFAULT_USAGE_SUFFIX,
   checkBaseSections,
-  runChecker,
+  parseCheckerCliArgs,
   isDirectCliRun,
 } from "./_refine-helpers.mts";
+import { runCommandCli } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
   validate-plan-file.mjs --input <path> [--json]
@@ -38,13 +39,15 @@ export function validatePlanFile(markdownText) {
   return checkBaseSections(markdownText, "validate-plan-file", SECTION_CODES);
 }
 
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout } = {}) {
-  return runChecker(argv, { usage: USAGE, name: "validate-plan-file", load: (file) => readFile(file, "utf8"), check: validatePlanFile, stdout });
+const SHELL = {
+  ...CHECKER_SHELL,
+  usage: `${USAGE}\n`,
+  parse: (argv) => parseCheckerCliArgs(argv, USAGE, "validate-plan-file"),
+  operate: async (options) => validatePlanFile(await readFile(options.input, "utf8")),
+};
+
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

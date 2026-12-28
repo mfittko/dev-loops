@@ -33,11 +33,12 @@ async function refusal(doc, mutate) {
   const dir = await makeRunDir(doc);
   try {
     if (mutate) await mutate(dir);
-    let refused;
-    await assert.rejects(runDecisionPage(["--run-dir", dir]), (error) => {
-      refused = { error: error.message, recovery: error.recovery };
-      return true;
-    });
+    let line = "";
+    const exitCode = process.exitCode;
+    await runDecisionPage(["--run-dir", dir], { stderr: { write: (chunk) => { line += chunk; } } });
+    assert.equal(process.exitCode, 1);
+    process.exitCode = exitCode ?? 0;
+    const refused = JSON.parse(line);
     assert.ok(refused.recovery, "refusal names its recovery");
     return refused;
   } finally {

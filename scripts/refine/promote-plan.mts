@@ -3,13 +3,12 @@ import { readFile, writeFile } from "node:fs/promises";
 import { realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
 
-import { buildParseError, formatCliError } from "../_core-helpers.mts";
-import { requireTokenValue, runChild } from "../_cli-primitives.mts";
+import { buildParseError } from "../_core-helpers.mts";
+import { parseCommandArgs, runChild } from "../_cli-primitives.mts";
 import { validatePlanFile } from "./validate-plan-file.mts";
 import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mjs";
-import { emit, extractSection, isDirectCliRun } from "./_refine-helpers.mts";
+import { ACTION_SHELL, REFINE_OPTIONS, extractSection, isDirectCliRun } from "./_refine-helpers.mts";
 import { PLAN_FILE_REFINEMENT_SECTIONS } from "@dev-loops/core/loop/plan-file-intake-contract";
 import { SIZE_ESTIMATE_HEADING } from "@dev-loops/core/loop/plan-file-refine-contract";
 import { loadDevLoopConfig, resolveBaseBranch } from "@dev-loops/core/config";
@@ -20,9 +19,7 @@ import {
   writeLinkedPrNumber,
   PLAN_FILE_PROMOTE_ACTION,
 } from "@dev-loops/core/loop/plan-file-promote-contract";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, matchJqOutputToken } from "../lib/jq-output.mts";
-
-const CREATE_PR_PATH = fileURLToPath(new URL("../github/create-pr.mjs", import.meta.url));
+import { JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
   promote-plan.mjs --plan-file <path> [--base <branch>] [--branch <name>] [--json]
@@ -57,56 +54,16 @@ Exit codes:
   1  Argument error, or fail-closed (plan not ready / git / PR-create failure); no issue ever created
   2  Invalid --jq filter`.trim();
 
-const parseError = buildParseError(USAGE);
+const OPTIONS = { ...REFINE_OPTIONS, "plan-file": { type: "string" }, base: { type: "string" }, branch: { type: "string" } };
 
 export function parsePromotePlanCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      "plan-file": { type: "string" },
-      base: { type: "string" },
-      branch: { type: "string" },
-      json: { type: "boolean" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  // base stays undefined (not a literal "main") when --base is omitted: runCli
-  // resolves the real default via resolveBaseBranch once repoRoot is known, so
-  // a configured workflow.baseBranch or a non-main auto-detected default both
-  // land correctly instead of a hardcoded "main" guess.
-  const options = { help: false, planFile: undefined, base: undefined, branch: undefined, json: false };
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") continue;
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "plan-file") {
-      options.planFile = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (token.name === "base") {
-      options.base = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (token.name === "branch") {
-      options.branch = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (token.name === "json") {
-      options.json = true;
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+  const parseError = buildParseError(USAGE);
+  // base stays undefined (not a literal "main") when --base is omitted: the
+  // operation resolves the real default via resolveBaseBranch once repoRoot is
+  // known, so a configured workflow.baseBranch or a non-main auto-detected
+  // default both land correctly instead of a hardcoded "main" guess.
+  const options = parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null });
+  if (options.help) return options;
   if (typeof options.planFile !== "string" || options.planFile.trim().length === 0) {
     throw parseError("promote-plan requires --plan-file <path>");
   }
@@ -140,19 +97,9 @@ function parsePrNumberFromGhOutput(text) {
   return match ? Number.parseInt(match[1], 10) : null;
 }
 
-export async function runCli(argv = process.argv.slice(2), {
-  stdout = process.stdout,
-  runChildFn = runChild,
-  env: callerEnv = process.env,
-} = {}) {
+async function operate(options, { runChildFn = runChild, env: callerEnv }) {
   // Every git and create-pr child acts on the checkout of cwd, never on an inherited repository.
   const env = gitEnvNoDirOverrides(callerEnv);
-  const options = parsePromotePlanCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return { ok: true, help: true };
-  }
-
   const planPath = path.resolve(options.planFile);
   const markdownText = await readFile(planPath, "utf8");
 
@@ -171,25 +118,17 @@ export async function runCli(argv = process.argv.slice(2), {
 
   if (!decision.ok) {
     // Fail closed: no git, no gh, no issue — surface the reason and stop.
-    const summary = { ok: false, reason: decision.reason, planFileIntakeState: decision.planFileIntakeState ?? null };
-    emit(stdout, options, summary, [`promote-plan: FAIL (${decision.reason})`]);
-    return summary;
+    return { ok: false, reason: decision.reason, planFileIntakeState: decision.planFileIntakeState ?? null };
   }
 
   // Idempotent no-op: plan already linked to a PR. Open nothing, report it.
   if (decision.action === PLAN_FILE_PROMOTE_ACTION.ALREADY_PROMOTED) {
-    const summary = {
+    return {
       ok: true,
       action: PLAN_FILE_PROMOTE_ACTION.ALREADY_PROMOTED,
       planFile: planPath,
       prNumber: decision.existingPrNumber,
     };
-    emit(stdout, options, summary, [
-      "promote-plan: PASS (already promoted)",
-      `  plan: ${planPath}`,
-      `  pr: #${decision.existingPrNumber} (existing; opened nothing)`,
-    ]);
-    return summary;
   }
 
   // --- Promote path: commit the plan doc, open exactly one draft PR. ---
@@ -229,11 +168,7 @@ export async function runCli(argv = process.argv.slice(2), {
     ? options.branch.trim()
     : defaultBranchName(planPath);
 
-  const fail = (reason, detail) => {
-    const summary = { ok: false, reason, detail: detail ?? null, planFile: planPath };
-    emit(stdout, options, summary, [`promote-plan: FAIL (${reason})${detail ? `: ${detail}` : ""}`]);
-    return summary;
-  };
+  const fail = (reason, detail) => ({ ok: false, reason, detail: detail ?? null, planFile: planPath });
 
   // Non-destructive branch selection: reuse an existing branch (never `-B`,
   // which resets the ref and would discard unrelated commits on a same-named
@@ -294,7 +229,7 @@ export async function runCli(argv = process.argv.slice(2), {
   const prCreate = await runChildFn(
     process.execPath,
     [
-      CREATE_PR_PATH,
+      fileURLToPath(new URL("../github/create-pr.mjs", import.meta.url)),
       "--base", effectiveBase,
       "--head", branch,
       "--title", `Promote plan: ${planDocRelPath}`,
@@ -309,7 +244,7 @@ export async function runCli(argv = process.argv.slice(2), {
     // operator that a plain re-run recovers, since the commit step is
     // idempotent (skips when nothing is staged) and the push is idempotent too.
     const detail = prCreate.stderr.trim() || prCreate.stdout.trim();
-    const summary = {
+    return {
       ok: false,
       reason: "pr_create_failed",
       detail: detail || null,
@@ -317,11 +252,6 @@ export async function runCli(argv = process.argv.slice(2), {
       branch,
       recovery: `gh pr create failed, so no PR was opened, but the plan is committed and branch ${branch} is pushed. Re-run promote-plan to recover: the commit step is idempotent (skips when nothing is staged) and the push is idempotent, so a clean re-run will retry opening the PR.`,
     };
-    emit(stdout, options, summary, [
-      `promote-plan: FAIL (pr_create_failed)${detail ? `: ${detail}` : ""}`,
-      `  branch: ${branch} (committed and pushed; no PR opened — re-run promote-plan to recover, it is idempotent and will retry opening the PR)`,
-    ]);
-    return summary;
   }
   const prNumber = parsePrNumberFromGhOutput(prCreate.stdout);
   if (!Number.isInteger(prNumber) || prNumber <= 0) {
@@ -329,7 +259,7 @@ export async function runCli(argv = process.argv.slice(2), {
     // post-mutation failure, not a clean fail-closed. Surface a recovery hint
     // (the PR number could not be parsed from gh's output) referencing the head
     // branch so the operator can find the open PR and link it manually.
-    const summary = {
+    return {
       ok: false,
       reason: "pr_number_unparseable",
       detail: prCreate.stdout.trim() || null,
@@ -337,11 +267,6 @@ export async function runCli(argv = process.argv.slice(2), {
       branch,
       recovery: `A draft PR was opened on branch ${branch} but its number could not be parsed from gh output. Run: gh pr list --head "${branch}" --json number,url. Then add "prNumber: <n>" to the front-matter of ${planDocRelPath}. Then run: git add -- "${planDocRelPath}" && git commit -m "docs(plan): link to PR #<n>" && git push origin ${branch}.`,
     };
-    emit(stdout, options, summary, [
-      `promote-plan: FAIL (pr_number_unparseable)`,
-      `  branch: ${branch} (a draft PR is open; its number could not be parsed — recover via 'gh pr list --head "${branch}"')`,
-    ]);
-    return summary;
   }
 
   // Write the PR number back into the plan's front-matter (the plan->PR link),
@@ -351,22 +276,15 @@ export async function runCli(argv = process.argv.slice(2), {
   // hint instead of reporting success — otherwise the uncommitted link leaves a
   // partial state that defeats idempotency (a re-run sees no prNumber, re-enters
   // promote, and gh rejects the already-open head).
-  const failAfterPrOpen = (reason, detail, recovery) => {
-    const summary = {
-      ok: false,
-      reason,
-      detail: detail ?? null,
-      planFile: planPath,
-      branch,
-      prNumber,
-      recovery,
-    };
-    emit(stdout, options, summary, [
-      `promote-plan: FAIL (${reason})${detail ? `: ${detail}` : ""}`,
-      `  pr: #${prNumber} (open; plan->PR link not recorded — recover manually)`,
-    ]);
-    return summary;
-  };
+  const failAfterPrOpen = (reason, detail, recovery) => ({
+    ok: false,
+    reason,
+    detail: detail ?? null,
+    planFile: planPath,
+    branch,
+    prNumber,
+    recovery,
+  });
   const linkCommitRecovery = `PR #${prNumber} is open but the plan->PR link commit failed. ${planDocRelPath} now carries prNumber: ${prNumber} in its front-matter; record the link with: git add -- "${planDocRelPath}" && git commit -m "docs(plan): link to PR #${prNumber}" && git push origin ${branch}.`;
   const linkedMarkdown = writeLinkedPrNumber(markdownText, prNumber);
   await writeFile(planPath, linkedMarkdown, "utf8");
@@ -391,7 +309,7 @@ export async function runCli(argv = process.argv.slice(2), {
     );
   }
 
-  const summary = {
+  return {
     ok: true,
     action: PLAN_FILE_PROMOTE_ACTION.PROMOTE,
     planFile: planPath,
@@ -399,18 +317,35 @@ export async function runCli(argv = process.argv.slice(2), {
     branch,
     prNumber,
   };
-  emit(stdout, options, summary, [
-    "promote-plan: PASS",
-    `  plan: ${planPath}`,
-    `  branch: ${branch}`,
-    `  pr: #${prNumber} (draft; no issue created)`,
-  ]);
-  return summary;
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
+/** The text lines of a result; `branch` and `prNumber` follow from the refusal that returned it. */
+function textLines(result) {
+  const { reason, detail, branch, prNumber, planFile, action } = result;
+  if (result.ok) {
+    return action === PLAN_FILE_PROMOTE_ACTION.ALREADY_PROMOTED
+      ? ["promote-plan: PASS (already promoted)", `  plan: ${planFile}`, `  pr: #${prNumber} (existing; opened nothing)`]
+      : ["promote-plan: PASS", `  plan: ${planFile}`, `  branch: ${branch}`, `  pr: #${prNumber} (draft; no issue created)`];
+  }
+  if (reason === "pr_number_unparseable") {
+    return [`promote-plan: FAIL (${reason})`, `  branch: ${branch} (a draft PR is open; its number could not be parsed — recover via 'gh pr list --head "${branch}"')`];
+  }
+  const lines = [`promote-plan: FAIL (${reason})${detail ? `: ${detail}` : ""}`];
+  if (reason === "pr_create_failed") lines.push(`  branch: ${branch} (committed and pushed; no PR opened — re-run promote-plan to recover, it is idempotent and will retry opening the PR)`);
+  if (prNumber) lines.push(`  pr: #${prNumber} (open; plan->PR link not recorded — recover manually)`);
+  return lines;
 }
+
+const SHELL = {
+  ...ACTION_SHELL,
+  usage: `${USAGE}\n`,
+  parse: parsePromotePlanCliArgs,
+  operate,
+  render: (result, options) => (options.json ? undefined : `${textLines(result).join("\n")}\n`),
+};
+
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
+}
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

@@ -1,15 +1,14 @@
 #!/usr/bin/env node
-import { buildParseError, formatCliError } from "../_core-helpers.mts";
-import { parseArgs } from "node:util";
-import { parsePositiveInteger, requireTokenValue } from "../_cli-primitives.mts";
+import { buildParseError } from "../_core-helpers.mts";
+import { parseCommandArgs, parsePositiveInteger } from "../_cli-primitives.mts";
 import { detectRepoSlug, parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 
-import { isDirectCliRun, loadTreeFromInput, loadTreeOnline } from "./_refine-helpers.mts";
+import { ACTION_SHELL, REFINE_OPTIONS, isDirectCliRun, loadTreeFromInput, loadTreeOnline } from "./_refine-helpers.mts";
 import { runProseLinkageDetector } from "./prose-linkage-detector.mts";
 import { runScopeBoundaryCrossChecker } from "./scope-boundary-cross-checker.mts";
 import { runRefinementCompletenessChecker } from "./refinement-completeness-checker.mts";
 import { runTreeIntegrityValidator } from "./tree-integrity-validator.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
   dev-loops refine verify --issue <number> [--repo <owner/name>] [--json]
@@ -32,61 +31,13 @@ Optional:
 ${JQ_OUTPUT_USAGE}
 (--jq/--silent only apply together with --json; the default text output is unaffected.)`.trim();
 
-const parseError = buildParseError(USAGE);
+const OPTIONS = { ...REFINE_OPTIONS, issue: { type: "string" }, repo: { type: "string" }, input: { type: "string" } };
 
 export function parseRefineVerifyCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      issue: { type: "string" },
-      repo: { type: "string" },
-      input: { type: "string" },
-      json: { type: "boolean" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  const options = {
-    help: false,
-    issue: undefined,
-    repo: undefined,
-    input: undefined,
-    json: false,
-  };
-
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "issue") {
-      options.issue = parsePositiveInteger(requireTokenValue(token, parseError), "Issue number", parseError);
-      continue;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (token.name === "input") {
-      options.input = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (token.name === "json") {
-      options.json = true;
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+  const parseError = buildParseError(USAGE);
+  const options = parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null });
+  if (options.help) return options;
+  if (options.issue !== undefined) options.issue = parsePositiveInteger(options.issue, "Issue number", parseError);
 
   const hasIssueMode = options.issue !== undefined;
   const hasInputMode = typeof options.input === "string";
@@ -122,16 +73,17 @@ function runAllCheckers(tree) {
   };
 }
 
-function writeHumanOutput(result, tree, { stdout = process.stdout }) {
+function renderHumanOutput(result, options) {
+  if (options.json) return undefined;
   const lines = [
     `refine verify: ${result.ok ? "PASS" : "FAIL"}`,
-    `mode: ${tree.mode}`,
-    `root issue: #${tree.rootIssueNumber}`,
+    `mode: ${result.mode}`,
+    `root issue: #${result.rootIssue}`,
   ];
-  if (tree.repo) {
-    lines.push(`repo: ${tree.repo}`);
+  if (result.repo) {
+    lines.push(`repo: ${result.repo}`);
   }
-  for (const check of result.checks) {
+  for (const check of result.checkers) {
     lines.push(`${check.checker}: ${check.ok ? "PASS" : "FAIL"}`);
     for (const error of check.errors) {
       const issuePart = Number.isInteger(error.issue) ? ` (#${error.issue})` : "";
@@ -141,19 +93,11 @@ function writeHumanOutput(result, tree, { stdout = process.stdout }) {
   if (result.errors.length === 0) {
     lines.push("No checker errors.");
   }
-  stdout.write(`${lines.join("\n")}\n`);
+  return `${lines.join("\n")}\n`;
 }
 
-export async function runCli(
-  argv = process.argv.slice(2),
-  { stdout = process.stdout, cwd = process.cwd(), ghCommand = "gh", env = process.env } = {},
-) {
-  const options = parseRefineVerifyCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return { ok: true, help: true };
-  }
-
+async function operate(options, { cwd = process.cwd(), ghCommand, env }) {
+  const parseError = buildParseError(USAGE);
   let resolvedRepo = options.repo;
   if (options.issue !== undefined && typeof resolvedRepo !== "string") {
     try {
@@ -173,7 +117,7 @@ export async function runCli(
 
   const result = runAllCheckers(tree);
 
-  const payload = {
+  return {
     ok: result.ok,
     mode: tree.mode,
     repo: tree.repo,
@@ -181,21 +125,18 @@ export async function runCli(
     checkers: result.checks,
     errors: result.errors,
   };
-
-  if (options.json) {
-    process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, fields: options.fields, stdout });
-  } else {
-    writeHumanOutput(result, tree, { stdout });
-    if (!result.ok) {
-      process.exitCode = 1;
-    }
-  }
-  return payload;
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
+const SHELL = {
+  ...ACTION_SHELL,
+  usage: `${USAGE}\n`,
+  parse: parseRefineVerifyCliArgs,
+  operate,
+  render: renderHumanOutput,
+};
+
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

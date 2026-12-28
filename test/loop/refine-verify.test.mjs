@@ -30,7 +30,12 @@ for (const [name, checkerCli] of [
   ["validate-spike-file", spikeFileCli],
 ]) {
   test(`${name} runCli without --input names the checker`, async () => {
-    await assert.rejects(checkerCli([]), (error) => error.message.includes(`${name} requires --input <path>`));
+    let line = "";
+    const exitCode = process.exitCode;
+    await checkerCli([], { stderr: { write: (chunk) => { line += chunk; } } });
+    assert.equal(process.exitCode, 1);
+    process.exitCode = exitCode ?? 0;
+    assert.ok(line.includes(`${name} requires --input <path>`), line);
   });
 }
 

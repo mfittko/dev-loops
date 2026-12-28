@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 import { readFile } from "node:fs/promises";
 
-import { formatCliError } from "../_core-helpers.mts";
 import {
+  CHECKER_SHELL,
   DEFAULT_USAGE_SUFFIX,
   checkBaseSections,
-  runChecker,
+  parseCheckerCliArgs,
   isDirectCliRun,
 } from "./_refine-helpers.mts";
+import { runCommandCli } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
   validate-spike-file.mjs --input <path> [--json]
@@ -34,13 +35,14 @@ export const SPIKE_FILE_BASE_SECTIONS = Object.keys(SECTION_CODES);
  * base-vs-refinement-section split.)
  */
 export const SPIKE_FILE_EXIT_MARKER_SECTION = "Recommendation";
-export const SPIKE_FILE_EXPLORATION_SECTIONS = SPIKE_FILE_BASE_SECTIONS.filter(
-  (h) => h !== SPIKE_FILE_EXIT_MARKER_SECTION,
-);
+// Literals: a command may not call code at the top level.
+export const SPIKE_FILE_EXPLORATION_SECTIONS = ["Question", "Approach", "Findings"];
 
-const EXPLORATION_SECTION_CODES = Object.fromEntries(
-  SPIKE_FILE_EXPLORATION_SECTIONS.map((h) => [h, SECTION_CODES[h]]),
-);
+const EXPLORATION_SECTION_CODES = {
+  Question: SECTION_CODES.Question,
+  Approach: SECTION_CODES.Approach,
+  Findings: SECTION_CODES.Findings,
+};
 
 /**
  * Pure validator. Reports whether a spike artifact carries every base authoring
@@ -66,13 +68,15 @@ export function validateSpikeExplorationSections(markdownText) {
   return checkBaseSections(markdownText, "validate-spike-file", EXPLORATION_SECTION_CODES);
 }
 
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout } = {}) {
-  return runChecker(argv, { usage: USAGE, name: "validate-spike-file", load: (file) => readFile(file, "utf8"), check: validateSpikeFile, stdout });
+const SHELL = {
+  ...CHECKER_SHELL,
+  usage: `${USAGE}\n`,
+  parse: (argv) => parseCheckerCliArgs(argv, USAGE, "validate-spike-file"),
+  operate: async (options) => validateSpikeFile(await readFile(options.input, "utf8")),
+};
+
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

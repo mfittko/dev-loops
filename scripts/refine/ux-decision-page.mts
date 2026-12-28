@@ -1,12 +1,11 @@
 #!/usr/bin/env node
 import { lstat, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { parseArgs } from "node:util";
 
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { requireTokenValue } from "../_cli-primitives.mts";
+import { parseCommandArgs } from "../_cli-primitives.mts";
 import { escapeHtml } from "../loop/inspect-run-viewer/shared.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
   dev-loops refine decision-page --run-dir <dir>
@@ -21,8 +20,6 @@ Optional:
   --help           Show this help
 
 ${JQ_OUTPUT_USAGE}`.trim();
-
-const parseError = buildParseError(USAGE);
 
 const MAX_OPTIONS = 3;
 const FRAME_SIZES = { phone: [390, 844], desktop: [1280, 800] };
@@ -167,35 +164,13 @@ export async function renderDecisionPage(runDir) {
 }
 
 export function parseDecisionPageCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: { help: { type: "boolean", short: "h" }, "run-dir": { type: "string" }, ...JQ_OUTPUT_PARSE_OPTIONS },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  const options = { help: false, runDir: undefined };
-  for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
-    if (token.kind !== "option") continue;
-    if (token.name === "help") return { ...options, help: true };
-    if (token.name === "run-dir") {
-      options.runDir = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
-  if (!options.runDir) throw parseError("--run-dir <dir> is required");
+  const parseError = buildParseError(USAGE);
+  const options = parseCommandArgs(argv, { ...COMMAND_OPTIONS, "run-dir": { type: "string" } }, parseError, { positionalLabel: null });
+  if (!options.help && !options.runDir) throw parseError("--run-dir <dir> is required");
   return options;
 }
 
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout } = {}) {
-  const options = parseDecisionPageCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return { ok: true, help: true };
-  }
+async function operate(options) {
   const html = await renderDecisionPage(options.runDir);
   const output = path.resolve(options.runDir, "decision.html");
   const recovery = "remove or fix decision.html in the run directory, then rerun refine decision-page --run-dir <dir>";
@@ -206,14 +181,19 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   } catch (error) {
     throw error.recovery ? error : refuse(`cannot write decision.html in ${options.runDir}: ${error.code ?? error.message}`, recovery);
   }
-  const payload = { ok: true, output };
-  process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, fields: options.fields, stdout });
-  return payload;
+  return { ok: true, output };
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: parseDecisionPageCliArgs,
+  operate,
+  formatError: formatCliError,
+  strictPaths: false,
+};
+
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

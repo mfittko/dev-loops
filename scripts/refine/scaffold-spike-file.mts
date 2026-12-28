@@ -14,7 +14,8 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, matchJqOutputToken, runCommandCli } from "../lib/jq-output.mts";
 import { SPIKE_FILE_EXPLORATION_SECTIONS } from "./validate-spike-file.mts";
 
 // Placeholder bodies the operator fills in during the spike. Non-empty so the
@@ -117,7 +118,7 @@ function parseCliArgs(argv) {
         break;
       default: {
         if (matchJqOutputToken(token, args, (t) => requireValue(t, "--jq requires a filter"))) break;
-        throw parseError(`Unknown flag: ${token.rawName}`);
+        throw unknownArgumentError(token.rawName, parseError, { help: true });
       }
     }
   }
@@ -151,31 +152,17 @@ export async function main(args, { writeFileImpl = writeFile, mkdirImpl = mkdir 
   return { ok: true, path: outPath, question: String(args.question).trim() };
 }
 
-async function runCli(argv, { stdout = process.stdout, stderr = process.stderr } = {}) {
-  let args;
-  try {
-    args = parseCliArgs(argv);
-  } catch (err) {
-    stderr.write(`${formatCliError(err)}\n`);
-    process.exitCode = 1;
-    return;
-  }
-  if (args.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
-  try {
-    const result = await main(args);
-    process.exitCode = emitResult(result, { jq: args.jq, silent: args.silent, fields: args.fields, stdout, stderr });
-  } catch (err) {
-    stderr.write(`${formatCliError(err)}\n`);
-    process.exitCode = err.code === "INVALID_ARGS" ? 1 : 2;
-  }
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: parseCliArgs,
+  operate: (args) => main(args),
+  formatError: formatCliError,
+  errorExit: (error) => (error.code === "INVALID_ARGS" ? 1 : 2),
+  strictPaths: false,
+};
+
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli(process.argv.slice(2)).catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 2;
-  });
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

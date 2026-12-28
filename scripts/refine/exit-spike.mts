@@ -1,11 +1,10 @@
 #!/usr/bin/env node
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { parseArgs } from "node:util";
 
-import { buildParseError, formatCliError } from "../_core-helpers.mts";
-import { requireTokenValue } from "../_cli-primitives.mts";
-import { emit, extractSection, isDirectCliRun } from "./_refine-helpers.mts";
+import { buildParseError } from "../_core-helpers.mts";
+import { parseCommandArgs } from "../_cli-primitives.mts";
+import { ACTION_SHELL, REFINE_OPTIONS, extractSection, isDirectCliRun } from "./_refine-helpers.mts";
 import {
   validateSpikeExplorationSections,
   SPIKE_FILE_EXIT_MARKER_SECTION,
@@ -16,7 +15,7 @@ import {
   buildGraduatedPlanBody,
   SPIKE_EXIT_DISPOSITION,
 } from "@dev-loops/core/loop/spike-exit-contract";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, matchJqOutputToken } from "../lib/jq-output.mts";
+import { JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
   exit-spike.mjs --spike-file <path> --disposition <discard|graduate> [--plan-file <path>] [--json]
@@ -50,52 +49,12 @@ Exit codes:
   1  Argument error, or fail-closed (not ready / unknown disposition)
   2  Invalid --jq filter`.trim();
 
-const parseError = buildParseError(USAGE);
+const OPTIONS = { ...REFINE_OPTIONS, "spike-file": { type: "string" }, disposition: { type: "string" }, "plan-file": { type: "string" } };
 
 export function parseExitSpikeCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      "spike-file": { type: "string" },
-      disposition: { type: "string" },
-      "plan-file": { type: "string" },
-      json: { type: "boolean" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  const options = { help: false, spikeFile: undefined, disposition: undefined, planFile: undefined, json: false };
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") continue;
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "spike-file") {
-      options.spikeFile = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (token.name === "disposition") {
-      options.disposition = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (token.name === "plan-file") {
-      options.planFile = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (token.name === "json") {
-      options.json = true;
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+  const parseError = buildParseError(USAGE);
+  const options = parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null });
+  if (options.help) return options;
   if (typeof options.spikeFile !== "string" || options.spikeFile.trim().length === 0) {
     throw parseError("exit-spike requires --spike-file <path>");
   }
@@ -111,13 +70,7 @@ export function parseExitSpikeCliArgs(argv) {
   return options;
 }
 
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout } = {}) {
-  const options = parseExitSpikeCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return { ok: true, help: true };
-  }
-
+async function operate(options) {
   const spikePath = path.resolve(options.spikeFile);
   const markdownText = await readFile(spikePath, "utf8");
 
@@ -134,20 +87,12 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
 
   if (!decision.ok) {
     // Fail closed: no tracker artifact, no plan file — surface the reason.
-    const summary = { ok: false, reason: decision.reason, spikeIntakeState: decision.spikeIntakeState ?? spikeIntakeState };
-    emit(stdout, options, summary, [`exit-spike: FAIL (${decision.reason})`]);
-    return summary;
+    return { ok: false, reason: decision.reason, spikeIntakeState: decision.spikeIntakeState ?? spikeIntakeState };
   }
 
   // DISCARD: zero artifacts. The findings doc on disk is the whole record.
   if (decision.action === SPIKE_EXIT_DISPOSITION.DISCARD) {
-    const summary = { ok: true, action: SPIKE_EXIT_DISPOSITION.DISCARD, spikeFile: spikePath };
-    emit(stdout, options, summary, [
-      "exit-spike: PASS (discard)",
-      `  spike: ${spikePath}`,
-      "  no tracker artifact created (findings doc is the record)",
-    ]);
-    return summary;
+    return { ok: true, action: SPIKE_EXIT_DISPOSITION.DISCARD, spikeFile: spikePath };
   }
 
   // GRADUATE: build a base-valid plan body from the spike sections and write it.
@@ -163,23 +108,33 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   await mkdir(path.dirname(planPath), { recursive: true });
   await writeFile(planPath, planBody, "utf8");
 
-  const summary = {
+  return {
     ok: true,
     action: SPIKE_EXIT_DISPOSITION.GRADUATE,
     spikeFile: spikePath,
     planFile: planPath,
   };
-  emit(stdout, options, summary, [
-    "exit-spike: PASS (graduate)",
-    `  spike: ${spikePath}`,
-    `  plan:  ${planPath} (local-first; promote with scripts/refine/promote-plan.mjs)`,
-  ]);
-  return summary;
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
+function renderText(result, options) {
+  if (options.json) return undefined;
+  if (!result.ok) return `exit-spike: FAIL (${result.reason})\n`;
+  const lines = result.action === SPIKE_EXIT_DISPOSITION.DISCARD
+    ? ["exit-spike: PASS (discard)", `  spike: ${result.spikeFile}`, "  no tracker artifact created (findings doc is the record)"]
+    : ["exit-spike: PASS (graduate)", `  spike: ${result.spikeFile}`, `  plan:  ${result.planFile} (local-first; promote with scripts/refine/promote-plan.mjs)`];
+  return `${lines.join("\n")}\n`;
 }
+
+const SHELL = {
+  ...ACTION_SHELL,
+  usage: `${USAGE}\n`,
+  parse: parseExitSpikeCliArgs,
+  operate,
+  render: renderText,
+};
+
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
+}
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

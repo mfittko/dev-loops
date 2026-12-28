@@ -17,7 +17,6 @@
  "loop/validate-coordinator-handback.mjs", "loop/validate-pr-body-spec.mjs", "loop/validation-record.mjs", "loop/verify-worker-handback.mjs", "loop/visual-grill-capture.mjs", "loop/wait-for-gate-units.mjs", "loop/wait-until.mjs", "loop/watch-initial-copilot-pr.mjs",
  "pages/build-site.mjs", "pages/render-article.mjs",
  "projects/add-queue-item.mjs", "projects/move-queue-item.mjs",
- "refine/exit-spike.mjs", "refine/promote-plan.mjs", "refine/prose-linkage-detector.mjs", "refine/refine-plan-file.mjs", "refine/refinement-completeness-checker.mjs", "refine/scaffold-spike-file.mjs", "refine/scope-boundary-cross-checker.mjs", "refine/tree-integrity-validator.mjs", "refine/ux-decision-page.mjs", "refine/validate-plan-file.mjs", "refine/validate-spike-file.mjs", "refine/verify.mjs",
  "release/assert-core-dependency-version.mjs", "release/assert-gh-wire-release.mjs", "release/bump-version.mjs", "release/extract-changelog-section.mjs", "release/resolve-npm-dist-tag.mjs", "release/verify-release-approval.mjs",
  "rename-to-ts.mjs", "repo-wiki.mjs", "security/scan-staged-diff.mjs"
 ]

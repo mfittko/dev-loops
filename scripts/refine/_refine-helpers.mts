@@ -1,13 +1,12 @@
 #!/usr/bin/env node
 import { readFile } from "node:fs/promises";
 
-import { buildParseError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
-import { parseArgs } from "node:util";
-import { parsePositiveInteger, requireTokenValue } from "../_cli-primitives.mts";
+import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
+import { parseCommandArgs, parsePositiveInteger } from "../_cli-primitives.mts";
 import { detectRepoSlug, parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { ghJson } from "@dev-loops/core/github/gh";
 import { extractSection } from "@dev-loops/core/loop/markdown-sections";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE } from "../lib/jq-output.mts";
 
 // Only "Child of #" is line-anchored, because it misfires on ordinary prose; other casings match only as a standalone ref line. The other labels state parentage anywhere on a line.
 // The prefix allows blockquote, heading, bullet (with task box), numbered item and table cell markers.
@@ -44,44 +43,13 @@ ${JQ_OUTPUT_USAGE}
 payload, never the exit code — a parsed --json run always exits 0 unless
 --jq/--silent explicitly turns the verdict into the exit code.)`.trim();
 
+/** The options every refine command has. */
+export const REFINE_OPTIONS = { ...COMMAND_OPTIONS, json: { type: "boolean", inline: "ignore" } };
+
 export function parseCheckerCliArgs(argv, usage, checkerName) {
   const parseError = buildParseError(usage);
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      input: { type: "string" },
-      json: { type: "boolean" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  const options = { help: false, input: undefined, json: false };
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "input") {
-      options.input = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (token.name === "json") {
-      options.json = true;
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
-  if (typeof options.input !== "string" || options.input.trim().length === 0) {
+  const options = parseCommandArgs(argv, { ...REFINE_OPTIONS, input: { type: "string" } }, parseError, { positionalLabel: null });
+  if (!options.help && !options.input?.trim()) {
     throw parseError(`${checkerName} requires --input <path>`);
   }
   return options;
@@ -265,15 +233,9 @@ export function normalizeScopeToken(value) {
     .replace(/\s+/gu, " ");
 }
 
-// Returns the process exit code to use. Documented contract: the verdict lives
-// in the payload, not the exit code — a parsed --json run exits 0 even when
-// result.ok is false, unless --jq/--silent explicitly turns the verdict into
-// the exit code (predicate/--silent semantics from the shared jq-output contract).
-export function writeCheckerOutput(result, { stdout = process.stdout, stderr = process.stderr, json = false, jq, silent, fields }) {
-  if (json) {
-    return emitResult(result, { jq, silent, fields, stdout, stderr, ok: true });
-  }
-
+/** The human-readable text of a checker, or undefined for --json. */
+function renderCheckerText(result, options) {
+  if (options.json) return undefined;
   const status = result.ok ? "PASS" : "FAIL";
   const lines = [`${result.checker}: ${status}`];
   if (result.errors.length === 0) {
@@ -284,34 +246,26 @@ export function writeCheckerOutput(result, { stdout = process.stdout, stderr = p
       lines.push(`  - [${error.code}]${issuePart} ${error.message}`);
     }
   }
-  stdout.write(`${lines.join("\n")}\n`);
-  return 0;
-}
-
-/** The shared body of each standalone checker's `runCli`. */
-export async function runChecker(argv, { usage, name, load, check, stdout }) {
-  const options = parseCheckerCliArgs(argv, usage, name);
-  if (options.help) {
-    stdout.write(`${usage}\n`);
-    return { ok: true, help: true };
-  }
-  const result = check(await load(options.input));
-  process.exitCode = writeCheckerOutput(result, { stdout, json: options.json, jq: options.jq, silent: options.silent, fields: options.fields });
-  return result;
+  return `${lines.join("\n")}\n`;
 }
 
 /**
- * JSON or human-readable output of an action CLI. Sets process.exitCode from `summary.ok` (0/1), or the shared
- * --jq/--silent contract's exit code (0/1/2) when --json + --jq/--silent are in play.
+ * The shell values of a checker. The verdict is in the payload: a parsed run exits 0 even when
+ * result.ok is false, unless --json with --jq and --silent turns the verdict into the exit code.
  */
-export function emit(stdout, options, summary, humanLines) {
-  if (options.json) {
-    process.exitCode = emitResult(summary, { jq: options.jq, silent: options.silent, fields: options.fields, stdout });
-  } else {
-    stdout.write(`${humanLines.join("\n")}\n`);
-    process.exitCode = summary.ok ? 0 : 1;
-  }
-}
+export const CHECKER_SHELL = {
+  render: renderCheckerText,
+  exitCode: (_result, options, code) => (code !== 1 || (options.json && options.jq !== undefined && options.silent) ? code : 0),
+  formatError: formatCliError,
+  strictPaths: false,
+};
+
+/** The shell values of an action command: the text form exits 1 when the result is not ok. */
+export const ACTION_SHELL = {
+  exitCode: (result, options, code) => (options.json ? code : result.ok ? 0 : 1),
+  formatError: formatCliError,
+  strictPaths: false,
+};
 
 // Re-exported for checker scripts
 export { isDirectCliRun };
