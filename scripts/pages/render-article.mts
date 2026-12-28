@@ -323,7 +323,7 @@ async function main() {
       }
       if (existing !== rendered) {
         console.error(
-          `docs/articles/${html} is stale relative to ${md} — regenerate with \`node scripts/pages/render-article.mjs\``
+          `docs/articles/${html} is stale relative to ${md} — regenerate with \`node scripts/pages/render-article.mts\``
         );
         process.exit(1);
       }

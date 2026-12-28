@@ -311,7 +311,7 @@ function main(argv) {
       process.stderr.write(
         JSON.stringify({ ok: false, error: "generated .claude assets are out of date", drifted }, null, 2) + "\n",
       );
-      process.stderr.write("Run `node scripts/claude/generate-claude-assets.mjs` and commit the result.\n");
+      process.stderr.write("Run `node scripts/claude/generate-claude-assets.mts` and commit the result.\n");
       process.exit(1);
     }
     process.stdout.write(JSON.stringify({ ok: true, checked: assets.length }) + "\n");

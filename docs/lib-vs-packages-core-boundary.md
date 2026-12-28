@@ -28,7 +28,7 @@ A helper belongs in `packages/core/` when:
 
 Current exports live under `packages/core/src/`:
 - `analysis/`, `claude/`, `cli/`, `config/`, `github/`, `harness/`, `loop/`, `projects/`, `security/` and `tracker/`: one directory per area (`github/` holds the GitHub data helpers, `loop/` the loop state machines and deterministic logic)
-- `bash-exit-one.mjs`: a single top-level module
+- `bash-exit-one.mts`: a single top-level module
 
 ## lib/
 

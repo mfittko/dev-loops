@@ -26,12 +26,12 @@ One required method, mirroring the existing harness-adapter idiom
 (`packages/core/src/harness/`): `getIssue`.
 
 Implementation: `packages/core/src/tracker/`
-- `adapter.mjs` — `createTrackerAdapter(impl)` validates `getIssue` and freezes
+- `adapter.mts` — `createTrackerAdapter(impl)` validates `getIssue` and freezes
   the result.
-- `github-adapter.mjs` — `createGithubTrackerAdapter()`, the v1 built-in
+- `github-adapter.mts` — `createGithubTrackerAdapter()`, the v1 built-in
   reference implementation (a facade over the issue view read, through
   `packages/core/src/github/issue-ops.mts`).
-- `index.mjs` — `resolveTrackerAdapter(config, deps?)`, the provider registry.
+- `index.mts` — `resolveTrackerAdapter(config, deps?)`, the provider registry.
 
 Exported from `@dev-loops/core/tracker`.
 

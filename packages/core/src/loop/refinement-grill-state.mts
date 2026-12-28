@@ -9,7 +9,7 @@
  * orchestration inside a deterministic coordinator script (keeps
  * OPS-NO-INLINE-INTERPRETER clean).
  *
- * Mirrors the shape of `reviewer-loop-state.mjs` / `copilot-loop-state.mjs`:
+ * Mirrors the shape of `reviewer-loop-state.mts` / `copilot-loop-state.mts`:
  * a frozen STATE vocabulary, a frozen TRANSITIONS adjacency table, a
  * `normalize*Snapshot` canonicalizer, and a pure `interpret*State` that maps a
  * point-in-time snapshot to exactly one current state plus its legal exits.

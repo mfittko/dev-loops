@@ -201,7 +201,7 @@ test("the committed .claude tree is byte-reproducible from the canonical sources
   assert.deepEqual(
     drifted,
     [],
-    `Generated .claude assets drifted from sources. Run \`node scripts/claude/generate-claude-assets.mjs\` and commit:\n${JSON.stringify(drifted, null, 2)}`,
+    `Generated .claude assets drifted from sources. Run \`node scripts/claude/generate-claude-assets.mts\` and commit:\n${JSON.stringify(drifted, null, 2)}`,
   );
 });
 

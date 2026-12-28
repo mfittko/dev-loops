@@ -246,7 +246,7 @@ A fresh session can receive the contract and continue the bounded job. Malformed
 
 The card gives the worker instructions, which it can misunderstand. Runtime guards must enforce permission at protected actions.
 
-Source: `buildDevLoopHandoffEnvelope` and its validator in `packages/core/src/loop/handoff-envelope.mts`.
+Source: `buildDevLoopHandoffEnvelope` and its validator in `packages/core/src/loop/handoff-envelope.mjs`.
 
 ## 22. A loop can contain another loop — 1:30
 
@@ -268,7 +268,7 @@ The join is layered. First, coverage checks establish whether the required revie
 
 After required evidence is complete, the mandatory judge phase produces scope/relevance dispositions and the deterministic bridge derives the fixer's act list. The judge phase is mandatory even when consolidation returns clean. Only findings classified for action go to repair; other dispositions can defer or reject a finding. A repair creates a new revision; refreshed evidence and the required reviews/gates follow. If budget is exhausted, the workflow must stop or escalate.
 
-Sources: `packages/core/src/loop/gate-fanin.mts`, `checkFanoutAngleCoverage`, `checkResolvedAngleEvidence`, the sanctioned fan-in CLI, and the gate-review sub-loop contract. The diagram summarizes the intended composition. Reviewers can still make mistakes.
+Sources: `packages/core/src/loop/gate-fanin.mjs`, `checkFanoutAngleCoverage`, `checkResolvedAngleEvidence`, the sanctioned fan-in CLI, and the gate-review sub-loop contract. The diagram summarizes the intended composition. Reviewers can still make mistakes.
 
 
 ## 24. How this presentation was built — 1:45

@@ -55,7 +55,7 @@ Persistent async watch/fix loop, not handoff-only behavior: `watch â†’ detect â†
 
 > Under the Claude Code harness, the `dev-loops:dev-loop` coordinator runs this loop as one agent. The helper-owned wait tools (`dev-loops-run cli/index.mjs loop watch-cycle`, `gh run watch`, `dev-loops-run cli/index.mjs gate probe-copilot`) block and return. When `cycleDisposition` is `pending` and `terminal` is `false`, the coordinator runs the next watch cycle itself. The coordinator does not exit on the wait boundary for a parent re-dispatch; it drives the loop until a terminal state or the watch budget expires, and it also stops at each run-ending case under `COORDINATOR-ROUND-BOUNDARY-HANDBACK` (the end of a gate round and the end of a fix pass). A bounded fix may still go to the `fixer` agent (Step 6).
 
-Max watch timeout: **30 minutes** (from `policy-constants.mjs` COPILOT_REVIEW_WAIT_TIMEOUT_MS); expired budget + still `waiting_for_copilot_review` = hard stop. If the user explicitly asks for async handoff-only behavior, say that out loud and stop after the handoff boundary.
+Max watch timeout: **30 minutes** (from `policy-constants.mts` COPILOT_REVIEW_WAIT_TIMEOUT_MS); expired budget + still `waiting_for_copilot_review` = hard stop. If the user explicitly asks for async handoff-only behavior, say that out loud and stop after the handoff boundary.
 
 **4. Low-level helpers**
 ```sh

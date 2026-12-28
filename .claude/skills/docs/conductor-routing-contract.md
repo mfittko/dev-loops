@@ -5,8 +5,8 @@ Canonical owner for selecting the next loop family and its handoff envelope in a
 ## Overview
 
 This contract starts **after** the active run has been identified (scope/target resolved) and
-the copilot/reviewer inner-loop states have been detected (`copilot-loop-state.mjs`,
-`reviewer-loop-state.mjs`). It interprets them under the lifecycle semantics of
+the copilot/reviewer inner-loop states have been detected (`copilot-loop-state.mts`,
+`reviewer-loop-state.mts`). It interprets them under the lifecycle semantics of
 [PR Lifecycle Contract](./pr-lifecycle-contract.md) without redefining them.
 Ownership/idempotency classification is optional (see
 [Ownership availability note](#ownership-availability-note)).
@@ -25,7 +25,7 @@ This contract decides _which loop family_ gets control. It does **not** define:
 - Copilot request/re-request/watch helper semantics (#34)
 - PR-visible projection or closeout artifacts (#48)
 - inspection, viewer, or steering surfaces (#57/#58/#59)
-- family-local state machines (copilot-loop-state.mjs, reviewer-loop-state.mjs)
+- family-local state machines (copilot-loop-state.mts, reviewer-loop-state.mts)
 - backend discovery, remote polling, or transport coordination
 - a generic multi-family conductor beyond the current Copilot PR outer-loop family
 - board synchronization and queue-column state transitions for tracked items — the conductor's continuous board-sync obligation is owned by [QUEUE-BOARD-SYNC-CONTINUOUS](projects-queue-contract.md#conductor-board-synchronization-responsibility) in the projects queue contract <!-- rule-ref: QUEUE-BOARD-SYNC-CONTINUOUS -->
@@ -56,8 +56,8 @@ extra fields are ignored.
 | Field | Type | Description |
 |---|---|---|
 | `target` | `{ repo: string, pr: number }` | Explicit target identity — already resolved by the caller |
-| `copilotState` | `string` | Already-detected copilot loop lifecycle state (from `STATE` constants in `copilot-loop-state.mjs`) |
-| `reviewerState` | `string` | Already-detected reviewer loop lifecycle state (from `REVIEWER_STATE` constants in `reviewer-loop-state.mjs`) |
+| `copilotState` | `string` | Already-detected copilot loop lifecycle state (from `STATE` constants in `copilot-loop-state.mts`) |
+| `reviewerState` | `string` | Already-detected reviewer loop lifecycle state (from `REVIEWER_STATE` constants in `reviewer-loop-state.mts`) |
 
 ### Target normalization and malformed-target behavior
 
@@ -124,7 +124,7 @@ combination reconciles first per `ROUTING-FAIL-CLOSED-RECONCILE`
 
 ## Required transitions
 
-The outer-loop graph (`OUTER_STATE` / `OUTER_TRANSITIONS` in `conductor-routing.mjs`) is
+The outer-loop graph (`OUTER_STATE` / `OUTER_TRANSITIONS` in `conductor-routing.mts`) is
 stateless per cycle, so every non-terminal outcome can be followed by any of the 7 outcomes
 on the next cycle.
 

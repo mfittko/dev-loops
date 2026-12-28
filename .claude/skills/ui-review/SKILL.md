@@ -31,7 +31,7 @@ neither has it, `axe.json` holds a stated `{ skipped: true, reason }` (never a b
 `null`) and a11y findings lose their grounding. The drive also logs one stderr line `[ui-review-drive] <reason>` per run when axe is skipped.
 
 The route's handoff envelope carries its stop rules and acceptance
-self-validation (defined in `handoff-envelope.mjs`): no product-code writes,
+self-validation (defined in `handoff-envelope.mts`): no product-code writes,
 worktree-only, outward review stays pending/draft, and destructive migrations
 must be acknowledged before they run.
 

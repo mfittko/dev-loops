@@ -15,7 +15,7 @@ import { LIBRARY_MODULES, sweepHelp } from "./lint-command-usage.mts";
 
 const USAGE = "Usage: node scripts/docs/generate-command-catalog.mjs [--check]";
 export const CATALOG_PATH = "skills/docs/command-catalog.md";
-const REGENERATE = "Recovery: run `node scripts/docs/generate-command-catalog.mjs`, then `node scripts/claude/generate-claude-assets.mjs`, and commit the result.";
+const REGENERATE = "Recovery: run `node scripts/docs/generate-command-catalog.mts`, then `node scripts/claude/generate-claude-assets.mts`, and commit the result.";
 
 /** Maps each routed script path to its `dev-loops <ns> <sub>` name and description. */
 function routedNames(routes, descriptions) {

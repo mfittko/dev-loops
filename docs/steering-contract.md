@@ -20,7 +20,7 @@ can inspect the full history at any time.
 ## First proving target
 
 The first implementation of this contract covers the **async Copilot review/fix
-loop** (`copilot-loop-state.mjs`). The safe-point rules and integration below
+loop** (`copilot-loop-state.mts`). The safe-point rules and integration below
 are defined for that loop family. Other loop families will adopt the same contract
 in subsequent work.
 

@@ -25,7 +25,7 @@ for (const article of RENDERED_ARTICLES) {
     assert.equal(
       checkedIn,
       await freshRender(article),
-      `docs/articles/${article.html} is stale — regenerate with \`node scripts/pages/render-article.mjs\``
+      `docs/articles/${article.html} is stale — regenerate with \`node scripts/pages/render-article.mts\``
     );
   });
 

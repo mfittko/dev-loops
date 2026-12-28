@@ -30,7 +30,7 @@ import { GATE_CONFIG_KEY } from "./gate-fanin.mts";
 /** The closed review-operation vocabulary. Standalone `review` is only ever selected by name, never inferred. */
 export const REVIEW_OPERATIONS = Object.freeze(["draft_gate", "pre_approval_gate", "review", "spike"]);
 
-// GATE_CONFIG_KEY (gate-fanin.mjs) has no `spike` entry — other code relies on
+// GATE_CONFIG_KEY (gate-fanin.mts) has no `spike` entry — other code relies on
 // its absence of review/spike — so this operation-scoped table adds it locally
 // instead of widening the shared one.
 const OPERATION_GATE_KEY = Object.freeze({ ...GATE_CONFIG_KEY, spike: "spike" });

@@ -16,7 +16,7 @@ dev-loops drives every routing decision from frozen enums and explicit transitio
 
 Type: `xychart-beta`
 
-The bars show the state count of each transition-table machine. The line shows its legal edge count. The tracker machine is dense because its `unknown` state may move to any of its 8 states, itself included. The reviewer machine is dense because every pre-gate state may move to `submitted_review` and to `blocked_needs_user_decision`. Counts come from `node count-states.mjs` (a scratchpad script that imports `copilot-loop-state.mjs`, `reviewer-loop-state.mjs`, `lifecycle-state.mjs`, `queue-state.mjs`, `fix-loop-state.mjs`, `refinement-grill-state.mjs`, `pr-lifecycle.mjs` and `tracker-first-loop-state.mjs` and sums the transition arrays; pr-lifecycle excludes the `[*]` marker rows).
+The bars show the state count of each transition-table machine. The line shows its legal edge count. The tracker machine is dense because its `unknown` state may move to any of its 8 states, itself included. The reviewer machine is dense because every pre-gate state may move to `submitted_review` and to `blocked_needs_user_decision`. Counts come from `node count-states.mjs` (a scratchpad script that imports `copilot-loop-state.mts`, `reviewer-loop-state.mts`, `lifecycle-state.mts`, `queue-state.mjs`, `fix-loop-state.mts`, `refinement-grill-state.mts`, `pr-lifecycle.mts` and `tracker-first-loop-state.mts` and sums the transition arrays; pr-lifecycle excludes the `[*]` marker rows).
 
 ```mermaid
 xychart-beta

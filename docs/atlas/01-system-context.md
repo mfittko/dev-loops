@@ -379,7 +379,7 @@ flowchart TD
 
 Type: `classDiagram`
 
-The two adapter seams in core. `createHarnessAdapter` and `createTrackerAdapter` validate the required methods and freeze the object. The insight: the tracker contract is one read, `getIssue`. GitHub is the only registered tracker provider (`BUILTIN_PROVIDERS` in `tracker/index.mjs`). Other providers, such as Jira, are spec-only. The class names stand for factory functions (`createPiAdapter`, `createExtensionHarnessAdapter`, `createNoopAdapter`, `createGithubTrackerAdapter`); core defines no classes for them. Derived from `packages/core/src/harness/adapter.mts`, `packages/core/src/harness/index.mts`, `packages/core/src/tracker/adapter.mts` and `packages/core/src/tracker/index.mts`.
+The two adapter seams in core. `createHarnessAdapter` and `createTrackerAdapter` validate the required methods and freeze the object. The insight: the tracker contract is one read, `getIssue`. GitHub is the only registered tracker provider (`BUILTIN_PROVIDERS` in `tracker/index.mts`). Other providers, such as Jira, are spec-only. The class names stand for factory functions (`createPiAdapter`, `createExtensionHarnessAdapter`, `createNoopAdapter`, `createGithubTrackerAdapter`); core defines no classes for them. Derived from `packages/core/src/harness/adapter.mts`, `packages/core/src/harness/index.mts`, `packages/core/src/tracker/adapter.mts` and `packages/core/src/tracker/index.mts`.
 
 ```mermaid
 classDiagram

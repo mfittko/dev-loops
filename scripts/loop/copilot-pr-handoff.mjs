@@ -720,7 +720,7 @@ export async function runHandoff(options, { env = process.env, ghCommand = "gh",
   // In-flight-rerequest race: the interpreter routes to
   // ROUND_CAP_CLEAN_FALLBACK even when a Copilot review is REQUESTED and pending
   // on the current head, because at the cap it treats any assignment as a stale
-  // leftover (copilot-loop-state.mjs). An in-flight request is usually a fresh
+  // leftover (copilot-loop-state.mts). An in-flight request is usually a fresh
   // review genuinely coming (e.g. a force-rerequest for a significant
   // post-convergence change) — but it can also be a stale at-cap assignment
   // mislabeled as requested, as detect-copilot-loop-state.mjs's own fallback

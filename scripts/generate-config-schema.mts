@@ -86,7 +86,7 @@ export function generateConfigJsonSchema() {
     $id: "https://github.com/mfittko/dev-loops/schemas/dev-loop-config.schema.json",
     title: "dev-loops config",
     description:
-      "GENERATED FILE — do not edit by hand; regenerate with `node scripts/generate-config-schema.mjs`. " +
+      "GENERATED FILE — do not edit by hand; regenerate with `node scripts/generate-config-schema.mts`. " +
       "Extracted from FileConfigSchema in packages/core/src/config/config.mts, the validator the loader " +
       "applies to every config file layer: the shipped defaults in packages/core/src/config/extension-defaults.yaml, " +
       "the repo-local .pi/dev-loop/defaults.* layer, and consumer .devloops (.yaml/.yml/.json). The zod loader remains authoritative: cross-field " +
@@ -127,7 +127,7 @@ async function main() {
     }
     if (existing !== rendered) {
       console.error(
-        `${relative} is stale — regenerate with \`node scripts/generate-config-schema.mjs\``
+        `${relative} is stale — regenerate with \`node scripts/generate-config-schema.mts\``
       );
       process.exit(1);
     }

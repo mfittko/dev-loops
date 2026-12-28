@@ -32,7 +32,7 @@ registry/pack/publish/dist-tag/provenance behavior.
 Validate repo-owned markdown relative links for the shipped docs / skills / agent surface.
 
 Usage:
-- `node scripts/docs/validate-links.mjs`
+- `dev-loops-run scripts/docs/validate-links.mjs`
 
 Optional:
 - `--root <path>` — override the repo root to scan (used by deterministic tests and local dry-runs against another checkout)
@@ -223,8 +223,8 @@ Failure behavior:
 Verify epic-tree refinement structure and contracts in one pass.
 
 Usage:
-- `node scripts/refine/verify.mjs --issue <number> [--repo <owner/name>] [--json]`
-- `node scripts/refine/verify.mjs --input <path> [--json]`
+- `dev-loops-run scripts/refine/verify.mjs --issue <number> [--repo <owner/name>] [--json]`
+- `dev-loops-run scripts/refine/verify.mjs --input <path> [--json]`
 
 Contract:
 - runs four deterministic checkers:

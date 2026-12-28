@@ -19,7 +19,7 @@ test("checked-in JSON schema matches a fresh extraction from the zod validator",
   assert.equal(
     checkedIn,
     renderConfigJsonSchema(),
-    "schemas/dev-loop-config.schema.json is stale — regenerate with `node scripts/generate-config-schema.mjs`"
+    "schemas/dev-loop-config.schema.json is stale — regenerate with `node scripts/generate-config-schema.mts`"
   );
 });
 

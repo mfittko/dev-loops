@@ -2,7 +2,7 @@
  * Deterministic mid-flight operator steering contract for active dev loops.
  *
  * The proving target for this first implementation slice is the async Copilot
- * review/fix loop (copilot-loop-state.mjs): safe-point rules are defined for
+ * review/fix loop (copilot-loop-state.mts): safe-point rules are defined for
  * that loop's state set, and resolveEffectiveLoopState changes loop behavior
  * when stop_at_next_safe_gate steering is active.
  */

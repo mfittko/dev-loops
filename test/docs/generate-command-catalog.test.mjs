@@ -167,7 +167,7 @@ test("--check exits 1 naming the script whose Usage line changed without a regen
   assert.equal(code, 1);
   assert.match(output, /scripts\/github\/a\.mjs: entry changed/);
   assert.doesNotMatch(output, /scripts\/loop\/b\.mjs/);
-  assert.match(output, /Recovery: run `node scripts\/docs\/generate-command-catalog\.mjs`.*generate-claude-assets\.mjs/);
+  assert.match(output, /Recovery: run `node scripts\/docs\/generate-command-catalog\.mts`.*generate-claude-assets\.mts/);
 });
 
 test("--check exits 1 when the catalog file is missing", () => {

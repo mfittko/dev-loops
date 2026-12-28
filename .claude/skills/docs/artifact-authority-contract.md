@@ -88,7 +88,7 @@ The `strategy` key declares the repo's default artifact-authority posture and se
 
 The effective default for a consumer comes from the config-merge layering in `packages/core/src/config/config.mts`. Precedence, low to high:
 
-1. `BUILT_IN_DEFAULTS` (frozen in `config.mjs`) — `strategy: local-first`, the code-level fallback.
+1. `BUILT_IN_DEFAULTS` (frozen in `config.mts`) — `strategy: local-first`, the code-level fallback.
 2. Extension-packaged defaults (`packages/core/src/config/extension-defaults.yaml`, loaded as the `extensionDefaults` layer) — `strategy: local-first`.
 3. Repo-local legacy `.pi/dev-loop/defaults.*` — applied when present (the package no longer ships one).
 4. Repo `.devloops` at repo root — the per-repo override, highest precedence.

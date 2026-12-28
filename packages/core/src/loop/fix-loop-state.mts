@@ -1,7 +1,7 @@
 /**
  * Deterministic state machine for one gate fix sequence at PR head H (issue 2787, ADR 0166).
  *
- * Shape mirrors `refinement-grill-state.mjs`: a frozen state vocabulary, a frozen
+ * Shape mirrors `refinement-grill-state.mts`: a frozen state vocabulary, a frozen
  * transition table, a snapshot normalizer and a pure interpreter. Every fail-closed
  * state has a sanctioned exit, and the conformance harness proves each state reaches
  * a terminal (`full_gate_round` or `stopped`). Evidence binds to the live head whichever
