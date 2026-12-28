@@ -378,17 +378,17 @@ sequenceDiagram
 
 Type: `flowchart`
 
-A simplified view of the order in which `evaluatePrGateCoordination` picks the next action for an open PR. The insight is that CI, merge conflicts and open review threads all outrank a new gate round, and `CONFLICT_FORBIDDEN_ACTIONS` blocks every gate and Copilot action while the head conflicts with the base. The view omits the blocked, UI e2e and designer-review branches. Derived from the stage order in `GATE_STAGES` and `CONFLICT_FORBIDDEN_ACTIONS` in `packages/core/src/loop/pr-gate-coordination.mts`.
+A simplified view of the order in which `evaluatePrGateCoordination` picks the next action for an open PR. The insight is that merge conflicts, CI and open review threads all outrank a new gate round, and `CONFLICT_FORBIDDEN_ACTIONS` blocks every gate and Copilot action while the head conflicts with the base. The view omits the blocked, UI e2e, designer-review and late stale-base check branches. Derived from the stage order in `GATE_STAGES` and `CONFLICT_FORBIDDEN_ACTIONS` in `packages/core/src/loop/pr-gate-coordination.mts`.
 
 ```mermaid
 flowchart TD
   A["PR state"] --> M{"merged or closed?"}
   M -->|yes| DONE["report_done"]
-  M -->|no| CI{"CI pending?"}
-  CI -->|yes| WCI["wait_for_ci"]
-  CI -->|no| CF{"conflict or stale base?"}
+  M -->|no| CF{"conflicting or behind?"}
   CF -->|yes| RMC["resolve_merge_conflicts"]
-  CF -->|no| DR{"draft?"}
+  CF -->|no| CI{"CI pending?"}
+  CI -->|yes| WCI["wait_for_ci"]
+  CI -->|no| DR{"draft?"}
   DR -->|no clean draft_gate| RDG["run_draft_gate"]
   DR -->|clean draft_gate| MRR["mark_ready_for_review"]
   DR -->|ready| CR{"Copilot reviewed head?"}
