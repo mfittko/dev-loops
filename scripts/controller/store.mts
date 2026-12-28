@@ -1,6 +1,6 @@
 // The SQLite store of the claims and coordinator runs, in `.pi/controller/controller.db` of the main checkout. It
 // holds no head, phase, next action or gate verdict: GitHub and the gate files own those.
-import { existsSync, mkdirSync, renameSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, renameSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -34,7 +34,7 @@ type Row = { id: number; issue: number | null; pr: number | null; claim: Claim }
 type Lock = "IMMEDIATE" | "DEFERRED";
 
 export type RunResult = "handback" | "crashed" | "stopped" | "interrupted" | "unstarted";
-export type RunStart = { runId: string; worktree: string; startCommit: string; clean: boolean; resumes?: string; now?: string };
+export type RunStart = { runId: string; worktree: string; startCommit: string; clean: boolean; resumes?: string };
 type RunRow = { run_id: string; repo: string; issue: number | null; pr: number | null; worktree: string; start_commit: string; clean: number; ended_at: string | null; result: RunResult | null };
 /** A run that waits for the confirmation of the operator. */
 export type PendingRun = { runId: string; repo: string; issue: number | null; pr: number | null; worktree: string; startCommit: string; clean: boolean; result: RunResult; message: string; recovery: string };
@@ -191,21 +191,25 @@ export function openClaimStore(cwd: string = process.cwd()) {
       if (decision.result.ok && row) {
         if (foreignClaim) save(db, prTarget, foreignClaim, null);
         db.prepare("UPDATE claims SET pr = ? WHERE id = ?").run(pr, row.id);
+        // The run keeps the pull request, so it blocks it also after a drop of the claim.
+        db.prepare("UPDATE runs SET pr = ? WHERE run_id = ?").run(pr, request.runId.trim());
       }
       return decision;
     }),
     /**
-     * The controller claims the target and records a new run, or refuses while an earlier run of it has no end or
-     * waits for its confirmation. `resumes` names the run that the operator confirms. One transaction, so one
-     * confirmation starts at most one run.
+     * The controller claims the target and records a new run, or refuses while an earlier run of the target or of the
+     * worktree has no end or waits for its confirmation. The worktree counts because an issue run has no pull request
+     * before its hand-back. `resumes` names the run of this target that the operator confirms. One transaction, so
+     * one confirmation starts at most one run.
      */
-    beginRun: (target: Target, { runId, worktree, startCommit, clean, resumes, now }: RunStart): Result & { resumed?: PendingRun } => {
+    beginRun: (target: Target, { runId, worktree, startCommit, clean, resumes }: RunStart): Result & { resumed?: PendingRun } => {
       let resumed: PendingRun | undefined;
-      const result = update(target, { runId, now }, (db, row, request) => {
+      const dir = realpathSync(worktree);
+      const result = update(target, { runId }, (db, row, request) => {
         const issue = row?.issue ?? request.target.issue ?? null;
         const pr = row?.pr ?? request.target.pr ?? null;
-        const next = () => db.prepare(`SELECT ${RUN_COLUMNS} FROM runs WHERE repo = ? AND (issue = ? OR pr = ?) AND (ended_at IS NULL OR ${UNCONFIRMED}) ORDER BY started_at, run_id LIMIT 1`)
-          .get(request.target.repo, issue, pr) as RunRow | undefined;
+        const next = () => db.prepare(`SELECT ${RUN_COLUMNS} FROM runs WHERE ((repo = ? AND (issue = ? OR pr = ?)) OR worktree = ?) AND (ended_at IS NULL OR ${UNCONFIRMED}) ORDER BY started_at, run_id LIMIT 1`)
+          .get(request.target.repo, issue, pr, dir) as RunRow | undefined;
         if (resumes !== undefined) {
           const run = db.prepare(`SELECT ${RUN_COLUMNS} FROM runs WHERE run_id = ? AND repo = ? AND (issue = ? OR pr = ?) AND ${UNCONFIRMED}`)
             .get(resumes, request.target.repo, issue, pr) as RunRow | undefined;
@@ -220,15 +224,18 @@ export function openClaimStore(cwd: string = process.cwd()) {
         if (decision.next) {
           save(db, request.target, row, decision.next);
           db.prepare("INSERT INTO runs (run_id, repo, issue, pr, worktree, start_commit, clean, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-            .run(request.runId, request.target.repo, issue, pr, worktree, startCommit, clean ? 1 : 0, request.now);
+            .run(request.runId, request.target.repo, issue, pr, dir, startCommit, clean ? 1 : 0, request.now);
         }
         return decision;
       });
       return resumed && result.ok ? { ...result, resumed } : result;
     },
     recordProcessGroup: (runId: string, pgid: number): void => withDatabase(file, (db) => void db.prepare("UPDATE runs SET pgid = ? WHERE run_id = ?").run(pgid, runId)),
-    endRun: (runId: string, result: RunResult, { pr, now = new Date().toISOString() }: { pr?: number; now?: string } = {}): void =>
-      withDatabase(file, (db) => void db.prepare("UPDATE runs SET ended_at = ?, result = ?, pr = COALESCE(?, pr) WHERE run_id = ? AND ended_at IS NULL").run(now, result, pr ?? null, runId)),
+    /** `unconfirm` names the resumed run of a start that failed: its confirmation was not used. */
+    endRun: (runId: string, result: RunResult, unconfirm?: string): void => withDatabase(file, (db) => {
+      db.prepare("UPDATE runs SET ended_at = ?, result = ? WHERE run_id = ? AND ended_at IS NULL").run(new Date().toISOString(), result, runId);
+      if (unconfirm !== undefined) db.prepare("UPDATE runs SET confirmed_at = NULL WHERE run_id = ?").run(unconfirm);
+    }),
     pendingRuns: (): PendingRun[] => withDatabase(file, (db) => (db.prepare(`SELECT ${RUN_COLUMNS} FROM runs WHERE ${UNCONFIRMED} ORDER BY started_at, run_id`).all() as RunRow[]).map(pending), "DEFERRED"),
     dir: path.dirname(file),
     read: (target: Target): Claim | null => withDatabase(file, (db) => find(db, file, normalizeTarget(target))?.claim ?? null, "DEFERRED"),

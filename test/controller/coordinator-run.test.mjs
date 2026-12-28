@@ -26,7 +26,8 @@ if (mode === "sleep") setInterval(() => {}, 1000);
 else {
   const packet = { pr: 7, head: "a".repeat(40), nextAction: process.env.FAKE_NEXT ?? "wait_for_ci", status: "blocked", workerRunning: mode === "worker" };
   fs.writeFileSync("packet.json", JSON.stringify(packet));
-  console.log(JSON.stringify({ type: "result", is_error: mode === "error", result: mode === "silent" ? "done" : "done\\nhandback-packet: packet.json" }));
+  const line = mode === "wrapped" ? "**handback-packet:** \`packet.json\`" : "handback-packet: packet.json";
+  console.log(JSON.stringify({ type: "result", is_error: mode === "error", result: mode === "silent" ? "done" : "done\\n" + line }));
 }
 `;
 
@@ -92,7 +93,7 @@ test("a valid packet ends the run, binds the pull request of an issue run and ne
   assert.match(template, /Join every worker with a blocking call/);
   assert.match(template, /handback-packet: /);
   // The pull request now belongs to the claim of the issue, and a routine action starts a new run without a question.
-  const second = await start(PR, "ok", {}, { FAKE_NEXT: "report_blocked" });
+  const second = await start(PR, "wrapped", {}, { FAKE_NEXT: "report_blocked" });
   assert.equal((await second.done).routine, false);
 }, 60_000);
 
@@ -131,13 +132,49 @@ test("a controller that finds a run without an end never adopts it", async () =>
 
 test("a run that waits also blocks its pull request after a drop of the claim", async () => {
   const { root, store } = checkout();
-  const begin = (target, runId) => store.beginRun(target, { runId, worktree: root, startCommit: "b".repeat(40), clean: true });
-  begin(ISSUE, "a");
+  const begin = (target, runId, worktree = path.join(root, "bin")) => store.beginRun(target, { runId, worktree, startCommit: "b".repeat(40), clean: true });
+  begin(ISSUE, "a", root);
   store.bindPr(ISSUE, 7, { runId: "a" });
+  store.handoff(ISSUE, { runId: "a" });
   store.endRun("a", "crashed");
+  assert.equal(store.drop(ISSUE).ok, true);
+  // Another worktree, so only the target of the run can block these.
   assert.equal(begin(PR, "b").error, "unconfirmed_run");
   assert.equal(begin(ISSUE, "b").error, "unconfirmed_run");
 });
+
+test("a crashed issue run blocks a pull request in its worktree, and only the issue target resumes it", async () => {
+  const { store, start } = checkout();
+  const run = await start(ISSUE, "silent");
+  assert.equal((await run.done).result, "crashed");
+  const refused = await start(PR);
+  assert.equal(refused.error, "unconfirmed_run");
+  assert.match(refused.message, new RegExp(`Run ${run.runId} of issue o/r#5`));
+  assert.equal((await start(PR, "ok", { resumes: run.runId })).error, "nothing_to_confirm");
+  assert.equal(store.pendingRuns().length, 1);
+  assert.equal((await (await start(ISSUE, "ok", { resumes: run.runId })).done).result, "handback");
+}, 60_000);
+
+test("a resume whose coordinator does not start keeps the run waiting", async () => {
+  const { root, store, start } = checkout();
+  const run = await start(PR, "silent");
+  await run.done;
+  const refused = await start(PR, "ok", { resumes: run.runId, claudeBin: path.join(root, "missing") });
+  assert.equal(refused.error, "coordinator_not_started");
+  assert.deepEqual(store.pendingRuns().map((entry) => entry.runId), [run.runId]);
+}, 60_000);
+
+test("a store error at the start or at the hand-back leaves a crashed run", async () => {
+  const site = checkout();
+  const broken = (name) => ({ ...site.store, [name]: () => { throw new Error("disk full"); } });
+  const options = { worktree: site.root, claudeBin: path.join(site.root, "bin/harness.cjs"), env: { ...process.env, FAKE_MODE: "ok" } };
+  const run = await startCoordinatorRun(broken("handoff"), PR, options);
+  assert.match((await run.done).message, /cannot be read or recorded: disk full/);
+  assert.equal(site.store.pendingRuns()[0].result, "crashed");
+  await assert.rejects(startCoordinatorRun(broken("recordProcessGroup"), PR, { ...options, resumes: run.runId }), /disk full/);
+  assert.equal(site.store.pendingRuns()[0].result, "crashed");
+  assert.notEqual(site.store.pendingRuns()[0].runId, run.runId);
+}, 60_000);
 
 test("a coordinator that never started waits for nothing", async () => {
   const { root, store, start } = checkout();

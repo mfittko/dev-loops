@@ -31,7 +31,7 @@ export type Started = {
   stop: () => Promise<Outcome>;
 };
 export type Options = {
-  /** The folder in which the coordinator runs. */
+  /** The folder in which the coordinator runs. One worktree per lane: a run that waits blocks every start in its worktree. */
   worktree: string;
   /** The run whose end the operator confirms. */
   resumes?: string;
@@ -58,7 +58,8 @@ function packetPath(log: string, worktree: string): string | null {
       // stderr shares the file
     }
   }
-  const named = typeof result === "string" ? [...result.matchAll(/^handback-packet: (.+)$/gm)].at(-1)?.[1]?.trim() : undefined;
+  // The answer is Markdown, so the line or the path can stand in backticks or asterisks.
+  const named = typeof result === "string" ? [...result.matchAll(/^[`*]*handback-packet:(.+)$/gm)].at(-1)?.[1]?.replace(/^[\s`*]+|[\s`*]+$/g, "") : undefined;
   return named ? path.resolve(worktree, named) : null;
 }
 
@@ -114,11 +115,27 @@ export async function startCoordinatorRun(store: Store, target: Target, options:
   } catch (error) {
     // No process started, so no command of this run exists and nothing waits for a confirmation.
     store.handoff(target, { runId });
-    store.endRun(runId, "unstarted");
+    store.endRun(runId, "unstarted", resumed?.runId);
     return { ok: false, error: "coordinator_not_started", message: `The coordinator of run ${runId} did not start: ${(error as Error).message}`, recovery: "operator: fix the cause and start the run again." };
   }
   const { child, exited, log, execution } = run;
-  store.recordProcessGroup(runId, child.pid as number);
+  const kill = (): void => {
+    try {
+      process.kill(-(child.pid as number), "SIGKILL");
+    } catch (error) {
+      // The group has ended already (on macOS, EPERM when only its zombie is left).
+      if (!["ESRCH", "EPERM"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+    }
+  };
+  try {
+    store.recordProcessGroup(runId, child.pid as number);
+  } catch (error) {
+    // No caller gets a handle to this process, so it must not stay.
+    kill();
+    await exited;
+    store.endRun(runId, "crashed");
+    throw error;
+  }
 
   let stopped = false;
   const fail = (result: "crashed" | "stopped", reason: string): Outcome => {
@@ -135,24 +152,24 @@ export async function startCoordinatorRun(store: Store, target: Target, options:
       const check = await json((out) => checkHandback({ argv: ["--packet", file, "--execution", execution], stdout: out, stderr: out, cwd: worktree, env }));
       if (!check.ok) return fail("crashed", `The hand-back packet ${file} is refused: ${check.message ?? check.error}`);
       packet = JSON.parse(readFileSync(file, "utf8"));
+      // The claim of an issue covers the pull request that its run opened.
+      if (target.pr === undefined && packet.pr != null) {
+        const bound = store.bindPr(target, packet.pr, { runId });
+        if (!bound.ok) return fail("crashed", `PR ${packet.pr} cannot be bound: ${bound.message}`);
+      }
+      store.handoff(target, { runId });
+      store.endRun(runId, "handback");
     } catch (error) {
-      return fail("crashed", `The hand-back of ${log} cannot be read: ${(error as Error).message}`);
+      return fail("crashed", `The hand-back of ${log} cannot be read or recorded: ${(error as Error).message}`);
     }
-    // The claim of an issue covers the pull request that its run opened.
-    if (target.pr === undefined && packet.pr != null) {
-      const bound = store.bindPr(target, packet.pr, { runId });
-      if (!bound.ok) return fail("crashed", `PR ${packet.pr} cannot be bound: ${bound.message}`);
-    }
-    store.handoff(target, { runId });
-    store.endRun(runId, "handback", { pr: packet.pr ?? undefined });
     return { ok: true, runId, result: "handback", packet, routine: ROUTINE_NEXT_ACTIONS.includes(packet.nextAction) && !packet.openQuestions?.length };
   };
   const done = exited.then(finish);
   const stop = (): Promise<Outcome> => {
     // Only while the child has not exited, so the pid still names it.
     if (child.exitCode === null && child.signalCode === null) {
+      kill();
       stopped = true;
-      process.kill(-(child.pid as number), "SIGKILL");
     }
     return done;
   };

@@ -37,6 +37,9 @@ ${controllerLines}`,
 );
 script(path.join(clone, "work.sh"), 'mkdir -p tmp\necho "start $(date +%s)" >> tmp/work.log\nsleep "$1"\necho "end $(date +%s)" >> tmp/work.log\n');
 writeFileSync(path.join(clone, ".claude/settings.local.json"), JSON.stringify({ permissions: { allow: ["Bash(sh work.sh:*)", "Bash(git rev-parse:*)", "Bash(dev-loops-run:*)", "Write", "Agent", "Task"] } }));
+// A dirty clone makes the subagent stop guard block the worker.
+must("git", ["-C", clone, "add", "-f", "agents/templates/coordinator.md", "work.sh", ".claude/settings.local.json"]);
+must("git", ["-C", clone, "-c", "user.name=probe", "-c", "user.email=probe@example.invalid", "commit", "-qm", "probe setup"]);
 
 // The controller of the clone, so the work order, the pull and the check all come from the clone.
 const load = (file: string) => import(path.join(clone, "scripts/controller", file));
@@ -49,7 +52,8 @@ const started = Date.now();
 const run = await startCoordinatorRun(controller.store, { repo: "probe/probe", pr: 1 }, { worktree: clone, claudeBin: bin });
 if (!run.ok) throw new Error(`${run.error}: ${run.message}`);
 const limit = setTimeout(() => void run.stop(), 30 * 60_000);
-for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => void run.stop());
+// Before the handlers of `_probe.mts`, which exit.
+for (const signal of ["SIGHUP", "SIGINT", "SIGTERM"] as const) process.prependOnceListener(signal, () => void run.stop());
 const outcome = await run.done;
 clearTimeout(limit);
 controller.release();
