@@ -95,7 +95,7 @@ round's judge-pass act list at `act-list.json` (the `judge-pass --out` path), wh
 - `index` is the cluster's `clusterId` from the consolidated ledger (the finding's 0-based
   position in `findings` only when the ledger carries no `clusterId`). One disposition per cluster.
   `title`, `detail` and `fix` are required on every disposition and `reason` on `defer` and `reject`.
-  `failOpen` is an optional boolean, set on a `low` `act` that is a fail-open defect (a `defer` with `failOpen` keeps its disposition and is never floored); `GATE-EXEC-LOW-ROUND-FLOOR` owns its promotion.
+  `failOpen` is an optional boolean, set on a `low` `act` that is a fail-open defect, or on a finding with `openSince` that already carries `failOpen: true` (a `defer` with `failOpen` keeps its disposition and is never floored); `GATE-EXEC-LOW-ROUND-FLOOR` owns its promotion.
   `lowException` is an optional string, one of `unmet_ac`, `regression` or `security`, that keeps a `defer` on a `low` cluster at the judge's disposition from draft round 2 on; `GATE-EXEC-LOW-ROUND-FLOOR` owns its meaning.
 - `act` — a genuine defect or in-scope gap relevant to this PR's acceptance criteria / definition
   of done (a correctness bug, a fail-open/fail-closed gap, a security regression, or an AC-breaking
