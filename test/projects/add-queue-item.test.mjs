@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:
 import { tmpdir } from "node:os";
 import nodePath from "node:path";
 import { main as mainInCwd, parseCliArgs, runCli } from "../../scripts/projects/add-queue-item.mts";
+import { useGhBridge } from "../_helpers.mjs";
 import {
   userPayload,
   noUserPayload,
@@ -13,7 +14,6 @@ import {
   fieldsResponse as getFieldsResponse,
   issueSideItemsResponse,
 } from "./_fixtures.mjs";
-import { useGhBridge } from "../_helpers.mjs";
 
 // ── Helpers ─────────────────────────────────────────────────────────────
 

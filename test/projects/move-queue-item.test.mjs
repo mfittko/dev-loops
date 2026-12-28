@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import nodePath from "node:path";
 import { main as moveMain } from "../../scripts/projects/move-queue-item.mts";
 import { main as syncStatus } from "../../scripts/projects/sync-item-status.mts";
+import { useGhBridge } from "../_helpers.mjs";
 import {
   userPayload,
   noUserPayload,
@@ -16,7 +17,6 @@ import {
   itemNodeResponse,
   itemsByContentResponse,
 } from "./_fixtures.mjs";
-import { useGhBridge } from "../_helpers.mjs";
 
 // ── Helpers ─────────────────────────────────────────────────────────────
 

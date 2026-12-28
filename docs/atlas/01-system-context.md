@@ -16,7 +16,7 @@ dev-loops is a workflow toolchain that drives GitHub issues to reviewed, tested 
 
 Type: `C4Context`
 
-The operator, the agent roles, the three harnesses and the external systems around dev-loops. The insight: GitHub is reached in two ways. The converted reads use the Octokit client of gh-wire (`createGitHubClient` in `packages/gh-wire/src/client.ts`), and the other calls go through the `gh` CLI that gh-wire wraps and core re-exports (`ghJson` in `packages/gh-wire/src/gh.ts`). The [integrations page](./06-integrations.md#external-integrations-and-adapters) lists the Octokit reads. The CLI reaches the npm registry only in the `doctor` stale-install check, and publishing runs in the `npm-publish.yml` workflow. Codex has no packaged plugin; core only detects it by environment. The agent box lists all 10 files in `agents/` (`ls agents/*.agent.md`). Derived from `packages/core/src/loop/run-context.mjs` (`resolveRuntimeHarness`), `packages/gh-wire/src/gh.ts`, `packages/gh-wire/src/client.ts`, `cli/index.mjs` (`fetchLatestPublishedVersion`, `buildStaleInstallChecks`), `.github/workflows/npm-publish.yml`, `agents/*.agent.md` and `package.json` (`pi` manifest).
+The operator, the agent roles, the three harnesses and the external systems around dev-loops. The insight: GitHub is reached in two ways. The converted reads and writes use the Octokit client of gh-wire (`createGitHubClient` in `packages/gh-wire/src/client.ts`), and the other calls go through the `gh` CLI that gh-wire wraps and core re-exports (`ghJson` in `packages/gh-wire/src/gh.ts`). The [integrations page](./06-integrations.md#external-integrations-and-adapters) lists the Octokit reads and writes. The CLI reaches the npm registry only in the `doctor` stale-install check, and publishing runs in the `npm-publish.yml` workflow. Codex has no packaged plugin; core only detects it by environment. The agent box lists all 10 files in `agents/` (`ls agents/*.agent.md`). Derived from `packages/core/src/loop/run-context.mjs` (`resolveRuntimeHarness`), `packages/gh-wire/src/gh.ts`, `packages/gh-wire/src/client.ts`, `cli/index.mjs` (`fetchLatestPublishedVersion`, `buildStaleInstallChecks`), `.github/workflows/npm-publish.yml`, `agents/*.agent.md` and `package.json` (`pi` manifest).
 
 ```mermaid
 C4Context
@@ -42,7 +42,7 @@ C4Context
   Rel(cx, agents, "Loads")
   Rel(agents, tool, "Runs via Bash")
   Rel(tool, core, "Imports")
-  Rel(core, gh, "Octokit reads, gh CLI calls")
+  Rel(core, gh, "Octokit reads and writes, gh CLI calls")
   Rel(cop, gh, "Posts reviews")
   Rel(tool, npm, "doctor stale-install check")
   Rel(gh, npm, "npm-publish workflow")

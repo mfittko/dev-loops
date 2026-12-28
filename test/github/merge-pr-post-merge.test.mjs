@@ -473,12 +473,12 @@ function followUp({ comments = [OWN], milestone = { number: 5, title: "v1.2.0" }
       if (path.startsWith(`repos/${REPO}/issues?`)) return open;
       return { milestone };
     },
-    runChild: async (cmd, args) => {
+    runChild: useGhBridge(async (cmd, args) => {
       runs.push(args);
       if (args[0] === "issue" && args[1] === "comment" && args[2] === "800") return failPost ? { code: 1, stdout: "", stderr: "post failed" } : { code: 0, stdout: `${RELEASE_URL}\n`, stderr: "" };
       if (args[0] === "issue" && args[1] === "comment") return failLink ? { code: 1, stdout: "", stderr: "link failed" } : { code: 0, stdout: `https://github.com/${REPO}/issues/41#issuecomment-1\n`, stderr: "" };
       throw new Error(`unexpected gh call: ${args.join(" ")}`);
-    },
+    }),
   };
   return { context, runs, reads, run: () => runDeferralFollowUp(context) };
 }
@@ -606,10 +606,10 @@ test("followUp: a merge through mergePr reports postMerge.deferralFollowUp and a
     return ghJson(args);
   };
   const run = runtime.runChild;
-  runtime.runChild = async (cmd, args, env) => {
+  runtime.runChild = useGhBridge(async (cmd, args, env) => {
     if (args[0] === "issue" && args[1] === "comment") return failing ? { code: 1, stdout: "", stderr: "post failed" } : { code: 0, stdout: `${RELEASE_URL}\n`, stderr: "" };
     return run(cmd, args, env);
-  };
+  });
   const filed = await mergePr(OPTIONS, runtime);
   assert.equal(filed.postMerge.deferralFollowUp.ok, true);
   assert.equal(filed.postMerge.deferralFollowUp.releaseIssue, 800);
@@ -685,11 +685,11 @@ async function mergeWithFocus(repo, items) {
   };
   const runs = [];
   const run = runtime.runChild;
-  runtime.runChild = async (cmd, args, env) => {
+  runtime.runChild = useGhBridge(async (cmd, args, env) => {
     runs.push(args);
     if (args[0] === "issue" && args[1] === "comment") return { code: 0, stdout: `${RELEASE_URL}\n`, stderr: "" };
     return run(cmd, args, env);
-  };
+  });
   const result = await mergePr({ ...OPTIONS, operatorFocusFile: focusFile }, runtime);
   return { result, runs };
 }
