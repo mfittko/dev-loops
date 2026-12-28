@@ -4001,7 +4001,6 @@ describe("touchesRiskPath (risk-path denylist floor)", () => {
     assert.equal(touchesRiskPath(["scripts/github/_verdict-body.mts"]), true);
     assert.equal(touchesRiskPath(["scripts/lib/git-delta.mjs"]), true);
     assert.equal(touchesRiskPath(["packages/core/src/loop/finding.mts"]), true);
-    assert.equal(touchesRiskPath(["packages/core/src/loop/finding.mts"]), true);
   });
 
   test("a security/auth-named path trips the floor", () => {

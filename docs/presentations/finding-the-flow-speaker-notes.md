@@ -149,7 +149,7 @@ The new authoritative criteria produce a new `specDigest`, independently of the 
 
 This differs from an implementation-only change under the same spec. There, affected or unproven criterion approvals become stale; unaffected approvals can carry only with positive proof that their spec text and covered implementation surface are unchanged. Formatting-only edits preserving the normalized authoritative spec are not material AC changes.
 
-Source: [Immutable spec-authority contract](https://github.com/mfittko/dev-loops/blob/9b5f988e/skills/docs/spec-authority-contract.md), “Human-only spec change,” and `resolveCriterionInvalidation` in `packages/core/src/loop/spec-authority.mts` (lines 512–553). A changed spec digest returns the full prior-approved set as stale and no carried criteria. This enforcement seam implements the authority contract. Tool credentials may still permit edits to tracker text. <!-- secret-scan:allow source link pinned to inspected repository commit -->
+Source: [Immutable spec-authority contract](https://github.com/mfittko/dev-loops/blob/9b5f988e/skills/docs/spec-authority-contract.md), “Human-only spec change,” and `resolveCriterionInvalidation` in `packages/core/src/loop/spec-authority.mjs` (lines 512–553). A changed spec digest returns the full prior-approved set as stale and no carried criteria. This enforcement seam implements the authority contract. Tool credentials may still permit edits to tracker text. <!-- secret-scan:allow source link pinned to inspected repository commit -->
 
 ## 13. Advancement requires evidence. — 1:00
 
@@ -479,10 +479,10 @@ These local paths pin the examined implementation to commit `9b5f988e`. The high
 
 | Added topic | Source | What the source establishes |
 | --- | --- | --- |
-| State and ordered routes | `packages/core/src/loop/public-dev-loop-routing.mts` | Canonical state vocabulary and route decisions, including explicit current-head approval evidence |
-| Invalid state | `packages/core/src/loop/conductor-routing.mts` | Missing/malformed targets or family-local state fail to reconciliation |
-| Job card | `packages/core/src/loop/handoff-envelope.mts` | Envelope fields derived from resolver/settings; shape validation |
-| Review join | `packages/core/src/loop/gate-fanin.mts` and sanctioned fan-in CLI | Required-coverage checks plus artifact validation and severity consolidation |
+| State and ordered routes | `packages/core/src/loop/public-dev-loop-routing.mjs` | Canonical state vocabulary and route decisions, including explicit current-head approval evidence |
+| Invalid state | `packages/core/src/loop/conductor-routing.mjs` | Missing/malformed targets or family-local state fail to reconciliation |
+| Job card | `packages/core/src/loop/handoff-envelope.mjs` | Envelope fields derived from resolver/settings; shape validation |
+| Review join | `packages/core/src/loop/gate-fanin.mjs` and sanctioned fan-in CLI | Required-coverage checks plus artifact validation and severity consolidation |
 | Review/fix composition | `skills/docs/gate-review-sub-loop-contract.md` | Review context, fan-in, judge dispositions, act list, repair and re-entry procedure |
 | Wait checkpoint | `scripts/loop/outer-loop.mjs` | Persisted interpreted state and conductor routing; identity/revision checks for carried state |
 | Action/version race | `scripts/github/merge-pr.mjs` | Evidence-head comparison and revision-pinned merge command |
