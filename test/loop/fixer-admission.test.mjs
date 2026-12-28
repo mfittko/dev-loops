@@ -215,6 +215,7 @@ test("an empty act list with no operator focus item that binds a ledger finding 
   assert.equal(noFocus.refusal, undefined);
   const roundOnly = await catches(admitFixerItems(items({ source: empty, guardParsed: [], operatorFocusRaw: { round: "note" } }), io));
   assert.match(roundOnly.message, /is empty and no operator focus item bound/);
+  assert.match(roundOnly.recovery, /detect-pr-gate-coordination-state\.mjs/);
   assert.ok(!kinds(io).includes("read"));
 });
 

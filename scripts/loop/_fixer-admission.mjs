@@ -9,7 +9,7 @@ import { WorkOrderRefusal } from "../github/_work-order-protocol.mjs";
 import { GATE_NAMES } from "../github/_gate-names.mjs";
 import { collectFingerprints, fingerprintFinding, parseFindingMarker } from "../github/_gate-finding-surface.mjs";
 import { HUMAN_DECISION_RECOVERY } from "@dev-loops/core/loop/spec-authority";
-import { OperatorFocusRefusal, bindOperatorFocusItems, closedFingerprints } from "./_operator-focus.mjs";
+import { OperatorFocusRefusal, UNBOUND_FOCUS_RECOVERY, bindOperatorFocusItems, closedFingerprints } from "./_operator-focus.mjs";
 
 export class Refusal extends Error {
   constructor(message, refusal, recovery) { super(message); if (refusal) this.refusal = refusal; if (recovery) this.recovery = recovery; }
@@ -124,7 +124,7 @@ export async function admitFixerItems({ repo, pr, gate, actListFile, ciActFile, 
     if (held) throw new Refusal(`SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT: operator focus item ${held.fingerprint} names a finding that is pending a human spec decision; it never reaches the fixer`, "human_decision_pending", HUMAN_DECISION_RECOVERY);
     if (extra.length > 0) source = await io.pinSourceCopy("act-list-focus.json", { source, parsed: [...source.parsed, ...extra] });
   }
-  if (actListFile && source.parsed.length === 0) throw new Refusal(`act list ${actListFile} is empty and no operator focus item bound a round-ledger finding (GATE-EXEC-OPERATOR-FOCUS): pass a non-empty judge-pass --out array of { judgeDisposition: "act", severity, summary } findings`);
+  if (actListFile && source.parsed.length === 0) throw new Refusal(`act list ${actListFile} is empty and no operator focus item bound a round-ledger finding (GATE-EXEC-OPERATOR-FOCUS): pass a non-empty judge-pass --out array of { judgeDisposition: "act", severity, summary } findings`, undefined, operatorFocusRaw ? `${UNBOUND_FOCUS_RECOVERY} An empty act list has no fixer work: with no item left, re-run gate coordination (detect-pr-gate-coordination-state.mjs).` : undefined);
   // An all-body act list has no fixer commit: its exit is the body-only converged post, so refuse before any work order is written.
   if (actListFile && source.parsed.every(isDeltaBodyItem)) {
     const refs = source.parsed.map((item, i) => item?.ref ?? item?.fingerprint ?? `act-${i + 1}`).join(", ");
