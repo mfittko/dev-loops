@@ -9559,20 +9559,22 @@ test("issue 4716: every other posted round keeps the refusal", async () => {
   }
 });
 
+// Round 1 posts and retires, then a finished round 2 that never posted runs under `body`. The round-1 log is older than the round-2 sentinels.
+async function seedUnpostedSecondRound({ repoRoot, rebuild, first }, retire, body = "Edited", { ageLog = true } = {}) {
+  const gate = "pre_approval_gate";
+  await seedSpecRound(repoRoot, gate);
+  await postSpecRound(repoRoot, gate, first);
+  await retire();
+  const older = new Date(Date.now() - 20_000).toISOString();
+  for (const file of ageLog ? [specLedger(repoRoot, gate), retainedLedger(repoRoot, gate, 1)] : []) {
+    if (existsSync(file)) await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, "utf8")), loggedAt: older }), "utf8");
+  }
+  await rebuild(body);
+  await seedSpecFiles(repoRoot, gate, specUnitScopes(gate));
+}
+
 test("issue 4716: only the log of the same round retires it", async () => {
   const gate = "pre_approval_gate";
-  // Round 1 retires, then a finished round 2 that never posted runs under `body`. The round-1 log is older than the round-2 sentinels.
-  const secondRound = async ({ repoRoot, rebuild, first }, retire, body = "Edited", { ageLog = true } = {}) => {
-    await seedSpecRound(repoRoot, gate);
-    await postSpecRound(repoRoot, gate, first);
-    await retire();
-    const older = new Date(Date.now() - 20_000).toISOString();
-    for (const file of ageLog ? [specLedger(repoRoot, gate), retainedLedger(repoRoot, gate, 1)] : []) {
-      if (existsSync(file)) await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, "utf8")), loggedAt: older }), "utf8");
-    }
-    await rebuild(body);
-    await seedSpecFiles(repoRoot, gate, specUnitScopes(gate));
-  };
   const retireByHand = ({ repoRoot }) => retireGateRound({ gate, headSha: BODY_RERUN_SHA, tmpRoot: path.join(repoRoot, "tmp"), repo: "owner/repo", pr: 90, reason: "operator", findingsDir: specReviews(repoRoot, gate) });
   const cases = {
     "no findings log": async ({ repoRoot }) => seedSpecRound(repoRoot, gate),
@@ -9586,20 +9588,20 @@ test("issue 4716: only the log of the same round retires it", async () => {
       await postSpecRound(repoRoot, gate, first, { prBodySha256: undefined });
     },
     // The log keeps its loggedAt, later than the round-2 sentinels, so only the digest comparison can refuse.
-    "round 2 without a log after round 1 retired": async (round) => secondRound(round, () => round.rebuild("Edited"), "Edited", { ageLog: false }),
+    "round 2 without a log after round 1 retired": async (round) => seedUnpostedSecondRound(round, () => round.rebuild("Edited"), "Edited", { ageLog: false }),
     "round 2 after a hand retirement left the log of round 1": async (round) => {
-      await secondRound(round, () => retireByHand(round));
+      await seedUnpostedSecondRound(round, () => retireByHand(round));
       assert.ok(existsSync(specLedger(round.repoRoot, gate)));
     },
-    "round 2 under the digest of round 1, retired by hand without a body edit": async (round) => secondRound(round, () => retireByHand(round), "Original"),
+    "round 2 under the digest of round 1, retired by hand without a body edit": async (round) => seedUnpostedSecondRound(round, () => retireByHand(round), "Original"),
     // A retention copy gets a fresh file time but keeps loggedAt.
     "only a retained copy of the round-1 log, with a fresh file time": async (round) => {
-      await secondRound(round, () => retireByHand(round), "Original");
+      await seedUnpostedSecondRound(round, () => retireByHand(round), "Original");
       const retained = retainedLedger(round.repoRoot, gate, 1);
       await rename(specLedger(round.repoRoot, gate), retained);
       await utimes(retained, new Date(), new Date());
     },
-    "round 2 under a reverted body":async (round) => secondRound(round, () => round.rebuild("Edited"), "Original"),
+    "round 2 under a reverted body":async (round) => seedUnpostedSecondRound(round, () => round.rebuild("Edited"), "Original"),
   };
   for (const [label, arrange] of Object.entries(cases)) {
     await withSpecRoot(gate, async (round) => {
@@ -9641,6 +9643,14 @@ test("issue 4716: without a previous context the findings log supplies the revie
     const before = await roundFiles(repoRoot);
     await assert.rejects(rebuild("Edited"), (err) => /^stop: /.test(err.recovery));
     assert.deepEqual(await roundFiles(repoRoot), before);
+  });
+  // Round 2 never posted and the only log is the older one of round 1, so its digest alone must not retire round 2.
+  await withSpecRoot(gate, async (round) => {
+    await seedUnpostedSecondRound(round, () => round.rebuild("Edited"));
+    await dropContext(round.repoRoot);
+    const before = await roundFiles(round.repoRoot);
+    await assert.rejects(round.rebuild("Edited again"), (err) => /^wait for the running reviewers.*operator: .*retire-gate-round\.mjs/.test(err.recovery));
+    assert.deepEqual(await roundFiles(round.repoRoot), before);
   });
 });
 
