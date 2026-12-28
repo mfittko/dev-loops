@@ -4911,7 +4911,7 @@ test("writeGateContext REFUSES on a broken live-sentinel scan (fail-closed: cann
         assert.match(err.message, /cannot rule out an in-flight fan-out/);
         assert.match(err.message, /existing \(recorded\) prefix hash is [0-9a-f]{64}; the attempted rebuild would write hash [0-9a-f]{64}/);
         assert.match(err.message, /make tmp\/ listable again/);
-        assert.match(err.message, /retire-gate-round\.mjs --gate draft_gate/);
+        assert.match(err.message, /retire-gate-round\.mts --gate draft_gate/);
         return true;
       },
     );
@@ -4968,7 +4968,7 @@ test("writeGateContext keeps the unreadable-existing-prefix (readError) case ADV
     await chmod(path.resolve(repoRoot, prefixPath), 0o222);
     const result = await writeGateContext(parseWriteGateContextCliArgs([...baseArgs, "--issue-body", "Corrected body."]), { repoRoot });
     assert.match(result.warning, /Could not read the existing briefing prefix/, "the unreadable-prefix case surfaces an advisory warning");
-    assert.match(result.warning, /retire-gate-round\.mjs --gate draft_gate/);
+    assert.match(result.warning, /retire-gate-round\.mts --gate draft_gate/);
     assert.equal(result.ok, true, "the rebuild proceeds (advisory, not a refusal) — bytes cannot be proven to differ");
     // Restore and confirm the new bytes landed (the advisory did not block the write).
     await chmod(path.resolve(repoRoot, prefixPath), 0o644);
