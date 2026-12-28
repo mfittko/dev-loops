@@ -338,11 +338,18 @@ export async function markPullRequestReady(client: GitHubClient, { owner, repo, 
 
 // ── pull requests ──────────────────────────────────────────────────────
 
-export const createPullRequest = (client: GitHubClient, { owner, repo, title, body, head, base, draft }: RepoTarget & { title: string; body: string; head: string; base: string; draft: boolean }) =>
-  post(client, "POST /repos/{owner}/{repo}/pulls", { owner, repo, title, body, head, base, draft }, (data) => {
+export function createPullRequest(client: GitHubClient, { owner, repo, title, body, head, base, draft }: RepoTarget & { title: string; body: string; head: string; base: string; draft: boolean }) {
+  const map = (data: any) => {
     if (!Number.isInteger(data?.number) || !data.html_url) throw unusable("The answer holds no pull request number and URL.");
     return { number: data.number as number, url: data.html_url as string };
+  };
+  return post(client, "POST /repos/{owner}/{repo}/pulls", { owner, repo, title, body, head, base, draft }, map, async () => {
+    // GitHub keeps one open pull request for a head and base; the head filter needs the owner.
+    const open = await rest(client, "GET /repos/{owner}/{repo}/pulls", { owner, repo, state: "open", head: head.includes(":") ? head : `${owner}:${head}`, base });
+    const found = open.find((pr: any) => sameText(pr.title, title) && sameText(pr.body ?? "", body) && pr.draft === draft);
+    return found && map(found);
   });
+}
 
 /** Merges only the head `sha`; a moved head is a `conflict`. */
 export const mergePullRequest = (client: GitHubClient, { owner, repo, number, method, sha }: RepoTarget & { number: number; method: "merge" | "squash" | "rebase"; sha: string }) =>
@@ -411,8 +418,19 @@ const milestoneData = (data: any) => {
   return { number: data.number as number, title: data.title as string, url: data.html_url as string };
 };
 
-export const createMilestone = (client: GitHubClient, { owner, repo, ...fields }: RepoTarget & MilestoneFields & { title: string }) =>
-  post(client, "POST /repos/{owner}/{repo}/milestones", { owner, repo, ...milestoneParams(fields) }, milestoneData);
+// GitHub moves the time of a due date, so only its day counts.
+const holdsMilestone = (current: any, params: object) =>
+  Object.entries(params).every(([key, value]: [string, any]) => (key === "due_on" ? current.due_on?.slice(0, 10) === value.slice(0, 10) : sameText(current[key], value)));
+
+export function createMilestone(client: GitHubClient, { owner, repo, ...fields }: RepoTarget & MilestoneFields & { title: string }) {
+  const params = milestoneParams(fields);
+  return post(client, "POST /repos/{owner}/{repo}/milestones", { owner, repo, ...params }, milestoneData, async () => {
+    // A title is unique in a repository.
+    const rows: any[] = await client.paginate("GET /repos/{owner}/{repo}/milestones", { owner, repo, state: "all", per_page: 100 } as any);
+    const found = rows.find((row: any) => row.title === fields.title);
+    return found && holdsMilestone(found, params) ? milestoneData(found) : undefined;
+  });
+}
 
 export function updateMilestone(client: GitHubClient, { owner, repo, number, ...fields }: RepoTarget & MilestoneFields & { number: number }) {
   const target = { owner, repo, milestone_number: number };
@@ -420,9 +438,7 @@ export function updateMilestone(client: GitHubClient, { owner, repo, number, ...
   const params = milestoneParams(fields);
   return post(client, `PATCH ${route}`, { ...target, ...params }, milestoneData, async () => {
     const current = await rest(client, `GET ${route}`, target);
-    // GitHub moves the time of a due date, so only its day counts.
-    const same = ([key, value]: [string, any]) => (key === "due_on" ? current.due_on?.slice(0, 10) === value.slice(0, 10) : sameText(current[key], value));
-    return Object.entries(params).every(same) ? milestoneData(current) : undefined;
+    return holdsMilestone(current, params) ? milestoneData(current) : undefined;
   });
 }
 
@@ -432,9 +448,10 @@ export function updateMilestone(client: GitHubClient, { owner, repo, number, ...
 type SubIssue = RepoTarget & { number: number; subIssueId: number };
 
 // GitHub allows 100 sub-issues for one parent, so one page holds them all.
-const linked = async (client: GitHubClient, { owner, repo, number, subIssueId }: SubIssue): Promise<boolean> =>
+const subIssueIds = async (client: GitHubClient, { owner, repo, number }: SubIssue): Promise<number[]> =>
   (await rest(client, "GET /repos/{owner}/{repo}/issues/{issue_number}/sub_issues", { owner, repo, issue_number: number, per_page: 100 }))
-    .some((row: any) => row.id === subIssueId);
+    .map((row: any) => row.id);
+const linked = async (client: GitHubClient, target: SubIssue) => (await subIssueIds(client, target)).includes(target.subIssueId);
 
 export const addSubIssue = (client: GitHubClient, target: SubIssue) =>
   post(client, "POST /repos/{owner}/{repo}/issues/{issue_number}/sub_issues", { owner: target.owner, repo: target.repo, issue_number: target.number, sub_issue_id: target.subIssueId }, () => done,
@@ -445,6 +462,12 @@ export const removeSubIssue = (client: GitHubClient, target: SubIssue) =>
     async () => (await linked(client, target) ? undefined : done));
 
 /** Moves a sub-issue after `afterId` or before `beforeId`. */
-export const reorderSubIssue = (client: GitHubClient, { owner, repo, number, subIssueId, ...place }: SubIssue & ({ afterId: number } | { beforeId: number })) =>
+export const reorderSubIssue = (client: GitHubClient, target: SubIssue & ({ afterId: number } | { beforeId: number })) =>
   post(client, "PATCH /repos/{owner}/{repo}/issues/{issue_number}/sub_issues/priority",
-    { owner, repo, issue_number: number, sub_issue_id: subIssueId, ...("afterId" in place ? { after_id: place.afterId } : { before_id: place.beforeId }) }, () => done);
+    { owner: target.owner, repo: target.repo, issue_number: target.number, sub_issue_id: target.subIssueId, ...("afterId" in target ? { after_id: target.afterId } : { before_id: target.beforeId }) }, () => done,
+    async () => {
+      const ids = await subIssueIds(client, target);
+      const at = ids.indexOf(target.subIssueId);
+      const placed = "afterId" in target ? ids[at - 1] === target.afterId : ids[at + 1] === target.beforeId;
+      return at >= 0 && placed ? done : undefined;
+    });

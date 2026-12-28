@@ -146,6 +146,12 @@ export async function editIssue(options: any, { env = process.env, run = default
       // rolled back — only the state change itself failed.
       const landed = edited.length > 0 ? ` after edits were applied: ${edited.join(", ")}` : "";
       error.message = `state change failed${landed} — ${error.message}`;
+      if (edited.length > 0) {
+        error.applied = [...edited];
+        // Landed edits make a refused or open state change a partial write.
+        if (error.result === "rejected" || error.result === "unknown") Object.assign(error, { result: "partial", recovery });
+        if (error.recovery && !error.message.endsWith(recovery)) error.message += `${/[.!?]$/u.test(error.message) ? "" : "."} ${recovery}`;
+      }
       throw error;
     }
     edited.push("state");

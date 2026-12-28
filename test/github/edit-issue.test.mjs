@@ -330,7 +330,11 @@ test("editIssue: a close failure after a successful field edit reports the edits
   };
   await assert.rejects(
     () => editIssue({ repo: "o/n", issue: 9, title: "New", state: "closed" }, { run: useGhBridge(run) }),
-    /state change failed after edits were applied: title — gh issue close failed: already closed/,
+    (error) => {
+      assert.match(error.message, /state change failed after edits were applied: title — gh issue close failed: already closed.*\. Read issue #9 of o\/n before a retry: the write may have landed\.$/su);
+      assert.deepEqual([error.result, error.applied, error.recovery], ["partial", ["title"], "Read issue #9 of o/n before a retry: the write may have landed."]);
+      return true;
+    },
   );
 });
 
