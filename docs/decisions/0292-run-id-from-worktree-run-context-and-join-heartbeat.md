@@ -8,6 +8,8 @@ Amends [ADR 0129](./0129-claude-code-gate-join-is-wait-for-units.md) and builds 
 
 Amended by [ADR 3857](./3857-pi-descendant-resolves-lane-run-id.md): run-id resolution and startup persistence (items 1 and 2).
 
+Amended by [ADR 4718](./4718-lane-run-id-per-claude-code-session.md): a second Claude Code session resolves its own run id from the lane file (item 1).
+
 ## Context
 
 Under Claude Code, a run id set with `export DEVLOOPS_RUN_ID=...` ends with the Bash call. An inline env prefix no longer matches the `dev-loops-run` allow rules. Commands therefore ran with no run id, the PR runner claim went stale during long CI and gate waits, and `gate upsert-verdict` refused. `gate wait-for-units` did not heartbeat the claim at all. Recovery needed an operator command ([issue 3224](https://github.com/mfittko/dev-loops/issues/3224)).
