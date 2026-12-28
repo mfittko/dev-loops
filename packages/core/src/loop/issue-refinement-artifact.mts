@@ -1889,7 +1889,7 @@ export function buildGrillFactsSnapshot({ body = "", comments = [], bodyLastEdit
     simplestDesign: Boolean(extractSection(stripFencedCode(body), "Simplest design")),
     simplicityReview: review.reason === null,
     simplicityReviewFinding: review.reason === null ? null : review,
-    // The same cast as in runPickupRefinementGate.
+    // `comments` is `unknown[]` here. detectSpecChangedSinceGrill checks each comment.
     specChangedSinceGrill: detectSpecChangedSinceGrill({ comments, bodyLastEditedAt, commentsTruncated } as unknown as Parameters<typeof detectSpecChangedSinceGrill>[0]),
   });
 }
