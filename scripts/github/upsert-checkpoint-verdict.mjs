@@ -711,6 +711,9 @@ Optional:
                                             size-budget merge gate
                                             (@dev-loops/core/loop/size-budget-merge-gate)
                                             fails closed on, never as a silent pass.
+                                            When the outcome is block, the command
+                                            writes the reasons to stderr after the
+                                            post, unless --silent is set.
   --judge-spec-source <issue|pr_body|pr_scope|none|unavailable>
                                             SCOPED TO --gate review ONLY. Records which spec the
                                             judge used (or why it did not run) as one

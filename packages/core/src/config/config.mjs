@@ -2910,8 +2910,9 @@ export function resolveGateDispatchMode(config, gate, { changedFiles, sizeOutcom
   if (touchesRiskPath(changedFiles, threshold.riskPaths, versionOnlyManifests)) {
     return { mode: "full_fanout", reason: "risk_path_touch", threshold };
   }
-  // The file count reads the head `classify` rules (a PR's weighted LOC reads the base's; lightweight
-  // startup reads both from the checkout), so a diff editing the config source could pass code as docs. Fail closed.
+  // The file count reads the checkout `classify` rules at dispatch and post time and the base's in the merge check with
+  // `--base-ref-name` (a PR's weighted LOC reads the base's; lightweight startup reads both from the checkout), so a
+  // diff editing the config source could pass code as docs. Fail closed.
   if (touchesConfigSource(changedFiles)) {
     return { mode: "full_fanout", reason: "config_source_touch", threshold };
   }

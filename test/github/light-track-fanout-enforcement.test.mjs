@@ -176,6 +176,23 @@ test("post time reads the size config at origin/<base>, so a fixed and fetched b
   assert.match((await postCheck(fx, { env: NO_APPROVAL_KEY_ENV })).failure, /inline gate verdicts are not accepted/);
 });
 
+test("post time names the fetch command when origin/<base> does not resolve", async () => {
+  const fx = repoFixture();
+  const { failure } = await postCheck(fx, { env: NO_APPROVAL_KEY_ENV, baseRefName: "main" });
+  assert.match(failure, /inline gate verdicts are not accepted\. Cause: the base ref origin\/main does not resolve; run `git fetch origin main`/);
+});
+
+test("post time names the broken base config file and its recovery", async () => {
+  const fx = repoFixture();
+  const g = (...args) => execFileSync("git", args, { cwd: fx.dir, encoding: "utf8" }).trim();
+  g("checkout", "-q", "--detach", fx.baseRef);
+  fx.commit({ ".pi/dev-loop/defaults.yaml": "gates: [unclosed\n" }, "broken base config");
+  g("update-ref", "refs/remotes/origin/main", "HEAD");
+  g("checkout", "-q", "--detach", fx.headSha);
+  const { failure } = await postCheck(fx, { env: NO_APPROVAL_KEY_ENV, baseRefName: "main" });
+  assert.match(failure, /Cause: config errors present .*base config at origin\/main: defaults\.yaml[\s\S]*fix the file on the base branch, then run `git fetch origin main`/);
+});
+
 test("post time accepts the over-threshold inline verdict with a verified keyed grant on the linked issue", async () => {
   const fx = repoFixture();
   const approvals = approvalFixture();
