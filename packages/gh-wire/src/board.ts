@@ -4,7 +4,6 @@
  */
 
 import type { GitHubClient } from "./client.ts";
-import { need } from "./pr-fields.ts";
 import { sendWrite, type WriteOutcome } from "./write-result.ts";
 
 export type BoardOwnerKind = "user" | "org";
@@ -61,7 +60,9 @@ async function pages(
   for (let after: string | null = null; ;) {
     const connection: any = select(await read(client, query, after ? { ...variables, after } : variables));
     if (!Array.isArray(connection?.nodes)) throw invalid("nodes is missing");
-    for (const node of connection.nodes) for (const key of required) need(node, key);
+    for (const node of connection.nodes) for (const key of required) {
+      if (node === null || typeof node !== "object" || !(key in node)) throw invalid(`${key} is missing`);
+    }
     nodes.push(...connection.nodes);
     if (typeof connection.pageInfo?.hasNextPage !== "boolean") throw invalid("pageInfo.hasNextPage is missing");
     if (!connection.pageInfo.hasNextPage) return nodes;

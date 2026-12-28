@@ -139,9 +139,18 @@ function parseItemRef(raw, label = "--item") {
   throw Object.assign(new Error(`${label} must be a positive integer or an item node ID, got "${raw}"`), { code: "INVALID_ITEM" });
 }
 
+/** A parsed `--item` word. */
+export type ItemRef = ReturnType<typeof parseItemRef>;
+
+/** A parsed board selector: a project ref, else a board title. */
+export interface ProjectSelector {
+  projectRef: ReturnType<typeof parseProjectRef> | null;
+  projectTitle: string | null;
+}
+
 // Selector precedence: explicit --project ref wins; else resolve by board title
 // from .devloops (passed as args.projectTitle by runCli). Fail closed if neither.
-function resolveProjectSelector(args) {
+function resolveProjectSelector(args: { project?: unknown; projectTitle?: unknown }): ProjectSelector {
   const hasProjectRef = typeof args.project === "string" && args.project.trim().length > 0;
   const projectRef = hasProjectRef ? parseProjectRef(args.project) : null;
   const projectTitle = !hasProjectRef && typeof args.projectTitle === "string" && args.projectTitle.trim().length > 0

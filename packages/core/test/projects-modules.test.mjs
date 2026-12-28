@@ -155,17 +155,19 @@ describe("resolve-project", () => {
 
 // ── move-queue-item ──────────────────────────────────────────────────────
 
+const moveRequest = (toColumn, repo = "mfittko/dev-loops") => ({ repo, project: resolveProjectSelector({ project: "1" }), item: parseItemRef("10"), toColumn });
+
 describe("move-queue-item", () => {
   it("main: INVALID_REPO on bad repo", async () => {
     await assert.rejects(
-      () => moveQueueItem({ repo: "not-a-repo", project: "1", item: "10", toColumn: "Next Up" }),
+      () => moveQueueItem(moveRequest("Next Up", "not-a-repo")),
       (err) => err.code === "INVALID_REPO",
     );
   });
 
   it("main: INVALID_COLUMN on missing --to-column", async () => {
     await assert.rejects(
-      () => moveQueueItem({ repo: "mfittko/dev-loops", project: "1", item: "10" }),
+      () => moveQueueItem(moveRequest(undefined)),
       (err) => err.code === "INVALID_COLUMN",
     );
   });
@@ -179,7 +181,7 @@ describe("move-queue-item", () => {
       { payload: updateItemFieldResponse() },
     ];
     const result = await moveQueueItem(
-      { repo: "mfittko/dev-loops", project: "1", item: "10", toColumn: "In Progress" },
+      moveRequest("In Progress"),
       { env: {}, runChild: mockRunChild(responses) },
     );
     assert.equal(result.ok, true);
@@ -195,7 +197,7 @@ describe("move-queue-item", () => {
       { payload: issueSideItemsResponse([makeItemNode("PVTI_1", makeContent("Issue", 10), "Next Up")]) },
     ];
     const result = await moveQueueItem(
-      { repo: "mfittko/dev-loops", project: "1", item: "10", toColumn: "Next Up" },
+      moveRequest("Next Up"),
       { env: {}, runChild: mockRunChild(responses) },
     );
     assert.equal(result.ok, true);
@@ -211,7 +213,7 @@ describe("move-queue-item", () => {
     ];
     await assert.rejects(
       () => moveQueueItem(
-        { repo: "mfittko/dev-loops", project: "1", item: "10", toColumn: "Next Up" },
+        moveRequest("Next Up"),
         { env: {}, runChild: mockRunChild(responses) },
       ),
       (err) => err.code === "ITEM_NOT_FOUND",

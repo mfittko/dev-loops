@@ -118,6 +118,17 @@ for (const [name, opts, reason] of [
   });
 }
 
+test("the board requests get only the time that a slow gh pr view leaves of the one deadline", async () => {
+  const later = (ms, value) => new Promise((resolve) => setTimeout(() => resolve(value), ms));
+  const board = boardRunChild({ board: new Map([[41, "In Progress"]]), repo: "o/n", columns: ["Waiting"] });
+  // 700 of 1000 ms go to `gh pr view`; each board answer takes 150 ms, so the move needs more than the rest.
+  const override = (args) => (args[0] === "pr" ? later(700, prView([{ number: 41 }])) : later(150).then(() => board("gh", args)));
+  const r = await handback({ budgetMs: 1000, target: { repo: "o/n", pr: 7 }, override });
+  assert.match(r.lines[1], /failed: /);
+  await later(1000);
+  assert.equal(r.calls.some((args) => args.some((arg) => arg.includes("updateProjectV2ItemFieldValue"))), false);
+});
+
 test("in test mode the board move refuses without an injected gh stub", async () => {
   const saved = process.env.DEV_LOOPS_GH_STUB;
   delete process.env.DEV_LOOPS_GH_STUB;

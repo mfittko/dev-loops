@@ -202,7 +202,7 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd(), li
 
   const list = await (listItems ?? ((a, o) => listQueueItems(a, o)))(
     { repo: args.repo, project: args.project, projectTitle: args.projectTitle },
-    { env, runChild },
+    { env },
   );
   const items = list.items ?? [];
 

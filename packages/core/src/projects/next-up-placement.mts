@@ -118,7 +118,9 @@ export function pickPlacementAnchor({ items, repo, itemId, nextUpColumn, rank, p
  * Place a card that just entered `nextUpColumn`. Never throws: the Status write already stands,
  * so a read or mutation failure returns `{ ok: false, reason, recovery }`; `recovery` is an `operator:` action naming `queue reorder`, not a runnable command.
  */
-export async function placeInNextUp({ projectId, itemId, repo, nextUpColumn, labels, priorities, client }) {
+export async function placeInNextUp({ projectId, itemId, repo, nextUpColumn, labels, priorities, client }: {
+  projectId: string; itemId: string; repo: string; nextUpColumn: string; labels: string[]; priorities: any; client: any;
+}) {
   try {
     const items = await fetchAllItems(client, projectId);
     const anchor = pickPlacementAnchor({ items, repo, itemId, nextUpColumn, rank: priorityRank(labels, priorities), priorities });

@@ -7,6 +7,7 @@ import { parseArgs } from "node:util";
 import { createPiAdapter } from "@dev-loops/core/harness";
 import { labelToLevel, resolvePriorities } from "@dev-loops/core/config";
 import { readDevloopsSettings } from "@dev-loops/core/projects/resolve-project";
+import { resolveColumnRef } from "@dev-loops/core/projects/board-columns";
 import { resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { fetchSpecChangeFacts, interpretRefinementGrillState, GRILL_STATE } from "@dev-loops/core/loop/refinement-grill-state";
 import { buildGrillFactsSnapshot } from "@dev-loops/core/loop/issue-refinement-artifact";
@@ -262,7 +263,9 @@ async function promoteGrillCleanSteps({ repo, issue, cwd, env, run, signal }) {
     // QUEUE-NEXT-UP-PRIORITY-ORDER: the add and the move place the card by its priority label.
     if (board.placement?.ok === false) return board.placement.reason;
     if (board.alreadyPresent && board.status !== nextUp) {
-      if ([columnNames[LOGICAL_COLUMN.IN_PROGRESS], columnNames[LOGICAL_COLUMN.DONE], columnNames.on_hold ?? "On hold"].includes(board.status)) return null;
+      // An active card stays, also under an old or default name of its column: the move resolves those.
+      const { logical } = resolveColumnRef(board.status, [], columnNames);
+      if (logical === LOGICAL_COLUMN.IN_PROGRESS || logical === LOGICAL_COLUMN.DONE || board.status === (columnNames.on_hold ?? "On hold")) return null;
       const moved = await syncBoardStatus(repo, cwd, issue, nextUp, env, { runChild: run, log: () => {}, cwd, expectedColumn: board.status, signal });
       if (moved.skipped) return moved.reason;
       if (moved.result?.placement?.ok === false) return moved.result.placement.reason;

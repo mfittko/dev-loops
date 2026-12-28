@@ -14,6 +14,7 @@ import {
   listProjects,
 } from "../github/board-transport.mts";
 import { repoSlugEquals } from "../github/repo-slug.mts";
+import type { ItemRef, ProjectSelector } from "./resolve-project.mts";
 
 // The wait of a secondary rate limit is longer than the deadline of any caller, or ends at it.
 const refuseBackoff = () => Promise.reject(new Error("gh rate limit or transport failure: the backoff retry would end after the board deadline"));
@@ -28,7 +29,7 @@ export function writtenData(outcome: any): any {
   if (outcome.result === "unknown") {
     outcome.error.message += " The result of the write is unknown: run `queue list` to read the board before you repeat it.";
   }
-  throw Object.assign(outcome.error, { writeResult: outcome.result });
+  throw outcome.error;
 }
 
 // ── Repository validation ──────────────────────────────────────────────────
@@ -133,7 +134,7 @@ export function findProject(projects, { projectRef, projectTitle }, owner) {
  * A board URI encodes its owner and kind, which skips the owner lookup and overrides the
  * repo-derived owner so cross-scope boards resolve unambiguously.
  */
-export async function resolveBoardProject({ owner, selector, client }) {
+export async function resolveBoardProject({ owner, selector, client }: { owner: string; selector: ProjectSelector; client: any }) {
   const uri = selector.projectRef?.kind === "uri" ? selector.projectRef : null;
   const projectOwner = uri ? uri.owner : owner;
   const ownerKind = uri ? uri.ownerKind : (await resolveBoardOwner(owner, client)).kind;
@@ -236,7 +237,9 @@ export function assertOnlyNotFoundErrors(payload) {
  * @param {string} opts.fieldName  single-select field to read
  * @param {object} opts.client
  */
-export async function resolveProjectItem({ projectId, projectTitle, repo, itemRef, fieldName, client }) {
+export async function resolveProjectItem({ projectId, projectTitle, repo, itemRef, fieldName, client }: {
+  projectId: string; projectTitle?: string; repo: string; itemRef: ItemRef; fieldName: string; client: any;
+}) {
   const projectLabel = projectTitle ?? projectId;
   if (itemRef.kind === "number") {
     const [owner, name] = repo.split("/");

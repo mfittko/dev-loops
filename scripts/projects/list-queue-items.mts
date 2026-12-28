@@ -23,6 +23,7 @@ Options:
                           resolved from the .devloops tracker.board
                           number / title.
   --column <name>         Filter items by Status column value (e.g. "Next Up").
+                          Takes the configured, default or old name of a column.
   --limit <n>             Return at most <n> items (flat mode only).
   --summary               Whole-board digest grouped by Status column, in board
                           column order. Emits { ok, groups: { <status>: { count, items } } }.

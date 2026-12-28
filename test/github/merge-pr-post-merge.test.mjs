@@ -359,10 +359,12 @@ test("3380: a board move that hangs ends at its 60 s deadline and leaves ok, mer
   AbortSignal.timeout = (ms) => timeout.call(AbortSignal, ms === 60_000 ? 50 : ms);
   const stdout = captureStream();
   let code;
+  let requests = 0;
+  const hang = () => { requests += 1; return new Promise(() => {}); };
   try {
     code = await main(
       ["--repo", OPTIONS.repo, "--pr", String(OPTIONS.pr), "--human-approved-by", "mfittko", "--standing-authorization"],
-      { ...withBoard(repo, makeRuntime(repo, { prView: { closingIssuesReferences: [{ number: 41 }, { number: 42 }] } }), { board, answer: () => new Promise(() => {}) }), stdout },
+      { ...withBoard(repo, makeRuntime(repo, { prView: { closingIssuesReferences: [{ number: 41 }, { number: 42 }] } }), { board, answer: hang }), stdout },
     );
   } finally {
     AbortSignal.timeout = timeout;
@@ -372,6 +374,8 @@ test("3380: a board move that hangs ends at its 60 s deadline and leaves ok, mer
   assert.equal(result.ok, true);
   assert.equal(result.merged, true);
   assert.deepEqual(result.postMerge.board.results.map((r) => r.skipped), [true, true]);
+  // One deadline for both moves: it has passed before the second one, which sends no request.
+  assert.equal(requests, 1);
   assert.equal(board.get(41), "In Progress");
 }));
 

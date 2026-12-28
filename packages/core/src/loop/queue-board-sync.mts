@@ -1,6 +1,6 @@
 import { main as moveQueueItemMain } from "../projects/move-queue-item.mts";
 import { discoverProjects, openBoard, resolveBoardOwner } from "../projects/queue-board-access.mts";
-import { readDevloopsSettings, boardSelector } from "../projects/resolve-project.mts";
+import { readDevloopsSettings, boardSelector, parseItemRef, resolveProjectSelector } from "../projects/resolve-project.mts";
 import { LOGICAL_COLUMN, DEFAULT_STATE_COLUMN_NAMES, loadStateColumnMap } from "../projects/board-columns.mts";
 
 const DEFAULT_NON_SUCCESS_COLUMN = "Backlog";
@@ -190,10 +190,8 @@ export async function syncBoardStatus(
   const moveItem = dependencies.moveQueueItem ?? moveQueueItemMain;
   try {
     const result = await moveItem(
-      // move-queue-item validates project + item as string refs (CLI contract);
-      // resolveProjectNumber yields a number and itemNumber is numeric, so
-      // stringify both.
-      { repo, project: String(projectNumber), item: String(itemNumber), toColumn: targetColumn },
+      // A malformed project number or item refuses here, inside the fail-open block.
+      { repo, project: resolveProjectSelector({ project: String(projectNumber) }), item: parseItemRef(String(itemNumber)), toColumn: targetColumn },
       { env, runChild: dependencies.runChild, cwd: dependencies.cwd, expectedColumn: dependencies.expectedColumn, ...bounds },
     );
     return { ok: true, skipped: false, result };

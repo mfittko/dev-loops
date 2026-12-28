@@ -51,6 +51,8 @@ async function parkOnHold({ target, cwd, env, runChild, budgetMs, stderr }) {
     assertGithubWriteStubbedInTestMode(runChild, "handback board move", { env });
     // One deadline for the whole move: every gh child gets the time left, none starts after it.
     const deadline = Date.now() + budgetMs;
+    // The same deadline for the board requests, which run without a child.
+    const signal = AbortSignal.timeout(budgetMs);
     const run = (command, args, childEnv, stdinText, opts) => {
       if (Date.now() >= deadline) throw new Error(`board deadline of ${budgetMs} ms passed`);
       // remainingMs also bounds the gh throttle slot wait and the backoff sleep.
@@ -64,7 +66,7 @@ async function parkOnHold({ target, cwd, env, runChild, budgetMs, stderr }) {
         item = selectPrClosingIssue(keepSameRepoClosingRefs(JSON.parse(view.stdout), repo)) ?? target.pr;
       }
       // expectedColumn: only a card that sits in In Progress is parked.
-      const moved = await syncBoardStatus(repo, root, item, column, env, { runChild: run, log: () => {}, expectedColumn: columnNames[LOGICAL_COLUMN.IN_PROGRESS], signal: AbortSignal.timeout(budgetMs) });
+      const moved = await syncBoardStatus(repo, root, item, column, env, { runChild: run, log: () => {}, expectedColumn: columnNames[LOGICAL_COLUMN.IN_PROGRESS], signal });
       return moved.skipped ? moved.reason : null;
     };
     const expired = new Promise((resolve) => { timer = setTimeout(() => resolve(`no answer within ${budgetMs} ms`), budgetMs); });

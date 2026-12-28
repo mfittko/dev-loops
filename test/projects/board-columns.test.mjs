@@ -33,6 +33,7 @@ function board(optionNames, { card = null, cards = [] } = {}) {
       writes.push(field.options.find((o) => o.id === value("optionId")).name);
       return ok({ updateProjectV2ItemFieldValue: { projectV2Item: { id: "PVTI_10" } } });
     }
+    if (query.includes("updateProjectV2Field(")) return ok({ updateProjectV2Field: { projectV2Field: { id: "F_1", name: "Status", options: field.options } } });
     if (query.includes("updateProjectV2ItemPosition")) return ok({ updateProjectV2ItemPosition: { clientMutationId: null } });
     if (query.includes("addProjectV2ItemById")) return ok({ addProjectV2ItemById: { item: { id: "PVTI_10" } } });
     if (query.includes("linkProjectV2ToRepository")) return ok({ linkProjectV2ToRepository: { clientMutationId: null } });
@@ -166,4 +167,23 @@ describe("decideAdmission", () => {
       (err) => err.code === "ADMISSION_FACT_UNREAD" && /assignees of the issue was not read\. Run the command again/.test(err.message),
     );
   });
+});
+
+describe("setup and the configured On hold name", () => {
+  for (const [option, onHold, to, additive] of [
+    ["Pending", null, "Backlog", []],
+    ["Ready", null, "Next Up", ["Backlog"]],
+    ["Pending", "Pending", null, ["Backlog"]],
+    ["Ready", "Ready", null, ["Backlog", "Next Up"]],
+  ]) {
+    it(`${option} with on_hold ${onHold ?? "unset"} ${to ? `is renamed to ${to}` : "keeps its name"}`, async () => {
+      const cwd = checkoutWith(onHold ? `version: 1\nqueue:\n  statusColumns:\n    on_hold: ${onHold}\n` : "version: 1\n");
+      const options = option === "Pending" ? ["Pending", "Next Up", "In Progress", "Done"] : ["Ready", "In Progress", "Done"];
+      const { deps } = board(options);
+      const { repairs } = await ensure({ repo, project: 1, repairRename: true }, { ...deps, cwd });
+      assert.deepEqual(repairs.renamesApplied, to ? [{ from: option, to }] : []);
+      assert.deepEqual(repairs.additive, additive);
+      rmSync(cwd, { recursive: true, force: true });
+    });
+  }
 });

@@ -20,8 +20,9 @@ Idempotent bootstrap for a GitHub Projects V2 board used as the dev-loop queue.
 
 Creates the project board if it doesn't exist, ensures a Status field with
 standard columns (Backlog, Next Up, In Progress, Done). A name in the .devloops
-queue.statusColumns wins over the standard name. Exits clean if the board and
-Status field already exist.
+queue.statusColumns wins over the standard name. A configured Ready for Review
+column (queue.statusColumns.ready_for_review, other than the In Progress name)
+is created too. Exits clean if the board and Status field already exist.
 
 When --link-repo is provided, links the project to the given repository after creation.
 
@@ -147,19 +148,21 @@ interface SetupColumn { name: string; color: string; description: string; names:
 
 function boardColumns(columnNames: Record<string, string> = {}): SetupColumn[] {
   const columns: SetupColumn[] = [];
+  // The configured On hold column is its own column, never an old name of another.
+  const onHold = columnNames.on_hold && normalizeOptionName(columnNames.on_hold);
   for (const key of Object.keys(BOARD_COLUMNS) as BoardColumnKey[]) {
     const { name, color, oldNames } = BOARD_COLUMNS[key];
     const wanted = columnNames[key] ?? name;
     // Without a setting it shares In Progress, which a renamed In Progress must not leave behind as its own column.
     if (key === "ready_for_review" && wanted === name) continue;
-    if (!columns.some((c) => c.name === wanted)) columns.push({ name: wanted, color, description: "", names: [name, ...oldNames] });
+    if (!columns.some((c) => c.name === wanted)) columns.push({ name: wanted, color, description: "", names: [name, ...oldNames].filter((alias) => normalizeOptionName(alias) !== onHold) });
   }
   return columns;
 }
 
 function buildOptionInput(option: any, columns: SetupColumn[]) {
   const standard = columns.find((c) => c.name === option.name);
-  // `name` stays first (ghGraphql list encoding); the `id` keeps item Status values through an update.
+  // The `id` keeps item Status values through an update.
   return {
     name: option.name,
     color: option.color ?? standard?.color ?? "GRAY",

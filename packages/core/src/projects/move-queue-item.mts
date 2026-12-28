@@ -1,20 +1,36 @@
 import { runChild as _runChild } from "../cli/primitives.mts";
 import { loadStateColumnMap } from "./board-columns.mts";
-import { resolveProjectSelector, parseItemRef, readDevloopsSettings } from "./resolve-project.mts";
+import { readDevloopsSettings, type ItemRef, type ProjectSelector } from "./resolve-project.mts";
 import { resolvePriorities } from "../config/config.mts";
 import { admitToNextUp, writeStatus, contentLabelNames } from "./next-up-placement.mts";
 import { openBoard, validateProjectsRepo, extractStatus, resolveProjectItem, resolveBoardProject, resolveStatusColumn } from "./queue-board-access.mts";
 
 // ── Main logic ──────────────────────────────────────────────────────────
 
+/** One move. The command layer parses the words into `project` and `item`. */
+export interface MoveQueueItemRequest {
+  repo: string;
+  project: ProjectSelector;
+  item: ItemRef;
+  toColumn: string;
+}
+
+export interface MoveQueueItemOptions {
+  env?: NodeJS.ProcessEnv;
+  runChild?: typeof _runChild;
+  cwd?: string | null;
+  /** Move only a card that still has this Status; null means no Status. */
+  expectedColumn?: string | null;
+  signal?: AbortSignal;
+}
+
 // `signal` bounds the board requests of the caller; `runChild` serves the issue reads and the claim.
-async function main(args, { env = process.env, runChild, cwd = null, expectedColumn, signal }: any = {}) {
+async function main(request: MoveQueueItemRequest, { env = process.env, runChild, cwd = null, expectedColumn, signal }: MoveQueueItemOptions = {}) {
   const child = runChild ?? _runChild;
-  const repo = validateProjectsRepo(args.repo);
+  const repo = validateProjectsRepo(request.repo);
   const [owner] = repo.split("/");
-  const selector = resolveProjectSelector(args);
-  const itemRef = parseItemRef(args.item);
-  const toColumn = (args.toColumn ?? "").trim();
+  const { project: selector, item: itemRef } = request;
+  const toColumn = (request.toColumn ?? "").trim();
   if (!toColumn) {
     throw Object.assign(new Error("--to-column is required"), { code: "INVALID_COLUMN" });
   }

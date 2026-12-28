@@ -11,7 +11,18 @@ import {
 
 // ── Main logic ──────────────────────────────────────────────────────────
 
-async function main(args, { env = process.env, cwd = null }: any = {}) {
+/** The list request: the parsed flags of `queue list`. */
+export interface ListQueueItemsRequest {
+  repo: string;
+  project?: string;
+  projectTitle?: string | null;
+  column?: string | null;
+  summary?: boolean;
+  limit?: number;
+  doneLimit?: number;
+}
+
+async function main(args: ListQueueItemsRequest, { env = process.env, cwd = null }: { env?: NodeJS.ProcessEnv; cwd?: string | null } = {}) {
   const repo = validateProjectsRepo(args.repo);
   const [owner] = repo.split("/");
   const selector = resolveProjectSelector(args);

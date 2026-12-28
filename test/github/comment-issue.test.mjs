@@ -372,7 +372,12 @@ test("runCli: a prio:0 card already in Next Up keeps its position", async () => 
   assert.equal(r.reordered.length, 0);
 });
 
-for (const column of ["In Progress", "Done", "On hold"]) {
+test("runCli: a grill-clean prio:0 card in Todo moves to Next Up", async () => {
+  const r = await postGrillResults({ labels: ["prio:0"], board: new Map([[7, "Todo"]]) });
+  assert.equal(r.board.get(7), "Next Up");
+});
+
+for (const column of ["In Progress", "In progress", "Doing", "Done", "Completed", "On hold"]) {
   test(`runCli: a grill-clean prio:0 card in ${column} does not move`, async () => {
     const r = await postGrillResults({ labels: ["prio:0"], board: new Map([[7, column]]) });
     assert.equal(r.board.get(7), column);

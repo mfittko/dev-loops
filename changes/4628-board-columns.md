@@ -1,3 +1,4 @@
 - `queue ensure` creates and renames columns with the names of `queue.statusColumns` (#4628)
 - `queue add`, `queue move` and `queue list --column` accept a column by its configured, default or old name (#4628)
 - `queue ensure` stops with `CONFIG_ERROR` on a `.devloops` file that it cannot read (#4628)
+- A move of an issue into Next Up without a checkout is refused with `ADMISSION_FACT_UNREAD`; run the command again from the repository checkout (#4628)

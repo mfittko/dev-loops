@@ -149,7 +149,7 @@ async function main(args, { env = process.env, runChild = _runChild, cwd = proce
   const parkedColumn = nonSuccessBoardColumn(cwd);
   const listed = await listQueueItems(
     { repo: args.repo, project: args.project, projectTitle: args.projectTitle, column: parkedColumn },
-    { env, runChild, cwd },
+    { env, cwd },
   );
   const items = listed.items ?? [];
 

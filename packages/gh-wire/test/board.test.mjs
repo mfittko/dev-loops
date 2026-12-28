@@ -38,10 +38,11 @@ test("a board listing refuses a cut list and a missing field", async () => {
     [{ body: { data: { node: {} } } }, /Invalid items payload: nodes is missing/u],
     [itemsPage([item("a")], {}), /pageInfo\.hasNextPage is missing/u],
     [itemsPage([item("a")], { hasNextPage: true, endCursor: null }), /endCursor is missing/u],
-    [itemsPage([{ id: "a", content: null }], { hasNextPage: false }), /fieldValues/u],
+    [itemsPage([{ id: "a", content: null }], { hasNextPage: false }), /fieldValues is missing/u],
+    [itemsPage([null], { hasNextPage: false }), /id is missing/u],
   ]) {
     const { client } = await clientOf([answer]);
-    await assert.rejects(listProjectItems(client, "P"), message);
+    await assert.rejects(listProjectItems(client, "P"), { code: "GH_API_ERROR", message });
   }
 });
 

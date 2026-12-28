@@ -33,7 +33,9 @@ Options:
                               resolved from the .devloops tracker.board
                               number / title.
   --item <number>             Required. Issue or PR number to add.
-  --column <name>             Initial Status column (default: "Backlog").
+  --column <name>             Initial Status column (default: "Backlog"). Takes the
+                              configured, default or old name of a column; each name of
+                              Next Up has the same checks.
   --status <name>             Back-compat alias for --column.
   --next-up                   Land the item directly in the configured next_up
                               column (the normative pickup queue; "Next Up" by

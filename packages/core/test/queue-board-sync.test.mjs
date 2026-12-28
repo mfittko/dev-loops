@@ -106,10 +106,9 @@ test("syncBoardStatus moves item when configured", async () => {
     assert.equal(moved.length, 1);
     assert.deepEqual(moved[0], {
       repo: "owner/repo",
-      // move-queue-item validates project + item as string refs; syncBoardStatus
-      // stringifies the resolved number/item before delegating.
-      project: "5",
-      item: "42",
+      // The core move takes the parsed project selector and item ref.
+      project: { projectRef: { kind: "number", value: 5 }, projectTitle: null },
+      item: { kind: "number", value: 42 },
       toColumn: "In Progress",
     });
   } finally {
@@ -137,7 +136,7 @@ test("syncBoardStatus forwards dependencies.cwd to the move (gate) and omits it 
 
 // AC #5 (#874): both dev-loop transitions move the item. "In Progress" is
 // covered above (PR-ready); this covers the merge → "Done" transition with the
-// same stringified-ref contract.
+// same parsed-ref contract.
 test("syncBoardStatus moves item to Done (merge transition)", async () => {
   const dir = await makeRepo("tracker:\n  board:\n    number: 5\n");
   try {
@@ -160,8 +159,8 @@ test("syncBoardStatus moves item to Done (merge transition)", async () => {
     assert.equal(moved.length, 1);
     assert.deepEqual(moved[0], {
       repo: "owner/repo",
-      project: "5",
-      item: "42",
+      project: { projectRef: { kind: "number", value: 5 }, projectTitle: null },
+      item: { kind: "number", value: 42 },
       toColumn: "Done",
     });
   } finally {
@@ -456,8 +455,8 @@ test("syncBoardStatus resolves boardTitle to project number and moves item", asy
     assert.equal(moved.length, 1);
     assert.deepEqual(moved[0], {
       repo: "owner/repo",
-      project: "9",
-      item: "42",
+      project: { projectRef: { kind: "number", value: 9 }, projectTitle: null },
+      item: { kind: "number", value: 42 },
       toColumn: "In Progress",
     });
   } finally {
