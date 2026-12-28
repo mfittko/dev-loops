@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { decideBashGate, decideJudgeWriteGuard, decideWriteGuard, decideCoordinatorWriteGuard, decideSubagentStopGuard, decideWorktreeCheckoutGuard, WORKTREE_CHECKOUT_GUARD_OVERRIDE_ENV, normalizeAgentType, decideFixerWriteGuard, decideWorkerWriteGuard, decideAgentDispatch, isFixerPullAttempt, judgeVerdictRoot, parseSanctionedPullLine, isRootPullLineWithIndexEntry } from "../src/claude/hook-decisions.mjs";
+import { decideBashGate as decide, isIndexedEmitterVerdict, decideJudgeWriteGuard, decideWriteGuard, decideCoordinatorWriteGuard, decideSubagentStopGuard, decideWorktreeCheckoutGuard, WORKTREE_CHECKOUT_GUARD_OVERRIDE_ENV, normalizeAgentType, decideFixerWriteGuard, decideWorkerWriteGuard, decideAgentDispatch, isFixerPullAttempt, judgeVerdictRoot, parseSanctionedPullLine, isRootPullLineWithIndexEntry } from "../src/claude/hook-decisions.mjs";
 import { shellWriteTargets } from "../src/loop/bash-command-classify.mjs";
 import { withHookMarker } from "../src/loop/bash-gate-decisions.mjs";
 import { DISPATCH_POINTER_MAX_BYTES as CORE_DISPATCH_POINTER_MAX_BYTES } from "../src/loop/work-order-digest.mjs";
@@ -81,6 +81,9 @@ test("worker template lookup accepts only the sanctioned role argument form", ()
   }
 });
 
+// The hook reads the root pull line's index entry and passes it in.
+const decideBashGate = (facts) => decide({ ...facts, rootPullIndexed: isRootPullLineWithIndexEntry(facts.command) });
+
 // The judge's root form of the pull line: allowed only for a safe root that holds the execution index entry.
 const ROOT_ID = "j1-0123abcd";
 const rootPull = (root, id = ROOT_ID) => `dev-loops-run --repo-root ${root} scripts/github/pull-work-order.mjs ${id}`;
@@ -94,6 +97,7 @@ const indexedRoot = (parent, name = "root") => {
 test("decideBashGate lets the judge run the root pull form with an index entry, and the plain line", () => {
   const root = indexedRoot(mkdtempSync(path.join(tmpdir(), "root-pull-")));
   assert.equal(decideBashGate({ command: rootPull(root), agentType: "judge" }).decision, "allow");
+  assert.equal(decide({ command: rootPull(root), agentType: "judge" }).decision, "deny", "without the file fact the root form is denied");
   assert.equal(decideBashGate({ command: `dev-loops-run scripts/github/pull-work-order.mjs ${ROOT_ID}`, agentType: "judge" }).decision, "allow");
   const check = `dev-loops-run scripts/loop/check-judge-decision.mjs --file ${root}/tmp/gate-judge/o-r/pr-1/draft_gate-abc/${ROOT_ID}/judge-verdict.json`;
   assert.equal(decideBashGate({ command: check, agentType: "judge" }).decision, "allow");
@@ -1889,7 +1893,7 @@ test("decideJudgeWriteGuard allows a verdict file in the emitter layout under an
   const root = indexedRoot(parent);
   const bare = path.join(parent, "bare");
   const layout = (r, identity = ROOT_ID, file = "judge-verdict.json", extra = "") => `${r}/tmp/gate-judge/o-r/pr-7/draft_gate-abc${extra}/${identity}/${file}`;
-  const decide = (targetPath, symlinked = false) => decideJudgeWriteGuard({ agentType: "judge", targetPath, gateJudgeRoots: [], symlinked });
+  const decide = (targetPath, symlinked = false) => decideJudgeWriteGuard({ agentType: "judge", targetPath, gateJudgeRoots: [], symlinked, layoutVerdictIndexed: isIndexedEmitterVerdict(targetPath) });
   assert.equal(judgeVerdictRoot(layout(root)), root);
   assert.equal(judgeVerdictRoot(`${root}/tmp/gate-judge/o-r/pr-7/judge-verdict.json`), null);
   assert.equal(decide(layout(root)).decision, "allow");
