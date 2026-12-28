@@ -1,8 +1,8 @@
-// Minimal REST/GraphQL fallback transport for gh-less sessions (issue #1358):
+// Minimal REST fallback transport for gh-less sessions (issue #1358):
 // gate-evidence reads normally shell out to the `gh` binary. When that binary is
 // not on PATH (spawn ENOENT — never an auth/rate-limit/network failure, which must
 // still surface as a real error), the read-only evidence detector falls back to
-// calling GitHub's REST/GraphQL API directly over a bearer token from GH_TOKEN or
+// calling GitHub's REST API directly over a bearer token from GH_TOKEN or
 // GITHUB_TOKEN. This lets a remote/MCP session with no gh CLI installed still
 // verify gate evidence instead of having no option but to bypass the check.
 const GITHUB_API_BASE = "https://api.github.com";
@@ -59,31 +59,6 @@ export async function restGetPaginatedJson(path, env, { fetchImpl = fetch } = {}
     url = parseNextLink(res.headers.get("link"));
   }
   return all;
-}
-
-export async function restGraphqlJson(query, variables, env, { fetchImpl = fetch } = {}) {
-  const res = await fetchImpl(`${GITHUB_API_BASE}/graphql`, {
-    method: "POST",
-    headers: { ...authHeaders(env), "Content-Type": "application/json" },
-    body: JSON.stringify({ query, variables }),
-  });
-  if (!res.ok) {
-    throw new Error(`GitHub GraphQL fallback failed: ${res.status} ${res.statusText}`);
-  }
-  const body = await res.json();
-  // GraphQL returns HTTP 200 even for query-level failures (`{errors:[...], data:null}`).
-  // Fail CLOSED on that, matching the gh path (`gh api graphql` exits non-zero): a
-  // 200-with-errors or a missing `data` must NOT be handed back as an empty/clean
-  // result, or a gh-less verifier would read "0 unresolved threads" (false green) on
-  // exactly the API-merge path this check guards.
-  if (Array.isArray(body?.errors) && body.errors.length > 0) {
-    const first = body.errors[0]?.message ?? "unknown GraphQL error";
-    throw new Error(`GitHub GraphQL fallback returned errors: ${first}`);
-  }
-  if (body?.data == null) {
-    throw new Error("GitHub GraphQL fallback returned no data");
-  }
-  return body;
 }
 
 // Fetches the fields gate-evidence reads off `gh pr view --json headRefOid` /

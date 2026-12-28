@@ -638,6 +638,6 @@ test("detect-copilot-loop-state fails closed when review threads cannot be fetch
   assert.equal(result.stdout, "");
   assert.deepEqual(JSON.parse(result.stderr), {
     ok: false,
-    error: "Could not determine review-thread state: gh command failed: GraphQL error: reviewThreads unavailable",
+    error: "Could not determine review-thread state: GraphQL error: reviewThreads unavailable",
   });
 });

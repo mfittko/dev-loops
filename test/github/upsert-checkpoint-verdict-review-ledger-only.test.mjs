@@ -28,7 +28,7 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll } from "bun:test";
-import { DEFAULT_TEST_PR_BODY, runIdFreeEnv, withTempDir } from "../_helpers.mjs";
+import { DEFAULT_TEST_PR_BODY, runIdFreeEnv, useGhBridge, withTempDir } from "../_helpers.mjs";
 import { upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 
 let gitStubDir; let originalPath; let repoRoot;
@@ -48,7 +48,8 @@ afterAll(async () => {
   await rm(repoRoot, { recursive: true, force: true });
 });
 
-function makeRunChild(posted, existingReviews = []) {
+const makeRunChild = (...args) => useGhBridge(stubRunChild(...args));
+function stubRunChild(posted, existingReviews = []) {
   const prJson = JSON.stringify({
     number: 7, state: "OPEN", isDraft: true, headRefOid: HEAD, body: DEFAULT_TEST_PR_BODY,
     closingIssuesReferences: [], reviews: [], statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }],

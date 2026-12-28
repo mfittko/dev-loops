@@ -31,7 +31,8 @@ import { verifyFixerDisposition } from "../../scripts/github/verify-fixer-dispos
 import { main as pullMain } from "../../scripts/github/pull-work-order.mjs";
 import { DEFAULT_MAX_ATTEMPTS } from "../../scripts/github/rerun-failed-ci.mjs";
 import { resolveFixerDispositionInput } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
-import { addLocalOrigin, ensureOriginHead, initGitFixture, makeGhMock, runIdFreeEnv, runInProcess,withTempDir, withoutClaudeCode } from "../_helpers.mjs";
+import { addLocalOrigin, ensureOriginHead, initGitFixture, makeGhMock, runIdFreeEnv, runInProcess, useGhBridge, withTempDir, withoutClaudeCode } from "../_helpers.mjs";
+import { githubPreloadEnv, runGhStub } from "../_github-fake-preload.mjs";
 import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mjs";
 
 // Cases build git fixtures and run hook processes, which can outlast the 5 s default under CI load.
@@ -744,6 +745,7 @@ test("a mixed act list assigns explicit PR-body items to the coordinator and lea
     await writeFile(path.join(bin, "gh"), ghStubScript(head));
     chmodSync(path.join(bin, "gh"), 0o755);
     const env = { ...runIdFreeEnv({ DEVLOOPS_AGENT_OVERRIDES: undefined }), PATH: `${bin}${path.delimiter}${process.env.PATH}`, DEV_LOOPS_GH_STUB: "1" };
+    useGhBridge(runGhStub(path.join(bin, "gh"), env));
     const run = async (actList) => JSON.parse((await fixerCli(["--harness", "claude", "--repo", REPO, "--pr", String(PR), "--head-sha", head, "--phase", "full", "--act-list-file", actList, "--gate", "draft_gate"], { cwd: wt, env })).stdout);
     const out = await run(files.actList);
     assert.equal(out.ok, true, JSON.stringify(out));
@@ -1300,7 +1302,8 @@ test("F2: Claude, Pi and Codex initial, rebuilt and replacement payloads carry t
     await writeFile(path.join(bin, "gh"), ghStubScript(head));
     chmodSync(path.join(bin, "gh"), 0o755);
     // Hermetic: a launched session's DEVLOOPS_AGENT_OVERRIDES must not flip the consumer-checkout agent type.
-    const env = { ...runIdFreeEnv({ DEVLOOPS_AGENT_OVERRIDES: undefined }), PATH: `${bin}${path.delimiter}${process.env.PATH}`, DEV_LOOPS_GH_STUB: "1" };
+    const env = githubPreloadEnv(path.join(bin, "gh"), { ...runIdFreeEnv({ DEVLOOPS_AGENT_OVERRIDES: undefined }), PATH: `${bin}${path.delimiter}${process.env.PATH}`, DEV_LOOPS_GH_STUB: "1" });
+    useGhBridge(runGhStub(path.join(bin, "gh"), env));
     const argv = (harness, extra = []) => ["--harness", harness, "--repo", REPO, "--pr", String(PR), "--head-sha", head, "--phase", "full", "--act-list-file", files.actList, "--gate", "draft_gate", ...extra];
     const cli = (harness, extra) => fixerCli(argv(harness, extra), { cwd: wt, env });
     const spawnedCli = (harness) => spawnSync("node", [EMITTER, ...argv(harness)], { cwd: wt, encoding: "utf8", env }); // the one spawned success

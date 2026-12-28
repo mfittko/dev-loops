@@ -4285,6 +4285,7 @@ async function runCarryFixture({ nonBaseCommit = false, ci = "SUCCESS", draft = 
       return { code: 0, stdout: out === null ? "" : JSON.stringify(trustCommentFixtures(out)), stderr: "" };
     };
     const runtime = buildMockRuntime({ GH_TOKEN: "t" }, { runChild, repoRoot: dir, cwd: dir, ...runtimeExtra });
+    useGhBridge(runChild);
     return { headA, headB, posts, result: await detectPrGateCoordinationState(parseDetectPrGateCoordinationCliArgs(["--repo", "owner/repo", "--pr", "2819", ...cliFlags]), runtime) };
   } finally {
     await rm(dir, { recursive: true, force: true });

@@ -13,6 +13,7 @@ import { summarizeGateReviewCommentMarkers } from "@dev-loops/core/github/copilo
 import { buildGateContextPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath, repoSlugFor } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { emitFixerWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mjs";
 import { addLocalOrigin, runGitFixture, runIdFreeEnv } from "../_helpers.mjs";
+import { githubPreloadEnv } from "../_github-fake-preload.mjs";
 
 const CHILD = path.resolve("test/loop/_interrupt-child.mjs");
 const COORDINATION = path.resolve("scripts/loop/detect-pr-gate-coordination-state.mjs");
@@ -52,10 +53,10 @@ async function makeRoot() {
   return root;
 }
 
-const env = (root, extra = {}) => runIdFreeEnv({
+const env = (root, extra = {}) => githubPreloadEnv(path.join(root, "tmp", "bin", "gh"), runIdFreeEnv({
   PATH: `${path.join(root, "tmp", "bin")}${path.delimiter}${process.env.PATH}`,
   DEV_LOOPS_GH_STUB: "1", DEVLOOPS_WORKTREE_BYPASS: "1", DEVLOOPS_OWNERSHIP_BYPASS: "1", DEVLOOPS_RUN_ID: "", GATE_HEAD, ...extra,
-});
+}));
 const runChild = (unit, root, extra) => spawnSync("node", [CHILD, unit, root], { cwd: root, encoding: "utf8", env: env(root, extra) });
 const coordinate = (root) => spawnSync("node", [COORDINATION, "--repo", "owner/repo", "--pr", "266"], { cwd: root, encoding: "utf8", env: env(root) });
 

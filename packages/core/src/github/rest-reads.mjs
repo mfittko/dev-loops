@@ -2,5 +2,5 @@ export {
   createGitHubClient, getBranchProtection, getIssueComment, getPullRequestDiff, getRateLimit, getRelease, getRepository,
   getRuleset, getViewer, getWorkflowRun, listCollaboratorsPage, listIssueCommentsPage, listLabelsPage, listMilestonesPage,
   listPullRequestCommits, listPullRequestFiles, listPullRequests, listRulesetsPage, listRunJobsPage, listTimelinePage,
-  listWorkflowRuns, searchIssues,
+  listWorkflowRuns, searchIssues, listAllIssueComments, listPullRequestReviews, listReviewThreads,
 } from "@dev-loops/gh-wire";

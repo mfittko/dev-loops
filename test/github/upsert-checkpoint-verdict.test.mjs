@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
 import { afterAll as after, beforeAll as before, test } from "bun:test";
 import { evaluatePrSizeBudget as realEvaluatePrSizeBudget } from "../../scripts/loop/check-size-budget.mjs";
 import { readyForReview } from "../../scripts/github/ready-for-review.mjs";
-import { DEFAULT_TEST_PR_BODY, initGitFixture, initSizeBudgetFixtureRepo, repeatedLinesContent, makeGhMock as makeGhMockRaw, runGitFixture, runIdFreeEnv, runMain, runNode as runNodeHelper, trustCommentFixtures, trustGhEntries, withTempDir, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
+import { DEFAULT_TEST_PR_BODY, initGitFixture, initSizeBudgetFixtureRepo, repeatedLinesContent, makeGhMock as makeGhMockRaw, runGitFixture, runIdFreeEnv, runMain, runNode as runNodeHelper, trustCommentFixtures, trustGhEntries, useGhBridge, withTempDir, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 
 import {
   assertGateValidationArtifact,
@@ -9935,7 +9935,9 @@ function verdictEnforcementEntries() {
 // the verdict-enforcement happy path makes (coordination, finding surface,
 // review POST) without the fragile sequential-entry ordering makeGhMock
 // requires. Used for the derive/match/absent tests that reach resolveFindingSurface.
-function permissiveVerdictRunChild(headSha) {
+// A stub `runChild` also answers the client's reads.
+const permissiveVerdictRunChild = (headSha) => useGhBridge(permissiveStub(headSha));
+function permissiveStub(headSha) {
   const prJson = JSON.stringify({
     number: 17, state: "OPEN", isDraft: true, headRefOid: headSha, body: DEFAULT_TEST_PR_BODY,
     closingIssuesReferences: [], reviews: [], statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }],
@@ -10254,7 +10256,7 @@ function makeAcRunChild({
     if (args[0] === "pr" && args[1] === "view") return { code: 0, stdout: prJson(), stderr: "" };
     return { code: 0, stdout: "{}\n", stderr: "" };
   };
-  return { runChild, calls, editedBodies, control };
+  return { runChild: useGhBridge(runChild), calls, editedBodies, control };
 }
 
 // Stage a repoRoot whose .devloops mirrors the real config with
@@ -13783,7 +13785,7 @@ function noLedgerReviewHarness({ threads = [] } = {}) {
     }
     return inner(cmd, args, env, stdin);
   };
-  return { runChild, calls, notes };
+  return { runChild: useGhBridge(runChild), calls, notes };
 }
 async function postNoLedgerReview(tempDir, runChild, findings, extra = {}) {
   const findingsJson = path.join(tempDir, "findings.json");

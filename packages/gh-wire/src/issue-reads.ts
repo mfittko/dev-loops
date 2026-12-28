@@ -1,7 +1,7 @@
 /** Issue reads on Octokit, with the fields of `gh issue view --json` and `gh issue list --json`. */
 
 import type { GitHubClient } from "./client.ts";
-import { fieldTable, need, needList, PR_FIELDS } from "./pr-fields.ts";
+import { fieldTable, need, PAGED_FIELDS, PR_FIELDS } from "./pr-fields.ts";
 import { allNodes, type RepoTarget } from "./rest-reads.ts";
 
 const ISSUE_FIELDS = fieldTable("issue", {
@@ -9,16 +9,7 @@ const ISSUE_FIELDS = fieldTable("issue", {
     ["assignees", "author", "body", "closed", "closedAt", "createdAt", "id", "labels", "milestone", "number", "state", "title", "updatedAt", "url"]
       .map((name) => [name, PR_FIELDS[name]]),
   ),
-  comments: {
-    select: "comments(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{id author{login} authorAssociation body createdAt includesCreatedEdit isMinimized minimizedReason reactionGroups{content users{totalCount}} url viewerDidAuthor}}",
-    // `gh` prints a deleted author as an empty login, no reason as an empty text and only the reactions that were given.
-    map: (value) => needList(value, "nodes").map((comment) => ({
-      ...comment,
-      author: { login: comment.author?.login ?? "" },
-      minimizedReason: comment.minimizedReason ?? "",
-      reactionGroups: needList(comment, "reactionGroups").filter((group) => group.users.totalCount > 0),
-    })),
-  },
+  comments: PAGED_FIELDS.comments,
 });
 
 /** One issue with the named fields. As with `gh issue view`, the number of a pull request reads that pull request. */

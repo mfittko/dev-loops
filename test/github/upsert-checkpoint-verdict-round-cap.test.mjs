@@ -4,7 +4,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises
 import os from "node:os";
 import path from "node:path";
 import { afterAll as after, beforeAll as before, test } from "bun:test";
-import { DEFAULT_TEST_PR_BODY, NO_APPROVAL_KEY_ENV, makeRoundGrantEnv, runIdFreeEnv, withTempDir } from "../_helpers.mjs";
+import { DEFAULT_TEST_PR_BODY, NO_APPROVAL_KEY_ENV, makeRoundGrantEnv, runIdFreeEnv, useGhBridge, withTempDir } from "../_helpers.mjs";
 import { buildGrantQuestion } from "@dev-loops/core/github/ask-merge-approval";
 import { prBodySha256 } from "../../scripts/github/_gate-context-reader.mts";
 import { actFingerprintSet } from "../../scripts/github/write-gate-context.mjs";
@@ -70,7 +70,8 @@ async function seedPrior(root, heads, { extraNames = [], unreadable = [], withAc
   for (const name of extraNames) await writeFile(path.join(dir, name), "[]", "utf8");
 }
 
-function makeRunChild(posted, { isDraft = true, state = "OPEN", calls = [], body = DEFAULT_TEST_PR_BODY, conclusion = "SUCCESS", status = "COMPLETED", issueComments = [], head = HEAD, threads = [] } = {}) {
+const makeRunChild = (...args) => useGhBridge(stubRunChild(...args));
+function stubRunChild(posted, { isDraft = true, state = "OPEN", calls = [], body = DEFAULT_TEST_PR_BODY, conclusion = "SUCCESS", status = "COMPLETED", issueComments = [], head = HEAD, threads = [] } = {}) {
   const prJson = JSON.stringify({
     number: 17, state, isDraft, headRefOid: head, baseRefName: "main", baseRefOid: "b".repeat(40), body,
     closingIssuesReferences: [], reviews: [], statusCheckRollup: [{ __typename: "CheckRun", status, conclusion, name: "ci" }],

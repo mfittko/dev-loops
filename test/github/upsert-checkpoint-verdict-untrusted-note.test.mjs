@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
-import { makeGhMock, runIdFreeEnv, withTempDir } from "../_helpers.mjs";
+import { makeGhMock, runIdFreeEnv, useGhBridge, withTempDir } from "../_helpers.mjs";
 
 import { upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 import { untrustedSkipNoteMarker } from "../../scripts/github/_untrusted-skip-note.mjs";
@@ -39,7 +39,7 @@ function harness({ threads, existingNote = false, failPost = false }) {
     }
     return inner(cmd, args, env, stdin);
   };
-  return { runChild, notes };
+  return { runChild: useGhBridge(runChild), notes };
 }
 
 async function writeVerdict(tempDir, runChild) {

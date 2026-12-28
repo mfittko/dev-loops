@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { test } from "bun:test";
-import { runNode as runNodeHelper, writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
+import { runNode as runNodeHelper, useGhBridge, writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
 
 import { DEFAULT_POLL_INTERVAL_MS } from "@dev-loops/core/loop/policy-constants";
 import { buildAttemptBudget, buildPollDelayMs, formatProbeConcise, parseWatchCliArgs, runCli, watchCopilotReview } from "../../scripts/github/probe-copilot-review.mjs";
@@ -546,6 +546,7 @@ test("probe-copilot-review returns changed for a new Copilot comment in a thread
     }
     return { code: 0, stdout: JSON.stringify(payload), stderr: "" };
   };
+  useGhBridge(runChild);
   const result = await watchCopilotReview({ repo: "owner/repo", pr: 17, pollIntervalMs: 1, timeoutMs: 0 }, { env: {}, runChild });
   assert.equal(result.status, "changed");
   assert.deepEqual(result.newComments.map((comment) => comment.id), ["c-3"]);
@@ -557,6 +558,7 @@ test("probe-copilot-review activity query asks for the newest 100 reviews and co
     queries.push(args.find((arg) => arg.startsWith("query=")));
     return { code: 0, stdout: JSON.stringify(createActivityPayload()), stderr: "" };
   };
+  useGhBridge(runChild);
   await watchCopilotReview({ repo: "owner/repo", pr: 17, pollIntervalMs: 1, timeoutMs: 0 }, { env: {}, runChild });
   assert.match(queries[0], /reviews\(last: 100\)/);
   assert.match(queries[0], /comments\(last: 100\)/);
@@ -568,6 +570,7 @@ test("probe-copilot-review fails when the activity read holds no pull request", 
       const isThreadRead = args.some((arg) => arg.includes("reviewThreads(first: 100, after: $after)"));
       return { code: 0, stdout: JSON.stringify(isThreadRead ? createActivityPayload() : activity), stderr: "" };
     };
+    useGhBridge(runChild);
     await assert.rejects(
       watchCopilotReview({ repo: "owner/repo", pr: 17, pollIntervalMs: 1, timeoutMs: 0 }, { env: {}, runChild }),
       /holds no pull request/,

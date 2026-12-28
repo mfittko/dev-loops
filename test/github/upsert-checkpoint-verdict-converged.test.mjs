@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll as after, beforeAll as before, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { DEFAULT_TEST_PR_BODY, initGitFixture, runIdFreeEnv, withTempDir } from "../_helpers.mjs";
+import { DEFAULT_TEST_PR_BODY, initGitFixture, runIdFreeEnv, useGhBridge, withTempDir } from "../_helpers.mjs";
 import { parseUpsertCheckpointVerdictCliArgs, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 import { buildGateArtifactPath, buildGateContextPath, prBodyReadSuffix } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { writeFixerDelivery } from "../_fixer-delivery.mjs";
@@ -60,7 +60,8 @@ const existingBody = () => [
 ].join("\n");
 
 // Answers every gh call; the PR head is the fixer commit and the draft_gate review lives at A.
-function makeRunChild({ puts, existingReview = true, currentHead = FIX, body = existingBody(), prState = "OPEN", liveBody = DEFAULT_TEST_PR_BODY, ownShas = "", threadNodes = [] }) {
+const makeRunChild = (options) => useGhBridge(stubRunChild(options));
+function stubRunChild({ puts, existingReview = true, currentHead = FIX, body = existingBody(), prState = "OPEN", liveBody = DEFAULT_TEST_PR_BODY, ownShas = "", threadNodes = [] }) {
   const prJson = JSON.stringify({
     number: 17, state: prState, isDraft: true, headRefOid: currentHead, baseRefName: "main", body: liveBody,
     closingIssuesReferences: [], reviews: [], statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }],

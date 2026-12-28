@@ -5,8 +5,7 @@ import {
   restFetchPrView,
   restGetJson,
   restGetPaginatedJson,
-  restGraphqlJson,
-} from "../../scripts/github/_gh-rest-fallback.mjs";
+}from "../../scripts/github/_gh-rest-fallback.mjs";
 
 function jsonResponse(body, { ok = true, status = 200, headers = {} } = {}) {
   return {
@@ -64,37 +63,6 @@ test("restGetPaginatedJson follows Link: rel=\"next\" and flattens every page", 
   const result = await restGetPaginatedJson("repos/o/r/issues/1/comments?per_page=100", { GH_TOKEN: "tok" }, { fetchImpl });
   assert.deepEqual(result, [{ id: 1 }, { id: 2 }, { id: 3 }]);
   assert.equal(call, 2);
-});
-
-test("restGraphqlJson posts the query/variables and returns the raw GraphQL response", async () => {
-  const calls = [];
-  const fetchImpl = async (url, options) => {
-    calls.push({ url, options });
-    return jsonResponse({ data: { repository: { pullRequest: { reviewThreads: { nodes: [] } } } } });
-  };
-  const result = await restGraphqlJson("query { x }", { owner: "o", name: "r", pr: 1 }, { GH_TOKEN: "tok" }, { fetchImpl });
-  assert.equal(calls[0].url, "https://api.github.com/graphql");
-  assert.equal(calls[0].options.method, "POST");
-  assert.deepEqual(JSON.parse(calls[0].options.body), { query: "query { x }", variables: { owner: "o", name: "r", pr: 1 } });
-  assert.deepEqual(result.data.repository.pullRequest.reviewThreads.nodes, []);
-});
-
-test("restGraphqlJson fails closed on a 200 response carrying GraphQL errors (no false green)", async () => {
-  // GraphQL returns HTTP 200 even for query-level failures; returning it as-is would
-  // let a gh-less verifier read "0 unresolved threads" where the gh path fails closed.
-  const fetchImpl = async () => jsonResponse({ data: null, errors: [{ message: "Bad credentials" }] });
-  await assert.rejects(
-    () => restGraphqlJson("query { x }", {}, { GH_TOKEN: "tok" }, { fetchImpl }),
-    /returned errors: Bad credentials/,
-  );
-});
-
-test("restGraphqlJson fails closed on a 200 response with no data", async () => {
-  const fetchImpl = async () => jsonResponse({ data: null });
-  await assert.rejects(
-    () => restGraphqlJson("query { x }", {}, { GH_TOKEN: "tok" }, { fetchImpl }),
-    /returned no data/,
-  );
 });
 
 test("restFetchPrView maps head/base sha and labels (string or object shape)", async () => {

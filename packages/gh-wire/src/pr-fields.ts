@@ -66,6 +66,35 @@ export const PR_FIELDS: Record<string, Field> = {
   milestone: { select: "milestone{number title description dueOn}", map: (value) => value && withText("description")(value) },
 };
 
+// A connection that is read page by page, so a query selects it with `$after`.
+const paged = (name: string, nodes: string, map: (row: any) => object) => ({
+  select: `${name}(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{${nodes}}}`,
+  // `gh` prints a deleted author as an empty login and only the reactions that were given.
+  map: (value: any) => needList(value, "nodes").map((row) => {
+    const author = need(row, "author");
+    need(row, "authorAssociation");
+    return {
+      ...row,
+      ...map(row),
+      author: { login: author?.login ?? "" },
+      reactionGroups: needList(row, "reactionGroups").filter((group) => group.users.totalCount > 0),
+    };
+  }),
+});
+
+const REACTIONS = "reactionGroups{content users{totalCount}}";
+
+/** The comments and reviews of `gh pr view --json`. A list read of pull requests does not offer them. */
+export const PAGED_FIELDS = {
+  comments: paged(
+    "comments",
+    `id author{login} authorAssociation body createdAt includesCreatedEdit isMinimized minimizedReason ${REACTIONS} url viewerDidAuthor`,
+    // A missing minimized state is an error; no reason is an empty text.
+    (row) => (need(row, "isMinimized"), { minimizedReason: row.minimizedReason ?? "" }),
+  ),
+  reviews: paged("reviews", `id author{login} authorAssociation body submittedAt includesCreatedEdit ${REACTIONS} state commit{oid}`, () => ({})),
+};
+
 /** The selection and the mapping of the named fields of one object. */
 export function fieldTable(noun: string, table: Record<string, Field>) {
   return {

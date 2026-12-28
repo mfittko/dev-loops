@@ -6,14 +6,13 @@
  */
 
 import { getPullRequest, isPrViewField } from "./ci-issue-transport.mjs";
-import { flattenPaginatedSlurp, ghJson, parseJsonText, readThreadPages } from "./gh.mjs";
+import { parseJsonText } from "./gh.mjs";
 import { open } from "./issue-reads.mjs";
-import { parseRepoSlug } from "./repo-slug.mjs";
+import { listAllIssueComments, listPullRequestReviews, listReviewThreads } from "./rest-reads.mjs";
 import { runChild as defaultRunChild } from "./run-child.mjs";
 
 /** @typedef {{ repo: string, pr: number | string }} PrTarget */
-/** @typedef {Record<string, string | undefined>} Env */
-/** @typedef {{ env?: Env, ghCommand?: string, runChild?: typeof defaultRunChild }} Runtime */
+/** @typedef {import("./issue-reads.mjs").Runtime & { ghCommand?: string, runChild?: typeof defaultRunChild }} Runtime */
 
 /**
  * Settles as `promise` does, or rejects when `signal` aborts first. The work behind `promise` is not
@@ -37,7 +36,7 @@ function untilAborted(promise, signal) {
 /**
  * The PR facts under the field names of `gh pr view --json`. The call rejects when `signal` aborts.
  *
- * gh-wire has no reader for comments, reviews and the other fields outside its table: `gh` answers a list
+ * gh-wire has no reader for the fields outside its tables (files, commits and others): `gh` answers a list
  * that names one, through `run`. `run` and `ghCommand` serve that read only, and it takes no `signal`.
  *
  * @param {{ repo: string, pr: number | string, fields?: string, ghFields?: string }} options
@@ -156,75 +155,40 @@ export const LIST_REVIEW_THREADS_QUERY = [
 ].join("\n");
 
 /**
- * The raw thread nodes of all pages. Each node keeps `comments.pageInfo`.
- * Throws on a failed page, on a page without `nodes`, on a missing or repeated
- * cursor and past `maxPages` (`readThreadPages`).
+ * One read of this module. A caller that counts its GitHub calls hangs `countCalls` on its `runChild`;
+ * the reads start no child. shortcut: a read with several pages counts once; count in the client's hook when
+ * a budget needs each request.
  *
- * `fallback` covers a machine without `gh`: when `when(error)` matches a failed
- * spawn, `read` serves this page and all later ones.
+ * @param {string} repo
+ * @param {Runtime} runtime
+ */
+const counted = (repo, runtime) => {
+  /** @type {any} */ (runtime.runChild)?.countCalls?.(1);
+  return open(repo, runtime);
+};
+
+/**
+ * The raw thread nodes of all pages. Each node keeps `comments.pageInfo`.
+ * Throws on a failed page, on a page without `nodes`, on a missing field, on a
+ * missing or repeated cursor and past `maxPages` (`readThreadPages`).
  *
  * @param {PrTarget} target
- * @param {Runtime & {
- *   query: string,
- *   maxPages: number,
- *   fallback?: { when: (error: unknown) => boolean, read: (query: string, variables: object, env: Env) => Promise<unknown> },
- * }} options
+ * @param {Runtime & { query: string, maxPages: number }} options
  */
-export async function readReviewThreads(
-  { repo, pr },
-  { query, maxPages, fallback, env = process.env, ghCommand = "gh", runChild = defaultRunChild },
-) {
-  const { owner, name } = parseRepoSlug(repo);
-  let useFallback = false;
-  /** @param {string | null} after */
-  const readPayload = async (after) => {
-    if (fallback && useFallback) return fallback.read(query, { owner, name, pr, after }, env);
-    const args = [
-      "api",
-      "graphql",
-      "--field",
-      `owner=${owner}`,
-      "--field",
-      `name=${name}`,
-      "--field",
-      `pr=${pr}`,
-      "--field",
-      `query=${query}`,
-    ];
-    if (after) {
-      args.push("--field", `after=${after}`);
-    }
-    let result;
-    try {
-      result = await runChild(ghCommand, args, env); // spawn-timeout:allow both thread readers run unbounded, and a limit would change their behavior
-    } catch (error) {
-      if (fallback?.when(error)) {
-        useFallback = true;
-        return fallback.read(query, { owner, name, pr, after }, env);
-      }
-      throw error;
-    }
-    if (result.code !== 0) {
-      const detail = result.stderr.trim() || `exit code ${result.code}`;
-      throw new Error(`gh command failed: ${detail}`);
-    }
-    return parseJsonText(result.stdout);
-  };
-  return readThreadPages(async (after) => /** @type {any} */ (await readPayload(after))?.data?.repository?.pullRequest?.reviewThreads, maxPages);
+export async function readReviewThreads({ repo, pr }, { query, maxPages, ...runtime }) {
+  const { client, target } = await counted(repo, runtime);
+  return listReviewThreads(client, { ...target, pr: Number(pr), query, maxPages });
 }
 
 /**
  * The PR's raw REST issue comments.
  *
  * @param {PrTarget} target
- * @param {Runtime} runtime
+ * @param {Runtime} [runtime]
  */
-export async function listIssueComments({ repo, pr }, { env, ghCommand, runChild: run }) {
-  const payload = await ghJson(
-    ["api", "--paginate", "--slurp", `repos/${repo}/issues/${pr}/comments?per_page=100`],
-    { env, ghCommand, runChild: run },
-  );
-  return flattenPaginatedSlurp(payload);
+export async function listIssueComments({ repo, pr }, runtime = {}) {
+  const { client, target } = await counted(repo, runtime);
+  return listAllIssueComments(client, { ...target, issue: Number(pr) });
 }
 
 // The one spelling of the reviews endpoint every reader shares (the path is
@@ -236,8 +200,9 @@ export const prReviewsApiArgs = (/** @type {string} */ repo, /** @type {number |
  * The PR's raw REST reviews (node_id, user, author_association, commit_id, body kept), for readers that pin one review.
  *
  * @param {PrTarget} target
- * @param {Runtime} runtime
+ * @param {Runtime} [runtime]
  */
-export async function listRestPrReviews({ repo, pr }, runtime) {
-  return flattenPaginatedSlurp(await ghJson(prReviewsApiArgs(repo, pr), runtime));
+export async function listRestPrReviews({ repo, pr }, runtime = {}) {
+  const { client, target } = await counted(repo, runtime);
+  return listPullRequestReviews(client, { ...target, pr: Number(pr) });
 }

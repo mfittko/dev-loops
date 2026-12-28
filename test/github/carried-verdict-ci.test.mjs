@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { trustCommentFixtures } from "../_helpers.mjs";
+import { trustCommentFixtures, useGhBridge } from "../_helpers.mjs";
 import { evidenceDigest, renderCarriedHeadsBody } from "../../scripts/github/_carried-verdict.mjs";
 import { computeBaseMergeCarry } from "../../scripts/github/classify-base-merge-carry.mjs";
 import { readyForReview } from "../../scripts/github/ready-for-review.mjs";
@@ -59,7 +59,7 @@ function router({ origin, cur, record }, ciBucket) {
     }
     return { code: 1, stdout: "", stderr: "unavailable" };
   };
-  return { runChild, ciChecked: () => calls.some((a) => a[0] === "pr" && a[1] === "checks") };
+  return { runChild: useGhBridge(runChild), ciChecked: () => calls.some((a) => a[0] === "pr" && a[1] === "checks") };
 }
 
 for (const bucket of ["fail", "pending"]) {

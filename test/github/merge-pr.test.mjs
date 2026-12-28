@@ -10,7 +10,7 @@ import { runChild, shellQuote } from "../../scripts/_cli-primitives.mjs";
 import { NATIVE_PI_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
 import { detectStableRelease } from "../../scripts/github/_merge-stable-release.mjs";
 import { readHeadDevloopsSource } from "../../scripts/github/detect-checkpoint-evidence.mjs";
-import { captureStream } from "../_helpers.mjs";
+import { captureStream, useGhBridge } from "../_helpers.mjs";
 import { ghJson as defaultGhJson } from "@dev-loops/core/github/gh";
 import { scanDiffText } from "@dev-loops/core/security/secret-scan";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
@@ -80,7 +80,9 @@ function makeRuntime({
     statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }],
     ...prView,
   };
-  return {
+  // The client's reads go to the runtime's `runChild`, also one that a test sets later.
+  useGhBridge((...args) => built.runtime.runChild(...args));
+  const built = {
     calls,
     runtime: {
       env: { ...TEST_ENV },
@@ -153,6 +155,7 @@ function makeRuntime({
       },
     },
   };
+  return built;
 }
 
 test("parse: --human-approved-by is mandatory and login-validated", () => {

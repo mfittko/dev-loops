@@ -2,15 +2,38 @@
 
 import { getPullRequestRollup } from "./ci-reads.ts";
 import type { GitHubClient } from "./client.ts";
-import { need, PR_FIELDS, prSelection, mapPr } from "./pr-fields.ts";
-import type { RepoTarget } from "./rest-reads.ts";
+import { need, PAGED_FIELDS, PR_FIELDS, prSelection, mapPr } from "./pr-fields.ts";
+import { allNodes, type RepoTarget } from "./rest-reads.ts";
 
 const ROLLUP = "statusCheckRollup";
 
 /** True for a field that `getPullRequest` reads. */
-export const isPrViewField = (name: string): boolean => name === ROLLUP || Object.hasOwn(PR_FIELDS, name);
+export const isPrViewField = (name: string): boolean =>
+  name === ROLLUP || Object.hasOwn(PR_FIELDS, name) || Object.hasOwn(PAGED_FIELDS, name);
+
+/** All pages of the comments or reviews of one pull request. */
+async function readPaged(client: GitHubClient, { owner, repo, pr }: RepoTarget & { pr: number }, name: keyof typeof PAGED_FIELDS) {
+  const field = PAGED_FIELDS[name];
+  const query = `query PullRequestView($owner:String!,$name:String!,$pr:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$pr){${field.select}}}}`;
+  const nodes = await allNodes(async (after) => {
+    const data: any = await client.graphql(query, { owner, name: repo, pr, after });
+    return need(need(need(data, "repository"), "pullRequest"), name);
+  }, name);
+  return field.map({ nodes });
+}
 
 export async function getPullRequest(
+  client: GitHubClient,
+  { owner, repo, pr, fields }: RepoTarget & { pr: number; fields: string[] },
+): Promise<Record<string, unknown>> {
+  const names = fields.filter((name): name is keyof typeof PAGED_FIELDS => Object.hasOwn(PAGED_FIELDS, name));
+  const rest = fields.filter((name) => !Object.hasOwn(PAGED_FIELDS, name));
+  const out = rest.length === 0 ? {} : await readPlain(client, { owner, repo, pr, fields: rest });
+  for (const name of names) out[name] = await readPaged(client, { owner, repo, pr }, name);
+  return out;
+}
+
+async function readPlain(
   client: GitHubClient,
   { owner, repo, pr, fields }: RepoTarget & { pr: number; fields: string[] },
 ): Promise<Record<string, unknown>> {

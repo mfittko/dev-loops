@@ -11,7 +11,7 @@ import { buildGateEmitPlanPath, buildPreApprovalVerificationPath } from "../../s
 import { readSealed, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
 import { prBodySha256 } from "../../scripts/github/_gate-context-reader.mts";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
-import { runIdFreeEnv } from "../_helpers.mjs";
+import { runIdFreeEnv, useGhBridge } from "../_helpers.mjs";
 
 // #2381 AC row 4: "A shared fixture drives close-gate-findings and
 // ready-for-review and asserts the reported unresolved set and the refusal
@@ -155,6 +155,7 @@ function buildSharedMockForThreads(threadStates) {
     }
     return { code: 97, stdout: "", stderr: `unhandled gh call in shared-agreement mock: ${joined}\n` };
   };
+  useGhBridge(runChild);
   return { runChild, calls };
 }
 
@@ -174,6 +175,7 @@ function buildUnreadableThreadsMock(threadStates) {
     }
     return base.runChild(cmd, args, env, stdinText);
   };
+  useGhBridge(runChild);
   return { runChild, calls: base.calls };
 }
 
@@ -421,7 +423,7 @@ test("#2381 shared fixture: an unreadable thread state (-1) refuses ready-for-re
       () => withLedgerFile((ledgerPath) =>
         closeGateFindings({ ledgerPath }, { env: runIdFreeEnv(), ghCommand: "gh", runChild: mock.runChild, repoRoot }),
       ),
-      /gh command failed/,
+      /API rate limit exceeded/,
     );
     assert.equal(threadState.isResolved, false, "close-gate-findings must not resolve the thread when the listing is unreadable");
 
