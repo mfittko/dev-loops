@@ -783,8 +783,8 @@ const QueueLogicalColumn = z.enum(["next_up", "in_progress", "ready_for_review",
 
 /** Queue mode config */
 const QueueConfig = z.strictObject({
-  maxParallel: z.number().int().min(1).max(10).default(3).describe("Maximum queue items worked in parallel."),
-  reDispatchMaxRetries: z.number().int().min(0).max(10).default(1).describe("Retries when re-dispatching a failed queue item."),
+  maxParallel: z.number().int().min(1).max(10).default(3).describe("Accepted; no command reads it."),
+  reDispatchMaxRetries: z.number().int().min(0).max(10).default(1).describe("Accepted; no command reads it."),
   ghMinIntervalMs: z.number().int().min(0).max(10000).default(500).describe("Minimum milliseconds between gh calls across the local dev-loops processes that share one main checkout (separate clones do not share pacing; a process outside a git checkout fails closed with GH_THROTTLE_UNAVAILABLE); 0 disables."),
   archiveOlderThanDays: z.number().int().positive().describe("Archive done board items older than this many days.").optional(),
   statusColumns: z
