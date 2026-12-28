@@ -130,7 +130,7 @@ test("the issue comment and review reads follow the next page and refuse a missi
 });
 
 test("viewPr reads every page of the comments and reviews in the shape of gh, and refuses a missing field", async () => {
-  const comment = (body, over = {}) => ({ id: body, author: null, authorAssociation: "NONE", body, isMinimized: true, minimizedReason: null, reactionGroups: [{ content: "EYES", users: { totalCount: 0 } }], commit: { oid: "abc" }, ...over });
+  const comment = (body, over = {}) => ({ id: body, author: null, authorAssociation: "NONE", body, isMinimized: true, minimizedReason: null, reactionGroups: [{ content: "EYES", users: { totalCount: 0 } }], state: "APPROVED", commit: { oid: "abc" }, ...over });
   const graphql = (_url, { query, variables }) => {
     const name = query.includes("reviews(") ? "reviews" : "comments";
     const first = variables.after === null;
@@ -141,9 +141,10 @@ test("viewPr reads every page of the comments and reviews in the shape of gh, an
   assert.deepEqual(result.reviews.map((entry) => entry.body), ["reviews-1", "reviews-2"]);
   assert.deepEqual([result.comments[0].author, result.comments[0].minimizedReason, result.comments[0].reactionGroups], [{ login: "" }, "", []]);
   const page = (entry) => () => pullAnswer({ comments: { pageInfo: { hasNextPage: false }, nodes: [entry] } });
-  for (const name of ["author", "authorAssociation", "isMinimized"]) {
+  for (const name of ["author", "authorAssociation", "body", "isMinimized"]) {
     await assert.rejects(view("comments", page(comment("b", { [name]: undefined }))), new RegExp(`no field ${name}`, "u"));
   }
+  await assert.rejects(view("reviews", () => pullAnswer({ reviews: { pageInfo: { hasNextPage: false }, nodes: [comment("r", { state: undefined })] } })), /no field state/u);
   await assert.rejects(view("comments", page(comment("b", { author: {} }))), /no field login/u);
   // As `gh` prints a review without a commit and a row without reaction groups.
   const [review] = (await view("reviews", () => pullAnswer({ reviews: { pageInfo: { hasNextPage: false }, nodes: [comment("r", { commit: null, reactionGroups: null })] } }))).reviews;

@@ -5,10 +5,9 @@
  * (ADR 0238): a caller MUST filter at ingestion before the text reaches an agent.
  */
 
-import { getPullRequest, isPrViewField } from "./ci-issue-transport.mjs";
 import { parseJsonText } from "./gh.mjs";
 import { open } from "./issue-reads.mjs";
-import { listAllIssueComments, listPullRequestReviews, listReviewThreads } from "./rest-reads.mjs";
+import { getPullRequest, isPrViewField, listAllIssueComments, listPullRequestReviews, listReviewThreads } from "./rest-reads.mjs";
 import { runChild as defaultRunChild } from "./run-child.mjs";
 
 /** @typedef {{ repo: string, pr: number | string }} PrTarget */
@@ -191,8 +190,8 @@ export async function listIssueComments({ repo, pr }, runtime = {}) {
   return listAllIssueComments(client, { ...target, issue: Number(pr) });
 }
 
-// The one spelling of the reviews endpoint every reader shares (the path is
-// exported separately for callers that also need a REST fallback URL).
+// The reviews path and `gh` arguments for the scripts that still read reviews with a direct `gh` call
+// (the path is exported separately for a REST fallback URL). `listRestPrReviews` uses the route of gh-wire.
 export const prReviewsApiPath = (/** @type {string} */ repo, /** @type {number | string} */ pr) => `repos/${repo}/pulls/${pr}/reviews?per_page=100`;
 export const prReviewsApiArgs = (/** @type {string} */ repo, /** @type {number | string} */ pr) => ["api", "--paginate", "--slurp", prReviewsApiPath(repo, pr)];
 

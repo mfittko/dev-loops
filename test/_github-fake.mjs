@@ -94,7 +94,7 @@ const threadNode = (thread) => ({
 });
 
 // A comment or review of `gh pr view --json` as GraphQL answers it.
-const pagedRow = (row) => ({ author: null, authorAssociation: null, isMinimized: false, reactionGroups: [], ...row });
+const pagedRow = (row) => ({ author: null, authorAssociation: null, body: null, isMinimized: false, reactionGroups: [], ...row });
 
 // A pull request in the shape of `gh pr view --json`, as GraphQL answers it. A missing field stays missing.
 function pullNode(view) {
@@ -102,7 +102,7 @@ function pullNode(view) {
   for (const name of ["author", "mergedBy"]) if (name in node) node[name] = actorNode(node[name]);
   for (const name of ["labels", "assignees", "closingIssuesReferences"]) if (Array.isArray(node[name])) node[name] = pageOf(node[name]);
   if (Array.isArray(node.comments)) node.comments = pageOf(node.comments.map(pagedRow));
-  if (Array.isArray(node.reviews)) node.reviews = pageOf(node.reviews.map((review) => pagedRow({ commit: null, ...review })));
+  if (Array.isArray(node.reviews)) node.reviews = pageOf(node.reviews.map((review) => pagedRow({ commit: null, state: null, ...review })));
   return node;
 }
 

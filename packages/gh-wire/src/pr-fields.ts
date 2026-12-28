@@ -73,6 +73,7 @@ const paged = (name: string, nodes: string, map: (row: any) => object) => ({
   map: (value: any) => needList(value, "nodes").map((row) => {
     const author = need(row, "author");
     need(row, "authorAssociation");
+    need(row, "body");
     return {
       ...row,
       ...map(row),
@@ -95,7 +96,7 @@ export const PAGED_FIELDS = {
   ),
   reviews: paged("reviews", `id author{login} authorAssociation body submittedAt includesCreatedEdit ${REACTIONS} state commit{oid}`,
     // `gh` prints a review without a commit with an empty oid.
-    (row) => ({ commit: { oid: need(row, "commit")?.oid ?? "" } })),
+    (row) => (need(row, "state"), { commit: { oid: need(row, "commit")?.oid ?? "" } })),
 };
 
 /** The selection and the mapping of the named fields of one object. */
