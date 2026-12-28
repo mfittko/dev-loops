@@ -66,7 +66,7 @@ Exit codes:
 const parseError = buildParseError(USAGE);
 
 const FLAG_OPTIONS = {
-  help: { type: "boolean", short: "h" },
+  help: { type: "boolean", short: "h", inline: "refuse" },
   "head-sha": { type: "string" },
   run: { type: "string" },
   angles: { type: "string" },
@@ -103,6 +103,11 @@ export async function main(argv = process.argv.slice(2), { mkdirFn = mkdir, writ
   } catch (err) {
     process.stderr.write(`${formatCliError(err)}\n`);
     return 2;
+  }
+  // A grouped -hs ends the parsing too, so no later option was read.
+  if (values.get("help") === true) {
+    process.stdout.write(`${USAGE}\n`);
+    return 0;
   }
   const flagValue = (name) => values.get(name) ?? null;
   const headShaArg = flagValue("head-sha");

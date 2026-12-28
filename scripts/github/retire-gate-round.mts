@@ -107,7 +107,7 @@ const VALID_GATES = new Set(GATE_NAMES);
 const parseError = buildParseError(USAGE);
 
 const FLAG_OPTIONS = {
-  help: { type: "boolean", short: "h" },
+  help: { type: "boolean", short: "h", inline: "refuse" },
   gate: { type: "string" },
   "head-sha": { type: "string" },
   reason: { type: "string" },
@@ -125,6 +125,8 @@ export function parseRetireGateRoundArgs(argv) {
     return { help: true };
   }
   const { values } = parseCliTokens(argv, FLAG_OPTIONS, parseError, { flagPattern: /^-/u });
+  // A grouped -hs ends the parsing too, so no later option was read.
+  if (values.get("help") === true) return { help: true };
   const flagValue = (name) => values.get(name) ?? null;
   const gate = flagValue("gate");
   if (gate === null || !VALID_GATES.has(gate)) {

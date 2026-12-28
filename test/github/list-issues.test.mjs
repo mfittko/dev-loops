@@ -75,7 +75,7 @@ test("listIssues: throws when gh fails", async () => {
 });
 
 // Wiring: this command's parser + listIssues operation compose through the shared
-// runReadCommandCli shell to produce the `.issues[]` result shape. The generic
+// runCommandCli shell to produce the `.issues[]` result shape. The generic
 // shell matrix (--silent, invalid-filter refusal, parse-vs-runtime errors) is
 // covered once in test/lib/run-read-command-cli.test.mjs (#2037).
 test("runCli: parser + listIssues wire through the shared shell (--jq extracts a single issue number)", async () => {

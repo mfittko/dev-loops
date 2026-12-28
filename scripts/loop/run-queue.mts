@@ -63,10 +63,10 @@ function parseCliArgs(argv) {
         }
         break;
       case "redispatch-max-retries":
-        parsePositiveInteger(token.value, "--redispatch-max-retries");
+        parsePositiveInteger(token.value as string, "--redispatch-max-retries");
         break;
       case "max-parallel":
-        parsePositiveInteger(token.value, "--max-parallel");
+        parsePositiveInteger(token.value as string, "--max-parallel");
         break;
       case "help":
         if (token.value !== undefined) {

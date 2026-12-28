@@ -149,7 +149,7 @@ const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 const parseError = buildParseError(USAGE);
 const SENTINEL_EXISTS_RECOVERY = "The reviewer stops and hands back. The coordinator re-emits each unit whose agent ended without a findings artifact with `dev-loops-run scripts/github/emit-fanout-dispatch.mjs --repo <owner/name> --pr <n> --gate <gate> --head-sha <sha> --pending --retry-crashed <unit>`, where <unit> is the emitted unit name (for example `group:holistic+...`), not the scope slug. After a context rebuild (changed prefix hash) it first runs `retire-gate-round.mjs` (GATE-EXEC-ROUND-RETIREMENT).";
 const FLAG_OPTIONS = {
-  help: { type: "boolean", short: "h" },
+  help: { type: "boolean", short: "h", inline: "refuse" },
   scope: { type: "string" },
   "context-path": { type: "string" },
   "prefix-hash": { type: "string" },
@@ -340,6 +340,11 @@ async function main(argv = process.argv.slice(2)) {
   } catch (err) {
     process.stderr.write(`${formatCliError(err)}\n`);
     return 2;
+  }
+  // A grouped -hs ends the parsing too, so no later option was read.
+  if (values.get("help") === true) {
+    process.stdout.write(`${USAGE}\n`);
+    return 0;
   }
   const scope = resolveValidatedScope(values);
   if (scope === undefined) return 2;

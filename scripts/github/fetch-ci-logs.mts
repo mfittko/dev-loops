@@ -4,7 +4,7 @@ import { parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.m
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { ghJson } from "@dev-loops/core/github/gh";
 import { parseArgs } from "node:util";
-import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, matchJqOutputToken, runReadCommandCli } from "../lib/jq-output.mts";
+import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, matchJqOutputToken, runCommandCli } from "../lib/jq-output.mts";
 
 const DEFAULT_TAIL_LINES = 200;
 
@@ -169,7 +169,7 @@ export async function fetchCiLogs(options, { env = process.env, ghCommand = "gh"
 }
 
 export const runCli = (argv = process.argv.slice(2), io = {}) =>
-  runReadCommandCli({ parse: parseFetchCiLogsCliArgs, operate: fetchCiLogs, usage: USAGE }, argv, io);
+  runCommandCli({ parse: parseFetchCiLogsCliArgs, operate: fetchCiLogs, usage: `${USAGE}\n` }, argv, io);
 
 if (isDirectCliRun(import.meta.url)) {
   runCli().then((code) => { process.exitCode = code; });

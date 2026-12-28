@@ -63,6 +63,7 @@ async function repoFixtureWithScanner() {
   await cp(path.join(REPO_ROOT, "scripts", "_cli-primitives.mts"), path.join(dir, "scripts", "_cli-primitives.mts"));
   await mkdir(path.join(dir, "scripts", "lib"), { recursive: true });
   await cp(path.join(REPO_ROOT, "scripts", "lib", "jq-output.mts"), path.join(dir, "scripts", "lib", "jq-output.mts"));
+  await cp(path.join(REPO_ROOT, "scripts", "lib", "jq-filter.mts"), path.join(dir, "scripts", "lib", "jq-filter.mts"));
   // jq-output.mjs and _core-helpers.mjs both import the node:-pure formatCliError
   // copy; the fixture must carry it or the hook's module load ERR_MODULE_NOT_FOUNDs.
   await cp(path.join(REPO_ROOT, "scripts", "lib", "format-cli-error.mts"), path.join(dir, "scripts", "lib", "format-cli-error.mts"));

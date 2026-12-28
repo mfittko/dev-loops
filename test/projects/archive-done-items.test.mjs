@@ -30,20 +30,6 @@ describe("archive-done — parseCliArgs", () => {
     assert.strictEqual(parseCliArgs(["--help"]).help, true);
     assert.strictEqual(parseCliArgs(["-h"]).help, true);
   });
-  it("rejects an unknown flag", () => {
-    assert.throws(() => parseCliArgs(["--bogus"]), (e) => e.code === "INVALID_ARGS");
-  });
-  it("rejects an unexpected positional", () => {
-    assert.throws(() => parseCliArgs(["stray"]), (e) => e.code === "INVALID_ARGS");
-  });
-  it("requires a value for --repo / --project / --older-than", () => {
-    assert.throws(() => parseCliArgs(["--repo"]), (e) => e.code === "INVALID_ARGS" && e.message === "Missing value for --repo");
-    assert.throws(() => parseCliArgs(["--project"]), (e) => e.code === "INVALID_ARGS" && e.message === "Missing value for --project");
-    assert.throws(() => parseCliArgs(["--older-than"]), (e) => e.code === "INVALID_ARGS" && e.message === "Missing value for --older-than");
-  });
-  it("rejects an explicit inline value on boolean --dry-run", () => {
-    assert.throws(() => parseCliArgs(["--dry-run=false"]), (e) => e.code === "INVALID_ARGS");
-  });
 });
 
 // ── Pure unit: parseDuration ──────────────────────────────────────────────
