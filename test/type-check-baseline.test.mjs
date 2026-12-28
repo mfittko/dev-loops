@@ -219,6 +219,23 @@ test("the core count drops the .mts lines that a core .mjs import pulls in", () 
   });
 }, 120_000);
 
+test("a caller of the gate evaluator that leaves out a fact fails the type check", () => {
+  strictFixture(({ repo, write }) => {
+    const evaluator = path.join(root, "packages/core/src/loop/pr-gate-coordination.mts");
+    write("scripts/facts.mts", [
+      `import { evaluatePrGateCoordination, type GateCoordinationFacts } from ${JSON.stringify(evaluator)};`,
+      "declare const facts: GateCoordinationFacts;",
+      "const { ciStatus, ...rest } = facts;",
+      "evaluatePrGateCoordination(facts);",
+      "evaluatePrGateCoordination(rest);",
+      "",
+    ].join("\n"));
+    const errors = runTsc({ project: STRICT, cwd: repo }).split("\n").filter((line) => line.startsWith("scripts/facts.mts"));
+    assert.equal(errors.length, 1, errors.join("\n"));
+    assert.match(errors[0], /^scripts\/facts\.mts\(5,28\): error TS2345: /u);
+  });
+}, 120_000);
+
 test("a new .mts module that imports JavaScript passes the check and starts from the checkout", () => {
   strictFixture(({ repo, write }) => {
     write("scripts/untyped.mjs", "export function untyped({ a, b = null, list = [] }) { return [a, b, ...list].join(); }\n");

@@ -16,7 +16,7 @@ import { HARNESS_VALUES } from "./reviewer-unit-bound.mts";
 const HEX = /^[0-9a-f]{64}$/;
 
 /** @param {string} value @returns {boolean} */
-function isSha256Hex(value) {
+function isSha256Hex(value: string) {
   return typeof value === "string" && HEX.test(value.trim().toLowerCase());
 }
 
@@ -28,7 +28,7 @@ function isSha256Hex(value) {
  * @param {unknown} content
  * @returns {string} `sha256:<64-hex>`
  */
-export function sha256Hex(content) {
+export function sha256Hex(content: unknown) {
   const h = createHash("sha256");
   if (Buffer.isBuffer(content)) {
     h.update(content);
@@ -43,7 +43,7 @@ export function sha256Hex(content) {
 }
 
 /** True for a non-null value whose prototype is exactly Object.prototype or null (a JSON-shaped record, never a Date/Map/Set/class instance). */
-function isPlainObject(value) {
+function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (value === null || typeof value !== "object") return false;
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
@@ -64,8 +64,8 @@ function isPlainObject(value) {
  * @param {string} [keyPath] — dotted path to `value`, for the error message
  * @returns {*}
  */
-function stableStringify(value, keyPath = "$") {
-  if (Array.isArray(value)) return value.map((entry, i) => stableStringify(entry, `${keyPath}[${i}]`));
+function stableStringify(value: unknown, keyPath = "$"): unknown {
+  if (Array.isArray(value)) return value.map((entry, i): unknown => stableStringify(entry, `${keyPath}[${i}]`));
   // Canonicalize nested Buffers to hex (the `__buffer:` prefix keeps a Buffer
   // distinct from a string that happens to equal its hex, so bytes and text can
   // never collide). Mirrors sha256Hex's top-level Buffer handling so a push/pull
@@ -81,7 +81,7 @@ function stableStringify(value, keyPath = "$") {
     if (!isPlainObject(value)) {
       throw new Error(`sha256Hex: hash input at ${keyPath} is not a plain object (got ${Object.prototype.toString.call(value)}) — refusing to canonicalize a keyless collision`);
     }
-    const out = Object.create(null);
+    const out: Record<string, unknown> = Object.create(null);
     for (const key of Object.keys(value).sort()) out[key] = stableStringify(value[key], `${keyPath}.${key}`);
     return out;
   }
@@ -105,7 +105,14 @@ function stableStringify(value, keyPath = "$") {
  * @param {Array<object>} [input.requestGroups] - each { model, angles[] }.
  * @returns {object} validated dispatch-plan object.
  */
-export function buildReviewDispatchPlan({ gate, headSha, harness, sharedPrefixPath, sharedPrefixHash, requestGroups = [] } = {}) {
+export function buildReviewDispatchPlan({ gate, headSha, harness, sharedPrefixPath, sharedPrefixHash, requestGroups = [] }: {
+  gate?: string;
+  headSha?: string;
+  harness?: string | null;
+  sharedPrefixPath?: string | null;
+  sharedPrefixHash?: string | null;
+  requestGroups?: unknown;
+} = {}) {
   if (typeof gate !== "string" || gate.length === 0) {
     throw new Error("buildReviewDispatchPlan requires a non-empty gate");
   }
@@ -134,11 +141,11 @@ export function buildReviewDispatchPlan({ gate, headSha, harness, sharedPrefixPa
   });
 }
 
-function validateRequestGroups(requestGroups) {
+function validateRequestGroups(requestGroups: unknown) {
   if (!Array.isArray(requestGroups)) {
     throw new Error("requestGroups must be an array");
   }
-  return requestGroups.map((g, i) => {
+  return requestGroups.map((g: { model?: unknown; angles?: unknown }, i: number) => {
     if (typeof g.model !== "string" || g.model.trim().length === 0) {
       throw new Error(`requestGroups[${i}].model must be a non-empty concrete model`);
     }
@@ -180,13 +187,13 @@ export const INHERIT_MODEL_KEY = "inherit";
  *   order, never localeCompare — ICU-dependent sorting could order the same two
  *   model ids differently across runtimes); angles sorted within a group.
  */
-export function buildAngleRequestGroups({ angleModels } = {}) {
+export function buildAngleRequestGroups({ angleModels }: { angleModels?: ReadonlyArray<{ angle?: unknown; model?: unknown }> } = {}) {
   if (!Array.isArray(angleModels)) {
     throw new Error("buildAngleRequestGroups: angleModels must be an array of { angle, model }");
   }
 
-  const angleToModelKey = new Map();
-  const anglesByModelKey = new Map();
+  const angleToModelKey = new Map<string, string>();
+  const anglesByModelKey = new Map<string, Set<string>>();
   for (const entry of angleModels) {
     const angle = typeof entry?.angle === "string" ? entry.angle.trim() : "";
     if (angle.length === 0) {
@@ -208,7 +215,7 @@ export function buildAngleRequestGroups({ angleModels } = {}) {
     angleToModelKey.set(angle, modelKey);
 
     if (!anglesByModelKey.has(modelKey)) anglesByModelKey.set(modelKey, new Set());
-    anglesByModelKey.get(modelKey).add(angle);
+    anglesByModelKey.get(modelKey)!.add(angle); // set by the line above
   }
 
   return [...anglesByModelKey.entries()]
@@ -242,7 +249,7 @@ export const DISPATCH_PROMPT_LEADING_CAP_BYTES = 512 * 1024;
  *   path).
  * @returns {string}
  */
-export function renderBriefingPointerLine(prefixPath) {
+export function renderBriefingPointerLine(prefixPath: string) {
   if (typeof prefixPath !== "string" || prefixPath.trim().length === 0) {
     throw new Error("renderBriefingPointerLine requires a non-empty prefixPath");
   }
@@ -274,7 +281,7 @@ export function renderBriefingPointerLine(prefixPath) {
  * @param {string} input.angleSuffix — non-empty per-group angle-specific prompt text.
  * @returns {string} the exact full reviewer prompt text.
  */
-export function composeReviewerPromptText({ prefixBytes, volatileBytes, angleSuffix } = {}) {
+export function composeReviewerPromptText({ prefixBytes, volatileBytes, angleSuffix }: { prefixBytes?: string; volatileBytes?: string | null; angleSuffix?: string } = {}) {
   if (typeof prefixBytes !== "string" || prefixBytes.length === 0) {
     throw new Error("composeReviewerPromptText requires non-empty prefixBytes (the round's invariant prefix)");
   }
@@ -302,7 +309,7 @@ export function composeReviewerPromptText({ prefixBytes, volatileBytes, angleSuf
  * @param {string} input.prefixPath — the path used to render this round's pointer line.
  * @returns {{ aligned: boolean, mode: "inline"|"pointer"|null, reason: string|null }}
  */
-export function verifyPromptLeadingAlignment({ promptLeading, prefixBytes, prefixPath } = {}) {
+export function verifyPromptLeadingAlignment({ promptLeading, prefixBytes, prefixPath }: { promptLeading?: string | null; prefixBytes?: string | null; prefixPath?: string | null } = {}) {
   const leading = typeof promptLeading === "string" ? promptLeading : "";
   if (typeof prefixBytes === "string" && prefixBytes.length > 0 && leading.startsWith(prefixBytes)) {
     return { aligned: true, mode: "inline", reason: null };
@@ -366,7 +373,7 @@ export const DEFAULT_DIFF_EXCLUDE_GLOBS = Object.freeze([
 // redirects the config read, so it must stay visible too.
 const EXTENSION_DEFAULTS_RE = /^packages\/core\/src\/config\/extension-defaults(\.(ya?ml|json))?$/;
 const CONFIG_SOURCE_DIRS = [".pi/dev-loop", "packages/core/src/config"];
-function isProtectedConfigPath(path) {
+function isProtectedConfigPath(path: string) {
   // Lowercase: loadDevLoopConfig reads through a filesystem that is
   // case-insensitive on default macOS/Windows checkouts, so ".DevLoops" loads
   // as config. Lowercasing only widens protection (fail closed).
@@ -392,7 +399,7 @@ function isProtectedConfigPath(path) {
  * @param {{ excludeGlobs?: string[] }} [opts]
  * @returns {"default"|"configured"|null}
  */
-export function classifyDiffFileExclusion(relPath, { excludeGlobs = [] } = {}) {
+export function classifyDiffFileExclusion(relPath: string, { excludeGlobs = [] }: { excludeGlobs?: readonly string[] } = {}) {
   const posix = String(relPath);
   // git emits "/" separators, so a backslash is a filename character and must not widen an exclusion (fail closed).
   if (posix.includes("\\")) return null;
@@ -425,7 +432,7 @@ export function classifyDiffFileExclusion(relPath, { excludeGlobs = [] } = {}) {
  *   layered on top of {@link DEFAULT_DIFF_EXCLUDE_GLOBS} (never replacing it).
  * @returns {{ filteredDiff: string, excludedFiles: Array<{path: string, reason: "default"|"configured"}>, includedFiles: string[] }}
  */
-export function filterDiffForInline(diffText, { excludeGlobs = [] } = {}) {
+export function filterDiffForInline(diffText: string | null | undefined, { excludeGlobs = [] }: { excludeGlobs?: readonly string[] } = {}) {
   if (typeof diffText !== "string" || diffText.length === 0) {
     return { filteredDiff: typeof diffText === "string" ? diffText : "", excludedFiles: [], includedFiles: [] };
   }
@@ -481,12 +488,12 @@ export const DIFF_PART_MAX_LINES = 2_000;
  * @param {{ maxBytes?: number, maxLines?: number }} [opts]
  * @returns {Array<{ text: string, oversized: boolean }>}
  */
-export function splitDiffIntoParts(diffText, { maxBytes = DIFF_PART_MAX_BYTES, maxLines = DIFF_PART_MAX_LINES } = {}) {
+export function splitDiffIntoParts(diffText: string | null | undefined, { maxBytes = DIFF_PART_MAX_BYTES, maxLines = DIFF_PART_MAX_LINES } = {}) {
   if (typeof diffText !== "string" || diffText.length === 0) return [];
-  const lineCount = (text) => text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
-  const fits = (text) => Buffer.byteLength(text, "utf8") <= maxBytes && lineCount(text) <= maxLines;
+  const lineCount = (text: string) => text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
+  const fits = (text: string) => Buffer.byteLength(text, "utf8") <= maxBytes && lineCount(text) <= maxLines;
   // Cut `text` before every line that `isStart` accepts; a leading run stays with the first chunk.
-  const cutBefore = (text, isStart) => {
+  const cutBefore = (text: string, isStart: (line: string) => boolean) => {
     const chunks = [];
     let current = "";
     for (const line of text.split(/(?<=\n)/)) {
@@ -500,7 +507,7 @@ export function splitDiffIntoParts(diffText, { maxBytes = DIFF_PART_MAX_BYTES, m
     return chunks;
   };
   // The file header rides with the first hunk: a cut before the first `@@` would leave a bare header.
-  const toHunkUnits = (fileBlock) => {
+  const toHunkUnits = (fileBlock: string) => {
     let sawHunk = false;
     return cutBefore(fileBlock, (line) => {
       if (!line.startsWith("@@")) return false;
@@ -515,7 +522,7 @@ export function splitDiffIntoParts(diffText, { maxBytes = DIFF_PART_MAX_BYTES, m
     if (current.length > 0) parts.push({ text: current, oversized: false });
     current = "";
   };
-  const place = (unit) => {
+  const place = (unit: string) => {
     if (fits(current + unit)) {
       current += unit;
       return true;
