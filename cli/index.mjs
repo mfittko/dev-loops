@@ -235,7 +235,8 @@ function buildCliHelpLines() {
     "`/dev-loops hide` remains an extension-only Pi command.",
     "Run via `npx dev-loops@<version>` pinned to your plugin/extension version (a global",
     "`npm install -g dev-loops` can drift and is not the supported invocation path, except for",
-    "the Codex setup, which needs a global install at the plugin's version); see the README for",
+    "the Codex setup, which needs a global install at the plugin's version, and the Claude Code",
+    "pre-release channel, which runs the plugin from the global install); see the README for",
     "Pi-extension, Claude Code plugin and Codex setup.",
   ];
 }
@@ -265,7 +266,7 @@ function orderedCliSetupSteps(checks) {
   return [
     "1. Use `/dev-loop` (Claude Code) or `/skill:dev-loop` (Pi) to start or continue a dev loop — the single public entry.",
     "2. Run `dev-loops status` whenever you want a concise readiness snapshot.",
-    "3. Run via `npx dev-loops@<version>` pinned to your plugin/extension version (a global `npm install -g dev-loops` can drift and is not the supported invocation path, except for the Codex setup, which needs a global install at the plugin's version); see the README for Pi-extension, Claude Code plugin and Codex setup.",
+    "3. Run via `npx dev-loops@<version>` pinned to your plugin/extension version (a global `npm install -g dev-loops` can drift and is not the supported invocation path, except for the Codex setup, which needs a global install at the plugin's version, and the Claude Code pre-release channel, which runs the plugin from the global install); see the README for Pi-extension, Claude Code plugin and Codex setup.",
   ];
 }
 

@@ -2339,12 +2339,18 @@ test("operator focus CLI: an empty --operator-focus-file is a usage error (exit 
 test("operator focus CLI: a refusing focus file exits 1 with ok false and a GATE-EXEC-OPERATOR-FOCUS error", async () => {
   await withFixture(async ({ root, wt, head, files }) => {
     const focusFile = path.join(root, "tmp", "focus.json");
-    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: "nope", decision: "x" }] }));
+    // An act finding of an earlier round only: the current round does not hold it, so it must not bind.
+    const earlier = { severity: "medium", angle: "correctness", summary: "earlier round guard", file: "src/b.mjs", line: 9, judgeDisposition: "act" };
+    await writeCurrentLog(path.join(root, "tmp"), "d".repeat(40), [earlier]);
+    await writeCurrentLog(path.join(root, "tmp"), head);
+    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: fingerprintFinding(earlier), decision: "x" }] }));
     const { code, stdout } = await runFixerMain(["--repo", REPO, "--pr", String(PR), "--head-sha", head, "--phase", "full", "--act-list-file", files.actList, "--gate", "draft_gate", "--harness", "claude", "--operator-focus-file", focusFile], { cwd: wt, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: head }), fetchReview: async () => [] });
     const body = JSON.parse(stdout);
     assert.equal(code, 1);
     assert.equal(body.ok, false);
     assert.match(body.error, /^GATE-EXEC-OPERATOR-FOCUS:/);
+    assert.equal(body.recovery, "The orchestrator corrects the operator focus file. Wrong fingerprint: use the one of the current round. Finding already fixed: remove the item. Finding of an earlier round still open: remove the item and describe the finding in `round`, which the reviewers of the next gate round read. Then emit the coordinator order again with emit-coordinator-work-order.mjs --operator-focus-file <corrected file>. If the current round has no findings ledger, write it first (re-run judge-pass and write-gate-findings-log.mjs) and keep the item.");
+    assert.ok(!existsSync(path.join(root, "tmp", "gate-fixer", "o-r", `pr-${PR}`, "fixer-emit-plan.json")), "no plan is written");
   });
 });
 
