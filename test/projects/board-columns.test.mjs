@@ -33,7 +33,18 @@ function board(optionNames, { card = null, cards = [] } = {}) {
       writes.push(field.options.find((o) => o.id === value("optionId")).name);
       return ok({ updateProjectV2ItemFieldValue: { projectV2Item: { id: "PVTI_10" } } });
     }
-    if (query.includes("updateProjectV2Field(")) return ok({ updateProjectV2Field: { projectV2Field: { id: "F_1", name: "Status", options: field.options } } });
+    if (query.includes("updateProjectV2Field(")) {
+      // The options arrive as `options[][key]=value` words; a repeated key starts the next option.
+      const sent = [];
+      for (const arg of args) {
+        const [, key, text] = /^options\[\]\[(\w+)\]=(.*)$/su.exec(arg) ?? [];
+        if (!key) continue;
+        if (sent.length === 0 || key in sent.at(-1)) sent.push({});
+        sent.at(-1)[key] = text;
+      }
+      field.options = sent.map((o, i) => ({ ...o, id: o.id ?? `new${i}` }));
+      return ok({ updateProjectV2Field: { projectV2Field: { id: "F_1", name: "Status", options: field.options } } });
+    }
     if (query.includes("updateProjectV2ItemPosition")) return ok({ updateProjectV2ItemPosition: { clientMutationId: null } });
     if (query.includes("addProjectV2ItemById")) return ok({ addProjectV2ItemById: { item: { id: "PVTI_10" } } });
     if (query.includes("linkProjectV2ToRepository")) return ok({ linkProjectV2ToRepository: { clientMutationId: null } });
@@ -51,12 +62,12 @@ function board(optionNames, { card = null, cards = [] } = {}) {
 
 describe("a board with a renamed Next Up column", () => {
   it("setup adds no second column, and a second setup writes only the repo link", async () => {
-    for (let run = 0; run < 2; run += 1) {
-      const { writes, deps } = board(["Backlog", "Queue", "In Progress", "Done"]);
-      const result = await ensure({ repo, project: 1 }, deps);
-      assert.deepEqual(result.repairs, { additive: [], renameCandidates: [], renamesApplied: [], conflicts: [] });
-      assert.deepEqual(writes, ["linkProjectV2ToRepository"]);
-    }
+    const { writes, deps } = board(["Backlog", "In Progress", "Done"]);
+    assert.deepEqual((await ensure({ repo, project: 1 }, deps)).repairs.additive, ["Queue"]);
+    writes.length = 0;
+    const result = await ensure({ repo, project: 1 }, deps);
+    assert.deepEqual(result.repairs, { additive: [], renameCandidates: [], renamesApplied: [], conflicts: [] });
+    assert.deepEqual(writes, ["linkProjectV2ToRepository"]);
   });
 
   it("setup reports the old name as a rename to the configured name", async () => {

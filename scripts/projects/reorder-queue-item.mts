@@ -8,7 +8,7 @@ import { fetchAllItems, positionMutation, priorityRank, contentLabelNames } from
 import { resolvePriorities } from "@dev-loops/core/config";
 import { repoSlugEquals } from "@dev-loops/core/github/repo-slug";
 import { loadStateColumnMap, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
-import { validateProjectsRepo, extractStatus, resolveProjectItem, resolveBoardProject, classifyQueueExitCode, openBoard, boardWire, writtenData } from "@dev-loops/core/projects/projects-access";
+import { validateProjectsRepo, extractStatus, resolveProjectItem, resolveBoardProject, resolveStatusColumn, classifyQueueExitCode, openBoard, boardWire, writtenData } from "@dev-loops/core/projects/projects-access";
 
 const USAGE = `Usage:
   dev-loops queue reorder --repo <owner/name> --project <number|id|board-uri> --item <number|node-id> [--after <number|node-id>]
@@ -27,10 +27,10 @@ Forms:
                     Move <ref> immediately after <after-ref>.
   order <ref1> ...  Set explicit ordering: ref1 first, ref2 after ref1, and so on.
   by-priority       Sort every Next Up card of --repo by QUEUE-NEXT-UP-PRIORITY-ORDER
-                    (the .devloops \`priorities\` labels and the configured Next Up
-                    column): highest priority first, ties keep their current
-                    order. Writes only when the column is out of order. Takes
-                    no <ref> arguments.
+                    (the .devloops \`priorities\` labels; the Next Up column by
+                    its configured, default or old name): highest priority
+                    first, ties keep their current order. Writes only when the
+                    column is out of order. Takes no <ref> arguments.
 
 A <ref> is an issue/PR number OR a project item node ID. Works for both issues and PRs.
 
@@ -56,7 +56,7 @@ Exit codes:
   0 — success
   1 — usage or argument error
   2 — GitHub API error, a malformed .devloops / priorities key (by-priority), or invalid --jq filter
-  3 — project, item, or after-item not found
+  3 — project, item, after-item, or (by-priority) Next Up column not found
 `.trim();
 
 const SUBCOMMANDS = new Set(["move-to-top", "move-after", "order", "by-priority"]);
@@ -323,7 +323,7 @@ async function executeReorder(subcommand, refs, args, { client, repo, project },
 // min-mutation diffing (Next Up holds a handful of cards; see spec's rejected
 // alternatives), so a crash or a failed write is always safely recoverable by
 // re-running the same command from scratch.
-// Read .devloops (priorities + the configured Next Up column name) BEFORE any
+// Read .devloops (priorities + the column names) BEFORE any
 // board resolution: read first so a malformed file or `priorities` key fails
 // CLOSED with CONFIG_ERROR (exit 2), rather than surfacing as a plain
 // "--project is required" (exit 1) once the project lookup is reached.
@@ -343,15 +343,17 @@ function resolveByPriorityConfig(cwd) {
       { code: "CONFIG_ERROR" },
     );
   }
-  return { priorities, nextUpColumn: columnNames[LOGICAL_COLUMN.NEXT_UP] };
+  return { priorities, columnNames };
 }
 
 async function executeByPriority(args, ctx) {
-  const { client, repo, project, priorities, nextUpColumn } = ctx;
+  const { client, repo, project, priorities, columnNames } = ctx;
+  // The same column that the pickup reads: a default or old name counts.
+  const { columnRef } = await resolveStatusColumn({ project, column: columnNames[LOGICAL_COLUMN.NEXT_UP], columnNames, client });
   const rawItems = await fetchAllItems(client, project.id);
   const candidates = rawItems
     .filter((it) => repoSlugEquals(it.content?.repository?.nameWithOwner, repo))
-    .filter((it) => extractStatus(it) === nextUpColumn)
+    .filter((it) => extractStatus(it) === columnRef.name)
     .map((it) => ({ ...describeItem(it), rank: priorityRank(contentLabelNames(it), priorities) }));
 
   // Stable sort by rank only: Array#sort is a stable sort (ES2019+), so two
@@ -402,11 +404,11 @@ async function main(args, { env = process.env, cwd = process.cwd() } = {}) {
   if (args._subcommand === "by-priority") {
     requirePositionals("by-priority", args._positional ?? []);
     // Read .devloops before resolving the board (see resolveByPriorityConfig).
-    const { priorities, nextUpColumn } = resolveByPriorityConfig(cwd);
+    const { priorities, columnNames } = resolveByPriorityConfig(cwd);
     const selector = resolveProjectSelector(args);
     const client = await openBoard({ env });
     const project = await resolveBoardProject({ owner, selector, client });
-    return executeByPriority(args, { client, repo, project, priorities, nextUpColumn });
+    return executeByPriority(args, { client, repo, project, priorities, columnNames });
   }
 
   const selector = resolveProjectSelector(args);

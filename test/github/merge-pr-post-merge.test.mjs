@@ -355,12 +355,21 @@ function withBoard(repo, runtime, { board, failOn = null, log = [], done = "Done
 test("3380: a board move that hangs ends at its 60 s deadline and leaves ok, merged and the exit code unchanged", withRepo({}, async (repo) => {
   const board = new Map([[41, "In Progress"], [42, "In Progress"]]);
   const timeout = AbortSignal.timeout;
-  // A 60 s timeout runs out after 50 ms; every other timeout stays.
-  AbortSignal.timeout = (ms) => timeout.call(AbortSignal, ms === 60_000 ? 50 : ms);
+  // A 60 s timeout runs out when the test aborts it, so no real time decides; every other timeout stays.
+  const deadlines = [];
+  AbortSignal.timeout = (ms) => {
+    if (ms !== 60_000) return timeout.call(AbortSignal, ms);
+    deadlines.push(new AbortController());
+    return deadlines.at(-1).signal;
+  };
   const stdout = captureStream();
   let code;
   let requests = 0;
-  const hang = () => { requests += 1; return new Promise(() => {}); };
+  const hang = () => {
+    requests += 1;
+    for (const deadline of deadlines) deadline.abort(new DOMException("deadline passed", "TimeoutError"));
+    return new Promise(() => {});
+  };
   try {
     code = await main(
       ["--repo", OPTIONS.repo, "--pr", String(OPTIONS.pr), "--human-approved-by", "mfittko", "--standing-authorization"],

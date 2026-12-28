@@ -1,4 +1,5 @@
 - `queue ensure` creates and renames columns with the names of `queue.statusColumns` (#4628)
-- `queue add`, `queue move` and `queue list --column` accept a column by its configured, default or old name (#4628)
+- `queue add`, `move`, `list --column`, `resolve-active` and `reorder by-priority` accept a column by its configured, default or old name (#4628)
+- `queue reorder by-priority` stops with `COLUMN_NOT_FOUND` on a board without a Next Up column (#4628)
 - `queue ensure` stops with `CONFIG_ERROR` on a `.devloops` file that it cannot read (#4628)
-- A move of an issue into Next Up without a checkout is refused with `ADMISSION_FACT_UNREAD`; run the command again from the repository checkout (#4628)
+- The core move `@dev-loops/core/projects/move-queue-item` refuses a move of an issue into Next Up with `ADMISSION_FACT_UNREAD` when its caller passes no `cwd` (#4628)

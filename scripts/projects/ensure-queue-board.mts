@@ -133,7 +133,8 @@ async function resolveRepoId(slug, client) {
   return id;
 }
 
-const send = async (client, mutation) => writtenData(await boardWire.sendBoardMutation(client, mutation));
+// `queue list` shows none of the writes of this command; a second run reads the board first.
+const send = async (client, mutation) => writtenData(await boardWire.sendBoardMutation(client, mutation), "run `queue ensure` again, because it reads the board before it writes");
 
 
 // ── Column rename/reconcile helpers ──────────────────────────────────────
@@ -311,9 +312,6 @@ async function classifyAndRepairColumns(
 
 // ── Column auto-repair ───────────────────────────────────────────────────
 
-// The columns of a board without settings.
-const STANDARD_COLUMNS = boardColumns().map(({ name, color, description }) => ({ name, color, description }));
-
 const EMPTY_REPAIRS = Object.freeze({ additive: [], renameCandidates: [], renamesApplied: [], conflicts: [] });
 
 // ── Exit code classification ────────────────────────────────────────────
@@ -464,4 +462,4 @@ if (isDirectCliRun(import.meta.url)) {
   });
 }
 
-export { main, resolveSettings, STANDARD_COLUMNS };
+export { main, resolveSettings };

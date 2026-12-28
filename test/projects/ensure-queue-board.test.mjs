@@ -1,6 +1,6 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import { main, STANDARD_COLUMNS } from "../../scripts/projects/ensure-queue-board.mts";
+import { main } from "../../scripts/projects/ensure-queue-board.mts";
 import { userPayload, orgPayload, noUserPayload, statusField, existingProject } from "./_fixtures.mjs";
 import { useGhBridge } from "../_helpers.mjs";
 
@@ -577,6 +577,15 @@ describe("ensure-queue-board", () => {
       await assert.rejects(() => main({}), /required/);
     });
 
+    it("advises a second ensure run when the answer of a write is lost", async () => {
+      // A GraphQL error without a refusal type leaves the write open.
+      const responses = [{ payload: userPayload() }, { payload: listUserProjectsResponse([]) }, { payload: { errors: [{ message: "Something went wrong" }] } }];
+      await assert.rejects(
+        () => main({ repo: "mfittko/dev-loops" }, { env: {}, runChild: mockRunChild(responses) }),
+        /result of the write is unknown: run `queue ensure` again/,
+      );
+    });
+
     // Only a GraphQL error of the user probe falls through to the org probe.
     it("throws on GraphQL API error", async () => {
       const responses = [{ error: "gh: authentication required" }];
@@ -641,14 +650,6 @@ describe("ensure-queue-board", () => {
         ),
         /Could not resolve repository ID/,
       );
-    });
-  });
-
-
-  describe("STANDARD_COLUMNS", () => {
-    it("has exactly 4 standard columns in correct order", () => {
-      assert.equal(STANDARD_COLUMNS.length, 4);
-      assert.deepEqual(STANDARD_COLUMNS.map((c) => c.name), ["Backlog", "Next Up", "In Progress", "Done"]);
     });
   });
 });

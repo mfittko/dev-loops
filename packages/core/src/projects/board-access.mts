@@ -38,10 +38,10 @@ export const openBoard = ({ env = process.env, signal }: { env?: any; signal?: A
   createGitHubClient({ env, signal, sleep: signal && refuseBackoff });
 
 /** The data of a board write. A rejected or unknown write throws the error of GitHub. */
-export function writtenData(outcome: any): any {
+export function writtenData(outcome: any, advice = "run `queue list` to read the board before you repeat it"): any {
   if (outcome.result === "confirmed") return outcome.data;
   if (outcome.result === "unknown") {
-    outcome.error.message += " The result of the write is unknown: run `queue list` to read the board before you repeat it.";
+    outcome.error.message += ` The result of the write is unknown: ${advice}.`;
   }
   throw outcome.error;
 }

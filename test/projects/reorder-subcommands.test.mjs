@@ -11,6 +11,7 @@ import {
   itemsByContentResponse as getItemsByContentResponse,
   issueSideItemsResponse,
   itemNodeResponse,
+  fieldsResponse,
 } from "./_fixtures.mjs";
 import { useGhBridge } from "../_helpers.mjs";
 
@@ -553,7 +554,7 @@ async function withTempDevloops(contents, fn) {
 // `issueOrPullRequest(number:...)` ref-resolution query (fieldValueByName
 // shape) from the same fixtures.
 const byPriorityRunChild = (options) => useGhBridge(ghByPriority(options));
-function ghByPriority({ items = [], mutationFailOn = null, refStatusOverrides = {} } = {}) {
+function ghByPriority({ items = [], mutationFailOn = null, refStatusOverrides = {}, columns = ["Backlog", "Next Up", "In Progress", "Done"] } = {}) {
   let mutationCount = 0;
   const nodes = items.map((it) => ({
     id: it.itemId,
@@ -581,6 +582,9 @@ function ghByPriority({ items = [], mutationFailOn = null, refStatusOverrides = 
       return json({ user: { projectsV2: { nodes: [{ id: "P_1", number: 7, title: "Board" }], pageInfo: { hasNextPage: false, endCursor: null } } } });
     }
     if (query.includes("user(login")) return json({ user: { id: "U_1" } });
+    if (query.includes("fields(first")) {
+      return json(fieldsResponse([{ id: "F_1", name: "Status", options: columns.map((name, i) => ({ id: `opt${i}`, name })) }]).data);
+    }
     if (query.includes("updateProjectV2ItemPosition")) {
       mutationCount += 1;
       if (mutationFailOn != null && mutationCount === mutationFailOn) {
@@ -694,6 +698,29 @@ describe("queue reorder by-priority — sort (#4484)", () => {
     const r = await runByPriority(byPriorityRunChild({ items }));
     assert.ok(r.ok);
     assert.deepEqual(r.moves.map((m) => m.itemId), ["I2", "I1"]);
+  });
+
+  for (const [title, columns, status, nextUp, sorts] of [
+    ["Next Up", ["Next Up"], "Next Up", null, true],
+    ["Ready on a board without Next Up", ["Ready"], "Ready", null, true],
+    ["Queue with next_up: Queue", ["Queue", "Ready"], "Queue", "Queue", true],
+    ["Ready on a board that also holds Next Up", ["Next Up", "Ready"], "Ready", null, false],
+    ["Backlog", ["Backlog", "Next Up"], "Backlog", null, false],
+  ]) {
+    it(`${sorts ? "sorts" : "does not sort"} cards in ${title}`, async () => {
+      const items = [
+        { itemId: "I1", issueNumber: 1, labels: ["prio:1"], status },
+        { itemId: "I2", issueNumber: 2, labels: ["prio:0"], status },
+      ];
+      await withTempDevloops(nextUp ? `version: 1\nqueue:\n  statusColumns:\n    next_up: ${nextUp}\n` : null, async (cwd) => {
+        const r = await runByPriority(byPriorityRunChild({ items, columns }), {}, cwd);
+        assert.deepEqual(r.moves.map((m) => m.itemId), sorts ? ["I2", "I1"] : []);
+      });
+    });
+  }
+
+  it("a board without a Next Up column fails with COLUMN_NOT_FOUND", async () => {
+    await assert.rejects(runByPriority(byPriorityRunChild({ columns: ["Backlog"] })), { code: "COLUMN_NOT_FOUND" });
   });
 
   it("matches --repo case-insensitively in before/after/dry-run-before", async () => {
