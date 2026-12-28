@@ -1,8 +1,14 @@
 // Each write against a stubbed `fetch` that answers by route. No request leaves this machine.
 import assert from "node:assert/strict";
-import { test } from "bun:test";
+import { beforeEach, test } from "bun:test";
 
 import * as wire from "../src/index.ts";
+
+// No pacing: the requests reach no network, and real slots would push the longer cases past the test timeout.
+beforeEach(() => {
+  wire.resetThrottleCache();
+  wire.configureGhThrottle({ loadIntervalMs: () => 0 });
+});
 
 const env = { GH_TOKEN: "local-token" };
 const at = { owner: "o", repo: "r" };
