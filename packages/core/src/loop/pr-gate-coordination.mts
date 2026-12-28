@@ -12,6 +12,84 @@ import {
 } from "./issue-refinement-artifact.mts";
 import { COMPLETE_FIXER_DISPOSITION_ACTION } from "./fixer-disposition.mts";
 
+// Parsed JSON from comments, artifacts and detector reads; each field is checked where it is read.
+type Json = Record<string, any>;
+
+/** The value of a fact that the caller did not read. The evaluator treats it as absent. */
+export const NOT_READ = "not read";
+type Fact<T> = T | typeof NOT_READ;
+
+/**
+ * Every fact the gate evaluator reads. Each one is required, so a caller that leaves one out fails the type check;
+ * a caller that did not read a fact passes {@link NOT_READ}.
+ */
+export interface GateCoordinationFacts {
+  repo: Fact<string | null>;
+  pr: Fact<number | null>;
+  currentHeadSha: Fact<string | null>;
+  lifecycleState: Fact<string | null>;
+  loopDisposition: Fact<string | null>;
+  prDraft: Fact<boolean>;
+  prClosed: Fact<boolean>;
+  prMerged: Fact<boolean>;
+  prTitle: Fact<string | null>;
+  reviewMode: Fact<string | null>;
+  mergeStateStatus: Fact<string | null>;
+  mergeable: Fact<string | null>;
+  conflictFiles: Fact<string[] | null>;
+  ciStatus: Fact<string | null>;
+  draftGateRequireCi: Fact<boolean>;
+  preApprovalRequireCi: Fact<boolean>;
+  maxCopilotRounds: Fact<number | null>;
+  copilotReviewRoundCount: Fact<number | null>;
+  copilotReviewRequestStatus: Fact<string | null>;
+  copilotReviewOnCurrentHead: Fact<boolean | null>;
+  copilotConvergenceOk: Fact<boolean>;
+  copilotPriorHeadBodyFeedbackUnresolved: Fact<boolean | null>;
+  copilotRequestNotObservable: Fact<boolean>;
+  sameHeadCleanConverged: Fact<boolean>;
+  postConvergenceReviewSuppressed: Fact<boolean>;
+  postConvergenceSignificantChange: Fact<boolean>;
+  unresolvedThreadCount: Fact<number | null>;
+  unresolvedGateThreadCount: Fact<number | null>;
+  unresolvedUndeferredGateThreadCount: Fact<number | null>;
+  staleGateRoundThreadsOnly: Fact<boolean>;
+  operatorClosedGateThreadsOnly: Fact<boolean>;
+  hasPriorPreApprovalCodeActThreads: Fact<boolean>;
+  draftGate: Fact<Json | null>;
+  draftGateMarker: Fact<Json | null>;
+  preApprovalGate: Fact<Json | null>;
+  preApprovalGateMarker: Fact<Json | null>;
+  gateFullInvalidated: Fact<string[] | null>;
+  changedFiles: Fact<string[] | null>;
+  uiE2ePassed: Fact<boolean | null>;
+  designerReviewEvidence: Fact<Json | null>;
+  designerReviewExempt: Fact<boolean>;
+  refinementArtifact: Fact<Json | null>;
+  adrTripwire: Fact<Json | null>;
+  sizeBudget: Fact<Json | null>;
+  capBrakes: Fact<Json | null>;
+  draftOpenActList: Fact<Json | null>;
+  draftRoundRefused: Fact<boolean | null>;
+  draftFocusSpent: Fact<boolean>;
+  draftRefusedItems: Fact<string[]>;
+  preApprovalRefusal: Fact<Json | null>;
+  roundGrant: Fact<Json | null>;
+  bodyOnlyRetire: Fact<boolean>;
+  lowOnlyExit: Fact<Json | null>;
+  operatorFocus: Fact<boolean>;
+}
+
+/** The facts after NOT_READ is removed: a fact that was not read is absent. */
+type ReadFacts = { [K in keyof GateCoordinationFacts]?: Exclude<GateCoordinationFacts[K], typeof NOT_READ> };
+
+interface AgentRemedy {
+  command: string;
+  summary: string;
+}
+
+type Remedy = { agentRemedy?: AgentRemedy; blockedOn?: string; recovery?: string };
+
 export const PR_CHECKPOINT = Object.freeze({
   DRAFT_REVIEW: "draft_review",
   POST_DRAFT_EXTERNAL_REVIEW: "post_draft_external_review",
@@ -85,7 +163,7 @@ export const PR_CHECKPOINT_ACTION = Object.freeze({
 });
 
 // Actions forbidden while the head conflicts with, or is stale against, the base.
-export const CONFLICT_FORBIDDEN_ACTIONS = Object.freeze([
+export const CONFLICT_FORBIDDEN_ACTIONS: readonly string[] = Object.freeze([
   PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
   PR_CHECKPOINT_ACTION.RECONCILE_DRAFT_GATE,
   PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW,
@@ -114,33 +192,34 @@ export const BLOCKED_ON = Object.freeze({
 
 // Issue 3105: an agentRemedy needs a real repo and integer PR; otherwise the result names the operator.
 // The repo must be a plain owner/name slug and the PR positive: the command is run by an agent.
-const isPlainRepoSlug = (repo) => typeof repo === "string"
+const isPlainRepoSlug = (repo: unknown) => typeof repo === "string"
   && /^[\w.-]+\/[\w.-]+$/.test(repo)
   && repo.split("/").every(isSafeRepoSegment);
 
 // The close-only step for open defer, reject, evidence-only and pr_body gate threads: the same-head clean repost runs `closeGateThreadsOfCleanPost`.
-function sameHeadCloseRemedy(repo, pr, gate, headSha) {
+function sameHeadCloseRemedy(repo: string, pr: number, gate: string, headSha: string | null) {
   return {
     command: `node <dev-loops-package-root>/cli/index.mjs gate upsert-verdict --repo ${repo} --pr ${pr} --gate ${gate} --verdict clean --head-sha ${headSha} --findings-ledger '<${gate} ledger of this head>' --findings-summary '<text>'`,
     summary: `Repost the clean ${gate} verdict at the current head, with the judged findings log of this head for the ${gate} (written by write-gate-findings-log with --judge-verdict) as the ledger: the post closes the defer, reject, evidence-only and pr_body gate threads and opens no new round.`,
   };
 }
 
-function remedyOrOperator(input, build) {
-  if (isPlainRepoSlug(input.repo) && Number.isInteger(input.pr) && input.pr > 0) {
-    return { agentRemedy: build(input.repo, input.pr) };
+function remedyOrOperator(input: ReadFacts, build: (repo: string, pr: number) => AgentRemedy): Remedy {
+  // `!`: isPlainRepoSlug proved a string repo, Number.isInteger a number.
+  if (isPlainRepoSlug(input.repo) && Number.isInteger(input.pr) && input.pr! > 0) {
+    return { agentRemedy: build(input.repo!, input.pr!) };
   }
   return { blockedOn: BLOCKED_ON.OPERATOR_DECISION };
 }
 
-const shellQuote = (text) => `'${text.replaceAll("'", "'\\''")}'`;
+const shellQuote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
 
 // Issue 3105: the command an agent can run to clear a report_blocked CI result.
-function ciAgentRemedy(input, ciStatus) {
+function ciAgentRemedy(input: ReadFacts, ciStatus: string): Remedy {
   // Failing CI routes to a ci-failure fixer order (emit-fixer-work-order.mjs --ci-file), fed by the wait-pr-checks result of the red head.
   if (ciStatus === "failure") {
     const head = trimmedOrNull(input.currentHeadSha) ?? "<sha>";
-    const emit = (repo, pr) => `node <dev-loops-package-root>/scripts/loop/emit-fixer-work-order.mjs --repo ${repo} --pr ${pr} --head-sha ${head} --phase full --harness <claude|pi|codex> --ci-file <that file>`;
+    const emit = (repo: unknown, pr: unknown) => `node <dev-loops-package-root>/scripts/loop/emit-fixer-work-order.mjs --repo ${repo} --pr ${pr} --head-sha ${head} --phase full --harness <claude|pi|codex> --ci-file <that file>`;
     const remedy = remedyOrOperator(input, (repo, pr) => ({
       command: `node <dev-loops-package-root>/scripts/github/wait-pr-checks.mjs --repo ${repo} --pr ${pr} --timeout 0`,
       summary: `Read the red head's checks, save that JSON to a file, then emit the CI fixer order: ${emit(repo, pr)} (add --act-list-file <act list> --gate <the round's gate> when a round's act list is unposted). Then apply each \`prBodyItems\` entry the emitter prints with scripts/github/edit-pr.mjs (GATE-EXEC-THREAD-DISPOSITION). Re-run gate coordination once CI is green.`,
@@ -155,10 +234,10 @@ function ciAgentRemedy(input, ciStatus) {
 }
 
 // A wait_for_ci result keeps the remedy command, never the operator-decision fallback of a missing repo or PR.
-const waitRemedy = (remedy) => (remedy.agentRemedy ? { agentRemedy: remedy.agentRemedy } : {});
+const waitRemedy = (remedy: Remedy) => (remedy.agentRemedy ? { agentRemedy: remedy.agentRemedy } : {});
 
 // Issue 3105: strip the merge-blocking markers (see pr-title-markers.mts) and name the title edit.
-function titleMarkerAgentRemedy(input) {
+function titleMarkerAgentRemedy(input: ReadFacts) {
   const title = stripBlockingTitleMarkers(input.prTitle);
   // edit-pr.mjs rejects a --title value that starts with "--", even when shell-quoted.
   if (!title || title.startsWith("--") || findBlockingTitleMarkers(title).length > 0) {
@@ -172,7 +251,7 @@ function titleMarkerAgentRemedy(input) {
 
 // Issue 3105: type the stuck early-surface stop. An unresolved ref gets a fetch remedy;
 // a size block (an evidence failure) needs the operator.
-function stuckTyping(input, fetchable) {
+function stuckTyping(input: ReadFacts, fetchable: boolean) {
   return fetchable
     ? remedyOrOperator(input, (_repo, pr) => ({
       command: `git fetch origin && node <dev-loops-package-root>/cli/index.mjs loop startup --pr ${pr}`,
@@ -181,7 +260,7 @@ function stuckTyping(input, fetchable) {
     : { blockedOn: BLOCKED_ON.OPERATOR_DECISION };
 }
 
-function normalizeGateComment(summary = null) {
+function normalizeGateComment(summary: Json | null | undefined = null) {
   if (!summary || typeof summary !== "object") {
     return {
       visible: false,
@@ -216,18 +295,19 @@ function normalizeGateComment(summary = null) {
 // "could not read thread state") counts as NOT clean, same as any positive
 // count.
 /** The one clean draft-verdict predicate (issue 3139 AC1): visible, verdict clean and a non-blank headSha. `toGateStatus` and the `write-gate-context` ordering check both call it. */
-export function isCleanDraftVerdict(comment) {
+export function isCleanDraftVerdict(comment: Json | null | undefined) {
   const normalized = normalizeGateComment(comment);
   return normalized.visible && normalized.verdict === "clean" && normalized.headSha !== null;
 }
 
 // `invalidated`: the merge check refuses this verdict (GATE-EXEC-LIGHT-ESCALATION), so its marker is never clean.
-function toGateStatus(comment, marker, currentHeadSha, unresolvedGateThreadCount, invalidated = false) {
+function toGateStatus(comment: Json | null | undefined, marker: Json | null | undefined, currentHeadSha: string | null | undefined, unresolvedGateThreadCount?: number | null, invalidated = false) {
   const normalizedComment = normalizeGateComment(comment);
   const normalizedMarker = normalizeGateComment(marker);
   const markerHeadMatches = normalizedMarker.headSha !== null
     && typeof currentHeadSha === "string"
-    && currentHeadSha.startsWith(normalizedMarker.headSha);
+    // `!`: the null check above proved the marker head.
+    && currentHeadSha.startsWith(normalizedMarker.headSha!);
   const anyVisible = normalizedComment.visible || normalizedMarker.visible;
 
   const cleanEvidenceExists = isCleanDraftVerdict(comment);
@@ -240,7 +320,8 @@ function toGateStatus(comment, marker, currentHeadSha, unresolvedGateThreadCount
   // report currentHeadClean=true with a dangling thread.
   const hasThreadSignal = unresolvedGateThreadCount !== null && unresolvedGateThreadCount !== undefined;
   const safeThreadCount = hasThreadSignal
-    ? (Number.isInteger(unresolvedGateThreadCount) && unresolvedGateThreadCount >= 0 ? unresolvedGateThreadCount : -1)
+    // `!`: hasThreadSignal and Number.isInteger proved a number.
+    ? (Number.isInteger(unresolvedGateThreadCount) && unresolvedGateThreadCount! >= 0 ? unresolvedGateThreadCount : -1)
     : null;
   const gateThreadsClean = !hasThreadSignal || safeThreadCount === 0;
   // -1 is a distinct signal from a real positive count: it means the caller
@@ -278,7 +359,7 @@ function toGateStatus(comment, marker, currentHeadSha, unresolvedGateThreadCount
   };
 }
 
-function pushUnique(values, additions) {
+function pushUnique(values: string[], additions: readonly string[]) {
   for (const value of additions) {
     if (typeof value === "string" && value.length > 0 && !values.includes(value)) {
       values.push(value);
@@ -286,7 +367,7 @@ function pushUnique(values, additions) {
   }
 }
 
-function normalizeMergeStateStatus(value) {
+function normalizeMergeStateStatus(value: unknown) {
   if (typeof value !== "string" || value.trim().length === 0) {
     return null;
   }
@@ -294,7 +375,7 @@ function normalizeMergeStateStatus(value) {
   return value.trim().toUpperCase();
 }
 
-function normalizeMergeable(value) {
+function normalizeMergeable(value: unknown) {
   if (typeof value !== "string" || value.trim().length === 0) {
     return null;
   }
@@ -307,12 +388,12 @@ function normalizeMergeable(value) {
   return null;
 }
 
-function normalizeConflictFiles(value) {
+function normalizeConflictFiles(value: unknown) {
   if (!Array.isArray(value)) {
     return [];
   }
 
-  const normalized = [];
+  const normalized: string[] = [];
   for (const entry of value) {
     if (typeof entry !== "string") {
       continue;
@@ -326,7 +407,7 @@ function normalizeConflictFiles(value) {
   return normalized;
 }
 
-function formatBlockedMergeReason(mergeStateStatus, conflictFiles, mergeable = null) {
+function formatBlockedMergeReason(mergeStateStatus: string | null, conflictFiles: string[], mergeable: string | null = null) {
   if (mergeStateStatus === "BEHIND") {
     let reason = "Branch must be updated from base before entering any gate.";
     reason += ` GitHub mergeStateStatus: ${mergeStateStatus}.`;
@@ -350,7 +431,7 @@ function formatBlockedMergeReason(mergeStateStatus, conflictFiles, mergeable = n
   return reason;
 }
 
-function normalizeCiStatus(value) {
+function normalizeCiStatus(value: unknown) {
   if (typeof value !== "string") {
     return "none";
   }
@@ -372,7 +453,7 @@ function normalizeCiStatus(value) {
   return "none";
 }
 
-function normalizeNonNegativeInteger(value) {
+function normalizeNonNegativeInteger(value: unknown) {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
     return 0;
   }
@@ -380,7 +461,7 @@ function normalizeNonNegativeInteger(value) {
   return Math.floor(value);
 }
 
-function normalizePositiveInteger(value) {
+function normalizePositiveInteger(value: unknown) {
   if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
     return null;
   }
@@ -388,7 +469,7 @@ function normalizePositiveInteger(value) {
   return Math.floor(value);
 }
 
-function normalizeRefinementArtifactStatus(value) {
+function normalizeRefinementArtifactStatus(value: unknown) {
   if (value === REFINEMENT_ARTIFACT_STATUS.MISSING || value === REFINEMENT_ARTIFACT_STATUS.PRESENT) {
     return value;
   }
@@ -412,7 +493,7 @@ const REFINEMENT_MISSING_ARM_BY_FINDING = Object.freeze({
   [MISSING_EXPLICIT_NON_GOALS_FINDING]: "an explicit Non-goals section",
 });
 
-function formatRefinementBlockedReason(linkedIssue, refinementArtifact) {
+function formatRefinementBlockedReason(linkedIssue: number | null, refinementArtifact: Json | null) {
   const specSource = refinementArtifact?.specSource;
   if (specSource != null && specSource !== REFINEMENT_ARTIFACT_SPEC_SOURCE.LINKED_ISSUE && typeof refinementArtifact?.reason === "string" && refinementArtifact.reason.length > 0) {
     return `The draft gate cannot complete: ${refinementArtifact.reason} finding=${REFINEMENT_ARTIFACT_FINDING}`;
@@ -420,7 +501,8 @@ function formatRefinementBlockedReason(linkedIssue, refinementArtifact) {
   const finding = typeof refinementArtifact?.finding === "string" && refinementArtifact.finding.length > 0
     ? refinementArtifact.finding
     : REFINEMENT_ARTIFACT_FINDING;
-  const missingArm = REFINEMENT_MISSING_ARM_BY_FINDING[finding];
+  // An unknown finding reads undefined and takes the generic reason below.
+  const missingArm = REFINEMENT_MISSING_ARM_BY_FINDING[finding as keyof typeof REFINEMENT_MISSING_ARM_BY_FINDING];
   if (missingArm !== undefined) {
     return `${Number.isInteger(linkedIssue) ? `Linked issue #${linkedIssue}` : "The linked issue"} has an incomplete refinement matrix — it is missing ${missingArm}. Add it to the issue body to complete the AC→DoD mapping matrix + Non-goals refinement floor, then re-open the draft PR. finding=${finding}`;
   }
@@ -437,7 +519,7 @@ function formatRefinementBlockedReason(linkedIssue, refinementArtifact) {
 // exists to avoid. The `ciStatus === "success"` fallback covers the
 // requireCi:true path, where these callers are only reachable with ciStatus
 // "success" (failure/crediblyGreen/pending/none all return earlier).
-function describeAcceptedCiState(ciStatus, preApprovalRequireCi) {
+function describeAcceptedCiState(ciStatus: string | undefined, preApprovalRequireCi: boolean | undefined) {
   if (ciStatus === "crediblyGreen") return "credibly green CI";
   if (ciStatus === "success" || preApprovalRequireCi !== false) return "green CI";
   return "CI not required by config";
@@ -447,13 +529,21 @@ const COPILOT_UNAVAILABLE_REASON = "request_not_observable";
 
 // Shared remedy text for a capped (or Copilot-unavailable) PR with zero threads and failing or unconfirmed required CI.
 // The thread claim every round-cap text makes; `leftOutKind` names the open gate threads the grant leaves out, or null.
-function describeCapThreads(leftOutKind, unresolvedThreadCount) {
+function describeCapThreads(leftOutKind: string | null, unresolvedThreadCount: number | null) {
   return leftOutKind
     ? `only ${unresolvedThreadCount} open ${leftOutKind} thread(s), which the round-cap grant leaves out,`
     : "zero unresolved threads";
 }
 
-function buildRoundCapCiRemedyReason({ ciStatus, copilotReviewRoundCount, maxCopilotRounds, currentHeadSha, copilotUnavailable = false, leftOutKind = null, unresolvedThreadCount = 0 }) {
+function buildRoundCapCiRemedyReason({ ciStatus, copilotReviewRoundCount, maxCopilotRounds, currentHeadSha, copilotUnavailable = false, leftOutKind = null, unresolvedThreadCount = 0 }: {
+  ciStatus: string;
+  copilotReviewRoundCount: number;
+  maxCopilotRounds: number | null;
+  currentHeadSha: string | null;
+  copilotUnavailable?: boolean;
+  leftOutKind?: string | null;
+  unresolvedThreadCount?: number | null;
+}) {
   const prefix = copilotUnavailable
     ? `copilot_unavailable (${COPILOT_UNAVAILABLE_REASON})`
     : `round_cap_reached at ${copilotReviewRoundCount}/${maxCopilotRounds}`;
@@ -463,7 +553,15 @@ function buildRoundCapCiRemedyReason({ ciStatus, copilotReviewRoundCount, maxCop
     : `${prefix} with required CI only credibly green (unconfirmed) ${head}: run wait-pr-checks.mjs for the head to confirm CI, then re-run gate-coordination.`;
 }
 
-function buildRoundExhaustionGateEvidenceNote({ copilotReviewRoundCount, maxCopilotRounds, ciStatus, preApprovalRequireCi, ciDescriptor, leftOutKind = null, unresolvedThreadCount = 0 }) {
+function buildRoundExhaustionGateEvidenceNote({ copilotReviewRoundCount, maxCopilotRounds, ciStatus, preApprovalRequireCi, ciDescriptor, leftOutKind = null, unresolvedThreadCount = 0 }: {
+  copilotReviewRoundCount: number;
+  maxCopilotRounds: number | null;
+  ciStatus?: string;
+  preApprovalRequireCi?: boolean;
+  ciDescriptor?: string;
+  leftOutKind?: string | null;
+  unresolvedThreadCount?: number | null;
+}) {
   // One rule serves both the reason string and this note. A branch whose CI
   // acceptance differs from describeAcceptedCiState (the strict-green grant
   // rejects crediblyGreen as a basis) passes its own descriptor explicitly so
@@ -488,9 +586,19 @@ function buildTitleMarkerBlockedResult({
   conflictFiles,
   markers,
   refinementArtifact = null,
+}: {
+  input: ReadFacts;
+  currentHeadSha: string | null;
+  draftGateAlreadySatisfied: boolean;
+  draftGate: GateStatus;
+  preApprovalGate: GateStatus;
+  mergeStateStatus: string | null;
+  conflictFiles: string[];
+  markers: readonly string[];
+  refinementArtifact?: Json | null;
 }) {
-  const allowedNextActions = [];
-  const forbiddenActions = [];
+  const allowedNextActions: string[] = [];
+  const forbiddenActions: string[] = [];
   pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
   pushUnique(forbiddenActions, [
     PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
@@ -503,7 +611,8 @@ function buildTitleMarkerBlockedResult({
 
   return buildResult({
     repo: input.repo ?? null,
-    pr: Number.isInteger(input.pr) ? input.pr : null,
+    // `!`: Number.isInteger proved the number, here and below.
+    pr: Number.isInteger(input.pr) ? input.pr! : null,
     currentHeadSha,
     lifecycleState: "title_marker_blocked",
     loopDisposition: DISPOSITION.BLOCKED,
@@ -522,6 +631,35 @@ function buildTitleMarkerBlockedResult({
   });
 }
 
+
+type GateStatus = ReturnType<typeof toGateStatus>;
+
+interface ResultInput {
+  draftGateAlreadySatisfied?: boolean;
+  repo?: string | null;
+  pr?: number | null;
+  currentHeadSha?: string | null;
+  lifecycleState: string;
+  loopDisposition: string;
+  gateBoundary: string;
+  draftGate: GateStatus;
+  preApprovalGate: GateStatus;
+  allowedNextActions: string[];
+  forbiddenActions: string[];
+  nextAction: string;
+  reason: string | null;
+  mergeStateStatus?: string | null;
+  conflictFiles?: string[];
+  gateEvidenceNote?: string | null;
+  refinementArtifact?: Json | null;
+  copilotReviewRoundCount?: number | null;
+  blockedOn?: string | null;
+  agentRemedy?: AgentRemedy | null;
+  recovery?: string | null;
+}
+
+// A guard can clear the evidence note with null.
+type GateResult = Omit<ReturnType<typeof buildResult>, "gateEvidenceNote"> & { gateEvidenceNote?: string | null };
 
 function buildResult({
   draftGateAlreadySatisfied = false,
@@ -545,7 +683,7 @@ function buildResult({
   blockedOn = null,
   agentRemedy = null,
   recovery = null,
-}) {
+}: ResultInput) {
   return {
     ok: true,
     ...(repo ? { repo } : {}),
@@ -582,11 +720,23 @@ function buildResult({
  * merge-contract surface. The guards run once as post-passes over the core
  * result, so no return site is missed.
  */
-export const PRE_APPROVAL_BOUNDARIES = Object.freeze([
+export const PRE_APPROVAL_BOUNDARIES: readonly string[] = Object.freeze([
   PR_CHECKPOINT.PRE_APPROVAL_GATE_NEEDED,
   PR_CHECKPOINT.PRE_APPROVAL_GATE_WINDOW,
   PR_CHECKPOINT.FINAL_APPROVAL_READY,
 ]);
+
+interface GuardFacts {
+  copilotReviewRequestStatus: string;
+  copilotReviewRoundCount?: number;
+  copilotReviewEverFormallyRequested?: boolean;
+  maxCopilotRounds?: number | null;
+  sameHeadCleanConverged?: boolean;
+  roundCapCleanFallback?: boolean;
+  postConvergenceSignificantChange?: boolean;
+  postConvergenceReviewSuppressed?: boolean;
+  copilotUnavailable?: boolean;
+}
 
 /**
  * Guard: detect when Copilot has reviewed the PR without a formal
@@ -629,7 +779,7 @@ export function shouldGuardCopilotReviewRequest({
   postConvergenceReviewSuppressed = false,
   copilotUnavailable = false,
   gateBoundary,
-}) {
+}: GuardFacts & { gateBoundary: string }) {
   if (!PRE_APPROVAL_BOUNDARIES.includes(gateBoundary)) {
     return false;
   }
@@ -672,7 +822,7 @@ export function shouldGuardCopilotReviewRequest({
 }
 
 /** Rewrites an evaluator result to request_copilot_review when shouldGuardCopilotReviewRequest holds. */
-export function applyFormalRequestGuard(result, guardFacts) {
+export function applyFormalRequestGuard(result: GateResult, guardFacts: GuardFacts) {
   if (!shouldGuardCopilotReviewRequest({ ...guardFacts, gateBoundary: result.gateBoundary })) return result;
   return {
     ...result,
@@ -694,7 +844,7 @@ export function applyFormalRequestGuard(result, guardFacts) {
  * Records the base-freshness read in `baseFreshness` and, for a stale base, routes to conflict
  * resolution (GATE-EXEC-BASE-REFRESH). The caller reads freshness only for the gated actions.
  */
-export function applyStaleBase(result, { freshness, base, currentHeadSha }) {
+export function applyStaleBase(result: GateResult, { freshness, base, currentHeadSha }: { freshness: Json; base: string; currentHeadSha: string | null }) {
   const baseFreshness = { status: freshness.ok ? freshness.status : freshness.error, base, ...(freshness.recovery && { recovery: freshness.recovery }) };
   if (freshness.error !== "base_stale_integrate_first") return { ...result, baseFreshness };
   return {
@@ -722,7 +872,7 @@ export function applyStaleBase(result, { freshness, base, currentHeadSha }) {
  * roundCapCleanFallback from resolveRoundCapCleanFallback
  * (scripts/loop/detect-pr-gate-coordination-state.mjs).
  */
-export function isRoundCapReachedCleanGrant({ lifecycleState, gateBoundary } = {}) {
+export function isRoundCapReachedCleanGrant({ lifecycleState, gateBoundary }: { lifecycleState?: string; gateBoundary?: string } = {}) {
   return lifecycleState === STATE.ROUND_CAP_REACHED && gateBoundary === PR_CHECKPOINT.PRE_APPROVAL_GATE_WINDOW;
 }
 
@@ -746,7 +896,7 @@ export function isRoundCapReachedCleanGrant({ lifecycleState, gateBoundary } = {
  * exemptions (internal-only and light-dispatched-with-disabled-review
  * PRs never need a Copilot round in the first place).
  */
-function applyUnsettledCopilotReviewEntryGuard(input, result) {
+function applyUnsettledCopilotReviewEntryGuard(input: ReadFacts, result: GateResult) {
   if (!result || typeof result !== "object" || !PRE_APPROVAL_BOUNDARIES.includes(result.gateBoundary)) {
     return null;
   }
@@ -845,8 +995,8 @@ function applyUnsettledCopilotReviewEntryGuard(input, result) {
     return null;
   }
 
-  const allowedNextActions = [];
-  const forbiddenActions = [];
+  const allowedNextActions: string[] = [];
+  const forbiddenActions: string[] = [];
   // Two shapes fail closed here. An OUTSTANDING request (requested/
   // already-requested) waits for the current-head review to settle. The
   // ABSENT / never-driven case has nothing to wait for — no request is
@@ -871,7 +1021,7 @@ function applyUnsettledCopilotReviewEntryGuard(input, result) {
 
   return buildResult({
     repo: input.repo ?? null,
-    pr: Number.isInteger(input.pr) ? input.pr : null,
+    pr: Number.isInteger(input.pr) ? input.pr! : null,
     currentHeadSha: result.currentHeadSha ?? null,
     lifecycleState: absentNeverDriven ? STATE.PR_READY_NO_FEEDBACK : STATE.WAITING_FOR_COPILOT_REVIEW,
     loopDisposition: absentNeverDriven ? DISPOSITION.ACTION_REQUIRED : DISPOSITION.PENDING,
@@ -903,7 +1053,7 @@ function applyUnsettledCopilotReviewEntryGuard(input, result) {
  * the only legal next action is reconcile_draft_gate
  * (skills/docs/pr-lifecycle-contract.md, LIFECYCLE-FAIL-CLOSED).
  */
-const DRAFT_GATE_EVIDENCE_GUARDED_BOUNDARIES = Object.freeze([
+const DRAFT_GATE_EVIDENCE_GUARDED_BOUNDARIES: readonly string[] = Object.freeze([
   PR_CHECKPOINT.POST_DRAFT_EXTERNAL_REVIEW,
   PR_CHECKPOINT.FEEDBACK_RESOLUTION,
   PR_CHECKPOINT.PRE_APPROVAL_GATE_NEEDED,
@@ -911,7 +1061,7 @@ const DRAFT_GATE_EVIDENCE_GUARDED_BOUNDARIES = Object.freeze([
   PR_CHECKPOINT.FINAL_APPROVAL_READY,
 ]);
 
-function applyDraftGateEvidenceGuard(result, { prDraft = false } = {}) {
+function applyDraftGateEvidenceGuard(result: GateResult, { prDraft = false } = {}) {
   if (!result || typeof result !== "object") {
     return result;
   }
@@ -934,8 +1084,8 @@ function applyDraftGateEvidenceGuard(result, { prDraft = false } = {}) {
   }
 
   // One next step: reconcile_draft_gate alone, with no blockedOn and no agentRemedy.
-  const allowedNextActions = [];
-  const forbiddenActions = [];
+  const allowedNextActions: string[] = [];
+  const forbiddenActions: string[] = [];
   pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.RECONCILE_DRAFT_GATE]);
   pushUnique(forbiddenActions, [
     PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
@@ -971,7 +1121,7 @@ export const ADR_TRIPWIRE_REMEDIES = Object.freeze([
 ]);
 
 /** Typed `adrTripwire` field from an `evaluateAdrTripwire` result (null = evaluation failed). */
-export function buildAdrTripwireField(evaluation) {
+export function buildAdrTripwireField(evaluation: Json | null | undefined) {
   if (!evaluation || typeof evaluation.outcome !== "string") {
     return { outcome: "unknown", satisfiedBy: null, triggers: [], reasons: ["The ADR tripwire could not be evaluated (base or head ref does not resolve locally); run `git fetch origin` and re-run."], remedies: [] };
   }
@@ -986,7 +1136,7 @@ export function buildAdrTripwireField(evaluation) {
 }
 
 /** Typed `sizeBudget` field from an `evaluatePrSizeBudget` result (null = evaluation failed). */
-export function buildSizeBudgetField(evaluation) {
+export function buildSizeBudgetField(evaluation: Json | null | undefined) {
   if (!evaluation || typeof evaluation.outcome !== "string") {
     return { outcome: "unknown", wholeLogicLoc: null, thresholds: null, reasons: ["The size budget could not be evaluated (base or head ref does not resolve locally); run `git fetch origin` and re-run."] };
   }
@@ -1008,7 +1158,7 @@ export function buildSizeBudgetField(evaluation) {
  * clean evidence would otherwise return `mark_ready_for_review`; there a
  * block, or an unknown outcome, turns that into an operator stop.
  */
-function applyEarlySurfaceGuard(result, input) {
+function applyEarlySurfaceGuard(result: GateResult, input: ReadFacts) {
   if (!result || typeof result !== "object" || input.prDraft !== true) {
     return result;
   }
@@ -1035,7 +1185,7 @@ function applyEarlySurfaceGuard(result, input) {
     return withFields;
   }
 
-  const decisions = [];
+  const decisions: string[] = [];
   let stuck = false;
   let unknownOutcome = false;
   let operatorStop = false;
@@ -1049,7 +1199,8 @@ function applyEarlySurfaceGuard(result, input) {
   if (size?.outcome === "block") {
     stuck = true;
     operatorStop = true;
-    decisions.push(`The size budget blocks this head (whole-PR logic LOC ${size.wholeLogicLoc}): ${(size.reasons ?? []).join("; ") || "the size evidence is incomplete"}.`);
+    // `!`: a block outcome was read from `size`.
+    decisions.push(`The size budget blocks this head (whole-PR logic LOC ${size!.wholeLogicLoc}): ${(size!.reasons ?? []).join("; ") || "the size evidence is incomplete"}.`);
   } else if (size?.outcome === "unknown") {
     stuck = true;
     unknownOutcome = true;
@@ -1090,7 +1241,7 @@ function applyEarlySurfaceGuard(result, input) {
  * draft_gate evidence is the normal state while draft_gate remediation is in
  * progress, and the PR_DRAFT branch already owns that state.
  */
-function evaluateWithTitleGuard(input = {}) {
+function evaluateWithTitleGuard(input: ReadFacts = {}): GateResult {
   const result = evaluatePrGateCoordinationCore(input);
   const prDraft = input.prDraft === true;
 
@@ -1122,25 +1273,29 @@ function evaluateWithTitleGuard(input = {}) {
 }
 
 /** The grant facts of the round the detector refused: `input.roundGrant` is `{ round, keyProblem }`, and the question names the current head. */
-const refusedRoundGrant = (input) => (input.roundGrant ? { ...input.roundGrant, headSha: input.currentHeadSha ?? null } : null);
+const refusedRoundGrant = (input: ReadFacts) => (input.roundGrant ? { ...input.roundGrant, headSha: input.currentHeadSha ?? null } : null);
 
 /**
  * `grant` is `{ round, headSha, keyProblem }` of the refused round: its filled grant question follows the exits. A null `headSha` (the stop past a posted
  * round, whose next round runs at the head of the fixer push) prints the head as a placeholder.
  */
-function roundRefusalReason(input, gate, spent, items = [], grant = null) {
+function roundRefusalReason(input: ReadFacts, gate: string, spent: boolean | undefined, items: string[] = [], grant: Json | null = null) {
   const focusFileCleared = !spent && items.length > 0;
   const exit = focusFileCleared
     ? `the operator clears it with an operator focus item whose decision names the open act items by fingerprint, passed as --operator-focus-file <path> to ${OPERATOR_FOCUS_COMMANDS}. Rule: ${ROUND_CAP_ONCE_RULE}`
     : `${FOCUS_FILE_SPENT_TEXT}. Commands accepting --operator-focus-file: ${OPERATOR_FOCUS_COMMANDS}`;
-  const grantExit = grant ? ` ${describeGrantExit({ gate, repo: input.repo, pr: input.pr, focusFile: focusFileCleared, ...grant })}` : "";
+  // Cast: review-round-cap.mts is not typed yet, and `grant` supplies the round.
+  const grantExit = grant ? ` ${describeGrantExit({ gate, repo: input.repo, pr: input.pr, focusFile: focusFileCleared, ...grant } as Parameters<typeof describeGrantExit>[0])}` : "";
   return `The next \`${gate}\` round is past the two scoped rounds of the round cap (\`round_cap_reached\`, GATE-EXEC-CAP-BRAKES). Report blocked with blockedOn operator_decision. ${exit}.${items.length ? ` Open act items: ${items.join(", ")}.` : ""}${grantExit}`;
 }
 
 /**
  * Apply the draft surface guard and the pre-approval round ceiling after routing.
  */
-export function evaluatePrGateCoordination(input = {}) {
+export function evaluatePrGateCoordination(facts: GateCoordinationFacts) {
+  // A JavaScript caller can still leave out a fact, or all of them; the spread takes that too.
+  // The cast trusts the caller's fact types; the filter removes only NOT_READ.
+  const input = Object.fromEntries(Object.entries({ ...facts }).filter(([, value]) => value !== NOT_READ)) as ReadFacts;
   const result = applyEarlySurfaceGuard(evaluateWithTitleGuard(input), input);
   // Only a new review consumes a round. Leave fixer, clean-post and merge routes alone.
   if (!input.preApprovalRefusal || input.bodyOnlyRetire || result.nextAction !== PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE) return result;
@@ -1160,7 +1315,7 @@ export function evaluatePrGateCoordination(input = {}) {
   });
 }
 
-function evaluatePrGateCoordinationCore(input = {}) {
+function evaluatePrGateCoordinationCore(input: ReadFacts = {}): GateResult {
   const currentHeadSha = trimmedOrNull(input.currentHeadSha);
   const lifecycleState = typeof input.lifecycleState === "string" ? input.lifecycleState.trim().toLowerCase() : "";
   const loopDisposition = typeof input.loopDisposition === "string" ? input.loopDisposition.trim().toLowerCase() : null;
@@ -1202,9 +1357,10 @@ function evaluatePrGateCoordinationCore(input = {}) {
   // (which safely defaults to 0 when absent), an absent/invalid count here must
   // NOT be coerced to 0 — that would silently treat an unknown thread count as
   // clean and wrongly unblock the fallback. `null` means "unknown" (fail closed).
+  // `!`: Number.isInteger proved the number.
   const unresolvedThreadCount = Number.isInteger(input.unresolvedThreadCount)
-    && input.unresolvedThreadCount >= 0
-    ? input.unresolvedThreadCount
+    && input.unresolvedThreadCount! >= 0
+    ? input.unresolvedThreadCount!
     : null;
   const postConvergenceSignificantChange = input.postConvergenceSignificantChange === true;
   const roundCapNewCycleRequired = roundCapReached && copilotReviewRoundCount > 0 && postConvergenceSignificantChange;
@@ -1222,7 +1378,8 @@ function evaluatePrGateCoordinationCore(input = {}) {
     ? input.refinementArtifact
     : null;
   const refinementArtifactStatus = normalizeRefinementArtifactStatus(refinementArtifact?.status);
-  const refinementLinkedIssue = Number.isInteger(refinementArtifact?.linkedIssue) ? refinementArtifact.linkedIssue : null;
+  // `!`: Number.isInteger proved the field, so the artifact exists.
+  const refinementLinkedIssue = Number.isInteger(refinementArtifact?.linkedIssue) ? refinementArtifact!.linkedIssue : null;
 
   // Keep the shared loop's body-feedback signal intact. Gate entry alone may
   // reinterpret a thread-clean, current-head review that the shared convergence
@@ -1246,12 +1403,12 @@ function evaluatePrGateCoordinationCore(input = {}) {
   // A draft PR goes ready only on clean current-head draft_gate evidence.
   const draftReady = draftGate.currentHeadClean;
 
-  const allowedNextActions = [];
-  const forbiddenActions = [];
+  const allowedNextActions: string[] = [];
+  const forbiddenActions: string[] = [];
   // Every branch result shares these fields; a branch passes only what differs.
-  const result = (fields) => buildResult({
+  const result = (fields: Pick<ResultInput, "lifecycleState" | "loopDisposition" | "gateBoundary" | "nextAction" | "reason" | "gateEvidenceNote" | "blockedOn" | "recovery"> & Pick<Remedy, "agentRemedy">) => buildResult({
     repo: input.repo ?? null,
-    pr: Number.isInteger(input.pr) ? input.pr : null,
+    pr: Number.isInteger(input.pr) ? input.pr! : null,
     currentHeadSha,
     draftGateAlreadySatisfied,
     draftGate,
@@ -1288,22 +1445,24 @@ function evaluatePrGateCoordinationCore(input = {}) {
   // Issue 3604: `bodyOnlyRetire` marks a posted round of PR-body act items whose PR body was edited since; the gate round is a body-only rerun, so it is no cap round and no fixer or body-only converged post applies.
   // On draft_gate it applies only when the cap refuses the round: below the cap the ADR 0332 body-only converged post stays the route.
   const bodyOnlyRetire = input.bodyOnlyRetire === true && (input.draftRoundRefused === true || input.capBrakes?.gate === "pre_approval_gate");
-  const capStop = input.capBrakes ? decideCapRound({ ...input.capBrakes, bodyOnlyRerun: bodyOnlyRetire }) : null;
+  // Cast: review-round-cap.mts is not typed yet, and `capBrakes` carries the round facts.
+  const capStop = input.capBrakes ? decideCapRound({ ...input.capBrakes, bodyOnlyRerun: bodyOnlyRetire } as Parameters<typeof decideCapRound>[0]) : null;
   // The detector supplies the current head's open act list for the active gate.
-  const actList = input.draftOpenActList;
-  const actListRemedy = (gate) => remedyOrOperator(input, (r, n) => ({
+  // `!`: a read without `?.` sits behind actListHeadBound, which proves a list.
+  const actList = input.draftOpenActList!;
+  const actListRemedy = (gate: string) => remedyOrOperator(input, (r, n) => ({
     command: `node <dev-loops-package-root>/scripts/loop/emit-fixer-work-order.mjs --repo ${r} --pr ${n} --head-sha ${currentHeadSha} --phase full --act-list-file <judge-pass --out> --gate ${gate} --harness <claude|pi|codex>${actList.operatorCleared === true ? " --operator-focus-file <operator focus file>" : ""}`,
     summary: "Emit the fixer work order for the open act list (the judge-pass --out file of this head's round) and dispatch it. Then apply each `prBodyItems` entry the emitter prints with scripts/github/edit-pr.mjs (GATE-EXEC-THREAD-DISPOSITION).",
   }));
   // A carried list (a base-only merge of the cap head A) keeps its findings_present marker at A: findings_present markers never carry across a merge.
   const carriedMarker = normalizeGateComment(input.draftGateMarker);
   // The poster composes blocked for a round with a blocker (a security-floor stop) and for an operator-cleared scoped round, so the list accepts that verdict in both cases.
-  const actListVerdict = (verdict) => verdict === "findings_present"
+  const actListVerdict = (verdict: string | null) => verdict === "findings_present"
     || (verdict === "blocked" && (actList?.operatorCleared === true || (Array.isArray(actList?.blockers) && actList.blockers.length > 0)));
   const markerAtCarriedList = trimmedOrNull(actList?.carriedToHead)?.toLowerCase() === currentHeadSha?.toLowerCase() && carriedMarker.visible && carriedMarker.contractComplete
-    && actListVerdict(carriedMarker.verdict) && carriedMarker.headSha !== null && String(actList.headSha ?? "").toLowerCase().startsWith(carriedMarker.headSha.toLowerCase());
+    && actListVerdict(carriedMarker.verdict) && carriedMarker.headSha !== null && String(actList?.headSha ?? "").toLowerCase().startsWith(carriedMarker.headSha.toLowerCase());
   // The one head binding of the open act list: a full current head SHA that the list names as its head or its carried head.
-  const actListHeadBound = /^[0-9a-f]{40,64}$/i.test(currentHeadSha ?? "") && [actList?.headSha, actList?.carriedToHead].some((h) => String(h ?? "").toLowerCase() === currentHeadSha.toLowerCase());
+  const actListHeadBound = /^[0-9a-f]{40,64}$/i.test(currentHeadSha ?? "") && [actList?.headSha, actList?.carriedToHead].some((h) => String(h ?? "").toLowerCase() === currentHeadSha!.toLowerCase()); // `!`: the pattern rejects a null head
   // GATE-EXEC-OPERATOR-FOCUS: a posted round whose every open act item the operator deferred or rejected routes to the clean-verdict post, then the ready flip.
   // The gate threads of deferred or rejected findings stay open until the clean post, which replies to and resolves them (upsert-checkpoint-verdict.mjs), so the count excludes them when the detector supplies it.
   const nonDeferredGateThreads = input.unresolvedUndeferredGateThreadCount ?? input.unresolvedGateThreadCount;
@@ -1320,7 +1479,8 @@ function evaluatePrGateCoordinationCore(input = {}) {
   const bodyOnlyList = headActList && actList.bodyOnly === true;
   // AC7: a forecast with a failed growth read stops the lane like a growth stop, so a transient read failure never clears it; only an operator decision does.
   const growthUnread = input.capBrakes?.growthReadError !== undefined && input.capBrakes.operatorCleared !== true;
-  const capStopApplies = capStop?.action === "operator" && input.capBrakes.operatorCleared !== true;
+  // `!`: a capStop exists only with brakes.
+  const capStopApplies = capStop?.action === "operator" && input.capBrakes!.operatorCleared !== true;
   if (capStopApplies || growthUnread) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
     pushUnique(forbiddenActions, [
@@ -1330,20 +1490,21 @@ function evaluatePrGateCoordinationCore(input = {}) {
       PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE,
       PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
     ]);
-    const named = (input.capBrakes.items ?? []).length > 0 ? ` Items: ${input.capBrakes.items.join("; ")}.` : "";
+    const named = (input.capBrakes!.items ?? []).length > 0 ? ` Items: ${input.capBrakes!.items.join("; ")}.` : "";
     return result({
       lifecycleState: STATE.BLOCKED_NEEDS_USER_DECISION,
       loopDisposition: DISPOSITION.BLOCKED,
       gateBoundary: PR_CHECKPOINT.BLOCKED,
       nextAction: PR_CHECKPOINT_ACTION.REPORT_BLOCKED,
       blockedOn: BLOCKED_ON.OPERATOR_DECISION,
-      recovery: capStop?.reason === "round_cap_reached"
+      // `input.capBrakes!` in this block: capStopApplies and growthUnread are false without brakes. `as Json`: capStop is untyped.
+      recovery: (capStop as Json)?.reason === "round_cap_reached"
         // The posted round is past the ceiling: its act items need a focus decision before the fixer, and the round after the fix push needs its own grant (head unknown until the push).
-        ? roundRefusalReason(input, input.capBrakes.gate, isFocusFileSpent(input.capBrakes.round, input.capBrakes.cap), input.capBrakes.items?.map((item) => item.split(" ")[0]), { round: input.capBrakes.round + 1, headSha: null, keyProblem: null, focusFile: isOperatorClearRound(input.capBrakes.round + 1, input.capBrakes.cap) })
+        ? roundRefusalReason(input, input.capBrakes!.gate, isFocusFileSpent(input.capBrakes!.round, input.capBrakes!.cap), input.capBrakes!.items?.map((item: string) => item.split(" ")[0]), { round: input.capBrakes!.round + 1, headSha: null, keyProblem: null, focusFile: isOperatorClearRound(input.capBrakes!.round + 1, input.capBrakes!.cap) })
         : null,
       reason: capStopApplies
-        ? `${describeCapStop(capStop)} (${input.capBrakes.gate}).${named} Pass --operator-focus-file <path> to ${OPERATOR_FOCUS_COMMANDS}.`
-        : `growth_unread: the growth limit${input.capBrakes.forecastWloc > 0 ? ` against forecast wloc ${input.capBrakes.forecastWloc}` : ""} could not be read (${input.capBrakes.growthReadError}) (${input.capBrakes.gate}).${named} A rerun of loop gate-coordination after a successful read re-evaluates growth. Or clear the stop with --operator-focus-file <path> on loop gate-coordination.`,
+        ? `${describeCapStop(capStop as Json as Parameters<typeof describeCapStop>[0])/* cast: capStopApplies proved the operator decision, which carries reason and numbers */} (${input.capBrakes!.gate}).${named} Pass --operator-focus-file <path> to ${OPERATOR_FOCUS_COMMANDS}.`
+        : `growth_unread: the growth limit${input.capBrakes!.forecastWloc > 0 ? ` against forecast wloc ${input.capBrakes!.forecastWloc}` : ""} could not be read (${input.capBrakes!.growthReadError}) (${input.capBrakes!.gate}).${named} A rerun of loop gate-coordination after a successful read re-evaluates growth. Or clear the stop with --operator-focus-file <path> on loop gate-coordination.`,
     });
   }
 
@@ -1372,7 +1533,8 @@ function evaluatePrGateCoordinationCore(input = {}) {
   // number of times; if it still reads UNKNOWN here, hold gate progression and
   // recheck rather than guess.
   // A mergeable value that was not read (null) does not hold.
-  if (mergeable !== null && classifyMergeability({ mergeable }) === "unknown") {
+  // Casts below: copilot-loop-state.mts is not typed yet, so its null defaults infer the parameter types.
+  if (mergeable !== null && classifyMergeability({ mergeable } as Json as Parameters<typeof classifyMergeability>[0]) === "unknown") {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.WAIT_FOR_CI]);
     pushUnique(forbiddenActions, [
       PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
@@ -1393,17 +1555,17 @@ function evaluatePrGateCoordinationCore(input = {}) {
   }
 
   const actBlockers = headActList && Array.isArray(actList.blockers) ? actList.blockers : [];
-  const floorStopReason = (gate) => {
+  const floorStopReason = (gate: string) => {
     const { cap, round, items = [] } = input.capBrakes ?? {};
     const clearable = cap > 0 && round > cap && !actList.bodyOnly
-      && actList.blockers.every((b) => b?.reason === "new_act" || b?.reason === "resurfaced");
+      && actList.blockers.every((b: Json) => b?.reason === "new_act" || b?.reason === "resurfaced");
     const exit = clearable
       ? `The operator clears it by passing --operator-focus-file <path> with a decision for every open act fingerprint of the latest closed round to ${OPERATOR_FOCUS_COMMANDS}.`
       : "Report blocked with blockedOn operator_decision.";
-    return `the current head's act list names a human decision (GATE-EXEC-SOFT-CAP, GATE-EXEC-CAP-BRAKES): ${actList.blockers.map((b) => b?.item).join("; ")}. Open act fingerprints: ${items.map((i) => String(i).split(" ")[0]).join(", ") || "none recorded"}. ${exit} No further ${gate} round runs for it.`;
+    return `the current head's act list names a human decision (GATE-EXEC-SOFT-CAP, GATE-EXEC-CAP-BRAKES): ${actList.blockers.map((b: Json) => b?.item).join("; ")}. Open act fingerprints: ${items.map((i: unknown) => String(i).split(" ")[0]).join(", ") || "none recorded"}. ${exit} No further ${gate} round runs for it.`;
   };
   // An eligible draft act list wins over a BEHIND-only refresh; a real conflict (CONFLICTING, DIRTY, conflict files) still resolves first.
-  const mergeability = classifyMergeability({ mergeable, mergeStateStatus });
+  const mergeability = classifyMergeability({ mergeable, mergeStateStatus } as Json as Parameters<typeof classifyMergeability>[0]);
   const actListWinsOverBehind = mergeability === "behind" && conflictFiles.length === 0
     && headActList && !bodyOnlyList && actBlockers.length === 0 && (prDraft || effectiveLifecycleState === STATE.PR_DRAFT);
   // "CONFLICTING" as a mergeStateStatus is this caller's own blocked value.
@@ -1428,7 +1590,8 @@ function evaluatePrGateCoordinationCore(input = {}) {
   // blocks here with a reason naming the artifact. Distinct seam from the
   // mergeability preconditions to minimize
   // merge-time conflict. Non-UI changes pass through untouched (required=false).
-  const uiE2eScoping = evaluateUiE2eScoping(changedFiles, { uiE2ePassed });
+  // `as never[]`: the two UI scoping modules are not typed yet, so their `[]` default infers never[].
+  const uiE2eScoping = evaluateUiE2eScoping(changedFiles as never[], { uiE2ePassed } as Json as Parameters<typeof evaluateUiE2eScoping>[1]);
   if (uiE2eScoping.required && !uiE2eScoping.satisfied) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.RUN_UI_E2E_SUITE]);
     pushUnique(forbiddenActions, [
@@ -1455,10 +1618,10 @@ function evaluatePrGateCoordinationCore(input = {}) {
   // `ui_review_satisfied`. A rendered-artifact change with missing or unsatisfied
   // recorded evidence blocks here, naming the artifact. Light/spike relaxed-gate
   // carve-outs exempt the requirement. Non-UI changes pass through untouched.
-  const uiDesignerScoping = evaluateUiDesignerReviewScoping(changedFiles, {
+  const uiDesignerScoping = evaluateUiDesignerReviewScoping(changedFiles as never[], {
     designerReviewEvidence,
     designerReviewExempt,
-  });
+  } as Json as Parameters<typeof evaluateUiDesignerReviewScoping>[1]);
   if (uiDesignerScoping.required && !uiDesignerScoping.satisfied) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.RECORD_DESIGNER_REVIEW]);
     pushUnique(forbiddenActions, [
@@ -1529,7 +1692,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
         PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
         ...draftReviewForbidden,
       ]);
-      const verifyPreApproval = input.hasPriorPreApprovalCodeActThreads === true && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(currentHeadSha);
+      const verifyPreApproval = input.hasPriorPreApprovalCodeActThreads === true && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(currentHeadSha!); // `!`: a null head fails the pattern
       // A converged verdict was posted at an earlier head, which holds the only ledger: the close reads that one.
       const convergedFrom = trimmedOrNull(input.draftGateMarker?.convergedFromHeadSha);
       const closeConverged = convergedFrom !== null && convergedFrom !== currentHeadSha;
@@ -1788,7 +1951,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
   }
 
   // A ready PR whose current-head pre_approval_gate marker is clean and whose every open thread is gate-authored goes to the same-head clean repost first: it closes the defer, reject, evidence-only and pr_body threads.
-  const gateThreadsOnly = Number.isInteger(input.unresolvedGateThreadCount) && input.unresolvedGateThreadCount > 0
+  const gateThreadsOnly = Number.isInteger(input.unresolvedGateThreadCount) && input.unresolvedGateThreadCount! > 0 // `!`: isInteger proved it
     && input.unresolvedGateThreadCount === unresolvedThreadCount;
   // Marker cleanness without the gate:full invalidation: the close-only repost posts no verdict, and the full round follows once the threads are closed.
   const preApprovalMarkerClean = toGateStatus(input.preApprovalGate, input.preApprovalGateMarker, currentHeadSha).currentHeadClean;
@@ -1806,7 +1969,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
   }
 
   // Required-CI hold shared by the pre-approval branches: failing or credibly-green CI blocks, pending or missing CI waits, anything else (or CI not required) falls through.
-  function ciHold({ blockedReason, waitReason, remedy = {}, forbidden = postDraftForbidden }) {
+  function ciHold({ blockedReason, waitReason, remedy = {}, forbidden = postDraftForbidden }: { blockedReason: string; waitReason: string; remedy?: Remedy; forbidden?: string[] }) {
     if (!preApprovalRequireCi) {
       return null;
     }
@@ -2170,7 +2333,8 @@ function evaluatePrGateCoordinationCore(input = {}) {
       && input.copilotPriorHeadBodyFeedbackUnresolved === false;
     // Stale gate act threads or operator-closed gate threads alone do not hold the cap grant; a clean current-head
     // pre_approval_gate keeps them counted so the final-approval boundary still waits.
-    const leftOutKind = unresolvedThreadCount > 0 && !preApprovalGate.currentHeadClean
+    // `!`: a null count compares false, here and at capThreads.
+    const leftOutKind = unresolvedThreadCount! > 0 && !preApprovalGate.currentHeadClean
       ? (input.staleGateRoundThreadsOnly === true ? "stale gate act" : operatorClosedOnly ? "operator-closed gate" : null)
       : null;
     const capThreadCount = leftOutKind ? 0 : unresolvedThreadCount;
@@ -2215,7 +2379,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
     // report_blocked. Pending CI waits; unresolved threads go through the
     // fix/reply-resolve route. No new Copilot cycle is legal past the cap.
     // Unresolved threads take precedence; wait_for_ci stays allowed alongside them.
-    const capThreads = capThreadCount > 0;
+    const capThreads = capThreadCount! > 0;
     const ciUnsettled = preApprovalRequireCi && (ciStatus === "pending" || ciStatus === "none");
     const capPending = !capThreads && ciUnsettled;
     if (capPending || capThreads) {

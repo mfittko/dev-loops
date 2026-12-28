@@ -4,6 +4,7 @@ import { test } from "bun:test";
 import {
   BLOCKED_ON,
   evaluatePrGateCoordination,
+  NOT_READ,
   PR_CHECKPOINT_ACTION,
   PR_CHECKPOINT,
   shouldGuardCopilotReviewRequest,
@@ -50,6 +51,15 @@ test("draft PR only allows mark-ready after current-head clean draft gate eviden
   assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE));
   assert.equal(result.draftGate.currentHead, true);
   assert.equal(result.draftGate.currentHeadClean, true);
+});
+
+test("a fact with the value NOT_READ gives the same result as a left-out fact", () => {
+  const read = { pr: 10, currentHeadSha: "abc123456789", prDraft: true, lifecycleState: STATE.PR_DRAFT, ciStatus: "success" };
+  const notRead = ["repo", "mergeable", "mergeStateStatus", "unresolvedGateThreadCount", "draftRefusedItems", "refinementArtifact", "maxCopilotRounds"];
+  assert.deepEqual(
+    evaluatePrGateCoordination({ ...read, ...Object.fromEntries(notRead.map((fact) => [fact, NOT_READ])) }),
+    evaluatePrGateCoordination(read),
+  );
 });
 
 test("#2456: draft-start keeps mark-ready and the Copilot request blocked until a clean current-head draft_gate verdict", () => {
@@ -4068,6 +4078,11 @@ test("an act-list fix pass pushed in the full phase routes the pushed head to th
   assert.deepEqual(Object.keys(pushedInput).filter((key) => /delta/i.test(key)), []);
   const atPushedHead = evaluatePrGateCoordination(pushedInput);
   assert.equal(atPushedHead.nextAction, PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE, atPushedHead.reason);
+});
+
+test("a visible findings_present draft_gate marker with no current head and no act list does not throw", () => {
+  const verdict = { visible: true, headSha: "ab".repeat(20), verdict: "findings_present", contractComplete: true };
+  assert.doesNotThrow(() => evaluatePrGateCoordination({ pr: 9, prDraft: true, lifecycleState: STATE.PR_DRAFT, draftGate: verdict, draftGateMarker: verdict }));
 });
 
 test("3309: a cap-round body-only act list routes to the converged post, never the fixer; a clean converged verdict ends the block", async () => {
