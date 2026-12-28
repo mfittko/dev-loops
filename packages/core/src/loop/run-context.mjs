@@ -35,6 +35,9 @@ import crypto from "node:crypto";
 import fsDefault from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { isClaudeHarness, resolveRuntimeHarness } from "./harness-detect.mjs";
+
+export { CLAUDE_HARNESS_MARKER, isClaudeHarness, resolveRuntimeHarness } from "./harness-detect.mjs";
 
 /**
  * Env var names that carry the async-context run id, in resolution precedence order.
@@ -87,34 +90,6 @@ export const ASYNC_CONTEXT_ENV_MARKERS = Object.freeze([
 
 /** State-file name (under `.pi/`, consistent with existing dev-loop checkpoint files). */
 export const RUN_CONTEXT_FILENAME = "dev-loop-run-context.json";
-
-/**
- * Env var Claude Code sets in every tool/subagent shell it spawns.
- * Used as the harness signal — see `isClaudeHarness`.
- */
-export const CLAUDE_HARNESS_MARKER = "CLAUDECODE";
-
-/**
- * True when running under the Claude Code harness.
- *
- * Claude Code sets `CLAUDECODE=1` in the environment of every Bash tool and
- * subagent it spawns. This is the harness-detection seam used to relax
- * Pi-specific runtime contracts (e.g. the async-start contract) that do not
- * apply to Claude's execution model.
- *
- * @param {Record<string, string|undefined>} [env]
- * @returns {boolean}
- */
-export function isClaudeHarness(env = process.env) {
-  return env?.[CLAUDE_HARNESS_MARKER] === "1";
-}
-
-/** Resolve the active CLI harness without choosing a model for it. */
-export function resolveRuntimeHarness(env = process.env) {
-  if (isClaudeHarness(env)) return "claude";
-  if (typeof env?.CODEX_THREAD_ID === "string" && env.CODEX_THREAD_ID.trim()) return "codex";
-  return "pi";
-}
 
 /** Current native session header compatibility bridge; never returns instructions or history. */
 export function validateNativeCodexMetadata(header, threadId) {
