@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { test, spyOn } from "bun:test";
 import {
@@ -15,6 +16,7 @@ import {
   LIGHT_TRACK_QUESTION_TEMPLATE, LIGHT_TRACK_OPTIONS_TEXT, buildLightTrackQuestion, parseLightTrackQuestion, extractYesLightTrack, classifyLightTrackOutcome, hasLightTrackQuestion,
   buildLightTrackComment, readLightTrackGrant, writeMergeOwnerGrant, consumeMergeOwnerGrant,
   COPILOT_DISPOSITION_QUESTION_TEMPLATE, buildCopilotDispositionQuestion, parseCopilotDispositionQuestion,
+  buildHookDiffQuestion, readHookDiffGrant,
 } from "@dev-loops/core/github/ask-merge-approval";
 import { parseCopilotBodyDispositionMarker } from "@dev-loops/core/github/copilot-body-disposition-marker";
 import { verifyPolicyChangeApproval, policyChangeApprovalRefusal } from "../../scripts/github/_policy-change-approval.mjs";
@@ -1542,4 +1544,143 @@ test("a failed disposition post names the recovery: ask the question again", () 
   const r = runHook(POST_HOOK, dispositionPayload(), { ...f.env, DEVLOOPS_GH_COMMAND: "/usr/bin/false" });
   assert.equal(r.status, 0);
   assert.match(JSON.parse(r.stdout).hookSpecificOutput.additionalContext, /may still exist on the PR.*Ask the operator the question again/s);
+});
+
+// One table over every operator question kind, driven through the hooks and the record readers.
+// The row order is the order in which the PostToolUse hook tries the kinds.
+const DIFF_TEXT = "diff --git a/x b/x\n";
+const DIGEST = createHash("sha256").update(DIFF_TEXT).digest("hex");
+const TABLE = [
+  {
+    id: "hookDiff", prefix: "HOOK-DIFF-ASK-APPROVAL", header: "Hook diff",
+    options: [{ label: "Yes", description: "Approve this hook diff" }, { label: "No", description: "Do not approve" }],
+    build: buildHookDiffQuestion, facts: { repo: REPO, pr: 7, digest: DIGEST },
+    changed: { repo: "example/other", pr: 8, digest: "f".repeat(64) },
+    malformed: [(t) => `${t} `, (t) => t.replace("#7", "#07"), (t) => t.replace(DIGEST, DIGEST.slice(1))],
+    read: (env, f) => readHookDiffGrant(f, env),
+  },
+  {
+    id: "grant", prefix: "GATE-EXEC-CAP-BRAKES", header: "Grant", options: GRANT_OPTIONS,
+    build: buildGrantQuestion, facts: GRANT,
+    changed: { gate: "pre_approval_gate", round: 6, repo: "example/other", pr: 8, headSha: OTHER_HEAD },
+    malformed: [(t) => `${t} `, (t) => t.replace("round 5", "round 05"), (t) => t.replace("draft_gate", "Draft_gate")],
+    read: (env, f) => readRoundGrant(f, env),
+  },
+  {
+    id: "lightTrack", prefix: "GATE-EXEC-PROPORTIONALITY", header: "Light track", options: LT_OPTIONS,
+    build: buildLightTrackQuestion, facts: LT,
+    changed: { repo: "example/other", targetType: "PR", pr: 10 },
+    malformed: [(t) => `${t} `, (t) => t.replace("#9", "#09"), (t) => t.replace("issue", "Issue")],
+    read: (env, f) => readLightTrackGrant({ ...f, number: f.pr }, env),
+  },
+  {
+    id: "disposition", prefix: "COPILOT-STATE-BODY-DISPOSITION-RECORD", header: "Disposition", options: DISPOSITION_OPTIONS,
+    build: buildCopilotDispositionQuestion, facts: { repo: REPO, pr: 7, reviewId: REVIEW_ID, headSha: HEAD },
+    malformed: [(t) => `${t} `, (t) => t.replace("#7", "#07"), (t) => t.replace(REVIEW_ID, "R_1"), (t) => t.replace(HEAD, HEAD.slice(1))],
+    read: null, // a posted marker comment is the only record
+  },
+  {
+    id: "approval", prefix: "MERGE-ASK-APPROVAL", header: "Merge", options: YES_NO,
+    build: buildApprovalQuestion, facts: { repo: REPO, pr: 7, headSha: HEAD, patchId: PATCH },
+    changed: { repo: "example/other", pr: 8, headSha: OTHER_HEAD, patchId: OTHER_PATCH },
+    malformed: [(t) => `${t} `, (t) => t.replace("#7", "#07"), (t) => t.replace(HEAD, HEAD.slice(1))],
+    // The reader takes the comment that cites a record: here one that names the current head and patch-id.
+    read: (env, f, id) => {
+      const { comments, refusals } = filter(env, [comment(id, f.headSha, f.patchId)], { repo: f.repo, pr: f.pr, currentHeadSha: f.headSha, currentPatchId: f.patchId });
+      return { granted: comments.length === 1, refusals };
+    },
+  },
+];
+const READERS = TABLE.filter((row) => row.read);
+const rowPayload = (row, text = row.build(row.facts), answer = "Yes") => askPayload(text, answer, { options: row.options, header: row.header });
+const rowRecord = (env, row, facts = row.facts) => writeApprovalRecord({ approval: { ...facts, headSha: facts.headSha ?? null, question: row.build(facts), answer: "Yes" }, session: "s1" }, env);
+function tableFixture() {
+  const f = ltFixture();
+  const repo = path.join(f.root, "repo");
+  fs.mkdirSync(path.join(repo, "tmp", "hook-diffs"), { recursive: true });
+  spawnSync("git", ["init", "-q"], { cwd: repo, env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined } });
+  fs.writeFileSync(path.join(repo, "tmp", "hook-diffs", `${DIGEST}.diff`), DIFF_TEXT);
+  f.env.CLAUDE_PROJECT_DIR = repo;
+  return f;
+}
+const postContext = (f, payload) => {
+  const r = runHook(POST_HOOK, payload, f.env);
+  assert.equal(r.status, 0, r.stderr);
+  return r.stdout.trim() ? JSON.parse(r.stdout).hookSpecificOutput.additionalContext : "";
+};
+
+test("every question kind: the exact form is accepted and a changed spelling records and posts nothing", () => {
+  for (const row of TABLE) {
+    const f = tableFixture();
+    for (const change of row.malformed) {
+      postContext(f, rowPayload(row, change(row.build(row.facts))));
+      assert.deepEqual([recordFiles(f), ghLog(f)], [[], ""], `${row.id}: ${change(row.build(row.facts))}`);
+    }
+    const said = postContext(f, rowPayload(row));
+    assert.ok(said.startsWith(`${row.prefix}: `), said);
+    assert.equal(recordFiles(f).length, row.read ? 1 : 0, row.id);
+    if (row.read) assert.equal(row.read(f.env, row.facts, recordFiles(f)[0].slice(0, -5)).granted, true, row.id);
+    else assert.ok(ghLog(f).includes(`review=${REVIEW_ID} head=${HEAD} operator`), row.id);
+  }
+});
+
+test("every record kind: each changed field and each record of another kind is refused", () => {
+  for (const row of READERS) {
+    for (const [field, value] of Object.entries(row.changed)) {
+      const f = fixture();
+      const { id } = rowRecord(f.env, row, { ...row.facts, [field]: value });
+      assert.equal(row.read(f.env, row.facts, id).granted, false, `${row.id}: ${field}`);
+    }
+    for (const other of READERS.filter((o) => o !== row)) {
+      const f = fixture();
+      const { id } = rowRecord(f.env, other);
+      assert.equal(row.read(f.env, row.facts, id).granted, false, `${row.id} reads a ${other.id} record`);
+    }
+  }
+});
+
+// A later head is a changed `headSha`; the hook diff binds content instead, and the light track binds neither.
+// A signed record has no time bound; the one time-bound grant is the merge-owner grant.
+test("every record kind: a later head or diff and a withdrawn record are refused without a write", () => {
+  const LATER = { hookDiff: { digest: "f".repeat(64) }, grant: { headSha: OTHER_HEAD }, lightTrack: null, approval: { headSha: OTHER_HEAD, patchId: OTHER_PATCH } };
+  for (const row of READERS) {
+    const f = fixture();
+    const { id } = rowRecord(f.env, row);
+    const refused = (facts, label) => {
+      const before = fs.readdirSync(f.dir).sort();
+      const result = row.read(f.env, facts, id);
+      assert.equal(result.granted, false, `${row.id}: ${label}`);
+      assert.deepEqual(fs.readdirSync(f.dir).sort(), before, `${row.id}: ${label} wrote`);
+      if (row.id === "approval") assert.ok(result.refusals[0].includes(ASK_APPROVAL_RECOVERY), result.refusals[0]);
+    };
+    if (LATER[row.id]) refused({ ...row.facts, ...LATER[row.id] }, "later");
+    fs.rmSync(path.join(f.dir, `${id}.json`));
+    refused(row.facts, "withdrawn");
+  }
+  const f = fixture();
+  plant(f, "0".repeat(32), 60_000);
+  assert.equal(consume(f), false, "an expired merge-owner grant");
+  assert.equal(consume(f), false, "a withdrawn merge-owner grant");
+});
+
+test("every question kind: an answer filled in early is denied with the recovery text", () => {
+  for (const row of TABLE) {
+    const f = fixture();
+    const { tool_input } = rowPayload(row);
+    const denied = runHook(ANSWERS_GUARD, { tool_name: "AskUserQuestion", tool_input: { ...tool_input, answers: { [row.build(row.facts)]: "Yes" } }, cwd: f.root }, f.env);
+    assert.equal(decision(denied), "deny", row.id);
+    assert.ok(JSON.parse(denied.stdout).hookSpecificOutput.permissionDecisionReason.startsWith("MERGE-ASK-APPROVAL: the approval question must be answered in the dialog. This call carries a pre-filled `answers` entry, which no agent may supply. Ask the approval question again without `answers`."), row.id);
+  }
+});
+
+test("a near miss that fits two question kinds gets the reply of the earlier row", () => {
+  for (const [prefix, text] of [
+    ["HOOK-DIFF-ASK-APPROVAL", "Approve the hook diff merge of PR #7?"],
+    ["GATE-EXEC-CAP-BRAKES", "Grant one more round to merge PR #7?"],
+    ["GATE-EXEC-PROPORTIONALITY", "Approve the light track merge of PR #7?"],
+    ["COPILOT-STATE-BODY-DISPOSITION-RECORD", "Record the Copilot body disposition and merge PR #7?"],
+  ]) {
+    const said = postContext(fixture(), askPayload(text, "Yes"));
+    assert.ok(said.startsWith(`${prefix}: `), said);
+  }
 });
