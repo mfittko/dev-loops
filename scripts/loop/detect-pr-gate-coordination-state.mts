@@ -1931,7 +1931,7 @@ export async function detectPrGateCoordinationState(options, baseRuntime = {}) {
     : null;
   const bodyOnlyRetire = await resolveBodyOnlyRetire(context, { repoRoot, config });
   const lowOnlyExit = await resolveLowOnlyDraftExit(context, { repoRoot, deferred, runtime }).catch((error) => { if (error?.code === OUT_OF_BAND_WRITE) throw error; return null; });
-  let result = evaluatePrGateCoordination(buildGateCoordinationEvaluatorInput({
+  let result: ReturnType<typeof evaluatePrGateCoordination> & Record<string, any> = evaluatePrGateCoordination(buildGateCoordinationEvaluatorInput({
     context: evaluatorContext,
     maxCopilotRounds,
     draftGateConfig,
@@ -2014,7 +2014,7 @@ export async function detectPrGateCoordinationState(options, baseRuntime = {}) {
   }
   // GATE-EXEC-BASE-REFRESH: a stale head must integrate the base before run_pre_approval_gate or await_final_human_approval only (ADR 0326). A fetch failure or unresolved head keeps the action (write-gate-context still refuses a pre_approval_gate dispatch, and a draft_gate dispatch on those two errors).
   // ADR 0299: the same check guards the routes a clean verdict posted with the stale-base line would otherwise reach.
-  if ([PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL].includes(result.nextAction)) {
+  if (([PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL] as string[]).includes(result.nextAction)) {
     if (prBaseRefName.length > 0 && typeof context.currentHeadSha === "string" && context.currentHeadSha.length > 0) {
       const freshness = await checkFreshness({ base: prBaseRefName, head: context.currentHeadSha, cwd: repoRoot, env: runtime.env ?? process.env, trusted: true })
         .catch(() => ({ ok: false, error: "base_fetch_failed" }));
@@ -2047,7 +2047,7 @@ export async function detectPrGateCoordinationState(options, baseRuntime = {}) {
   result.toolchain = { root: toolchain.root, headSha: toolchain.headSha, selfHosting: toolchain.selfHosting };
   // The evaluator names CLI calls in the package-root form; render them for the active harness.
   const renderEnv = runtime.env ?? process.env;
-  for (const holder of [result, result.agentRemedy]) {
+  for (const holder of [result, result.agentRemedy] as (Record<string, any> | undefined)[]) {
     if (!holder) continue;
     for (const key of ["command", "summary", "recovery", "reason"]) {
       if (typeof holder[key] === "string") holder[key] = renderCliText(holder[key], { env: renderEnv });
@@ -2072,7 +2072,7 @@ export async function main(argv = process.argv.slice(2), { stdout = process.stdo
     const result = await detectPrGateCoordinationState(options, runtime);
     // Auto-release the runner claim at gate-coordination terminal stop boundaries — see
     // TERMINAL_RUNNER_RELEASE_ACTIONS. Only the command releases; a direct call keeps the claim.
-    if (!(options.readOnly || runtime.readOnly) && TERMINAL_RUNNER_RELEASE_ACTIONS.has(result.nextAction)) {
+    if (!(options.readOnly || runtime.readOnly) && (TERMINAL_RUNNER_RELEASE_ACTIONS as Set<string>).has(result.nextAction)) {
       const releaseImpl = runtime.releaseAsyncRunnerOwnershipImpl ?? releaseAsyncRunnerOwnership;
       try {
         const released = await releaseImpl({

@@ -3486,7 +3486,7 @@ test("emit-fanout-dispatch.mjs draft_gate without --ci-file reads current-head C
     assert.match(out.error, /no gate-context artifact/);
     assert.equal(calls.length, 1);
     assert.deepEqual(calls[0].args.slice(1), ["--repo", REPO, "--pr", "7", "--timeout", "0"]);
-    assert.match(calls[0].args[0], /wait-pr-checks\.mjs$/);
+    assert.match(calls[0].args[0], /wait-pr-checks\.mts$/);
     assert.equal(typeof calls[0].opts.timeoutMs, "number");
   });
 });

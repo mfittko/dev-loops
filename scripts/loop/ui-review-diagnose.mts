@@ -24,7 +24,7 @@ import { diagnoseFailures } from "@dev-loops/core/loop/ui-review-diagnose";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 
 /** The `loop info` script is a same-dir sibling (both live in scripts/loop/). */
-export const LOOP_INFO_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "info.mjs");
+export const LOOP_INFO_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "info.mts");
 
 /** Bound a prior-stage result read, matching the PR diff fetch's maxBuffer. */
 const MAX_RESULT_BYTES = 16 * 1024 * 1024;

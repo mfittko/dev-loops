@@ -3892,9 +3892,9 @@ test("resolveGateDispatchMode: contract doc with a tiny code diff → risk_path_
 test("every light-mode caller feeds the same inputs (AC5)", async () => {
   const { readFile } = await import("node:fs/promises");
   const root = new URL("../../../", import.meta.url);
-  const dispatch = await readFile(new URL("scripts/loop/resolve-gate-dispatch.mjs", root), "utf8");
-  const context = await readFile(new URL("scripts/github/write-gate-context.mjs", root), "utf8");
-  const merge = await readFile(new URL("scripts/github/detect-checkpoint-evidence.mjs", root), "utf8");
+  const dispatch = await readFile(new URL("scripts/loop/resolve-gate-dispatch.mts", root), "utf8");
+  const context = await readFile(new URL("scripts/github/write-gate-context.mts", root), "utf8");
+  const merge = await readFile(new URL("scripts/github/detect-checkpoint-evidence.mts", root), "utf8");
   // resolve-gate-dispatch and write-gate-context: resolveReviewProportionality with changedFiles + sizeOutcome.
   assert.match(dispatch, /const facts = \{[^}]*changedFiles,\s*sizeOutcome[\s\S]*resolveReviewProportionality\(config, opts\.gate, facts\)/);
   // write-gate-context: the CLI call site passes diff, checkFloors and sizeOutcome to resolveGateAnglesDynamic.

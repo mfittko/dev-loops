@@ -26,9 +26,9 @@ function fixture({ action = "run_draft_gate", mode = "full_fanout", liveHead = h
       assert.equal(config.cwd, repoRoot);
       assert.ok(config.timeout > 0);
       assert.equal(config.env, env);
-      if (args[0].endsWith("detect-pr-gate-coordination-state.mjs")) return JSON.stringify({ ok: true, nextAction: action, currentHeadSha: head });
-      if (args[0].endsWith("view-pr.mjs")) return JSON.stringify({ ok: true, pr: { headRefOid: liveHead, baseRefName: "release", labels: fullLabel ? [{ name: "gate:full" }] : [] } });
-      assert.ok(args[0].endsWith("resolve-gate-dispatch.mjs"));
+      if (args[0].endsWith("detect-pr-gate-coordination-state.mts")) return JSON.stringify({ ok: true, nextAction: action, currentHeadSha: head });
+      if (args[0].endsWith("view-pr.mts")) return JSON.stringify({ ok: true, pr: { headRefOid: liveHead, baseRefName: "release", labels: fullLabel ? [{ name: "gate:full" }] : [] } });
+      assert.ok(args[0].endsWith("resolve-gate-dispatch.mts"));
       assert.ok(args.includes("origin/release"));
       assert.ok(args.includes(head));
       assert.equal(args[args.indexOf("--repo") + 1], "owner/repo");

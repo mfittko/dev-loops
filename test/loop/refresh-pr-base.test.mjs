@@ -90,7 +90,7 @@ test("a carried verdict pushes the merge, runs gate coordination once and prints
   assert.equal(r.code, 0);
   assert.deepEqual(r.pushes, [["push", "origin", BRANCH]]);
   assert.equal(r.children.length, 1);
-  assert.match(r.children[0][0], /detect-pr-gate-coordination-state\.mjs$/);
+  assert.match(r.children[0][0], /detect-pr-gate-coordination-state\.mts$/);
   assert.deepEqual(r.children[0].slice(1), ARGS);
   assert.deepEqual(r.out, {
     ok: true, action: "verdict_current", headSha: MERGED, preMergeHead: PRE, pushed: true,

@@ -177,7 +177,7 @@ test("every scripts/...mjs reference in the shipped instruction surfaces is in t
 test("a `!` files entry removes its paths from the packed set", () => {
   const packedFiles = expandPackedFileSet(REPO_ROOT);
   assert.ok(!packedFiles.has("scripts/loop/inspect-run-viewer/vendor/mermaid.min.js"));
-  assert.ok(packedFiles.has("scripts/loop/consolidate-fanin.mjs"));
+  assert.ok(packedFiles.has("scripts/loop/consolidate-fanin.mts"));
 });
 
 // Negative self-test: proves the contract can actually FAIL, not just pass

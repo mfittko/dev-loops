@@ -161,7 +161,7 @@ test("--jq and --silent exit codes: invalid filter 2, falsy predicate 1, value-l
   try {
     const threads = path.join(dir, "t.jsonl");
     await writeFile(threads, '{"pr":7,"path":"zzz.md","author":"copilot","body":"x"}\n');
-    const run = (...extra) => Bun.spawnSync(["node", "scripts/loop/match-copilot-threads-to-gate-findings.mjs", "--threads", threads, "--findings-root", root, ...extra], {
+    const run = (...extra) => Bun.spawnSync(["node", "scripts/loop/match-copilot-threads-to-gate-findings.mts", "--threads", threads, "--findings-root", root, ...extra], {
       cwd: path.join(import.meta.dir, "../.."),
     });
     assert.equal(run("--jq", ".bogus[[").exitCode, 2);
@@ -182,7 +182,7 @@ test("makes no gh invocation: a failing gh stub on PATH is never run", async () 
     await writeFile(path.join(bin, "gh"), `#!/bin/sh\ntouch ${path.join(dir, "gh-ran")}\nexit 1\n`, { mode: 0o755 });
     const threads = path.join(dir, "t.jsonl");
     await writeFile(threads, '{"pr":7,"path":"a.md","author":"copilot","body":"x"}\n');
-    const proc = Bun.spawnSync(["node", "scripts/loop/match-copilot-threads-to-gate-findings.mjs", "--threads", threads, "--findings-root", root], {
+    const proc = Bun.spawnSync(["node", "scripts/loop/match-copilot-threads-to-gate-findings.mts", "--threads", threads, "--findings-root", root], {
       cwd: path.join(import.meta.dir, "../.."),
       env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
     });
@@ -196,7 +196,7 @@ test("makes no gh invocation: a failing gh stub on PATH is never run", async () 
 test("--findings-root works without --repo; unknown flag exits 2 with a JSON error", async () => {
   assert.equal(parseArgsList(["--threads", "t", "--findings-root", "/f"]).findingsRoot, "/f");
   assert.throws(() => parseArgsList(["--threads", "t"]), /--repo/);
-  const proc = Bun.spawnSync(["node", "scripts/loop/match-copilot-threads-to-gate-findings.mjs", "--bogus"], {
+  const proc = Bun.spawnSync(["node", "scripts/loop/match-copilot-threads-to-gate-findings.mts", "--bogus"], {
     cwd: path.join(import.meta.dir, "../.."),
   });
   assert.equal(proc.exitCode, 2);

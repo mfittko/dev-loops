@@ -139,8 +139,8 @@ test("developer and fixer templates fit with this repository's configured angles
 
 test("gate, judge and reviewer entry points do not consume implementation angle selections", async () => {
   for (const file of [
-    "github/write-gate-context.mjs", "github/emit-fanout-dispatch.mjs", "github/compose-reviewer-prompt.mjs",
-    "loop/emit-judge-work-order.mjs", "loop/judge-pass.mjs", "loop/consolidate-fanin.mjs",
+    "github/write-gate-context.mts", "github/emit-fanout-dispatch.mts", "github/compose-reviewer-prompt.mts",
+    "loop/emit-judge-work-order.mts", "loop/judge-pass.mts", "loop/consolidate-fanin.mts",
   ]) {
     const source = await readFile(new URL(`../../scripts/${file}`, import.meta.url), "utf8");
     assert.doesNotMatch(source, /angleSelection|resolveImplementationAngles/u, file);

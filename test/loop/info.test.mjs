@@ -991,10 +991,10 @@ test("info.mjs --pr takes gate and Next from the detector stdout and keeps hando
   const calls = [];
   const readback = (scriptPath, args) => {
     calls.push([path.basename(scriptPath), args]);
-    return scriptPath.endsWith("copilot-pr-handoff.mjs") ? handoff : gateFixture();
+    return scriptPath.endsWith("copilot-pr-handoff.mts") ? handoff : gateFixture();
   };
   const json = JSON.parse(await runPrCli(["--json"], readback));
-  assert.deepEqual(calls.filter(([name]) => name !== "copilot-pr-handoff.mjs"), [["detect-pr-gate-coordination-state.mjs", ["--repo", "o/r", "--pr", "2586", "--read-only"]]]);
+  assert.deepEqual(calls.filter(([name]) => name !== "copilot-pr-handoff.mts"), [["detect-pr-gate-coordination-state.mts", ["--repo", "o/r", "--pr", "2586", "--read-only"]]]);
   assert.deepEqual(json.gate, gateFixture());
   assert.equal(json.handoff.nextAction, handoff.nextAction);
   const text = await runPrCli([], readback);
@@ -1043,7 +1043,7 @@ test("info.mjs --pr reports a timed-out or non-JSON gate readback as gate.error"
 test("info.mjs --pr exits 0 with Gate: unavailable and gate.error when the detector child fails", async () => {
   const text = await spawnPrInfo();
   assert.equal(text.code, 0, text.stderr);
-  assert.match(text.stdout, /^ {2}Gate: unavailable \(Command failed: .*detect-pr-gate-coordination-state\.mjs.*\)$/m);
+  assert.match(text.stdout, /^ {2}Gate: unavailable \(Command failed: .*detect-pr-gate-coordination-state\.mts.*\)$/m);
   assert.doesNotMatch(text.stdout, /Next:/);
   const json = await spawnPrInfo(["--json"]);
   assert.equal(json.code, 0, json.stderr);

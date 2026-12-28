@@ -48,7 +48,7 @@ const ENTRIES = new Map(Object.entries({
   "loop/emit-gate-coordinator-work-order": exitOneOnThrow((argv) => emitGateCoordinator(argv)),
   "loop/emit-worker-work-order": exitOneOnThrow((argv) => emitWorker(argv)),
   "loop/validate-coordinator-handback": exitOneOnThrow((argv) => validateHandback({ argv })),
-}).map(([name, entry]) => [path.join(REPO_ROOT, "scripts", `${name}.mjs`), entry]));
+}).map(([name, entry]) => [path.join(REPO_ROOT, "scripts", `${name}.mts`), entry]));
 const run = async (script, args, cwd) => {
   const entry = ENTRIES.get(script);
   assert.ok(entry, script); // a case that needs a process calls spawnRun itself
@@ -592,7 +592,7 @@ test("the installed package ships the role template sources, and no emitter outs
   const manifest = JSON.parse(readFileSync(path.join(REPO_ROOT, "package.json"), "utf8"));
   assert.ok(manifest.files.includes("agents/"));
   for (const role of Object.keys(emitters)) assert.ok(existsSync(path.join(REPO_ROOT, "agents/templates", `${role}.md`)), role);
-  for (const file of ["scripts/github/emit-fanout-dispatch.mjs", "scripts/loop/emit-judge-work-order.mjs", "scripts/loop/emit-fixer-work-order.mjs", "scripts/loop/emit-coordinator-work-order.mjs", "scripts/loop/emit-gate-coordinator-work-order.mjs"]) {
+  for (const file of ["scripts/github/emit-fanout-dispatch.mts", "scripts/loop/emit-judge-work-order.mts", "scripts/loop/emit-fixer-work-order.mts", "scripts/loop/emit-coordinator-work-order.mts", "scripts/loop/emit-gate-coordinator-work-order.mts"]) {
     const source = readFileSync(path.join(REPO_ROOT, file), "utf8");
     assert.doesNotMatch(source, /DISPATCH_ADAPTERS|buildDispatchPointer\(|\bpullReceiptPath\b|\btemplateReceiptPath\b|subagent_type:|AgentType\(/, file);
     // No procedure string: the worker rule block and each moved procedure sentence render once, in the template (A1).

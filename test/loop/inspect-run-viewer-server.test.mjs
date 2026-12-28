@@ -55,7 +55,7 @@ test("runResolverForTarget runs the absolute script path built from import.meta.
   );
   assert.deepEqual(result, { bundleKind: "resolved" });
   assert.equal(calls[0].opts.cwd, "/some/checkout");
-  assert.match(calls[0].args[0], /^\/.*scripts\/loop\/resolve-dev-loop-startup\.mjs$/);
+  assert.match(calls[0].args[0], /^\/.*scripts\/loop\/resolve-dev-loop-startup\.mts$/);
 });
 
 test("createInspectRunViewerServer runs the inbox search only when the request needs the inbox", async () => {

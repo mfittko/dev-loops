@@ -238,7 +238,7 @@ test("CI gates the Playwright WebKit smoke behind inspect-run viewer change dete
   assert.match(ciWorkflow, /actions\/checkout@v5/i);
   assert.match(ciWorkflow, /actions\/setup-node@v5/i);
   assert.match(ciWorkflow, /changes:[\s\S]*Set up Node\.js[\s\S]*node-version:\s*24/i);
-  assert.match(ciWorkflow, /GITHUB_OUTPUT="\$GITHUB_OUTPUT" node scripts\/loop\/inspect-run-viewer-ci-changes\.mjs \.inspect-run-viewer-changed-files\.txt/i);
+  assert.match(ciWorkflow, /GITHUB_OUTPUT="\$GITHUB_OUTPUT" node scripts\/loop\/inspect-run-viewer-ci-changes\.mts \.inspect-run-viewer-changed-files\.txt/i);
   assert.doesNotMatch(ciWorkflow, /inspect_run_viewer_relevant_paths_json/i);
   assert.match(ciWorkflow, /viewer-smoke:[\s\S]*needs:[\s\S]*- changes/i);
   assert.match(ciWorkflow, /viewer-smoke:[\s\S]*if:\s*needs\.changes\.outputs\.inspect_run_viewer\s*==\s*'true'/i);
@@ -302,9 +302,9 @@ test("standalone review route stays structurally decoupled from the single-contr
     readRepo("skills/review/SKILL.md"),
     readRepo("skills/docs/public-dev-loop-contract.md"),
     readRepo("skills/docs/public-dev-loop-maintainer-contract.md"),
-    readRepo("scripts/github/write-gate-context.mjs"),
-    readRepo("scripts/loop/consolidate-fanin.mjs"),
-    readRepo("scripts/github/upsert-checkpoint-verdict.mjs"),
+    readRepo("scripts/github/write-gate-context.mts"),
+    readRepo("scripts/loop/consolidate-fanin.mts"),
+    readRepo("scripts/github/upsert-checkpoint-verdict.mts"),
   ]);
 
   // Check the actual route/owner links; the differential test above exercises

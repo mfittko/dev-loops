@@ -2825,7 +2825,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     }
   }
   // Open act items from an enriched --findings-json posted alongside a ledger.
-  let enrichedActItems = [];
+  let enrichedActItems: any[] = [];
   // The --findings-json findings that are not open act items; an unjudged one keeps the round from counting as fully judged.
   let jsonUnactedFindings = [];
   // Fan-out angle-coverage enforcement for a ledger-only round (no

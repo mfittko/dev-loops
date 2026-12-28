@@ -9369,7 +9369,8 @@ test("issue 4716: the refusals name a working exit",{ skip: SKIP_UNDER_ROOT }, a
     const refusal = await rebuild("Edited").catch((err) => err);
     assert.match(refusal.recovery, /^wait for the running reviewers/);
     const command = refusal.recovery.match(/operator: run `dev-loops-run (scripts\/github\/retire-gate-round\.mjs[^`]*)`/)[1];
-    execFileSync("sh", ["-c", `node ${path.resolve(".")}/${command}`], { cwd: repoRoot, stdio: "pipe" });
+    // The launcher resolves the command name to the `.mts` source; this direct run does the same.
+    execFileSync("sh", ["-c", `node ${path.resolve(".")}/${command.replace("retire-gate-round.mjs", "retire-gate-round.mts")}`], { cwd: repoRoot, stdio: "pipe" });
     assertAllPending(await rebuild("Edited"));
   });
   await withSpecRoot(gate, async ({ repoRoot, rebuild, first }) => {

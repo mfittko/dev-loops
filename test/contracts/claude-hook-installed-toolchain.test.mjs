@@ -146,7 +146,7 @@ test("installed hook keeps all helper targets, consumer config, overrides and so
     assert.equal(f.run(), null);
     assert.equal(selected().at(-1).file, `file://${f.consumer}/${ready}`);
     fs.rmSync(path.join(f.consumer, "package.json")); fs.rmSync(path.join(f.consumer, "scripts"), { recursive: true });
-    fs.copyFileSync(path.join(source, human), path.join(f.pkg, human));
+    fs.copyFileSync(path.join(builtPackages(), "dev-loops", human), path.join(f.pkg, human));
     fs.writeFileSync(path.join(f.pkg, ".devloops"), "version: 1\nautonomy:\n  humanMergeOnly: false\n");
     assert.match(f.run("merge"), /humanMergeOnly/);
     fs.rmSync(path.join(f.pkg, human));
