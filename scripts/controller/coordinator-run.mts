@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { closeSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { Writable } from "node:stream";
-import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { buildHeadlessClaudeInvocation } from "@dev-loops/core/claude/headless-entry";
 import { claudeAgentType } from "../github/_work-order-protocol.mjs";
 import { TOOLCHAIN_ROOT, gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mjs";
@@ -33,6 +33,8 @@ export type Started = {
 export type Options = {
   /** The folder in which the coordinator runs. One worktree per lane: a run that waits blocks every start in its worktree. */
   worktree: string;
+  /** The issue that a pull request target belongs to, or null. Its unconfirmed or active run blocks the start. */
+  linkedIssue: number | null;
   /** The run whose end the operator confirms. */
   resumes?: string;
   claudeBin?: string;
@@ -69,11 +71,10 @@ async function launch(store: Store, target: Target, runId: string, { worktree, c
   // `--auto`: no one answers a question of an unattended run.
   const order = await json((out) => emitWorkOrder(["--entry", "fresh", "--harness", "claude", "--repo", target.repo, ...number, "--auto"], { stdout: out, stderr: out, cwd: worktree, templateKeys: ["run:controller"] }));
   if (!order.ok) throw new Error(`the work order was refused: ${order.error} ${order.recovery ?? ""}`);
-  const loaded = await loadDevLoopConfig({ repoRoot: worktree });
-  if (loaded.errors?.length) throw new Error(`invalid .devloops config: ${loaded.errors.map((error: { message?: string }) => error.message).join("; ")}`);
+  const { config } = await loadDevLoopConfigStrict({ repoRoot: worktree });
   const invocation = buildHeadlessClaudeInvocation({
     prompt: order.dispatchPrompt, runId, claudeBin, baseEnv: env,
-    extraTools: { config: loaded.config ?? {}, repoRoot: TOOLCHAIN_ROOT, projectRoot: worktree },
+    extraTools: { config, repoRoot: TOOLCHAIN_ROOT, projectRoot: worktree },
   });
   const agent = claudeAgentType("dev-loop", worktree, invocation.env);
   const model: string | undefined = order.dispatchPayload.model;
@@ -81,7 +82,8 @@ async function launch(store: Store, target: Target, runId: string, { worktree, c
   const args = [...invocation.args, "--agent", agent, ...(model ? ["--model", model] : []), "--output-format", "stream-json", "--verbose"];
   const log = path.join(store.dir, "runs", `${runId}.log`);
   mkdirSync(path.dirname(log), { recursive: true });
-  const out = openSync(log, "w");
+  // The transcript holds every tool result, so only the owner reads it.
+  const out = openSync(log, "w", 0o600);
   let child: ChildProcess;
   try {
     child = spawn(invocation.command, args, { cwd: worktree, env: invocation.env, detached: true, stdio: ["ignore", out, out] });
@@ -98,12 +100,12 @@ async function launch(store: Store, target: Target, runId: string, { worktree, c
  * files; nothing of an earlier harness session is resumed.
  */
 export async function startCoordinatorRun(store: Store, target: Target, options: Options): Promise<Started | Refusal> {
-  const { worktree, resumes, env = process.env } = options;
+  const { worktree, linkedIssue, resumes, env = process.env } = options;
   const git = (...args: string[]): string => execFileSync("git", ["-C", worktree, ...args], { encoding: "utf8", env: gitEnvNoDirOverrides(env), timeout: 30_000 }).trim();
   const startCommit = git("rev-parse", "HEAD");
   const clean = git("status", "--porcelain") === "";
   const runId = `ctl-${randomUUID()}`;
-  const claimed = store.beginRun(target, { runId, worktree, startCommit, clean, resumes });
+  const claimed = store.beginRun(target, { runId, worktree, linkedIssue, startCommit, clean, resumes });
   if (!claimed.ok) return { ok: false, error: claimed.error, message: claimed.message, recovery: claimed.recovery };
 
   const { resumed } = claimed;

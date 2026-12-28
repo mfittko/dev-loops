@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, test } from "bun:test";
@@ -51,7 +51,7 @@ function checkout() {
   controller.store.confirmNoEarlierRuns();
   const { store } = controller;
   const start = async (target, mode = "ok", options = {}, env = {}) => {
-    const run = await startCoordinatorRun(store, target, { worktree: root, claudeBin: path.join(root, "bin/harness.cjs"), env: { ...process.env, ...env, FAKE_MODE: mode }, ...options });
+    const run = await startCoordinatorRun(store, target, { worktree: root, linkedIssue: null, claudeBin: path.join(root, "bin/harness.cjs"), env: { ...process.env, ...env, FAKE_MODE: mode }, ...options });
     if (run.ok) cleanups.push(() => run.stop());
     return run;
   };
@@ -87,6 +87,7 @@ test("a valid packet ends the run, binds the pull request of an issue run and ne
   assert.deepEqual((await first.stop()).result, "handback", "stop after the end changes nothing");
   const { args, runId, interrupted, template } = seen();
   assert.equal(runId, first.runId);
+  assert.equal(statSync(path.join(store.dir, "runs", `${first.runId}.log`)).mode & 0o777, 0o600);
   assert.equal(interrupted, null);
   assert.equal(args[args.indexOf("--agent") + 1], "dev-loops:dev-loop");
   assert.ok(!args.includes("--bare"));
@@ -122,7 +123,7 @@ test("stop ends the process of the run, and the pull request waits for the confi
 test("a controller that finds a run without an end never adopts it", async () => {
   const site = checkout();
   // A killed controller or a restarted host leaves exactly this row.
-  assert.equal(site.store.beginRun(PR, { runId: "ctl-dead", worktree: site.root, startCommit: site.git("rev-parse", "HEAD"), clean: true }).ok, true);
+  assert.equal(site.store.beginRun(PR, { runId: "ctl-dead", worktree: site.root, linkedIssue: null, startCommit: site.git("rev-parse", "HEAD"), clean: true }).ok, true);
   site.controller.release();
   const next = startController(site.root);
   cleanups.push(() => next.release());
@@ -132,7 +133,7 @@ test("a controller that finds a run without an end never adopts it", async () =>
 
 test("a run that waits also blocks its pull request after a drop of the claim", async () => {
   const { root, store } = checkout();
-  const begin = (target, runId, worktree = path.join(root, "bin")) => store.beginRun(target, { runId, worktree, startCommit: "b".repeat(40), clean: true });
+  const begin = (target, runId, worktree = path.join(root, "bin"), linkedIssue = null) => store.beginRun(target, { runId, worktree, linkedIssue, startCommit: "b".repeat(40), clean: true });
   begin(ISSUE, "a", root);
   store.bindPr(ISSUE, 7, { runId: "a" });
   store.handoff(ISSUE, { runId: "a" });
@@ -141,6 +142,20 @@ test("a run that waits also blocks its pull request after a drop of the claim", 
   // Another worktree, so only the target of the run can block these.
   assert.equal(begin(PR, "b").error, "unconfirmed_run");
   assert.equal(begin(ISSUE, "b").error, "unconfirmed_run");
+
+  // An issue run that crashed before its hand-back never bound its pull request. The linked issue blocks it.
+  const [first, second] = ["first", "second"].map((name) => path.join(root, name));
+  mkdirSync(first);
+  mkdirSync(second);
+  const PR11 = { repo: "o/r", pr: 11 };
+  assert.equal(begin({ repo: "o/r", issue: 9 }, "i", first).ok, true);
+  for (const refused of [begin(PR11, "c", second, 9), begin(PR11, "c", first)]) {
+    assert.equal(refused.error, "run_active");
+    assert.match(refused.message, /Run i of issue o\/r#9 still runs in worktree .*first\./);
+  }
+  store.endRun("i", "crashed");
+  assert.equal(begin(PR11, "c", second, 9).error, "unconfirmed_run");
+  assert.equal(begin(PR11, "c", second).ok, true);
 });
 
 test("a crashed issue run blocks a pull request in its worktree, and only the issue target resumes it", async () => {
@@ -159,6 +174,15 @@ test("a resume whose coordinator does not start keeps the run waiting", async ()
   const { root, store, start } = checkout();
   const run = await start(PR, "silent");
   await run.done;
+  // A resume that another waiting run refuses confirms nothing.
+  const other = { runId: "other", worktree: path.join(root, "bin"), linkedIssue: null, startCommit: "b".repeat(40), clean: true };
+  assert.equal(store.beginRun({ repo: "o/r", pr: 8 }, other).ok, true);
+  store.endRun("other", "crashed");
+  const blocked = store.beginRun(PR, { ...other, runId: "c", resumes: run.runId });
+  assert.equal(blocked.error, "unconfirmed_run");
+  assert.deepEqual(store.pendingRuns().map((entry) => entry.runId), [run.runId, "other"]);
+  assert.equal(store.beginRun({ repo: "o/r", pr: 8 }, { ...other, runId: "d", resumes: "other" }).ok, true);
+  store.endRun("d", "handback");
   const refused = await start(PR, "ok", { resumes: run.runId, claudeBin: path.join(root, "missing") });
   assert.equal(refused.error, "coordinator_not_started");
   assert.deepEqual(store.pendingRuns().map((entry) => entry.runId), [run.runId]);
@@ -167,7 +191,7 @@ test("a resume whose coordinator does not start keeps the run waiting", async ()
 test("a store error at the start or at the hand-back leaves a crashed run", async () => {
   const site = checkout();
   const broken = (name) => ({ ...site.store, [name]: () => { throw new Error("disk full"); } });
-  const options = { worktree: site.root, claudeBin: path.join(site.root, "bin/harness.cjs"), env: { ...process.env, FAKE_MODE: "ok" } };
+  const options = { worktree: site.root, linkedIssue: null, claudeBin: path.join(site.root, "bin/harness.cjs"), env: { ...process.env, FAKE_MODE: "ok" } };
   const run = await startCoordinatorRun(broken("handoff"), PR, options);
   assert.match((await run.done).message, /cannot be read or recorded: disk full/);
   assert.equal(site.store.pendingRuns()[0].result, "crashed");

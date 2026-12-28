@@ -34,7 +34,8 @@ type Row = { id: number; issue: number | null; pr: number | null; claim: Claim }
 type Lock = "IMMEDIATE" | "DEFERRED";
 
 export type RunResult = "handback" | "crashed" | "stopped" | "interrupted" | "unstarted";
-export type RunStart = { runId: string; worktree: string; startCommit: string; clean: boolean; resumes?: string };
+/** `linkedIssue` is the issue that a pull request target belongs to, or null. */
+export type RunStart = { runId: string; worktree: string; linkedIssue: number | null; startCommit: string; clean: boolean; resumes?: string };
 type RunRow = { run_id: string; repo: string; issue: number | null; pr: number | null; worktree: string; start_commit: string; clean: number; ended_at: string | null; result: RunResult | null };
 /** A run that waits for the confirmation of the operator. */
 export type PendingRun = { runId: string; repo: string; issue: number | null; pr: number | null; worktree: string; startCommit: string; clean: boolean; result: RunResult; message: string; recovery: string };
@@ -48,13 +49,14 @@ const ENDS: Record<string, string> = {
   interrupted: "has no recorded end, because the controller or the host ended",
 };
 
+const targetLabel = (row: RunRow): string => (row.pr === null ? `issue ${row.repo}#${row.issue}` : `PR ${row.repo}#${row.pr}`);
+
 function pending(row: RunRow): PendingRun {
-  const target = row.pr === null ? `issue ${row.repo}#${row.issue}` : `PR ${row.repo}#${row.pr}`;
   const action = `Check that no command of run ${row.run_id} is left, then confirm with \`resume\` for run ${row.run_id}.`;
   return {
     runId: row.run_id, repo: row.repo, issue: row.issue, pr: row.pr, worktree: row.worktree, startCommit: row.start_commit, clean: row.clean === 1,
     result: row.result as RunResult,
-    message: `Run ${row.run_id} of ${target} ${ENDS[row.result as string]} (start commit ${row.start_commit}${row.clean === 1 ? "" : ", with uncommitted changes"}, worktree ${row.worktree}). Commands of this run can still work. ${action}`,
+    message: `Run ${row.run_id} of ${targetLabel(row)} ${ENDS[row.result as string]} (start commit ${row.start_commit}${row.clean === 1 ? "" : ", with uncommitted changes"}, worktree ${row.worktree}). Commands of this run can still work. ${action}`,
     recovery: `operator: ${action}`,
   };
 }
@@ -199,30 +201,30 @@ export function openClaimStore(cwd: string = process.cwd()) {
     /**
      * The controller claims the target and records a new run, or refuses while an earlier run of the target or of the
      * worktree has no end or waits for its confirmation. The worktree counts because an issue run has no pull request
-     * before its hand-back. `resumes` names the run of this target that the operator confirms. One transaction, so
-     * one confirmation starts at most one run.
+     * before its hand-back; `linkedIssue` covers its run in another worktree. `resumes` names the run of this target
+     * that the operator confirms. Only a start that records the new run confirms it, in one transaction, so one
+     * confirmation starts at most one run.
      */
-    beginRun: (target: Target, { runId, worktree, startCommit, clean, resumes }: RunStart): Result & { resumed?: PendingRun } => {
+    beginRun: (target: Target, { runId, worktree, linkedIssue, startCommit, clean, resumes }: RunStart): Result & { resumed?: PendingRun } => {
       let resumed: PendingRun | undefined;
       const dir = realpathSync(worktree);
       const result = update(target, { runId }, (db, row, request) => {
         const issue = row?.issue ?? request.target.issue ?? null;
         const pr = row?.pr ?? request.target.pr ?? null;
-        const next = () => db.prepare(`SELECT ${RUN_COLUMNS} FROM runs WHERE ((repo = ? AND (issue = ? OR pr = ?)) OR worktree = ?) AND (ended_at IS NULL OR ${UNCONFIRMED}) ORDER BY started_at, run_id LIMIT 1`)
-          .get(request.target.repo, issue, pr, dir) as RunRow | undefined;
         if (resumes !== undefined) {
           const run = db.prepare(`SELECT ${RUN_COLUMNS} FROM runs WHERE run_id = ? AND repo = ? AND (issue = ? OR pr = ?) AND ${UNCONFIRMED}`)
             .get(resumes, request.target.repo, issue, pr) as RunRow | undefined;
           if (!run) return refusedRun("nothing_to_confirm", `Run ${resumes} of this target does not wait for a confirmation.`, "operator: run `status` to see the run that waits.");
-          db.prepare("UPDATE runs SET confirmed_at = ? WHERE run_id = ?").run(request.now, resumes);
           resumed = pending(run);
         }
-        const blocker = next();
-        if (blocker?.ended_at === null) return refusedRun("run_active", `Run ${blocker.run_id} of this target still runs.`, `operator: wait for run ${blocker.run_id} or stop it.`);
+        const blocker = db.prepare(`SELECT ${RUN_COLUMNS} FROM runs WHERE ((repo = ? AND (issue IN (?, ?) OR pr = ?)) OR worktree = ?) AND (ended_at IS NULL OR ${UNCONFIRMED}) AND run_id IS NOT ? ORDER BY started_at, run_id LIMIT 1`)
+          .get(request.target.repo, issue, linkedIssue, pr, dir, resumes ?? null) as RunRow | undefined;
+        if (blocker?.ended_at === null) return refusedRun("run_active", `Run ${blocker.run_id} of ${targetLabel(blocker)} still runs in worktree ${blocker.worktree}.`, `operator: wait for run ${blocker.run_id} or stop it.`);
         if (blocker) return refusedRun("unconfirmed_run", pending(blocker).message, pending(blocker).recovery);
         const decision = controllerClaimRule(row?.claim ?? null, request);
         if (decision.next) {
           save(db, request.target, row, decision.next);
+          if (resumes !== undefined) db.prepare("UPDATE runs SET confirmed_at = ? WHERE run_id = ?").run(request.now, resumes);
           db.prepare("INSERT INTO runs (run_id, repo, issue, pr, worktree, start_commit, clean, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
             .run(request.runId, request.target.repo, issue, pr, dir, startCommit, clean ? 1 : 0, request.now);
         }

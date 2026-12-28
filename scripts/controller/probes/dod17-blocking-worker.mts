@@ -49,7 +49,7 @@ const { startCoordinatorRun } = (await load("coordinator-run.mts")) as typeof im
 const controller = startController(clone);
 controller.store.confirmNoEarlierRuns();
 const started = Date.now();
-const run = await startCoordinatorRun(controller.store, { repo: "probe/probe", pr: 1 }, { worktree: clone, claudeBin: bin });
+const run = await startCoordinatorRun(controller.store, { repo: "probe/probe", pr: 1 }, { worktree: clone, linkedIssue: null, claudeBin: bin });
 if (!run.ok) throw new Error(`${run.error}: ${run.message}`);
 const limit = setTimeout(() => void run.stop(), 30 * 60_000);
 // Before the handlers of `_probe.mts`, which exit.
