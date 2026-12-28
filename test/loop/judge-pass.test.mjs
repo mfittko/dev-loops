@@ -2142,7 +2142,7 @@ test("judge-pass J5: a plan that does not reproduce across two code trees names 
     assert.deepEqual(parsed.args, argv);
     {
       const err = await runPass({ args: parsed.args, judgePlan: "./forged-plan.json" }).then(() => assert.fail("expected a refusal"), (e) => e);
-      for (const part of [emitter, "dev-loops 9.9.9", TOOLCHAIN_ROOT, `dev-loops ${pullerVersion}`, `node ${shellQuote(path.join(emitter, `scripts/loop/judge-pass.mjs`))}${argv.map(shellQuote).join(" ")}`]) assert.ok(err.message.includes(part), part);
+      for (const part of [emitter, "dev-loops 9.9.9", TOOLCHAIN_ROOT, `dev-loops ${pullerVersion}`, `node ${shellQuote(path.join(emitter, `scripts/loop/judge-pass.mjs`))} ${argv.map(shellQuote).join(" ")}`]) assert.ok(err.message.includes(part), part);
       assert.doesNotMatch(err.message, /<the same arguments>/);
       await mkdir(path.join(emitter, "scripts/loop"), { recursive: true });
       await writeFile(path.join(emitter, `scripts/loop/judge-pass.mjs`), "console.log(JSON.stringify({ cwd: process.cwd(), args: process.argv.slice(2) }));\n");
