@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 import { spawnSyncTrusted as spawnSync } from "../_helpers.mjs";
+import { resolveScriptPath } from "../../scripts/lib/command-routes.mts";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { buildGateContextPath, buildGateEmitPlanPath, buildGateReviewsDir } from "../../scripts/github/_gate-artifact-paths.mts";
 import { parseWriteGateContextCliArgs, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mts";
@@ -15,7 +16,7 @@ const REPO = "o/r";
 const PR = "7";
 const GATE = "draft_gate";
 const ANGLES = ["srp", "soc", "pr-description"];
-const script = (name) => path.resolve(name);
+const script = (name) => resolveScriptPath(name);
 
 async function withRound(fn) {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "dev-loops-same-round-"));

@@ -17,13 +17,14 @@ import { ensureTrustConfigCheckout, initGitFixture, withTempDir, writeGhStub } f
 import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mts";
 import { bindEvidenceToPrBody, deliverJudge, seedJudgeSources, writeVerdictAfterPull } from "./_judge-delivery-fixture.mjs";
 import { waitForUnits } from "../../scripts/loop/wait-for-gate-units.mts";
+import { resolveScriptPath } from "../../scripts/lib/command-routes.mts";
 import { SPEC_AUTHORITY_OUTCOME_VALUES, SPEC_AUTHORITY_VERDICT_SCHEMA, computeSpecDigest, validateSpecAuthorityVerdict } from "../../packages/core/src/loop/spec-authority.mts";
 
 const HEAD = "d".repeat(40);
 const withDir = (fn) => withTempDir(async (dir) => fn(await realpath(dir)), { prefix: "dev-loops-judge-wo-" });
 const node = (script, args, cwd, env) => {
-  ensureTrustConfigCheckout(cwd, path.resolve(script));
-  return spawnSync("node", [path.resolve(script), ...args], { cwd, encoding: "utf8", ...(env ? { env } : {}) });
+  ensureTrustConfigCheckout(cwd, resolveScriptPath(script));
+  return spawnSync("node", [resolveScriptPath(script), ...args], { cwd, encoding: "utf8", ...(env ? { env } : {}) });
 };
 // The emitter's default live PR body read goes through gh; stub it with the fixture body.
 const ghEnv = async (dir, body = "Declared scope: fix the finding.\n") => (await writeGhStub(dir, [{ stdout: JSON.stringify({ body }) }], { repeatLastOnOverflow: true })).env;
