@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.4.0-pre.5
+
+### Fixed
+
+- Open gate findings are no longer lost when the base branch is merged by hand before the fix; the next round of the same gate judges them again (#4708)
+- On a PR with a linked issue, the pre-approval gate now verifies a "CI is green" checklist row from the validation record, so you no longer have to tick it by hand (#4710)
+- A PR-body fix on a PR with no linked issue no longer needs an operator retirement when the posted gate round held only PR-body items (#4716)
+- A second Claude Code session in the same worktree can no longer take over a live PR runner claim; its refusal names the recovery (#4718)
+- A fixer emission that refuses an operator focus item or an empty act list with a focus file now says how to correct the file (#4719)
+- A new Claude Code plugin install gets its toolchain again: the plugin lock has no download link without a hash (#4724)
+- The README shows how to run the pre-release channel as a Claude Code plugin (#4724)
+
 ## 1.4.0-pre.4
 
 ### Changed
