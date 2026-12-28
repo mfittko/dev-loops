@@ -4550,15 +4550,20 @@
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--pr 1": {
+   "--pr 1 --human-approved-by missing-human-approved-by": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"merge-pr requires both --repo <owner/name> and --pr <number>\",\"hint\":\"run with --help for usage\"}\n"
    },
-   "--repo o/r": {
+   "--repo o/r --human-approved-by missing-human-approved-by": {
     "code": 1,
     "stdout": "",
     "stderr": "{\"ok\":false,\"error\":\"merge-pr requires both --repo <owner/name> and --pr <number>\",\"hint\":\"run with --help for usage\"}\n"
+   },
+   "--repo o/r --pr 1": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "{\"ok\":false,\"error\":\"merge-pr requires --human-approved-by <github-login> (fail-closed: a merge cannot proceed without a recorded human approver)\",\"hint\":\"run with --help for usage\"}\n"
    }
   },
   "scripts/github/milestone.mjs": {
@@ -13198,9 +13203,9 @@
     "stdout": "{\"ok\":false,\"error\":\"--after applies only to --artifact; drop --after, or pass --artifact <absolute hand-back path>\"}\n",
     "stderr": ""
    },
-   "--artifact missing-artifact": {
+   "--artifact /missing-artifact": {
     "code": 1,
-    "stdout": "{\"ok\":false,\"error\":\"--artifact must be a non-empty absolute path; pass the child's absolute hand-back path\"}\n",
+    "stdout": "{\"ok\":false,\"error\":\"--artifact requires --after <absolute path> of a file written before the dispatch (the emitted fixer plan); a stale hand-back from an earlier dispatch would otherwise read as done. Re-run with --after\"}\n",
     "stderr": ""
    }
   },

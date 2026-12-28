@@ -51,7 +51,7 @@ test("prose after or inside a synopsis names no required option", () => {
 });
 
 test("a dummy value passes the shape check of its placeholder", () => {
-  const rows = [["head-sha", "<full SHA>", "0".repeat(40)], ["item", "<number|id|board-uri>", "1"], ["gate", "<gate>", "draft_gate"], ["phase", "full", "full"], ["repo", "<owner/name>", "o/r"], ["body", "<text>", "missing-body"], ["from", "<iso>", "2026-01-01T00:00:00Z"], ["reason", "superseded|replaced", "superseded"]];
+  const rows = [["head-sha", "<full SHA>", "0".repeat(40)], ["item", "<number|id|board-uri>", "1"], ["gate", "<gate>", "draft_gate"], ["phase", "full", "full"], ["repo", "<owner/name>", "o/r"], ["body", "<text>", "missing-body"], ["from", "<iso>", "2026-01-01T00:00:00Z"], ["reason", "superseded|replaced", "superseded"], ["artifact", "<path>", "/missing-artifact"]];
   for (const [name, placeholder, value] of rows) assert.equal(dummyValue(name, placeholder), value, name);
   const target = "Usage: x.mjs --target <pr|issue> <number> --kind <k>";
   assert.deepEqual(callsOf(target, []).at(-1), ["--target", "pr", "1"]);

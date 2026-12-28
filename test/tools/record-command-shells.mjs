@@ -89,6 +89,7 @@ export const SUBCOMMANDS = Object.freeze({
  * other command of SUBCOMMANDS refuses a call without a subcommand, so that pass records no option.
  */
 export const BARE_FORMS = Object.freeze({
+  "scripts/github/merge-pr.mjs": `${PR} --human-approved-by <login>`,
   "scripts/github/verify-fresh-review-context.mjs": "--prefix-hash <sha256>",
   "scripts/loop/detect-refinement-grill-state.mjs": "--input <path>",
   "scripts/loop/detect-reviewer-loop-state.mjs": "--input <path>",
@@ -169,6 +170,8 @@ export function helpOptions(help) {
 /** A value that passes a shape check: the point of a call is the missing option, not the value. */
 export function dummyValue(name, placeholder) {
   if (name === "gate") return "draft_gate";
+  // wait-for-gate-units refuses a relative --artifact before it checks for --after.
+  if (name === "artifact") return "/missing-artifact";
   if (name === "head" || /sha|40-hex/iu.test(`${name} ${placeholder}`)) return "0".repeat(40);
   if (!placeholder.startsWith("<")) return placeholder.split("|")[0];
   // Two arguments, separated by a space.
