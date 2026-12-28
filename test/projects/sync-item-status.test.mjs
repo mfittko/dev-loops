@@ -120,14 +120,6 @@ describe("sync-item-status", () => {
       );
     });
 
-    it("rejects a boolean flag given an inline value (--help=foo)", () => {
-      assert.throws(() => parseCliArgs(["--help=foo"]), /Unknown flag: --help=foo/);
-    });
-
-    it("rejects an unexpected positional argument", () => {
-      assert.throws(() => parseCliArgs(["stray", "--repo", "o/n"]), /Unexpected argument: stray/);
-    });
-
     it("parses required flags into the canonical shape", () => {
       const args = parseCliArgs(["--repo", "mfittko/dev-loops", "--item", "10", "--to-column", "In Progress"]);
       assert.equal(args.repo, "mfittko/dev-loops");

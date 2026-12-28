@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { requireTokenValue } from "../_cli-primitives.mts";
+import { isDirectCliRun } from "../_core-helpers.mts";
+import { parseCommandArgs } from "../_cli-primitives.mts";
 import { applyDevloopsBoard, resolveProjectSelector, parseItemRef } from "./_resolve-project.mts";
-import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, formatCodedError, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { validateProjectsRepo, resolveProjectItem, resolveBoardProject, classifyQueueExitCode, openBoard, boardWire, writtenData } from "@dev-loops/core/projects/projects-access";
 
 const USAGE = `Usage: dev-loops queue remove --repo <owner/name> --project <number|id|board-uri> --item <number|node-id>
@@ -34,47 +34,32 @@ Exit codes:
   3 — project or item not found
 `.trim();
 
-export function parseCliArgs(argv) {
-  const parseError = (message) => Object.assign(new Error(message), { usage: USAGE });
-  const args = {};
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      repo: { type: "string" },
-      project: { type: "string" },
-      item: { type: "string" },
-      help: { type: "boolean", short: "h" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unexpected argument: ${token.value}`);
-    if (token.kind !== "option") continue;
-    switch (token.name) {
-      case "help":
-        args.help = true;
-        break;
-      case "repo":
-        args.repo = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-        break;
-      case "project":
-        args.project = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-        break;
-      case "item":
-        args.item = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-        break;
-      default:
-        if (matchJqOutputToken(token, args, (t) => requireTokenValue(t, parseError, { flagPattern: /^-/u }))) break;
-        throw parseError(`Unknown flag: ${token.rawName}`);
-    }
-  }
-  return args;
+interface Args extends OutputOptions {
+  repo?: string;
+  project?: string;
+  projectTitle?: string;
+  item?: string;
 }
 
-export async function main(args, { env = process.env } = {}) {
+interface Seams {
+  cwd?: string;
+}
+
+const OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  // This command reads `--help=<value>` as help.
+  help: { type: "boolean", short: "h", inline: "ignore" },
+  repo: { type: "string" },
+  project: { type: "string" },
+  item: { type: "string" },
+};
+
+export function parseCliArgs(argv: string[]): Args {
+  const parseError = (message: string) => Object.assign(new Error(message), { usage: USAGE });
+  return parseCommandArgs<Args>(argv, OPTIONS, parseError);
+}
+
+export async function main(args: Args, { env = process.env }: { env?: NodeJS.ProcessEnv } = {}) {
   const repo = validateProjectsRepo(args.repo);
   const [owner] = repo.split("/");
   const selector = resolveProjectSelector(args);
@@ -97,7 +82,7 @@ export async function main(args, { env = process.env } = {}) {
   try {
     await resolveProjectItem({ projectId: project.id, projectTitle: project.title, repo, itemRef, client });
   } catch (err) {
-    if (err?.code === "ITEM_NOT_FOUND") {
+    if (err instanceof Error && "code" in err && err.code === "ITEM_NOT_FOUND") {
       return { ok: true, item: { itemId: match.id, issueNumber, prNumber, removed: true, verifiedAbsent: true } };
     }
     throw err;
@@ -105,37 +90,17 @@ export async function main(args, { env = process.env } = {}) {
   throw Object.assign(new Error(`Item ${match.id} is still present on the board after the delete mutation`), { code: "REMOVAL_NOT_CONFIRMED" });
 }
 
-async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, env = process.env, cwd = process.cwd() } = {}) {
-  let args;
-  try {
-    args = parseCliArgs(argv);
-  } catch (err) {
-    stderr.write(`${formatCliError(err)}\n`);
-    process.exitCode = 1;
-    return;
-  }
-  if (args.help) {
-    stdout.write(USAGE);
-    return;
-  }
-  const outputError = preflightFieldsSpec(args.fields, { jq: args.jq, silent: args.silent, stderr }) ?? preflightJqFilter(args.jq, { stderr });
-  if (outputError !== undefined) {
-    process.exitCode = outputError;
-    return;
-  }
-  applyDevloopsBoard(args, cwd);
-  try {
-    const result = await main(args, { env });
-    process.exitCode = emitResult(result, { jq: args.jq, silent: args.silent, fields: args.fields, stdout, stderr });
-  } catch (err) {
-    stderr.write(JSON.stringify({ ok: false, error: err.message, code: err.code ?? "UNKNOWN" }) + "\n");
-    process.exitCode = classifyQueueExitCode(err);
-  }
+async function operate(args: Args, { env, cwd = process.cwd() }: CommandContext & Seams) {
+  applyDevloopsBoard(args, cwd, undefined);
+  return main(args, { env });
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli(process.argv.slice(2)).catch((error) => {
-    process.stderr.write(JSON.stringify({ ok: false, error: error.message, code: error.code ?? "UNKNOWN" }) + "\n");
-    process.exitCode = 2;
-  });
+const SHELL: CommandShell<Args, Awaited<ReturnType<typeof main>>, Seams> = { usage: USAGE, parse: parseCliArgs, operate, formatError: formatCodedError, errorExit: classifyQueueExitCode, strictPaths: false };
+
+async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

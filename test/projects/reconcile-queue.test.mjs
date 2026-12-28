@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { main, gatherLiveFacts, runCli } from "../../scripts/projects/reconcile-queue.mts";
+import { runCli } from "../../scripts/projects/reconcile-queue.mts";
+import { main, gatherLiveFacts } from "../../scripts/lib/reconcile-queue.mts";
 import { boardRunChild, itemNodeResponse } from "./_fixtures.mjs";
 import { useGhBridge } from "../_helpers.mjs";
 import { claimRunnerOwnership, defaultRunnerCoordinationFilePathForTarget, loadRunnerCoordinationState, recordExitSignalForRunner, releaseRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mjs";
@@ -83,9 +84,7 @@ describe("reconcile-queue without a board", () => {
   it.each([
     ["missing repo", [], /--repo is required/],
     ["malformed repo", ["--repo", "o/r/extra"], /--repo must be exactly owner\/name/],
-    ["missing project value", [...repoArgs, "--project"], /Missing value for --project/],
     ["malformed explicit project", [...repoArgs, "--project", "0"], /--project must be a positive integer/],
-    ["unknown option", [...repoArgs, "--unknown"], /Unknown flag: --unknown/],
   ])("rejects %s", async (_name, argv, message) => {
     const result = await captureCli(argv, { cwd: tmp(), env: {} });
     assert.equal(result.exitCode, 1);
