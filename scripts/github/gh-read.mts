@@ -11,7 +11,7 @@ import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
 import { requireTokenValue } from "../_cli-primitives.mts";
 import { isBranchName } from "../lib/anchor-base-ref.mts";
 import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, matchJqOutputToken, runReadCommandCli } from "../lib/jq-output.mts";
-import { SANCTIONED_COMMANDS } from "../loop/sanctioned-commands.mjs";
+import { SANCTIONED_COMMANDS } from "../loop/sanctioned-commands.mts";
 
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 500;

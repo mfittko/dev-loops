@@ -10,7 +10,7 @@ import { shellQuote } from "@dev-loops/core/cli/primitives";
 
 import { buildFanoutEnforcement, buildPreMergeGateCheck, parseDetectCheckpointEvidenceCliArgs } from "../../scripts/github/detect-checkpoint-evidence.mts";
 import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
-import { rejectedFingerprints } from "../../scripts/loop/_operator-focus.mjs";
+import { rejectedFingerprints } from "../../scripts/loop/_operator-focus.mts";
 import { buildLogPath, writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
 import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
 import { quarantineGateFindingsLog } from "../../scripts/github/quarantine-gate-findings-log.mts";

@@ -16,15 +16,15 @@ import {
   DELIVERY_WAIT_SECONDS, DISPATCH_HARNESSES, EMITTED_WORKER_ROLES, TEMPLATE_WORKER_RULES, executionIndexPath, verifyExecutionReceipts, writeExecutionIndex, WORK_ORDER_ROLES, assertDispatchPayload, buildDispatchPayload, buildDispatchPointer, filterTemplateSections, materializationHash, pullReceiptPath, pullWorkOrder, templateReceiptPath, verifyPullReceipt, verifyPulledResult, workOrderDigest,
 } from "../../scripts/github/_work-order-protocol.mts";
 import { ROLE_STEPS, assertContextReads, assertPinnedKeys, buildSourceTemplate, pinRoleTemplate, registerRoleTemplate, roleTemplateBuilder, ruleBlock, ruleIdsIn } from "../../scripts/github/_role-template.mts";
-import { runCli as validateHandback } from "../../scripts/loop/validate-coordinator-handback.mjs";
+import { runCli as validateHandback } from "../../scripts/loop/validate-coordinator-handback.mts";
 import { main as pullMain } from "../../scripts/github/pull-work-order.mts"; // registers the review role; its imports register the judge, fixer and coordinator roles
 import { main as emitFanout } from "../../scripts/github/emit-fanout-dispatch.mts";
-import { materializeCoordinatorWorkOrder, runCli as emitCoordinator } from "../../scripts/loop/emit-coordinator-work-order.mjs";
-import { runCli as emitGateCoordinator } from "../../scripts/loop/emit-gate-coordinator-work-order.mjs";
-import { runCli as emitWorker } from "../../scripts/loop/emit-worker-work-order.mjs";
-import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mjs";
-import { FIXER_CONTRACTS, emitFixerWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mjs";
-import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mjs";
+import { materializeCoordinatorWorkOrder, runCli as emitCoordinator } from "../../scripts/loop/emit-coordinator-work-order.mts";
+import { runCli as emitGateCoordinator } from "../../scripts/loop/emit-gate-coordinator-work-order.mts";
+import { runCli as emitWorker } from "../../scripts/loop/emit-worker-work-order.mts";
+import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mts";
+import { FIXER_CONTRACTS, emitFixerWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mts";
+import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mts";
 import { ensureTrustConfigCheckout, initGitFixture, runInProcess } from "../_helpers.mjs";
 import { seedJudgeSources } from "../loop/_judge-delivery-fixture.mjs";
 import { resolveBunTestTimeoutMs } from "../../scripts/run-bun-test.mts";
@@ -97,14 +97,14 @@ const emitters = {
       bundleKind: "resolved", activeArtifact: { kind: "issue", issue: 42 + variant, pr: null, branch: null, phase: null }, selectedStrategy: "issue_intake",
       executionMode: "bounded_handoff", nextAction: "Normalize the issue", requiredReads: ["skills/docs/public-dev-loop-contract.md"], routeKind: "route", selectedGate: "issue_intake",
     } }));
-    const emitted = await run(path.join(REPO_ROOT, "scripts/loop/emit-coordinator-work-order.mjs"), ["--input", input, "--repo", "o/r", "--harness", "claude", "--entry", "queue", "--tmp-root", path.join(root, "tmp")], root);
+    const emitted = await run(path.join(REPO_ROOT, "scripts/loop/emit-coordinator-work-order.mts"), ["--input", input, "--repo", "o/r", "--harness", "claude", "--entry", "queue", "--tmp-root", path.join(root, "tmp")], root);
     assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
     const out = JSON.parse(emitted.stdout);
     return { ...out, workOrder: JSON.parse(readFileSync(out.planPath, "utf8")).workOrder };
   },
   async "gate-coordinator"(root, variant = 0) {
     initGitFixture(root, { branch: "issue-1" });
-    const emitted = await run(path.join(REPO_ROOT, "scripts/loop/emit-gate-coordinator-work-order.mjs"), [
+    const emitted = await run(path.join(REPO_ROOT, "scripts/loop/emit-gate-coordinator-work-order.mts"), [
       "--repo", "o/r", "--pr", String(7 + variant), "--gate", "draft_gate", "--head-sha", String(variant + 5).repeat(40).slice(0, 40), "--harness", "claude",
     ], root);
     assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
@@ -119,7 +119,7 @@ for (const role of EMITTED_WORKER_ROLES) {
     initGitFixture(root, { branch: "issue-1" });
     const planFile = path.join(root, `plan-${variant}.md`);
     await writeFile(planFile, `# Plan ${variant}\n`);
-    const emitted = await run(path.join(REPO_ROOT, "scripts/loop/emit-worker-work-order.mjs"), [
+    const emitted = await run(path.join(REPO_ROOT, "scripts/loop/emit-worker-work-order.mts"), [
       "--role", role, "--repo", "o/r", "--harness", "claude", "--plan-file", planFile,
     ], root);
     assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
@@ -606,7 +606,7 @@ test("a consumer repo that is not the dev-loops source pulls the template built 
     await writeFile(path.join(consumer, ".devloops"), "version: 1\n", "utf8");
     // The consumer carries no template source and no contract docs: the toolchain at REPO_ROOT owns both.
     assert.equal(existsSync(path.join(consumer, "agents")) || existsSync(path.join(consumer, "skills")), false);
-    const emitted = await run(path.join(REPO_ROOT, "scripts/loop/emit-coordinator-work-order.mjs"), ["--entry", "fresh", "--harness", "claude", "--repo", "o/r", "--issue", "42", "--tmp-root", path.join(consumer, "tmp")], consumer);
+    const emitted = await run(path.join(REPO_ROOT, "scripts/loop/emit-coordinator-work-order.mts"), ["--entry", "fresh", "--harness", "claude", "--repo", "o/r", "--issue", "42", "--tmp-root", path.join(consumer, "tmp")], consumer);
     assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
     const unit = JSON.parse(emitted.stdout);
     const { workOrder } = JSON.parse(readFileSync(unit.planPath, "utf8"));
@@ -652,7 +652,7 @@ test("the emitter refuses a required read without a before step, a path in both 
   for (const role of Object.keys(emitters)) assert.ok(ROLE_STEPS[role].length > 0, role);
 });
 
-const EMIT_COORDINATOR = path.join(REPO_ROOT, "scripts/loop/emit-coordinator-work-order.mjs");
+const EMIT_COORDINATOR = path.join(REPO_ROOT, "scripts/loop/emit-coordinator-work-order.mts");
 const emitFresh = async (root, { issue = 42, harness = "claude" } = {}) => {
   const emitted = await run(EMIT_COORDINATOR, ["--entry", "fresh", "--harness", harness, "--repo", "o/r", "--issue", String(issue), "--tmp-root", path.join(root, "tmp")], root);
   assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
@@ -760,7 +760,7 @@ test("a fresh coordinator context carries the route flags as a typed startup fie
 });
 
 const emitStart = (root, args) => run(EMIT_COORDINATOR, ["--entry", "fresh", "--harness", "claude", "--repo", "o/r", ...args, "--tmp-root", path.join(root, "tmp")], root);
-const VALIDATE_HANDBACK = path.join(REPO_ROOT, "scripts/loop/validate-coordinator-handback.mjs");
+const VALIDATE_HANDBACK = path.join(REPO_ROOT, "scripts/loop/validate-coordinator-handback.mts");
 
 test("a fresh spike, plan-file or issue-less lightweight start emits a keyed context, pulls its context and template and is accepted (A8, A11)", async () => {
   await withRoot(async (root) => {
@@ -855,7 +855,7 @@ test("a fresh start that mixes identities, or misuses --lightweight-text, refuse
 test("a fresh coordinator entry emits a context with a target and no handoff, and its hand-back is accepted only with both receipts (A8)", async () => {
   await withRoot(async (root) => {
     initGitFixture(root, { branch: "main" });
-    const emitted = await run(path.join(REPO_ROOT, "scripts/loop/emit-coordinator-work-order.mjs"), ["--entry", "fresh", "--harness", "claude", "--repo", "o/r", "--issue", "42", "--tmp-root", path.join(root, "tmp")], root);
+    const emitted = await run(path.join(REPO_ROOT, "scripts/loop/emit-coordinator-work-order.mts"), ["--entry", "fresh", "--harness", "claude", "--repo", "o/r", "--issue", "42", "--tmp-root", path.join(root, "tmp")], root);
     assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
     const unit = JSON.parse(emitted.stdout);
     const { workOrder } = JSON.parse(readFileSync(unit.planPath, "utf8"));
@@ -884,7 +884,7 @@ test("a fresh coordinator entry emits a context with a target and no handoff, an
     const unknown = await validateHandback({ argv: ["--packet", packet, "--execution", "c1-deadbeef"], stdout: { write() {} }, stderr: { write() {} }, verifyReceipts: async () => ({ ok: false, reason: "receipt_missing", recovery: "pull the context" }) });
     assert.equal(unknown, 1);
     // A target that names no issue or pull request refuses before any write.
-    const bad = await run(path.join(REPO_ROOT, "scripts/loop/emit-coordinator-work-order.mjs"), ["--entry", "fresh", "--harness", "claude", "--repo", "o/r", "--tmp-root", path.join(root, "tmp")], root);
+    const bad = await run(path.join(REPO_ROOT, "scripts/loop/emit-coordinator-work-order.mts"), ["--entry", "fresh", "--harness", "claude", "--repo", "o/r", "--tmp-root", path.join(root, "tmp")], root);
     assert.equal(bad.status, 1);
   });
 });
@@ -987,7 +987,7 @@ test("a template that cannot be stored refuses as role_template_store_failed wit
 test("the default hand-back check compares the target of the current unit and refuses the hand-back of a superseded unit (A11)", async () => {
   await withRoot(async (root) => {
     initGitFixture(root, { branch: "main" });
-    const VALIDATE = path.join(REPO_ROOT, "scripts/loop/validate-coordinator-handback.mjs");
+    const VALIDATE = path.join(REPO_ROOT, "scripts/loop/validate-coordinator-handback.mts");
     const emitPr = async (...flags) => {
       const emitted = await run(EMIT_COORDINATOR, ["--entry", "fresh", "--harness", "claude", "--repo", "o/r", "--pr", "7", ...flags, "--tmp-root", path.join(root, "tmp")], root);
       assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);

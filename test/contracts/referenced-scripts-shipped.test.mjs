@@ -82,8 +82,8 @@ function surfaceFiles(repoRoot) {
     ...flatDir(path.join(repoRoot, "commands"), ".md", []),
     ...flatDir(path.join(repoRoot, "agents"), ".md", []),
     ...walkByExt(path.join(repoRoot, ".claude"), [".md"], []),
-    path.join(repoRoot, "scripts/loop/resolve-dev-loop-startup.mjs"),
-    path.join(repoRoot, "scripts/loop/build-handoff-envelope.mjs"),
+    path.join(repoRoot, "scripts/loop/resolve-dev-loop-startup.mts"),
+    path.join(repoRoot, "scripts/loop/build-handoff-envelope.mts"),
     // The route table is the largest single set of scripts/...mjs references in
     // the package — a mistyped or unshipped route is exactly the
     // dangling-reference symptom this contract guards against, and nothing else

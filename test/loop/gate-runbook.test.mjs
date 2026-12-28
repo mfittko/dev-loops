@@ -7,7 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { resolveScriptPath, SUBCOMMAND_ROUTES } from "../../scripts/lib/command-routes.mts";
-import { CONTRACT_FILE, CONTRACT_PINS, GATE_DOCS } from "../../scripts/loop/gate-runbook.mjs";
+import { CONTRACT_FILE, CONTRACT_PINS, GATE_DOCS } from "../../scripts/loop/gate-runbook.mts";
 import { buildSourceTemplate, ruleIdsIn as runbookRuleIds } from "../../scripts/github/_role-template.mts";
 import { filterTemplateSections } from "../../scripts/github/_work-order-protocol.mts";
 import { decideAgentDispatch } from "../../packages/core/src/claude/hook-decisions.mjs";
@@ -17,7 +17,7 @@ import { ensureTrustConfigCheckout, initGitFixture } from "../_helpers.mjs";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const DOCS = path.join(ROOT, "skills/docs");
 const TEMPLATE_SOURCE = path.join(ROOT, "agents/templates/gate-coordinator.md");
-const EMIT = path.join(ROOT, "scripts/loop/emit-gate-coordinator-work-order.mjs");
+const EMIT = path.join(ROOT, "scripts/loop/emit-gate-coordinator-work-order.mts");
 const FANOUT_FILE = "gate-coordinator-fanout-contract.md";
 const contract = readFileSync(path.join(DOCS, CONTRACT_FILE), "utf8");
 const coordinatorRules = readFileSync(path.join(DOCS, "gate-coordinator-contract.md"), "utf8");

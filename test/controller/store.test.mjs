@@ -7,7 +7,7 @@ import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, afterEach, test } from "bun:test";
 import { claimRule, controllerClaimRule } from "../../scripts/loop/_pr-claim-rules.mts";
-import { STALE_RUNNER_DEFAULT_MAX_AGE_MS } from "../../scripts/loop/_stale-runner-detection.mjs";
+import { STALE_RUNNER_DEFAULT_MAX_AGE_MS } from "../../scripts/loop/_stale-runner-detection.mts";
 import { openClaimStore, startController } from "../../scripts/controller/store.mts";
 
 // The live and stale rows must not depend on the shell of the caller.

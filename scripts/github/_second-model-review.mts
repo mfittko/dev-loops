@@ -6,7 +6,7 @@ import { neutralizeBareIssuePrIds } from "@dev-loops/core/github/comment-id-guar
 import { sanitizeCopilotSummonTokens } from "@dev-loops/core/github/copilot-helpers";
 import { VALID_SEVERITIES, normalizeSeverity } from "@dev-loops/core/loop/gate-fanin";
 import { repoSlugFor } from "./_gate-artifact-paths.mts";
-import { resolveLedgerCheckouts } from "../loop/_repo-root-resolver.mjs";
+import { resolveLedgerCheckouts } from "../loop/_repo-root-resolver.mts";
 
 export const SECOND_MODEL_ANGLE = "adversarial";
 export const SECOND_MODEL_LABEL = "gate:adversarial";

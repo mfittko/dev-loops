@@ -18,7 +18,7 @@ import { loadDevLoopConfig, resolveGateAngles, resolveGateAnglesDynamic, resolve
 import { fileURLToPath } from "node:url";
 import { buildCarryForwardPlan } from "../../scripts/github/resolve-angle-carry-forward.mts";
 import { countFreshDispatchUnits } from "@dev-loops/core/loop/gate-fanin";
-import { consolidateGateFanin, parseConsolidateFaninCliArgs } from "../../scripts/loop/consolidate-fanin.mjs";
+import { consolidateGateFanin, parseConsolidateFaninCliArgs } from "../../scripts/loop/consolidate-fanin.mts";
 import { verifyEmitPlanProvenance, writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
 import { PROHIBITED_REVIEWER_OPERATIONS, REVIEWER_UNIT_BUDGET, REVIEWER_UNIT_MAX_ANGLES } from "@dev-loops/core/loop/reviewer-unit-bound";
 import { VALID_SCOPE_RE } from "../../scripts/github/record-dispatch-prompt-layout.mts";
@@ -27,8 +27,8 @@ import { CHECKPOINT_SENTINEL_PREFIX } from "../../scripts/github/verify-fresh-re
 import { verifyBriefingPrefixesForHead } from "../../scripts/github/verify-briefing-prefixes.mts";
 import { createHash } from "node:crypto";
 import { main as pullMain } from "../../scripts/github/pull-work-order.mts";
-import { main as priorHeadsMain } from "../../scripts/loop/gate-prior-heads.mjs";
-import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mjs";
+import { main as priorHeadsMain } from "../../scripts/loop/gate-prior-heads.mts";
+import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mts";
 import { executionIndexPath, filterTemplateSections, pullReceiptPath, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mts";
 
 // The angle sections a unit's pinned template prints (ADR 2482): the persona and focus prompt of each angle of the unit.

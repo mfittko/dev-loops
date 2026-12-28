@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { refreshPrBase, runCli } from "../../scripts/loop/refresh-pr-base.mjs";
-import { normalizeWorkerInstruction } from "../../scripts/loop/_operator-focus.mjs";
+import { refreshPrBase, runCli } from "../../scripts/loop/refresh-pr-base.mts";
+import { normalizeWorkerInstruction } from "../../scripts/loop/_operator-focus.mts";
 
 const PRE = "a".repeat(40);
 const MERGED = "b".repeat(40);

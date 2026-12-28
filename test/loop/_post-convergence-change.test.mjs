@@ -6,7 +6,7 @@ import {
   getLatestSubmittedCopilotReviewHeadSha,
   isCommentOnlyFileChange,
   isTrivialDocumentationOnlyPath,
-} from "../../scripts/loop/_post-convergence-change.mjs";
+} from "../../scripts/loop/_post-convergence-change.mts";
 import { resolveLatestCopilotReview } from "../../scripts/github/_copilot-body-disposition.mts";
 
 // Minimal unified-diff patch builder: each line carries its diff marker —

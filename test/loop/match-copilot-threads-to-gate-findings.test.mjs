@@ -12,7 +12,7 @@ import {
   parseArgsList,
   readFindingIndex,
   readThreads,
-} from "../../scripts/loop/match-copilot-threads-to-gate-findings.mjs";
+} from "../../scripts/loop/match-copilot-threads-to-gate-findings.mts";
 import { runGitFixture } from "../_helpers.mjs";
 
 async function fixture() {

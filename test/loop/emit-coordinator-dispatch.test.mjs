@@ -9,12 +9,12 @@ import { test } from "bun:test";
 import { initGitFixture, runNode } from "../_helpers.mjs";
 import { DISPATCH_POINTER_MAX_BYTES, TEMPLATE_WORKER_RULES, buildDispatchPointer, filterTemplateSections, pullReceiptPath, pullWorkOrder, renderTemplatePullRead } from "../../scripts/github/_work-order-protocol.mts";
 import { RULE_REFERENCES } from "../../packages/core/src/loop/coordinator-work-order.mts";
-import { buildCoordinatorDispatchPayload, renderCoordinatorWorkOrder } from "../../scripts/loop/emit-coordinator-work-order.mjs";
+import { buildCoordinatorDispatchPayload, renderCoordinatorWorkOrder } from "../../scripts/loop/emit-coordinator-work-order.mts";
 import { workOrderDigest } from "../../packages/core/src/loop/work-order-digest.mjs";
 import { resolveAuthoritativeStartupResumeBundle } from "../../packages/core/src/loop/public-dev-loop-routing.mts";
 import { resolveWorktreePath } from "../../packages/core/src/loop/handoff-envelope.mts";
 
-const script = path.resolve("scripts/loop/emit-coordinator-work-order.mjs");
+const script = path.resolve("scripts/loop/emit-coordinator-work-order.mts");
 const resolverOutput = { ok: true, bundle: {
   bundleKind: "resolved", activeArtifact: { kind: "issue", issue: 42, pr: null, branch: null, phase: null },
   selectedStrategy: "issue_intake", executionMode: "bounded_handoff", nextAction: "Normalize the issue",
@@ -279,7 +279,7 @@ test("coordinator pulls deliver only the current entry and harness with the hand
         const template = await pull("--role", "coordinator");
         assert.equal(template.code, 0, template.stderr);
         // A valid cap packet hands back with the receipts of this execution.
-        const handback = await runNode(path.resolve("scripts/loop/validate-coordinator-handback.mjs"), ["--packet", packet, "--execution", out.executionIdentity], { cwd: ctx.dir });
+        const handback = await runNode(path.resolve("scripts/loop/validate-coordinator-handback.mts"), ["--packet", packet, "--execution", out.executionIdentity], { cwd: ctx.dir });
         assert.equal(handback.code, 0, handback.stdout + handback.stderr);
         assert.deepEqual(JSON.parse(handback.stdout), { ok: true });
         assert.equal(template.stdout.includes("## Fresh entry"), entry === "fresh");

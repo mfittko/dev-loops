@@ -10,7 +10,7 @@ import { prBodySha256, readGateContext, readsPrBody } from "./_gate-context-read
 import { fingerprintFinding } from "./_gate-finding-text.mts";
 import { latestQuarantineMs, logWrittenMs } from "./_gate-quarantine-cutoff.mts";
 import { bodyOnlySupersededDigest } from "./_stale-round-retirement.mts";
-import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts } from "../loop/_repo-root-resolver.mjs";
+import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts } from "../loop/_repo-root-resolver.mts";
 import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mts";
 import { runGitCommand } from "../lib/git-delta.mts";
 

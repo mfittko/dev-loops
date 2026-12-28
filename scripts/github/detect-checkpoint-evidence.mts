@@ -31,17 +31,17 @@ import { ghJson } from "@dev-loops/core/github/gh";
 import { isTrustedAssociation } from "@dev-loops/core/github/comment-trust";
 import { ConfigLoadFailedError, FANOUT_PROVENANCE_MIN_REVIEWERS, GATE_FULL_LABEL, assertConfigLoaded, configLoadFailure, isSizeOutcomeT1Clean, loadDevLoopConfig, loadDevLoopConfigStrict, stripConfigKeyPaths, resolveFanoutGroups, resolveGateAngleContract, resolveGateConfig, resolveGateDispatchMode, resolveLightMode, resolveRejectForeignAngles, resolveRequireFanoutEvidence, resolveRequireFanoutProvenance, findAngleEntry, resolveGateAngleScope, resolveReviewerRole } from "@dev-loops/core/config";
 import { FANOUT_UNAVAILABLE_MESSAGE, JUDGE_DISPOSITIONS, VALID_SEVERITIES, baseAngleName, checkFanoutAngleCoverage, countFreshDispatchUnits, fanoutReviewerPairingError, freshAngleNames, ledgerAngleNames, listOpenActItems, normalizeSeverity, provenanceConsistencyError, resolveGateAngleCatalogKey } from "@dev-loops/core/loop/gate-fanin";
-import { detectMergeBaseChangedFiles, detectVersionOnlyManifests } from "../loop/detect-change-scope.mjs";
-import { evaluatePrSizeBudget } from "../loop/check-size-budget.mjs";
+import { detectMergeBaseChangedFiles, detectVersionOnlyManifests } from "../loop/detect-change-scope.mts";
+import { evaluatePrSizeBudget } from "../loop/check-size-budget.mts";
 import { buildLogPath } from "./write-gate-findings-log.mts";
 import { buildGateContextPath } from "./_gate-artifact-paths.mts";
 import { REVIEWER_UNIT_MAX_ANGLES, resolveReviewerUnitBound } from "@dev-loops/core/loop/reviewer-unit-bound";
 import { normalizePrReviewsPayload, resolveTrustedEvidencePredicate, prReviewsApiArgs, prReviewsApiPath } from "./_gate-finding-surface.mts";
 import { flattenPaginatedSlurp, resolveAuthenticatedLogin } from "./post-gate-findings.mts";
-import { ensureAsyncRunnerOwnership } from "../loop/_pr-runner-coordination.mjs";
-import { detectStaleRunner } from "../loop/_stale-runner-detection.mjs";
+import { ensureAsyncRunnerOwnership } from "../loop/_pr-runner-coordination.mts";
+import { detectStaleRunner } from "../loop/_stale-runner-detection.mts";
 import { carryFromPostedVerdict } from "./_carried-verdict.mts";
-import { gitEnvNoDirOverrides, resolveLedgerCheckouts, resolveMainWorktreeRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
+import { gitEnvNoDirOverrides, resolveLedgerCheckouts, resolveMainWorktreeRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { OUT_OF_BAND_WRITE, readSealed } from "./_gate-artifact-seal.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 import { verifyFreshHumanApproval, projectSubmittedReviewFacts } from "@dev-loops/core/loop/merge-approval";
@@ -50,7 +50,7 @@ import { countUnresolvedHumanChangesRequested, resolveSizeBudgetHumanApprovalReq
 import { computePatchIdWhenIntegrated } from "./_patch-id.mts";
 import { parseHeadDeclaredKeys } from "./head-declared-keys-schema.mts";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
-import { readOperatorFocusFile, rejectedFingerprints } from "../loop/_operator-focus.mjs";
+import { readOperatorFocusFile, rejectedFingerprints } from "../loop/_operator-focus.mts";
 import { readLightTrack } from "./_gate-light-track-grant.mts";
 const USAGE = `Usage: detect-checkpoint-evidence.mjs --repo <owner/name> --pr <number>
 Fetch the live PR head SHA and visible PR issue comments, then summarize the

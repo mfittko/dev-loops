@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mjs";
+import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mts";
 import {
   buildAdjacentBundle,
   classifyStripReason,

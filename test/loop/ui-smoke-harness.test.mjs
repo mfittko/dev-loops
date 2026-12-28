@@ -14,7 +14,7 @@ import {
   PLAYWRIGHT_MISSING_MESSAGE,
   WEBKIT_MISSING_MESSAGE,
 } from '../playwright/harness/webkit-smoke-harness.mjs';
-import { STOP_REASON_MAX_CHARS, defaultRunAxe, toStopReason } from '../../scripts/loop/ui-review-capture.mjs';
+import { STOP_REASON_MAX_CHARS, defaultRunAxe, toStopReason } from '../../scripts/loop/ui-review-capture.mts';
 import { withTempDir } from '../_helpers.mjs';
 
 const captureIn = (dir, overrides) => captureNamedUiState({

@@ -14,14 +14,14 @@ import {
   buildValidationArtifact,
   defaultReadPrTitle,
   classifyPackageSuites,
-} from "../../scripts/loop/run-gate-validation.mjs";
+} from "../../scripts/loop/run-gate-validation.mts";
 import { initGitFixture, runGitFixture, runNode } from "../_helpers.mjs";
-import { commandEnv } from "../../scripts/loop/_worktree-deps.mjs";
+import { commandEnv } from "../../scripts/loop/_worktree-deps.mts";
 
 // Hermetic: the default PR title reader would otherwise shell out to gh.
 process.env.DEVLOOPS_SKIP_PR_TITLE_READ = "1";
 
-const SCRIPT = fileURLToPath(new URL("../../scripts/loop/run-gate-validation.mjs", import.meta.url));
+const SCRIPT = fileURLToPath(new URL("../../scripts/loop/run-gate-validation.mts", import.meta.url));
 
 function git(repoRoot, args) {
   return runGitFixture(repoRoot, args);

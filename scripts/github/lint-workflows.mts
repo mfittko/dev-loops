@@ -19,7 +19,7 @@
 // this before merge.
 import { spawnSync } from "node:child_process";
 import { isDirectCliRun } from "../_core-helpers.mts";
-import { resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
+import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 
 // Single source of truth for the pinned version + archive checksum; a test
 // asserts .github/workflows/ci.yml's "Install actionlint" step matches both,

@@ -7,7 +7,7 @@ import path from "node:path";
 import { test } from "bun:test";
 
 import { GUARD_OVERRIDE_ENV, installDefaultBranchGuard } from "../../packages/core/src/loop/default-branch-guard.mts";
-import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mjs";
+import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mts";
 
 // End-to-end: drives a REAL git repository through the REAL installed
 // pre-commit hook (no stub, no mock) — the same guard installDefaultBranchGuard

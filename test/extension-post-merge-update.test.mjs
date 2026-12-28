@@ -980,7 +980,7 @@ test("gh pr ready runs the gate script from the toolchain path, not the repo cwd
   });
   const { ctx } = createUiCalls();
   await hook.onUserBash({ command: `gh pr ready 42 -R ${TARGET_REPO_SLUG}`, cwd: "/repo-without-scripts" }, ctx);
-  const toolchainScript = fileURLToPath(new URL("../scripts/loop/pre-pr-ready-gate.mjs", import.meta.url));
+  const toolchainScript = fileURLToPath(new URL("../scripts/loop/pre-pr-ready-gate.mts", import.meta.url));
   assert.equal(calls[0].cwd, "/repo-without-scripts");
   assert.ok(calls[0].command.startsWith(`node ${shellQuote(toolchainScript)}`), calls[0].command);
 });

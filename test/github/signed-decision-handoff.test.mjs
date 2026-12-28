@@ -9,7 +9,7 @@ import {
   parseDecisionWatch,
   watchSignedDecision,
 } from "../../scripts/github/_signed-decision-handoff.mts";
-import { parseWatchCycleCliArgs, runWatchCycle } from "../../scripts/loop/run-watch-cycle.mjs";
+import { parseWatchCycleCliArgs, runWatchCycle } from "../../scripts/loop/run-watch-cycle.mts";
 
 const repo = "example/project";
 const headSha = "a".repeat(40);

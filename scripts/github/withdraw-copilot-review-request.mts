@@ -71,9 +71,9 @@ import { ghJson } from "@dev-loops/core/github/gh";
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 import { loadDevLoopConfigStrict, resolveClassifyRules } from "@dev-loops/core/config";
-import { classifyDeltaSinceLastReview, getLastCopilotReviewHeadSha } from "../loop/_copilot-convergence-carry.mjs";
-import { writeSuppressionMarker } from "../loop/_post-convergence-review-suppression.mjs";
-import { fetchCopilotRequested } from "../loop/_copilot-review-request-status.mjs";
+import { classifyDeltaSinceLastReview, getLastCopilotReviewHeadSha } from "../loop/_copilot-convergence-carry.mts";
+import { writeSuppressionMarker } from "../loop/_post-convergence-review-suppression.mts";
+import { fetchCopilotRequested } from "../loop/_copilot-review-request-status.mts";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
 
 // The requested-reviewers read that verifies a `gh pr edit --remove-reviewer`

@@ -8,7 +8,7 @@ import { DEFAULT_TEST_PR_BODY, initGitFixture, runIdFreeEnv, useGhBridge, withTe
 import { parseUpsertCheckpointVerdictCliArgs, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import { buildGateArtifactPath, buildGateContextPath, prBodyReadSuffix } from "../../scripts/github/_gate-artifact-paths.mts";
 import { writeFixerDelivery } from "../_fixer-delivery.mjs";
-import { releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mjs";
+import { releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mts";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
 import { prBodySha256 } from "../../scripts/github/_gate-context-reader.mts";
 import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
@@ -446,7 +446,7 @@ test("an inline converged post is refused when A qualifies for inline review but
     git("add", "."); git("commit", "-q", "-m", "A");
     const headA = git("rev-parse", "HEAD");
     await mkdir(path.join(gitRepo, "scripts", "loop"), { recursive: true });
-    await writeFile(path.join(gitRepo, "scripts", "loop", "check-size-budget.mjs"), "export {};\n", "utf8");
+    await writeFile(path.join(gitRepo, "scripts", "loop", "check-size-budget.mts"), "export {};\n", "utf8");
     git("add", "."); git("commit", "-q", "-m", "B");
     const headB = git("rev-parse", "HEAD");
     // The fan-out evidence stays required (the repo's own config), so the inline review is checked.

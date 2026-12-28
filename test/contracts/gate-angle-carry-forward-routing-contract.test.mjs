@@ -1,6 +1,6 @@
 import { access } from "node:fs/promises";
 import { extractRelativeMarkdownLinks } from "../../scripts/docs/validate-links.mts";
-import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mjs";
+import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mts";
 import { parseMarkdownSections } from "../../packages/core/src/loop/issue-refinement-artifact.mts";
 import { assertRuleOwned } from "./_rule-helpers.mjs";
 

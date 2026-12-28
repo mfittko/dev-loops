@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 
 import { resolveScriptPath } from "../lib/command-routes.mts";
 import { isDirectCliRun } from "../_core-helpers.mts";
-import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mjs";
+import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mts";
 
 const SCRIPT_DIRS = Object.freeze(["scripts/github", "scripts/loop", "scripts/projects", "scripts/refine"]);
 // shortcut: the flag check sees only options declared to `parseArgs` of `node:util` during `--help`. A script

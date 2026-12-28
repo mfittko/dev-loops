@@ -24,14 +24,14 @@ import { parseArgs } from "node:util";
 
 import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { requireTokenValue } from "../_cli-primitives.mts";
-import { resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
+import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { ensureRunId } from "@dev-loops/core/loop/run-context";
 import {
   buildDevLoopPrompt,
   buildHeadlessClaudeInvocation,
   DEFAULT_CLAUDE_BIN,
 } from "@dev-loops/core/claude/headless-entry";
-import { releaseRunClaimsOnExit } from "../loop/_pr-runner-coordination.mjs";
+import { releaseRunClaimsOnExit } from "../loop/_pr-runner-coordination.mts";
 
 const USAGE = "node scripts/claude/headless-dev-loop.mjs [--issue <n> | --pr <n>] [--prompt <text>] [--claude-bin <path>] [--dry-run]";
 

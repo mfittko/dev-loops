@@ -22,7 +22,7 @@ import { initGitFixture, runGitFixture } from "../_helpers.mjs";
 import {
   provisionWorktree,
   parseProvisionWorktreeCliArgs,
-} from "../../scripts/loop/provision-worktree.mjs";
+} from "../../scripts/loop/provision-worktree.mts";
 
 // ---------------------------------------------------------------------------
 // Fixture: a main checkout with a .devloops and a worktree dir.
@@ -581,7 +581,7 @@ test("provision-worktree CLI under Node from a node_modules package layout rende
     const wt = fx.worktreePath;
     writeFileSync(path.join(wt, "package.json"), JSON.stringify({ name: "dev-loops" }));
     cpSync(path.join(pkg, "agents"), path.join(wt, "agents"), { recursive: true });
-    const out = execFileSync("node", [path.join(pkg, "scripts", "loop", "provision-worktree.mjs"), "--worktree-path", wt, "--repo-root", fx.repoRoot], { encoding: "utf8" });
+    const out = execFileSync("node", [path.join(pkg, "scripts", "loop", "provision-worktree.mts"), "--worktree-path", wt, "--repo-root", fx.repoRoot], { encoding: "utf8" });
     assert.ok(JSON.parse(out).actions.some((a) => a.entry === ".pi/agents" && a.mode === "render"), out);
     const tools = readFileSync(path.join(wt, ".pi", "agents", "x.agent.md"), "utf8").match(/^tools: (.+)$/m)[1];
     assert.equal(tools, "read, grep, find, ls, bash");

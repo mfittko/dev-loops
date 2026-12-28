@@ -10,8 +10,8 @@ import { pullWorkOrder } from "../../scripts/github/_work-order-protocol.mts";
 import { buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import { renderPrBodyRead } from "../../scripts/github/_gate-context-reader.mts";
 import { renderBriefingEvidence } from "../../scripts/github/write-gate-context.mts";
-import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mjs";
-import { judgePassCli } from "../../scripts/loop/judge-pass.mjs";
+import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mts";
+import { judgePassCli } from "../../scripts/loop/judge-pass.mts";
 
 export const JUDGE_SPEC = { acceptanceCriteria: ["Fix the finding"], definitionOfDone: ["Verdicts are valid"], nonGoals: ["No new schema"] };
 

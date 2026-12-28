@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
-import { parseHandoffCliArgs, runHandoff } from "../../scripts/loop/copilot-pr-handoff.mjs";
+import { parseHandoffCliArgs, runHandoff } from "../../scripts/loop/copilot-pr-handoff.mts";
 import { makeGhMock } from "../_helpers.mjs";
 
 // Config-hermeticity (issue 3341): the handoff reads the Copilot round cap from repoRoot, so the fixture

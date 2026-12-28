@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mjs";
+import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mts";
 
 /** Strip one leading `refs/remotes/origin/`, `refs/heads/` or `origin/`; any other value is returned unchanged. */
 export function normalizeBaseBranch(base) {

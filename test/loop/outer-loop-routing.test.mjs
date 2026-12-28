@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { runOuterLoop } from "../../scripts/loop/outer-loop.mjs";
+import { runOuterLoop } from "../../scripts/loop/outer-loop.mts";
 import {
   runNode,
   writeGhStub,

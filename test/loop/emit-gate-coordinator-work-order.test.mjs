@@ -6,14 +6,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { test } from "bun:test";
-import { runCli } from "../../scripts/loop/emit-gate-coordinator-work-order.mjs";
+import { runCli } from "../../scripts/loop/emit-gate-coordinator-work-order.mts";
 import { buildSourceTemplate, registerRoleTemplate } from "../../scripts/github/_role-template.mts";
-import { CONTRACT_FILE, CONTRACT_PINS } from "../../scripts/loop/gate-runbook.mjs";
-import { checkBaseFreshness } from "../../scripts/loop/pre-write-remote-freshness-guard.mjs";
+import { CONTRACT_FILE, CONTRACT_PINS } from "../../scripts/loop/gate-runbook.mts";
+import { checkBaseFreshness } from "../../scripts/loop/pre-write-remote-freshness-guard.mts";
 import { addLocalOrigin, ensureTrustConfigCheckout, initGitFixture, runGitFixture, useGhBridge } from "../_helpers.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const EMIT = path.join(ROOT, "scripts/loop/emit-gate-coordinator-work-order.mjs");
+const EMIT = path.join(ROOT, "scripts/loop/emit-gate-coordinator-work-order.mts");
 const HEAD = "a".repeat(40);
 const ARGS = ["--repo", "o/r-x", "--pr", "7", "--gate", "draft_gate", "--head-sha", HEAD, "--harness", "claude"];
 const withRoot = async (fn) => {

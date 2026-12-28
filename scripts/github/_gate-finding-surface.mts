@@ -17,7 +17,7 @@ import { matchGateReviewCommentHeader } from "@dev-loops/core/github/copilot-hel
 import { isTrustedRestComment } from "@dev-loops/core/github/comment-trust";
 import { commentIssue as coreCommentIssue, keepSameRepoClosingRefs, selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
 import { detectClosingKeyword } from "@dev-loops/core/github/closing-ref-guard";
-import { closingRefs, prBodyReopensIssue, releaseClosingRefs } from "../loop/_slice-linkage.mjs";
+import { closingRefs, prBodyReopensIssue, releaseClosingRefs } from "../loop/_slice-linkage.mts";
 import { editPr as coreEditPr } from "./edit-pr.mts";
 import { JUDGE_DISPOSITIONS, SEVERITY_ORDER, VALID_SEVERITIES, baseAngleName, hasLocatableShape, normalizeSeverity, resolveFindingFile } from "@dev-loops/core/loop/gate-fanin";
 import { assertGhSuccess, runChild as defaultRunChild } from "../_cli-primitives.mts";
@@ -39,7 +39,7 @@ import { BALANCED_CODE_SPAN_RE, PROBLEM_CAP, RECOMMENDATION_CAP, renderEvidenceO
 import { REVIEW_DETAILS_OPEN, buildNonLocatableFindingMarker, buildReviewHeaderMarker, renderVerdictDetailsBlock, unwrapReviewDetails } from "./_verdict-body.mts";
 // Re-exported from the two pure modules for the importers of this surface.
 export { buildFindingMarker, buildNonLocatableFindingMarker, buildReviewHeaderMarker, fingerprintFinding, isDeferredAtRound, renderFindingLine, renderVerdictDetailsBlock, unwrapReviewDetails, REVIEW_DETAILS_OPEN };
-import { resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
+import { resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { carryFromPostedVerdict } from "./_carried-verdict.mts";
 import { buildLogPath } from "./_gate-artifact-paths.mts";
 import { OUT_OF_BAND_WRITE, readSealed } from "./_gate-artifact-seal.mts";

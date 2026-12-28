@@ -11,7 +11,7 @@ import {
   isInRepoFrame,
   topInRepoFrame,
 } from "@dev-loops/core/loop/ui-review-diagnose";
-import { parseUiReviewDiagnoseCliArgs, normalizePrInfo, driveIncompleteReason, LOOP_INFO_SCRIPT } from "../../scripts/loop/ui-review-diagnose.mjs";
+import { parseUiReviewDiagnoseCliArgs, normalizePrInfo, driveIncompleteReason, LOOP_INFO_SCRIPT } from "../../scripts/loop/ui-review-diagnose.mts";
 
 test("driveIncompleteReason: a drive with no steps is incomplete, with its stop reason when it has one", () => {
   assert.equal(driveIncompleteReason({ ok: false, stopped: true, steps: [], stopReason: "runner unavailable" }), "runner unavailable");

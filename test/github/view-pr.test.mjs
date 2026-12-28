@@ -3,7 +3,7 @@ import { test } from "bun:test";
 
 import { parseViewPrCliArgs, viewPr, runCli } from "../../scripts/github/view-pr.mts";
 import { readFullLabel } from "../../scripts/github/write-gate-context.mts";
-import { defaultReadCi } from "../../scripts/loop/resolve-validation.mjs";
+import { defaultReadCi } from "../../scripts/loop/resolve-validation.mts";
 import { captureStream, makeJsonGhStub as stubGh } from "../_helpers.mjs";
 
 const PR = {

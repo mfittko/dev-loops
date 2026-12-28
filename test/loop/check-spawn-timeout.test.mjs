@@ -8,7 +8,7 @@ import { test } from "bun:test";
 
 import { initGitFixture, runGitFixture } from "../_helpers.mjs";
 
-const SCRIPT = path.resolve(import.meta.dirname, "../../scripts/loop/check-spawn-timeout.mjs");
+const SCRIPT = path.resolve(import.meta.dirname, "../../scripts/loop/check-spawn-timeout.mts");
 
 // Commits `base` files, then `head` files on a branch, and runs the lint CLI with a failing `gh` stub on PATH.
 async function lint({ base = {}, head, gitConfig = [] }) {

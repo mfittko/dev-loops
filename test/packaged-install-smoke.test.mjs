@@ -383,7 +383,7 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
     mkdirSync(pointerRepo);
     const pointerEnv = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_"))), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", PATH: barePath };
     execFileSync("git", ["init", "--quiet"], { cwd: pointerRepo, env: pointerEnv });
-    const emitted = JSON.parse(execFileSync("node", [path.join(installedPkg, "scripts/loop/emit-coordinator-work-order.mjs"), "--entry", "fresh", "--harness", "pi", "--repo", "o/r", "--issue", "5"], { cwd: pointerRepo, env: pointerEnv }).toString());
+    const emitted = JSON.parse(execFileSync("node", [path.join(installedPkg, "scripts/loop/emit-coordinator-work-order.mts"), "--entry", "fresh", "--harness", "pi", "--repo", "o/r", "--issue", "5"], { cwd: pointerRepo, env: pointerEnv }).toString());
     const [, pointer] = /^Run `(dev-loops-run [^`]+)`/.exec(emitted.dispatchPrompt);
 
     // Load the installed extension, then run the pointer in a child shell that inherits only its PATH.

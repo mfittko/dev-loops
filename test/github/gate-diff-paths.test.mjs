@@ -13,11 +13,11 @@ import { buildAdjacentBundle, classifyStripReason } from "../../scripts/github/b
 import { captureDiffFromBase } from "../../scripts/lib/git-delta.mts";
 import { parseDiffFileBlocks, resolveDiffScope } from "../../scripts/github/write-gate-context.mts";
 import { captureChangedFilesBetween, captureMainRelativeChangedFilesSince, parseChangedFiles } from "../../scripts/lib/git-delta.mts";
-import { computeSizeBudget, countCommentChangedLinesByFile, parseNumstatZ } from "../../scripts/loop/check-size-budget.mjs";
-import { evaluateCommentDiscipline } from "../../scripts/loop/check-comment-discipline.mjs";
-import { evaluateSpawnTimeout } from "../../scripts/loop/check-spawn-timeout.mjs";
-import { detectMergeBaseChangedFiles, detectWorkingTreeChangedFiles } from "../../scripts/loop/detect-change-scope.mjs";
-import { parseNameStatus } from "../../scripts/loop/check-adr-tripwire.mjs";
+import { computeSizeBudget, countCommentChangedLinesByFile, parseNumstatZ } from "../../scripts/loop/check-size-budget.mts";
+import { evaluateCommentDiscipline } from "../../scripts/loop/check-comment-discipline.mts";
+import { evaluateSpawnTimeout } from "../../scripts/loop/check-spawn-timeout.mts";
+import { detectMergeBaseChangedFiles, detectWorkingTreeChangedFiles } from "../../scripts/loop/detect-change-scope.mts";
+import { parseNameStatus } from "../../scripts/loop/check-adr-tripwire.mts";
 import { runGitFixture } from "../_helpers.mjs";
 
 // [label, path at head, path at base (rename or deletion), why the filtered diff excludes it]

@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterAll as after, test } from "bun:test";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { selectStudyPersonas } from "@dev-loops/core/loop/usability-report";
-import { parseUsabilityReportCliArgs, runCli, writeTesterBriefs, writeTesterReport } from "../../scripts/loop/usability-report.mjs";
+import { parseUsabilityReportCliArgs, runCli, writeTesterBriefs, writeTesterReport } from "../../scripts/loop/usability-report.mts";
 
 const dirs = [];
 after(() => dirs.forEach((dir) => rmSync(dir, { recursive: true, force: true })));

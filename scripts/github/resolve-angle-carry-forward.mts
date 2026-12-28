@@ -46,11 +46,11 @@ import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToke
 import { computeBaseMergeCarry } from "./classify-base-merge-carry.mts";
 import { readSpecAuthorityIdentity, stampOptionalSpecAuthority } from "../lib/spec-authority-stamp.mts";
 import { normalizeGate, normalizeHeadSha } from "./_gate-names.mts";
-import { assertTmpRootOutsideLinkedWorktree, resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mjs";
+import { assertTmpRootOutsideLinkedWorktree, resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mts";
 import { COPILOT_BODY_ANGLE } from "./_copilot-body-disposition.mts";
 import { SECOND_MODEL_ANGLE } from "./_second-model-review.mts";
 import { buildLogPath } from "./write-gate-findings-log.mts";
-import { evaluatePrSizeBudget } from "../loop/check-size-budget.mjs";
+import { evaluatePrSizeBudget } from "../loop/check-size-budget.mts";
 import { isQuarantinedHead, latestQuarantineMs, logWrittenMs } from "./_gate-quarantine-cutoff.mts";
 import { buildCarryForwardPlanPath, mapGateToConfigKey } from "./_gate-artifact-paths.mts";
 import {

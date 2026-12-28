@@ -10,17 +10,17 @@ import { makeGhMock as makeGhMockRaw, runIdFreeEnv, withLaneRunContext, runMain,
 // Gate-formatted fixture comments need a maintainer identity (ADR 0248).
 const makeGhMock = (entries, options) => makeGhMockRaw(trustGhEntries(entries), options);
 
-import { detectRecentHumanComments, isBehindBaseMergeState, isConflictingMergeState, parseHandoffCliArgs, runBasePickupPreflight, runCli, runHandoff } from "../../scripts/loop/copilot-pr-handoff.mjs";
+import { detectRecentHumanComments, isBehindBaseMergeState, isConflictingMergeState, parseHandoffCliArgs, runBasePickupPreflight, runCli, runHandoff } from "../../scripts/loop/copilot-pr-handoff.mts";
 import { STATE } from "../../packages/core/src/loop/copilot-loop-state.mts";
 import { evaluateMergePreconditions } from "../../packages/core/src/loop/merge-approval.mts";
 import { evaluatePrGateCoordination, PR_CHECKPOINT_ACTION } from "../../packages/core/src/loop/pr-gate-coordination.mts";
-import { formatPrSummary } from "../../scripts/loop/info.mjs";
+import { formatPrSummary } from "../../scripts/loop/info.mts";
 import { renderCarriedHeadsBody } from "../../scripts/github/_carried-verdict.mts";
-import { claimRunnerOwnership, loadRunnerCoordinationState, recordExitSignalForRunner } from "../../scripts/loop/_pr-runner-coordination.mjs";
-import { STALE_RUNNER_DEFAULT_MAX_AGE_MS } from "../../scripts/loop/_stale-runner-detection.mjs";
+import { claimRunnerOwnership, loadRunnerCoordinationState, recordExitSignalForRunner } from "../../scripts/loop/_pr-runner-coordination.mts";
+import { STALE_RUNNER_DEFAULT_MAX_AGE_MS } from "../../scripts/loop/_stale-runner-detection.mts";
 import { EXTERNAL_HEALTHY_WAIT_TIMEOUT_POLICY } from "../../packages/core/src/loop/timeout-policy.mts";
 
-const scriptPath = path.resolve("scripts/loop/copilot-pr-handoff.mjs");
+const scriptPath = path.resolve("scripts/loop/copilot-pr-handoff.mts");
 
 // No-op `git` stub used ONLY while the in-process runHandoff executes, so the
 // coordination git-common-dir read (execFileSync, which bypasses the injected

@@ -7,7 +7,7 @@ import { runNode as runNodeHelper, useGhBridge } from "../_helpers.mjs";
 import { githubPreloadEnv } from "../_github-fake-preload.mjs";
 
 import { exitCodeForWaitResult, parseWaitPrChecksCliArgs, runCli } from "../../scripts/github/wait-pr-checks.mts";
-import { ensureAsyncRunnerOwnership, handoffRunnerOwnership, loadRunnerCoordinationState } from "../../scripts/loop/_pr-runner-coordination.mjs";
+import { ensureAsyncRunnerOwnership, handoffRunnerOwnership, loadRunnerCoordinationState } from "../../scripts/loop/_pr-runner-coordination.mts";
 
 const scriptPath = path.resolve("scripts/github/wait-pr-checks.mts");
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);

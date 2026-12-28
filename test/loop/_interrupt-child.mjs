@@ -9,7 +9,7 @@ import { retireStaleRound } from "../../scripts/github/_stale-round-retirement.m
 import { buildGateContextPath, buildGateFaninLedgerPath, buildGateReviewsDir, repoSlugFor } from "../../scripts/github/_gate-artifact-paths.mts";
 
 const [unit, root] = process.argv.slice(2);
-const consolidateScript = new URL("../../scripts/loop/consolidate-fanin.mjs", import.meta.url).pathname;
+const consolidateScript = new URL("../../scripts/loop/consolidate-fanin.mts", import.meta.url).pathname;
 // The production paths of one draft_gate round: gate context, per-angle findings directory and fan-in ledger.
 const FIXER_HEAD = process.env.GATE_HEAD; // the PR head the gh stub reports, defined in interrupt-recovery.test.mjs
 // The reviewer sentinel is keyed by the checkout's real head (verify-fresh-review-context.mjs), so the round's

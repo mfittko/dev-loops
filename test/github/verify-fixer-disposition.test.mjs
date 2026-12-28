@@ -21,10 +21,10 @@ import {
 import { writeFixerDelivery } from "../_fixer-delivery.mjs";
 import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
 import { DELIVERY_WAIT_SECONDS, fixerReportPath, pullReceiptPath, pullWorkOrder, templateReceiptPath, verifyPulledResult, workOrderDigest } from "../../scripts/github/_work-order-protocol.mts";
-import { emitFixerWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mjs";
-import { gitEnvNoDirOverrides as gitEnvNoDirOverridesBase } from "../../scripts/loop/_repo-root-resolver.mjs";
-import { operatorFocusDigestEntry } from "../../scripts/loop/_operator-focus.mjs";
-import { resolveFixerDispositionInput } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
+import { emitFixerWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mts";
+import { gitEnvNoDirOverrides as gitEnvNoDirOverridesBase } from "../../scripts/loop/_repo-root-resolver.mts";
+import { operatorFocusDigestEntry } from "../../scripts/loop/_operator-focus.mts";
+import { resolveFixerDispositionInput } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
 import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mts";
 import { readGateContext } from "../../scripts/github/_gate-context-reader.mts";
 import { main as writeGateContextMain } from "../../scripts/github/write-gate-context.mts";

@@ -7,7 +7,7 @@ import { test } from "bun:test";
 
 import { buildFanoutEnforcement, buildPreMergeGateCheck } from "../../scripts/github/detect-checkpoint-evidence.mts";
 import { buildLogPath, writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
-import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveMainWorktreeRoot } from "../../scripts/loop/_repo-root-resolver.mjs";
+import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveMainWorktreeRoot } from "../../scripts/loop/_repo-root-resolver.mts";
 import { initGitFixture, seedFaninProvenance } from "../_helpers.mjs";
 
 // gate findings-log ledgers must land under the MAIN checkout's tmp/,

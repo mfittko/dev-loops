@@ -10,7 +10,7 @@ import { detectClosingKeyword, extractClosingIssueNumber } from "@dev-loops/core
 import { buildCreatePrArgs, main as createPrMain, resolveBaseDefault } from "../../scripts/github/create-pr.mts";
 import { hasSpikePrMarker } from "../../scripts/github/_spike-pr-marker.mts";
 import { renderPrChecklistSections } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { writePrePrReviewRecord } from "../../scripts/loop/_pre-pr-review-record.mjs";
+import { writePrePrReviewRecord } from "../../scripts/loop/_pre-pr-review-record.mts";
 
 // Fixtures opt in to the changelog rule (`changelog.required: true`); the default-off cases use `initBareFixtureRepo`.
 const CHANGELOG_OPT_IN = "changelog:\n  required: true\n";

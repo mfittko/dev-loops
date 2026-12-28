@@ -8,8 +8,8 @@ import { useGhBridge } from "../_helpers.mjs";
 import { parseJudgeOutput, parseRunCosts } from "@dev-loops/core/loop/usability-judge";
 import { resolveUsabilityRuleCatalog } from "@dev-loops/core/loop/usability-rule-catalog";
 import { validateSpikeExplorationSections } from "../../scripts/refine/validate-spike-file.mts";
-import { parseUsabilityJudgeCliArgs, writeJudgeBrief, writeJudgeOutput } from "../../scripts/loop/usability-judge.mjs";
-import { writeTesterBriefs, writeTesterReport } from "../../scripts/loop/usability-report.mjs";
+import { parseUsabilityJudgeCliArgs, writeJudgeBrief, writeJudgeOutput } from "../../scripts/loop/usability-judge.mts";
+import { writeTesterBriefs, writeTesterReport } from "../../scripts/loop/usability-report.mts";
 
 const dirs = [];
 after(() => dirs.forEach((dir) => rmSync(dir, { recursive: true, force: true })));

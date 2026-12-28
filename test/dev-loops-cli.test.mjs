@@ -13,7 +13,7 @@ import { SUBCOMMAND_ROUTES } from "../scripts/lib/command-routes.mts";
 import { compareSemver, fetchLatestPublishedVersion, isPlausibleDistTagVersion } from "../scripts/lib/semver.mts";
 import { EventEmitter } from "node:events";
 import { SETUP_GUIDANCE } from "../lib/dev-loops-core.mts";
-import { gitEnvNoDirOverrides } from "../scripts/loop/_repo-root-resolver.mjs";
+import { gitEnvNoDirOverrides } from "../scripts/loop/_repo-root-resolver.mts";
 import { runGitFixture, writeGhStub } from "./_helpers.mjs";
 import { githubPreloadEnv } from "./_github-fake-preload.mjs";
 

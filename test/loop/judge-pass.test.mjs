@@ -13,23 +13,23 @@ import {
   runJudgePass,
   questionsForHandback,
   validateCliArgs,
-} from "../../scripts/loop/judge-pass.mjs";
+} from "../../scripts/loop/judge-pass.mts";
 import { trustCommentFixtures, useGhBridge } from "../_helpers.mjs";
 import { buildDeferredFindingsComment, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
 import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
-import { hasReopenLine, rejectClosingRefRemoval, sliceLinkageIssues } from "../../scripts/loop/_slice-linkage.mjs";
+import { hasReopenLine, rejectClosingRefRemoval, sliceLinkageIssues } from "../../scripts/loop/_slice-linkage.mts";
 import { resolveDraftRoundCap } from "../../scripts/github/write-gate-context.mts";
 import { dedupeActListByCluster } from "@dev-loops/core/loop/finding-cluster";
 import { shellQuote } from "../../scripts/_cli-primitives.mts";
-import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mjs";
+import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mts";
 import { executionIndexPath, pullWorkOrder, templateReceiptPath } from "../../scripts/github/_work-order-protocol.mts";
-import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mjs";
+import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mts";
 import { copilotBodyJudgePath, withPinnedCopilotBodyCluster } from "../../scripts/github/_copilot-body-disposition.mts";
 import { createHash } from "node:crypto";
 import { writeJson } from "@dev-loops/core/loop/phase-files";
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
-import { consolidateGateFanin } from "../../scripts/loop/consolidate-fanin.mjs";
+import { consolidateGateFanin } from "../../scripts/loop/consolidate-fanin.mts";
 import { buildGateReviewsDir } from "../../scripts/github/_gate-artifact-paths.mts";
 import { dispatchPromptLayoutRecordPath } from "../../scripts/github/record-dispatch-prompt-layout.mts";
 import { pullReceiptPath } from "../../scripts/github/_work-order-protocol.mts";
@@ -266,7 +266,7 @@ test("validateCliArgs fails closed on bad gate / head-sha / missing required", (
 });
 
 test("judge-pass.mjs --help prints usage and exits 0 without the required arguments", () => {
-  const stdout = execFileSync(process.execPath, [path.resolve("scripts/loop/judge-pass.mjs"), "--help"], { encoding: "utf8" });
+  const stdout = execFileSync(process.execPath, [path.resolve("scripts/loop/judge-pass.mts"), "--help"], { encoding: "utf8" });
   assert.match(stdout, /^Usage: judge-pass\.mjs/);
   assert.match(stdout, /no decidable open act\s+cluster remains, the pass FAILS CLOSED/);
   assert.equal(parseJudgePassCliArgs(["-h"]).help, true);
@@ -2142,10 +2142,10 @@ test("judge-pass J5: a plan that does not reproduce across two code trees names 
     assert.deepEqual(parsed.args, argv);
     {
       const err = await runPass({ args: parsed.args, judgePlan: "./forged-plan.json" }).then(() => assert.fail("expected a refusal"), (e) => e);
-      for (const part of [emitter, "dev-loops 9.9.9", TOOLCHAIN_ROOT, `dev-loops ${pullerVersion}`, `node ${shellQuote(path.join(emitter, "scripts/loop/judge-pass.mjs"))} ${argv.map(shellQuote).join(" ")}`]) assert.ok(err.message.includes(part), part);
+      for (const part of [emitter, "dev-loops 9.9.9", TOOLCHAIN_ROOT, `dev-loops ${pullerVersion}`, `node ${shellQuote(path.join(emitter, "scripts/loop/judge-pass.mts"))} ${argv.map(shellQuote).join(" ")}`]) assert.ok(err.message.includes(part), part);
       assert.doesNotMatch(err.message, /<the same arguments>/);
       await mkdir(path.join(emitter, "scripts/loop"), { recursive: true });
-      await writeFile(path.join(emitter, "scripts/loop/judge-pass.mjs"), "console.log(JSON.stringify({ cwd: process.cwd(), args: process.argv.slice(2) }));\n");
+      await writeFile(path.join(emitter, "scripts/loop/judge-pass.mts"), "console.log(JSON.stringify({ cwd: process.cwd(), args: process.argv.slice(2) }));\n");
       const out = JSON.parse(execFileSync("sh", ["-c", err.message.match(/`(node [^`]+)`/)[1]], { cwd: root, encoding: "utf8" }));
       assert.deepEqual({ ...out, cwd: await realpath(out.cwd) }, { cwd: await realpath(root), args: argv });
       assert.match(err.message, /does not reproduce the work order/);

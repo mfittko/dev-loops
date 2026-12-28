@@ -11,7 +11,7 @@ import { computeBaseMergeCarry } from "../../scripts/github/classify-base-merge-
 import { readyForReview } from "../../scripts/github/ready-for-review.mts";
 import { restoreReady } from "../../scripts/github/restore-ready.mts";
 import { renderGateReviewCommentBody, summarizeExistingComment } from "../../scripts/github/upsert-checkpoint-verdict.mts";
-import { prePrReadyGate } from "../../scripts/loop/pre-pr-ready-gate.mjs";
+import { prePrReadyGate } from "../../scripts/loop/pre-pr-ready-gate.mts";
 
 const ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", GIT_DIR: undefined, GIT_WORK_TREE: undefined };
 const REPO = "owner/repo";

@@ -4,8 +4,8 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileS
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { openUsabilityTester, profileDirFor } from "../../scripts/loop/usability-driver.mjs";
-import { defaultRunAxe, launchWebkit } from "../../scripts/loop/ui-review-capture.mjs";
+import { openUsabilityTester, profileDirFor } from "../../scripts/loop/usability-driver.mts";
+import { defaultRunAxe, launchWebkit } from "../../scripts/loop/ui-review-capture.mts";
 
 const tempRoots = [];
 after(() => { for (const dir of tempRoots) rmSync(dir, { recursive: true, force: true }); });

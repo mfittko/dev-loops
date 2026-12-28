@@ -1,6 +1,6 @@
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
-import { resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mjs";
+import { resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mts";
 import { buildLogPath } from "./_gate-artifact-paths.mts";
 import { OUT_OF_BAND_WRITE, readSealed } from "./_gate-artifact-seal.mts";
 import { isBaseMergeRound, isInRoundRewrite, readClosedPriorRoundLogs, readRoundBase } from "./_gate-rounds.mts";

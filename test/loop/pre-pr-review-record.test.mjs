@@ -4,8 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { validatePrePrReview, writePrePrReviewRecord } from "../../scripts/loop/_pre-pr-review-record.mjs";
-import { runCli } from "../../scripts/loop/record-pre-pr-review.mjs";
+import { validatePrePrReview, writePrePrReviewRecord } from "../../scripts/loop/_pre-pr-review-record.mts";
+import { runCli } from "../../scripts/loop/record-pre-pr-review.mts";
 import { main as createPr } from "../../scripts/github/create-pr.mts";
 import { compileClassifyRules } from "@dev-loops/core/analysis/diff-analyzer";
 import { runGitFixture, runNode } from "../_helpers.mjs";

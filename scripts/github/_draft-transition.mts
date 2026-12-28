@@ -17,7 +17,7 @@
 // of working around it with retries or a load timeout.
 import { convertPullRequestToDraft, markPullRequestReady } from "@dev-loops/core/github/pr-writes";
 import { runChild as defaultRunChild } from "../_cli-primitives.mts";
-import { deletePrGateCoordinationSnapshot } from "../loop/detect-pr-gate-coordination-state.mjs";
+import { deletePrGateCoordinationSnapshot } from "../loop/detect-pr-gate-coordination-state.mts";
 export async function convertPrToDraft({ repo, pr }, { env, ghCommand, runChild = defaultRunChild, repoRoot, coordinationSnapshotRoot }) {
   const result = await convertPullRequestToDraft({ repo, pr }, { env, ghCommand, runChild });
   if (!result.alreadyDraft) {

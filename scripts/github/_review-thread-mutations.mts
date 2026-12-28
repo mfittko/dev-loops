@@ -3,7 +3,7 @@ import { postReply, resolveThread } from "@dev-loops/core/github/pr-writes";
 import { fetchPrHeadRefOid } from "../lib/head-sha.mts";
 import { isCopilotLogin, parseReviewThreads, sanitizeCopilotSummonTokens } from "../_core-helpers.mts";
 import { fetchGithubReviewThreadsPayload } from "./capture-review-threads.mts";
-import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mjs";
+import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mts";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 export const MIN_DISMISSAL_REASON_LENGTH = 30;
 export function hasCommitShaReference(text) {

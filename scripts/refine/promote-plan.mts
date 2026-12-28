@@ -8,7 +8,7 @@ import { parseArgs } from "node:util";
 import { buildParseError, formatCliError } from "../_core-helpers.mts";
 import { requireTokenValue, runChild } from "../_cli-primitives.mts";
 import { validatePlanFile } from "./validate-plan-file.mts";
-import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mjs";
+import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mts";
 import { emit, extractSection, isDirectCliRun } from "./_refine-helpers.mts";
 import { PLAN_FILE_REFINEMENT_SECTIONS } from "@dev-loops/core/loop/plan-file-intake-contract";
 import { SIZE_ESTIMATE_HEADING } from "@dev-loops/core/loop/plan-file-refine-contract";

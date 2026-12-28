@@ -13,8 +13,8 @@ import { fetchSpecChangeFacts, interpretRefinementGrillState, GRILL_STATE } from
 import { buildGrillFactsSnapshot } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { LOGICAL_COLUMN, loadBoardConfig, loadStateColumnMap, syncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
 import { enqueueBoardItem } from "./create-pr.mts";
-import { resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
-import { repoLinkedDocResolver } from "../loop/detect-issue-refinement-artifact.mjs";
+import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
+import { repoLinkedDocResolver } from "../loop/detect-issue-refinement-artifact.mts";
 import {
   JQ_OUTPUT_PARSE_OPTIONS,
   JQ_OUTPUT_ERROR_ENVELOPE,

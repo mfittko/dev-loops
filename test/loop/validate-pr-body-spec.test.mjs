@@ -8,7 +8,7 @@ import {
   parseValidatePrBodySpecCliArgs,
   validatePrBodySpecFromOptions,
   runCli,
-} from "../../scripts/loop/validate-pr-body-spec.mjs";
+} from "../../scripts/loop/validate-pr-body-spec.mts";
 import { captureStream, withTempDir } from "../_helpers.mjs";
 
 const COMPLETE_BODY = `Closes #123

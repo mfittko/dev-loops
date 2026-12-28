@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { shellQuote } from "./_cli-primitives.mts";
 import { isDirectCliRun } from "./lib/direct-run.mts";
-import { gitEnvNoDirOverrides } from "./loop/_repo-root-resolver.mjs";
+import { gitEnvNoDirOverrides } from "./loop/_repo-root-resolver.mts";
 
 const EXCEPTIONS_FILE = "scripts/rename-to-ts-exceptions.json";
 const USAGE = `Usage: rename-to-ts.mjs <folder>... [--root <repo>]

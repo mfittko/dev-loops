@@ -2,8 +2,8 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { OPERATOR_QUESTION_SCOPES, validateCoordinatorHandback } from "../../scripts/loop/_coordinator-handback.mjs";
-import { runCli } from "../../scripts/loop/validate-coordinator-handback.mjs";
+import { OPERATOR_QUESTION_SCOPES, validateCoordinatorHandback } from "../../scripts/loop/_coordinator-handback.mts";
+import { runCli } from "../../scripts/loop/validate-coordinator-handback.mts";
 import { assert, test } from "../imported-assets-helpers.mjs";
 
 const sink = () => ({ text: "", write(chunk) { this.text += String(chunk); return true; } });

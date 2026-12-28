@@ -9,7 +9,7 @@ import { guardCommentBodyNoIssuePrIds } from "../../packages/core/src/github/com
 import { wrapOperatorOwnedPhrases, findOperatorOwnedLineRefusal } from "../../packages/core/src/github/operator-owned-lines.mts";
 import { parseCopilotBodyDispositionMarker } from "../../packages/core/src/github/copilot-body-disposition-marker.mts";
 import { verifyFreshHumanApproval } from "../../packages/core/src/loop/merge-approval.mts";
-import { extractWaiverLines } from "../../scripts/loop/adr-waiver-markers.mjs";
+import { extractWaiverLines } from "../../scripts/loop/adr-waiver-markers.mts";
 import { resolveApprovalState } from "../../scripts/release/verify-release-approval.mts";
 import { renderFindingLine, renderInlineCommentBody, buildDeferredFindingsComment } from "../../scripts/github/_gate-finding-surface.mts";
 import { escapeProse, sanitizeInline, parseFindings, renderBoundedFindingsCommentBody } from "../../scripts/github/post-gate-findings.mts";

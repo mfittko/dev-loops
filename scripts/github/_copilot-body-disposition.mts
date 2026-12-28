@@ -37,7 +37,7 @@ import { isCommitContainedByHead } from "./_commit-containment.mts";
 import { VALID_SEVERITIES, normalizeSeverity } from "@dev-loops/core/loop/gate-fanin";
 import { buildLogPath, repoSlugFor } from "./_gate-artifact-paths.mts";
 import { SECOND_MODEL_ANGLE } from "./_second-model-review.mts";
-import { resolveLedgerCheckouts } from "../loop/_repo-root-resolver.mjs";
+import { resolveLedgerCheckouts } from "../loop/_repo-root-resolver.mts";
 
 // Synthetic angle name of the judge finding built from a Copilot review body (not a gate angle).
 export const COPILOT_BODY_ANGLE = "copilot-body";

@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { waitForUnits } from "../../scripts/loop/wait-for-gate-units.mjs";
+import { waitForUnits } from "../../scripts/loop/wait-for-gate-units.mts";
 import { prBodySha256, readCompletedAnglesForHead, readGateContext, readReleasedBodyDigest, readReviewedBodySha256 } from "../../scripts/github/_gate-context-reader.mts";
 import { readClosedPriorRoundLogs } from "../../scripts/github/_gate-rounds.mts";
 

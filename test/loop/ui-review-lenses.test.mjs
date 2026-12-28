@@ -12,7 +12,7 @@ import {
   convergeUiReviewRouteFindings,
   lensFindingDedupeKey,
   validateUiReviewLensResults,
-} from '../../scripts/loop/ui-review-lenses.mjs';
+} from '../../scripts/loop/ui-review-lenses.mts';
 
 const AC = ['first acceptance criterion'];
 

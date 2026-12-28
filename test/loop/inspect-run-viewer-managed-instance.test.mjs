@@ -9,11 +9,11 @@ import {
   buildManagedServerInvocation,
   buildOpenBrowserInvocation,
   createInspectRunViewerLifecycleManager,
-} from '../../scripts/loop/inspect-run-viewer/managed-instance.mjs';
+} from '../../scripts/loop/inspect-run-viewer/managed-instance.mts';
 import {
   classifyInspectRunViewerCiChanges,
   runCli as runInspectRunViewerCiChangesCli,
-} from '../../scripts/loop/inspect-run-viewer-ci-changes.mjs';
+} from '../../scripts/loop/inspect-run-viewer-ci-changes.mts';
 
 // Every temp dir this suite creates is removed once the suite ends, pass or fail.
 const tempDirs = [];
@@ -34,7 +34,7 @@ test('managed viewer launches with the Node product runtime even when its caller
     {
       command: node,
       args: [
-        path.resolve('scripts/loop/inspect-run-viewer.mjs'),
+        path.resolve('scripts/loop/inspect-run-viewer.mts'),
         '--host',
         '127.0.0.1',
         '--port',

@@ -32,7 +32,7 @@ import {
 } from "./_gate-finding-surface.mts";
 import { assertReplyTargetFromSnapshot, replyAndMaybeResolve, validateReplyTarget } from "./_review-thread-mutations.mts";
 import { resolveThread } from "@dev-loops/core/github/pr-writes";
-import { resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mjs";
+import { resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mts";
 import { loadDevLoopConfig, resolveGateConfig, resolveTrackerProvider } from "@dev-loops/core/config";
 import { GATE_CONFIG_KEY, isOpenActItem, provenanceConsistencyError, resolveFindingFile } from "@dev-loops/core/loop/gate-fanin";
 import { neutralizeBareIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
@@ -40,7 +40,7 @@ import { isDeltaBodyItem, isLowOnlyActItem } from "@dev-loops/core/loop/fixer-di
 import { parseGateReviewCommentBody } from "@dev-loops/core/github/copilot-helpers";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
 import { loadDraftFixDelivery } from "./verify-fixer-disposition.mts";
-import { closedFingerprints, readOperatorFocusFile } from "../loop/_operator-focus.mjs";
+import { closedFingerprints, readOperatorFocusFile } from "../loop/_operator-focus.mts";
 import { checkboxNeutralSha256, prBodySha256, readGateContext, readReleasedBodyDigest, readReviewedBodySha256 } from "./_gate-context-reader.mts";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";

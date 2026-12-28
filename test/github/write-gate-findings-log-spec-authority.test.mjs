@@ -207,7 +207,7 @@ test("an evidence-only valid_compliant sibling decision leaves zero open act ite
 });
 
 test("check-judge-decision and the ledger writer agree on matcher rejectedForms", async () => {
-  const { main } = await import("../../scripts/loop/check-judge-decision.mjs");
+  const { main } = await import("../../scripts/loop/check-judge-decision.mts");
   const matcher = (rejectedForms) => ({
     ...VERDICT,
     decisions: [

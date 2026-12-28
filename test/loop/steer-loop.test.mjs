@@ -14,16 +14,16 @@ import {
   runPromote,
   runSubmit,
   runStatus,
-} from "../../scripts/loop/steer-loop.mjs";
-import { defaultStateFilePathForTarget } from "../../scripts/loop/_steering-state-file.mjs";
+} from "../../scripts/loop/steer-loop.mts";
+import { defaultStateFilePathForTarget } from "../../scripts/loop/_steering-state-file.mts";
 
 import { STEERING_KIND, STEERING_RESULT } from "../../packages/core/src/loop/steering.mts";
 import { STATE } from "../../packages/core/src/loop/copilot-loop-state.mts";
 import { shellQuote } from "../../scripts/_cli-primitives.mts";
 
-const scriptPath = path.resolve("scripts/loop/steer-loop.mjs");
+const scriptPath = path.resolve("scripts/loop/steer-loop.mts");
 const statusCommand = `node ${shellQuote(scriptPath)} status`;
-const inspectCommand = `node ${shellQuote(path.resolve("scripts/loop/inspect-run.mjs"))}`;
+const inspectCommand = `node ${shellQuote(path.resolve("scripts/loop/inspect-run.mts"))}`;
 
 // ---------------------------------------------------------------------------
 // Helpers

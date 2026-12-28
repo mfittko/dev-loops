@@ -22,12 +22,12 @@ import { listPriorFindingsLogHeads, readClosedPriorRoundLogs } from "./_gate-rou
 import { classifyFile } from "@dev-loops/core/analysis/diff-analyzer";
 import { isQuarantinedHead, latestQuarantineMs } from "./_gate-quarantine-cutoff.mts";
 import { retireStaleRound } from "./_stale-round-retirement.mts";
-import { resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mjs";
+import { resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mts";
 import { composeAndRecordReviewerPrompt } from "./compose-reviewer-prompt.mts";
 import { loadDevLoopConfigStrict, resolveClassifyRules, resolveGateConfig, resolveFanoutEffectiveConcurrency, resolveFanoutSequential, resolveGateAngleContract, resolveReviewerRole } from "@dev-loops/core/config";
 import { PROHIBITED_REVIEWER_OPERATIONS, REVIEWER_UNIT_BUDGET, REVIEWER_UNIT_MAX_ANGLES, computeReviewerUnitBudget, resolveReviewerUnitBound } from "@dev-loops/core/loop/reviewer-unit-bound";
-import { preFanoutCiObservation } from "../loop/_coordinator-handback.mjs";
-import { OperatorFocusRefusal, operatorFocusDigestEntry, readOperatorFocusFile, renderOperatorFocusSection } from "../loop/_operator-focus.mjs";
+import { preFanoutCiObservation } from "../loop/_coordinator-handback.mts";
+import { OperatorFocusRefusal, operatorFocusDigestEntry, readOperatorFocusFile, renderOperatorFocusSection } from "../loop/_operator-focus.mts";
 import { configuredFanoutGroupNames, dispatchUnitScope, expandDispatchUnits, normalizeUnitAngles, sanitizeScopeSegment } from "./_dispatch-units.mts";
 
 const USAGE = `Usage: emit-fanout-dispatch.mjs --repo <owner/name> --pr <number> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha> [--pending [--retry-pending] [--retry-crashed <unit>]...] [--operator-focus-file <path>] [--ci-file <path>] [--tmp-root <path>] [--help]

@@ -16,8 +16,8 @@ import {
   DEFAULT_POLL_INTERVAL_MS,
   COPILOT_REVIEW_WAIT_TIMEOUT_MS,
 } from "@dev-loops/core/loop/policy-constants";
-import { ensureAsyncRunnerOwnership } from "../loop/_pr-runner-coordination.mjs";
-import { resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
+import { ensureAsyncRunnerOwnership } from "../loop/_pr-runner-coordination.mts";
+import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { hasUnfinishedActionsSuite, observeHeadCiSignals } from "./observe-head-ci.mts";
 import { rerunCommand } from "./rerun-failed-ci.mts";
 import { waitWithHeartbeat } from "./_watch-heartbeat.mts";

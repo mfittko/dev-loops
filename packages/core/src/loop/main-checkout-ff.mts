@@ -239,7 +239,7 @@ export function buildWorktreeCleanupCommand(mainCheckout, prNumber) {
     return "";
   }
   const quotedMain = shellQuotePath(mainCheckout);
-  const script = shellQuotePath(path.join(mainCheckout, "scripts", "loop", "cleanup-worktree.mjs"));
+  const script = shellQuotePath(path.join(mainCheckout, "scripts", "loop", "cleanup-worktree.mts"));
   // Guard the script's existence (consumer no-op) and keep the whole thing
   // non-fatal with `|| true` — removal must never break a merge-completion flow.
   return `if [ -f ${script} ]; then node ${script} --repo-root ${quotedMain} --pr "${pr}"; fi || true`;
@@ -273,7 +273,7 @@ export const POST_MERGE_ACTIONS_TIMEOUT_MS = 900_000;
  */
 export function buildPostMergeActionsCommand(mainCheckout, prNumber) {
   const quotedMain = shellQuotePath(mainCheckout);
-  const script = shellQuotePath(path.join(mainCheckout, "scripts", "loop", "run-post-merge-actions.mjs"));
+  const script = shellQuotePath(path.join(mainCheckout, "scripts", "loop", "run-post-merge-actions.mts"));
   const pr = String(prNumber ?? "").trim();
   const prArg = /^[0-9]+$/u.test(pr) ? ` --pr "${pr}"` : "";
   return `if [ -f ${script} ]; then node ${script} --repo-root ${quotedMain}${prArg}; fi || true`;

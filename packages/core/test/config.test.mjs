@@ -3638,7 +3638,7 @@ describe("shipped defaults docs and deep angle wiring", () => {
 test("print-gates uses resolveGateAngles (not raw gateConfig.angles)", async () => {
   const { readFile } = await import("node:fs/promises");
   const source = await readFile(
-    new URL("../../../scripts/loop/print-gates.mjs", import.meta.url),
+    new URL("../../../scripts/loop/print-gates.mts", import.meta.url),
     "utf8"
   );
   // Must import resolveGateAngles
@@ -3652,7 +3652,7 @@ test("print-gates uses resolveGateAngles (not raw gateConfig.angles)", async () 
 test("existing wired scripts: outer-loop uses resolveAutonomyStopAt", async () => {
   const { readFile } = await import("node:fs/promises");
   const source = await readFile(
-    new URL("../../../scripts/loop/outer-loop.mjs", import.meta.url),
+    new URL("../../../scripts/loop/outer-loop.mts", import.meta.url),
     "utf8"
   );
   assert.match(source, /resolveAutonomyStopAt/);
@@ -4881,7 +4881,7 @@ test("resolveGateAngleScope: scope is looked up on the NAMED gate only, unlike f
 
 test("isEligibleForLightMode: files and lines against the threshold", async () => {
   const { isEligibleForLightMode } = await import(
-    "../../../scripts/loop/detect-change-scope.mjs"
+    "../../../scripts/loop/detect-change-scope.mts"
   );
   const rows = [
     ["eligible: 2 files, 50 lines", 2, 50, 3, 200, true],
@@ -4958,7 +4958,7 @@ describe("gates.contextExpansion", () => {
 });
 
 test("parseGitNumstat skips excluded paths, counts binaries as 0 lines, and fails closed on renames", async () => {
-  const { parseGitNumstat } = await import("../../../scripts/loop/detect-change-scope.mjs");
+  const { parseGitNumstat } = await import("../../../scripts/loop/detect-change-scope.mts");
   assert.deepEqual(parseGitNumstat(""), { filesChanged: 0, linesChanged: 0 });
   const out = [
     "3\t1\tsrc/a.mjs", "5\t0\tchanges/1-x.md", "-\t-\timg.png", "2\t0\t.claude/skills/s/SKILL.md",

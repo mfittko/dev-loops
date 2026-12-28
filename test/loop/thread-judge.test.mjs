@@ -7,8 +7,8 @@ import { test } from "bun:test";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import { validateResolutionMessage } from "../../scripts/github/_review-thread-mutations.mts";
 import { pullWorkOrder } from "../../scripts/github/_work-order-protocol.mts";
-import { emitThreadJudgeWorkOrder, main as emitMain } from "../../scripts/loop/emit-judge-work-order.mjs";
-import { applyThreadJudge, main as applyMain } from "../../scripts/loop/apply-thread-judge.mjs";
+import { emitThreadJudgeWorkOrder, main as emitMain } from "../../scripts/loop/emit-judge-work-order.mts";
+import { applyThreadJudge, main as applyMain } from "../../scripts/loop/apply-thread-judge.mts";
 import { withTempDir } from "../_helpers.mjs";
 import { seedJudgeSources, writeVerdictAfterPull } from "./_judge-delivery-fixture.mjs";
 

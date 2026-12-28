@@ -16,7 +16,7 @@ import { buildGrantQuestion, ASK_APPROVAL_KEY_RECOVERY } from "@dev-loops/core/g
 import { initGitFixture, makeGhMock, makeRoundGrantEnv, runGitFixture, trustGhEntries, useGhBridge } from "../_helpers.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import { buildPreApprovalVerificationPath } from "../../scripts/github/_gate-artifact-paths.mts";
-import { checkBaseFreshness } from "../../scripts/loop/pre-write-remote-freshness-guard.mjs";
+import { checkBaseFreshness } from "../../scripts/loop/pre-write-remote-freshness-guard.mts";
 
 import { assertWorktreeAtHead, captureDiffFromBase, reviewedWorktreeRoot } from "../../scripts/lib/git-delta.mts";
 import { buildGateBriefingEvidencePath, buildGateBriefingPrefixPath, buildGateBriefingScopePath, buildGateBriefingVolatilePath, buildGateContextPath, buildGateDiffPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateRequestPlanPath, buildGateReviewsDir, buildValidationResultsPath, mapGateToConfigKey } from "../../scripts/github/_gate-artifact-paths.mts";
@@ -55,7 +55,7 @@ import { actFingerprintSet, capRoundActList, countCapRounds, countCompletedRound
 import { buildSourceTemplate } from "../../scripts/github/_role-template.mts";
 import { parseChangedFiles } from "../../scripts/lib/git-delta.mts";
 import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mts";
-import { resolveBodyOnlyRetire, writePrGateCoordinationSnapshot } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
+import { resolveBodyOnlyRetire, writePrGateCoordinationSnapshot } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
 import { retireGateRound } from "../../scripts/github/retire-gate-round.mts";
 import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
 import { workOrderDigest } from "../../packages/core/src/loop/work-order-digest.mjs";

@@ -12,8 +12,8 @@ import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-l
 import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
 import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
-import { resolveGateArtifactTmpRoot } from "../../scripts/loop/_repo-root-resolver.mjs";
-import { judgePassCli } from "../../scripts/loop/judge-pass.mjs";
+import { resolveGateArtifactTmpRoot } from "../../scripts/loop/_repo-root-resolver.mts";
+import { judgePassCli } from "../../scripts/loop/judge-pass.mts";
 import { copilotBodyJudgePath } from "../../scripts/github/_copilot-body-disposition.mts";
 import { deliverJudge, seedJudgeSources, writeVerdictAfterPull } from "../loop/_judge-delivery-fixture.mjs";
 import { secondModelResultPath } from "../../scripts/github/_second-model-review.mts";

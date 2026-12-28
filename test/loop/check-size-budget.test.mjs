@@ -14,7 +14,7 @@ import {
   resolveFileTier,
   evaluatePrSizeBudget,
   runCli,
-} from "../../scripts/loop/check-size-budget.mjs";
+} from "../../scripts/loop/check-size-budget.mts";
 
 test("CLI and evaluator anchor stale main to origin/main without false size escalation", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "size-anchor-"));

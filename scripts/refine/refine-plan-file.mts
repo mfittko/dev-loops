@@ -12,7 +12,7 @@ import {
   PLAN_FILE_REFINE_STOP,
 } from "@dev-loops/core/loop/plan-file-refine-contract";
 import { PLAN_FILE_REFINEMENT_SECTIONS } from "@dev-loops/core/loop/plan-file-intake-contract";
-import { classifyDocsGrillFinding } from "../loop/docs-grill-contract.mjs";
+import { classifyDocsGrillFinding } from "../loop/docs-grill-contract.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:

@@ -11,12 +11,12 @@ import { copilotBodyJudgePath } from "../../scripts/github/_copilot-body-disposi
 import { buildGateContextPath, buildLogPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import { renderPrBodyRead } from "../../scripts/github/_gate-context-reader.mts";
 import { setCommentTrustConfig } from "../../packages/core/src/github/comment-trust.mts";
-import { emitJudgeWorkOrder, main, renderWorkOrder } from "../../scripts/loop/emit-judge-work-order.mjs";
+import { emitJudgeWorkOrder, main, renderWorkOrder } from "../../scripts/loop/emit-judge-work-order.mts";
 import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
 import { ensureTrustConfigCheckout, initGitFixture, withTempDir, writeGhStub } from "../_helpers.mjs";
-import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mjs";
+import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mts";
 import { bindEvidenceToPrBody, deliverJudge, seedJudgeSources, writeVerdictAfterPull } from "./_judge-delivery-fixture.mjs";
-import { waitForUnits } from "../../scripts/loop/wait-for-gate-units.mjs";
+import { waitForUnits } from "../../scripts/loop/wait-for-gate-units.mts";
 import { SPEC_AUTHORITY_OUTCOME_VALUES, SPEC_AUTHORITY_VERDICT_SCHEMA, computeSpecDigest, validateSpecAuthorityVerdict } from "../../packages/core/src/loop/spec-authority.mts";
 
 const HEAD = "d".repeat(40);
@@ -979,7 +979,7 @@ test("issue 3093 AC1: the work order names the checker command, the outputRef it
 });
 
 test("issue 3093 AC3: the rendered outputSchemas examples are valid verdicts for the checker", async () => {
-  const { main: check } = await import("../../scripts/loop/check-judge-decision.mjs");
+  const { main: check } = await import("../../scripts/loop/check-judge-decision.mts");
   await withDir(async (root) => {
     const plan = await emitJudgeWorkOrder(await seed(root));
     const { examples } = renderedJson(await readFile(plan.promptPath, "utf8")).outputSchemas["spec-authority-verdict.json"];

@@ -10,7 +10,7 @@ import { detectAcDodMatrix } from "@dev-loops/core/loop/issue-refinement-artifac
 import { renderCommitMsgGuardHook } from "../../packages/core/src/loop/commit-msg-guard.mts";
 import { commandName, isSourceModule, runGitFixture, runNode, withFiles } from "../_helpers.mjs";
 import { buildSourceTemplate } from "../../scripts/github/_role-template.mts";
-import { buildImplementationBrief } from "../../scripts/loop/implementation-brief.mjs";
+import { buildImplementationBrief } from "../../scripts/loop/implementation-brief.mts";
 
 const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
 const tempDirs = [];
@@ -698,10 +698,10 @@ async function importGraph(entry) {
 }
 
 test("the brief's import graph reaches no network module, so its offline claim is asserted", async () => {
-  const graph = await importGraph(path.join(repoRoot, "scripts", "loop", "implementation-brief.mjs"));
+  const graph = await importGraph(path.join(repoRoot, "scripts", "loop", "implementation-brief.mts"));
   assert.ok(graph.modules.length > 1, "the walk must follow relative imports");
   assert.ok(
-    graph.modules.includes(path.join(repoRoot, "scripts", "loop", "_repo-root-resolver.mjs")),
+    graph.modules.includes(path.join(repoRoot, "scripts", "loop", "_repo-root-resolver.mts")),
     "the walk must reach a transitive relative module",
   );
   // The brief imports @dev-loops/core subpaths, so an un-followed workspace
@@ -722,8 +722,8 @@ test("cli/index.mjs no longer routes the implementation-brief command", async ()
 });
 
 const BRIEF_MODULES = new Set([
-  path.join("scripts", "loop", "emit-worker-work-order.mjs"),
-  path.join("scripts", "loop", "implementation-brief.mjs"),
+  path.join("scripts", "loop", "emit-worker-work-order.mts"),
+  path.join("scripts", "loop", "implementation-brief.mts"),
 ].map(commandName));
 
 async function collectSurface(dir, accept, { recursive = false } = {}) {

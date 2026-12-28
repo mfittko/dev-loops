@@ -8,7 +8,7 @@ import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { assertIssuePromotable, assertWritableBody, editIssue as coreEditIssue } from "@dev-loops/core/github/issue-ops";
 import { detectGrillEmbedHeading } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { assertLabelsAllowed, loadLabelAllowlist } from "@dev-loops/core/config";
-import { resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
+import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { assertBodyWriteAllowed } from "./edit-pr.mts";
 import { parseArgs } from "node:util";
 import {

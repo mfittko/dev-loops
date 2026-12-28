@@ -1,7 +1,7 @@
 import { test, mock, spyOn } from "bun:test";
 import assert from "node:assert/strict";
 import { parseDecisionWatch } from "../../scripts/github/_signed-decision-handoff.mts";
-import { recordUnobservableRequest } from "../../scripts/loop/_unobservable-review-request-record.mjs";
+import { recordUnobservableRequest } from "../../scripts/loop/_unobservable-review-request-record.mts";
 import { fetchHeadDeclaredKeys } from "../../scripts/github/fetch-head-declared-keys.mts";
 import { boundedHeadKeysExec, mergePr, parseMergePrCliArgs, main, defaultReadMergeDiff, defaultIsAncestor, defaultComputePatchId, defaultFetchPrHead, buildDetectEvidenceArgv, defaultPostMergeComment } from "../../scripts/github/merge-pr.mjs";
 import * as askMergeApproval from "@dev-loops/core/github/ask-merge-approval";
@@ -19,7 +19,7 @@ import os from "node:os";
 import path from "node:path";
 import { chmodSync, readdirSync } from "node:fs";
 import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mts";
-import { parseResolveValidationArgs } from "../../scripts/loop/resolve-validation.mjs";
+import { parseResolveValidationArgs } from "../../scripts/loop/resolve-validation.mts";
 
 // The ask-approval directory is isolated and absent, so no host hook key makes every plain approve-merge comment need a record (MERGE-ASK-APPROVAL).
 const TEST_ENV = { GH_TOKEN: "t", DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: path.join(os.tmpdir(), `pr-no-approval-key-${process.pid}`) };
@@ -1668,7 +1668,7 @@ test("merge-pr default evidence probe shells the same detect-checkpoint-evidence
 // ---- retrospective_checkpoint precondition (#2488) ----
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { buildResolveDevLoopStartupResult, resolvePendingRetrospectives } from "../../scripts/loop/resolve-dev-loop-startup.mjs";
+import { buildResolveDevLoopStartupResult, resolvePendingRetrospectives } from "../../scripts/loop/resolve-dev-loop-startup.mts";
 import { initGitFixture, resolverTestEnv, runGitFixture } from "../_helpers.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

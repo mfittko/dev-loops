@@ -5,7 +5,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 import { decodeGitDiffPathToken } from "@dev-loops/core/analysis/diff-analyzer";
-import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mjs";
+import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mts";
 
 // ponytail: a DENYLIST, not an allowlist — the `git diff` call runs via
 // execFileSync's argv array (no shell), so `base` cannot inject shell syntax

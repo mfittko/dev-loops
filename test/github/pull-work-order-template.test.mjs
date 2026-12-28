@@ -8,7 +8,7 @@ import { test } from "bun:test";
 import { WORK_ORDER_ROLES, WorkOrderRefusal, materializationHash, pullReceiptPath, pullWorkOrder, registerWorkOrderRole, templateReceiptPath, verifyPullReceipt, verifyPulledResult, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mts";
 import { registerRoleTemplate, roleTemplateBuilder, unregisterRoleTemplate } from "../../scripts/github/_role-template.mts";
 import { main as pullMain } from "../../scripts/github/pull-work-order.mts";
-import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mjs";
+import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mts";
 import { withTempDir } from "../_helpers.mjs";
 
 const IDENTITY = "q1790000000000-abcdef12";

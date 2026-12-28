@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { detectMergeBaseChangedFiles } from "../../scripts/loop/detect-change-scope.mjs";
+import { detectMergeBaseChangedFiles } from "../../scripts/loop/detect-change-scope.mts";
 
 // #1174: the merge-base scope re-derivation used to accept a light inline verdict
 // at merge time. It MUST fail CLOSED — any missing input or git failure yields

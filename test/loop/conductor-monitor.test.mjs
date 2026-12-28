@@ -6,10 +6,10 @@ import path from "node:path";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { afterAll, test } from "bun:test";
 
-import { runConductorMonitor } from "../../scripts/loop/conductor-monitor.mjs";
+import { runConductorMonitor } from "../../scripts/loop/conductor-monitor.mts";
 import { makeGhMock, runNode as runNodeHelper, withTempDir, writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
 
-const scriptPath = path.resolve("scripts/loop/conductor-monitor.mjs");
+const scriptPath = path.resolve("scripts/loop/conductor-monitor.mts");
 const mixedThreadsFixturePath = path.resolve("packages/core/test/fixtures/github/review-threads/mixed-threads.json");
 
 // A runNode call without a cwd runs in an empty fixture repo (a .git entry, no .devloops),

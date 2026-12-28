@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, setDefaultTimeout, test } from "bun:test";
 import { setCommentTrustConfig } from "@dev-loops/core/github/comment-trust";
 import { summarizeGateReviewCommentMarkers } from "@dev-loops/core/github/copilot-helpers";
-import { renderOperatorFocusSection } from "../../scripts/loop/_operator-focus.mjs";
+import { renderOperatorFocusSection } from "../../scripts/loop/_operator-focus.mts";
 import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
 import { authenticateOriginalPlan, beginFixerEmission } from "../../scripts/github/_fixer-emission-evidence.mts";
 import { decideFixerWriteGuard } from "../../.claude/hooks/_hook-decisions.mjs";
@@ -25,21 +25,21 @@ const POLICY_HOOK_DENIAL_SPLIT = /a denied correction stops this actor immediate
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 import { computeContentDigest, computeSpecDigest, specCriterionIds } from "@dev-loops/core/loop/spec-authority";
 import { deliveredJudgePassCli } from "./_judge-delivery-fixture.mjs";
-import { assertFixerDispatchPayload, buildFixerDispatchPayload, defaultFetchVerdictMarkers, emitFixerWorkOrder, locateFixerUnit, missingCapLedgerRefusal, main as fixerMain, renderWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mjs";
+import { assertFixerDispatchPayload, buildFixerDispatchPayload, defaultFetchVerdictMarkers, emitFixerWorkOrder, locateFixerUnit, missingCapLedgerRefusal, main as fixerMain, renderWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mts";
 import { resolveCapRound } from "../../scripts/github/write-gate-context.mts";
 import { verifyFixerDisposition } from "../../scripts/github/verify-fixer-disposition.mts";
 import { main as pullMain } from "../../scripts/github/pull-work-order.mts";
 import { DEFAULT_MAX_ATTEMPTS } from "../../scripts/github/rerun-failed-ci.mts";
-import { resolveFixerDispositionInput } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
+import { resolveFixerDispositionInput } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
 import { addLocalOrigin, ensureOriginHead, initGitFixture, makeGhMock, runIdFreeEnv, runInProcess, useGhBridge, withTempDir, withoutClaudeCode } from "../_helpers.mjs";
 import { githubPreloadEnv, runGhStub } from "../_github-fake-preload.mjs";
-import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mjs";
+import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mts";
 
 // Cases build git fixtures and run hook processes, which can outlast the 5 s default under CI load.
 setDefaultTimeout(30000);
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
-const EMITTER = path.join(REPO_ROOT, "scripts/loop/emit-fixer-work-order.mjs");
+const EMITTER = path.join(REPO_ROOT, "scripts/loop/emit-fixer-work-order.mts");
 const HOOK = path.join(REPO_ROOT, ".claude/hooks/pre-tool-use-write-guard.mjs");
 const LAUNCHER = path.join(REPO_ROOT, ".claude/bin/dev-loops-run");
 const REPO = "o/r";

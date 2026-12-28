@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { afterAll as after, beforeAll as before, test } from "bun:test";
-import { evaluatePrSizeBudget as realEvaluatePrSizeBudget } from "../../scripts/loop/check-size-budget.mjs";
+import { evaluatePrSizeBudget as realEvaluatePrSizeBudget } from "../../scripts/loop/check-size-budget.mts";
 import { readyForReview } from "../../scripts/github/ready-for-review.mts";
 import { DEFAULT_TEST_PR_BODY, initGitFixture, initSizeBudgetFixtureRepo, repeatedLinesContent, makeGhMock as makeGhMockRaw, runGitFixture, runIdFreeEnv, runMain, runNode as runNodeHelper, trustCommentFixtures, trustGhEntries, useGhBridge, withTempDir, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 
@@ -31,16 +31,16 @@ import {
   summarizeCheckpointVerdictText,
 } from "../../scripts/github/_verdict-body.mts";
 import { formatCliError } from "../../scripts/lib/format-cli-error.mts";
-import { recordUnobservableRequest } from "../../scripts/loop/_unobservable-review-request-record.mjs";
-import { claimRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mjs";
-import { detectStaleRunner } from "../../scripts/loop/_stale-runner-detection.mjs";
+import { recordUnobservableRequest } from "../../scripts/loop/_unobservable-review-request-record.mts";
+import { claimRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mts";
+import { detectStaleRunner } from "../../scripts/loop/_stale-runner-detection.mts";
 import { writeRunContext } from "@dev-loops/core/loop/run-context";
 import { buildFanoutEnforcement, buildPreMergeGateCheck, deriveEvidenceState, detectCheckpointEvidence, EVIDENCE_STATE, evaluateInlineFanoutMode } from "../../scripts/github/detect-checkpoint-evidence.mts";
 import { buildLogPath, writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
 import { buildGateEmitPlanPath, buildGateFaninLedgerPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
 import { buildGateContextPath, buildValidationResultsPath } from "../../scripts/github/_gate-artifact-paths.mts";
-import { loadPrGateCoordinationContext, writePrGateCoordinationSnapshot } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
+import { loadPrGateCoordinationContext, writePrGateCoordinationSnapshot } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { evaluatePrGateCoordination, PR_CHECKPOINT_ACTION } from "@dev-loops/core/loop/pr-gate-coordination";
 import { renderFallbackGateReviewCommentBody } from "../../skills/dev-loop/scripts/post-gate-verdict-fallback.mjs";

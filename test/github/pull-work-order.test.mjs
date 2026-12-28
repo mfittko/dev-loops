@@ -9,14 +9,14 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { test } from "bun:test";
 import { DISPATCH_POINTER_MAX_BYTES, WORK_ORDER_ROLES, WorkOrderRefusal, buildDispatchPointer, codeTreeSkewNote, executionIndexPath, materializationHash, pullReceiptPath, pullWorkOrder, registerWorkOrderRole, templateReceiptPath, verifyPullReceipt, verifyPulledResult, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mts";
-import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mjs";
+import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mts";
 import { seedJudgeSources } from "../loop/_judge-delivery-fixture.mjs";
 import { ensureOriginHead, ensureTrustConfigCheckout, withTempDir, writeGhStub } from "../_helpers.mjs";
 import { findRetirementAfter, main as pullMain, pullDelegationTarget, shouldRetryFixerPullLocally } from "../../scripts/github/pull-work-order.mts";
 import { shellQuote } from "../../scripts/lib/checkout-delegation-refusal.mts";
 import { buildGateEmitPlanPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import { decideFixerWriteGuard } from "../../packages/core/src/claude/hook-decisions.mjs";
-import { TOOLCHAIN_ROOT, resolveGateArtifactTmpRoot, resolveMainWorktreeRoot } from "../../scripts/loop/_repo-root-resolver.mjs";
+import { TOOLCHAIN_ROOT, resolveGateArtifactTmpRoot, resolveMainWorktreeRoot } from "../../scripts/loop/_repo-root-resolver.mts";
 
 const SCRIPTS = path.resolve("scripts/github");
 const HEAD = "c".repeat(40);
@@ -652,7 +652,7 @@ test("historical judge pull delegates to the index-owning new renderer and its p
     const emit = async (root, extra = []) => {
       const sources = await seedJudgeSources(root, { headSha: HEAD, pr: 800000 + parseInt(randomBytes(3).toString("hex"), 16) });
       ensureOriginHead(checkout); // linked worktrees share the checkout's refs; a tmp-dir worktree is not healed on its own
-      const result = spawnSync("node", [path.join(root, "scripts/loop/emit-judge-work-order.mjs"), "--repo", sources.repo, "--pr", String(sources.pr), "--gate", sources.gate, "--head-sha", HEAD,
+      const result = spawnSync("node", [path.join(root, "scripts/loop/emit-judge-work-order.mts"), "--repo", sources.repo, "--pr", String(sources.pr), "--gate", sources.gate, "--head-sha", HEAD,
         "--findings-file", sources.findingsFile, "--spec-file", sources.specFile, "--identity-file", sources.identityFile, ...extra], { cwd: root, encoding: "utf8", env: (await writeGhStub(root, [{ stdout: JSON.stringify({ body: "Declared scope: fix the finding.\n" }) }], { repeatLastOnOverflow: true })).env });
       assert.equal(result.status, 0, result.stdout + result.stderr);
       return JSON.parse(await readFile(JSON.parse(result.stdout).planPath, "utf8"));
@@ -682,7 +682,7 @@ test("historical judge pull delegates to the index-owning new renderer and its p
       const evidence = plan.workOrder.requiredReads.find((read) => read.kind === "evidence");
       assert.ok((await readFile(evidence.path, "utf8")).includes(`worktree: ${current}\n`));
       const loaded = (await Promise.all((await readdir(coverage)).map(async (file) => JSON.parse(await readFile(path.join(coverage, file), "utf8")).result.map((entry) => entry.url)))).flat();
-      for (const file of [path.join(old, "scripts/github/pull-work-order.mts"), path.join(current, "scripts/github/pull-work-order.mts"), path.join(current, "scripts/loop/emit-judge-work-order.mjs")]) assert.ok(loaded.includes(pathToFileURL(file).href), file);
+      for (const file of [path.join(old, "scripts/github/pull-work-order.mts"), path.join(current, "scripts/github/pull-work-order.mts"), path.join(current, "scripts/loop/emit-judge-work-order.mts")]) assert.ok(loaded.includes(pathToFileURL(file).href), file);
       // The historical puller predates the template forms: the current puller serves the bound template pull.
       const templatePulled = spawnSync("node", [path.join(current, "scripts/github/pull-work-order.mts"), "--role", "judge", plan.executionIdentity], { cwd: current, encoding: "utf8" });
       assert.equal(templatePulled.status, 0, templatePulled.stdout + templatePulled.stderr);

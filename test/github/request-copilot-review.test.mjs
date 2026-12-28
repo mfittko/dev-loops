@@ -12,7 +12,7 @@ import { captureStream, makeGhMock as makeGhMockRaw, runNode as runNodeHelper, t
 const makeGhMock = (entries, options) => makeGhMockRaw(trustGhEntries(entries), options);
 import { checkForCopilotComments, isCopilotReviewObservableViaGraphql, parseRequestCliArgs, performCopilotReviewRequest, runCli } from "../../scripts/github/request-copilot-review.mts";
 import { formatCliError } from "../../scripts/_core-helpers.mts";
-import { writeSuppressionMarker } from "../../scripts/loop/_post-convergence-review-suppression.mjs";
+import { writeSuppressionMarker } from "../../scripts/loop/_post-convergence-review-suppression.mts";
 import { pullReceiptPath, templateReceiptPath, workOrderDigest } from "../../scripts/github/_work-order-protocol.mts";
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 

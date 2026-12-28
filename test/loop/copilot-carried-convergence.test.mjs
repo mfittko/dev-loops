@@ -18,9 +18,9 @@ const makeGhMock = (entries, options) => makeGhMockRaw(trustGhEntries(entries), 
 import { performCopilotReviewRequest } from "../../scripts/github/request-copilot-review.mts";
 import { resolveDraftGateAdjustedRoundCount } from "../../scripts/github/_gate-finding-surface.mts";
 import { mergePr } from "../../scripts/github/merge-pr.mjs";
-import { detectPrGateCoordinationState, loadPrGateCoordinationContext } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
-import { runHandoff } from "../../scripts/loop/copilot-pr-handoff.mjs";
-import { autoDetectSnapshot } from "../../scripts/loop/detect-copilot-loop-state.mjs";
+import { detectPrGateCoordinationState, loadPrGateCoordinationContext } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
+import { runHandoff } from "../../scripts/loop/copilot-pr-handoff.mts";
+import { autoDetectSnapshot } from "../../scripts/loop/detect-copilot-loop-state.mts";
 import { buildCoordinationEvaluatorInput } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import {
   isTrustedDispositionAuthor,
@@ -28,8 +28,8 @@ import {
   resolveCopilotBodyDisposition,
   resolveLatestCopilotReview,
 } from "../../scripts/github/_copilot-body-disposition.mts";
-import { fetchDeltaChangedFiles, hasCurrentHeadCopilotReview, isBelowCopilotRoundCap, resolveCarriedConvergence, resolvePostConvergenceReviewSuppressed } from "../../scripts/loop/_copilot-convergence-carry.mjs";
-import { writeSuppressionMarker } from "../../scripts/loop/_post-convergence-review-suppression.mjs";
+import { fetchDeltaChangedFiles, hasCurrentHeadCopilotReview, isBelowCopilotRoundCap, resolveCarriedConvergence, resolvePostConvergenceReviewSuppressed } from "../../scripts/loop/_copilot-convergence-carry.mts";
+import { writeSuppressionMarker } from "../../scripts/loop/_post-convergence-review-suppression.mts";
 import { summarizeCopilotReviews } from "@dev-loops/core/github/copilot-helpers";
 import { interpretLoopState } from "@dev-loops/core/loop/copilot-loop-state";
 import { evaluatePrGateCoordination, PR_CHECKPOINT_ACTION } from "@dev-loops/core/loop/pr-gate-coordination";

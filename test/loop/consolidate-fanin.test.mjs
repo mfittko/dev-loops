@@ -14,7 +14,7 @@ import {
   detectMisplacedFindingsDiagnostic,
   fitsRenderBudget,
   parseConsolidateFaninCliArgs,
-} from "../../scripts/loop/consolidate-fanin.mjs";
+} from "../../scripts/loop/consolidate-fanin.mts";
 import { execFileSync } from "node:child_process";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir } from "../../scripts/github/_gate-artifact-paths.mts";
@@ -596,7 +596,7 @@ test("consolidate-fanin CLI refuses an unsupported --jq filter with exit 2 befor
     const out = path.join(dir, "out", "findings.json");
     const ledgerOut = path.join(dir, "out", "ledger.json");
     const { code, stderr } = await runNode(
-      path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mjs"),
+      path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mts"),
       ["--findings-dir", dir, "--gate", "review", "--head-sha", VERIFIED_HEAD, "--repo", "owner/repo", "--pr", "45", "--tmp-root", path.join(dir, "tmp"), "--out", out, "--ledger-out", ledgerOut, "--jq", "{a:.b}"],
     );
     assert.equal(code, 2, stderr);
@@ -609,7 +609,7 @@ test("consolidate-fanin CLI refuses an unsupported --jq filter with exit 2 befor
 test("consolidate-fanin CLI: the verified_items_mismatch refusal prints its typed JSON on stderr and exits 1", async () => {
   await withLabelContext(["Open label"], mismatchFiles(), async ({ options }) => {
     const cliResult = await runNode(
-      path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mjs"),
+      path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mts"),
       ["--findings-dir", options.findingsDir, "--gate", options.gate, "--head-sha", options.headSha, "--repo", options.repo, "--pr", String(options.pr), "--tmp-root", options.tmpRoot, "--ledger-out", options.ledgerOut],
     );
     assert.equal(cliResult.code, 1);
@@ -838,7 +838,7 @@ test("consolidate-fanin CLI: one invocation with --out/--ledger-out/--jq writes 
         const outPath = path.join(cliOutDir, "findings.json");
         const ledgerPath = path.join(cliOutDir, "ledger.json");
         const cliResult = await runNode(
-          path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mjs"),
+          path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mts"),
           ["--findings-dir", dir, "--out", outPath, "--ledger-out", ledgerPath, "--jq", ".severityCounts"],
         );
         assert.equal(cliResult.code, 0, cliResult.stderr);
@@ -857,7 +857,7 @@ test("consolidate-fanin CLI: one invocation with --out/--ledger-out/--jq writes 
 // only under --help, which is unaffected.
 test("consolidate-fanin CLI: an argument error prints a short hint (not the full USAGE text), exit 1", async () => {
   const cliResult = await runNode(
-    path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mjs"),
+    path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mts"),
     [],
   );
   assert.equal(cliResult.code, 1);
@@ -872,7 +872,7 @@ test("consolidate-fanin CLI: an argument error prints a short hint (not the full
 
 test("consolidate-fanin CLI: --help still prints the full USAGE text on stdout, exit 0", async () => {
   const cliResult = await runNode(
-    path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mjs"),
+    path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mts"),
     ["--help"],
   );
   assert.equal(cliResult.code, 0);
@@ -1553,7 +1553,7 @@ test("consolidate-fanin CLI: --emit-plan without --gate/--head-sha preserves pre
         await writeFile(outPath, priorOut, "utf8");
         await writeFile(ledgerPath, priorLedger, "utf8");
         const cliResult = await runNode(
-          path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mjs"),
+          path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mts"),
           [
             "--findings-dir", dir,
             "--emit-plan", planPath,
@@ -1590,7 +1590,7 @@ test("consolidate-fanin CLI: --emit-plan key mismatch preserves pre-existing out
         await writeFile(outPath, priorOut, "utf8");
         await writeFile(ledgerPath, priorLedger, "utf8");
         const cliResult = await runNode(
-          path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mjs"),
+          path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mts"),
           [
             "--findings-dir", dir,
             "--emit-plan", planPath,
@@ -1667,7 +1667,7 @@ test("emit CLI then consolidate-fanin CLI with --emit-plan: one round end to end
     const outPath = path.join(workDir, "out", "findings.json");
     const ledgerPath = path.join(workDir, "out", "ledger.json");
     const cliResult = await runNode(
-      path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mjs"),
+      path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mts"),
       [
         "--findings-dir", findingsDir,
         "--emit-plan", planPath,
@@ -3016,7 +3016,7 @@ test("a fan-in too large to render at minimum summary length withholds --out (ne
     const cliOutDir = await mkdtemp(path.join(os.tmpdir(), "consolidate-fanin-cli-out-"));
     try {
       const cliResult = await runNode(
-        path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mjs"),
+        path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mts"),
         ["--findings-dir", dir, "--out", path.join(cliOutDir, "findings.json"), "--ledger-out", path.join(cliOutDir, "ledger.json")],
       );
       assert.equal(cliResult.code, 0, cliResult.stderr);
@@ -4790,7 +4790,7 @@ test("consolidate-fanin CLI: an unlisted-angle refusal prints the full-emission 
     initGitFixture(root, { branch: "main" });
     addLocalOrigin(root);
     const cliResult = await runNode(
-      path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mjs"),
+      path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mts"),
       ["--findings-dir", base.findingsDir, "--emit-plan", base.emitPlan, "--gate", "draft_gate", "--head-sha", PROV_HEAD, "--tmp-root", base.tmpRoot, "--repo-root", root],
     );
     assert.equal(cliResult.code, 1, cliResult.stdout);
@@ -4848,13 +4848,13 @@ test("the toolchain_root_mismatch refusal names its rerun as recovery", async ()
   await withTempDir(async (dir) => {
     await mkdir(path.join(dir, "scripts"), { recursive: true });
     await writeFile(path.join(dir, "package.json"), JSON.stringify({ name: "dev-loops" }));
-    const script = fileURLToPath(new URL("../../scripts/loop/consolidate-fanin.mjs", import.meta.url));
+    const script = fileURLToPath(new URL("../../scripts/loop/consolidate-fanin.mts", import.meta.url));
     // The absolute-script launcher form keeps the cwd, so relative argv paths still resolve.
     const real = await realpath(dir);
     for (const root of [dir, "."]) {
       const run = await runNode(script, ["--findings-dir", dir, "--repo-root", root], { cwd: dir });
       assert.equal(run.code, 1, run.stderr);
-      const target = path.join(root === "." ? real : dir, "scripts/loop/consolidate-fanin.mjs");
+      const target = path.join(root === "." ? real : dir, "scripts/loop/consolidate-fanin.mts");
       assert.equal(JSON.parse(run.stderr).recovery, `dev-loops-run ${target} --findings-dir ${dir} --repo-root ${root}`);
     }
   });

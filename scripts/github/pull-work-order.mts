@@ -17,12 +17,12 @@ import { IDENTITY_ROLES } from "@dev-loops/core/loop/work-order-digest";
 import { EXECUTION_IDENTITY_RE, WORK_ORDER_ROLES, WorkOrderRefusal, executionIndexPath, materializationHash, pullWorkOrder, registerWorkOrderRole, workOrderDigest } from "./_work-order-protocol.mts";
 import { roleTemplateBuilder } from "./_role-template.mts";
 import { buildGateEmitPlanPath } from "./_gate-artifact-paths.mts";
-import { fixerPlanPath } from "../loop/emit-fixer-work-order.mjs"; // also registers the fixer role adapter
-import { TOOLCHAIN_ROOT, isOtherDevLoopsCheckout, listWorktreeEntries, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveMainWorktreeRoot } from "../loop/_repo-root-resolver.mjs";
-import "../loop/emit-judge-work-order.mjs"; // registers the judge role adapter
-import "../loop/emit-coordinator-work-order.mjs"; // registers the coordinator role adapter
-import "../loop/emit-worker-work-order.mjs"; // registers implementation and refinement worker adapters
-import "../loop/emit-gate-coordinator-work-order.mjs"; // registers the gate-coordinator role adapter
+import { fixerPlanPath } from "../loop/emit-fixer-work-order.mts"; // also registers the fixer role adapter
+import { TOOLCHAIN_ROOT, isOtherDevLoopsCheckout, listWorktreeEntries, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveMainWorktreeRoot } from "../loop/_repo-root-resolver.mts";
+import "../loop/emit-judge-work-order.mts"; // registers the judge role adapter
+import "../loop/emit-coordinator-work-order.mts"; // registers the coordinator role adapter
+import "../loop/emit-worker-work-order.mts"; // registers implementation and refinement worker adapters
+import "../loop/emit-gate-coordinator-work-order.mts"; // registers the gate-coordinator role adapter
 
 const USAGE = `Usage: pull-work-order.mjs <executionIdentity> [--tmp-root <path>]
        pull-work-order.mjs --role <role> <executionIdentity> [--tmp-root <path>]

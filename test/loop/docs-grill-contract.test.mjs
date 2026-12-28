@@ -5,7 +5,7 @@ import {
   DOCS_GRILL_FINDING_KINDS,
   DOCS_GRILL_DISPOSITIONS,
   classifyDocsGrillFinding,
-} from '../../scripts/loop/docs-grill-contract.mjs';
+} from '../../scripts/loop/docs-grill-contract.mts';
 
 test('finding kinds and dispositions are the bounded sets', () => {
   assert.deepEqual([...DOCS_GRILL_FINDING_KINDS], ['drift', 'stale_reference', 'cosmetic']);

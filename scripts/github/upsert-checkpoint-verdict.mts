@@ -16,9 +16,9 @@ import { readPrViewOnce } from "./_pr-view-memo.mts";
 import { parseRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
 import { ghGraphql as runGhGraphql, ghJson as runGhJson } from "@dev-loops/core/github/gh";
 import { minimizeSupersededGateReviews } from "./_minimize-superseded-verdicts.mts";
-import { buildSharedEvaluatorInput, declineClosedActFps, deletePrGateCoordinationSnapshot, fetchLiveThreadCounts, loadPrGateCoordinationContext, loadPrGateCoordinationContextReusingSnapshot, loadRefinementArtifact } from "../loop/detect-pr-gate-coordination-state.mjs";
-import { fetchIssueBody } from "../loop/detect-issue-refinement-artifact.mjs";
-import { closedFingerprints, readOperatorFocusFile } from "../loop/_operator-focus.mjs";
+import { buildSharedEvaluatorInput, declineClosedActFps, deletePrGateCoordinationSnapshot, fetchLiveThreadCounts, loadPrGateCoordinationContext, loadPrGateCoordinationContextReusingSnapshot, loadRefinementArtifact } from "../loop/detect-pr-gate-coordination-state.mts";
+import { fetchIssueBody } from "../loop/detect-issue-refinement-artifact.mts";
+import { closedFingerprints, readOperatorFocusFile } from "../loop/_operator-focus.mts";
 import { CHECKBOX_ROW_RE, checklistLineScopes, checklistSectionLineIndices, detectIssueRefinementArtifact } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { applyTick } from "./tick-verified-checkboxes.mts";
 import { editPr } from "./edit-pr.mts";
@@ -30,11 +30,11 @@ import { evaluatePrGateCoordination, PR_CHECKPOINT_ACTION } from "@dev-loops/cor
 import { STATE } from "@dev-loops/core/loop/copilot-loop-state";
 import { deriveLoopCiStatusFromRollup } from "@dev-loops/core/loop/copilot-ci-status";
 import { resolveRunId } from "@dev-loops/core/loop/run-context";
-import { assertRunnerOwnership, claimRunnerOwnership, pinObservedClaim } from "../loop/_pr-runner-coordination.mjs";
-import { detectStaleRunner } from "../loop/_stale-runner-detection.mjs";
-import { checkBaseFreshness as defaultCheckBaseFreshness, staleBaseReason } from "../loop/pre-write-remote-freshness-guard.mjs";
+import { assertRunnerOwnership, claimRunnerOwnership, pinObservedClaim } from "../loop/_pr-runner-coordination.mts";
+import { detectStaleRunner } from "../loop/_stale-runner-detection.mts";
+import { checkBaseFreshness as defaultCheckBaseFreshness, staleBaseReason } from "../loop/pre-write-remote-freshness-guard.mts";
 import { fixerEmitCarryAccepts } from "./_carried-verdict.mts";
-import { detectInternalOnly } from "../loop/detect-internal-only-pr.mjs";
+import { detectInternalOnly } from "../loop/detect-internal-only-pr.mts";
 import { FULL_HEAD_SHA_ERROR, normalizeFullHeadSha } from "../lib/head-sha.mts";
 import { convertPrToDraft, markPrReady } from "./_draft-transition.mts";
 import { flattenPaginatedSlurp, listIssueComments, resolveAuthenticatedLogin } from "./post-gate-findings.mts";
@@ -99,8 +99,8 @@ export { normalizeStructuredFindings, renderGateReviewCommentBody, renderStructu
 import { computeSpecDigest, extractSpecFromBody, normalizeCriterionText, stampSpecAuthorityIdentity } from "@dev-loops/core/loop/spec-authority";
 import { readSpecAuthorityIdentity } from "../lib/spec-authority-stamp.mts";
 import { GATE_NAMES, normalizeGate as normalizeGateShared, normalizeVerdict as normalizeVerdictShared } from "./_gate-names.mts";
-import { evaluatePrSizeBudget as realEvaluatePrSizeBudget } from "../loop/check-size-budget.mjs";
-import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveMainWorktreeRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
+import { evaluatePrSizeBudget as realEvaluatePrSizeBudget } from "../loop/check-size-budget.mts";
+import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveMainWorktreeRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { SECOND_MODEL_LABEL, findSecondModelResult, renderSecondModelLine } from "./_second-model-review.mts";
 import { buildLogPath, buildValidationResultsPath } from "./_gate-artifact-paths.mts";
 import { readReviewLedgerLine } from "./audit-review-marker-presence.mts";
@@ -112,7 +112,7 @@ import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
 import { spawnSync } from "node:child_process";
 import { shellQuote } from "@dev-loops/core/cli/primitives";
 import { isBaseOnlyMergeSince } from "../lib/git-delta.mts";
-import { defaultFetchOrigin } from "../loop/standing-authorization.mjs";
+import { defaultFetchOrigin } from "../loop/standing-authorization.mts";
 
 function gitRevParse(worktree, rev) {
   const out = spawnSync("git", ["-C", worktree, "rev-parse", "--verify", `${rev}^{commit}`], {

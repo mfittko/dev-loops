@@ -3,9 +3,9 @@ import { once } from "node:events";
 import { get } from "node:http";
 import { test } from "bun:test";
 
-import { createInspectRunViewerServer } from "../../scripts/loop/inspect-run-viewer.mjs";
+import { createInspectRunViewerServer } from "../../scripts/loop/inspect-run-viewer.mts";
 import { makeSnapshot, requestOnce } from "./inspect-run-viewer-test-helpers.mjs";
-import { runResolverForTarget } from "../../scripts/loop/inspect-run-viewer/server.mjs";
+import { runResolverForTarget } from "../../scripts/loop/inspect-run-viewer/server.mts";
 
 async function withViewerServer(options, deps, fn) {
   const server = createInspectRunViewerServer(options, deps);

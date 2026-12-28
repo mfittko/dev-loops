@@ -7,7 +7,7 @@ import { test } from "bun:test";
 
 import { resolverTestEnv, spawnSyncTrusted as spawnSync, writeGhStub } from "../_helpers.mjs";
 import { ASYNC_CONTEXT_ENV_MARKERS } from "@dev-loops/core/loop/run-context";
-import { OPERATOR_BRIEFING } from "../../scripts/loop/resolve-dev-loop-startup.mjs";
+import { OPERATOR_BRIEFING } from "../../scripts/loop/resolve-dev-loop-startup.mts";
 
 function assertOperatorBriefing(parsed) {
   assert.equal(typeof parsed.operatorBriefing, "string");
@@ -16,7 +16,7 @@ function assertOperatorBriefing(parsed) {
 }
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
-const cliPath = path.join(repoRoot, "scripts", "loop", "resolve-dev-loop-startup.mjs");
+const cliPath = path.join(repoRoot, "scripts", "loop", "resolve-dev-loop-startup.mts");
 
 const BASE_PLAN = [
   "# my plan",

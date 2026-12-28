@@ -2,7 +2,7 @@
 // process-wide for the shared trust predicate. Never read from the worktree or a PR head.
 import { TrustConfig } from "@dev-loops/core/config";
 import { setCommentTrustConfig } from "@dev-loops/core/github/comment-trust";
-import { readDefaultBranchConfig } from "../loop/standing-authorization.mjs";
+import { readDefaultBranchConfig } from "../loop/standing-authorization.mts";
 
 /** Exit code of a refused load. 0, 1 and 2 are the entry scripts' own, and 3 is free in every loading script: callers still key on the stderr `state` field. */
 export const TRUST_CONFIG_REFUSED_EXIT = 3;

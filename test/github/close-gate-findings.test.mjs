@@ -12,7 +12,7 @@ import {
   parseCloseGateFindingsCliArgs,
 } from "../../scripts/github/close-gate-findings.mts";
 import { buildDeferredFindingsComment, buildFindingMarker, fingerprintFinding, renderInlineCommentBody } from "../../scripts/github/_gate-finding-surface.mts";
-import { releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mjs";
+import { releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mts";
 import { writeFixerDelivery } from "../_fixer-delivery.mjs";
 import { buildGateArtifactPath, buildGateEmitPlanPath, buildPreApprovalVerificationPath, prBodyReadSuffix } from "../../scripts/github/_gate-artifact-paths.mts";
 import { readSealed, writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";

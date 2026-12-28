@@ -10,9 +10,9 @@ import {
   resolveExpectedIssueFromPrContext,
   resolveClosingRefMismatch,
 } from "@dev-loops/core/github/closing-ref-guard";
-import { renderPrBodyFromIssue } from "../loop/detect-issue-refinement-artifact.mjs";
+import { renderPrBodyFromIssue } from "../loop/detect-issue-refinement-artifact.mts";
 import { assertGithubWriteStubbedInTestMode } from "@dev-loops/core/github/test-mode-write-guard";
-import { waiverLineChangeRefusal } from "../loop/adr-waiver-markers.mjs";
+import { waiverLineChangeRefusal } from "../loop/adr-waiver-markers.mts";
 import { editPullRequest } from "@dev-loops/core/github/pr-writes";
 import { hasSpikePrMarker } from "./_spike-pr-marker.mts";
 import { parseArgs } from "node:util";

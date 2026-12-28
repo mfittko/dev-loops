@@ -8,7 +8,7 @@ import {
   INTERNAL_DEV_LOOP_STRATEGY,
   DEV_LOOP_TARGET_KIND,
 } from "@dev-loops/core/loop/public-dev-loop-routing-contract";
-import { STRATEGY_OWNERSHIP_GATE } from "../../scripts/loop/resolve-dev-loop-startup.mjs";
+import { STRATEGY_OWNERSHIP_GATE } from "../../scripts/loop/resolve-dev-loop-startup.mts";
 
 import { assert, readRepo, test } from "../imported-assets-helpers.mjs";
 

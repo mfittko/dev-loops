@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "bun:test";
 
-import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mjs";
+import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mts";
 
 // GATE-EXEC-ROUND-CAP states the cap round; the closure round (count cap+1) is gone from the rule.
 const read = (rel) => readFile(new URL(`../../${rel}`, import.meta.url), "utf8");

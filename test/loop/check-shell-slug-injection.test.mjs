@@ -9,7 +9,7 @@ import {
   evaluateShellSlugInjection,
   extractTemplateLiterals,
   SAFE_ALTERNATIVE,
-} from "../../scripts/loop/check-shell-slug-injection.mjs";
+} from "../../scripts/loop/check-shell-slug-injection.mts";
 
 const scan = (text, path = "scripts/x.mjs") => computeShellSlugInjection([{ path, text }]);
 

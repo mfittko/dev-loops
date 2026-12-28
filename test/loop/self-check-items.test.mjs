@@ -7,7 +7,7 @@ import { loadDevLoopConfig, resolveReviewerRole } from "@dev-loops/core/config";
 import { filterTemplateSections, REVIEWER_WORK_ORDER_MAX_BYTES } from "../../scripts/github/_work-order-protocol.mts";
 import { pinRoleTemplate } from "../../scripts/github/_role-template.mts";
 import { resolveHeadAngles } from "../../scripts/github/write-gate-context.mts";
-import { resolveImplementationAngles } from "../../scripts/loop/_self-check-items.mjs";
+import { resolveImplementationAngles } from "../../scripts/loop/_self-check-items.mts";
 import { withTempDir } from "../_helpers.mjs";
 
 const seamDiff = {

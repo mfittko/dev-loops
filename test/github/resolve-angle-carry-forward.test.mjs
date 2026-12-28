@@ -16,7 +16,7 @@ import {
   planOverWriterUnits,
   runGitCommand,
 } from "../../scripts/github/resolve-angle-carry-forward.mts";
-import { resolveGateArtifactTmpRoot } from "../../scripts/loop/_repo-root-resolver.mjs";
+import { resolveGateArtifactTmpRoot } from "../../scripts/loop/_repo-root-resolver.mts";
 import { useGhBridge } from "../_helpers.mjs";
 import { buildLogPath, checkProvenanceAngleCoverage, parseProvenanceJson } from "../../scripts/github/write-gate-findings-log.mts";
 import { buildCarryForwardPlanPath } from "../../scripts/github/_gate-artifact-paths.mts";

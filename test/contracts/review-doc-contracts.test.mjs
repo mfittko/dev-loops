@@ -116,7 +116,7 @@ test("behavioral pin: review proceeds on a foreign-owned PR while the write/merg
       { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
     ], { matchMode: "claims" });
 
-    const result = await runNode(path.resolve("scripts/loop/resolve-dev-loop-startup.mjs"), ["--pr", String(PR)], {
+    const result = await runNode(path.resolve("scripts/loop/resolve-dev-loop-startup.mts"), ["--pr", String(PR)], {
       cwd: resolverHalfRoot,
       env: { ...ghStub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) },
     });

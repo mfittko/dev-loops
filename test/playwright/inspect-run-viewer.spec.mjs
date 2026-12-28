@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
-import { createInspectRunViewerServer } from "../../scripts/loop/inspect-run-viewer.mjs";
+import { createInspectRunViewerServer } from "../../scripts/loop/inspect-run-viewer.mts";
 import { startFixtureServer, stopFixtureServer } from "./harness/webkit-smoke-harness.mjs";
 import { assertA11yClean, assertSectionIdsAndNoHorizontalScroll } from "./harness/deck-fit-harness.mjs";
 import {
@@ -70,7 +70,7 @@ test("wide graph text stays inside cards without losing labels or identifiers", 
   try {
     await page.route(`${url}/`, async (route) => {
       const response = await route.fetch();
-      const { layoutInspectionLayer } = await import("../../scripts/loop/inspect-run-viewer/graph-layout.mjs");
+      const { layoutInspectionLayer } = await import("../../scripts/loop/inspect-run-viewer/graph-layout.mts");
       const body = (await response.text()).replace(/(<script\b[^>]*data-inspection-graph-data[^>]*>)([\s\S]*?)(<\/script>)/, (_, start, json, end) => {
         const model = JSON.parse(json);
         const layer = model.layers.find((entry) => entry.id === "lifecycle_layer");

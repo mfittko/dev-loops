@@ -11,7 +11,7 @@ import { parseValidationRecord } from "@dev-loops/core/loop/validation-record";
 import { runGitFixture, runNode } from "../_helpers.mjs";
 
 const CLI = fileURLToPath(new URL("../../cli/index.mjs", import.meta.url));
-const SCRIPT = fileURLToPath(new URL("../../scripts/loop/validation-record.mjs", import.meta.url));
+const SCRIPT = fileURLToPath(new URL("../../scripts/loop/validation-record.mts", import.meta.url));
 const bunVersion = execFileSync("bun", ["--version"], { encoding: "utf8" }).trim();
 const TITLE = "feat: record title";
 const DEVLOOPS = "version: 1\nvalidation:\n  mode: local\n  paths:\n    - match: \"docs/**\"\n      surface: docs\n      commands: [\"bun run test:docs\"]\n";

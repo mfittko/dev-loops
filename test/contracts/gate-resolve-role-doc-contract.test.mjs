@@ -11,8 +11,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { collectGeneratedAssets } from "../../scripts/claude/generate-claude-assets.mts";
-import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mjs";
-import { run } from "../../scripts/loop/print-gates.mjs";
+import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mts";
+import { run } from "../../scripts/loop/print-gates.mts";
 
 const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
 

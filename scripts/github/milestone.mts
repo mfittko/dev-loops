@@ -4,7 +4,7 @@ import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helper
 import { parsePositiveInteger, requireTokenValue, runChild } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { assertGithubWriteStubbedInTestMode } from "@dev-loops/core/github/test-mode-write-guard";
-import { strictIsoDay } from "../loop/adr-waiver-markers.mjs";
+import { strictIsoDay } from "../loop/adr-waiver-markers.mts";
 import {
   JQ_OUTPUT_PARSE_OPTIONS,
   JQ_OUTPUT_ERROR_ENVELOPE,

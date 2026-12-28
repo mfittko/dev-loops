@@ -47,11 +47,11 @@ import {
 } from "../../scripts/github/detect-checkpoint-evidence.mts";
 import { evaluatePrGateCoordination } from "@dev-loops/core/loop/pr-gate-coordination";
 import { STATE, DISPOSITION } from "@dev-loops/core/loop/copilot-loop-state";
-import { claimRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mjs";
+import { claimRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mts";
 import { execFileSync } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
-import { consolidateGateFanin } from "../../scripts/loop/consolidate-fanin.mjs";
+import { consolidateGateFanin } from "../../scripts/loop/consolidate-fanin.mts";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
 import { buildGateReviewsDir } from "../../scripts/github/_gate-artifact-paths.mts";
 

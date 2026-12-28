@@ -19,7 +19,7 @@ import { runChild as _runChild, requireTokenValue } from "../_cli-primitives.mts
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 import { main as listQueueItems } from "./list-queue-items.mts";
-import { fetchIssueBody, repoLinkedDocResolver } from "../loop/detect-issue-refinement-artifact.mjs";
+import { fetchIssueBody, repoLinkedDocResolver } from "../loop/detect-issue-refinement-artifact.mts";
 import { applyDevloopsBoard } from "./_resolve-project.mts";
 import { nonSuccessBoardColumn } from "@dev-loops/core/loop/queue-board-sync";
 import { classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";

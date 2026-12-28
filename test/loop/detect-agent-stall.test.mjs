@@ -5,7 +5,7 @@ import path from "node:path";
 import { describe, it } from "bun:test";
 import { initGitFixture, runNode } from "../_helpers.mjs";
 
-const scriptPath = path.resolve("scripts/loop/detect-agent-stall.mjs");
+const scriptPath = path.resolve("scripts/loop/detect-agent-stall.mts");
 const REPO = "mfittko/dev-loops";
 
 async function runProbe(args, { cwd, env } = {}) {

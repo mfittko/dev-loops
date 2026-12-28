@@ -14,7 +14,7 @@ import { resolveScriptPath } from "../../scripts/lib/command-routes.mts";
 import {
   SANCTIONED_COMMANDS,
   listSanctionedWrapperPaths,
-} from "../../scripts/loop/sanctioned-commands.mjs";
+} from "../../scripts/loop/sanctioned-commands.mts";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -79,7 +79,7 @@ test("sanctioned-commands: issue creation is orchestrator-owned, never a child-s
 });
 
 test("sanctioned-commands: the map is carried into the built handoff envelope", async () => {
-  const { buildHandoffEnvelopeCli } = await import("../../scripts/loop/build-handoff-envelope.mjs");
+  const { buildHandoffEnvelopeCli } = await import("../../scripts/loop/build-handoff-envelope.mts");
 
   // Minimal in-memory resolver output + stub adapter — no git/network.
   const resolverOutput = {

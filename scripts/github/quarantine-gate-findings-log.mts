@@ -17,7 +17,7 @@ import { parseArgs } from "node:util";
 import { parsePrNumber, requireTokenValue } from "../_cli-primitives.mts";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { emitResult } from "../lib/jq-output.mts";
-import { assertTmpRootOutsideLinkedWorktree, resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mjs";
+import { assertTmpRootOutsideLinkedWorktree, resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mts";
 import { buildGateFaninLedgerPath } from "./_gate-artifact-paths.mts";
 import { normalizeFullHeadSha } from "../lib/head-sha.mts";
 import { normalizeGate } from "./_gate-names.mts";

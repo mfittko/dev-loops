@@ -5,9 +5,9 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { parseUsabilityProvisionCliArgs, provisionUsabilityTester, runCli } from "../../scripts/loop/usability-provision.mjs";
-import { runCli as teardownCli } from "../../scripts/loop/ui-review-teardown.mjs";
-import { probe } from "../../scripts/loop/ui-review-provision.mjs";
+import { parseUsabilityProvisionCliArgs, provisionUsabilityTester, runCli } from "../../scripts/loop/usability-provision.mts";
+import { runCli as teardownCli } from "../../scripts/loop/ui-review-teardown.mts";
+import { probe } from "../../scripts/loop/ui-review-provision.mts";
 import { initGitFixture, runGitFixture } from "../_helpers.mjs";
 
 const tempRoots = [];

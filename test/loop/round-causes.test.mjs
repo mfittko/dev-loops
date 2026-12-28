@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
-import { runCli } from "../../scripts/loop/round-causes.mjs";
+import { runCli } from "../../scripts/loop/round-causes.mts";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
 import { runGitFixture, withTempDir } from "../_helpers.mjs";
 import { buildGateContextPath, buildLogPath } from "../../scripts/github/_gate-artifact-paths.mts";

@@ -8,7 +8,7 @@ import path from "node:path";
 import { ASYNC_CONTEXT_ENV_MARKERS, CLAUDE_HARNESS_MARKER, ensureLaneRunContext } from "@dev-loops/core/loop/run-context";
 import { buildGrantQuestion, writeApprovalRecord } from "@dev-loops/core/github/ask-merge-approval";
 import { resolveScriptPath } from "../scripts/lib/command-routes.mts";
-import { writePrePrReviewRecord } from "../scripts/loop/_pre-pr-review-record.mjs";
+import { writePrePrReviewRecord } from "../scripts/loop/_pre-pr-review-record.mts";
 import { dispatchPromptLayoutRecordPath } from "../scripts/github/record-dispatch-prompt-layout.mts";
 import { buildGateFaninLedgerPath } from "../scripts/github/_gate-artifact-paths.mts";
 import { writeSealed } from "../scripts/github/_gate-artifact-seal.mts";
