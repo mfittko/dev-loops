@@ -245,7 +245,7 @@ export async function specContextExtract(
       readSource = async () => {
         const { pr } = await viewPr(
           { repo, pr: options.pr, fields: "number,body,headRefOid" },
-          { env, ghCommand, ...(runChild ? { run: runChild } : {}) },
+          { env },
         );
         if (pr.number !== options.pr || typeof pr.body !== "string" ||
             typeof pr.headRefOid !== "string" || !/^[0-9a-f]{40}$/i.test(pr.headRefOid)) {

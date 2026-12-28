@@ -5172,6 +5172,7 @@ test("startup → build-envelope CLI end-to-end: a direct-only newer commit does
       headRefName: "issue-9007", headRefOid: directSha, author: { login: "copilot-swe-agent" },
       headRepository: { name: "dev-loops" }, headRepositoryOwner: { login: "mfittko" },
       state: "OPEN",
+      isDraft: false,
       mergedAt: null,
       mergeCommit: null,
       assignees: [],

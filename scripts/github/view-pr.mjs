@@ -12,8 +12,8 @@ const DEFAULT_FIELDS =
   "number,title,body,state,isDraft,headRefName,baseRefName,headRefOid,author,mergedAt,mergeable,mergeStateStatus,url";
 
 const USAGE = `Usage: view-pr.mjs --repo <owner/name> --pr <number> [--json <fields>]
-Read PR facts (branch/state/mergeStateStatus/head SHA/etc.). Thin wrapper over
-\`gh pr view --json …\` — use this instead of an agent-level raw \`gh pr view\` so the
+Read PR facts (branch/state/mergeStateStatus/head SHA/etc.) under the field names
+of \`gh pr view --json\` — use this instead of an agent-level raw \`gh pr view\` so the
 loop's internal-tooling record stays clean (siblings: list-issues.mjs,
 comment-issue.mjs, fetch-ci-logs.mjs; #1057). For composite loop routing/CI facts
 prefer \`dev-loops loop info --pr\`; this is the thin field-read counterpart.
@@ -23,6 +23,7 @@ Required:
 Optional:
   --json <fields>               Comma-separated gh pr view field list
                                 (default: ${DEFAULT_FIELDS})
+                                comments, reviews and other fields without a gh-wire reader are read by gh
 Output (stdout, JSON):
   { "ok": true, "pr": { <requested fields> } }
 Error output (stderr, JSON):
@@ -31,7 +32,7 @@ ${JQ_OUTPUT_USAGE}
 --jq resolves against the requested fields (.body and .pr.body both work; the requested fields are also addressable at the top level); a path matching no field exits 2 listing the real paths.
 Exit codes:
   0  Success
-  1  Argument error or gh failure
+  1  Argument error or GitHub failure
   2  Invalid --jq filter, or a --jq path that matches no field`.trim();
 const parseError = buildParseError(USAGE);
 

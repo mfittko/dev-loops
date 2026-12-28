@@ -134,7 +134,7 @@ export async function run(argv, { run: runner, env = process.env } = {}) {
     // gate:adversarial forces the draft round to fan out, so the judge sees the second-model findings. A failed read is full_fanout already.
     let adversarial = false;
     if (!opts.hasFullLabel && opts.repo != null) {
-      const { fullLabel, secondModelLabel, error } = await readFullLabel({ repo: opts.repo, pr: opts.pr }, { run: runner });
+      const { fullLabel, secondModelLabel, error } = await readFullLabel({ repo: opts.repo, pr: opts.pr });
       opts.hasFullLabel = fullLabel;
       adversarial = opts.gate === "draft" && secondModelLabel === true;
       if (error) {

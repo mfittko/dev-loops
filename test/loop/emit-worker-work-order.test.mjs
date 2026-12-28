@@ -149,7 +149,7 @@ test.each([
     await writeFile(path.join(cwd, "plan.md"), spec);
     const gh = await writeGhStub(cwd, [
       { assertArgs: ["issue", "view", "12"], stdout: JSON.stringify({ number: 12, body: spec }) },
-      { assertArgs: ["pr", "view", "34"], stdout: JSON.stringify({ number: 34, body: spec, headRefOid: runGitFixture(cwd, ["rev-parse", "HEAD"]), closingIssuesReferences: [] }) },
+      { assertArgs: ["pr", "view", "34"], stdout: JSON.stringify({ number: 34, body: spec, headRefOid: runGitFixture(cwd, ["rev-parse", "HEAD"]), closingIssuesReferences: [], baseRefName: "", labels: [] }) },
     ], { matchMode: "claims" });
     const options = { cwd, env: gh.env };
     const result = await runNode(emitter, ["--role", role, "--repo", "o/r", "--harness", "codex", flag, value, "--paths", "plan.md"], options);
@@ -260,7 +260,7 @@ test("PR worker uses the committed diff, base and gate:full label from the PR", 
     runGitFixture(cwd, ["commit", "-qm", "add network code"]);
     const checkoutHead = runGitFixture(cwd, ["rev-parse", "HEAD"]);
     const pr = { number: 34, body: spec, baseRefName: "integration", labels: [{ name: "gate:full" }] };
-    const gh = await writeGhStub(cwd, [runGitFixture(cwd, ["rev-parse", "integration"]), undefined, checkoutHead].map((headRefOid) => ({
+    const gh = await writeGhStub(cwd, [runGitFixture(cwd, ["rev-parse", "integration"]), "", checkoutHead].map((headRefOid) => ({
       assertArgs: ["pr", "view", "34", "number,body,baseRefName,headRefOid,labels"],
       stdout: JSON.stringify({ ...pr, headRefOid }),
     })));

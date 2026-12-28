@@ -15,3 +15,4 @@
 - The review thread page loop `readThreadPages` and the type `ThreadConnection`. A page without `nodes` is an error with the recovery "Run the command again."
 - Typed reads of a repository on the client: pull requests (list, commits, files, diff), issue comments, timeline, search, workflow runs and jobs, milestones, labels, releases, collaborators, branch protection, rulesets, the viewer and the rate limit. A request ends after 60 seconds. A failed attempt of more than 10 seconds is not repeated.
 - Typed CI reads (the check rollup and head of a pull request; check runs, statuses, check suites and workflow runs of a commit) and issue reads (`getIssue`, `listIssues`) with the field names of `gh`. `createGitHubClient` takes a `signal` as a deadline.
+- The pull request read `getPullRequest` with the field names of `gh pr view --json`, also the whole `statusCheckRollup`, and `isPrViewField`, which names the fields it reads.

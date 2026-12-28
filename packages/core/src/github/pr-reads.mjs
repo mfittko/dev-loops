@@ -5,7 +5,9 @@
  * (ADR 0238): a caller MUST filter at ingestion before the text reaches an agent.
  */
 
+import { getPullRequest, isPrViewField } from "./ci-issue-transport.mjs";
 import { flattenPaginatedSlurp, ghJson, parseJsonText, readThreadPages } from "./gh.mjs";
+import { open } from "./issue-reads.mjs";
 import { parseRepoSlug } from "./repo-slug.mjs";
 import { runChild as defaultRunChild } from "./run-child.mjs";
 
@@ -14,13 +16,46 @@ import { runChild as defaultRunChild } from "./run-child.mjs";
 /** @typedef {{ env?: Env, ghCommand?: string, runChild?: typeof defaultRunChild }} Runtime */
 
 /**
- * @param {{ repo: string, pr: number | string, fields?: string, ghFields?: string }} options
- * @param {{ env?: Env, ghCommand?: string, run?: typeof defaultRunChild }} [runtime]
+ * Settles as `promise` does, or rejects when `signal` aborts first. The work behind `promise` is not
+ * cancelled: a shared login read or a retry delay ends on its own time limit.
+ *
+ * @template T
+ * @param {Promise<T>} promise
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<T>}
  */
-export async function viewPr(options, { env = process.env, ghCommand = "gh", run = defaultRunChild } = {}) {
+function untilAborted(promise, signal) {
+  if (!signal) return promise;
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    if (signal.aborted) abort();
+    else signal.addEventListener("abort", abort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+  });
+}
+
+/**
+ * The PR facts under the field names of `gh pr view --json`. The call rejects when `signal` aborts.
+ *
+ * gh-wire has no reader for comments, reviews and the other fields outside its table: `gh` answers a list
+ * that names one, through `run`. `run` and `ghCommand` serve that read only, and it takes no `signal`.
+ *
+ * @param {{ repo: string, pr: number | string, fields?: string, ghFields?: string }} options
+ * @param {import("./issue-reads.mjs").Runtime & { ghCommand?: string, run?: typeof defaultRunChild }} [runtime]
+ */
+export async function viewPr(options, runtime = {}) {
+  const fields = /** @type {string} */ (options.ghFields ?? options.fields).split(",");
+  if (fields.every(isPrViewField)) {
+    const read = async () => {
+      const { client, target } = await open(options.repo, runtime);
+      return { ok: /** @type {const} */ (true), pr: await getPullRequest(client, { ...target, pr: Number(options.pr), fields }) };
+    };
+    return untilAborted(read(), runtime.signal);
+  }
+  const { env = process.env, ghCommand = "gh", run = defaultRunChild } = runtime;
   const result = await run(
     ghCommand,
-    ["pr", "view", String(options.pr), "--repo", options.repo, "--json", /** @type {string} */ (options.ghFields ?? options.fields)],
+    ["pr", "view", String(options.pr), "--repo", options.repo, "--json", fields.join(",")],
     env,
   );
   if (result.code !== 0) {

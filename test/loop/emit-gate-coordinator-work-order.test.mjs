@@ -10,7 +10,7 @@ import { runCli } from "../../scripts/loop/emit-gate-coordinator-work-order.mjs"
 import { buildSourceTemplate, registerRoleTemplate } from "../../scripts/github/_role-template.mjs";
 import { CONTRACT_FILE, CONTRACT_PINS } from "../../scripts/loop/gate-runbook.mjs";
 import { checkBaseFreshness } from "../../scripts/loop/pre-write-remote-freshness-guard.mjs";
-import { addLocalOrigin, ensureTrustConfigCheckout, initGitFixture, runGitFixture } from "../_helpers.mjs";
+import { addLocalOrigin, ensureTrustConfigCheckout, initGitFixture, runGitFixture, useGhBridge } from "../_helpers.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const EMIT = path.join(ROOT, "scripts/loop/emit-gate-coordinator-work-order.mjs");
@@ -39,7 +39,9 @@ const withPackage = async (change, fn) => {
     rmSync(base, { recursive: true, force: true });
   }
 };
-const emitIn = async (root, args = ARGS, runtime = {}) => {
+const emitIn = async (root, args = ARGS, { run, ...runtime } = {}) => {
+  // The PR read answers from the case's `gh` stub.
+  if (run) useGhBridge(run);
   let stdout = "";
   const code = await runCli(args, { cwd: root, stdout: { write: (text) => { stdout += text; } }, stderr: { write: () => {} }, ...runtime });
   return { code, body: JSON.parse(stdout.split("\n")[0]) };
@@ -209,7 +211,7 @@ test("a failed or empty read of the PR base refuses a pre_approval_gate round wi
     assert.equal(failed.code, 1);
     assert.match(failed.body.error, /boom/u);
     assert.match(failed.body.recovery, /rerun the emitter/u);
-    const empty = await emitIn(root, args, { run: prBase(undefined) });
+    const empty = await emitIn(root, args, { run: prBase("") });
     assert.equal(empty.code, 1);
     assert.equal(empty.body.refusal, "base_unresolved");
     assert.match(empty.body.recovery, /rerun the emitter/u);

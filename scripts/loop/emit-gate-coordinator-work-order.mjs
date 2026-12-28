@@ -87,7 +87,7 @@ registerWorkOrderRole(ROLE, {
   validate: (order) => order.operation === "round" && order.roleTemplate?.role === ROLE ? null : "gate-coordinator context must authorize a round and pin its role template",
 });
 
-export async function runCli(argv = process.argv.slice(2), { cwd = process.cwd(), env = process.env, run, stdout = process.stdout, stderr = process.stderr } = {}) {
+export async function runCli(argv = process.argv.slice(2), { cwd = process.cwd(), env = process.env, stdout = process.stdout, stderr = process.stderr } = {}) {
   let values;
   try {
     ({ values } = parseArgs({ args: argv, options: {
@@ -114,7 +114,7 @@ export async function runCli(argv = process.argv.slice(2), { cwd = process.cwd()
     const checkout = await realpath(resolveRepoRoot(cwd));
     // Before the first write. Only pre_approval_gate needs the base in its head (ADR 0326).
     if (values.gate === "pre_approval_gate") {
-      const { pr: { baseRefName } } = await viewPr({ repo, pr, fields: "baseRefName" }, { env, run });
+      const { pr: { baseRefName } } = await viewPr({ repo, pr, fields: "baseRefName" }, { env });
       if (!baseRefName) throw refuse("base_unresolved", `PR #${pr} in ${repo} reports no baseRefName`);
       const freshness = await checkBaseFreshness({ base: baseRefName, head, cwd: checkout, env, trusted: true });
       if (freshness.error === "base_stale_integrate_first") {

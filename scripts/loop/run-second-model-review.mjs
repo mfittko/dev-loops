@@ -11,7 +11,6 @@ import { parseArgs } from "node:util";
 import { loadDevLoopConfigStrict, resolveRoleModel } from "@dev-loops/core/config";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
-import { runChild } from "@dev-loops/core/cli/primitives";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { viewPr } from "../github/view-pr.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
@@ -140,11 +139,8 @@ export async function runSecondModelReview({ repo, pr, headSha, diff, spec, oper
   const answer = (status, reason, extra = {}) => ({ ok: true, status, reason, findings: 0, elapsedSeconds: null, resultPath: null, ...extra });
   let live;
   try {
-    // One deadline for the whole read. It leaves no room for the 30 second gh backoff, so a rate-limited read fails at once as pr_unreadable.
-    const deadline = Date.now() + prReadTimeoutMs;
-    const remainingMs = () => (signal.aborted ? 0 : Math.max(0, deadline - Date.now()));
-    const boundedRun = (command, args, childEnv) => runChild(command, args, childEnv, undefined, { timeoutMs: prReadTimeoutMs, remainingMs });
-    ({ pr: live } = await readPr({ repo, pr, fields: "body,labels" }, { env, run: boundedRun }));
+    // One deadline for the whole read: viewPr rejects at it, also during the login read, a pacing wait or a retry delay.
+    ({ pr: live } = await readPr({ repo, pr, fields: "body,labels" }, { env, signal: AbortSignal.any([signal, AbortSignal.timeout(prReadTimeoutMs)]) }));
   } catch {
     return answer("failed", signal.aborted ? "interrupted" : "pr_unreadable");
   }
