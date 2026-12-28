@@ -1627,14 +1627,14 @@
       "properties": {
         "maxParallel": {
           "default": 3,
-          "description": "Maximum queue items worked in parallel.",
+          "description": "Accepted; no command reads it.",
           "type": "integer",
           "minimum": 1,
           "maximum": 10
         },
         "reDispatchMaxRetries": {
           "default": 1,
-          "description": "Retries when re-dispatching a failed queue item.",
+          "description": "Accepted; no command reads it.",
           "type": "integer",
           "minimum": 0,
           "maximum": 10

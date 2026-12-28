@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mjs";
 import { randomUUID } from "node:crypto";
+import path from "node:path";
 import process from "node:process";
 import { parseArgs } from "node:util";
+import { fileURLToPath } from "node:url";
 import {
   STEERING_KIND,
   STEERING_RESULT,
@@ -31,7 +33,7 @@ import {
   withStateFileLock,
 } from "./_steering-state-file.mjs";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { requireTokenValue as readSharedTokenValue } from "../_cli-primitives.mjs";
+import { requireTokenValue as readSharedTokenValue, shellQuote } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 const SUBMIT_USAGE = `Usage:
@@ -297,9 +299,6 @@ function deriveTargetRunId(options) {
   }
   return options.runId;
 }
-function quoteCliValue(value) {
-  return JSON.stringify(String(value));
-}
 function resolveRequestedRunId(options, usage) {
   const derivedRunId = deriveTargetRunId(options);
   if (options.runId && options.repo !== undefined && options.pr !== undefined && options.runId !== derivedRunId) {
@@ -321,16 +320,19 @@ function mapDisposition(resultCode) {
   }
 }
 function buildReadbackPath({ repo, pr, runId, stateFilePath }) {
-  const inspectionStateFileFlag = stateFilePath ? ` --steering-state-file ${quoteCliValue(stateFilePath)}` : "";
-  const statusStateFileFlag = stateFilePath ? ` --state-file ${quoteCliValue(stateFilePath)}` : "";
-  const quotedRepo = repo ? quoteCliValue(repo) : null;
-  const quotedPr = pr !== undefined && pr !== null ? quoteCliValue(pr) : null;
+  const quotedStateFile = stateFilePath ? shellQuote(path.resolve(stateFilePath)) : null;
+  const inspectionStateFileFlag = quotedStateFile ? ` --steering-state-file ${quotedStateFile}` : "";
+  const statusStateFileFlag = quotedStateFile ? ` --state-file ${quotedStateFile}` : "";
+  const quotedRepo = repo ? shellQuote(repo) : null;
+  const quotedPr = pr !== undefined && pr !== null ? shellQuote(pr) : null;
+  // Absolute paths, so the printed commands run from any repository.
+  const script = (name) => `node ${shellQuote(fileURLToPath(new URL(name, import.meta.url)))}`;
   const inspection = quotedRepo && quotedPr
-    ? `node scripts/loop/inspect-run.mjs --repo ${quotedRepo} --pr ${quotedPr}${inspectionStateFileFlag}`
+    ? `${script("./inspect-run.mjs")} --repo ${quotedRepo} --pr ${quotedPr}${inspectionStateFileFlag}`
     : null;
   const steeringStatus = quotedRepo && quotedPr
-    ? `node scripts/loop/steer-loop.mjs status --repo ${quotedRepo} --pr ${quotedPr}${statusStateFileFlag}`
-    : `node scripts/loop/steer-loop.mjs status --run-id ${quoteCliValue(runId)}${statusStateFileFlag}`;
+    ? `${script("./steer-loop.mjs")} status --repo ${quotedRepo} --pr ${quotedPr}${statusStateFileFlag}`
+    : `${script("./steer-loop.mjs")} status --run-id ${shellQuote(runId)}${statusStateFileFlag}`;
   return {
     inspection,
     steeringStatus,

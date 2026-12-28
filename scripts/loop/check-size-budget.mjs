@@ -37,7 +37,8 @@
  * rather than silently computing a zero — see `unclassifiedRatio` below.
  */
 import { execFileSync } from "node:child_process";
-import { anchorBaseRef } from "../lib/anchor-base-ref.mjs";
+import { anchorBaseRef, isBranchName, normalizeBaseBranch } from "../lib/anchor-base-ref.mjs";
+import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mjs";
 import { parseArgs } from "node:util";
 
 import { analyzeDiff, classifyFile, decodeGitDiffPathToken, matchesGlob, RUNTIME_PIN_BASENAMES } from "@dev-loops/core/analysis/diff-analyzer";
@@ -47,6 +48,7 @@ import { HOOK_BUNDLE_TARGETS } from "../claude/generate-claude-assets.mjs";
 import { isCommentLine } from "./check-comment-discipline.mjs";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { assertPlausibleRef, requireTokenValue } from "../_cli-primitives.mjs";
+import { readHeadDevloopsSource } from "../github/detect-checkpoint-evidence.mjs";
 import { DIFF_ISOLATION_FLAGS } from "../github/write-gate-context.mjs";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
@@ -55,7 +57,8 @@ const USAGE = `Usage: check-size-budget.mjs --base <ref> [--head <ref>]
 
 Fail-closed PR size/tier budget: this script only computes the outcome; its
 callers (ready-for-review.mjs and the gate scripts) enforce a block and surface
-an escalate; create-pr.mjs does not enforce it. Reads gates.size config, computes
+an escalate; create-pr.mjs does not enforce it. Reads gates.size and classify
+config from the --base commit (not the checkout), computes
 logicLoc = (addedCode - addedComments) + deletionDiscount * (removedCode -
 removedComments) + testDiscount * test from the existing diff
 classifier (generated/lockfile content excluded via the classifier's own
@@ -349,7 +352,7 @@ export function computeSizeBudget({
   const configErrorCount = Array.isArray(configErrors) ? configErrors.length : 0;
   if (configErrorCount > 0) {
     outcome = "block";
-    reasons.push(`config errors present (${configErrorCount}) from loadDevLoopConfig; a broken .devloops must not silently weaken the size gate`);
+    reasons.push(`config errors present (${configErrorCount}) from loadDevLoopConfig; a broken .devloops must not silently weaken the size gate: ${configErrors.map((e) => e?.message ?? e).join(" | ")}`);
   }
   if (diffAnalysis.ambiguous) {
     outcome = "block";
@@ -471,11 +474,45 @@ function captureSizeBudgetDiff({ base, head = "HEAD", workingTree = false, repoR
 }
 
 /**
+ * `.devloops` and `.pi/dev-loop/defaults` as the base commit holds them, so a
+ * head, dirty or other-branch checkout cannot change the limits. A file the base
+ * does not hold adds no layer; an unreadable or invalid one is an error, with no
+ * disk fallback.
+ */
+async function loadBaseSizeConfig({ base, repoRoot }) {
+  const ref = anchorBaseRef(base, { repoRoot });
+  const errors = [];
+  const layer = (baseName) => {
+    const source = readHeadDevloopsSource(repoRoot, ref, baseName);
+    if (source.ok) return { raw: source.raw, path: source.path };
+    errors.push({ message: `${baseName} could not be read` });
+    return { raw: null };
+  };
+  const loaded = await loadDevLoopConfig({ repoRoot, devloopsOverride: layer(".devloops"), defaultsOverride: layer(".pi/dev-loop/defaults") });
+  errors.push(...loaded.errors);
+  const branch = normalizeBaseBranch(base);
+  let followUp = "";
+  // An object id (the PR's recorded base) moves only with the PR head; only a remote-tracking ref of origin is updated by a fetch.
+  if (FULL_HEAD_SHA_RE.test(branch)) followUp = ", then integrate the base into the PR head";
+  else if (/^(?:refs\/remotes\/)?origin\//u.test(ref) && isBranchName(branch, { allowSlash: true })) followUp = `, then run \`git fetch origin ${branch}\``;
+  const describe = (e) => {
+    // The toolchain's own defaults: no change on the base branch clears them.
+    if (e.layer === "extensionDefaults") return e.message;
+    const recovery = e.unknownKeysOnly
+      ? "for a new key, integrate the base into the PR head or update dev-loops; for a removed key, delete it from the file on the base branch"
+      // A merged-layer error names no file.
+      : e.layer === "merged" ? "fix .devloops or .pi/dev-loop/defaults on the base branch" : "fix the file on the base branch";
+    return `base config at ${ref}: ${e.message}; ${recovery}${followUp}`;
+  };
+  return { config: loaded.config, errors: errors.map((e) => ({ message: describe(e) })) };
+}
+
+/**
  * The ONE shared code path readyForReview() and pre-pr-ready-gate.mjs both
- * call to enforce the size budget (phase 2) — loads `gates.size` config,
- * captures the base...head diff, and runs computeSizeBudget. `base` must
- * already be a locally-resolvable ref (e.g. "origin/main"); like the CLI
- * above, this never runs `git fetch` itself — the caller's checkout/worktree
+ * call to enforce the size budget (phase 2) — captures the base...head diff,
+ * loads `gates.size` and `classify` from the base, and runs computeSizeBudget.
+ * `base` must already be a locally-resolvable ref (e.g. "origin/main"); like the
+ * CLI above, this never runs `git fetch` itself — the caller's checkout/worktree
  * flow is responsible for the base ref being present locally.
  */
 export async function evaluatePrSizeBudget({
@@ -483,9 +520,10 @@ export async function evaluatePrSizeBudget({
   head = "HEAD",
   repoRoot = process.cwd(),
 } = {}) {
-  const { config, errors: configErrors } = await loadDevLoopConfig({ repoRoot });
-  const sizeConfig = config?.gates?.size ?? {};
+  // The diff runs first: an unresolvable base throws here, before any config read.
   const { nameStatusOutput, diffOutput, numstatOutput } = captureSizeBudgetDiff({ base, head, repoRoot });
+  const { config, errors: configErrors } = await loadBaseSizeConfig({ base, repoRoot });
+  const sizeConfig = config?.gates?.size ?? {};
   return computeSizeBudget({ nameStatusOutput, diffOutput, numstatOutput, sizeConfig, configErrors, rules: resolveClassifyRules(config) });
 }
 

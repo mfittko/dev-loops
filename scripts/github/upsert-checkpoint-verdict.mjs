@@ -247,6 +247,11 @@ function applySizeBudgetFields(options, sizeBudget, sourceLabel) {
   if (typeof t1SliceLoc !== "number" || !Number.isFinite(t1SliceLoc) || t1SliceLoc < 0) {
     throw parseError(`${sourceLabel} must carry a finite, non-negative numeric .t1SliceLoc`);
   }
+  // The comment carries only the outcome; the reasons name the broken file and its recovery.
+  // main() writes them after success only, so a later failure leaves stderr as the JSON error envelope.
+  if (sizeBudget.outcome === "block") {
+    options.sizeBlockReasons = (sizeBudget.reasons ?? []).join(" ");
+  }
   options.sizeOutcome = sizeBudget.outcome;
   options.sizeTouchesT1 = t1SliceLoc > 0;
 }
@@ -706,6 +711,9 @@ Optional:
                                             size-budget merge gate
                                             (@dev-loops/core/loop/size-budget-merge-gate)
                                             fails closed on, never as a silent pass.
+                                            When the outcome is block, the command
+                                            writes the reasons to stderr after the
+                                            post, unless --silent is set.
   --judge-spec-source <issue|pr_body|pr_scope|none|unavailable>
                                             SCOPED TO --gate review ONLY. Records which spec the
                                             judge used (or why it did not run) as one
@@ -2516,7 +2524,7 @@ export function buildCoordinationEvaluatorInput({
 // acceptance predicate (buildFanoutEnforcement + evaluateInlineFanoutMode) so
 // the two boundaries can never drift apart. Throws when the candidate does
 // not qualify; resolves silently otherwise.
-export async function enforcePostTimeFanoutMode({ repo, pr, gate, executionMode, inlineReason, headSha, convergedFixerCommit = null, config }, { env, ghCommand, repoRoot, runChild, prViewMemo }) {
+export async function enforcePostTimeFanoutMode({ repo, pr, gate, executionMode, inlineReason, headSha, convergedFixerCommit = null, config, baseRefName },{ env, ghCommand, repoRoot, runChild, prViewMemo }) {
   let hasFullLabel = false;
   let baseRef = null;
   // Light-mode facts only matter for an inline candidate under active
@@ -2532,6 +2540,8 @@ export async function enforcePostTimeFanoutMode({ repo, pr, gate, executionMode,
       baseRef = typeof prFacts?.baseRefOid === "string" && prFacts.baseRefOid.trim().length > 0
         ? prFacts.baseRefOid.trim()
         : null;
+      // The base branch, so a fetched fix of a broken base config applies; the recorded commit only without a name.
+      if (baseRef && baseRefName) baseRef = `origin/${baseRefName}`;
       hasFullLabel = Array.isArray(prFacts?.labels)
         && prFacts.labels.some((label) => (typeof label === "string" ? label : label?.name) === GATE_FULL_LABEL);
     } catch {
@@ -3760,6 +3770,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
         headSha: canonicalHeadSha,
         convergedFixerCommit: convergedInput?.fixerCommit ?? null,
         config,
+        baseRefName: coordinationContext?.prData?.baseRefName,
       },
       { env, ghCommand, repoRoot, runChild, prViewMemo },
     );
@@ -4362,17 +4373,20 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
         `(gh pr view returned no baseRefOid).`,
       );
     }
+    // The base branch, so a fetched fix of a broken base config applies; the recorded commit only without a name.
+    const knownBase = coordinationContext?.prData?.baseRefName;
+    const sizeBase = knownBase ? `origin/${knownBase}` : baseRef;
     let sizeBudget;
     try {
-      sizeBudget = await evaluatePrSizeBudget({ base: baseRef, head: canonicalHeadSha, repoRoot });
+      sizeBudget = await evaluatePrSizeBudget({ base: sizeBase, head: canonicalHeadSha, repoRoot });
     } catch (err) {
       throw sizeDeriveError(
         `Cannot derive the size budget for pre_approval_gate @ ${canonicalHeadSha}: computing the diff against base ` +
-        `${baseRef} failed (${err instanceof Error ? err.message : String(err)}).`,
+        `${sizeBase} failed (${err instanceof Error ? err.message : String(err)}).`,
         { fetch: true },
       );
     }
-    applySizeBudgetFields(options, sizeBudget, `auto-derived size budget (evaluatePrSizeBudget, base ${baseRef})`);
+    applySizeBudgetFields(options, sizeBudget, `auto-derived size budget (evaluatePrSizeBudget, base ${sizeBase})`);
   }
   if (checkpointComposition) {
     checkpointComposition.blockedBy = checkpointComposition.recomposeBlockedBy();
@@ -5136,6 +5150,9 @@ export async function main(argv = process.argv.slice(2), runtime) {
     // Suppress it under --silent, which contracts to zero output (exit code only).
     if (inlineWarning && !options.silent) {
       process.stderr.write(`${inlineWarning}\n`);
+    }
+    if (options.sizeBlockReasons !== undefined && !options.silent) {
+      process.stderr.write(`size budget block: ${options.sizeBlockReasons}\n`);
     }
     // Surface the findings-source footgun warning on stderr too, so a
     // CLI caller sees why a --findings-json-only fanout round filed no inline
