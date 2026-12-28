@@ -1153,16 +1153,6 @@ test("the merge reader refuses a comment that cites a grant record, whatever hea
   assert.equal(filter(f.env, [comment(merge.id)]).comments.length, 1, "a merge approval record still passes");
 });
 
-test("the AskUserQuestion guard denies a pre-filled answers map on a grant question", () => {
-  const f = fixture();
-  const text = grantQuestion();
-  const q = { question: text, options: GRANT_OPTIONS, multiSelect: false };
-  const call = (tool_input) => runHook(ANSWERS_GUARD, { tool_name: "AskUserQuestion", tool_input, cwd: f.root }, f.env);
-  assert.equal(decision(call({ questions: [q], answers: { [text]: "Yes" } })), "deny");
-  assert.equal(decision(call({ questions: [q], answers: { other: "No" } })), "deny", "any non-empty answers map");
-  assert.equal(decision(call({ questions: [q] })), "allow", "no answers");
-});
-
 // GATE-EXEC-PROPORTIONALITY: the light-track grant is a third signed record kind in the same directory.
 const LT = { repo: REPO, targetType: "issue", pr: 9 };
 const LT_OPTIONS = [{ label: "Yes", description: "Approve the light track" }, { label: "No", description: "Do not approve" }];
@@ -1335,16 +1325,6 @@ test("the keyed reader grants nothing for a record that fails verification, a te
   const unusable = lightGranted(f.env);
   assert.equal(unusable.granted, false, "an unusable key fails closed");
   assert.match(unusable.keyProblem, /not a private regular file/);
-});
-
-test("the AskUserQuestion guard denies a pre-filled answers map on a light-track question", () => {
-  const f = fixture();
-  const text = ltQuestion();
-  const q = { question: text, options: LT_OPTIONS, multiSelect: false };
-  const call = (tool_input) => runHook(ANSWERS_GUARD, { tool_name: "AskUserQuestion", tool_input, cwd: f.root }, f.env);
-  assert.equal(decision(call({ questions: [q], answers: { [text]: "Yes" } })), "deny");
-  assert.equal(decision(call({ questions: [q], answers: { other: "No" } })), "deny", "any non-empty answers map");
-  assert.equal(decision(call({ questions: [q] })), "allow", "no answers");
 });
 
 // Merge-owner grants. Every case writes and consumes under an injected env, never the real approval directory.

@@ -13,13 +13,13 @@
  *   - `gh pr merge` — blocked outright; use scripts/github/merge-pr.mjs. Its gate evidence check
  *     requires a clean draft_gate transition record + current-head pre_approval_gate
  *     (GATE-COMMENT-DRAFT-REQUIREMENTS in skills/docs/gate-review-comment-contract.md).
- *   - `decideBashGate` and the token rules below decide every command; the hook has no separate pre-check list.
+ *   - `decideBashGate` and `rawGhWriteKind` (`_bash-command-classify.mjs`) decide every command; the hook has no separate pre-check list.
  *   - in a managed repo the whole command is denied for EVERY actor (`OPERATOR-OWNED-LINE`) when its tokens hold
  *     `gh`, `issue|pr`, `comment` and a body flag or an editor flag (`--editor`, `--edit*`, a short cluster with `e`);
  *     `gh`, `pr`, `review` and a body flag; `gh`, `issue|pr`, `close|reopen` and `--comment*` or a short cluster with `c`
  *     (a `-c` directly after a shell word such as `sh` is the shell's flag and is ignored); or `gh`, `api`, `graphql`
  *     and a token holding `addComment`, `updateIssueComment` or `addPullRequestReview`, or `gh`, `api` and an
- *     `issues/<n>/comments` or `issues/comments/<id>` write (`segmentWriteKind`). The substring match denies
+ *     `issues/<n>/comments` or `issues/comments/<id>` write (`rawGhWriteKind` in `_bash-command-classify.mjs`). The substring match denies
  *     `addPullRequestReviewComment` and `addPullRequestReviewThread` on purpose. A `$'...'` (ANSI-C) word in a command
  *     that holds `gh` and also `issue|pr` with `comment|review|close|reopen`, or `api graphql`, is denied too (fail closed:
  *     the decoded flag is not judged); a `$'...'` word in any other `gh` command (a read) passes. The deny reason names the sanctioned
@@ -33,7 +33,7 @@
  *   - in a managed repo a command is denied when the tokens of one part that the body check reads (one segment, or
  *     the whole command when it cannot be split; any order; comma brace groups and `${VAR:-x}` forms split; a sequence group `{x..y}` stays outside the token model) hold `gh`, `pr`, `edit|create` and a body flag, or `gh`, `api` and a body
  *     field or `--input` on a pull, issue, GraphQL or unresolved endpoint, or `gh`, `api`, `graphql` and
- *     `updatePullRequest`, `updateIssue` or `body` (`segmentWriteKind`). Reads through shell wrappers and
+ *     `updatePullRequest`, `updateIssue` or `body` (`rawGhWriteKind` in `_bash-command-classify.mjs`). Reads through shell wrappers and
  *     fails closed on incomplete input. Quoted and heredoc data are blanked for body matching.
  *   - raw `gh pr edit` body writes (`--body`/`--body-file`/`-b`/`-F`; `gh pr create` is covered by the token rule above only) and `gh api` body writes to
  *     `pulls/<n>` or `issues/<n>` (a `body` field via `-f`/`-F`/`--field`/`--raw-field`, an

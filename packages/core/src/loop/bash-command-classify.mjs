@@ -931,7 +931,7 @@ function hasBodyWriteRunner(view) {
 }
 
 /** Strip data for body matching while retaining quoted command words, flags and structured API fields. */
-export function rawBodyWriteCommandView(command) {
+function rawBodyWriteCommandView(command) {
   const tok = tokenizeShellCommand(command);
   if (tok.incomplete) return command;
   const words = allWords(tok.segments);
@@ -954,7 +954,7 @@ export function rawBodyWriteCommandView(command) {
 }
 
 /** Keep shell payloads together, including data piped into a runner. */
-export function rawBodyWriteSegments(command) {
+function rawBodyWriteSegments(command) {
   const { segments, incomplete, ticks } = tokenizeShellCommand(command);
   if (incomplete || ticks.length || segments.length < 2 || hasBodyWriteRunner(rawBodyWriteCommandView(command)) ||
     segments.some((s) => s.heredocs.length || s.words.some((w) => w.subs.length))) return [command];
@@ -962,7 +962,7 @@ export function rawBodyWriteSegments(command) {
 }
 
 /** The hook can exempt a body-shaped API call only when the endpoint is provably a different literal path. */
-export function rawBodyWriteApiTargetsProtectedPath(command) {
+function rawBodyWriteApiTargetsProtectedPath(command) {
   const { segments, incomplete, ticks } = tokenizeShellCommand(command);
   if (incomplete || ticks.length || segments.length !== 1) return true;
   const { words, heredocs } = segments[0];

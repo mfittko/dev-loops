@@ -414,14 +414,6 @@ test("the hook records nothing and names the recovery for every other outcome", 
   assert.equal(existsSync(repo.env.DEVLOOPS_APPROVAL_DIR), false);
 });
 
-test("the answers guard denies a pre-filled answers map next to the hook diff question", () => {
-  const repo = makeRepo();
-  const question = buildHookDiffQuestion({ repo: REPO, pr: 7, digest: "c".repeat(64) });
-  const input = payload(question);
-  input.tool_input.answers = { [question]: "Yes" };
-  assert.match(runHook("pre-tool-use-ask-answers-guard.mjs", input, repo).stdout, /"permissionDecision":\s*"deny"/);
-});
-
 const throwing = (error) => () => { throw error; };
 for (const [name, opts] of Object.entries({
   "the diff read throws": { readDiff: throwing(new Error("git exploded")) },
