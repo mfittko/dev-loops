@@ -9562,12 +9562,12 @@ test("issue 4716: every other posted round keeps the refusal", async () => {
 test("issue 4716: only the log of the same round retires it", async () => {
   const gate = "pre_approval_gate";
   // Round 1 retires, then a finished round 2 that never posted runs under `body`. The round-1 log is older than the round-2 sentinels.
-  const secondRound = async ({ repoRoot, rebuild, first }, retire, body = "Edited") => {
+  const secondRound = async ({ repoRoot, rebuild, first }, retire, body = "Edited", { ageLog = true } = {}) => {
     await seedSpecRound(repoRoot, gate);
     await postSpecRound(repoRoot, gate, first);
     await retire();
     const older = new Date(Date.now() - 20_000).toISOString();
-    for (const file of [specLedger(repoRoot, gate), retainedLedger(repoRoot, gate, 1)]) {
+    for (const file of ageLog ? [specLedger(repoRoot, gate), retainedLedger(repoRoot, gate, 1)] : []) {
       if (existsSync(file)) await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, "utf8")), loggedAt: older }), "utf8");
     }
     await rebuild(body);
@@ -9585,7 +9585,8 @@ test("issue 4716: only the log of the same round retires it", async () => {
       await seedSpecRound(repoRoot, gate);
       await postSpecRound(repoRoot, gate, first, { prBodySha256: undefined });
     },
-    "round 2 without a log after round 1 retired": async (round) => secondRound(round, () => round.rebuild("Edited")),
+    // The log keeps its loggedAt, later than the round-2 sentinels, so only the digest comparison can refuse.
+    "round 2 without a log after round 1 retired": async (round) => secondRound(round, () => round.rebuild("Edited"), "Edited", { ageLog: false }),
     "round 2 after a hand retirement left the log of round 1": async (round) => {
       await secondRound(round, () => retireByHand(round));
       assert.ok(existsSync(specLedger(round.repoRoot, gate)));
@@ -9610,7 +9611,40 @@ test("issue 4716: only the log of the same round retires it", async () => {
   }
 });
 
-test("issue 4716: the refusals name a working exit", { skip: SKIP_UNDER_ROOT }, async () => {
+test("issue 4716: without a previous context the findings log supplies the reviewed body digest", async () => {
+  const gate = "pre_approval_gate";
+  const dropContext = (repoRoot, headSha = BODY_RERUN_SHA) => rm(path.join(repoRoot, buildGateContextPath({ ...specIds(gate), headSha })));
+  await withSpecRoot(gate, async ({ repoRoot, rebuild, first }) => {
+    await seedSpecRound(repoRoot, gate);
+    await postSpecRound(repoRoot, gate, first);
+    await dropContext(repoRoot);
+    const second = await rebuild("Edited");
+    assert.equal(second.retiredRound.sentinels.length, 3);
+    assertAllPending(second);
+    assert.deepEqual(await readdir(specReviews(repoRoot, gate)).catch(() => []), []);
+  });
+  await withSpecRoot(gate, async ({ repoRoot, rebuild, first }) => {
+    await seedSpecRound(repoRoot, gate);
+    await postSpecRound(repoRoot, gate, first, { findings: [CODE_ITEM] });
+    await dropContext(repoRoot);
+    const before = await roundFiles(repoRoot);
+    await assert.rejects(rebuild("Edited"), (err) => /^operator: .*retire-gate-round\.mjs/.test(err.recovery));
+    assert.deepEqual(await roundFiles(repoRoot), before);
+  });
+  await withSpecRoot(gate, async ({ repoRoot, first }) => {
+    const headSha = BODY_RERUN_SHA.slice(0, 12);
+    const rebuild = (body) => runMain({ ...specInput(body, gate), headSha }, { repoRoot });
+    await rebuild("Original");
+    await seedSpecRound(repoRoot, gate);
+    await postSpecRound(repoRoot, gate, first);
+    await dropContext(repoRoot, headSha);
+    const before = await roundFiles(repoRoot);
+    await assert.rejects(rebuild("Edited"), (err) => /^stop: /.test(err.recovery));
+    assert.deepEqual(await roundFiles(repoRoot), before);
+  });
+});
+
+test("issue 4716: the refusals name a working exit",{ skip: SKIP_UNDER_ROOT }, async () => {
   const gate = "pre_approval_gate";
   await withSpecRoot(gate, async ({ repoRoot, rebuild }) => {
     await seedSpecRound(repoRoot, gate);
