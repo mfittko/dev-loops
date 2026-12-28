@@ -4,13 +4,13 @@
  * output for --help, a wrong option, each option without its value, each boolean option with =false and each
  * missing required option. The slice that empties the runner's exception list deletes this script and record.
  *
- * Usage: node test/tools/record-command-shells.mjs [--out <file>] [--only <substring>]
+ * Usage: node test/tools/record-command-shells.mjs [--out <file>]
  *
  * Safety: the commands run from a disposable copy of this checkout, each in a new empty repository, inside a
  * macOS sandbox that denies the network, Mach service lookups, reads below the real HOME, writes outside the
  * run directory and signals to other processes. No token variable is passed on. It is not part of CI.
  */
-import { execFile, execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { constants, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -18,6 +18,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 
 import { listHelpScripts, LIBRARY_MODULES } from "../../scripts/docs/lint-command-usage.mjs";
 
@@ -82,12 +83,17 @@ export const SUBCOMMANDS = Object.freeze({
 });
 
 /**
- * Required options of the commands that also run without a subcommand. Every other command of SUBCOMMANDS
- * refuses such a call, so its pass without a prefix records no option.
+ * Required options of calls without a subcommand that the help text does not show: commands that also run
+ * without a subcommand, and commands whose help is missing or shows the required input in brackets. Every
+ * other command of SUBCOMMANDS refuses a call without a subcommand, so that pass records no option.
  */
 export const BARE_FORMS = Object.freeze({
+  "scripts/github/verify-fresh-review-context.mjs": "--prefix-hash <sha256>",
+  "scripts/loop/detect-refinement-grill-state.mjs": "--input <path>",
+  "scripts/loop/detect-reviewer-loop-state.mjs": "--input <path>",
   "scripts/loop/spec-context.mjs": `${REPO} --issue <number> --content-file <path>`,
   "scripts/projects/reorder-queue-item.mjs": `${PROJECT} --item <number>`,
+  "scripts/release/resolve-npm-dist-tag.mjs": "--version <v>",
 });
 
 /** Options of the commands that neither call parseArgs nor print a help text. */
@@ -308,14 +314,15 @@ async function recordCommand(rel, index, { runDir, toolchain, bin, profile }) {
   const before = snapshot(repo);
   const user = os.userInfo();
   const replacements = [[toolchain, "<root>"], [dir, "<run>"], [runDir, "<run>"], [user.homedir, "<home>"], [os.hostname(), "<host>"]];
-  const run = (args) => new Promise((resolve) => {
-    const child = execFile("/usr/bin/sandbox-exec", ["-p", profile, path.join(bin, "node"), `--import=data:text/javascript,${encodeURIComponent(OPTION_PRELOAD)}`, path.join(toolchain, rel), ...args],
-      { cwd: repo, env, encoding: "utf8", timeout: TIMEOUT_MS, killSignal: "SIGKILL", detached: true, maxBuffer: 16 * 1024 * 1024 },
-      (error, stdout, stderr) => {
-        // A command can leave a process of its own behind.
-        try { process.kill(-child.pid, "SIGKILL"); } catch { /* the group is gone */ }
-        resolve({ code: error ? error.code ?? error.signal : 0, stdout: scrub(stdout, replacements, user.username), stderr: scrub(stderr, replacements, user.username) });
-      });
+  const run = (args) => new Promise((resolve, reject) => {
+    const child = spawn("/usr/bin/sandbox-exec", ["-p", profile, path.join(bin, "node"), `--import=data:text/javascript,${encodeURIComponent(OPTION_PRELOAD)}`, path.join(toolchain, rel), ...args],
+      { cwd: repo, env, timeout: TIMEOUT_MS, killSignal: "SIGKILL", detached: true });
+    const output = { stdout: "", stderr: "" };
+    for (const stream of ["stdout", "stderr"]) child[stream].setEncoding("utf8").on("data", (chunk) => { output[stream] += chunk; });
+    child.on("error", reject);
+    // A command can leave a process of its own behind.
+    child.on("exit", () => { try { process.kill(-child.pid, "SIGKILL"); } catch { /* the group is gone */ } });
+    child.on("close", (code, signal) => resolve({ code: code ?? signal, stdout: scrub(output.stdout, replacements, user.username), stderr: scrub(output.stderr, replacements, user.username) }));
     child.stdin.end();
   });
   const calls = {};
@@ -352,13 +359,13 @@ async function recordCommand(rel, index, { runDir, toolchain, bin, profile }) {
   return { name, calls, problems };
 }
 
-async function record({ only = "" } = {}) {
+async function record() {
   if (process.platform !== "darwin") throw new Error("recording needs sandbox-exec of macOS");
   const setup = prepare();
   try {
     const profile = sandboxProfile(setup.runDir, setup.toolchain);
     await assertIsolated(profile, `${setup.runDir}-outside`);
-    const commands = listCommands().filter((rel) => rel.includes(only) && !Object.hasOwn(EXCEPTIONS, rel.replace(/\.mts$/u, ".mjs")));
+    const commands = listCommands().filter((rel) => !Object.hasOwn(EXCEPTIONS, rel.replace(/\.mts$/u, ".mjs")));
     const results = [];
     let next = 0;
     await Promise.all(Array.from({ length: JOBS }, async () => {
@@ -374,9 +381,9 @@ async function record({ only = "" } = {}) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const flag = (name) => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : undefined);
-  if (process.argv.includes("--only") && !flag("--out")) throw new Error("--only needs --out, so that a partial record does not replace the committed one");
-  const results = await record({ only: flag("--only") });
+  // Strict: an unknown option or a missing value must not replace the committed record.
+  const { values } = parseArgs({ options: { out: { type: "string" } } });
+  const results = await record();
   const problems = results.flatMap(({ name, problems }) => problems.map((problem) => `${name}: ${problem}`));
   if (problems.length) {
     process.stderr.write(`No record written. Fix the isolation or add a named exception:\n${problems.join("\n")}\n`);
@@ -384,7 +391,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   } else {
     // A command keeps its `.mjs` name; the file that ran may be the `.mts` source.
     const commands = Object.fromEntries(results.map(({ name, calls }) => [name, calls]));
-    const out = path.resolve(flag("--out") ?? path.join(ROOT, RECORD_PATH));
+    const out = path.resolve(values.out ??path.join(ROOT, RECORD_PATH));
     mkdirSync(path.dirname(out), { recursive: true });
     writeFileSync(out, `${JSON.stringify({ exceptions: EXCEPTIONS, libraries: LIBRARY_MODULES, codeOnly: CODE_ONLY, skippedCalls: SKIPPED_CALLS, commands }, null, 1)}\n`);
     process.stdout.write(`Recorded ${results.length} commands, ${results.reduce((sum, { calls }) => sum + Object.keys(calls).length, 0)} calls, ${Object.keys(EXCEPTIONS).length} exceptions.\n`);

@@ -10,7 +10,7 @@ const text = readFileSync(path.resolve(import.meta.dirname, "../..", RECORD_PATH
 // A home or temporary path. The help texts name https://github.com/users/.
 const LOCAL_PATH = /(?<!github\.com)\/users\/|\/home\/|\/private\/|\/var\/folders/iu;
 
-test("the record holds every call of each command and subcommand, no excepted command and no local path", () => {
+test("the record holds the help and wrong-option call of each command, the help call of each subcommand, no excepted command and no local path", () => {
   const { commands, exceptions, codeOnly } = JSON.parse(text);
   assert.deepEqual(exceptions, EXCEPTIONS);
   assert.deepEqual(codeOnly, CODE_ONLY);
