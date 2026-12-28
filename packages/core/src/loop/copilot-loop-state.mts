@@ -118,9 +118,9 @@ const row = (routerClass, safePoint, lifecyclePhase, nextAction) =>
 /**
  * One row per state. Readers take one column:
  * - nextAction: NEXT_ACTIONS below
- * - routerClass: conductor-routing.mjs guards
- * - safePoint: steering.mjs classifySafePoint
- * - lifecyclePhase: lifecycle-state.mjs
+ * - routerClass: conductor-routing.mts guards
+ * - safePoint: steering.mts classifySafePoint
+ * - lifecyclePhase: lifecycle-state.mts
  */
 export const STATE_TABLE = Object.freeze({
   [STATE.NO_PR]: row("no_pr", "terminal", "implementation", "Create a PR or hand work to Copilot"),

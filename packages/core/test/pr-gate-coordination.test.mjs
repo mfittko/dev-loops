@@ -1142,7 +1142,7 @@ test("guard still fires at the cap without a clean-fallback signal (#896 backwar
 // Parity (#1126): copilot-pr-handoff.mjs enforces the round cap by calling
 // interpretLoopState; detect-pr-gate-coordination-state.mjs enforces it by
 // calling evaluatePrGateCoordination. Both must reach the shared
-// isCopilotRoundCapReached predicate (via copilot-loop-state.mjs) for the same
+// isCopilotRoundCapReached predicate (via copilot-loop-state.mts) for the same
 // PR facts and agree on whether a Copilot re-request may be offered — the
 // coordination-state detector must never advertise `rerequest_copilot_review`
 // once the handoff would refuse it.

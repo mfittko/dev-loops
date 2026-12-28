@@ -1143,7 +1143,7 @@ test("unitBoundaries: a routed local target receives the draft-PR boundary from 
 
 test("unitBoundaries: an issue target carrying a bound PR is never a routed shape", () => {
   // PR ownership on an issue target arrives as `linkedPr` (forwarded by `deriveTarget`'s issue
-  // arm in `src/loop/handoff-envelope.mjs`), never as `pr`: the route refuses an issue target
+  // arm in `src/loop/handoff-envelope.mts`), never as `pr`: the route refuses an issue target
   // that carries `pr` and re-targets an issue with a linked PR to the PR kind, so the envelope
   // derives ownership without a `target.pr` arm. This pins that producer boundary, so re-adding
   // a `target.pr` arm needs new evidence, not a guess.

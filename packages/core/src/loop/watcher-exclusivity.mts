@@ -1,6 +1,6 @@
 /**
- * watcher-exclusivity.mjs — dev-loop execution-cap watcher-exclusivity
- * resolver. Mirrors ./reviewer-unit-bound.mjs's
+ * watcher-exclusivity.mts — dev-loop execution-cap watcher-exclusivity
+ * resolver. Mirrors ./reviewer-unit-bound.mts's
  * style: a bounded, deterministic primitive that resolves the current
  * watch-owner verdict for a (target, head, wait-kind) boundary from
  * caller-supplied lease/transition evidence, and always fails closed

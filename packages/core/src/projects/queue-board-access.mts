@@ -1,4 +1,4 @@
-// The dev-loops queue's view of board-access.mjs: it binds the queue field `Status`, holds the
+// The dev-loops queue's view of board-access.mts: it binds the queue field `Status`, holds the
 // queue exit codes and loads the gh throttle settings. Every dev-loops source file takes board
 // access from here (package path `projects/projects-access`).
 import "../config/gh-settings.mts";

@@ -1,5 +1,5 @@
 /**
- * spec-authority.mjs — canonical shared contract for IMMUTABLE SPEC AUTHORITY
+ * spec-authority.mts — canonical shared contract for IMMUTABLE SPEC AUTHORITY
  * across the review / judge / fixer / gate / re-entry pipeline. Pure and
  * side-effect free; persistence is the caller's job.
  *
@@ -855,7 +855,7 @@ export function stampSpecAuthorityIdentity(record, { specDigest, headSha, conten
 // `(`, `)`, `[`, `]`, `{`, `}`, `^`, `$`, `|`), is matched LITERALLY — a glob
 // is never handed to RegExp unescaped. No glob/minimatch/picomatch util
 // exists in this repo (checked packages/core/src and
-// analysis/change-classifier.mjs); upgrade to picomatch/minimatch if a
+// analysis/change-classifier.mts); upgrade to picomatch/minimatch if a
 // coverage map ever needs a richer subset (brace expansion, mid-pattern `**`).
 function matchesCoverageGlob(pattern, filePath) {
   if (pattern === filePath) return true;
@@ -943,7 +943,7 @@ export function resolveAffectedCriteria({ changedPaths, criterionCoverage } = {}
  *
  * The AC/DoD source is the authoritative AC→DoD mapping MATRIX
  * (`detectAcDodMatrix`, reused byte-identical from
- * `issue-refinement-artifact.mjs`) when the body carries one that parses as
+ * `issue-refinement-artifact.mts`) when the body carries one that parses as
  * valid; the list-form checklists (`extractChecklistItems`) are a redundant
  * presentation projection of that same matrix and are read only as the
  * fail-closed fallback for older issue bodies with no matrix at all.

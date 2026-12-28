@@ -232,7 +232,7 @@ const DEFAULT_DELETION_DISCOUNT = 0.25;
 const DEFAULT_ABSOLUTE_HARD_LOC = 2000;
 const DEFAULT_TIER_DEFAULTS = Object.freeze({ softLoc: 400, waiverLoc: 1500 });
 // Fail-closed threshold for the "substantially unclassified" case: the
-// shared classifier only recognizes JS/TS as `code` (see diff-analyzer.mjs),
+// shared classifier only recognizes JS/TS as `code` (see diff-analyzer.mts),
 // so a non-JS-source PR (e.g. Ruby) classifies every file `unknown` and would
 // otherwise silently compute logicLoc:0 and pass. Majority-unclassified
 // changed lines means the budget cannot be measured, full stop.

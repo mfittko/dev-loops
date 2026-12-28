@@ -345,7 +345,7 @@ function validateFindingsArray(parsed, flagLabel) {
       entry.followUpDraft = f.followUpDraft;
     }
     // Mirrors validateJudgeVerdict's defer rule (packages/core/src/loop/
-    // gate-fanin.mjs): followUpDraft is mandatory when judgeDisposition is
+    // gate-fanin.mts): followUpDraft is mandatory when judgeDisposition is
     // "defer" (soft-cap contract). A hand-authored --findings array bypasses
     // that upstream check, so this validator re-enforces it independently.
     if (entry.judgeDisposition === "defer" && entry.followUpDraft === undefined) {

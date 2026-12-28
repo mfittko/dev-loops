@@ -346,7 +346,7 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
       ["gate", "consolidate-fanin", "--help"],
       // Regression for issue #1555: `queue sync-status` loads
       // scripts/projects/sync-item-status.mjs -> @dev-loops/core/loop/queue-board-sync
-      // -> ../projects/move-queue-item.mjs. The pre-#1243 import escaped to
+      // -> ../projects/move-queue-item.mts. The pre-#1243 import escaped to
       // ../../../../scripts/projects/move-queue-item.mjs and ERR_MODULE_NOT_FOUND'd
       // from the installed tarball; this --help resolves that full chain from the
       // installed tree so a re-escape is caught here, not in a published release.

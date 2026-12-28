@@ -266,7 +266,7 @@ export function escapeProse(value) {
 }
 
 // Entity-encode the two literal delimiters this repo's own machine-artifact
-// markers open/close on (`<!--`/`-->`, see copilot-helpers.mjs's
+// markers open/close on (`<!--`/`-->`, see copilot-helpers.mts's
 // GATE_MACHINE_ARTIFACT_MARKER_RE) so a free-text field can never quote one
 // at column 0 of a rendered verdict comment and be mistaken for a genuine
 // machine artifact by the shared comment summarizers. This covers the
@@ -278,7 +278,7 @@ export function encodeMachineArtifactMarkerDelimiters(value) {
 }
 // Blockquote-prefix every continuation line (2nd line onward) of a newline-preserving
 // free-text field (currently only --findings-file content) before it is spliced into
-// the rendered comment body. copilot-helpers.mjs's stripGateCommentMarkdown strips
+// the rendered comment body. copilot-helpers.mts's stripGateCommentMarkdown strips
 // `#`/`**` but NOT a leading "> ", so a reviewer-controlled line inside the free
 // text — e.g. "Next action: <spoof>" at column 0 — can never reach column 0 of its
 // own logical line and match a field regex. Applied AFTER

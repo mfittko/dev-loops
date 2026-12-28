@@ -78,7 +78,7 @@ export const PR_CHECKPOINT_ACTION = Object.freeze({
   FIX_CI_FAILURE: "fix_ci_failure",
   // GATE-EXEC-FIXER-DISPOSITION-BOUNDARY: the action name the pure evaluator
   // and verify-fixer-disposition.mjs report. Gate coordination no longer routes
-  // on it (advisory, ADR 0155). Value is the shared literal fixer-disposition.mjs's
+  // on it (advisory, ADR 0155). Value is the shared literal fixer-disposition.mts's
   // pure evaluator also returns as `nextAction` (asserted equal by test — see
   // fixer-disposition.test.mjs).
   COMPLETE_FIXER_DISPOSITION: COMPLETE_FIXER_DISPOSITION_ACTION,
@@ -157,7 +157,7 @@ function ciAgentRemedy(input, ciStatus) {
 // A wait_for_ci result keeps the remedy command, never the operator-decision fallback of a missing repo or PR.
 const waitRemedy = (remedy) => (remedy.agentRemedy ? { agentRemedy: remedy.agentRemedy } : {});
 
-// Issue 3105: strip the merge-blocking markers (see pr-title-markers.mjs) and name the title edit.
+// Issue 3105: strip the merge-blocking markers (see pr-title-markers.mts) and name the title edit.
 function titleMarkerAgentRemedy(input) {
   const title = stripBlockingTitleMarkers(input.prTitle);
   // edit-pr.mjs rejects a --title value that starts with "--", even when shell-quoted.
@@ -2125,7 +2125,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
   }
 
   // Defensive gate-entry re-check for ROUND_CAP_REACHED: the compound
-  // "unresolved threads OR non-clean CI" state that copilot-loop-state.mjs
+  // "unresolved threads OR non-clean CI" state that copilot-loop-state.mts
   // emits has no dedicated boundary of its own, so without this branch the
   // generic fallback below always names `report_blocked`. Both shipped
   // callers read lifecycleState and the CI/thread facts from ONE snapshot, and

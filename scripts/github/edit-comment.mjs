@@ -154,7 +154,7 @@ export async function editComment(options, { env = process.env, ghCommand = "gh"
   const body = await resolveBody(options);
   // ISSUE/PR-ID GUARD (#1731): a modified comment body must never carry a raw
   // issue/PR id (fail-closed unless explicitly allowlisted), mirroring
-  // commentIssue in issue-ops.mjs. `allowedRefs` is the ONLY sanctioned escape
+  // commentIssue in issue-ops.mts. `allowedRefs` is the ONLY sanctioned escape
   // for a deliberate cross-reference, threaded from the --allowed-refs option.
   // The same guard refuses operator-owned lines (OPERATOR-OWNED-LINE).
   guardCommentBodyNoIssuePrIds(body, { ref: "edited comment body", allowedRefs: options.allowedRefs, standingAuthorization: options.standingAuthorization === true });

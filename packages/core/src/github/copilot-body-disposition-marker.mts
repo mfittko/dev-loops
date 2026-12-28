@@ -1,6 +1,6 @@
 // The one Copilot body-disposition marker parser. The reader
 // (scripts/github/_copilot-body-disposition.mjs) and the operator-owned-line
-// registry (operator-owned-lines.mjs) both import it: no second marker regex.
+// registry (operator-owned-lines.mts) both import it: no second marker regex.
 import { stripMarkdownCodeForScan } from "./copilot-helpers.mts";
 
 const markerBody = (form) => `\\s*dev-loops:copilot-body-disposition\\s+review=(\\S+)\\s+head=([0-9a-fA-F]{40})\\s+${form}\\s*`;

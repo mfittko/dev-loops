@@ -218,7 +218,7 @@ function neutralizeIssueCloseKeywords(text) {
  * so untrusted plan content cannot smuggle one in.
  *
  * The plan's `## Size estimate` section (phase 4 of #1480's plan-time size budget —
- * see `validatePhaseSizeEstimate` in `plan-file-refine-contract.mjs`) is carried
+ * see `validatePhaseSizeEstimate` in `plan-file-refine-contract.mts`) is carried
  * through verbatim when present, so a human reading the PR's review sees the
  * plan-time reasoning right in the body, not just that the diff came out large.
  * Optional — an already-promoted or hand-authored plan without the section

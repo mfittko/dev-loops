@@ -253,7 +253,7 @@ function applySizeBudgetFields(options, sizeBudget, sourceLabel) {
   // a missing/non-numeric/negative/non-finite .t1SliceLoc must abort BEFORE
   // any verdict posts, not silently derive `sizeTouchesT1: false` — that
   // false would persist as a definite, readable "not touched" and defeat
-  // resolveSizeBudgetHumanApprovalRequired's (size-budget-merge-gate.mjs)
+  // resolveSizeBudgetHumanApprovalRequired's (size-budget-merge-gate.mts)
   // fail-closed-on-absent-evidence contract downstream.
   const t1SliceLoc = sizeBudget.t1SliceLoc;
   if (typeof t1SliceLoc !== "number" || !Number.isFinite(t1SliceLoc) || t1SliceLoc < 0) {

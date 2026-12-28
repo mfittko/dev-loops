@@ -9,7 +9,7 @@
 // out-of-scope allowlist for the `node scripts/` regex only. The unrouted `dev-loops <ns> <sub>`
 // regex is also enforced on the source tree and the bundled docs/templates (#2648).
 //
-// The two regex sources below are imported from `asset-generation.mjs`, the SAME source
+// The two regex sources below are imported from `asset-generation.mts`, the SAME source
 // `rewriteWrapperInvocation` builds its rewrite regexes from — a shared single source of truth so
 // this guard and the transform can never drift out of sync (a prior version hand-duplicated a
 // stale namespace list here and passed falsely while `issue`/`inspect` invocations stayed bare).
@@ -135,7 +135,7 @@ test("the bare-node-scripts regex catches a newline-wrapped `node`→`scripts/` 
 });
 
 // Recurrence guard: `WRAPPER_NS` is a hand-maintained string, not derived at runtime from
-// `SUBCOMMAND_ROUTES` (asset-generation.mjs cannot import `scripts/lib/command-routes.mjs` — the Claude asset
+// `SUBCOMMAND_ROUTES` (asset-generation.mts cannot import `scripts/lib/command-routes.mjs` — the Claude asset
 // generator ships in `@dev-loops/core`, which must not depend on the CLI package). This test reads
 // the CLI's own route table directly (the same import `referenced-docs-commands-shipped.test.mjs`
 // already uses) and fails the instant a future CLI namespace is added/removed without updating

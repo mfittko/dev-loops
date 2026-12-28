@@ -1060,7 +1060,7 @@ export function countUnresolvedGateAuthoredThreads(threads, login) {
  * at all — it is closed by the disposition
  * pass (close-gate-findings.mjs) on a judge reject, a judge defer or an evidence-only judge act, unlike a defect severity, which the fixer
  * DOES triage (see gate-review-sub-loop-contract.md, SEVERITY_ORDER's
- * NON_DEFECT_SEVERITIES in gate-fanin.mjs). `total` always equals
+ * NON_DEFECT_SEVERITIES in gate-fanin.mts). `total` always equals
  * countUnresolvedGateAuthoredThreads's own result for the SAME
  * threads/login — this only changes how the total is split, never the total
  * itself, so the two functions can never disagree on the count.

@@ -24,7 +24,7 @@
  *
  * The angle -> review-surface mapping is DERIVED from the single source of truth
  * for change-category -> angle relevance (CATEGORY_ANGLE_MAP in
- * ../analysis/change-classifier.mjs) so the two never drift: an angle's review
+ * ../analysis/change-classifier.mts) so the two never drift: an angle's review
  * surface is exactly the set of file "surface kinds" whose change could, under the
  * existing dynamic-angle rules, implicate that angle. File classification reuses
  * classifyFile() from the diff analyzer (the same classifier dynamic angle

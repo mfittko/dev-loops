@@ -2,7 +2,7 @@
 // owned by SEVERITY_ORDER (packages/core/src/loop/finding.mts). A partial
 // future rename (e.g. adding/renaming a severity in code without updating
 // the reviewer agent's own output schema, the sub-loop contract's
-// classification list, or config.mjs's blockCleanOnFindingSeverities enum
+// classification list, or config.mts's blockCleanOnFindingSeverities enum
 // and resolveGateConfig's exact-match guard) must fail CI, not silently
 // drift the vocabulary's surfaces apart.
 import assert from "node:assert/strict";
@@ -62,7 +62,7 @@ test("config.mjs's BLOCKING_SEVERITY_SPELLINGS matches SEVERITY_ORDER's defect s
   // fails here rather than leaving the schema enum and resolveGateConfig's
   // exact-match guard silently stale. A NON-defect severity added to
   // SEVERITY_ORDER must ALSO be added to NON_DEFECT_SEVERITIES (the
-  // hand-listed Set in gate-fanin.mjs) — only then does this pin exclude it
+  // hand-listed Set in gate-fanin.mts) — only then does this pin exclude it
   // from BLOCKING_SEVERITY_SPELLINGS; until that second edit lands, the
   // severity is still classified as a defect below and this pin demands its
   // addition to BLOCKING_SEVERITY_SPELLINGS instead.

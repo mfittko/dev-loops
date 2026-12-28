@@ -214,7 +214,7 @@ export async function runCli(argv = process.argv.slice(2), {
   const acceptanceCriteria = extractSection(markdownText, acHeading);
   const definitionOfDone = extractSection(markdownText, dodHeading);
   // Optional: a refined plan carries a `## Size estimate`
-  // section (see plan-file-refine-contract.mjs); carrying it into the PR body
+  // section (see plan-file-refine-contract.mts); carrying it into the PR body
   // keeps the review-load estimate with the PR. A plan without the section (older/hand-authored)
   // still promotes — buildPromotionPrBody treats this as optional.
   const sizeEstimate = extractSection(markdownText, SIZE_ESTIMATE_HEADING);

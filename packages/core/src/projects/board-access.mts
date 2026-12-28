@@ -3,7 +3,7 @@
 //
 // Project, item, field and value are parameters. It holds no queue policy, settings read,
 // cache, result shaping or runner: each caller passes `runChild` and owns those.
-// It imports only the gh transport; dev-loops callers import queue-board-access.mjs, which
+// It imports only the gh transport; dev-loops callers import queue-board-access.mts, which
 // loads the throttle settings and binds the field name.
 import { ghGraphql, resolveOwner } from "../github/gh.mts";
 

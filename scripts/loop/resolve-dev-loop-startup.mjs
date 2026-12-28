@@ -936,7 +936,7 @@ function resolveTargetPreference(cwd) {
   ];
   // Check .devloops first (bare or with extension).
   // Bare files try YAML first, then JSON fallback (consistent with
-  // config.mjs findConfigFile behavior).
+  // config.mts findConfigFile behavior).
   for (const devloopsPath of devloopsCandidates) {
     try {
       const raw = readFileSync(devloopsPath, "utf8");
@@ -962,7 +962,7 @@ function resolveTargetPreference(cwd) {
       if (val === "local-first") return "prefer_local";
       // "tracker-first" is the canonical value (the tracker-agnostic seam);
       // "github-first" is still accepted here as the deprecated alias (this
-      // scraper reads the raw file directly, bypassing config.mjs's own
+      // scraper reads the raw file directly, bypassing config.mts's own
       // alias normalization, so it must recognize both literals itself).
       if (val === "tracker-first" || val === "github-first") return "prefer_github_first";
     } catch {

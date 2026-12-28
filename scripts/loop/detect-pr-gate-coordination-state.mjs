@@ -514,7 +514,7 @@ async function fetchIssueBody({ repo, issue }, { env = process.env, ghCommand = 
 }
 // Plan-file promotion PRs (P4, `buildPromotionPrBody`) carry no linked issue by
 // design; the PR body instead names the committed plan doc as the spec-of-record
-// verbatim (marker owned by plan-file-promote-contract.mjs). Matching that
+// verbatim (marker owned by plan-file-promote-contract.mts). Matching that
 // literal marker is how the refinement check tells a promoted plan-file PR
 // apart from an ordinary issue-less body.
 
@@ -524,7 +524,7 @@ async function fetchIssueBody({ repo, issue }, { env = process.env, ghCommand = 
 // promoted plan file, or the PR body itself as the spec-of-record; only the
 // first fetches an issue body, so this never needs a network call.
 // `specSource` here (linked_issue|pr_body|plan_file) is a distinct enum from
-// handoff-envelope.mjs's CANONICAL_SPEC_SOURCE (phase_doc|pr_body): same field
+// handoff-envelope.mts's CANONICAL_SPEC_SOURCE (phase_doc|pr_body): same field
 // name, different object, different value space — never conflate the two.
 async function resolveNoIssueRefinementArtifact(body, expectedIssue) {
   const { detectIssueRefinementArtifact, validatePrBodySpec } = await import("@dev-loops/core/loop/issue-refinement-artifact");
@@ -1803,7 +1803,7 @@ export function buildGateCoordinationEvaluatorInput({
     // generic unresolvedThreadCount above (every open PR review thread): this
     // is the SAME count close-gate-findings.mjs/ready-for-review.mjs's own
     // gate-close assertion uses, folded ONLY into draftGate.currentHeadClean
-    // (toGateStatus, pr-gate-coordination.mjs) so it reconciles this
+    // (toGateStatus, pr-gate-coordination.mts) so it reconciles this
     // detector's MARK_READY_FOR_REVIEW decision with detect-checkpoint-
     // evidence.mjs's own unresolved-thread report for the same PR state.
     unresolvedGateThreadCount: context.unresolvedGateThreadCount ?? null,

@@ -1123,7 +1123,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   const emittedByScope = new Map(emitted.map((unit) => [unit.scope, unit]));
   const mergedUnits = priorUnits.flatMap((unit) => (isResumed(unit) ? [{ ...unit, resumed: true }] : emittedByScope.has(unit.scope) ? [emittedByScope.get(unit.scope)] : deliveredPrior.has(unit.scope) ? [deliveredPrior.get(unit.scope)] : []));
   const placed = new Set(mergedUnits.map((unit) => unit.scope));
-  // A one-angle unit keeps its group only as the tail of a full-cap same-group unit (the validTail rule of gate-fanin.mjs and the ledger writer); a trimmed or re-added unit can lose that predecessor.
+  // A one-angle unit keeps its group only as the tail of a full-cap same-group unit (the validTail rule of gate-fanin.mts and the ledger writer); a trimmed or re-added unit can lose that predecessor.
   const persistedUnits = [...mergedUnits, ...emitted.filter((unit) => !placed.has(unit.scope))].map((unit, index, all) => {
     const prev = all[index - 1];
     const validTail = prev?.angles.length === unitBound && prev.group === unit.group;

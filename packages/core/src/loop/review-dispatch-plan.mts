@@ -1,5 +1,5 @@
 /**
- * review-dispatch-plan.mjs — the per-gate-round dispatch-plan builder, the
+ * review-dispatch-plan.mts — the per-gate-round dispatch-plan builder, the
  * reviewer-prompt layout and the diff filtering of a review round.
  *
  * Pure and offline: no GitHub, no harness, no clock; runtime execution

@@ -1,5 +1,5 @@
 /**
- * gate-fanin.mjs — pure fan-in consolidation + cap/batch planning for the
+ * gate-fanin.mts — pure fan-in consolidation + cap/batch planning for the
  * gate-review fork sub-loop.
  *
  * PURE: no I/O, never spawns agents. It consolidates the per-angle findings

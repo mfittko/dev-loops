@@ -902,7 +902,7 @@ const REVIEWER_LOOP_STATE_TO_FIXTURE = new Map([
   [REVIEWER_STATE.RE_REVIEW_NEEDED, () => ({ prExists: true, prDraft: false, submittedReviewPresent: true, prHeadSha: "def5678", submittedReviewCommitSha: "abc1234", reviewRequested: false })],
   [REVIEWER_STATE.WAITING_FOR_REVIEW_REQUEST, () => ({ prExists: false })],
   // Four variants — one per failure field the interpreter fail-closes on
-  // (reviewer-loop-state.mjs routes any of them to BLOCKED identically), so the
+  // (reviewer-loop-state.mts routes any of them to BLOCKED identically), so the
   // fail-closed safety rule exercises every failure signal, not just planning.
   [REVIEWER_STATE.BLOCKED_NEEDS_USER_DECISION, () => [
     { prExists: true, prDraft: false, localPlanningStatus: "failed" },

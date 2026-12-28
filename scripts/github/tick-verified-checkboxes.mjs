@@ -48,7 +48,7 @@ Exit codes:
   2  Invalid --jq filter`.trim();
 const parseError = buildParseError(USAGE);
 
-// Row grammar: CHECKBOX_ROW_RE in core issue-refinement-artifact.mjs (captures indent, quote, marker and `\r` so a flip round-trips byte-for-byte).
+// Row grammar: CHECKBOX_ROW_RE in core issue-refinement-artifact.mts (captures indent, quote, marker and `\r` so a flip round-trips byte-for-byte).
 
 // PURE: flip only unchecked checklist lines whose trimmed label EXACTLY equals a
 // verified label. Never unchecks. Never touches non-checkbox text. Idempotent:

@@ -13,7 +13,7 @@ import {
 // deferred-summary comment) are excluded from evidence at the
 // true merge point — inside summarizeGateReviewComments/
 // summarizeGateReviewCommentMarkers in packages/core/src/github/
-// copilot-helpers.mjs, re-exported here — so every caller of those two
+// copilot-helpers.mts, re-exported here — so every caller of those two
 // summarizers (this file, pre-pr-ready-gate.mjs, ready-for-review.mjs,
 // request-copilot-review.mjs) is covered by construction rather than needing
 // its own per-caller filter.
@@ -404,7 +404,7 @@ function normalizeGateMarkerSummary(summary) {
 /**
  * True when at least one non-bot human login present in `reviews`/`comments`
  * has a fresh, head-pinned approval per the sanctioned resolver
- * `verifyFreshHumanApproval` (merge-approval.mjs): a head-pinned APPROVED
+ * `verifyFreshHumanApproval` (merge-approval.mts): a head-pinned APPROVED
  * review OR a head-pinned "approve merge <headSha>" comment (or an
  * "approve merge <sha> patch-id <patchId>" comment) authored by that
  * SAME login. `buildPreMergeGateCheck` has no single named approver to check
@@ -492,7 +492,7 @@ export function buildPreMergeGateCheck(evidence, unresolvedThreadCount = null, s
   // pre_approval_gate verdict is itself established: an absent/stale verdict
   // already fails closed above (not_established/violation), so a redundant
   // size failure would add no signal. sizeTouchesT1 is remapped to touchesT1
-  // (see size-budget-merge-gate.mjs's own naming note). The human approval
+  // (see size-budget-merge-gate.mts's own naming note). The human approval
   // signal accepts EITHER a human APPROVED review OR a head-pinned
   // "approve merge <headSha>" or patch-id "approve merge <sha> patch-id <id>"
   // operator comment — see anyFreshHumanApproval

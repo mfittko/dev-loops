@@ -46,8 +46,8 @@ export function boardSelector(board) {
 // { olderThanDays } when configured; null on a missing/bad file.
 //
 // The board resolves from `tracker.board` (the tracker-agnostic seam) — same
-// source as loadBoardConfig in ../loop/queue-board-sync.mjs and
-// resolveTrackerBoard in ../config/config.mjs.
+// source as loadBoardConfig in ../loop/queue-board-sync.mts and
+// resolveTrackerBoard in ../config/config.mts.
 function resolveSettings(cwd) {
   const { settings: queue, tracker, error } = readDevloopsSettings(cwd);
   if (error) return null;

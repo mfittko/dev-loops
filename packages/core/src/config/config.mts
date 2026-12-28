@@ -774,7 +774,7 @@ function boardRefConfig(ownerKey) {
 
 /**
  * Logical board columns the queue status-column config recognizes. Mirrors
- * LOGICAL_COLUMN in loop/queue-board-sync.mjs; kept inline (a frozen 4-value
+ * LOGICAL_COLUMN in loop/queue-board-sync.mts; kept inline (a frozen 4-value
  * list) so this low-level config-schema module does not depend on
  * queue-board-sync, which pulls in the projects/GitHub-access modules through
  * its own imports. The two lists are pinned in lockstep by the schema test.
@@ -795,7 +795,7 @@ const QueueConfig = z.strictObject({
       done: z.string().trim().min(1).optional(),
       on_hold: z.string().trim().min(1).describe("On hold column display name. No default: when set, an accepted coordinator hand-back that waits on the operator moves its card there.").optional(),
     })
-    .describe("Logical-column -> board display-name overrides. Consumed by loadStateColumnMap (loop/queue-board-sync.mjs).")
+    .describe("Logical-column -> board display-name overrides. Consumed by loadStateColumnMap (loop/queue-board-sync.mts).")
     .optional(),
   stateColumnMap: z
     .record(z.string().trim().min(1), QueueLogicalColumn)
@@ -1694,7 +1694,7 @@ export async function loadDevLoopConfigStrict(options = {}) {
 
 /**
  * Resolve the base path (without extension) for extension-packaged defaults.
- * In normal use the file lives next to config.mjs inside the installed package.
+ * In normal use the file lives next to config.mts inside the installed package.
  * Tests can override this via `options.extensionDefaultsBasePath`.
  * @param {{ extensionDefaultsBasePath?: string }} [options]
  * @returns {string}
@@ -2622,7 +2622,7 @@ export const GATE_FULL_LABEL = "gate:full";
  * (`lightMode.riskPaths`, unioned in by {@link touchesRiskPath}) and can never
  * drop this floor. Mirrors `DEFAULT_DIFF_EXCLUDE_GLOBS`'s "shipped default
  * always applied first, caller can only extend it" pattern
- * (review-dispatch-plan.mjs). Every glob is deliberately OVER-inclusive per the
+ * (review-dispatch-plan.mts). Every glob is deliberately OVER-inclusive per the
  * "ambiguity resolves toward MORE review" rule — a borderline path SHOULD trip
  * full fan-out, never quietly pass through:
  *  - gate/review: the dispatch-decision and fan-out/fan-in review-sub-loop

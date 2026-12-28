@@ -4079,7 +4079,7 @@ test("upsert-checkpoint-verdict refuses draft_gate entry (not self-heal) for a b
     // itself is reached) AND failing CI with no Copilot review yet, which
     // `interpretLoopState` resolves to BLOCKED_NEEDS_USER_DECISION — a boundary
     // outside the five draft_gate-evidence-guarded boundaries
-    // (pr-gate-coordination.mjs's DRAFT_GATE_EVIDENCE_GUARDED_BOUNDARIES), so
+    // (pr-gate-coordination.mts's DRAFT_GATE_EVIDENCE_GUARDED_BOUNDARIES), so
     // coordination forbids RUN_DRAFT_GATE without ever granting
     // RECONCILE_DRAFT_GATE (allowedNextActions is just [report_blocked]). The
     // poster must refuse gate entry, NOT convert the PR to draft.
@@ -4535,13 +4535,13 @@ test("upsert-checkpoint-verdict self-heals a ROUND-CAP ready PR via draft transi
   // but already-correct ROUND_CAP_CLEAN_FALLBACK branch) requires the two
   // interpreters' independent Copilot-convergence signals to diverge: the
   // 5th (current-head) Copilot review carries a 🔵 "Needs a closer look" body,
-  // which copilot-loop-state.mjs's `cleanThreads` treats as unresolved body
+  // which copilot-loop-state.mts's `cleanThreads` treats as unresolved body
   // feedback (so its own round-cap block leaves `state` undecided), while
-  // pr-gate-coordination.mjs's independent `copilotBodyConvergence` treats a
+  // pr-gate-coordination.mts's independent `copilotBodyConvergence` treats a
   // thread-clean 🔵 as converged. Combined with a genuinely outstanding
   // (stranded) Copilot review request lodged AFTER the 5th round settles,
-  // copilot-loop-state.mjs's round-cap block defers to its normal routing,
-  // which lands on UNRESOLVED_FEEDBACK_PRESENT; pr-gate-coordination.mjs's
+  // copilot-loop-state.mts's round-cap block defers to its normal routing,
+  // which lands on UNRESOLVED_FEEDBACK_PRESENT; pr-gate-coordination.mts's
   // gate-entry reconciliation then promotes that to READY_TO_REREQUEST_REVIEW
   // while roundCapReached stays true — the exact deadlock shape.
   await withTempDir(async (tempDir) => {
@@ -4564,7 +4564,7 @@ test("upsert-checkpoint-verdict self-heals a ROUND-CAP ready PR via draft transi
     };
     // Four completed rounds on prior heads, then the 5th (the round cap) on
     // the current head with a thread-clean 🔵 body — convergence-ok, but a
-    // body finding by copilot-loop-state.mjs's own reading.
+    // body finding by copilot-loop-state.mts's own reading.
     const copilotReviews = [1, 2, 3, 4].map((round) => ({
       id: round,
       author: { login: "copilot-pull-request-reviewer" },
@@ -4582,7 +4582,7 @@ test("upsert-checkpoint-verdict self-heals a ROUND-CAP ready PR via draft transi
     });
     const requestedReviewersStdout = '{"users":[{"login":"copilot-pull-request-reviewer"}],"teams":[]}\n';
     // A `review_requested` timeline event AFTER the 5th round settles — the
-    // stranded in-flight request that keeps copilot-loop-state.mjs's round-cap
+    // stranded in-flight request that keeps copilot-loop-state.mts's round-cap
     // block from resolving ROUND_CAP_CLEAN_FALLBACK on its own.
     const timelineStdout = JSON.stringify({
       login: "copilot-pull-request-reviewer",

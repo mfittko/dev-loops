@@ -1,5 +1,5 @@
 /**
- * reviewer-unit-bound.mjs — dev-loop execution-cap bounded scoped-reviewer
+ * reviewer-unit-bound.mts — dev-loop execution-cap bounded scoped-reviewer
  * dispatch unit. A bounded, deterministic primitive that
  * caps a reviewer unit at a small assigned-angle set, denies every operation
  * outside a narrow allow-list by default, and always produces a durable

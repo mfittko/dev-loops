@@ -40,7 +40,7 @@ export * from "./public-dev-loop-routing-contract.mts";
 // Re-exported so script-layer callers (e.g. resolve-dev-loop-startup.mjs and
 // checkpoint-contract.mjs) can normalize a checkpoint cycle identity and
 // resolve a durable checkpoint artifact's state through the public routing
-// surface, without retrospective-checkpoint.mjs itself becoming a public
+// surface, without retrospective-checkpoint.mts itself becoming a public
 // package export (see skills/docs/retrospective-checkpoint-contract.md).
 export {
   normalizeCheckpointCycleIdentity,

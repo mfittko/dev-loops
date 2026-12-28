@@ -1,5 +1,5 @@
 /**
- * gate-evidence-reconcile.mjs — deterministic self-heal for a stuck
+ * gate-evidence-reconcile.mts — deterministic self-heal for a stuck
  * `gate-evidence` required status (issue #1935).
  *
  * The server-side `gate-evidence` check (`.github/workflows/gate-evidence.yml`)

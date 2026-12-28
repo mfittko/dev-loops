@@ -12,7 +12,7 @@
  * - Purely functional; no I/O or side effects.
  *
  * Integration boundary: lifecycle phases are the outer sequence;
- * copilot-loop-state.mjs remains the inner machine for the Copilot review
+ * copilot-loop-state.mts remains the inner machine for the Copilot review
  * portion (inner states are sub-phase detail).
  */
 
@@ -295,11 +295,11 @@ export function isKnownLifecycleState(value) {
 }
 
 // ---------------------------------------------------------------------------
-// Connection to copilot-loop-state.mjs inner machine
+// Connection to copilot-loop-state.mts inner machine
 // ---------------------------------------------------------------------------
 
 /**
- * Resolve the lifecycle phase implied by a given copilot-loop-state.mjs inner state.
+ * Resolve the lifecycle phase implied by a given copilot-loop-state.mts inner state.
  *
  * Returns the lifecycle phase that typically contains the given inner state,
  * or null if the inner state maps to no lifecycle phase.

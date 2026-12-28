@@ -1,5 +1,5 @@
 /**
- * stale-surface-hits.mjs: the deterministic stale-surface check of the pre-PR sweep
+ * stale-surface-hits.mts: the deterministic stale-surface check of the pre-PR sweep
  * (skills/docs/pre-pr-review-contract.md, PRE-PR-STALE-SURFACE-SWEEP).
  *
  * A fix can remove a sentence or rename an identifier while another tracked file still carries

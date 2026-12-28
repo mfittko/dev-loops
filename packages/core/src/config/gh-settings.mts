@@ -3,7 +3,7 @@
 import { configureGhThrottle } from "../github/gh-throttle.mts";
 
 configureGhThrottle({
-  // config.mjs stays lazy: a load failure reaches the throttle's fallback and warning.
+  // config.mts stays lazy: a load failure reaches the throttle's fallback and warning.
   loadIntervalMs: async (root) => (await (await import("./config.mts")).loadDevLoopConfig({ repoRoot: root })).config?.queue?.ghMinIntervalMs,
   settingsModule: import.meta.url,
 });

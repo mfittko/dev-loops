@@ -4,7 +4,7 @@ import { runChild as defaultRunChild } from "../_cli-primitives.mts";
 // commit provably part of the observed PR head's history? A SHA alone is
 // never evidence (Non-goals: "treating a commit SHA without remote/head-
 // containment verification as evidence") — only this injected fact may
-// authorize the reply/resolve steps in fixer-disposition.mjs's evaluator.
+// authorize the reply/resolve steps in fixer-disposition.mts's evaluator.
 //
 // One `gh api repos/{repo}/compare/{commitSha}...{headSha}` call, reusing the
 // same compare-status pattern as _copilot-convergence-carry.mjs's

@@ -78,8 +78,8 @@ export const FIXER_DISPOSITION_FAILED_STEP = Object.freeze({
 export const REVIEW_NODE_ID_PATTERN = /^PRR_[A-Za-z0-9_-]+$/;
 
 // The only legal next action while disposition is incomplete. Kept as a plain
-// literal (not imported from pr-gate-coordination.mjs) so this module stays a
-// dependency-free leaf; pr-gate-coordination.mjs's own PR_CHECKPOINT_ACTION
+// literal (not imported from pr-gate-coordination.mts) so this module stays a
+// dependency-free leaf; pr-gate-coordination.mts's own PR_CHECKPOINT_ACTION
 // token for this action is asserted (by test) to equal this same string.
 export const COMPLETE_FIXER_DISPOSITION_ACTION = "complete_fixer_disposition";
 

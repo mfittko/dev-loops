@@ -116,7 +116,7 @@ export function loadBoardConfig(repoRoot) {
     return { enabled: false, reason: `config read/parse error: ${error}` };
   }
   // tracker.board (canonical board key) — see resolveTrackerBoard
-  // in ../config/config.mjs for the equivalent resolution against the
+  // in ../config/config.mts for the equivalent resolution against the
   // validated, loaded config.
   const selector = boardSelector(tracker?.board);
   if (selector?.project) return { enabled: true, projectNumber: selector.project };

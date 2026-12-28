@@ -1,5 +1,5 @@
 /**
- * execution-record.mjs — compact per-execution-unit telemetry record, the
+ * execution-record.mts — compact per-execution-unit telemetry record, the
  * dev-loop execution-cap effort's final telemetry slice.
  *
  * Earlier execution-cap slices bounded the dev-loop's execution units (child
@@ -53,7 +53,7 @@ export const TELEMETRY_HARNESS_PROFILES = Object.freeze({
 const profileKeys = Object.keys(TELEMETRY_HARNESS_PROFILES).slice().sort();
 const harnessKeys = HARNESS_VALUES.slice().sort();
 if (profileKeys.length !== harnessKeys.length || profileKeys.some((k, i) => k !== harnessKeys[i])) {
-  throw new Error("execution-record.mjs: TELEMETRY_HARNESS_PROFILES must cover exactly HARNESS_VALUES");
+  throw new Error("execution-record.mts: TELEMETRY_HARNESS_PROFILES must cover exactly HARNESS_VALUES");
 }
 
 /** @param {unknown} value @returns {boolean} */

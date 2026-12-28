@@ -20,7 +20,7 @@
  *   pre-computed outer-loop action as an input.
  * - Emits routing decisions and handoff envelopes; it does not perform handoff.
  * - Ownership/idempotency rules remain in conductor-ownership.mjs; family-local
- *   state machine semantics remain in copilot-loop-state.mjs etc.
+ *   state machine semantics remain in copilot-loop-state.mts etc.
  */
 
 import routingChart from "./conductor-routing-statechart.json" with { type: "json" };
@@ -293,9 +293,9 @@ export function selectRoutingArrow({ target, ownershipState, copilotState, revie
  *   "duplicate_local_owners" → needs_reconcile.
  *   Other values or omission → routing continues from states.
  * @param {string} input.copilotState
- *   Already-detected copilot loop lifecycle state (from copilot-loop-state.mjs STATE).
+ *   Already-detected copilot loop lifecycle state (from copilot-loop-state.mts STATE).
  * @param {string} input.reviewerState
- *   Already-detected reviewer loop lifecycle state (from reviewer-loop-state.mjs REVIEWER_STATE).
+ *   Already-detected reviewer loop lifecycle state (from reviewer-loop-state.mts REVIEWER_STATE).
  * @param {string} [input.sourceMode]
  *   Source/confidence mode: "authoritative" | "local" | "snapshot".
  *   Defaults to "local".

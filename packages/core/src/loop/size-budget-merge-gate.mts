@@ -7,7 +7,7 @@
  * for that approval with zero unresolved CHANGES_REQUESTED.
  *
  * The production approval signal is `humanApprovalSatisfied`, fed from the
- * shared resolver `verifyFreshHumanApproval` (merge-approval.mjs): it accepts
+ * shared resolver `verifyFreshHumanApproval` (merge-approval.mts): it accepts
  * either a head-pinned `APPROVED` review OR a head-pinned
  * `approve merge <headSha>` comment by the named approver, both excluding
  * bot/agent authors and stale (non-head) commits. `reviewDecision ===
@@ -56,7 +56,7 @@ const VALID_SIZE_OUTCOMES = new Set(["pass", "escalate", "block"]);
  * and treats a Copilot review as never satisfying it.
  *
  * `humanApprovalSatisfied` is the shared-resolver signal (see
- * `verifyFreshHumanApproval` in merge-approval.mjs): a head-pinned APPROVED
+ * `verifyFreshHumanApproval` in merge-approval.mts): a head-pinned APPROVED
  * review OR a head-pinned `approve merge <headSha>` operator comment, either
  * one already excluding bot/agent authors and stale (non-head) commits. When
  * `true`, it satisfies this gate the same as `reviewDecision === "APPROVED"`
@@ -65,7 +65,7 @@ const VALID_SIZE_OUTCOMES = new Set(["pass", "escalate", "block"]);
  *
  * `touchesT1` is unprefixed here, but the persisted verdict field a caller
  * would source it from is size-namespaced (`sizeTouchesT1` in
- * copilot-helpers.mjs's detect-checkpoint-evidence output) — a caller wiring
+ * copilot-helpers.mts's detect-checkpoint-evidence output) — a caller wiring
  * that evidence in MUST remap the field name, not spread it as-is.
  *
  * @param {{

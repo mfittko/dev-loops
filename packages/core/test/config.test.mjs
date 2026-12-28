@@ -2837,7 +2837,7 @@ describe("role resolution", () => {
     // Parity pin for the derived vocabulary: every spelling the schema enum
     // accepts must resolve to its canonical value without refusal, so the
     // guard can never drift ahead of the schema. Derives the expected
-    // spelling set from BLOCKING_SEVERITY_SPELLINGS (config.mjs's single
+    // spelling set from BLOCKING_SEVERITY_SPELLINGS (config.mts's single
     // source for the vocabulary) instead of a hand-typed literal copy, so
     // widening the vocabulary can't silently strand this pin behind the real
     // list, and asserts the actual canonical resolved value (not just a

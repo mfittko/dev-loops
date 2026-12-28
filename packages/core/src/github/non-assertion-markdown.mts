@@ -1,6 +1,6 @@
 // Verbatim twin of stripNonAssertionMarkdown in
 // scripts/release/verify-release-approval.mjs, used by the operator-owned-line
-// registry (operator-owned-lines.mjs). The release script cannot import this
+// registry (operator-owned-lines.mts). The release script cannot import this
 // file: release scripts must have no @dev-loops/core import at any depth (the
 // release workflows run before `npm ci`). A parity test in
 // packages/core/test/operator-owned-lines.test.mjs fails on drift.

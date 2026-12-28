@@ -340,8 +340,8 @@ test("evaluateFixerDisposition is pure: identical input always yields identical 
 });
 
 // ---------------------------------------------------------------------------
-// forbidden-action token drift guard: fixer-disposition.mjs's literal tokens
-// must equal pr-gate-coordination.mjs's PR_CHECKPOINT_ACTION values (no
+// forbidden-action token drift guard: fixer-disposition.mts's literal tokens
+// must equal pr-gate-coordination.mts's PR_CHECKPOINT_ACTION values (no
 // circular import between the two, so this test is the single source of
 // truth that keeps them from silently drifting apart).
 // ---------------------------------------------------------------------------

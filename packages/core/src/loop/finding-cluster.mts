@@ -1,5 +1,5 @@
 /**
- * finding-cluster.mjs — deterministic fan-in finding clustering for the
+ * finding-cluster.mts — deterministic fan-in finding clustering for the
  * gate-review sub-loop. Collapses duplicate findings (the SAME root cause
  * reported by more than one reviewer/angle) into one cluster so the judge's
  * relevance disposition and the fixer's act list both reason about root

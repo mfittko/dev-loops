@@ -5,7 +5,7 @@ import path from "node:path";
  * Enforces the commit-message contract AT COMMIT TIME: the no-bare-#N rule
  * and the conventional-commit subject form were previously prose-only —
  * nothing checked them, so a non-compliant commit landed silently. Installed
- * alongside the default-branch guard (see default-branch-guard.mjs), through
+ * alongside the default-branch guard (see default-branch-guard.mts), through
  * the same ensure-worktree provisioning path, so it rides into every worktree
  * too.
  *
@@ -115,7 +115,7 @@ process.exit(0);
  * `core.hooksPath`, a non-absolute/non-git `gitDir`, or a linked worktree's
  * OWN gitdir must never report success for a hook that can never fire) and
  * its atomic write + foreign-hook preservation — duplicated rather than
- * shared, since it is one hook, not a family; see default-branch-guard.mjs
+ * shared, since it is one hook, not a family; see default-branch-guard.mts
  * for the family version if a third hook installer ever needs the same
  * shape factored out.
  *
