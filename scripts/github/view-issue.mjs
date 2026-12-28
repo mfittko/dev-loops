@@ -4,7 +4,7 @@ import { parseIssueNumber, parsePrNumber, requireTokenValue } from "../_cli-prim
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { viewIssue as coreViewIssue, VIEW_ISSUE_DEFAULT_FIELDS } from "@dev-loops/core/github/issue-ops";
 import { parseArgs } from "node:util";
-import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, matchJqOutputToken, runReadCommandCli } from "../lib/jq-output.mts";
+import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, matchJqOutputToken, runCommandCli } from "../lib/jq-output.mts";
 
 // Default issue facts a follow-up run reads: body + identity/state for AC
 // checkbox sync and gate angles that need the linked issue. Callers needing a
@@ -123,7 +123,7 @@ export async function viewIssue(options, runtime = {}) {
 }
 
 export async function runCli(argv = process.argv.slice(2), io = {}) {
-  return runReadCommandCli({ parse: parseViewIssueCliArgs, operate: viewIssue, usage: USAGE, jqRootKey: "issue" }, argv, io);
+  return runCommandCli({ parse: parseViewIssueCliArgs, operate: viewIssue, usage: `${USAGE}\n`, jqRootKey: "issue" }, argv, io);
 }
 
 if (isDirectCliRun(import.meta.url)) {

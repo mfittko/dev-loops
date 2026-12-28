@@ -14,11 +14,11 @@
 //
 // The park column is the configured queue.nonSuccessStatus (default "Backlog");
 // PRs are skipped because the refinement gate is issue-only.
-import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { runChild as _runChild, requireTokenValue } from "../_cli-primitives.mts";
-import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
-import { main as listQueueItems } from "./list-queue-items.mts";
+import { isDirectCliRun } from "../_core-helpers.mts";
+import { runChild as _runChild, parseCommandArgs } from "../_cli-primitives.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, formatCodedError, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+import { main as listQueueItems } from "@dev-loops/core/projects/list-queue-items";
 import { fetchIssueBody, repoLinkedDocResolver } from "../loop/detect-issue-refinement-artifact.mjs";
 import { applyDevloopsBoard } from "./_resolve-project.mts";
 import { nonSuccessBoardColumn } from "@dev-loops/core/loop/queue-board-sync";
@@ -67,49 +67,23 @@ Exit codes:
   3 — project, field, or column not found
 `.trim();
 
-function parseCliArgs(argv) {
-  const parseError = (message) => Object.assign(new Error(message), { usage: USAGE, code: "INVALID_ARGS" });
-  const args = {};
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      repo: { type: "string" },
-      project: { type: "string" },
-      help: { type: "boolean", short: "h" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
+interface Args extends OutputOptions {
+  repo?: string;
+  project?: string;
+  projectTitle?: string;
+}
 
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unexpected argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    switch (token.name) {
-      case "help":
-        if (token.value !== undefined) {
-          throw parseError(`Unknown flag: ${token.rawName}=${token.value}`);
-        }
-        args.help = true;
-        break;
-      case "repo":
-        args.repo = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-        break;
-      case "project":
-        args.project = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-        break;
-      default: {
-        if (matchJqOutputToken(token, args, (t) => requireTokenValue(t, parseError, { flagPattern: /^-/u }))) break;
-        throw parseError(`Unknown flag: ${token.rawName}`);
-      }
-    }
-  }
-  if (!args.help && (typeof args.repo !== "string" || args.repo.length === 0)) {
+interface Seams {
+  cwd?: string;
+  runChild?: typeof _runChild;
+}
+
+const OPTIONS: Record<string, OptionSpec> = { ...COMMAND_OPTIONS, repo: { type: "string" }, project: { type: "string" } };
+
+function parseCliArgs(argv: string[]): Args {
+  const parseError = (message: string) => Object.assign(new Error(message), { usage: USAGE, code: "INVALID_ARGS" });
+  const args = parseCommandArgs<Args>(argv, OPTIONS, parseError);
+  if (!args.help && args.repo === undefined) {
     throw Object.assign(new Error("--repo is required (owner/name)"), { usage: USAGE, code: "INVALID_REPO" });
   }
   return args;
@@ -121,8 +95,8 @@ function parseCliArgs(argv) {
 // throw and propagates it (like a sequential loop). Unlike a sequential loop
 // it does not cancel the chunk's other in-flight calls — Promise.all cannot —
 // so siblings already started run to completion before the rejection surfaces.
-async function mapConcurrent(items, limit, fn) {
-  const results = new Array(items.length);
+async function mapConcurrent<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>) {
+  const results = new Array<R>(items.length);
   for (let i = 0; i < items.length; i += limit) {
     const chunk = items.slice(i, i + limit);
     const chunkResults = await Promise.all(chunk.map((item) => fn(item)));
@@ -138,17 +112,19 @@ const BODY_FETCH_CONCURRENCY = 4;
 // list — a matrix-missing issue names the mapping table, not everything.
 // Keys derive from the exported findings so the map cannot drift from the
 // predicate's vocabulary (a typo'd key would silently fall back).
-const MISSING_BY_FINDING = new Map([
+const MISSING_BY_FINDING = new Map<string, string[]>([
   [MISSING_AC_DOD_MATRIX_FINDING, ["AC→DoD mapping matrix"]],
   [MALFORMED_AC_DOD_MATRIX_FINDING, ["valid AC→DoD mapping matrix"]],
   [MISSING_EXPLICIT_NON_GOALS_FINDING, ["explicit Non-goals section"]],
 ]);
 
-async function main(args, { env = process.env, runChild = _runChild, cwd = process.cwd() } = {}) {
+async function main(args: Args, { env = process.env, runChild = _runChild, cwd = process.cwd() }: Seams & { env?: NodeJS.ProcessEnv } = {}) {
+  // parseCliArgs requires --repo.
+  const repo = args.repo!;
   // The park column is where the enqueue fail-safe diverts un-refined issues.
   const parkedColumn = nonSuccessBoardColumn(cwd);
   const listed = await listQueueItems(
-    { repo: args.repo, project: args.project, projectTitle: args.projectTitle, column: parkedColumn },
+    { repo, project: args.project, projectTitle: args.projectTitle, column: parkedColumn },
     { env, cwd },
   );
   const items = listed.items ?? [];
@@ -157,7 +133,7 @@ async function main(args, { env = process.env, runChild = _runChild, cwd = proce
     // Issue-only: a PR in the park column is not gated by the refinement check.
     if (item.issueNumber == null) return null;
     const body = await fetchIssueBody(
-      { repo: args.repo, issue: item.issueNumber },
+      { repo, issue: item.issueNumber },
       { env, runChild },
     );
     const artifact = detectIssueRefinementArtifact({ body, resolveLinkedDoc: repoLinkedDocResolver(cwd) });
@@ -173,8 +149,8 @@ async function main(args, { env = process.env, runChild = _runChild, cwd = proce
     if (artifact.finding === null) {
       // The pickup gate also diverts a complete artifact whose spec changed
       // after the latest grill (GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL).
-      const facts = await fetchSpecChangeFacts({ repo: args.repo, number: item.issueNumber, env, runChild });
-      if (!detectSpecChangedSinceGrill({ comments: facts.comments, bodyLastEditedAt: facts.lastEditedAt, commentsTruncated: facts.commentsTruncated })) return null;
+      const facts = await fetchSpecChangeFacts({ repo, number: item.issueNumber, env, runChild });
+      if (!detectSpecChangedSinceGrill({ comments: facts.comments as never[], bodyLastEditedAt: facts.lastEditedAt, commentsTruncated: facts.commentsTruncated })) return null;
       return {
         ...entry,
         finding: SPEC_CHANGED_SINCE_GRILL_REASON,
@@ -194,37 +170,18 @@ async function main(args, { env = process.env, runChild = _runChild, cwd = proce
   return { ok: true, parkedColumn, items: unrefined };
 }
 
-async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, env = process.env, cwd = process.cwd(), runChild } = {}) {
-  let args;
-  try {
-    args = parseCliArgs(argv);
-  } catch (err) {
-    stderr.write(`${formatCliError(err)}\n`);
-    process.exitCode = 1;
-    return;
-  }
-  if (args.help) {
-    stdout.write(USAGE);
-    return;
-  }
-
+async function operate(args: Args, { env, runChild, cwd = process.cwd() }: CommandContext & Seams) {
   // Resolve the board from .devloops when --project is absent.
-  applyDevloopsBoard(args, cwd);
-
-  try {
-    const result = await main(args, { env, runChild, cwd });
-    process.exitCode = emitResult(result, { jq: args.jq, silent: args.silent, fields: args.fields, stdout, stderr });
-  } catch (err) {
-    stderr.write(JSON.stringify({ ok: false, error: err.message, code: err.code ?? "UNKNOWN" }) + "\n");
-    process.exitCode = classifyQueueExitCode(err);
-  }
+  applyDevloopsBoard(args, cwd, undefined);
+  return main(args, { env, runChild, cwd });
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli(process.argv.slice(2)).catch((error) => {
-    process.stderr.write(JSON.stringify({ ok: false, error: error.message, code: error.code ?? "UNKNOWN" }) + "\n");
-    process.exitCode = 2;
-  });
+const SHELL: CommandShell<Args, Awaited<ReturnType<typeof main>>, Seams> = { usage: USAGE, parse: parseCliArgs, operate, formatError: formatCodedError, errorExit: classifyQueueExitCode, strictPaths: false };
+
+async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
 
 export { main, parseCliArgs, runCli };

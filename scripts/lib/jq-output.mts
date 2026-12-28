@@ -33,194 +33,59 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { formatCliError } from "./format-cli-error.mts";
+import { JqFilterError, evaluateJqFilter, assertJqFilterSyntax } from "./jq-filter.mts";
 
-export class JqFilterError extends Error {
-  constructor(message) {
-    super(message);
-    this.name = "JqFilterError";
-    this.isJqFilterError = true;
-  }
+/** A writable stream, or the sink of a test. */
+export interface Sink {
+  write(text: string): unknown;
 }
 
-// A jq "stream" is an array of values (jq filters are many-valued). We thread an
-// array through each pipe stage. Identity is [value].
-
-function parseLiteral(token) {
-  const trimmed = token.trim();
-  if (trimmed === "true") return { ok: true, value: true };
-  if (trimmed === "false") return { ok: true, value: false };
-  if (trimmed === "null") return { ok: true, value: null };
-  if (/^-?\d+(\.\d+)?$/.test(trimmed)) return { ok: true, value: Number(trimmed) };
-  if (
-    (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) ||
-    (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2)
-  ) {
-    return { ok: true, value: trimmed.slice(1, -1) };
-  }
-  return { ok: false };
+/** The parsed output options that every command has. */
+export interface OutputOptions {
+  help?: boolean;
+  jq?: string;
+  silent?: boolean;
+  fields?: string;
 }
 
-// Parse a path expression like `.`, `.a.b`, `.a[0].b`, `.[2]` into a step
-// list. Pure syntax: never touches data. Throws JqFilterError on malformed
-// path syntax. This is the syntactic core both resolvePath (real evaluation)
-// and assertJqFilterSyntax (parse-time pre-validation, no data) build on, so
-// the two never drift apart.
-function parsePathSteps(path) {
-  const trimmed = path.trim();
-  if (trimmed === "") {
-    // An empty path is never valid jq (no empty filter). Fail closed so
-    // malformed predicates like `select()` or `==5` don't pass as identity.
-    throw new JqFilterError("Empty path expression");
-  }
-  if (trimmed === ".") return [];
-  if (!trimmed.startsWith(".")) {
-    throw new JqFilterError(`Unsupported path (must start with '.'): ${path}`);
-  }
-  // Tokenize into .field and [index] steps.
-  const stepRe = /\.([A-Za-z_][A-Za-z0-9_]*)|\[(\d+)\]/g;
-  // Root index access (`.[N]`) starts with a leading '.' that is not part of any
-  // step token; consume it so the first `[N]` match aligns at the cursor.
-  let lastIndex = trimmed.startsWith(".[") ? 1 : 0;
-  stepRe.lastIndex = lastIndex;
-  const steps = [];
-  let match;
-  let consumedAny = false;
-  while ((match = stepRe.exec(trimmed)) !== null) {
-    if (match.index !== lastIndex) {
-      throw new JqFilterError(`Unsupported path syntax near: ${trimmed.slice(lastIndex)}`);
-    }
-    lastIndex = stepRe.lastIndex;
-    consumedAny = true;
-    if (match[1] !== undefined) {
-      steps.push({ field: match[1] });
-    } else {
-      steps.push({ index: Number(match[2]) });
-    }
-  }
-  if (!consumedAny || lastIndex !== trimmed.length) {
-    throw new JqFilterError(`Unsupported path syntax: ${path}`);
-  }
-  return steps;
+/** What a command can inject into the runner; a command adds its own seams to it. */
+export interface CommandIo {
+  stdout?: Sink;
+  stderr?: Sink;
+  env?: NodeJS.ProcessEnv;
+  ghCommand?: string;
+  run?: unknown;
 }
 
-// Resolve a single-value path expression against real data. Returns undefined
-// for a missing path (jq yields null; we map missing->undefined then callers
-// coerce). Throws JqFilterError on malformed path syntax (via parsePathSteps).
-function resolvePath(value, path) {
-  const steps = parsePathSteps(path);
-  let cursor = value;
-  for (const step of steps) {
-    if (cursor === undefined || cursor === null) {
-      cursor = undefined;
-      continue;
-    }
-    if (step.field !== undefined) {
-      cursor = typeof cursor === "object" && !Array.isArray(cursor) ? cursor[step.field] : undefined;
-    } else {
-      cursor = Array.isArray(cursor) ? cursor[step.index] : undefined;
-    }
-  }
-  return cursor;
+/** The second argument of an operation. */
+export interface CommandContext {
+  env: NodeJS.ProcessEnv;
+  ghCommand: string;
+  run: unknown;
+  trust?: unknown;
 }
 
-// Parse a select(...)/top-level predicate's syntax without touching data:
-// a bare path (truthy test) or `<path> <op> <literal>`. Pure syntax; throws
-// JqFilterError for malformed path/operand syntax. Data-dependent checks
-// (order-comparing mismatched runtime types) happen later in evaluatePredicate,
-// once real data is available.
-function parsePredicateSyntax(predicate) {
-  const cmpRe = /^(.*?)(==|!=|<=|>=|<|>)(.*)$/;
-  const m = predicate.match(cmpRe);
-  if (!m) {
-    // Bare path => truthy test.
-    parsePathSteps(predicate);
-    return { kind: "bare", path: predicate };
-  }
-  const [, leftRaw, op, rightRaw] = m;
-  parsePathSteps(leftRaw);
-  const lit = parseLiteral(rightRaw);
-  if (!lit.ok) {
-    throw new JqFilterError(`Unsupported predicate operand: ${rightRaw.trim()}`);
-  }
-  return { kind: "compare", leftRaw, op, literal: lit.value };
+/** The table of one command; runCommandCli lists what each value does. */
+export interface CommandShell<O extends OutputOptions, R, S extends object = object> {
+  usage: string;
+  parse: (argv: string[]) => O;
+  operate: (options: O, context: CommandContext & S) => R | Promise<R>;
+  argumentExit?: number;
+  loadTrust?: (options: O, context: CommandContext & S) => unknown;
+  formatError?: (error: unknown) => string;
+  errorExit?: (error: unknown) => number;
+  render?: (result: R, options: O) => string | undefined;
+  jqRootKey?: string;
+  strictPaths?: boolean;
+  exitCode?: (result: R, options: O, code: number) => number;
 }
 
-function evaluatePredicate(value, predicate) {
-  const parsed = parsePredicateSyntax(predicate);
-  if (parsed.kind === "bare") {
-    const resolved = resolvePath(value, parsed.path);
-    return resolved !== undefined && resolved !== null && resolved !== false;
-  }
-  // jq maps a missing path to null; resolvePath yields undefined -> normalize.
-  const resolvedLeft = resolvePath(value, parsed.leftRaw);
-  const left = resolvedLeft === undefined ? null : resolvedLeft;
-  const right = parsed.literal;
-  switch (parsed.op) {
-    case "==":
-      return left === right;
-    case "!=":
-      return left !== right;
-    case "<":
-    case "<=":
-    case ">":
-    case ">=": {
-      // jq never coerces across types (number < string always); JS would. Fail
-      // closed when operand types differ so numeric-string fields don't misfire.
-      // jq sorts null below every other value (documented: select(.x > 10) on a null x is false).
-      if (left === null && right !== null) return parsed.op === "<" || parsed.op === "<=";
-      if (right === null && left !== null) return parsed.op === ">" || parsed.op === ">=";
-      if (typeof left !== typeof right) {
-        throw new JqFilterError(`Cannot order-compare ${typeof left} and ${typeof right}`);
-      }
-      if (parsed.op === "<") return left < right;
-      if (parsed.op === "<=") return left <= right;
-      if (parsed.op === ">") return left > right;
-      return left >= right;
-    }
-    default:
-      throw new JqFilterError(`Unsupported operator: ${parsed.op}`);
-  }
-}
-
-// Strict mode (read wrappers): a field path that no stream value carries is an
-// error, never a silent null a caller could write back. A null intermediate and
-// an out-of-range index are legitimate nulls and stay present.
-const MISSING = Symbol("missing");
-
-function hasPath(value, path) {
-  // MISSING is a path an earlier strict pipe stage did not find; only the identity path counts as present.
-  if (value === MISSING) return parsePathSteps(path).length === 0;
-  let cursor = value;
-  for (const step of parsePathSteps(path)) {
-    if (cursor === undefined || cursor === null) return true;
-    if (step.field !== undefined) {
-      if (typeof cursor !== "object" || Array.isArray(cursor) || !Object.hasOwn(cursor, step.field)) return false;
-      cursor = cursor[step.field];
-    } else {
-      if (!Array.isArray(cursor)) return false;
-      cursor = cursor[step.index];
-    }
-  }
-  return true;
-}
-
-function assertPathPresent(stream, path) {
-  if (stream.length === 0 || stream.some((v) => hasPath(v, path))) return;
-  const error = new JqFilterError(`path ${path.trim()} matches no field in the output`);
-  error.missingPath = path.trim();
-  throw error;
-}
-
-// A typo in a predicate path must not read as "false" (exit 1 under --silent).
-function assertPredicatePath(stream, predicate) {
-  const parsed = parsePredicateSyntax(predicate);
-  assertPathPresent(stream, parsed.kind === "bare" ? parsed.path : parsed.leftRaw);
-}
+const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object";
 
 // One-level listing of the real paths in a result, for the missing-path error.
-function describeOutputPaths(result) {
+function describeOutputPaths(result: unknown) {
   if (result === null || typeof result !== "object" || Array.isArray(result)) return ".";
-  const paths = [];
+  const paths: string[] = [];
   for (const [key, value] of Object.entries(result)) {
     if (value !== null && typeof value === "object" && !Array.isArray(value)) {
       for (const sub of Object.keys(value)) paths.push(`.${key}.${sub}`);
@@ -231,153 +96,10 @@ function describeOutputPaths(result) {
   return paths.join(", ");
 }
 
-// Apply one pipe stage to a stream (array of values), returning a new stream.
-function applyStage(raw, rawStage, strict = false) {
-  // MISSING only matters to the two strict presence stages below, which read raw.
-  const stream = raw.map((v) => (v === MISSING ? undefined : v));
-  const stage = rawStage.trim();
-  if (stage === "") {
-    throw new JqFilterError("Empty filter stage");
-  }
-  if (stage === "length") {
-    return stream.map((v) => {
-      if (Array.isArray(v) || typeof v === "string") return v.length;
-      // An own key holding undefined is absent from the printed JSON, so it is not counted or listed.
-      if (v && typeof v === "object") return Object.keys(v).filter((k) => v[k] !== undefined).length;
-      throw new JqFilterError("length: input must be array, string, or object");
-    });
-  }
-  if (stage === "keys") {
-    return stream.map((v) => {
-      if (Array.isArray(v)) return v.map((_, i) => i);
-      if (v && typeof v === "object") return Object.keys(v).filter((k) => v[k] !== undefined).sort();
-      throw new JqFilterError("keys: input must be array or object");
-    });
-  }
-  const selectMatch = stage.match(/^select\((.*)\)$/);
-  if (selectMatch) {
-    if (strict) assertPredicatePath(raw, selectMatch[1]);
-    // Keep the raw entry so a MISSING that passes the predicate stays MISSING downstream.
-    return raw.filter((_, i) => evaluatePredicate(stream[i], selectMatch[1]));
-  }
-  // Top-level comparison expression yields a boolean per input (e.g. .x=="y").
-  if (/(==|!=|<=|>=|<|>)/.test(stage)) {
-    if (strict) assertPredicatePath(raw, stage);
-    return stream.map((v) => evaluatePredicate(v, stage));
-  }
-  // Iteration: a path ending in [] (incl. bare .[]).
-  if (stage === ".[]") {
-    return stream.flatMap((v) => iterate(v));
-  }
-  if (stage.endsWith("[]")) {
-    const base = stage.slice(0, -2);
-    if (strict) assertPathPresent(raw, base);
-    return raw.flatMap((v) => iterate(resolvePath(v, base)));
-  }
-  // Plain path access (single value per input).
-  if (strict) assertPathPresent(raw, stage);
-  return raw.map((v) => (strict && !hasPath(v, stage) ? MISSING : resolvePath(v, stage)));
-}
-
-// Validate one pipe stage's syntax without touching data. Mirrors the
-// branching in applyStage exactly (same order, same subset) so the two never
-// drift apart; type/data-dependent failures (length on a non-collection,
-// iterating a scalar, order-comparing mismatched runtime types) are NOT
-// checked here — those can only be known once real data is present, so they
-// still surface at evaluation/emit time.
-function validateStageSyntax(stage) {
-  const trimmed = stage.trim();
-  if (trimmed === "") {
-    throw new JqFilterError("Empty filter stage");
-  }
-  if (trimmed === "length" || trimmed === "keys") return;
-  const selectMatch = trimmed.match(/^select\((.*)\)$/);
-  if (selectMatch) {
-    parsePredicateSyntax(selectMatch[1]);
-    return;
-  }
-  if (/(==|!=|<=|>=|<|>)/.test(trimmed)) {
-    parsePredicateSyntax(trimmed);
-    return;
-  }
-  if (trimmed === ".[]") return;
-  if (trimmed.endsWith("[]")) {
-    parsePathSteps(trimmed.slice(0, -2));
-    return;
-  }
-  parsePathSteps(trimmed);
-}
-
-function iterate(v) {
-  if (Array.isArray(v)) return v;
-  if (v && typeof v === "object") return Object.values(v).filter((x) => x !== undefined);
-  throw new JqFilterError("Cannot iterate (.[]) over a non-array/object value");
-}
-
-// Split on top-level pipes, ignoring | inside quotes or parentheses.
-function splitPipes(filter) {
-  const parts = [];
-  let depth = 0;
-  let quote = null;
-  let current = "";
-  for (const ch of filter) {
-    if (quote) {
-      current += ch;
-      if (ch === quote) quote = null;
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      quote = ch;
-      current += ch;
-      continue;
-    }
-    if (ch === "(") depth += 1;
-    if (ch === ")") depth -= 1;
-    if (ch === "|" && depth === 0) {
-      parts.push(current);
-      current = "";
-      continue;
-    }
-    current += ch;
-  }
-  parts.push(current);
-  return parts;
-}
-
-// Evaluate a jq-subset filter against a value. Returns the jq "stream" (array of
-// result values). Throws JqFilterError on unsupported syntax.
-export function evaluateJqFilter(value, filter, { strict = false } = {}) {
-  if (typeof filter !== "string" || filter.trim() === "") {
-    throw new JqFilterError("Empty --jq filter");
-  }
-  let stream = [value];
-  for (const stage of splitPipes(filter)) {
-    stream = applyStage(stream, stage, strict);
-  }
-  return stream.map((v) => (v === MISSING ? null : v));
-}
-
-// Validate a --jq filter's SYNTAX only, independent of any data. Throws
-// JqFilterError for anything outside the supported subset (same grammar
-// evaluateJqFilter enforces, via the same parsePathSteps/parsePredicateSyntax
-// helpers — one source of truth, so this can't silently drift from the real
-// evaluator). Returns normally for a syntactically valid filter, even one
-// that may still fail at evaluation time against a particular data shape
-// (e.g. `length` applied to a scalar) — those are data-dependent and stay at
-// emit time, never here.
-export function assertJqFilterSyntax(filter) {
-  if (typeof filter !== "string" || filter.trim() === "") {
-    throw new JqFilterError("Empty --jq filter");
-  }
-  for (const stage of splitPipes(filter)) {
-    validateStageSyntax(stage);
-  }
-}
-
 // jq truthiness for --silent: matches `jq -e` exit semantics — the status is
 // based on the LAST output value (empty output is falsy; a value is truthy
 // unless it is null or false).
-function streamIsTruthy(stream) {
+function streamIsTruthy(stream: unknown[]) {
   if (stream.length === 0) return false;
   const last = stream[stream.length - 1];
   return last !== null && last !== false && last !== undefined;
@@ -386,7 +108,7 @@ function streamIsTruthy(stream) {
 // Single source of truth for the invalid-filter stderr envelope, shared by
 // emitResult's own (data-dependent-inclusive) error path and the parse-time
 // preflightJqFilter check below, so the two byte-for-byte agree.
-function formatJqFilterErrorEnvelope(error) {
+function formatJqFilterErrorEnvelope(error: JqFilterError) {
   return JSON.stringify({ ok: false, error: `--jq (BASE-JQ-OUTPUT-GUARANTEE): ${error.message}` });
 }
 
@@ -398,7 +120,7 @@ function formatJqFilterErrorEnvelope(error) {
 // `jq` is absent or syntactically valid; the wrapper proceeds normally (its
 // own eventual emitResult call still handles data-dependent jq errors and
 // the success/failure path, unchanged).
-export function preflightJqFilter(jq, { stderr = process.stderr } = {}) {
+export function preflightJqFilter(jq: string | undefined, { stderr = process.stderr }: { stderr?: Sink } = {}) {
   if (jq === undefined) return undefined;
   try {
     assertJqFilterSyntax(jq);
@@ -422,7 +144,10 @@ export function preflightJqFilter(jq, { stderr = process.stderr } = {}) {
 // would produce (formatFieldsErrorEnvelope, the one shared formatter) and
 // returns 2 — the caller should return that code immediately, skipping the
 // mutation.
-export function preflightFieldsSpec(fields, { jq = undefined, silent = false, stderr = process.stderr } = {}) {
+export function preflightFieldsSpec(
+  fields: string | undefined,
+  { jq = undefined, silent = false, stderr = process.stderr }: { jq?: string; silent?: boolean; stderr?: Sink } = {},
+) {
   if (fields === undefined) return undefined;
   if (jq !== undefined || silent) {
     const conflict = jq !== undefined ? "--jq" : "--silent";
@@ -439,7 +164,7 @@ export function preflightFieldsSpec(fields, { jq = undefined, silent = false, st
   }
 }
 
-function renderJqStream(stream) {
+function renderJqStream(stream: unknown[]) {
   // jq prints each value on its own line; single value => just that value.
   return stream
     .map((v) => (typeof v === "string" ? v : JSON.stringify(v ?? null)))
@@ -448,7 +173,7 @@ function renderJqStream(stream) {
 
 // Single source of truth for the --fields stderr envelope, mirroring the --jq
 // one so the two fail-closed paths read identically (same rule ID, same shape).
-function formatFieldsErrorEnvelope(error) {
+function formatFieldsErrorEnvelope(error: JqFilterError) {
   return JSON.stringify({ ok: false, error: `--fields (BASE-JQ-OUTPUT-GUARANTEE): ${error.message}` });
 }
 
@@ -461,7 +186,7 @@ function formatFieldsErrorEnvelope(error) {
 // of truth for --fields syntax both renderFieldsTsv (real render) and
 // preflightFieldsSpec (parse-time pre-validation) build on, so the two can
 // never drift apart. Returns the parsed field names on success.
-function assertFieldsSpecSyntax(fieldsSpec) {
+function assertFieldsSpecSyntax(fieldsSpec: string) {
   const names = fieldsSpec.split(",").map((s) => s.trim());
   if (names.length === 0 || names.some((n) => n === "")) {
     throw new JqFilterError("requires a comma-separated list of field names");
@@ -482,14 +207,12 @@ function assertFieldsSpecSyntax(fieldsSpec) {
 // field, a value whose text would break the single-line TSV (embedded
 // tab/newline), or an empty/malformed field list — matching the jq-subset
 // fail-closed posture. Top-level scalar fields only (Non-goals: no nested access).
-function renderFieldsTsv(result, fieldsSpec) {
+function renderFieldsTsv(result: unknown, fieldsSpec: string) {
   const names = assertFieldsSpecSyntax(fieldsSpec);
-  const cells = [];
+  const cells: string[] = [];
   for (const name of names) {
-    const has =
-      typeof result === "object" && result !== null && Object.prototype.hasOwnProperty.call(result, name);
     // An own key holding undefined (an absent optional such as `recovery`) is no field either.
-    if (!has || result[name] === undefined) {
+    if (!isObject(result) || !Object.prototype.hasOwnProperty.call(result, name) || result[name] === undefined) {
       throw new JqFilterError(`unknown field: ${name}`);
     }
     const value = result[name];
@@ -507,7 +230,11 @@ function renderFieldsTsv(result, fieldsSpec) {
 
 // Standard option block to merge into a parseArgs `options` map so every script
 // exposes the same flags.
-export const JQ_OUTPUT_PARSE_OPTIONS = {
+export const JQ_OUTPUT_PARSE_OPTIONS: {
+  jq: { type: "string" };
+  silent: { type: "boolean"; short: string };
+  fields: { type: "string" };
+} = {
   jq: { type: "string" },
   silent: { type: "boolean", short: "s" },
   fields: { type: "string" },
@@ -540,7 +267,11 @@ export const JQ_OUTPUT_USAGE = `Output filtering:
 // `requireValue` extracts the `--jq <value>` argument; pass the script's own
 // value-extraction function (e.g. `(t) => requireTokenValue(t, parseError)`) to
 // preserve its existing error semantics. Defaults to the raw token value.
-export function matchJqOutputToken(token, options, requireValue = (t) => t.value) {
+export function matchJqOutputToken<T extends { name: string; value?: string }>(
+  token: T,
+  options: OutputOptions,
+  requireValue: (token: T) => string | undefined = (t) => t.value,
+) {
   if (token.name === "jq") {
     options.jq = requireValue(token);
     return true;
@@ -562,7 +293,7 @@ export function matchJqOutputToken(token, options, requireValue = (t) => t.value
 //
 //   ok: success of the underlying result (defaults to result.ok !== false).
 export function emitResult(
-  result,
+  result: unknown,
   {
     jq = undefined,
     silent = false,
@@ -571,8 +302,18 @@ export function emitResult(
     strictPaths = false,
     stdout = process.stdout,
     stderr = process.stderr,
-    ok = result?.ok !== false,
+    ok = !(isObject(result) && result.ok === false),
     out = undefined,
+  }: {
+    jq?: string;
+    silent?: boolean;
+    fields?: string;
+    jqRoot?: unknown;
+    strictPaths?: boolean;
+    stdout?: Sink;
+    stderr?: Sink;
+    ok?: boolean;
+    out?: string;
   } = {},
 ) {
   // `out` saves the full result JSON before any --jq/--silent handling, so a lane
@@ -633,47 +374,79 @@ export function emitResult(
   return ok ? 0 : 1;
 }
 
-// Shared execution shell for the identical GitHub read-command CLIs
-// (view-issue, view-pr, list-issues). Those three commands had a
-// byte-identical runCli that differs only in its parser, domain operation, and
-// usage text — this hosts that one shell in the existing output-helper seam so
-// each command keeps its own parser/operation/usage and passes them in, rather
-// than re-copying the parse -> help -> operate -> emit boilerplate three times.
-//
-// The two catch arms are kept deliberately distinct: a parse error routes
-// through the canonical `formatCliError` (which carries the usage/retry hint the
-// buildParseError seam attaches), while a runtime/operation error emits the
-// plain `{ ok:false, error }` envelope. Collapsing them would let the top-level
-// launcher treat a runtime failure as a retryable parse error. `run` is threaded
-// through when injected (tests) and otherwise left undefined so each operation's
-// own `runChild` default applies — unchanged from the per-command shells.
-export async function runReadCommandCli(
-  { parse, operate, usage, jqRootKey },
-  argv,
-  { stdout = process.stdout, stderr = process.stderr, env = process.env, ghCommand = "gh", run, ...seams } = {},
-) {
-  let options;
+// The options every command on runCommandCli has: `--help=<value>` is refused, `--silent=<value>` still means silent.
+export const COMMAND_OPTIONS: {
+  help: { type: "boolean"; short: string; inline: "refuse" };
+  jq: { type: "string" };
+  silent: { type: "boolean"; short: string; inline: "ignore" };
+  fields: { type: "string" };
+} = {
+  help: { type: "boolean", short: "h", inline: "refuse" },
+  ...JQ_OUTPUT_PARSE_OPTIONS,
+  silent: { ...JQ_OUTPUT_PARSE_OPTIONS.silent, inline: "ignore" },
+};
+
+// The error envelope with the error code, which the queue commands print for a failed operation.
+export function formatCodedError(error: unknown) {
+  const { message, code } = isObject(error) ? error : {};
+  return JSON.stringify({ ok: false, error: message, code: code ?? "UNKNOWN" });
+}
+
+// The one shell of a command. It owns help, the output check before the
+// operation, the optional load of the trust settings, the output, the error form
+// and the exit code. The command keeps its usage text, its parser and its
+// operation. The values of the table:
+//   usage          printed verbatim on --help
+//   parse          argv -> options; a throw is an argument error, printed by formatCliError
+//   operate        (options, { env, ghCommand, run, trust?, ...seams }) -> result
+//   argumentExit   exit code of an argument error (default 1)
+//   loadTrust      (options, context) -> the trust settings, passed on as context.trust
+//   formatError    the line of a failed operation (default: { ok: false, error }, without
+//                  the usage hint, so a caller does not read it as an argument error)
+//   errorExit      (error) -> exit code of a failed operation (default 1)
+//   render         (result, options) -> text that replaces the output, or undefined
+//   jqRootKey      the object under this key is merged under the envelope, so
+//                  `.body` and `.issue.body` read the same value
+//   strictPaths    a --jq path that matches no field is an error (default true)
+//   exitCode       (result, options, code) -> another exit code of an emitted result
+// `run` is threaded through when injected (tests) and otherwise left undefined, so
+// each operation's own `runChild` default applies.
+export async function runCommandCli<O extends OutputOptions, R, S extends object = object>(
+  { usage, parse, operate, argumentExit = 1, loadTrust, formatError, errorExit, render, jqRootKey, strictPaths = true, exitCode }: CommandShell<O, R, S>,
+  argv: string[],
+  io?: CommandIo & S,
+): Promise<number> {
+  const { stdout = process.stdout, stderr = process.stderr, env = process.env, ghCommand = "gh", run, ...seams } = io ?? {};
+  let options: O;
   try {
     options = parse(argv);
   } catch (error) {
     stderr.write(`${formatCliError(error)}\n`);
-    return 1;
+    return argumentExit;
   }
   if (options.help) {
-    stdout.write(`${usage}\n`);
+    stdout.write(usage);
     return 0;
   }
+  const refused = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr }) ?? preflightJqFilter(options.jq, { stderr });
+  if (refused !== undefined) return refused;
   let result;
   try {
-    result = await operate(options, { env, ghCommand, run, ...seams });
+    // The rest of `io` holds the seams of the command.
+    const context = { env, ghCommand, run, ...seams } as CommandContext & S;
+    if (loadTrust) context.trust = await loadTrust(options, context);
+    result = await operate(options, context);
   } catch (error) {
-    stderr.write(`${JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) })}\n`);
-    return 1;
+    stderr.write(`${formatError ? formatError(error) : JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) })}\n`);
+    return errorExit ? errorExit(error) : 1;
   }
-  // --jq resolves against the requested fields: the object under `jqRootKey` is
-  // merged under the envelope, so `.body` and `.issue.body` read the same
-  // value. Without --jq the output shape is unchanged.
-  const inner = jqRootKey === undefined ? undefined : result?.[jqRootKey];
-  const jqRoot = inner !== null && typeof inner === "object" && !Array.isArray(inner) ? { ...inner, ...result } : undefined;
-  return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, jqRoot, strictPaths: true, stdout, stderr });
+  const text = render?.(result, options);
+  if (text !== undefined) {
+    stdout.write(text);
+    return 0;
+  }
+  const inner = jqRootKey === undefined || !isObject(result) ? undefined : result[jqRootKey];
+  const jqRoot = isObject(inner) && !Array.isArray(inner) ? { ...inner, ...(result as object) } : undefined;
+  const code = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, jqRoot, strictPaths, stdout, stderr });
+  return exitCode ? exitCode(result, options, code) : code;
 }
