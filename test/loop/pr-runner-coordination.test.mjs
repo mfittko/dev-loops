@@ -2512,7 +2512,21 @@ test("a stale claim of another session is taken over with the refusal's takeover
   await assert.rejects(readFile(file), { code: "ENOENT" });
 }));
 
-test("a headless lane refreshes its claim from two sessions, and the driver releases it by run id", () => withSessionLane(async ({ startup, run }) => {
+test("a handoff with no active claim keeps another session's lane file and deletes it after the caller's own release", () => withSessionLane(async ({ cwd, file, startup, run }) => {
+  const minted = ensureLaneRunContext({ env: SESSION_A, cwd }).runId;
+  const before = await readFile(file, "utf8");
+  assert.equal((await run("handoff", SESSION_B)).status, "handoff_noop");
+  assert.equal(await readFile(file, "utf8"), before);
+
+  await startup(SESSION_A);
+  assert.equal((await run("release", SESSION_B, minted)).status, "released");
+  await startup(SESSION_B);
+  assert.equal((await run("release", SESSION_B)).status, "released");
+  assert.equal((await run("handoff", SESSION_B)).status, "handoff_noop");
+  await assert.rejects(readFile(file), { code: "ENOENT" });
+}));
+
+test("a headless lane refreshes its claim from two sessions, and the driver releases it by run id",() => withSessionLane(async ({ startup, run }) => {
   const carrier = { DEVLOOPS_RUN_ID: "devloops-headless" };
   assert.equal((await startup({ ...SESSION_A, ...carrier })).status, "claimed_new");
   assert.equal((await startup({ ...SESSION_B, ...carrier })).status, "refreshed");

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { normalizeRepoSlug as coreNormalizeRepoSlug, parseRepoSlugParts } from "@dev-loops/core/github/repo-slug";
-import { clearRunContextForRun, isOtherSessionOfLane, resolveRunId,resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
+import { clearRunContextForRun, isOtherSessionOfLane, resolveRunId, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { renderCliText } from "@dev-loops/core/loop/cli-command";
 import { WATCH_KINDS } from "@dev-loops/core/loop/watcher-exclusivity";
 import {
@@ -852,7 +852,8 @@ export async function handoffRunnerOwnership({
     const raw = await loadRunnerStateFile(resolvedPath);
     const state = raw === null ? null : normalizeRunnerCoordinationState(raw, { repo: normalizedRepo, pr: normalizedPr });
     if (!state?.activeRun) {
-      clearRunContextForRun({ runId: verifiedRunId, cwd, env });
+      // Without the caller's own release, only the file's literal id counts: another session's lane file stays.
+      clearRunContextForRun({ runId: verifiedRunId, cwd, env: state?.previousRun?.runId === verifiedRunId ? env : {} });
       return { ok: true, status: "handoff_noop", ...target, activeRun: null,
         previousRun: state?.previousRun ?? null, exitSignals: state?.exitSignals ?? [] };
     }
