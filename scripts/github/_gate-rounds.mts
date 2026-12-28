@@ -147,7 +147,7 @@ export async function completedRoundState(options: RoundQuery, { repoRoot, inclu
   let unreadable = 0;
   const closed = await readClosedPriorRoundLogs(options, { repoRoot, includeRetainedCurrentHead: true, includeLiveCurrentHead, onUnreadable: () => { unreadable += 1; } });
   // GATE-EXEC-BODY-ONLY-RERUN: a ledger written at the same head right after a body-only superseded round is that round's rerun, no cap round; the superseded round itself counts.
-  const isBodyOnlyRerunLog = (log: RoundLog, i: number) => i > 0 &&String(closed[i - 1].headSha).trim().toLowerCase() === String(log.headSha).trim().toLowerCase() && bodyOnlySupersededDigest(closed[i - 1], log.prBodySha256) !== null;
+  const isBodyOnlyRerunLog = (log: RoundLog, i: number) => i > 0 && String(closed[i - 1].headSha).trim().toLowerCase() === String(log.headSha).trim().toLowerCase() && bodyOnlySupersededDigest(closed[i - 1], log.prBodySha256) !== null;
   const count = effectiveRounds(closed.filter((log, i) => !isBodyOnlyRerunLog(log, i))).length + unreadable + 1;
   return { count, fromHead: closed.at(-1)?.headSha?.trim().toLowerCase() };
 }
@@ -288,7 +288,7 @@ export function capRoundActList(findings: Finding[] | undefined, headSha: string
 /**
  * A clean cap round (ADR 0250): the ledger verdict is `clean` and it holds no open act ref. `capClosed` residue (a past-cap judge defer or reject) does not make a round unclean.
  */
-export const isCleanCapRound = (capRound?: { log?: RoundLog & { verdict?: unknown } } | null): boolean => capRound?.log?.verdict === "clean" &&capRoundActRefs(capRound.log.findings, capRound.log.headSha).size === 0;
+export const isCleanCapRound = (capRound?: { log?: RoundLog & { verdict?: unknown } } | null): boolean => capRound?.log?.verdict === "clean" && capRoundActRefs(capRound.log.findings, capRound.log.headSha).size === 0;
 
 /**
  * List the durable gate-findings-log heads for THIS gate at a head DIFFERENT
