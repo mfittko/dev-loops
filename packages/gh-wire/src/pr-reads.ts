@@ -27,16 +27,15 @@ export async function getPullRequest(
   if (plain.length === 0) return rollup;
   // The second query names its head too, so the other fields cannot come from a later one.
   const selected = rollupHead === undefined ? plain : [...plain, "headRefOid"];
-  // `gh` reads every page of the closing issues; a cut list would read as "closes nothing more".
-  const selection = prSelection(selected).replace("closingIssuesReferences(first:100){", "closingIssuesReferences(first:100){pageInfo{hasNextPage} ");
-  const query = `query PullRequestView($owner:String!,$name:String!,$pr:Int!){repository(owner:$owner,name:$name){pullRequest(number:$pr){${selection}}}}`;
+  const query = `query PullRequestView($owner:String!,$name:String!,$pr:Int!){repository(owner:$owner,name:$name){pullRequest(number:$pr){${prSelection(selected)}}}}`;
   const data: any = await client.graphql(query, { owner, name: repo, pr });
   const node = need(need(data, "repository"), "pullRequest");
   if (rollupHead !== undefined && need(node, "headRefOid") !== rollupHead) {
     throw new Error(`The head of pull request #${pr} moved during the read. Run the command again.`);
   }
+  // `gh` reads every page of the closing issues; a cut list would read as "closes nothing more".
   if (plain.includes("closingIssuesReferences") && need(need(need(node, "closingIssuesReferences"), "pageInfo"), "hasNextPage") !== false) {
-    throw new Error(`Pull request #${pr} closes more than 100 issues; this read holds the first 100 only.`);
+    throw new Error(`Pull request #${pr} closes more than 100 issues; this read holds the first 100 only. Remove closing references from the pull request until at most 100 remain, then run the command again.`);
   }
   return { ...mapPr(node, plain), ...rollup };
 }

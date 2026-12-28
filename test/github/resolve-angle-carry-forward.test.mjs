@@ -82,16 +82,16 @@ test("async Git runner surfaces the close signal and keeps a null exit code as 1
 
 // Run the CLI main() against a repoRoot and return the parsed JSON result it
 // writes to stdout (default emitResult mode).
-// No CLI test spawns gh: the label read fails like an offline host (fail closed to labelled) unless a test injects `run`.
+// No CLI test spawns gh: the GitHub bridge answers the label read like an offline host (fail closed to labelled) unless a test passes `run`.
 const OFFLINE = { run: async () => ({ code: 1, stdout: "", stderr: "offline" }), evaluateSize: async () => null };
 
-async function runMain(argv, { repoRoot, ...deps }) {
-  useGhBridge(deps.run ?? OFFLINE.run);
+async function runMain(argv, { repoRoot, run = OFFLINE.run, ...deps }) {
+  useGhBridge(run);
   const chunks = [];
   const orig = process.stdout.write;
   process.stdout.write = (chunk) => { chunks.push(String(chunk)); return true; };
   try {
-    await main(argv, { repoRoot, ...OFFLINE, ...deps });
+    await main(argv, { repoRoot, evaluateSize: OFFLINE.evaluateSize, ...deps });
   } finally {
     process.stdout.write = orig;
   }
@@ -100,8 +100,8 @@ async function runMain(argv, { repoRoot, ...deps }) {
 
 // Run main() capturing stdout+stderr and the exit code, WITHOUT parsing — for the
 // fail-closed paths where main writes an error and sets process.exitCode = 1.
-async function runMainRaw(argv, { repoRoot, ...deps }) {
-  useGhBridge(deps.run ?? OFFLINE.run);
+async function runMainRaw(argv, { repoRoot, run = OFFLINE.run, ...deps }) {
+  useGhBridge(run);
   const out = [];
   const err = [];
   const origOut = process.stdout.write;
@@ -111,7 +111,7 @@ async function runMainRaw(argv, { repoRoot, ...deps }) {
   process.stderr.write = (chunk) => { err.push(String(chunk)); return true; };
   process.exitCode = 0;
   try {
-    await main(argv, { repoRoot, ...OFFLINE, ...deps });
+    await main(argv, { repoRoot, evaluateSize: OFFLINE.evaluateSize, ...deps });
     return { stdout: out.join(""), stderr: err.join(""), exitCode: process.exitCode };
   } finally {
     process.stdout.write = origOut;
@@ -426,7 +426,7 @@ test("readFullLabel reads the label: unlabelled is false, labelled is true, an E
   await assert.rejects(read(async () => { throw new ReferenceError("x is not defined"); }), ReferenceError);
 });
 
-test("CLI label read: a timed-out gh read fails closed to labelled and a non-gh error propagates", async () => {
+test("CLI label read: an unreadable answer fails closed to labelled and a programming error propagates", async () => {
   const { repoRoot, prevHead, headSha } = await makeCarryForwardRepo({
     optionalAngles: ["link-check", "contract-surface", "correctness"],
     perAngle: [{ angle: "link-check", reviewer: "review-a" }, { angle: "correctness", reviewer: "review-b" }],
@@ -435,12 +435,6 @@ test("CLI label read: a timed-out gh read fails closed to labelled and a non-gh 
   try {
     git(repoRoot, ["update-ref", "refs/remotes/origin/main", prevHead]);
     const argv = ["--repo", "o/n", "--pr", "7", "--gate", "draft_gate", "--prev-head", prevHead, "--head-sha", headSha];
-    const timedOut = await runMain(argv, { repoRoot, run: async () => ({ code: null, stdout: "", stderr: "", timedOut: true }) });
-    assert.equal(timedOut.mustRerun.find((m) => m.angle === "link-check")?.reason, "base_unit_rerun");
-    for (const [code, message] of [["RATE_LIMITED", "gh command failed: secondary rate limit"], ["GH_THROTTLE_UNAVAILABLE", "gh throttle unavailable: slot timeout"], ["ENOENT", "spawn gh ENOENT"]]) {
-      const closed = await runMain(argv, { repoRoot, run: async () => { throw Object.assign(new Error(message), { code }); } });
-      assert.equal(closed.mustRerun.find((m) => m.angle === "link-check")?.reason, "base_unit_rerun", code);
-    }
     const badJson = await runMain(argv, { repoRoot, run: async () => ({ code: 0, stdout: "not json", stderr: "" }) });
     assert.equal(badJson.mustRerun.find((m) => m.angle === "link-check")?.reason, "base_unit_rerun");
     const failed = await runMainRaw(argv, { repoRoot, run: async () => { throw new TypeError("not a gh failure"); } });

@@ -62,7 +62,7 @@ dev-loops-run scripts/loop/ensure-worktree.mjs --repo-root <p> (--issue <n> | --
 
 Use `--slug <name>` for work with no issue or PR. The default branch is `<name>`.
 
-With `--pr <n>` and no `--branch`, the CLI reads the PR head branch with `gh` and
+With `--pr <n>` and no `--branch`, the CLI reads the PR head branch from GitHub and
 uses it as the branch. A lookup failure (including an origin that names no GitHub
 repository) exits 1 and names the recovery, `--branch <head branch>`. The library
 `ensureWorktree({ pr })` keeps its `pr-<n>` default. A worktree that an earlier run

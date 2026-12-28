@@ -315,7 +315,7 @@ export async function defaultReadPrTitle(
   let timer;
   const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve(null), timeoutMs); });
   try {
-    const read = viewTitle({ repo, pr, fields: "title" }, { env, signal: AbortSignal.timeout(timeoutMs) }).then(({ pr: view }) => view.title);
+    const read = viewTitle({ repo, pr, fields: "title" }, { env, signal: AbortSignal.timeout(timeoutMs) }).then(({ pr: view }) => view.title).catch(() => null);
     return await Promise.race([read, timeout]);
   } finally {
     clearTimeout(timer);

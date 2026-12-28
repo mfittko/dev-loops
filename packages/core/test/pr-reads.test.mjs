@@ -44,10 +44,9 @@ test("viewPr refuses a head that moved between the checks and the other fields",
   await assert.rejects(view("body,statusCheckRollup", graphql("def")), /head of pull request #1 moved/u);
 });
 
-test("viewPr rejects when its signal aborts during a read that never answers, and refuses a signal for a gh field", async () => {
+test("viewPr rejects when its signal aborts during a read that never answers", async () => {
   const client = { graphql: () => new Promise(() => {}) };
   await assert.rejects(viewPr({ ...TARGET, fields: "body" }, { client, signal: AbortSignal.timeout(50) }), { name: "TimeoutError" });
-  await assert.rejects(viewPr({ ...TARGET, fields: "comments" }, { signal: AbortSignal.timeout(50) }), /no signal for a field that gh reads \(comments\)/u);
 });
 
 test("viewPr refuses a missing field, a refused permission and a cut list of closing issues", async () => {
@@ -56,7 +55,7 @@ test("viewPr refuses a missing field, a refused permission and a cut list of clo
   await assert.rejects(view("body", () => githubAnswer({ message: "Resource not accessible" }, 403)), /Resource not accessible/u);
   await assert.rejects(view("body", () => ({ data: { repository: { pullRequest: { body: "b" } } }, errors: [{ message: "Resource not accessible" }] })), /Resource not accessible/u);
   const cut = () => pullAnswer({ closingIssuesReferences: { pageInfo: { hasNextPage: true }, nodes: [] } });
-  await assert.rejects(view("closingIssuesReferences", cut), /more than 100 issues/u);
+  await assert.rejects(view("closingIssuesReferences", cut), /more than 100 issues.*Remove closing references.*run the command again/u);
 });
 
 test("readReviewThreads returns an untrusted author's text, and both thread readers' filters drop it", async () => {

@@ -52,9 +52,6 @@ export async function viewPr(options, runtime = {}) {
     };
     return untilAborted(read(), runtime.signal);
   }
-  if (runtime.signal) {
-    throw new Error(`viewPr takes no signal for a field that gh reads (${fields.filter((name) => !isPrViewField(name)).join(",")}). Call it without a signal.`);
-  }
   const { env = process.env, ghCommand = "gh", run = defaultRunChild } = runtime;
   const result = await run(
     ghCommand,

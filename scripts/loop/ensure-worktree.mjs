@@ -75,7 +75,7 @@ Required:
 Optional:
   --branch <name>   Branch to create/check out (default: issue-<n> for --issue;
                      <name> for --slug;
-                     the PR head branch for --pr, read with gh. A lookup
+                     the PR head branch for --pr, read from GitHub. A lookup
                      failure exits 1: re-run with --branch <head branch>).
                      A prefixed value is stripped to the bare name — same
                      remote-vs-bare-branch handling as --base: "origin/",
