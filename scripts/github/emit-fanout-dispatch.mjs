@@ -326,7 +326,7 @@ export function unitBudgetBasis(artifact, angles, diffBlocks, rules = null) {
 }
 
 const FLAG_OPTIONS = {
-  help: { type: "boolean", short: "h" },
+  help: { type: "boolean", short: "h", inline: "refuse" },
   repo: { type: "string" },
   pr: { type: "string" },
   gate: { type: "string" },

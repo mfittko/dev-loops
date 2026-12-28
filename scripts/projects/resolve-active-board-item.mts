@@ -199,7 +199,7 @@ async function editTargetAssignees(target: Target, repo: string, { addAssignees 
 }
 const claimTarget = (target: Target, repo: string, ctx: RunContext) => editTargetAssignees(target, repo, { addAssignees: ["@me"] }, ctx);
 const unclaimTarget = (target: Target, repo: string, ctx: RunContext) => editTargetAssignees(target, repo, { removeAssignees: ["@me"] }, ctx);
-const removeAssigneeLogins = (target: Target, repo: string, logins: string[], ctx: RunContext) =>editTargetAssignees(target, repo, { removeAssignees: logins }, ctx);
+const removeAssigneeLogins = (target: Target, repo: string, logins: string[], ctx: RunContext) => editTargetAssignees(target, repo, { removeAssignees: logins }, ctx);
 
 // Best-effort cleanup for a post-claim failure path (re-read error, or the
 // tiebreak-loser's own unclaim call failing): swallow the cleanup attempt's

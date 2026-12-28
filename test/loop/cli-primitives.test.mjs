@@ -19,7 +19,35 @@ import {
   booleanFlagValue,
   assertPlausibleRef,
   shellQuote,
+  parseCommandArgs,
 } from "../../scripts/_cli-primitives.mts";
+import { COMMAND_OPTIONS } from "../../scripts/lib/jq-output.mts";
+import { parseCliArgs as parseQueueRemoveArgs } from "../../scripts/projects/remove-queue-item.mts";
+import { runNode } from "../_helpers.mjs";
+
+test("parseCommandArgs with COMMAND_OPTIONS refuses a wrong form of an option", () => {
+  const options = { ...COMMAND_OPTIONS, repo: { type: "string" } };
+  for (const [argv, message] of [
+    [["--help=x"], /^Unknown argument: --help=x$/],
+    [["stray"], /^Unexpected argument: stray$/],
+    [["--repo", "-x"], /^Missing value for --repo$/],
+    [["--constructor=x"], /^Unknown argument: --constructor$/],
+  ]) assert.throws(() => parseCommandArgs(argv, options, null), { message }, argv.join(" "));
+  // `queue remove` reads `--help=<value>` as help.
+  assert.equal(parseQueueRemoveArgs(["--help=x"]).help, true);
+});
+
+test("--help=true is refused, so it does not drop the options after it", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "primitives-help-"));
+  for (const name of ["emit-fanout-dispatch", "emit-reviewer-blocked", "verify-fresh-review-context", "verify-briefing-prefixes", "verify-dispatch-prompt-layout"]) {
+    // The fan-out command checks its round key first, so the call carries one.
+    const roundKey = name === "emit-fanout-dispatch" ? ["--repo", "o/n", "--pr", "1", "--gate", "draft_gate", "--head-sha", "a".repeat(40), "--tmp-root", dir] : [];
+    const { code, stderr } = await runNode(join(import.meta.dirname, "../../scripts/github", `${name}.mjs`), [...roundKey, "--help=true"], { cwd: dir });
+    assert.equal(code, 2, name);
+    assert.match(stderr, /Unknown argument: --help=true/, name);
+  }
+  await rm(dir, { recursive: true, force: true });
+});
 
 test("buildParseError attaches usage to returned errors", () => {
   const parseError = buildParseError("usage text");

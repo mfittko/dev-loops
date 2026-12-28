@@ -65,7 +65,7 @@ const RECORD_PREFIX = "checkpoint-dispatch-prompt-";
 const parseError = buildParseError(USAGE);
 
 const FLAG_OPTIONS = {
-  help: { type: "boolean", short: "h" },
+  help: { type: "boolean", short: "h", inline: "refuse" },
   "head-sha": { type: "string" },
   "tmp-root": { type: "string" },
   ...JQ_OUTPUT_PARSE_OPTIONS,

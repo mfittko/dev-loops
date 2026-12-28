@@ -43,7 +43,7 @@ export function parseViewPrCliArgs(argv) {
 export { viewPr };
 
 export async function runCli(argv = process.argv.slice(2), io = {}) {
-  return runCommandCli({ parse: parseViewPrCliArgs, operate: viewPr, usage: `${USAGE}\n`,jqRootKey: "pr" }, argv, io);
+  return runCommandCli({ parse: parseViewPrCliArgs, operate: viewPr, usage: `${USAGE}\n`, jqRootKey: "pr" }, argv, io);
 }
 
 if (isDirectCliRun(import.meta.url)) {

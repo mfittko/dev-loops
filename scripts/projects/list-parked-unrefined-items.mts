@@ -150,7 +150,7 @@ async function main(args: Args, { env = process.env, runChild = _runChild, cwd =
       // The pickup gate also diverts a complete artifact whose spec changed
       // after the latest grill (GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL).
       const facts = await fetchSpecChangeFacts({ repo, number: item.issueNumber, env, runChild });
-      if (!detectSpecChangedSinceGrill({ comments: facts.comments as never[],bodyLastEditedAt: facts.lastEditedAt, commentsTruncated: facts.commentsTruncated })) return null;
+      if (!detectSpecChangedSinceGrill({ comments: facts.comments as never[], bodyLastEditedAt: facts.lastEditedAt, commentsTruncated: facts.commentsTruncated })) return null;
       return {
         ...entry,
         finding: SPEC_CHANGED_SINCE_GRILL_REASON,

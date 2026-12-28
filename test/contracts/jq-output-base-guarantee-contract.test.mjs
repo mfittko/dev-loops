@@ -249,6 +249,24 @@ test("every EXCLUDED entry is still a real, currently-discovered file (no stale 
 const UNCONVERTED = JSON.parse(readFileSync(path.join(repoRoot, "test/fixtures/recorded/unconverted-commands.json"), "utf8"));
 const DECLARATIONS = [ts.isImportDeclaration, ts.isExportDeclaration, ts.isVariableStatement, ts.isFunctionDeclaration, ts.isInterfaceDeclaration, ts.isTypeAliasDeclaration];
 
+// A top-level initializer runs on import, before the runner, so it may call only Object.*, new Map,
+// new Set, the trim of a literal and the join of a named list (the usage texts). A function body
+// does not run on import.
+// Writes inside `parse` stay unchecked.
+function callsOnImport(node) {
+  if (ts.isFunctionLike(node)) return false;
+  if (ts.isTaggedTemplateExpression(node)) return true;
+  if (ts.isNewExpression(node) && !/^(?:Map|Set)$/u.test(node.expression.getText())) return true;
+  if (ts.isCallExpression(node)) {
+    const callee = node.expression;
+    const allowed = ts.isPropertyAccessExpression(callee) && (callee.expression.getText() === "Object"
+      || (callee.name.text === "trim" && (ts.isStringLiteralLike(callee.expression) || ts.isTemplateExpression(callee.expression)))
+      || (callee.name.text === "join" && ts.isIdentifier(callee.expression)));
+    if (!allowed) return true;
+  }
+  return ts.forEachChild(node, callsOnImport) ?? false;
+}
+
 function runnerProblems(source) {
   const file = ts.createSourceFile("command.mts", source, ts.ScriptTarget.Latest, true);
   const problems = [];
@@ -258,6 +276,11 @@ function runnerProblems(source) {
       && statement.thenStatement.getText() === "void runCli(process.argv.slice(2));" && !statement.elseStatement) continue;
     if (ts.isFunctionDeclaration(statement) && statement.name?.text === "runCli") entry = statement;
     if (!DECLARATIONS.some((is) => is(statement))) problems.push("a statement outside the entry runs without the runner runCommandCli");
+    if (ts.isVariableStatement(statement) && callsOnImport(statement)) problems.push("a top-level initializer calls code before the runner runCommandCli");
+  }
+  // A default value or a pattern of a parameter runs before the runner call.
+  if (entry?.parameters.some((parameter) => parameter.initializer || !ts.isIdentifier(parameter.name))) {
+    problems.push("runCli must take plain parameters, so nothing runs before the runner runCommandCli");
   }
   const body = entry?.body?.statements;
   if (body?.length !== 1 || !/^process\.exitCode = await runCommandCli\(\w+, argv, io\);$/u.test(body[0].getText())) {
@@ -288,6 +311,8 @@ test("a command that writes its result itself or changes a file before the runne
     command(call, "function operate(result) { process.stdout.write(JSON.stringify(result)); }"),
     command(`writeFileSync("state", "1");\n  ${call}`),
     command(call, 'writeFileSync("state", "1");'),
+    command(call, 'const state = writeFileSync("state", "1");'),
+    command(call).replace("runCli(argv, io)", 'runCli(argv, io = writeFileSync("state", "1"))'),
   ]) {
     const problems = runnerProblems(planted);
     assert.equal(problems.length, 1, planted);

@@ -60,7 +60,8 @@ export function parseCliTokens(
       continue;
     }
 
-    const spec = options[token.name];
+    // hasOwn: `--constructor` must not read a member of Object.prototype.
+    const spec = Object.hasOwn(options, token.name) ? options[token.name] : undefined;
     if (!spec) {
       throw unknownArgumentError(token.rawName, parseError, { help });
     }
@@ -248,4 +249,4 @@ export function assertPlausibleRef(ref: unknown, label: string, onError = (messa
 }
 
 /** A boolean CLI flag value: absent or bare means true, `true`/`1` mean true, anything else (`false`, `0`) means false. */
-export const booleanFlagValue = (v: unknown) =>v === undefined || v === true || /^(?:true|1)$/iu.test(String(v));
+export const booleanFlagValue = (v: unknown) => v === undefined || v === true || /^(?:true|1)$/iu.test(String(v));

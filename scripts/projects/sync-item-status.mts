@@ -83,7 +83,7 @@ const OPTIONS: Record<string, OptionSpec> = {
 };
 
 function parseCliArgs(argv: string[]): Args {
-  const parseError = (message: string) =>Object.assign(new Error(message), { code: "INVALID_ARGS", usage: USAGE });
+  const parseError = (message: string) => Object.assign(new Error(message), { code: "INVALID_ARGS", usage: USAGE });
   // A dropped `<linked-issue>` template substitution leaves a bare `--item`
   // directly followed by the next flag (or the end of argv). parseArgs would
   // bind that flag as --item's value and requireValue would reject it. The
@@ -94,7 +94,7 @@ function parseCliArgs(argv: string[]): Args {
   // substitution can never swallow its neighbouring flag. `--item=<value>`
   // and a space-separated real value are untouched.
   const argvList = argv.filter(
-    (arg: string, i: number, list: string[]) =>!(arg === "--item" && (i + 1 >= list.length || list[i + 1].startsWith("-"))),
+    (arg: string, i: number, list: string[]) => !(arg === "--item" && (i + 1 >= list.length || list[i + 1].startsWith("-"))),
   );
   return parseCommandArgs<Args>(argvList, OPTIONS, parseError);
 }

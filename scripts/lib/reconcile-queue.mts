@@ -49,7 +49,7 @@ interface GatherOptions extends RunOptions {
 /** The seams of the operation; a test replaces a step. */
 export interface ReconcileOptions extends RunOptions {
   cwd?: string;
-  listItems?: (request: ReconcileRequest & { repo: string },options: { env: NodeJS.ProcessEnv }) => Promise<{ items?: QueueItem[] }>;
+  listItems?: (request: ReconcileRequest & { repo: string }, options: { env: NodeJS.ProcessEnv }) => Promise<{ items?: QueueItem[] }>;
   gatherFacts?: (items: QueueItem[], repo: string, options: GatherOptions) => Promise<Map<string, Facts>>;
   moveItem?: (request: MoveRequest, options: RunOptions & { cwd?: string; expectedColumn?: null }) => Promise<MoveResult>;
   readStatus?: (request: ReconcileRequest, itemId: string, options: RunOptions) => Promise<string | null>;
@@ -96,7 +96,7 @@ export async function gatherLiveFacts(items: QueueItem[], repo: string, { env, r
     return true;
   });
 
-  const isOpenIssue = (item: QueueItem) =>item.prNumber == null && String(item.contentState ?? "").toUpperCase() === "OPEN";
+  const isOpenIssue = (item: QueueItem) => item.prNumber == null && String(item.contentState ?? "").toUpperCase() === "OPEN";
   const openIssues = eligible.filter(isOpenIssue).map((item) => item.issueNumber);
   const linked = openIssues.length > 0
     ? await detectLinkedIssuePrs({ repo, issues: openIssues }, { env, runChild })
@@ -192,7 +192,7 @@ export async function main(args: ReconcileRequest, { env = process.env, runChild
     { env, runChild, doneColumn, inProgressColumn: skipTerminalColumn ? null : columnNames[LOGICAL_COLUMN.IN_PROGRESS], cwd },
   );
 
-  const { moves, unchanged: plannedUnchanged, gaps } = planReconcile(items as never[], factsByItemId,columnNames, nonSuccessBoardColumn(cwd));
+  const { moves, unchanged: plannedUnchanged, gaps } = planReconcile(items as never[], factsByItemId, columnNames, nonSuccessBoardColumn(cwd));
 
   const move = moveItem ?? ((a, o) => moveQueueItem(a, o));
   const reconciled: { number: unknown; from?: unknown; to?: unknown; ok: boolean; error?: unknown }[] = gaps.map((g) => ({ ...g, ok: false }));

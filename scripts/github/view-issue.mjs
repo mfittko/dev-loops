@@ -123,7 +123,7 @@ export async function viewIssue(options, runtime = {}) {
 }
 
 export async function runCli(argv = process.argv.slice(2), io = {}) {
-  return runCommandCli({ parse: parseViewIssueCliArgs, operate: viewIssue, usage: `${USAGE}\n`,jqRootKey: "issue" }, argv, io);
+  return runCommandCli({ parse: parseViewIssueCliArgs, operate: viewIssue, usage: `${USAGE}\n`, jqRootKey: "issue" }, argv, io);
 }
 
 if (isDirectCliRun(import.meta.url)) {

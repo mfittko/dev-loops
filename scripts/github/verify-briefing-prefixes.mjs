@@ -72,7 +72,7 @@ const SHA256_RE = /^[0-9a-f]{64}$/;
 const parseError = buildParseError(USAGE);
 
 const FLAG_OPTIONS = {
-  help: { type: "boolean", short: "h" },
+  help: { type: "boolean", short: "h", inline: "refuse" },
   "head-sha": { type: "string" },
   ...JQ_OUTPUT_PARSE_OPTIONS,
 };

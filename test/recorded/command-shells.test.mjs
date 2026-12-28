@@ -65,7 +65,7 @@ test("each converted command gives the recorded exit code and output in the proc
         const output = { stdout: "", stderr: "" };
         const sink = (stream) => ({ write: (chunk) => { output[stream] += chunk; } });
         process.exitCode = 0;
-        await runCli(args ? args.split(" ") : [],{ cwd, env, stdout: sink("stdout"), stderr: sink("stderr") });
+        await runCli(args ? args.split(" ") : [], { cwd, env, stdout: sink("stdout"), stderr: sink("stderr") });
         assert.deepEqual({ code: process.exitCode, ...output }, converted(recorded), `${name} ${args}`);
       }
     }

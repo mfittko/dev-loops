@@ -66,7 +66,7 @@ Exit codes:
 const parseError = buildParseError(USAGE);
 
 const FLAG_OPTIONS = {
-  help: { type: "boolean", short: "h" },
+  help: { type: "boolean", short: "h", inline: "refuse" },
   "head-sha": { type: "string" },
   run: { type: "string" },
   angles: { type: "string" },

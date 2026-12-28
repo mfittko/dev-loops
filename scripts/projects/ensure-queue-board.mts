@@ -106,7 +106,7 @@ async function resolveRepoId(slug: string, client: Client) {
 
 // `queue list` shows none of the writes of this command; a second run reads the board first.
 // A second run finds a new board by title as an existing one, so only `--repair-rename` renames its columns.
-const send = async (client: Client, mutation: Mutation, created: boolean) =>writtenData(await boardWire.sendBoardMutation(client, mutation), `run \`queue ensure${created ? " --repair-rename" : ""}\` again, because it reads the board before it writes`);
+const send = async (client: Client, mutation: Mutation, created: boolean) => writtenData(await boardWire.sendBoardMutation(client, mutation), `run \`queue ensure${created ? " --repair-rename" : ""}\` again, because it reads the board before it writes`);
 
 
 // ── Column rename/reconcile helpers ──────────────────────────────────────
@@ -148,7 +148,7 @@ const addedColumns = (columns: SetupColumn[], covered: Set<string>) => columns
   .filter((c) => !covered.has(c.name))
   .map(({ name, color, description }) => ({ name, color, description }));
 
-function classifyOptions(existingOptions: FieldOption[],repairRename: boolean, columns: SetupColumn[]) {
+function classifyOptions(existingOptions: FieldOption[], repairRename: boolean, columns: SetupColumn[]) {
   // Each wanted name is equivalent to its default and old names. A wanted name itself wins, then the
   // earlier column.
   const equivalents = new Map();

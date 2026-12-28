@@ -84,7 +84,8 @@ describe("reconcile-queue without a board", () => {
   it.each([
     ["missing repo", [], /--repo is required/],
     ["malformed repo", ["--repo", "o/r/extra"], /--repo must be exactly owner\/name/],
-    ["malformed explicit project", [...repoArgs, "--project", "0"], /--project must be a positive integer/],  ])("rejects %s", async (_name, argv, message) => {
+    ["malformed explicit project", [...repoArgs, "--project", "0"], /--project must be a positive integer/],
+  ])("rejects %s", async (_name, argv, message) => {
     const result = await captureCli(argv, { cwd: tmp(), env: {} });
     assert.equal(result.exitCode, 1);
     assert.equal(result.stdout, "");
