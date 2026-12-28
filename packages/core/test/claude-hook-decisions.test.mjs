@@ -939,12 +939,26 @@ test("decideSubagentStopGuard allows with an advisory on a second stop that has 
   assert.match(d.reason, /a\.mjs/);
 });
 
-test("decideSubagentStopGuard keeps blocking the cwd check when stopHookActive is true (#3801)", () => {
-  const d = decideSubagentStopGuard({ cwd: WT, porcelain: "?? x.txt", editedDirty: EDITED, stopHookActive: true, agentType: "developer" });
-  assert.equal(d.decision, "block");
-  assert.match(d.reason, /x\.txt/);
-  assert.match(d.reason, /a\.mjs/);
-  assert.match(d.reason, /Dirty paths \(2\)/);
+test("decideSubagentStopGuard allows the cwd check, alone or with edited paths, when stopHookActive is true", () => {
+  const both = decideSubagentStopGuard({ cwd: WT, porcelain: "?? x.txt", editedDirty: EDITED, stopHookActive: true, agentType: "developer" });
+  assert.equal(both.decision, "allow");
+  assert.equal(both.advisory, true);
+  assert.match(both.reason, /x\.txt/);
+  assert.match(both.reason, /a\.mjs/);
+  assert.match(both.reason, /Dirty paths \(2\)/);
+  const cwdOnly = decideSubagentStopGuard({ cwd: WT, porcelain: "?? x.txt", stopHookActive: true, agentType: "developer" });
+  assert.equal(cwdOnly.decision, "allow");
+  assert.equal(cwdOnly.advisory, true);
+  assert.match(cwdOnly.reason, /x\.txt/);
+});
+
+test("decideSubagentStopGuard lists every dirty path in the continued-stop advisory, past the refusal's 50-path limit", () => {
+  const foreign = Array.from({ length: 60 }, (_, i) => `?? foreign-${i}.txt`);
+  const d = decideSubagentStopGuard({ cwd: WT, porcelain: foreign.join("\n"), editedDirty: EDITED, stopHookActive: true, agentType: "developer" });
+  assert.equal(d.decision, "allow");
+  assert.equal(d.advisory, true);
+  assert.match(d.reason, /Dirty paths \(61\)/);
+  assert.deepEqual(d.reason.split("\n").slice(1), [...foreign, ...EDITED].map((p) => `  ${p}`));
 });
 
 test("decideSubagentStopGuard gives a non-editing role the advisory allow on editedDirty, and honors the commit-auth exemption (#3801)", () => {

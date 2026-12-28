@@ -182,6 +182,14 @@ test("AC4: the inline step verifies rows by reading the diff, the PR body and th
   assert.match(step, /a row with no ID prefix is reported with no `defectKey` and its summary quotes the row/);
 });
 
+test("step 2b verifies a CI row from the validation record at that head", () => {
+  const step = runbook.split(/^2b\. /m)[1].split(/^3\. /m)[0];
+  const sentence = step.match(/Verify a row for green CI[^.]*\./)?.[0] ?? "";
+  assert.ok(sentence.includes("`$H`"), sentence);
+  assert.ok(sentence.includes('`authority: "ci-authoritative"`'), sentence);
+  assert.ok(sentence.includes('`currentHeadCi: "success"`'), sentence);
+});
+
 test("AC1: a resolver fallback continues with full dispatch, CI opt-out continues, and the zero count omits the flag", () => {
   assert.match(runbook, /jq -e --arg p "\$PREV" '\.fallback == true and \.prevHead == \$p' "\$G\/\$GATE-\$H\.carry-forward-plan\.json"/);
   assert.match(runbook, /carry nothing and continue with the full dispatch\. On any other non-zero exit stop and hand back the refusal/);
@@ -424,10 +432,11 @@ test("issue 3884: a refused fan-in runs one --pending --retry-pending replacemen
   assert.match(step, /The first non-zero exit of a round starts one replacement pass/);
   assert.match(step, /starts one replacement pass \(GATE-EXEC-WAVE-JOIN\)/);
   assert.match(step, /A non-zero exit of that emission stops with `units_stalled`, the first refusal, `missing` empty\./);
-  assert.match(step, /A second refusal stops with `units_stalled`; `missing` names each stdout unit of the replacement emission/);
-  assert.match(step, /at most once per round: step 7 with `--pending --retry-pending`, steps 8 and 9 for its stdout `units`, then fan-in again with its `count`/);
+  assert.match(step, /A second refusal stops with `units_stalled`; `missing` names each replacement stdout unit/);
+  assert.match(step, /step 7 with `--pending --retry-pending`, steps 8 and 9 for its stdout `units`, fan-in again with its `count`/);
   assert.match(step, /The siblings stay `resumed: true`; post no verdict between\./);
   assert.match(step, /Except: a first-refusal `recovery` emission without `--pending` runs once; step 8\./);
+  assert.match(step, /First `gate_context_unreadable`: `recovery` once, fan-in again, no replacement\./);
   assert.doesNotMatch(step, /v1\.2\.0|hand[- ]?back|\bask\b|retire|retirement|--retry-crashed/i);
 });
 
