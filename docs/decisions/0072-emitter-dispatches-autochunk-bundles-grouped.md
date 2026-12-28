@@ -99,8 +99,8 @@ describing it.
 ## References
 
 - `scripts/github/emit-fanout-dispatch.mjs`: `expandDispatchUnits`, `splitSubUnitName`
-- `packages/core/src/config/config.mts`: `resolveFanoutGroups`, `stableAutoChunkUnitName`
-- `packages/core/src/loop/gate-fanin.mts`: `fanoutReviewerPairingError`,
+- `packages/core/src/config/config.mjs`: `resolveFanoutGroups`, `stableAutoChunkUnitName`
+- `packages/core/src/loop/gate-fanin.mjs`: `fanoutReviewerPairingError`,
   `reviewerBudgetPreflight`
 - `scripts/github/detect-checkpoint-evidence.mjs`: `readLedgerProvenanceInAny`,
   `buildFanoutEnforcement`'s `resolvedGroups` derivation

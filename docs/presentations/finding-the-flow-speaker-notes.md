@@ -224,7 +224,7 @@ Ownership and next actor can differ. Copilot may own implementation while a revi
 
 The example pull-request number is invented for teaching. Real routing also consumes evidence and policy settings. It selects the next action from explicit, validated state.
 
-Source: public routing contract and `packages/core/src/loop/public-dev-loop-routing.mts` at the inspected revision.
+Source: public routing contract and `packages/core/src/loop/public-dev-loop-routing.mjs` at the inspected revision.
 
 ## 20. One state, one next action — 0:45
 

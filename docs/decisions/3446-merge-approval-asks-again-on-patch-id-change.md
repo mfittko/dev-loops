@@ -8,7 +8,7 @@ Amends [0315](0315-ask-dialog-merge-approval-record.md): it states when the orch
 
 ## Context
 
-The main-agent contract told the orchestrator to ask again after any head change. The readers (`filterAskApprovalComments` in `packages/core/src/github/ask-merge-approval.mjs` and `verifyFreshHumanApproval` in `packages/core/src/loop/merge-approval.mts`) already keep a record or marker whose patch-id equals the current patch-id across a head change. A clean base merge therefore needed no new answer.
+The main-agent contract told the orchestrator to ask again after any head change. The readers (`filterAskApprovalComments` in `packages/core/src/github/ask-merge-approval.mjs` and `verifyFreshHumanApproval` in `packages/core/src/loop/merge-approval.mjs`) already keep a record or marker whose patch-id equals the current patch-id across a head change. A clean base merge therefore needed no new answer.
 
 ## Decision
 

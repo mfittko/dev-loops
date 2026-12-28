@@ -278,7 +278,7 @@ function emitResultCallTexts(source) {
 }
 
 test("every emitResult call in a --fields-accepting script passes fields (or the file is a reasoned exclusion)", async () => {
-  const files = (await walk(scriptsRoot)).filter((f) => path.relative(scriptsRoot, f) !== "lib/jq-output.mjs");
+  const files = (await walk(scriptsRoot)).filter((f) => commandName(path.relative(scriptsRoot, f)) !== "lib/jq-output.mjs");
   const missing = [];
   let checkedCalls = 0;
   for (const absPath of files) {

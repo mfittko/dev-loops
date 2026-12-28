@@ -14,7 +14,7 @@ The loop deliberately excludes `gate-evidence` from its own CI convergence wait 
 
 ## Decision
 
-Automate the exact manual recovery as a deterministic loop-side reconcile, run at merge-readiness after the post-drive gate-evidence audit. `scripts/github/reconcile-gate-evidence-status.mjs` reads the authoritative evidence the same way the CI check does (`detect-checkpoint-evidence.mjs --skip-fanout-ledger-check`) and the `gate-evidence` commit status on the current head. The pure decision (`resolveGateEvidenceStatusReconcile` in `packages/core/src/loop/gate-evidence-reconcile.mts`) separates the only two cases that matter:
+Automate the exact manual recovery as a deterministic loop-side reconcile, run at merge-readiness after the post-drive gate-evidence audit. `scripts/github/reconcile-gate-evidence-status.mjs` reads the authoritative evidence the same way the CI check does (`detect-checkpoint-evidence.mjs --skip-fanout-ledger-check`) and the `gate-evidence` commit status on the current head. The pure decision (`resolveGateEvidenceStatusReconcile` in `packages/core/src/loop/gate-evidence-reconcile.mjs`) separates the only two cases that matter:
 
 - evidence genuinely satisfied AND the status is stuck non-green → re-fire the concrete run that posted the stale status (`gh run rerun <id>`, the run id parsed from the status `target_url`). The rerun re-checks out the trusted default branch and re-evaluates LIVE evidence, which is now satisfied, so it posts `success` to the current head. The status is on the current head, so the replayed payload targets the correct SHA.
 - evidence NOT satisfied → do nothing. A head that truly lacks a clean current-head verdict keeps failing closed, unchanged.

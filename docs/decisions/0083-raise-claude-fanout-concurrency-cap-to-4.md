@@ -18,7 +18,7 @@ Amended by [4654](./4654-queue-run-has-no-effect.md): `planDispatchRetry` is del
 ADR 0069 set `CLAUDE_MAX_EFFECTIVE_CONCURRENT = 2` to keep a single-driver Claude session's
 per-wave burst (driver + dispatch units) below the point where it 429s. ADR 0056 introduced the
 retry-on-transient discipline (`GATE-EXEC-DISPATCH-RETRY-BACKOFF`); ADR 0069 turned it into the
-tested pure function `planDispatchRetry` (`packages/core/src/loop/gate-fanin.mts`): a 429 or 5xx
+tested pure function `planDispatchRetry` (`packages/core/src/loop/gate-fanin.mjs`): a 429 or 5xx
 retries the same dispatch unit on a 30s/60s/120s schedule, safe because each unit's write is
 idempotent and single-write
 (`GATE-EXEC-COLLECTABLE-DISPATCH`), and from the third failed attempt the conductor halves the
@@ -34,7 +34,7 @@ effective value was `min(3, 2) = 2`, one below its own configured intent.
 ## Decision
 
 Raise `CLAUDE_MAX_EFFECTIVE_CONCURRENT` from 2 to 4 in
-`packages/core/src/config/config.mts`. `resolveFanoutEffectiveConcurrency` keeps clamping only
+`packages/core/src/config/config.mjs`. `resolveFanoutEffectiveConcurrency` keeps clamping only
 under `isClaudeHarness(env)`; every other harness (Pi, unknown, no marker) is unaffected. This
 repo's `.devloops` `gates.fanout.maxConcurrent` stays 3 (unchanged, not this record's concern),
 so this repo's Claude effective value becomes `min(3, 4) = 3`: a driver plus a 3-unit wave.
@@ -96,9 +96,9 @@ does not prove it never will. The retry policy remains the backstop.
 
 ## References
 
-- `packages/core/src/config/config.mts`: `CLAUDE_MAX_EFFECTIVE_CONCURRENT`,
+- `packages/core/src/config/config.mjs`: `CLAUDE_MAX_EFFECTIVE_CONCURRENT`,
   `resolveFanoutEffectiveConcurrency`
-- `packages/core/src/loop/gate-fanin.mts`: `planDispatchRetry`, `backoffMaxConcurrent`
+- `packages/core/src/loop/gate-fanin.mjs`: `planDispatchRetry`, `backoffMaxConcurrent`
 - `skills/docs/gate-review-sub-loop-contract.md`: effective-concurrency paragraph
 - ADR 0069 (Claude-harness-scoped fan-out concurrency clamp and a testable dispatch-retry
   policy) — amended by this record

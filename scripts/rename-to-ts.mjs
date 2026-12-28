@@ -19,8 +19,8 @@ ${EXCEPTIONS_FILE}, and rewrites import paths, joined paths and direct calls. A 
 --check compares each renamed file with <base> without types and exits 1 on a difference or when it compares no file.`;
 
 const REWRITABLE_RE = /\.(?:mjs|mts|js|ts|md)$|(?:^|\/)(?:package|tsconfig[^/]*)\.json$|^\.devloops$|^\.github\/workflows\/|^\.githooks\//u;
-// Generated mirrors, history, and the workflow that runs the default branch.
-const NEVER_REWRITE_RE = /^\.claude\/|^CHANGELOG\.md$|^changes\/|^\.github\/workflows\/gate-evidence\.yml$|\/vendor\//u;
+// Generated mirrors, history (decision records are superseded, never rewritten), and the workflow that runs the default branch.
+const NEVER_REWRITE_RE = /^\.claude\/|^CHANGELOG\.md$|^changes\/|^docs\/decisions\/|^\.github\/workflows\/gate-evidence\.yml$|\/vendor\//u;
 const COMMAND_FILE_RE = /(?:^|\/)package\.json$|^\.devloops$|^\.github\/workflows\/|^\.githooks\//u;
 
 function git(root, args) {

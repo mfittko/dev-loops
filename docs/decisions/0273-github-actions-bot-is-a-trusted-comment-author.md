@@ -25,7 +25,7 @@ A workflow that runs on fork-controlled input, for example `pull_request_target`
 - carried heads
 - Copilot body-disposition records
 
-Merge approval is unaffected, because `isNonHumanAuthor` (login `[bot]` suffix or type Bot) in `packages/core/src/loop/merge-approval.mts` excludes Bots.
+Merge approval is unaffected, because `isNonHumanAuthor` (login `[bot]` suffix or type Bot) in `packages/core/src/loop/merge-approval.mjs` excludes Bots.
 
 ## Alternatives rejected
 

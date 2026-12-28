@@ -16,7 +16,7 @@ The emitter `scripts/github/emit-fanout-dispatch.mjs` derives each unit's budget
 
 The scoped diff is the filtered diff, the required `diff` read of the gate context. For a unit whose angles all declare the `docs-only` scope, only the doc-file blocks (`classifyFile === "docs"`) and the blocks with an unparsed path count. For every other unit, all file blocks count. `files` is the number of file blocks. `changedLines` is the number of added plus deleted lines in those blocks.
 
-`computeReviewerUnitBudget({ files, changedLines })` in `packages/core/src/loop/reviewer-unit-bound.mts` computes:
+`computeReviewerUnitBudget({ files, changedLines })` in `packages/core/src/loop/reviewer-unit-bound.mjs` computes:
 
 - `extra = ceil(0.25 * files + 0.002 * changedLines)`
 - `maxToolCalls = min(100, 50 + extra)`

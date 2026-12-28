@@ -18,7 +18,7 @@ Amends [0071](./0071-review-proportionality-non-overridable-floors.md): a packed
 
 ## Decision
 
-Each round records its reviewer-unit angle bound as `fanout.unitBound` in the gate-context artifact. `resolveReviewerUnitBound` in `packages/core/src/loop/reviewer-unit-bound.mts` is the one policy function. The effective bound is the smaller of the requested bound and 10. A missing or invalid value resolves to `REVIEWER_UNIT_MAX_ANGLES` (5), which stays the default.
+Each round records its reviewer-unit angle bound as `fanout.unitBound` in the gate-context artifact. `resolveReviewerUnitBound` in `packages/core/src/loop/reviewer-unit-bound.mjs` is the one policy function. The effective bound is the smaller of the requested bound and 10. A missing or invalid value resolves to `REVIEWER_UNIT_MAX_ANGLES` (5), which stays the default.
 
 Every bound consumer reads the recorded value through that function. The emitted plan and the ledger carry `unitBound` when it differs from 5, so the emit-plan tail check and the read path see the same value. The gate-context artifact always records `fanout.unitBound`, including 5. No later stage splits a recorded packed unit back.
 

@@ -18,7 +18,7 @@ The tripwire (and the size budget) surfaced only at the ready flip. A PR could p
 
 ## Decision
 
-We add the rule `ADR-TRIPWIRE-EARLY-SURFACE` to `skills/docs/decision-record-contract.md`, implemented in `packages/core/src/loop/pr-gate-coordination.mts`.
+We add the rule `ADR-TRIPWIRE-EARLY-SURFACE` to `skills/docs/decision-record-contract.md`, implemented in `packages/core/src/loop/pr-gate-coordination.mjs`.
 
 - `pr create` adds `adrTripwire` and `sizeBudget` to its JSON output after the PR exists. A block never refuses creation.
 - `loop gate-coordination` reports both fields for a draft PR on every run, from refs that already resolve locally. An unresolvable ref gives outcome `unknown` and no fetch.

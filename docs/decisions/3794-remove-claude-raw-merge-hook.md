@@ -17,7 +17,7 @@ The hook therefore fired only on a `git merge` with no PR merged, and on a raw `
 ## Decision
 
 1. Delete `.claude/hooks/post-tool-use-merge.mjs`, its PostToolUse `Bash` entry in both registration files, its contract test and the vendored `_main-checkout-ff.mjs` (its only importer under `.claude/hooks/`).
-2. Keep `packages/core/src/loop/main-checkout-ff.mts`. `merge-pr.mjs`, `cleanup-worktree.mjs` and `extension/post-merge-update.ts` import it.
+2. Keep `packages/core/src/loop/main-checkout-ff.mjs`. `merge-pr.mjs`, `cleanup-worktree.mjs` and `extension/post-merge-update.ts` import it.
 3. Keep the Pi `post-merge-update` hook. Pi has no bash-gate consumer yet (issue 3033), so a raw merge under Pi still runs, and the hook also carries the self-update step.
 
 ## Consequences
