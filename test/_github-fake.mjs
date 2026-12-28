@@ -50,8 +50,8 @@ const issueNode = ({ labels = [], assignees = [], comments = [], ...issue }) => 
   assignees: { nodes: assignees.map((user) => ({ id: `U_${user.login}`, name: "", databaseId: 1, ...user })) },
   comments: {
     pageInfo: { hasNextPage: false, endCursor: null },
-    // A comment keeps the fields of the stub, so a case can leave an author or an association out.
-    nodes: comments.map((comment) => ({ reactionGroups: [], ...comment })),
+    // A field that a stub leaves out reads as GitHub's null or false, so a case can leave an author out.
+    nodes: comments.map(pagedRow),
   },
 });
 
@@ -78,11 +78,31 @@ const actorNode = (actor) => actor && {
   login: actor.login?.replace(/^app\//u, ""),
 };
 
+// A thread and its comments with the fields a stub leaves out, as GitHub's null or false.
+const threadNode = (thread) => ({
+  id: null,
+  isResolved: false,
+  ...thread,
+  comments: {
+    pageInfo: { hasNextPage: false },
+    ...thread.comments,
+    nodes: (thread.comments?.nodes ?? []).map((comment) => ({
+      authorAssociation: null, body: null, viewerDidAuthor: false, ...comment,
+      author: comment.author ? { __typename: comment.author.type ?? "User", ...comment.author } : null,
+    })),
+  },
+});
+
+// A comment or review of `gh pr view --json` as GraphQL answers it.
+const pagedRow = (row) => ({ author: null, authorAssociation: null, body: null, isMinimized: false, reactionGroups: [], ...row });
+
 // A pull request in the shape of `gh pr view --json`, as GraphQL answers it. A missing field stays missing.
 function pullNode(view) {
   const node = { ...view };
   for (const name of ["author", "mergedBy"]) if (name in node) node[name] = actorNode(node[name]);
   for (const name of ["labels", "assignees", "closingIssuesReferences"]) if (Array.isArray(node[name])) node[name] = pageOf(node[name]);
+  if (Array.isArray(node.comments)) node.comments = pageOf(node.comments.map(pagedRow));
+  if (Array.isArray(node.reviews)) node.reviews = pageOf(node.reviews.map((review) => pagedRow({ commit: null, state: null, ...review })));
   return node;
 }
 
@@ -113,6 +133,21 @@ function ghCommandOf(url, { query = "", variables = {} }) {
       },
     };
   }
+  if (/^repos\/.+\/(?:issues\/\d+\/comments|pulls\/\d+\/reviews)$/u.test(path)) {
+    return {
+      args: ["api", "--paginate", "--slurp", `${path}?per_page=100`],
+      answer: (stdout) => {
+        const payload = parsed(stdout);
+        // Output that is no JSON stays an error. JSON of another shape is an empty list, as for `flattenPaginatedSlurp`.
+        if (payload === undefined) return {};
+        // A field that a stub leaves out reads as GitHub's null, which no trust filter accepts.
+        return (Array.isArray(payload) ? payload.flat() : []).map((row) => ({
+          author_association: null, state: null, body: null, ...row,
+          user: row.user ? { type: "User", ...row.user } : null,
+        }));
+      },
+    };
+  }
   if (/^repos\/.+\/pulls\/\d+$/u.test(path)) return { args: ["api", path], answer: (stdout) => parsed(stdout) ?? {} };
   const runs = path.match(/^repos\/(.+)\/actions\/runs$/u);
   if (runs) {
@@ -135,6 +170,21 @@ function ghCommandOf(url, { query = "", variables = {} }) {
         const rows = query.includes("detailsUrl") ? view?.statusCheckRollup?.map?.(contextNode) : view?.statusCheckRollup;
         const contexts = Array.isArray(rows) ? pageOf(rows) : null;
         return { data: { repository: { pullRequest: { headRefOid: view?.headRefOid ?? "", commits: { nodes: [{ commit: { statusCheckRollup: contexts && { contexts } } }] } } } } };
+      },
+    };
+  }
+  if (query.includes("reviewThreads(") && !query.includes("mutation")) {
+    const after = variables.after ? ["--field", `after=${variables.after}`] : [];
+    return {
+      args: ["api", "graphql", "--field", `owner=${variables.owner}`, "--field", `name=${variables.name}`, "--field", `pr=${variables.pr}`, "--field", `query=${query}`, ...after],
+      answer: (stdout) => {
+        const payload = parsed(stdout) ?? {};
+        const threads = payload.data?.repository?.pullRequest?.reviewThreads;
+        if (Array.isArray(threads?.nodes)) {
+          threads.pageInfo ??= { hasNextPage: false, endCursor: null };
+          threads.nodes = threads.nodes.map(threadNode);
+        }
+        return payload;
       },
     };
   }

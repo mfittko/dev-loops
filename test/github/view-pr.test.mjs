@@ -70,10 +70,10 @@ test("viewPr: a failed read and an answer without the pull request throw", async
 });
 
 test("viewPr: a field without a gh-wire reader is read by gh, also beside a known one", async () => {
-  const { run, calls } = stubGh({ title: "t", comments: [] });
-  await viewPr({ repo: "o/n", pr: 88, fields: "title,comments" }, { run });
-  assert.deepEqual(calls[0], ["pr", "view", "88", "--repo", "o/n", "--json", "title,comments"]);
-  await assert.rejects(() => viewPr({ repo: "o/n", pr: 88, fields: "reviews" }, { run: stubGh(null, { code: 1, stderr: "boom" }).run }), /gh pr view failed: boom/);
+  const { run, calls } = stubGh({ title: "t", files: [] });
+  await viewPr({ repo: "o/n", pr: 88, fields: "title,files" }, { run });
+  assert.deepEqual(calls[0], ["pr", "view", "88", "--repo", "o/n", "--json", "title,files"]);
+  await assert.rejects(() => viewPr({ repo: "o/n", pr: 88, fields: "commits" }, { run: stubGh(null, { code: 1, stderr: "boom" }).run }), /gh pr view failed: boom/);
 });
 
 // Wiring: this command's parser + viewPr operation compose through the shared

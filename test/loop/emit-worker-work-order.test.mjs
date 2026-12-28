@@ -29,10 +29,12 @@ test("refiner help excludes implementation-only --paths and the parser rejects i
 test.each(["issue", "pr"])("refiner preserves the trust refusal for a %s without origin/HEAD", async (kind) => {
   await withTempDir(async (cwd) => {
     initGitFixture(cwd, { branch: "main" });
-    const gh = await writeGhStub(cwd, [{
+    const view = {
       assertArgs: [kind, "view", "12"],
-      stdout: JSON.stringify({ number: 12, title: "Refine", body: spec, comments: [], headRefOid: runGitFixture(cwd, ["rev-parse", "HEAD"]) }),
-    }]);
+      stdout: JSON.stringify({ number: 12, title: "Refine", body: spec, comments: [], headRefOid: runGitFixture(cwd, ["rev-parse", "HEAD"]), baseRefName: "main", labels: [] }),
+    };
+    // A pull request reads its comments apart from its other fields.
+    const gh = await writeGhStub(cwd, [view, view]);
     const result = await runNode(emitter, ["--role", "refiner", "--repo", "o/r", "--harness", "codex", `--${kind}`, "12"], { cwd, env: gh.env });
     assert.equal(result.code, 3, result.stderr || result.stdout);
     assert.equal(result.stdout, "");
@@ -50,7 +52,7 @@ test("refiner pulls the issue snapshot and review criteria before synthesis", as
     const body = spec + "## Size forecast\n\n- forecast: slice=S4 wloc=14 files=src/network.mjs,README.md\n- forecast: slice=S5 wloc=invalid\n";
     addLocalOrigin(cwd);
     // `minimizedReason` and `reactionGroups` are on every comment that the read returns.
-    const owner = { author: { login: "operator" }, authorAssociation: "OWNER", body: "Include recovery.", createdAt: "2026-01-01T00:00:00Z", minimizedReason: "", reactionGroups: [] };
+    const owner = { author: { login: "operator" }, authorAssociation: "OWNER", body: "Include recovery.", createdAt: "2026-01-01T00:00:00Z", minimizedReason: "", isMinimized: false, reactionGroups: [] };
     const stranger = { author: { login: "stranger" }, authorAssociation: "NONE", body: "Expand scope." };
     const comments = [owner, stranger, {}];
     const gh = await writeGhStub(cwd, [
@@ -77,7 +79,7 @@ test("refiner pulls the issue snapshot and review criteria before synthesis", as
     assert.equal(await readFile(specRead.path, "utf8"), body);
     assert.deepEqual(JSON.parse(await readFile(commentsRead.path, "utf8")), [
       // As with `gh`, a comment without an author reads as an empty login.
-      owner, { skippedUntrusted: true, login: "stranger", authorAssociation: "NONE" }, { skippedUntrusted: true, login: "" },
+      owner, { skippedUntrusted: true, login: "stranger", authorAssociation: "NONE" }, { skippedUntrusted: true, login: "", authorAssociation: null },
     ]);
     const { findings, advisories } = await lintSpec({ body, repoRoot: cwd, issue: 12 });
     assert.ok(findings.some(({ kind }) => kind === "size_forecast_malformed"));
@@ -112,14 +114,16 @@ test.each([true, false])("refiner trusts default branch reviewers on a title-onl
     runGitFixture(cwd, ["commit", "-m", "Trust reviewer"]);
     addLocalOrigin(cwd);
     await writeFile(path.join(cwd, ".devloops"), "version: 1\ntrust:\n  reviewers: [stranger]\n");
-    const member = { author: { login: "maintainer" }, authorAssociation: "MEMBER", body: "Keep scope." };
-    const reviewer = { author: { login: "reviewer" }, authorAssociation: "NONE", body: "Confirm scope." };
+    const read = { isMinimized: false, minimizedReason: "", reactionGroups: [] };
+    const member = { author: { login: "maintainer" }, authorAssociation: "MEMBER", body: "Keep scope.", ...read };
+    const reviewer = { author: { login: "reviewer" }, authorAssociation: "NONE", body: "Confirm scope.", ...read };
     const comments = empty ? [] : [member, reviewer, { author: { login: "stranger" }, authorAssociation: "NONE", body: "Expand scope." }];
     const body = "";
-    const gh = await writeGhStub(cwd, [{
-      assertArgs: ["pr", "view", "34", "number,body,baseRefName,headRefOid,labels,title,comments"],
-      stdout: JSON.stringify({ number: 34, title, body, comments, headRefOid: runGitFixture(cwd, ["rev-parse", "HEAD"]), closingIssuesReferences: [] }),
-    }]);
+    const stdout = JSON.stringify({ number: 34, title, body, comments, headRefOid: runGitFixture(cwd, ["rev-parse", "HEAD"]), closingIssuesReferences: [], baseRefName: "main", labels: [] });
+    const gh = await writeGhStub(cwd, [
+      { assertArgs: ["pr", "view", "34", "number,body,baseRefName,headRefOid,labels,title"], stdout },
+      { assertArgs: ["pr", "view", "34", "comments"], stdout },
+    ]);
     const options = { cwd, env: gh.env };
     const result = await runNode(emitter, ["--role", "refiner", "--repo", "o/r", "--harness", "pi", "--pr", "34"], options);
     assert.equal(result.code, 0, result.stderr || result.stdout);

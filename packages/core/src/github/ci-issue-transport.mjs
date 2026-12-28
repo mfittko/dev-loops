@@ -1,5 +1,6 @@
-// The CI, issue and pull request reads of the package. `./rest-reads.mjs` stays the raw comment and review reads of gh-read.
+// The CI and issue reads of the package. `getIssue` with `comments` returns the text of every author.
+// The raw pull request, comment and review reads are in `./rest-reads.mjs`.
 export {
-  createGitHubClient, getIssue, getPullRequest, getPullRequestCheckRollup, getPullRequestHeadSha, isPrViewField,
+  createGitHubClient, getIssue, getPullRequestCheckRollup, getPullRequestHeadSha,
   listCommitCheckRuns, listCommitCheckSuites, listCommitStatuses, listCommitWorkflowRuns, listIssues,
 } from "@dev-loops/gh-wire";

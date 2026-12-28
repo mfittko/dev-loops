@@ -3,15 +3,18 @@ import { test } from "bun:test";
 import { createGitHubClient } from "@dev-loops/gh-wire";
 
 import { FAKE_GITHUB_ENV, fakeGitHubFetch, githubAnswer } from "../../../test/_github-fake.mjs";
-import { viewPr } from "../src/github/pr-reads.mjs";
+import { listIssueComments, listRestPrReviews, readReviewThreads, viewPr } from "../src/github/pr-reads.mjs";
 import { fetchGithubReviewThreadsPayload } from "../../../scripts/github/capture-review-threads.mjs";
 import { fetchAllReviewThreadsWithSkips } from "../../../scripts/github/list-review-threads.mjs";
-import { readReviewThreads } from "../src/github/pr-reads.mjs";
 import { parseReviewThreads } from "../src/github/review-threads.mjs";
 
 const TARGET = { repo: "o/r", pr: 1 };
 const payload = (nodes, pageInfo = { hasNextPage: false }) => ({ data: { repository: { pullRequest: { reviewThreads: { nodes, pageInfo } } } } });
-const answer = (body) => async () => ({ code: 0, stdout: JSON.stringify(body), stderr: "" });
+// Each read makes its own client, which sends to a marked `globalThis.fetch`; the test preload restores the real one.
+const fakeGlobalGitHub = (routes) => {
+  const { fetch } = fakeGitHubFetch(routes);
+  globalThis.fetch = Object.assign(fetch, { [Symbol.for("dev-loops.fake-github")]: true });
+};
 
 const view = async (fields, graphql) => {
   const github = fakeGitHubFetch({ "POST /graphql": graphql });
@@ -61,37 +64,89 @@ test("viewPr refuses a missing field, a refused permission and a cut list of clo
 test("readReviewThreads returns an untrusted author's text, and both thread readers' filters drop it", async () => {
   const thread = {
     id: "T1",
+    isResolved: false,
     comments: {
       pageInfo: { hasNextPage: true },
       nodes: [{ databaseId: 1, body: "stranger text", authorAssociation: "NONE", viewerDidAuthor: false, author: { login: "stranger", __typename: "User" } }],
     },
   };
-  const runChild = answer(payload([thread]));
-  const nodes = await readReviewThreads(TARGET, { query: "q", maxPages: 1, env: {}, runChild });
-  assert.deepEqual(nodes, [thread]);
+  fakeGlobalGitHub({ "POST /graphql": payload([thread]) });
+  assert.deepEqual(await readReviewThreads(TARGET, { query: "q", maxPages: 1, env: {} }), [thread]);
 
-  const listed = await fetchAllReviewThreadsWithSkips(TARGET, { env: {}, runChild });
-  const parsed = parseReviewThreads(await fetchGithubReviewThreadsPayload(TARGET, { env: {}, runChild }));
+  const listed = await fetchAllReviewThreadsWithSkips(TARGET, { env: {} });
+  const parsed = parseReviewThreads(await fetchGithubReviewThreadsPayload(TARGET, { env: {} }));
   for (const result of [listed, parsed]) assert.equal(JSON.stringify(result).includes("stranger text"), false);
 });
 
-test("without gh the capture reads all pages through the fallback and the listing fails", async () => {
-  let calls = 0;
-  const runChild = async () => { calls += 1; throw Object.assign(new Error("spawn gh ENOENT"), { code: "ENOENT" }); };
-  const pages = [payload([{ id: "T1" }], { hasNextPage: true, endCursor: "c1" }), payload([{ id: "T2" }])];
-  const variables = [];
-  const realFetch = globalThis.fetch;
-  globalThis.fetch = async (_url, init) => {
-    variables.push(JSON.parse(init.body).variables);
-    return { ok: true, json: async () => pages[variables.length - 1] };
+const node = (id, over = {}) => ({ id, isResolved: false, comments: { pageInfo: { hasNextPage: false }, nodes: [] }, ...over });
+
+test("readReviewThreads reads a second page and refuses a missing field, a cut list and a refused permission", async () => {
+  const read = (graphql) => {
+    fakeGlobalGitHub({ "POST /graphql": graphql });
+    return readReviewThreads(TARGET, { query: "q", maxPages: 3, env: {} });
   };
-  try {
-    const nodes = await fetchGithubReviewThreadsPayload(TARGET, { env: { GH_TOKEN: "t" }, runChild });
-    assert.deepEqual(nodes.map((n) => n.id), ["T1", "T2"]);
-    assert.deepEqual(variables.map((v) => v.after), [null, "c1"]);
-    assert.equal(calls, 1);
-  } finally {
-    globalThis.fetch = realFetch;
+  const two = (_url, { variables }) => (variables.after === null ? payload([node("T1")], { hasNextPage: true, endCursor: "c1" }) : payload([node("T2")]));
+  assert.deepEqual((await read(two)).map((thread) => thread.id), ["T1", "T2"]);
+  await assert.rejects(read(payload([node("T1", { isResolved: undefined })])), /no field isResolved/u);
+  await assert.rejects(read(payload([node("T1", { comments: { pageInfo: { hasNextPage: false } } })])), /no field nodes/u);
+  const noAssociation = { pageInfo: { hasNextPage: false }, nodes: [{ author: null, body: "b" }] };
+  await assert.rejects(read(payload([node("T1", { comments: noAssociation })])), /no field authorAssociation/u);
+  // A deleted author is null and stays valid. Any other author holds what the trust filter reads.
+  const withComment = (over) => payload([node("T1", { comments: { pageInfo: { hasNextPage: false }, nodes: [{ author: { login: "u", __typename: "User" }, authorAssociation: "NONE", body: "b", viewerDidAuthor: false, ...over }] } })]);
+  assert.equal((await read(withComment({ author: null }))).length, 1);
+  await assert.rejects(read(withComment({ viewerDidAuthor: undefined })), /no field viewerDidAuthor/u);
+  await assert.rejects(read(withComment({ author: { __typename: "Bot" } })), /no field login/u);
+  await assert.rejects(read(withComment({ author: { login: "u" } })), /no field __typename/u);
+  await assert.rejects(read(withComment({ author: { login: "u", __typename: null } })), /__typename .* not a string/u);
+  await assert.rejects(read(payload([node("T1")], {})), /hasNextPage is missing/u);
+  await assert.rejects(read(() => githubAnswer({ message: "Resource not accessible" }, 403)), /Resource not accessible/u);
+});
+
+test("the issue comment and review reads follow the next page and refuse a missing field and a refused permission", async () => {
+  const row = { user: { login: "u", type: "User" }, author_association: "OWNER", state: "COMMENTED", body: "b" };
+  for (const [read, path] of [[listIssueComments, "/repos/o/r/issues/1/comments"], [listRestPrReviews, "/repos/o/r/pulls/1/reviews"]]) {
+    const run = async (route) => {
+      const { fetch } = fakeGitHubFetch({ [`GET ${path}`]: route });
+      return read(TARGET, { env: FAKE_GITHUB_ENV, client: await createGitHubClient({ env: FAKE_GITHUB_ENV, fetch, retryBaseMs: 1 }) });
+    };
+    const next = { link: `<https://api.github.com${path}?page=2>; rel="next"`, "content-type": "application/json" };
+    const two = (url) => (url.searchParams.has("page") ? [{ ...row, body: "2" }] : new Response(JSON.stringify([row]), { headers: next }));
+    assert.deepEqual((await run(two)).map((entry) => entry.body), ["b", "2"]);
+    await assert.rejects(run([{ ...row, author_association: undefined }]), /no field author_association/u);
+    await assert.rejects(run({ message: "nothing" }), /not a list/u);
+    await assert.rejects(run(() => githubAnswer({ message: "Resource not accessible" }, 403)), /Resource not accessible/u);
+    assert.equal((await run([{ ...row, user: null }])).length, 1);
+    await assert.rejects(run([{ ...row, user: { type: "User" } }]), /no field login/u);
+    await assert.rejects(run([{ ...row, user: { login: "u" } }]), /no field type/u);
+    await assert.rejects(run([{ ...row, user: { login: "u", type: null } }]), /type .* not a string/u);
+    // None of these is an empty or a shorter list.
+    const conflict = () => githubAnswer({ message: "Conflict" }, 409);
+    await assert.rejects(run(conflict), /Conflict/u);
+    await assert.rejects(run((url) => (url.searchParams.has("page") ? conflict() : new Response(JSON.stringify([row]), { headers: next }))), /Conflict/u);
+    await assert.rejects(run(() => new Response(null, { status: 204 })), /not a list/u);
+    await assert.rejects(run(() => githubAnswer("null")), /not a list/u);
+    await assert.rejects(run(() => new Response(JSON.stringify([row]), { headers: next })), /repeated/u);
   }
-  await assert.rejects(fetchAllReviewThreadsWithSkips(TARGET, { env: {}, runChild }), /ENOENT/);
+});
+
+test("viewPr reads every page of the comments and reviews in the shape of gh, and refuses a missing field", async () => {
+  const comment = (body, over = {}) => ({ id: body, author: null, authorAssociation: "NONE", body, isMinimized: true, minimizedReason: null, reactionGroups: [{ content: "EYES", users: { totalCount: 0 } }], state: "APPROVED", commit: { oid: "abc" }, ...over });
+  const graphql = (_url, { query, variables }) => {
+    const name = query.includes("reviews(") ? "reviews" : "comments";
+    const first = variables.after === null;
+    return pullAnswer({ [name]: { pageInfo: { hasNextPage: first, endCursor: first ? "c1" : null }, nodes: [comment(`${name}-${first ? 1 : 2}`)] } });
+  };
+  const result = await view("comments,reviews", graphql);
+  assert.deepEqual(result.comments.map((entry) => entry.body), ["comments-1", "comments-2"]);
+  assert.deepEqual(result.reviews.map((entry) => entry.body), ["reviews-1", "reviews-2"]);
+  assert.deepEqual([result.comments[0].author, result.comments[0].minimizedReason, result.comments[0].reactionGroups], [{ login: "" }, "", []]);
+  const page = (entry) => () => pullAnswer({ comments: { pageInfo: { hasNextPage: false }, nodes: [entry] } });
+  for (const name of ["author", "authorAssociation", "body", "isMinimized"]) {
+    await assert.rejects(view("comments", page(comment("b", { [name]: undefined }))), new RegExp(`no field ${name}`, "u"));
+  }
+  await assert.rejects(view("reviews", () => pullAnswer({ reviews: { pageInfo: { hasNextPage: false }, nodes: [comment("r", { state: undefined })] } })), /no field state/u);
+  await assert.rejects(view("comments", page(comment("b", { author: {} }))), /no field login/u);
+  // As `gh` prints a review without a commit and a row without reaction groups.
+  const [review] = (await view("reviews", () => pullAnswer({ reviews: { pageInfo: { hasNextPage: false }, nodes: [comment("r", { commit: null, reactionGroups: null })] } }))).reviews;
+  assert.deepEqual([review.commit, review.reactionGroups], [{ oid: "" }, []]);
 });

@@ -29,6 +29,7 @@ import { fetchAllReviewThreads } from "../../scripts/github/list-review-threads.
 import { MERGED_THREAD_BODY_MAX, renderStructuredFindings } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 import { readFileSync } from "node:fs";
 import { buildMeritRationale } from "../../scripts/github/close-gate-findings.mjs";
+import { useGhBridge } from "../_helpers.mjs";
 
 const HEAD_SHA = "0123456789abcdef0123456789abcdef01234567";
 
@@ -475,7 +476,7 @@ test("a merged comment's non-primary fingerprints stay suppressed through fetchA
   const body = renderInlineCommentBody(mergeSameDefectFindings(members)[0], { round: 1 });
   const node = { id: "T1", isResolved: false, isOutdated: false, path: "src/Widget.js", line: 69, comments: { nodes: [{ databaseId: 1, body, authorAssociation: "OWNER", author: { login: "bot", __typename: "User" } }] } };
   const payload = JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [node] } } } } });
-  const runChild = async () => ({ code: 0, stdout: payload, stderr: "" });
+  const runChild = useGhBridge(async () => ({ code: 0, stdout: payload, stderr: "" }));
   const threads = await fetchAllReviewThreads({ repo: "owner/repo", pr: 5 }, { env: {}, ghCommand: "gh", runChild, bodyMax: MERGED_THREAD_BODY_MAX });
   const suppressed = collectSuppressedFingerprints({ reviews: [], threads, login: "bot" });
   for (const member of members) assert.ok(suppressed.has(fingerprintFinding(member)));

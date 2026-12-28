@@ -974,7 +974,7 @@ export async function resolveTrustedEvidencePredicate(candidates, runtime) {
  *
  * When `reportSurfaces` is set, the caller gets back `{ comments, surfaces }`
  * listing exactly the surfaces successfully read — never a review surface
- * whose gh read failed — so an audit consumer never overclaims a silently
+ * whose read failed — so an audit consumer never overclaims a silently
  * failed review read, while every other caller keeps the fail-open default.
  */
 export async function fetchGateEvidenceComments({ repo, pr }, { env, ghCommand, runChild = defaultRunChild, reportSurfaces = false } = {}) {
@@ -983,7 +983,7 @@ export async function fetchGateEvidenceComments({ repo, pr }, { env, ghCommand, 
   let reviewSurfaceRead = false;
   let rawReviews = [];
   try {
-    rawReviews = flattenPaginatedSlurp(await ghJson(prReviewsApiArgs(repo, pr), { env, ghCommand, runChild }));
+    rawReviews = await listRestPrReviews({ repo, pr }, { env, ghCommand, runChild });
     reviewSurfaceRead = true;
   } catch {
     // Non-fatal: continue on the issue-comment stream alone.

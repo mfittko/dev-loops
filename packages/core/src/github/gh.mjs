@@ -10,7 +10,6 @@ export {
   parseJsonText,
   rateLimitedError,
   rateLimitedResult,
-  readThreadPages,
   resolveOwner,
   withGraphqlRateLimitWait,
   withSecondaryLimitBackoff,

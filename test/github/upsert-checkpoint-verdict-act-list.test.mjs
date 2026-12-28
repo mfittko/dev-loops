@@ -6,7 +6,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises
 import os from "node:os";
 import path from "node:path";
 import { afterAll as after, beforeAll as before, test } from "bun:test";
-import { DEFAULT_TEST_PR_BODY, runIdFreeEnv, trustCommentFixtures, withTempDir } from "../_helpers.mjs";
+import { DEFAULT_TEST_PR_BODY, runIdFreeEnv, trustCommentFixtures, useGhBridge, withTempDir } from "../_helpers.mjs";
 import { parseUpsertCheckpointVerdictCliArgs, renderGateReviewCommentBody, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
 import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
@@ -67,7 +67,8 @@ async function writeLedger(tempDir, { overallVerdict, verdict = overallVerdict, 
 }
 
 // Answers every gh call the draft_gate ledger path makes and records posted review bodies.
-function makeRunChild(posted, threadNodes = [], prFiles = [], labels = undefined) {
+const makeRunChild = (...args) => useGhBridge(stubRunChild(...args));
+function stubRunChild(posted, threadNodes = [], prFiles = [], labels = undefined) {
   const prJson = JSON.stringify({
     labels, number: 17, state: "OPEN", isDraft: true, headRefOid: HEAD, body: DEFAULT_TEST_PR_BODY,
     closingIssuesReferences: [], reviews: [], statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }],

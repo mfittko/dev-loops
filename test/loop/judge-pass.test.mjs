@@ -14,7 +14,7 @@ import {
   questionsForHandback,
   validateCliArgs,
 } from "../../scripts/loop/judge-pass.mjs";
-import { trustCommentFixtures } from "../_helpers.mjs";
+import { trustCommentFixtures, useGhBridge } from "../_helpers.mjs";
 import { buildDeferredFindingsComment, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
 import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
@@ -826,10 +826,13 @@ function stubDeferralDeps({ closing = [], listed = [], body = "" } = {}) {
     posted.push(opts.body);
     return { ok: true, repo: opts.repo, issue: opts.issue, commentUrl: `https://github.com/${opts.repo}/issues/${opts.issue}#issuecomment-1` };
   };
+  useGhBridge(run);
   return { deps: { run, commentIssue }, runCalls, commentCalls };
 }
 
 async function runDeferRound({ findings, dispositions, deps, config, pr = "1658", gate = "draft_gate", durable, focus }) {
+  // The client's reads go to this round's stub, not to the one a case built last.
+  useGhBridge(deps.run);
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "judge-pass-defer-"));
   // A durable findings log written before the pass (write-gate-findings-log --judge-verdict never records a defer target).
   const durablePath = path.join(tmpDir, "tmp", "gate-findings", "mfittko-dev-loops", `pr-${pr}`, `${gate}-${HEAD}.json`);

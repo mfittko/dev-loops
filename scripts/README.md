@@ -812,8 +812,8 @@ Optional:
   `gate-evidence` CI check (`.github/workflows/gate-evidence.yml`); client-side
   callers should omit it.
 
-When the `gh` binary is not on PATH, gh calls fall back to GitHub's REST/GraphQL
-API directly, given a `GH_TOKEN`/`GITHUB_TOKEN` in the environment — so a gh-less
+When the `gh` binary is not on PATH, the gate-evidence reads use a REST fallback
+against GitHub's API, given a `GH_TOKEN`/`GITHUB_TOKEN` in the environment — so a gh-less
 session can still read gate evidence instead of having no option but to bypass
 the check.
 

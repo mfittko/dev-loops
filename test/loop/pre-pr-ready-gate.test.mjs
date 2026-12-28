@@ -312,7 +312,7 @@ test("gate handles comment fetch errors gracefully", async () => {
   assert.ok(result.stderr.trim().length > 0, "stderr should have content");
   const stderrParsed = JSON.parse(result.stderr);
   assert.equal(stderrParsed.ok, false);
-  assert.match(stderrParsed.error, /^gh command failed: comments fetch error/);
+  assert.match(stderrParsed.error, /^comments fetch error/);
 });
 
 // ---------------------------------------------------------------------------

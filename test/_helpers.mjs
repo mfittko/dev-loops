@@ -14,7 +14,7 @@ import { buildGateFaninLedgerPath } from "../scripts/github/_gate-artifact-paths
 import { writeSealed } from "../scripts/github/_gate-artifact-seal.mjs";
 import { formatCliError } from "../scripts/_core-helpers.mjs";
 import { installGhBridge } from "./_github-fake.mjs";
-import { githubPreloadEnv } from "./_github-fake-preload.mjs";
+import { githubPreloadEnv, runGhStub } from "./_github-fake-preload.mjs";
 
 // The CI and issue reads answer from `runChild` until the current test ends (`_gh-call-log-preload.mjs`
 // removes the bridge). Returns `runChild`.
@@ -851,6 +851,9 @@ export async function writeGhStub(tempDir, entries = [], {
   if (ghLogPath) {
     env.GH_LOG_PATH = ghLogPath;
   }
+
+  // A read of this process answers from the stub too, as `env` does for a started command.
+  if (commandName === "gh") installGhBridge(runGhStub(ghPath, env));
 
   return {
     env,

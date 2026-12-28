@@ -45,7 +45,6 @@ import {
   EVIDENCE_STATE,
   readHeadDevloopsSource,
 } from "../../scripts/github/detect-checkpoint-evidence.mjs";
-import { fetchGithubReviewThreadsPayload } from "../../scripts/github/capture-review-threads.mjs";
 import { evaluatePrGateCoordination } from "@dev-loops/core/loop/pr-gate-coordination";
 import { STATE, DISPOSITION } from "@dev-loops/core/loop/copilot-loop-state";
 import { claimRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mjs";
@@ -443,35 +442,6 @@ test("detectCheckpointEvidence falls back to the REST API when the gh binary is 
   } finally {
     globalThis.fetch = originalFetch;
     await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-test("fetchGithubReviewThreadsPayload falls back to the GraphQL REST endpoint when the gh binary is missing (ENOENT)", async () => {
-  const originalFetch = globalThis.fetch;
-  try {
-    const fetchCalls = [];
-    globalThis.fetch = async (url, options) => {
-      fetchCalls.push({ url, options });
-      return {
-        ok: true,
-        status: 200,
-        statusText: "OK",
-        headers: { get: () => null },
-        json: async () => ({ data: { repository: { pullRequest: { reviewThreads: { nodes: [] } } } } }),
-      };
-    };
-
-    const payload = await fetchGithubReviewThreadsPayload(
-      { repo: "owner/repo", pr: 17 },
-      { env: { GITHUB_TOKEN: "test-token" }, ghCommand: "gh", runChild: enoentRunChild("gh") },
-    );
-
-    // The fetcher returns the merged raw thread-node array (paginated walk).
-    assert.deepEqual(payload, []);
-    assert.equal(fetchCalls[0].url, "https://api.github.com/graphql");
-    assert.equal(JSON.parse(fetchCalls[0].options.body).variables.pr, 17);
-  } finally {
-    globalThis.fetch = originalFetch;
   }
 });
 

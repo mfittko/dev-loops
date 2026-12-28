@@ -12,7 +12,6 @@ import {
 import { parseArgs } from "node:util";
 import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
 import { readReviewThreads, REVIEW_THREADS_QUERY } from "@dev-loops/core/github/pr-reads";
-import { isGhBinaryMissing, restGraphqlJson } from "./_gh-rest-fallback.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 export { REVIEW_THREADS_QUERY };
@@ -137,10 +136,8 @@ export function parseCaptureCliArgs(argv) {
 // the accumulator without ceiling.
 const MAX_REVIEW_THREAD_PAGES = 100;
 
-// Falls back to a direct GraphQL POST (GH_TOKEN/GITHUB_TOKEN) ONLY when spawning
-// the `gh` binary itself fails (ENOENT — not on PATH), so a gh-less session can
-// still verify review-thread resolution state (#1358). Any other `gh` failure
-// (auth, rate limit) surfaces as a real error, unchanged.
+// A session without the `gh` program reads with GH_TOKEN or GITHUB_TOKEN. A failed,
+// cut or refused read is an error.
 //
 // Paginates past 100 threads (resolved threads consume the same page budget, so
 // the working-set view must walk every page to honor "exactly the unresolved
@@ -153,7 +150,6 @@ export async function fetchGithubReviewThreadsPayload(
   return readReviewThreads(target, {
     query: REVIEW_THREADS_QUERY,
     maxPages: MAX_REVIEW_THREAD_PAGES,
-    fallback: { when: isGhBinaryMissing, read: restGraphqlJson },
     env,
     ghCommand,
     runChild,

@@ -23,7 +23,7 @@ Required:
 Optional:
   --json <fields>               Comma-separated gh pr view field list
                                 (default: ${DEFAULT_FIELDS})
-                                comments, reviews and other fields without a gh-wire reader are read by gh
+                                files, commits and other fields without a gh-wire reader are read by gh
 Output (stdout, JSON):
   { "ok": true, "pr": { <requested fields> } }
 Error output (stderr, JSON):

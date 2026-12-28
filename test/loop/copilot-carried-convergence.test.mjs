@@ -11,7 +11,7 @@ import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, it, test } from "bun:test";
-import { makeGhMock as makeGhMockRaw, runIdFreeEnv, trustGhEntries } from "../_helpers.mjs";
+import { makeGhMock as makeGhMockRaw, runIdFreeEnv, trustGhEntries, useGhBridge } from "../_helpers.mjs";
 
 // Gate-formatted fixture comments need a maintainer identity (ADR 0248).
 const makeGhMock = (entries, options) => makeGhMockRaw(trustGhEntries(entries), options);
@@ -152,7 +152,7 @@ function strictRunChild(entries) {
     if (result.code === 97) unmatched.push(args[1].join(" "));
     return result;
   };
-  return { runChild, calls: mock.calls, unmatched };
+  return { runChild: useGhBridge(runChild), calls: mock.calls, unmatched };
 }
 
 function requestEntries({ reviews, shared, gateComments }) {
@@ -841,6 +841,7 @@ async function runMerge(fixture, { threads = [], delta = DOCS_DELTA, prOwn = del
     if (joined.includes(`compare/${PRIOR}...${HEAD}`)) return ok(delta);
     return { code: 97, stdout: "", stderr: `unexpected gh call: ${joined}` };
   };
+  useGhBridge(runChild);
   try {
     return await mergePr({ repo: REPO, pr: PR, humanApprovedBy: "maintainer", method: "squash", stableRelease: false, standingAuthorization: true }, {
       env: {},

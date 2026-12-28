@@ -7,7 +7,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 
 import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
 import { containsBareCopilotSummon } from "../../scripts/_core-helpers.mjs";
-import { trustCommentFixtures } from "../_helpers.mjs";
+import { trustCommentFixtures, useGhBridge } from "../_helpers.mjs";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import {
   buildCommentableLineSet,
@@ -1339,6 +1339,7 @@ function fakeGh({ closing = [], listedComments = [], body = "", stickyClosing = 
     }
     throw new Error(`unexpected gh call: ${args.join(" ")}`);
   };
+  useGhBridge(run);
   return { run, calls, state };
 }
 const sameRepo = (number) => ({ number, repository: { name: "r", owner: { login: "o" } } });
@@ -1749,6 +1750,7 @@ test("fetchDraftGateEvidence: a stranger's clean draft_gate comment is not evide
     const runChild = async (_cmd, args) => (args.some((a) => String(a).includes("issues/7/comments"))
       ? { code: 0, stdout: JSON.stringify([[{ id: 1, body: draft, user: { login: "someone", type: "User" }, author_association: association, created_at: "2026-01-01T00:00:00Z" }]]), stderr: "" }
       : { code: 1, stdout: "", stderr: "unavailable" });
+    useGhBridge(runChild);
     return (await fetchDraftGateEvidence({ repo: "o/r", pr: 7, headSha: HEAD_SHA }, { env: {}, ghCommand: "gh", runChild })).currentHeadClean;
   };
   assert.equal(await run("MEMBER"), true);
@@ -1765,6 +1767,7 @@ test("fetchDraftGateEvidence: a stranger's clean draft_gate PR review is not evi
       if (joined.includes("pulls/7/reviews")) return { code: 0, stdout: JSON.stringify([[review]]), stderr: "" };
       return { code: 1, stdout: "", stderr: "unavailable" };
     };
+    useGhBridge(runChild);
     return (await fetchDraftGateEvidence({ repo: "o/r", pr: 7, headSha: HEAD_SHA }, { env: {}, ghCommand: "gh", runChild })).currentHeadClean;
   };
   assert.equal(await run("MEMBER"), true);

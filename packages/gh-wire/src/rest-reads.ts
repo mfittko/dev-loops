@@ -107,6 +107,7 @@ export async function listPullRequests(
 /** The nodes of all pages of a GraphQL connection, at most `limit`. `noun` names them in the cursor refusal. */
 export async function allNodes(read: (after: string | null, remaining: number) => Promise<any>, noun: string, limit = Infinity): Promise<any[]> {
   const nodes: any[] = [];
+  const seen = new Set<string>();
   for (let after: string | null = null; ;) {
     const connection: any = await read(after, limit - nodes.length);
     nodes.push(...needList(connection, "nodes"));
@@ -114,7 +115,8 @@ export async function allNodes(read: (after: string | null, remaining: number) =
     if (typeof connection.pageInfo?.hasNextPage !== "boolean") throw new Error(`The answer of GitHub has no pageInfo for ${noun}.`);
     if (nodes.length >= limit || !connection.pageInfo.hasNextPage) break;
     const next: unknown = connection.pageInfo.endCursor;
-    if (typeof next !== "string" || !next || next === after) throw new Error(`GitHub announced another page of ${noun} without a new cursor. Run the command again.`);
+    if (typeof next !== "string" || !next || seen.has(next)) throw new Error(`GitHub announced another page of ${noun} without a new cursor. Run the command again.`);
+    seen.add(next);
     after = next;
   }
   return nodes.slice(0, limit);
