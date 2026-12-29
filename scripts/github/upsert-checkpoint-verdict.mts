@@ -36,7 +36,7 @@ import { fixerEmitCarryAccepts } from "./_carried-verdict.mts";
 import { detectInternalOnly } from "../loop/detect-internal-only-pr.mts";
 import { FULL_HEAD_SHA_ERROR, normalizeFullHeadSha } from "../lib/head-sha.mts";
 import { convertPrToDraft, markPrReady } from "./_draft-transition.mts";
-import { listIssueComments,resolveAuthenticatedLogin } from "./post-gate-findings.mts";
+import { listIssueComments, resolveAuthenticatedLogin } from "./post-gate-findings.mts";
 import { VALID_DISPOSITIONS, refuseOpenHumanDecision } from "./write-gate-findings-log.mts";
 import {
   assertHumanReviewVocabulary,
@@ -3467,7 +3467,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   if (roundRead) await postSkipNoteFromRead({ options, headSha: canonicalHeadSha, read: roundRead }, gh);
   // SUBMITTED-REVIEW RESOLUTION (review gate): a same-head own SUBMITTED review
   // is this round's existing surface. Without this, a same-head rerun POSTs a
-  // duplicate submitted review (findOwnPendingReview above only sees the
+  // duplicate submitted review (resolvePendingReview above only sees the
   // author-only PENDING draft, never a submitted one). --new-round is the
   // deliberate escape hatch that bypasses this dedup to force a fresh review.
   // The lookup is read-only and runs before the render (see humanMode); its refusal below

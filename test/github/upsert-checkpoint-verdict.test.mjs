@@ -12202,7 +12202,7 @@ test("#2030: --gate review same-head body-only correction surfaces a verificatio
       },
       // Post-update verification (mirrors the marker-update path's post-update
       // read): both the first attempt and the 2000ms retry fail, so
-      // verifyPostedSurface resolves false on both, exercising the
+      // isPostedSurfaceRetrievable resolves false on both, exercising the
       // verificationWarning branch specific to the review-gate updated path.
       { assertArgs: ["api", "repos/owner/repo/pulls/17/reviews/980"], exitCode: 1, stderr: "not found\n" },
       { assertArgs: ["api", "repos/owner/repo/pulls/17/reviews/980"], exitCode: 1, stderr: "not found\n" },
