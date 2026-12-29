@@ -88,20 +88,33 @@ test("an absent coordination directory gives an empty board", async () => {
 test("lists the open PRs with one bounded read", async () => {
   await withTempDir(async (dir) => {
     const calls = [];
-    const signals = [];
     installGhBridge(async (command, args) => {
       calls.push(args);
       return openPrs()();
     });
-    const bridged = globalThis.fetch;
-    // The copy keeps the mark of the bridge, which the client reads.
-    globalThis.fetch = Object.assign((address, init) => {
-      signals.push(init.signal instanceof AbortSignal);
-      return bridged(address, init);
-    }, bridged);
     await runCli(["--repo", "o/r"], { stdout: sink(), cwd: dir, env: {} });
     assert.deepEqual(calls, [["pr", "list", "--repo", "o/r", "--state", "open", "--limit", "100", "--json", "number"]]);
-    assert.deepEqual(signals, [true]);
+  });
+});
+
+test("the deadline of the open PR list is 60 s and an expired one exits 1", async () => {
+  await withTempDir(async (dir) => {
+    installGhBridge(openPrs());
+    const { timeout } = AbortSignal;
+    const delays = [];
+    // The board asks for its signal first; the client then asks for one per request.
+    AbortSignal.timeout = (ms) => { delays.push(ms); return delays.length === 1 ? AbortSignal.abort() : timeout(ms); };
+    let text = "";
+    const previousExitCode = process.exitCode;
+    try {
+      await runCli(["--repo", "o/r"], { stdout: sink(), cwd: dir, env: {}, stderr: { write: (chunk) => { text += chunk; } } });
+      assert.equal(process.exitCode, 1);
+    } finally {
+      AbortSignal.timeout = timeout;
+      process.exitCode = previousExitCode ?? 0;
+    }
+    assert.deepEqual(delays, [60000, 60000]);
+    assert.match(text, /Listing the open PRs failed:/);
   });
 });
 
@@ -130,10 +143,12 @@ test("a failed repo auto-detection names --repo", async () => {
 });
 
 for (const args of [["extra"], ["--repo", "../x"]]) {
-  test(`${args.join(" ")} prints a JSON error on stderr and exits 2`, async () => {
+  test(`${args.join(" ")} prints a JSON error with the usage hint on stderr and exits 2`, async () => {
     const result = await runNode(scriptPath, args);
     assert.equal(result.code, 2, result.stderr);
-    assert.equal(JSON.parse(result.stderr.trim().split("\n").at(-1)).ok, false);
+    const error = JSON.parse(result.stderr.trim().split("\n").at(-1));
+    assert.equal(error.ok, false);
+    assert.equal(error.hint, "run with --help for usage");
     assert.equal(result.stdout, "");
   });
 }

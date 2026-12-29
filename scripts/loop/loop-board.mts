@@ -55,8 +55,15 @@ interface Seams {
 type Board = Awaited<ReturnType<typeof buildLoopBoard>>;
 
 function parseCliArgs(argv: string[]) {
-  const opts = parseCommandArgs<Options>(argv, OPTIONS, buildParseError(USAGE), { positionalLabel: null });
-  if (!opts.help && opts.repo !== undefined) opts.repo = normalizeRepoSlug(opts.repo);
+  const parseError = buildParseError(USAGE);
+  const opts = parseCommandArgs<Options>(argv, OPTIONS, parseError, { positionalLabel: null });
+  if (!opts.help && opts.repo !== undefined) {
+    try {
+      opts.repo = normalizeRepoSlug(opts.repo);
+    } catch (error) {
+      throw parseError(error instanceof Error ? error.message : String(error));
+    }
+  }
   return opts;
 }
 

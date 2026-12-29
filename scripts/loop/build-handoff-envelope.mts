@@ -106,7 +106,7 @@ export function expectedWorktreeBranchRef(artifact: Json | null | undefined, kin
   }
   if (kind === "issue" || kind === "local_phase") {
     const issue = artifact?.issue;
-    return Number.isInteger(issue) && Number(issue) > 0 ?`refs/heads/issue-${issue}` : null;
+    return Number.isInteger(issue) && Number(issue) > 0 ? `refs/heads/issue-${issue}` : null;
   }
   return null;
 }
