@@ -75,6 +75,7 @@ export function resolveColumnRef(word: string, optionNames: readonly string[], c
   for (const logical of MATCH_ORDER) {
     const { name, oldNames } = BOARD_COLUMNS[logical];
     const configured = columnNames[logical] ?? name;
+    // cast: columnNames holds logical column keys; an unknown key reads undefined through `?.`.
     const taken = new Set(Object.entries(columnNames)
       .filter(([key, value]) => key !== logical && value !== BOARD_COLUMNS[key as BoardColumnKey]?.name)
       .map(([, value]) => value));

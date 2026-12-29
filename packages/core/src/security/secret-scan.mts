@@ -47,10 +47,8 @@ const SECRETLINT_CONFIG = {
 /**
  * The reason a line is allowlisted, or `null` when it is not. Any comment
  * syntax works: this is a plain substring test.
- * @param {string} text
- * @returns {string|null}
  */
-export function allowlistReason(text) {
+export function allowlistReason(text: string): string | null {
   const match = ALLOW_RE.exec(text);
   return match ? match[1] : null;
 }
@@ -60,12 +58,10 @@ export function allowlistReason(text) {
  * added }` entries, one per ADDED or context line of the new file; `line` is
  * the new-file 1-based line number. Removed lines are skipped. A binary-file
  * diff (no `@@` hunk) yields no entries for that file.
- * @param {string} diffText
- * @returns {{ file: string, line: number, text: string, added: boolean }[]}
  */
-export function parseDiffLines(diffText) {
-  const entries = [];
-  let file = null;
+export function parseDiffLines(diffText: string) {
+  const entries: { file: string | null; line: number; text: string; added: boolean }[] = [];
+  let file: string | null = null;
   let newLine = 0;
   // `+++ `/`--- ` are STRUCTURAL file headers only before the first `@@`
   // hunk of a file — inside a hunk, a line starting with `+` (even `++ ` or
@@ -113,10 +109,8 @@ export function parseDiffLines(diffText) {
  * Scan a full unified diff. The added AND context lines of each file are linted as one
  * source, so a multi-line credential (a PEM block) is seen whole; only matches touching an added line count. Readers pass a huge `-U` so the context is the whole file.
  * Throws when the library fails; callers treat a throw as a refusal.
- * @param {string} diffText
- * @returns {Promise<{ ok: boolean, findings: { file: string|null, line: number|null, ruleId: string, reason: string }[] }>}
  */
-export async function scanDiffText(diffText) {
+export async function scanDiffText(diffText: string) {
   const byFile = Map.groupBy(parseDiffLines(diffText), (entry) => entry.file);
   const findings = [];
   for (const [file, entries] of byFile) {

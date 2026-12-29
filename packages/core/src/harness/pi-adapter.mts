@@ -8,10 +8,8 @@ import { gitEnvNoDirOverrides } from "../loop/git-env.mts";
  * This is the only active adapter for #765. Future harnesses (Claude, etc.)
  * can implement the same interface without changing call sites.
  *
- * @param {Object} [options]
- * @param {string} [options.cwd] - Override cwd (default: process.cwd()).
- * @param {NodeJS.ProcessEnv} [options.env] - Override env (default: process.env).
- * @returns {import("./adapter.mts").HarnessAdapter}
+ * @param [options.cwd] - Override cwd (default: process.cwd()).
+ * @param [options.env] - Override env (default: process.env).
  */
 export function createPiAdapter({ cwd = process.cwd(), env = process.env } = {}) {
   function getRepoRoot() {
@@ -35,7 +33,7 @@ export function createPiAdapter({ cwd = process.cwd(), env = process.env } = {})
   }
 
   function isInsidePi() {
-    return env.PI_SESSION === "1" || env.PI_CODING_AGENT === "true" || typeof globalThis.pi !== "undefined";
+    return env.PI_SESSION === "1" || env.PI_CODING_AGENT === "true" || typeof (globalThis as { pi?: unknown }).pi !== "undefined"; // cast: the Pi host sets this global, which no type declares
   }
 
   return createHarnessAdapter({

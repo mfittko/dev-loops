@@ -8,6 +8,7 @@ import { parse as parseYaml } from "yaml";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { analyzeDiff, analyzeT0, analyzeT1, classifyFile, compileClassifyRules, decodeGitDiffPathToken, isDevLoopConfigSourcePath, matchesGlob } from "../analysis/diff-analyzer.mts";
+import type { ClassifyRules } from "../analysis/diff-analyzer.mts";
 import { ChangeCategory, resolveDynamicAngles } from "../analysis/change-classifier.mts";
 export { CATEGORY_ANGLE_MAP } from "../analysis/change-classifier.mts";
 import { isClaudeHarness } from "../loop/run-context.mjs";
@@ -88,10 +89,8 @@ const ModelTierMapping = z
  * a built-in alias (low/high), the literal "inherit", nor defined in this
  * legacy or Codex tier definitions. The loader defers alias checks until
  * layers are merged; standalone schema validation still checks references.
- * @param {Record<string, unknown>|undefined} models
- * @param {z.RefinementCtx} ctx
  */
-function refineRoleTiers(models, ctx, { aliases = true } = {}) {
+function refineRoleTiers(models: any, ctx: z.RefinementCtx, { aliases = true } = {}) {
   for (const key of ["roleTiers", "roles"]) {
     if (Object.hasOwn(models?.[key] ?? {}, "pre-PR-reviewer")) {
       ctx.addIssue({
@@ -104,7 +103,7 @@ function refineRoleTiers(models, ctx, { aliases = true } = {}) {
   if (!aliases) return;
   const known = new Set([...BUILTIN_TIER_ALIASES, ...Object.keys(models?.tiers ?? {}), ...Object.keys(models?.harnesses?.codex?.tiers ?? {})]);
   for (const [role, tier] of Object.entries(models?.roleTiers ?? {})) {
-    if (tier !== "inherit" && !known.has(tier)) {
+    if (tier !== "inherit" && !known.has(tier as string)) { // cast: a tier of another type is in no set
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["roleTiers", role],
@@ -170,7 +169,7 @@ const ExtraToolsGuidanceConfig = z.record(
 );
 
 /** Each guidance key must equal an `extraTools` entry that at least one role lists. */
-function refineExtraToolsGuidanceKeys(config, ctx) {
+function refineExtraToolsGuidanceKeys(config: any, ctx: z.RefinementCtx) {
   const guidance = config.extraToolsGuidance;
   if (!guidance) return;
   const listed = new Set(Object.values(config.extraTools ?? {}).flat());
@@ -397,7 +396,7 @@ const BLOCKING_SEVERITY_SPELLING_SET = new Set(BLOCKING_SEVERITY_SPELLINGS);
 // renderer itself throw (JSON.stringify raises on BigInt/circular; String()
 // can throw on exotic values) — an unrenderable value gets a literal
 // placeholder so the refusal always surfaces as the refusal.
-function formatConfigValue(value) {
+function formatConfigValue(value: unknown) {
   try {
     const rendered = JSON.stringify(value);
     return rendered === undefined ? String(value) : rendered;
@@ -413,7 +412,8 @@ function formatConfigValue(value) {
 // The three GatesConfig keys whose value is a GateConfig (carries its own
 // blockCleanOnFindingSeverities); a fourth would need both this and the gates
 // object below updated.
-const GATE_KEYS = Object.freeze(/** @type {const} */ (["draft", "preApproval", "spike"]));
+const GATE_KEYS = Object.freeze((["draft", "preApproval", "spike"] as const));
+export type GateKey = (typeof GATE_KEYS)[number];
 
 const GateConfig = z.strictObject({
   angles: z.array(GateAngleEntry).optional().describe("Review lenses this gate fans out to. A bare string is sugar for { name }; an object may set mandatory/enabled/persona/prompt/model/tier/scope/categories/kinds/developer-checklist."),
@@ -424,7 +424,7 @@ const GateConfig = z.strictObject({
   // never block a clean verdict by severity (their own answered/defer
   // dispositions decide their fate).
   blockCleanOnFindingSeverities: z
-    .array(z.enum(/** @type {[string, ...string[]]} */ (BLOCKING_SEVERITY_SPELLINGS)))
+    .array(z.enum(BLOCKING_SEVERITY_SPELLINGS))
     .min(1)
     .default(["high"])
     .describe("Defect finding severities that block a clean gate verdict only when the round is not fully judged; a fully judged round is decided by the judge's act dispositions instead (high/medium/low only — \"question\"/\"nit\" are non-defect categories and never block by severity). \"must-fix\" is the deprecated legacy spelling of \"high\", \"worth-fixing-now\" of \"medium\", and \"nice-to-have\"/\"defer\" of \"low\"; consumers normalize them."),
@@ -529,10 +529,8 @@ export const RESERVED_PACKED_FANOUT_GROUP_NAME_RE = /^packed:sha256:[0-9a-f]{64}
  * them degrade silently at dispatch time. Applied via `.superRefine` where
  * `FanoutConfig` is used (zod v4 rejects `.partial()` on a schema that already
  * carries a refinement), not on `FanoutConfig` itself.
- * @param {{ groups?: Array<{ name: string }> }} val
- * @param {import("zod").RefinementCtx} ctx
  */
-function rejectInvalidFanoutGroupNames(val, ctx) {
+function rejectInvalidFanoutGroupNames(val: any, ctx: z.RefinementCtx) {
   if (!Array.isArray(val.groups)) return;
   const seen = new Set();
   for (const [index, group] of val.groups.entries()) {
@@ -558,12 +556,10 @@ function rejectInvalidFanoutGroupNames(val, ctx) {
  * Reject tiers whose `maxWholeLogicLoc` is not strictly ascending (first-match
  * selection needs a deterministic order). `mode: per-angle` with a tier is
  * valid: the resolver keeps one unit per angle (`per_angle_mode`).
- * @param {{ sizeTiers?: Array<{ maxWholeLogicLoc: number }> }} val
- * @param {import("zod").RefinementCtx} ctx
  */
-function rejectInvalidFanoutSizeTiers(val, ctx) {
+function rejectInvalidFanoutSizeTiers(val: any, ctx: z.RefinementCtx) {
   if (!Array.isArray(val.sizeTiers)) return;
-  val.sizeTiers.forEach((tier, index) => {
+  val.sizeTiers.forEach((tier: any, index: number) => {
     if (index > 0 && !(tier.maxWholeLogicLoc > val.sizeTiers[index - 1].maxWholeLogicLoc)) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["sizeTiers", index, "maxWholeLogicLoc"], message: "gates.fanout.sizeTiers maxWholeLogicLoc must be strictly ascending" });
     }
@@ -599,8 +595,9 @@ const SizeConfig = z.strictObject({
   testDiscount: z.number().min(0).max(1).default(0.25).describe("Weight applied to test LOC when computing logicLoc = addedCode + deletionDiscount * removedCode + testDiscount * test."),
   deletionDiscount: z.number().min(0).max(1).default(0.25).describe("Weight applied to removed code lines when computing logicLoc (added lines weigh 1)."),
   absoluteHardLoc: z.number().int().positive().default(2000).describe("Whole-PR logic-LOC ceiling; an escalation (fresh head-pinned merge approval) above this, for any tier."),
-  tiers: SizeTiersConfig.default({}).describe("Per-tier soft/waiver/slice thresholds and path patterns."),
-  planningBand: SizePlanningBandConfig.default({}).describe("Planning-time size band (PLAN-SIZE-BAND): minLoc has no effect."),
+  // The two casts: zod gives a `default` value out without a parse, so an absent key reads `{}` and a reader falls back for each field.
+  tiers: SizeTiersConfig.default({} as z.output<typeof SizeTiersConfig>).describe("Per-tier soft/waiver/slice thresholds and path patterns."),
+  planningBand: SizePlanningBandConfig.default({} as z.output<typeof SizePlanningBandConfig>).describe("Planning-time size band (PLAN-SIZE-BAND): minLoc has no effect."),
 });
 
 const GatesConfig = z.strictObject({
@@ -692,7 +689,7 @@ const DEFAULT_PRIORITIES = Object.freeze({ P0: "prio:0", P1: "prio:1", P2: "prio
  * Level-to-label map for a raw `.devloops` `priorities` value; the default levels when the key is absent.
  * A malformed value throws `CONFIG_ERROR`.
  */
-export function resolvePriorities(value) {
+export function resolvePriorities(value: unknown) {
   if (value === undefined) return DEFAULT_PRIORITIES;
   const parsed = PrioritiesConfig.safeParse(value);
   if (parsed.success) return parsed.data;
@@ -701,7 +698,7 @@ export function resolvePriorities(value) {
 }
 
 /** The level of a label (case-insensitive, like GitHub), or null; a label shared by two levels maps to the higher one. */
-export function labelToLevel(label, priorities = DEFAULT_PRIORITIES) {
+export function labelToLevel(label: string | null | undefined, priorities: Readonly<Record<string, string | undefined>> = DEFAULT_PRIORITIES) {
   if (!label) return null;
   const name = label.toLowerCase();
   return PRIORITY_LEVELS.find((level) => priorities[level]?.toLowerCase() === name) ?? null;
@@ -761,7 +758,7 @@ const LocalImplementationConfig = z.strictObject({
 // GitHub Projects board identifier: exactly one of number/title. `ownerKey`
 // names the config key in the refine failure message so each usage site gets
 // an accurate message.
-function boardRefConfig(ownerKey) {
+function boardRefConfig(ownerKey: string) {
   return z
     .strictObject({
       number: z.number().int().positive().describe("GitHub Projects board number.").optional(),
@@ -835,7 +832,7 @@ const WorktreeConfig = z.strictObject({
 // Validate under the exact flags the runtime compile uses at the
 // destructive-migration safety boundary (inspectMigrations), so a pattern valid
 // bare but invalid under `u` is rejected at load time.
-const iuRegex = (label) => z
+const iuRegex = (label: string) => z
   .string()
   .trim()
   .min(1)
@@ -848,7 +845,7 @@ const iuRegex = (label) => z
     }
   }, `${label} must be a valid regex`);
 
-const httpUrl = (label) => z
+const httpUrl = (label: string) => z
   .string()
   .trim()
   .url()
@@ -989,9 +986,9 @@ const UiReviewLightConfig = z.strictObject({
   locales: z.array(z.string().trim().min(1)).min(1).optional(),
 }).superRefine((light, ctx) => {
   // The capture directory keys on this slug (normalizeUiStateSegment in scripts/loop/ui-review-capture.mjs), so compare slugs, not raw names.
-  const slug = (v) => v.toLowerCase().replace(/[^a-z0-9]+/gu, "-").replace(/^-+|-+$/gu, "");
+  const slug = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/gu, "-").replace(/^-+|-+$/gu, "");
   let emptySlug = false;
-  const dup = (items, key, field) => {
+  const dup = <T,>(items: T[], key: (item: T) => string, field: string) => {
     const seen = new Set();
     items.forEach((item, i) => {
       const k = key(item);
@@ -1133,9 +1130,81 @@ const FileGatesConfig = z.strictObject({
 // Full schema — families are optional (BUILT_IN_DEFAULTS provides fallback)
 // ============================================================================
 
-/**
- * @typedef {z.infer<typeof DevLoopConfigSchema>} DevLoopConfig
- */
+export type DevLoopConfig = z.infer<typeof DevLoopConfigSchema>;
+
+/** The config that a resolver reads; each resolver falls back without one. */
+export type ConfigInput = Partial<DevLoopConfig> | null | undefined;
+
+interface DynamicOptions {
+  diff?: { nameStatusOutput: string; diffOutput?: string } | null;
+  /** `gate:full` label present on the PR (bypasses tier resolution). */
+  hasFullLabel?: boolean;
+  /** Opt into the GATE-EXEC-PROPORTIONALITY floor check. */
+  checkFloors?: boolean;
+  /** Read only when `checkFloors` is true. */
+  sizeOutcome?: SizeOutcomeFacts | null;
+  /**
+   * True in a draft_gate round, or in a pre_approval_gate round at a head where no draft_gate round ran threat-model
+   * (caller-derived; defaults to true only for `draft`); only then does a SECURITY_SENSITIVE_SEAM diff force
+   * threat-model past `enabled: false`, so a pre_approval_gate round after a draft round at the same head does not
+   * re-run it.
+   */
+  seamFirstRound?: boolean;
+  /**
+   * Caller-supplied verbatim override (e.g. CLI `--angles`); wins over tier/dynamic resolution but NEVER over a fired
+   * floor (a fired floor refuses the override and continues to tier/dynamic best-effort selection); a
+   * SECURITY_SENSITIVE_SEAM diff still adds threat-model to the explicit set (when seamFirstRound).
+   */
+  explicitAngles?: string[] | null;
+}
+
+export interface AngleSelection {
+  recommendedAngles: string[] | null;
+  skippedAngles: string[];
+  reasons: Record<string, string>;
+  dynamicAnglesActive: boolean;
+  addedAngles: string[];
+  addedReasons: Record<string, string>;
+}
+
+/** The fields of the size budget outcome that the gate resolvers read. */
+export interface SizeOutcomeFacts {
+  outcome?: string;
+  wholeLogicLoc?: number;
+  tierLogicLoc?: { t1?: number };
+  unclassifiedPaths?: string[];
+}
+
+export interface DispatchFacts {
+  /** Repo-relative changed-file paths; absent fails safe to full_fanout. */
+  changedFiles?: string[] | null;
+  /** check-size-budget's outcome; absent or null fails safe to full_fanout. */
+  sizeOutcome?: SizeOutcomeFacts | null;
+  /** `gate:full` label present on the PR. */
+  hasFullLabel?: boolean;
+  /** Severities from the inline pass (escalation phase). */
+  inlineFindingSeverities?: string[];
+  /** Changed `package.json` paths proven version-only (see touchesRiskPath); absent means no exemption. */
+  versionOnlyManifests?: string[];
+  /**
+   * A verified operator light-track grant binds this PR (GATE-EXEC-PROPORTIONALITY): step 3 is skipped, and the size
+   * outcome must list zero `unclassifiedPaths` (a missing list is ambiguity); every other floor applies unchanged.
+   * An inline result then carries the reason `operator_light_track`.
+   */
+  hasLightTrack?: boolean;
+  /** The grant's target (`issue #<n>` or `PR #<n>`), returned as `source` on an `operator_light_track` result. */
+  lightTrackSource?: string | null;
+}
+
+export interface DispatchMode {
+  mode: "inline" | "full_fanout";
+  reason: string;
+  threshold: { maxFiles: number; maxLines: number; riskPaths: string[] } | null;
+  source?: string | null;
+}
+
+/** Parsed YAML or JSON of one or more layers, before the schema check of the merged result. */
+type RawConfig = Record<string, any>;
 
 export const DevLoopConfigSchema = z.strictObject({
   version: z.literal(1),
@@ -1180,15 +1249,15 @@ export const DEFAULT_LABEL_ALLOWLIST = Object.freeze([
 ]);
 
 /** The effective label allowlist: the configured `workflow.labelAllowlist`, else the default. */
-export function resolveLabelAllowlist(config) {
+export function resolveLabelAllowlist(config: ConfigInput): readonly string[] {
   return config?.workflow?.labelAllowlist ?? DEFAULT_LABEL_ALLOWLIST;
 }
 
 /** Load the effective label allowlist for a checkout; a config load error throws (CONFIG-LOAD-FAIL-CLOSED). */
-export async function loadLabelAllowlist({ repoRoot }) {
+export async function loadLabelAllowlist({ repoRoot }: { repoRoot?: string }) {
   try {
     return resolveLabelAllowlist((await loadDevLoopConfigStrict({ repoRoot })).config);
-  } catch (error) {
+  } catch (error: any) {
     if (error?.code !== "config_load_failed") throw error;
     error.recovery = "fix the .devloops errors named in the message";
     throw error;
@@ -1199,11 +1268,11 @@ export async function loadLabelAllowlist({ repoRoot }) {
  * Refuse a label outside `workflow.labelAllowlist`, before any `gh` call.
  * The thrown error carries a `recovery` text (RECOVERY-COMMAND-REQUIRED).
  */
-export function assertLabelsAllowed(labels, allowlist) {
+export function assertLabelsAllowed(labels: string[], allowlist: readonly string[]) {
   // gh splits label arguments as CSV lists, so a comma or quote would smuggle extra labels past the check.
   const unsafe = labels.find((label) => /[",]/.test(label));
   if (unsafe !== undefined) {
-    const error = new Error(`label "${unsafe}" is not allowed; label names with a comma or double quote are unsupported`);
+    const error: Error & { recovery?: string } = new Error(`label "${unsafe}" is not allowed; label names with a comma or double quote are unsupported`);
     error.recovery = "pass one label per flag, without a comma or double quote in the name";
     throw error;
   }
@@ -1212,7 +1281,7 @@ export function assertLabelsAllowed(labels, allowlist) {
   const refused = labels.find((label) => !allowed.has(label.toLowerCase()));
   if (refused === undefined) return;
   const listText = allowlist.length === 0 ? "no labels are allowed" : `allowed labels: ${allowlist.join(", ")}`;
-  const error = new Error(
+  const error: Error & { recovery?: string } = new Error(
     `label "${refused}" is not allowed; ${listText}; the allowlist is the workflow.labelAllowlist key in .devloops`,
   );
   error.recovery = `use an allowed label, or operator: add "${refused}" to workflow.labelAllowlist in .devloops (a configured list replaces the default; copy the default labels into it)`;
@@ -1322,13 +1391,31 @@ const DEFAULT_REVIEWER_PERSONA = "default-reviewer";
 // Role resolution
 // ============================================================================
 
-/**
- * @typedef {object} RoleResolutionResult
- * @property {string} persona - Agent persona name to use
- * @property {string|null} model - Effective model (null = use persona default)
- * @property {string|null} prompt - Focused review instruction for this angle (null when fallback)
- * @property {boolean} fallback - True when no specialized persona was found
- */
+export interface RoleResolutionResult {
+  /** Agent persona name to use. */
+  persona: string;
+  /** Effective model (null = use persona default). */
+  model: string | null;
+  /** Focused review instruction for this angle (null when fallback). */
+  prompt: string | null;
+  /** True when no specialized persona was found. */
+  fallback: boolean;
+}
+
+interface AngleEntry {
+  name: string;
+  mandatory?: boolean;
+  enabled?: boolean;
+  persona?: string;
+  prompt?: string;
+  model?: string;
+  tier?: string;
+  scope?: string;
+  categories?: string[];
+  kinds?: string[];
+  readsPrBody?: boolean;
+  "developer-checklist"?: string[];
+}
 
 /**
  * Normalize one raw `gates.<gate>.angles[]` entry (string sugar or object,
@@ -1338,10 +1425,8 @@ const DEFAULT_REVIEWER_PERSONA = "default-reviewer";
  * invalid `scope` (not one of GATE_ANGLE_SCOPES) is dropped rather than
  * kept verbatim — resolveGateAngleScope's fail-open default only ever needs
  * to handle an ABSENT field, never a foreign value.
- * @param {unknown} a
- * @returns {{name: string, mandatory?: boolean, enabled?: boolean, persona?: string, prompt?: string, model?: string, tier?: string, scope?: string, categories?: string[], kinds?: string[]}|null}
  */
-function normalizeAngleEntry(a) {
+function normalizeAngleEntry(a: any): AngleEntry | null {
   if (typeof a === "string") {
     const name = a.trim();
     return name.length > 0 ? { name } : null;
@@ -1349,7 +1434,7 @@ function normalizeAngleEntry(a) {
   if (a && typeof a === "object" && !Array.isArray(a)) {
     const name = typeof a.name === "string" ? a.name.trim() : "";
     if (name.length === 0) return null;
-    const entry = { name };
+    const entry: AngleEntry = { name };
     if (a.mandatory === true) entry.mandatory = true;
     if (a.enabled === false) entry.enabled = false;
     if (typeof a.persona === "string" && a.persona.trim().length > 0) entry.persona = a.persona.trim();
@@ -1362,14 +1447,14 @@ function normalizeAngleEntry(a) {
     // enforced by the schema; this hand-built path only keeps non-empty string
     // entries (bad names simply never match at resolve time).
     const cats = Array.isArray(a.categories)
-      ? a.categories.filter((c) => typeof c === "string" && c.trim().length > 0).map((c) => c.trim())
+      ? a.categories.filter((c: unknown) => typeof c === "string" && c.trim().length > 0).map((c: string) => c.trim())
       : [];
     if (cats.length > 0) entry.categories = cats;
     const kinds = Array.isArray(a.kinds)
-      ? a.kinds.filter((k) => typeof k === "string" && k.trim().length > 0).map((k) => k.trim())
+      ? a.kinds.filter((k: unknown) => typeof k === "string" && k.trim().length > 0).map((k: string) => k.trim())
       : [];
     if (kinds.length > 0) entry.kinds = kinds;
-    const checklist = Array.isArray(a["developer-checklist"]) ? a["developer-checklist"].filter((l) => typeof l === "string" && l.length > 0) : [];
+    const checklist = Array.isArray(a["developer-checklist"]) ? a["developer-checklist"].filter((l: unknown) => typeof l === "string" && l.length > 0) : [];
     if (checklist.length > 0) entry["developer-checklist"] = checklist;
     return entry;
   }
@@ -1379,12 +1464,10 @@ function normalizeAngleEntry(a) {
 /**
  * Normalize a raw `gates.<gate>.angles` array into full entry objects,
  * dropping malformed entries.
- * @param {unknown} raw
- * @returns {Array<{name: string, mandatory?: boolean, enabled?: boolean, persona?: string, prompt?: string, model?: string, tier?: string, scope?: string, categories?: string[], kinds?: string[]}>}
  */
-function normalizeAngleEntries(raw) {
+function normalizeAngleEntries(raw: unknown): AngleEntry[] {
   if (!Array.isArray(raw)) return [];
-  const out = [];
+  const out: AngleEntry[] = [];
   for (const a of raw) {
     const entry = normalizeAngleEntry(a);
     if (entry) out.push(entry);
@@ -1400,14 +1483,14 @@ function normalizeAngleEntries(raw) {
  * fallback, so an angle the SECURITY_SENSITIVE_SEAM override adds past
  * `enabled: false` (threat-model) still resolves its persona and prompt. No
  * entry in any gate returns null.
- * @param {DevLoopConfig} config
- * @param {string} name
- * @param {string} [preferGate] config gate key searched first, so a gate-scoped caller sees its own gate's entry
- * @returns {{name: string, mandatory?: boolean, enabled?: boolean, persona?: string, prompt?: string, model?: string, tier?: string, scope?: string, categories?: string[], kinds?: string[], readsPrBody?: boolean}|null}
+ *
+ * `preferGate` is the config gate key searched first, so a gate-scoped caller
+ * sees its own gate's entry.
  */
-export function findAngleEntry(config, name, preferGate) {
+export function findAngleEntry(config: ConfigInput, name: string, preferGate?: string): AngleEntry | null {
   let disabled = null;
-  for (const gate of preferGate ? [preferGate, ...GATE_KEYS.filter((g) => g !== preferGate)] : GATE_KEYS) {
+  // cast: a key that is no gate reads no entry
+  for (const gate of (preferGate ? [preferGate, ...GATE_KEYS.filter((g) => g !== preferGate)] : GATE_KEYS) as GateKey[]) {
     const entries = normalizeAngleEntries(config?.gates?.[gate]?.angles);
     for (const e of entries) {
       if (e.name !== name) continue;
@@ -1424,13 +1507,9 @@ export function findAngleEntry(config, name, preferGate) {
  * that gate's briefing pass). Fails open to "full" for a missing/disabled entry
  * or an unknown/malformed `scope` — a narrow scope is an opt-in cost saving,
  * never a silently-enforced information cut.
- * @param {DevLoopConfig} config
- * @param {"draft"|"preApproval"|"spike"} gate
- * @param {string} name
- * @returns {"full"|"changed-files"|"docs-only"}
  */
-export function resolveGateAngleScope(config, gate, name) {
-  const entries = normalizeAngleEntries(config?.gates?.[gate]?.angles);
+export function resolveGateAngleScope(config: ConfigInput, gate: string, name: string): string {
+  const entries = normalizeAngleEntries(config?.gates?.[gate as GateKey]?.angles); // cast: a name that is no gate reads nothing
   const found = entries.find((e) => e.name === name && e.enabled !== false);
   return found?.scope ?? "full";
 }
@@ -1440,14 +1519,11 @@ export function resolveGateAngleScope(config, gate, name) {
  * (`inherit`/unmapped/absent → no override). Deep-merges the alias mapping so
  * a partial config override (e.g. `{ pi: "..." }`) preserves the untouched
  * built-in harness key rather than erasing the whole `{claude,pi}` mapping.
- * @param {DevLoopConfig} config
- * @param {string|undefined} tierAlias
- * @param {"claude"|"pi"} harness
- * @returns {string|null}
  */
-function resolveTierMapping(config, tierAlias, harness) {
+function resolveTierMapping(config: ConfigInput, tierAlias: string | undefined, harness: "claude" | "pi") {
   if (!tierAlias || tierAlias === "inherit") return null;
-  const builtinMapping = BUILTIN_TIERS[tierAlias];
+  // cast: a custom alias reads no built-in mapping
+  const builtinMapping = BUILTIN_TIERS[tierAlias as keyof typeof BUILTIN_TIERS];
   const configMapping = config?.models?.tiers?.[tierAlias];
   if (!builtinMapping && !configMapping) return null;
   const mapping = { ...builtinMapping, ...configMapping };
@@ -1456,9 +1532,9 @@ function resolveTierMapping(config, tierAlias, harness) {
 }
 
 // The gate rendering of an angle's `developer-checklist`: the developer brief renders the same entry (issue 3396 ac:4).
-const withChecklist = (prompt, checklist) => {
+const withChecklist = (prompt: string | null, checklist: string[] | undefined) => {
   if (!checklist?.length) return prompt;
-  const block = `Checklist (the developer applies the same lines while writing):\n${checklist.map((line) => `- ${line}`).join("\n")}`;
+  const block = `Checklist (the developer applies the same lines while writing):\n${checklist.map((line: string) => `- ${line}`).join("\n")}`;
   return typeof prompt === "string" ? `${prompt}\n\n${block}` : block;
 };
 
@@ -1467,11 +1543,10 @@ const withChecklist = (prompt, checklist) => {
  * the angle's own configured entry (findAngleEntry), else BUILTIN_PERSONAS,
  * applying any entry `model` override; an unknown angle falls back to the
  * default reviewer (still honoring a `model` override).
- * @param {object} config - DevLoopConfig (or a partial with gates)
- * @param {string|null|undefined} angle - Gate angle / lens name
- * @returns {RoleResolutionResult}
+ *
+ * `angle` is the gate angle / lens name.
  */
-export function resolveReviewerRole(config, angle) {
+export function resolveReviewerRole(config: ConfigInput, angle: string | null | undefined): RoleResolutionResult {
   if (angle == null || angle === "") {
     return {
       persona: DEFAULT_REVIEWER_PERSONA,
@@ -1526,13 +1601,9 @@ export function resolveReviewerRole(config, angle) {
  * Callers dispatching a gate angle whose name may collide with a routine role
  * (only `docs` today) MUST pass `kind: "angle"` to avoid the silent downgrade.
  *
- * @param {DevLoopConfig} config
  * Codex roles select harness-scoped settings; Codex angles still inherit.
- *
- * @param {{ role: string, harness: "claude"|"pi"|"codex", kind?: "role"|"angle", gate?: string }} params
- * @returns {string|null}
  */
-export function resolveRoleModel(config, { role, harness, kind, gate } = {}) {
+export function resolveRoleModel(config: ConfigInput, { role, harness, kind, gate }: { role?: string; harness?: string; kind?: "role" | "angle"; gate?: string } = {}): string | null {
   if (harness === "codex") return kind === "angle" || !role ? null : resolveRoleSettings(config, { role, harness }).model;
   if (!role || (harness !== "claude" && harness !== "pi")) return null;
 
@@ -1554,7 +1625,7 @@ export function resolveRoleModel(config, { role, harness, kind, gate } = {}) {
   }
 
   // 2. Resolve a tier alias for this role.
-  const roleTiers = { ...BUILTIN_ROLE_TIERS, ...(config?.models?.roleTiers ?? {}) };
+  const roleTiers: Record<string, string | undefined> = { ...BUILTIN_ROLE_TIERS, ...(config?.models?.roleTiers ?? {}) };
   let tierAlias = roleTiers[role];
   if (tierAlias === undefined) {
     // Not a named role — treat as a gate angle and inherit its review
@@ -1569,18 +1640,32 @@ export function resolveRoleModel(config, { role, harness, kind, gate } = {}) {
 // Error types
 // ============================================================================
 
-/**
- * @typedef {object} ConfigLoadError
- * @property {string} path - Human-readable file path or layer name
- * @property {string} message - Error description
- * @property {"extensionDefaults"|"defaults"|"devloops"|"merged"} layer - Which config layer failed
- * @property {string[]} [unknownKeys] - Dotted paths of keys the running schema does not recognize
- * @property {true} [unknownKeysOnly] - Set when every schema issue of the layer is an unrecognized key
- */
+type ConfigLayer = "extensionDefaults" | "defaults" | "devloops" | "merged";
+
+export interface ConfigLoadError {
+  /** Human-readable file path or layer name. */
+  path: string;
+  /** Error description. */
+  message: string;
+  /** Which config layer failed. */
+  layer: ConfigLayer;
+  /** Dotted paths of keys the running schema does not recognize. */
+  unknownKeys?: string[];
+  /** Set when every schema issue of the layer is an unrecognized key. */
+  unknownKeysOnly?: true;
+}
+
+interface ConfigLoadFailure {
+  reason: "config_load_failed";
+  errors: string[];
+  unknownKeys: string[];
+  runningVersion: string | null;
+  checkoutVersion: string | null;
+}
 
 const OWN_PACKAGE_JSON = new URL("../../package.json", import.meta.url);
 
-function readPackageVersion(url) {
+function readPackageVersion(url: URL) {
   try {
     const version = JSON.parse(readFileSync(url, "utf8")).version;
     return typeof version === "string" ? version : null;
@@ -1593,7 +1678,7 @@ function readPackageVersion(url) {
 const RUNNING_VERSION = readPackageVersion(OWN_PACKAGE_JSON);
 
 /** Version of the dev-loops source checkout at `repoRoot`, or null when it is not one. */
-function readCheckoutVersion(repoRoot) {
+function readCheckoutVersion(repoRoot: string): string | null {
   try {
     const pkg = JSON.parse(readFileSync(path.join(repoRoot, "package.json"), "utf8"));
     return pkg.name === "dev-loops" && typeof pkg.version === "string" ? pkg.version : null;
@@ -1603,7 +1688,7 @@ function readCheckoutVersion(repoRoot) {
 }
 
 /** True when the running package resolves (through symlinks) inside `repoRoot`. */
-function runningInsideCheckout(repoRoot) {
+function runningInsideCheckout(repoRoot: string) {
   try {
     const rel = path.relative(realpathSync(repoRoot), realpathSync(fileURLToPath(OWN_PACKAGE_JSON)));
     return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
@@ -1626,7 +1711,7 @@ const REMOVED_KEYS = Object.freeze({
   "refinement.requireCopilotConvergenceAtLatestHead": "converged-once is the only rule",
 });
 
-function unknownKeyGuidance(unknownKeys, repoRoot) {
+function unknownKeyGuidance(unknownKeys: string[], repoRoot: string) {
   const checkoutVersion = readCheckoutVersion(repoRoot);
   const running = RUNNING_VERSION ?? "(unknown version)";
   const parts = [`Unknown key(s) ${unknownKeys.join(", ")} are not recognized by the running dev-loops ${running}.`];
@@ -1641,11 +1726,13 @@ function unknownKeyGuidance(unknownKeys, repoRoot) {
     parts.push(`This dev-loops checkout is ${checkoutVersion}${advice}.`);
   }
   for (const key of unknownKeys) {
-    const renamed = Object.hasOwn(RENAMED_KEYS, key) ? RENAMED_KEYS[key] : null;
+    // cast: hasOwn proves that `key` is one of RENAMED_KEYS.
+    const renamed = Object.hasOwn(RENAMED_KEYS, key) ? RENAMED_KEYS[key as keyof typeof RENAMED_KEYS] : null;
     if (renamed) parts.push(`${key} was renamed to ${renamed.to} in dev-loops ${renamed.release}; move the value to ${renamed.to}.`);
   }
   for (const key of unknownKeys) {
-    if (Object.hasOwn(REMOVED_KEYS, key)) parts.push(`${key} was removed; delete it, because ${REMOVED_KEYS[key]}.`);
+    // cast: hasOwn proves that `key` is one of REMOVED_KEYS.
+    if (Object.hasOwn(REMOVED_KEYS, key)) parts.push(`${key} was removed; delete it, because ${REMOVED_KEYS[key as keyof typeof REMOVED_KEYS]}.`);
   }
   if (rawKeys.length > 0) parts.push(`${rawKeys.join(", ")} use a removed shape. ${RAW_ANGLE_HINT}`);
   return parts.join(" ");
@@ -1653,10 +1740,8 @@ function unknownKeyGuidance(unknownKeys, repoRoot) {
 
 /**
  * Shared fail-closed outcome for a config load. Returns null for a clean load.
- * @param {{ errors?: ConfigLoadError[], checkoutVersion?: string|null }|null|undefined} loadResult
- * @returns {null|{ reason: "config_load_failed", errors: string[], unknownKeys: string[], runningVersion: string|null, checkoutVersion: string|null }}
  */
-export function configLoadFailure(loadResult) {
+export function configLoadFailure(loadResult: { errors?: ConfigLoadError[]; checkoutVersion?: string | null } | null | undefined): ConfigLoadFailure | null {
   const errors = loadResult?.errors ?? [];
   if (errors.length === 0) return null;
   return {
@@ -1664,12 +1749,19 @@ export function configLoadFailure(loadResult) {
     errors: errors.map((e) => e?.message ?? String(e)),
     unknownKeys: errors.flatMap((e) => e?.unknownKeys ?? []),
     runningVersion: RUNNING_VERSION,
-    checkoutVersion: loadResult.checkoutVersion ?? null,
+    // `!`: errors exist, so a load result exists
+    checkoutVersion: loadResult!.checkoutVersion ?? null,
   };
 }
 
+// Merged with the class: a class field would change the emitted JavaScript, and Playwright's Babel rejects `declare` fields.
+export interface ConfigLoadFailedError {
+  code: string;
+  configError: ConfigLoadFailure;
+}
+
 export class ConfigLoadFailedError extends Error {
-  constructor(configError) {
+  constructor(configError: ConfigLoadFailure) {
     super(`config_load_failed: invalid dev-loops config: ${configError.errors.join("; ")} (CONFIG-LOAD-FAIL-CLOSED)`);
     this.name = "ConfigLoadFailedError";
     this.code = "config_load_failed";
@@ -1678,14 +1770,14 @@ export class ConfigLoadFailedError extends Error {
 }
 
 /** Returns `loadResult` when it is clean, else throws {@link ConfigLoadFailedError}. */
-export function assertConfigLoaded(loadResult) {
+export function assertConfigLoaded<T extends Parameters<typeof configLoadFailure>[0]>(loadResult: T): T {
   const failure = configLoadFailure(loadResult);
   if (failure) throw new ConfigLoadFailedError(failure);
   return loadResult;
 }
 
 /** `loadDevLoopConfig` that throws {@link ConfigLoadFailedError} on any config error. */
-export async function loadDevLoopConfigStrict(options = {}) {
+export async function loadDevLoopConfigStrict(options: LoadOptions = {}) {
   return assertConfigLoaded(await loadDevLoopConfig(options));
 }
 
@@ -1696,10 +1788,8 @@ export async function loadDevLoopConfigStrict(options = {}) {
  * Resolve the base path (without extension) for extension-packaged defaults.
  * In normal use the file lives next to config.mts inside the installed package.
  * Tests can override this via `options.extensionDefaultsBasePath`.
- * @param {{ extensionDefaultsBasePath?: string }} [options]
- * @returns {string}
  */
-function resolveExtensionDefaultsPath(options = {}) {
+function resolveExtensionDefaultsPath(options: LoadOptions = {}): string {
   if (options.extensionDefaultsBasePath) return options.extensionDefaultsBasePath;
   const moduleDir = path.dirname(fileURLToPath(import.meta.url));
   return path.join(moduleDir, "extension-defaults");
@@ -1708,7 +1798,7 @@ function resolveExtensionDefaultsPath(options = {}) {
 // ============================================================================
 
 /** True for a non-null, non-array plain object. */
-function isPlainObject(v) {
+function isPlainObject(v: unknown): v is Record<string, any> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
@@ -1717,11 +1807,8 @@ function isPlainObject(v) {
  * Family objects merge at one level, except `gates`, which merges one extra
  * nested gate-object level so settings can override `draft.requireCi` without
  * restating the shipped draft angles (see {@link mergeGatesFamily}).
- * @param {Record<string, unknown>} target
- * @param {Record<string, unknown>} source
- * @returns {Record<string, unknown>}
  */
-function mergeConfigLayers(target, source) {
+function mergeConfigLayers(target: RawConfig, source: RawConfig): RawConfig {
   const result = { ...target };
   for (const key of Object.keys(source)) {
     if (key !== "version" && isPlainObject(source[key]) && isPlainObject(result[key])) {
@@ -1750,10 +1837,11 @@ function mergeConfigLayers(target, source) {
 /** Merge the `gates` family: draft/preApproval/spike get the gate-object merge
  * ({@link mergeGateObject}, angle-array-by-name aware); every other `gates.*`
  * key (`anglePool`, `requireFanoutEvidence`, ...) merges shallowly as before. */
-function mergeGatesFamily(target, source) {
+function mergeGatesFamily(target: RawConfig, source: RawConfig): RawConfig {
   const result = { ...(target || {}) };
   for (const key of Object.keys(source || {})) {
-    if (GATE_KEYS.includes(key) && isPlainObject(source[key]) && isPlainObject(result[key])) {
+    // cast: `includes` only compares
+    if (GATE_KEYS.includes(key as GateKey) && isPlainObject(source[key]) && isPlainObject(result[key])) {
       result[key] = mergeGateObject(result[key], source[key]);
     } else if (isPlainObject(source[key]) && isPlainObject(result[key])) {
       result[key] = { ...(result[key] || {}), ...(source[key] || {}) };
@@ -1772,7 +1860,7 @@ function mergeGatesFamily(target, source) {
  * Every other key (`required`, `requireCi`, `blockCleanOnFindingSeverities`)
  * is replaced wholesale, same as any scalar/array config value.
  */
-function mergeGateObject(target, source) {
+function mergeGateObject(target: RawConfig, source: RawConfig): RawConfig {
   const result = { ...(target || {}) };
   for (const key of Object.keys(source || {})) {
     if (key === "angles") {
@@ -1793,11 +1881,8 @@ function mergeGateObject(target, source) {
  * without touching its `persona`/`prompt`); a `source` entry with a new name
  * is appended. This is what lets a later config layer add or disable a single
  * angle without restating the whole upstream list.
- * @param {unknown} targetRaw
- * @param {unknown} sourceRaw
- * @returns {Array<{name: string}>}
  */
-function mergeAngleArrays(targetRaw, sourceRaw) {
+function mergeAngleArrays(targetRaw: unknown, sourceRaw: unknown): AngleEntry[] {
   const targetEntries = normalizeAngleEntries(targetRaw);
   const sourceEntries = normalizeAngleEntries(sourceRaw);
   if (targetEntries.length === 0) return sourceEntries;
@@ -1815,11 +1900,10 @@ function mergeAngleArrays(targetRaw, sourceRaw) {
  * that have the raw text from somewhere other than this checkout's disk
  * (e.g. `loadDevLoopConfig`'s `devloopsOverride`, which reads a PR head
  * commit's `.devloops` via git), so both use the exact same parsing rules.
- * @param {string} raw
- * @param {string} filePath - used only for its extension and in error messages
- * @returns {Record<string, unknown>}
+ *
+ * `filePath` serves only its extension and the error messages.
  */
-function parseConfigContent(raw, filePath) {
+function parseConfigContent(raw: string, filePath: string): RawConfig {
   if (raw.trim() === "") {
     throw configError("Config file is empty", "EMPTY_FILE", filePath);
   }
@@ -1830,7 +1914,7 @@ function parseConfigContent(raw, filePath) {
   if (hasExt) {
     try {
       parsed = isYaml ? parseYaml(raw) : JSON.parse(raw);
-    } catch (err) {
+    } catch (err: any) {
       const format = isYaml ? "YAML" : "JSON";
       throw configError(`Invalid ${format} in config file: ${err.message}`, `INVALID_${format.toUpperCase()}`, filePath);
     }
@@ -1841,7 +1925,7 @@ function parseConfigContent(raw, filePath) {
     } catch {
       try {
         parsed = JSON.parse(raw);
-      } catch (err) {
+      } catch (err: any) {
         throw configError(`Invalid config file (tried YAML and JSON): ${err.message}`, "INVALID_BARE_FILE", filePath);
       }
     }
@@ -1857,17 +1941,15 @@ function parseConfigContent(raw, filePath) {
 /**
  * Remove dotted key paths from a config file's content. Returns JSON, which is
  * valid YAML, so a bare `.devloops` stays loadable.
- * @param {string} raw
- * @param {string} filePath - used only for its extension and in error messages
- * @param {string[]} keyPaths
- * @returns {string}
+ *
+ * `filePath` serves only its extension and the error messages.
  */
-export function stripConfigKeyPaths(raw, filePath, keyPaths) {
+export function stripConfigKeyPaths(raw: string, filePath: string, keyPaths: string[]): string {
   // Deep clone to break YAML alias sharing: deleting through one alias must not delete the aliased setting.
   const data = JSON.parse(JSON.stringify(parseConfigContent(raw, filePath)));
   for (const keyPath of keyPaths) {
     const parts = keyPath.split(".");
-    const last = parts.pop();
+    const last = parts.pop()!; // `!`: `split` returns at least one entry
     let node = data;
     // Own-property guard: a `__proto__` path step must never reach Object.prototype.
     for (const part of parts) {
@@ -1882,15 +1964,15 @@ export function stripConfigKeyPaths(raw, filePath, keyPaths) {
 /**
  * Find a config file by trying one or more base names in order.
  * Each base name prefers YAML (.yaml, then .yml) before JSON.
- * @param {string|string[]} basePaths - Path(s) without extension (e.g. .../defaults)
- * @returns {Promise<{ path: string, data: object|null }>}
+ *
+ * `basePaths` are paths without extension (e.g. .../defaults).
  */
-async function findConfigFile(basePaths) {
+async function findConfigFile(basePaths: string | string[]): Promise<{ path: string; data: RawConfig | null }> {
   const candidates = Array.isArray(basePaths) ? basePaths : [basePaths];
-  const read = async (filePath) => {
+  const read = async (filePath: string) => {
     try {
       return await readFile(filePath, "utf8");
-    } catch (err) {
+    } catch (err: any) {
       if (err.code === "ENOENT") return null;
       throw configError(`Cannot read config file: ${err.message}`, err.code, filePath);
     }
@@ -1912,12 +1994,11 @@ async function findConfigFile(basePaths) {
  * With no variant, an unusable bare file is returned (a read error is thrown) so
  * the caller surfaces its own error. Shared by {@link findConfigFile} and
  * callers that read the same files from elsewhere, such as a git ref.
- * @param {string} basePath
- * @param {(filePath: string) => Promise<string|null>} read - resolves `null` when the file is absent
- * @returns {Promise<{ path: string, raw: string }|null>}
+ *
+ * `read` resolves `null` when the file is absent.
  */
-export async function selectConfigSource(basePath, read) {
-  let bareRaw = null;
+export async function selectConfigSource(basePath: string, read: (filePath: string) => Promise<string | null>): Promise<{ path: string; raw: string } | null> {
+  let bareRaw: string | null = null;
   let bareError = null;
   try {
     bareRaw = await read(basePath);
@@ -1939,34 +2020,27 @@ export async function selectConfigSource(basePath, read) {
   return null;
 }
 
-/**
- * @param {string} message
- * @param {string} code
- * @param {string} filePath
- * @returns {Error & { code: string, path: string }}
- */
-function configError(message, code, filePath) {
+function configError(message: string, code: string, filePath: string) {
   return Object.assign(new Error(message), { code, path: filePath });
 }
 
 /**
  * Try to load and merge one config layer (extensionDefaults, defaults, or
  * devloops).
- * @param {Record<string, unknown>} merged - Current merged config
- * @param {string|string[]} basePaths - Config file base path(s) without extension
- * @param {"extensionDefaults"|"defaults"|"devloops"} layer - Layer name
- * @param {string[]} warnings
- * @param {ConfigLoadError[]} errors
- * @param {{ warnOnMissing?: boolean, repoRoot?: string }} [options]
- * @returns {Promise<Record<string, unknown>>}
+ *
+ * `merged` is the current merged config; `basePaths` are config file base
+ * path(s) without extension.
  */
-async function applyLayer(merged, basePaths, layer, warnings, errors, options = {}) {
+async function applyLayer(
+  merged: RawConfig, basePaths: string | string[], layer: ConfigLayer, warnings: string[], errors: ConfigLoadError[],
+  options: { warnOnMissing?: boolean; repoRoot?: string } = {}
+): Promise<RawConfig> {
   let filePath, data = null;
   try {
     const found = await findConfigFile(basePaths);
     filePath = found.path;
     data = found.data;
-  } catch (err) {
+  } catch (err: any) {
     const preferredBasePath = Array.isArray(basePaths) ? basePaths[0] : basePaths;
     const errorPath = err.path ?? preferredBasePath + ".yaml";
     errors.push({
@@ -1993,16 +2067,12 @@ async function applyLayer(merged, basePaths, layer, warnings, errors, options = 
  * (a PR head commit's `.devloops`, read via git rather than this checkout's
  * disk) goes through the exact same deprecation normalization, schema
  * validation, and merge rules as every disk-sourced layer.
- * @param {Record<string, unknown>} merged
- * @param {string} filePath - source path/label, used in warnings/errors only
- * @param {Record<string, unknown>} data - already-parsed layer content
- * @param {"extensionDefaults"|"defaults"|"devloops"} layer
- * @param {string[]} warnings
- * @param {ConfigLoadError[]} errors
- * @param {string} [repoRoot] - names a source-checkout version in unknown-key errors
- * @returns {Record<string, unknown>}
+ *
+ * `filePath` is the source path/label, used in warnings/errors only; `data` is
+ * the already-parsed layer content; `repoRoot` names a source-checkout version
+ * in unknown-key errors.
  */
-function applyParsedLayer(merged, filePath, data, layer, warnings, errors, repoRoot) {
+function applyParsedLayer(merged: RawConfig, filePath: string, data: RawConfig, layer: ConfigLayer, warnings: string[], errors: ConfigLoadError[], repoRoot?: string): RawConfig {
   // Deprecated `strategy: "github-first"` alias: normalized to
   // "tracker-first" BEFORE this layer's FileConfigSchema validation (the enum
   // only accepts the canonical value, else the whole layer drops as invalid).
@@ -2055,7 +2125,7 @@ function applyParsedLayer(merged, filePath, data, layer, warnings, errors, repoR
     // Surface a visible WARNING (not just the structured error) so the
     // whole-layer drop is never silent: many consumers never read
     // `errors`, so a schema-rejected layer would vanish without a trace.
-    const unrecognizedPaths = (i) => (i.code === "unrecognized_keys" && Array.isArray(i.keys)
+    const unrecognizedPaths = (i: z.core.$ZodIssue) => (i.code === "unrecognized_keys" && Array.isArray(i.keys)
       ? i.keys.map((k) => (i.path.length ? `${i.path.join(".")}.${k}` : k))
       : []);
     const unknownKeys = validation.error.issues.flatMap(unrecognizedPaths);
@@ -2076,13 +2146,14 @@ function applyParsedLayer(merged, filePath, data, layer, warnings, errors, repoR
       `Offending key(s): ${offendingKeys.length ? offendingKeys.join(", ") : "(unknown)"}.` +
       migrationHint
     );
-    const guidance = unknownKeys.length ? ` ${unknownKeyGuidance(unknownKeys, repoRoot)}` : "";
+    // `!`: only the loader of a repository root calls this function
+    const guidance = unknownKeys.length ? ` ${unknownKeyGuidance(unknownKeys, repoRoot!)}` : "";
     errors.push({
       path: filePath,
       message: `${path.basename(filePath)}: Schema validation failed: ${validation.error.issues.map(i => `${i.path.join(".")}: ${i.message}`).join("; ")}.${guidance}`,
       layer,
       ...(unknownKeys.length ? { unknownKeys } : {}),
-      ...(validation.error.issues.every((i) => i.code === "unrecognized_keys") ? { unknownKeysOnly: true } : {}),
+      ...(validation.error.issues.every((i) => i.code === "unrecognized_keys") ? { unknownKeysOnly: true as const } : {}),
     });
     return merged;
   }
@@ -2091,8 +2162,9 @@ function applyParsedLayer(merged, filePath, data, layer, warnings, errors, repoR
   const codex = data.models?.harnesses?.codex;
   if (codex) {
     const normalized = { ...codex };
-    for (const map of ["roles", "tiers"]) {
-      if (codex[map]) normalized[map] = validation.data.models.harnesses.codex[map];
+    for (const map of ["roles", "tiers"] as const) {
+      // `!`: the layer holds this map, so the parsed data holds its parents
+      if (codex[map]) normalized[map] = validation.data.models!.harnesses!.codex![map];
     }
     data = { ...data, models: { ...data.models, harnesses: { codex: normalized } } };
   }
@@ -2103,21 +2175,29 @@ function applyParsedLayer(merged, filePath, data, layer, warnings, errors, repoR
 // Loader
 // ============================================================================
 
-/**
- * @typedef {object} LoadResult
- * @property {DevLoopConfig} config
- * @property {string[]} warnings
- * @property {ConfigLoadError[]} errors
- * @property {string|null} checkoutVersion - version of the dev-loops source checkout at repoRoot, or null
- */
+export interface LoadResult {
+  config: DevLoopConfig;
+  warnings: string[];
+  errors: ConfigLoadError[];
+  /** Version of the dev-loops source checkout at repoRoot, or null. */
+  checkoutVersion: string | null;
+}
 
-/**
- * @typedef {object} LoadOptions
- * @property {string} [repoRoot] - Path to repository root (default: process.cwd())
- * @property {string} [extensionDefaultsBasePath] - Base path (no extension) to extension defaults; overrides the package-relative default
- * @property {{ raw: string|null, path?: string }} [devloopsOverride] - When present, sources the devloops (primary override) layer from `raw` instead of reading `<repoRoot>/.devloops*` off disk; `raw: null` means "no .devloops at this source" (a legitimate state, distinct from omitting the option entirely, which reads disk as usual)
- * @property {{ raw: string|null, path?: string }} [defaultsOverride] - Same contract as `devloopsOverride`, for the `<repoRoot>/.pi/dev-loop/defaults*` layer
- */
+interface LayerOverride {
+  raw: string | null;
+  path?: string;
+}
+
+export interface LoadOptions {
+  /** Path to repository root (default: process.cwd()). */
+  repoRoot?: string;
+  /** Base path (no extension) to extension defaults; overrides the package-relative default. */
+  extensionDefaultsBasePath?: string;
+  /** When present, sources the devloops (primary override) layer from `raw` instead of reading `<repoRoot>/.devloops*` off disk; `raw: null` means "no .devloops at this source" (a legitimate state, distinct from omitting the option entirely, which reads disk as usual). */
+  devloopsOverride?: LayerOverride;
+  /** Same contract as `devloopsOverride`, for the `<repoRoot>/.pi/dev-loop/defaults*` layer. */
+  defaultsOverride?: LayerOverride;
+}
 
 /**
  * Load the dev-loop configuration with full precedence:
@@ -2125,23 +2205,18 @@ function applyParsedLayer(merged, filePath, data, layer, warnings, errors, repoR
  *
  * Never throws for config-related problems.
  * Returns extension defaults (with built-in defaults as the final fallback) even when all repo-local config files are missing or broken.
- *
- * @param {LoadOptions} [options]
- * @returns {Promise<LoadResult>}
  */
-export async function loadDevLoopConfig(options = {}) {
+export async function loadDevLoopConfig(options: LoadOptions = {}): Promise<LoadResult> {
   const repoRoot = options.repoRoot ?? process.cwd();
   const configDir = path.join(repoRoot, ".pi", "dev-loop");
   const defaultsPath = path.join(configDir, "defaults");
   const devloopsPath = path.join(repoRoot, ".devloops");
 
-  /** @type {string[]} */
-  const warnings = [];
-  /** @type {ConfigLoadError[]} */
-  const errors = [];
+  const warnings: string[] = [];
+  const errors: ConfigLoadError[] = [];
   const checkoutVersion = readCheckoutVersion(repoRoot);
 
-  let merged = { ...BUILT_IN_DEFAULTS };
+  let merged: RawConfig = { ...BUILT_IN_DEFAULTS };
   merged = await applyLayer(merged, resolveExtensionDefaultsPath(options), "extensionDefaults", warnings, errors, { warnOnMissing: true, repoRoot });
 
 
@@ -2149,7 +2224,7 @@ export async function loadDevLoopConfig(options = {}) {
   // ref) instead of this checkout's disk file. Presence of the option (even
   // `{ raw: null }`, meaning "no file at that source") switches modes; omitting
   // it reads disk. extensionDefaults always come from the running toolchain.
-  const applyRepoLayer = async (override, fallbackPath, layer) => {
+  const applyRepoLayer = async (override: LayerOverride | undefined, fallbackPath: string, layer: ConfigLayer) => {
     if (override === undefined) {
       // A missing file leaves `merged` unchanged; an unreadable one is
       // recorded as a structured error by applyLayer.
@@ -2161,7 +2236,7 @@ export async function loadDevLoopConfig(options = {}) {
     try {
       const data = parseConfigContent(raw, overridePath);
       merged = applyParsedLayer(merged, overridePath, data, layer, warnings, errors, repoRoot);
-    } catch (err) {
+    } catch (err: any) {
       errors.push({
         path: overridePath,
         message: `${path.basename(overridePath)}: ${err.message}`,
@@ -2182,7 +2257,8 @@ export async function loadDevLoopConfig(options = {}) {
       layer: "merged",
     });
     // Return merged as-is — caller gets validation errors but still has config with all layers applied
-    return { config: /** @type {*} */ (merged), warnings, errors, checkoutVersion };
+    // cast: the merged layers failed the schema; the errors tell the caller
+    return { config: (merged) as DevLoopConfig, warnings, errors, checkoutVersion };
   }
 
   return { config: result.data, warnings, errors, checkoutVersion };
@@ -2191,19 +2267,13 @@ export async function loadDevLoopConfig(options = {}) {
 /**
  * Compile the merged config's `classify` key into the rule set every
  * `classifyFile` consumer passes, or null when the repository sets none.
- * @param {DevLoopConfig|null|undefined} config
- * @returns {import("../analysis/diff-analyzer.mts").ClassifyRules|null}
  */
-export function resolveClassifyRules(config) {
+export function resolveClassifyRules(config: ConfigInput): ClassifyRules | null {
   return compileClassifyRules(config?.classify);
 }
 
-/**
- * Resolve the merged config's `validation` key. Mode defaults to `ci-only`.
- * @param {DevLoopConfig|null|undefined} config
- * @returns {{ mode: "ci-only"|"local", fullCommand: string|null, paths: Array<object> }}
- */
-export function resolveValidationConfig(config) {
+/** Resolve the merged config's `validation` key. Mode defaults to `ci-only`. */
+export function resolveValidationConfig(config: ConfigInput) {
   const v = config?.validation ?? {};
   return { mode: v.mode ?? "ci-only", fullCommand: v.fullCommand ?? null, paths: v.paths ?? [] };
 }
@@ -2211,10 +2281,8 @@ export function resolveValidationConfig(config) {
 /**
  * Resolve the conductor model override from the merged config, or null when
  * unset (caller falls back to its own default).
- * @param {DevLoopConfig} config
- * @returns {string|null}
  */
-export function resolveConductorModel(config) {
+export function resolveConductorModel(config: ConfigInput): string | null {
   const raw = config?.models?.conductor;
   if (typeof raw === "string" && raw.trim().length > 0) {
     return raw.trim();
@@ -2222,32 +2290,41 @@ export function resolveConductorModel(config) {
   return null;
 }
 
+interface ExecutionTarget {
+  role?: string;
+  harness?: string;
+}
+
+type BuiltinRole = keyof typeof BUILTIN_ROLE_TIERS;
+
+type DispatchLoad = { config: ConfigInput; errors?: ConfigLoadError[] };
+
 /** Codex selects only its conductor object; legacy concrete model policy stays isolated. */
-export function resolveConductorSettings(config, { harness } = {}) {
+export function resolveConductorSettings(config: ConfigInput, { harness }: { harness?: string } = {}) {
   if (harness !== "codex") throw new Error(`Conductor execution settings require harness codex; got ${JSON.stringify(harness)}`);
   const settings = config?.models?.harnesses?.codex?.conductor;
   return { model: settings?.model ?? null, reasoningEffort: settings?.reasoningEffort ?? null };
 }
 
 /** Select one Codex role object, never borrowing omitted fields from its tier. */
-export function resolveRoleSettings(config, { role, harness } = {}) {
+export function resolveRoleSettings(config: ConfigInput, { role, harness }: ExecutionTarget = {}) {
   if (harness !== "codex" || typeof role !== "string" || !role.trim()) throw new Error("Role execution settings require a nonempty role and harness codex");
   const codex = config?.models?.harnesses?.codex;
-  const tier = config?.models?.roleTiers?.[role] ?? BUILTIN_ROLE_TIERS[role];
+  const tier = config?.models?.roleTiers?.[role] ?? BUILTIN_ROLE_TIERS[role as BuiltinRole]; // cast: another role reads no built-in tier
   const settings = codex?.roles?.[role] ?? (tier !== "inherit" ? codex?.tiers?.[tier] : null);
   return { model: settings?.model ?? null, reasoningEffort: settings?.reasoningEffort ?? null };
 }
 
-export function resolveRoleDispatch(loadResult, { role, harness } = {}) {
+export function resolveRoleDispatch(loadResult: DispatchLoad, { role, harness }: ExecutionTarget = {}) {
   return resolveExecutionDispatch(loadResult, { role, harness });
 }
 
 /** Shared config-only selection for initial native dispatch and emitted coordinators. */
-export function resolveConductorDispatch(loadResult, { harness } = {}) {
+export function resolveConductorDispatch(loadResult: DispatchLoad, { harness }: { harness?: string } = {}) {
   return resolveExecutionDispatch(loadResult, { harness });
 }
 
-function resolveExecutionDispatch(loadResult, { role, harness }) {
+function resolveExecutionDispatch(loadResult: DispatchLoad, { role, harness }: ExecutionTarget) {
   const configErrors = loadResult.errors ?? [];
   const config = configErrors.length ? null : loadResult.config;
   const settings = role === undefined ? resolveConductorSettings(config, { harness }) : resolveRoleSettings(config, { role, harness });
@@ -2261,10 +2338,8 @@ function resolveExecutionDispatch(loadResult, { role, harness }) {
 /**
  * Resolve the autonomy stop-at list (gates that require operator confirmation)
  * from the merged config. Defaults to `["merge"]` when unset.
- * @param {DevLoopConfig} config
- * @returns {string[]}
  */
-export function resolveAutonomyStopAt(config) {
+export function resolveAutonomyStopAt(config: ConfigInput) {
   const base = (config?.autonomy?.stopAt && Array.isArray(config.autonomy.stopAt))
     ? [...config.autonomy.stopAt]
     : ["merge"];
@@ -2279,10 +2354,8 @@ export function resolveAutonomyStopAt(config) {
 /**
  * True when `autonomy.humanMergeOnly` forces merge to be a human-only action
  * (the agent never merges; per-run authorization is ignored). Defaults false.
- * @param {DevLoopConfig} config
- * @returns {boolean}
  */
-export function resolveHumanMergeOnly(config) {
+export function resolveHumanMergeOnly(config: ConfigInput) {
   return config?.autonomy?.humanMergeOnly === true;
 }
 
@@ -2295,11 +2368,10 @@ export function resolveHumanMergeOnly(config) {
  * explicit "merge" instruction) cannot override the repo invariant. Fails
  * closed: a non-boolean `mergeAuthorized` is treated as not authorized.
  *
- * @param {boolean} mergeAuthorized per-run authorization signal
- * @param {DevLoopConfig} config merged dev-loop config
- * @returns {boolean}
+ * @param mergeAuthorized per-run authorization signal
+ * @param config merged dev-loop config
  */
-export function resolveEffectiveMergeAuthorized(mergeAuthorized, config) {
+export function resolveEffectiveMergeAuthorized(mergeAuthorized: unknown, config: ConfigInput) {
   if (resolveHumanMergeOnly(config)) return false;
   return mergeAuthorized === true;
 }
@@ -2313,11 +2385,10 @@ export function resolveEffectiveMergeAuthorized(mergeAuthorized, config) {
  * may be the very one that failed — so merge authorization is denied rather than
  * silently granted from a fallback config that lacks the invariant.
  *
- * @param {boolean} mergeAuthorized per-run authorization signal
- * @param {{ config?: DevLoopConfig, errors?: Array<unknown> }} loadResult result of `loadDevLoopConfig`
- * @returns {boolean}
+ * @param mergeAuthorized per-run authorization signal
+ * @param loadResult result of `loadDevLoopConfig`
  */
-export function resolveEffectiveMergeAuthorizedFromLoad(mergeAuthorized, loadResult) {
+export function resolveEffectiveMergeAuthorizedFromLoad(mergeAuthorized: unknown, loadResult: { config?: ConfigInput; errors?: unknown[] } | null | undefined) {
   const errors = loadResult?.errors ?? [];
   if (errors.length > 0) return false;
   return resolveEffectiveMergeAuthorized(mergeAuthorized, loadResult?.config);
@@ -2327,12 +2398,11 @@ const DEFAULT_REFINEMENT_CONFIG = BUILT_IN_DEFAULTS.refinement;
 const DEFAULT_WORKFLOW_CONFIG = BUILT_IN_DEFAULTS.workflow;
 
 /**
- * Resolve one refinement config value, or its built-in default.
- * @param {DevLoopConfig} config
- * @param {"fanOut"|"mode"|"roles"|"maxCopilotRounds"|"stopOnLowSignal"|"lowSignalRoundThreshold"|"lowSignalMaxComments"} key
- * @returns {number|"parallel"|"sequential"|string[]|boolean|null}
+ * Resolve one refinement config value, or its built-in default. `key` is
+ * "fanOut", "mode", "roles", "maxCopilotRounds", "stopOnLowSignal",
+ * "lowSignalRoundThreshold" or "lowSignalMaxComments".
  */
-export function resolveRefinementConfig(config, key) {
+export function resolveRefinementConfig(config: ConfigInput, key: string) {
   if (key === "roles") {
     return config?.refinement?.roles && Array.isArray(config.refinement.roles)
       ? [...config.refinement.roles]
@@ -2362,17 +2432,16 @@ export function resolveRefinementConfig(config, key) {
  * Resolve the full refinement config with built-in defaults (fanOut 3, mode
  * parallel, roles null, maxCopilotRounds 5, low-signal off/3/2), plus the
  * resolved preApproval requireCi.
- * @param {DevLoopConfig} config
- * @returns {{ fanOut: number, mode: "parallel"|"sequential", roles: string[]|null, maxCopilotRounds: number, stopOnLowSignal: boolean, lowSignalRoundThreshold: number, lowSignalMaxComments: number }}
  */
-export function resolveRefinement(config) {
-  const fanOut = /** @type {number} */ (resolveRefinementConfig(config, "fanOut"));
-  const mode = /** @type {"parallel"|"sequential"} */ (resolveRefinementConfig(config, "mode"));
-  const roles = /** @type {string[]|null} */ (resolveRefinementConfig(config, "roles"));
-  const maxCopilotRounds = /** @type {number} */ (resolveRefinementConfig(config, "maxCopilotRounds"));
-  const stopOnLowSignal = /** @type {boolean} */ (resolveRefinementConfig(config, "stopOnLowSignal"));
-  const lowSignalRoundThreshold = /** @type {number} */ (resolveRefinementConfig(config, "lowSignalRoundThreshold"));
-  const lowSignalMaxComments = /** @type {number} */ (resolveRefinementConfig(config, "lowSignalMaxComments"));
+export function resolveRefinement(config: ConfigInput) {
+  // The casts below: each key of `resolveRefinementConfig` answers one of its types.
+  const fanOut = (resolveRefinementConfig(config, "fanOut")) as number;
+  const mode = (resolveRefinementConfig(config, "mode")) as "parallel" | "sequential";
+  const roles = (resolveRefinementConfig(config, "roles")) as string[] | null;
+  const maxCopilotRounds = (resolveRefinementConfig(config, "maxCopilotRounds")) as number;
+  const stopOnLowSignal = (resolveRefinementConfig(config, "stopOnLowSignal")) as boolean;
+  const lowSignalRoundThreshold = (resolveRefinementConfig(config, "lowSignalRoundThreshold")) as number;
+  const lowSignalMaxComments = (resolveRefinementConfig(config, "lowSignalMaxComments")) as number;
   // Centralize the pre-approval CI opt-out here so every caller building
   // its refinement config from resolveRefinement honors
   // gates.preApproval.requireCi: false.
@@ -2388,14 +2457,11 @@ export function resolveRefinement(config) {
  * every invocation (see that function's @throws doc) so an invalid list on
  * any gate refuses eagerly, not only when that specific gate is requested.
  *
- * @param {DevLoopConfig} config
- * @param {"draft"|"preApproval"|"spike"} gate
- * @returns {string[]}
  * @throws {Error} when `gate`'s PRESENT `blockCleanOnFindingSeverities` key
  *   is schema-invalid (non-array, empty, or containing an out-of-vocabulary
  *   entry).
  */
-function resolveBlockingSeverities(config, gate) {
+function resolveBlockingSeverities(config: ConfigInput, gate: GateKey): string[] {
   const rawBlocking = config?.gates?.[gate]?.blockCleanOnFindingSeverities;
   if (rawBlocking === undefined) return ["high"];
   if (!Array.isArray(rawBlocking)) {
@@ -2422,7 +2488,8 @@ function resolveBlockingSeverities(config, gate) {
       `Fix the config before gate operations can proceed.`
     );
   }
-  return [...new Set(rawBlocking.map((s) => normalizeSeverity(s)))];
+  // cast: each entry passed the vocabulary check above
+  return [...new Set(rawBlocking.map((s) => normalizeSeverity(s) as string))];
 }
 
 /**
@@ -2436,9 +2503,6 @@ function resolveBlockingSeverities(config, gate) {
  * key was absent (fall back to skill defaults); an empty array is a real
  * configured "no angles".
  *
- * @param {DevLoopConfig} config
- * @param {"draft"|"preApproval"|"spike"} gate
- * @returns {{ angles: string[]|null, excludeAngles: string[], mandatoryAngles: string[], required: boolean, requireCi: boolean, blockCleanOnFindingSeverities: string[], dynamicAngles: boolean, additiveAngles: boolean, mediumFixWindow: number, maxReviewRounds: number, inlineSeverityFloor: string, tiers: Array<{name: string, match: object, angles: string[]}>, angleCategoryBindings: Record<string, {categories: string[], kinds: string[]}> }}
  * @throws {Error} when ANY gate's (not only the requested one's) PRESENT
  *   `blockCleanOnFindingSeverities` is schema-invalid (non-array, empty, or an
  *   out-of-vocabulary entry). Validated EAGERLY across all three gates on every
@@ -2448,8 +2512,9 @@ function resolveBlockingSeverities(config, gate) {
  *   decides what blocks a clean verdict refuses, fail-closed. An ABSENT key
  *   falls back to the default.
  */
-export function resolveGateConfig(config, gate) {
-  const gateConfig = config?.gates?.[gate];
+export function resolveGateConfig(config: ConfigInput, gate: string) {
+  // cast: a name that is no gate reads nothing; the spike gate has fewer keys, and an absent key reads its default below
+  const gateConfig = config?.gates?.[gate as GateKey] as NonNullable<DevLoopConfig["gates"]>["draft"];
   // Eagerly validate every gate's blockCleanOnFindingSeverities (not just the
   // requested one) so an invalid list on ANY gate refuses up front. See @throws.
   let blockCleanOnFindingSeverities = ["high"];
@@ -2459,7 +2524,7 @@ export function resolveGateConfig(config, gate) {
   }
   const maxReviewRounds = gateConfig?.maxReviewRounds ?? 2;
   if (!Number.isInteger(maxReviewRounds) || maxReviewRounds < 0) {
-    throw new Error(`gates.${gate}.maxReviewRounds must be a non-negative integer (0 disables the cap); got ${JSON.stringify(gateConfig.maxReviewRounds)}`);
+    throw new Error(`gates.${gate}.maxReviewRounds must be a non-negative integer (0 disables the cap); got ${JSON.stringify(gateConfig!.maxReviewRounds)}`); // `!`: an absent gate takes the valid default
   }
   const entries = normalizeAngleEntries(gateConfig?.angles);
   // An explicitly-empty array is a real configured "no angles" — distinct from
@@ -2500,10 +2565,8 @@ export function resolveGateConfig(config, gate) {
  * `!== false` test (not `=== true`) keeps the opt-out robust for
  * programmatically-built configs that bypass schema defaulting. See
  * skills/docs/gate-review-sub-loop-contract.md.
- * @param {DevLoopConfig} config
- * @returns {boolean}
  */
-export function resolveRequireFanoutEvidence(config) {
+export function resolveRequireFanoutEvidence(config: ConfigInput): boolean {
   return config?.gates?.requireFanoutEvidence !== false;
 }
 
@@ -2522,21 +2585,16 @@ export const FANOUT_PROVENANCE_MIN_REVIEWERS = 2;
  * Default-OFF (opt-in): a strict `=== true` test keeps behavior byte-identical
  * unless a repo sets `gates.requireFanoutProvenance: true`. Layered on top of
  * fan-out evidence enforcement. See skills/docs/gate-review-sub-loop-contract.md.
- * @param {DevLoopConfig} config
- * @returns {boolean}
  */
-export function resolveRequireFanoutProvenance(config) {
+export function resolveRequireFanoutProvenance(config: ConfigInput): boolean {
   return config?.gates?.requireFanoutProvenance === true;
 }
 
 /**
  * Resolve whether a fan-out provenance entry naming an angle outside the
  * gate's configured pool should FAIL (default) or only WARN.
- *
- * @param {DevLoopConfig} config
- * @returns {boolean}
  */
-export function resolveRejectForeignAngles(config) {
+export function resolveRejectForeignAngles(config: ConfigInput): boolean {
   return config?.gates?.rejectForeignAngles !== false;
 }
 
@@ -2545,20 +2603,16 @@ export function resolveRejectForeignAngles(config) {
  * marker-tagged PR comment. False unless `gates.postFindingsComments === true`
  * (opt-in duplication; the verdict review is already the findings surface). The
  * disposition ledger is written regardless.
- * @param {DevLoopConfig} config
- * @returns {boolean}
  */
-export function resolveGatePostFindingsComments(config) {
+export function resolveGatePostFindingsComments(config: ConfigInput): boolean {
   return config?.gates?.postFindingsComments === true;
 }
 
 /**
  * Resolve local implementation light mode: null when disabled (absent or
  * enabled=false), else { maxFiles, maxLines }.
- * @param {DevLoopConfig} config
- * @returns {{ maxFiles: number, maxLines: number } | null}
  */
-export function resolveLightMode(config) {
+export function resolveLightMode(config: ConfigInput) {
   const cfg = config?.localImplementation?.lightMode;
   if (!cfg || cfg.enabled === false) return null;
   return {
@@ -2571,7 +2625,7 @@ export function resolveLightMode(config) {
     // Repo-specific ADDITIONS to the risk-path floor (see touchesRiskPath) —
     // never the floor itself, which is hard-coded and always applied first.
     riskPaths: Array.isArray(cfg.riskPaths)
-      ? cfg.riskPaths.filter((p) => typeof p === "string" && p.trim().length > 0)
+      ? cfg.riskPaths.filter((p: unknown) => typeof p === "string" && p.trim().length > 0)
       : [],
   };
 }
@@ -2580,10 +2634,8 @@ export function resolveLightMode(config) {
  * Resolve the issue-less PR-first any-scope opt-in. True only when
  * `localImplementation.issueless` is exactly `true`; absent/false/malformed
  * resolve to false (fail closed).
- * @param {DevLoopConfig} config
- * @returns {boolean}
  */
-export function resolveIssuelessEnabled(config) {
+export function resolveIssuelessEnabled(config: ConfigInput): boolean {
   return config?.localImplementation?.issueless === true;
 }
 
@@ -2592,15 +2644,12 @@ export function resolveIssuelessEnabled(config) {
  * `refinement.maxCopilotRounds` (default 5); light-dispatched PRs compose as
  * min(lightMode.maxCopilotRounds ?? 1, refinement.maxCopilotRounds), so
  * `refinement.maxCopilotRounds: 0` disables Copilot rounds everywhere.
- * @param {DevLoopConfig} config
- * @param {{ lightweight?: boolean }} [options]
- * @returns {number}
  */
-export function resolveEffectiveCopilotRoundCap(config, { lightweight = false } = {}) {
+export function resolveEffectiveCopilotRoundCap(config: ConfigInput, { lightweight = false } = {}): number {
   // Clamp here, not only in the zod schema: programmatically-built config
   // objects bypass schema defaulting/validation, and a negative cap must never
   // reach round-cap comparisons.
-  const maxCopilotRounds = Math.max(0, /** @type {number} */ (resolveRefinementConfig(config, "maxCopilotRounds")));
+  const maxCopilotRounds = Math.max(0, (resolveRefinementConfig(config, "maxCopilotRounds")) as number); // cast: this key answers a number
   if (!lightweight) return maxCopilotRounds;
   const lightMaxRounds = config?.localImplementation?.lightMode?.maxCopilotRounds;
   const effectiveLightCap = typeof lightMaxRounds === "number" && Number.isFinite(lightMaxRounds)
@@ -2707,7 +2756,7 @@ export const SCOPE_COUNT_EXCLUDE_GLOBS = Object.freeze([
   ...GENERATED_MIRROR_GLOBS,
 ]);
 
-export function isScopeCountExcluded(path) {
+export function isScopeCountExcluded(path: unknown) {
   // git emits "/" separators, so a literal backslash is a filename character, and
   // such a name is never excluded (fail closed).
   const p = String(path);
@@ -2725,11 +2774,8 @@ const PIN_VERSION_RE = /^\^?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+
  * any other differing key, on a first-party entry added or removed, on a
  * changed pin that is not `^?<semver>`, on a changed `version` that is not a
  * plain (caret-free) semver string, and on an unchanged non-primitive `version`.
- * @param {string} baseText
- * @param {string} headText
- * @returns {boolean}
  */
-export function isVersionOnlyManifestChange(baseText, headText) {
+export function isVersionOnlyManifestChange(baseText: string, headText: string): boolean {
   let base;
   let head;
   try {
@@ -2741,7 +2787,7 @@ export function isVersionOnlyManifestChange(baseText, headText) {
   if (!isPlainObject(base) || !isPlainObject(head)) return false;
   // A changed version must be a plain semver string; parsed objects never compare `===`, so an unchanged object version is also refused.
   if (base.version !== head.version && !(typeof head.version === "string" && !head.version.startsWith("^") && PIN_VERSION_RE.test(head.version))) return false;
-  const strip = (manifest) => {
+  const strip = (manifest: Record<string, any>) => {
     const clone = structuredClone(manifest);
     delete clone.version;
     if (isPlainObject(clone.dependencies)) for (const name of FIRST_PARTY_PINS) delete clone.dependencies[name];
@@ -2763,12 +2809,13 @@ export function isVersionOnlyManifestChange(baseText, headText) {
  * never triviality.
  * A file listed in `versionOnlyManifests` skips the two shipped `package.json`
  * globs only; every other shipped glob and every additive glob still applies.
- * @param {unknown} changedFiles — repo-relative paths, or anything non-array (ambiguous)
- * @param {string[]} [extraDenylist] — additive globs from config; never replaces the floor
- * @param {string[]} [versionOnlyManifests] — changed manifests proven version-only; absent means no exemption
- * @returns {boolean}
+ *
+ * `changedFiles` are repo-relative paths, or anything non-array (ambiguous);
+ * `extraDenylist` are additive globs from config, which never replace the floor;
+ * `versionOnlyManifests` are the changed manifests proven version-only (absent
+ * means no exemption).
  */
-export function touchesRiskPath(changedFiles, extraDenylist = [], versionOnlyManifests = []) {
+export function touchesRiskPath(changedFiles: unknown, extraDenylist: readonly string[] = [], versionOnlyManifests: readonly string[] = []): boolean {
   if (!Array.isArray(changedFiles)) return true;
   const extra = Array.isArray(extraDenylist) ? extraDenylist : [];
   const full = [...RISK_PATH_DENYLIST_DEFAULT, ...extra];
@@ -2794,10 +2841,8 @@ export function touchesRiskPath(changedFiles, extraDenylist = [], versionOnlyMan
  * call it, so they never drift onto two independently-maintained floor
  * implementations — mirroring how {@link touchesRiskPath} is the one shared
  * risk-path predicate.
- * @param {{ outcome?: string, tierLogicLoc?: { t1?: number } }|null|undefined} sizeOutcome
- * @returns {boolean}
  */
-export function isSizeOutcomeT1Clean(sizeOutcome) {
+export function isSizeOutcomeT1Clean(sizeOutcome: SizeOutcomeFacts | null | undefined): boolean {
   if (sizeOutcome == null || typeof sizeOutcome !== "object") return false;
   if (sizeOutcome.outcome !== "pass") return false;
   const t1 = sizeOutcome.tierLogicLoc?.t1;
@@ -2807,10 +2852,8 @@ export function isSizeOutcomeT1Clean(sizeOutcome) {
 /**
  * True when any changed file is a dev-loop config-source path. One shared
  * predicate: a diff that edits the config source could reclassify its own code.
- * @param {string[]} changedFiles
- * @returns {boolean}
  */
-export function touchesConfigSource(changedFiles) {
+export function touchesConfigSource(changedFiles: readonly string[]): boolean {
   return changedFiles.some((f) => isDevLoopConfigSourcePath(f));
 }
 
@@ -2819,12 +2862,12 @@ export function touchesConfigSource(changedFiles) {
  * startup eligibility: weighted logic LOC (`sizeOutcome.wholeLogicLoc`) above
  * `maxLines`, or the non-doc file count above `maxFiles`. An unreadable input
  * never counts as over; `locValid` tells the caller whether the LOC was usable.
- * @param {DevLoopConfig} config
- * @param {{ maxFiles: number, maxLines: number }} threshold
- * @param {{ changedFiles?: string[], sizeOutcome?: { wholeLogicLoc?: number }|null }} facts
- * @returns {{ over: boolean, locValid: boolean }}
  */
-export function lightModeCapState(config, threshold, { changedFiles, sizeOutcome } = {}) {
+export function lightModeCapState(
+  config: ConfigInput,
+  threshold: { maxFiles: number; maxLines: number },
+  { changedFiles, sizeOutcome }: { changedFiles?: string[] | null; sizeOutcome?: SizeOutcomeFacts | null } = {}
+): { over: boolean; locValid: boolean } {
   const wholeLogicLoc = sizeOutcome?.wholeLogicLoc;
   const locValid = typeof wholeLogicLoc === "number" && Number.isFinite(wholeLogicLoc) && wholeLogicLoc >= 0;
   const over = (locValid && wholeLogicLoc > threshold.maxLines)
@@ -2836,11 +2879,8 @@ export function lightModeCapState(config, threshold, { changedFiles, sizeOutcome
  * Light-mode file count: changed files that are not scope-count excluded and do not
  * classify as docs. Code, test, config, CI, asset and unknown files all count. The one
  * shared counter for every light-mode caller (GATE-EXEC-PROPORTIONALITY).
- * @param {DevLoopConfig} config
- * @param {string[]} changedFiles
- * @returns {number}
  */
-export function countLightModeFiles(config, changedFiles) {
+export function countLightModeFiles(config: ConfigInput, changedFiles: readonly string[]): number {
   const rules = resolveClassifyRules(config);
   return changedFiles.filter((f) => {
     if (isScopeCountExcluded(f)) return false;
@@ -2882,20 +2922,12 @@ export function countLightModeFiles(config, changedFiles) {
  * Pre-check omits `inlineFindingSeverities` (decides whether to run the inline
  * pass at all); escalation passes the inline pass's severities. Absent/partial
  * `facts.sizeOutcome`/`facts.changedFiles` fails safe to full_fanout.
- *
- * @param {DevLoopConfig} config
- * @param {"draft"|"preApproval"} gate
- * @param {object} facts
- * @param {string[]} [facts.changedFiles] repo-relative changed-file paths; absent/non-array fails safe to full_fanout
- * @param {{ outcome?: "pass"|"escalate"|"block", wholeLogicLoc?: number, tierLogicLoc?: { t1?: number } }|null} [facts.sizeOutcome] check-size-budget.mjs's computeSizeBudget outcome; absent/null fails safe to full_fanout
- * @param {boolean} [facts.hasFullLabel]           `gate:full` label present on the PR
- * @param {string[]} [facts.inlineFindingSeverities] severities from the inline pass (escalation phase)
- * @param {string[]} [facts.versionOnlyManifests] changed `package.json` paths proven version-only (see touchesRiskPath); absent means no exemption
- * @param {boolean} [facts.hasLightTrack] a verified operator light-track grant binds this PR (GATE-EXEC-PROPORTIONALITY): step 3 is skipped, and the size outcome must list zero `unclassifiedPaths` (a missing list is ambiguity); every other floor applies unchanged. An inline result then carries the reason `operator_light_track`
- * @param {string|null} [facts.lightTrackSource] the grant's target (`issue #<n>` or `PR #<n>`), returned as `source` on an `operator_light_track` result
- * @returns {{ mode: "inline"|"full_fanout", reason: string, threshold: ({maxFiles:number,maxLines:number,riskPaths:string[]})|null, source?: string|null }}
  */
-export function resolveGateDispatchMode(config, gate, { changedFiles, sizeOutcome, hasFullLabel = false, inlineFindingSeverities, versionOnlyManifests, hasLightTrack = false, lightTrackSource = null } = {}) {
+export function resolveGateDispatchMode(
+  config: ConfigInput,
+  gate: string,
+  { changedFiles, sizeOutcome, hasFullLabel = false, inlineFindingSeverities, versionOnlyManifests, hasLightTrack = false, lightTrackSource = null }: DispatchFacts = {}
+): DispatchMode {
   if (hasFullLabel) {
     return { mode: "full_fanout", reason: "gate_full_label", threshold: null };
   }
@@ -2975,10 +3007,8 @@ export const DEFAULT_FANOUT_MAX_CONCURRENT = 5;
  * dispatch of heavy reviewers so each writes its evidence before the next
  * starts. Separate from `maxConcurrent`. The shipped default stays false for
  * cross-harness non-regression.
- * @param {DevLoopConfig} config
- * @returns {boolean}
  */
-export function resolveFanoutSequential(config) {
+export function resolveFanoutSequential(config: ConfigInput): boolean {
   const s = config?.gates?.fanout?.sequential;
   return s === true;
 }
@@ -3006,11 +3036,8 @@ export const CLAUDE_MAX_EFFECTIVE_CONCURRENT = 5;
  * limit without lowering the shipped cross-harness default (schema/config
  * surface unchanged) or requiring an operator-imposed throttle. Every other
  * harness (pi, unknown, no env) returns the configured value unchanged.
- * @param {DevLoopConfig} config
- * @param {Record<string, string|undefined>} [env] — defaults to `process.env`
- * @returns {number}
  */
-export function resolveFanoutEffectiveConcurrency(config, env = process.env) {
+export function resolveFanoutEffectiveConcurrency(config: ConfigInput, env: Record<string, string | undefined> = process.env): number {
   const base = resolveFanoutSequential(config) ? 1 : resolveFanoutMaxConcurrent(config);
   return isClaudeHarness(env) ? Math.min(base, CLAUDE_MAX_EFFECTIVE_CONCURRENT) : base;
 }
@@ -3020,10 +3047,8 @@ export function resolveFanoutEffectiveConcurrency(config, env = process.env) {
  * independent of zod: a non-integer or sub-1 value falls back to the default so
  * a malformed raw merged config (which loadDevLoopConfig still returns) never
  * crashes Phase 2.
- * @param {DevLoopConfig} config
- * @returns {number}
  */
-export function resolveMaxAnglesPerGroup(config) {
+export function resolveMaxAnglesPerGroup(config: ConfigInput): number {
   const n = config?.gates?.fanout?.maxAnglesPerGroup;
   if (typeof n !== "number" || !Number.isInteger(n) || n < 1) return DEFAULT_MAX_ANGLES_PER_GROUP;
   return n;
@@ -3038,17 +3063,13 @@ export function resolveMaxAnglesPerGroup(config) {
  * tier, then the selected tier's optional `maxFiles`. A round that passes all
  * of them uses the first tier at or above its wLoC, whatever its risk-path,
  * config-source, size-outcome, T1 or light-mode escalation facts.
- * @param {DevLoopConfig|null} config
- * @param {"draft"|"preApproval"|"review"|string} gate
- * @param {{ sizeOutcome?: object|null, changedFiles?: string[], hasFullLabel?: boolean }} [facts]
- * @returns {{ tier: { maxWholeLogicLoc: number, maxAnglesPerUnit: number, maxFiles?: number }|null, reason: string }}
  */
-export function resolveFanoutSizeTier(config, gate, { sizeOutcome, changedFiles, hasFullLabel = false } = {}) {
+export function resolveFanoutSizeTier(config: ConfigInput, gate: string, { sizeOutcome, changedFiles, hasFullLabel = false }: DispatchFacts = {}) {
   const fanout = config?.gates?.fanout;
   const tiers = fanout?.sizeTiers;
-  const none = (reason) => ({ tier: null, reason });
+  const none = (reason: string) => ({ tier: null, reason });
   if (!Array.isArray(tiers) || tiers.length === 0) return none("size_tiers_unconfigured");
-  if (fanout.mode === "per-angle") return none("per_angle_mode");
+  if (fanout!.mode === "per-angle") return none("per_angle_mode"); // `!`: a tier list exists only inside `fanout`
   if (gate !== "draft" && gate !== "preApproval") return none("gate_not_tiered");
   if (hasFullLabel) return none("gate_full_label");
   const loc = sizeOutcome?.wholeLogicLoc;
@@ -3064,10 +3085,8 @@ export function resolveFanoutSizeTier(config, gate, { sizeOutcome, changedFiles,
  * Resolve `gates.fanout.maxConcurrent` (default 5, min 1). The
  * max dispatch units (groups) the conductor dispatches concurrently per wave.
  * Defensive, independent of zod (same rationale as resolveMaxAnglesPerGroup).
- * @param {DevLoopConfig} config
- * @returns {number}
  */
-export function resolveFanoutMaxConcurrent(config) {
+export function resolveFanoutMaxConcurrent(config: ConfigInput): number {
   const m = config?.gates?.fanout?.maxConcurrent;
   if (typeof m !== "number" || !Number.isInteger(m) || m < 1) return DEFAULT_FANOUT_MAX_CONCURRENT;
   return m;
@@ -3096,39 +3115,35 @@ export function resolveFanoutMaxConcurrent(config) {
  * smaller grouping table rather than crash Phase 2. `resolvedAngles` is
  * deduplicated up front so a duplicate never mints two units sharing one name.
  *
- * @param {DevLoopConfig} config
- * @param {"draft"|"preApproval"|"spike"} gate unused today — fan-out grouping
- *   is a global policy, accepted for symmetry with the other resolvers.
- * @param {string[]} resolvedAngles this round's resolved angle names
- * @param {{ fullLabel?: boolean }} [options] — retained no-op (see above).
- * @returns {{ name: string, angles: string[] }[]}
+ * `gate` is unused today (fan-out grouping is a global policy, accepted for
+ * symmetry with the other resolvers); `resolvedAngles` are this round's angle names.
  */
-export function resolveFanoutGroups(config, gate, resolvedAngles, { fullLabel = false } = {}) {
-  const angles = Array.isArray(resolvedAngles)
-    ? [...new Set(resolvedAngles.filter((a) => typeof a === "string" && a.trim().length > 0).map((a) => a.trim()))]
+export function resolveFanoutGroups(config: ConfigInput, gate: string, resolvedAngles: readonly string[] | null | undefined, { fullLabel = false } = {}): { name: string; angles: string[] }[] {
+  const angles: string[] = Array.isArray(resolvedAngles)
+    ? [...new Set<string>(resolvedAngles.filter((a: unknown) => typeof a === "string" && a.trim().length > 0).map((a: string) => a.trim()))]
     : [];
   const perAngleGroups = () => angles.map((name) => ({ name, angles: [name] }));
   // per-angle: bypass configured groups, one singleton unit per angle. gate:full
   // does not take this branch (ADR 0048): fullLabel is a no-op here.
-  const fanout = config?.gates?.fanout ?? {};
+  const fanout: NonNullable<NonNullable<DevLoopConfig["gates"]>["fanout"]> | Record<string, never> = config?.gates?.fanout ?? {};
   if (fanout.mode === "per-angle") return perAngleGroups();
   const angleSet = new Set(angles);
   const rawGroups = Array.isArray(fanout.groups) ? fanout.groups : [];
-  const configuredGroups = [];
-  const seenGroupNames = new Set();
+  const configuredGroups: { name: string; angles: string[] }[] = [];
+  const seenGroupNames = new Set<string>();
   for (const group of rawGroups) {
     if (!group || typeof group !== "object" || Array.isArray(group)) continue;
     const name = typeof group.name === "string" ? group.name.trim() : "";
     if (name.length === 0 || seenGroupNames.has(name)) continue;
     const groupAngles = Array.isArray(group.angles)
-      ? [...new Set(group.angles.filter((a) => typeof a === "string" && a.trim().length > 0).map((a) => a.trim()))]
+      ? [...new Set<string>(group.angles.filter((a: unknown) => typeof a === "string" && a.trim().length > 0).map((a: string) => a.trim()))]
       : [];
     if (groupAngles.length === 0) continue;
     seenGroupNames.add(name);
     configuredGroups.push({ name, angles: groupAngles });
   }
-  const grouped = new Set();
-  const result = [];
+  const grouped = new Set<string>();
+  const result: { name: string; angles: string[] }[] = [];
   for (const group of configuredGroups) {
     const members = group.angles.filter((a) => angleSet.has(a) && !grouped.has(a));
     if (members.length === 0) continue;
@@ -3156,11 +3171,11 @@ export function resolveFanoutGroups(config, gate, resolvedAngles, { fullLabel = 
  * collision); a multi-angle chunk is `group:<a>+<b>+<c>` from its ordered
  * members (with a `#N` suffix on collision). Names key reviewer-sentinel scopes
  * and provenance, so they must be unique. Pure.
- * @param {string[]} chunk — non-empty, deterministically ordered
- * @param {Set<string>} usedNames — already-emitted unit names (mutated by caller)
- * @returns {string}
+ *
+ * `chunk` is non-empty and deterministically ordered; `usedNames` holds the
+ * already-emitted unit names (mutated by the caller).
  */
-function stableAutoChunkUnitName(chunk, usedNames) {
+function stableAutoChunkUnitName(chunk: string[], usedNames: Set<string>): string {
   if (chunk.length === 1) {
     const name = chunk[0];
     return usedNames.has(name) ? `angle:${name}` : name;
@@ -3177,11 +3192,8 @@ function stableAutoChunkUnitName(chunk, usedNames) {
  * deduplicated. Returns null when the gate has no configured `angles` at all
  * (caller falls back to skill defaults); an explicitly-empty `angles: []`
  * returns `[]`.
- * @param {DevLoopConfig} config
- * @param {"draft"|"preApproval"} gate
- * @returns {string[]|null}
  */
-export function resolveGateAngles(config, gate) {
+export function resolveGateAngles(config: ConfigInput, gate: string): string[] | null {
   const gateConfig = resolveGateConfig(config, gate);
   if (gateConfig.angles === null && gateConfig.mandatoryAngles.length === 0) return null;
   // gateConfig.angles is already exclude-filtered; the excludeAngles filter
@@ -3198,10 +3210,8 @@ export function resolveGateAngles(config, gate) {
  * registry's angle names and every angle configured across this config's own
  * gates. The persona registry alone omits pool angles with no dedicated
  * persona (e.g. ci-guard, link-check).
- * @param {DevLoopConfig} config
- * @returns {string[]}
  */
-export function resolveAnglePool(config) {
+export function resolveAnglePool(config: ConfigInput): string[] {
   const explicit = config?.gates?.anglePool;
   if (Array.isArray(explicit) && explicit.length > 0) {
     return [...new Set(explicit.map(a => (typeof a === "string" ? a.trim() : "")).filter(a => a.length > 0))];
@@ -3226,11 +3236,8 @@ export function resolveAnglePool(config) {
  * `threat-model` exception, which is always added to the `pool` of the draft
  * and preApproval gates, whether or not they list or exclude it);
  * a null pool skips the foreign check.
- * @param {DevLoopConfig} config
- * @param {"draft"|"preApproval"|"spike"} gate
- * @returns {{ mandatoryAngles: string[], pool: string[]|null }}
  */
-export function resolveGateAngleContract(config, gate) {
+export function resolveGateAngleContract(config: ConfigInput, gate: string): { mandatoryAngles: string[]; pool: string[] | null } {
   const gateConfig = resolveGateConfig(config, gate);
   const mandatoryAngles = gateConfig.mandatoryAngles.filter((a) => !gateConfig.excludeAngles.includes(a));
   let pool = resolveGateContractBasePool(config, gate);
@@ -3242,7 +3249,7 @@ export function resolveGateAngleContract(config, gate) {
 
 // The contract pool before the seam widening: the static angle set, widened to
 // the global catalog under additiveAngles, with excludeAngles a hard ceiling.
-function resolveGateContractBasePool(config, gate) {
+function resolveGateContractBasePool(config: ConfigInput, gate: string) {
   const gateConfig = resolveGateConfig(config, gate);
   const pool = resolveGateAngles(config, gate);
   if (!gateConfig.additiveAngles || pool === null) return pool;
@@ -3267,16 +3274,17 @@ const SEAM_GATES = new Set(["draft", "preApproval"]);
  * voids the WHOLE match (a typo'd tier angle is caught here, not by silently
  * dropping reviewers at gate time).
  *
- * @param {DevLoopConfig} config
- * @param {"draft"|"preApproval"|"spike"} gate
- * @param {object} facts
- * @param {string[]} [facts.changedFiles] — repo-relative changed file paths for this diff
- * @param {number} [facts.filesChanged] — count of changed files
- * @param {number} [facts.linesChanged] — count of changed lines (added + deleted)
- * @param {boolean} [facts.hasFullLabel] — `gate:full` label present on the PR
- * @returns {{ tier: string|null, angles: string[]|null, reason: string }}
+ * @param [facts.changedFiles] — repo-relative changed file paths for this diff
+ * @param [facts.filesChanged] — count of changed files
+ * @param [facts.linesChanged] — count of changed lines (added + deleted)
+ * @param [facts.hasFullLabel] — `gate:full` label present on the PR
  */
-export function resolveGateTier(config, gate, { changedFiles, filesChanged, linesChanged, hasFullLabel = false } = {}) {
+export function resolveGateTier(config: ConfigInput, gate: string, { changedFiles, filesChanged, linesChanged, hasFullLabel = false }: {
+  changedFiles?: string[] | null;
+  filesChanged?: number;
+  linesChanged?: number;
+  hasFullLabel?: boolean;
+} = {}): { tier: string | null; angles: string[] | null; reason: string } {
   if (hasFullLabel) {
     return { tier: null, angles: null, reason: "gate_full_label" };
   }
@@ -3301,24 +3309,26 @@ export function resolveGateTier(config, gate, { changedFiles, filesChanged, line
   // Read from the raw block so a disabled light mode still keeps its riskPaths.
   const rawRiskPaths = config?.localImplementation?.lightMode?.riskPaths;
   const riskPaths = Array.isArray(rawRiskPaths)
-    ? rawRiskPaths.filter((p) => typeof p === "string" && p.trim().length > 0)
+    ? rawRiskPaths.filter((p: unknown) => typeof p === "string" && p.trim().length > 0)
     : [];
   // Fail closed like isScopeCountExcluded: git emits "/" separators, so a backslash,
   // a leading "/" or a "."/".." segment is never inside a disposable glob.
-  const insidePathGlobs = (file, globs) => {
+  const insidePathGlobs = (file: unknown, globs: string[]) => {
     const p = String(file);
     if (p.includes("\\") || p.startsWith("/") || p.split("/").some((s) => s === "." || s === "..")) return false;
     return globs.some((g) => matchesGlob(p, g));
   };
   const matched = tiers.find((t) => {
-    const match = t.match ?? {};
-    if (Array.isArray(match.kinds) && !kinds.every((k) => match.kinds.includes(k))) return false;
+    const match: NonNullable<typeof t.match> | Record<string, never> = t.match ?? {};
+    // cast: `includes` only compares
+    if (Array.isArray(match.kinds) && !kinds.every((k) => (match.kinds as string[]).includes(k))) return false;
     if (Array.isArray(match.paths)) {
-      if (!changedFiles.every((f) => insidePathGlobs(f, match.paths))) return false;
+      // `!` here and below: the scope check above refused a missing list or count
+      if (!changedFiles.every((f) => insidePathGlobs(f, match.paths!))) return false;
       if (touchesRiskPath(changedFiles, riskPaths)) return false;
     }
-    if (typeof match.maxFiles === "number" && filesChanged > match.maxFiles) return false;
-    if (typeof match.maxLines === "number" && linesChanged > match.maxLines) return false;
+    if (typeof match.maxFiles === "number" && filesChanged! > match.maxFiles) return false;
+    if (typeof match.maxLines === "number" && linesChanged! > match.maxLines) return false;
     return true;
   });
   if (!matched) {
@@ -3351,22 +3361,12 @@ export function resolveGateTier(config, gate, { changedFiles, filesChanged, line
  * label and disabled light mode continue to govern dispatch mode
  * independently; `light_mode_disabled` is not a floor.
  *
- * @param {DevLoopConfig} config
- * @param {"draft"|"preApproval"} gate
- * @param {object} facts
- * @param {{ filesChanged?: number, linesChanged?: number }} [facts.scope]
- *   Used only to detect an unclassifiable file, which needs finite counts. The
- *   light-mode cap reads `sizeOutcome.wholeLogicLoc` and `changedFiles`.
- * @param {string[]} [facts.changedFiles]
- * @param {{ outcome?: "pass"|"escalate"|"block", wholeLogicLoc?: number, tierLogicLoc?: { t1?: number } }|null} [facts.sizeOutcome]
- * @param {boolean} [facts.hasFullLabel]
- * @param {string[]} [facts.inlineFindingSeverities]
- * @param {string[]} [facts.versionOnlyManifests] reaches the dispatch floor only
- * @param {boolean} [facts.hasLightTrack] a verified light-track grant; see {@link resolveGateDispatchMode}
- * @param {string|null} [facts.lightTrackSource] the grant's target, echoed as `source` on an `operator_light_track` plan
- * @returns {{ mode: "inline"|"full_fanout", reason: string, source?: string, floors: { sizeCap: boolean, riskPath: boolean, sizeOutcome: boolean, ambiguity: boolean, unclassifiable: boolean } }}
+ * `scope` serves only to detect an unclassifiable file, which needs finite
+ * counts. The light-mode cap reads `sizeOutcome.wholeLogicLoc` and `changedFiles`.
+ * `versionOnlyManifests` reaches the dispatch floor only. The other facts are
+ * those of {@link resolveGateDispatchMode}.
  */
-export function resolveReviewProportionality(config, gate, {
+export function resolveReviewProportionality(config: ConfigInput, gate: string, {
   scope,
   changedFiles,
   sizeOutcome,
@@ -3375,7 +3375,7 @@ export function resolveReviewProportionality(config, gate, {
   versionOnlyManifests,
   hasLightTrack = false,
   lightTrackSource = null,
-} = {}) {
+}: DispatchFacts & { scope?: { filesChanged?: number; linesChanged?: number } } = {}) {
   const dispatch = resolveGateDispatchMode(config, gate, { changedFiles, sizeOutcome, hasFullLabel, inlineFindingSeverities, versionOnlyManifests, hasLightTrack, lightTrackSource });
   const tier = resolveGateTier(config, gate, {
     changedFiles,
@@ -3432,25 +3432,15 @@ export function resolveReviewProportionality(config, gate, {
  * uncertainty never widens it to the full untriered pool. Omitted (default), this resolves
  * exactly as before — a caller that does not have size-budget evidence to hand
  * is unaffected.
- *
- * @param {import("./types.js").DevLoopConfig} config
- * @param {"draft"|"preApproval"} gate
- * @param {object} [options]
- * @param {{ nameStatusOutput: string, diffOutput?: string }} [options.diff]
- * @param {boolean} [options.hasFullLabel] — `gate:full` label present on the PR (bypasses tier resolution)
- * @param {boolean} [options.checkFloors] — opt into the GATE-EXEC-PROPORTIONALITY floor check above
- * @param {{ outcome?: "pass"|"escalate"|"block", wholeLogicLoc?: number, tierLogicLoc?: { t1?: number } }|null} [options.sizeOutcome] — only consulted when `checkFloors` is true
- * @param {boolean} [options.seamFirstRound] — true in a draft_gate round, or in a pre_approval_gate round at a head where no draft_gate round ran threat-model (caller-derived; defaults to true only for `draft`); only then does a SECURITY_SENSITIVE_SEAM diff force threat-model past `enabled: false`, so a pre_approval_gate round after a draft round at the same head does not re-run it
- * @param {string[]} [options.explicitAngles] — caller-supplied verbatim override (e.g. CLI `--angles`); wins over tier/dynamic resolution but NEVER over a fired floor above (a fired floor refuses the override and continues to tier/dynamic best-effort selection); a SECURITY_SENSITIVE_SEAM diff still adds threat-model to the explicit set (when seamFirstRound)
- * @returns {{ recommendedAngles: string[] | null, skippedAngles: string[], reasons: Record<string,string>, dynamicAnglesActive: boolean, addedAngles: string[], addedReasons: Record<string,string> }}
  */
-export async function resolveGateAnglesDynamic(config, gate, options = {}) {
+export async function resolveGateAnglesDynamic(config: ConfigInput, gate: string, options: DynamicOptions = {}): Promise<AngleSelection> {
   const result = selectGateAnglesDynamic(config, gate, options);
   if (!Array.isArray(result.recommendedAngles)) return result;
   // Config-disabled angles never reach the pool, so record each as a dropped
   // entry; no angle drop is silent.
   const missing = resolveGateConfig(config, gate).excludeAngles
-    .filter((a) => !result.recommendedAngles.includes(a) && !result.skippedAngles.includes(a));
+    // `!`: the `isArray` check above holds; a callback loses the narrowing
+    .filter((a) => !result.recommendedAngles!.includes(a) && !result.skippedAngles.includes(a));
   if (missing.length === 0) return result;
   return {
     ...result,
@@ -3462,8 +3452,9 @@ export async function resolveGateAnglesDynamic(config, gate, options = {}) {
 // Security-seam override shared by the explicit, tier and static paths: on a
 // seam diff, threat-model is added past `enabled: false` and recorded as an
 // added angle so the override is never silent.
-function applySeamOverride(config, gate, diff, result, seamFirstRound) {
-  const { recommendedAngles, skippedAngles, reasons } = result;
+function applySeamOverride(config: ConfigInput, gate: string, diff: DynamicOptions["diff"], result: AngleSelection, seamFirstRound: boolean): AngleSelection {
+  // cast: each caller passes a list, not the `null` of a gate without angles
+  const { recommendedAngles, skippedAngles, reasons } = result as AngleSelection & { recommendedAngles: string[] };
   if (!diff || !seamFirstRound || !SEAM_GATES.has(gate) || recommendedAngles.includes(SECURITY_SEAM_ANGLE)) return result;
   const seamCategories = analyzeDiff({
     nameStatusOutput: diff.nameStatusOutput,
@@ -3482,7 +3473,7 @@ function applySeamOverride(config, gate, diff, result, seamFirstRound) {
   };
 }
 
-function selectGateAnglesDynamic(config, gate, { diff, hasFullLabel = false, checkFloors = false, sizeOutcome, explicitAngles, seamFirstRound = gate === "draft" } = {}) {
+function selectGateAnglesDynamic(config: ConfigInput, gate: string, { diff, hasFullLabel = false, checkFloors = false, sizeOutcome, explicitAngles, seamFirstRound = gate === "draft" }: DynamicOptions = {}): AngleSelection {
   // Tier scope facts: changedFiles/filesChanged from T0, linesChanged from T1's
   // real added+deleted count (analyzeDiff's inferred-category path reports a
   // fake 0 for an unambiguous docs-only diff — see analyzeT1/analyzeDiff).
@@ -3490,17 +3481,17 @@ function selectGateAnglesDynamic(config, gate, { diff, hasFullLabel = false, che
   let filesChanged;
   let linesChanged;
   let prosePresent = false;
-  let rules;
+  let rules: ClassifyRules | null | undefined;
   if (diff) {
     rules = resolveClassifyRules(config);
     const t0 = analyzeT0(diff.nameStatusOutput, rules);
     // AC5: a rename row feeds BOTH endpoints, matching the `--no-renames` readers
     // in resolve-gate-dispatch and detect-change-scope (analyzeT0 keeps only the destination).
     const renameSources = diff.nameStatusOutput.split("\n")
-      .map((line) => line.split("\t"))
-      .filter((parts) => parts.length >= 3 && parts[0].startsWith("R"))
-      .map((parts) => decodeGitDiffPathToken(parts[1]))
-      .filter((p) => p && !t0.files.includes(p));
+      .map((line: string) => line.split("\t"))
+      .filter((parts: string[]) => parts.length >= 3 && parts[0].startsWith("R"))
+      .map((parts: string[]) => decodeGitDiffPathToken(parts[1]))
+      .filter((p: string) => p && !t0.files.includes(p));
     changedFiles = [...t0.files, ...renameSources];
     filesChanged = changedFiles.length;
     prosePresent = t0.prosePresent; // gate deslop on the prose surface
@@ -3520,7 +3511,7 @@ function selectGateAnglesDynamic(config, gate, { diff, hasFullLabel = false, che
   const floorFired = plan !== null && (
     plan.floors.riskPath || plan.floors.sizeOutcome || plan.floors.ambiguity || plan.floors.unclassifiable
   );
-  const staticResult = (recommendedAngles) => ({
+  const staticResult = (recommendedAngles: string[] | null): AngleSelection => ({
     recommendedAngles,
     skippedAngles: [],
     reasons: {},
@@ -3542,7 +3533,7 @@ function selectGateAnglesDynamic(config, gate, { diff, hasFullLabel = false, che
   const tierResult = resolveGateTier(config, gate, { changedFiles, filesChanged, linesChanged, hasFullLabel });
   if (tierResult.tier) {
     const configuredAngles = resolveGateAngles(config, gate) ?? [];
-    let recommendedAngles = tierResult.angles;
+    let recommendedAngles = tierResult.angles!; // `!`: a tier match holds its angles
     // deslop is a prose-only angle. A docs-kind tier keeps it for prose
     // diffs, but that kind also matches exempt normative contracts
     // (skills/docs/**), so strip deslop when the diff touches no prose surface.
@@ -3657,12 +3648,11 @@ function selectGateAnglesDynamic(config, gate, { diff, hasFullLabel = false, che
 }
 
 /**
- * Resolve one workflow config value, or its built-in default.
- * @param {DevLoopConfig} config
- * @param {"asyncStartMode"|"requireRetrospective"|"requireDraftFirst"|"devModeDefault"} key
- * @returns {string|boolean}
+ * Resolve one workflow config value, or its built-in default. `key` is
+ * "asyncStartMode", "requireRetrospective", "requireDraftFirst", "devModeDefault"
+ * or "stallDetection".
  */
-export function resolveWorkflowConfig(config, key) {
+export function resolveWorkflowConfig(config: ConfigInput, key: string) {
   if (key === "asyncStartMode" || key === "requireRetrospective" || key === "requireDraftFirst" || key === "devModeDefault") {
     return config?.workflow?.[key] ?? DEFAULT_WORKFLOW_CONFIG[key];
   }
@@ -3680,11 +3670,17 @@ export function resolveWorkflowConfig(config, key) {
   throw new Error(`Unknown workflow config key: ${key}`);
 }
 
+interface GitOptions {
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  timeout?: number;
+}
+
 /** Missing refs are expected. A caller-imposed deadline stops the entire search. */
-function tryGit(args, { cwd, env, timeout }) {
+function tryGit(args: string[], { cwd, env, timeout }: GitOptions) {
   try {
     return execFileSync("git", args, { cwd, env: gitEnvNoDirOverrides(env), timeout, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-  } catch (error) {
+  } catch (error: any) {
     if (timeout && error.code === "ETIMEDOUT") throw error;
     return null;
   }
@@ -3700,10 +3696,8 @@ const AUTO_DETECT_BASE_BRANCH_FALLBACK = "main";
  * probe `main`/`master` as a remote-tracking or local ref, else fall back to
  * the literal "main". Every probe is best-effort; a missing/unreadable repo
  * degrades to the literal fallback rather than throwing.
- * @param {{ cwd: string, env?: NodeJS.ProcessEnv, timeout?: number }} options
- * @returns {string}
  */
-function autoDetectDefaultBranch(options) {
+function autoDetectDefaultBranch(options: GitOptions): string {
   const originHead = tryGit(["rev-parse", "--abbrev-ref", "origin/HEAD"], options);
   if (originHead && originHead.startsWith("origin/")) {
     return originHead.slice("origin/".length);
@@ -3723,11 +3717,9 @@ function autoDetectDefaultBranch(options) {
  * Throws on an explicit probe timeout. Callers own the `origin/` prefix (worktree creation prepends it;
  * gh/PR base passes the bare name through).
  *
- * @param {DevLoopConfig|null|undefined} config
- * @param {{ cwd?: string, env?: NodeJS.ProcessEnv, timeout?: number }} [options]
- * @returns {string} bare branch name
+ * @returns bare branch name
  */
-export function resolveBaseBranch(config, { cwd = process.cwd(), env, timeout } = {}) {
+export function resolveBaseBranch(config: ConfigInput, { cwd = process.cwd(), env, timeout }: GitOptions = {}) {
   const configured = config?.workflow?.baseBranch;
   if (typeof configured === "string" && configured.trim().length > 0) {
     // A prefix-only value (e.g. "origin/", "refs/heads/") normalizes to empty —
@@ -3745,7 +3737,7 @@ export function resolveBaseBranch(config, { cwd = process.cwd(), env, timeout } 
  * first — otherwise the worktree base double-prefixes to `origin/origin/main`.
  * A branch name that merely contains a slash (e.g. `spike/vite`) is left intact.
  */
-export function normalizeToBareBranch(value) {
+export function normalizeToBareBranch(value: string): string {
   return value
     .replace(/^refs\/remotes\/origin\//, "")
     .replace(/^refs\/heads\//, "")
@@ -3757,16 +3749,15 @@ export function normalizeToBareBranch(value) {
  * by each entry's `mode`), empty-array defaults when `worktree.entries` is
  * absent/empty. Paths are trimmed, repo-relative literals or globs expanded
  * against the main checkout at provision time (scripts/loop/provision-worktree.mjs).
- * @param {DevLoopConfig} config
- * @returns {{ copyOnInit: string[], linkOnInit: string[] }}
  */
-export function resolveWorktreeConfig(config) {
-  const entries = Array.isArray(config?.worktree?.entries) ? config.worktree.entries : [];
-  const pathsForMode = (mode) =>
+export function resolveWorktreeConfig(config: ConfigInput): { copyOnInit: string[]; linkOnInit: string[] } {
+  // `!`: the `isArray` test saw the list
+  const entries = Array.isArray(config?.worktree?.entries) ? config!.worktree!.entries : [];
+  const pathsForMode = (mode: string) =>
     entries
-      .filter((e) => e && typeof e === "object" && e.mode === mode)
-      .map((e) => (typeof e.path === "string" ? e.path.trim() : ""))
-      .filter((p) => p.length > 0);
+      .filter((e: any) => e && typeof e === "object" && e.mode === mode)
+      .map((e: any) => (typeof e.path === "string" ? e.path.trim() : ""))
+      .filter((p: string) => p.length > 0);
   return { copyOnInit: pathsForMode("copy"), linkOnInit: pathsForMode("link") };
 }
 
@@ -3786,14 +3777,8 @@ export const DEFAULT_DESTRUCTIVE_MIGRATION_PATTERN =
  * `uiReview.run.command` is declared — a stated stop reason (no app is ever
  * guessed). Numeric probe bounds fall back to defaults defensively for
  * programmatically-built config objects that bypass schema defaulting.
- *
- * @param {DevLoopConfig} config
- * @returns {null | { command: string, readyUrl: string, readyTimeoutMs: number,
- *   readyIntervalMs: number, cwd: string|null,
- *   migrate: null | { statusCommand: string, applyCommand: string, destructivePattern: string },
- *   rowTeardown: null | { deleteCommand: string } | { withWorktree: true } }}
  */
-export function resolveUiReviewRunRecipe(config) {
+export function resolveUiReviewRunRecipe(config: ConfigInput) {
   const run = config?.uiReview?.run;
   if (!run || typeof run.command !== "string" || run.command.trim().length === 0) return null;
   if (typeof run.readyUrl !== "string" || run.readyUrl.trim().length === 0) return null;
@@ -3808,7 +3793,7 @@ export function resolveUiReviewRunRecipe(config) {
     run.rowTeardown && typeof run.rowTeardown.deleteCommand === "string" && run.rowTeardown.deleteCommand.trim().length > 0
       ? { deleteCommand: run.rowTeardown.deleteCommand.trim() }
       // deleteCommand wins on an invalid both-keys config, so rows are never claimed removed.
-      : run.rowTeardown?.withWorktree === true ? { withWorktree: true } : null;
+      : run.rowTeardown?.withWorktree === true ? { withWorktree: true as const } : null;
   return {
     command: run.command.trim(),
     readyUrl: run.readyUrl.trim(),
@@ -3823,22 +3808,18 @@ export function resolveUiReviewRunRecipe(config) {
 /**
  * Resolve the `extraTools` entries configured for a role; `[]` when none.
  * Single source for every consumer (launcher, headless entry).
- * @param {DevLoopConfig} config
- * @param {string} role
- * @returns {string[]}
  */
-export function resolveRoleExtraTools(config, role) {
-  const entries = config?.extraTools?.[role];
+export function resolveRoleExtraTools(config: ConfigInput, role: string): string[] {
+  // cast: another role reads no entry
+  const entries = config?.extraTools?.[role as keyof NonNullable<DevLoopConfig["extraTools"]>];
   return Array.isArray(entries) ? [...entries] : [];
 }
 
 /**
  * Resolve the `extraToolsGuidance` map (entry → guidance text); `{}` when none.
  * Single source for every consumer.
- * @param {DevLoopConfig} config
- * @returns {Record<string, string>}
  */
-export function resolveExtraToolsGuidance(config) {
+export function resolveExtraToolsGuidance(config: ConfigInput): Record<string, string> {
   const guidance = config?.extraToolsGuidance;
   return guidance && typeof guidance === "object" ? { ...guidance } : {};
 }
@@ -3849,12 +3830,8 @@ export function resolveExtraToolsGuidance(config) {
  * VERBATIM (never rebuilt by concatenation) — the runner executes them exactly
  * as declared. Returns `[]` when `postMerge` is absent — a `.devloops` without
  * this family produces zero actions (and so zero hook commands).
- *
- * @param {DevLoopConfig} config
- * @returns {{ name: string, run: string, onlyIfChanged: string[]|null, verify: string|null,
- *   timeoutMs: number, verifyTimeoutMs: number, verifyIntervalMs: number }[]}
  */
-export function resolvePostMergeActions(config) {
+export function resolvePostMergeActions(config: ConfigInput) {
   const actions = config?.postMerge?.actions;
   if (!Array.isArray(actions)) return [];
   return actions
@@ -3863,7 +3840,7 @@ export function resolvePostMergeActions(config) {
       name: a.name.trim(),
       run: a.run.trim(),
       onlyIfChanged: Array.isArray(a.onlyIfChanged)
-        ? a.onlyIfChanged.filter((p) => typeof p === "string" && p.trim().length > 0).map((p) => p.trim())
+        ? a.onlyIfChanged.filter((p: unknown) => typeof p === "string" && p.trim().length > 0).map((p: string) => p.trim())
         : null,
       verify: trimmedOrNull(a.verify),
       timeoutMs: Number.isInteger(a.timeoutMs) ? a.timeoutMs : POST_MERGE_ACTION_DEFAULT_TIMEOUT_MS,
@@ -3888,18 +3865,14 @@ export const DEFAULT_SERVER_LOG_EXCEPTION_PATTERN =
  * `uiReview.login` is declared — a stated stop reason (it cannot authenticate,
  * so it drives nothing). The server-log exception pattern falls back to the
  * shipped heuristic default when a `serverLogPath` is set without one.
- *
- * @param {DevLoopConfig} config
- * @returns {null | { login: object, interstitials: object[], flows: object[],
- *   caps: object, serverLogPath: string|null, serverLogExceptionPattern: string }}
  */
-export function resolveUiReviewDriveRecipe(config) {
+export function resolveUiReviewDriveRecipe(config: ConfigInput) {
   const ui = config?.uiReview;
   const login = ui?.login;
   if (!login || typeof login.loginUrl !== "string" || login.loginUrl.trim().length === 0) return null;
   if (typeof login.submitSelector !== "string" || login.submitSelector.trim().length === 0) return null;
   if (typeof login.successSelector !== "string" || login.successSelector.trim().length === 0) return null;
-  const serverLogPath = trimmedOrNull(ui.serverLogPath);
+  const serverLogPath = trimmedOrNull(ui!.serverLogPath); // `!`: a `login` exists only inside `uiReview`
   return {
     login: {
       loginUrl: login.loginUrl.trim(),
@@ -3910,16 +3883,16 @@ export function resolveUiReviewDriveRecipe(config) {
       submitSelector: login.submitSelector.trim(),
       successSelector: login.successSelector.trim(),
     },
-    interstitials: Array.isArray(ui.interstitials)
-      ? ui.interstitials.map((i) => ({ selector: i.selector }))
+    interstitials: Array.isArray(ui!.interstitials)
+      ? ui!.interstitials.map((i) => ({ selector: i.selector }))
       : [],
-    flows: Array.isArray(ui.flows) ? ui.flows : [],
-    caps: ui.caps ?? {},
-    light: ui.light ?? null,
+    flows: Array.isArray(ui!.flows) ? ui!.flows : [],
+    caps: ui!.caps ?? {},
+    light: ui!.light ?? null,
     serverLogPath,
     serverLogExceptionPattern:
-      typeof ui.serverLogExceptionPattern === "string" && ui.serverLogExceptionPattern.trim().length > 0
-        ? ui.serverLogExceptionPattern.trim()
+      typeof ui!.serverLogExceptionPattern === "string" && ui!.serverLogExceptionPattern.trim().length > 0
+        ? ui!.serverLogExceptionPattern.trim()
         : DEFAULT_SERVER_LOG_EXCEPTION_PATTERN,
   };
 }
@@ -3929,13 +3902,11 @@ export function resolveUiReviewDriveRecipe(config) {
  * `{ enabled, candidatesFrom, assignees }`. Disabled with empty arrays when
  * `approval` is absent; when disabled (default) callers must not source or
  * assign anyone. Pairs with `autonomy.humanMergeOnly`.
- * @param {DevLoopConfig} config
- * @returns {{ enabled: boolean, candidatesFrom: ("codeowners"|"recent-committers")[], assignees: string[] }}
  */
-export function resolveHumanHandoffConfig(config) {
+export function resolveHumanHandoffConfig(config: ConfigInput) {
   const hh = config?.approval;
   const enabled = hh?.enabled === true;
-  const list = (v) =>
+  const list = (v: unknown): string[] =>
     Array.isArray(v)
       ? v.map((s) => (typeof s === "string" ? s.trim() : "")).filter((s) => s.length > 0)
       : [];
@@ -3959,11 +3930,8 @@ export function resolveHumanHandoffConfig(config) {
  * Resolve the tracker provider registry key. Defaults to
  * `"github"` — the only built-in provider in v1 — when unset. Callers pass
  * this to `resolveTrackerAdapter` (`@dev-loops/core/tracker`).
- *
- * @param {DevLoopConfig} config
- * @returns {string}
  */
-export function resolveTrackerProvider(config) {
+export function resolveTrackerProvider(config: ConfigInput): string {
   const raw = config?.tracker?.provider;
   return typeof raw === "string" && raw.trim().length > 0 ? raw.trim() : "github";
 }
@@ -3971,11 +3939,8 @@ export function resolveTrackerProvider(config) {
 /**
  * Resolve the effective tracker board identifier. `tracker.board` is the
  * canonical (and only) board config key.
- *
- * @param {DevLoopConfig} config
- * @returns {{ number?: number, title?: string } | null}
  */
-export function resolveTrackerBoard(config) {
-  if (isPlainObject(config?.tracker?.board)) return config.tracker.board;
+export function resolveTrackerBoard(config: ConfigInput): { number?: number; title?: string } | null {
+  if (isPlainObject(config?.tracker?.board)) return config!.tracker!.board!; // `!`: the check saw this object
   return null;
 }

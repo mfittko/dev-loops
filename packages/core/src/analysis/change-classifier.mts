@@ -9,7 +9,6 @@
 // Change categories
 // ---------------------------------------------------------------------------
 
-/** @enum {string} */
 export const ChangeCategory = Object.freeze({
   RENAME_ONLY: "RENAME_ONLY",
   DOCS_ONLY: "DOCS_ONLY",
@@ -37,10 +36,8 @@ export const ChangeCategory = Object.freeze({
  *
  * Categories not listed default to an empty array (no angles relevant).
  * When multiple categories match, the union of angles is taken.
- *
- * @type {Record<string, string[]>}
  */
-export const CATEGORY_ANGLE_MAP = {
+export const CATEGORY_ANGLE_MAP: Record<string, string[]> = {
   [ChangeCategory.RENAME_ONLY]: [
     "scope", "correctness", "contract-surface", "docs", "link-check",
   ],
@@ -83,25 +80,28 @@ export const CATEGORY_ANGLE_MAP = {
 
 /**
  * Angles that are never skipped, regardless of diff analysis.
- *
- * @type {Set<string>}
  */
-export const ALWAYS_INCLUDE = new Set(["gate-evidence", "renderer-security", "pr-description"]);
+export const ALWAYS_INCLUDE: Set<string> = new Set(["gate-evidence", "renderer-security", "pr-description"]);
 
 // ---------------------------------------------------------------------------
 // Resolution
 // ---------------------------------------------------------------------------
 
-/**
- * @typedef {object} DynamicAngleResult
- * @property {string[]} recommendedAngles — angles to run, limited to the
- *   configured pool (subtractive result); in additive mode the caller
- *   merges addedAngles on top to form the full effective run set
- * @property {string[]} skippedAngles — angles skipped with reasons
- * @property {Record<string, string>} reasons — why each angle was skipped
- * @property {string[]} addedAngles — catalog angles added (additive mode only, see #1048)
- * @property {Record<string, string>} addedReasons — why each added angle was added
- */
+interface DynamicAngleResult {
+  /**
+   * Angles to run, limited to the configured pool (subtractive result); in additive mode the
+   * caller merges addedAngles on top to form the full effective run set.
+   */
+  recommendedAngles: string[];
+  /** Angles skipped with reasons. */
+  skippedAngles: string[];
+  /** Why each angle was skipped. */
+  reasons: Record<string, string>;
+  /** Catalog angles added from `anglePool`; empty unless additive mode is on. */
+  addedAngles: string[];
+  /** Why each added angle was added. */
+  addedReasons: Record<string, string>;
+}
 
 /**
  * Resolve which gate angles to run based on detected change categories.
@@ -128,19 +128,17 @@ export const ALWAYS_INCLUDE = new Set(["gate-evidence", "renderer-security", "pr
  * declaration; it never drops any angle the catalog map or ALWAYS_INCLUDE
  * would otherwise recommend.
  *
- * @param {object} options
- * @param {string[]} options.configuredAngles — all angles configured for this gate
- * @param {string[]} options.changeCategories — from diff analysis
- * @param {boolean} [options.ambiguous] — from diff analysis
- * @param {string[]} [options.anglePool] — catalog of angles eligible for additive
+ * @param options.configuredAngles — all angles configured for this gate
+ * @param options.changeCategories — from diff analysis
+ * @param [options.ambiguous] — from diff analysis
+ * @param [options.anglePool] — catalog of angles eligible for additive
  *   selection (caller pre-filters this against excludeAngles); when undefined,
  *   additive selection is disabled
- * @param {Record<string, {categories?: string[], kinds?: string[]}>} [options.angleDeclarations]
+ * @param [options.angleDeclarations]
  *   — per-angle category/file-kind bindings for any configured angle the
  *   category map did not already recommend for this diff; a match recommends the angle deterministically
- * @param {string[]} [options.fileKinds] — file kinds present in the diff
+ * @param [options.fileKinds] — file kinds present in the diff
  *   (classifyFile output), used to honor an angle's `kinds` declaration
- * @returns {DynamicAngleResult}
  */
 export function resolveDynamicAngles({
   configuredAngles,
@@ -149,10 +147,17 @@ export function resolveDynamicAngles({
   anglePool,
   angleDeclarations = {},
   fileKinds = [],
-}) {
+}: {
+  configuredAngles: string[];
+  changeCategories: string[];
+  ambiguous?: boolean;
+  anglePool?: string[];
+  angleDeclarations?: Record<string, { categories?: string[]; kinds?: string[] }>;
+  fileKinds?: string[];
+}): DynamicAngleResult {
   // Build recommended set from category union, tracking the first trigger per angle
-  const recommended = new Set();
-  const triggers = new Map();
+  const recommended = new Set<string>();
+  const triggers = new Map<string, string>();
   for (const cat of changeCategories) {
     const angles = CATEGORY_ANGLE_MAP[cat] ?? [];
     for (const angle of angles) {
@@ -197,7 +202,7 @@ export function resolveDynamicAngles({
   const skippedAngles = configuredAngles.filter((a) => !recommended.has(a));
 
   // Build reasons
-  const reasons = {};
+  const reasons: Record<string, string> = {};
   for (const angle of skippedAngles) {
     reasons[angle] = changeCategories.length === 0
       ? "Skipped: no change category could be established (uncertain classification)"
@@ -212,7 +217,7 @@ export function resolveDynamicAngles({
   const addedAngles = anglePoolSet
     ? [...recommended].filter((a) => anglePoolSet.has(a) && !configuredSet.has(a))
     : [];
-  const addedReasons = {};
+  const addedReasons: Record<string, string> = {};
   for (const angle of addedAngles) {
     const trigger = triggers.get(angle);
     addedReasons[angle] = trigger === "always-include"

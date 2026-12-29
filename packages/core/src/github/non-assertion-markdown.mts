@@ -18,7 +18,7 @@
  * only ever refuses more (fail-closed): it can never expose a quoted phrase as a
  * genuine one.
  */
-export function stripNonAssertionMarkdown(body) {
+export function stripNonAssertionMarkdown(body: unknown) {
   let s = String(body ?? "");
   // Fenced code blocks first (paired ``` / ~~~), then any unterminated fence to
   // end-of-text — an unterminated fence still means "everything after is code".
