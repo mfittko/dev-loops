@@ -365,7 +365,7 @@ stateDiagram-v2
 
 Type: `sequenceDiagram`
 
-The routes the local viewer server answers. `/healthz` answers from memory and never calls `gh`; the managed launcher polls it. The page and the JSON and fragment routes take the target from their own `?repo=&pr=` query. The envelope routes run the startup resolver with `--no-reconcile`, so the viewer stays read-only. Any other path gets 404, and a non-GET method gets 405. The viewer binds to `127.0.0.1` by default, refuses a non-loopback `--host` unless `--allow-non-localhost` is set, and rejects a `--pr` flag. Derived from `scripts/loop/inspect-run-viewer/server.mjs`, `scripts/loop/inspect-run-viewer/cli.mjs` and `scripts/loop/inspect-run-viewer/constants.mjs`. The repo and PR values are synthetic.
+The routes the local viewer server answers. `/healthz` answers from memory and never calls `gh`; the managed launcher polls it. The page and the JSON and fragment routes take the target from their own `?repo=&pr=` query. The envelope routes run the startup resolver with `--no-reconcile`, so the viewer stays read-only. Any other path gets 404, and a non-GET method gets 405. The viewer binds to `127.0.0.1` by default, refuses a non-loopback `--host` unless `--allow-non-localhost` is set, and rejects a `--pr` flag. Derived from `scripts/loop/inspect-run-viewer/server.mjs`, `scripts/loop/inspect-run-viewer/cli.mjs`, `scripts/loop/inspect-run-viewer/constants.mjs` and `scripts/loop/inspect-run-viewer/snapshot-loader.mjs`. The repo and PR values are synthetic.
 
 ```mermaid
 sequenceDiagram
