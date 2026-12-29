@@ -6,7 +6,7 @@ import path from "node:path";
 import { test } from "bun:test";
 
 import { runCli } from "../../scripts/security/scan-staged-diff.mts";
-import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mjs";
+import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mts";
 import { runNode } from "../_helpers.mjs";
 
 const scriptPath = path.resolve("scripts/security/scan-staged-diff.mts");

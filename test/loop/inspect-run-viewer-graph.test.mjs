@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'bun:test';
-import { buildInspectionGraph } from '../../scripts/loop/inspect-run-viewer/graph.mjs';
+import { buildInspectionGraph } from '../../scripts/loop/inspect-run-viewer/graph.mts';
 import { STATE as COPILOT_STATE, TRANSITIONS as COPILOT_TRANSITIONS } from '@dev-loops/core/loop/copilot-loop-state';
 import { OUTER_STATE, OUTER_TRANSITIONS, OUTER_TERMINAL_STATES, OUTER_GRAPH } from '@dev-loops/core/loop/conductor-routing';
 import { REVIEWER_STATE, REVIEWER_TRANSITIONS } from '@dev-loops/core/loop/reviewer-loop-state';

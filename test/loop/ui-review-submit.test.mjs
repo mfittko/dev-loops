@@ -7,13 +7,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { runNode } from "../_helpers.mjs";
-import { composeBody, previewHash, renderError, runCli } from "../../scripts/loop/ui-review-submit.mjs";
+import { composeBody, previewHash, renderError, runCli } from "../../scripts/loop/ui-review-submit.mts";
 
 const HEAD = "a".repeat(40);
 const REPO = "o/r";
 const REVIEW_BODY = "Original report body";
 const REVIEW_URL = "https://github.com/o/r/pull/7#pullrequestreview-99";
-const SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../scripts/loop/ui-review-submit.mjs");
+const SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../scripts/loop/ui-review-submit.mts");
 
 const dir = mkdtempSync(path.join(tmpdir(), "ui-review-submit-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));

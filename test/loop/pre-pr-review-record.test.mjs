@@ -4,9 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { validatePrePrReview, writePrePrReviewRecord } from "../../scripts/loop/_pre-pr-review-record.mjs";
-import { runCli } from "../../scripts/loop/record-pre-pr-review.mjs";
-import { main as createPr } from "../../scripts/github/create-pr.mjs";
+import { validatePrePrReview, writePrePrReviewRecord } from "../../scripts/loop/_pre-pr-review-record.mts";
+import { runCli } from "../../scripts/loop/record-pre-pr-review.mts";
+import { main as createPr } from "../../scripts/github/create-pr.mts";
 import { compileClassifyRules } from "@dev-loops/core/analysis/diff-analyzer";
 import { runGitFixture, runNode } from "../_helpers.mjs";
 
@@ -260,7 +260,7 @@ test("local and origin head: same commit passes, only origin passes, a divergenc
 
 test("the pr create refusal envelope on stderr carries the typed code", withRepo(async (dir) => {
   git(dir, "branch", "feature");
-  const result = await runNode(path.resolve("scripts/github/create-pr.mjs"), ["--repo", "owner/repo", "--base", "main", "--head", "feature", "--title", "t", "--body", "b"], { cwd: dir });
+  const result = await runNode(path.resolve("scripts/github/create-pr.mts"), ["--repo", "owner/repo", "--base", "main", "--head", "feature", "--title", "t", "--body", "b"], { cwd: dir });
   assert.equal(JSON.parse(result.stderr.trim().split("\n").pop()).code, "pre_pr_review_missing");
 }));
 

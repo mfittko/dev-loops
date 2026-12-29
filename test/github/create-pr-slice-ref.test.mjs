@@ -4,7 +4,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { resolveLinkedPrGuard } from "../../scripts/github/create-pr.mjs";
+import { resolveLinkedPrGuard } from "../../scripts/github/create-pr.mts";
 import { runNodeWithPrePrRecord, writeGhStub } from "../_helpers.mjs";
 
 const payload = JSON.stringify({
@@ -41,7 +41,7 @@ test("a Refs slice line naming the issue skips the sibling-PR check", async () =
 });
 
 const cliArgs = ["--repo", "owner/repo", "--assignee", "@me", "--base", "main", "--head", "feature", "--title", "Add feature"];
-const run = (extra, options) => runNodeWithPrePrRecord(path.resolve("scripts/github/create-pr.mjs"), [...cliArgs, ...extra], options);
+const run = (extra, options) => runNodeWithPrePrRecord(path.resolve("scripts/github/create-pr.mts"), [...cliArgs, ...extra], options);
 
 async function withStub(fn) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "create-pr-issue-refs-"));

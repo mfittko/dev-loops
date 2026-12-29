@@ -7,10 +7,10 @@ import { test } from "bun:test";
 import { runNodeWithPrePrRecord, writeGhStub as writeGhStubHelper, initSizeBudgetFixtureRepo as initBareFixtureRepo, repeatedLinesContent, runGitFixture } from "../_helpers.mjs";
 
 import { detectClosingKeyword, extractClosingIssueNumber } from "@dev-loops/core/github/closing-ref-guard";
-import { buildCreatePrArgs, main as createPrMain, resolveBaseDefault } from "../../scripts/github/create-pr.mjs";
-import { hasSpikePrMarker } from "../../scripts/github/_spike-pr-marker.mjs";
+import { buildCreatePrArgs, main as createPrMain, resolveBaseDefault } from "../../scripts/github/create-pr.mts";
+import { hasSpikePrMarker } from "../../scripts/github/_spike-pr-marker.mts";
 import { renderPrChecklistSections } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { writePrePrReviewRecord } from "../../scripts/loop/_pre-pr-review-record.mjs";
+import { writePrePrReviewRecord } from "../../scripts/loop/_pre-pr-review-record.mts";
 
 // Fixtures opt in to the changelog rule (`changelog.required: true`); the default-off cases use `initBareFixtureRepo`.
 const CHANGELOG_OPT_IN = "changelog:\n  required: true\n";
@@ -33,7 +33,7 @@ async function createWithWarnings(argv, runtime) {
   process.stderr.write = (chunk) => { stderr += chunk; return true; };
   try { return { code: await createPrMain(argv, runtime), stderr }; } finally { process.stderr.write = write; }
 }
-const scriptPath = path.resolve("scripts/github/create-pr.mjs");
+const scriptPath = path.resolve("scripts/github/create-pr.mts");
 const runNode = (args = [], options = {}) => runNodeWithPrePrRecord(scriptPath, args, options);
 
 test("create-pr without changelog.required creates the PR for a code diff and prints the skip notice", async () => {

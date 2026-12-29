@@ -3,8 +3,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 import * as playwright from "@playwright/test";
 
-import { openUsabilityTester } from "../../scripts/loop/usability-driver.mjs";
-import { launchWebkit } from "../../scripts/loop/ui-review-capture.mjs";
+import { openUsabilityTester } from "../../scripts/loop/usability-driver.mts";
+import { launchWebkit } from "../../scripts/loop/ui-review-capture.mts";
 import { startFixtureServer, stopFixtureServer } from "./harness/webkit-smoke-harness.mjs";
 
 const { test, expect } = playwright;

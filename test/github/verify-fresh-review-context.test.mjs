@@ -7,7 +7,7 @@ import path from "node:path";
 import { test } from "bun:test";
 import { renderRequiredReadLine } from "../../scripts/github/_gate-context-reader.mts";
 
-const scriptPath = path.resolve("scripts/github/verify-fresh-review-context.mjs");
+const scriptPath = path.resolve("scripts/github/verify-fresh-review-context.mts");
 
 function runScript(args = [], opts = {}) {
   return spawnSync("node", [scriptPath, ...args], {
@@ -945,7 +945,7 @@ test("verify-fresh-review-context --context-path verifies every hashed required 
       // The blocked result the refusal names: with no completed angles, every
       // assigned angle gets a blocked artifact.
       const findingsDir = path.join(tmpDir, "findings");
-      const blocked = spawnSync("node", [path.resolve("scripts/github/emit-reviewer-blocked.mjs"), "--head-sha", "b".repeat(40), "--angles", "coverage,correctness",
+      const blocked = spawnSync("node", [path.resolve("scripts/github/emit-reviewer-blocked.mts"), "--head-sha", "b".repeat(40), "--angles", "coverage,correctness",
         "--model-turns", "1", "--tool-calls", "1", "--findings-dir", findingsDir], { encoding: "utf8" });
       assert.equal(blocked.status, 0, blocked.stderr);
       for (const angle of ["coverage", "correctness"]) {

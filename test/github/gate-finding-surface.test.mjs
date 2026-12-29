@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 
-import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
+import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
 import { containsBareCopilotSummon } from "../../scripts/_core-helpers.mts";
 import { trustCommentFixtures, useGhBridge } from "../_helpers.mjs";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
@@ -41,10 +41,10 @@ import {
   resolveTrustedEvidencePredicate,
   unwrapReviewDetails,
   updateGateReview,
-} from "../../scripts/github/_gate-finding-surface.mjs";
-import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
-import { prBodyReopensIssue, rejectClosingRefRemoval, releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mjs";
-import { resolveLinkedIssuesFromPr } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
+} from "../../scripts/github/_gate-finding-surface.mts";
+import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mts";
+import { prBodyReopensIssue, rejectClosingRefRemoval, releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mts";
+import { resolveLinkedIssuesFromPr } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
 import { extractClosingIssueNumbers } from "@dev-loops/core/github/closing-ref-guard";
 import { validateTrackerBackedPrBodySpec } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
@@ -852,7 +852,7 @@ import {
   findJudgeDispositionForFingerprint,
   parseRenderedJudgeDisposition,
   renderFindingLine,
-} from "../../scripts/github/_gate-finding-surface.mjs";
+} from "../../scripts/github/_gate-finding-surface.mts";
 
 const GATE_LOGIN = "gate-bot";
 

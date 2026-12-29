@@ -7,8 +7,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 import { spawnCreatePr } from "../../packages/core/src/github/pr-writes.mts";
+import { resolveScriptPath } from "../../scripts/lib/command-routes.mts";
 
-const scriptPath = (name) => fileURLToPath(new URL(`../../scripts/loop/${name}.mjs`, import.meta.url));
+const scriptPath = (name) => resolveScriptPath(`scripts/loop/${name}.mjs`);
 const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, env: cleanEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 

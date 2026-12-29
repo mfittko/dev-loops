@@ -5,10 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { retireGateRound, parseRetireGateRoundArgs } from "../../scripts/github/retire-gate-round.mjs";
-import { buildGateEmitPlanPath, buildGateReviewsDir } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { verifyDispatchPromptLayoutForHead } from "../../scripts/github/verify-dispatch-prompt-layout.mjs";
-import { dispatchPromptLayoutRecordPath, recordDispatchPromptLayout } from "../../scripts/github/record-dispatch-prompt-layout.mjs";
+import { retireGateRound, parseRetireGateRoundArgs } from "../../scripts/github/retire-gate-round.mts";
+import { buildGateEmitPlanPath, buildGateReviewsDir } from "../../scripts/github/_gate-artifact-paths.mts";
+import { verifyDispatchPromptLayoutForHead } from "../../scripts/github/verify-dispatch-prompt-layout.mts";
+import { dispatchPromptLayoutRecordPath, recordDispatchPromptLayout } from "../../scripts/github/record-dispatch-prompt-layout.mts";
 import { bindCompactReference } from "../_helpers.mjs";
 
 const HEAD_A = "a1".repeat(20);
@@ -165,7 +165,7 @@ test("repeated retirements at the same head get distinct audited directories", a
 
 test("retired sentinels are invisible to the real verify-briefing-prefixes scan", async () => {
   const { spawnSync } = await import("node:child_process");
-  const verifierPath = path.resolve("scripts/github/verify-briefing-prefixes.mjs");
+  const verifierPath = path.resolve("scripts/github/verify-briefing-prefixes.mts");
   const base = await mkdtemp(path.join(os.tmpdir(), "retire-verifier-"));
   try {
     const tmpRoot = path.join(base, "tmp");
@@ -223,7 +223,7 @@ test("the retirement sequence is max-based: a deleted earlier round never causes
 
 test("CLI entry point: help, arg errors, success, and invalid --jq map to the documented exit codes", async () => {
   const { spawnSync } = await import("node:child_process");
-  const scriptPath = path.resolve("scripts/github/retire-gate-round.mjs");
+  const scriptPath = path.resolve("scripts/github/retire-gate-round.mts");
   const run = (args, cwd) => spawnSync((Bun.which("node") ?? "node"), [scriptPath, ...args], { cwd, encoding: "utf8" });
   await withTmpRoot(async (tmpRoot) => {
     const help = run(["--help"], tmpRoot);
@@ -518,7 +518,7 @@ for (const withSentinel of [false, true]) {
 
 test("CLI partial failure serializes both successful-move arrays and the durable partial audit", async () => {
   const { spawnSync } = await import("node:child_process");
-  const scriptPath = path.resolve("scripts/github/retire-gate-round.mjs");
+  const scriptPath = path.resolve("scripts/github/retire-gate-round.mts");
   await withTmpRoot(async (base) => {
     const tmpRoot = path.join(base, `round-${HEAD_A}`);
     await mkdir(tmpRoot);
@@ -702,7 +702,7 @@ test("a newer emission at the same head makes the older --round-id command refus
 
 test("CLI: a --round-id mismatch exits 1 with the refusal shape, and the help documents the flag", async () => {
   const { spawnSync } = await import("node:child_process");
-  const scriptPath = path.resolve("scripts/github/retire-gate-round.mjs");
+  const scriptPath = path.resolve("scripts/github/retire-gate-round.mts");
   const run = (args) => spawnSync((Bun.which("node") ?? "node"), [scriptPath, ...args], { encoding: "utf8" });
   await withTmpRoot(async (tmpRoot) => {
     await writeEmitPlanFile(tmpRoot, "r-new");

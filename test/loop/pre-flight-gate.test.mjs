@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, realpathSync, writeFileSync, rmSync, symlinkSyn
 import { tmpdir } from "node:os";
 import { test } from "bun:test";
 
-import { parsePreFlightGateCliArgs, runCli } from "../../scripts/loop/pre-flight-gate.mjs";
+import { parsePreFlightGateCliArgs, runCli } from "../../scripts/loop/pre-flight-gate.mts";
 
 const ENSURE_WORKTREE_LINE = "  node <dev-loops-package-root>/cli/index.mjs loop ensure-worktree --repo-root <main> --issue <n>\n";
 

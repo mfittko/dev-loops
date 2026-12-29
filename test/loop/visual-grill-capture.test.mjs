@@ -11,8 +11,8 @@ import {
   resolveDescriptorPath,
   captureDescriptorScreen,
   MAX_DESCRIPTOR_STEPS,
-} from "../../scripts/loop/visual-grill-capture.mjs";
-import { WEBKIT_MISSING_MESSAGE } from "../../scripts/loop/ui-review-capture.mjs";
+} from "../../scripts/loop/visual-grill-capture.mts";
+import { WEBKIT_MISSING_MESSAGE } from "../../scripts/loop/ui-review-capture.mts";
 
 const tempFiles = [];
 after(() => {

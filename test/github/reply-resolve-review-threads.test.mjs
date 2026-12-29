@@ -7,9 +7,9 @@ import { spawn } from "node:child_process";
 import { test } from "bun:test";
 import { initGitFixture, runGitFixture, runNode as runNodeHelper, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 
-import { parseReplyResolveThreadsCliArgs } from "../../scripts/github/reply-resolve-review-threads.mjs";
+import { parseReplyResolveThreadsCliArgs } from "../../scripts/github/reply-resolve-review-threads.mts";
 
-const scriptPath = path.resolve("scripts/github/reply-resolve-review-threads.mjs");
+const scriptPath = path.resolve("scripts/github/reply-resolve-review-threads.mts");
 
 // Guard budget for the "must terminate, no hang" pins (#1012). The regression is
 // an INFINITE hang, so this only needs to sit safely above the honest worst-case

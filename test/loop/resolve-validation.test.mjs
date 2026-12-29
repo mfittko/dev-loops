@@ -7,8 +7,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
-import { defaultReadCi, parseResolveValidationArgs, readBaseValidation, readCheckoutValidation, resolveValidation, validationDifferenceRefusal } from "../../scripts/loop/resolve-validation.mjs";
-import { buildValidationResultsPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { defaultReadCi, parseResolveValidationArgs, readBaseValidation, readCheckoutValidation, resolveValidation, validationDifferenceRefusal } from "../../scripts/loop/resolve-validation.mts";
+import { buildValidationResultsPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import { runNode } from "../_helpers.mjs";
 
 // Hermetic: the default PR title reader would otherwise shell out to gh.
@@ -17,7 +17,7 @@ process.env.DEVLOOPS_SKIP_PR_TITLE_READ = "1";
 process.env.GIT_CONFIG_GLOBAL = "/dev/null";
 process.env.GIT_CONFIG_SYSTEM = "/dev/null";
 
-const LEGACY = fileURLToPath(new URL("../../scripts/loop/run-gate-validation.mjs", import.meta.url));
+const LEGACY = fileURLToPath(new URL("../../scripts/loop/run-gate-validation.mts", import.meta.url));
 const CLI = fileURLToPath(new URL("../../cli/index.mjs", import.meta.url));
 const bunVersion = execFileSync("bun", ["--version"], { encoding: "utf8" }).trim();
 
@@ -87,7 +87,7 @@ test("full validation resolves through gate CLI and preserves the legacy artifac
 test("failed full suite returns an unsuccessful public result and retains failure artifact", async () => {
   const { repoRoot } = await fixture();
   try {
-    await writeFile(path.join(repoRoot, "scripts", "verify.mjs"), "console.error('fixture failure'); process.exit(2);\n");
+    await writeFile(path.join(repoRoot, "scripts", `verify.mjs`), "console.error('fixture failure'); process.exit(2);\n");
     execFileSync("git", ["add", "scripts/verify.mjs"], { cwd: repoRoot });
     execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "failing verifier"], { cwd: repoRoot });
     const headSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repoRoot, encoding: "utf8" }).trim();
@@ -255,7 +255,7 @@ test("an exception after the head check confirms a clean requested head writes a
 test("a suite that moves HEAD before a later step throws leaves no artifact", async () => {
   const { repoRoot } = await fixture();
   try {
-    await writeFile(path.join(repoRoot, "scripts", "verify.mjs"), "import { execFileSync } from 'node:child_process'; import { rmSync } from 'node:fs'; execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-q', '--allow-empty', '-m', 'x']); rmSync('tmp', { recursive: true, force: true });\n");
+    await writeFile(path.join(repoRoot, "scripts", `verify.mjs`), "import { execFileSync } from 'node:child_process'; import { rmSync } from 'node:fs'; execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-q', '--allow-empty', '-m', 'x']); rmSync('tmp', { recursive: true, force: true });\n");
     execFileSync("git", ["add", "scripts/verify.mjs"], { cwd: repoRoot });
     execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "head mover that removes the log dir"], { cwd: repoRoot });
     const headSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repoRoot, encoding: "utf8" }).trim();
@@ -430,7 +430,7 @@ test("a tracked modified file under .pi/agents still makes the tree dirty", asyn
 test("suite changes to tracked files leave typed incomplete evidence and no complete artifact", async () => {
   const { repoRoot } = await fixture();
   try {
-    await writeFile(path.join(repoRoot, "scripts", "verify.mjs"), "import { appendFileSync } from 'node:fs'; appendFileSync('package.json', '\\n');\n");
+    await writeFile(path.join(repoRoot, "scripts", `verify.mjs`), "import { appendFileSync } from 'node:fs'; appendFileSync('package.json', '\\n');\n");
     execFileSync("git", ["add", "scripts/verify.mjs"], { cwd: repoRoot });
     execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "mutator"], { cwd: repoRoot });
     const headSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repoRoot, encoding: "utf8" }).trim();
@@ -447,7 +447,7 @@ test("suite changes to tracked files leave typed incomplete evidence and no comp
 test("a suite that moves HEAD leaves no artifact", async () => {
   const { repoRoot } = await fixture();
   try {
-    await writeFile(path.join(repoRoot, "scripts", "verify.mjs"), "import { execFileSync } from 'node:child_process'; execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-q', '--allow-empty', '-m', 'x']);\n");
+    await writeFile(path.join(repoRoot, "scripts", `verify.mjs`), "import { execFileSync } from 'node:child_process'; execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-q', '--allow-empty', '-m', 'x']);\n");
     execFileSync("git", ["add", "scripts/verify.mjs"], { cwd: repoRoot });
     execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "head mover"], { cwd: repoRoot });
     const headSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repoRoot, encoding: "utf8" }).trim();
@@ -1129,7 +1129,7 @@ test("top-level allPassed matches the artifact, and --jq is validated before any
   const markedFixture = async () => {
     const f = await fixture();
     const marker = path.join(f.repoRoot, "tmp", "marker.txt");
-    await writeFile(path.join(f.repoRoot, "scripts", "verify.mjs"), `import { mkdirSync, writeFileSync } from "node:fs"; mkdirSync(${JSON.stringify(path.dirname(marker))}, { recursive: true }); writeFileSync(${JSON.stringify(marker)}, "ran");`);
+    await writeFile(path.join(f.repoRoot, "scripts", `verify.mjs`), `import { mkdirSync, writeFileSync } from "node:fs"; mkdirSync(${JSON.stringify(path.dirname(marker))}, { recursive: true }); writeFileSync(${JSON.stringify(marker)}, "ran");`);
     execFileSync("git", ["add", "scripts"], { cwd: f.repoRoot });
     execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "marker"], { cwd: f.repoRoot });
     const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: f.repoRoot, encoding: "utf8" }).trim();
@@ -1167,7 +1167,7 @@ test("a prior artifact from a different toolchain is not reused", async () => {
 async function countingFixture(mode) {
   const f = await fixture();
   const counter = `${f.repoRoot}-runs.log`;
-  await writeFile(path.join(f.repoRoot, "scripts", "verify.mjs"), `import { appendFileSync } from "node:fs"; appendFileSync(${JSON.stringify(counter)}, "run\\n");`);
+  await writeFile(path.join(f.repoRoot, "scripts", `verify.mjs`), `import { appendFileSync } from "node:fs"; appendFileSync(${JSON.stringify(counter)}, "run\\n");`);
   await writeFile(path.join(f.repoRoot, ".devloops"), `version: 1\nvalidation:\n  mode: ${mode}\n`);
   execFileSync("git", ["add", "scripts", ".devloops"], { cwd: f.repoRoot });
   execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "counting"], { cwd: f.repoRoot });
@@ -1325,7 +1325,7 @@ test("--profile auto in ci-only mode records the selected profile and runs no su
 });
 
 // A counting verify script: one line appended outside the tree per local full run.
-const countVerify = (r) => writeFile(path.join(r, "scripts", "verify.mjs"), `import { appendFileSync } from "node:fs"; appendFileSync(${JSON.stringify(`${r}-runs.log`)}, "run\\n");`);
+const countVerify = (r) => writeFile(path.join(r, "scripts", `verify.mjs`), `import { appendFileSync } from "node:fs"; appendFileSync(${JSON.stringify(`${r}-runs.log`)}, "run\\n");`);
 
 test("--profile auto at one head runs the suite once across both lifecycle gates", async () => {
   const { repoRoot, headSha } = await autoFixture(async (r) => { await countVerify(r); await writeFile(path.join(r, "other.txt"), "x\n"); });
@@ -1544,7 +1544,7 @@ test("local pre_approval_gate records currentHeadCi only for green CI at the hea
     assert.equal("currentHeadCi" in reused.artifact, false);
 
     // a failing local suite with green CI
-    await writeFile(path.join(repoRoot, "scripts", "verify.mjs"), "process.exit(2);\n");
+    await writeFile(path.join(repoRoot, "scripts", `verify.mjs`), "process.exit(2);\n");
     commit(repoRoot, "failing verifier");
     const failingHead = headOf(repoRoot);
     const failed = await approval(ciReader(failingHead, "SUCCESS"), failingHead);

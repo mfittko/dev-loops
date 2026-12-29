@@ -9,7 +9,7 @@ import { promisify } from "node:util";
 import { test } from "bun:test";
 
 import { runNode } from "../_helpers.mjs";
-import { withStateFileLock } from "../../scripts/loop/_steering-state-file.mjs";
+import { withStateFileLock } from "../../scripts/loop/_steering-state-file.mts";
 import {
   assertRunnerOwnership,
   claimRunnerOwnership,
@@ -24,9 +24,9 @@ import {
   releaseRunClaimsOnExit,
   releaseRunnerOwnership,
   RUNNER_COORDINATION_HISTORY_LIMIT,
-} from "../../scripts/loop/_pr-runner-coordination.mjs";
-import { detectStaleRunner, STALE_RUNNER_DEFAULT_MAX_AGE_MS, STALE_RUNNER_ERROR } from "../../scripts/loop/_stale-runner-detection.mjs";
-import { runPrRunnerCoordination } from "../../scripts/loop/pr-runner-coordination.mjs";
+} from "../../scripts/loop/_pr-runner-coordination.mts";
+import { detectStaleRunner, STALE_RUNNER_DEFAULT_MAX_AGE_MS, STALE_RUNNER_ERROR } from "../../scripts/loop/_stale-runner-detection.mts";
+import { runPrRunnerCoordination } from "../../scripts/loop/pr-runner-coordination.mts";
 import { resolveBunTestTimeoutMs } from "../../scripts/run-bun-test.mts";
 import {
   NATIVE_PI_CHILD_MARKER,
@@ -1467,7 +1467,7 @@ test("releaseRunClaimsOnExit records read_failed when a claim file is unreadable
 
 // End-to-end CLI proof of the shared --jq/--silent output helper (issue #981).
 // `status` needs no run-id and no gh, so it is a clean read-script vehicle.
-const cliScript = path.resolve("scripts/loop/pr-runner-coordination.mjs");
+const cliScript = path.resolve("scripts/loop/pr-runner-coordination.mts");
 const runCli = (args) => runNode(cliScript, args, { cwd: process.cwd() });
 
 // The full --jq/--silent/invalid-filter/predicate matrix is owned by emitResult

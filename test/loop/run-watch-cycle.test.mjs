@@ -12,8 +12,8 @@ import {
   parseWatchCycleCliArgs,
   runWatchCycle as runWatchCycleAtCwd,
   watchWorkflowRun,
-} from "../../scripts/loop/run-watch-cycle.mjs";
-import { runHandoff } from "../../scripts/loop/copilot-pr-handoff.mjs";
+} from "../../scripts/loop/run-watch-cycle.mts";
+import { runHandoff } from "../../scripts/loop/copilot-pr-handoff.mts";
 import { EXTERNAL_HEALTHY_WAIT_TIMEOUT_POLICY } from "@dev-loops/core/loop/timeout-policy";
 
 // Config-hermeticity (issue #2055): the integration tests that exercise the real

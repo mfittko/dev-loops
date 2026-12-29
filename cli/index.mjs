@@ -574,7 +574,7 @@ export async function runCli({
       }
       const activeRuntime = runtime ?? createCliRuntime({ cwd });
       if (fromTop.action === "inspect" && !activeRuntime.uiLifecycle) {
-        const { createInspectRunViewerLifecycleManager } = await import("../scripts/loop/inspect-run-viewer/managed-instance.mjs");
+        const { createInspectRunViewerLifecycleManager } = await import("../scripts/loop/inspect-run-viewer/managed-instance.mts");
         activeRuntime.uiLifecycle = createInspectRunViewerLifecycleManager();
       }
       const result = await executeDevLoopsCommand({ input: argv, surface: "cli", runtime: activeRuntime, stdout });

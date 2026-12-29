@@ -1,7 +1,7 @@
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 
-import { mapAxeImpactToFindingSeverity, validateUiDesignerReviewInput } from '../../scripts/loop/ui-designer-review-contract.mjs';
+import { mapAxeImpactToFindingSeverity, validateUiDesignerReviewInput } from '../../scripts/loop/ui-designer-review-contract.mts';
 
 const STATE_DIR = 'test-results/ui-smoke/inspect-run-viewer/named-states/current-pr-dashboard';
 

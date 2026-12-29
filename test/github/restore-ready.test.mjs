@@ -5,10 +5,10 @@ import path from "node:path";
 import { test } from "bun:test";
 import { initSizeBudgetFixtureRepo, makeGhMock, trustGhEntries, runIdFreeEnv, runNode as runNodeHelper } from "../_helpers.mjs";
 
-import { parseRestoreReadyCliArgs, restoreReady } from "../../scripts/github/restore-ready.mjs";
-import { buildFindingMarker } from "../../scripts/github/_gate-finding-surface.mjs";
+import { parseRestoreReadyCliArgs, restoreReady } from "../../scripts/github/restore-ready.mts";
+import { buildFindingMarker } from "../../scripts/github/_gate-finding-surface.mts";
 
-const scriptPath = path.resolve("scripts/github/restore-ready.mjs");
+const scriptPath = path.resolve("scripts/github/restore-ready.mts");
 const GH_RUNNER = Symbol("restore-ready-gh-runner");
 const ghCallsByRoot = new Map();
 

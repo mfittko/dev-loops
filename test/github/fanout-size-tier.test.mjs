@@ -4,8 +4,8 @@
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { describe, test } from "bun:test";
-import { expandDispatchUnits, isPackedUnitName } from "../../scripts/github/_dispatch-units.mjs";
-import { resolveFanoutDispatch } from "../../scripts/github/write-gate-context.mjs";
+import { expandDispatchUnits, isPackedUnitName } from "../../scripts/github/_dispatch-units.mts";
+import { resolveFanoutDispatch } from "../../scripts/github/write-gate-context.mts";
 import { DevLoopConfigSchema, loadDevLoopConfig, resolveFanoutGroups, resolveFanoutSizeTier, resolveGateAngleContract } from "@dev-loops/core/config";
 import { fanoutReviewerPairingError } from "@dev-loops/core/loop/gate-fanin";
 import { NEUTRAL_RUN_ID_VAR, RUN_ID_MARKERS } from "@dev-loops/core/loop/run-context";

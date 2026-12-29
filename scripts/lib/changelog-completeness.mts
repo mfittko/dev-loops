@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import path from "node:path";
 
 import { createGitClient as createDocGitClient, resolveBaseRef } from "../docs/_doc-git-client.mts";
-import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mjs";
+import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mts";
 import { classifyFile } from "@dev-loops/core/analysis/diff-analyzer";
 import { loadDevLoopConfigStrict, resolveClassifyRules, selectConfigSource } from "@dev-loops/core/config";
 import {

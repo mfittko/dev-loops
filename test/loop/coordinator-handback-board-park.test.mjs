@@ -2,7 +2,7 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { runCli } from "../../scripts/loop/validate-coordinator-handback.mjs";
+import { runCli } from "../../scripts/loop/validate-coordinator-handback.mts";
 import { assert, test } from "../imported-assets-helpers.mjs";
 import { boardRunChild } from "../projects/_fixtures.mjs";
 import { useGhBridge } from "../_helpers.mjs";

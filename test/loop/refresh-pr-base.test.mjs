@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { refreshPrBase, runCli } from "../../scripts/loop/refresh-pr-base.mjs";
-import { normalizeWorkerInstruction } from "../../scripts/loop/_operator-focus.mjs";
+import { refreshPrBase, runCli } from "../../scripts/loop/refresh-pr-base.mts";
+import { normalizeWorkerInstruction } from "../../scripts/loop/_operator-focus.mts";
 
 const PRE = "a".repeat(40);
 const MERGED = "b".repeat(40);
@@ -90,7 +90,7 @@ test("a carried verdict pushes the merge, runs gate coordination once and prints
   assert.equal(r.code, 0);
   assert.deepEqual(r.pushes, [["push", "origin", BRANCH]]);
   assert.equal(r.children.length, 1);
-  assert.match(r.children[0][0], /detect-pr-gate-coordination-state\.mjs$/);
+  assert.match(r.children[0][0], /detect-pr-gate-coordination-state\.mts$/);
   assert.deepEqual(r.children[0].slice(1), ARGS);
   assert.deepEqual(r.out, {
     ok: true, action: "verdict_current", headSha: MERGED, preMergeHead: PRE, pushed: true,

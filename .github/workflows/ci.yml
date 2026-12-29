@@ -69,8 +69,8 @@ jobs:
             exit 0
           fi
           git -c core.quotePath=false diff --no-renames --name-only "$BASE_SHA" "$HEAD_SHA" > .inspect-run-viewer-changed-files.txt
-          GITHUB_OUTPUT="$GITHUB_OUTPUT" node scripts/loop/inspect-run-viewer-ci-changes.mjs .inspect-run-viewer-changed-files.txt
-          GITHUB_OUTPUT="$GITHUB_OUTPUT" node scripts/loop/rendered-artifact-ci-changes.mjs .inspect-run-viewer-changed-files.txt
+          GITHUB_OUTPUT="$GITHUB_OUTPUT" node scripts/loop/inspect-run-viewer-ci-changes.mts .inspect-run-viewer-changed-files.txt
+          GITHUB_OUTPUT="$GITHUB_OUTPUT" node scripts/loop/rendered-artifact-ci-changes.mts .inspect-run-viewer-changed-files.txt
 
   verify-suite:
     needs: changes

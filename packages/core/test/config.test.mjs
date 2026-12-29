@@ -3638,7 +3638,7 @@ describe("shipped defaults docs and deep angle wiring", () => {
 test("print-gates uses resolveGateAngles (not raw gateConfig.angles)", async () => {
   const { readFile } = await import("node:fs/promises");
   const source = await readFile(
-    new URL("../../../scripts/loop/print-gates.mjs", import.meta.url),
+    new URL("../../../scripts/loop/print-gates.mts", import.meta.url),
     "utf8"
   );
   // Must import resolveGateAngles
@@ -3652,7 +3652,7 @@ test("print-gates uses resolveGateAngles (not raw gateConfig.angles)", async () 
 test("existing wired scripts: outer-loop uses resolveAutonomyStopAt", async () => {
   const { readFile } = await import("node:fs/promises");
   const source = await readFile(
-    new URL("../../../scripts/loop/outer-loop.mjs", import.meta.url),
+    new URL("../../../scripts/loop/outer-loop.mts", import.meta.url),
     "utf8"
   );
   assert.match(source, /resolveAutonomyStopAt/);
@@ -3892,9 +3892,9 @@ test("resolveGateDispatchMode: contract doc with a tiny code diff → risk_path_
 test("every light-mode caller feeds the same inputs (AC5)", async () => {
   const { readFile } = await import("node:fs/promises");
   const root = new URL("../../../", import.meta.url);
-  const dispatch = await readFile(new URL("scripts/loop/resolve-gate-dispatch.mjs", root), "utf8");
-  const context = await readFile(new URL("scripts/github/write-gate-context.mjs", root), "utf8");
-  const merge = await readFile(new URL("scripts/github/detect-checkpoint-evidence.mjs", root), "utf8");
+  const dispatch = await readFile(new URL("scripts/loop/resolve-gate-dispatch.mts", root), "utf8");
+  const context = await readFile(new URL("scripts/github/write-gate-context.mts", root), "utf8");
+  const merge = await readFile(new URL("scripts/github/detect-checkpoint-evidence.mts", root), "utf8");
   // resolve-gate-dispatch and write-gate-context: resolveReviewProportionality with changedFiles + sizeOutcome.
   assert.match(dispatch, /const facts = \{[^}]*changedFiles,\s*sizeOutcome[\s\S]*resolveReviewProportionality\(config, opts\.gate, facts\)/);
   // write-gate-context: the CLI call site passes diff, checkFloors and sizeOutcome to resolveGateAnglesDynamic.
@@ -4881,7 +4881,7 @@ test("resolveGateAngleScope: scope is looked up on the NAMED gate only, unlike f
 
 test("isEligibleForLightMode: files and lines against the threshold", async () => {
   const { isEligibleForLightMode } = await import(
-    "../../../scripts/loop/detect-change-scope.mjs"
+    "../../../scripts/loop/detect-change-scope.mts"
   );
   const rows = [
     ["eligible: 2 files, 50 lines", 2, 50, 3, 200, true],
@@ -4958,7 +4958,7 @@ describe("gates.contextExpansion", () => {
 });
 
 test("parseGitNumstat skips excluded paths, counts binaries as 0 lines, and fails closed on renames", async () => {
-  const { parseGitNumstat } = await import("../../../scripts/loop/detect-change-scope.mjs");
+  const { parseGitNumstat } = await import("../../../scripts/loop/detect-change-scope.mts");
   assert.deepEqual(parseGitNumstat(""), { filesChanged: 0, linesChanged: 0 });
   const out = [
     "3\t1\tsrc/a.mjs", "5\t0\tchanges/1-x.md", "-\t-\timg.png", "2\t0\t.claude/skills/s/SKILL.md",
@@ -4994,7 +4994,7 @@ describe("resolveGateAnglesDynamic: SECURITY_SENSITIVE_SEAM threat-model overrid
     assert.deepEqual(result.addedAngles, ["threat-model"]);
     assert.equal(result.addedReasons["threat-model"], "SECURITY_SENSITIVE_SEAM");
     assert.ok(resolveGateAngleContract(config, "draft").pool.includes("threat-model"));
-    const { rationaleFromResolver } = await import("../../../scripts/github/write-gate-context.mjs");
+    const { rationaleFromResolver } = await import("../../../scripts/github/write-gate-context.mts");
     assert.deepEqual(
       rationaleFromResolver(result).rationale.find((r) => r.angle === "threat-model"),
       { angle: "threat-model", action: "added", reason: "SECURITY_SENSITIVE_SEAM" },
@@ -5006,7 +5006,7 @@ describe("resolveGateAnglesDynamic: SECURITY_SENSITIVE_SEAM threat-model overrid
     const result = await resolveGateAnglesDynamic(staticConfig, "draft", { diff: seamDiff });
     assert.ok(result.recommendedAngles.includes("threat-model"));
     assert.deepEqual(result.addedAngles, ["threat-model"]);
-    const { rationaleFromResolver } = await import("../../../scripts/github/write-gate-context.mjs");
+    const { rationaleFromResolver } = await import("../../../scripts/github/write-gate-context.mts");
     assert.deepEqual(
       rationaleFromResolver(result).rationale.find((r) => r.angle === "threat-model"),
       { angle: "threat-model", action: "added", reason: "SECURITY_SENSITIVE_SEAM" },

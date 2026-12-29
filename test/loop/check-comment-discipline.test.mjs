@@ -9,7 +9,7 @@ import {
   evaluateCommentDiscipline,
   DEFAULT_MAX_ADDED_COMMENT_BLOCK_LINES,
   ESCAPE_MARKER,
-} from "../../scripts/loop/check-comment-discipline.mjs";
+} from "../../scripts/loop/check-comment-discipline.mts";
 import { runGitFixture } from "../_helpers.mjs";
 
 // Minimal unified-diff fixture builder: one file header plus a hunk of `+`

@@ -5,8 +5,8 @@ import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { parseCreateIssueCliArgs, createIssue, runCli } from "../../scripts/github/create-issue.mjs";
-import { parseListIssuesCliArgs } from "../../scripts/github/list-issues.mjs";
+import { parseCreateIssueCliArgs, createIssue, runCli } from "../../scripts/github/create-issue.mts";
+import { parseListIssuesCliArgs } from "../../scripts/github/list-issues.mts";
 import { captureStream, makeGhStub, useGhBridge } from "../_helpers.mjs";
 import { fakeGitHubFetch } from "../_github-fake.mjs";
 

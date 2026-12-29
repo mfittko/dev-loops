@@ -6,7 +6,7 @@ import {
   minimizeSupersededGateReviews,
   parseGateReviewHeadAndGate,
   selectSupersededGateReviewIds,
-} from "../../scripts/github/_minimize-superseded-verdicts.mjs";
+} from "../../scripts/github/_minimize-superseded-verdicts.mts";
 
 const HEAD_A = "f1a62cf978ef9cd2ca42b9c8684101cd9d3f84cc";
 const HEAD_B = "bb7fa8c4e4d52155deeb6f5742a73df8bda0fcc3";

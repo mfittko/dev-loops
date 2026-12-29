@@ -13,10 +13,10 @@ import {
 } from "@dev-loops/core/config";
 import { resolveAngleCarryForward, resolveConvergenceCarryForward } from "@dev-loops/core/loop/gate-carry-forward";
 
-import { computeSizeBudget } from "../../scripts/loop/check-size-budget.mjs";
+import { computeSizeBudget } from "../../scripts/loop/check-size-budget.mts";
 import { isNotableChange } from "../../scripts/lib/changelog-completeness.mts";
-import { isTrivialDocumentationOnlyPath } from "../../scripts/loop/_post-convergence-change.mjs";
-import { unitBudgetBasis } from "../../scripts/github/emit-fanout-dispatch.mjs";
+import { isTrivialDocumentationOnlyPath } from "../../scripts/loop/_post-convergence-change.mts";
+import { unitBudgetBasis } from "../../scripts/github/emit-fanout-dispatch.mts";
 
 // One `classify` fixture in a temporary directory drives every consumer entry
 // point, so a consumer that forgets to pass the rules disagrees here.

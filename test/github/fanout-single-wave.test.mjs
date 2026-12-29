@@ -13,11 +13,11 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, test } from "bun:test";
-import { expandDispatchUnits, isPackedUnitName, packDispatchUnits } from "../../scripts/github/_dispatch-units.mjs";
-import { dispatchUnitScope } from "../../scripts/github/_dispatch-units.mjs";
-import { DISPATCH_POINTER_MAX_BYTES, filterTemplateSections } from "../../scripts/github/_work-order-protocol.mjs";
-import { buildGateContextPath, mapGateToConfigKey } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { parseWriteGateContextCliArgs, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
+import { expandDispatchUnits, isPackedUnitName, packDispatchUnits } from "../../scripts/github/_dispatch-units.mts";
+import { dispatchUnitScope } from "../../scripts/github/_dispatch-units.mts";
+import { DISPATCH_POINTER_MAX_BYTES, filterTemplateSections } from "../../scripts/github/_work-order-protocol.mts";
+import { buildGateContextPath, mapGateToConfigKey } from "../../scripts/github/_gate-artifact-paths.mts";
+import { parseWriteGateContextCliArgs, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mts";
 import {
   loadDevLoopConfig,
   resolveFanoutEffectiveConcurrency,
@@ -31,7 +31,7 @@ import { REVIEWER_UNIT_MAX_ANGLES } from "@dev-loops/core/loop/reviewer-unit-bou
 import { NEUTRAL_RUN_ID_VAR, RUN_ID_MARKERS } from "@dev-loops/core/loop/run-context";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
-const emitCliPath = path.resolve(REPO_ROOT, "scripts/github/emit-fanout-dispatch.mjs");
+const emitCliPath = path.resolve(REPO_ROOT, "scripts/github/emit-fanout-dispatch.mts");
 const REPO = "o/r";
 const PR = "7";
 const HEAD_SHA = "c".repeat(40);

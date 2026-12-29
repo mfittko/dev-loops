@@ -10,7 +10,7 @@ import {
   runCli,
   specContextChangedPaths,
   specContextExtract,
-} from "../../scripts/loop/spec-context.mjs";
+} from "../../scripts/loop/spec-context.mts";
 import { useGhBridge } from "../_helpers.mjs";
 import { computeContentDigest, computeSpecDigest, specCriterionIds } from "@dev-loops/core/loop/spec-authority";
 import { readSpecAuthorityIdentity } from "../../scripts/lib/spec-authority-stamp.mts";
@@ -558,7 +558,7 @@ test("spec-context --jq '.contentDigest' still writes RATE_LIMITED with resetAt 
 });
 
 test("spec-context --help names the RATE_LIMITED result and its resetAt field", () => {
-  const stdout = execFileSync(process.execPath, [path.resolve("scripts/loop/spec-context.mjs"), "--help"], { encoding: "utf8" });
+  const stdout = execFileSync(process.execPath, [path.resolve("scripts/loop/spec-context.mts"), "--help"], { encoding: "utf8" });
   assert(stdout.includes("RATE_LIMITED"));
   assert(stdout.includes("resetAt"));
 });

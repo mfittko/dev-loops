@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { renderUntrustedSkipNote, postUntrustedSkipNote, untrustedSkipNoteMarker } from "../../scripts/github/_untrusted-skip-note.mjs";
+import { renderUntrustedSkipNote, postUntrustedSkipNote, untrustedSkipNoteMarker } from "../../scripts/github/_untrusted-skip-note.mts";
 
 const HEAD = "a".repeat(40);
 const skipped = [{ threadId: "T1", authors: ["stranger", "other`x"], isResolved: false, remedy: "r" }];

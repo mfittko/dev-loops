@@ -5,13 +5,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 import { fileURLToPath } from "node:url";
-import { ACTIONLINT_LINUX_AMD64_SHA256, ACTIONLINT_VERSION, runActionlint } from "../../scripts/github/lint-workflows.mjs";
+import { ACTIONLINT_LINUX_AMD64_SHA256, ACTIONLINT_VERSION, runActionlint } from "../../scripts/github/lint-workflows.mts";
 
 const ACTIONLINT_AVAILABLE = runActionlint(["-version"]).error?.code !== "ENOENT";
 
 const FIXTURE_PATH = "test/fixtures/workflows/invalid-on-trigger.yml";
 const FIXTURE_ABS_PATH = fileURLToPath(new URL(`../../${FIXTURE_PATH}`, import.meta.url));
-const SCRIPT_PATH = fileURLToPath(new URL("../../scripts/github/lint-workflows.mjs", import.meta.url));
+const SCRIPT_PATH = fileURLToPath(new URL("../../scripts/github/lint-workflows.mts", import.meta.url));
 const CI_YML_PATH = fileURLToPath(new URL("../../.github/workflows/ci.yml", import.meta.url));
 
 // Negative test for #1409 (root cause #1385): proves the actionlint wiring

@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, it } from "bun:test";
 import { initGitFixture, runGitFixture } from "../_helpers.mjs";
-import { checkBaseFreshness } from "../../scripts/loop/pre-write-remote-freshness-guard.mjs";
+import { checkBaseFreshness } from "../../scripts/loop/pre-write-remote-freshness-guard.mts";
 import { defaultIsAncestor } from "../../scripts/github/merge-pr.mjs";
 
 // GATE-EXEC-BASE-REFRESH: the coordination check and the merge-time check must agree on "head contains origin/<base>".

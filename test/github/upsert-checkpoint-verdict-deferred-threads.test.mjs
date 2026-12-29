@@ -4,9 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 import { DEFAULT_TEST_PR_BODY, initGitFixture, runGitFixture, runIdFreeEnv, useGhBridge, withTempDir } from "../_helpers.mjs";
-import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
-import { closeGateThreadsOfCleanPost, parseUpsertCheckpointVerdictCliArgs, renderGateReviewCommentBody, resolveDeferredGateThreads, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
-import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
+import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
+import { closeGateThreadsOfCleanPost, parseUpsertCheckpointVerdictCliArgs, renderGateReviewCommentBody, resolveDeferredGateThreads, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mts";
+import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
 
 // GATE-EXEC-OPERATOR-FOCUS: the clean post closes the gate thread of each deferred fingerprint and no other thread.
 const REPO = "owner/repo";

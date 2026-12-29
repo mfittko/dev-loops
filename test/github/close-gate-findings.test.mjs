@@ -10,16 +10,16 @@ import {
   buildMeritRationale,
   closeGateFindings,
   parseCloseGateFindingsCliArgs,
-} from "../../scripts/github/close-gate-findings.mjs";
-import { buildDeferredFindingsComment, buildFindingMarker, fingerprintFinding, renderInlineCommentBody } from "../../scripts/github/_gate-finding-surface.mjs";
-import { releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mjs";
+} from "../../scripts/github/close-gate-findings.mts";
+import { buildDeferredFindingsComment, buildFindingMarker, fingerprintFinding, renderInlineCommentBody } from "../../scripts/github/_gate-finding-surface.mts";
+import { releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mts";
 import { writeFixerDelivery } from "../_fixer-delivery.mjs";
-import { buildGateArtifactPath, buildGateEmitPlanPath, buildPreApprovalVerificationPath, prBodyReadSuffix } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { readSealed, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
-import { buildGateBriefingPrefixPath, buildGateBriefingVolatilePath, buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { buildGateArtifactPath, buildGateEmitPlanPath, buildPreApprovalVerificationPath, prBodyReadSuffix } from "../../scripts/github/_gate-artifact-paths.mts";
+import { readSealed, writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
+import { buildGateBriefingPrefixPath, buildGateBriefingVolatilePath, buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import { prBodySha256 } from "../../scripts/github/_gate-context-reader.mts";
-import { main as emitFanoutDispatchMain } from "../../scripts/github/emit-fanout-dispatch.mjs";
-import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
+import { main as emitFanoutDispatchMain } from "../../scripts/github/emit-fanout-dispatch.mts";
+import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import { loadDevLoopConfig, resolveTrackerProvider } from "@dev-loops/core/config";
 
 // #1592: several fixtures below deliberately keep pre-rename severity
@@ -27,7 +27,7 @@ import { loadDevLoopConfig, resolveTrackerProvider } from "@dev-loops/core/confi
 // intentional backward-compat coverage (normalizeSeverity normalizes them on
 // read), not stale fixture drift; do not mass-rewrite them to the canonical
 // spelling.
-const SCRIPT_PATH = path.join(process.cwd(), "scripts/github/close-gate-findings.mjs");
+const SCRIPT_PATH = path.join(process.cwd(), "scripts/github/close-gate-findings.mts");
 const REPO = "owner/repo";
 const PR = 42;
 // A deferral comment from this PR: marker and source line, then the given bullets.

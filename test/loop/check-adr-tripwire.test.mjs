@@ -17,8 +17,8 @@ import {
   runCli,
   parseCheckAdrTripwireCliArgs,
   parseNameStatus,
-} from "../../scripts/loop/check-adr-tripwire.mjs";
-import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mjs";
+} from "../../scripts/loop/check-adr-tripwire.mts";
+import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mts";
 
 // Fixture git ignores ambient repo-redirecting variables (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE).
 const execSync = (command, options) => execSyncInherited(command, { ...options, env: { ...gitEnvNoDirOverrides(), GIT_INDEX_FILE: undefined } });
@@ -894,7 +894,7 @@ test("round-3 medium fix: CLI usage error exits 2", () => {
   const { execFileSync } = require("node:child_process");
   let code = null;
   try {
-    execFileSync((Bun.which("node") ?? "node"), [path.resolve("scripts/loop/check-adr-tripwire.mjs"), "--bogus"], { stdio: "ignore", env: { ...process.env } });
+    execFileSync((Bun.which("node") ?? "node"), [path.resolve("scripts/loop/check-adr-tripwire.mts"), "--bogus"], { stdio: "ignore", env: { ...process.env } });
   } catch (e) {
     code = e.status;
   }

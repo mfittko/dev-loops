@@ -3,10 +3,10 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { FIXER_CONTRACTS } from "../../scripts/loop/emit-fixer-work-order.mjs";
-import { JUDGE_CONTRACTS } from "../../scripts/loop/emit-judge-work-order.mjs";
-import { buildSourceTemplate } from "../../scripts/github/_role-template.mjs";
-import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mjs";
+import { FIXER_CONTRACTS } from "../../scripts/loop/emit-fixer-work-order.mts";
+import { JUDGE_CONTRACTS } from "../../scripts/loop/emit-judge-work-order.mts";
+import { buildSourceTemplate } from "../../scripts/github/_role-template.mts";
+import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mts";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const read = (rel) => readFileSync(path.join(root, rel), "utf8");

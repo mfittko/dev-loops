@@ -21,7 +21,7 @@ import { isDirectCliRun } from "../lib/direct-run.mts";
 import { parseCommandArgs } from "../_cli-primitives.mts";
 import { formatCliError } from "../lib/format-cli-error.mts";
 import { COMMAND_OPTIONS, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
-import { toolchainRootMismatch } from "../loop/_repo-root-resolver.mjs";
+import { toolchainRootMismatch } from "../loop/_repo-root-resolver.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 
 export interface Asset {

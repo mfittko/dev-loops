@@ -2,7 +2,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { shellQuote } from "@dev-loops/core/cli/primitives";
-import { resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
+import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 
 const NON_NEGATIVE_NUMBER = /^\d+(?:\.\d+)?$/u;
 

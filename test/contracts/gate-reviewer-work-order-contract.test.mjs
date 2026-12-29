@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
-import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mjs";
+import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mts";
 import { assertRuleOwned } from "./_rule-helpers.mjs";
 
 const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));

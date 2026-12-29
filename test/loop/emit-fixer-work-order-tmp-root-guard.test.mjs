@@ -5,13 +5,13 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { executionIndexPath } from "../../scripts/github/_work-order-protocol.mjs";
+import { executionIndexPath } from "../../scripts/github/_work-order-protocol.mts";
 import { initGitFixture, runNode } from "../_helpers.mjs";
 
 // An explicit --tmp-root inside a LINKED worktree is refused: the fixer grant hook reads
 // plans only from the main checkout's tmp/gate-fixer/, so such a work order grants nothing.
 
-const SCRIPT = path.resolve("scripts/loop/emit-fixer-work-order.mjs");
+const SCRIPT = path.resolve("scripts/loop/emit-fixer-work-order.mts");
 const ARGS = ["--harness", "claude", "--repo", "o/r", "--pr", "7", "--head-sha", "a".repeat(40), "--phase", "full", "--threads-file", "missing.json"];
 
 function makeRepo() {

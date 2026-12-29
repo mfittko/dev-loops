@@ -3,9 +3,9 @@ import { once } from "node:events";
 import { get } from "node:http";
 import { test } from "bun:test";
 
-import { createInspectRunViewerServer } from "../../scripts/loop/inspect-run-viewer.mjs";
+import { createInspectRunViewerServer } from "../../scripts/loop/inspect-run-viewer.mts";
 import { makeSnapshot, requestOnce } from "./inspect-run-viewer-test-helpers.mjs";
-import { runResolverForTarget } from "../../scripts/loop/inspect-run-viewer/server.mjs";
+import { runResolverForTarget } from "../../scripts/loop/inspect-run-viewer/server.mts";
 
 async function withViewerServer(options, deps, fn) {
   const server = createInspectRunViewerServer(options, deps);
@@ -55,7 +55,7 @@ test("runResolverForTarget runs the absolute script path built from import.meta.
   );
   assert.deepEqual(result, { bundleKind: "resolved" });
   assert.equal(calls[0].opts.cwd, "/some/checkout");
-  assert.match(calls[0].args[0], /^\/.*scripts\/loop\/resolve-dev-loop-startup\.mjs$/);
+  assert.match(calls[0].args[0], /^\/.*scripts\/loop\/resolve-dev-loop-startup\.mts$/);
 });
 
 test("createInspectRunViewerServer runs the inbox search only when the request needs the inbox", async () => {

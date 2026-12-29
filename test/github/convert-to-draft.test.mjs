@@ -5,9 +5,9 @@ import path from "node:path";
 import { test } from "bun:test";
 import { makeGhMock, runIdFreeEnv, runNode as runNodeHelper, withTempDir, writeGhStub } from "../_helpers.mjs";
 
-import { convertToDraft, parseConvertToDraftCliArgs } from "../../scripts/github/convert-to-draft.mjs";
+import { convertToDraft, parseConvertToDraftCliArgs } from "../../scripts/github/convert-to-draft.mts";
 
-const scriptPath = path.resolve("scripts/github/convert-to-draft.mjs");
+const scriptPath = path.resolve("scripts/github/convert-to-draft.mts");
 
 function readyPrGraphqlStub({ id = "PR_kwDOScHU78000017", isDraft = false } = {}) {
   return {

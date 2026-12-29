@@ -4,8 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { setDefaultTimeout, test } from "bun:test";
 
-import { countPrOwnCommits } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
-import { gitStaleSurfaceHits } from "../../scripts/loop/_pre-pr-stale-surface.mjs";
+import { countPrOwnCommits } from "../../scripts/github/upsert-checkpoint-verdict.mts";
+import { gitStaleSurfaceHits } from "../../scripts/loop/_pre-pr-stale-surface.mts";
 import { initGitFixture, runGitFixture } from "../_helpers.mjs";
 
 setDefaultTimeout(30000); // each case seeds a real git repo

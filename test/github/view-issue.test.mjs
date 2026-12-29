@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { parseViewIssueCliArgs, viewIssue, runCli } from "../../scripts/github/view-issue.mjs";
+import { parseViewIssueCliArgs, viewIssue, runCli } from "../../scripts/github/view-issue.mts";
 import { captureStream, makeJsonGhStub as stubGh } from "../_helpers.mjs";
 
 const ISSUE = {

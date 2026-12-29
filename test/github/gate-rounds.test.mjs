@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { buildLogPath, repoSlugFor } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { buildLogPath, repoSlugFor } from "../../scripts/github/_gate-artifact-paths.mts";
 import { listPriorFindingsLogHeads, readClosedPriorRoundLogs } from "../../scripts/github/_gate-rounds.mts";
 
 const id = { repo: "o/r", pr: 7, gate: "draft_gate", headSha: "a".repeat(40) };

@@ -8,11 +8,11 @@ import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 import { buildLightTrackQuestion, extractYesAnswer, writeApprovalRecord } from "@dev-loops/core/github/ask-merge-approval";
 
-import { parseSeverities, run as runDispatchIn } from "../../scripts/loop/resolve-gate-dispatch.mjs";
+import { parseSeverities, run as runDispatchIn } from "../../scripts/loop/resolve-gate-dispatch.mts";
 import { useGhBridge } from "../_helpers.mjs";
 
 const SCRIPT = fileURLToPath(
-  new URL("../../scripts/loop/resolve-gate-dispatch.mjs", import.meta.url)
+  new URL("../../scripts/loop/resolve-gate-dispatch.mts", import.meta.url)
 );
 
 /** Minimal isolated git fixture with a light-mode-enabled `.devloops`, one

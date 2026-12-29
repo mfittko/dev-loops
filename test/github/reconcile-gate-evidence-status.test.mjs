@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { parseReconcileCliArgs, reconcileGateEvidenceStatus } from "../../scripts/github/reconcile-gate-evidence-status.mjs";
+import { parseReconcileCliArgs, reconcileGateEvidenceStatus } from "../../scripts/github/reconcile-gate-evidence-status.mts";
 
 test("parseReconcileCliArgs: an invalid --repo is a usage error (exit 1 envelope), not the invalid-jq exit", () => {
   // Copilot review: parseRepoSlug throws a plain Error; it must be re-wrapped in
@@ -125,7 +125,7 @@ test("reconcile: the REAL default detectEvidence reads evidenceState from stderr
   });
   const runChild = async (command, args, ...rest) => {
     // Default detectEvidence spawns `node detect-checkpoint-evidence.mjs ...`.
-    if (args.some((a) => String(a).includes("detect-checkpoint-evidence.mjs"))) {
+    if (args.some((a) => String(a).includes("detect-checkpoint-evidence.mts"))) {
       return { code: 1, stdout: "", stderr: `${detectorStderrPayload}\n` };
     }
     if (command === "git" && args[0] === "fetch") {

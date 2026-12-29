@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
-import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mjs";
+import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mts";
 import { parseMarkdownSections } from "../../packages/core/src/loop/issue-refinement-artifact.mts";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));

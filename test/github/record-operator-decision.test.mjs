@@ -3,7 +3,7 @@ import { test } from "bun:test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { parseRecordCliArgs, recordDecision, runCli } from "../../scripts/github/record-operator-decision.mjs";
+import { parseRecordCliArgs, recordDecision, runCli } from "../../scripts/github/record-operator-decision.mts";
 import { parseDecisionHeader, answerSha256 } from "@dev-loops/core/github/operator-decision-record";
 import { makeGhStub, withTempDir } from "../_helpers.mjs";
 

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "bun:test";
 
-import { defaultFetchOrigin, readDefaultBranchConfig } from "../../scripts/loop/standing-authorization.mjs";
+import { defaultFetchOrigin, readDefaultBranchConfig } from "../../scripts/loop/standing-authorization.mts";
 
 const noFetch = () => {};
 const CONFIG_YAML = "version: 1\nautonomy:\n  humanMergeOnly: true\n";

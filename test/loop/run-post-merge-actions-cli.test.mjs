@@ -6,9 +6,9 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { parseRunPostMergeActionsCliArgs } from "../../scripts/loop/run-post-merge-actions.mjs";
+import { parseRunPostMergeActionsCliArgs } from "../../scripts/loop/run-post-merge-actions.mts";
 
-const scriptPath = path.resolve(fileURLToPath(new URL("../../scripts/loop/run-post-merge-actions.mjs", import.meta.url)));
+const scriptPath = path.resolve(fileURLToPath(new URL("../../scripts/loop/run-post-merge-actions.mts", import.meta.url)));
 
 function git(cwd, args) {
   execFileSync("git", args, { cwd, stdio: ["ignore", "pipe", "pipe"] });

@@ -76,7 +76,7 @@ Failure behavior:
 Canonical wrapper around `gh pr create`. Every PR opened through this tool is ALWAYS a draft and is always assigned — self-assigned by default (`--assignee @me` when none is given), while still honoring an explicit `--assignee <login>`. Never call raw `gh pr create` to open a PR. (`dev-loops pr create` dispatches here; the legacy `dev-loops pr create-draft` subcommand still works as a deprecated alias.)
 
 Usage:
-- `node scripts/github/create-pr.mjs [gh pr create args...]`
+- `dev-loops-run scripts/github/create-pr.mjs [gh pr create args...]`
 - `node <dev-loops-package-root>/scripts/github/create-pr.mjs [gh pr create args...]`
 
 Contract:
@@ -1052,8 +1052,8 @@ Local manual verification path:
    - `/dev-loops inspect resume`
    - `/dev-loops inspect stop`
 2. Script fallback for manual/debug verification:
-   - `node scripts/loop/inspect-run-viewer.mjs`
-   - `node scripts/loop/inspect-run-viewer.mjs --repo <owner/name>`
+   - `dev-loops-run scripts/loop/inspect-run-viewer.mjs`
+   - `dev-loops-run scripts/loop/inspect-run-viewer.mjs --repo <owner/name>`
 3. Open the printed/resolved URL in a local browser and verify the human-oriented `/` page
 4. Select a PR via the sidebar or by adding `?repo=<owner/name>&pr=<number>` to the viewer URL
 5. Open `/snapshot.json` for that selected/query-targeted PR and verify it returns the matching full inspection snapshot JSON

@@ -6,7 +6,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { gitEnvNoDirOverrides } from "../../../scripts/loop/_repo-root-resolver.mjs";
+import { gitEnvNoDirOverrides } from "../../../scripts/loop/_repo-root-resolver.mts";
 
 import {
   COMMIT_MSG_GUARD_MARKER,

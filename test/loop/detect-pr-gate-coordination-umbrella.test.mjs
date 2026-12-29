@@ -7,7 +7,7 @@ import { onTestFinished, test } from "bun:test";
 import {
   resolveLinkedIssuesFromPr,
   loadRefinementArtifact,
-} from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
+} from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
 
 // Matrix body that detectIssueRefinementArtifact recognises as refined.
 // #1951: the refinement floor is the authoritative AC→DoD mapping matrix.

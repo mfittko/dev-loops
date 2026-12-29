@@ -1,6 +1,6 @@
 import { assert, readRepo, test } from "../imported-assets-helpers.mjs";
 import { assertRuleOwned } from "./_rule-helpers.mjs";
-import { buildSourceTemplate } from "../../scripts/github/_role-template.mjs";
+import { buildSourceTemplate } from "../../scripts/github/_role-template.mts";
 
 const flat = (text) => text.replace(/\s+/gu, " ");
 

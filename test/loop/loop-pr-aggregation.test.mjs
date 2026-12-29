@@ -4,7 +4,7 @@ import { test } from "bun:test";
 import {
   OPEN_PR_LIST_LIMIT,
   listOpenPrs,
-} from "../../scripts/loop/_loop-pr-aggregation.mjs";
+} from "../../scripts/loop/_loop-pr-aggregation.mts";
 import { makeJsonGhStub } from "../_helpers.mjs";
 
 const listWith = (stub) => listOpenPrs({ repo: "owner/repo" }, { env: process.env, ghCommand: "gh", runChild: stub.run });

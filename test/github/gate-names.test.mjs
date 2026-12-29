@@ -12,7 +12,7 @@ import {
   canonicalizeScope,
   gateScopePrefix,
   normalizeGate,
-} from "../../scripts/github/_gate-names.mjs";
+} from "../../scripts/github/_gate-names.mts";
 
 test("LIFECYCLE_GATES are exactly the two transition-blocking gates", () => {
   assert.deepEqual(LIFECYCLE_GATES, ["draft_gate", "pre_approval_gate"]);

@@ -1,7 +1,7 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
 
-import { fetchCopilotRequested, resolveCopilotReviewRequestStatus } from "../../scripts/loop/_copilot-review-request-status.mjs";
+import { fetchCopilotRequested, resolveCopilotReviewRequestStatus } from "../../scripts/loop/_copilot-review-request-status.mts";
 import { summarizeCopilotReviews } from "../../packages/core/src/github/copilot-helpers.mts";
 
 // Build a fake runChild that serves canned { code, stdout, stderr } based on

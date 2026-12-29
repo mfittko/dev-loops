@@ -7,14 +7,14 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { test } from "bun:test";
 import { initGitFixture, runNode } from "../_helpers.mjs";
-import { DISPATCH_POINTER_MAX_BYTES, TEMPLATE_WORKER_RULES, buildDispatchPointer, filterTemplateSections, pullReceiptPath, pullWorkOrder, renderTemplatePullRead } from "../../scripts/github/_work-order-protocol.mjs";
+import { DISPATCH_POINTER_MAX_BYTES, TEMPLATE_WORKER_RULES, buildDispatchPointer, filterTemplateSections, pullReceiptPath, pullWorkOrder, renderTemplatePullRead } from "../../scripts/github/_work-order-protocol.mts";
 import { RULE_REFERENCES } from "../../packages/core/src/loop/coordinator-work-order.mts";
-import { buildCoordinatorDispatchPayload, renderCoordinatorWorkOrder } from "../../scripts/loop/emit-coordinator-work-order.mjs";
+import { buildCoordinatorDispatchPayload, renderCoordinatorWorkOrder } from "../../scripts/loop/emit-coordinator-work-order.mts";
 import { workOrderDigest } from "../../packages/core/src/loop/work-order-digest.mjs";
 import { resolveAuthoritativeStartupResumeBundle } from "../../packages/core/src/loop/public-dev-loop-routing.mts";
 import { resolveWorktreePath } from "../../packages/core/src/loop/handoff-envelope.mts";
 
-const script = path.resolve("scripts/loop/emit-coordinator-work-order.mjs");
+const script = path.resolve("scripts/loop/emit-coordinator-work-order.mts");
 const resolverOutput = { ok: true, bundle: {
   bundleKind: "resolved", activeArtifact: { kind: "issue", issue: 42, pr: null, branch: null, phase: null },
   selectedStrategy: "issue_intake", executionMode: "bounded_handoff", nextAction: "Normalize the issue",
@@ -227,7 +227,7 @@ test("4237: a --ux-refine unit is keyed ux-<n>, leaves the issue unit current, a
       assert.equal(result.code, 0, result.stderr);
       return JSON.parse(result.stdout);
     };
-    const pullCode = async (out) => (await runNode(path.resolve("scripts/github/pull-work-order.mjs"), [out.executionIdentity, "--tmp-root", tmp], { cwd: dir })).code;
+    const pullCode = async (out) => (await runNode(path.resolve("scripts/github/pull-work-order.mts"), [out.executionIdentity, "--tmp-root", tmp], { cwd: dir })).code;
     const impl = await emit();
     const ux1 = await emit("--ux-refine");
     assert.equal(impl.workOrderRef.includes("#42:"), true);
@@ -272,14 +272,14 @@ test("coordinator pulls deliver only the current entry and harness with the hand
         const emission = await runNode(script, ["--entry", entry, "--harness", harness, "--repo", "o/r", "--tmp-root", ctx.tmp, ...args], { cwd: ctx.dir });
         assert.equal(emission.code, 0, emission.stderr);
         const out = JSON.parse(emission.stdout);
-        const pull = (...role) => runNode(path.resolve("scripts/github/pull-work-order.mjs"), [...role, out.executionIdentity, "--tmp-root", ctx.tmp], { cwd: ctx.dir });
+        const pull = (...role) => runNode(path.resolve("scripts/github/pull-work-order.mts"), [...role, out.executionIdentity, "--tmp-root", ctx.tmp], { cwd: ctx.dir });
         const context = await pull();
         assert.equal(context.code, 0, context.stderr);
         assert.match(context.stdout, /--role coordinator/);
         const template = await pull("--role", "coordinator");
         assert.equal(template.code, 0, template.stderr);
         // A valid cap packet hands back with the receipts of this execution.
-        const handback = await runNode(path.resolve("scripts/loop/validate-coordinator-handback.mjs"), ["--packet", packet, "--execution", out.executionIdentity], { cwd: ctx.dir });
+        const handback = await runNode(path.resolve("scripts/loop/validate-coordinator-handback.mts"), ["--packet", packet, "--execution", out.executionIdentity], { cwd: ctx.dir });
         assert.equal(handback.code, 0, handback.stdout + handback.stderr);
         assert.deepEqual(JSON.parse(handback.stdout), { ok: true });
         assert.equal(template.stdout.includes("## Fresh entry"), entry === "fresh");
@@ -326,7 +326,7 @@ test("Codex bootstrap refuses missing, empty, directory and redirected emitting 
     const loop = path.join(toolchain, "scripts/loop");
     await mkdir(loop, { recursive: true });
     await copyFile(script, path.join(loop, path.basename(script)));
-    for (const relative of ["scripts/_core-helpers.mts", "scripts/lib", "scripts/github", "scripts/loop/_repo-root-resolver.mjs", "scripts/loop/_operator-focus.mjs", "scripts/loop/build-handoff-envelope.mjs", "node_modules"]) {
+    for (const relative of ["scripts/_core-helpers.mts", "scripts/lib", "scripts/github", "scripts/loop/_repo-root-resolver.mts", "scripts/loop/_operator-focus.mts", "scripts/loop/build-handoff-envelope.mts", "node_modules"]) {
       await symlink(path.resolve(relative), path.join(toolchain, relative));
     }
     const args = ["--input", ctx.input, "--repo", "o/r", "--harness", "codex", "--entry", "direct"];
@@ -352,7 +352,7 @@ test("Codex contract-only changes get a new reference and preserve the original 
     await mkdir(loop, { recursive: true });
     const isolatedScript = path.join(loop, path.basename(script));
     await copyFile(script, isolatedScript);
-    for (const relative of ["scripts/_core-helpers.mts", "scripts/lib", "scripts/github", "scripts/loop/_repo-root-resolver.mjs", "scripts/loop/_operator-focus.mjs", "scripts/loop/build-handoff-envelope.mjs", "node_modules"]) {
+    for (const relative of ["scripts/_core-helpers.mts", "scripts/lib", "scripts/github", "scripts/loop/_repo-root-resolver.mts", "scripts/loop/_operator-focus.mts", "scripts/loop/build-handoff-envelope.mts", "node_modules"]) {
       await symlink(path.resolve(relative), path.join(toolchain, relative));
     }
     // The fourth file is the handoff read the context pins from the emitting toolchain.
@@ -460,7 +460,7 @@ test("C6a a coordinator pull prints the exact materialized order, writes a recei
 test("C6a the pull-work-order CLI registers the coordinator role and prints the materialized order", async () => {
   await withDirs(async (ctx) => {
     const out = (await emit(ctx, "claude", "queue")).out;
-    const pull = await runNode(path.resolve("scripts/github/pull-work-order.mjs"), [out.executionIdentity, "--tmp-root", ctx.tmp], { cwd: ctx.dir });
+    const pull = await runNode(path.resolve("scripts/github/pull-work-order.mts"), [out.executionIdentity, "--tmp-root", ctx.tmp], { cwd: ctx.dir });
     assert.equal(pull.code, 0, pull.stderr);
     assert.equal(pull.stdout, await readFile(orderFile(out), "utf8"));
   });
@@ -599,7 +599,7 @@ test("--operator-focus-file stores a normalized copy and operatorFocus on the fr
       const changed = JSON.parse((await runNode(script, [...base, "--operator-focus-file", focusFile], { cwd: ctx.dir })).stdout);
       assert.notEqual(changed.workOrderDigest, out.workOrderDigest);
       assert.notEqual(changed.workOrderRef, out.workOrderRef);
-      const pull = await runNode(path.resolve("scripts/github/pull-work-order.mjs"), [out.executionIdentity, "--tmp-root", ctx.tmp], { cwd: ctx.dir });
+      const pull = await runNode(path.resolve("scripts/github/pull-work-order.mts"), [out.executionIdentity, "--tmp-root", ctx.tmp], { cwd: ctx.dir });
       assert.equal(JSON.parse(pull.stdout).refusal, "dispatch_reference_mismatch", entry);
       await writeFile(focusFile, JSON.stringify({ round: "Ship  the <fix>", items: [{ fingerprint: "fp1", decision: "defer" }] }));
     }

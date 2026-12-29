@@ -11,15 +11,15 @@ import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { buildCoordinatorWorkOrder } from "@dev-loops/core/loop/coordinator-work-order";
 import { REFINEMENT_ARTIFACT_SPEC_SOURCE } from "@dev-loops/core/loop/pr-gate-coordination";
 import { buildPlanFilePromotionMarker } from "@dev-loops/core/loop/plan-file-promote-contract";
-import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mjs";
-import { loadRefinementArtifact } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
+import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mts";
+import { loadRefinementArtifact } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
 import { DEFAULT_TEST_PR_BODY, initGitFixture, resolverTestEnv, runGitFixture, runNode, writeGhStub } from "../_helpers.mjs";
 
 const root = path.resolve(".");
 const cli = path.join(root, "cli/index.mjs");
-const builder = path.join(root, "scripts/loop/build-handoff-envelope.mjs");
-const emitter = path.join(root, "scripts/loop/emit-coordinator-work-order.mjs");
-const puller = path.join(root, "scripts/github/pull-work-order.mjs");
+const builder = path.join(root, "scripts/loop/build-handoff-envelope.mts");
+const emitter = path.join(root, "scripts/loop/emit-coordinator-work-order.mts");
+const puller = path.join(root, "scripts/github/pull-work-order.mts");
 const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
 
 async function fixture(fn, { directory = "tmp/worktrees/dev-loops/issue-2588", prChanges = {} } = {}) {

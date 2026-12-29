@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { parseUpsertCheckpointVerdictCliArgs } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
+import { parseUpsertCheckpointVerdictCliArgs } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 
 const HEAD = "a".repeat(40);
 const base = ["--execution-mode", "fanout_fanin","--repo", "owner/repo", "--pr", "7", "--head-sha", HEAD, "--findings-ledger", "/tmp/ledger.json"];
@@ -29,7 +29,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll } from "bun:test";
 import { DEFAULT_TEST_PR_BODY, runIdFreeEnv, useGhBridge, withTempDir } from "../_helpers.mjs";
-import { upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
+import { upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 
 let gitStubDir; let originalPath; let repoRoot;
 beforeAll(async () => {

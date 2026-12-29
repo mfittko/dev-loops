@@ -8,7 +8,7 @@ import { WORKER_CONTEXT_ROLES } from "@dev-loops/core/claude/hook-decisions";
 
 import { collectContractMarkdownFiles, extractRuleDefinitions, findEmbeddedRuleBodies } from "../../scripts/lib/rule-text.mts";
 import { assert, fromRepoRoot, readRepo, test } from "../imported-assets-helpers.mjs";
-import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mjs";
+import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mts";
 import { assertRuleOwned, assertRulePresent } from "./_rule-helpers.mjs";
 
 const GATE_DOC = "skills/docs/gate-coordinator-contract.md";

@@ -5,7 +5,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { afterAll, beforeAll, test } from "bun:test";
 import { buildGhWireDist, initSizeBudgetFixtureRepo, runIdFreeEnv, runGitFixture } from "../_helpers.mjs";
-import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
+import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import { githubPreloadEnv } from "../_github-fake-preload.mjs";
 
 const source = path.resolve(import.meta.dirname, "../..");
@@ -146,7 +146,7 @@ test("installed hook keeps all helper targets, consumer config, overrides and so
     assert.equal(f.run(), null);
     assert.equal(selected().at(-1).file, `file://${f.consumer}/${ready}`);
     fs.rmSync(path.join(f.consumer, "package.json")); fs.rmSync(path.join(f.consumer, "scripts"), { recursive: true });
-    fs.copyFileSync(path.join(source, human), path.join(f.pkg, human));
+    fs.copyFileSync(path.join(builtPackages(), "dev-loops", human), path.join(f.pkg, human));
     fs.writeFileSync(path.join(f.pkg, ".devloops"), "version: 1\nautonomy:\n  humanMergeOnly: false\n");
     assert.match(f.run("merge"), /humanMergeOnly/);
     fs.rmSync(path.join(f.pkg, human));
