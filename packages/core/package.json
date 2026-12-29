@@ -1,6 +1,6 @@
 {
   "name": "@dev-loops/core",
-  "version": "1.4.0-pre.7",
+  "version": "1.4.0",
   "type": "module",
   "engines": {
     "node": ">=24"
