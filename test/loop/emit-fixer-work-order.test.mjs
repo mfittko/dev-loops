@@ -1061,7 +1061,7 @@ const copilotReviewFor = (head, over = {}) => reviewFor(head, { node_id: "PRR_C1
   user: { login: "copilot-pull-request-reviewer", type: "Bot" }, author_association: "NONE", ...over });
 const compareAs = (status) => async () => ({ code: 0, stdout: JSON.stringify({ status }), stderr: "" });
 const emitReview = (emit, reviews, over = {}) => emit({ actListFile: undefined, gate: undefined, reviewId: reviews[0].node_id, phase: "full",
-  fetchReview: async () => reviews, runChild: compareAs("ahead"), ...over });
+  fetchReview: async () => reviews, ...over, runChild: useGhBridge(over.runChild ?? compareAs("ahead")) });
 
 test("AC1/AC2/AC5: --review-id emits a review-body work order whose snapshot, digest and dispatch pointer are pinned", async () => {
   await withFixture(async ({ root, head, emit }) => {
