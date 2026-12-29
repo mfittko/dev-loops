@@ -3,7 +3,7 @@ import { DEFAULT_HOST, DEFAULT_PORT, normalizeCliRepoOption, parseInspectRunView
 import { parseArgs } from "node:util";
 import { requireTokenValue } from "../../_cli-primitives.mts";
 
-function parsePort(rawPort) {
+function parsePort(rawPort: string) {
   if (!/^\d+$/.test(rawPort)) {
     throw parseInspectRunViewerCliError("--port must be a positive integer");
   }
@@ -14,7 +14,7 @@ function parsePort(rawPort) {
   return port;
 }
 
-function parseHost(rawHost) {
+function parseHost(rawHost: string) {
   const host = rawHost.trim();
   if (host.length === 0) {
     throw parseInspectRunViewerCliError("--host must not be empty");
@@ -25,14 +25,24 @@ function parseHost(rawHost) {
   return host;
 }
 
-function isLoopbackHost(host) {
+function isLoopbackHost(host: string) {
   return host === "localhost"
     || host === "::1"
     || /^127(?:\.\d{1,3}){3}$/.test(host);
 }
 
-export function parseInspectRunViewerCliArgs(argv) {
-  const options = {
+export function parseInspectRunViewerCliArgs(argv: string[]) {
+  const options: {
+    help: boolean;
+    repo?: string;
+    host: string;
+    port: number;
+    steeringStateFile?: string;
+    copilotInputPath?: string;
+    reviewerInputPath?: string;
+    allowNonLocalhost: boolean;
+    restart: boolean;
+  } = {
     help: false,
     repo: undefined,
     host: DEFAULT_HOST,

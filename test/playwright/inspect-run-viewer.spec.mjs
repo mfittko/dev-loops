@@ -814,7 +814,7 @@ test("webkit renders the Agent handoff tab and validates structured envelope ren
   }
 });
 
-test("webkit renders envelope unavailable fallback when loadHandoffEnvelope returns null", async ({ page }) => {
+test("webkit renders envelope unavailable fallback when the resolver returns null", async ({ page }) => {
   const { server, url } = await startFixtureServer(() => createInspectRunViewerServer(
     { repo: "owner/repo", pr: "55", host: "127.0.0.1", port: 0 },
     {
@@ -822,12 +822,12 @@ test("webkit renders envelope unavailable fallback when loadHandoffEnvelope retu
         async loadSnapshot() {
           return makeInspectionSnapshot();
         },
-        async loadHandoffEnvelope() {
-          return null; // null return triggers unavailable fallback
-        },
         async listAssignedPullRequests() {
           return [{ target: { repo: "owner/repo", pr: 55 }, title: "Current PR" }];
         },
+      },
+      async runResolverForTargetImpl() {
+        return null; // null return triggers unavailable fallback
       },
     },
   ));

@@ -1,5 +1,17 @@
 import { parseRepoSlugParts } from "@dev-loops/core/github/repo-slug";
-import { inspectRun, inspectRunLoopIterations } from "./inspect-run.mts";
+import { inspectRun, inspectRunLoopIterations } from "./_inspect-run.mts";
+import type { InspectRunOptions } from "./_inspect-run.mts";
+import {
+  DEFAULT_INBOX_MODE,
+  DEFAULT_INBOX_PAGE_SIZE,
+  DEFAULT_INBOX_PR_STATE,
+  DEFAULT_INBOX_UPDATED_WITHIN_DAYS,
+  INBOX_MODE_FILTER_VALUES,
+  INBOX_STATE_FILTER_VALUES,
+  MAX_INBOX_RESULT_LIMIT,
+} from "./inspect-run-viewer/constants.mts";
+import { inboxSignalFromListFacts } from "./inspect-run-viewer/run-state.mts";
+import type { InboxSignal, ViewerTarget } from "./inspect-run-viewer/shared.mts";
 import { ghJson } from "@dev-loops/core/github/gh";
 import { runChild } from "@dev-loops/core/cli/primitives";
 import { normalizeCliRepoOption } from "./inspect-run-viewer/listener.mts";
@@ -19,12 +31,6 @@ const SNAPSHOT_CACHE_TTL_MS = 15_000;
 // process lifetime and every later render for that PR joins the hung promise.
 // Far above the TTL so a merely slow fan-out is still shared, not re-run.
 const SNAPSHOT_INFLIGHT_CEILING_MS = 120_000;
-const DEFAULT_UPDATED_WITHIN_DAYS = 7;
-const DEFAULT_RESULT_LIMIT = 25;
-const MAX_RESULT_LIMIT = 100;
-const DEFAULT_PR_STATE = "open";
-const DEFAULT_INBOX_MODE = "assignee";
-const DEFAULT_INBOX_SIGNAL = "waiting";
 export { isRateLimitError } from "@dev-loops/core/github/gh";
 
 // The failing `gh search` call surfaces no headers, and `gh api rate_limit`
@@ -45,7 +51,7 @@ export async function readRateLimitResetMs({
   ghCommand = "gh",
   runChildImpl = runChild,
   timeoutMs = RATE_LIMIT_PROBE_TIMEOUT_MS,
-} = {}) {
+}: { env?: NodeJS.ProcessEnv; ghCommand?: string; runChildImpl?: typeof runChild; timeoutMs?: number } = {}) {
   try {
     // This is awaited on the `GET /` request path, and `runChild` settles only on
     // close/error — it registers no timer. A stalled TLS handshake to the API
@@ -53,7 +59,7 @@ export async function readRateLimitResetMs({
     // child still resident. Bound it here; a probe that misses only costs the hint.
     const result = await Promise.race([
       runChildImpl(ghCommand, ["api", "-i", "search/issues?q=repo:github/gitignore+is:issue&per_page=1"], env),
-      new Promise((resolve) => { const timer = setTimeout(() => resolve(null), timeoutMs); timer.unref?.(); }),
+      new Promise<null>((resolve) => { const timer = setTimeout(() => resolve(null), timeoutMs); timer.unref?.(); }),
     ]);
     if (result === null) {
       return null;
@@ -82,7 +88,7 @@ export async function readRateLimitResetMs({
 // handler and replace the whole dashboard with `Internal Server Error`.
 const MAX_RETRY_HINT_MS = 24 * 60 * 60 * 1000;
 
-export function describeRetryAfter(resetMs, nowMs = Date.now()) {
+export function describeRetryAfter(resetMs: number | null | undefined, nowMs = Date.now()) {
   if (typeof resetMs !== "number" || !Number.isFinite(resetMs) || resetMs <= nowMs) {
     return null;
   }
@@ -94,12 +100,10 @@ export function describeRetryAfter(resetMs, nowMs = Date.now()) {
   return `Retry in ~${minutes} min (resets at ${clock} UTC).`;
 }
 
-function malformedTargetError(message) {
-  const error = new Error(message);
-  error.code = "MALFORMED_TARGET";
-  return error;
+function malformedTargetError(message: string) {
+  return Object.assign(new Error(message), { code: "MALFORMED_TARGET" });
 }
-function parsePositivePr(value) {
+function parsePositivePr(value: unknown) {
   if (typeof value === "number" && Number.isInteger(value) && value > 0) {
     return value;
   }
@@ -108,9 +112,9 @@ function parsePositivePr(value) {
   }
   throw malformedTargetError("target.pr must be a positive integer");
 }
-function parseUpdatedWithinDays(value) {
+function parseUpdatedWithinDays(value: unknown) {
   if (value === undefined || value === "") {
-    return DEFAULT_UPDATED_WITHIN_DAYS;
+    return DEFAULT_INBOX_UPDATED_WITHIN_DAYS;
   }
   if (value === null || value === "all") {
     return null;
@@ -123,45 +127,63 @@ function parseUpdatedWithinDays(value) {
   }
   throw malformedTargetError("updatedWithinDays must be a positive integer or 'all'");
 }
-function parseResultLimit(value) {
+function parseResultLimit(value: unknown) {
   if (value === undefined || value === null || value === "") {
-    return DEFAULT_RESULT_LIMIT;
+    return DEFAULT_INBOX_PAGE_SIZE;
   }
   if (typeof value === "number" && Number.isInteger(value) && value > 0) {
-    return Math.min(value, MAX_RESULT_LIMIT);
+    return Math.min(value, MAX_INBOX_RESULT_LIMIT);
   }
   if (typeof value === "string" && /^\d+$/.test(value) && Number(value) > 0) {
-    return Math.min(Number(value), MAX_RESULT_LIMIT);
+    return Math.min(Number(value), MAX_INBOX_RESULT_LIMIT);
   }
-  throw malformedTargetError(`limit must be a positive integer <= ${MAX_RESULT_LIMIT}`);
+  throw malformedTargetError(`limit must be a positive integer <= ${MAX_INBOX_RESULT_LIMIT}`);
 }
-function parsePrState(value) {
+function parseFilter(value: unknown, name: string, allowed: ReadonlySet<string>, fallback: string) {
   if (value === undefined || value === null || value === "") {
-    return DEFAULT_PR_STATE;
+    return fallback;
   }
   const normalized = String(value).trim().toLowerCase();
-  if (normalized === "open" || normalized === "closed" || normalized === "all") {
+  if (allowed.has(normalized)) {
     return normalized;
   }
-  throw malformedTargetError("state must be one of: open, closed, all");
+  throw malformedTargetError(`${name} must be one of: ${[...allowed].join(", ")}`);
 }
-function parseInboxMode(value) {
-  if (value === undefined || value === null || value === "") {
-    return DEFAULT_INBOX_MODE;
-  }
-  const normalized = String(value).trim().toLowerCase();
-  if (normalized === "assignee" || normalized === "reviewer" || normalized === "involved") {
-    return normalized;
-  }
-  throw malformedTargetError("mode must be one of: assignee, reviewer, involved");
-}
-function formatUtcDateDaysAgo(daysAgo, nowMs) {
+function formatUtcDateDaysAgo(daysAgo: number, nowMs: number) {
   const date = new Date(nowMs - (daysAgo * 24 * 60 * 60 * 1000));
   const year = date.getUTCFullYear();
   const month = String(date.getUTCMonth() + 1).padStart(2, "0");
   const day = String(date.getUTCDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
 }
+interface SearchQuery {
+  repoSlug: string;
+  mode: string;
+  state: string;
+  updatedWithinDays: number | null;
+  limit: number;
+  jsonFields: string[];
+  review?: string;
+  checks?: string;
+  nowMs?: number;
+}
+export interface InboxEntry {
+  target: ViewerTarget;
+  title: string | null;
+  updatedAt: string | null;
+  signal: InboxSignal;
+}
+interface ListOptions {
+  repo?: unknown;
+  limit?: unknown;
+  updatedWithinDays?: unknown;
+  state?: unknown;
+  mode?: unknown;
+  env?: NodeJS.ProcessEnv;
+  ghCommand?: string;
+}
+type SnapshotOptions = Omit<InspectRunOptions, "repo" | "pr"> & { refresh?: boolean };
+type SignalSets = { attention: Set<string>; pending: Set<string>; ready: Set<string> };
 function buildPrSearchArgs({
   repoSlug,
   mode,
@@ -172,7 +194,7 @@ function buildPrSearchArgs({
   review,
   checks,
   nowMs = Date.now(),
-} = {}) {
+}: SearchQuery) {
   const ghArgs = [
     "search",
     "prs",
@@ -213,14 +235,14 @@ function buildPrSearchArgs({
   );
   return ghArgs;
 }
-function renderSearchEntryKey(repo, pr) {
+function renderSearchEntryKey(repo: string, pr: number) {
   return `${String(repo).toLowerCase()}#${String(pr)}`;
 }
-function createEntryKeySet(payload, toRepoSlugImpl) {
+function createEntryKeySet(payload: unknown, toRepoSlugImpl: (repository: any) => string | null) {
+  const keys = new Set<string>();
   if (!Array.isArray(payload)) {
-    return new Set();
+    return keys;
   }
-  const keys = new Set();
   for (const item of payload) {
     const repo = toRepoSlugImpl(item?.repository);
     if (repo === null) {
@@ -235,29 +257,14 @@ function createEntryKeySet(payload, toRepoSlugImpl) {
   }
   return keys;
 }
-function normalizeSearchState(value) {
+function normalizeSearchState(value: unknown) {
   const normalized = typeof value === "string" ? value.trim().toLowerCase() : "";
   if (normalized === "open" || normalized === "closed" || normalized === "merged") {
     return normalized;
   }
-  return DEFAULT_PR_STATE;
+  return DEFAULT_INBOX_PR_STATE;
 }
-function deriveInboxSignal({ state, isDraft, attentionKeys, pendingKeys, readyKeys, entryKey }) {
-  if (state === "closed" || state === "merged") {
-    return "closed";
-  }
-  if (attentionKeys.has(entryKey)) {
-    return "attention";
-  }
-  if (pendingKeys.has(entryKey) || isDraft) {
-    return "pending";
-  }
-  if (readyKeys.has(entryKey)) {
-    return "ready";
-  }
-  return DEFAULT_INBOX_SIGNAL;
-}
-export function normalizeInspectionTarget(target) {
+export function normalizeInspectionTarget(target: any): ViewerTarget {
   if (target === null || typeof target !== "object") {
     throw malformedTargetError("target must be an object with repo and pr");
   }
@@ -274,15 +281,13 @@ export function normalizeInspectionTarget(target) {
 }
 // Options that change what a snapshot contains; everything else (e.g. `refresh`)
 // is transport-level and must not split the cache.
-function snapshotCacheKey(target, options) {
+function snapshotCacheKey(target: ViewerTarget, options: SnapshotOptions) {
   return JSON.stringify([
     target.repo.toLowerCase(),
     target.pr,
     options.steeringStateFile ?? null,
     options.copilotInputPath ?? null,
     options.reviewerInputPath ?? null,
-    options.reviewerLogin ?? null,
-    options.ghCommand ?? null,
     options.includeLoopIterations !== false,
   ]);
 }
@@ -294,8 +299,8 @@ export function createInspectionViewerAdapter({
   snapshotCacheTtlMs = SNAPSHOT_CACHE_TTL_MS,
   snapshotInflightCeilingMs = SNAPSHOT_INFLIGHT_CEILING_MS,
 } = {}) {
-  const runGhJson = (args, { env = process.env, ghCommand = "gh" } = {}) => runGhJsonImpl(args, { env, ghCommand });
-  const toRepoSlug = (repository) => {
+  const runGhJson = (args: string[], { env = process.env, ghCommand = "gh" }: { env?: NodeJS.ProcessEnv; ghCommand?: string } = {}) => runGhJsonImpl(args, { env, ghCommand });
+  const toRepoSlug = (repository: any): string | null => {
     if (repository === null || typeof repository !== "object") {
       return null;
     }
@@ -309,9 +314,9 @@ export function createInspectionViewerAdapter({
     }
     return `${ownerLogin}/${repoName}`;
   };
-  const assignedPrListCache = new Map();
-  const signalKeyCache = new Map();
-  const snapshotCache = new Map();
+  const assignedPrListCache = new Map<string, { cachedAt: number; payload: InboxEntry[] }>();
+  const signalKeyCache = new Map<string, { cachedAt: number; promise: Promise<SignalSets> }>();
+  const snapshotCache = new Map<string, { cachedAt: number; promise: Promise<any>; settled: boolean }>();
   // The cached value is the PROMISE, so concurrent callers (page render plus its
   // snapshot.json fetch) share one `gh` fan-out instead of racing. `cachedAt` is
   // stamped when the fetch SETTLES, not when it starts: stamping it up front
@@ -319,7 +324,7 @@ export function createInspectionViewerAdapter({
   // full fan-out then starts on exactly the loads the cache exists for. An
   // unsettled entry is still swept at the much higher in-flight ceiling, so a
   // `gh` fan-out that never settles cannot own its key forever.
-  function memoizeFetch(key, refresh, factory) {
+  function memoizeFetch<T>(key: string, refresh: boolean, factory: () => Promise<T>): Promise<T> {
     const nowMs = nowImpl();
     for (const [cachedKey, entry] of snapshotCache.entries()) {
       const maxAgeMs = entry.settled ? snapshotCacheTtlMs : snapshotInflightCeilingMs;
@@ -349,7 +354,7 @@ export function createInspectionViewerAdapter({
     return promise;
   }
   return {
-    async loadSnapshot(target, options = {}) {
+    async loadSnapshot(target: unknown, options: SnapshotOptions = {}) {
       const normalizedTarget = normalizeInspectionTarget(target);
       const { refresh = false, ...inspectOptions } = options;
       const load = () => inspectRunImpl({ ...inspectOptions, ...normalizedTarget });
@@ -360,7 +365,7 @@ export function createInspectionViewerAdapter({
     },
     // Round metrics only: what the deferred /round-metrics.html fragment renders.
     // Cached apart from the snapshot so reopening a PR inside the TTL is free.
-    async loadLoopIterations(target, options = {}) {
+    async loadLoopIterations(target: unknown, options: SnapshotOptions = {}) {
       const normalizedTarget = normalizeInspectionTarget(target);
       const { refresh = false, includeLoopIterations: _unused, ...inspectOptions } = options;
       const load = () => inspectRunLoopIterationsImpl({ ...inspectOptions, ...normalizedTarget });
@@ -369,12 +374,12 @@ export function createInspectionViewerAdapter({
       }
       return memoizeFetch(`loopIterations:${snapshotCacheKey(normalizedTarget, inspectOptions)}`, refresh, load);
     },
-    async listAssignedPullRequests(options = {}) {
+    async listAssignedPullRequests(options: ListOptions = {}): Promise<InboxEntry[]> {
       const {
         repo,
-        limit = DEFAULT_RESULT_LIMIT,
-        updatedWithinDays = DEFAULT_UPDATED_WITHIN_DAYS,
-        state = DEFAULT_PR_STATE,
+        limit = DEFAULT_INBOX_PAGE_SIZE,
+        updatedWithinDays = DEFAULT_INBOX_UPDATED_WITHIN_DAYS,
+        state = DEFAULT_INBOX_PR_STATE,
         mode = DEFAULT_INBOX_MODE,
         env = process.env,
         ghCommand = "gh",
@@ -389,8 +394,8 @@ export function createInspectionViewerAdapter({
       }
       const normalizedLimit = parseResultLimit(limit);
       const normalizedUpdatedWithinDays = parseUpdatedWithinDays(updatedWithinDays);
-      const normalizedState = parsePrState(state);
-      const normalizedMode = parseInboxMode(mode);
+      const normalizedState = parseFilter(state, "state", INBOX_STATE_FILTER_VALUES, DEFAULT_INBOX_PR_STATE);
+      const normalizedMode = parseFilter(mode, "mode", INBOX_MODE_FILTER_VALUES, DEFAULT_INBOX_MODE);
       const nowMs = nowImpl();
       for (const [key, entry] of assignedPrListCache.entries()) {
         if ((nowMs - entry.cachedAt) > ASSIGNED_PR_LIST_CACHE_TTL_MS) {
@@ -408,14 +413,9 @@ export function createInspectionViewerAdapter({
       const cacheKey = `${ghCommand}::${repoSlug.length > 0 ? repoSlug.toLowerCase() : "all-repos"}::${normalizedMode}::${normalizedState}::${normalizedLimit}::${normalizedUpdatedWithinDays ?? "all"}`;
       const cached = assignedPrListCache.get(cacheKey);
       if (cached && (nowMs - cached.cachedAt) <= ASSIGNED_PR_LIST_CACHE_TTL_MS) {
-        return cached.payload.map((entry) => ({
-          target: { ...entry.target },
-          title: entry.title,
-          updatedAt: entry.updatedAt,
-          signal: entry.signal ?? DEFAULT_INBOX_SIGNAL,
-        }));
+        return cached.payload.map((entry) => ({ ...entry, target: { ...entry.target } }));
       }
-      const queryArgsFor = (overrides = {}) => buildPrSearchArgs({
+      const queryArgsFor = (overrides: Partial<SearchQuery> = {}) => buildPrSearchArgs({
         repoSlug,
         mode: normalizedMode,
         state: normalizedState,
@@ -433,7 +433,7 @@ export function createInspectionViewerAdapter({
       // an auto-reload tick joins the same 4 searches instead of firing 8.
       const listPromise = runGhJson(baseQueryArgs, { env, ghCommand });
       const signalCached = signalKeyCache.get(cacheKey);
-      let signalsPromise;
+      let signalsPromise: Promise<SignalSets>;
       if (signalCached) {
         signalsPromise = signalCached.promise;
       } else {
@@ -449,7 +449,7 @@ export function createInspectionViewerAdapter({
           ]),
           pending: createEntryKeySet(pendingChecks, toRepoSlug),
           ready: createEntryKeySet(approved, toRepoSlug),
-        }));
+        } satisfies SignalSets));
         const signalEntry = { cachedAt: nowMs, promise: signalsPromise };
         signalKeyCache.set(cacheKey, signalEntry);
         // Stamped when the fan-out SETTLES, the same rule memoizeFetch uses:
@@ -471,8 +471,8 @@ export function createInspectionViewerAdapter({
       const attentionKeys = signalSets.attention;
       const pendingKeys = signalSets.pending;
       const readyKeys = signalSets.ready;
-      const normalized = [];
-      for (const item of payload) {
+      const normalized: InboxEntry[] = [];
+      for (const item of payload as any[]) {
         const itemRepo = toRepoSlug(item?.repository);
         if (itemRepo === null) {
           continue;
@@ -488,13 +488,12 @@ export function createInspectionViewerAdapter({
             updatedAt: typeof item?.updatedAt === "string" && item.updatedAt.trim().length > 0
               ? item.updatedAt.trim()
               : null,
-            signal: deriveInboxSignal({
+            signal: inboxSignalFromListFacts({
               state: normalizeSearchState(item?.state),
               isDraft: item?.isDraft === true,
-              attentionKeys,
-              pendingKeys,
-              readyKeys,
-              entryKey,
+              attention: attentionKeys.has(entryKey),
+              pending: pendingKeys.has(entryKey),
+              ready: readyKeys.has(entryKey),
             }),
           });
         } catch {
@@ -503,12 +502,7 @@ export function createInspectionViewerAdapter({
       }
       assignedPrListCache.set(cacheKey, {
         cachedAt: nowMs,
-        payload: normalized.map((entry) => ({
-          target: { ...entry.target },
-          title: entry.title,
-          updatedAt: entry.updatedAt,
-          signal: entry.signal ?? DEFAULT_INBOX_SIGNAL,
-        })),
+        payload: normalized.map((entry) => ({ ...entry, target: { ...entry.target } })),
       });
       return normalized;
     },

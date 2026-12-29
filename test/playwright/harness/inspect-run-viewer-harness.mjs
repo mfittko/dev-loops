@@ -24,35 +24,24 @@ export async function startViewer(snapshot = makeInspectionSnapshot(), assignedP
         async loadSnapshot() {
           return typeof snapshot === "function" ? snapshot() : snapshot;
         },
-        async loadHandoffEnvelope() {
-          return {
-            handoffVersion: 1,
-            // Fixed timestamp: the viewer renders derivedAt, so a stable value
-            // keeps fixture-driven screenshots deterministic across runs.
-            derivedAt: "2024-01-01T00:00:00.000Z",
-            target: { kind: "pr", repo: "owner/repo", pr: 55 },
-            currentGate: "draft",
-            currentHeadSha: "abc1234",
-            ciStatus: "success",
-            unresolvedThreadCount: 0,
-            copilotRoundCount: 0,
-            maxCopilotRounds: 5,
-            executionMode: "bounded_handoff",
-            nextAction: "Run draft gate review",
-            requiredReads: ["skills/docs/gate-review-comment-contract.md"],
-            gateConfig: { angles: ["scope", "coverage"], blockCleanOnFindingSeverities: ["must-fix"], requireCi: true },
-            stopRules: ["draft-pr", "merge"],
-            asyncStartMode: "required",
-            requireDraftFirst: true,
-            cwd: "/tmp/worktrees/pr-55",
-            worktreeRequired: true,
-            acceptance: { criteria: [{ id: "ac", must: "Test", severity: "required" }], evidence: ["commands-run"], maxFinalizationTurns: 4 },
-            control: { needsAttentionAfterMs: 300000, activeNoticeAfterMs: 300000 },
-          };
-        },
         async listAssignedPullRequests() {
           return normalizedAssignedPullRequests;
         },
+      },
+      async runResolverForTargetImpl() {
+        return {
+          bundleKind: "resolved",
+          selectedStrategy: "copilot_pr_followup",
+          routeKind: "route",
+          selectedGate: null,
+          executionMode: "bounded_handoff",
+          nextAction: "Run draft gate review",
+          repo: "owner/repo",
+          activeArtifact: { kind: "pr", pr: 55 },
+        };
+      },
+      async loadDevLoopConfigImpl() {
+        return { config: { gates: { draft: { angles: ["scope", "coverage"], requireCi: true } } }, errors: [] };
       },
     },
   ));
