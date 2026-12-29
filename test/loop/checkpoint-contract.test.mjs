@@ -7,7 +7,8 @@ import path from "node:path";
 import { test } from "bun:test";
 
 import { initGitFixture, runNode as runNodeHelper } from "../_helpers.mjs";
-import { buildRetrospectiveCheckpointPayload, resolveCheckpointRepoRoot } from "../../scripts/loop/checkpoint-contract.mts";
+import { resolveCheckpointRepoRoot } from "../../scripts/loop/_retrospective-checkpoint.mts";
+import { buildRetrospectiveCheckpointPayload } from "../../scripts/loop/checkpoint-contract.mts";
 
 const scriptPath = path.resolve("scripts/loop/checkpoint-contract.mts");
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);

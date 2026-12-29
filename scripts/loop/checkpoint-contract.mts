@@ -5,13 +5,12 @@ import path from "node:path";
 import process from "node:process";
 import { isDirectCliRun } from "@dev-loops/core/cli/helpers";
 import { normalizeCheckpointCycleIdentity, normalizeRetroProvenance, RETROSPECTIVE_PROVENANCE } from "@dev-loops/core/loop/public-dev-loop-routing";
-import { resolveMainWorktreeRoot } from "./_repo-root-resolver.mts";
+import { CHECKPOINT_FILE, resolveCheckpointRepoRoot } from "./_retrospective-checkpoint.mts";
 import { parseCommandArgs, parsePositiveInteger } from "../_cli-primitives.mts";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { formatCliError } from "../_core-helpers.mts";
 
-export const CHECKPOINT_FILE = ".pi/dev-loop-retrospective-checkpoint.json";
 const ALLOWED_STATES = new Set(["required", "complete", "skipped", "none", "missing"]);
 const REPO_SHAPE_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const FULL_MERGE_COMMIT_RE = /^[0-9a-f]{40}$/i;
@@ -68,30 +67,6 @@ interface Values extends OutputOptions {
 
 function parseError(message: string) {
   return Object.assign(new Error(message), { usage: USAGE });
-}
-
-/**
- * Resolve the checkpoint file's REPO ROOT — the main git checkout — from any
- * cwd inside the repo's worktree family (the main checkout, a dev-loop
- * worktree, or a subdirectory of either).
- *
- * `.pi/dev-loop-retrospective-checkpoint.json` is gitignored and lives ONCE
- * per repo, not once per worktree. Resolving it cwd-relative let a worktree's
- * write get silently discarded the moment the worktree is removed (e.g. the
- * post-merge cleanup step) and let the main checkout and a worktree of the
- * same repo disagree about the checkpoint state depending on which one last
- * wrote it. The read path in `scripts/loop/_retrospective-checkpoint.mts` uses this exact same
- * helper so read and write always address one file.
- *
- * This is `resolveMainWorktreeRoot`: the main worktree regardless of which
- * worktree of the same repo `cwd` is inside, ignoring an ambient GIT_DIR, and
- * `cwd` itself when it is not inside a git repo.
- *
- * @param {string} cwd
- * @returns {string}
- */
-export function resolveCheckpointRepoRoot(cwd: string) {
-  return resolveMainWorktreeRoot(cwd);
 }
 
 export function buildRetrospectiveCheckpointPayload({ state, notes = null, reason = null, identity = null, provenance = null }: {
