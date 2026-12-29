@@ -32,7 +32,7 @@ import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-s
 import { readLightTrack as readLightTrackGrant } from "../github/_gate-light-track-grant.mts";
 import { driveUiReview, driveUiReviewLight, MUST_FIX, isAbortedRequestFailure, isErrorResponseStatus, DRIVE_SESSION_HEADER } from "@dev-loops/core/loop/ui-review-drive";
 import { launchWebkit, toStopReason } from "./ui-review-capture.mts";
-import { authenticate, dismissInterstitials, makeRunStep, toPerStateConsolePayload, type CapturedEvents } from "./_ui-review-helpers.mts";
+import { authenticate, dismissInterstitials, makeRunStep, type CapturedEvents } from "./_ui-review-helpers.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import type { Browser } from "@playwright/test";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";

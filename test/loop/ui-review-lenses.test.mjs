@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { runOnRunner } from '../_helpers.mjs';
+import { runMain } from '../_helpers.mjs';
 
 import {
   runCli,
@@ -482,7 +482,7 @@ test('runCli names the --input file when it is malformed JSON or not a plain obj
     const bad = join(dir, 'bad.json');
     await writeFile(bad, '{ not json', 'utf8');
     const refused = async (file) => {
-      const { code, stderr } = await runOnRunner(runCli, ['--input', file]);
+      const { code, stderr } = await runMain(runCli, ['--input', file]);
       assert.equal(code, 1);
       return JSON.parse(stderr).error;
     };
@@ -501,12 +501,12 @@ test('runCli converges a fixture file and prints the same JSON as the seam', asy
     const input = { findings: [{ lens: 'a11y', ...F() }], acceptanceCriteria: AC };
     const file = join(dir, 'input.json');
     await writeFile(file, JSON.stringify(input), 'utf8');
-    const { code, stdout: out } = await runOnRunner(runCli, ['--input', file]);
+    const { code, stdout: out } = await runMain(runCli, ['--input', file]);
     assert.equal(code, 0);
     const { findings, ...options } = input;
     assert.deepEqual(JSON.parse(out), convergeUiReviewRouteFindings(findings, options));
     assert.equal(JSON.parse(out).outcome, UI_REVIEW_OUTCOMES.SATISFIED);
-    assert.match((await runOnRunner(runCli, [])).stderr, /Missing required --input/);
+    assert.match((await runMain(runCli, [])).stderr, /Missing required --input/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

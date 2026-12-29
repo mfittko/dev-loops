@@ -15,7 +15,7 @@ import {
 import { buildDraftReviewPayload } from "@dev-loops/core/loop/reviewer-loop-state";
 import { containsBareCopilotSummon } from "@dev-loops/core/github/copilot-helpers";
 import { parseUiReviewReportCliArgs, loadScreenshot, loadStateScreenshots, publishGist, runCli } from "../../scripts/loop/ui-review-report.mts";
-import { makeGhMock, runOnRunner } from "../_helpers.mjs";
+import { makeGhMock, runMain } from "../_helpers.mjs";
 import { driveIncompleteReason } from "../../scripts/loop/ui-review-diagnose.mts";
 
 const HEAD_SHA = "a".repeat(40);
@@ -377,7 +377,7 @@ test("CLI: --submit-authorized=false and --dry-run=false read as false", () => {
 test("runCli refuses when the live head is unknown and names the recovery", async () => {
   const dir = tempDir("ui-review-nohead-");
   const diagPath = writeDiagnose(dir);
-  const { code, stderr } = await runOnRunner(
+  const { code, stderr } = await runMain(
     runCli,
     ["--pr", "42", "--repo", "o/n", "--diagnose-result", diagPath, "--html-output", path.join(dir, "r.html")],
     { env: {}, loadLiveHead: () => null },
