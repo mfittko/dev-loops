@@ -32,6 +32,12 @@ export async function readHeadCi({ repo, headSha }, runtime = {}) {
   return { checkRuns, statuses };
 }
 
+/** Every commit status of one head SHA. A failed read is thrown. */
+export async function readHeadStatuses({ repo, headSha }: { repo: string; headSha: string }, runtime: ReadRuntime = {}): Promise<any[]> {
+  const { client, target } = await open(repo, runtime);
+  return listCommitStatuses(client, { ...target, ref: headSha });
+}
+
 /** Every check suite of one head SHA, or null under the same conditions as the `readHeadCi` lists. */
 export async function readHeadCheckSuites({ repo, headSha }, runtime = {}) {
   const { client, target } = await open(repo, runtime);
@@ -62,7 +68,7 @@ export async function readPrHead({ repo, pr }, runtime = {}) {
 }
 
 type Target = { repo: string; pr: number | string };
-type ReadRuntime = { env?: Record<string, string | undefined> };
+type ReadRuntime = { env?: Record<string, string | undefined>; client?: any; signal?: AbortSignal };
 
 async function readPrField({ repo, pr }: Target, field: string, runtime: ReadRuntime): Promise<string> {
   const { client, target } = await open(repo, runtime);
