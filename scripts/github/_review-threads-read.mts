@@ -16,10 +16,11 @@ const MAX_REVIEW_THREAD_PAGES = 100;
 // threads"). Returns the merged raw thread-node array, which the parsers accept
 // directly.
 export async function fetchGithubReviewThreadsPayload(
-  target: { repo: string; pr: number },
+  // The parsed CLI options of a caller type both fields as optional; the core read refuses a missing one.
+  target: { repo?: string; pr?: number | string },
   { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {},
 ) {
-  return readReviewThreads(target, {
+  return readReviewThreads(target as Parameters<typeof readReviewThreads>[0], {
     query: REVIEW_THREADS_QUERY,
     maxPages: MAX_REVIEW_THREAD_PAGES,
     env,
