@@ -11,7 +11,7 @@ import {
   extractRuleDefinitions,
   ruleOwnerIndex,
 } from "../lib/rule-text.mts";
-import { relativeSpecifiers } from "../lib/import-scan.mts";
+import { relativeSpecifiers, resolveRelativeImport } from "../lib/import-scan.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
 import { DEVLOOPS_CONFIG_PATHS, GATE_CONFIG_PATH } from "../lib/gate-config-sources.mts";
 import { citedAdrNumbers, indexDecisionRecords, inForceAmenders, loadKnownRuleIds } from "./spec-lint.mts";
@@ -277,14 +277,6 @@ async function helperInventory(root, touchedPaths, resolved, tracked) {
   return { modules: inline, overflowModules };
 }
 
-/** Paths a relative specifier can name: as is, with an extension, as a directory index, or (TypeScript importers only) a .js specifier for a .ts file. */
-function specifierCandidates(joined, importerIsTs) {
-  const exts = importerIsTs ? ["mjs", "cjs", "js", "ts"] : ["mjs", "cjs", "js"];
-  const candidates = [joined, ...exts.map((ext) => `${joined}.${ext}`), ...exts.map((ext) => `${joined}/index.${ext}`)];
-  if (importerIsTs && joined.endsWith(".js")) candidates.push(`${joined.slice(0, -3)}.ts`);
-  return candidates;
-}
-
 /**
  * Whether source names a repo-relative path as a token: `<path>.bak` and `<path>x` do not count.
  * Accepted prefixes, source reader: `./`, `../`, `${ROOT}/` and `${{ ... }}/`; `packages/core/<path>` is rejected.
@@ -305,6 +297,7 @@ async function importersByModule(root, touchedPaths, resolved, tracked, workflow
   const targets = touchedPaths.filter((relPath) => resolved.get(relPath) === "file" && SOURCE_FILE_RE.test(relPath));
   if (targets.length === 0) return {};
   const found = new Map(targets.map((target) => [target, []]));
+  const existing = new Set(tracked);
   for (const file of [...tracked, ...workflows].sort()) {
     const source = await readTextOrNull(path.join(root, ...file.split("/")));
     if (source == null) continue;
@@ -313,11 +306,9 @@ async function importersByModule(root, touchedPaths, resolved, tracked, workflow
     for (const [target, hit] of found) if (file !== target && [target, target.replace(/\.mts$/, ".mjs")].some((name) => namesRepoPath(source, name, WORKFLOW_FILE_RE.test(file))) && !hit.includes(file)) hit.push(file);
     if (!SOURCE_FILE_RE.test(file)) continue;
     for (const specifier of relativeSpecifiers(source)) {
-      const resolvedSpecifier = path.posix.join(path.posix.dirname(file), specifier);
-      for (const candidate of specifierCandidates(resolvedSpecifier, file.endsWith(".ts"))) {
-        const hit = found.get(candidate);
-        if (hit && file !== candidate && !hit.includes(file)) hit.push(file);
-      }
+      const target = resolveRelativeImport(file, specifier, existing);
+      const hit = found.get(target);
+      if (hit && file !== target && !hit.includes(file)) hit.push(file);
     }
   }
   return Object.fromEntries(targets.map((target) => {

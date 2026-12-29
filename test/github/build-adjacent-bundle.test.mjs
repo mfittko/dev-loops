@@ -9,11 +9,10 @@ import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mts
 import {
   buildAdjacentBundle,
   classifyStripReason,
-  extractImportSpecifiers,
   listRepoFiles,
-  resolveRelativeImport,
   resolveSafeRepoPath,
 } from "../../scripts/github/build-adjacent-bundle.mts";
+import { resolveRelativeImport } from "../../scripts/lib/import-scan.mts";
 
 async function writeFiles(root, files) {
   for (const [rel, content] of Object.entries(files)) {
@@ -47,36 +46,7 @@ test("classifyStripReason flags lockfiles, generated trees, binary, minified", (
   assert.equal(classifyStripReason("scripts/github/write-gate-context.mjs"), null);
 });
 
-// ---------------------------------------------------------------------------
-// extractImportSpecifiers
-// ---------------------------------------------------------------------------
-
-test("extractImportSpecifiers captures import/from, bare, dynamic, require", () => {
-  const src = [
-    'import { a } from "./a.mjs";',
-    'import "./side-effect.mjs";',
-    'export { b } from "./b.mjs";',
-    'const x = await import("./dyn.mjs");',
-    'const y = require("./legacy.cjs");',
-    'import pkg from "some-package";',
-  ].join("\n");
-  const specs = extractImportSpecifiers(src);
-  assert.deepEqual(specs, [
-    "./a.mjs",
-    "./b.mjs",
-    "some-package",
-    "./side-effect.mjs",
-    "./dyn.mjs",
-    "./legacy.cjs",
-  ]);
-});
-
-test("extractImportSpecifiers returns empty for non-string / empty", () => {
-  assert.deepEqual(extractImportSpecifiers(""), []);
-  assert.deepEqual(extractImportSpecifiers(undefined), []);
-});
-
-// ---------------------------------------------------------------------------
+//---------------------------------------------------------------------------
 // resolveRelativeImport
 // ---------------------------------------------------------------------------
 

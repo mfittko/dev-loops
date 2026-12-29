@@ -28,6 +28,7 @@ import path from "node:path";
 
 import { decodeGitDiffPathToken } from "@dev-loops/core/analysis/diff-analyzer";
 import { runGitCommand } from "../lib/git-delta.mts";
+import { relativeSpecifiers, resolveRelativeImport, SOURCE_EXTENSIONS } from "../lib/import-scan.mts";
 
 /**
  * Binary-sniff window: the NUL-byte heuristic inspects this many leading bytes.
@@ -36,9 +37,6 @@ import { runGitCommand } from "../lib/git-delta.mts";
  * past the cap) to be misclassified as text.
  */
 const BINARY_SNIFF_BYTES = 8 * 1024;
-
-/** Source extensions we resolve import edges for (JS family, this repo). */
-const SOURCE_EXTENSIONS = [".mjs", ".mts", ".js", ".cjs"];
 
 /** Directory prefixes treated as generated / vendored and skipped. */
 const GENERATED_DIR_PREFIXES = [
@@ -98,68 +96,6 @@ function looksBinaryContent(buf) {
     if (buf[i] === 0) return true;
   }
   return false;
-}
-
-/**
- * Extract the static import/require specifiers from JS source text.
- * Deterministic regex scan (no execution). Captures:
- *   - import ... from "x"        / export ... from "x"
- *   - import("x")                (dynamic import)
- *   - require("x")
- * Returns specifiers in a deterministic, grouped-by-kind order — each kind is
- * scanned in its own pass (export/import-from → bare side-effect import →
- * dynamic import() → require()), so the output is grouped by form rather than
- * by position in the source. De-duplicated (first occurrence wins).
- * @param {string} source
- * @returns {string[]}
- */
-export function extractImportSpecifiers(source) {
-  if (typeof source !== "string" || source.length === 0) return [];
-  const specs = [];
-  const seen = new Set();
-  const push = (s) => {
-    if (typeof s === "string" && s.length > 0 && !seen.has(s)) {
-      seen.add(s);
-      specs.push(s);
-    }
-  };
-  // import ... from "x" | export ... from "x"
-  const fromRe = /\b(?:import|export)\b[^;'"]*?\bfrom\s*['"]([^'"]+)['"]/g;
-  // bare side-effect import "x"
-  const bareRe = /\bimport\s+['"]([^'"]+)['"]/g;
-  // dynamic import("x")
-  const dynRe = /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g;
-  // require("x")
-  const reqRe = /\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g;
-  for (const re of [fromRe, bareRe, dynRe, reqRe]) {
-    let m;
-    while ((m = re.exec(source)) !== null) push(m[1]);
-  }
-  return specs;
-}
-
-/**
- * Resolve a RELATIVE import specifier (./ or ../) from a source file to a
- * repo-relative POSIX path, trying common extensions and index files.
- * Bare/package specifiers (no leading dot) are NOT resolved (out of repo).
- * Pure path math against the provided existing-files set — deterministic.
- * @param {string} fromRelPath — repo-relative path of the importing file
- * @param {string} specifier
- * @param {Set<string>} existing — set of repo-relative POSIX paths that exist
- * @returns {string|null}
- */
-export function resolveRelativeImport(fromRelPath, specifier, existing) {
-  if (typeof specifier !== "string" || !specifier.startsWith(".")) return null;
-  const fromDir = path.posix.dirname(String(fromRelPath));
-  const base = path.posix.normalize(path.posix.join(fromDir, specifier));
-  if (base.startsWith("..")) return null; // escaped the repo root
-  const candidates = [base];
-  for (const ext of SOURCE_EXTENSIONS) candidates.push(base + ext);
-  for (const ext of SOURCE_EXTENSIONS) candidates.push(path.posix.join(base, "index" + ext));
-  for (const c of candidates) {
-    if (existing.has(c)) return c;
-  }
-  return null;
 }
 
 function isSourceFile(relPath) {
@@ -225,7 +161,7 @@ export async function buildImporterIndex(repoFiles, repoRoot) {
     } catch {
       continue;
     }
-    for (const spec of extractImportSpecifiers(source)) {
+    for (const spec of relativeSpecifiers(source)) {
       const target = resolveRelativeImport(file, spec, existing);
       if (!target) continue;
       if (!importers.has(target)) importers.set(target, []);
@@ -636,7 +572,7 @@ export async function buildAdjacentBundle({ changedFiles, repoRoot = process.cwd
     if (isSourceFile(file) && existing.has(file)) {
       try {
         const source = await readFile(path.resolve(repoRoot, file), "utf8");
-        for (const spec of extractImportSpecifiers(source)) {
+        for (const spec of relativeSpecifiers(source)) {
           const target = resolveRelativeImport(file, spec, existing);
           if (target && !changed.includes(target)) note(target, "imports", file);
         }
