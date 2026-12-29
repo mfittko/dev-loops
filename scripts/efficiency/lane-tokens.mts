@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseCommandArgs } from "../_cli-primitives.mts";
-import { canonicalRepositoryRoot, piSessionDirectoryPrefix } from "../lib/audit-pi-session.mts";
+import { canonicalRepositoryRoot, piSessionDirectoryPrefix } from "../lib/session-reader.mts";
 import { isDirectCliRun } from "../lib/direct-run.mts";
 import { auditEfficiency } from "../lib/efficiency-audit.mts";
 import { formatCliError } from "../lib/format-cli-error.mts";

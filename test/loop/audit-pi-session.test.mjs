@@ -8,10 +8,9 @@ import {
   findLatestSession,
   collectTranscriptFilesWithMetadata,
   parseTranscriptFile,
-  deriveSessionRole,
-  auditPiSession,
-  formatMarkdownSummary,
-} from "../../scripts/lib/audit-pi-session.mts";
+} from "../../scripts/lib/session-reader.mts";
+import { deriveSessionRole, auditPiSession } from "../../scripts/lib/audit-pi-session.mts";
+import { formatMarkdownSummary } from "../../scripts/lib/session-report.mts";
 import { runAuditCli } from "../../scripts/loop/audit-pi-session.mts";
 import { DISPATCH_POINTER_MAX_BYTES, buildDispatchPointer } from "../../scripts/github/_work-order-protocol.mts";
 
