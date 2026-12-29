@@ -38,8 +38,7 @@ export async function resolveDraftRoundCap(options: RoundQuery, { repoRoot, incl
     const unresolved = (why: string) => new Error(`round_cap_base_unresolved: no gate-context artifact under --context-tmp-root, the ledger tmp root or the checkout tmp records the PR base, so a base-merge-forced round cannot be told from a real one${why}; pass --context-tmp-root (the tmp root that holds this head's gate-context artifact) (GATE-EXEC-ROUND-CAP).`);
     if (from && from !== head) {
       // Only exit 0 with empty stdout rules a merge out; a nonzero exit, a spawn error or a timeout (an unknown head, a shallow clone) is unresolved.
-      // git-delta declares no `repoRoot` option type, so the call states the shape it uses.
-      const git = runGitCommand as (args: string[], options: { repoRoot: string; timeout: number }) => Promise<{ code: number | null; stdout: string; stderr: string }>;
+      const git = runGitCommand;
       const merges = await git(["rev-list", "--merges", "--max-count=1", `${from}..${head}`], { repoRoot, timeout: 30_000 }).catch((error) => ({ code: null, stdout: "", stderr: String(error?.message ?? error) }));
       if (merges.code !== 0) throw unresolved(` (the merge probe ${from}..${head} failed: ${String(merges.stderr ?? "").trim() || `exit ${merges.code}`}; fetch the missing commit)`);
       if (merges.stdout.trim().length > 0) throw unresolved("");
