@@ -32,7 +32,9 @@ import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-s
 import { readLightTrack as readLightTrackGrant } from "../github/_gate-light-track-grant.mts";
 import { driveUiReview, driveUiReviewLight, MUST_FIX, isAbortedRequestFailure, isErrorResponseStatus, PAGE_ERROR_STACK_MAX_CHARS, DRIVE_SESSION_HEADER } from "@dev-loops/core/loop/ui-review-drive";
 import { buildNamedUiStateArtifactPaths, captureNamedUiState, launchWebkit, toStopReason } from "./ui-review-capture.mts";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+import type { Browser, Page } from "@playwright/test";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
   ui-review-drive.mjs --repo-root <p> --app-url <url> --output-dir <p> [--changed-path <p> ...] [--out <p>]
@@ -66,9 +68,63 @@ Output (stdout, JSON):
 
 ${JQ_OUTPUT_USAGE}`.trim();
 
-const parseError = (message) => buildParseError(USAGE)(message);
+const parseError = (message: string) => buildParseError(USAGE)(message);
 
-const OPTIONS = {
+/** `repoRoot`, `appUrl` and `outputDir` are set unless `help` is. */
+interface Args extends OutputOptions {
+  repoRoot: string;
+  appUrl: string;
+  outputDir: string;
+  changedPaths: string[];
+  profile?: string;
+  pr?: number;
+  repo?: string;
+  out?: string;
+}
+
+type DriveSeams = NonNullable<Parameters<typeof driveUiReview>[1]>;
+type LightSeams = NonNullable<Parameters<typeof driveUiReviewLight>[1]>;
+type RunStepInput = Parameters<DriveSeams["runStep"]>[0];
+type Step = RunStepInput["step"] & { selector: string; value?: string; event?: string; interactionState?: string };
+
+interface CapturedEvents {
+  responses: { url?: string; status: number }[];
+  requestFailures: { url?: string; failure: string | null }[];
+  pageErrors: { message: string; stack: string | null }[];
+}
+
+/** What a listener reads of a response, a request or a page error; a test fake may hold plain values. */
+interface PageEvent {
+  status?: number | (() => number);
+  url?: string | (() => string);
+  failure?: string | (() => { errorText?: string } | null);
+  message?: string;
+  stack?: string | null;
+}
+
+interface PageEvents {
+  on(event: string, listener: (value: PageEvent) => void): unknown;
+}
+
+interface LoginRecipe {
+  loginUrl: string;
+  usernameSelector?: string | null;
+  usernameValue?: string | null;
+  passwordSelector?: string | null;
+  passwordValue?: string | null;
+  submitSelector: string;
+  successSelector: string;
+}
+
+type LightTrackReader = (args: { repo: string; pr?: number; boundary: string }) => Promise<{ granted: boolean; recovery?: string | null }>;
+
+interface Seams {
+  importPlaywright?: () => unknown;
+  launchBrowser?: (options: { repoRoot: string }) => Promise<Browser>;
+  readLightTrack?: LightTrackReader;
+}
+
+const OPTIONS: Record<string, OptionSpec> = {
   ...COMMAND_OPTIONS,
   "repo-root": { type: "string" },
   "app-url": { type: "string" },
@@ -80,11 +136,11 @@ const OPTIONS = {
   repo: { type: "string" },
 };
 
-export function parseUiReviewDriveCliArgs(argv) {
-  const { changedPath = [], ...parsed } = parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null });
-  const options = { help: false, repoRoot: undefined, appUrl: undefined, outputDir: undefined, changedPaths: changedPath, profile: undefined, pr: undefined, repo: undefined, ...parsed };
+export function parseUiReviewDriveCliArgs(argv: string[]): Args {
+  const { changedPath = [], ...parsed } = parseCommandArgs<Args & { changedPath?: string[] }>(argv, OPTIONS, parseError, { positionalLabel: null });
+  const options: Args = { ...parsed, changedPaths: changedPath };
   if (options.help) return options;
-  if (options.pr !== undefined) options.pr = parsePositiveInteger(options.pr, "--pr", parseError);
+  if (options.pr !== undefined) options.pr = parsePositiveInteger(String(options.pr), "--pr", parseError);
   if (!options.repoRoot) throw parseError("Missing required --repo-root");
   if (!options.appUrl) throw parseError("Missing required --app-url");
   if (!options.outputDir) throw parseError("Missing required --output-dir");
@@ -112,15 +168,15 @@ export function parseUiReviewDriveCliArgs(argv) {
  *
  * @returns {{ getCapturedEvents: () => {responses:object[],requestFailures:object[],pageErrors:object[]}, sliceCapturedEvents: () => {responses:object[],requestFailures:object[],pageErrors:object[]} }}
  */
-export function attachPageListeners(page) {
-  const responses = [];
-  const requestFailures = [];
-  const pageErrors = [];
+export function attachPageListeners(page: PageEvents) {
+  const responses: CapturedEvents["responses"] = [];
+  const requestFailures: CapturedEvents["requestFailures"] = [];
+  const pageErrors: CapturedEvents["pageErrors"] = [];
   page.on("response", (res) => {
     const status = typeof res.status === "function" ? res.status() : res.status;
     if (isErrorResponseStatus(status)) {
       const url = typeof res.url === "function" ? res.url() : res.url;
-      responses.push({ url, status });
+      responses.push({ url, status: status as number });
     }
   });
   page.on("requestfailed", (req) => {
@@ -161,7 +217,7 @@ export function attachPageListeners(page) {
  * and failed requests become `failedRequests`. Returns null when the slice is
  * empty, so an errorless state emits a deterministic JSON null (mirroring the
  * axe best-effort policy) rather than an empty envelope. */
-export function toPerStateConsolePayload(events = {}) {
+export function toPerStateConsolePayload(events: Partial<CapturedEvents> = {}) {
   const consoleErrors = (events.pageErrors ?? []).map((e) => ({
     message: e.message ?? null,
     // Clamp to the SAME bound the mechanical feed uses (classifyFailures) so a
@@ -197,7 +253,7 @@ const SERVER_LOG_TAIL_MAX_BYTES = 1024 * 1024; // 1 MiB
  *   Defaults to `console.warn` so a truncation is surfaced by default (honoring
  *   the "logged, never silent" contract); pass `log: () => {}` to opt into silence.
  */
-export function openServerLogTail(logPath, { maxBytes = SERVER_LOG_TAIL_MAX_BYTES, log = console.warn } = {}) {
+export function openServerLogTail(logPath: string | null, { maxBytes = SERVER_LOG_TAIL_MAX_BYTES, log = console.warn }: { maxBytes?: number; log?: (msg: string) => void } = {}) {
   if (!logPath) return { read: async () => "" };
   let startOffset = 0;
   try {
@@ -225,7 +281,7 @@ export function openServerLogTail(logPath, { maxBytes = SERVER_LOG_TAIL_MAX_BYTE
       } catch (err) {
         // Degrade to an empty tail, but never silently: a present-but-unreadable
         // log (permissions, mid-run rotation) is a real signal, not "no errors".
-        log(`server-log tail unreadable at ${logPath}; treated as empty: ${(err?.message ?? String(err)).split("\n")[0]}`);
+        log(`server-log tail unreadable at ${logPath}; treated as empty: ${((err as Error | undefined)?.message ?? String(err)).split("\n")[0]}`);
         return "";
       } finally {
         await handle?.close();
@@ -237,7 +293,7 @@ export function openServerLogTail(logPath, { maxBytes = SERVER_LOG_TAIL_MAX_BYTE
 /** Drive the dev-login recipe in the browser and confirm the session by waiting
  * for `successSelector`. Fail closed: any timeout/throw => {ok:false} with a
  * stated reason, so the core STOPS rather than driving an unauthenticated app. */
-export async function authenticate({ page, login, interstitials = [], timeoutMs = 15000 }) {
+export async function authenticate({ page, login, interstitials = [], timeoutMs = 15000 }: { page: Page; login: LoginRecipe; interstitials?: object[]; timeoutMs?: number }) {
   try {
     await page.goto(login.loginUrl, { waitUntil: "domcontentloaded" });
     // A config-declared interstitial (cookie consent) can overlay the login
@@ -254,16 +310,16 @@ export async function authenticate({ page, login, interstitials = [], timeoutMs 
     await page.waitForSelector(login.successSelector, { timeout: timeoutMs, state: "visible" });
     return { ok: true, detail: `session confirmed via ${login.successSelector}` };
   } catch (err) {
-    return { ok: false, detail: (err?.message ?? String(err)).split("\n")[0].slice(0, 300) };
+    return { ok: false, detail: ((err as Error | undefined)?.message ?? String(err)).split("\n")[0].slice(0, 300) };
   }
 }
 
 /** Dismiss config-declared interstitials once, best-effort: an interstitial that
  * never appears or is not clickable is skipped silently so one stubborn overlay
  * can't abort the walk. */
-export async function dismissInterstitials({ page, interstitials, timeoutMs = 2000 }) {
-  const dismissed = [];
-  for (const it of interstitials ?? []) {
+export async function dismissInterstitials({ page, interstitials, timeoutMs = 2000 }: { page: Page; interstitials?: object[] | null; timeoutMs?: number }) {
+  const dismissed: string[] = [];
+  for (const it of (interstitials ?? []) as { selector: string }[]) {
     try {
       const el = page.locator(it.selector).first();
       await el.waitFor({ timeout: timeoutMs, state: "visible" });
@@ -279,16 +335,24 @@ export async function dismissInterstitials({ page, interstitials, timeoutMs = 20
 /** Map one declared step to its Playwright page call, then capture the state.
  * Exported so the per-state attribution + consolePath threading has a regression
  * test against the REAL production wiring (not a substitute fake runStep). */
-export function makeRunStep({ page, outputDir, sliceCapturedEvents, repoRoot, log = () => {} }) {
+export function makeRunStep({ page, outputDir, sliceCapturedEvents, repoRoot, log = () => {} }: {
+  page: Page;
+  outputDir: string;
+  sliceCapturedEvents?: () => CapturedEvents;
+  repoRoot?: string;
+  log?: (msg: string) => void;
+}) {
   let axeSkipLogged = false;
   // The Playwright page keeps its size across steps, so a declared viewport stays
   // in effect for later undeclared steps too. Carry it forward so the slug always
   // names the viewport the page is ACTUALLY at — never a stale `default`. Before
   // any explicit resize the page is at the context default, which slugs as `default`.
-  let effectiveViewport;
+  let effectiveViewport: Step["viewport"];
   // Directories this run has written: a second step of one name must not overwrite the first.
-  const usedStatePaths = new Set();
-  return async ({ appUrl, flow, step, index }) => {
+  const usedStatePaths = new Set<string>();
+  return async (input: RunStepInput) => {
+    const { appUrl, flow, index } = input;
+    const step = input.step as Step;
     const sel = step.selector;
     // Apply a declared viewport BEFORE the action so the render (and its capture)
     // reflects it — otherwise a mobile-slugged directory would hold desktop pixels.
@@ -298,7 +362,7 @@ export function makeRunStep({ page, outputDir, sliceCapturedEvents, repoRoot, lo
     }
     switch (step.action) {
       case "goto":
-        await page.goto(new URL(step.path ?? "/", appUrl).toString(), { waitUntil: "domcontentloaded" });
+        await page.goto(new URL(step.path ?? "/", appUrl!).toString(),{ waitUntil: "domcontentloaded" });
         break;
       case "click":
         await page.click(sel);
@@ -326,7 +390,7 @@ export function makeRunStep({ page, outputDir, sliceCapturedEvents, repoRoot, lo
     // clears the buffer, so getCapturedEvents still feeds the whole set to the
     // mechanical fail-closed gate.
     const consolePayload = sliceCapturedEvents ? toPerStateConsolePayload(sliceCapturedEvents()) : undefined;
-    const statePathFor = (name) => buildNamedUiStateArtifactPaths({ outputDir, sliceId: flow.name, stateName: name, viewport: effectiveViewport, interactionState: step.interactionState }).statePath;
+    const statePathFor = (name: string) =>buildNamedUiStateArtifactPaths({ outputDir, sliceId: flow.name, stateName: name, viewport: effectiveViewport, interactionState: step.interactionState }).statePath;
     // A loop, because the extended name can itself be a name an earlier step declared.
     while (usedStatePaths.has(statePathFor(stateName))) stateName = `${stateName} ${flow.name} ${index + 1}`;
     usedStatePaths.add(statePathFor(stateName));
@@ -352,13 +416,14 @@ export function makeRunStep({ page, outputDir, sliceCapturedEvents, repoRoot, lo
   };
 }
 
-async function operate(options, {
+async function operate(options: Args, {
   stderr,
   importPlaywright,
-  launchBrowser = (launchOptions) => launchWebkit({ ...launchOptions, ...(importPlaywright && { importPlaywright }) }),
-  readLightTrack = readLightTrackGrant,
-}) {
-  const stopped = (stopReason, extra = {}) => ({
+  // Without a profile directory the launch gives a browser, not a context.
+  launchBrowser = (launchOptions) => launchWebkit({ ...launchOptions, ...(importPlaywright && { importPlaywright }) }) as Promise<Browser>,
+  readLightTrack = (args) => readLightTrackGrant(args as Parameters<typeof readLightTrackGrant>[0]),
+}: CommandContext & Seams) {
+  const stopped = (stopReason: string, extra = {}) => ({
     ok: false, stopped: true, stopReason, steps: [], captures: [], failures: [], caps: {},
     appUrl: options.appUrl ?? null, driveSession: null, rowManifest: [], logs: [], ...extra,
   });
@@ -393,7 +458,7 @@ async function operate(options, {
   }
 
   const serverLogPath = recipe.serverLogPath ? path.resolve(options.repoRoot, recipe.serverLogPath) : null;
-  const logTail = openServerLogTail(serverLogPath, { log: (msg) => stderr.write(`[ui-review-drive] ${msg}\n`) });
+  const logTail = openServerLogTail(serverLogPath, { log: (msg: string) => { stderr.write(`[ui-review-drive] ${msg}\n`); } });
 
   // One id per drive run: advertised to the app on every request via the session
   // header so a cooperating app can tag the dev-DB rows a mutating step persists,
@@ -415,9 +480,9 @@ async function operate(options, {
     return stopped(toStopReason(err));
   }
   try {
-    const log = (msg) => stderr.write(`[ui-review-drive] ${msg}\n`);
+    const log = (msg: string) => { stderr.write(`[ui-review-drive] ${msg}\n`); };
     // One browser context per session: the full drive opens one; the light drive opens one per locale.
-    const openSession = async (locale, tail) => {
+    const openSession = async (locale: string | null, tail: ReturnType<typeof openServerLogTail>): ReturnType<LightSeams["openSession"]> => {
       const context = await browser.newContext({ extraHTTPHeaders: { [DRIVE_SESSION_HEADER]: driveSession }, ...(locale && { locale }) });
       const page = await context.newPage();
       const { getCapturedEvents, sliceCapturedEvents } = attachPageListeners(page);
@@ -458,11 +523,11 @@ async function operate(options, {
       );
   } finally {
     // The result is written after this function returns, so a failed close must not drop it.
-    await browser.close().catch((err) => stderr.write(`[ui-review-drive] browser close failed: ${err?.message ?? err}\n`));
+    await browser.close().catch((err: Error) =>stderr.write(`[ui-review-drive] browser close failed: ${err?.message ?? err}\n`));
   }
 }
 
-const SHELL = {
+const SHELL: CommandShell<Args, Awaited<ReturnType<typeof operate>>, Seams> = {
   usage: `${USAGE}\n`,
   parse: parseUiReviewDriveCliArgs,
   operate,
@@ -471,7 +536,7 @@ const SHELL = {
   outFile: (options) => options.out,
 };
 
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

@@ -21,7 +21,8 @@
 import { readFileSync } from "node:fs";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs } from "../_cli-primitives.mts";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 
 /** The four lenses, in canonical (documented, stable) order. A lens result set
  * MUST carry exactly these — no more, no fewer — or the validator rejects it,
@@ -41,7 +42,7 @@ export const UI_REVIEW_LENS_NAMES = Object.freeze(["a11y", "layout-geometry", "v
  * (`must-fix` from the interaction lens; `high`/`medium`/`low` from the
  * axe-impact and judgment lenses). Lower rank = higher severity = wins on a
  * cross-lens duplicate. */
-const SEVERITY_RANK = Object.freeze({
+const SEVERITY_RANK: Readonly<Record<string, number>> = Object.freeze({
   "must-fix": 0,
   high: 1,
   medium: 2,
@@ -83,19 +84,59 @@ const DEDUPE_KEY_SEPARATOR = "\u0000";
  * (`acceptance_criteria_missing`) from a PRESENT-but-malformed one
  * (`acceptance_criteria_malformed`) for an accurate fail-closed reason.
  */
-function resolveAcceptanceCriteria(acceptanceCriteria) {
+function resolveAcceptanceCriteria(acceptanceCriteria: unknown) {
   if (!Array.isArray(acceptanceCriteria) || acceptanceCriteria.length === 0) return null;
-  const criteria = acceptanceCriteria.map((c) => (typeof c === "string" ? c.trim() : ""));
+  const criteria = acceptanceCriteria.map((c: unknown) => (typeof c === "string" ? c.trim() : ""));
   if (criteria.some((c) => c.length === 0)) return null;
   const validRefs = new Set(criteria.map((_, i) => `AC${i + 1}`));
   return { criteria, validRefs };
 }
 
-function acRefFromValue(value) {
-  return typeof value === "string" ? value.trim() : value;
+/** A finding as the route writes it; nothing is checked yet. */
+interface RawFinding {
+  [field: string]: unknown;
 }
 
-function normalizeKeyPart(value) {
+/** A finding that passed `validateUiReviewLensResults`. */
+type ValidFinding = RawFinding & Record<"stateName" | "region" | "category" | "severity" | "acceptanceCriterionRef", string>;
+
+interface Finding {
+  stateName: string;
+  region: string;
+  category: string;
+  acceptanceCriterionRef: string;
+  severity: string;
+  blocking: boolean;
+  problem: string | null;
+  suggestedFix: string | null;
+  evidence: object | null;
+  lenses: string[];
+}
+
+type Candidate = Finding & { _srcLens: string };
+
+interface CheckedMark {
+  acceptanceCriterionRef?: unknown;
+  stateName?: unknown;
+}
+
+interface Criterion {
+  ref: string;
+  criterion: string;
+  findingCount: number;
+  checked: boolean;
+}
+
+interface ConvergeOptions {
+  acceptanceCriteria?: unknown;
+  checkedCriteria?: unknown;
+}
+
+function acRefFromValue(value: unknown) {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function normalizeKeyPart(value: unknown) {
   return typeof value === "string" ? value.trim().toLowerCase() : "";
 }
 
@@ -105,11 +146,11 @@ function normalizeKeyPart(value) {
  * separator cannot appear in the normalized parts (the validator rejects any
  * finding that contains it), so the join is unambiguous.
  */
-export function lensFindingDedupeKey(finding) {
+export function lensFindingDedupeKey(finding: { stateName?: unknown; region?: unknown; category?: unknown } | null | undefined) {
   return [normalizeKeyPart(finding?.stateName), normalizeKeyPart(finding?.region), normalizeKeyPart(finding?.category)].join(DEDUPE_KEY_SEPARATOR);
 }
 
-function isNonEmptyString(value) {
+function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 
@@ -127,7 +168,7 @@ function isNonEmptyString(value) {
  * @param {string[]} acceptanceCriteria - the criteria findings must map to
  * @returns {{ok:boolean, status:string, reason:string, missing:string[]}}
  */
-export function validateUiReviewLensResults(lensResults, acceptanceCriteria) {
+export function validateUiReviewLensResults(lensResults: unknown, acceptanceCriteria: unknown) {
   if (!Array.isArray(lensResults)) {
     return { ok: false, status: "blocked_malformed_lens_results", reason: "lens_results_not_array", missing: ["lensResults"] };
   }
@@ -142,8 +183,8 @@ export function validateUiReviewLensResults(lensResults, acceptanceCriteria) {
       : { ok: false, status: "blocked_malformed_acceptance_criteria", reason: "acceptance_criteria_malformed", missing: ["acceptanceCriteria"] };
   }
   const seen = new Map();
-  const problems = [];
-  lensResults.forEach((result, index) => {
+  const problems: string[] = [];
+  lensResults.forEach((result: { lens?: unknown; findings?: unknown } | null | undefined, index: number) => {
     const lensName = result?.lens;
     if (!isNonEmptyString(lensName)) {
       problems.push(`lensResults[${index}].lens`);
@@ -159,11 +200,11 @@ export function validateUiReviewLensResults(lensResults, acceptanceCriteria) {
       return;
     }
     seen.set(name, index);
-    if (!Array.isArray(result.findings)) {
+    if (!Array.isArray(result?.findings)) {
       problems.push(`lensResults[${index}].findings`);
       return;
     }
-    result.findings.forEach((finding, fIndex) => {
+    result.findings.forEach((finding: RawFinding | null | undefined, fIndex: number) => {
       const where = `lensResults[${index}].findings[${fIndex}]`;
       if (!finding || typeof finding !== "object") {
         problems.push(where);
@@ -176,7 +217,8 @@ export function validateUiReviewLensResults(lensResults, acceptanceCriteria) {
       // on it never appearing inside a field; a crafted value containing it could
       // forge a key collision (distinct findings merging), so reject it fail-closed.
       for (const field of ["stateName", "region", "category"]) {
-        if (typeof finding[field] === "string" && finding[field].includes(DEDUPE_KEY_SEPARATOR)) problems.push(`${where}.${field}`);
+        const value = finding[field];
+        if (typeof value === "string" && value.includes(DEDUPE_KEY_SEPARATOR)) problems.push(`${where}.${field}`);
       }
       // `includes` on own known keys, NOT `in` — `in` walks Object.prototype, so
       // `severity: "toString"`/"constructor"/"__proto__" would pass and then resolve
@@ -210,7 +252,7 @@ export function validateUiReviewLensResults(lensResults, acceptanceCriteria) {
 }
 
 /** A finding blocks "satisfied" when its severity is must-fix/high. */
-function isMustFixFinding(finding) {
+function isMustFixFinding(finding: Finding) {
   return MUST_FIX_SEVERITIES.has(finding.severity);
 }
 
@@ -220,7 +262,7 @@ function isMustFixFinding(finding) {
  * (`_srcLens`) wins, so the representative's descriptive fields are deterministic
  * regardless of the order the lens results arrive in.
  */
-function pickRepresentative(incoming, existing) {
+function pickRepresentative(incoming: Candidate, existing: Candidate) {
   const bySeverity = SEVERITY_RANK[incoming.severity] - SEVERITY_RANK[existing.severity];
   if (bySeverity !== 0) return bySeverity < 0 ? incoming : existing;
   return UI_REVIEW_LENS_NAMES.indexOf(incoming._srcLens) < UI_REVIEW_LENS_NAMES.indexOf(existing._srcLens) ? incoming : existing;
@@ -233,11 +275,11 @@ function pickRepresentative(incoming, existing) {
  * a malformed mark cannot silently satisfy a criterion, so converge throws on one.
  * An absent/empty list is fine (no passes). Returns the malformed paths (empty ⇒ ok).
  */
-function validateCheckedCriteria(checkedCriteria, validRefs) {
+function validateCheckedCriteria(checkedCriteria: unknown, validRefs: Set<string>) {
   if (checkedCriteria === undefined || checkedCriteria === null) return [];
   if (!Array.isArray(checkedCriteria)) return ["checkedCriteria"];
-  const problems = [];
-  checkedCriteria.forEach((mark, index) => {
+  const problems: string[] = [];
+  checkedCriteria.forEach((mark: CheckedMark | null | undefined, index: number) => {
     const where = `checkedCriteria[${index}]`;
     if (!mark || typeof mark !== "object") {
       problems.push(where);
@@ -264,8 +306,8 @@ function validateCheckedCriteria(checkedCriteria, validRefs) {
  * loop iterating (continue); that is intentional fail-closed behavior (it can only
  * flip satisfied→continue, never the reverse). Reworking the dedupe key is a non-goal.
  */
-function computeCoverage(findings, criteria, checkedCriteria) {
-  const perRef = new Map(criteria.map((criterion, i) => [`AC${i + 1}`, { ref: `AC${i + 1}`, criterion, findingCount: 0, checked: false }]));
+function computeCoverage(findings: Finding[], criteria: string[], checkedCriteria: CheckedMark[] | null | undefined) {
+  const perRef = new Map<string, Criterion>(criteria.map((criterion, i) => [`AC${i + 1}`, { ref: `AC${i + 1}`, criterion, findingCount: 0, checked: false }]));
   for (const finding of findings) {
     const entry = perRef.get(finding.acceptanceCriterionRef);
     if (entry) entry.findingCount += 1;
@@ -291,7 +333,7 @@ function computeCoverage(findings, criteria, checkedCriteria) {
  * AND no affirmative check) is a coverage GAP, not a human-decision blocker, so it
  * downgrades satisfaction to continue rather than escalating.
  */
-function deriveOutcome(findings, coverage) {
+function deriveOutcome(findings: Finding[], coverage: { satisfiedBarMet: boolean }) {
   if (findings.some((f) => f.blocking === true)) return UI_REVIEW_OUTCOMES.BLOCKED;
   if (findings.some(isMustFixFinding)) return UI_REVIEW_OUTCOMES.CONTINUE;
   if (!coverage.satisfiedBarMet) return UI_REVIEW_OUTCOMES.CONTINUE;
@@ -323,19 +365,20 @@ function deriveOutcome(findings, coverage) {
  * @param {{acceptanceCriteria:string[], checkedCriteria?:{acceptanceCriterionRef:string, stateName:string}[]}} options
  * @returns {{findings:object[], outcome:string, coverage:object}}
  */
-export function convergeUiReviewLenses(lensResults, { acceptanceCriteria, checkedCriteria } = {}) {
+export function convergeUiReviewLenses(lensResults: unknown, { acceptanceCriteria, checkedCriteria }: ConvergeOptions = {}) {
   const validation = validateUiReviewLensResults(lensResults, acceptanceCriteria);
   if (!validation.ok) {
     throw new Error(`convergeUiReviewLenses: refusing to converge a ${validation.reason} lens-result set; missing/malformed: ${validation.missing.join(", ")}`);
   }
-  const { criteria, validRefs } = resolveAcceptanceCriteria(acceptanceCriteria);
+  // The validation above proved the list and the findings.
+  const { criteria, validRefs } = resolveAcceptanceCriteria(acceptanceCriteria)!;
   const checkedProblems = validateCheckedCriteria(checkedCriteria, validRefs);
   if (checkedProblems.length > 0) {
     throw new Error(`convergeUiReviewLenses: refusing to converge with malformed checked-criteria; malformed: ${checkedProblems.join(", ")}`);
   }
 
-  const byKey = new Map();
-  for (const result of lensResults) {
+  const byKey = new Map<string, Candidate>();
+  for (const result of lensResults as { lens: string; findings: ValidFinding[] }[]) {
     const lens = result.lens.trim();
     for (const raw of result.findings) {
       const finding = {
@@ -378,7 +421,7 @@ export function convergeUiReviewLenses(lensResults, { acceptanceCriteria, checke
     );
   });
 
-  const coverage = computeCoverage(findings, criteria, checkedCriteria);
+  const coverage = computeCoverage(findings, criteria, checkedCriteria as CheckedMark[] | null | undefined);
   return { findings, outcome: deriveOutcome(findings, coverage), coverage };
 }
 
@@ -403,15 +446,15 @@ export function convergeUiReviewLenses(lensResults, { acceptanceCriteria, checke
  * @param {{acceptanceCriteria:string[], checkedCriteria?:{acceptanceCriterionRef:string, stateName:string}[]}} options
  * @returns {{findings:object[], outcome:string, coverage:object}}
  */
-export function convergeUiReviewRouteFindings(routeFindings, options = {}) {
+export function convergeUiReviewRouteFindings(routeFindings: unknown, options: ConvergeOptions = {}) {
   if (!Array.isArray(routeFindings)) {
     throw new Error("convergeUiReviewRouteFindings: expected a findings array from the review route");
   }
-  const byLens = new Map(UI_REVIEW_LENS_NAMES.map((name) => [name, []]));
-  for (const finding of routeFindings) {
+  const byLens = new Map<unknown, unknown[]>(UI_REVIEW_LENS_NAMES.map((name) => [name, []]));
+  for (const finding of routeFindings as ({ lens?: unknown } | null | undefined)[]) {
     const lens = typeof finding?.lens === "string" ? finding.lens.trim() : finding?.lens;
     if (!byLens.has(lens)) byLens.set(lens, []);
-    byLens.get(lens).push(finding);
+    byLens.get(lens)!.push(finding);
   }
   const lensResults = [...byLens.entries()].map(([lens, findings]) => ({ lens, findings }));
   return convergeUiReviewLenses(lensResults, options);
@@ -429,21 +472,26 @@ Exit codes: 0 on success; 1 on a usage error, an unreadable or non-object --inpu
 
 ${JQ_OUTPUT_USAGE}`;
 
-const OPTIONS = { ...COMMAND_OPTIONS, input: { type: "string" } };
+const OPTIONS: Record<string, OptionSpec> = { ...COMMAND_OPTIONS, input: { type: "string" } };
 
-function parseConvergeCliArgs(argv) {
+/** `input` is set unless `help` is. */
+interface Args extends OutputOptions {
+  input: string;
+}
+
+function parseConvergeCliArgs(argv: string[]): Args {
   const parseError = buildParseError(CONVERGE_USAGE);
-  const options = parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null });
+  const options = parseCommandArgs<Args>(argv, OPTIONS, parseError, { positionalLabel: null });
   if (!options.help && !options.input) throw parseError("Missing required --input");
   return options;
 }
 
-function operate(options) {
+function operate(options: Args) {
   let input;
   try {
     input = JSON.parse(readFileSync(options.input, "utf8"));
   } catch (error) {
-    throw new Error(`Cannot read --input ${options.input}: ${error.message}`);
+    throw new Error(`Cannot read --input ${options.input}: ${(error as Error).message}`);
   }
   if (input === null || typeof input !== "object" || Array.isArray(input)) {
     throw new Error(`--input ${options.input} must hold a JSON object`);
@@ -452,7 +500,7 @@ function operate(options) {
   return convergeUiReviewRouteFindings(findings, convergeOptions);
 }
 
-const SHELL = {
+const SHELL: CommandShell<Args, ReturnType<typeof operate>> = {
   usage: `${CONVERGE_USAGE}\n`,
   parse: parseConvergeCliArgs,
   operate,
@@ -460,7 +508,7 @@ const SHELL = {
   strictPaths: false,
 };
 
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

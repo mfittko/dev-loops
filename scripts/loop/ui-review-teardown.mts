@@ -21,7 +21,8 @@ import { loadDevLoopConfig, resolveUiReviewRunRecipe } from "@dev-loops/core/con
 import { teardown } from "@dev-loops/core/loop/ui-review-teardown";
 import { cleanupWorktree } from "./cleanup-worktree.mts";
 import { readResultJson } from "./ui-review-diagnose.mts";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
   ui-review-teardown.mjs --repo-root <p> --provision-result <p> [--drive-result <p>] [--report-result <p>] [--row-manifest <p>] [--confirm] [--no-stop-app] [--out <p>]
@@ -46,9 +47,28 @@ Output (stdout, JSON):
 
 ${JQ_OUTPUT_USAGE}`.trim();
 
-const parseError = (message) => buildParseError(USAGE)(message);
+const parseError = (message: string) => buildParseError(USAGE)(message);
 
-const OPTIONS = {
+/** `repoRoot` and `provisionResult` are set unless `help` is. */
+interface Args extends OutputOptions {
+  repoRoot: string;
+  provisionResult: string;
+  driveResult?: string;
+  reportResult?: string;
+  rowManifest?: string;
+  confirm?: boolean;
+  noStopApp?: boolean;
+  stopApp?: boolean;
+  out?: string;
+}
+
+type ManifestRow = { session?: unknown };
+
+interface Seams {
+  run?: typeof runChild;
+}
+
+const OPTIONS: Record<string, OptionSpec> = {
   ...COMMAND_OPTIONS,
   "repo-root": { type: "string" },
   "provision-result": { type: "string" },
@@ -57,17 +77,14 @@ const OPTIONS = {
   "row-manifest": { type: "string" },
   // Bare flag or `=true` confirms; explicit `=false`/`=0`/`=no` must NOT
   // confirm (fail-safe — destructive steps stay gated unless truly asked).
-  confirm: { type: "boolean", read: (value) => !/^(false|0|no)$/iu.test(value.trim()) },
+  confirm: { type: "boolean", read: (value: string) => !/^(false|0|no)$/iu.test(value.trim()) },
   "no-stop-app": { type: "boolean", inline: "ignore" },
   out: { type: "string" },
 };
 
-export function parseUiReviewTeardownCliArgs(argv) {
-  const { noStopApp, ...parsed } = parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null });
-  const options = {
-    help: false, repoRoot: undefined, provisionResult: undefined, driveResult: undefined,
-    reportResult: undefined, rowManifest: undefined, confirm: false, stopApp: !noStopApp, ...parsed,
-  };
+export function parseUiReviewTeardownCliArgs(argv: string[]): Args {
+  const { noStopApp, ...parsed } = parseCommandArgs<Args>(argv, OPTIONS, parseError, { positionalLabel: null });
+  const options = { confirm: false, stopApp: !noStopApp, ...parsed };
   if (options.help) return options;
   if (!options.repoRoot) throw parseError("Missing required --repo-root");
   if (!options.provisionResult) throw parseError("Missing required --provision-result");
@@ -80,7 +97,7 @@ export function parseUiReviewTeardownCliArgs(argv) {
  * error and FAILS CLOSED (throws), never silently nulled — a silent null would
  * hide the error behind a misleading "may remain (untagged)" ledger even though
  * a manifest file was provided. */
-function readRowManifest(file) {
+function readRowManifest(file: string | undefined): ManifestRow[] | null {
   if (file === undefined) return null;
   const manifestJson = readResultJson(file, parseError); // present but unreadable/unparseable throws
   if (Array.isArray(manifestJson)) return manifestJson;
@@ -88,16 +105,16 @@ function readRowManifest(file) {
   throw parseError(`--row-manifest ${file} is malformed: expected a JSON array or { "rows": [...] }`);
 }
 
-const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+const delay = (ms: number) =>new Promise((r) => setTimeout(r, ms));
 
 /** True while `pid` is still alive. `process.kill(pid,0)` throws ESRCH when gone;
  * EPERM means it exists but we can't signal it (still "alive" for our purposes). */
-function isAlive(pid) {
+function isAlive(pid: number) {
   try {
     process.kill(pid, 0);
     return true;
   } catch (err) {
-    return err.code === "EPERM";
+    return (err as NodeJS.ErrnoException).code === "EPERM";
   }
 }
 
@@ -105,7 +122,7 @@ function isAlive(pid) {
  * the app detached (its own group leader) via a shell, so the real server is a
  * child in that group; signalling the group reaches it. Fall back to the bare
  * pid when the group signal is not deliverable. */
-function signalProcess(pid, sig) {
+function signalProcess(pid: number, sig: NodeJS.Signals) {
   // Defense-in-depth: never signal unless `pid` is a positive integer. A pid of
   // 0 (`process.kill(0)` targets our OWN process group) or -1 (`process.kill(-1)`
   // targets EVERY process) would be catastrophic; the core already rejects these,
@@ -137,13 +154,14 @@ function signalProcess(pid, sig) {
  * ponytail: fail-closed stated-limitation, not a taskkill /T tree-kill — honest
  * and minimal for this stage; upgrade to a Windows process-tree kill if/when the
  * loop actually needs to run and reliably stop the app on win32. */
-export async function killProcess({ pid, graceMs = 3000, pollMs = 100, platform = process.platform }) {
+export async function killProcess({ pid, graceMs = 3000, pollMs = 100, platform = process.platform }: { pid: number; graceMs?: number; pollMs?: number; platform?: NodeJS.Platform }) {
   if (platform === "win32") {
     return { stopped: false, forced: false, mayBeRunning: true, detail: "win32 process-group kill unsupported; app may still be running (a shell-PID kill would not reach the detached server child)" };
   }
   try {
     signalProcess(pid, "SIGTERM");
-  } catch (err) {
+  } catch (thrown) {
+    const err = thrown as NodeJS.ErrnoException;
     if (err.code === "ESRCH") return { stopped: true, forced: false, detail: "process already exited" };
     return { stopped: false, forced: false, detail: `SIGTERM failed: ${err.message ?? err}` };
   }
@@ -156,7 +174,8 @@ export async function killProcess({ pid, graceMs = 3000, pollMs = 100, platform 
   // Force-kill fallback (logged upstream via the returned `forced` flag).
   try {
     signalProcess(pid, "SIGKILL");
-  } catch (err) {
+  } catch (thrown) {
+    const err = thrown as NodeJS.ErrnoException;
     if (err.code === "ESRCH") return { stopped: true, forced: false, detail: "process exited before SIGKILL" };
     return { stopped: false, forced: true, detail: `SIGKILL failed after SIGTERM timeout: ${err.message ?? err}` };
   }
@@ -167,24 +186,24 @@ export async function killProcess({ pid, graceMs = 3000, pollMs = 100, platform 
 
 /** Remove the worktree via the shared, namespace-safe cleanup path. Maps its
  * fail-soft result to the teardown seam contract. */
-function removeWorktree(repoRoot, { worktreePath }) {
+function removeWorktree(repoRoot: string, { worktreePath }: { worktreePath: string }) {
   const res = cleanupWorktree({ repoRoot, path: worktreePath });
-  return Promise.resolve({ removed: res.removed, ok: res.ok, detail: res.reason });
+  return Promise.resolve({ removed: res.removed ?? null, ok: res.ok, detail: res.reason });
 }
 
 /** Extract the Stage-4 hosting gist ({id,url}) from a report result, or null.
  * Only the GitHub-native path publishes a gist; any other hosting has none. */
-function gistFromReport(reportResult) {
+function gistFromReport(reportResult: { hosting?: { hosting?: string; gist?: { id?: unknown; url?: string } } } | null) {
   const hosting = reportResult?.hosting;
   if (hosting?.hosting !== "github-gist") return null;
   const g = hosting.gist;
   const id = typeof g?.id === "string" && g.id.trim().length > 0 ? g.id.trim() : null;
-  return id ? { id, url: g.url ?? null } : null;
+  return id ? { id, url: g?.url ?? null } : null;
 }
 
 /** Delete a hosting gist via `gh gist delete`. Maps a non-zero exit / thrown
  * spawn to the teardown seam's fail-reported contract (never swallowed). */
-async function deleteGist({ id }, { run = runChild } = {}) {
+async function deleteGist({ id }: { id: string }, { run = runChild }: Seams = {}) {
   const res = await run("gh", ["gist", "delete", id], process.env);
   if (res.code === 0) return { ok: true, detail: "deleted via gh gist delete" };
   return { ok: false, detail: `gh gist delete exit ${res.code}: ${res.stderr?.trim() || "no stderr"}` };
@@ -193,10 +212,10 @@ async function deleteGist({ id }, { run = runChild } = {}) {
 /** The single drive-session id every manifest row shares, or null. Fails closed
  * on an absent OR mixed session — the delete targets one session, so an ambiguous
  * or untagged manifest must never drop (better a "may remain" than a wrong scope). */
-function sessionFromManifest(rows) {
+function sessionFromManifest(rows: ManifestRow[]) {
   const list = rows ?? [];
   if (list.length === 0) return null;
-  const ids = new Set();
+  const ids = new Set<string>();
   for (const r of list) {
     const s = typeof r?.session === "string" ? r.session.trim() : "";
     // Any untagged row means part of the manifest can't be scoped to a session:
@@ -214,7 +233,7 @@ function sessionFromManifest(rows) {
  * DB). Fail closed: no delete recipe, or a manifest with no single session, drops
  * nothing and says why — the core maps that to a drop failure, never a silent
  * no-op or a wrong-scope delete. */
-async function dropRows({ rows }, { deleteCommand, cwd, run = runChild }) {
+async function dropRows({ rows }: { rows: ManifestRow[] }, { deleteCommand, cwd, run = runChild }: Seams & { deleteCommand?: string | null; cwd: string | null }) {
   if (typeof cwd !== "string" || cwd.trim().length === 0) {
     // No verified dev-scope directory to run the delete in (a malformed provision
     // worktreePath resolves to null upstream). Refuse rather than run the
@@ -242,12 +261,12 @@ async function dropRows({ rows }, { deleteCommand, cwd, run = runChild }) {
 }
 
 /** Resolve the project's row-teardown recipe from the (worktree) config. */
-async function resolveRowTeardown(repoRoot) {
+async function resolveRowTeardown(repoRoot: string | null) {
   const { config } = await loadDevLoopConfig({ repoRoot });
   return resolveUiReviewRunRecipe(config)?.rowTeardown ?? null;
 }
 
-async function operate(options, { stderr, run = runChild }) {
+async function operate(options: Args, { stderr, run = runChild }: CommandContext & Seams) {
   const provisionResult = readResultJson(options.provisionResult, parseError);
   const driveResult = readResultJson(options.driveResult, parseError);
   const reportResult = readResultJson(options.reportResult, parseError);
@@ -293,7 +312,7 @@ async function operate(options, { stderr, run = runChild }) {
   );
 }
 
-const SHELL = {
+const SHELL: CommandShell<Args, Awaited<ReturnType<typeof operate>>, Seams> = {
   usage: `${USAGE}\n`,
   parse: parseUiReviewTeardownCliArgs,
   operate,
@@ -302,7 +321,7 @@ const SHELL = {
   outFile: (options) => options.out,
 };
 
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
