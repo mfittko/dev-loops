@@ -442,9 +442,7 @@ const LISTED = {
     ],
   },
   pure: {
-    "shell-end": ["packages/core/src/github/comment-trust.mts holds trustConfig"],
-    "none named": ["scripts/lib/head-sha.mts reads process.env"],
-  },
+    "shell-end": ["packages/core/src/github/comment-trust.mts holds trustConfig"],  },
   "git-env": {
     merge: [["scripts/github/merge-pr.mjs", 3]],
     "runner-spec": ["scripts/loop/check-adr-tripwire.mts"],
@@ -547,9 +545,7 @@ const LISTED = {
       "scripts/github/_copilot-body-disposition.mts -> @dev-loops/core/github/copilot-body-disposition-marker",
       "scripts/github/_work-order-protocol.mts -> @dev-loops/core/loop/review-dispatch-plan",
       "scripts/github/_work-order-protocol.mts -> @dev-loops/core/loop/work-order-digest",
-      "scripts/github/detect-checkpoint-evidence.mts -> ./head-declared-keys-schema.mts",
-      "scripts/github/detect-checkpoint-evidence.mts -> @dev-loops/core/config",
-      "scripts/github/emit-fanout-dispatch.mts -> ./_work-order-protocol.mts",
+      "scripts/github/detect-checkpoint-evidence.mts -> ./head-declared-keys-schema.mts",      "scripts/github/emit-fanout-dispatch.mts -> ./_work-order-protocol.mts",
       "scripts/github/reply-resolve-review-thread.mts -> ./_review-thread-mutations.mts",
       "scripts/github/resolve-angle-carry-forward.mts -> ../lib/git-delta.mts",
       "scripts/github/write-gate-findings-log.mts -> ./_gate-artifact-paths.mts",
