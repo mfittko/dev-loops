@@ -15,7 +15,7 @@ import type { WriteRuntime } from "./issue-writes.mts";
 import { runChild as defaultRunChild } from "./run-child.mts";
 import { assertGithubWriteStubbedInTestMode } from "./test-mode-write-guard.mts";
 import {
-  convertPullRequestToDraft as sendDraft, editPullRequest as sendEdit, markPullRequestReady as sendReady, replyToReviewComment,
+  convertPullRequestToDraft as sendDraft, createPendingReview, editPullRequest as sendEdit, markPullRequestReady as sendReady, replyToReviewComment,
   rerunWorkflowRun as sendRerun, resolveReviewThread, setPullRequestState, unwrapWrite,
 } from "./write-transport.mts";
 
@@ -123,7 +123,14 @@ export async function postReply({ repo, pr, commentId, body }: PrTarget & { comm
   return { replyId: id, replyUrl: url };
 }
 
-export async function resolveThread(threadId: string, { env = process.env, runChild = defaultRunChild, client, signal }: WriteRuntime = {}) {
+/** A pending draft review. The caller has checked every text. The answer of GitHub is returned unchanged. */
+export async function stagePendingReview({ repo, pr, review }: PrTarget & { review: { commit_id: string; body: string; comments: object[] } }, runtime: WriteRuntime = {}): Promise<any> {
+  const { client, target } = await openPr("pending review", { repo, pr }, runtime);
+  const outcome = await createPendingReview(client, { ...target, ...review });
+  return unwrapWrite(outcome, "gh command failed", `Read the reviews of PR #${pr} of ${repo} before a retry: the pending review may have landed.`);
+}
+
+export async function resolveThread(threadId: string,{ env = process.env, runChild = defaultRunChild, client, signal }: WriteRuntime = {}) {
   assertGithubWriteStubbedInTestMode(runChild, "review thread resolve", { env });
   // A thread id names its repository, so this write needs no repository target.
   const outcome = await resolveReviewThread(client ?? await createGitHubClient({ env, signal }), { threadId });

@@ -313,6 +313,9 @@ function ghWriteOf(method, url, body = {}) {
   }
   if ((match = rest.match(/^issues\/(\d+)\/comments$/u))) return run(["issue", "comment", match[1], "--repo", repo, "--body", body.body], (stdout) => ({ html_url: lastLine(stdout) }));
   if (/^issues\/comments\/\d+$/u.test(rest)) return run(["api", "-X", "PATCH", path, "-f", `body=${body.body}`], (stdout) => parsed(stdout) ?? {});
+  if (/^pulls\/\d+\/reviews$/u.test(rest)) {
+    return run(["api", "-X", "POST", path, "--input", "-"], (stdout) => parsed(stdout) ?? {}, `${JSON.stringify(body)}\n`);
+  }
   if ((match = rest.match(/^pulls\/\d+\/comments\/\d+\/replies$/u))) {
     return run(["api", "-X", "POST", path, "--input", "-"], (stdout) => parsed(stdout) ?? {}, `${JSON.stringify(body)}\n`);
   }

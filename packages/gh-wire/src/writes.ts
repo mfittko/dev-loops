@@ -369,6 +369,10 @@ export const rerunWorkflowRun = (client: GitHubClient, { owner, repo, runId, fai
 
 // ── comments, replies and threads ──────────────────────────────────────
 
+/** A review without an `event` stays pending until its author submits it. The answer is returned unchanged. */
+export const createPendingReview = (client: GitHubClient, { owner, repo, number, commit_id, body, comments }: RepoTarget & { number: number; commit_id: string; body: string; comments: object[] }) =>
+  post(client, "POST /repos/{owner}/{repo}/pulls/{pull_number}/reviews", { owner, repo, pull_number: number, commit_id, body, comments }, (data) => data);
+
 export const createIssueComment = (client: GitHubClient, { owner, repo, number, body }: RepoTarget & { number: number; body: string }) =>
   post(client, "POST /repos/{owner}/{repo}/issues/{issue_number}/comments", { owner, repo, issue_number: number, body }, (data) => {
     if (!/^https?:\/\//u.test(data?.html_url)) throw unusable("GitHub did not return a comment URL.");

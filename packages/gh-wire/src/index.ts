@@ -80,6 +80,7 @@ export {
   createIssue,
   createIssueComment,
   createMilestone,
+  createPendingReview,
   createPullRequest,
   editIssue,
   editPullRequest,

@@ -44,6 +44,7 @@ const LOST_WRITES = [
   ["replyToReviewComment", (c) => wire.replyToReviewComment(c, { ...one, commentId: 3, body: "b" }), "POST /repos/o/r/pulls/7/comments/3/replies", {}, "unknown"],
   ["createPullRequest", (c) => wire.createPullRequest(c, { ...at, title: "t", body: "b", head: "h", base: "main", draft: true }), "POST /repos/o/r/pulls", { "GET /repos/o/r/pulls": [{ number: 8, html_url: "u", title: "t", body: "b", draft: true }] }, "confirmed"],
   ["createPullRequest with another title open", (c) => wire.createPullRequest(c, { ...at, title: "t", body: "b", head: "h", base: "main", draft: true }), "POST /repos/o/r/pulls", { "GET /repos/o/r/pulls": [{ number: 8, html_url: "u", title: "other", body: "b", draft: true }] }, "unknown"],
+  ["createPendingReview", (c) => wire.createPendingReview(c, { ...one, commit_id: "abc", body: "b", comments: [] }), "POST /repos/o/r/pulls/7/reviews", {}, "unknown"],
   ["createMilestone", (c) => wire.createMilestone(c, { ...at, title: "v1" }), "POST /repos/o/r/milestones", { "GET /repos/o/r/milestones": [{ number: 2, title: "v1", html_url: "u" }] }, "confirmed"],
   ["rerunWorkflowRun", (c) => wire.rerunWorkflowRun(c, { ...at, runId: 5, failedOnly: true }), "POST /repos/o/r/actions/runs/5/rerun-failed-jobs", {}, "unknown"],
   ["reorderSubIssue after", (c) => wire.reorderSubIssue(c, { ...one, subIssueId: 9, afterId: 8 }), "PATCH /repos/o/r/issues/7/sub_issues/priority", { "GET /repos/o/r/issues/7/sub_issues": [{ id: 8 }, { id: 9 }] }, "confirmed"],

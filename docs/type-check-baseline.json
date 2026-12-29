@@ -128,7 +128,6 @@
   "scripts/github/resolve-tracker-local-spec.mts": 24,
   "scripts/github/restore-ready.mts": 17,
   "scripts/github/retire-gate-round.mts": 52,
-  "scripts/github/stage-reviewer-draft.mts": 42,
   "scripts/github/tick-verified-checkboxes.mts": 44,
   "scripts/github/unresolve-review-thread.mts": 24,
   "scripts/github/upsert-checkpoint-verdict.mts": 533,
