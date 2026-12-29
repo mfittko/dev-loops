@@ -26,7 +26,7 @@ import {
 } from "../../scripts/loop/ui-review-drive.mts";
 import { authenticate, makeRunStep, toPerStateConsolePayload } from "../../scripts/loop/_ui-review-helpers.mts";
 import { PLAYWRIGHT_MISSING_MESSAGE, WEBKIT_MISSING_MESSAGE } from "../../scripts/loop/ui-review-capture.mts";
-import { runInProcess } from "../_helpers.mjs";
+import { runOnRunner } from "../_helpers.mjs";
 
 // #1456 fix 1: a cookie-consent interstitial can overlay the login form and
 // swallow the submit click, so authenticate() must dismiss declared interstitials
@@ -963,7 +963,7 @@ test("runCli --profile light: no verified grant stops with the reader's recovery
 
 test("runCli --profile light: without --repo the slug comes from the --repo-root git remote, and a failed detection is the parse error", async () => {
   const dir = lightRepo(); // not a git checkout: detection fails
-  const { code, stderr } = await runInProcess(runCli, ["--repo-root", dir, "--app-url", "http://app", "--output-dir", path.join(dir, "out"), "--profile", "light", "--pr", "7"], {
+  const { code, stderr } = await runOnRunner(runCli, ["--repo-root", dir, "--app-url", "http://app", "--output-dir", path.join(dir, "out"), "--profile", "light", "--pr", "7"], {
     readLightTrack: async () => { throw new Error("must not read"); },
   });
   assert.equal(code, 1);
