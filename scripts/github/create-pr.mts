@@ -13,7 +13,8 @@ import {
 } from "@dev-loops/core/github/closing-ref-guard";
 import { booleanFlagValue, parseIssueNumber, resolveBodyOrFile, runChild as _runChild } from "../_cli-primitives.mts";
 import { resolveSettings, applyDevloopsBoard } from "../projects/_resolve-project.mts";
-import { loadDevLoopConfig, resolveBaseBranch } from "@dev-loops/core/config";
+import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { resolveBaseBranch } from "../lib/git-delta.mts";
 import { gitEnvNoDirOverrides, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { main as addQueueItemMain } from "../projects/add-queue-item.mts";
 import { loadStateColumnMap, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";

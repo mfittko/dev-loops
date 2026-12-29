@@ -24,7 +24,8 @@ import { isQuarantinedHead, latestQuarantineMs } from "./_gate-quarantine-cutoff
 import { retireStaleRound } from "./_stale-round-retirement.mts";
 import { resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mts";
 import { composeAndRecordReviewerPrompt } from "./compose-reviewer-prompt.mts";
-import { loadDevLoopConfigStrict, resolveClassifyRules, resolveGateConfig, resolveReviewerRole } from "@dev-loops/core/config";
+import { loadDevLoopConfigStrict, resolveClassifyRules, resolveGateConfig } from "@dev-loops/core/config";
+import { resolveReviewerRole } from "@dev-loops/core/config/role-routing";
 import { resolveFanoutEffectiveConcurrency, resolveFanoutSequential, resolveGateAngleContract } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { PROHIBITED_REVIEWER_OPERATIONS, REVIEWER_UNIT_BUDGET, REVIEWER_UNIT_MAX_ANGLES, computeReviewerUnitBudget, resolveReviewerUnitBound } from "@dev-loops/core/loop/reviewer-unit-bound";
 import { preFanoutCiObservation } from "../loop/_coordinator-handback.mts";

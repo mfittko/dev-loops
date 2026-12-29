@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { CATEGORY_ANGLE_MAP, resolveBaseBranch, resolveGateConfig } from "@dev-loops/core/config";
+import { CATEGORY_ANGLE_MAP, resolveGateConfig } from "@dev-loops/core/config";
+import { resolveBaseBranch } from "../lib/git-delta.mts";
 import { resolveGateAngleContract } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { WorkOrderRefusal } from "../github/_work-order-protocol.mts";
 import { captureDiffFromBase } from "../lib/git-delta.mts";
