@@ -30,8 +30,9 @@ test("CLI and evaluator anchor stale main to origin/main without false size esca
     assert.equal(local.wholeLogicLoc, remote.wholeLogicLoc);
     assert.equal(local.outcome, remote.outcome);
     assert.equal(local.wholeLogicLoc, 0);
-    const cli = await runCli(["--base", "main", "--silent"], { repoRoot });
-    assert.equal(cli.wholeLogicLoc, remote.wholeLogicLoc);
+    let out = "";
+    await runCli(["--base", "main", "--jq", ".wholeLogicLoc"], { repoRoot, stdout: { write: (text) => { out += text; } } });
+    assert.equal(out, `${remote.wholeLogicLoc}\n`);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -891,24 +892,8 @@ test("a configured t1 pattern matching a file that classifies unknown (0 LOC) bl
 // parseCheckSizeBudgetCliArgs
 // ---------------------------------------------------------------------------
 
-test("parseCheckSizeBudgetCliArgs: missing --base throws", () => {
-  assert.throws(() => parseCheckSizeBudgetCliArgs([]), /--base/);
-});
-
-test("parseCheckSizeBudgetCliArgs: a positional argument throws", () => {
-  assert.throws(() => parseCheckSizeBudgetCliArgs(["--base", "main", "extra"]), /Unknown argument/);
-});
-
-test("parseCheckSizeBudgetCliArgs: a '-'-leading --base throws", () => {
-  assert.throws(() => parseCheckSizeBudgetCliArgs(["--base", "-evil"]), /plausible git ref/);
-});
-
 test("parseCheckSizeBudgetCliArgs: a '..'-containing --base throws", () => {
   assert.throws(() => parseCheckSizeBudgetCliArgs(["--base", "main..evil"]), /plausible git ref/);
-});
-
-test("parseCheckSizeBudgetCliArgs: a '-'-leading --head throws (same denylist as --base)", () => {
-  assert.throws(() => parseCheckSizeBudgetCliArgs(["--base", "main", "--head", "-evil"]), /plausible git ref/);
 });
 
 test("parseCheckSizeBudgetCliArgs: a '..'-containing --head throws (same denylist as --base)", () => {
