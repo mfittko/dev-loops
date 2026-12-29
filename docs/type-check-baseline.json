@@ -141,7 +141,6 @@
   "scripts/github/wait-issue-comment.mts": 36,
   "scripts/github/wait-pr-checks.mts": 45,
   "scripts/github/withdraw-copilot-review-request.mts": 43,
-  "scripts/github/write-gate-context.mts": 629,
   "scripts/github/write-gate-findings-log.mts": 215,
   "scripts/lib/anchor-base-ref.mts": 3,
   "scripts/lib/audit-pi-session.mts": 118,
