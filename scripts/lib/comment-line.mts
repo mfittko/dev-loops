@@ -1,4 +1,4 @@
-const SHELL_RE = /\.sh\s*$/u;
+export const SHELL_RE = /\.sh\s*$/u;
 
 // A comment line, by file kind. Lexical and deliberately simple: JS-family
 // lines starting with a comment sigil, shell lines starting with `#` (a
@@ -7,8 +7,8 @@ const SHELL_RE = /\.sh\s*$/u;
 // (issue references after code on the same line) is not scanned; detecting it
 // safely means excluding string/URL slash contexts, and agent narration lands
 // in own-line comment blocks/JSDoc, so the escape marker + reviewer cover it.
-// Exported so the size budget's comment-aware logic-LOC discount classifies a
-// changed line with the exact same fail-closed lexical rule this guard uses:
+// Shared by scripts/loop/check-comment-discipline.mts and the comment-aware
+// logic-LOC discount of scripts/loop/check-size-budget.mts, fail-closed:
 // anything not confidently a comment stays non-comment (counted as logic).
 export function isCommentLine(text: string, filePath: string) {
   const t = text.trim();

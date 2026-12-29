@@ -29,7 +29,7 @@ import { decodeGitDiffPathToken } from "@dev-loops/core/analysis/diff-analyzer";
 
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { assertPlausibleRef, parseCommandArgs } from "../_cli-primitives.mts";
-import { isCommentLine } from "../lib/comment-line.mts";
+import { isCommentLine, SHELL_RE } from "../lib/comment-line.mts";
 import { DIFF_ISOLATION_FLAGS } from "../lib/git-delta.mts";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
@@ -45,7 +45,6 @@ const ISSUE_REF_RE = /#\d{1,6}\b/gu;
 // excluded below so the guard stays high-precision on runtime source.
 // Whitespace at the end of a name does not change its file kind.
 const JS_FAMILY_RE = /\.(mjs|cjs|js|ts|mts|cts)\s*$/u;
-const SHELL_RE = /\.sh\s*$/u;
 const EXCLUDED_PATH_RE = /(^|\/)(node_modules|\.claude|tmp|docs)\//u;
 const TEST_FILE_RE = /(^|\/)(test|__tests__)\/|\.test\.[mc]?[jt]s\s*$/u;
 

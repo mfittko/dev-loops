@@ -413,7 +413,7 @@ export function computeAdrTripwire({
     const head = headContents[file.path] ?? null;
     const baseModal = base != null ? extractRuleModalities(base) : null;
     const headModal = head != null ? extractRuleModalities(head) : null;
-    const ruleCount = (m: Map<string, string | null> | null) =>(m ? [...m.keys()].length : 0);
+    const ruleCount = (m: Map<string, string | null> | null) => (m ?[...m.keys()].length : 0);
     if (baseModal == null && headModal == null) {
       triggers.push({ type: "unresolvable-rule-scan", path: file.path });
       continue;

@@ -72,7 +72,7 @@ function regexEnd(src: string, i: number) {
 export function stripLiterals(src: string) {
   let out = "";
   const blank = (a: number, b: number) => { out += src.slice(a, b).replace(/[^\n]/g, " "); };
-  const stack: number[] = []; //brace depth of the code context that a template expression interrupted
+  const stack: number[] = []; // brace depth of the code context that a template expression interrupted
   let depth = 0;
   let last = ""; // last significant code char; "v" after a literal (value, so `/` divides)
   let word = "";

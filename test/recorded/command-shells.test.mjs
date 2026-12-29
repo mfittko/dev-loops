@@ -64,7 +64,7 @@ const DIFFERENCES = {
   "scripts/security/scan-staged-diff.mjs --no-such-option": unknown("--no-such-option", HELP, { hint: "run with --help for usage" }),
   // The judge checker ignored a wrong option and printed its usage; it now refuses the option.
   "scripts/loop/check-judge-decision.mjs --no-such-option": { stdout: "", stderr: unknown("--no-such-option") },
-  // A filter without its value is refused, as on the base; the record holds the usage text.
+  // The judge checker ignored a filter without its value; it now refuses it. The record holds the usage text.
   "scripts/loop/check-judge-decision.mjs --jq": { stdout: "", stderr: `${JSON.stringify({ ok: false, error: "Missing value for --jq" })}\n` },
   "scripts/loop/check-judge-decision.mjs --fields": { stdout: "", stderr: `${JSON.stringify({ ok: false, error: "Missing value for --fields" })}\n` },
   "scripts/loop/check-operator-focus.mjs --no-such-option": { stdout: unknown("--no-such-option") },
