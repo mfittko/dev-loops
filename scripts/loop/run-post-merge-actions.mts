@@ -44,6 +44,8 @@ Optional:
   --pr <n>          Merged PR number; resolves onlyIfChanged scoping via
                      the file list of the PR. Absent scoping bypasses
                      onlyIfChanged actions (they run unscoped) with a warning.
+                     The repository is GH_REPO, else the origin remote. In a
+                     fork checkout, set GH_REPO to the base repository.
   -h, --help        Show this help.
 Output (stdout, JSON):
   { "ok": bool, "results": [{ "name", "status": "ok"|"skipped"|"failed", "detail" }] }
