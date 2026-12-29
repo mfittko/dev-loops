@@ -5,7 +5,8 @@ import { isSameDefect } from "./_gate-finding-text.mts";
 import { parseAllowedRefsCsv, parsePrNumber, requireTokenValue } from "../_cli-primitives.mts";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
-import { listIssueComments, resolveAuthenticatedLogin, escapeProse } from "./post-gate-findings.mts";
+import { listIssueComments, escapeProse } from "./post-gate-findings.mts";
+import { resolveAuthenticatedLogin } from "./_viewer-login.mts";
 import { ghJson as runGhJson } from "@dev-loops/core/github/gh";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { normalizeFullHeadSha } from "../lib/head-sha.mts";
@@ -33,7 +34,7 @@ import { loadDevLoopConfig, resolveGateConfig, resolveTrackerProvider } from "@d
 import { GATE_CONFIG_KEY, isOpenActItem, provenanceConsistencyError, resolveFindingFile } from "@dev-loops/core/loop/gate-fanin";
 import { neutralizeBareIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import { isDeltaBodyItem, isLowOnlyActItem } from "@dev-loops/core/loop/fixer-disposition";
-import { parseGateReviewCommentBody } from "@dev-loops/core/github/copilot-helpers";
+import { parseGateReviewCommentBody } from "@dev-loops/core/github/gate-verdict-comment";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
 import { loadDraftFixDelivery } from "./verify-fixer-disposition.mts";
 import { closedFingerprints, readOperatorFocusFile } from "../loop/_operator-focus.mts";

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { isGateMachineArtifactBody } from "@dev-loops/core/github/copilot-helpers";
+import { isGateMachineArtifactBody } from "@dev-loops/core/github/gate-verdict-comment";
 import {
   commentDeferredFindings,
   countUnresolvedGateAuthoredThreads,

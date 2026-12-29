@@ -25,14 +25,14 @@ import { spawn } from "node:child_process";
 import { test } from "bun:test";
 import { NO_APPROVAL_KEY_ENV, runIdFreeEnv, runNode as runNodeHelper, seedFaninProvenance, trustCommentFixtures, trustGhEntries, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 
+import { parseReviewThreads } from "../../scripts/_core-helpers.mts";
 import {
   isGateMachineArtifactBody,
   parseGateReviewCommentMarkerBody,
   parseGateReviewCommentBody,
-  parseReviewThreads,
   summarizeGateReviewCommentMarkers,
   summarizeGateReviewComments,
-} from "../../scripts/_core-helpers.mts";
+} from "@dev-loops/core/github/gate-verdict-comment";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import {
   parseDetectCheckpointEvidenceCliArgs,
@@ -40,11 +40,11 @@ import {
   buildFanoutEnforcement,
   detectCheckpointEvidence,
   deriveEvidenceState,
-  isSizeOutcomeT1Clean,
   coerceUnresolvedThreadCount,
   EVIDENCE_STATE,
   readHeadDevloopsSource,
 } from "../../scripts/github/detect-checkpoint-evidence.mts";
+import { isSizeOutcomeT1Clean } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { evaluatePrGateCoordination } from "@dev-loops/core/loop/pr-gate-coordination";
 import { STATE, DISPOSITION } from "@dev-loops/core/loop/copilot-loop-state";
 import { claimRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mts";

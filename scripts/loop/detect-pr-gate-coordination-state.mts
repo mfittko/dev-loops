@@ -52,7 +52,7 @@ import { checkLowOnlyDraftExit, loadDeliveredHandoff, verifyFixerDisposition } f
 import { fetchGithubReviewThreadsPayload } from "../github/capture-review-threads.mts";
 import { countUnresolvedGateAuthoredThreadsFromRawNodes, declineClosedFingerprints, fingerprintFinding, isStaleJudgeActFingerprint, priorPreApprovalCodeAct } from "../github/_gate-finding-surface.mts";
 import { fixedActThreadMembers, isDeferredGateThread, parseFindingMarker, resolvedGateThreadsOf, unreadableFindingMarkers } from "../github/_finding-markers.mts";
-import { resolveAuthenticatedLogin } from "../github/post-gate-findings.mts";
+import { resolveAuthenticatedLogin } from "../github/_viewer-login.mts";
 import { detectPostConvergenceSignificantChange } from "./_post-convergence-change.mts";
 import { detectCheckpointEvidence } from "../github/detect-checkpoint-evidence.mts";
 import { evaluateCopilotConvergence } from "@dev-loops/core/loop/merge-approval";

@@ -93,8 +93,6 @@ export function copilotReviewBodySignalsChanges(state: unknown, body: unknown) {
     || disposition === COPILOT_DISPOSITION.NEEDS_CLOSER_LOOK
     || disposition === COPILOT_DISPOSITION.UNRECOGNIZED;
 }
-// The grammar of the gate comment has its own module; its importers read it through this one.
-export * from "./gate-verdict-comment.mts";
 
 export function isCopilotLogin(login: unknown): boolean {
   return typeof login === "string" && /^copilot(?:[^a-z]|$)/i.test(login);

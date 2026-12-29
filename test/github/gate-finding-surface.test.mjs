@@ -14,7 +14,6 @@ import {
   buildFindingMarker,
   buildNonLocatableFindingMarker,
   buildReviewHeaderMarker,
-  collectSuppressedFingerprints,
   collectVerdictHeadShas,
   createGateReview,
   discardPendingReview,
@@ -22,7 +21,6 @@ import {
   fetchDraftGateEvidence,
   commentDeferredFindings,
   resolveDeferralCommentTarget,
-  filterTrustedRoundInputs,
   fingerprintFinding,
   isBelowInlineFloor,
   isDeferredAtRound,
@@ -33,13 +31,12 @@ import {
   readGateFindingsLedger,
   renderVerdictDetailsBlock,
   isVisibleFinding,
-  renderInlineCommentBody,
   resolveGateRound,
-  resolveTrustedEvidencePredicate,
   unwrapReviewDetails,
   updateGateReview,
 } from "../../scripts/github/_gate-finding-surface.mts";
-import { isDeferralCommentFromPr } from "../../scripts/github/_finding-markers.mts";
+import { collectSuppressedFingerprints, filterTrustedRoundInputs, isDeferralCommentFromPr, resolveTrustedEvidencePredicate } from "../../scripts/github/_finding-markers.mts";
+import { renderInlineCommentBody } from "../../scripts/github/_finding-rendering.mts";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import { prBodyReopensIssue, rejectClosingRefRemoval, releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mts";
 import { resolveLinkedIssuesFromPr } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";

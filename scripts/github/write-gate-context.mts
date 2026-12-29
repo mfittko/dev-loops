@@ -67,8 +67,9 @@ import { dropBodyReadingCarriedAngles, prBodySha256, readCompletedAnglesForHead,
 import { resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mts";
 import { CAP_STOP_RECOVERY, emptyClosureDeltaRecovery, resolveCapRound, resolveScopedFinalRound } from "./_gate-round-cap.mts";
 import { isCleanCapRound, readClosedPriorRoundLogs, isBaseMergeRound } from "./_gate-rounds.mts";
-import { collectFingerprints, fingerprintFinding, listPrReviews, normalizePriorItems } from "./_gate-finding-surface.mts";
-import { resolveAuthenticatedLogin } from "./post-gate-findings.mts";
+import { fingerprintFinding, listPrReviews, normalizePriorItems } from "./_gate-finding-surface.mts";
+import { collectFingerprints } from "./_finding-markers.mts";
+import { resolveAuthenticatedLogin } from "./_viewer-login.mts";
 import { readReviewLedgerLine } from "./audit-review-marker-presence.mts";
 import { assertWorktreeAtHead, captureDiffFromBase, captureMainRelativeChangedFilesSince, isBaseOnlyMergeSince, normalizeBaseRef, parseChangedFiles, reviewedWorktreeRoot, runGitCommand } from "../lib/git-delta.mts";
 import { existsSync } from "node:fs";

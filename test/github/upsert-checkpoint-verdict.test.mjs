@@ -46,7 +46,7 @@ import { evaluatePrGateCoordination, PR_CHECKPOINT_ACTION } from "@dev-loops/cor
 import { renderFallbackGateReviewCommentBody } from "../../skills/dev-loop/scripts/post-gate-verdict-fallback.mjs";
 import { computeSpecDigest, extractSpecFromBody } from "@dev-loops/core/loop/spec-authority";
 import { QUESTION_DEFER_REASON } from "@dev-loops/core/loop/gate-fanin";
-import { collectFingerprints } from "../../scripts/github/_gate-finding-surface.mts";
+import { collectFingerprints, collectSuppressedFingerprints } from "../../scripts/github/_finding-markers.mts";
 
 // The legacy input shapes in this file predate the round cap. A fixture repo root that does not set the cap gets
 // maxReviewRounds: 0 (the cap has its own tests in upsert-checkpoint-verdict-round-cap.test.mjs).
@@ -73,8 +73,8 @@ const upsertCheckpointVerdict = async (options, deps = {}) => {
 // The header literal and its matcher are OWNED by packages/core: the shared
 // summarizers' machine-artifact filter has to recognize the same line the
 // producer renders.
-import { GATE_REVIEW_COMMENT_HEADER_RE, isGateMachineArtifactBody, matchGateReviewCommentHeader, parseGateReviewCommentBody, summarizeGateReviewComments } from "@dev-loops/core/github/copilot-helpers";
-import { buildFindingMarker, collectSuppressedFingerprints, findOwnPendingReview, findOwnSubmittedReview, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
+import { GATE_REVIEW_COMMENT_HEADER_RE, isGateMachineArtifactBody, matchGateReviewCommentHeader, parseGateReviewCommentBody, summarizeGateReviewComments } from "@dev-loops/core/github/gate-verdict-comment";
+import { buildFindingMarker, findOwnPendingReview, findOwnSubmittedReview, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
 import { FINDING_MARKER_RE } from "../../scripts/github/_finding-markers.mts";
 
 const scriptPath = path.resolve("scripts/github/upsert-checkpoint-verdict.mts");
@@ -5470,7 +5470,7 @@ test("parseUpsertCheckpointVerdictCliArgs accepts an at-limit --inline-reason in
 });
 
 test("renderGateReviewCommentBody renders the execution-mode line round-trippable by the marker parser", async () => {
-  const { parseGateReviewCommentMarkerBody } = await import("../../scripts/_core-helpers.mts");
+  const { parseGateReviewCommentMarkerBody } = await import("@dev-loops/core/github/gate-verdict-comment");
   const inlineBody = renderGateReviewCommentBody({
     gate: "draft_gate", headSha: "abc1234000000000000000000000000000000000", verdict: "clean", findingsSummary: "none", nextAction: "go",
     executionMode: "inline_single_agent", inlineReason: "quick fix",
@@ -5489,7 +5489,7 @@ test("renderGateReviewCommentBody renders the execution-mode line round-trippabl
 });
 
 test("renderGateReviewCommentBody renders structured per-angle fan-in findings as a readable multi-line block (#898)", async () => {
-  const { parseGateReviewCommentMarkerBody } = await import("../../scripts/_core-helpers.mts");
+  const { parseGateReviewCommentMarkerBody } = await import("@dev-loops/core/github/gate-verdict-comment");
   const body = renderGateReviewCommentBody({
     gate: "draft_gate",
     headSha: "abc1234000000000000000000000000000000000",
@@ -5651,7 +5651,7 @@ test("renderGateReviewCommentBody neutralizes bare @copilot/`/copilot`* tokens s
 });
 
 test("renderGateReviewCommentBody sanitizes structured angle/finding text and survives parsing (#898)", async () => {
-  const { parseGateReviewCommentMarkerBody } = await import("../../scripts/_core-helpers.mts");
+  const { parseGateReviewCommentMarkerBody } = await import("@dev-loops/core/github/gate-verdict-comment");
   const body = renderGateReviewCommentBody({
     gate: "pre_approval_gate",
     headSha: "deadbeef",
@@ -5736,7 +5736,7 @@ for (const { name, finding, section, present = [], absent = [] } of [
 }
 
 test("renderGateReviewCommentBody renders NESTED per-angle findings input correctly (#898)", async () => {
-  const { parseGateReviewCommentMarkerBody } = await import("../../scripts/_core-helpers.mts");
+  const { parseGateReviewCommentMarkerBody } = await import("@dev-loops/core/github/gate-verdict-comment");
   const body = renderGateReviewCommentBody({
     gate: "draft_gate",
     headSha: "abc1234000000000000000000000000000000000",
@@ -5803,7 +5803,7 @@ for (const { name, structuredFindings, counts, summary } of [
 }
 
 test("renderGateReviewCommentBody groups FLAT per-finding input by angle without dropping findings (#898)", async () => {
-  const { parseGateReviewCommentMarkerBody } = await import("../../scripts/_core-helpers.mts");
+  const { parseGateReviewCommentMarkerBody } = await import("@dev-loops/core/github/gate-verdict-comment");
   // This is consolidateFanin's OUTPUT / toFindingsLogShape: a FLAT array where
   // each finding carries its own `.angle` (and `files`, not `file`). Before the
   // fix this shape silently rendered every angle clean (findings dropped).
@@ -5877,7 +5877,7 @@ for (const { name, findings, order } of [
 }
 
 test("renderGateReviewCommentBody renders an angle-less NESTED entry under `general` instead of dropping it (Copilot review)", async () => {
-  const { parseGateReviewCommentMarkerBody } = await import("../../scripts/_core-helpers.mts");
+  const { parseGateReviewCommentMarkerBody } = await import("@dev-loops/core/github/gate-verdict-comment");
   // A nested entry whose `angle` is missing/blank must NOT be dropped — its
   // findings still matter. It renders under the `general` fallback label, and a
   // non-empty structured payload must NOT silently degrade to the free-text path.
@@ -6601,7 +6601,7 @@ test("upsert-checkpoint-verdict --findings-json structured verdict renders the g
     // gateEvidenceNote puts the note on its own labeled line (not spliced into
     // the digest), and the marker parser still recovers the plain summary line
     // (parse contract stays intact).
-    const { parseGateReviewCommentMarkerBody } = await import("../../scripts/_core-helpers.mts");
+    const { parseGateReviewCommentMarkerBody } = await import("@dev-loops/core/github/gate-verdict-comment");
     const expectedSummaryLine = "1 angle reviewed; 1 finding (see per-angle breakdown below).";
     const body = renderGateReviewCommentBody({
       gate: "pre_approval_gate",

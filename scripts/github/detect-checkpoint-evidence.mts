@@ -4,16 +4,14 @@ import {
   buildParseError,
   formatCliError,
   isDirectCliRun,
-  normalizeVerdictSurface,
   parseReviewThreads,
-  summarizeGateReviewCommentMarkers,
-  summarizeGateReviewComments,
 } from "../_core-helpers.mts";
+import { normalizeVerdictSurface, summarizeGateReviewCommentMarkers, summarizeGateReviewComments } from "@dev-loops/core/github/gate-verdict-comment";
 // Historical machine-authored gate artifacts (a standalone findings review, a
 // deferred-summary comment) are excluded from evidence at the
 // true merge point — inside summarizeGateReviewComments/
 // summarizeGateReviewCommentMarkers in packages/core/src/github/
-// gate-verdict-comment.mts, re-exported here — so every caller of those two
+// gate-verdict-comment.mts — so every caller of those two
 // summarizers (this file, pre-pr-ready-gate.mjs, ready-for-review.mjs,
 // request-copilot-review.mjs) is covered by construction rather than needing
 // its own per-caller filter.
@@ -30,15 +28,17 @@ import { shellQuote } from "@dev-loops/core/cli/primitives";
 import { ghJson } from "@dev-loops/core/github/gh";
 import { isTrustedAssociation } from "@dev-loops/core/github/comment-trust";
 import { ConfigLoadFailedError, FANOUT_PROVENANCE_MIN_REVIEWERS, assertConfigLoaded, configLoadFailure, loadDevLoopConfig, loadDevLoopConfigStrict, stripConfigKeyPaths, resolveGateConfig, resolveRejectForeignAngles, resolveRequireFanoutEvidence, resolveRequireFanoutProvenance, findAngleEntry, resolveGateAngleScope, resolveReviewerRole } from "@dev-loops/core/config";
-import { GATE_FULL_LABEL, isSizeOutcomeT1Clean, resolveFanoutGroups, resolveGateAngleContract, resolveGateDispatchMode, resolveLightMode } from "@dev-loops/core/loop/gate-dispatch-policy";
+import { GATE_FULL_LABEL, resolveFanoutGroups, resolveGateAngleContract, resolveGateDispatchMode, resolveLightMode } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { FANOUT_UNAVAILABLE_MESSAGE, JUDGE_DISPOSITIONS, VALID_SEVERITIES, baseAngleName, checkFanoutAngleCoverage, countFreshDispatchUnits, fanoutReviewerPairingError, freshAngleNames, ledgerAngleNames, listOpenActItems, normalizeSeverity, provenanceConsistencyError, resolveGateAngleCatalogKey } from "@dev-loops/core/loop/gate-fanin";
 import { detectMergeBaseChangedFiles, detectVersionOnlyManifests } from "../loop/detect-change-scope.mts";
 import { evaluatePrSizeBudget } from "../loop/check-size-budget.mts";
 import { buildLogPath } from "./write-gate-findings-log.mts";
 import { buildGateContextPath } from "./_gate-artifact-paths.mts";
 import { REVIEWER_UNIT_MAX_ANGLES, resolveReviewerUnitBound } from "@dev-loops/core/loop/reviewer-unit-bound";
-import { normalizePrReviewsPayload, resolveTrustedEvidencePredicate, prReviewsApiArgs, prReviewsApiPath } from "./_gate-finding-surface.mts";
-import { flattenPaginatedSlurp, resolveAuthenticatedLogin } from "./post-gate-findings.mts";
+import { normalizePrReviewsPayload, prReviewsApiArgs, prReviewsApiPath } from "./_gate-finding-surface.mts";
+import { resolveTrustedEvidencePredicate } from "./_finding-markers.mts";
+import { flattenPaginatedSlurp } from "./post-gate-findings.mts";
+import { resolveAuthenticatedLogin } from "./_viewer-login.mts";
 import { ensureAsyncRunnerOwnership } from "../loop/_pr-runner-coordination.mts";
 import { detectStaleRunner } from "../loop/_stale-runner-detection.mts";
 import { carryFromPostedVerdict } from "./_carried-verdict.mts";
@@ -1161,13 +1161,6 @@ async function loadPolicyConfig(repoRoot, baseRefName) {
  * that one check and every floor is recomputed; each gate then records
  * `lightTrack` so a refusal can name the recovery.
  */
-// isSizeOutcomeT1Clean: the ONE shared T1-clean predicate for the
-// GATE-EXEC-PROPORTIONALITY size-outcome floor now lives in
-// packages/core/src/loop/gate-dispatch-policy.mts (imported above) so this merge gate and
-// resolveGateDispatchMode never drift onto two independently-maintained floor
-// implementations. Re-exported here for import-path back-compat.
-export { isSizeOutcomeT1Clean };
-
 export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGateMarker, preApprovalGateMarker, config, cwd, hasFullLabel = false, baseRef = null, headDeclaredKeys = [], readLightTrack = null, rejectedActFps, baseRefName = null }) {
   // Defensive only: callers strict-load and fail closed before this point, so a
   // null/undefined config never arrives here in practice.

@@ -7,7 +7,7 @@ import { neutralizeBareIssuePrIds } from "@dev-loops/core/github/comment-id-guar
 import { sanitizeCopilotSummonTokens } from "@dev-loops/core/github/copilot-helpers";
 import { JUDGE_DISPOSITIONS, normalizeSeverity } from "@dev-loops/core/loop/gate-fanin";
 import { escapeProse, sanitizeCodeSpan, sanitizeInline } from "./_gate-finding-text.mts";
-import { resolveAuthenticatedLogin } from "./post-gate-findings.mts";
+import { resolveAuthenticatedLogin } from "./_viewer-login.mts";
 
 /** A raw REST comment or review, as far as the trust test reads it. */
 type RestItem = { user?: { login?: string | null } | null; author_association?: string | null };

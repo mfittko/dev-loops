@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
-import { parseGateReviewCommentMarkerBody } from "@dev-loops/core/github/copilot-helpers";
+import { parseGateReviewCommentMarkerBody } from "@dev-loops/core/github/gate-verdict-comment";
 import { wrapOperatorOwnedPhrases } from "@dev-loops/core/github/operator-owned-lines";
 import { loadDevLoopConfig, resolveEffectiveCopilotRoundCap, resolveGateConfig, resolveRefinementConfig, resolveRejectForeignAngles, resolveRequireFanoutEvidence } from "@dev-loops/core/config";
 import { GATE_FULL_LABEL, resolveGateAngleContract, resolveLightMode } from "@dev-loops/core/loop/gate-dispatch-policy";
@@ -38,13 +38,15 @@ import { fixerEmitCarryAccepts } from "./_carried-verdict.mts";
 import { detectInternalOnly } from "../loop/detect-internal-only-pr.mts";
 import { FULL_HEAD_SHA_ERROR, normalizeFullHeadSha } from "../lib/head-sha.mts";
 import { convertPrToDraft, markPrReady } from "./_draft-transition.mts";
-import { flattenPaginatedSlurp, listIssueComments, resolveAuthenticatedLogin } from "./post-gate-findings.mts";
+import { flattenPaginatedSlurp, listIssueComments } from "./post-gate-findings.mts";
+import { resolveAuthenticatedLogin } from "./_viewer-login.mts";
+import { collectSuppressedFingerprints, filterTrustedRoundInputs, isDeferredGateThread } from "./_finding-markers.mts";
+import { renderInlineCommentBody } from "./_finding-rendering.mts";
 import { VALID_DISPOSITIONS, refuseOpenHumanDecision } from "./write-gate-findings-log.mts";
 import { resolveOperationAnglePool } from "@dev-loops/core/loop/review-operation";
 import {
   assertHumanReviewVocabulary,
   buildCommentableLineSet,
-  collectSuppressedFingerprints,
   createGateReview,
   discardPendingReview,
   fetchPrFiles,
@@ -53,16 +55,13 @@ import {
   findOwnPendingReview,
   findOwnSubmittedReview,
   fingerprintFinding,
-  filterTrustedRoundInputs,
   isBelowInlineFloor,
-  isDeferredGateThread,
   isVisibleFinding,
   isLocatableFinding,
   isFindingsLogName,
   listLocalFindingsLogFiles,
   listPrReviews,
   readGateFindingsLedger,
-  renderInlineCommentBody,
   resolveGateRound,
   submitPendingReview,
   updateGateReview,

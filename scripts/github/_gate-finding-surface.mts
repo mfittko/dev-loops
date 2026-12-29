@@ -13,7 +13,7 @@ import path from "node:path";
 import { isCleanDraftVerdict } from "@dev-loops/core/loop/pr-gate-coordination";
 import { DRAFT_VERDICT_PREFIX } from "@dev-loops/core/loop/reviewer-loop-state";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { matchGateReviewCommentHeader } from "@dev-loops/core/github/copilot-helpers";
+import { matchGateReviewCommentHeader, summarizeGateReviewCommentMarkers, summarizeGateReviewComments } from "@dev-loops/core/github/gate-verdict-comment";
 import { commentIssue as coreCommentIssue, keepSameRepoClosingRefs, selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
 import { detectClosingKeyword } from "@dev-loops/core/github/closing-ref-guard";
 import { closingRefs, prBodyReopensIssue, releaseClosingRefs } from "../loop/_slice-linkage.mts";
@@ -24,24 +24,19 @@ import {
   parseJsonText,
   resolveDraftGateRoundResetMs,
   summarizeCopilotReviews,
-  summarizeGateReviewCommentMarkers,
-  summarizeGateReviewComments,
 } from "../_core-helpers.mts";
 import { runGitCommand } from "../lib/git-delta.mts";
 import { normalizeFullHeadSha } from "../lib/head-sha.mts";
 import { loadKnownRuleIds } from "../lib/known-rule-ids.mts";
-import { flattenPaginatedSlurp, listIssueComments, resolveAuthenticatedLogin } from "./post-gate-findings.mts";
+import { flattenPaginatedSlurp, listIssueComments } from "./post-gate-findings.mts";
+import { resolveAuthenticatedLogin } from "./_viewer-login.mts";
 import { ghJson } from "@dev-loops/core/github/gh";
 import { listRestPrReviews, prReviewsApiArgs, prReviewsApiPath } from "@dev-loops/core/github/pr-reads";
 import { BALANCED_CODE_SPAN_RE, buildFindingMarker, fingerprintFinding, isDeferredAtRound, renderFindingLine } from "./_gate-finding-text.mts";
 import { REVIEW_DETAILS_OPEN, buildNonLocatableFindingMarker, buildReviewHeaderMarker, renderVerdictDetailsBlock, unwrapReviewDetails } from "./_verdict-body.mts";
 // Re-exported from the two pure modules for the importers of this surface.
 export { buildFindingMarker, buildNonLocatableFindingMarker, buildReviewHeaderMarker, fingerprintFinding, isDeferredAtRound, renderFindingLine, renderVerdictDetailsBlock, unwrapReviewDetails, REVIEW_DETAILS_OPEN };
-import { DEFERRED_SUMMARY_MARKER, LISTED_FINGERPRINT_RE, buildDeferredFindingsComment, collectFingerprints, collectSuppressedFingerprints, filterTrustedRoundInputs, isDeferralCommentFromPr, isDeferredGateThread, parseFindingMarker, parseReviewHeaderMarker, resolveTrustedEvidencePredicate, reviewHeaderMarkers, unreadableFindingMarkers } from "./_finding-markers.mts";
-import { renderInlineCommentBody } from "./_finding-rendering.mts";
-export { renderInlineCommentBody };
-// The poster and the context writer read these through this module.
-export { collectFingerprints, collectSuppressedFingerprints, filterTrustedRoundInputs, isDeferredGateThread, resolveTrustedEvidencePredicate };
+import { DEFERRED_SUMMARY_MARKER, LISTED_FINGERPRINT_RE, buildDeferredFindingsComment, isDeferralCommentFromPr, parseFindingMarker, parseReviewHeaderMarker, resolveTrustedEvidencePredicate, reviewHeaderMarkers, unreadableFindingMarkers } from "./_finding-markers.mts";
 import { resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { carryFromPostedVerdict } from "./_carried-verdict.mts";
 import { buildLogPath } from "./_gate-artifact-paths.mts";

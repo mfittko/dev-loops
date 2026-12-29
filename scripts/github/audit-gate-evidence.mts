@@ -21,7 +21,8 @@
 import { parseArgs } from "node:util";
 
 import { ghJson } from "@dev-loops/core/github/gh";
-import { formatCliError, isDirectCliRun, summarizeGateReviewCommentMarkers, summarizeGateReviewComments } from "../_core-helpers.mts";
+import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { summarizeGateReviewCommentMarkers, summarizeGateReviewComments } from "@dev-loops/core/github/gate-verdict-comment";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { carryFromPostedVerdict } from "./_carried-verdict.mts";
 import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
