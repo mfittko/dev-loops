@@ -771,6 +771,13 @@ export function createInspectRunViewerServer(options: ViewerServerOptions, deps:
         handoffEnvelope = readCachedHandoffEnvelope(requestTarget)?.envelope ?? null;
       }
 
+      // The list row and the detail banner share this rule; the selected PR can be on another page.
+      const listSignal = (entry: InboxEntry) =>
+        normalizeInboxSignal(cachedInboxSignals.get(renderTargetKey(entry.target)), normalizeInboxSignal(entry.signal));
+      const selectedEntry = requestTarget === null
+        ? undefined
+        : dedupeInboxEntries(assignedEntries).find((entry) => renderTargetKey(entry.target) === renderTargetKey(requestTarget));
+
       const inboxItems = inboxEntries.map((inboxEntry) => {
         const inboxTarget = inboxEntry.target;
         const inboxTargetKey = renderTargetKey(inboxTarget);
@@ -779,7 +786,7 @@ export function createInspectRunViewerServer(options: ViewerServerOptions, deps:
           target: inboxTarget,
           title: inboxEntry.title ?? `PR #${inboxTarget.pr}`,
           updatedAt: inboxEntry.updatedAt ?? null,
-          signal: normalizeInboxSignal(cachedInboxSignals.get(inboxTargetKey), normalizeInboxSignal(inboxEntry.signal)),
+          signal: listSignal(inboxEntry),
           snapshot: selected ? (snapshot ?? null) : null,
         };
       });
@@ -792,9 +799,8 @@ export function createInspectRunViewerServer(options: ViewerServerOptions, deps:
         error,
         inboxError: inboxError === null ? null : inboxError.message,
         inboxItems,
-        selectedTitle: requestTarget === null
-          ? null
-          : assignedEntries.find((entry) => renderTargetKey(entry.target) === renderTargetKey(requestTarget))?.title ?? null,
+        selectedTitle: selectedEntry?.title ?? null,
+        selectedSignal: selectedEntry ? listSignal(selectedEntry) : null,
         scopeOptions: collectScopeOptions(scopeSourceEntries, { selectedTarget: requestTarget, scopeFilter: requestedView.scopeFilter }),
         inboxUpdatedWithinDays: requestedView.updatedWithinDays,
         inboxState: requestedView.state,

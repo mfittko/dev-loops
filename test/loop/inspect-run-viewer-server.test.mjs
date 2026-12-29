@@ -640,6 +640,7 @@ test("createInspectRunViewerServer honors an explicit inbox page even when a sel
   const adapter = {
     async loadSnapshot(target) {
       seenTargets.push(target);
+      if (target.pr === 1) throw new Error("snapshot load failed");
       return makeSnapshot({ target, runId: `pr-${target.pr}` });
     },
     async listAssignedPullRequests() {
@@ -647,6 +648,7 @@ test("createInspectRunViewerServer honors an explicit inbox page even when a sel
         target: { repo: "owner/repo", pr: index + 1 },
         title: `PR ${index + 1}`,
         updatedAt: `2026-05-${String((index % 9) + 10).padStart(2, "0")}T00:00:00Z`,
+        signal: index === 0 ? "attention" : "waiting",
       }));
     },
   };
@@ -663,6 +665,7 @@ test("createInspectRunViewerServer honors an explicit inbox page even when a sel
       assert.match(response.body, /PR 30/);
       assert.doesNotMatch(response.body, /aria-current="page"/);
       assert.ok(seenTargets.some((target) => target.repo === "owner/repo" && target.pr === 1));
+      assert.match(response.body, /current-pr-state-badge-row">\s*<span[^>]*>[^<]*<\/span>\s*<span[^>]*>attention<\/span>/);
     },
   );
 });

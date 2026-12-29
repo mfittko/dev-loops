@@ -105,6 +105,7 @@ export function renderInspectRunViewerHtml({
   inboxError = null,
   inboxItems = [],
   selectedTitle = null,
+  selectedSignal = null,
   scopeOptions = [],
   inboxUpdatedWithinDays = DEFAULT_INBOX_UPDATED_WITHIN_DAYS,
   inboxState = DEFAULT_INBOX_PR_STATE,
@@ -120,6 +121,7 @@ export function renderInspectRunViewerHtml({
   inboxError?: string | null;
   inboxItems?: InboxItem[];
   selectedTitle?: string | null;
+  selectedSignal?: string | null;
   scopeOptions?: string[];
   inboxUpdatedWithinDays?: number | null;
   inboxState?: string;
@@ -444,7 +446,7 @@ export function renderInspectRunViewerHtml({
                 <p>The dashboard can span all assigned repos or be narrowed to one repo. Sidebar defaults to open PRs from last ${DEFAULT_INBOX_UPDATED_WITHIN_DAYS} days and paginates through result set.</p>
               </div>
             </section>`
-          : `${renderCurrentStateBanner(normalizedSnapshot, target, stateLabel, effectiveSelectedTitle, selectedInboxItem?.signal ?? null)}
+          : `${renderCurrentStateBanner(normalizedSnapshot, target, stateLabel, effectiveSelectedTitle, selectedSignal ?? selectedInboxItem?.signal ?? null)}
             <div class="viewer-tab-shell" role="tablist" aria-label="Inspect run viewer tabs">
               <div class="viewer-tabs">
                 <button id="tab-btn-overview" class="viewer-tab active" role="tab" aria-selected="true" aria-controls="tab-overview" data-tab="overview" onclick="switchTab('overview')">Overview</button>

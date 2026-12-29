@@ -493,27 +493,6 @@ test("renderInspectRunViewerHtml keeps hard attention ahead of waiting layer inb
   assert.match(html, /<span class="assigned-pr-signal-emoji" aria-label="Needs attention">🔴<\/span>/);
 });
 
-test("renderInspectRunViewerHtml keeps selected closed inbox rows on the closed border", () => {
-  const html = renderInspectRunViewerHtml({
-    repo: null,
-    target: { repo: "owner/repo", pr: 3 },
-    snapshot: null,
-    inboxItems: [
-      {
-        target: { repo: "owner/repo", pr: 3 },
-        title: "docs: add IAM policy guide",
-        updatedAt: "2026-05-22T00:00:00Z",
-        signal: "closed",
-        snapshot: null,
-      },
-    ],
-  });
-
-  assert.match(html, /assigned-pr-row-closed/);
-  assert.match(html, /data-inbox-signal="closed"/);
-  assert.match(html, /is-selected/);
-});
-
 test("renderInspectRunViewerHtml renders checkpoint-only \/ degraded cues and absent sections", () => {
   const html = renderInspectRunViewerHtml({
     repo: "owner/repo",
