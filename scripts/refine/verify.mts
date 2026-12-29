@@ -103,7 +103,7 @@ function renderHumanOutput(result: Result, options: Args) {
   return `${lines.join("\n")}\n`;
 }
 
-async function operate(options: Args, { cwd = process.cwd(), ghCommand, env }: CommandContext & Seams) {
+async function operate(options: Args, { cwd = process.cwd(), env }: CommandContext & Seams) {
   const parseError = buildParseError(USAGE);
   let resolvedRepo: string | null | undefined = options.repo;
   if (options.issue !== undefined && typeof resolvedRepo !== "string") {
@@ -120,7 +120,7 @@ async function operate(options: Args, { cwd = process.cwd(), ghCommand, env }: C
   const tree = options.input
     ? await loadTreeFromInput(options.input)
     // The parser requires --issue without --input.
-    : await loadTreeOnline({ issue: options.issue!, repo: resolvedRepo ?? undefined, cwd, ghCommand, env });
+    : await loadTreeOnline({ issue: options.issue!, repo: resolvedRepo ?? undefined, cwd, env });
 
 
   const result = runAllCheckers(tree);
