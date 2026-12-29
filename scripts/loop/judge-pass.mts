@@ -34,7 +34,7 @@ import {
   validateSpecAuthorityVerdict,
 } from "@dev-loops/core/loop/spec-authority";
 import { commentDeferredFindings, fingerprintFinding } from "../github/_gate-finding-surface.mts";
-import { resolveDraftRoundCap } from "../github/write-gate-context.mts";
+import { resolveDraftRoundCap } from "../github/_gate-round-cap.mts";
 import { GATE_NAMES } from "../github/_gate-names.mts";
 import { buildGateEmitPlanPath, buildHumanDecisionPath } from "../github/_gate-artifact-paths.mts";
 import { OUT_OF_BAND_WRITE, readSealed, writeSealed } from "../github/_gate-artifact-seal.mts";

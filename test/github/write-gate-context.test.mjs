@@ -25,8 +25,6 @@ import {
   BRIEFING_PREFIX_INLINE_DIFF_CAP_BYTES,
   buildGateContextArtifact,
   closureDeltaFrom,
-  refusesPastScopedRound,
-  resolveScopedFinalRound,
   parseDiffFileBlocks,
   prematureGateOrderingRefusal,
   ISSUE_BODY_ABSENT_SENTINEL,
@@ -38,10 +36,6 @@ import {
   resolveHeadAngles,
   resolvePrSpecContext,
   resolvePriorDispositions,
-  resolveDraftRoundCap,
-  closureFromHeadOf,
-  resolveClosureRound,
-  resolveCapRound,
   renderBriefingEvidence,
   renderBriefingPrefix,
   renderBriefingVolatile,
@@ -51,6 +45,7 @@ import {
   resolveReviewGateAngles,
   writeGateContext,
 } from "../../scripts/github/write-gate-context.mts";
+import { closureFromHeadOf, refusesPastScopedRound, resolveCapRound, resolveClosureRound, resolveDraftRoundCap, resolveScopedFinalRound } from "../../scripts/github/_gate-round-cap.mts";
 import { actFingerprintSet, capRoundActList, countCapRounds, countCompletedRounds, effectiveRounds, isInRoundRewrite, listPriorActItems, readClosedPriorRoundLogs } from "../../scripts/github/_gate-rounds.mts";
 import { buildSourceTemplate } from "../../scripts/github/_role-template.mts";
 import { parseChangedFiles } from "../../scripts/lib/git-delta.mts";

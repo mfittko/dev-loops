@@ -23,7 +23,7 @@ import { loadDevLoopConfigStrict, resolveFanoutGroups, resolveGateConfig, resolv
 import { capClosedFor } from "@dev-loops/core/loop/gate-fanin";
 import { readGateContext, readReviewedBodySha256 } from "./_gate-context-reader.mts";
 import { isInRoundRewrite, listPriorActItems } from "./_gate-rounds.mts";
-import { resolveDraftRoundCap } from "./write-gate-context.mts";
+import { resolveDraftRoundCap } from "./_gate-round-cap.mts";
 import { findUnknownVerifiedItems } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { verifiedItemsMismatchError } from "./_verified-items-refusal.mts";
 import { buildFullEmissionRecovery } from "./_stale-round-retirement.mts";

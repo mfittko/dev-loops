@@ -107,7 +107,7 @@ import { readReviewLedgerLine } from "./audit-review-marker-presence.mts";
 import { cliError, renderCliText } from "@dev-loops/core/loop/cli-command";
 import { ROUND_CAP_ONCE_RULE, isFocusFileSpent } from "@dev-loops/core/loop/review-round-cap";
 import { countCapRounds, latestActFingerprints, readClosedPriorRoundLogs } from "./_gate-rounds.mts";
-import { readOperatorRoundGrant, refusesPastScopedRound, roundCapRecovery } from "./write-gate-context.mts";
+import { readOperatorRoundGrant, refusesPastScopedRound, roundCapRecovery } from "./_gate-round-cap.mts";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
 import { spawnSync } from "node:child_process";
 import { shellQuote } from "@dev-loops/core/cli/primitives";
