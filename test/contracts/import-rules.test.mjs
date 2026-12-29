@@ -1,0 +1,563 @@
+// The import rules of the target structure. Each file is parsed once, and every row reads the same graph.
+// Each row holds the exact list of its present breaches: a new breach fails, and so does a listed breach that is gone.
+import assert from "node:assert/strict";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { isBuiltin } from "node:module";
+import path from "node:path";
+import { test } from "bun:test";
+import ts from "typescript";
+
+import { withFiles } from "../_helpers.mjs";
+
+const REPO = path.resolve(import.meta.dirname, "../..");
+const manifest = (file) => JSON.parse(readFileSync(path.join(REPO, file), "utf8"));
+const PKG = manifest("package.json");
+const CORE_EXPORTS = manifest("packages/core/package.json").exports;
+
+const SOURCE_DIRS = ["scripts", "cli", "lib", "extension", "skills", "packages/core/src", "packages/gh-wire/src"];
+const SOURCE_FILE = /\.(?:c|m)?[jt]sx?$/u;
+
+/** The `.mts` source of a `.mjs` name. */
+const onDisk = (file) => [file, file.replace(/\.mjs$/u, ".mts"), file.replace(/\.js$/u, ".ts")].find(existsSync) ?? file;
+
+/** The repo-relative file a specifier names, or null for a Node builtin or a third-party package. */
+function resolve(root, from, spec) {
+  let target = null;
+  if (spec.startsWith(".")) target = path.resolve(root, path.dirname(from), spec);
+  else if (spec === "@dev-loops/gh-wire") target = path.join(root, "packages/gh-wire/src/index.ts");
+  else if (spec === "@dev-loops/core" || spec.startsWith("@dev-loops/core/")) {
+    const entry = CORE_EXPORTS[`.${spec.slice("@dev-loops/core".length)}`];
+    const file = typeof entry === "string" ? entry : entry?.import ?? entry?.default;
+    if (file) target = path.join(root, "packages/core", file);
+  }
+  return target && path.relative(root, onDisk(target)).split(path.sep).join("/");
+}
+
+const literal = (node) => (node && ts.isStringLiteralLike(node) ? node.text : null);
+
+/** Imports, re-exports, reads of environment and clock, mutable module state and git starts of one file. */
+function parse(root, file) {
+  const source = ts.createSourceFile(file, readFileSync(path.join(root, file), "utf8"), ts.ScriptTarget.Latest, true);
+  const line = (node) => source.getLineAndCharacterOfPosition(node.getStart()).line + 1;
+  const info = { file, imports: [], reexports: [], reads: [], state: [], gitStarts: [] };
+  const imported = new Map();
+  const declared = new Map();
+  const add = (node, spec, typeOnly, dynamic = false) => info.imports.push({ line: line(node), spec, typeOnly, dynamic, target: resolve(root, file, spec) });
+
+  for (const statement of source.statements) {
+    if (ts.isImportDeclaration(statement)) {
+      const clause = statement.importClause;
+      const named = clause?.namedBindings && ts.isNamedImports(clause.namedBindings) ? clause.namedBindings.elements : null;
+      const typeOnly = Boolean(clause && (clause.isTypeOnly || (!clause.name && named?.length && named.every((e) => e.isTypeOnly))));
+      add(statement, statement.moduleSpecifier.text, typeOnly);
+      for (const element of named ?? []) imported.set(element.name.text, statement.moduleSpecifier.text);
+    } else if (ts.isExportDeclaration(statement)) {
+      const spec = literal(statement.moduleSpecifier);
+      if (spec) {
+        add(statement, spec, statement.isTypeOnly);
+        info.reexports.push({ line: line(statement), from: spec });
+      } else {
+        const names = statement.exportClause?.elements?.map((e) => (e.propertyName ?? e.name).text) ?? [];
+        for (const from of new Set(names.map((name) => imported.get(name)).filter(Boolean))) info.reexports.push({ line: line(statement), from });
+      }
+    } else if (ts.isVariableStatement(statement)) {
+      const constant = statement.declarationList.flags & ts.NodeFlags.Const;
+      for (const { name, initializer } of statement.declarationList.declarations) {
+        // shortcut: an empty collection or `let` counts as mutable state; a filled constant that a function mutates does not.
+        const empty = initializer && (/^new (?:Weak)?(?:Map|Set)\b[^(]*(?:\(\))?$/u.test(initializer.getText()) || /^(?:\[\]|\{\})$/u.test(initializer.getText()));
+        if (!constant || empty) info.state.push({ line: line(statement), name: name.getText() });
+      }
+    }
+  }
+
+  const visit = (node) => {
+    if (ts.isFunctionDeclaration(node) && node.name && node.body) declared.set(node.name.text, node.body);
+    else if ((ts.isVariableDeclaration(node) || ts.isParameter(node) || ts.isBindingElement(node)) && node.initializer) declared.set(node.name.getText(), node.initializer);
+    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      const spec = literal(node.arguments[0]);
+      if (spec) add(node, spec, false, true);
+    } else if (ts.isPropertyAccessExpression(node) && /^(?:process\.(?:env|argv|hrtime)|Date\.now|performance\.now)$/u.test(node.getText())) {
+      info.reads.push({ line: line(node), name: node.getText() });
+    } else if (ts.isNewExpression(node) && node.expression.getText() === "Date" && !node.arguments?.length) {
+      info.reads.push({ line: line(node), name: "new Date()" });
+    }
+    if (ts.isCallExpression(node) && (literal(node.arguments[0]) === "git" || node.arguments[0]?.getText() === "gitCommand")) info.gitStarts.push(node);
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+
+  // A git start may get the shared environment through a constant, a default or a wrapper of the same file.
+  // shortcut: names are matched per file, not per scope; a second `env` in one file can hide a breach.
+  const expand = (node, seen) => {
+    let text = node.getText();
+    const walk = (child) => {
+      if (ts.isIdentifier(child) && declared.has(child.text) && !seen.has(child.text)) {
+        seen.add(child.text);
+        text += expand(declared.get(child.text), seen);
+      }
+      ts.forEachChild(child, walk);
+    };
+    walk(node);
+    return text;
+  };
+  // Of an options object only `env` and the spreads can carry the environment.
+  const envParts = (node) => (ts.isObjectLiteralExpression(node)
+    ? node.properties.flatMap((p) => (ts.isSpreadAssignment(p) ? envParts(p.expression) : p.name?.getText() === "env" ? [p.initializer ?? p.name] : []))
+    : [node]);
+  // The second argument is the argv list, so the environment can only follow it or come from the called wrapper.
+  info.gitStarts = info.gitStarts
+    .filter((node) => ![node.expression, ...node.arguments.slice(2).flatMap(envParts)].some((part) => expand(part, new Set()).includes("gitEnvNoDirOverrides")))
+    .map(line);
+  return info;
+}
+
+/** The parsed source files under `root`, by repo-relative path. */
+function buildGraph(root) {
+  const graph = new Map();
+  for (const dir of SOURCE_DIRS) {
+    if (!existsSync(path.join(root, dir))) continue;
+    for (const name of readdirSync(path.join(root, dir), { recursive: true })) {
+      const file = `${dir}/${name.split(path.sep).join("/")}`;
+      if (!SOURCE_FILE.test(file) || /(?:^|\/)(?:node_modules|vendor)\//u.test(file) || !statSync(path.join(root, file)).isFile()) continue;
+      graph.set(file, parse(root, file));
+    }
+  }
+  return graph;
+}
+
+const under = (file, ...dirs) => dirs.some((dir) => file === dir || file.startsWith(`${dir}/`));
+const packageName = (spec) => spec.split("/").slice(0, spec.startsWith("@") ? 2 : 1).join("/");
+const imports = (graph) => [...graph.values()].flatMap(({ file, imports: list }) => list.map((entry) => ({ ...entry, file })));
+const forbidden = (graph, isBreach) => imports(graph).filter(isBreach).map(({ file, line, spec, target }) => ({ file, line, key: `${file} -> ${target ?? spec}` }));
+
+// The shipped set: the folders of the "files" list. A file entry of that list ships one file and is not scanned.
+const SHIPPED = PKG.files.filter((entry) => !entry.startsWith("!")).map((entry) => entry.replace(/\/$/u, ""));
+const UNSHIPPED = PKG.files.filter((entry) => entry.startsWith("!")).map((entry) => entry.slice(1));
+const shipped = (file) => under(file, ...SHIPPED) && !under(file, ...UNSHIPPED);
+const shippedSource = (file) => under(file, ...PKG.files.filter((entry) => entry.endsWith("/")).map((entry) => entry.slice(0, -1)));
+const OPTIONAL_PEERS = Object.entries(PKG.peerDependenciesMeta ?? {}).filter(([, meta]) => meta.optional).map(([name]) => name);
+const DECLARED = new Set(Object.keys({ ...PKG.dependencies, ...PKG.peerDependencies }));
+// A bare specifier that starts with a folder of this repository is a forgotten "./".
+const TOP_DIRS = ["cli", "lib", "scripts", "extension", "skills", "agents", "packages", "test", "docs"];
+
+const hasCliEntry = (root) => {
+  const cache = new Map();
+  return (file) => {
+    if (!cache.has(file)) cache.set(file, existsSync(path.join(root, file)) && /isDirect(?:Cli)?Run\(import\.meta/u.test(readFileSync(path.join(root, file), "utf8")));
+    return cache.get(file);
+  };
+};
+
+/** Every module that `entry` loads, itself included. */
+function closure(graph, entry) {
+  const seen = new Set([entry]);
+  for (const file of seen) {
+    for (const { target, typeOnly } of graph.get(file)?.imports ?? []) if (target && !typeOnly) seen.add(target);
+  }
+  return seen;
+}
+
+const PURE = [
+  "scripts/github/_verdict-body.mts",
+  "scripts/github/_gate-finding-text.mts",
+  "scripts/lib/head-sha.mts",
+  "packages/core/src/loop/finding.mts",
+];
+const EFFECT_MODULES = /^(?:node:)?(?:child_process|cluster|dgram|dns|fs|http|http2|https|net|readline|tls|worker_threads)(?:\/|$)|^@octokit\//u;
+
+function impure(graph) {
+  const found = new Map();
+  for (const entry of PURE.filter((file) => graph.has(file))) {
+    for (const file of closure(graph, entry)) {
+      const { imports: list = [], reads = [], state = [] } = graph.get(file) ?? {};
+      for (const { line, spec, typeOnly } of list) if (!typeOnly && EFFECT_MODULES.test(spec)) found.set(`${file} -> ${spec}`, { file, line });
+      for (const { line, name } of reads) found.set(`${file} reads ${name}`, { file, line });
+      for (const { line, name } of state) found.set(`${file} holds ${name}`, { file, line });
+    }
+  }
+  return [...found].map(([key, site]) => ({ ...site, key }));
+}
+
+/** Each import inside a cycle: the edges of the strongly connected components. */
+function cycleEdges(graph) {
+  const loads = new Map([...graph.keys()].map((file) => [file, closure(graph, file)]));
+  return forbidden(graph, ({ file, target, typeOnly }) => !typeOnly && target !== file && loads.get(target)?.has(file));
+}
+
+const RULES = {
+  core: {
+    allowed: "core imports only core, gh-wire and packages",
+    breaches: (graph) => forbidden(graph, ({ file, target }) => under(file, "packages/core/src") && target && !under(target, "packages/core", "packages/gh-wire")),
+  },
+  "gh-wire": {
+    allowed: "gh-wire imports only its own modules, Node modules and third-party packages",
+    breaches: (graph) => forbidden(graph, ({ file, target }) => under(file, "packages/gh-wire/src") && target && !under(target, "packages/gh-wire")),
+  },
+  "package-root": {
+    allowed: "a file of the same package",
+    breaches: (graph) => forbidden(graph, ({ file, spec }) => /^packages\/[^/]+\/src\//u.test(file) && spec.startsWith(".")
+      && !under(path.posix.join(path.posix.dirname(file), spec), file.split("/").slice(0, 2).join("/"))),
+  },
+  shipped: {
+    allowed: "a file that the package.json files list ships",
+    breaches: (graph) => forbidden(graph, ({ file, spec }) => shippedSource(file) && shipped(file)
+      && (spec.startsWith(".") ? !shipped(path.posix.join(path.posix.dirname(file), spec)) : TOP_DIRS.includes(spec.split("/")[0]))),
+  },
+  "optional-peer": {
+    allowed: "a guarded dynamic import() of the optional peer",
+    breaches: (graph) => forbidden(graph, ({ file, spec, typeOnly, dynamic }) => shippedSource(file) && !typeOnly && !dynamic && OPTIONAL_PEERS.includes(packageName(spec))),
+  },
+  "declared-package": {
+    allowed: "a dependency or peer dependency of package.json, or a Node builtin",
+    breaches: (graph) => forbidden(graph, ({ file, spec, typeOnly, dynamic }) => shippedSource(file) && !typeOnly && !dynamic
+      && !/^[./]|^node:/u.test(spec) && !isBuiltin(packageName(spec)) && !DECLARED.has(packageName(spec))),
+  },
+  "core-entry": {
+    allowed: "the @dev-loops/core package entry",
+    breaches: (graph) => forbidden(graph, ({ file, spec }) => under(file, "scripts", "lib", "cli", "extension") && spec.includes("packages/core/src/")),
+  },
+  "pi-adapter": {
+    allowed: "extension/pi-extension-adapter.ts",
+    breaches: (graph) => forbidden(graph, ({ file, spec }) => under(file, "extension", "packages/core/src/harness")
+      && file !== "extension/pi-extension-adapter.ts" && spec.startsWith("@earendil-works/pi-")),
+  },
+  "no-cli": {
+    allowed: "a module of scripts/lib or of a package",
+    breaches: (graph) => forbidden(graph, ({ file, target }) => under(file, "scripts") && target && under(target, "cli", "extension")),
+  },
+  "scripts-lib": {
+    allowed: "scripts/lib or a package",
+    breaches: (graph) => forbidden(graph, ({ file, target }) => under(file, "scripts/lib") && target && under(target, "scripts", "cli", "extension", "lib") && !under(target, "scripts/lib")),
+  },
+  "library-command": {
+    allowed: "a library module; move the shared function out of the command",
+    breaches: (graph, root) => {
+      const command = hasCliEntry(root);
+      return forbidden(graph, ({ file, target }) => under(file, "scripts") && (path.posix.basename(file).startsWith("_") || !command(file)) && target && under(target, "scripts") && command(target));
+    },
+  },
+  "context-writer": {
+    allowed: "the module that owns the reader, path or constant",
+    breaches: (graph) => forbidden(graph, ({ target }) => target === "scripts/github/write-gate-context.mts"),
+  },
+  cycle: { allowed: "no import back to the importer; move the shared part to a leaf module", breaches: cycleEdges },
+  pure: { allowed: "take the value as an input of the function", breaches: impure },
+  "git-env": {
+    allowed: "git starts with env: gitEnvNoDirOverrides()",
+    breaches: (graph) => [...graph.values()].flatMap(({ file, gitStarts }) => gitStarts.map((line) => ({ file, line, key: file }))),
+  },
+  "re-export": {
+    allowed: "an import from the module that owns the name",
+    breaches: (graph) => [...graph.values()].filter(({ file }) => !file.endsWith("/index.mts") && !under(file, "packages/gh-wire"))
+      .flatMap(({ file, reexports }) => reexports.map(({ line, from }) => ({ file, line, key: `${file} -> ${from}` }))),
+  },
+};
+
+// The present breaches of each rule, under the slice that removes them. A row is the key of a breach, or
+// `[key, count]` for a key with several sites. "none named": no issue of the epic names a slice for the row.
+const LISTED = {
+  "scripts-lib": {
+    "types-core": [
+      "scripts/lib/anchor-base-ref.mts -> scripts/loop/_repo-root-resolver.mts",
+      "scripts/lib/changelog-completeness.mts -> scripts/docs/_doc-git-client.mts",
+      "scripts/lib/changelog-completeness.mts -> scripts/loop/_repo-root-resolver.mts",
+      "scripts/lib/changelog-completeness.mts -> scripts/release/assemble-changelog-fragments.mts",
+      "scripts/lib/git-delta.mts -> scripts/loop/_repo-root-resolver.mts",
+      "scripts/lib/reconcile-queue.mts -> scripts/loop/_pr-runner-coordination.mts",
+      "scripts/lib/reconcile-queue.mts -> scripts/loop/_stale-runner-detection.mts",
+      "scripts/lib/report-shell.mts -> scripts/_cli-primitives.mts",
+      "scripts/lib/timeout-flag.mts -> scripts/loop/_repo-root-resolver.mts",
+    ],
+  },
+  "library-command": {
+    "surface-markers": [
+      "scripts/github/_gate-finding-surface.mts -> scripts/github/post-gate-findings.mts",
+      "scripts/github/_policy-change-approval.mts -> scripts/github/post-gate-findings.mts",
+      "scripts/github/_signed-decision-handoff.mts -> scripts/github/post-gate-findings.mts",
+      "scripts/github/_untrusted-skip-note.mts -> scripts/github/post-gate-findings.mts",
+    ],
+    "surface-rounds": [
+      "scripts/github/_gate-finding-surface.mts -> scripts/github/edit-pr.mts",
+      "scripts/github/_gate-finding-surface.mts -> scripts/github/list-review-threads.mts",
+    ],
+    "ctx-angles": ["scripts/loop/_self-check-items.mts -> scripts/github/write-gate-context.mts"],
+    "detector-split": ["scripts/github/_draft-transition.mts -> scripts/loop/detect-pr-gate-coordination-state.mts"],
+    "size-decision": ["scripts/loop/early-surface-checks.mts -> scripts/loop/check-size-budget.mts"],
+    "types-evidence": [
+      "scripts/github/_carried-verdict.mts -> scripts/github/classify-base-merge-carry.mts",
+      "scripts/github/_stale-round-retirement.mts -> scripts/github/retire-gate-round.mts",
+    ],
+    "types-dispatch": ["scripts/github/_stale-round-retirement.mts -> scripts/github/verify-fresh-review-context.mts"],
+    "runner-tools": ["scripts/github/_merge-stable-release.mts -> scripts/release/extract-changelog-section.mts"],
+    "runner-review": [
+      "scripts/github/_review-thread-mutations.mts -> scripts/github/capture-review-threads.mts",
+      "scripts/loop/_copilot-convergence-carry.mts -> scripts/github/capture-review-threads.mts",
+    ],
+    "runner-checks": [
+      "scripts/github/_role-template.mts -> scripts/loop/spec-lint.mts",
+      "scripts/loop/_loop-evidence.mts -> scripts/loop/detect-copilot-loop-state.mts",
+      "scripts/loop/_loop-evidence.mts -> scripts/loop/detect-reviewer-loop-state.mts",
+      "scripts/loop/_pre-pr-stale-surface.mts -> scripts/loop/detect-issue-refinement-artifact.mts",
+      "scripts/loop/early-surface-checks.mts -> scripts/loop/check-adr-tripwire.mts",
+      "scripts/loop/implementation-brief.mts -> scripts/loop/check-adr-tripwire.mts",
+      "scripts/loop/implementation-brief.mts -> scripts/loop/spec-lint.mts",
+      "scripts/loop/standing-authorization.mts -> scripts/loop/check-adr-tripwire.mts",
+    ],
+    "runner-ui": ["scripts/loop/usability-driver.mts -> scripts/loop/ui-review-drive.mts"],
+    "none named": [
+      "scripts/loop/_inspect-run-viewer-adapter.mts -> scripts/loop/inspect-run.mts",
+      "scripts/loop/_retrospective-checkpoint.mts -> scripts/loop/checkpoint-contract.mts",
+    ],
+  },
+  "context-writer": {
+    "ctx-angles": [
+      "scripts/github/emit-fanout-dispatch.mts -> scripts/github/write-gate-context.mts",
+      "scripts/github/resolve-angle-carry-forward.mts -> scripts/github/write-gate-context.mts",
+      "scripts/loop/_self-check-items.mts -> scripts/github/write-gate-context.mts",
+      "scripts/loop/resolve-gate-dispatch.mts -> scripts/github/write-gate-context.mts",
+    ],
+  },
+  cycle: {
+    "transport-end": [
+      "packages/gh-wire/src/gh-call-log.ts -> packages/gh-wire/src/gh.ts",
+      "packages/gh-wire/src/gh-call-log.ts -> packages/gh-wire/src/gh-throttle.ts",
+      "packages/gh-wire/src/gh-throttle.ts -> packages/gh-wire/src/gh.ts",
+      "packages/gh-wire/src/gh-throttle.ts -> packages/gh-wire/src/test-mode-write-guard.ts",
+      "packages/gh-wire/src/gh.ts -> packages/gh-wire/src/run-child.ts",
+      "packages/gh-wire/src/run-child.ts -> packages/gh-wire/src/gh-call-log.ts",
+      "packages/gh-wire/src/run-child.ts -> packages/gh-wire/src/gh-throttle.ts",
+      "packages/gh-wire/src/run-child.ts -> packages/gh-wire/src/gh.ts",
+      "packages/gh-wire/src/test-mode-write-guard.ts -> packages/gh-wire/src/run-child.ts",
+    ],
+    "size-decision": [
+      "scripts/github/detect-checkpoint-evidence.mts -> scripts/loop/check-size-budget.mts",
+      "scripts/loop/check-size-budget.mts -> scripts/github/detect-checkpoint-evidence.mts",
+    ],
+    "none named": [
+      "packages/core/src/github/ask-merge-approval.mjs -> packages/core/src/github/merge-owner-grant.mjs",
+      "packages/core/src/github/merge-owner-grant.mjs -> packages/core/src/github/ask-merge-approval.mjs",
+      "scripts/loop/_pr-runner-coordination.mts -> scripts/loop/_stale-runner-detection.mts",
+      "scripts/loop/_stale-runner-detection.mts -> scripts/loop/_pr-runner-coordination.mts",
+    ],
+  },
+  pure: {
+    "shell-end": ["packages/core/src/github/comment-trust.mts holds trustConfig"],
+    "none named": ["scripts/lib/head-sha.mts reads process.env"],
+  },
+  "git-env": {
+    merge: [["scripts/github/merge-pr.mjs", 3]],
+    "runner-checks": ["scripts/loop/check-adr-tripwire.mts"],
+    "none named": [
+      ["cli/index.mjs", 3],
+      ["packages/core/src/loop/worktree-guard.mjs", 3],
+      "scripts/controller/probes/u3-main-thread.mts",
+      ["scripts/controller/probes/u6-claim-block.mts", 6],
+      "scripts/github/_operator-path-commits.mts",
+      ["scripts/github/_patch-id.mts", 4],
+      "scripts/github/classify-base-merge-carry.mts",
+      "scripts/loop/emit-fixer-work-order.mts",
+      ["scripts/loop/resolve-pr-conflicts.mts", 19],
+      "scripts/release/assert-gh-wire-release.mts",
+      "scripts/release/build-packages.mts",
+      ["scripts/release/verify-release-approval.mts", 2],
+      "scripts/security/scan-staged-diff.mts",
+      "skills/dev-loop/scripts/post-gate-verdict-fallback.mjs",
+    ],
+  },
+  "re-export": {
+    "transport-end": [
+      "packages/core/src/cli/primitives.mts -> ../github/issue-writes.mts",
+      "packages/core/src/cli/primitives.mts -> ../github/run-child.mts",
+      "packages/core/src/github/board-transport.mts -> @dev-loops/gh-wire",
+      "packages/core/src/github/ci-issue-transport.mts -> @dev-loops/gh-wire",
+      "packages/core/src/github/gh-call-log.mts -> @dev-loops/gh-wire",
+      "packages/core/src/github/gh-throttle.mts -> @dev-loops/gh-wire",
+      "packages/core/src/github/gh.mts -> @dev-loops/gh-wire",
+      "packages/core/src/github/issue-ops.mts -> ./issue-reads.mts",
+      "packages/core/src/github/issue-ops.mts -> ./issue-writes.mts",
+      "packages/core/src/github/repo-slug.mts -> @dev-loops/gh-wire",
+      "packages/core/src/github/rest-reads.mts -> @dev-loops/gh-wire",
+      "packages/core/src/github/review-threads.mts -> ./gh.mts",
+      "packages/core/src/github/run-child.mts -> @dev-loops/gh-wire",
+      "packages/core/src/github/test-mode-write-guard.mts -> @dev-loops/gh-wire",
+      "packages/core/src/github/write-transport.mts -> @dev-loops/gh-wire",
+      "packages/core/src/loop/git-env.mts -> @dev-loops/gh-wire",
+      "scripts/github/capture-review-threads.mts -> @dev-loops/core/github/pr-reads",
+      "scripts/github/detect-linked-issue-pr.mts -> @dev-loops/core/github/issue-ops",
+      "scripts/github/list-review-threads.mts -> @dev-loops/core/github/pr-reads",
+      "scripts/github/post-gate-findings.mts -> @dev-loops/core/github/gh",
+      "scripts/github/post-gate-findings.mts -> @dev-loops/core/github/pr-reads",
+      "scripts/github/view-pr.mts -> @dev-loops/core/github/pr-reads",
+      "scripts/loop/_inspect-run-viewer-adapter.mts -> @dev-loops/core/github/gh",
+    ],
+    "shell-end": [
+      "scripts/_cli-primitives.mts -> @dev-loops/core/cli/primitives",
+      "scripts/_core-helpers.mts -> ./lib/format-cli-error.mts",
+      "scripts/_core-helpers.mts -> @dev-loops/core/cli/helpers",
+      "scripts/_core-helpers.mts -> @dev-loops/core/github/copilot-helpers",
+      "scripts/_core-helpers.mts -> @dev-loops/core/github/review-threads",
+      "scripts/_core-helpers.mts -> @dev-loops/core/loop/phase-files",
+      "scripts/refine/_refine-helpers.mts -> ../_core-helpers.mts",
+    ],
+    "gate-table": [
+      "scripts/github/_gate-finding-surface.mts -> ./_gate-finding-text.mts",
+      "scripts/github/_gate-finding-surface.mts -> ./_verdict-body.mts",
+      "scripts/github/_gate-finding-surface.mts -> @dev-loops/core/github/pr-reads",
+    ],
+    "surface-markers": ["scripts/github/post-gate-findings.mts -> ./_gate-finding-text.mts"],
+    "poster-rest": ["scripts/github/upsert-checkpoint-verdict.mts -> ./_verdict-body.mts"],
+    merge: [
+      "scripts/github/merge-pr.mjs -> ./_patch-id.mts",
+      "scripts/loop/resolve-dev-loop-startup.mts -> ./_retrospective-checkpoint.mts",
+    ],
+    "size-decision": ["scripts/loop/check-size-budget.mts -> @dev-loops/core/analysis/diff-analyzer"],
+    "types-core": ["scripts/loop/_repo-root-resolver.mts -> @dev-loops/core/loop/git-env"],
+    "none named": [
+      "extension/index.ts -> ./sync-packaged-agents.ts",
+      "extension/pi-extension-adapter.ts -> @earendil-works/pi-coding-agent",
+      "extension/post-merge-update.ts -> @dev-loops/core/loop/bash-command-classify",
+      "extension/sync-packaged-agents.ts -> ../scripts/lib/pi-agent-render.mts",
+      "packages/core/src/claude/hook-decisions.mjs -> ../loop/bash-gate-decisions.mjs",
+      "packages/core/src/config/config.mts -> ../analysis/change-classifier.mts",
+      "packages/core/src/github/ask-merge-approval.mjs -> ./ask-question-texts.mjs",
+      "packages/core/src/github/ask-merge-approval.mjs -> ./merge-owner-grant.mjs",
+      "packages/core/src/github/closing-ref-guard.mts -> ../loop/issue-refinement-artifact.mts",
+      "packages/core/src/loop/gate-evidence-reconcile.mts -> ./copilot-ci-status.mts",
+      ["packages/core/src/loop/gate-fanin.mts -> ./finding.mts", 2],
+      "packages/core/src/loop/pr-gate-coordination.mts -> ./gate-actions.mts",
+      "packages/core/src/loop/pr-gate-coordination.mts -> ./gate-remedies.mts",
+      "packages/core/src/loop/public-dev-loop-routing.mts -> ./public-dev-loop-routing-contract.mts",
+      "packages/core/src/loop/public-dev-loop-routing.mts -> ./retrospective-checkpoint.mts",
+      "packages/core/src/loop/queue-board-sync.mts -> ../projects/board-columns.mts",
+      "packages/core/src/loop/run-context.mjs -> ./harness-detect.mjs",
+      "packages/core/src/projects/queue-board-access.mts -> ../github/board-transport.mts",
+      "packages/core/src/projects/queue-board-access.mts -> ./board-access.mts",
+      ["packages/core/src/projects/resolve-project.mts -> ./board-access.mts", 2],
+      "scripts/docs/validate-decision-records.mts -> ./_doc-git-client.mts",
+      "scripts/github/_copilot-body-disposition.mts -> @dev-loops/core/github/copilot-body-disposition-marker",
+      "scripts/github/_work-order-protocol.mts -> @dev-loops/core/loop/work-order-digest",
+      "scripts/github/detect-checkpoint-evidence.mts -> ./head-declared-keys-schema.mts",
+      "scripts/github/detect-checkpoint-evidence.mts -> @dev-loops/core/config",
+      "scripts/github/emit-fanout-dispatch.mts -> ./_work-order-protocol.mts",
+      "scripts/github/reply-resolve-review-thread.mts -> ./_review-thread-mutations.mts",
+      "scripts/github/resolve-angle-carry-forward.mts -> ../lib/git-delta.mts",
+      "scripts/github/write-gate-findings-log.mts -> ./_gate-artifact-paths.mts",
+      "scripts/loop/inspect-run-viewer.mts -> ./inspect-run-viewer/cli.mts",
+      "scripts/loop/inspect-run-viewer.mts -> ./inspect-run-viewer/listener.mts",
+      "scripts/loop/inspect-run-viewer.mts -> ./inspect-run-viewer/rendering.mts",
+      "scripts/loop/inspect-run-viewer.mts -> ./inspect-run-viewer/server.mts",
+      "scripts/loop/inspect-run-viewer/cli.mts -> ./constants.mts",
+      "scripts/loop/inspect-run-viewer/rendering.mts -> ./shared.mts",
+      "scripts/loop/inspect-run-viewer/rendering.mts -> ./status.mts",
+      "scripts/projects/_resolve-project.mts -> @dev-loops/core/projects/resolve-project",
+      "scripts/projects/archive-done-items.mts -> ./_resolve-project.mts",
+      "scripts/projects/ensure-queue-board.mts -> ./_resolve-project.mts",
+      "scripts/projects/list-queue-items.mts -> @dev-loops/core/projects/list-queue-items",
+      "scripts/refine/_refine-helpers.mts -> @dev-loops/core/loop/markdown-sections",
+      "skills/dev-loop/scripts/log-bash-exit-1.mjs -> @dev-loops/core/bash-exit-one",
+      "skills/dev-loop/scripts/phase-files.mjs -> @dev-loops/core/loop/phase-files",
+    ],
+  },
+};
+
+/** One message for each site of a key above its listed count, and one for each row above its found count. */
+function check(rule, graph, listed = {}, root = REPO) {
+  const rows = new Map(Object.entries(listed).flatMap(([slice, list]) => list.map((row) => {
+    const [key, count] = [row].flat();
+    return [key, { slice, count: count ?? 1 }];
+  })));
+  const found = Map.groupBy(RULES[rule].breaches(graph, root), ({ key }) => key);
+  const messages = [];
+  for (const [key, sites] of found) {
+    const count = rows.get(key)?.count ?? 0;
+    // Which of the sites is new is unknown, so each one is named.
+    if (sites.length > count) messages.push(...sites.map(({ file, line }) => `${file}:${line}: ${rule}: allowed: ${RULES[rule].allowed} (${JSON.stringify(key)}: ${sites.length} found, ${count} listed)`));
+  }
+  for (const [key, { slice, count }] of rows) {
+    const left = found.get(key)?.length ?? 0;
+    if (left < count) messages.push(`${rule}: ${left ? `lower the count of the row ${JSON.stringify(key)} to ${left}` : `delete the row ${JSON.stringify(key)}, the breach is gone`} (slice ${slice})`);
+  }
+  return messages.sort();
+}
+
+const GRAPH = buildGraph(REPO);
+
+for (const rule of Object.keys(RULES)) {
+  test(`import rule ${rule}: the breaches are the listed ones`, () => {
+    assert.deepEqual(check(rule, GRAPH, LISTED[rule]), []);
+  });
+}
+
+test("the optional peers are declared as optional peerDependencies, not runtime dependencies", () => {
+  for (const required of ["@playwright/test", "@axe-core/playwright"]) assert.ok(OPTIONAL_PEERS.includes(required), required);
+  for (const peer of OPTIONAL_PEERS) {
+    assert.ok(PKG.peerDependencies?.[peer] && !PKG.dependencies?.[peer], peer);
+  }
+});
+
+// One violation for each row, with the file and line that the message must name.
+const PLANTED = {
+  core: { "packages/core/src/a.mts": 'import "../../../scripts/x.mts";' },
+  "gh-wire": { "packages/gh-wire/src/a.ts": 'export * from "@dev-loops/core/config";' },
+  "package-root": { "packages/core/src/b.mts": 'const lazy = () => import("../../gh-wire/src/gh.ts");' },
+  shipped: { "skills/a.mjs": 'import "../test/helper.mjs";' },
+  "optional-peer": { "scripts/peer.mts": 'import { webkit } from "@playwright/test";' },
+  "declared-package": { "scripts/bare.mts": 'import { x } from "not-declared";' },
+  "core-entry": { "lib/a.mts": 'import "../packages/core/src/y.mts";' },
+  "pi-adapter": { "extension/a.ts": "import '@earendil-works/pi-tui';" },
+  "no-cli": { "scripts/a.mts": 'import "../cli/index.mjs";' },
+  "scripts-lib": { "scripts/lib/a.mts": 'import "../loop/x.mts";' },
+  "library-command": { "scripts/github/_lib.mts": 'import "./command.mts";', "scripts/github/command.mts": "isDirectCliRun(import.meta.url);" },
+  "context-writer": { "scripts/github/b.mts": 'import "./write-gate-context.mjs";', "scripts/github/write-gate-context.mts": "" },
+  cycle: { "scripts/c.mts": 'import "./d.mts";', "scripts/d.mts": 'import "./c.mts";' },
+  pure: { "scripts/lib/head-sha.mts": 'import "./clock.mts";', "scripts/lib/clock.mts": "const now = () => Date.now();" },
+  "git-env": { "scripts/e.mts": 'execFileSync("git", ["status"], { env: process.env });' },
+  "re-export": { "scripts/f.mts": 'export { x } from "./g.mts";' },
+};
+
+test("a planted violation of each row is reported with file, line, rule and the allowed target", () =>
+  withFiles(Object.assign({}, ...Object.values(PLANTED)), (root) => {
+    const graph = buildGraph(root);
+    assert.deepEqual(Object.keys(PLANTED), Object.keys(RULES));
+    for (const [rule, files] of Object.entries(PLANTED)) {
+      const messages = check(rule, graph, {}, root);
+      for (const file of Object.keys(files).slice(0, rule === "cycle" ? 2 : 1)) {
+        const named = rule === "pure" ? "scripts/lib/clock.mts" : file;
+        assert.ok(messages.some((message) => message.startsWith(`${named}:1: ${rule}: allowed: ${RULES[rule].allowed}`)), `${rule}: ${messages.join("; ")}`);
+      }
+    }
+  }));
+
+test("each form of a breach is read from the graph", () =>
+  withFiles({
+    "scripts/lib/head-sha.mts": [
+      'import { readFileSync } from "node:fs";',
+      "let calls = 0;",
+      "const cache = new Map();",
+      "export const read = (env = process.env) => [env, new Date()];",
+    ].join("\n"),
+    "scripts/x.mts": [
+      'import { a } from "./y.mts";',
+      "export { a };",
+      "const OPTIONS = { env: gitEnvNoDirOverrides() };",
+      'execFileSync("git", ["log"], OPTIONS);',
+      'runChild(gitCommand, ["log"], env);',
+      'import type { W } from "./write-gate-context.mts";',
+    ].join("\n"),
+  }, (root) => {
+    const graph = buildGraph(root);
+    const keys = (rule) => RULES[rule].breaches(graph, root).map(({ key }) => key);
+    assert.deepEqual(keys("pure"), [
+      "scripts/lib/head-sha.mts -> node:fs",
+      "scripts/lib/head-sha.mts reads process.env",
+      "scripts/lib/head-sha.mts reads new Date()",
+      "scripts/lib/head-sha.mts holds calls",
+      "scripts/lib/head-sha.mts holds cache",
+    ]);
+    assert.deepEqual(keys("re-export"), ["scripts/x.mts -> ./y.mts"]);
+    assert.deepEqual(keys("git-env"), ["scripts/x.mts"]);
+  }));
+
+test("a listed breach that is gone fails with the instruction to delete the row", () => {
+  assert.deepEqual(check("core", new Map(), { "none named": ["a -> b"] }), ['core: delete the row "a -> b", the breach is gone (slice none named)']);
+});
