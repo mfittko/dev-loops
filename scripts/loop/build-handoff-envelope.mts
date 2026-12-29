@@ -16,7 +16,7 @@
  */
 import { readFile } from "node:fs/promises";
 import { realpathSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { execFileSync, type ExecFileSyncOptionsWithStringEncoding } from "node:child_process";
 import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { keepSameRepoClosingRefs, selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
 import path from "node:path";
@@ -28,7 +28,8 @@ import { trimmedOrNull } from "@dev-loops/core/loop/normalize";
 import { REFINEMENT_ARTIFACT_SPEC_SOURCE } from "@dev-loops/core/loop/pr-gate-coordination";
 import { ConfigLoadFailedError, loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { createPiAdapter } from "@dev-loops/core/harness";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { SANCTIONED_COMMANDS } from "./sanctioned-commands.mts";
 import { gitEnvNoDirOverrides, listWorktreeEntries } from "./_repo-root-resolver.mts";
 import { classifyWorktreeIsolation, resolveContainingWorktreeRoot } from "@dev-loops/core/loop/worktree-guard";
@@ -60,12 +61,34 @@ Exit codes:
   1  Argument error or runtime failure
   2  Invalid --jq filter`.trim();
 
-function parseError(message) {
+interface Options extends OutputOptions {
+  inputPath: string;
+  gateState?: string;
+  overrides?: string;
+  repo?: string;
+}
+
+type Values = OutputOptions & Omit<Options, "inputPath"> & { input?: string };
+
+type Adapter = ReturnType<typeof createPiAdapter>;
+type Registration = { path?: string; head?: string; branch?: string | null };
+/** The linked checkout of a target; a PR binding carries the live PR. */
+type Binding = { worktreeCwd: string; pr?: Json; repo?: string };
+
+// Resolver output is parsed JSON of another command.
+type Json = Record<string, any>;
+
+/** A refusal or a typed failure of the build. */
+type BuildError = Error & { refusal?: string; reason?: string; detail?: unknown; code?: string };
+
+function parseError(message: string) {
   return buildParseError(USAGE)(message);
 }
 
-const gitReadOptions = () => ({ encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+const gitReadOptions = (): ExecFileSyncOptionsWithStringEncoding => ({ encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
   env: gitEnvNoDirOverrides(), timeout: 10000, maxBuffer: 1024 * 1024 });
+
+const isStateless = (strategy: string | null) => (STATELESS_UNIT_STRATEGIES as readonly (string | null)[]).includes(strategy);
 
 // Target kinds whose worktree the CLI may bind to the running checkout.
 const LOCAL_WORKTREE_KINDS = new Set(["issue", "local_branch", "local_phase"]);
@@ -76,14 +99,14 @@ const LOCAL_WORKTREE_KINDS = new Set(["issue", "local_branch", "local_phase"]);
  * `local_branch` target names its own branch. Soft: an underivable identity
  * binds nothing, so the caller keeps the derived cwd.
  */
-export function expectedWorktreeBranchRef(artifact, kind) {
+export function expectedWorktreeBranchRef(artifact: Json | null | undefined, kind: string | null) {
   if (kind === "local_branch") {
     const branch = trimmedOrNull(artifact?.branch);
     return branch ? `refs/heads/${branch}` : null;
   }
   if (kind === "issue" || kind === "local_phase") {
     const issue = artifact?.issue;
-    return Number.isInteger(issue) && issue > 0 ? `refs/heads/issue-${issue}` : null;
+    return Number.isInteger(issue) && Number(issue) > 0 ?`refs/heads/issue-${issue}` : null;
   }
   return null;
 }
@@ -104,13 +127,13 @@ export function expectedWorktreeBranchRef(artifact, kind) {
  * Root normalization and the longest-match containment rule come from
  * `resolveContainingWorktreeRoot`, so this cannot disagree with the guard.
  */
-export function selectLinkedWorktreeRoot(registrations, cwd, expectedBranchRef, { allowSlice = false } = {}) {
+export function selectLinkedWorktreeRoot(registrations: Registration[] | null | undefined, cwd: string, expectedBranchRef: string, { allowSlice = false } = {}) {
   if (!Array.isArray(registrations) || registrations.length < 2) return undefined;
   if (typeof cwd !== "string" || cwd.length === 0) return undefined;
   if (typeof expectedBranchRef !== "string" || expectedBranchRef.length === 0) return undefined;
   const paths = registrations.map((entry) => entry?.path);
   if (paths.some((entryPath) => typeof entryPath !== "string" || entryPath.length === 0)) return undefined;
-  const normalized = (entryPath) => resolveContainingWorktreeRoot(entryPath, [entryPath]);
+  const normalized = (entryPath: string | undefined) => resolveContainingWorktreeRoot(entryPath, [entryPath]);
   const containing = resolveContainingWorktreeRoot(cwd, paths);
   if (containing === null || containing === normalized(paths[0])) return undefined;
   const owners = registrations.filter((entry) => normalized(entry.path) === containing);
@@ -127,7 +150,7 @@ export function selectLinkedWorktreeRoot(registrations, cwd, expectedBranchRef, 
  * core derivation as the fallback. Only the branch identity binds it; a main
  * checkout stays on the derived path because that is where a new worktree goes.
  */
-function resolveLocalWorktree(bundle, repoRoot, cwd) {
+function resolveLocalWorktree(bundle: Json | null | undefined, repoRoot: string, cwd: string) {
   const artifact = bundle?.activeArtifact ?? bundle?.canonicalState?.target;
   const kind = typeof artifact?.kind === "string" ? artifact.kind.trim().toLowerCase() : null;
   // UI-review provisioning owns checkout acquisition; a reconcile route has no worktree owner.
@@ -142,9 +165,9 @@ function resolveLocalWorktree(bundle, repoRoot, cwd) {
     if (!root) return undefined;
     // The listing already came from THIS repository, so the bound checkout only has to
     // still be one of its worktrees: the same common-dir identity the PR path checks.
-    const git = (dir, ...args) => execFileSync("git", args, { ...gitReadOptions(), cwd: dir }).trim();
+    const git = (dir: string, ...args: string[]) => execFileSync("git", args, { ...gitReadOptions(), cwd: dir }).trim();
     // realpath both spellings so a symlinked checkout path cannot read as a different repo.
-    const commonDir = (dir) => realpathSync(
+    const commonDir = (dir: string) => realpathSync(
       git(dir, "rev-parse", "--path-format=absolute", "--git-common-dir"));
     if (commonDir(root) !== commonDir(repoRoot)) return undefined;
     return { worktreeCwd: root };
@@ -153,15 +176,15 @@ function resolveLocalWorktree(bundle, repoRoot, cwd) {
   }
 }
 
-async function resolvePrWorktree(bundle, repoRoot, repoSlug) {
+async function resolvePrWorktree(bundle: Json | null | undefined, repoRoot: string, repoSlug: string) {
   const artifact = bundle?.activeArtifact ?? bundle?.canonicalState?.target;
   const kind = typeof artifact?.kind === "string" ? artifact.kind.trim().toLowerCase() : null;
   // UI-review provisioning owns checkout acquisition and detaches at the PR head.
   if (kind !== "pr" || bundle?.routeKind === "needs_reconcile"
     || trimmedOrNull(bundle?.selectedStrategy) === INTERNAL_DEV_LOOP_STRATEGY.UI_REVIEW) return undefined;
-  const refuse = (refusal, message) => { throw Object.assign(new Error(message), { refusal }); };
+  const refuse: (refusal: string, message: string) => never = (refusal, message) => { throw Object.assign(new Error(message), { refusal }); };
   try {
-    const prNumber = artifact.pr;
+    const prNumber = artifact?.pr;
     if (!Number.isInteger(prNumber) || prNumber < 1) {
       refuse("pr_worktree_identity_mismatch", "PR worktree binding requires one positive PR number");
     }
@@ -173,7 +196,7 @@ async function resolvePrWorktree(bundle, repoRoot, repoSlug) {
     const { pr } = await viewPr({ repo, pr: prNumber,
       fields: "number,url,headRefName,headRefOid,headRepository,headRepositoryOwner,body,isDraft,state,mergedAt,closingIssuesReferences" });
     // Check state before any worktree lookup: a closed PR's removed checkout must not mask pr_not_open.
-    if (!STATELESS_UNIT_STRATEGIES.includes(trimmedOrNull(bundle?.selectedStrategy))) {
+    if (!isStateless(trimmedOrNull(bundle?.selectedStrategy))) {
       const state = pr.mergedAt ? "merged" : String(pr.state ?? "").toLowerCase();
       if (state !== "open") {
         throw Object.assign(new Error(`pr_not_open: PR #${pr.number} is ${state}; fail closed before emission. Reopen the PR or start a new target.`),
@@ -188,11 +211,11 @@ async function resolvePrWorktree(bundle, repoRoot, repoSlug) {
       || /[\x00-\x1f\x7f]/u.test(branch) || !/^[a-f0-9]{40}$/iu.test(pr.headRefOid ?? "")) {
       refuse("pr_worktree_identity_mismatch", "Live PR, repository and head branch facts do not agree");
     }
-    const git = (cwd, ...args) => execFileSync("git", args, { ...gitReadOptions(), cwd }).trim();
+    const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { ...gitReadOptions(), cwd }).trim();
     try { git(repoRoot, "check-ref-format", `refs/heads/${branch}`); } catch {
       refuse("pr_worktree_identity_mismatch", "Live PR head branch is not a valid Git ref");
     }
-    const canonical = (value) => {
+    const canonical = (value: string) => {
       if (typeof value !== "string" || !path.isAbsolute(value) || /[\x00-\x1f\x7f]/u.test(value)) {
         refuse("pr_worktree_verification_failed", "PR worktree metadata contains an unsupported path");
       }
@@ -200,7 +223,8 @@ async function resolvePrWorktree(bundle, repoRoot, repoSlug) {
     };
     const anchor = canonical(git(repoRoot, "rev-parse", "--show-toplevel"));
     const common = canonical(git(repoRoot, "rev-parse", "--path-format=absolute", "--git-common-dir"));
-    const entries = listWorktreeEntries(repoRoot, gitReadOptions());
+    // A porcelain entry always starts with its path.
+    const entries = listWorktreeEntries(repoRoot, gitReadOptions()) as { path: string; head?: string; branch?: string }[];
     if (!entries.length || entries.some((entry) => !path.isAbsolute(entry.path)
       || !/^[a-f0-9]{40}$/iu.test(entry.head ?? ""))) {
       refuse("pr_worktree_verification_failed", "Git did not return valid registered worktrees");
@@ -210,7 +234,7 @@ async function resolvePrWorktree(bundle, repoRoot, repoSlug) {
       try { return canonical(entry.path) === anchor; } catch (error) {
         // Unrelated stale registrations cannot prevent finding the verified caller.
         if (entry.branch !== `refs/heads/${branch}`
-          && ["ENOENT", "ENOTDIR", "EACCES", "EPERM"].includes(error?.code)) return false;
+          && ["ENOENT", "ENOTDIR", "EACCES", "EPERM"].includes((error as BuildError)?.code ?? "")) return false;
         throw error;
       }
     })) {
@@ -233,12 +257,12 @@ async function resolvePrWorktree(bundle, repoRoot, repoSlug) {
     // Closing references to another repository never bind the unit or feed the refinement read.
     return { worktreeCwd: checkout, pr: keepSameRepoClosingRefs(pr, repo), repo };
   } catch (error) {
-    if (error?.refusal || error?.reason === "pr_not_open") throw error;
+    if ((error as BuildError)?.refusal || (error as BuildError)?.reason === "pr_not_open") throw error;
     refuse("pr_worktree_verification_failed", `Cannot verify the existing PR checkout: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 
-function parseFlagJson(raw, flagName, parseErrorFn) {
+function parseFlagJson(raw: string, flagName: string, parseErrorFn: (message: string) => Error) {
   try {
     return parseJsonText(raw);
   } catch (err) {
@@ -247,7 +271,7 @@ function parseFlagJson(raw, flagName, parseErrorFn) {
   }
 }
 
-const OPTIONS = {
+const OPTIONS: Record<string, OptionSpec> = {
   ...COMMAND_OPTIONS,
   input: { type: "string" },
   "gate-state": { type: "string" },
@@ -255,16 +279,17 @@ const OPTIONS = {
   repo: { type: "string" },
 };
 
-export function parseBuildHandoffEnvelopeCliArgs(argv) {
-  const { input, ...options } = parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null });
-  if (options.help) return options;
+export function parseBuildHandoffEnvelopeCliArgs(argv: string[]): Options {
+  const { input, ...options } = parseCommandArgs<Values>(argv, OPTIONS, parseError, { positionalLabel: null });
+  // --help reads no other field.
+  if (options.help) return { ...options, inputPath: "" };
   if (!input) throw parseError("--input <path> is required");
   return { help: false, ...options, inputPath: input };
 }
 
 export async function buildHandoffEnvelopeCli(
-  options,
-  { adapter = createPiAdapter({ env: gitEnvNoDirOverrides() }) } = {},
+  options: Options,
+  { adapter = createPiAdapter({ env: gitEnvNoDirOverrides() }) }: { adapter?: Adapter } = {},
 ) {
   // Resolve repo root via the adapter so envelope construction stays harness-agnostic.
   const cwd = adapter.getCwd();
@@ -288,7 +313,7 @@ export async function buildHandoffEnvelopeCli(
   }
 
   // Build options for envelope builder
-  const envelopeOptions = {};
+  const envelopeOptions: Json = {};
 
   // Carry the canonical sanctioned operation → wrapper command map into every
   // emitted envelope by DEFAULT so spawned subagents never re-derive it.
@@ -314,11 +339,11 @@ export async function buildHandoffEnvelopeCli(
   }
 
   const bundle = resolverOutput?.bundle ?? resolverOutput;
-  const binding = (await resolvePrWorktree(bundle, repoRoot, repoSlug))
+  const binding: Binding | undefined = (await resolvePrWorktree(bundle, repoRoot, repoSlug))
     ?? resolveLocalWorktree(bundle, repoRoot, cwd);
   envelopeOptions.worktreeCwd = binding?.worktreeCwd;
   let verifiedResolverOutput = resolverOutput;
-  if (binding?.pr && !STATELESS_UNIT_STRATEGIES.includes(trimmedOrNull(bundle?.selectedStrategy))) {
+  if (binding?.pr && !isStateless(trimmedOrNull(bundle?.selectedStrategy))) {
     const artifact = bundle.activeArtifact ?? bundle.canonicalState?.target;
     // Emission rechecks only that the recorded unit is still the live closing issue, or the live lone `Refs #N [slice: <id>]` issue when GitHub links none. A secondary closing issue linked after startup is ownership-checked at the next startup.
     const recorded = artifact?.issue ?? null;
@@ -332,8 +357,8 @@ export async function buildHandoffEnvelopeCli(
   // Only a PR binding carries the live PR facts the refinement check reads.
   if (binding?.pr && resolverOutput?.canonicalSpecSource == null && bundle?.canonicalSpecSource == null) {
     const { pr, repo } = binding;
-    const refinement = await loadRefinementArtifact({ repo, prData: pr,
-      prDraft: pr.isDraft === true, prClosed: pr.state === "CLOSED", prMerged: Boolean(pr.mergedAt) });
+    const refinement: Json = await loadRefinementArtifact({ repo, prData: pr,
+      prDraft: pr.isDraft === true, prClosed: pr.state === "CLOSED", prMerged: Boolean(pr.mergedAt), issueBodies: undefined });
     // These enums have different domains; only the owning validator's PR-body result maps across.
     if ((refinement.status === "present" || refinement.prBodySpecValid === true)
       && refinement.specSource === REFINEMENT_ARTIFACT_SPEC_SOURCE.PR_BODY
@@ -346,13 +371,14 @@ export async function buildHandoffEnvelopeCli(
 }
 
 /** The line of a failed build: a worktree refusal and a typed refusal carry their own fields. */
-function formatBuildError(err) {
+function formatBuildError(error: unknown) {
+  const err = error as BuildError;
   if (err?.refusal) return JSON.stringify({ ok: false, refusal: err.refusal, error: err.message });
   if (err?.reason) return JSON.stringify({ ...JSON.parse(formatCliError(err)), reason: err.reason, detail: err.detail });
   return formatCliError(err);
 }
 
-const SHELL = {
+const SHELL: CommandShell<Options, Awaited<ReturnType<typeof buildHandoffEnvelopeCli>>, { adapter?: Adapter }> = {
   usage: `${USAGE}\n`,
   parse: parseBuildHandoffEnvelopeCliArgs,
   operate: (options, { adapter }) => buildHandoffEnvelopeCli(options, { adapter }),
@@ -360,7 +386,7 @@ const SHELL = {
   strictPaths: false,
 };
 
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo & { adapter?: Adapter }) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

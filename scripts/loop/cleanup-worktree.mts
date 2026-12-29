@@ -29,7 +29,7 @@
  * `branch: { deleted, reason }`; a kept branch or a failed delete keeps `ok`.
  * The CLI never deletes a branch.
  */
-import { execFileSync } from "node:child_process";
+import { execFileSync, type ExecFileSyncOptionsWithStringEncoding } from "node:child_process";
 import { readdirSync } from "node:fs";
 import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
@@ -39,7 +39,8 @@ import { WORKTREE_CLEANUP_TIMEOUT_MS } from "@dev-loops/core/loop/main-checkout-
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { gitEnvNoDirOverrides, listWorktreeEntries } from "./_repo-root-resolver.mts";
 import { FULL_HEAD_SHA_ERROR, normalizeFullHeadSha } from "../lib/head-sha.mts";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 
 const USAGE = `Usage:
   cleanup-worktree.mjs --repo-root <p> (--issue <n> | --pr <n> | --path <p> | --branch <name>) [--head-sha <sha>]
@@ -68,7 +69,43 @@ Output (stdout, JSON):
 
 ${JQ_OUTPUT_USAGE}`.trim();
 
-const OPTIONS = {
+interface Selection {
+  repoRoot: string;
+  issue?: number;
+  pr?: number;
+  path?: string;
+  branch?: string;
+  headSha?: string;
+}
+
+interface Options extends OutputOptions, Selection {}
+
+/** The parsed values before the number and SHA checks. */
+type RawOptions = OutputOptions & { repoRoot: string; issue?: string; pr?: string; path?: string; branch?: string; headSha?: string };
+
+interface Git {
+  gitCommand: string;
+  timeoutMs: number;
+  left: () => number;
+}
+
+interface Result {
+  ok: boolean;
+  removed: string | null;
+  reason: string;
+  branch?: { deleted: boolean; reason: string };
+}
+
+/** The fields of an execFileSync error that the skip reasons read. */
+interface GitError {
+  code?: string;
+  signal?: string;
+  status?: number;
+  stderr?: string | Buffer;
+  message?: string;
+}
+
+const OPTIONS: Record<string, OptionSpec> = {
   ...COMMAND_OPTIONS,
   "repo-root": { type: "string" },
   issue: { type: "string" },
@@ -78,15 +115,17 @@ const OPTIONS = {
   "head-sha": { type: "string" },
 };
 
-export function parseCleanupWorktreeCliArgs(argv) {
+export function parseCleanupWorktreeCliArgs(argv: string[]): Options {
   const parseError = buildParseError(USAGE);
-  const options = parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null });
+  const { issue, pr, headSha, ...rest } = parseCommandArgs<RawOptions>(argv, OPTIONS, parseError, { positionalLabel: null });
+  const options: Options = rest;
   if (options.help) return options;
-  if (options.issue !== undefined) options.issue = parsePositiveInteger(options.issue, "--issue", parseError);
-  if (options.pr !== undefined) options.pr = parsePositiveInteger(options.pr, "--pr", parseError);
-  if (options.headSha !== undefined) {
-    options.headSha = normalizeFullHeadSha(options.headSha);
-    if (options.headSha === null) throw parseError(FULL_HEAD_SHA_ERROR);
+  if (issue !== undefined) options.issue = parsePositiveInteger(issue, "--issue", parseError);
+  if (pr !== undefined) options.pr = parsePositiveInteger(pr, "--pr", parseError);
+  if (headSha !== undefined) {
+    const fullSha = normalizeFullHeadSha(headSha);
+    if (fullSha === null) throw parseError(FULL_HEAD_SHA_ERROR);
+    options.headSha = fullSha;
   }
   if (!options.repoRoot) throw parseError("Missing required --repo-root");
   const selectors = [options.issue, options.pr, options.path, options.branch].filter((v) => v !== undefined);
@@ -105,9 +144,9 @@ export function parseCleanupWorktreeCliArgs(argv) {
  * the resolved repo-root, and (2) the resolved target must live inside the
  * resolved namespace.
  */
-const within = (child, parent) => child === parent || child.startsWith(parent + path.sep);
+const within = (child: string, parent: string) => child === parent || child.startsWith(parent + path.sep);
 
-function isUnderNamespace(target, repoRoot) {
+function isUnderNamespace(target: string, repoRoot: string) {
   const realRoot = realpathNearestExisting(repoRoot);
   const nsRoot = realpathNearestExisting(path.join(repoRoot, WORKTREE_NAMESPACE));
   const real = realpathNearestExisting(target);
@@ -119,18 +158,20 @@ function isUnderNamespace(target, repoRoot) {
 // Every cleanup git call drops GIT_DIR/GIT_WORK_TREE so it targets the repo
 // listWorktreeEntries enumerated, and is bounded by the remaining budget so a hung git
 // cannot block the merge flow that runs the cleanup.
-const gitOptions = (timeoutMs) => ({ encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: gitEnvNoDirOverrides(), timeout: timeoutMs });
+const gitOptions = (timeoutMs: number): ExecFileSyncOptionsWithStringEncoding => ({ encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: gitEnvNoDirOverrides(), timeout: timeoutMs });
 
 // execFileSync kills a call that outlives its timeout with SIGTERM.
-const timedOut = (err) => err?.code === "ETIMEDOUT" || err?.signal === "SIGTERM";
+const timedOut = (err: GitError) => err?.code === "ETIMEDOUT" || err?.signal === "SIGTERM";
 
 /**
  * The LINKED worktree entry under the namespace that has `branch` checked
  * out, or null. The first porcelain entry is the main checkout (or a bare
  * repo) and is never a candidate.
  */
-function findLinkedWorktreeForBranch(root, branch, gitCommand, timeoutMs) {
-  const entries = listWorktreeEntries(root, { gitCommand, timeout: timeoutMs });
+function findLinkedWorktreeForBranch(root: string, branch: string, gitCommand: string, timeoutMs: number) {
+  const options = { gitCommand, timeout: timeoutMs };
+  // A porcelain entry always starts with its path.
+  const entries = listWorktreeEntries(root, options) as { path: string; head?: string; branch?: string }[];
   return entries.slice(1).find((e) => e.branch === `refs/heads/${branch}` && isUnderNamespace(e.path, root)) ?? null;
 }
 
@@ -139,11 +180,12 @@ function findLinkedWorktreeForBranch(root, branch, gitCommand, timeoutMs) {
  * at any depth, else null. Only a missing dir (ENOENT, ENOTDIR) counts as no
  * ledger; any other read error counts as a ledger present.
  */
-function gateFindingsLedgerSkipReason(ledgerDir) {
+function gateFindingsLedgerSkipReason(ledgerDir: string) {
   try {
     const present = readdirSync(ledgerDir, { recursive: true, withFileTypes: true }).some((e) => !e.isDirectory());
     return present ? `skipped: ${ledgerDir} holds gate findings ledgers` : null;
-  } catch (err) {
+  } catch (error) {
+    const err = error as GitError;
     if (err?.code === "ENOENT" || err?.code === "ENOTDIR") return null;
     return `skipped: cannot read ${ledgerDir} (${err?.code ?? err?.message}); treating it as holding gate findings ledgers`;
   }
@@ -153,11 +195,12 @@ function gateFindingsLedgerSkipReason(ledgerDir) {
  * Skip reason when `target` has tracked or untracked non-ignored changes, else
  * null. A failed status call also skips (fail safe).
  */
-function dirtyTreeSkipReason(target, gitCommand, timeoutMs) {
+function dirtyTreeSkipReason(target: string, gitCommand: string, timeoutMs: number) {
   try {
     const status = execFileSync(gitCommand, ["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"], { ...gitOptions(timeoutMs), cwd: target });
     return status.trim() === "" ? null : `skipped: ${target} has uncommitted changes`;
-  } catch (err) {
+  } catch (error) {
+    const err = error as GitError;
     if (timedOut(err)) {
       return `skipped: git status of ${target} timed out; treating it as having uncommitted changes`;
     }
@@ -171,17 +214,21 @@ function dirtyTreeSkipReason(target, gitCommand, timeoutMs) {
  * its tip is still `headSha` (the old-value argument makes the delete a
  * compare-and-swap). Never throws; a kept branch carries its cause.
  */
-function deleteBranchAtHead(root, branch, headSha, gitCommand, left) {
-  const kept = (reason) => ({ deleted: false, reason });
+function deleteBranchAtHead(root: string, branch: string | undefined, headSha: string | undefined, gitCommand: string, left: () => number) {
+  const kept = (reason: string) => ({ deleted: false, reason });
   if (!branch || !headSha) return kept("skipped: no branch and merged head SHA");
   const ref = `refs/heads/${branch}`;
-  const detail = (err) => (err.stderr || err.message || "").toString().trim();
-  const git = (args) => execFileSync(gitCommand, args, { ...gitOptions(), cwd: root, timeout: left() });
-  const failed = (err) => kept(`git could not delete ${ref} (${detail(err)}); recovery: run \`git update-ref -d ${ref} ${headSha}\` from the main checkout`);
+  const detail = (error: unknown) => {
+    const err = error as GitError;
+    return (err.stderr || err.message || "").toString().trim();
+  };
+  const git = (args: string[]) => execFileSync(gitCommand, args, { ...gitOptions(left()), cwd: root });
+  const failed = (err: unknown) => kept(`git could not delete ${ref} (${detail(err)}); recovery: run \`git update-ref -d ${ref} ${headSha}\` from the main checkout`);
   let holder;
   // shortcut: a worktree mid-rebase or mid-bisect lists as detached and is not seen as a holder; extend this check if that case loses work.
   try {
-    holder = listWorktreeEntries(root, { gitCommand, timeout: left() }).find((e) => e.branch === ref);
+    const options = { gitCommand, timeout: left() };
+    holder = listWorktreeEntries(root, options).find((e) => e.branch === ref);
   } catch (err) {
     return kept(`skipped: cannot list worktrees (${detail(err)})`);
   }
@@ -191,7 +238,7 @@ function deleteBranchAtHead(root, branch, headSha, gitCommand, left) {
     tip = git(["rev-parse", "--verify", "--quiet", ref]).trim();
   } catch (err) {
     // --verify --quiet exits 1 with no output for a missing ref.
-    return err.status === 1 && !err.stderr ? kept(`skipped: no local branch ${branch}`) : failed(err);
+    return (err as GitError).status === 1 && !(err as GitError).stderr ?kept(`skipped: no local branch ${branch}`) : failed(err);
   }
   if (tip !== headSha) return kept(`kept: ${ref} is at ${tip}, not the merged head ${headSha}`);
   try {
@@ -211,9 +258,9 @@ function deleteBranchAtHead(root, branch, headSha, gitCommand, left) {
  * is merged; the result then carries `branch`.
  */
 export function cleanupWorktree(
-  { deleteMergedBranch = false, ...options },
-  { gitCommand = "git", timeoutMs = WORKTREE_CLEANUP_TIMEOUT_MS } = {},
-) {
+  { deleteMergedBranch = false, ...options }: Selection & { deleteMergedBranch?: boolean; protectedPaths?: string[] },
+  { gitCommand = "git", timeoutMs = WORKTREE_CLEANUP_TIMEOUT_MS }: { gitCommand?: string; timeoutMs?: number } = {},
+): Result {
   // One budget for the whole cleanup, as the former hook path bounded it: each
   // git call gets only the time left, so hung calls cannot add up.
   const deadline = Date.now() + timeoutMs;
@@ -224,9 +271,9 @@ export function cleanupWorktree(
 }
 
 function removeWorktree(
-  { repoRoot, issue, pr, path: explicitPath, branch, headSha, protectedPaths = [] },
-  { gitCommand, timeoutMs, left },
-) {
+  { repoRoot, issue, pr, path: explicitPath, branch, headSha, protectedPaths = [] }: Selection & { protectedPaths?: string[] },
+  { gitCommand, timeoutMs, left }: Git,
+): Result {
   const root = path.resolve(repoRoot);
 
   let target;
@@ -234,7 +281,8 @@ function removeWorktree(
     let entry;
     try {
       entry = findLinkedWorktreeForBranch(root, branch, gitCommand, left());
-    } catch (err) {
+    } catch (error) {
+      const err = error as GitError;
       if (timedOut(err)) {
         return { ok: true, removed: null, reason: `skipped: git worktree list timed out within the ${timeoutMs} ms cleanup budget` };
       }
@@ -302,7 +350,8 @@ function removeWorktree(
   };
   try {
     execFileSync(gitCommand, removeArgs, { ...gitOptions(left()), cwd: root });
-  } catch (err) {
+  } catch (error) {
+    const err = error as GitError;
     // Fail-soft: never break a merge-completion flow on a git error.
     if (timedOut(err)) {
       // A killed remove may have deleted part of the tree. Prune is skipped so
@@ -321,7 +370,7 @@ function removeWorktree(
   return { ok: true, removed: target, reason: "removed" };
 }
 
-const SHELL = {
+const SHELL: CommandShell<Options, Result> = {
   usage: `${USAGE}\n`,
   parse: parseCleanupWorktreeCliArgs,
   operate: (options) => cleanupWorktree(options),
@@ -333,7 +382,7 @@ const SHELL = {
   strictPaths: false,
 };
 
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

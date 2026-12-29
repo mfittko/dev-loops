@@ -6,7 +6,8 @@ import { buildLoopBoard } from "@dev-loops/core/loop/loop-board";
 import { ASYNC_CONTEXT_ENV_MARKERS } from "@dev-loops/core/loop/run-context";
 import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
 import { assertGhSuccess, parseCommandArgs, runChild } from "../_cli-primitives.mts";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { loadCommentTrustConfig, TRUST_REFUSAL } from "../github/_comment-trust-config.mts";
 import { countCompletedRounds } from "../github/_gate-rounds.mts";
 import { defaultRunnerCoordinationFilePathForTarget, loadRunnerCoordinationState, resolveRepoCoordinationRoot } from "./_pr-runner-coordination.mts";
@@ -37,22 +38,36 @@ Exit codes:
   2  Argument error or invalid --jq filter
   3  Comment trust config refused`;
 
-const OPTIONS = { ...COMMAND_OPTIONS, repo: { type: "string" }, json: { type: "boolean" } };
+const OPTIONS: Record<string, OptionSpec> = { ...COMMAND_OPTIONS, repo: { type: "string" }, json: { type: "boolean" } };
 
-function parseCliArgs(argv) {
-  const opts = parseCommandArgs(argv, OPTIONS, buildParseError(USAGE), { positionalLabel: null });
+interface Options extends OutputOptions {
+  repo?: string;
+}
+
+interface Seams {
+  cwd?: string;
+  detect?: typeof detectPrGateCoordinationState;
+  laneInfo?: typeof buildLaneInfo;
+  countRounds?: typeof countCompletedRounds;
+  runChild?: typeof runChild;
+}
+
+type Board = Awaited<ReturnType<typeof buildLoopBoard>>;
+
+function parseCliArgs(argv: string[]) {
+  const opts = parseCommandArgs<Options>(argv, OPTIONS, buildParseError(USAGE), { positionalLabel: null });
   if (!opts.help && opts.repo !== undefined) opts.repo = normalizeRepoSlug(opts.repo);
   return opts;
 }
 
 // shortcut: one list of at most 1000 open PRs, raise the limit when a repo holds more.
-async function readOpenPrs(run, repo, env, cwd) {
+async function readOpenPrs(run: typeof runChild, repo: string, env: NodeJS.ProcessEnv, cwd: string): Promise<number[]> {
   const result = await run("gh", ["pr", "list", "--repo", repo, "--state", "open", "--limit", "1000", "--json", "number"], env, undefined, { cwd });
   assertGhSuccess(result, "gh pr list");
-  return JSON.parse(result.stdout).map((pr) => pr.number);
+  return (JSON.parse(result.stdout) as { number: number }[]).map((pr) => pr.number);
 }
 
-async function readStates(repo, cwd) {
+async function readStates(repo: string, cwd: string) {
   const dir = path.dirname(defaultRunnerCoordinationFilePathForTarget({ repo, pr: 1 }, cwd));
   const names = await readdir(dir).catch((error) => {
     if (error?.code === "ENOENT") return [];
@@ -61,7 +76,8 @@ async function readStates(repo, cwd) {
   const prs = names.flatMap((name) => /^pr-([1-9]\d*)\.json$/.exec(name)?.[1] ?? []).map(Number);
   return Promise.all(prs.map(async (pr) => {
     try {
-      const { state } = await loadRunnerCoordinationState({ repo, pr, cwd });
+      const target = { repo, pr, cwd };
+      const { state } = await loadRunnerCoordinationState(target);
       return state ? { pr, state } : { pr, error: "runner coordination file holds no state" };
     } catch (error) {
       return { pr, error: error instanceof Error ? error.message : String(error) };
@@ -69,16 +85,16 @@ async function readStates(repo, cwd) {
   }));
 }
 
-async function operate(opts, {
+async function operate(opts: Options, {
   cwd = process.cwd(),
   env,
   detect = detectPrGateCoordinationState,
   laneInfo = buildLaneInfo,
   countRounds = countCompletedRounds,
   runChild: run = runChild,
-}) {
+}: CommandContext & Seams) {
   // Bounds each child.
-  const boundedRunChild = (command, args, childEnv, stdinText, options) => run(command, args, childEnv, stdinText, { timeoutMs: 60_000, ...options });
+  const boundedRunChild: typeof runChild = (command, args, childEnv, stdinText, options) => run(command, args, childEnv, stdinText, { timeoutMs: 60_000, ...options });
   const repo = opts.repo ?? normalizeRepoSlug(detectRepoSlug(cwd), { errorMessage: "Repo auto-detection failed. Set origin remote or use --repo." });
   const repoRoot = resolveRepoRoot(cwd);
   const mainRoot = resolveRepoCoordinationRoot(cwd);
@@ -91,19 +107,20 @@ async function operate(opts, {
     // Skips the detector's carried-verdict comment, its local judge-file write, its local conflict-file read and its stale or exited runner claim refusal.
     readOnly: true,
     // The base check runs without a fetch: a board read runs no git fetch.
-    checkBaseFreshness: (args) => checkBaseFreshness({ ...args, fetch: false }),
+    checkBaseFreshness: (args: Parameters<typeof checkBaseFreshness>[0]) => checkBaseFreshness({ ...args, fetch: false }),
     releaseAsyncRunnerOwnershipImpl: async () => ({}),
   };
   return buildLoopBoard({
     readOpenPrs: () => readOpenPrs(boundedRunChild, repo, runtime.env, mainRoot),
     readCoordinationStates: () => readStates(repo, cwd),
     readGateCoordination: (pr) => detect({ repo, pr, lightweight: false, spike: false }, runtime),
-    readLaneInfo: (pr) => laneInfo({ kind: "pr", number: pr, repo, prNumber: pr, cwd }),
+    // buildLaneInfo infers `prNumber` from its null default, so the number needs the cast.
+    readLaneInfo: (pr) => laneInfo({ kind: "pr", number: pr, repo, prNumber: pr, cwd } as unknown as Parameters<typeof buildLaneInfo>[0]),
     countRounds: async (pr, gate, headSha) => await countRounds({ repo, pr, gate, headSha }, { repoRoot, includeLiveCurrentHead: true }) - 1,
   });
 }
 
-const SHELL = {
+const SHELL: CommandShell<Options, Board, Seams> = {
   ...TRUST_REFUSAL,
   loadTrust: () => loadCommentTrustConfig(),
   usage: `${USAGE}\n`,
@@ -113,7 +130,7 @@ const SHELL = {
   strictPaths: false,
 };
 
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

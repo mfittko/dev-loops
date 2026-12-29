@@ -24,7 +24,8 @@ import {
 } from "@dev-loops/core/loop/async-start-contract";
 import { loadDevLoopConfig, resolveConductorModel, resolveAutonomyStopAt, resolveWorkflowConfig } from "@dev-loops/core/config";
 import { resolveNativeCodexContext, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 const USAGE = `Usage: outer-loop.mjs --repo <owner/name> --pr <number>
 Thin outer-loop wrapper for the Copilot PR remediation loop.
 Detects current PR state from both the Copilot inner loop and the reviewer
@@ -90,7 +91,30 @@ Exit codes:
   1  Argument error, gh/git failure, or indeterminate state
   2  Invalid --jq filter
   3  Comment trust config refused (stderr JSON with a state field)`.trim();
-const OPTIONS = {
+interface Options extends OutputOptions {
+  repo: string;
+  pr: number;
+  checkpointDir?: string;
+  copilotInputPath?: string;
+  reviewerInputPath?: string;
+}
+
+/** The parsed values before the checks. */
+type Values = OutputOptions & { repo?: string; pr?: string; checkpointDir?: string; copilotInput?: string; reviewerInput?: string };
+
+interface Seams {
+  gitCommand?: string;
+}
+
+interface HeadIdentity {
+  branchName: string | null;
+  headSha: string | null;
+}
+
+type Routing = ReturnType<typeof evaluateConductorRouting>;
+type Checkpoint = Awaited<ReturnType<typeof readExistingCheckpoint>>["checkpoint"];
+
+const OPTIONS: Record<string, OptionSpec> = {
   ...COMMAND_OPTIONS,
   repo: { type: "string" },
   pr: { type: "string" },
@@ -98,13 +122,13 @@ const OPTIONS = {
   "copilot-input": { type: "string" },
   "reviewer-input": { type: "string" },
 };
-export function parseOuterLoopCliArgs(argv) {
+export function parseOuterLoopCliArgs(argv: string[]): Options {
   const parseError = buildParseError(USAGE);
-  const { copilotInput, reviewerInput, repo, pr, ...rest } = parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null });
-  const options = { help: false, ...rest, repo: repo?.trim(), pr: undefined, copilotInputPath: copilotInput, reviewerInputPath: reviewerInput };
+  const { copilotInput, reviewerInput, repo, pr, ...rest } = parseCommandArgs<Values>(argv, OPTIONS, parseError, { positionalLabel: null });
+  const options = { help: false, ...rest, repo: repo?.trim() ?? "", pr: 0, copilotInputPath: copilotInput, reviewerInputPath: reviewerInput };
   if (options.help) return options;
   if (pr !== undefined) options.pr = parsePrNumber(pr, parseError);
-  if (options.repo === undefined || options.pr === undefined) {
+  if (repo === undefined || pr === undefined) {
     throw parseError("outer-loop requires both --repo <owner/name> and --pr <number>");
   }
   try {
@@ -134,7 +158,7 @@ async function checkGitStatus({ env = process.env, gitCommand = "git" } = {}) {
     : null;
   return { isDirty, isDetached, branchName, headSha };
 }
-async function fetchPrHeadIdentity({ repo, pr }, { env = process.env, ghCommand = "gh" } = {}) {
+async function fetchPrHeadIdentity({ repo, pr }: { repo: string; pr: number }, { env = process.env, ghCommand = "gh" }: { env?: NodeJS.ProcessEnv; ghCommand?: string } = {}) {
   const result = await runChild(
     ghCommand,
     ["pr", "view", String(pr), "--repo", repo, "--json", "headRefName,headRefOid"],
@@ -153,10 +177,10 @@ async function fetchPrHeadIdentity({ repo, pr }, { env = process.env, ghCommand 
     : null;
   return { branchName, headSha };
 }
-function requiresPrLocalIdentityGate(outerAction) {
+function requiresPrLocalIdentityGate(outerAction: string) {
   return outerAction === "reenter_copilot_loop" || outerAction === "reenter_reviewer_loop";
 }
-function enrichHandoffWithPrHeadIdentity(routing, { branchName, headSha }) {
+function enrichHandoffWithPrHeadIdentity(routing: Routing, { branchName, headSha }: HeadIdentity): Routing {
   if (!routing || typeof routing !== "object" || !routing.handoffEnvelope || typeof routing.handoffEnvelope !== "object") {
     return routing;
   }
@@ -175,12 +199,12 @@ function enrichHandoffWithPrHeadIdentity(routing, { branchName, headSha }) {
     },
   };
 }
-async function writeCheckpoint(checkpointDir, checkpoint) {
+async function writeCheckpoint(checkpointDir: string, checkpoint: object) {
   await mkdir(checkpointDir, { recursive: true });
   const filePath = buildCheckpointFilePath(checkpointDir);
   await writeFile(filePath, `${JSON.stringify(checkpoint, null, 2)}\n`, "utf8");
 }
-function shouldCarryForwardWaitCycles(previousCheckpoint, { repo, pr, headSha, outerAction }) {
+function shouldCarryForwardWaitCycles(previousCheckpoint: Checkpoint, { repo, pr, headSha, outerAction }: { repo: string; pr: number; headSha: string | null; outerAction: string }) {
   return previousCheckpoint !== null
     && previousCheckpoint.outerAction === "continue_wait"
     && outerAction === "continue_wait"
@@ -192,7 +216,7 @@ function shouldCarryForwardWaitCycles(previousCheckpoint, { repo, pr, headSha, o
     && headSha.length > 0
     && previousCheckpoint.headSha === headSha;
 }
-export async function runOuterLoop(options, { env = process.env, ghCommand = "gh", gitCommand = "git" } = {}) {
+export async function runOuterLoop(options: Options, { env = process.env, ghCommand = "gh", gitCommand = "git" }: { env?: NodeJS.ProcessEnv; ghCommand?: string; gitCommand?: string } = {}) {
   const { repo, pr, copilotInputPath, reviewerInputPath } = options;
   const normalizedRepo = repo.trim().toLowerCase();
   const checkpointDir = options.checkpointDir ?? buildDefaultCheckpointDir(normalizedRepo, pr);
@@ -208,7 +232,7 @@ export async function runOuterLoop(options, { env = process.env, ghCommand = "gh
     ? "required"
     : resolveWorkflowConfig(devLoopConfig, "asyncStartMode");
   // Relaxed to "allowed" under the Claude harness (Pi async-start contract does not apply).
-  const asyncStartMode = resolveEffectiveAsyncStartMode(configuredAsyncStartMode, env);
+  const asyncStartMode = resolveEffectiveAsyncStartMode(configuredAsyncStartMode as string, env);
   const nativeCodexContext = !isSnapshotMode && resolveRuntimeHarness(env) === "codex"
     ? resolveNativeCodexContext({ env }) : null;
   const asyncStartValidation = validateAsyncStartContext({ env, isSnapshotMode, asyncStartMode, nativeCodexContext });
@@ -220,7 +244,7 @@ export async function runOuterLoop(options, { env = process.env, ghCommand = "gh
     { env, ghCommand },
   );
   const { snapshot: reviewerSnapshot, interpretation: reviewerInterpretation } = await loadReviewerEvidence(
-    { repo: normalizedRepo, pr, reviewerInputPath },
+    { repo: normalizedRepo, pr, reviewerLogin: undefined, reviewerInputPath },
     { env, ghCommand },
   );
   const currentHeadSha = typeof reviewerSnapshot?.prHeadSha === "string" && reviewerSnapshot.prHeadSha.length > 0
@@ -260,9 +284,9 @@ export async function runOuterLoop(options, { env = process.env, ghCommand = "gh
       });
     }
   }
-  const { checkpoint: prevCheckpoint } = await readExistingCheckpoint(normalizedRepo, pr, {
-    checkpointDir: options.checkpointDir,
-  });
+  // readExistingCheckpoint infers no `checkpointDir` from its untyped parameter.
+  const checkpointOptions = { checkpointDir: options.checkpointDir } as Parameters<typeof readExistingCheckpoint>[2];
+  const { checkpoint: prevCheckpoint } = await readExistingCheckpoint(normalizedRepo, pr, checkpointOptions);
   const prevWaitCycles = typeof prevCheckpoint?.waitCycles === "number" ? prevCheckpoint.waitCycles : 0;
   const waitCycles = shouldCarryForwardWaitCycles(prevCheckpoint, {
     repo: normalizedRepo,
@@ -309,7 +333,7 @@ export async function runOuterLoop(options, { env = process.env, ghCommand = "gh
     autonomyStopAt,
   };
 }
-const SHELL = {
+const SHELL: CommandShell<Options, Awaited<ReturnType<typeof runOuterLoop>>, Seams> = {
   ...TRUST_REFUSAL,
   loadTrust: () => loadCommentTrustConfig(),
   usage: `${USAGE}\n`,
@@ -318,7 +342,7 @@ const SHELL = {
   outputToStderr: (result) => result.ok === false,
   strictPaths: false,
 };
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

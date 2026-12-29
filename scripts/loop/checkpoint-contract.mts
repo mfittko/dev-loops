@@ -7,7 +7,8 @@ import { isDirectCliRun } from "@dev-loops/core/cli/helpers";
 import { normalizeCheckpointCycleIdentity, normalizeRetroProvenance, RETROSPECTIVE_PROVENANCE } from "@dev-loops/core/loop/public-dev-loop-routing";
 import { resolveMainWorktreeRoot } from "./_repo-root-resolver.mts";
 import { parseCommandArgs, parsePositiveInteger } from "../_cli-primitives.mts";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { formatCliError } from "../_core-helpers.mts";
 
 export const CHECKPOINT_FILE = ".pi/dev-loop-retrospective-checkpoint.json";
@@ -49,7 +50,23 @@ Optional:
 
 ${JQ_OUTPUT_USAGE}`;
 
-function parseError(message) {
+type Payload = Parameters<typeof buildRetrospectiveCheckpointPayload>[0];
+
+interface Options extends OutputOptions, Payload {}
+
+/** The parsed values before the checks. */
+interface Values extends OutputOptions {
+  state?: string;
+  notes?: string;
+  reason?: string;
+  repo?: string;
+  pr?: string;
+  mergeCommit?: string;
+  retroContext?: string;
+  recordSource?: string;
+}
+
+function parseError(message: string) {
   return Object.assign(new Error(message), { usage: USAGE });
 }
 
@@ -73,11 +90,17 @@ function parseError(message) {
  * @param {string} cwd
  * @returns {string}
  */
-export function resolveCheckpointRepoRoot(cwd) {
+export function resolveCheckpointRepoRoot(cwd: string) {
   return resolveMainWorktreeRoot(cwd);
 }
 
-export function buildRetrospectiveCheckpointPayload({ state, notes = null, reason = null, identity = null, provenance = null }, now = new Date()) {
+export function buildRetrospectiveCheckpointPayload({ state, notes = null, reason = null, identity = null, provenance = null }: {
+  state: string;
+  notes?: string | null;
+  reason?: string | null;
+  identity?: Parameters<typeof normalizeCheckpointCycleIdentity>[0] | null;
+  provenance?: Parameters<typeof normalizeRetroProvenance>[0] | null;
+}, now = new Date()) {
   const timestamp = now.toISOString();
   const normalizedIdentity = identity != null ? normalizeCheckpointCycleIdentity(identity) : null;
   const identityField = normalizedIdentity ? { identity: normalizedIdentity } : {};
@@ -104,7 +127,7 @@ export function buildRetrospectiveCheckpointPayload({ state, notes = null, reaso
   throw new Error(`Unsupported state: ${state}`);
 }
 
-const OPTIONS = {
+const OPTIONS: Record<string, OptionSpec> = {
   ...COMMAND_OPTIONS,
   silent: { type: "boolean", short: "s", inline: "refuse" },
   state: { type: "string" },
@@ -117,9 +140,10 @@ const OPTIONS = {
   "record-source": { type: "string" },
 };
 
-function parseCliArgs(argv) {
-  const values = parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null });
-  if (values.help) return values;
+function parseCliArgs(argv: string[]): Options {
+  const values = parseCommandArgs<Values>(argv, OPTIONS, parseError, { positionalLabel: null });
+  // --help reads no other field.
+  if (values.help) return { help: true, state: "" };
 
   if (!values.state) throw parseError("Missing required option: --state");
   const state = values.state;
@@ -204,8 +228,10 @@ function parseCliArgs(argv) {
       throw parseError(`retro_artifact_missing: --record-source must resolve to an existing, non-empty file (the agent/subagent tool-call record the fresh-context retro was seeded with): ${recordPath}`);
     }
     // The record must name this cycle: a present-but-unrelated file is hollow evidence.
-    if (!readFileSync(recordPath, "utf8").toLowerCase().includes(mergeCommit.trim().toLowerCase())) {
-      throw parseError(`retro_artifact_missing: --record-source ${recordPath} does not contain the cycle's merge commit ${mergeCommit.trim()}`);
+    // A complete state holds an identity here, so the commit is set.
+    const commit = mergeCommit!.trim();
+    if (!readFileSync(recordPath, "utf8").toLowerCase().includes(commit.toLowerCase())) {
+      throw parseError(`retro_artifact_missing: --record-source ${recordPath} does not contain the cycle's merge commit ${commit}`);
     }
     // Delegate shape ownership to the core normalizer — the CLI validates the
     // two flag values above, but never hand-builds the canonical provenance
@@ -234,7 +260,7 @@ function parseCliArgs(argv) {
   };
 }
 
-async function operate({ state, notes, reason, identity, provenance }) {
+async function operate({ state, notes, reason, identity, provenance }: Options) {
   const payload = buildRetrospectiveCheckpointPayload({ state, notes, reason, identity, provenance });
   const checkpointPath = path.join(resolveCheckpointRepoRoot(process.cwd()), CHECKPOINT_FILE);
   await mkdir(path.dirname(checkpointPath), { recursive: true });
@@ -242,7 +268,7 @@ async function operate({ state, notes, reason, identity, provenance }) {
   return { ok: true, path: CHECKPOINT_FILE, checkpoint: payload };
 }
 
-const SHELL = {
+const SHELL: CommandShell<Options, Awaited<ReturnType<typeof operate>>> = {
   usage: `${USAGE}\n`,
   parse: parseCliArgs,
   operate,
@@ -250,7 +276,7 @@ const SHELL = {
   strictPaths: false,
 };
 
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

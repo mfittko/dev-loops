@@ -24,7 +24,7 @@ export class CommentTrustConfigError extends Error {
  * Every refusal names its remedy. The load reads a possibly stale local ref (ADR 0290), so `git fetch origin` is the operator's.
  * @returns {{ githubActionsBot?: boolean, reviewers?: string[] }} the applied config
  */
-export function loadCommentTrustConfig(options = {}) {
+export function loadCommentTrustConfig(options: Parameters<typeof readDefaultBranchConfig>[0] = {}) {
   const base = readDefaultBranchConfig({ ...options, fetchOrigin: () => {} }); // no network and no ref-lock race: a stale local ref is the operator's to refresh
   if (!base.ok && !base.noConfigFile) {
     if (base.state === "default_branch_unresolved") throw new CommentTrustConfigError(base.state, `${base.detail}; run: git remote set-head origin --auto`);
@@ -32,13 +32,13 @@ export function loadCommentTrustConfig(options = {}) {
     throw new CommentTrustConfigError(base.state, `${base.detail}; fix .devloops on origin/${base.defaultBranch}, then run: git fetch origin`);
   }
   const raw = base.ok ? base.parsed?.trust : undefined;
-  const parsed = raw === undefined ? { success: true, data: {} } : TrustConfig.safeParse(raw);
+  const parsed = raw === undefined ? { success: true as const, data: {} } : TrustConfig.safeParse(raw);
   if (!parsed.success) throw new CommentTrustConfigError("invalid", `${parsed.error.issues.map((issue) => `${issue.path.join(".") || "trust"}: ${issue.message}`).join("; ")}; fix the trust block of .devloops on origin/${base.defaultBranch}, then run: git fetch origin`);
   setCommentTrustConfig(parsed.data);
   return parsed.data;
 }
 
-export function writeCommentTrustRefusal(error, stderr) {
+export function writeCommentTrustRefusal(error: { message: string; state?: string }, stderr: { write(text: string): unknown }) {
   stderr.write(`${JSON.stringify({ ok: false, error: error.message, state: error.state })}\n`);
   return TRUST_CONFIG_REFUSED_EXIT;
 }
@@ -60,13 +60,13 @@ export const TRUST_REFUSAL = {
  * A help run makes no trust read, so the load is skipped. The entry passes `helpRequested`, which reports `help` from the CLI's own
  * parse of its argv, so `--output --help` (a string option's value) is not help and still loads. A parse that throws loads: the safe side.
  */
-export function loadCommentTrustConfigOrExit(options, helpRequested = () => false) {
+export function loadCommentTrustConfigOrExit(options?: Parameters<typeof loadCommentTrustConfig>[0], helpRequested: () => unknown = () => false) {
   try {
     if (helpRequested() === true) return undefined;
   } catch { /* an unparseable argv is not a help run */ }
   try {
     return loadCommentTrustConfig(options);
   } catch (error) {
-    process.exit(writeCommentTrustRefusal(error, process.stderr));
+    process.exit(writeCommentTrustRefusal(error as CommentTrustConfigError, process.stderr));
   }
 }
