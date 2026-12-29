@@ -22,7 +22,7 @@
  * verify output into a command string.
  */
 import { execFileSync, spawn } from "node:child_process";
-import { createGitHubClient, listPullRequestFiles } from "@dev-loops/core/github/ci-reads";
+import { readPrFilePaths } from "@dev-loops/core/github/ci-reads";
 import { detectRepoSlug, parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
@@ -112,8 +112,6 @@ function resolveMainCheckout(repoRoot: string) {
 
 // Holds the one repeat after a secondary rate limit, which first waits 30 s.
 const PR_FILES_TIMEOUT_MS = 90_000;
-// GitHub lists no more files of a pull request.
-const MAX_PR_FILES = 3000;
 
 /**
  * The repository of the merged PR: `GH_REPO` (`[host/]owner/name`), else the origin remote. No other remote
@@ -137,16 +135,8 @@ function targetRepo(cwd: string) {
 async function resolveChangedPaths(cwd: string, pr: number | undefined) {
   if (pr === undefined) return { changedPaths: null, reason: "no PR number" };
   try {
-    const target = { ...targetRepo(cwd), pr, perPage: 100 };
-    const client = await createGitHubClient({ env: gitEnvNoDirOverrides(), cwd, signal: AbortSignal.timeout(PR_FILES_TIMEOUT_MS) });
-    const changedPaths: string[] = [];
-    for (let page = 1; ; page += 1) {
-      const files = await listPullRequestFiles(client, { ...target, page });
-      if (!Array.isArray(files)) throw new Error("the answer of GitHub is not a file list");
-      changedPaths.push(...files.map((file: { filename: string }) => file.filename));
-      if (changedPaths.length >= MAX_PR_FILES) throw new Error(`GitHub lists at most ${MAX_PR_FILES} files of a pull request`);
-      if (files.length < 100) return { changedPaths, reason: null };
-    }
+    const changedPaths = await readPrFilePaths({ ...targetRepo(cwd), pr }, { env: gitEnvNoDirOverrides(), cwd, signal: AbortSignal.timeout(PR_FILES_TIMEOUT_MS) });
+    return { changedPaths, reason: null };
   } catch (error) {
     return { changedPaths: null, reason: `the changed files of PR #${pr} could not be read: ${(error as Error).message}` };
   }
