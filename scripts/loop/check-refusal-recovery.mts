@@ -14,9 +14,11 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseCommandArgs } from "../_cli-primitives.mts";
 import { isDirectCliRun } from "../lib/direct-run.mts";
+import { runCommandCli } from "../lib/jq-output.mts";
 
-const root = join(fileURLToPath(import.meta.url), "..", "..", "..");
+const repoRoot = () => join(fileURLToPath(import.meta.url), "..", "..", "..");
 const DIRS = ["scripts/github", "scripts/loop", "scripts/lib", "cli", "lib", "packages/core/src", "packages/gh-wire/src"];
 const BASELINE = "docs/refusal-recovery-baseline.json";
 
@@ -147,7 +149,7 @@ function enclosingObject(src, idx) {
   return "";
 }
 
-export function scanRefusals(rootDir = root) {
+export function scanRefusals(rootDir = repoRoot()) {
   const sites = [];
   for (const d of DIRS) {
     let files;
@@ -194,33 +196,51 @@ export function checkAgainstBaseline(sites, baseline) {
   return errors;
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  const USAGE = "Usage: check-refusal-recovery.mjs [--write-baseline | --help]";
-  const args = process.argv.slice(2);
-  if (args.includes("--help")) {
-    console.log(USAGE);
-    process.exit(0);
+const USAGE = "Usage: check-refusal-recovery.mjs [--write-baseline | --help]";
+
+const OPTIONS = {
+  help: { type: "boolean" as const, inline: "refuse" as const },
+  "write-baseline": { type: "boolean" as const, inline: "refuse" as const },
+};
+
+function operate({ writeBaseline }) {
+  const root = repoRoot();
+  const sites = scanRefusals(root);
+  const write = (counts) => writeFileSync(join(root, BASELINE), `${JSON.stringify(counts, null, 2)}\n`);
+  if (writeBaseline) {
+    write(missingCounts(sites));
+    return { ok: true, text: "" };
   }
-  const unknown = args.filter((a) => a !== "--write-baseline");
-  if (unknown.length) {
-    console.error(`unknown argument(s): ${unknown.join(" ")}\n${USAGE}`);
-    process.exit(1);
+  const baseline = JSON.parse(readFileSync(join(root, BASELINE), "utf8"));
+  const errors = checkAgainstBaseline(sites, baseline);
+  if (errors.length) {
+    const recovery = "Add `recovery` to each listed refusal site, then run scripts/loop/check-refusal-recovery.mjs again.";
+    return { ok: false, recovery, text: `RECOVERY-COMMAND-REQUIRED violations:\n${errors.join("\n")}\n${recovery}\n` };
   }
-  const sites = scanRefusals();
-  if (process.argv.includes("--write-baseline")) {
-    writeFileSync(join(root, BASELINE), `${JSON.stringify(missingCounts(sites), null, 2)}\n`);
-  } else {
-    const baseline = JSON.parse(readFileSync(join(root, BASELINE), "utf8"));
-    const errors = checkAgainstBaseline(sites, baseline);
-    if (errors.length) {
-      console.error(`RECOVERY-COMMAND-REQUIRED violations:\n${errors.join("\n")}`);
-      process.exit(1);
-    }
-    const counts = missingCounts(sites);
-    if (JSON.stringify(counts) !== JSON.stringify(baseline)) {
-      writeFileSync(join(root, BASELINE), `${JSON.stringify(counts, null, 2)}\n`);
-      console.log(`${BASELINE} lowered to the current counts; commit it`);
-    }
-    console.log(`refusal recovery check passed (${sites.length} sites)`);
+  const counts = missingCounts(sites);
+  let text = `refusal recovery check passed (${sites.length} sites)\n`;
+  if (JSON.stringify(counts) !== JSON.stringify(baseline)) {
+    write(counts);
+    text = `${BASELINE} lowered to the current counts; commit it\n${text}`;
   }
+  return { ok: true, text };
 }
+
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: (argv) => parseCommandArgs(argv, OPTIONS, null, { positionalLabel: null }),
+  operate,
+  formatArgumentError: (error) => `${error.message}\n${USAGE}`,
+  formatError: (error) => (error instanceof Error ? error.message : String(error)),
+  render: (result) => result.text,
+  outputToStderr: (result) => !result.ok,
+  exitCode: (result) => (result.ok ? 0 : 1),
+};
+
+async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
+}
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

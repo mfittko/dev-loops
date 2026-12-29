@@ -39,6 +39,7 @@ const NO_HELP = "use only the flags the script documents";
 const unknown = (flag, next = HELP, extra = {}) =>
   `${JSON.stringify({ ok: false, error: `Unknown argument: ${flag}`, recovery: `Rerun without ${flag} and any value given with it; ${next}.`, ...extra })}\n`;
 const missing = (flag) => `Missing value for ${flag}\n<help>\n`;
+const focusMissing = (flag) => `${JSON.stringify({ ok: false, error: `Missing value for ${flag}`, recovery: "run with --help for the usage" })}\n`;
 
 // The listed differences of the recorded stderr, next to the `Unknown flag` text: the shared parser and the one
 // unknown-option text.
@@ -61,6 +62,18 @@ const DIFFERENCES = {
   "scripts/efficiency/lane-tokens.mjs --start=false": "Unknown argument: --start=false\n<help>\n",
   "scripts/efficiency/lane-tokens.mjs --pr": missing("--pr"),
   "scripts/security/scan-staged-diff.mjs --no-such-option": unknown("--no-such-option", HELP, { hint: "run with --help for usage" }),
+  // The judge checker ignored a wrong option and printed its usage; it now refuses the option.
+  "scripts/loop/check-judge-decision.mjs --no-such-option": { stdout: "", stderr: unknown("--no-such-option") },
+  "scripts/loop/check-operator-focus.mjs --no-such-option": { stdout: unknown("--no-such-option") },
+  "scripts/loop/check-operator-focus.mjs --silent=false": { stdout: unknown("--silent=false") },
+  "scripts/loop/check-operator-focus.mjs --operator-focus-file": { stdout: focusMissing("--operator-focus-file") },
+  "scripts/loop/check-operator-focus.mjs --jq": { stdout: focusMissing("--jq") },
+  "scripts/loop/check-operator-focus.mjs --fields": { stdout: focusMissing("--fields") },
+  "scripts/loop/check-refusal-recovery.mjs --no-such-option": "Unknown argument: --no-such-option\n<help>\n",
+  "scripts/loop/check-retro-tooling.mjs --no-such-option": "Unknown argument: --no-such-option\n<help>\n",
+  "scripts/loop/check-retro-tooling.mjs --transcript": missing("--transcript"),
+  "scripts/loop/check-retro-tooling.mjs --jq": missing("--jq"),
+  "scripts/loop/check-retro-tooling.mjs --fields": missing("--fields"),
 };
 
 // The exit codes that differ from the record: the validators ignored a wrong option and now refuse it.
@@ -70,13 +83,14 @@ const CODES = {
   "scripts/docs/validate-rule-ownership.mjs --no-such-option": 1,
 };
 
-// `<help>` in the record stands for the help text of the command.
+// `<help>` in the record stands for the help text of the command. A difference is the stderr text, or the streams it changes.
 function converted({ code, stdout, stderr }, difference, help) {
+  const changed = typeof difference === "string" ? { stderr: difference } : difference ?? {};
   return {
     code,
-    stdout,
+    stdout: (changed.stdout ?? stdout).replaceAll("<help>", () => help),
     // A recorded "Unknown argument" that already names its recovery stays as it is.
-    stderr: (difference ?? stderr.replace(/"error":"Unknown (?:flag|argument): ((?:[^"\\]|\\.)*)"(?!,"recovery")/u, (_match, flag) =>
+    stderr: (changed.stderr ?? stderr.replace(/"error":"Unknown (?:flag|argument): ((?:[^"\\]|\\.)*)"(?!,"recovery")/u, (_match, flag) =>
       `"error":"Unknown argument: ${flag}","recovery":"Rerun without ${flag} and any value given with it; ${HELP}."`))
       .replaceAll("<help>", () => help),
   };

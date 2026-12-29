@@ -54,15 +54,15 @@
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { isDeepStrictEqual, parseArgs } from "node:util";
+import { isDeepStrictEqual } from "node:util";
 import { parse as parseYaml } from "yaml";
 import { decodeGitDiffPathToken, matchesGlob } from "@dev-loops/core/analysis/diff-analyzer";
 
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { assertPlausibleRef, requireTokenValue } from "../_cli-primitives.mts";
+import { assertPlausibleRef, parseCommandArgs } from "../_cli-primitives.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
 import { DEVLOOPS_CONFIG_PATHS, GATE_CONFIG_PATH, isConfigSource, PI_DEFAULTS_PATHS, PROPORTIONALITY_PATHS } from "../lib/gate-config-sources.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 
 const USAGE = `Usage: check-adr-tripwire.mjs --base <ref> [--head <ref>] [--pr-body-file <path>]
 
@@ -113,8 +113,6 @@ Output (stdout, JSON):
   }
 
 ${JQ_OUTPUT_USAGE}`;
-
-const parseError = buildParseError(USAGE);
 
 // ---------------------------------------------------------------------------
 // Path matchers
@@ -561,55 +559,38 @@ export async function evaluateAdrTripwire({
 // CLI
 // ---------------------------------------------------------------------------
 
+const OPTIONS = { ...COMMAND_OPTIONS, base: { type: "string" as const }, head: { type: "string" as const }, "pr-body-file": { type: "string" as const } };
+
 export function parseCheckAdrTripwireCliArgs(argv) {
-  const options = { help: false, base: undefined, head: "HEAD", prBodyFile: undefined };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      base: { type: "string" },
-      head: { type: "string" },
-      "pr-body-file": { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
-    if (token.kind !== "option") continue;
-    if (token.name === "help") { options.help = true; return options; }
-    if (token.name === "base") { options.base = requireTokenValue(token, parseError); continue; }
-    if (token.name === "head") { options.head = requireTokenValue(token, parseError); continue; }
-    if (token.name === "pr-body-file") { options.prBodyFile = requireTokenValue(token, parseError); continue; }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
-  if (!options.base) throw parseError("check-adr-tripwire requires --base <ref>");
+  const parseError = buildParseError(USAGE);
+  const options = { base: undefined, head: "HEAD", prBodyFile: undefined, help: false, ...parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null }) };
+  if (!options.help && !options.base) throw parseError("check-adr-tripwire requires --base <ref>");
   return options;
 }
 
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, repoRoot = process.cwd(), env = process.env } = {}) {
-  const options = parseCheckAdrTripwireCliArgs(argv);
-  if (options.help) { stdout.write(`${USAGE}\n`); return { ok: true, help: true }; }
-  let prBody = "";
-  if (options.prBodyFile) {
-    prBody = readFileSync(options.prBodyFile, "utf8");
-  }
-  const result = await evaluateAdrTripwire({ base: options.base, head: options.head, prBody, repoRoot, env });
+async function operate({ base, head, prBodyFile }, { env, repoRoot = process.cwd() }) {
+  const prBody = prBodyFile ? readFileSync(prBodyFile, "utf8") : "";
+  const result = await evaluateAdrTripwire({ base, head, prBody, repoRoot, env });
   const payload = { ...result, ok: result.outcome === "pass" };
   if (result.outcome !== "pass") payload.error = "adr_tripwire_block";
-  process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
   return payload;
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    // Exit 2 for ALL errors reaching this catch: buildParseError usage errors
-    // and unexpected throws alike (check-size-budget's CLI contract). A block
-    // never throws — it exits 1 from emitResult inside runCli.
-    process.stderr.write(`${formatCliError(error, { usage: USAGE })}\n`);
-    process.exitCode = 2;
-  });
+// Exit 2 for usage errors and unexpected throws alike; a block is a result and exits 1.
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: parseCheckAdrTripwireCliArgs,
+  operate,
+  argumentExit: 2,
+  errorExit: () => 2,
+  formatError: (error) => formatCliError(error, { usage: USAGE }),
+  strictPaths: false,
+};
+
+async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

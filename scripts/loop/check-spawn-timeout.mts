@@ -8,20 +8,20 @@
  * Exempt a call with `spawn-timeout:allow <reason>` on its first line.
  */
 import { execFileSync } from "node:child_process";
-import { parseArgs } from "node:util";
 
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { assertPlausibleRef, requireTokenValue } from "../_cli-primitives.mts";
+import { assertPlausibleRef, parseCommandArgs } from "../_cli-primitives.mts";
 import { decodeGitDiffPathToken } from "@dev-loops/core/analysis/diff-analyzer";
 import { DIFF_ISOLATION_FLAGS } from "../lib/git-delta.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
 
 export const ESCAPE_MARKER = "spawn-timeout:allow";
 const GIT_TIMEOUT_MS = 30_000;
 const TIMEOUT_OPTION = { runChild: /\btimeoutMs\b/u, spawnSync: /\btimeout\b/u, execFileSync: /\btimeout\b/u };
 const CALL_RE = /(?<!\w)(runChild|spawnSync|execFileSync)\(/gu;
-const ALLOW_RE = new RegExp(`${ESCAPE_MARKER}\\s+\\S`, "u");
+// A literal, because a top-level initializer of a command calls nothing.
+const ALLOW_RE = /spawn-timeout:allow\s+\S/u;
 // Whitespace at the end of a name does not change its file kind.
 const IN_SCOPE_RE = /^(scripts|packages)\/.*\.(mjs|mts|cjs|js|ts)\s*$/su;
 const TEST_FILE_RE = /(^|\/)test\/|\.test\.[^/]*$/u;
@@ -107,41 +107,29 @@ Exit codes:
 
 ${JQ_OUTPUT_USAGE}`;
 
-const parseError = buildParseError(USAGE);
+const OPTIONS = { ...COMMAND_OPTIONS, base: { type: "string" as const }, head: { type: "string" as const } };
 
 export function parseCheckSpawnTimeoutCliArgs(argv) {
-  const options = { help: false, base: undefined, head: "HEAD" };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: { help: { type: "boolean", short: "h" }, base: { type: "string" }, head: { type: "string" }, ...JQ_OUTPUT_PARSE_OPTIONS },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
-    if (token.kind !== "option") continue;
-    if (token.name === "help") { options.help = true; return options; }
-    if (token.name === "base") { options.base = requireTokenValue(token, parseError); continue; }
-    if (token.name === "head") { options.head = requireTokenValue(token, parseError); continue; }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
-  if (!options.base) throw parseError("check-spawn-timeout requires --base <ref>");
+  const parseError = buildParseError(USAGE);
+  const options = { base: undefined, head: "HEAD", help: false, ...parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null }) };
+  if (!options.help && !options.base) throw parseError("check-spawn-timeout requires --base <ref>");
   return options;
 }
 
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, repoRoot = process.cwd(), env = process.env } = {}) {
-  const options = parseCheckSpawnTimeoutCliArgs(argv);
-  if (options.help) { stdout.write(`${USAGE}\n`); return { ok: true, help: true }; }
-  const payload = await evaluateSpawnTimeout({ base: options.base, head: options.head, repoRoot, env });
-  process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
-  return payload;
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: parseCheckSpawnTimeoutCliArgs,
+  operate: ({ base, head }, { env, repoRoot = process.cwd() }) => evaluateSpawnTimeout({ base, head, repoRoot, env }),
+  argumentExit: 2,
+  errorExit: () => 2,
+  formatError: (error) => formatCliError(error, { usage: USAGE }),
+  strictPaths: false,
+};
+
+async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error, { usage: USAGE })}\n`);
-    process.exitCode = 2;
-  });
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

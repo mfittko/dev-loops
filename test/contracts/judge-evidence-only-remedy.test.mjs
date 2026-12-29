@@ -11,7 +11,7 @@ import {
   specCriterionIds,
   validateSpecAuthorityDecision,
 } from "@dev-loops/core/loop/spec-authority";
-import { main as checkMain } from "../../scripts/loop/check-judge-decision.mts";
+import { runCli as checkMain } from "../../scripts/loop/check-judge-decision.mts";
 
 const HEAD = "abc1234567890abcdef000000000000000000000";
 const SPEC = { acceptanceCriteria: ["Specs are green"], definitionOfDone: ["merged"], nonGoals: ["No rewrite"] };

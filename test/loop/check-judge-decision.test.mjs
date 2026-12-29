@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 import { SPEC_AUTHORITY_VERDICT_SCHEMA } from "../../packages/core/src/loop/spec-authority.mts";
-import { main } from "../../scripts/loop/check-judge-decision.mts";
+import { runCli as main } from "../../scripts/loop/check-judge-decision.mts";
 
 async function check(argv) {
   let out = "";

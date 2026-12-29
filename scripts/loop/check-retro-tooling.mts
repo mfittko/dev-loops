@@ -60,10 +60,10 @@
  */
 import { readFileSync } from "node:fs";
 import process from "node:process";
-import { parseArgs } from "node:util";
 import { isDirectCliRun } from "@dev-loops/core/cli/helpers";
 import { isPayloadWord, scanInlineInterpreter, stripLeadingWrappers, tokenizeShellCommand } from "@dev-loops/core/loop/bash-command-classify";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mts";
+import { parseCommandArgs } from "../_cli-primitives.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 
 const USAGE = `Usage: check-retro-tooling.mjs [--transcript <path>]... [--json]
 
@@ -258,25 +258,12 @@ function dataHeredocs(seg, alone) {
   return inner.heredocs.filter(isData);
 }
 
-function parseCliArgs(argv) {
-  let values;
-  try {
-    ({ values } = parseArgs({
-      args: argv,
-      options: {
-        transcript: { type: "string", multiple: true },
-        json: { type: "boolean" },
-        help: { type: "boolean", short: "h" },
-        ...JQ_OUTPUT_PARSE_OPTIONS,
-      },
-      strict: true,
-      allowPositionals: false,
-    }));
-  } catch (err) {
-    throw Object.assign(new Error(err instanceof Error ? err.message : String(err)), { usage: USAGE });
-  }
-  return values;
-}
+const OPTIONS = {
+  ...COMMAND_OPTIONS,
+  silent: { type: "boolean" as const, short: "s", inline: "refuse" as const },
+  transcript: { type: "string" as const, multiple: true },
+  json: { type: "boolean" as const, inline: "refuse" as const },
+};
 
 async function readStdin(stdin) {
   try {
@@ -288,46 +275,41 @@ async function readStdin(stdin) {
   }
 }
 
-export async function run(argv, { stdout, stderr, stdin = process.stdin }) {
-  const values = parseCliArgs(argv);
-  if (values.help) {
-    stdout.write(`${USAGE}\n`);
-    return 0;
-  }
-  const raw = values.transcript ? values.transcript.map((file) => readFileSync(file, "utf8")).join("\n") : await readStdin(stdin);
+async function operate({ transcript: files, json }, { stdin = process.stdin }) {
+  const raw = files ? files.map((file) => readFileSync(file, "utf8")).join("\n") : await readStdin(stdin);
   // Empty means no input at all; a session with no Bash commands extracts to nothing and is clean.
   if (raw.trim().length === 0) throw new Error("empty transcript");
   const transcript = extractBashCommands(raw);
 
   const { violations, allowedWriteOps, internalToolingOnly } = analyzeTranscript(transcript);
 
-  if (values.json) {
-    const payload = { ok: internalToolingOnly, internalToolingOnly, rawCallViolations: violations, allowedWriteOps };
-    return emitResult(payload, { jq: values.jq, silent: values.silent, fields: values.fields, stdout, stderr });
-  }
-  if (internalToolingOnly) {
-    stdout.write(`internalToolingOnly: true — no agent-level raw gh/python/node -e calls found.\n`);
-    if (allowedWriteOps.length > 0) {
-      stdout.write(`Allowed write-ops (no wrapper yet): ${allowedWriteOps.length}\n`);
-    }
-  } else {
-    stderr.write(`internalToolingOnly: false — ${violations.length} raw-call violation(s):\n`);
-    for (const v of violations) stderr.write(`  - ${v}\n`);
-  }
-  return internalToolingOnly ? 0 : 1;
+  if (json) return { ok: internalToolingOnly, internalToolingOnly, rawCallViolations: violations, allowedWriteOps };
+  const allowed = allowedWriteOps.length > 0 ? `Allowed write-ops (no wrapper yet): ${allowedWriteOps.length}\n` : "";
+  const text = internalToolingOnly
+    ? `internalToolingOnly: true — no agent-level raw gh/python/node -e calls found.\n${allowed}`
+    : `internalToolingOnly: false — ${violations.length} raw-call violation(s):\n${violations.map((v) => `  - ${v}\n`).join("")}`;
+  return { ok: internalToolingOnly, text };
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  run(process.argv.slice(2), { stdout: process.stdout, stderr: process.stderr }).then(
-    (code) => { process.exitCode = typeof code === "number" ? code : 0; },
-    (error) => {
-      // Deliberately out of formatCliError's scope (same reasoning as
-      // scripts/docs/validate-links.mjs): this tool's error output is
-      // human-readable text (message + usage body), not the JSON
-      // { ok, error, hint } envelope AC5's short-error contract targets.
-      const usage = error instanceof Error && typeof error.usage === "string" ? `\n${error.usage}` : "";
-      process.stderr.write(`${error instanceof Error ? error.message : String(error)}${usage}\n`);
-      process.exitCode = 2;
-    },
-  );
+// The error output of this command is plain text: the message, and the usage for an argument error.
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: (argv) => parseCommandArgs(argv, OPTIONS, null, { positionalLabel: null }),
+  operate,
+  argumentExit: 2,
+  formatArgumentError: (error) => `${error.message}\n${USAGE}`,
+  formatError: (error) => (error instanceof Error ? error.message : String(error)),
+  errorExit: () => 2,
+  render: (result) => result.text,
+  outputToStderr: (result) => result.text !== undefined && !result.ok,
+  exitCode: (result, _options, code) => (result.text === undefined ? code : result.ok ? 0 : 1),
+  strictPaths: false,
+};
+
+async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

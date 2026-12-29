@@ -39,7 +39,6 @@
 import { execFileSync } from "node:child_process";
 import { anchorBaseRef, isBranchName, normalizeBaseBranch } from "../lib/anchor-base-ref.mts";
 import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mts";
-import { parseArgs } from "node:util";
 
 import { analyzeDiff, classifyFile, decodeGitDiffPathToken, matchesGlob, RUNTIME_PIN_BASENAMES } from "@dev-loops/core/analysis/diff-analyzer";
 import { loadDevLoopConfig, resolveClassifyRules } from "@dev-loops/core/config";
@@ -47,11 +46,11 @@ import { loadDevLoopConfig, resolveClassifyRules } from "@dev-loops/core/config"
 import { HOOK_BUNDLE_TARGETS } from "../claude/generate-claude-assets.mts";
 import { isCommentLine } from "../lib/comment-line.mts";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { assertPlausibleRef, requireTokenValue } from "../_cli-primitives.mts";
+import { assertPlausibleRef, parseCommandArgs } from "../_cli-primitives.mts";
 import { readHeadDevloopsSource } from "../github/detect-checkpoint-evidence.mts";
 import { DIFF_ISOLATION_FLAGS } from "../lib/git-delta.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 
 const USAGE = `Usage: check-size-budget.mjs --base <ref> [--head <ref>]
 
@@ -95,8 +94,6 @@ Exit codes:
   0  outcome: pass
   1  outcome: escalate or block
   2  Argument/runtime error, or invalid --jq filter`;
-
-const parseError = buildParseError(USAGE);
 
 // Re-exported so the tier-pattern callers keep one glob definition (core owns it).
 export { matchesGlob };
@@ -479,7 +476,7 @@ function captureSizeBudgetDiff({ base, head = "HEAD", workingTree = false, repoR
  * does not hold adds no layer; an unreadable or invalid one is an error, with no
  * disk fallback.
  */
-async function loadBaseSizeConfig({ base, repoRoot }) {
+export async function loadBaseSizeConfig({ base, repoRoot }) {
   const ref = anchorBaseRef(base, { repoRoot });
   const errors = [];
   const layer = (baseName) => {
@@ -537,29 +534,14 @@ export function evaluateWorkingTreeSizeBudget({ config, base, repoRoot = process
   return computeSizeBudget({ nameStatusOutput, diffOutput, numstatOutput, sizeConfig: config?.gates?.size ?? {}, rules: resolveClassifyRules(config) });
 }
 
+const OPTIONS = { ...COMMAND_OPTIONS, base: { type: "string" as const }, head: { type: "string" as const } };
+
 export function parseCheckSizeBudgetCliArgs(argv) {
-  const options = { help: false, base: null, head: null };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      base: { type: "string" },
-      head: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
-    if (token.kind !== "option") continue;
-    if (token.name === "help") { options.help = true; return options; }
-    if (token.name === "base") { options.base = requireTokenValue(token, parseError).trim(); continue; }
-    if (token.name === "head") { options.head = requireTokenValue(token, parseError).trim(); continue; }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+  const parseError = buildParseError(USAGE);
+  const options = { base: null, head: null, help: false, ...parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null }) };
+  if (options.help) return options;
+  options.base = options.base?.trim();
+  options.head = options.head?.trim();
   if (!options.base) throw parseError("check-size-budget requires --base <ref>");
   // Same denylist rationale as normalizeBaseRef in scripts/lib/git-delta.mjs: the
   // git call runs via execFileSync's argv array (no shell), so this only
@@ -571,24 +553,20 @@ export function parseCheckSizeBudgetCliArgs(argv) {
   return options;
 }
 
-export async function runCli(argv = process.argv.slice(2), { repoRoot = process.cwd() } = {}) {
-  const options = parseCheckSizeBudgetCliArgs(argv);
-  if (options.help) {
-    process.stdout.write(`${USAGE}\n`);
-    return { ok: true, help: true };
-  }
-  const result = await evaluatePrSizeBudget({
-    base: options.base,
-    head: options.head ?? "HEAD",
-    repoRoot,
-  });
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
-  return result;
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: parseCheckSizeBudgetCliArgs,
+  operate: ({ base, head }, { repoRoot = process.cwd() }) => evaluatePrSizeBudget({ base, head: head ?? "HEAD", repoRoot }),
+  argumentExit: 2,
+  errorExit: () => 2,
+  formatError: (error) => formatCliError(error, { usage: USAGE }),
+  strictPaths: false,
+};
+
+async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error, { usage: USAGE })}\n`);
-    process.exitCode = 2;
-  });
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

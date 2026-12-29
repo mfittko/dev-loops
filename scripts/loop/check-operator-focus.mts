@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import path from "node:path";
-import { parseArgs } from "node:util";
+import { parseCommandArgs } from "../_cli-primitives.mts";
 import { isDirectCliRun } from "../_core-helpers.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 import { readOperatorFocusFile } from "./_operator-focus.mts";
 
 const USAGE = `Usage: check-operator-focus.mjs --operator-focus-file <path> [--jq <filter>] [--silent]
@@ -13,38 +13,47 @@ with the refusal. Every refusal goes to stdout. The act-list binding is checked 
 
 ${JQ_OUTPUT_USAGE}`;
 
-export async function main(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr } = {}) {
-  const args = {};
+const OPTIONS = {
+  ...COMMAND_OPTIONS,
+  help: { type: "boolean" as const, inline: "refuse" as const },
+  silent: { type: "boolean" as const, short: "s", inline: "refuse" as const },
+  "operator-focus-file": { type: "string" as const },
+};
+
+// Every refusal goes to stdout, so an argument error is a result and not a throw.
+function parse(argv) {
   try {
-    const { tokens } = parseArgs({ args: argv, options: { "operator-focus-file": { type: "string" }, help: { type: "boolean" }, ...JQ_OUTPUT_PARSE_OPTIONS }, strict: true, tokens: true });
-    for (const token of tokens) {
-      if (token.kind !== "option") continue;
-      if (token.name === "operator-focus-file") args.file = token.value;
-      else if (token.name === "help") args.help = true;
-      else matchJqOutputToken(token, args);
-    }
+    return parseCommandArgs(argv, OPTIONS, null, { positionalLabel: null });
   } catch (error) {
-    stdout.write(`${JSON.stringify({ ok: false, error: error.message, recovery: "run with --help for the usage" })}\n`);
-    process.exitCode = 1;
-    return;
+    return { refusal: { ok: false, error: error.message, recovery: error.recovery ?? "run with --help for the usage" } };
   }
-  if (args.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
-  if (!args.file) {
-    stdout.write(`${JSON.stringify({ ok: false, error: "--operator-focus-file is required", recovery: "pass --operator-focus-file <path>" })}\n`);
-    process.exitCode = 1;
-    return;
-  }
-  let result;
-  try {
-    await readOperatorFocusFile(path.resolve(args.file));
-    result = { ok: true };
-  } catch (error) {
-    result = { ok: false, error: error.message, recovery: "edit the focus file and run the check again" };
-  }
-  process.exitCode = emitResult(result, { jq: args.jq, fields: args.fields, silent: args.silent, stdout, stderr });
 }
 
-if (isDirectCliRun(import.meta.url)) await main();
+async function operate({ refusal, operatorFocusFile }) {
+  if (refusal) return { ...refusal, raw: true };
+  if (!operatorFocusFile) return { ok: false, error: "--operator-focus-file is required", recovery: "pass --operator-focus-file <path>", raw: true };
+  try {
+    await readOperatorFocusFile(path.resolve(operatorFocusFile));
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: error.message, recovery: "edit the focus file and run the check again" };
+  }
+}
+
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse,
+  operate,
+  // An argument refusal is printed as it is, without the output filters.
+  render: ({ raw, ...body }) => (raw ? `${JSON.stringify(body)}\n` : undefined),
+  exitCode: (result, _options, code) => (result.raw ? 1 : code),
+  strictPaths: false,
+};
+
+async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
+}
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };
