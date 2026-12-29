@@ -14,7 +14,7 @@ import {
   fragmentFormatErrors,
   isChangelogFragmentPath,
   unreleasedFormatErrors,
-} from "../release/assemble-changelog-fragments.mts";
+} from "./release-changelog.mts";
 
 const CHANGELOG_PATH = "CHANGELOG.md";
 

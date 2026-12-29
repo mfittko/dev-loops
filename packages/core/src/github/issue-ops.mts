@@ -31,7 +31,7 @@ interface LinkedPrCandidate {
   createdAtMs: number;
 }
 
-export { viewIssue, VIEW_ISSUE_DEFAULT_FIELDS, ISSUE_PARENT_QUERY, buildIssueParentGhArgs } from "./issue-reads.mts";
+export { open as openRepo, viewIssue, readSubIssues, VIEW_ISSUE_DEFAULT_FIELDS, ISSUE_PARENT_QUERY, buildIssueParentGhArgs } from "./issue-reads.mts";
 export { createIssue, editIssue, assertWritableBody, NO_OVERRIDE_BODY_REMEDY, updateIssueComment } from "./issue-writes.mts";
 
 /**

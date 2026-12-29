@@ -2,7 +2,7 @@
  * Raw issue reads. This module imports only the GitHub transport; callers apply dev-loops policy to the result.
  */
 import { parseRepoSlug } from "./repo-slug.mts";
-import { createGitHubClient, getIssue, listIssues } from "./ci-issue-transport.mts";
+import { createGitHubClient, getIssue, listIssues, listSubIssues } from "./ci-issue-transport.mts";
 
 export const ISSUE_PARENT_QUERY = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){parent{number repository{nameWithOwner}}}}}";
 
@@ -24,11 +24,7 @@ export function buildIssueParentGhArgs({ repo, number }: { repo: string; number:
 
 export const VIEW_ISSUE_DEFAULT_FIELDS = "number,title,body,state,author,labels,url,createdAt,updatedAt";
 
-export interface Runtime {
-  env?: Record<string, string | undefined>;
-  client?: any;
-  signal?: AbortSignal;
-}
+export type Runtime = { env?: Record<string, string | undefined>; client?: Awaited<ReturnType<typeof createGitHubClient>>; signal?: AbortSignal };
 
 export const open = async (repo: string, { env = process.env, client, signal }: Runtime) => {
   const { owner, name } = parseRepoSlug(repo);
@@ -40,6 +36,11 @@ export async function viewIssue(options: { repo: string; issue: number | string;
   const fields = (options.fields ?? VIEW_ISSUE_DEFAULT_FIELDS).split(",");
   const { client, target } = await open(options.repo, runtime);
   return { ok: true, issue: await getIssue(client, { ...target, number: Number(options.issue), fields }) };
+}
+
+export async function readSubIssues(options: { repo: string; issue: number }, runtime: Runtime = {}) {
+  const { client, target } = await open(options.repo, runtime);
+  return listSubIssues(client, { ...target, issue: Number(options.issue) });
 }
 
 /** The issues with `number,title,state,labels`. As many entries as the limit can mean a cut list. */

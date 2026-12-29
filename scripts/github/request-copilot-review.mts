@@ -20,7 +20,7 @@ import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { buildSnapshotFromPrFacts, interpretLoopState } from "@dev-loops/core/loop/copilot-loop-state";
 import { loadDevLoopConfigStrict, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveRefinement } from "@dev-loops/core/config";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
-import { fetchCopilotRequested, resolveCopilotReviewRequestStatus } from "../loop/_copilot-review-request-status.mts";
+import { fetchCopilotRequested, readCopilotReviewObservable, resolveCopilotReviewRequestStatus } from "../loop/_copilot-review-request-status.mts";
 import { REQUEST_NOT_OBSERVABLE_THRESHOLD, recordUnobservableRequest } from "../loop/_unobservable-review-request-record.mts";
 import { getLastCopilotReviewHeadSha, resolveCarriedConvergence, resolvePostConvergenceReviewSuppressed } from "../loop/_copilot-convergence-carry.mts";
 import { resolveCurrentHeadBodyFeedback } from "./_copilot-body-disposition.mts";
@@ -265,82 +265,10 @@ async function checkReviewObservablyInProgress(options, runtime, before) {
   return isReviewNowObservablyInProgress(before, after);
 }
 
-// GraphQL verification surface: the two REST reads above go blind
-// once a request transitions into an in-progress review (GET
-// requested_reviewers empties out; `gh pr view --json reviews` never returns
-// another actor's PENDING review). GraphQL's reviewRequests/review nodes (any
-// state, incl. PENDING) DO observe both. VERIFICATION only, never a mutation
-// path. Fail-soft: any gh/parse error here means "not observed", never a
-// throw, since this signal only ever ADDS a success path.
-const COPILOT_REVIEW_GRAPHQL_QUERY = [
-  "query($owner: String!, $name: String!, $pr: Int!) {",
-  "  repository(owner: $owner, name: $name) {",
-  "    pullRequest(number: $pr) {",
-  "      reviewRequests(first: 20) {",
-  "        nodes {",
-  "          requestedReviewer {",
-  "            __typename",
-  "            ... on Bot { login }",
-  "            ... on User { login }",
-  "          }",
-  "        }",
-  "      }",
-  "      reviews(last: 20) {",
-  "        nodes {",
-  "          state",
-  "          author { login }",
-  "          commit { oid }",
-  "        }",
-  "      }",
-  "    }",
-  "  }",
-  "}",
-].join("\n");
-export async function isCopilotReviewObservableViaGraphql(
-  { repo, pr, headSha = null },
-  { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {},
-) {
-  try {
-    const { owner, name } = parseRepoSlug(repo);
-    const result = await runChild(
-      ghCommand,
-      [
-        "api",
-        "graphql",
-        "--field",
-        `owner=${owner}`,
-        "--field",
-        `name=${name}`,
-        "--field",
-        `pr=${pr}`,
-        "--field",
-        `query=${COPILOT_REVIEW_GRAPHQL_QUERY}`,
-      ],
-      env,
-    );
-    if (result.code !== 0) return false;
-    const payload = JSON.parse(result.stdout);
-    const pullRequest = payload?.data?.repository?.pullRequest;
-    const requestNodes = Array.isArray(pullRequest?.reviewRequests?.nodes) ? pullRequest.reviewRequests.nodes : [];
-    if (requestNodes.some((node) => isSanctionedCopilotReviewerLogin(node?.requestedReviewer?.login))) {
-      return true;
-    }
-    const reviewNodes = Array.isArray(pullRequest?.reviews?.nodes) ? pullRequest.reviews.nodes : [];
-    return reviewNodes.some((node) => {
-      if (!isSanctionedCopilotReviewerLogin(node?.author?.login)) return false;
-      // Only current-head reviews count — a stale review on an old head must
-      // not be misread as "the current request/round is already covered"
-      // (mirrors the REST hasPendingReviewOnCurrentHead head-scoping above).
-      // Fail CLOSED when the head SHA itself is unverifiable (null): an
-      // unverifiable head must never satisfy this check on its own — the
-      // independent reviewRequests branch above still covers an active
-      // Copilot review request regardless of head SHA availability.
-      if (headSha === null) return false;
-      return node?.commit?.oid === headSha;
-    });
-  } catch {
-    return false;
-  }
+// Fail-soft boolean form for the request verification, where this signal only ever ADDS a success path.
+// merge-pr imports it from here until the merge command reads the three answers itself.
+export async function isCopilotReviewObservableViaGraphql(target, runtime) {
+  return (await readCopilotReviewObservable(target, runtime)).answer === "yes";
 }
 
 async function fetchCopilotReviewState(options, runtime) {
