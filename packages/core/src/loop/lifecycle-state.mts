@@ -45,7 +45,8 @@ export const LIFECYCLE_STATE = Object.freeze({
 });
 
 const LIFECYCLE_STATE_VALUES = Object.freeze(Object.values(LIFECYCLE_STATE));
-const LIFECYCLE_STATE_SET = new Set(LIFECYCLE_STATE_VALUES);
+const LIFECYCLE_STATE_SET: Set<string> = new Set(LIFECYCLE_STATE_VALUES);
+type LifecycleState = (typeof LIFECYCLE_STATE)[keyof typeof LIFECYCLE_STATE];
 
 /**
  * Legal transitions between lifecycle phases.
@@ -97,7 +98,7 @@ export const LIFECYCLE_NONTERMINAL_STATES = Object.freeze([
   LIFECYCLE_STATE.PRE_APPROVAL_GATE,
 ]);
 
-const LIFECYCLE_TERMINAL_SET = new Set(LIFECYCLE_TERMINAL_STATES);
+const LIFECYCLE_TERMINAL_SET: Set<string> = new Set(LIFECYCLE_TERMINAL_STATES);
 
 /** High-level graph metadata for visualization and inspection. */
 export const LIFECYCLE_GRAPH = Object.freeze({
@@ -135,10 +136,11 @@ export const LIFECYCLE_NEXT_ACTIONS = Object.freeze({
  * Map an explicit lifecycle phase string to its canonical state value.
  * Returns the canonical state if recognized, otherwise null.
  */
-function normalizeLifecycleState(value) {
+function normalizeLifecycleState(value: unknown): LifecycleState | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim().toLowerCase();
-  return LIFECYCLE_STATE_SET.has(trimmed) ? trimmed : null;
+  // `has` is the check for the cast.
+  return LIFECYCLE_STATE_SET.has(trimmed) ? trimmed as LifecycleState : null;
 }
 
 /**
@@ -185,7 +187,16 @@ function normalizeLifecycleState(value) {
  * 6. Linked PR (draft or ready) → implementation
  * 7. No linked PR → issue_intake
  */
-export function resolveLifecycleState(input = {}) {
+export function resolveLifecycleState(input: {
+  phase?: string | null;
+  hasLinkedPr?: boolean;
+  hasUnresolvedThreads?: boolean;
+  preApprovalGatePassed?: boolean;
+  mergeAuthorized?: boolean;
+  humanMergeOnly?: boolean;
+  isMerged?: boolean;
+  sizeBudgetHumanApprovalRequired?: boolean;
+} = {}) {
   const {
     phase = null,
     hasLinkedPr = false,
@@ -254,7 +265,7 @@ export function resolveLifecycleState(input = {}) {
   return buildResult(LIFECYCLE_STATE.ISSUE_INTAKE);
 }
 
-function buildResult(state) {
+function buildResult(state: LifecycleState) {
   const transitions = LIFECYCLE_TRANSITIONS[state] ?? [];
   return {
     state,
@@ -272,25 +283,27 @@ function buildResult(state) {
  * Return the allowed next phases for a given lifecycle state.
  * Unknown states return an empty array.
  */
-export function getAllowedTransitions(state) {
+export function getAllowedTransitions(state: string): string[] {
   if (!LIFECYCLE_STATE_SET.has(state)) return [];
-  return [...(LIFECYCLE_TRANSITIONS[state] ?? [])];
+  // `has` above is the check for the cast.
+  return [...(LIFECYCLE_TRANSITIONS[state as LifecycleState] ?? [])];
 }
 
 /**
  * Check whether a transition from one phase to another is legal.
  */
-export function isTransitionAllowed(fromState, toState) {
+export function isTransitionAllowed(fromState: string, toState: string): boolean {
   if (!LIFECYCLE_STATE_SET.has(fromState) || !LIFECYCLE_STATE_SET.has(toState)) {
     return false;
   }
-  return LIFECYCLE_TRANSITIONS[fromState].includes(toState);
+  // `has` above is the check for the cast.
+  return (LIFECYCLE_TRANSITIONS[fromState as LifecycleState] as readonly string[]).includes(toState);
 }
 
 /**
  * Check whether a value is a recognized lifecycle state.
  */
-export function isKnownLifecycleState(value) {
+export function isKnownLifecycleState(value: string): boolean {
   return LIFECYCLE_STATE_SET.has(value);
 }
 
@@ -304,7 +317,7 @@ export function isKnownLifecycleState(value) {
  * Returns the lifecycle phase that typically contains the given inner state,
  * or null if the inner state maps to no lifecycle phase.
  */
-export function lifecyclePhaseForCopilotState(copilotState) {
+export function lifecyclePhaseForCopilotState(copilotState: string): string | null {
   return copilotStateRow(copilotState)?.lifecyclePhase ?? null;
 }
 
@@ -330,6 +343,6 @@ export const LIFECYCLE_PHASE_UNKNOWN = "unknown";
  * @param {{hasCheckpoint?: boolean, hasSteeringEvidence?: boolean}} [facts]
  * @returns {boolean}
  */
-export function hasDevLoopEvidence({ hasCheckpoint = false, hasSteeringEvidence = false } = {}) {
+export function hasDevLoopEvidence({ hasCheckpoint = false, hasSteeringEvidence = false }: { hasCheckpoint?: boolean; hasSteeringEvidence?: boolean } = {}): boolean {
   return hasCheckpoint === true || hasSteeringEvidence === true;
 }

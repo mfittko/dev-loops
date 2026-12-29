@@ -59,7 +59,7 @@ export async function scanPrePrStaleSurface({ cwd, base, bodyFile, issue, staleS
   const baseline = git(cwd, ["merge-base", base, head]);
   if (baseline === head) throw new Error(`empty scan range: merge-base of ${base} and HEAD is HEAD, nothing to scan (PRE-PR-STALE-SURFACE-SWEEP fails closed)`);
   const found = staleSurface(cwd, baseline, head);
-  const staleSurfaceHits = [...found.hits];
+  const staleSurfaceHits: { kind: string; needle: string; file: string; line: number; site: string }[] = [...found.hits];
   if (bodyFile) {
     const issueBody = await readIssueBody({ cwd, issue });
     staleSurfaceHits.push(...diffPrBodyAgainstIssue({ prBody: readFileSync(bodyFile, "utf8"), issueBody }));

@@ -32,7 +32,7 @@ export { LOOP_DERIVED_CI_CHECK_NAME as GATE_EVIDENCE_STATUS_CONTEXT } from "./co
  * @param {string} [targetUrl]
  * @returns {string|null}
  */
-export function parseRunIdFromTargetUrl(targetUrl) {
+export function parseRunIdFromTargetUrl(targetUrl?: unknown): string | null {
   if (typeof targetUrl !== "string") return null;
   const match = targetUrl.match(/\/actions\/runs\/(\d+)(?:[/?#]|$)/);
   return match ? match[1] : null;
@@ -52,7 +52,7 @@ export function parseRunIdFromTargetUrl(targetUrl) {
  *   status (from `parseRunIdFromTargetUrl`), or null when unknown.
  * @returns {{ action: "refire"|"none", runId?: string, reason: string }}
  */
-export function resolveGateEvidenceStatusReconcile({ evidenceSatisfied, statusState, runId } = {}) {
+export function resolveGateEvidenceStatusReconcile({ evidenceSatisfied, statusState, runId }: { evidenceSatisfied?: boolean; statusState?: string; runId?: string | null } = {}): { action: "refire" | "none"; runId?: string; reason: string } {
   // Fail-closed: never re-fire when the verdict evidence is genuinely not
   // satisfied. This preserves the "verdict genuinely missing" case — the head
   // keeps failing closed exactly as before (issue #1935 AC #3).

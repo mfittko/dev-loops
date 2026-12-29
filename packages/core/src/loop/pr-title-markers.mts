@@ -63,7 +63,7 @@
  * marker word (`draft://`, `draft:latest`, `wip:branch`) is read as an
  * unrelated identifier, not a status claim.
  */
-function statusPatterns(word) {
+function statusPatterns(word: string) {
   return [
     new RegExp(`(?:^|\\s)\\[\\s*${word}\\s*\\]`, "i"),
     new RegExp(`(?:^|\\s)\\(\\s*${word}\\s*\\)`, "i"),
@@ -72,8 +72,8 @@ function statusPatterns(word) {
   ];
 }
 
-function matcher(label, patterns) {
-  return { label, patterns, test: (title) => patterns.some((re) => re.test(title)) };
+function matcher(label: string, patterns: RegExp[]) {
+  return { label, patterns, test: (title: string) => patterns.some((re) => re.test(title)) };
 }
 
 /**
@@ -107,7 +107,7 @@ const MARKER_MATCHERS = [
  * @returns {string[]} Canonical labels of matched markers, e.g. ["WIP"] or
  *   ["DO NOT MERGE", "🚧"]. Empty when no markers are present.
  */
-export function findBlockingTitleMarkers(title) {
+export function findBlockingTitleMarkers(title: unknown): string[] {
   if (typeof title !== "string" || title.length === 0) {
     return [];
   }
@@ -128,7 +128,7 @@ export function findBlockingTitleMarkers(title) {
  * @param {unknown} title - The PR title.
  * @returns {string} The title without markers, whitespace-collapsed and trimmed.
  */
-export function stripBlockingTitleMarkers(title) {
+export function stripBlockingTitleMarkers(title: unknown): string {
   if (typeof title !== "string") {
     return "";
   }

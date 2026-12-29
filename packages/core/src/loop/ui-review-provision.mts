@@ -26,6 +26,63 @@
 import path from "node:path";
 import { MUST_FIX } from "./ui-review-drive.mts";
 
+type ClearablePromise<T> = Promise<T> & { clear?: () => void };
+
+/** The fields that this module reads from a resolved run recipe. */
+interface RunRecipe {
+  cwd?: string;
+  migrate?: unknown;
+  readyUrl: string;
+  readyTimeoutMs: number;
+  readyIntervalMs: number;
+}
+
+interface BootResult {
+  pid: number | null;
+  detail: string;
+  logFile?: string;
+  exited?: () => { code: number | null; signal: string | null } | null;
+  logTail?: () => string;
+  onExit?: Promise<unknown>;
+}
+
+interface MigrateArgs {
+  worktreePath: string;
+  recipe: RunRecipe;
+  runCwd: string;
+}
+
+interface Finding {
+  kind: string;
+  severity: string;
+  message: string;
+  recovery?: string;
+  requiresAck?: boolean;
+  destructive?: string[];
+  exitCode?: number | null;
+  exitSignal?: string | null;
+  logFile?: string | null;
+  logTail?: string;
+}
+
+interface ProvisionSeams {
+  ensureWorktree: (a: { repoRoot: string; pr?: number | null; branch?: string | null }) => Promise<{ path: string; created: boolean; reused: boolean }>;
+  assertNotPrimary: (a: { worktreePath: string; repoRoot: string }) => { ok: boolean; message?: string; mainWorktreePath?: string | null };
+  pinPrHead?: (a: { worktreePath: string; repoRoot: string; pr?: number | null }) => Promise<{ ok: boolean; sha?: string | null; detail?: string }>;
+  detectDepDelta: (a: { repoRoot: string; worktreePath: string }) => Promise<{ changed: boolean; detail: string }>;
+  installDeps: (a: { worktreePath: string }) => Promise<{ ok: boolean; detail: string }>;
+  resolveRunRecipe: (worktreePath: string) => Promise<RunRecipe | null>;
+  refuseRecipe?: (recipe: RunRecipe) => { stopReason: string; kind: string; message: string; recovery: string } | null;
+  inspectMigrations: (a: MigrateArgs) => Promise<{ pending: string[]; destructive: string[]; detail: string }>;
+  applyMigrations: (a: MigrateArgs) => Promise<{ ok: boolean; applied: number; detail: string }>;
+  bootApp: (a: MigrateArgs & { pr?: number | null }) => Promise<BootResult>;
+  probe: (url: string) => Promise<boolean>;
+  probeTimeout?: (ms: number) => ClearablePromise<unknown>;
+  delay?: (ms: number) => ClearablePromise<unknown>;
+  now?: () => number;
+  log?: (msg: string) => void;
+}
+
 /**
  * Run the provision+boot sequence.
  *
@@ -65,7 +122,7 @@ import { MUST_FIX } from "./ui-review-drive.mts";
  * @returns {Promise<object>} A result envelope (see fields assembled below).
  */
 export async function provisionAndBoot(
-  { repoRoot, pr, branch, ackDestructiveMigration = false },
+  { repoRoot, pr, branch, ackDestructiveMigration = false }: { repoRoot: string; pr?: number | null; branch?: string | null; ackDestructiveMigration?: boolean },
   {
     ensureWorktree,
     assertNotPrimary,
@@ -78,40 +135,41 @@ export async function provisionAndBoot(
     applyMigrations,
     bootApp,
     probe,
-    probeTimeout = (ms) => {
-      let t;
-      const p = /** @type {Promise<false> & {clear?:()=>void}} */ (
-        new Promise((resolve) => {
-          t = setTimeout(() => resolve(false), ms);
-        })
-      );
+    probeTimeout = (ms: number) => {
+      let t: ReturnType<typeof setTimeout>;
+      const p = (new Promise<false>((resolve) => {
+        t = setTimeout(() => resolve(false), ms);
+        // `clear` is assigned below.
+      })) as ClearablePromise<false>;
       // Self-clearing: the poll calls clear() after the race resolves, so a
       // still-pending timer is cancelled outright (never left to fire, never
       // holds the process open) — bounding any injected probe seam.
       p.clear = () => clearTimeout(t);
       return p;
     },
-    delay = (ms) => {
-      let t;
-      const p = /** @type {Promise<void> & {clear?:()=>void}} */ (new Promise((r) => { t = setTimeout(r, ms); }));
+    delay = (ms: number) => {
+      let t: ReturnType<typeof setTimeout>;
+      // `clear` is assigned on the next line.
+      const p = (new Promise<void>((r) => { t = setTimeout(r, ms); })) as ClearablePromise<void>;
       p.clear = () => clearTimeout(t);
       return p;
     },
     now = () => Date.now(),
     log = () => {},
-  } = {},
+  // The default only keeps the destructure safe; a caller passes the required seams.
+  }: ProvisionSeams = {} as ProvisionSeams,
 ) {
-  const logs = [];
-  const findings = [];
-  const record = (msg) => {
+  const logs: string[] = [];
+  const findings: Finding[] = [];
+  const record = (msg: string) => {
     logs.push(msg);
     log(msg);
   };
-  let headSha = null;
+  let headSha: string | null = null;
   const targetKind = pr ? "PR" : "branch";
   const targetLabel = pr ? `PR #${pr}` : `branch ${branch}`;
   const base = () => ({ pr: pr ?? null, branch: branch ?? null, headSha, findings, logs });
-  const stop = (stopReason, finding, extra = {}) => {
+  const stop = (stopReason: string, finding: Finding | null, extra: object = {}) => {
     if (finding) findings.push(finding);
     record(`STOP: ${stopReason}`);
     return { ok: false, stopped: true, stopReason, ...base(), ...extra };
@@ -252,7 +310,7 @@ export async function provisionAndBoot(
 
   // 5. Dev-DB migrations. A destructive/blocked migration fails closed to a
   //    finding requiring explicit ack; nothing is applied until acknowledged.
-  let migrations = { pending: 0, applied: 0, destructive: [], detail: "no migrate recipe" };
+  let migrations: { pending: number; applied: number; destructive: string[]; detail: string } = { pending: 0, applied: 0, destructive: [], detail: "no migrate recipe" };
   if (recipe.migrate) {
     const mig = await inspectMigrations({ worktreePath, recipe, runCwd });
     record(`migration status: ${mig.pending.length} pending, ${mig.destructive.length} destructive (${mig.detail})`);
@@ -346,7 +404,7 @@ export async function provisionAndBoot(
   // A late exit (after the last probe, before the deadline break) is still an exit.
   if (!ready && !exitInfo) exitInfo = boot.exited?.() ?? null;
 
-  const bootResult = { pid: boot.pid ?? null, ready, attempts, readyUrl: recipe.readyUrl, timeoutMs, intervalMs };
+  const bootResult: Record<string, unknown> = { pid: boot.pid ?? null, ready, attempts, readyUrl: recipe.readyUrl, timeoutMs, intervalMs };
   if (boot.logFile) bootResult.logFile = boot.logFile;
   if (!ready && exitInfo) {
     const code = exitInfo.code ?? null;

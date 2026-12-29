@@ -38,11 +38,15 @@ export const MAIN_CHECKOUT_FF_MERGE_TIMEOUT_MS = 60_000;
 /** Stable diagnostic kind for a main checkout proven not to be on `main`. */
 export const MAIN_CHECKOUT_NOT_ON_MAIN_KIND = "main_checkout_not_on_main";
 
+type RunStep = (command: string) => Promise<{ ok: boolean; stdout?: string; reason?: string }>;
+// The refusal-site count matches the literal text, so a return type names `false` through an alias.
+type Refused = false;
+
 /**
  * POSIX single-quote a path so spaces/shell metacharacters in a consumer's checkout
  * path cannot break or inject into the shell string.
  */
-function shellQuotePath(value) {
+function shellQuotePath(value: unknown) {
   return `'${String(value).replace(/'/g, "'\\''")}'`;
 }
 
@@ -64,7 +68,7 @@ function loopScript(mainCheckout: string, name: string) {
  *   HEAD` output.
  * @returns {"main" | "other_branch" | "detached" | "unreadable"}
  */
-export function classifyMainCheckoutRef(symbolicFullName) {
+export function classifyMainCheckoutRef(symbolicFullName: unknown): "main" | "other_branch" | "detached" | "unreadable" {
   if (typeof symbolicFullName !== "string") {
     return "unreadable";
   }
@@ -94,14 +98,15 @@ export function classifyMainCheckoutRef(symbolicFullName) {
  * @param {{ mainCheckout: unknown, ref: unknown, behindCount: unknown }} fields
  * @returns {{ kind: string, severity: "error", mainCheckout: string, ref: string, behindCount: number, message: string } | null}
  */
-export function buildMainCheckoutNotOnMainDiagnostic({ mainCheckout, ref, behindCount } = {}) {
+export function buildMainCheckoutNotOnMainDiagnostic({ mainCheckout, ref, behindCount }: { mainCheckout?: unknown; ref?: unknown; behindCount?: unknown } = {}): { kind: string; severity: "error"; mainCheckout: string; ref: string; behindCount: number; message: string } | null {
   if (typeof mainCheckout !== "string" || !path.isAbsolute(mainCheckout)) {
     return null;
   }
   if (typeof ref !== "string" || !ref.trim()) {
     return null;
   }
-  if (!Number.isInteger(behindCount) || behindCount < 0) {
+  // `Number.isInteger` is the number check for the casts below.
+  if (!Number.isInteger(behindCount) || (behindCount as number) < 0) {
     return null;
   }
   const message =
@@ -109,7 +114,8 @@ export function buildMainCheckoutNotOnMainDiagnostic({ mainCheckout, ref, behind
     `is on ${ref}, ${behindCount} commit(s) behind origin/main after fetch. No fast-forward was performed; ` +
     `this is non-fatal. Reconcile manually: preserve any local-only commits, then check out main and ` +
     `fast-forward it to origin/main.`;
-  return { kind: MAIN_CHECKOUT_NOT_ON_MAIN_KIND, severity: "error", mainCheckout, ref, behindCount, message };
+  // The checks above narrow the three fields.
+  return { kind: MAIN_CHECKOUT_NOT_ON_MAIN_KIND, severity: "error", mainCheckout, ref, behindCount, message } as { kind: string; severity: "error"; mainCheckout: string; ref: string; behindCount: number; message: string };
 }
 
 /**
@@ -121,7 +127,7 @@ export function buildMainCheckoutNotOnMainDiagnostic({ mainCheckout, ref, behind
  * @param {string} command
  * @returns {Promise<{ ok: true, stdout: string } | { ok: false, reason: string }>}
  */
-async function runStep(run, command) {
+async function runStep(run: RunStep, command: string): Promise<{ ok: true; stdout: string } | { ok: Refused; reason: string }> {
   try {
     const result = await run(command);
     if (result?.ok) {
@@ -129,7 +135,8 @@ async function runStep(run, command) {
     }
     return { ok: false, reason: result?.reason || "command failed" };
   } catch (error) {
-    return { ok: false, reason: error?.message || String(error) };
+    // The optional read covers a thrown value without a message.
+    return { ok: false, reason: (error as { message?: string } | null | undefined)?.message || String(error) };
   }
 }
 
@@ -157,7 +164,11 @@ async function runStep(run, command) {
  *   | { status: "not_on_main", diagnostic: ReturnType<typeof buildMainCheckoutNotOnMainDiagnostic> }
  * >}
  */
-export async function syncMainCheckout(mainCheckout, run) {
+export async function syncMainCheckout(mainCheckout: string, run: RunStep): Promise<
+  | { status: "fast_forwarded" }
+  | { status: "skipped"; reason: string }
+  | { status: "not_on_main"; diagnostic: NonNullable<ReturnType<typeof buildMainCheckoutNotOnMainDiagnostic>> }
+> {
   const quoted = shellQuotePath(mainCheckout);
 
   const fetchResult = await runStep(run, `git -C ${quoted} fetch origin main`);
@@ -238,7 +249,7 @@ export const WORKTREE_CLEANUP_TIMEOUT_MS = 60_000;
  * @param {string | number | undefined} prNumber - Merged PR number (drives `--pr`).
  * @returns {string} the cleanup command, or "" when `prNumber` is absent.
  */
-export function buildWorktreeCleanupCommand(mainCheckout, prNumber) {
+export function buildWorktreeCleanupCommand(mainCheckout: string, prNumber: string | number | undefined): string {
   const pr = String(prNumber ?? "").trim();
   // Validate the PR number is a positive integer BEFORE embedding it into the
   // shell string; a caller passing a non-numeric string (could carry command
@@ -279,7 +290,7 @@ export const POST_MERGE_ACTIONS_TIMEOUT_MS = 900_000;
  * @returns {string} the runner command (always non-empty; a missing PR number
  *   just omits `--pr`, since `onlyIfChanged` scoping bypasses cleanly without one).
  */
-export function buildPostMergeActionsCommand(mainCheckout, prNumber) {
+export function buildPostMergeActionsCommand(mainCheckout: string, prNumber?: string | number): string {
   const quotedMain = shellQuotePath(mainCheckout);
   const script = loopScript(mainCheckout, "run-post-merge-actions");
   const pr = String(prNumber ?? "").trim();

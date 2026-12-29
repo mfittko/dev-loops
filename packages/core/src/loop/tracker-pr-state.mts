@@ -123,7 +123,7 @@ export const REVERSE_SYNC_ACTION = Object.freeze({
   [TRACKER_PR_STATE.BLOCKED_NEEDS_USER_DECISION]: "none",
 });
 
-function hasCleanVisibleCurrentHeadDraftGate(snapshot) {
+function hasCleanVisibleCurrentHeadDraftGate(snapshot: ReturnType<typeof normalizeTrackerPrSnapshot>) {
   return snapshot.prHeadSha !== null
     && snapshot.draftGateCommentVisible
     && snapshot.draftGateCommentVerdict === "clean"
@@ -131,7 +131,7 @@ function hasCleanVisibleCurrentHeadDraftGate(snapshot) {
 }
 
 
-function normalizeBooleanLike(value) {
+function normalizeBooleanLike(value: unknown) {
   return value === true || value === 1 || (typeof value === "string" && ["true", "1"].includes(value.trim().toLowerCase()));
 }
 
@@ -175,7 +175,7 @@ const NEXT_ACTIONS = Object.freeze({
  * @param {object} raw - raw snapshot input
  * @returns {object} normalized snapshot
  */
-export function normalizeTrackerPrSnapshot(raw) {
+export function normalizeTrackerPrSnapshot(raw: any) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     throw new Error("Snapshot must be a non-null object");
   }
@@ -223,7 +223,7 @@ export function normalizeTrackerPrSnapshot(raw) {
  * @param {object} snapshot - raw or normalized snapshot
  * @returns {{ state: string, allowedTransitions: string[], nextAction: string, reverseSyncAction: string }}
  */
-export function interpretTrackerPrState(snapshot) {
+export function interpretTrackerPrState(snapshot: unknown) {
   const s = normalizeTrackerPrSnapshot(snapshot);
 
   const contradictorySnapshot =

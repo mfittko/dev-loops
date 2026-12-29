@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { buildLightTrackComment, buildLightTrackQuestion, extractYesLightTrack, writeApprovalRecord } from "@dev-loops/core/github/ask-merge-approval";
+import { buildLightTrackComment, buildLightTrackQuestion, extractYesAnswer, writeApprovalRecord } from "@dev-loops/core/github/ask-merge-approval";
 import { lightTrackTargets, readLightTrack } from "../../scripts/github/_gate-light-track-grant.mts";
 import { NO_APPROVAL_KEY_ENV } from "../_helpers.mjs";
 
@@ -53,7 +53,7 @@ const OPTIONS = [{ label: "Yes", description: "Approve the light track" }, { lab
 function grant(env, { repo = REPO, targetType = "issue", pr = 42 } = {}) {
   const text = buildLightTrackQuestion({ repo, targetType, pr });
   const q = { question: text, header: "Light track", options: OPTIONS, multiSelect: false };
-  const approval = extractYesLightTrack({ tool_input: { questions: [q] }, tool_response: { questions: [q], answers: { [text]: "Yes" } } });
+  const approval = extractYesAnswer({ tool_input: { questions: [q] }, tool_response: { questions: [q], answers: { [text]: "Yes" } } }, "lightTrack");
   return writeApprovalRecord({ approval, session: "s1" }, env);
 }
 // A runChild stub: answers the PR view with `facts`, and each issue comment read with `comments[number]` (an Error value fails that read).

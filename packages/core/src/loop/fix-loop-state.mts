@@ -60,7 +60,7 @@ const REPORT_STATUSES = new Set(["none", "complete", "stale", "superseded"]);
  * @param {object} raw
  * @returns {object}
  */
-export function normalizeFixLoopSnapshot(raw) {
+export function normalizeFixLoopSnapshot(raw: any) {
   if (!raw || typeof raw !== "object") {
     throw new Error("Snapshot must be a non-null object");
   }
@@ -88,7 +88,7 @@ export function normalizeFixLoopSnapshot(raw) {
  * @param {object} snapshot
  * @returns {{state: string, allowedTransitions: string[], nextAction: string, reason: string|null}}
  */
-export function interpretFixLoopState(snapshot) {
+export function interpretFixLoopState(snapshot: unknown) {
   const s = normalizeFixLoopSnapshot(snapshot);
   let state;
   let reason = null;

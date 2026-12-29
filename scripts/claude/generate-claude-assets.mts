@@ -128,9 +128,10 @@ const HOOK_BUNDLE = [
   {
     source: "packages/core/src/loop/bash-gate-decisions.mjs",
     target: ".claude/hooks/_bash-gate-decisions.mjs",
-    rewrites: [["\"./bash-command-classify.mjs\"", "\"./_bash-command-classify.mjs\""]],
+    rewrites: [["\"./bash-command-classify.mjs\"", "\"./_bash-command-classify.mjs\""], ["\"./work-order-digest.mjs\"", "\"./_work-order-digest.mjs\""]],
   },
-  { source: "packages/core/src/loop/run-context.mjs", target: ".claude/hooks/_run-context.mjs", rewrites: [] },
+  { source: "packages/core/src/loop/run-context.mjs", target: ".claude/hooks/_run-context.mjs", rewrites: [["\"./harness-detect.mjs\"", "\"./_harness-detect.mjs\""]] },
+  { source: "packages/core/src/loop/harness-detect.mjs", target: ".claude/hooks/_harness-detect.mjs", rewrites: [] },
   {
     source: "packages/core/src/claude/hook-decisions.mjs",
     target: ".claude/hooks/_hook-decisions.mjs",
@@ -148,7 +149,23 @@ const HOOK_BUNDLE = [
   // One retirement predicate for the pull and the fixer hooks (ADR 0107).
   { source: "packages/core/src/loop/gate-round-retirement.mjs", target: ".claude/hooks/_gate-round-retirement.mjs", rewrites: [] },
   // Ask-dialog merge approval record and its path guard (ADR 0315).
-  { source: "packages/core/src/github/ask-merge-approval.mjs", target: ".claude/hooks/_ask-merge-approval.mjs", rewrites: [['"../loop/bash-command-classify.mjs"', '"./_bash-command-classify.mjs"']] },
+  {
+    source: "packages/core/src/github/ask-merge-approval.mjs",
+    target: ".claude/hooks/_ask-merge-approval.mjs",
+    rewrites: [
+      ['"./ask-question-texts.mjs"', '"./_ask-question-texts.mjs"'],
+      ['"./merge-owner-grant.mjs"', '"./_merge-owner-grant.mjs"'],
+    ],
+  },
+  { source: "packages/core/src/github/ask-question-texts.mjs", target: ".claude/hooks/_ask-question-texts.mjs", rewrites: [] },
+  {
+    source: "packages/core/src/github/merge-owner-grant.mjs",
+    target: ".claude/hooks/_merge-owner-grant.mjs",
+    rewrites: [
+      ['"../loop/bash-command-classify.mjs"', '"./_bash-command-classify.mjs"'],
+      ['"./ask-merge-approval.mjs"', '"./_ask-merge-approval.mjs"'],
+    ],
+  },
 ];
 
 /** Generated hook-mirror paths; the size budget counts their `packages/core` sources instead. */

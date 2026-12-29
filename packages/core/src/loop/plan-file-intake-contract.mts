@@ -37,7 +37,7 @@ export const PLAN_FILE_REFINEMENT_SECTIONS = Object.freeze(["Acceptance criteria
  * @param {boolean} facts.hasDefinitionOfDone  whether a non-empty Definition of done section is present
  * @returns {{ state: string }} one of PLAN_FILE_INTAKE_STATE values
  */
-export function evaluatePlanFileIntakeState({ baseSectionsValid, hasAcceptanceCriteria, hasDefinitionOfDone } = {}) {
+export function evaluatePlanFileIntakeState({ baseSectionsValid, hasAcceptanceCriteria, hasDefinitionOfDone }: { baseSectionsValid?: boolean; hasAcceptanceCriteria?: boolean; hasDefinitionOfDone?: boolean } = {}) {
   // A plan that fails the base contract should already have been rejected by the
   // caller; treating it as intake input here is ambiguous, so fail closed.
   if (baseSectionsValid !== true) {

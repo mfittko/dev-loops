@@ -6,7 +6,9 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "bun:test";
 
+import { renderCliText } from "../src/loop/cli-command.mts";
 import { STATE } from "../src/loop/copilot-loop-state.mts";
+import { CLAUDE_HARNESS_MARKER } from "../src/loop/run-context.mjs";
 import { applyFormalRequestGuard, applyStaleBase, evaluatePrGateCoordination } from "../src/loop/pr-gate-coordination.mts";
 
 const INPUTS = 120_000;
@@ -137,8 +139,34 @@ function* inputs() {
   }
 }
 
+// Each remedy kind, found by the first line of its summary. The last entry is the refusal that has a recovery and no agentRemedy.
+const REMEDY_KINDS = {
+  closeDraftThreads: "Repost the clean draft_gate",
+  closePreApprovalThreads: "Repost the clean pre_approval_gate",
+  fixCi: "Read the red head's checks",
+  waitCi: "Wait for the head checks",
+  titleMarker: "Remove the merge-blocking marker",
+  fetchRefs: "Fetch the base and head refs",
+  actListFixer: "Emit the fixer work order",
+  verifyPreApprovalActs: "Plan the scoped pre-approval",
+  closeConvergedThreads: "Close the remaining gate threads",
+  postLowOnly: "Post the low-only converged",
+  postDeferredDraft: "Post the clean draft_gate verdict",
+  postBodyOnly: "Edit the PR body through",
+  convertToDraft: "Convert the PR to draft",
+  postDeferredPreApproval: "Post the clean pre_approval_gate verdict",
+  roundRefusal: null,
+};
+
+// The text that the detector prints for a result under Claude Code: it renders these four keys of the result and of its agentRemedy.
+function printed(result) {
+  return [result, result.agentRemedy].flatMap((holder) => ["command", "summary", "recovery", "reason"]
+    .map((key) => (typeof holder?.[key] === "string" ? renderCliText(holder[key], { env: { [CLAUDE_HARNESS_MARKER]: "1" } }) : null)));
+}
+
 function record() {
   const digest = createHash("sha256");
+  const printedByKind = {};
   const lists = new Set();
   const actions = new Set();
   const remedies = new Set();
@@ -154,8 +182,14 @@ function record() {
       digest.update(JSON.stringify([r.lifecycleState, r.loopDisposition, r.gateBoundary, r.nextAction, r.reason, r.agentRemedy, r.blockedOn, r.recovery, r.allowedNextActions, r.forbiddenActions]));
     }
     if (result.agentRemedy) remedies.add(result.agentRemedy.summary);
+    for (const [kind, start] of Object.entries(REMEDY_KINDS)) {
+      if (kind in printedByKind) continue;
+      if (start === null ? result.recovery && !result.agentRemedy : result.agentRemedy?.summary.startsWith(start)) {
+        printedByKind[kind] = createHash("sha256").update(JSON.stringify(printed(result))).digest("hex").slice(0, 16);
+      }
+    }
   }
-  return { inputs: count, digest: digest.digest("hex"), actions: actions.size, forbiddenLists: lists.size, remedyKinds: remedies.size };
+  return { inputs: count, digest: digest.digest("hex"), actions: actions.size, forbiddenLists: lists.size, remedyKinds: remedies.size, printedByKind };
 }
 
 const RECORDED = {
@@ -164,6 +198,23 @@ const RECORDED = {
   actions: 17,
   forbiddenLists: 36,
   remedyKinds: 16,
+  printedByKind: {
+    actListFixer: "d48a4193bd7f3f1f",
+    closeConvergedThreads: "f8dc22589e0ba63f",
+    closeDraftThreads: "9a49130a8438137e",
+    closePreApprovalThreads: "54ce9865012939f4",
+    convertToDraft: "527f54e092df5401",
+    fetchRefs: "1d7443dc23ab4246",
+    fixCi: "b860ef712fcded8b",
+    postBodyOnly: "b76f6bcef3ef66b0",
+    postDeferredDraft: "53f9070ece01c7cb",
+    postDeferredPreApproval: "41a61781ddb56249",
+    postLowOnly: "c1f2e695bf8da43f",
+    roundRefusal: "4218e49f23094d8f",
+    titleMarker: "a04730c4dd48c21b",
+    verifyPreApprovalActs: "0c9c31e7594f3242",
+    waitCi: "a689e4ecd42e29bc",
+  },
 };
 
 test("the gate decision gives the recorded result for each generated input", () => {

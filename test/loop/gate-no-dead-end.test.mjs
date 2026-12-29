@@ -227,7 +227,7 @@ test("a refused draft cap round is typed: the operator decision, never a command
 });
 
 test("the remedy texts of the cap-round tools name only CLI commands that exist", () => {
-  for (const file of ["packages/core/src/loop/pr-gate-coordination.mts"]) {
+  for (const file of ["packages/core/src/loop/pr-gate-coordination.mts", "packages/core/src/loop/gate-remedies.mts"]) {
     const source = readFileSync(path.join(import.meta.dir, "..", "..", file), "utf8");
     const seen = [...source.matchAll(COMMAND_PATTERN)].map((m) => `${m[1]} ${m[2]}`);
     assert.ok(seen.length > 0, file);

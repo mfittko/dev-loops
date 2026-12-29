@@ -168,7 +168,7 @@ export async function writeJudgeOutput({ repoRoot, runDir, input, costs, pr }, {
     { taskCount: summary.tasks.length, personaIds, catalog: summary.catalog },
   );
   for (const f of judged.findings) {
-    if (f.confirmedBy === "screenshot" && !statSync(path.resolve(dir, f.screenshot), { throwIfNoEntry: false })?.isFile()) {
+    if (f.confirmedBy === "screenshot" && !statSync(path.resolve(dir, f.screenshot!), { throwIfNoEntry: false })?.isFile()) {
       const recovery = "have the judge name an existing screenshot or re-check the finding, then run write again";
       throw Object.assign(new Error(`finding ${f.id} names a missing screenshot ${f.screenshot}. Recovery: ${recovery}`), { recovery });
     }

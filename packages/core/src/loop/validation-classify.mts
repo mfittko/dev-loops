@@ -12,7 +12,7 @@ const FULL_SUITES = ["test:all", "test:docs", "test:workflows"];
 const EXACT_TEST_FILE = /^(?:run\s+)?[\w./-]+\.(?:test|spec)\.[cm]?[jt]sx?(?:\s|$)/;
 
 /** Classify a shell command's validation reach, including compound commands. */
-export function classifyValidationCommand(command) {
+export function classifyValidationCommand(command: string) {
   if (/(?:^|[;&|\n])\s*\.\/scripts\/verify\.m[jt]s(?:\s|$)/.test(command)) return "full-repository";
   const suites = new Set();
   let targeted = false;
@@ -50,7 +50,14 @@ export function classifyValidationCommand(command) {
 }
 
 // The `.devloops` family in loader order.
-const DEVLOOPS_FAMILY = DEVLOOPS_CONFIG_VARIANTS.map((variant) => `.devloops${variant}`);
+const DEVLOOPS_FAMILY: string[] = DEVLOOPS_CONFIG_VARIANTS.map((variant: string) => `.devloops${variant}`);
+
+interface ValidationPathRule {
+  match: string | string[];
+  surface?: string;
+  commands: string[];
+  gateSuites?: string[];
+}
 const SAFE_PATH = /^[A-Za-z0-9._/-]+$/;
 
 /**
@@ -59,12 +66,12 @@ const SAFE_PATH = /^[A-Za-z0-9._/-]+$/;
  * An absent or malformed file yields no rules, so every path needs full
  * validation. `repoRoot` is required: no cwd-dependent lookup.
  */
-export function readValidationPaths(repoRoot) {
+export function readValidationPaths(repoRoot: string): ValidationPathRule[] {
   if (typeof repoRoot !== "string" || repoRoot === "") throw new TypeError("readValidationPaths requires an explicit repoRoot");
   try {
     const name = DEVLOOPS_FAMILY.find((candidate) => existsSync(join(repoRoot, candidate)));
     if (!name) return [];
-    const parse = name.endsWith(".json") ? JSON.parse : parseYaml;
+    const parse: (text: string) => any = name.endsWith(".json") ? JSON.parse : parseYaml;
     const parsed = ValidationConfig.safeParse(parse(readFileSync(join(repoRoot, name), "utf8"))?.validation);
     return parsed.success ? parsed.data.paths ?? [] : [];
   } catch {
@@ -89,8 +96,8 @@ function checkoutRoot() {
  * `validation` block that differs from the base branch (ADR 0137), so a
  * gate-consumed command or `--suite` never comes from a checkout-only edit.
  */
-export function resolveTargetedValidation(paths, rules = readValidationPaths(checkoutRoot())) {
-  const full = { profile: "full-repository", commands: [], gateSuites: [] };
+export function resolveTargetedValidation(paths: string[], rules: ValidationPathRule[] = readValidationPaths(checkoutRoot())) {
+  const full: { profile: string; commands: string[]; gateSuites: string[] } = { profile: "full-repository", commands: [], gateSuites: [] };
   if (!Array.isArray(paths) || paths.length === 0) return full;
   const checks = paths.map((path) => {
     if (typeof path !== "string" || !path || path.startsWith("/") || path.includes("..") || path.includes("\\")) return null;
@@ -104,8 +111,9 @@ export function resolveTargetedValidation(paths, rules = readValidationPaths(che
     return { surface: rule.surface, commands, gateSuites };
   });
   if (checks.includes(null)) return full;
-  const unique = (list) => [...new Set(list)].sort();
-  return { profile: "targeted", commands: unique(checks.flatMap((c) => c.commands)), gateSuites: unique(checks.flatMap((c) => c.gateSuites)) };
+  const unique = (list: string[]) => [...new Set(list)].sort();
+  // `checks.includes(null)` returned above.
+  return { profile: "targeted", commands: unique(checks.flatMap((c) => c!.commands)), gateSuites: unique(checks.flatMap((c) => c!.gateSuites)) };
 }
 
 /**
@@ -113,8 +121,8 @@ export function resolveTargetedValidation(paths, rules = readValidationPaths(che
  * a deleted path (a rename counts as one) selects full-repository validation, and so does any changed
  * path that has no gate suite of its own. Otherwise the gate suites of the mapped surfaces run.
  */
-export function selectAutoValidation({ changedPaths, deletedPaths, validationPaths }) {
-  const full = { profile: "full-repository", gateSuites: [] };
+export function selectAutoValidation({ changedPaths, deletedPaths, validationPaths }: { changedPaths: string[]; deletedPaths: string[]; validationPaths?: ValidationPathRule[] }) {
+  const full: { profile: string; gateSuites: string[] } = { profile: "full-repository", gateSuites: [] };
   if (deletedPaths.length > 0) return full;
   const selected = resolveTargetedValidation(changedPaths, validationPaths);
   const everyPathGated = changedPaths.every((path) => resolveTargetedValidation([path], validationPaths).gateSuites.length > 0);

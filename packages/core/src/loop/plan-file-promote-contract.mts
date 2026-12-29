@@ -53,7 +53,7 @@ export const PLAN_FILE_PR_FRONT_MATTER_KEY = "prNumber";
  * @param {string} docPath  repo-relative path of the committed plan doc
  * @returns {string}
  */
-export function buildPlanFilePromotionMarker(docPath) {
+export function buildPlanFilePromotionMarker(docPath: string): string {
   return `Spec-of-record: the committed plan doc \`${docPath}\` is the authority for this work.`;
 }
 
@@ -80,7 +80,7 @@ export const PLAN_FILE_PROMOTION_DOC_PATH_PATTERN =
  * @param {string} markdownText
  * @returns {{ frontMatter: Record<string, string>, body: string }}
  */
-export function parsePlanFrontMatter(markdownText) {
+export function parsePlanFrontMatter(markdownText: unknown): { frontMatter: Record<string, string>; body: string } {
   const text = typeof markdownText === "string" ? markdownText : "";
   // The opening fence must be the very first line.
   const fenceMatch = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)??---[ \t]*(?:\r?\n|$)/u.exec(text);
@@ -89,7 +89,7 @@ export function parsePlanFrontMatter(markdownText) {
   }
   const block = fenceMatch[1] ?? "";
   const body = text.slice(fenceMatch[0].length);
-  const frontMatter = {};
+  const frontMatter: Record<string, string> = {};
   for (const rawLine of block.split(/\r?\n/u)) {
     const line = rawLine.trim();
     if (line.length === 0) continue;
@@ -111,7 +111,7 @@ export function parsePlanFrontMatter(markdownText) {
  * @param {string} markdownText
  * @returns {number | null}
  */
-export function readLinkedPrNumber(markdownText) {
+export function readLinkedPrNumber(markdownText: unknown): number | null {
   const { frontMatter } = parsePlanFrontMatter(markdownText);
   const raw = frontMatter[PLAN_FILE_PR_FRONT_MATTER_KEY];
   if (typeof raw !== "string" || raw.length === 0) return null;
@@ -131,7 +131,7 @@ export function readLinkedPrNumber(markdownText) {
  * @param {number} prNumber  positive integer PR number to record
  * @returns {string}
  */
-export function writeLinkedPrNumber(markdownText, prNumber) {
+export function writeLinkedPrNumber(markdownText: unknown, prNumber: number): string {
   if (!Number.isInteger(prNumber) || prNumber <= 0) {
     throw new Error("writeLinkedPrNumber requires a positive integer prNumber");
   }
@@ -163,7 +163,12 @@ export function evaluatePromoteEligibility({
   hasAcceptanceCriteria,
   hasDefinitionOfDone,
   existingPrNumber = null,
-} = {}) {
+}: {
+  baseSectionsValid?: boolean;
+  hasAcceptanceCriteria?: boolean;
+  hasDefinitionOfDone?: boolean;
+  existingPrNumber?: number | null;
+} = {}): { ok: boolean; action?: string; reason?: string; planFileIntakeState?: string; existingPrNumber?: number } {
   const state = evaluatePlanFileIntakeState({
     baseSectionsValid,
     hasAcceptanceCriteria,
@@ -179,13 +184,14 @@ export function evaluatePromoteEligibility({
 
   // Idempotency: a plan already linked to a PR has been promoted. Report the
   // existing PR and open nothing.
-  if (Number.isInteger(existingPrNumber) && existingPrNumber > 0) {
+  // `Number.isInteger` is the number check for the two casts.
+  if (Number.isInteger(existingPrNumber) && existingPrNumber! > 0) {
     return {
       ok: true,
       action: PLAN_FILE_PROMOTE_ACTION.ALREADY_PROMOTED,
       planFileIntakeState: state,
       existingPrNumber,
-    };
+    } as { ok: boolean; action: string; planFileIntakeState: string; existingPrNumber: number };
   }
 
   return { ok: true, action: PLAN_FILE_PROMOTE_ACTION.PROMOTE, planFileIntakeState: state };
@@ -202,7 +208,7 @@ export function evaluatePromoteEligibility({
  * The match is the canonical closing-reference pattern (`extractClosingIssueNumbers`),
  * so `owner/repo#N` and `closes: #N` are neutralized too.
  */
-function neutralizeIssueCloseKeywords(text) {
+function neutralizeIssueCloseKeywords(text: unknown) {
   return String(text).replace(CLOSING_ISSUE_REFERENCE_PATTERN, "`$&`");
 }
 
@@ -231,7 +237,7 @@ function neutralizeIssueCloseKeywords(text) {
  * @param {string} [params.sizeEstimate]  full Size estimate section body, if present
  * @returns {string}
  */
-export function buildPromotionPrBody({ planDocPath, acceptanceCriteria, definitionOfDone, sizeEstimate } = {}) {
+export function buildPromotionPrBody({ planDocPath, acceptanceCriteria, definitionOfDone, sizeEstimate }: { planDocPath?: string | null; acceptanceCriteria?: string | null; definitionOfDone?: string | null; sizeEstimate?: string | null } = {}): string {
   const docPath = String(planDocPath ?? "").trim();
   const ac = String(acceptanceCriteria ?? "").trim();
   const dod = String(definitionOfDone ?? "").trim();

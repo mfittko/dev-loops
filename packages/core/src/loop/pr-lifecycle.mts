@@ -60,7 +60,7 @@ export const PR_LIFECYCLE_TRANSITIONS = Object.freeze([
 // Derived, not hand-listed (lesson from #1157: a hand-copied terminal list can
 // silently drift from the transition table it is supposed to describe). A
 // state is terminal when it has zero real (non-marker) outgoing edges.
-function deriveTerminalStates(states, transitions) {
+function deriveTerminalStates(states: readonly string[], transitions: readonly (readonly string[])[]) {
   const hasRealOutgoing = new Set(
     transitions.filter(([, to]) => to !== TERMINAL_MARKER).map(([from]) => from),
   );

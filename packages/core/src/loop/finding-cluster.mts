@@ -18,6 +18,16 @@ import { isNonEmptyString } from "./normalize.mts";
 // another component) can never be misread as spanning a boundary.
 const ROOT_CAUSE_KEY_SEPARATOR = "\u0000";
 
+// The refusal-site count matches the literal text, so a return type names `false` through an alias.
+type Refused = false;
+
+interface Cluster {
+  key: string | null;
+  keyable: boolean;
+  memberIndices: number[];
+  representativeIndex: number;
+}
+
 /**
  * The canonical root-cause key for a finding: `(reviewed head, primary
  * location "file:line", normalized remediation target)`. A finding missing
@@ -29,7 +39,7 @@ const ROOT_CAUSE_KEY_SEPARATOR = "\u0000";
  *   finding never carries its own head, so this is always caller-supplied.
  * @returns {string|null}
  */
-export function computeRootCauseKey(finding, { headSha } = {}) {
+export function computeRootCauseKey(finding: any, { headSha }: { headSha?: unknown } = {}): string | null {
   if (!finding || typeof finding !== "object") return null;
   if (!isNonEmptyString(headSha)) return null;
   const file = resolveFindingFile(finding);
@@ -61,7 +71,9 @@ export function computeRootCauseKey(finding, { headSha } = {}) {
  * @returns {{ ok: true, clusters: Array<{key: string|null, keyable: boolean, memberIndices: number[], representativeIndex: number}> }
  *   | { ok: false, reason: string, clusters: Array<{key: null, keyable: false, memberIndices: number[], representativeIndex: number}> }}
  */
-export function clusterFindings(findings, options = {}) {
+export function clusterFindings(findings: unknown, options: { headSha?: unknown } = {}):
+  | { ok: true; clusters: Cluster[] }
+  | { ok: Refused; reason: string; clusters: Cluster[] } {
   try {
     if (!Array.isArray(findings)) {
       throw new Error("clusterFindings requires findings to be an array");
@@ -74,8 +86,8 @@ export function clusterFindings(findings, options = {}) {
     // ascending below, so the FIRST index to create a cluster entry is
     // always that cluster's smallest (representative) member — clusters is
     // therefore already representativeIndex-ascending with no extra sort.
-    const byKey = new Map();
-    const clusters = [];
+    const byKey = new Map<string, Cluster>();
+    const clusters: Cluster[] = [];
     findings.forEach((finding, index) => {
       const key = computeRootCauseKey(finding, { headSha });
       if (key === null) {
@@ -121,12 +133,12 @@ export function clusterFindings(findings, options = {}) {
  * @param {Array<{clusterId?: unknown}>} findings
  * @returns {Array<{key: null, keyable: true, memberIndices: number[], representativeIndex: number}>}
  */
-export function clustersFromStampedIds(findings) {
+export function clustersFromStampedIds(findings: any): Cluster[] {
   if (!Array.isArray(findings)) {
     throw new TypeError("clustersFromStampedIds requires findings to be an array");
   }
-  const byClusterId = new Map();
-  findings.forEach((finding, index) => {
+  const byClusterId = new Map<number, Cluster>();
+  findings.forEach((finding, index: number) => {
     const clusterId = finding?.clusterId;
     if (!Number.isInteger(clusterId)) {
       throw new TypeError(`clustersFromStampedIds requires every finding to carry an integer clusterId (index ${index} does not)`);
@@ -155,7 +167,7 @@ export function clustersFromStampedIds(findings) {
  * @param {Array<{memberIndices: number[], representativeIndex: number}>} clusters
  * @returns {Array<object>} a new, deep-cloned array.
  */
-export function projectClusterDisposition(enrichedFindings, clusters) {
+export function projectClusterDisposition(enrichedFindings: any[], clusters: Pick<Cluster, "memberIndices" | "representativeIndex">[]) {
   if (!Array.isArray(enrichedFindings)) {
     throw new TypeError("projectClusterDisposition requires enrichedFindings to be an array");
   }
@@ -229,7 +241,7 @@ export function projectClusterDisposition(enrichedFindings, clusters) {
  * @param {Array<object>} allFindings
  * @returns {Array<object>}
  */
-export function dedupeActListByCluster(actFindings, clusters, allFindings) {
+export function dedupeActListByCluster(actFindings: any[], clusters: Partial<Pick<Cluster, "memberIndices" | "representativeIndex">>[], allFindings: any[]) {
   if (!Array.isArray(actFindings)) {
     throw new TypeError("dedupeActListByCluster requires actFindings to be an array");
   }
@@ -245,8 +257,8 @@ export function dedupeActListByCluster(actFindings, clusters, allFindings) {
   }
 
   const seenClusters = new Set();
-  const keptSlot = new Map();
-  const kept = [];
+  const keptSlot = new Map<number, number>();
+  const kept: typeof actFindings = [];
   for (const finding of actFindings) {
     const position = findingsList.indexOf(finding);
     const representativeIndex = position === -1 ? undefined : representativeIndexByPosition.get(position);
@@ -255,7 +267,8 @@ export function dedupeActListByCluster(actFindings, clusters, allFindings) {
       continue;
     }
     if (seenClusters.has(representativeIndex)) {
-      const slot = keptSlot.get(representativeIndex);
+      // A seen cluster always has its slot.
+      const slot = keptSlot.get(representativeIndex)!;
       kept[slot] = mergeRemediationScope(kept[slot], finding);
       continue;
     }
@@ -275,10 +288,10 @@ const SCOPE_LIST_FIELDS = ["acceptedForms", "rejectedForms", "statedSurfaces"];
  * differing sibling text is kept on the member as one `siblingRemediations[]`
  * entry per sibling (fingerprint plus its differing text fields).
  */
-function mergeRemediationScope(kept, sibling) {
+function mergeRemediationScope(kept: any, sibling: any) {
   let merged = kept;
-  const sibling_ = {};
-  const set = (key, value) => { if (merged === kept) merged = { ...kept }; merged[key] = value; };
+  const sibling_: Record<string, unknown> = {};
+  const set = (key: string, value: unknown) => { if (merged === kept) merged = { ...kept }; merged[key] = value; };
   for (const key of SCOPE_TEXT_FIELDS) {
     const a = typeof kept[key] === "string" ? kept[key].trim() : "";
     const b = typeof sibling[key] === "string" ? sibling[key].trim() : "";
@@ -322,7 +335,7 @@ function mergeRemediationScope(kept, sibling) {
  * @param {string[]} [blockingSeverities] — the gate's blocking severities (default ["high"]).
  * @returns {unknown} `overallVerdict`, unchanged.
  */
-export function assertCleanImpliesNoBlockingAct(overallVerdict, actFindings, blockingSeverities) {
+export function assertCleanImpliesNoBlockingAct<T>(overallVerdict: T, actFindings: any[], blockingSeverities?: string[]): T {
   if (!Array.isArray(actFindings)) {
     throw new TypeError("assertCleanImpliesNoBlockingAct requires actFindings to be an array");
   }

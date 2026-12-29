@@ -51,7 +51,9 @@ export const GATE_EVIDENCE_JOB_CHECK_NAMES = Object.freeze([
   "gate-evidence-reporter",
 ]);
 
-function checkEntryName(entry) {
+type CiStatus = "success" | "failure" | "pending" | "none";
+
+function checkEntryName(entry: any): string {
   if (typeof entry?.name === "string" && entry.name.length > 0) return entry.name;
   if (typeof entry?.context === "string" && entry.context.length > 0) return entry.context;
   return "";
@@ -66,22 +68,23 @@ function checkEntryName(entry) {
  * @param {string|Array<string>} targetName One name, or several to match.
  * @returns {{ matched: Array<object>, rest: Array<object> }}
  */
-export function partitionEntriesByCheckName(entries, targetName) {
+export function partitionEntriesByCheckName(entries: unknown, targetName: string | readonly string[]): { matched: any[]; rest: any[] } {
   const list = Array.isArray(entries) ? entries : [];
   const targets = new Set(Array.isArray(targetName) ? targetName : [targetName]);
-  const matched = [];
-  const rest = [];
+  const matched: any[] = [];
+  const rest: any[] = [];
   for (const entry of list) {
     (targets.has(checkEntryName(entry)) ? matched : rest).push(entry);
   }
   return { matched, rest };
 }
 
-function normalizeHeadScopedCiStatus(status) {
-  return VALID_HEAD_SCOPED_CI_STATUSES.has(status) ? status : "none";
+function normalizeHeadScopedCiStatus(status: unknown): CiStatus {
+  // `has` is the check for the casts.
+  return VALID_HEAD_SCOPED_CI_STATUSES.has(status as string) ? status as CiStatus : "none";
 }
 
-function buildCiContract(overallStatus) {
+function buildCiContract(overallStatus: CiStatus) {
   const isWaiting = overallStatus === "pending" || overallStatus === "none";
 
   return {
@@ -108,7 +111,7 @@ function buildCiContract(overallStatus) {
  * @param {Array<object>} rollup
  * @returns {"success"|"failure"|"pending"|"none"}
  */
-export function normalizeStatusCheckRollupStatus(rollup) {
+export function normalizeStatusCheckRollupStatus(rollup: unknown): CiStatus {
   if (!Array.isArray(rollup) || rollup.length === 0) {
     return "none";
   }
@@ -177,7 +180,7 @@ export function normalizeStatusCheckRollupStatus(rollup) {
  * @param {string} contextName
  * @returns {"success"|"failure"|"pending"|"none"}
  */
-export function resolveNamedContextState(rollup, contextName) {
+export function resolveNamedContextState(rollup: unknown, contextName: string): CiStatus {
   const { matched } = partitionEntriesByCheckName(rollup, contextName);
   return normalizeStatusCheckRollupStatus(matched);
 }
@@ -194,7 +197,7 @@ export function resolveNamedContextState(rollup, contextName) {
  * @param {object} payload
  * @returns {{ status: "success"|"failure"|"pending"|"none", unsupportedCompleted: boolean, allQueued: boolean, failureDetails?: Array<string> }}
  */
-export function summarizeHeadScopedCheckRunsSignal(payload) {
+export function summarizeHeadScopedCheckRunsSignal(payload: any): { status: CiStatus; unsupportedCompleted: boolean; allQueued: boolean; failureDetails?: string[] } {
   const runs = Array.isArray(payload?.check_runs) ? payload.check_runs : [];
   if (runs.length === 0) {
     return { status: "none", unsupportedCompleted: false, allQueued: false };
@@ -205,7 +208,7 @@ export function summarizeHeadScopedCheckRunsSignal(payload) {
   let hasSuccess = false;
   let hasUnsupportedCompleted = false;
   let allQueued = true; // every run is status "queued" (zero runner allocation)
-  const failureDetails = [];
+  const failureDetails: string[] = [];
 
   for (const run of runs) {
     const status = typeof run?.status === "string" ? run.status.toUpperCase() : "";
@@ -248,7 +251,7 @@ export function summarizeHeadScopedCheckRunsSignal(payload) {
  * @param {object} payload
  * @returns {"success"|"failure"|"pending"|"none"}
  */
-export function normalizeHeadScopedCommitStatus(payload) {
+export function normalizeHeadScopedCommitStatus(payload: any): CiStatus {
   const statuses = Array.isArray(payload?.statuses) ? payload.statuses : [];
   if (statuses.length === 0) {
     return "none";
@@ -287,7 +290,7 @@ export function normalizeHeadScopedCommitStatus(payload) {
  * @param {"success"|"failure"|"pending"|"none"} commitStatus
  * @returns {"success"|"failure"|"pending"|"none"}
  */
-export function mergeHeadScopedCiStatuses(checkRunsStatus, commitStatus) {
+export function mergeHeadScopedCiStatuses(checkRunsStatus: unknown, commitStatus: unknown): CiStatus {
   const normalizedCheckRunsStatus = normalizeHeadScopedCiStatus(checkRunsStatus);
   const normalizedCommitStatus = normalizeHeadScopedCiStatus(commitStatus);
 
@@ -321,6 +324,10 @@ export function normalizeHeadScopedCiContract({
   checkRunsStatus = "none",
   commitStatus = "none",
   checkRunsUnsupportedCompleted = false,
+}: {
+  checkRunsStatus?: CiStatus | null;
+  commitStatus?: CiStatus | null;
+  checkRunsUnsupportedCompleted?: boolean | null;
 } = {}) {
   const overallStatus = mergeHeadScopedCiStatuses(
     normalizeHeadScopedCiStatus(checkRunsStatus ?? "none"),
@@ -364,7 +371,7 @@ export function normalizeHeadScopedCiContract({
  * @param {string|null} mergeStateStatus
  * @returns {{ benign: boolean, reason: string }}
  */
-export function classifyBenignGateEvidenceUnstable(rollup, mergeStateStatus) {
+export function classifyBenignGateEvidenceUnstable(rollup: unknown, mergeStateStatus: unknown): { benign: boolean; reason: string } {
   const state = typeof mergeStateStatus === "string" ? mergeStateStatus.toUpperCase() : "";
   if (state !== "UNSTABLE") {
     return { benign: false, reason: "mergeStateStatus is not UNSTABLE" };
@@ -383,7 +390,7 @@ export function classifyBenignGateEvidenceUnstable(rollup, mergeStateStatus) {
   if (normalizeStatusCheckRollupStatus(gateEvidenceStatusEntries) !== "success") {
     return { benign: false, reason: "gate-evidence status is not success" };
   }
-  const offenders = [];
+  const offenders: string[] = [];
   for (const entry of rollup) {
     if (normalizeStatusCheckRollupStatus([entry]) === "success") continue;
     const name = checkEntryName(entry);
@@ -421,7 +428,7 @@ export function classifyBenignGateEvidenceUnstable(rollup, mergeStateStatus) {
  * @param {Array<object>} rollup
  * @returns {{ status: "success"|"failure"|"pending"|"none", excludedFailureDetails: Array<string> }}
  */
-export function deriveLoopCiStatusFromRollup(rollup) {
+export function deriveLoopCiStatusFromRollup(rollup: unknown): { status: CiStatus; excludedFailureDetails: string[] } {
   const { matched, rest } = partitionEntriesByCheckName(rollup, LOOP_DERIVED_CI_CHECK_NAMES);
   const status = normalizeStatusCheckRollupStatus(rest);
   const excludedFailureDetails = matched.length > 0 && normalizeStatusCheckRollupStatus(matched) === "failure"

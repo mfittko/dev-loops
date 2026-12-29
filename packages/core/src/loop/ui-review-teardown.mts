@@ -77,13 +77,21 @@ const GIST_STATUS = Object.freeze({
   NONE: "none",
 });
 
+interface TeardownSeams {
+  killProcess: (a: { pid: number }) => Promise<{ stopped: boolean; forced?: boolean; detail: string; mayBeRunning?: boolean }>;
+  dropRows: (a: { rows: object[] }) => Promise<{ ok: boolean; dropped?: number; detail: string }>;
+  removeWorktree: (a: { worktreePath: string }) => Promise<{ removed: string | boolean | null; ok?: boolean; detail: string }>;
+  deleteGist: (a: { id: string }) => Promise<{ ok: boolean; detail: string }>;
+  log: (msg: string) => void;
+}
+
 /**
  * Did the Stage-2 drive potentially create dev-DB rows? Without row tagging this
  * is a coarse but honest signal: a drive that actually walked steps exercised
  * create/edit/upload interactions, so rows may have been created. A drive that
  * stopped before driving anything (e.g. auth failure) created nothing.
  */
-function driveMayHaveCreatedRows(driveResult) {
+function driveMayHaveCreatedRows(driveResult: any) {
   if (!driveResult || driveResult.stopped) return false;
   return Array.isArray(driveResult.steps) && driveResult.steps.length > 0;
 }
@@ -124,17 +132,25 @@ function driveMayHaveCreatedRows(driveResult) {
  * @returns {Promise<{ok:boolean,confirmed:boolean,ledger:object,errors:string[],logs:string[]}>}
  */
 export async function teardown(
-  { provisionResult, driveResult = null, rowManifest: explicitRowManifest = null, gist = null, confirm = false, rowsInWorktree = false, stopApp = true },
-  { killProcess, dropRows, removeWorktree, deleteGist, log = () => {} } = {},
+  { provisionResult, driveResult = null, rowManifest: explicitRowManifest = null, gist = null, confirm = false, rowsInWorktree = false, stopApp = true }: {
+    provisionResult?: any;
+    driveResult?: any;
+    rowManifest?: object[] | null;
+    gist?: { id?: string | null; url?: string | null } | null;
+    confirm?: boolean;
+    rowsInWorktree?: boolean;
+    stopApp?: boolean;
+  },
+  { killProcess, dropRows, removeWorktree, deleteGist, log = () => {} }: Partial<TeardownSeams> = {},
 ) {
   const rowManifest = explicitRowManifest ?? driveResult?.rowManifest;
-  const logs = [];
-  const errors = [];
-  const record = (msg) => {
+  const logs: string[] = [];
+  const errors: string[] = [];
+  const record = (msg: string) => {
     logs.push(msg);
     log(msg);
   };
-  const fail = (msg) => {
+  const fail = (msg: string) => {
     errors.push(msg);
     record(msg);
   };
@@ -173,7 +189,8 @@ export async function teardown(
     // record KILL_FAILED, and press on. The always-emit invariant holds even
     // when a real IO seam rejects.
     try {
-      const kill = await killProcess({ pid });
+      // A missing seam throws and the catch records it. `usablePid` checked `pid`.
+      const kill = await killProcess!({ pid } as { pid: number });
       if (kill.stopped) {
         processLedger = { pid, status: PROCESS_STATUS.STOPPED, forced: !!kill.forced, detail: kill.detail };
         record(`app stopped (pid ${pid})${kill.forced ? " [force-killed: SIGKILL fallback]" : ""}: ${kill.detail}`);
@@ -188,7 +205,7 @@ export async function teardown(
         processLedger = { pid, status: PROCESS_STATUS.KILL_FAILED, forced: !!kill.forced, detail: kill.detail };
         fail(`app stop FAILED (pid ${pid}): ${kill.detail}`);
       }
-    } catch (err) {
+    } catch (err: any) {
       processLedger = { pid, status: PROCESS_STATUS.KILL_FAILED, forced: false, detail: `kill seam threw: ${err?.message ?? err}` };
       fail(`app stop FAILED (pid ${pid}): kill seam threw: ${err?.message ?? err}`);
     }
@@ -210,7 +227,8 @@ export async function teardown(
     }
   } else if (hasManifest && !rowsInWorktree) {
     try {
-      const drop = await dropRows({ rows: rowManifest });
+      // A missing seam throws into the catch; `hasManifest` checked the array.
+      const drop = await dropRows!({ rows: rowManifest! });
       if (drop.ok) {
         rowsLedger = { status: ROW_STATUS.DROPPED, dropped: drop.dropped ?? rowManifest.length, candidates: rowManifest.length, detail: drop.detail };
         record(`dev-DB rows dropped: ${drop.dropped ?? rowManifest.length} (${drop.detail})`);
@@ -218,7 +236,7 @@ export async function teardown(
         rowsLedger = { status: ROW_STATUS.DROP_FAILED, dropped: drop.dropped ?? 0, candidates: rowManifest.length, detail: drop.detail };
         fail(`dev-DB row drop FAILED: ${drop.detail}`);
       }
-    } catch (err) {
+    } catch (err: any) {
       rowsLedger = { status: ROW_STATUS.DROP_FAILED, dropped: 0, candidates: rowManifest.length, detail: `drop seam threw: ${err?.message ?? err}` };
       fail(`dev-DB row drop FAILED: drop seam threw: ${err?.message ?? err}`);
     }
@@ -246,7 +264,8 @@ export async function teardown(
     record(`worktree removal skipped (not confirmed): ${worktreePath} retained`);
   } else {
     try {
-      const rm = await removeWorktree({ worktreePath });
+      // A missing seam throws into the catch.
+      const rm = await removeWorktree!({ worktreePath });
       if (rm.removed) {
         worktreeLedger = { path: worktreePath, removed: true, status: WORKTREE_STATUS.REMOVED, detail: rm.detail };
         record(`worktree removed: ${worktreePath} (${rm.detail})`);
@@ -254,7 +273,7 @@ export async function teardown(
         worktreeLedger = { path: worktreePath, removed: false, status: WORKTREE_STATUS.REMOVE_FAILED, detail: rm.detail };
         fail(`worktree removal FAILED: ${worktreePath} (${rm.detail})`);
       }
-    } catch (err) {
+    } catch (err: any) {
       worktreeLedger = { path: worktreePath, removed: false, status: WORKTREE_STATUS.REMOVE_FAILED, detail: `removeWorktree seam threw: ${err?.message ?? err}` };
       fail(`worktree removal FAILED: ${worktreePath} (removeWorktree seam threw: ${err?.message ?? err})`);
     }
@@ -262,7 +281,8 @@ export async function teardown(
 
   // Rows that live in the worktree count as removed only on a verified removal.
   if (confirm && hasManifest && rowsInWorktree) {
-    const candidates = rowManifest.length;
+    // `hasManifest` checked the array.
+    const candidates = rowManifest!.length;
     if (worktreeLedger.status === WORKTREE_STATUS.REMOVED) {
       rowsLedger = { status: ROW_STATUS.REMOVED_WITH_WORKTREE, dropped: 0, candidates, detail: `${candidates} manifested row step(s) removed with the worktree database` };
       record(`dev-DB rows removed with the worktree: ${candidates}`);
@@ -289,7 +309,8 @@ export async function teardown(
     record(`gist prune skipped (not confirmed): ${gistId} retained`);
   } else {
     try {
-      const del = await deleteGist({ id: gistId });
+      // A missing seam throws into the catch.
+      const del = await deleteGist!({ id: gistId });
       if (del.ok) {
         gistLedger = { id: gistId, url: gist?.url ?? null, deleted: true, status: GIST_STATUS.DELETED, detail: del.detail };
         record(`hosting gist deleted: ${gistId} (${del.detail})`);
@@ -297,7 +318,7 @@ export async function teardown(
         gistLedger = { id: gistId, url: gist?.url ?? null, deleted: false, status: GIST_STATUS.DELETE_FAILED, detail: del.detail };
         fail(`hosting gist delete FAILED: ${gistId} (${del.detail})`);
       }
-    } catch (err) {
+    } catch (err: any) {
       gistLedger = { id: gistId, url: gist?.url ?? null, deleted: false, status: GIST_STATUS.DELETE_FAILED, detail: `deleteGist seam threw: ${err?.message ?? err}` };
       fail(`hosting gist delete FAILED: ${gistId} (deleteGist seam threw: ${err?.message ?? err})`);
     }

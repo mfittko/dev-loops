@@ -3,7 +3,27 @@ import path from "node:path";
 
 import { parseCliTokens } from "../cli/primitives.mts";
 
-export function createDefaultPhaseManifest(phase) {
+interface PhaseManifest {
+  phase: string;
+  status: string;
+  startedAt: string;
+  completedAt: string;
+  nextPhase: string;
+  validation: Record<string, string>;
+  artifacts: string[];
+  subagents: string[];
+  decisions: string[];
+  notes: string[];
+}
+
+interface PhaseEntry {
+  phase: string;
+  status?: string;
+  manifestPath?: string;
+  updatedAt?: string;
+}
+
+export function createDefaultPhaseManifest(phase: string): PhaseManifest {
   return {
     phase,
     status: "not-started",
@@ -22,13 +42,13 @@ export function createDefaultPhaseManifest(phase) {
   };
 }
 
-export function createDefaultPhaseIndex() {
+export function createDefaultPhaseIndex(): { phases: PhaseEntry[] } {
   return {
     phases: [],
   };
 }
 
-export function normalizePhaseName(phase) {
+export function normalizePhaseName(phase: unknown): string {
   if (typeof phase !== "string" || !/^phase-\d+$/.test(phase)) {
     throw new Error(`phase must match phase-<number>, received ${phase}`);
   }
@@ -36,11 +56,12 @@ export function normalizePhaseName(phase) {
   return phase;
 }
 
-export function uniqueSortedStrings(values) {
-  return [...new Set(values.filter((value) => typeof value === "string" && value.length > 0))].sort();
+export function uniqueSortedStrings(values: unknown[]): string[] {
+  // The filter keeps strings only.
+  return [...new Set(values.filter((value) => typeof value === "string" && value.length > 0) as string[])].sort();
 }
 
-export async function readJsonIfExists(filePath) {
+export async function readJsonIfExists(filePath: string): Promise<any> {
   try {
     const content = await readFile(filePath, "utf8");
     return JSON.parse(content);
@@ -53,12 +74,12 @@ export async function readJsonIfExists(filePath) {
   }
 }
 
-export async function writeJson(filePath, value) {
+export async function writeJson(filePath: string, value: unknown) {
   await mkdir(path.dirname(filePath), { recursive: true });
   await writeFile(filePath, `${JSON.stringify(value, null, 2)}\n`, "utf8");
 }
 
-export function buildPhasePaths(projectRoot, phase) {
+export function buildPhasePaths(projectRoot: string, phase: unknown) {
   const normalizedPhase = normalizePhaseName(phase);
   const phasesRoot = path.join(projectRoot, "tmp", "phases");
   const phaseDir = path.join(phasesRoot, normalizedPhase);
@@ -77,7 +98,7 @@ export function buildPhasePaths(projectRoot, phase) {
   };
 }
 
-export function applyManifestPatch(manifest, patch = {}) {
+export function applyManifestPatch(manifest: any, patch: any = {}): any {
   const next = {
     ...manifest,
     ...patch,
@@ -95,8 +116,8 @@ export function applyManifestPatch(manifest, patch = {}) {
   return next;
 }
 
-export function upsertPhaseIndex(index, phaseEntry) {
-  const phases = Array.isArray(index?.phases) ? [...index.phases] : [];
+export function upsertPhaseIndex(index: any, phaseEntry: PhaseEntry): { phases: PhaseEntry[] } {
+  const phases: PhaseEntry[] = Array.isArray(index?.phases) ? [...index.phases] : [];
   const existingIndex = phases.findIndex((entry) => entry.phase === phaseEntry.phase);
 
   if (existingIndex >= 0) {
@@ -112,7 +133,7 @@ export function upsertPhaseIndex(index, phaseEntry) {
   return { phases };
 }
 
-export async function ensurePhaseFiles(projectRoot, phase, patch = {}) {
+export async function ensurePhaseFiles(projectRoot: string, phase: unknown, patch: unknown = {}) {
   const paths = buildPhasePaths(projectRoot, phase);
   await mkdir(paths.phaseDir, { recursive: true });
 
@@ -136,7 +157,7 @@ export async function ensurePhaseFiles(projectRoot, phase, patch = {}) {
   };
 }
 
-export function parseCliArgs(argv) {
+export function parseCliArgs(argv: string[]) {
   const { values } = parseCliTokens(argv, {
     "project-root": { type: "string" },
     phase: { type: "string" },

@@ -6,10 +6,10 @@
  * @param {number} maxParallel - Concurrency cap
  * @returns {Array<Array<unknown>>} Array of waves
  */
-export function scheduleParallelWaves(groups, maxParallel = 3) {
+export function scheduleParallelWaves<T>(groups: T[], maxParallel = 3): T[][] {
   if (groups.length === 0) return [];
 
-  const waves = [];
+  const waves: T[][] = [];
   let i = 0;
 
   while (i < groups.length) {
