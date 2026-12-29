@@ -116,6 +116,36 @@ describe("detect-agent-stall CLI probe (#1669)", () => {
     }
   });
 
+  it("returns no_evidence for --pr with an old runner claim and no status file", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "stall-coord-"));
+    try {
+      initGitFixture(dir, { commit: null });
+      const coord = path.join(dir, ".pi", "runner-coordination", "mfittko", "dev-loops", "pr-43.json");
+      await mkdir(path.dirname(coord), { recursive: true });
+      const old = new Date(Date.now() - 6 * 60 * 1000).toISOString();
+      await writeFile(
+        coord,
+        JSON.stringify({
+          schemaVersion: 2,
+          target: { repo: "mfittko/dev-loops", pr: 43 },
+          activeRun: { runId: "run-8", claimedAt: old, updatedAt: old },
+          previousRun: null,
+          history: [],
+          exitSignals: [],
+        }),
+        "utf8",
+      );
+      const { code, parsed } = await runProbe(["--repo", REPO, "--pr", "43"], { cwd: dir });
+      assert.equal(code, 0);
+      assert.equal(parsed.status, "no_evidence");
+      assert.equal(parsed.reason, "no_signal");
+      assert.equal(parsed.stalled, false);
+      assert.ok(parsed.watchAgeMs >= 6 * 60 * 1000);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("sanctioned-watch heartbeat from runner coordination exempts a stale run (AC2)", async () => {
     // Real git checkout so the probe resolves the coordination root via git
     // common-dir (falls back to canonicalized cwd when git is unavailable).
