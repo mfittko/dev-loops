@@ -927,6 +927,11 @@ test("referencing reads are rooted at the inventory and file errors fail loudly"
     const options = { repoRoot: root, discover: async () => ["literal.test.mjs"] };
     assert.deepEqual(await resolveBunTestFiles(["--referencing", "skills/docs/a.b.md"], options), ["literal.test.mjs"]);
     assert.deepEqual(await resolveBunTestFiles(["--referencing", "skills/docs/aXb.md"], options), []);
+    const names = { "mts.test.mjs": "scripts/a.mts", "mjs.test.mjs": "scripts/a.mjs", "ts.test.mjs": "scripts/a.ts" };
+    for (const [file, name] of Object.entries(names)) await writeFile(path.join(root, file), name);
+    const sources = { repoRoot: root, discover: async () => Object.keys(names) };
+    assert.deepEqual(await resolveBunTestFiles(["--referencing", "scripts/a.mts"], sources), ["mts.test.mjs", "mjs.test.mjs"]);
+    assert.deepEqual(await resolveBunTestFiles(["--referencing", "scripts/a.mjs"], sources), ["mjs.test.mjs"]);
     await assert.rejects(resolveBunTestFiles(["--referencing", "anything"], {
       repoRoot: root, discover: async () => ["missing.test.mjs"],
     }), /ENOENT/);

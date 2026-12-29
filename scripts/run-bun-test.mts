@@ -168,9 +168,12 @@ export async function resolveBunTestFiles(args, { repoRoot = DEFAULT_ROOT, disco
         || (args[i] === "--path-ignore-patterns" && PATH_IGNORE_PATTERNS.includes(value))) { i += 1; continue; }
       if (!args[i].startsWith("-")) throw new Error("--referencing cannot be combined with positional test files");
     }
+    // Many tests still name a `.mts` source by its `.mjs` name.
+    const needles = [reference, reference.replace(/\.mts$/, ".mjs")];
     const matches = [];
     for (const file of await discover()) {
-      if ((await readFile(path.join(repoRoot, file), "utf8")).includes(reference)) matches.push(file);
+      const text = await readFile(path.join(repoRoot, file), "utf8");
+      if (needles.some((needle) => text.includes(needle))) matches.push(file);
     }
     return matches.length ? [...args.slice(0, index), ...args.slice(index + 2), ...matches] : [];
   }

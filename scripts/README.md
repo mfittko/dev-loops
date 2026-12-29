@@ -21,7 +21,7 @@ For the script surfaces documented here:
 
 Contributor automation uses the exactly pinned Bun 1.4.1 toolchain: install with
 `bun install --frozen-lockfile` and run the narrowest deterministic targeted check
-for the changed surface (for example `bun run test:scripts` for scripts). The complete
+for the changed surface (for example `bun scripts/run-bun-test.mts --referencing scripts/verify.mts` for a change to that script). The complete
 local suite runs only through `dev-loops gate resolve-validation`. Published consumers
 still run on Node `>=24`; npm/npx commands in this document are intentional when
 they exercise the consumer CLI, Playwright installer compatibility, or npm
