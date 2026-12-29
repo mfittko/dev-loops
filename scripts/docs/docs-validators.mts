@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 
 import { isDirectCliRun } from "../_core-helpers.mts";
 import { main as changelogMain } from "../lib/changelog-completeness.mts";
+import { runCommandCli } from "../lib/jq-output.mts";
+import { REPORT_SHELL } from "../lib/report-shell.mts";
 import { run as decisionRecordsRun } from "./validate-decision-records.mts";
 import { run as commandCatalogRun } from "./generate-command-catalog.mts";
 import { run as linksRun } from "./validate-links.mts";
@@ -40,8 +42,19 @@ export async function runDocsValidators({ root, ids = DOCS_VALIDATORS.map((v) =>
   return results;
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  const root = fileURLToPath(new URL("../../", import.meta.url));
-  const results = await runDocsValidators({ root, out: process.stdout });
-  process.exitCode = results.some((r) => r.code !== 0) ? 1 : 0;
+const SHELL = {
+  ...REPORT_SHELL,
+  usage: "Usage: node scripts/docs/docs-validators.mts\nRun every docs validator; exit 1 when one fails.\n",
+  operate: async () => {
+    const results = await runDocsValidators({ root: fileURLToPath(new URL("../../", import.meta.url)) });
+    return { code: results.some((r) => r.code !== 0) ? 1 : 0, text: results.map((r) => r.output).join("") };
+  },
+};
+
+async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

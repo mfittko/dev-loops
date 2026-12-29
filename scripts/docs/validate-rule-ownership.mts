@@ -23,13 +23,13 @@
 
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
 import {
   FORWARD_RULE_REFERENCES,
   MIN_NORMALIZED_BODY_LENGTH,
   NON_RULE_TOKENS,
+  REPO_ROOT,
   RULE_ID_SHAPE_RE,
   collectContractMarkdownFiles,
   extractRuleDefinitions,
@@ -39,9 +39,8 @@ import {
   normalizeRuleEntry,
   stripFences,
 } from "../lib/rule-text.mts";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(__dirname, "..", "..");
+import { runCommandCli } from "../lib/jq-output.mts";
+import { collectReport, REPORT_SHELL } from "../lib/report-shell.mts";
 
 const TERM_RE = /<!--\s*term:\s*(state|reason|gate):([a-zA-Z0-9_.:-]+)\s*-->/g;
 const CODE_TOKEN_RE = /`([a-z][a-z0-9_:-]+)`/g;
@@ -576,16 +575,8 @@ export async function validateRuleOwnership(repoRoot = REPO_ROOT) {
   return { ok: errors.length === 0, filesScanned: files.length, rules: definitions.length, references: references.length, terms: termDefs.length, errors, enforcement };
 }
 
-async function main(argv = process.argv.slice(2)) {
-  if (argv.includes("--help") || argv.includes("-h")) {
-    process.stdout.write(`${USAGE}\n`);
-    return 0;
-  }
-  return run({ root: REPO_ROOT });
-}
-
 /** Run the validator against `root`, write the CLI report to `out`, return the exit code. */
-export async function run({ root = REPO_ROOT, out = process.stdout } = {}) {
+export async function run({ root = REPO_ROOT, out }) {
   const result = await validateRuleOwnership(root);
   if (result.ok) {
     const e = result.enforcement;
@@ -597,6 +588,16 @@ export async function run({ root = REPO_ROOT, out = process.stdout } = {}) {
   return 1;
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  process.exitCode = await main();
+const SHELL = {
+  ...REPORT_SHELL,
+  usage: `${USAGE}\n`,
+  operate: () => collectReport((out) => run({ out })),
+};
+
+async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

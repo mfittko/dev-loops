@@ -13,12 +13,14 @@ import { fileURLToPath } from "node:url";
 
 import { resolveScriptPath } from "../lib/command-routes.mts";
 import { isDirectCliRun } from "../_core-helpers.mts";
+import { runCommandCli } from "../lib/jq-output.mts";
+import { collectReport, REPORT_SHELL } from "../lib/report-shell.mts";
 import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mjs";
 
 const SCRIPT_DIRS = Object.freeze(["scripts/github", "scripts/loop", "scripts/projects", "scripts/refine"]);
 // shortcut: the flag check sees only options declared to `parseArgs` of `node:util` during `--help`. A script
 // that prints its help first passes unchecked, also one that changes to that order. Upgrade when such a flag ships.
-const PRELOAD = new URL("./_record-parse-args.mts", import.meta.url).href;
+const PRELOAD = "./_record-parse-args.mts";
 
 /** Non-`_` files that are library modules with no CLI. */
 export const LIBRARY_MODULES = Object.freeze([
@@ -74,7 +76,7 @@ function checkScript({ root, rel, ghStub, ghLog, optionLog, timeoutMs }) {
   writeFileSync(optionLog, "");
   const before = gitStatus(root);
   // `node`, as the router starts it: under Bun the preload records nothing.
-  const result = spawnSync("node", [`--import=${PRELOAD}`, path.join(root, rel), "--help"], {
+  const result = spawnSync("node", [`--import=${new URL(PRELOAD, import.meta.url).href}`,path.join(root, rel), "--help"], {
     cwd: root,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
@@ -139,6 +141,16 @@ export function run({ root, out, libraries = LIBRARY_MODULES, timeoutMs = DEFAUL
   return lines.length ? 1 : 0;
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  process.exitCode = run({ root: fileURLToPath(new URL("../../", import.meta.url)), out: process.stdout });
+const SHELL = {
+  ...REPORT_SHELL,
+  usage: "Usage: node scripts/docs/lint-command-usage.mjs\nRun every command with --help and check its help text; exit 1 on a failed check.\n",
+  operate: () => collectReport((out) => run({ root: fileURLToPath(new URL("../../", import.meta.url)), out })),
+};
+
+async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

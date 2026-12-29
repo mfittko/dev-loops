@@ -74,12 +74,12 @@ test("states the Usage normalizations and the launcher in the header", () => {
   assert.match(text, /prefix of a `<ns> <sub>` form is dropped.*joined with ` \| `.*node <dev-loops-package-root>\/cli\/index\.mjs <ns> <sub>/);
 });
 
-test("refuses an unknown argument with exit 2 and a Usage line, leaving the catalog unchanged", () => {
+test("refuses an unknown argument with exit 2, leaving the catalog unchanged", () => {
   const script = fileURLToPath(new URL("../../scripts/docs/generate-command-catalog.mts", import.meta.url));
   const before = readFileSync(CATALOG_FILE);
   const result = spawnSync(process.execPath, [script, "--bogus"], { encoding: "utf8", timeout: 10000 });
   assert.equal(result.status, 2);
-  assert.match(result.stderr, /^Usage: /);
+  assert.match(result.stderr, /Unknown argument: --bogus/);
   assert.deepEqual(readFileSync(CATALOG_FILE), before);
 });
 

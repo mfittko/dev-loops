@@ -1,6 +1,4 @@
 [
- "claude/headless-dev-loop.mjs",
- "docs/docs-validators.mjs", "docs/generate-command-catalog.mjs", "docs/lint-command-usage.mjs", "docs/validate-changelog-completeness.mjs", "docs/validate-decision-records.mjs", "docs/validate-rule-ownership.mjs",
  "generate-config-schema.mjs",
  "github/audit-gate-evidence.mjs", "github/audit-review-marker-presence.mjs", "github/capture-review-threads.mjs", "github/classify-base-merge-carry.mjs", "github/close-gate-findings.mjs", "github/close-pr.mjs", "github/comment-issue.mjs", "github/compose-reviewer-prompt.mjs", "github/convert-to-draft.mjs", "github/create-issue.mjs", "github/create-label.mjs", "github/create-pr.mjs",
  "github/detect-checkpoint-evidence.mjs", "github/detect-linked-issue-pr.mjs", "github/edit-comment.mjs", "github/edit-issue.mjs", "github/edit-pr.mjs", "github/emit-fanout-dispatch.mjs", "github/emit-reviewer-blocked.mjs", "github/fetch-ci-logs.mjs", "github/fetch-head-declared-keys.mjs", "github/gh-read.mjs", "github/lint-workflows.mjs", "github/list-issues.mjs", "github/list-review-threads.mjs",

@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 import { isDirectCliRun } from "../_core-helpers.mts";
 import { createGitClient, resolveBaseRef } from "./_doc-git-client.mts";
 import { isAcceptedOrSuperseded, splitStatus } from "../lib/decision-record-status.mts";
+import { runCommandCli } from "../lib/jq-output.mts";
+import { collectReport, REPORT_SHELL } from "../lib/report-shell.mts";
 
 const FILENAME_RE = /^\d{4}-[a-z0-9-]+\.md$/;
 const TEMPLATE = "0000-template.md"; // permanently reserved template, not a record
@@ -226,7 +228,7 @@ function resolveDefaultRepoRoot() {
  * fail-closed guard is mutation-anchored rather than only reachable through a
  * real CI run).
  */
-export async function run({ root = resolveDefaultRepoRoot(), git = createGitClient(root), env = process.env, out = process.stdout } = {}) {
+export async function run({ root = resolveDefaultRepoRoot(), git = createGitClient(root), env = process.env, out }) {
   const result = await validateDecisionRecords({ root, git });
   if (result.rule3.notice) out.write(`${result.rule3.notice}\n`);
   if (result.ok) {
@@ -245,6 +247,16 @@ export async function run({ root = resolveDefaultRepoRoot(), git = createGitClie
   return 1;
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  process.exitCode = await run();
+const SHELL = {
+  ...REPORT_SHELL,
+  usage: "Usage: validate-decision-records.mjs\nCheck the records under docs/decisions; exit 1 on a broken rule.\n",
+  operate: (_options, { env }) => collectReport((out) => run({ env, out })),
+};
+
+async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

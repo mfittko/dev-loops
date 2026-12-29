@@ -10,7 +10,9 @@ import { fileURLToPath } from "node:url";
 
 import { SUBCOMMAND_DESCRIPTIONS, SUBCOMMAND_ROUTES } from "../lib/command-routes.mts";
 import { isDirectCliRun } from "../_core-helpers.mts";
-import { JQ_OUTPUT_USAGE } from "../lib/jq-output.mts";
+import { parseCommandArgs } from "../_cli-primitives.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
+import { collectReport, REPORT_SHELL } from "../lib/report-shell.mts";
 import { LIBRARY_MODULES, sweepHelp } from "./lint-command-usage.mts";
 
 const USAGE = "Usage: node scripts/docs/generate-command-catalog.mjs [--check]";
@@ -130,14 +132,20 @@ export function run({ root, out, check = false, routes = SUBCOMMAND_ROUTES, desc
   return 1;
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  const args = process.argv.slice(2);
-  if (args.includes("--help")) {
-    process.stdout.write(`${USAGE}\n`);
-  } else if (args.some((a) => a !== "--check")) {
-    process.stderr.write(`${USAGE}\n`);
-    process.exitCode = 2;
-  } else {
-    process.exitCode = run({ root: fileURLToPath(new URL("../../", import.meta.url)), out: process.stdout, check: args.includes("--check") });
-  }
+const OPTIONS = { help: COMMAND_OPTIONS.help, check: { type: "boolean", inline: "refuse" } };
+
+const SHELL = {
+  ...REPORT_SHELL,
+  usage: `${USAGE}\n`,
+  parse: (argv) => parseCommandArgs(argv, OPTIONS, null),
+  operate: ({ check }) => collectReport((out) => run({ root: fileURLToPath(new URL("../../", import.meta.url)), out, check })),
+  argumentExit: 2,
+};
+
+async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

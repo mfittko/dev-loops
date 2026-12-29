@@ -70,7 +70,7 @@ test("headless-dev-loop arg parsing fails fast on bad invocations", () => {
 
   const unknown = runNode("scripts/claude/headless-dev-loop.mts", ["--dry-run", "--bogus"]);
   assert.notEqual(unknown.status, 0);
-  assert.match(unknown.stderr, /unknown argument: --bogus/);
+  assert.match(unknown.stderr, /Unknown argument: --bogus/);
   assert.match(unknown.stderr, /Usage: node scripts\/claude\/headless-dev-loop\.mjs/);
 });
 
