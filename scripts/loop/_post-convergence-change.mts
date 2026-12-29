@@ -9,10 +9,10 @@
 // It lives in scripts/loop/ (not packages/core) because significance is derived
 // from a `gh api .../compare` diff — gh I/O that does not belong in core.
 import { classifyFile } from "@dev-loops/core/analysis/diff-analyzer";
-import { extractReviewCommitSha, parseJsonText } from "../_core-helpers.mts";
+import { extractReviewCommitSha } from "../_core-helpers.mts";
 import { resolveLatestCopilotReview } from "../github/_copilot-body-disposition.mts";
 import { runChild as defaultRunChild } from "../_cli-primitives.mts";
-import { COMPARE_FILES_PAGE_CAP } from "./_copilot-convergence-carry.mts";
+import { COMPARE_FILES_PAGE_CAP, decideDeltaFiles, readCompare, type ComparePayload } from "./_copilot-convergence-carry.mts";
 
 // The latest review comes from the canonical selector, so this probe compares
 // from the same review that carried convergence and the body resolver use.
@@ -140,6 +140,52 @@ export function isCommentOnlyFileChange(file) {
   return sawChangedLine;
 }
 
+// The significant-change decision on a compare answer. An answer that cannot be used (no files array,
+// a possibly-truncated page, an unnamed entry) is "unreadable".
+export function decideSignificantChange(payload: ComparePayload | null, rules?: unknown): "yes" | "no" | "unreadable" {
+  const rawFiles = payload?.files;
+  if (!Array.isArray(rawFiles) || rawFiles.length >= COMPARE_FILES_PAGE_CAP
+    || !rawFiles.every((file) => typeof file?.filename === "string" && file.filename.trim().length > 0)) {
+    return "unreadable";
+  }
+  // Content-aware filter: drop comment/JSDoc-only JS/TS changes BEFORE the
+  // existing size/count thresholds so trivial comment fixes no longer reopen a
+  // Copilot round past the cap. Doc paths and un-classifiable files fall through
+  // unchanged (isCommentOnlyFileChange returns false for them), preserving the
+  // prior threshold behavior for everything else.
+  const files = rawFiles.filter((file) => !isCommentOnlyFileChange(file));
+  if (!files.some((file) => !isTrivialDocumentationOnlyPath(file?.filename, rules))) {
+    return "no";
+  }
+  const totalChangedLines = files.reduce((sum, file) => {
+    const changes = Number(file?.changes);
+    if (Number.isFinite(changes) && changes > 0) {
+      return sum + changes;
+    }
+    const additions = Number(file?.additions);
+    const deletions = Number(file?.deletions);
+    const fallback = (Number.isFinite(additions) ? additions : 0) + (Number.isFinite(deletions) ? deletions : 0);
+    return sum + (fallback > 0 ? fallback : 0);
+  }, 0);
+  return totalChangedLines >= 20 || files.length >= 2 ? "yes" : "no";
+}
+
+// The merge command's fact: did a significant change land since the last Copilot review? Its trust is
+// the carry's: a delta that decideDeltaFiles refuses, or no earlier reviewed head, is "unreadable",
+// never "no".
+export async function readSignificantChange(
+  { repo, currentHeadSha, reviews, rules }: { repo: string; currentHeadSha: string; reviews: unknown[]; rules?: unknown },
+  runtime: Parameters<typeof readCompare>[1] = {},
+): Promise<{ answer: "yes" | "no" } | { answer: "unreadable"; recovery: string }> {
+  const base = getLatestSubmittedCopilotReviewHeadSha(reviews);
+  if (!base || !currentHeadSha || base === currentHeadSha) {
+    return { answer: "unreadable", recovery: "re-run this command after the PR has a submitted Copilot review on an earlier head (`gh pr view --json reviews`)" };
+  }
+  const { path, payload } = await readCompare({ repo, base, head: currentHeadSha }, runtime);
+  const answer = decideDeltaFiles(payload) === null ? "unreadable" : decideSignificantChange(payload, rules);
+  return answer === "unreadable" ? { answer, recovery: `check \`gh api ${path}\` and re-run the command` } : { answer };
+}
+
 export async function detectPostConvergenceSignificantChange(
   { repo, pr, currentHeadSha, reviews, changedFiles, roundCapReached, regularCopilotRounds, rules },
   { env = process.env, ghCommand = "gh", runChild = defaultRunChild, stderr = process.stderr } = {},
@@ -158,50 +204,11 @@ export async function detectPostConvergenceSignificantChange(
   if (!lastReviewedHeadSha || lastReviewedHeadSha === currentHeadSha) {
     return false;
   }
-  const comparePath = `repos/${repo}/compare/${lastReviewedHeadSha}...${currentHeadSha}`;
-  const compareResult = await runChild(
-    ghCommand,
-    ["api", comparePath],
-    env,
-  );
-  let rawFiles;
-  if (compareResult.code === 0) {
-    try {
-      rawFiles = parseJsonText(compareResult.stdout, { label: "gh compare" })?.files;
-    } catch {
-      // Not JSON: unusable, handled below.
-    }
+  const { path, payload, thrown } = await readCompare({ repo, base: lastReviewedHeadSha, head: currentHeadSha }, { env, ghCommand, runChild });
+  if (thrown) throw thrown;
+  const answer = decideSignificantChange(payload, rules);
+  if (answer === "unreadable") {
+    stderr.write(`Unusable compare answer; the change is treated as open. Check \`gh api ${path}\` and re-run the command. If the answer lists ${COMPARE_FILES_PAGE_CAP} or more files, a re-run at this head gives the same result; continue with the result of the command.\n`);
   }
-  if (!Array.isArray(rawFiles) || rawFiles.length >= COMPARE_FILES_PAGE_CAP
-    || !rawFiles.every((file) => typeof file?.filename === "string" && file.filename.trim().length > 0)) {
-    stderr.write(`Unusable compare answer; the change is treated as open. Check \`gh api ${comparePath}\` and re-run the command. If the answer lists ${COMPARE_FILES_PAGE_CAP} or more files, a re-run at this head gives the same result; continue with the result of the command.\n`);
-    return true;
-  }
-  if (rawFiles.length === 0) {
-    return false;
-  }
-  // Content-aware filter: drop comment/JSDoc-only JS/TS changes BEFORE the
-  // existing size/count thresholds so trivial comment fixes no longer reopen a
-  // Copilot round past the cap. Doc paths and un-classifiable files fall through
-  // unchanged (isCommentOnlyFileChange returns false for them), preserving the
-  // prior threshold behavior for everything else.
-  const files = rawFiles.filter((file) => !isCommentOnlyFileChange(file));
-  if (files.length === 0) {
-    return false;
-  }
-  const hasNonDocChanges = files.some((file) => !isTrivialDocumentationOnlyPath(file?.filename, rules));
-  if (!hasNonDocChanges) {
-    return false;
-  }
-  const totalChangedLines = files.reduce((sum, file) => {
-    const changes = Number(file?.changes);
-    if (Number.isFinite(changes) && changes > 0) {
-      return sum + changes;
-    }
-    const additions = Number(file?.additions);
-    const deletions = Number(file?.deletions);
-    const fallback = (Number.isFinite(additions) ? additions : 0) + (Number.isFinite(deletions) ? deletions : 0);
-    return sum + (fallback > 0 ? fallback : 0);
-  }, 0);
-  return totalChangedLines >= 20 || files.length >= 2;
+  return answer !== "no";
 }

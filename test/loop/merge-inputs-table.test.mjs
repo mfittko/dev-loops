@@ -8,6 +8,8 @@ import path from "node:path";
 import { afterAll, beforeAll, test } from "bun:test";
 import { main as mergeMain } from "../../scripts/github/merge-pr.mjs";
 import { runCli as handoff } from "../../scripts/loop/copilot-pr-handoff.mts";
+import { readCopilotReviewObservable } from "../../scripts/loop/_copilot-review-request-status.mts";
+import { readSignificantChange } from "../../scripts/loop/_post-convergence-change.mts";
 import { captureStream, makeGhMock, resolverTestEnv, runMain, runNode, trustGhEntries, useGhBridge, withReviewRequestDefaults, writeGhStub } from "../_helpers.mjs";
 
 const STARTUP = path.resolve("scripts/loop/resolve-dev-loop-startup.mts");
@@ -204,6 +206,39 @@ test.each(HANDOFF_ROWS)("hand-off: compare %s", async (kind, compare, requestEnt
     },
     expected(`handoff compare ${kind}`),
   );
+});
+
+const graphqlPull = (pullRequest) => ok({ data: { repository: { pullRequest } } });
+const NODES = (requests = [], reviews = []) => ({ reviewRequests: { nodes: requests }, reviews: { nodes: reviews } });
+const THROWS = () => { throw new Error("spawn failed"); };
+
+test.each([
+  ["a requested reviewer", () => graphqlPull(NODES([{ requestedReviewer: { login: COPILOT } }])), "yes"],
+  ["a review on the head", () => graphqlPull(NODES([], [{ author: { login: COPILOT }, commit: { oid: HEAD } }])), "yes"],
+  ["a review on an earlier head", () => graphqlPull(NODES([], [{ author: { login: COPILOT }, commit: { oid: OLD_HEAD } }])), "no"],
+  ["a non-zero exit", () => exit("HTTP 502"), "unreadable"],
+  ["no pull request in the answer", () => graphqlPull(null), "unreadable"],
+  ["a thrown call", THROWS, "unreadable"],
+])("observable review read: %s", async (_name, answer, value) => {
+  const actual = await readCopilotReviewObservable({ repo: "o/r", pr: 5, headSha: HEAD }, { env: {}, runChild: async () => answer() });
+  assert.equal(actual.answer, value);
+  assert.equal(actual.recovery?.includes("`gh pr view 5 --repo o/r"), value === "unreadable" ? true : undefined);
+});
+
+test.each([
+  ["a significant delta", OLD_HEAD, () => files("src/a.mjs", "src/b.mjs"), "yes"],
+  ["a docs delta", OLD_HEAD, () => files("docs/a.md"), "no"],
+  ["a delta the carry refuses", OLD_HEAD, () => ok({ status: "diverged", files: [] }), "unreadable"],
+  ["a failed compare", OLD_HEAD, () => exit("HTTP 502"), "unreadable"],
+  ["a thrown compare", OLD_HEAD, THROWS, "unreadable"],
+  ["no review on an earlier head", HEAD, () => files("docs/a.md"), "unreadable"],
+])("significant change read: %s", async (_name, reviewed, answer, value) => {
+  const actual = await readSignificantChange(
+    { repo: "o/r", currentHeadSha: HEAD, reviews: [review(reviewed, "", 1)] },
+    { env: {}, runChild: async () => answer() },
+  );
+  assert.equal(actual.answer, value);
+  assert.equal(typeof actual.recovery, value === "unreadable" ? "string" : "undefined");
 });
 
 // Recorded from the unchanged commands.

@@ -19,7 +19,102 @@
 
 import { runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment-trust";
+import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { parseJsonText } from "../_core-helpers.mts";
+
+// GraphQL verification surface: the two REST reads go blind once a request
+// transitions into an in-progress review (GET requested_reviewers empties out;
+// `gh pr view --json reviews` never returns another actor's PENDING review).
+// GraphQL's reviewRequests/review nodes (any state, incl. PENDING) DO observe
+// both. VERIFICATION only, never a mutation path.
+const COPILOT_REVIEW_GRAPHQL_QUERY = [
+  "query($owner: String!, $name: String!, $pr: Int!) {",
+  "  repository(owner: $owner, name: $name) {",
+  "    pullRequest(number: $pr) {",
+  "      reviewRequests(first: 20) {",
+  "        nodes {",
+  "          requestedReviewer {",
+  "            __typename",
+  "            ... on Bot { login }",
+  "            ... on User { login }",
+  "          }",
+  "        }",
+  "      }",
+  "      reviews(last: 20) {",
+  "        nodes {",
+  "          state",
+  "          author { login }",
+  "          commit { oid }",
+  "        }",
+  "      }",
+  "    }",
+  "  }",
+  "}",
+].join("\n");
+
+interface ObservableTarget {
+  repo: string;
+  pr: number;
+  headSha?: string | null;
+}
+
+interface GhRuntime {
+  env?: NodeJS.ProcessEnv;
+  ghCommand?: string;
+  runChild?: (command: string, args: string[], env: NodeJS.ProcessEnv) => Promise<{ code: number | null; stdout: string }>;
+}
+
+interface GraphqlReviewNodes {
+  reviewRequests?: { nodes?: Array<{ requestedReviewer?: { login?: string } | null } | null> };
+  reviews?: { nodes?: Array<{ author?: { login?: string } | null; commit?: { oid?: string } | null } | null> };
+}
+
+// Whether a Copilot review request, or a Copilot review in any state on `headSha`, is observable.
+// "unreadable" (a failed or unusable read) is never "no"; `recovery` names the read to repeat.
+export async function readCopilotReviewObservable(
+  { repo, pr, headSha = null }: ObservableTarget,
+  { env = process.env, ghCommand = "gh", runChild = defaultRunChild }: GhRuntime = {},
+): Promise<{ answer: "yes" | "no" } | { answer: "unreadable"; recovery: string }> {
+  const unreadable = {
+    answer: "unreadable" as const,
+    recovery: `re-run this command after \`gh pr view ${pr} --repo ${repo} --json reviewRequests,reviews\` answers`,
+  };
+  try {
+    const { owner, name } = parseRepoSlug(repo);
+    const result = await runChild(
+      ghCommand,
+      [
+        "api",
+        "graphql",
+        "--field",
+        `owner=${owner}`,
+        "--field",
+        `name=${name}`,
+        "--field",
+        `pr=${pr}`,
+        "--field",
+        `query=${COPILOT_REVIEW_GRAPHQL_QUERY}`,
+      ],
+      env,
+    );
+    if (result.code !== 0) return unreadable;
+    const pullRequest: GraphqlReviewNodes | undefined = JSON.parse(result.stdout)?.data?.repository?.pullRequest;
+    const requestNodes = pullRequest?.reviewRequests?.nodes;
+    const reviewNodes = pullRequest?.reviews?.nodes;
+    if (Array.isArray(requestNodes) && requestNodes.some((node) => isSanctionedCopilotReviewerLogin(node?.requestedReviewer?.login))) {
+      return { answer: "yes" };
+    }
+    // Only current-head reviews count: a stale review on an old head does not cover the current
+    // round, and an unverifiable head SHA (null) matches no review.
+    if (headSha !== null && Array.isArray(reviewNodes)
+      && reviewNodes.some((node) => isSanctionedCopilotReviewerLogin(node?.author?.login) && node?.commit?.oid === headSha)) {
+      return { answer: "yes" };
+    }
+    return Array.isArray(requestNodes) && Array.isArray(reviewNodes) ? { answer: "no" } : unreadable;
+  } catch {
+    return unreadable;
+  }
+}
 
 // Whether Copilot is currently listed in the PR's `requested_reviewers`.
 export async function fetchCopilotRequested({ repo, pr }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
