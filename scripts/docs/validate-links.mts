@@ -2,10 +2,28 @@
 import { lstat, readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
 
 import { isDirectCliRun } from "../_core-helpers.mts";
-import { requireTokenValue } from "../_cli-primitives.mts";
+import { parseCommandArgs } from "../_cli-primitives.mts";
+import { COMMAND_OPTIONS, runCommandCli, type CommandIo, type CommandShell, type OutputOptions, type Sink } from "../lib/jq-output.mts";
+import { collectReport, REPORT_SHELL, type Report } from "../lib/report-shell.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+
+interface Candidate {
+  repoRelativePath: string;
+  absolutePath: string;
+  parentDir: string;
+  baseName: string;
+  baseNameLower: string;
+}
+
+interface BrokenLink {
+  sourcePath: string;
+  line: number;
+  rawTarget: string;
+  resolvedPath: string;
+  suggestion: string | null;
+}
 
 const DEFAULT_SCAN_PATHS = Object.freeze([
   "README.md",
@@ -53,60 +71,33 @@ function resolveDefaultRepoRoot() {
   return fileURLToPath(new URL("../../", import.meta.url));
 }
 
-function parseError(message) {
-  return Object.assign(new Error(message), { usage: USAGE });
+interface Args extends OutputOptions {
+  repoRoot: string;
 }
 
-export function parseValidateLinksCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: { help: { type: "boolean", short: "h" }, root: { type: "string" } },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  const options = {
-    help: false,
-    repoRoot: resolveDefaultRepoRoot(),
-  };
+const OPTIONS: Record<string, OptionSpec> = { help: COMMAND_OPTIONS.help, root: { type: "string" } };
 
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "root") {
-      options.repoRoot = path.resolve(requireTokenValue(token));
-      continue;
-    }
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
-
-  return options;
+function parseCliArgs(argv: string[]): Args {
+  const { help, root } = parseCommandArgs<{ help?: boolean; root?: string }>(argv, OPTIONS, null);
+  return { help, repoRoot: root ? path.resolve(root) : resolveDefaultRepoRoot() };
 }
 
-function toPosixPath(value) {
+function toPosixPath(value: string) {
   return value.split(path.sep).join("/");
 }
 
-function normalizeRepoRelative(relativePath) {
+function normalizeRepoRelative(relativePath: string) {
   const normalized = path.normalize(relativePath);
   return toPosixPath(normalized).replace(/^\.\//, "");
 }
 
-function shouldSkipSource(repoRelativePath) {
+function shouldSkipSource(repoRelativePath: string) {
   return DEFAULT_SOURCE_EXCLUDES.some((prefix) => {
     return repoRelativePath === prefix || repoRelativePath.startsWith(`${prefix}/`);
   });
 }
 
-async function readPathKind(targetPath) {
+async function readPathKind(targetPath: string) {
   try {
     const entry = await stat(targetPath);
     if (entry.isDirectory()) {
@@ -121,11 +112,11 @@ async function readPathKind(targetPath) {
   }
 }
 
-async function pathExists(targetPath) {
+async function pathExists(targetPath: string) {
   return (await readPathKind(targetPath)) !== null;
 }
 
-function normalizeLinkTarget(rawTarget) {
+function normalizeLinkTarget(rawTarget: string) {
   let normalized = rawTarget.trim();
 
   if (normalized.startsWith("<") && normalized.endsWith(">")) {
@@ -134,18 +125,18 @@ function normalizeLinkTarget(rawTarget) {
 
   const titleMatch = normalized.match(/^(\S+)\s+(?:"[^"]*"|'[^']*'|\([^)]*\))$/);
   if (titleMatch) {
-    normalized = titleMatch[1];
+    normalized = titleMatch[1]!;
   }
 
   return normalized;
 }
 
-function stripFragment(rawTarget) {
+function stripFragment(rawTarget: string) {
   const hashIndex = rawTarget.indexOf("#");
   return hashIndex === -1 ? rawTarget : rawTarget.slice(0, hashIndex);
 }
 
-function shouldIgnoreRawTarget(rawTarget) {
+function shouldIgnoreRawTarget(rawTarget: string) {
   if (rawTarget.length === 0) {
     return true;
   }
@@ -167,17 +158,17 @@ function shouldIgnoreRawTarget(rawTarget) {
 // below, used by the broken-link checker and the docs-reference contract
 // test's anchor extractor) and the contract test's heading-id extraction both
 // build on this single walk so the fence-tracking logic exists exactly once.
-export function* iterNonFencedLines(content) {
+export function* iterNonFencedLines(content: string) {
   const lines = content.split(/\r?\n/);
-  let activeFence = null;
+  let activeFence: { marker: string; length: number } | null = null;
 
   for (const [index, line] of lines.entries()) {
     const trimmed = line.trimStart();
     const fenceMatch = trimmed.match(/^(`{3,}|~{3,})/);
 
     if (fenceMatch) {
-      const fenceToken = fenceMatch[1];
-      const fenceInfo = { marker: fenceToken[0], length: fenceToken.length };
+      const fenceToken = fenceMatch[1]!;
+      const fenceInfo = { marker: fenceToken[0]!, length: fenceToken.length };
 
       if (!activeFence) {
         activeFence = fenceInfo;
@@ -198,7 +189,7 @@ export function* iterNonFencedLines(content) {
   }
 }
 
-function* iterateMarkdownLinkMatches(content) {
+function* iterateMarkdownLinkMatches(content: string) {
   for (const { line, text } of iterNonFencedLines(content)) {
     for (const match of text.matchAll(LINK_PATTERN)) {
       yield { line, rawTarget: normalizeLinkTarget(match[1] ?? "") };
@@ -206,8 +197,8 @@ function* iterateMarkdownLinkMatches(content) {
   }
 }
 
-export function extractRelativeMarkdownLinks(content) {
-  const links = [];
+export function extractRelativeMarkdownLinks(content: string) {
+  const links: { line: number; rawTarget: string }[] = [];
 
   for (const { line, rawTarget } of iterateMarkdownLinkMatches(content)) {
     if (shouldIgnoreRawTarget(rawTarget)) {
@@ -227,8 +218,8 @@ export function extractRelativeMarkdownLinks(content) {
 // `extractRelativeMarkdownLinks`/`shouldIgnoreRawTarget` drop (those exist to
 // check FILE targets, not anchors) and skips external/protocol targets
 // (`https:`, `mailto:`, ...), which no offline check can resolve.
-export function extractAnchorLinks(content) {
-  const links = [];
+export function extractAnchorLinks(content: string) {
+  const links: { line: number; pathPart: string; fragment: string }[] = [];
 
   for (const { line, rawTarget } of iterateMarkdownLinkMatches(content)) {
     if (rawTarget.length === 0 || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(rawTarget)) {
@@ -251,10 +242,10 @@ export function extractAnchorLinks(content) {
   return links;
 }
 
-export async function collectMarkdownFiles(repoRoot) {
-  const collected = new Set();
+export async function collectMarkdownFiles(repoRoot: string) {
+  const collected = new Set<string>();
 
-  async function walkDirectory(absoluteDir, repoRelativeDir) {
+  async function walkDirectory(absoluteDir: string, repoRelativeDir: string) {
     const entries = await readdir(absoluteDir, { withFileTypes: true });
 
     for (const entry of entries) {
@@ -328,15 +319,15 @@ export async function collectMarkdownFiles(repoRoot) {
   return [...collected].sort();
 }
 
-async function loadIgnoreList(repoRoot, ignoreFileName = DEFAULT_IGNORE_FILE) {
+async function loadIgnoreList(repoRoot: string, ignoreFileName = DEFAULT_IGNORE_FILE) {
   const ignorePath = path.join(repoRoot, ignoreFileName);
 
   try {
     const content = await readFile(ignorePath, "utf8");
-    const ignored = new Set();
+    const ignored = new Set<string>();
 
     for (const line of content.split(/\r?\n/)) {
-      const withoutComment = line.split("#", 1)[0].trim();
+      const withoutComment = line.split("#", 1)[0]!.trim();
       if (withoutComment.length === 0) {
         continue;
       }
@@ -346,16 +337,16 @@ async function loadIgnoreList(repoRoot, ignoreFileName = DEFAULT_IGNORE_FILE) {
     return ignored;
   } catch (error) {
     if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") {
-      return new Set();
+      return new Set<string>();
     }
     throw error;
   }
 }
 
-async function buildCandidateIndex(repoRoot) {
-  const candidates = [];
+async function buildCandidateIndex(repoRoot: string) {
+  const candidates: Candidate[] = [];
 
-  async function walkDirectory(absoluteDir, repoRelativeDir = "") {
+  async function walkDirectory(absoluteDir: string, repoRelativeDir = "") {
     const entries = await readdir(absoluteDir, { withFileTypes: true });
 
     for (const entry of entries) {
@@ -403,12 +394,12 @@ async function buildCandidateIndex(repoRoot) {
   return candidates;
 }
 
-export function isInsideRepoRoot(repoRoot, candidatePath) {
+export function isInsideRepoRoot(repoRoot: string, candidatePath: string) {
   const relative = path.relative(repoRoot, candidatePath);
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
 }
 
-function levenshteinDistance(left, right) {
+function levenshteinDistance(left: string, right: string) {
   if (left === right) {
     return 0;
   }
@@ -422,36 +413,36 @@ function levenshteinDistance(left, right) {
   }
 
   const previous = Array.from({ length: right.length + 1 }, (_, index) => index);
-  const current = new Array(right.length + 1).fill(0);
+  const current = new Array<number>(right.length + 1).fill(0);
 
   for (let row = 1; row <= left.length; row += 1) {
     current[0] = row;
     for (let column = 1; column <= right.length; column += 1) {
       const cost = left[row - 1] === right[column - 1] ? 0 : 1;
       current[column] = Math.min(
-        current[column - 1] + 1,
-        previous[column] + 1,
-        previous[column - 1] + cost,
+        current[column - 1]! + 1,
+        previous[column]! + 1,
+        previous[column - 1]! + cost,
       );
     }
     previous.splice(0, previous.length, ...current);
   }
 
-  return previous[right.length];
+  return previous[right.length]!;
 }
 
-function toSuggestedRelativePath(sourceAbsolutePath, targetAbsolutePath) {
+function toSuggestedRelativePath(sourceAbsolutePath: string, targetAbsolutePath: string) {
   return toPosixPath(path.relative(path.dirname(sourceAbsolutePath), targetAbsolutePath));
 }
 
-function suggestCorrection({ sourceAbsolutePath, attemptedName, attemptedParentPath, repoRoot, candidateIndex }) {
+function suggestCorrection({ sourceAbsolutePath, attemptedName, attemptedParentPath, repoRoot, candidateIndex }: { sourceAbsolutePath: string; attemptedName: string; attemptedParentPath: string; repoRoot: string; candidateIndex: Candidate[] }) {
   if (attemptedName.length === 0) {
     return null;
   }
 
   const exactBaseNameMatches = candidateIndex.filter((candidate) => candidate.baseNameLower === attemptedName.toLowerCase());
   if (exactBaseNameMatches.length === 1) {
-    return toSuggestedRelativePath(sourceAbsolutePath, exactBaseNameMatches[0].absolutePath);
+    return toSuggestedRelativePath(sourceAbsolutePath, exactBaseNameMatches[0]!.absolutePath);
   }
 
   if (!isInsideRepoRoot(repoRoot, attemptedParentPath)) {
@@ -472,20 +463,20 @@ function suggestCorrection({ sourceAbsolutePath, attemptedName, attemptedParentP
     return null;
   }
 
-  if (nearbyCandidates.length > 1 && nearbyCandidates[0].distance === nearbyCandidates[1].distance) {
+  if (nearbyCandidates.length > 1 && nearbyCandidates[0]!.distance === nearbyCandidates[1]!.distance) {
     return null;
   }
 
-  return toSuggestedRelativePath(sourceAbsolutePath, nearbyCandidates[0].candidate.absolutePath);
+  return toSuggestedRelativePath(sourceAbsolutePath, nearbyCandidates[0]!.candidate.absolutePath);
 }
 
 export async function validateMarkdownLinks({ repoRoot = resolveDefaultRepoRoot() } = {}) {
   const absoluteRepoRoot = path.resolve(repoRoot);
   const scannedFiles = await collectMarkdownFiles(absoluteRepoRoot);
   const ignoredResolvedPaths = await loadIgnoreList(absoluteRepoRoot);
-  let candidateIndex = null;
+  let candidateIndex: Candidate[] | null = null;
   let candidateIndexUnavailable = false;
-  const brokenLinks = [];
+  const brokenLinks: BrokenLink[] = [];
   let checkedLinkCount = 0;
 
   async function getCandidateIndex() {
@@ -563,7 +554,7 @@ export async function validateMarkdownLinks({ repoRoot = resolveDefaultRepoRoot(
   };
 }
 
-export function formatBrokenLinkReport(brokenLinks) {
+export function formatBrokenLinkReport(brokenLinks: readonly BrokenLink[]) {
   const lines = ["Broken markdown links found:"];
 
   for (const brokenLink of brokenLinks) {
@@ -577,47 +568,37 @@ export function formatBrokenLinkReport(brokenLinks) {
   return lines.join("\n");
 }
 
-/** Run the validator, write the CLI report (`err` for a broken-link report) and return the exit code. */
-export async function run({ root = resolveDefaultRepoRoot(), out = process.stdout, err = process.stderr } = {}) {
+/** Run the validator, write the report and return the exit code. */
+export async function run({ root = resolveDefaultRepoRoot(), out }: { root?: string; out: Sink }) {
   const result = await validateMarkdownLinks({ repoRoot: root });
   if (result.ok) {
     out.write(`Markdown links OK (${result.scannedFiles.length} files, ${result.checkedLinkCount} links checked).\n`);
     return 0;
   }
-  err.write(`${formatBrokenLinkReport(result.brokenLinks)}\n`);
+  out.write(`${formatBrokenLinkReport(result.brokenLinks)}\n`);
   return 1;
 }
 
-async function main() {
-  try {
-    const options = parseValidateLinksCliArgs(process.argv.slice(2));
+// This command's error output is plain text, not the JSON envelope.
+const failure = (error: unknown) => `Markdown link validation failed: ${error instanceof Error ? error.message : String(error)}`;
 
-    if (options.help) {
-      process.stdout.write(`${USAGE}\n`);
-      process.exitCode = 0;
-      return;
-    }
+const SHELL: CommandShell<Args, Report> = {
+  ...REPORT_SHELL,
+  usage: `${USAGE}\n`,
+  parse: parseCliArgs,
+  operate: ({ repoRoot }) => collectReport((out) => run({ root: repoRoot, out })),
+  outputToStderr: ({ code }) => code !== 0,
+  argumentExit: 2,
+  // The parser throws only Error.
+  formatArgumentError: (error) => (/^(?:Unknown|Unexpected) argument/.test((error as Error).message) ? `${(error as Error).message}\n\n${USAGE}` : failure(error)),
+  formatError: failure,
+  errorExit: () => 2,
+};
 
-    process.exitCode = await run({ root: options.repoRoot });
-  } catch (error) {
-    // Deliberately out of formatCliError's scope: this tool's error output is
-    // human-readable TEXT (a message + the full usage body), not the JSON
-    // { ok, error, hint } envelope — AC5's short-error contract targets
-    // JSON-emitting gate CLIs specifically, and forcing this into JSON would
-    // break its plain-text consumers for no token saving (nothing here parses
-    // stderr as JSON).
-    if (error instanceof Error && "usage" in error && typeof error.usage === "string") {
-      process.stderr.write(`${error.message}\n\n${error.usage}\n`);
-      process.exitCode = 2;
-      return;
-    }
-
-    const message = error instanceof Error ? error.message : String(error);
-    process.stderr.write(`Markdown link validation failed: ${message}\n`);
-    process.exitCode = 2;
-  }
+async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  await main();
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

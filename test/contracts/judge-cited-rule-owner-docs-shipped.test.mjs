@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "bun:test";
-import { ruleOwnerIndex } from "../../scripts/docs/validate-rule-ownership.mts";
+import { ruleOwnerIndex } from "../../scripts/lib/rule-text.mts";
 
 const REPO_ROOT = new URL("../../", import.meta.url);
 const files = JSON.parse(fs.readFileSync(new URL("package.json", REPO_ROOT), "utf8")).files;

@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { findAngleEntry, resolveReviewerRole } from "@dev-loops/core/config";
 import { WORKER_CONTEXT_ROLES } from "@dev-loops/core/claude/hook-decisions";
 import { extractSection } from "@dev-loops/core/loop/markdown-sections";
-import { extractRuleDefinitions } from "../docs/validate-rule-ownership.mts";
+import { extractRuleDefinitions } from "../lib/rule-text.mts";
 import { TOOLCHAIN_ROOT } from "../loop/_repo-root-resolver.mts";
 import { CONTRACT_PINS, GATE_DOCS } from "../loop/gate-runbook.mts";
 import { SPEC_LINT_FINDING_KINDS } from "../loop/spec-lint.mts";
@@ -126,7 +126,7 @@ function ruleDefinitionsUnder(packageRoot) {
   for (const root of ["skills", "agents", "commands", "docs"]) {
     const dir = path.join(packageRoot, root);
     if (!existsSync(dir)) continue;
-    for (const rel of readdirSync(dir, { recursive: true }).filter((name) => name.endsWith(".md")).sort()) {
+    for (const rel of readdirSync(dir, { encoding: "utf8", recursive: true }).filter((name) => name.endsWith(".md")).sort()) {
       const content = readFileSync(path.join(dir, rel), "utf8");
       for (const def of extractRuleDefinitions(content, rel)) if (!defs.has(def.id)) defs.set(def.id, { ...def, body: ruleBlock(content, def.line) });
     }

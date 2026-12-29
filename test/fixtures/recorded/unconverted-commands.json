@@ -1,7 +1,4 @@
 [
- "claude/generate-claude-assets.mjs", "claude/headless-dev-loop.mjs", "claude/headless-info-smoke.mjs",
- "docs/docs-validators.mjs", "docs/generate-command-catalog.mjs", "docs/lint-command-usage.mjs", "docs/validate-changelog-completeness.mjs", "docs/validate-decision-records.mjs", "docs/validate-links.mjs", "docs/validate-rule-ownership.mjs",
- "efficiency/audit.mjs", "efficiency/lane-tokens.mjs",
  "generate-config-schema.mjs",
  "github/audit-gate-evidence.mjs", "github/audit-review-marker-presence.mjs", "github/capture-review-threads.mjs", "github/classify-base-merge-carry.mjs", "github/close-gate-findings.mjs", "github/close-pr.mjs", "github/comment-issue.mjs", "github/compose-reviewer-prompt.mjs", "github/convert-to-draft.mjs", "github/create-issue.mjs", "github/create-label.mjs", "github/create-pr.mjs",
  "github/detect-checkpoint-evidence.mjs", "github/detect-linked-issue-pr.mjs", "github/edit-comment.mjs", "github/edit-issue.mjs", "github/edit-pr.mjs", "github/emit-fanout-dispatch.mjs", "github/emit-reviewer-blocked.mjs", "github/fetch-ci-logs.mjs", "github/fetch-head-declared-keys.mjs", "github/gh-read.mjs", "github/lint-workflows.mjs", "github/list-issues.mjs", "github/list-review-threads.mjs",
@@ -18,5 +15,5 @@
  "pages/build-site.mjs", "pages/render-article.mjs",
  "projects/add-queue-item.mjs", "projects/move-queue-item.mjs",
  "release/assert-core-dependency-version.mjs", "release/assert-gh-wire-release.mjs", "release/bump-version.mjs", "release/extract-changelog-section.mjs", "release/resolve-npm-dist-tag.mjs", "release/verify-release-approval.mjs",
- "rename-to-ts.mjs", "repo-wiki.mjs", "security/scan-staged-diff.mjs"
+ "rename-to-ts.mjs", "repo-wiki.mjs"
 ]

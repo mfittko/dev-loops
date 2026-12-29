@@ -7,12 +7,10 @@ import { test } from "bun:test";
 import {
   createGitClient,
   detectIndexErrors,
-  firstMeaningfulLine,
-  isAcceptedOrSuperseded,
   run,
-  splitStatus,
   validateDecisionRecords,
 } from "../../scripts/docs/validate-decision-records.mts";
+import { firstMeaningfulLine, isAcceptedOrSuperseded, splitStatus } from "../../scripts/lib/decision-record-status.mts";
 
 const ACCEPTED_4047 = `# 0047. Something
 

@@ -91,6 +91,8 @@ const ORPHAN_ALLOWLIST = new Map([
   ["scripts/loop/steer-loop.mjs", "standalone — mid-flight steering CLI (submit, status, promote), operator/agent-invoked and documented in scripts/README; it joins the sweep now that it declares its direct run through isDirectCliRun"],
   ["scripts/loop/validate-pr-body-spec.mjs", "standalone — PR-body spec validator CLI run by skills/docs/acceptance-criteria-verification.md and skills/docs/merge-preconditions.md"],
   ["scripts/refine/refine-plan-file.mjs", "standalone — refine-flow phase-file step, agent-invoked"],
+  ["scripts/docs/validate-changelog-completeness.mjs", "standalone — single-check form of one `test:docs` validator, named in skills/docs/pr-lifecycle-contract.md; other code imports the check from scripts/lib"],
+  ["scripts/efficiency/audit.mjs", "standalone — offline token and denial totals, operator-run; lane-tokens imports the operation from scripts/lib"],
   ["scripts/refine/prose-linkage-detector.mjs", "standalone — single-check form of one `refine verify` checker, documented only in scripts/README and the command catalog; no skill, command or code runs it"],
   ["scripts/refine/scope-boundary-cross-checker.mjs", "standalone — single-check form of one `refine verify` checker, documented only in scripts/README and the command catalog; no skill, command or code runs it"],
   ["scripts/refine/refinement-completeness-checker.mjs", "standalone — single-check form of one `refine verify` checker, named as the verifier in skills/docs/epic-tree-refinement-procedure.md; no code runs the command"],

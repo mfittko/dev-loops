@@ -10,7 +10,7 @@ import {
   RULE_ID_CITATION_RE,
   extractRuleDefinitions,
   ruleOwnerIndex,
-} from "../docs/validate-rule-ownership.mts";
+} from "../lib/rule-text.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
 import { DEVLOOPS_CONFIG_PATHS, GATE_CONFIG_PATH } from "./check-adr-tripwire.mts";
 import { citedAdrNumbers, indexDecisionRecords, inForceAmenders, loadKnownRuleIds } from "./spec-lint.mts";
