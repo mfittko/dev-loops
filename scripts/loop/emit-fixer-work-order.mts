@@ -6,7 +6,7 @@
  * reader and receipt stay in _work-order-protocol.mjs.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { ghSync } from "@dev-loops/core/github/gh-call-log";
+import { viewPr } from "@dev-loops/core/github/pr-reads";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
 import { readFile, rename } from "node:fs/promises";
@@ -115,8 +115,7 @@ async function readSource(kind, filePath, capture, recovery) {
 }
 
 async function defaultFetchPr({ repo, pr }) {
-  const out = ghSync(["pr", "view", String(pr), "--repo", repo, "--json", "headRefName,headRefOid,baseRefName,labels"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-  return JSON.parse(out);
+  return (await viewPr({ repo, pr, fields: "headRefName,headRefOid,baseRefName,labels" })).pr;
 }
 
 // The posted verdict markers at `headSha`, keyed by gate: submitted reviews only (GATE-EXEC-POST-BEFORE-FIX); the head filter is summarizeGateReviewCommentMarkers's own.
