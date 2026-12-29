@@ -3,7 +3,7 @@ import { test } from "bun:test";
 import { createGitHubClient } from "@dev-loops/gh-wire";
 
 import { FAKE_GITHUB_ENV, fakeGitHubFetch, githubAnswer } from "../../../test/_github-fake.mjs";
-import { listIssueComments, listRestPrReviews, readReviewThreads, viewPr } from "../src/github/pr-reads.mts";
+import { listIssueComments, listRestPrReviews, readIssueCommentRows, readReviewThreads, viewPr } from "../src/github/pr-reads.mts";
 import { fetchGithubReviewThreadsPayload } from "../../../scripts/github/capture-review-threads.mts";
 import { fetchAllReviewThreadsWithSkips } from "../../../scripts/github/list-review-threads.mts";
 import { parseReviewThreads } from "../src/github/review-threads.mts";
@@ -29,6 +29,12 @@ const rollupPage = (nodes, endCursor = null, headRefOid = "abc") => pullAnswer({
 const run1 = { __typename: "CheckRun", name: "ci", status: "COMPLETED", conclusion: null, startedAt: "s", completedAt: null, detailsUrl: "u", checkSuite: { workflowRun: null } };
 const status2 = { __typename: "StatusContext", context: "gate", state: "SUCCESS", targetUrl: null, createdAt: "c" };
 const twoPages = (secondHead) => (_url, { variables }) => (variables.after === null ? rollupPage([run1], "next") : rollupPage([status2], null, secondHead));
+
+test("readIssueCommentRows reads the next page after a full one and keeps a row without a trust field", async () => {
+  fakeGlobalGitHub({ "GET /repos/o/r/issues/1/comments": (url) => (url.searchParams.get("page") === "1" ? Array.from({ length: 100 }, (_, id) => ({ id })) : [{ id: 100 }]) });
+  const rows = await readIssueCommentRows(TARGET, { env: FAKE_GITHUB_ENV });
+  assert.deepEqual([rows.length, rows.at(-1)], [101, { id: 100 }]);
+});
 
 test("viewPr reads a second page of the checks in the shape of gh, and refuses a head that moved between pages", async () => {
   assert.deepEqual(await view("headRefOid,statusCheckRollup", twoPages("abc")), {

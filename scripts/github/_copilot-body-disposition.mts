@@ -19,12 +19,14 @@
 // untrusted author, a fix commit not after the review commit or not in the
 // head, an unreadable comment stream, or a marker inside code or a quote all
 // leave the finding blocking. Nothing here writes a record.
-import { runChild as defaultRunChild } from "../_cli-primitives.mts";
+import "@dev-loops/core/config/gh-settings";
+import { readIssueCommentRows } from "@dev-loops/core/github/pr-reads";
 import {
   classifyCopilotReviewBodyDisposition,
   COPILOT_DISPOSITION,
   isCopilotErrorReview,
 } from "@dev-loops/core/github/copilot-helpers";
+// @ts-expect-error -- a plain .mjs module without types
 import { buildCopilotDispositionQuestion } from "@dev-loops/core/github/ask-merge-approval";
 import { bareMarkdown, parseCopilotBodyDispositionMarker } from "@dev-loops/core/github/copilot-body-disposition-marker";
 import { isSanctionedCopilotReviewerLogin, isTrustedRestComment } from "@dev-loops/core/github/comment-trust";
@@ -39,11 +41,16 @@ import { buildLogPath, repoSlugFor } from "./_gate-artifact-paths.mts";
 import { SECOND_MODEL_ANGLE } from "./_second-model-review.mts";
 import { resolveLedgerCheckouts } from "../loop/_repo-root-resolver.mts";
 
+// A review as GraphQL or REST answers it; the two shapes name some fields differently.
+type Review = any;
+interface PrTarget { repo: string; pr: number | string }
+export interface DispositionRuntime { env?: NodeJS.ProcessEnv; cwd?: string; repoRoot?: string; ledgerCheckouts?: string[] }
+
 // Synthetic angle name of the judge finding built from a Copilot review body (not a gate angle).
 export const COPILOT_BODY_ANGLE = "copilot-body";
 
 // File the gate detector writes the body finding to and the judge emit pins.
-export const copilotBodyJudgePath = ({ tmpRoot, repo, pr, headSha }) => {
+export const copilotBodyJudgePath = ({ tmpRoot, repo, pr, headSha }: PrTarget & { tmpRoot: string; headSha: string }) => {
   if (!/^[1-9][0-9]*$/.test(String(pr))) throw new Error(`copilotBodyJudgePath: pr must be a positive integer, got ${pr}`);
   if (typeof headSha !== "string" || !/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(headSha)) throw new Error(`copilotBodyJudgePath: headSha must be 40 or 64 lowercase hex chars, got ${headSha}`);
   return path.join(tmpRoot, "gate-judge", repoSlugFor(repo), `pr-${Number(pr)}`, `copilot-body-${headSha}.json`);
@@ -52,24 +59,22 @@ export const copilotBodyJudgePath = ({ tmpRoot, repo, pr, headSha }) => {
 // The fixer-verifier reply on a review body: separate from the Copilot record above and never a record for it.
 const REVIEW_BODY_MARKER_RE = /<!--\s*dev-loops:review-body-disposition\s+review=(\S+)\s+fix=([0-9a-fA-F]{40})\s*-->/g;
 // Every bare marker in the comment: one comment may name several reviews.
-export function parseReviewBodyDispositionMarkers(body) {
+export function parseReviewBodyDispositionMarkers(body: unknown) {
   if (typeof body !== "string") return [];
   return [...bareMarkdown(body, { dropIndented: true }).matchAll(REVIEW_BODY_MARKER_RE)].map((match) => ({ reviewId: match[1], fixSha: match[2].toLowerCase() }));
 }
 
 // Every review-body marker on the PR's issue comments for `reviewIds`, trusted or not, so a caller can
-// tell "no marker" from "marker by an untrusted author". Throws on a gh failure.
-export async function readReviewBodyMarkers(reviewIds, { repo, pr }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
+// tell "no marker" from "marker by an untrusted author". Throws on a failed read.
+export async function readReviewBodyMarkers(reviewIds: string[], { repo, pr }: PrTarget, { env = process.env }: DispositionRuntime = {}) {
   if (!reviewIds.length) return [];
-  const result = await runChild(ghCommand, ["api", `repos/${repo}/issues/${pr}/comments`, "--paginate", "--jq", ".[]"], env);
-  if (result.code !== 0) throw new Error(`gh command failed: ${result.stderr.trim() || `exit code ${result.code}`}`);
-  return result.stdout.trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)).flatMap((comment) => parseReviewBodyDispositionMarkers(comment.body)
+  return (await readIssueCommentRows({ repo, pr }, { env })).flatMap((comment) => parseReviewBodyDispositionMarkers(comment.body)
     .filter((marker) => reviewIds.includes(marker.reviewId))
     .map((marker) => ({ ...marker, trusted: isTrustedDispositionAuthor(comment), author: comment?.user?.login ?? null })));
 }
 
 // The evaluateFixerDisposition `liveReviews` shape: the fixing commits trusted markers cite per review.
-export async function readReviewMarkerCommits(reviewIds, ctx, runtime) {
+export async function readReviewMarkerCommits(reviewIds: string[], ctx: PrTarget, runtime?: DispositionRuntime) {
   const markers = await readReviewBodyMarkers(reviewIds, ctx, runtime);
   return reviewIds.map((reviewId) => ({ reviewId, markerCommits: markers.filter((m) => m.trusted && m.reviewId === reviewId).map((m) => m.fixSha) }));
 }
@@ -77,23 +82,16 @@ export async function readReviewMarkerCommits(reviewIds, ctx, runtime) {
 export { parseCopilotBodyDispositionMarker };
 
 // ADR 0238: the shared trust predicate lives in comment-trust.mts; this stays as the REST alias.
-export function isTrustedDispositionAuthor(comment) {
+export function isTrustedDispositionAuthor(comment: unknown) {
   return isTrustedRestComment(comment);
 }
 
-// Every trusted, well-formed disposition record on the PR's issue-comment
-// stream. Throws on a gh failure or a malformed stream line;
+// Every trusted, well-formed disposition record on the PR's issue comments.
+// Throws on a failed read, so a partially unreadable list never clears;
 // resolveCopilotBodyDisposition turns that into "not cleared".
-export async function fetchCopilotBodyDispositionMarkers({ repo, pr }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
-  const result = await runChild(ghCommand, ["api", `repos/${repo}/issues/${pr}/comments`, "--paginate", "--jq", ".[]"], env);
-  if (result.code !== 0) {
-    const detail = result.stderr.trim() || `exit code ${result.code}`;
-    throw new Error(`gh command failed: ${detail}`);
-  }
-  const markers = [];
-  for (const line of result.stdout.trim().split("\n").filter(Boolean)) {
-    // A malformed line throws: a partially unreadable stream never clears.
-    const comment = JSON.parse(line);
+export async function fetchCopilotBodyDispositionMarkers({ repo, pr }: PrTarget, { env = process.env }: DispositionRuntime = {}) {
+  const markers: any[] = [];
+  for (const comment of await readIssueCommentRows({ repo, pr }, { env })) {
     const marker = parseCopilotBodyDispositionMarker(comment?.body);
     if (!marker || !isTrustedDispositionAuthor(comment)) continue;
     markers.push({ ...marker, commentId: comment?.id ?? null, author: comment?.user?.login ?? null });
@@ -104,7 +102,7 @@ export async function fetchCopilotBodyDispositionMarkers({ repo, pr }, { env = p
 // A fix commit disposes a review only when it is strictly after the review's
 // commit (the review commit is a proper ancestor of the fix) and the head
 // contains it. An unknown review commit refuses.
-async function isFixAfterReviewAndInHead({ repo, fixSha, reviewCommitSha, headSha }, runtime) {
+async function isFixAfterReviewAndInHead({ repo, fixSha, reviewCommitSha, headSha }: { repo: string; fixSha: string; reviewCommitSha?: string | null; headSha: string }, runtime: DispositionRuntime) {
   if (typeof reviewCommitSha !== "string" || reviewCommitSha.trim().length === 0) return false;
   const reviewCommit = reviewCommitSha.trim().toLowerCase();
   if (reviewCommit === fixSha) return false;
@@ -113,19 +111,20 @@ async function isFixAfterReviewAndInHead({ repo, fixSha, reviewCommitSha, headSh
   return (await isCommitContainedByHead({ repo, commitSha: fixSha, headSha }, runtime)).contained;
 }
 
+interface JudgeBinding { action: "reject" | "defer"; gate: string }
 const JUDGE_ACTION_DISPOSITIONS = { reject: ["reject"], defer: ["defer", "reject"] };
 
 // The judge-bound forms clear only against the live gate ledger at the head. Every existing ledger copy must
 // parse and every copilot-body finding stamped with this review's id must carry an allowed judge disposition and
 // a valid severity below high; at least one copy must hold such a finding. A finding with no reviewId, a missing
 // or unreadable copy that exists, another head's file, act or no disposition all refuse.
-const findingClears = (finding, binding) => {
+const findingClears = (finding: any, binding: JudgeBinding) => {
   const severity = normalizeSeverity(finding.severity);
   return JUDGE_ACTION_DISPOSITIONS[binding.action].includes(finding.judgeDisposition)
     && VALID_SEVERITIES.has(severity) && severity !== "high" && severity !== "critical";
 };
-async function judgeLedgerClears({ repo, pr, headSha, reviewId, binding }, runtime) {
-  let checkouts;
+async function judgeLedgerClears({ repo, pr, headSha, reviewId, binding }: PrTarget & { headSha: string; reviewId: string; binding: JudgeBinding }, runtime: DispositionRuntime) {
+  let checkouts: string[];
   try {
     checkouts = runtime.ledgerCheckouts ?? resolveLedgerCheckouts(runtime.cwd ?? runtime.repoRoot ?? process.cwd());
   } catch {
@@ -144,7 +143,7 @@ async function judgeLedgerClears({ repo, pr, headSha, reviewId, binding }, runti
       let findings;
       try {
         findings = JSON.parse(await readSealed(path.resolve(root, ledgerPath)))?.findings;
-      } catch (error) {
+      } catch (error: any) {
         if (error?.code === "ENOENT") continue;
         return false;
       }
@@ -166,8 +165,11 @@ async function judgeLedgerClears({ repo, pr, headSha, reviewId, binding }, runti
  *
  * @returns {Promise<{ cleared: boolean, disposition: object|null, reason: string, reasonCode?: string }>}
  */
-export async function resolveCopilotBodyDisposition({ repo, pr, headSha, reviewId, reviewCommitSha, preferOperator = false }, runtime = {}) {
-  const notCleared = (reason) => ({ cleared: false, disposition: null, reason });
+export async function resolveCopilotBodyDisposition(
+  { repo, pr, headSha, reviewId, reviewCommitSha, preferOperator = false }: PrTarget & { headSha?: string | null; reviewId?: string | number | null; reviewCommitSha?: string | null; preferOperator?: boolean },
+  runtime: DispositionRuntime = {},
+): Promise<{ cleared: boolean; disposition: any; reason: string; reasonCode?: string }> {
+  const notCleared = (reason: string) => ({ cleared: false, disposition: null, reason });
   if (typeof headSha !== "string" || headSha.trim().length === 0 || reviewId === null || reviewId === undefined) {
     return notCleared("no head or source review to disposition");
   }
@@ -217,11 +219,11 @@ export async function resolveCopilotBodyDisposition({ repo, pr, headSha, reviewI
 
 // The exact operator marker line for a review, and the angle-result-shaped
 // finding the judge adjudicates for a body-only Copilot review.
-const markerLineFor = (reviewId, headSha) => `<!-- dev-loops:copilot-body-disposition review=${reviewId} head=${headSha} operator -->`;
+const markerLineFor = (reviewId: string, headSha: string) =>`<!-- dev-loops:copilot-body-disposition review=${reviewId} head=${headSha} operator -->`;
 // The ask-dialog question that posts that marker line (ADR 3300).
-const questionFor = (repo, pr, reviewId, headSha) => (reviewId ? buildCopilotDispositionQuestion({ repo, pr, reviewId, headSha }) : null);
-export function buildJudgeFinding(review) {
-  const text = typeof review?.body === "string" ? review.body.trim() : "";
+const questionFor = (repo: string, pr: number | string, reviewId: string | null | undefined, headSha: string): string | null => (reviewId ? buildCopilotDispositionQuestion({ repo, pr, reviewId, headSha }) : null);
+export function buildJudgeFinding(review: Review) {
+  const text: string = typeof review?.body === "string" ? review.body.trim() : "";
   const firstLine = text.split("\n").map((line) => line.trim()).find((line) => line && !line.startsWith("#"));
   const severity = classifyCopilotReviewBodyDisposition(review?.state, review?.body) === COPILOT_DISPOSITION.NEEDS_CLOSER_LOOK ? "low" : "medium";
   // The full body is preserved; only the summary is bounded.
@@ -233,14 +235,14 @@ const BODY_ONLY_BLOCKING_DISPOSITIONS = new Set([
   COPILOT_DISPOSITION.UNRECOGNIZED,
 ]);
 
-export function isBodyOnlyBlockingReview(review) {
-  return BODY_ONLY_BLOCKING_DISPOSITIONS.has(classifyCopilotReviewBodyDisposition(review?.state, review?.body));
+export function isBodyOnlyBlockingReview(review: Review) {
+  return (BODY_ONLY_BLOCKING_DISPOSITIONS as Set<string>).has(classifyCopilotReviewBodyDisposition(review?.state, review?.body));
 }
 
 // The raw submittedAt string (GraphQL or REST shape), or null. Compared as a
 // string, exactly as summarizeCopilotReviews and evaluateCopilotConvergence
 // compare it, so all three pick the same latest review.
-function reviewSubmittedAt(review) {
+function reviewSubmittedAt(review: Review): string | null {
   if (typeof review?.submittedAt === "string") return review.submittedAt;
   return typeof review?.submitted_at === "string" ? review.submitted_at : null;
 }
@@ -260,12 +262,12 @@ function reviewSubmittedAt(review) {
  *
  * @returns {{ review: object|null, ambiguousBlockingTie: boolean, blockingReviews?: object[] }}
  */
-export function resolveLatestCopilotReview(prData) {
-  const reviews = Array.isArray(prData?.reviews) ? prData.reviews : [];
+export function resolveLatestCopilotReview(prData: { reviews?: unknown } | null | undefined): { review: Review; ambiguousBlockingTie: boolean; blockingReviews?: Review[] } {
+  const reviews: Review[] = Array.isArray(prData?.reviews) ? prData.reviews : [];
   // An error review is no review (ADR 0114), so it is never carried.
   const candidates = reviews.filter((r) => r?.state !== "PENDING" && isSanctionedCopilotReviewerLogin(r?.author?.login) && !isCopilotErrorReview(r));
   if (candidates.length === 0) return { review: null, ambiguousBlockingTie: false };
-  let latestAt = null;
+  let latestAt: string | null = null;
   for (const review of candidates) {
     const at = reviewSubmittedAt(review);
     if (at !== null && (latestAt === null || at > latestAt)) latestAt = at;
@@ -283,7 +285,7 @@ export function resolveLatestCopilotReview(prData) {
 // Whether `reviewId` opened at least one review thread. A thread with no
 // review attribution (reviewId null) never counts, so unknown attribution
 // fails closed.
-export function reviewHasOwnThread(reviewThreads, reviewId) {
+export function reviewHasOwnThread(reviewThreads: unknown, reviewId: string | null) {
   return reviewId !== null && Array.isArray(reviewThreads) && reviewThreads.some((thread) => thread?.reviewId === reviewId);
 }
 
@@ -319,7 +321,10 @@ export function reviewHasOwnThread(reviewThreads, reviewId) {
  *
  * @returns {Promise<{ copilotBodyFeedbackUnresolved: boolean, copilotPriorHeadBodyFeedbackUnresolved: boolean, bodyDisposition: object|null, dispositionRequired: { reviewId: string|null, reviewCommitSha: string|null, reason: string, reasonCode?: string, markerLine: string|null, question: string|null }|null, judgeFinding: object|null }>}
  */
-export async function resolveCurrentHeadBodyFeedback({ repo, pr, headSha, reviewSummary, reviewThreads }, runtime = {}) {
+export async function resolveCurrentHeadBodyFeedback(
+  { repo, pr, headSha, reviewSummary, reviewThreads }: PrTarget & { headSha: string; reviewSummary?: any; reviewThreads?: unknown },
+  runtime: DispositionRuntime = {},
+): Promise<{ copilotBodyFeedbackUnresolved: boolean; copilotPriorHeadBodyFeedbackUnresolved: boolean; bodyDisposition: any; dispositionRequired: any; judgeFinding: any }> {
   const settled = { copilotBodyFeedbackUnresolved: false, copilotPriorHeadBodyFeedbackUnresolved: false, bodyDisposition: null, dispositionRequired: null, judgeFinding: null };
   if (reviewSummary?.hasBodyFindingOnCurrentHead === true) {
     const currentReviewId = reviewSummary.bodyFindingReviewId;
@@ -328,12 +333,12 @@ export async function resolveCurrentHeadBodyFeedback({ repo, pr, headSha, review
       runtime,
     );
     const effective = reviewSummary.effectiveCopilotReviews ?? [];
-    let currentReviews = effective.filter((r) => currentReviewId != null && String(r?.id) === String(currentReviewId));
+    let currentReviews: Review[] = effective.filter((r: Review) =>currentReviewId != null && String(r?.id) === String(currentReviewId));
     if (currentReviews.length === 0) {
       // A null bodyFindingReviewId means tied current-head reviews: forward the signaling bodies tied at the latest submittedAt.
-      const signaling = effective.filter((r) => r?.state !== "PENDING" && (r?.commit?.oid ?? r?.commit_id) === headSha
+      const signaling: Review[] = effective.filter((r: Review) => r?.state !== "PENDING" && (r?.commit?.oid ?? r?.commit_id) === headSha
         && (isBodyOnlyBlockingReview(r) || classifyCopilotReviewBodyDisposition(r?.state, r?.body) === COPILOT_DISPOSITION.NEEDS_CLOSER_LOOK));
-      const latest = signaling.reduce((max, r) => ((reviewSubmittedAt(r) ?? "") > max ? reviewSubmittedAt(r) : max), "");
+      const latest = signaling.reduce<string>((max, r) => ((reviewSubmittedAt(r) ?? "") > max ? reviewSubmittedAt(r) as string : max), "");
       currentReviews = signaling.filter((r) => (reviewSubmittedAt(r) ?? "") === latest);
     }
     if (currentReviews.length === 0) currentReviews = [resolveLatestCopilotReview({ reviews: effective }).review];
@@ -374,7 +379,7 @@ export async function resolveCurrentHeadBodyFeedback({ repo, pr, headSha, review
         question: null,
       },
       // Every tied blocking body reaches the judge: no marker can clear a tie.
-      judgeFinding: { angle: COPILOT_BODY_ANGLE, findings: blockingReviews.flatMap((r) => buildJudgeFinding(r).findings) },
+      judgeFinding: { angle: COPILOT_BODY_ANGLE, findings: blockingReviews!.flatMap((r) => buildJudgeFinding(r).findings) },
     };
   }
   const reviewId = review.id !== null && review.id !== undefined ? String(review.id) : null;
@@ -404,8 +409,8 @@ export async function resolveCurrentHeadBodyFeedback({ repo, pr, headSha, review
  * A work order that pins no `copilot-body-feedback` read leaves `findings` unchanged. Otherwise the order must carry `copilotBodyClusterId`
  * (a plan written before the cluster refuses with a re-emit message), and the pinned file must still hash to its pinned sha256.
  */
-export async function withPinnedCopilotBodyCluster(findings, order) {
-  const pinned = order?.requiredReads?.find((read) => read?.kind === "copilot-body-feedback");
+export async function withPinnedCopilotBodyCluster(findings: any[], order: any): Promise<any[]> {
+  const pinned = order?.requiredReads?.find((read: any) => read?.kind === "copilot-body-feedback");
   if (!pinned) return findings;
   if (!Number.isInteger(order.copilotBodyClusterId)) throw new Error("GATE-EXEC-COPILOT-BODY-TO-JUDGE: the judge work order pins a copilot-body-feedback read but no copilotBodyClusterId; re-emit the judge work order with emit-judge-work-order.mjs");
   if (findings.length !== order.copilotBodyClusterId) throw new Error(`GATE-EXEC-COPILOT-BODY-TO-JUDGE: the findings input has ${findings.length} findings but the judge work order pinned the Copilot cluster at ${order.copilotBodyClusterId}; the findings changed since the judge work order was emitted, re-emit the judge work order`);
@@ -415,7 +420,7 @@ export async function withPinnedCopilotBodyCluster(findings, order) {
   });
   if (createHash("sha256").update(bytes).digest("hex") !== pinned.sha256) throw new Error(`GATE-EXEC-COPILOT-BODY-TO-JUDGE: ${pinned.path} changed since the judge work order pinned it; re-emit the judge work order`);
   const body = JSON.parse(bytes.toString("utf8"));
-  return [...findings, ...body.findings.map((finding) => ({ angle: body.angle, ...finding, clusterId: order.copilotBodyClusterId }))];
+  return [...findings, ...body.findings.map((finding: any) =>({ angle: body.angle, ...finding, clusterId: order.copilotBodyClusterId }))];
 }
 
 /**
@@ -423,12 +428,12 @@ export async function withPinnedCopilotBodyCluster(findings, order) {
  * second-model finding (ADR 4177). A work order that pins neither leaves `findings` unchanged.
  * A second-model finding carries its location in the summary and no `line`: it has no perAngle row, so no later round could close an inline thread of it.
  */
-export async function withPinnedJudgeClusters(findings, order) {
+export async function withPinnedJudgeClusters(findings: any[], order: any): Promise<any[]> {
   const withBody = await withPinnedCopilotBodyCluster(findings, order);
   const ids = order?.secondModelClusterIds;
   if (!ids) return withBody;
-  const pinned = order.requiredReads?.find((read) => read?.kind === "second-model");
-  const refuse = (why) => new Error(`ADR 4177: ${why}; re-emit the judge work order with emit-judge-work-order.mjs`);
+  const pinned = order.requiredReads?.find((read: any) => read?.kind === "second-model");
+  const refuse = (why: string) =>new Error(`ADR 4177: ${why}; re-emit the judge work order with emit-judge-work-order.mjs`);
   if (!pinned) throw refuse("the judge work order names secondModelClusterIds but pins no second-model read");
   if (withBody.length !== ids[0]) throw refuse(`the findings input gives ${withBody.length} findings before the second-model clusters but the work order pinned them at ${ids[0]}`);
   const bytes = await readFile(pinned.path).catch((error) => {
@@ -436,7 +441,7 @@ export async function withPinnedJudgeClusters(findings, order) {
     throw error;
   });
   if (createHash("sha256").update(bytes).digest("hex") !== pinned.sha256) throw refuse(`${pinned.path} changed since the judge work order pinned it`);
-  return [...withBody, ...JSON.parse(bytes.toString("utf8")).findings.map(({ trigger, line, summary, ...finding }, i) => ({
+  return [...withBody, ...JSON.parse(bytes.toString("utf8")).findings.map(({ trigger, line, summary, ...finding }: any, i: number) => ({
     angle: SECOND_MODEL_ANGLE, severity: finding.reportedSeverity, ...finding, summary: line === undefined ? summary : `${summary} (${finding.file}:${line})`, failingCase: trigger, clusterId: ids[i],
   }))];
 }
@@ -445,9 +450,9 @@ export async function withPinnedJudgeClusters(findings, order) {
  * The severity of an act item before a failOpen promotion (ADR 0188), which the verdict raise reads. For a second-model
  * finding it is the severity the judge set; `fallback` covers a finding with no input severity.
  */
-export function severityBeforePromotion(input, judgeVerdict, fallback) {
+export function severityBeforePromotion(input: any, judgeVerdict: any, fallback: string) {
   if (input?.reportedSeverity === undefined) return input?.severity ?? fallback;
-  return normalizeSeverity(judgeVerdict.dispositions.find((d) => d?.index === input.clusterId)?.severity);
+  return normalizeSeverity(judgeVerdict.dispositions.find((d: any) =>d?.index === input.clusterId)?.severity);
 }
 
 /**
@@ -455,16 +460,16 @@ export function severityBeforePromotion(input, judgeVerdict, fallback) {
  * A `clean` fan-in verdict rises to `findings_present` when an acted Copilot finding has a blocking severity.
  * Shared by judge-pass and the findings-log writer so the two ledgers of one round carry one verdict.
  */
-export function raiseVerdictForActedCopilotBlock(verdict, actedCopilotSeverities, blockingSeverities) {
-  return verdict === "clean" && actedCopilotSeverities.some((severity) => blockingSeverities.includes(severity)) ? "findings_present" : verdict;
+export function raiseVerdictForActedCopilotBlock(verdict: string, actedCopilotSeverities: string[], blockingSeverities: readonly string[]) {
+  return verdict === "clean" && actedCopilotSeverities.some((severity) =>blockingSeverities.includes(severity)) ? "findings_present" : verdict;
 }
 
 /**
  * Spec-authority covers the findings read only: drop a decision the judge keyed at an appended cluster, the pinned Copilot
  * body or a second-model finding (both keep their relevance disposition). A work order with neither leaves the verdict unchanged.
  */
-export function withoutCopilotBodyDecision(verdict, order) {
-  const appended = [...(order?.requiredReads?.some((read) => read?.kind === "copilot-body-feedback") ? [order.copilotBodyClusterId] : []), ...(order?.secondModelClusterIds ?? [])];
+export function withoutCopilotBodyDecision(verdict: any, order: any) {
+  const appended = [...(order?.requiredReads?.some((read: any) =>read?.kind === "copilot-body-feedback") ? [order.copilotBodyClusterId] : []), ...(order?.secondModelClusterIds ?? [])];
   if (appended.length === 0 || !Array.isArray(verdict?.decisions)) return verdict;
-  return { ...verdict, decisions: verdict.decisions.filter((d) => !appended.includes(d?.index)) };
+  return { ...verdict, decisions: verdict.decisions.filter((d: any) =>!appended.includes(d?.index)) };
 }

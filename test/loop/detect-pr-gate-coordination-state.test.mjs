@@ -6799,6 +6799,7 @@ async function detectLowOnly({ earlierRounds = 0, findings = [LOW_ACT], postedVe
       if (cmd === "gh" && args.join(" ") === "api user") return { code: 0, stdout: '{"login":"dev-loops-gate[bot]"}\n', stderr: "" };
       return inner(cmd, args, ...rest);
     };
+    useGhBridge(runtime.runChild);
     let operatorFocusFile;
     if (focus) {
       operatorFocusFile = path.join(tempDir, "focus.json");

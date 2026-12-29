@@ -52,7 +52,7 @@ export function isTrustedGraphqlComment(comment, options) {
 }
 
 /** REST comment or review: `user.login`, `user.type`, `author_association`. */
-export function isTrustedRestComment(comment, options) {
+export function isTrustedRestComment(comment, options?) {
   return isTrustedCommentAuthor({ login: comment?.user?.login, type: comment?.user?.type, association: comment?.author_association }, options);
 }
 

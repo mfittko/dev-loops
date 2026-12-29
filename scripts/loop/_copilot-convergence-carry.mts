@@ -19,6 +19,7 @@
 // changes-recommended/unrecognized latest review with no thread of its own
 // and no trusted disposition record all refuse to carry.
 import { runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { compareCommits, viewPr } from "@dev-loops/core/github/pr-reads";
 import { resolveConvergenceCarryForward } from "@dev-loops/core/loop/gate-carry-forward";
 import { parseReviewThreads } from "@dev-loops/core/github/review-threads";
 import { extractReviewCommitSha, isCopilotErrorReview, summarizeGateReviewCommentMarkers } from "@dev-loops/core/github/copilot-helpers";
@@ -39,29 +40,25 @@ import { readSuppressionMarker } from "./_post-convergence-review-suppression.mt
 // pure-doc" from one page.
 export const COMPARE_FILES_PAGE_CAP = 300;
 
-// The changed-file PATHS between two heads, via a single gh compare call.
-// Returns null on ANY uncertainty so the caller re-opens the round: a thrown
-// call, a non-zero exit, unparseable JSON, a non-linear advance
+interface PrTarget { repo: string; pr: number | string }
+interface DeltaTarget { repo: string; base: string; head: string }
+type ClassifyRules = any;
+export interface CarryRuntime {
+  env?: NodeJS.ProcessEnv;
+  ghCommand?: string;
+  runChild?: typeof defaultRunChild;
+  checkpointDir?: string;
+  cwd?: string;
+  repoRoot?: string;
+}
+
+// The changed-file PATHS of one compare answer. Returns null on ANY
+// uncertainty so the caller re-opens the round: a non-linear advance
 // (status !== "ahead"), any rename/copy entry (a destination-path
 // classification could misread a code file moved to a doc path as pure-doc),
 // a possibly-truncated 300-file page, a missing files array, or any entry
 // without a filename (an unnamed entry cannot be classified).
-export async function fetchDeltaChangedFiles({ repo, base, head }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
-  let result;
-  try {
-    result = await runChild(ghCommand, ["api", `repos/${repo}/compare/${base}...${head}`], env);
-  } catch {
-    return null;
-  }
-  if (result?.code !== 0) {
-    return null;
-  }
-  let payload;
-  try {
-    payload = JSON.parse(result.stdout);
-  } catch {
-    return null;
-  }
+function comparedPaths(payload: any): string[] | null {
   if (payload?.status !== "ahead") {
     return null;
   }
@@ -69,7 +66,7 @@ export async function fetchDeltaChangedFiles({ repo, base, head }, { env = proce
   if (!Array.isArray(files) || files.length >= COMPARE_FILES_PAGE_CAP) {
     return null;
   }
-  const changed = [];
+  const changed: string[] = [];
   for (const file of files) {
     if (file?.status === "renamed" || file?.status === "copied") {
       return null;
@@ -82,27 +79,46 @@ export async function fetchDeltaChangedFiles({ repo, base, head }, { env = proce
   return changed;
 }
 
+// The delta between two heads from one compare read; null when the read fails
+// or its answer is uncertain.
+export async function readDeltaChangedFiles({ repo, base, head }: DeltaTarget, { env = process.env }: CarryRuntime = {}) {
+  try {
+    return comparedPaths(await compareCommits({ repo, base, head }, { env }));
+  } catch {
+    return null;
+  }
+}
+
+// The same rules over the output of a compare command that the caller ran
+// through `runChild`. merge-pr replays a captured answer through it.
+export async function fetchDeltaChangedFiles({ repo, base, head }: DeltaTarget, { env = process.env, ghCommand = "gh", runChild = defaultRunChild }: CarryRuntime = {}) {
+  try {
+    const result = await runChild(ghCommand, ["api", `repos/${repo}/compare/${base}...${head}`], env);
+    return result?.code === 0 ? comparedPaths(JSON.parse(result.stdout)) : null;
+  } catch {
+    return null;
+  }
+}
+
 // The PR's base branch name, for the base-relative convergence reduction.
 // Returns "" on any failure: the caller then skips the reduction and keeps
 // the raw delta, so a non-doc delta still re-opens the round.
-export async function fetchPrBaseRefName({ repo, pr }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
-  let result;
+export async function fetchPrBaseRefName({ repo, pr }: PrTarget, { env = process.env }: CarryRuntime = {}): Promise<string> {
   try {
-    result = await runChild(ghCommand, ["pr", "view", String(pr), "--repo", repo, "--json", "baseRefName", "--jq", ".baseRefName"], env);
+    const { pr: view } = await viewPr({ repo, pr, fields: "baseRefName" }, { env });
+    return typeof view.baseRefName === "string" ? view.baseRefName.trim() : "";
   } catch {
     return "";
   }
-  if (result.code !== 0) return "";
-  return typeof result.stdout === "string" ? result.stdout.trim() : "";
 }
 
 // The most recent SUBMITTED Copilot review (resolveLatestCopilotReview owns
 // the selection and its fail-closed tie rule).
-export function getLastCopilotReview(prData) {
+export function getLastCopilotReview(prData: any) {
   return resolveLatestCopilotReview(prData).review;
 }
 
-export function getLastCopilotReviewHeadSha(prData) {
+export function getLastCopilotReviewHeadSha(prData: any): string | null {
   const review = getLastCopilotReview(prData);
   const sha = review?.commit?.oid ?? review?.commit_id;
   return typeof sha === "string" && sha.trim().length > 0 ? sha.trim() : null;
@@ -111,13 +127,17 @@ export function getLastCopilotReviewHeadSha(prData) {
 // The shared delta basis: compare last-reviewed-head..current-head, then
 // reduce it to the PR-own (base-relative) delta before classifying, so an
 // integrate-only base move carries like a pure doc/prose bump. Returns the
-// carry decision when it carries, else null. gh call order: compare
+// carry decision when it carries, else null. Read order: compare
 // last..head, baseRefName, compare base..head.
-export async function resolveConvergenceCarry({ repo, pr, rules = null }, runtime, { lastReviewSha, currentHeadSha }) {
+export async function resolveConvergenceCarry(
+  { repo, pr, rules = null }: PrTarget & { rules?: ClassifyRules },
+  runtime: CarryRuntime | undefined,
+  { lastReviewSha, currentHeadSha }: { lastReviewSha?: string | null; currentHeadSha?: string | null },
+) {
   if (!lastReviewSha || !currentHeadSha || lastReviewSha === currentHeadSha) {
     return null;
   }
-  const deltaChangedFiles = await fetchDeltaChangedFiles({ repo, base: lastReviewSha, head: currentHeadSha }, runtime);
+  const deltaChangedFiles = await readDeltaChangedFiles({ repo, base: lastReviewSha, head: currentHeadSha }, runtime);
   if (deltaChangedFiles === null) {
     return null;
   }
@@ -125,7 +145,7 @@ export async function resolveConvergenceCarry({ repo, pr, rules = null }, runtim
   let convergenceDelta = deltaChangedFiles;
   let deltaComplete = false;
   if (baseRef.length > 0) {
-    const prOwn = await fetchDeltaChangedFiles({ repo, base: baseRef, head: currentHeadSha }, runtime);
+    const prOwn = await readDeltaChangedFiles({ repo, base: baseRef, head: currentHeadSha }, runtime);
     if (prOwn !== null) {
       const prOwnSet = new Set(prOwn);
       convergenceDelta = deltaChangedFiles.filter((file) => prOwnSet.has(file));
@@ -141,8 +161,8 @@ export async function resolveConvergenceCarry({ repo, pr, rules = null }, runtim
 // withdraw a stranded request; the suppression decisions use
 // resolveConvergenceCarry above. Returns `{ carryForward: false }` whenever the
 // delta is unavailable or unproven.
-export async function classifyDeltaSinceLastReview({ repo, base, head, rules = null }, runtime = {}) {
-  const deltaChangedFiles = await fetchDeltaChangedFiles({ repo, base, head }, runtime);
+export async function classifyDeltaSinceLastReview({ repo, base, head, rules = null }: DeltaTarget & { rules?: ClassifyRules }, runtime: CarryRuntime = {}) {
+  const deltaChangedFiles = await readDeltaChangedFiles({ repo, base, head }, runtime);
   if (deltaChangedFiles === null) {
     return { carryForward: false, reason: "delta since the last reviewed head is unavailable or unproven (fail-closed)" };
   }
@@ -151,7 +171,7 @@ export async function classifyDeltaSinceLastReview({ repo, base, head, rules = n
 
 // Live thread facts. Returns null when the thread list cannot be read, which
 // every caller treats as "not carried".
-async function fetchThreadFacts({ repo, pr }, runtime) {
+async function fetchThreadFacts({ repo, pr }: PrTarget, runtime?: CarryRuntime) {
   try {
     const parsed = parseReviewThreads(await fetchGithubReviewThreadsPayload({ repo, pr }, runtime));
     return { unresolvedThreadCount: parsed.summary.unresolvedThreads, reviewThreads: parsed.threads };
@@ -163,15 +183,15 @@ async function fetchThreadFacts({ repo, pr }, runtime) {
 // COPILOT-STATE-CONVERGED-BELOW-CAP: the shared round-cap predicate (ADR 0208)
 // asks whether the next Copilot round is still allowed. Missing or invalid
 // inputs mean "not below the cap" (legacy behavior).
-export function isBelowCopilotRoundCap({ copilotReviewRoundCount, effectiveCap } = {}) {
-  return Number.isInteger(copilotReviewRoundCount) && Number.isInteger(effectiveCap) && effectiveCap > 0
-    && !isRoundRefused(copilotReviewRoundCount + 1, effectiveCap);
+export function isBelowCopilotRoundCap({ copilotReviewRoundCount, effectiveCap }: { copilotReviewRoundCount?: number; effectiveCap?: number } = {}) {
+  return Number.isInteger(copilotReviewRoundCount) && Number.isInteger(effectiveCap) && effectiveCap! > 0
+    && !isRoundRefused(copilotReviewRoundCount! + 1, effectiveCap!);
 }
 
 // A submitted Copilot review on the current head keeps the current-head rules,
 // so the below-cap rule applies only when the current head has none.
-export function hasCurrentHeadCopilotReview(prData, currentHeadSha) {
-  const reviews = Array.isArray(prData?.reviews) ? prData.reviews : [];
+export function hasCurrentHeadCopilotReview(prData: any, currentHeadSha: string) {
+  const reviews: any[] = Array.isArray(prData?.reviews) ? prData.reviews : [];
   return reviews.some((r) => r?.state !== "PENDING" && isSanctionedCopilotReviewerLogin(r?.author?.login) && !isCopilotErrorReview(r)
     && extractReviewCommitSha(r) === currentHeadSha);
 }
@@ -181,11 +201,12 @@ export function hasCurrentHeadCopilotReview(prData, currentHeadSha) {
 // PR reviews, as every checkpoint consumer does). An unreadable comment stream
 // or PR-review stream returns null (fail closed; finishCarry refuses with
 // copilot_reviews_unreadable).
-async function isCopilotGatePassed({ repo, pr }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
+async function isCopilotGatePassed({ repo, pr }: PrTarget, { env = process.env, ghCommand = "gh", runChild = defaultRunChild }: CarryRuntime = {}) {
   try {
-    const { comments, surfaces } = await fetchGateEvidenceComments({ repo, pr }, { env, ghCommand, runChild, reportSurfaces: true });
+    // _gate-finding-surface is untyped as yet; it takes `env` and `ghCommand` through this runtime.
+    const { comments, surfaces } = await fetchGateEvidenceComments({ repo, pr }, { env, ghCommand, runChild, reportSurfaces: true } as { reportSurfaces: boolean }) as { comments: any[]; surfaces: string[] };
     if (!surfaces.includes("review")) return null;
-    return summarizeGateReviewCommentMarkers(comments).pre_approval_gate?.visible === true;
+    return (summarizeGateReviewCommentMarkers(comments) as any).pre_approval_gate?.visible === true;
   } catch {
     return null;
   }
@@ -195,11 +216,21 @@ async function isCopilotGatePassed({ repo, pr }, { env = process.env, ghCommand 
 // unresolved threads, then the body-only condition on the prior review.
 // `prData` supplies the prior review through resolveLatestCopilotReview, so a
 // timestamp tie with two body-blocking latest reviews refuses to carry.
-async function finishCarry({ repo, pr, currentHeadSha, prData, sourceHeadSha, delta, source, unresolvedThreadCount, reviewThreads, belowCap = false }, runtime) {
+interface CarryFacts extends PrTarget {
+  currentHeadSha: string;
+  prData: any;
+  unresolvedThreadCount?: number;
+  reviewThreads?: any[];
+}
+
+async function finishCarry(
+  { repo, pr, currentHeadSha, prData, sourceHeadSha, delta, source, unresolvedThreadCount, reviewThreads, belowCap = false }: CarryFacts & { sourceHeadSha: string; delta: { reason: string }; source: "converged_once" | "marker"; belowCap?: boolean },
+  runtime?: CarryRuntime,
+) {
   const { review: priorReview, ambiguousBlockingTie } = resolveLatestCopilotReview(prData);
   const sourceReviewId = priorReview?.id !== null && priorReview?.id !== undefined ? String(priorReview.id) : null;
   const bodyBlocking = isBodyOnlyBlockingReview(priorReview);
-  let threadFacts = { unresolvedThreadCount, reviewThreads };
+  let threadFacts: { unresolvedThreadCount?: number; reviewThreads?: any[] } | null = { unresolvedThreadCount, reviewThreads };
   if (typeof unresolvedThreadCount !== "number" || ((bodyBlocking || belowCap) && !Array.isArray(reviewThreads))) {
     threadFacts = await fetchThreadFacts({ repo, pr }, runtime);
     if (threadFacts === null) {
@@ -212,7 +243,7 @@ async function finishCarry({ repo, pr, currentHeadSha, prData, sourceHeadSha, de
   if (ambiguousBlockingTie) {
     return { carried: false, reason: "two or more latest Copilot reviews share a timestamp and carry a body finding; no single review owns it" };
   }
-  const carried = { carried: true, source, sourceReviewId, sourceHeadSha, reason: delta.reason, bodyDisposition: null };
+  const carried = { carried: true as const, source, sourceReviewId, sourceHeadSha, reason: delta.reason, bodyDisposition: null };
   const ownThread = reviewHasOwnThread(threadFacts.reviewThreads, sourceReviewId);
   // COPILOT-STATE-CONVERGED-BELOW-CAP: below the cap an unclean review never converges
   // before the Copilot gate passes; only an operator record on a body-only review does.
@@ -279,7 +310,7 @@ export async function resolveCarriedConvergence({
   reviewThreads,
   copilotReviewRoundCount,
   effectiveCap,
-}, runtime = {}) {
+}: CarryFacts & { copilotReviewRequestStatus?: string; copilotReviewRoundCount?: number; effectiveCap?: number }, runtime: CarryRuntime = {}) {
   if (copilotReviewRequestStatus !== "none") {
     return { carried: false, reason: "a Copilot review request is outstanding on the current head" };
   }
@@ -318,8 +349,8 @@ export async function resolvePostConvergenceReviewSuppressed({
   unresolvedThreadCount,
   reviewThreads,
   rules = null,
-}, runtime = {}) {
-  const refused = (reason) => ({ carried: false, reason });
+}: CarryFacts & { copilotReviewRequestStatus?: string; rules?: ClassifyRules }, runtime: CarryRuntime = {}) {
+  const refused = (reason: string) => ({ carried: false as const, reason });
   if (copilotReviewRequestStatus !== "none") return refused("a Copilot review request is outstanding on the current head");
   if (typeof unresolvedThreadCount === "number" && unresolvedThreadCount !== 0) return refused(`${unresolvedThreadCount} unresolved review thread(s) remain`);
   const marker = await readSuppressionMarker({ repo, pr, headSha: currentHeadSha }, { checkpointDir: runtime.checkpointDir });
