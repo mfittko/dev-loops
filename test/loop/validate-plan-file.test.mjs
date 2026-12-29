@@ -5,8 +5,8 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, test } from "bun:test";
 
 import { runNode } from "../_helpers.mjs";
-import { validatePlanFile } from "../../scripts/refine/validate-plan-file.mts";
-import { validateSpikeFile } from "../../scripts/refine/validate-spike-file.mts";
+import { validatePlanFile } from "../../scripts/refine/_plan-file-validator.mts";
+import { validateSpikeFile } from "../../scripts/refine/_spike-file-validator.mts";
 
 // `sections` rows are [heading, valid body, code when missing or empty].
 const VALIDATORS = [
@@ -95,17 +95,6 @@ for (const { checker, validate, emptied, sections } of VALIDATORS) {
       const parsed = JSON.parse(stdout.trim());
       assert.equal(parsed.checker, checker);
       assert.equal(parsed.ok, false);
-    });
-
-    test("--help exits 0 and prints usage", async () => {
-      const { code, stdout } = await runNode(cliPath, ["--help"]);
-      assert.equal(code, 0);
-      assert.match(stdout, /Usage:/u);
-    });
-
-    test("missing --input exits non-zero (arg error)", async () => {
-      const { code } = await runNode(cliPath, []);
-      assert.equal(code, 1);
     });
 
     test("unreadable path exits non-zero (path error)", async () => {

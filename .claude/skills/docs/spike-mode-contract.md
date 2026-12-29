@@ -8,12 +8,12 @@ The spike artifact lives outside the tracker. It is exempt from the production-g
 
 | Stage | Helper script | Pure logic |
 |---|---|---|
-| Scaffold | `scripts/refine/scaffold-spike-file.mjs --question <text> --out <path>` | A section builder and file writer (in the script); writes a startable artifact with the Recommendation left open |
-| Validate | `scripts/refine/validate-spike-file.mjs` | `validateSpikeFile` / `validateSpikeExplorationSections` (in the helper script) |
+| Scaffold | `scripts/refine/scaffold-spike-file.mjs --question <text> --out <path>` | A section builder and file writer (in `scripts/refine/_spike-scaffold.mts`); writes a startable artifact with the Recommendation left open |
+| Validate | `scripts/refine/validate-spike-file.mjs` | `validateSpikeFile` / `validateSpikeExplorationSections` (in `scripts/refine/_spike-file-validator.mts`) |
 | Start | `scripts/loop/resolve-dev-loop-startup.mjs --spike <path>` | `buildSpikeInput` (in the script) + `evaluateSpikeIntakeState` (`@dev-loops/core/loop/spike-intake-contract`) |
 | Exit | `scripts/refine/exit-spike.mjs` | `evaluateSpikeExit` / `buildGraduatedPlanBody` (`@dev-loops/core/loop/spike-exit-contract`) |
 
-The spike findings artifact carries four authoring sections (`scripts/refine/validate-spike-file.mjs`, `SPIKE_FILE_BASE_SECTIONS`):
+The spike findings artifact carries four authoring sections (`scripts/refine/_spike-file-validator.mts`, `SPIKE_FILE_BASE_SECTIONS`):
 
 - `## Question` — what the spike investigates
 - `## Approach` — how the exploration was carried out

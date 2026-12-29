@@ -28,7 +28,7 @@ import { validateTrackerBackedPrBodySpec } from "@dev-loops/core/loop/issue-refi
 import { renderPrBodyFromIssue } from "../loop/detect-issue-refinement-artifact.mjs";
 import { createGitClient, main as validateChangelog } from "../docs/validate-changelog-completeness.mts";
 import { readFileSync } from "node:fs";
-import { validateSpikeExplorationSections } from "../refine/validate-spike-file.mts";
+import { validateSpikeExplorationSections } from "../refine/_spike-file-validator.mts";
 import { SPIKE_PR_MARKER, hasSpikePrMarker } from "./_spike-pr-marker.mjs";
 import { viewIssue } from "./view-issue.mjs";
 import { SECOND_MODEL_LABEL } from "./_second-model-review.mjs";
