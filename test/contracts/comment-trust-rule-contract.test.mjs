@@ -77,7 +77,8 @@ test("every entry script that reads trust-filtered text loads the trust config",
 });
 
 // The reads in github/pr-reads and github/rest-reads are raw. These two checks keep a gate script from using them without the filter.
-const PR_READS_IMPORTERS = ["view-pr", "capture-review-threads", "list-review-threads", "post-gate-findings", "_gate-finding-surface"]
+// _copilot-body-disposition reads comment rows and filters them with isTrustedRestComment.
+const PR_READS_IMPORTERS = ["view-pr", "capture-review-threads", "list-review-threads", "post-gate-findings", "_gate-finding-surface", "_copilot-body-disposition"]
   .map((name) => `scripts/github/${name}.mjs`);
 const RAW_THREAD_NAMES = ["fetchGithubReviewThreadsPayload", "REVIEW_THREADS_QUERY", "LIST_REVIEW_THREADS_QUERY", "readReviewThreads"];
 const THREAD_FILTERS = ["parseReviewThreads", "parseUnresolvedThreadBodies", "isTrustedGraphqlComment"];

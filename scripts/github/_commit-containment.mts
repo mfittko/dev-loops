@@ -1,5 +1,5 @@
 import "@dev-loops/core/config/gh-settings";
-import { compareCommits } from "@dev-loops/core/github/pr-reads";
+import { compareCommits } from "@dev-loops/core/github/ci-reads";
 
 // GATE-EXEC-FIXER-DISPOSITION-BOUNDARY containment primitive: is a fixing
 // commit provably part of the observed PR head's history? A SHA alone is

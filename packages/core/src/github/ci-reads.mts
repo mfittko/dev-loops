@@ -1,9 +1,10 @@
 /**
- * Raw CI reads. This module imports only the GitHub transport; callers apply dev-loops check names and classification.
+ * Raw CI reads and pull request facts. No result holds comment or review text. This module imports only the
+ * GitHub transport; callers apply dev-loops check names and classification.
  */
 import {
-  getPullRequestCheckRollup,getPullRequestHeadSha, listCommitCheckRuns, listCommitCheckSuites,
-  listCommitStatuses, listCommitWorkflowRuns,
+  getCommitComparison, getPullRequest, getPullRequestCheckRollup, getPullRequestHeadSha, getRequestedReviewers,
+  listCommitCheckRuns, listCommitCheckSuites, listCommitStatuses, listCommitWorkflowRuns, listTimelinePage,
 } from "./ci-issue-transport.mts";
 import { isRateLimitError } from "./gh.mts";
 import { open } from "./issue-reads.mts";
@@ -58,6 +59,51 @@ export async function readPrHead({ repo, pr }, runtime = {}) {
     throw new Error("Missing required PR facts: headRefOid");
   }
   return { headSha, statusCheckRollup };
+}
+
+type Target = { repo: string; pr: number | string };
+type ReadRuntime = { env?: Record<string, string | undefined> };
+
+async function readPrField({ repo, pr }: Target, field: string, runtime: ReadRuntime): Promise<string> {
+  const { client, target } = await open(repo, runtime);
+  const value = (await getPullRequest(client, { ...target, pr: Number(pr), fields: [field] }))[field];
+  return typeof value === "string" ? value.trim() : "";
+}
+
+/** The lowercased head commit of a pull request. An answer without one is an error. */
+export async function readPrHeadSha(pull: Target, runtime: ReadRuntime = {}): Promise<string> {
+  const head = (await readPrField(pull, "headRefOid", runtime)).toLowerCase();
+  if (!head) throw new Error(`The read of pull request #${pull.pr} returned no headRefOid`);
+  return head;
+}
+
+/** The base branch name of a pull request, or "" when the answer has none. */
+export const readPrBaseRefName = (pull: Target, runtime: ReadRuntime = {}) => readPrField(pull, "baseRefName", runtime);
+
+/** The answer of the compare API for `base...head`. */
+export async function compareCommits({ repo, base, head }: { repo: string; base: string; head: string }, runtime: ReadRuntime = {}): Promise<any> {
+  const { client, target } = await open(repo, runtime);
+  return getCommitComparison(client, { ...target, base, head });
+}
+
+/** The requested reviewers of a pull request, as REST answers them. */
+export async function readRequestedReviewers({ repo, pr }: Target, runtime: ReadRuntime = {}): Promise<any> {
+  const { client, target } = await open(repo, runtime);
+  return getRequestedReviewers(client, { ...target, pr: Number(pr) });
+}
+
+/** Every review request of the timeline of a pull request: who was asked and when. */
+export async function readReviewRequests({ repo, pr }: Target, runtime: ReadRuntime = {}): Promise<{ login: unknown; createdAt: string }[]> {
+  const { client, target } = await open(repo, runtime);
+  const requests: { login: unknown; createdAt: string }[] = [];
+  for (let page = 1; ; page += 1) {
+    const events = await listTimelinePage(client, { ...target, issue: Number(pr), page, perPage: 100 });
+    if (!Array.isArray(events)) throw new Error("The answer of GitHub is not a list. Run the command again.");
+    for (const event of events) {
+      if (event?.event === "review_requested") requests.push({ login: event.requested_reviewer?.login, createdAt: event.created_at });
+    }
+    if (events.length < 100) return requests;
+  }
 }
 
 /** The GitHub Actions workflow runs of one commit. 100 entries can mean a cut list. */

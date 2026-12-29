@@ -19,7 +19,7 @@
 // changes-recommended/unrecognized latest review with no thread of its own
 // and no trusted disposition record all refuse to carry.
 import { runChild as defaultRunChild } from "../_cli-primitives.mts";
-import { compareCommits, viewPr } from "@dev-loops/core/github/pr-reads";
+import { compareCommits, readPrBaseRefName } from "@dev-loops/core/github/ci-reads";
 import { resolveConvergenceCarryForward } from "@dev-loops/core/loop/gate-carry-forward";
 import { parseReviewThreads } from "@dev-loops/core/github/review-threads";
 import { extractReviewCommitSha, isCopilotErrorReview, summarizeGateReviewCommentMarkers } from "@dev-loops/core/github/copilot-helpers";
@@ -108,8 +108,7 @@ export async function fetchDeltaChangedFiles({ repo, base, head }: DeltaTarget, 
 export async function fetchPrBaseRefName({ repo, pr }: PrTarget, { env = process.env, runChild }: CarryRuntime = {}): Promise<string> {
   (runChild as any)?.countCalls?.(1);
   try {
-    const { pr: view } = await viewPr({ repo, pr, fields: "baseRefName" }, { env });
-    return typeof view.baseRefName === "string" ? view.baseRefName.trim() : "";
+    return await readPrBaseRefName({ repo, pr }, { env });
   } catch {
     return "";
   }

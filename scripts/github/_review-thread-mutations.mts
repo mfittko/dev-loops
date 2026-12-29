@@ -1,6 +1,6 @@
 import { runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { postReply, resolveThread } from "@dev-loops/core/github/pr-writes";
-import { readPrHeadSha } from "@dev-loops/core/github/pr-reads";
+import { readPrHeadSha } from "@dev-loops/core/github/ci-reads";
 import { isCopilotLogin, parseReviewThreads, sanitizeCopilotSummonTokens } from "../_core-helpers.mts";
 import { fetchGithubReviewThreadsPayload } from "./capture-review-threads.mts";
 import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mts";

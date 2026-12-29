@@ -19,7 +19,7 @@
 
 import "@dev-loops/core/config/gh-settings";
 import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment-trust";
-import { readRequestedReviewers, readTimeline } from "@dev-loops/core/github/pr-reads";
+import { readRequestedReviewers, readReviewRequests } from "@dev-loops/core/github/ci-reads";
 
 interface PrTarget { repo: string; pr: number | string }
 // A caller that counts its GitHub reads hangs `countCalls` on its `runChild`.
@@ -44,16 +44,16 @@ export async function fetchCopilotRequested({ repo, pr }: PrTarget, { env = proc
 // stale (predates the latest same-head submitted review) or genuinely active.
 export async function fetchLatestCopilotReviewRequestAt({ repo, pr }: PrTarget, { env = process.env, runChild }: ReadRuntime = {}): Promise<string | null> {
   runChild?.countCalls?.(1);
-  let events: any[];
+  let requests: Awaited<ReturnType<typeof readReviewRequests>>;
   try {
-    events = await readTimeline({ repo, pr }, { env });
+    requests = await readReviewRequests({ repo, pr }, { env });
   } catch {
     return null;
   }
   let latestAt: string | null = null;
-  for (const event of events) {
-    if (event?.event !== "review_requested" || !isSanctionedCopilotReviewerLogin(event.requested_reviewer?.login)) continue;
-    if (latestAt === null || event.created_at > latestAt) latestAt = event.created_at;
+  for (const { login, createdAt } of requests) {
+    if (!isSanctionedCopilotReviewerLogin(login)) continue;
+    if (latestAt === null || createdAt > latestAt) latestAt = createdAt;
   }
   return latestAt;
 }

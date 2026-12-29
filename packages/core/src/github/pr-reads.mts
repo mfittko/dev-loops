@@ -7,10 +7,7 @@
 
 import { parseJsonText } from "./gh.mts";
 import { open } from "./issue-reads.mts";
-import {
-  getCommitComparison, getPullRequest, getRequestedReviewers, isPrViewField, listAllIssueComments, listIssueCommentsPage,
-  listPullRequestReviews, listReviewThreads, listTimelinePage,
-} from "./rest-reads.mts";
+import { getPullRequest, isPrViewField, listAllIssueComments, listIssueCommentsPage, listPullRequestReviews, listReviewThreads } from "./rest-reads.mts";
 import { runChild as defaultRunChild } from "./run-child.mts";
 
 /** @typedef {{ repo: string, pr: number | string }} PrTarget */
@@ -73,49 +70,19 @@ export async function viewPr(options, runtime = {}) {
 type Target = { repo: string; pr: number | string };
 type ReadRuntime = { env?: Record<string, string | undefined>; client?: any; signal?: AbortSignal };
 
-/** The lowercased head commit of a pull request. An answer without one is an error. */
-export async function readPrHeadSha({ repo, pr }: Target, runtime: ReadRuntime = {}): Promise<string> {
-  const { pr: view } = await viewPr({ repo, pr, fields: "headRefOid" }, runtime);
-  const head = typeof view.headRefOid === "string" ? view.headRefOid.trim().toLowerCase() : "";
-  if (!head) throw new Error(`The read of pull request #${pr} returned no headRefOid`);
-  return head;
-}
-
-/** The answer of the compare API for `base...head`. */
-export async function compareCommits({ repo, base, head }: { repo: string; base: string; head: string }, runtime: ReadRuntime = {}): Promise<any> {
-  const { client, target } = await open(repo, runtime);
-  return getCommitComparison(client, { ...target, base, head });
-}
-
-/** The requested reviewers of a pull request, as REST answers them. */
-export async function readRequestedReviewers({ repo, pr }: Target, runtime: ReadRuntime = {}): Promise<any> {
-  const { client, target } = await open(repo, runtime);
-  return getRequestedReviewers(client, { ...target, pr: Number(pr) });
-}
-
-async function allPages(read: (page: number) => Promise<unknown>): Promise<any[]> {
-  const rows: any[] = [];
-  for (let page = 1; ; page += 1) {
-    const batch = await read(page);
-    if (!Array.isArray(batch)) throw new Error("The answer of GitHub is not a list. Run the command again.");
-    rows.push(...batch);
-    if (batch.length < 100) return rows;
-  }
-}
-
 /**
  * Every issue comment of a pull request, with the rows as GitHub sends them: a row without a trust field
  * is kept, so the trust filter of the caller reads it as untrusted.
  */
-export async function readIssueCommentRows({ repo, pr }: Target, runtime: ReadRuntime = {}): Promise<any[]> {
+export async function readIssueCommentRows({ repo, pr }: { repo: string; pr: number | string }, runtime: { env?: Record<string, string | undefined> } = {}): Promise<any[]> {
   const { client, target } = await open(repo, runtime);
-  return allPages((page) => listIssueCommentsPage(client, { ...target, issue: Number(pr), page, perPage: 100 }));
-}
-
-/** Every timeline event of a pull request. */
-export async function readTimeline({ repo, pr }: Target, runtime: ReadRuntime = {}): Promise<any[]> {
-  const { client, target } = await open(repo, runtime);
-  return allPages((page) => listTimelinePage(client, { ...target, issue: Number(pr), page, perPage: 100 }));
+  const rows: any[] = [];
+  for (let page = 1; ; page += 1) {
+    const batch = await listIssueCommentsPage(client, { ...target, issue: Number(pr), page, perPage: 100 });
+    if (!Array.isArray(batch)) throw new Error("The answer of GitHub is not a list. Run the command again.");
+    rows.push(...batch);
+    if (batch.length < 100) return rows;
+  }
 }
 
 /** Snapshot read: the first 100 comments per thread; `comments.pageInfo.hasNextPage` marks a cut. */
