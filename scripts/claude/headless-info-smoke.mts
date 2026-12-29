@@ -22,31 +22,44 @@ import { fileURLToPath } from "node:url";
 import { parseCliTokens } from "../_cli-primitives.mts";
 import { isDirectCliRun } from "../lib/direct-run.mts";
 import { formatCliError } from "../lib/format-cli-error.mts";
-import { runCommandCli } from "../lib/jq-output.mts";
+import { runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 
-const OPTIONS = {
+const OPTIONS: Record<string, OptionSpec> = {
   "loop-info": { type: "boolean", inline: "refuse" },
   issue: { type: "string" },
   pr: { type: "string" },
 };
 
-function parseCliArgs(argv) {
+interface Args extends OutputOptions {
+  loopInfo: boolean;
+  issue?: string;
+  pr?: string;
+}
+
+function parseCliArgs(argv: string[]): Args {
   // No `--help`: the command has none and refuses it.
   const { values } = parseCliTokens(argv, OPTIONS);
-  const opts = { loopInfo: values.has("loop-info"), issue: values.get("issue"), pr: values.get("pr") };
+  const opts: Args = { loopInfo: values.has("loop-info"), issue: values.get("issue"), pr: values.get("pr") };
   if (opts.issue != null && opts.pr != null) {
     throw new Error("--issue and --pr are mutually exclusive");
   }
   return opts;
 }
 
-const smokeFailure = (message, { status, stderr }) => Object.assign(new Error(message), { smoke: { status, stderr } });
+interface Smoke {
+  status: number | null;
+  stderr: string;
+}
 
-function runDevLoops(cliEntry, repoRoot, args) {
+const smokeFailure = (message: string, { status, stderr }: Smoke) => Object.assign(new Error(message), { smoke: { status, stderr } });
+const smokeOf = (error: unknown) => (error instanceof Error ? (error as Error & { smoke?: Smoke }).smoke : undefined);
+
+function runDevLoops(cliEntry: string, repoRoot: string, args: string[]) {
   return spawnSync(process.execPath, [cliEntry, ...args], { cwd: repoRoot, encoding: "utf8" });
 }
 
-function operate(opts) {
+function operate(opts: Args) {
   const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
   const cliEntry = path.join(repoRoot, "cli", "index.mjs");
 
@@ -69,22 +82,22 @@ function operate(opts) {
   return { text: `${text}${JSON.stringify({ ok: true, smoke: "headless-info", loopInfo: opts.loopInfo })}\n` };
 }
 
-function argumentError(error) {
-  const flag = /^Missing value for (--\S+)$/.exec(error.message)?.[1];
+function argumentError(error: unknown) {
+  const flag = /^Missing value for (--\S+)$/.exec((error as Error).message)?.[1];
   return flag ? JSON.stringify({ ok: false, error: `${flag} requires a value` }) : formatCliError(error);
 }
 
-const SHELL = {
+const SHELL: CommandShell<Args, ReturnType<typeof operate>> = {
   usage: "",
   parse: parseCliArgs,
   operate,
   render: ({ text }) => text,
   formatArgumentError: argumentError,
-  formatError: (error) => (error.smoke ? JSON.stringify({ ok: false, error: error.message, ...error.smoke }) : formatCliError(error)),
-  errorExit: (error) => error.smoke?.status ?? 1,
+  formatError: (error) => (smokeOf(error) ? JSON.stringify({ ok: false, error: (error as Error).message, ...smokeOf(error) }) : formatCliError(error)),
+  errorExit: (error) => smokeOf(error)?.status ?? 1,
 };
 
-async function runCli(argv, io) {
+async function runCli(argv: string[], io?: CommandIo) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

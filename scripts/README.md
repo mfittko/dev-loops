@@ -29,13 +29,7 @@ registry/pack/publish/dist-tag/provenance behavior.
 
 ### `scripts/docs/validate-links.mjs`
 
-Validate repo-owned markdown relative links for the shipped docs / skills / agent surface.
-
-Usage:
-- `dev-loops-run scripts/docs/validate-links.mjs`
-
-Optional:
-- `--root <path>` — override the repo root to scan (used by deterministic tests and local dry-runs against another checkout)
+Validate repo-owned markdown relative links for the shipped docs / skills / agent surface. `--help` lists the options.
 
 Contract:
 - scans these markdown sources only: `README.md`, `AGENTS.md`, `scripts/README.md`, `extension/README.md`, `docs/**/*.md` (excluding `docs/archive/**`), `skills/**/*.md`, and `agents/**/*.md`

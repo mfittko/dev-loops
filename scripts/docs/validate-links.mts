@@ -5,7 +5,24 @@ import { fileURLToPath } from "node:url";
 
 import { isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs } from "../_cli-primitives.mts";
-import { COMMAND_OPTIONS, runCommandCli } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, runCommandCli, type CommandIo, type CommandShell, type OutputOptions, type Sink } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+
+interface Candidate {
+  repoRelativePath: string;
+  absolutePath: string;
+  parentDir: string;
+  baseName: string;
+  baseNameLower: string;
+}
+
+interface BrokenLink {
+  sourcePath: string;
+  line: number;
+  rawTarget: string;
+  resolvedPath: string;
+  suggestion: string | null;
+}
 
 const DEFAULT_SCAN_PATHS = Object.freeze([
   "README.md",
@@ -53,29 +70,33 @@ function resolveDefaultRepoRoot() {
   return fileURLToPath(new URL("../../", import.meta.url));
 }
 
-const OPTIONS = { help: COMMAND_OPTIONS.help, root: { type: "string" } };
+interface Args extends OutputOptions {
+  repoRoot: string;
+}
 
-function parseCliArgs(argv) {
-  const { help, root } = parseCommandArgs(argv, OPTIONS, null);
+const OPTIONS: Record<string, OptionSpec> = { help: COMMAND_OPTIONS.help, root: { type: "string" } };
+
+function parseCliArgs(argv: string[]): Args {
+  const { help, root } = parseCommandArgs<{ help?: boolean; root?: string }>(argv, OPTIONS, null);
   return { help, repoRoot: root ? path.resolve(root) : resolveDefaultRepoRoot() };
 }
 
-function toPosixPath(value) {
+function toPosixPath(value: string) {
   return value.split(path.sep).join("/");
 }
 
-function normalizeRepoRelative(relativePath) {
+function normalizeRepoRelative(relativePath: string) {
   const normalized = path.normalize(relativePath);
   return toPosixPath(normalized).replace(/^\.\//, "");
 }
 
-function shouldSkipSource(repoRelativePath) {
+function shouldSkipSource(repoRelativePath: string) {
   return DEFAULT_SOURCE_EXCLUDES.some((prefix) => {
     return repoRelativePath === prefix || repoRelativePath.startsWith(`${prefix}/`);
   });
 }
 
-async function readPathKind(targetPath) {
+async function readPathKind(targetPath: string) {
   try {
     const entry = await stat(targetPath);
     if (entry.isDirectory()) {
@@ -90,11 +111,11 @@ async function readPathKind(targetPath) {
   }
 }
 
-async function pathExists(targetPath) {
+async function pathExists(targetPath: string) {
   return (await readPathKind(targetPath)) !== null;
 }
 
-function normalizeLinkTarget(rawTarget) {
+function normalizeLinkTarget(rawTarget: string) {
   let normalized = rawTarget.trim();
 
   if (normalized.startsWith("<") && normalized.endsWith(">")) {
@@ -103,18 +124,18 @@ function normalizeLinkTarget(rawTarget) {
 
   const titleMatch = normalized.match(/^(\S+)\s+(?:"[^"]*"|'[^']*'|\([^)]*\))$/);
   if (titleMatch) {
-    normalized = titleMatch[1];
+    normalized = titleMatch[1]!;
   }
 
   return normalized;
 }
 
-function stripFragment(rawTarget) {
+function stripFragment(rawTarget: string) {
   const hashIndex = rawTarget.indexOf("#");
   return hashIndex === -1 ? rawTarget : rawTarget.slice(0, hashIndex);
 }
 
-function shouldIgnoreRawTarget(rawTarget) {
+function shouldIgnoreRawTarget(rawTarget: string) {
   if (rawTarget.length === 0) {
     return true;
   }
@@ -136,17 +157,17 @@ function shouldIgnoreRawTarget(rawTarget) {
 // below, used by the broken-link checker and the docs-reference contract
 // test's anchor extractor) and the contract test's heading-id extraction both
 // build on this single walk so the fence-tracking logic exists exactly once.
-export function* iterNonFencedLines(content) {
+export function* iterNonFencedLines(content: string) {
   const lines = content.split(/\r?\n/);
-  let activeFence = null;
+  let activeFence: { marker: string; length: number } | null = null;
 
   for (const [index, line] of lines.entries()) {
     const trimmed = line.trimStart();
     const fenceMatch = trimmed.match(/^(`{3,}|~{3,})/);
 
     if (fenceMatch) {
-      const fenceToken = fenceMatch[1];
-      const fenceInfo = { marker: fenceToken[0], length: fenceToken.length };
+      const fenceToken = fenceMatch[1]!;
+      const fenceInfo = { marker: fenceToken[0]!, length: fenceToken.length };
 
       if (!activeFence) {
         activeFence = fenceInfo;
@@ -167,7 +188,7 @@ export function* iterNonFencedLines(content) {
   }
 }
 
-function* iterateMarkdownLinkMatches(content) {
+function* iterateMarkdownLinkMatches(content: string) {
   for (const { line, text } of iterNonFencedLines(content)) {
     for (const match of text.matchAll(LINK_PATTERN)) {
       yield { line, rawTarget: normalizeLinkTarget(match[1] ?? "") };
@@ -175,8 +196,8 @@ function* iterateMarkdownLinkMatches(content) {
   }
 }
 
-export function extractRelativeMarkdownLinks(content) {
-  const links = [];
+export function extractRelativeMarkdownLinks(content: string) {
+  const links: { line: number; rawTarget: string }[] = [];
 
   for (const { line, rawTarget } of iterateMarkdownLinkMatches(content)) {
     if (shouldIgnoreRawTarget(rawTarget)) {
@@ -196,8 +217,8 @@ export function extractRelativeMarkdownLinks(content) {
 // `extractRelativeMarkdownLinks`/`shouldIgnoreRawTarget` drop (those exist to
 // check FILE targets, not anchors) and skips external/protocol targets
 // (`https:`, `mailto:`, ...), which no offline check can resolve.
-export function extractAnchorLinks(content) {
-  const links = [];
+export function extractAnchorLinks(content: string) {
+  const links: { line: number; pathPart: string; fragment: string }[] = [];
 
   for (const { line, rawTarget } of iterateMarkdownLinkMatches(content)) {
     if (rawTarget.length === 0 || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(rawTarget)) {
@@ -220,10 +241,10 @@ export function extractAnchorLinks(content) {
   return links;
 }
 
-export async function collectMarkdownFiles(repoRoot) {
-  const collected = new Set();
+export async function collectMarkdownFiles(repoRoot: string) {
+  const collected = new Set<string>();
 
-  async function walkDirectory(absoluteDir, repoRelativeDir) {
+  async function walkDirectory(absoluteDir: string, repoRelativeDir: string) {
     const entries = await readdir(absoluteDir, { withFileTypes: true });
 
     for (const entry of entries) {
@@ -297,15 +318,15 @@ export async function collectMarkdownFiles(repoRoot) {
   return [...collected].sort();
 }
 
-async function loadIgnoreList(repoRoot, ignoreFileName = DEFAULT_IGNORE_FILE) {
+async function loadIgnoreList(repoRoot: string, ignoreFileName = DEFAULT_IGNORE_FILE) {
   const ignorePath = path.join(repoRoot, ignoreFileName);
 
   try {
     const content = await readFile(ignorePath, "utf8");
-    const ignored = new Set();
+    const ignored = new Set<string>();
 
     for (const line of content.split(/\r?\n/)) {
-      const withoutComment = line.split("#", 1)[0].trim();
+      const withoutComment = line.split("#", 1)[0]!.trim();
       if (withoutComment.length === 0) {
         continue;
       }
@@ -315,16 +336,16 @@ async function loadIgnoreList(repoRoot, ignoreFileName = DEFAULT_IGNORE_FILE) {
     return ignored;
   } catch (error) {
     if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") {
-      return new Set();
+      return new Set<string>();
     }
     throw error;
   }
 }
 
-async function buildCandidateIndex(repoRoot) {
-  const candidates = [];
+async function buildCandidateIndex(repoRoot: string) {
+  const candidates: Candidate[] = [];
 
-  async function walkDirectory(absoluteDir, repoRelativeDir = "") {
+  async function walkDirectory(absoluteDir: string, repoRelativeDir = "") {
     const entries = await readdir(absoluteDir, { withFileTypes: true });
 
     for (const entry of entries) {
@@ -372,12 +393,12 @@ async function buildCandidateIndex(repoRoot) {
   return candidates;
 }
 
-export function isInsideRepoRoot(repoRoot, candidatePath) {
+export function isInsideRepoRoot(repoRoot: string, candidatePath: string) {
   const relative = path.relative(repoRoot, candidatePath);
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
 }
 
-function levenshteinDistance(left, right) {
+function levenshteinDistance(left: string, right: string) {
   if (left === right) {
     return 0;
   }
@@ -391,36 +412,36 @@ function levenshteinDistance(left, right) {
   }
 
   const previous = Array.from({ length: right.length + 1 }, (_, index) => index);
-  const current = new Array(right.length + 1).fill(0);
+  const current = new Array<number>(right.length + 1).fill(0);
 
   for (let row = 1; row <= left.length; row += 1) {
     current[0] = row;
     for (let column = 1; column <= right.length; column += 1) {
       const cost = left[row - 1] === right[column - 1] ? 0 : 1;
       current[column] = Math.min(
-        current[column - 1] + 1,
-        previous[column] + 1,
-        previous[column - 1] + cost,
+        current[column - 1]! + 1,
+        previous[column]! + 1,
+        previous[column - 1]! + cost,
       );
     }
     previous.splice(0, previous.length, ...current);
   }
 
-  return previous[right.length];
+  return previous[right.length]!;
 }
 
-function toSuggestedRelativePath(sourceAbsolutePath, targetAbsolutePath) {
+function toSuggestedRelativePath(sourceAbsolutePath: string, targetAbsolutePath: string) {
   return toPosixPath(path.relative(path.dirname(sourceAbsolutePath), targetAbsolutePath));
 }
 
-function suggestCorrection({ sourceAbsolutePath, attemptedName, attemptedParentPath, repoRoot, candidateIndex }) {
+function suggestCorrection({ sourceAbsolutePath, attemptedName, attemptedParentPath, repoRoot, candidateIndex }: { sourceAbsolutePath: string; attemptedName: string; attemptedParentPath: string; repoRoot: string; candidateIndex: Candidate[] }) {
   if (attemptedName.length === 0) {
     return null;
   }
 
   const exactBaseNameMatches = candidateIndex.filter((candidate) => candidate.baseNameLower === attemptedName.toLowerCase());
   if (exactBaseNameMatches.length === 1) {
-    return toSuggestedRelativePath(sourceAbsolutePath, exactBaseNameMatches[0].absolutePath);
+    return toSuggestedRelativePath(sourceAbsolutePath, exactBaseNameMatches[0]!.absolutePath);
   }
 
   if (!isInsideRepoRoot(repoRoot, attemptedParentPath)) {
@@ -441,20 +462,20 @@ function suggestCorrection({ sourceAbsolutePath, attemptedName, attemptedParentP
     return null;
   }
 
-  if (nearbyCandidates.length > 1 && nearbyCandidates[0].distance === nearbyCandidates[1].distance) {
+  if (nearbyCandidates.length > 1 && nearbyCandidates[0]!.distance === nearbyCandidates[1]!.distance) {
     return null;
   }
 
-  return toSuggestedRelativePath(sourceAbsolutePath, nearbyCandidates[0].candidate.absolutePath);
+  return toSuggestedRelativePath(sourceAbsolutePath, nearbyCandidates[0]!.candidate.absolutePath);
 }
 
 export async function validateMarkdownLinks({ repoRoot = resolveDefaultRepoRoot() } = {}) {
   const absoluteRepoRoot = path.resolve(repoRoot);
   const scannedFiles = await collectMarkdownFiles(absoluteRepoRoot);
   const ignoredResolvedPaths = await loadIgnoreList(absoluteRepoRoot);
-  let candidateIndex = null;
+  let candidateIndex: Candidate[] | null = null;
   let candidateIndexUnavailable = false;
-  const brokenLinks = [];
+  const brokenLinks: BrokenLink[] = [];
   let checkedLinkCount = 0;
 
   async function getCandidateIndex() {
@@ -532,7 +553,7 @@ export async function validateMarkdownLinks({ repoRoot = resolveDefaultRepoRoot(
   };
 }
 
-export function formatBrokenLinkReport(brokenLinks) {
+export function formatBrokenLinkReport(brokenLinks: readonly BrokenLink[]) {
   const lines = ["Broken markdown links found:"];
 
   for (const brokenLink of brokenLinks) {
@@ -546,10 +567,10 @@ export function formatBrokenLinkReport(brokenLinks) {
   return lines.join("\n");
 }
 
-const okLine = (result) => `Markdown links OK (${result.scannedFiles.length} files, ${result.checkedLinkCount} links checked).\n`;
+const okLine = (result: { scannedFiles: string[]; checkedLinkCount: number }) =>`Markdown links OK (${result.scannedFiles.length} files, ${result.checkedLinkCount} links checked).\n`;
 
 /** Run the validator, write the report (`err` for a broken-link report) and return the exit code. */
-export async function run({ root = resolveDefaultRepoRoot(), out, err = out }) {
+export async function run({ root = resolveDefaultRepoRoot(), out, err = out }: { root?: string; out: Sink; err?: Sink }) {
   const result = await validateMarkdownLinks({ repoRoot: root });
   if (result.ok) {
     out.write(okLine(result));
@@ -560,9 +581,10 @@ export async function run({ root = resolveDefaultRepoRoot(), out, err = out }) {
 }
 
 // This command's error output is plain text, not the JSON envelope.
-const failure = (error) => `Markdown link validation failed: ${error instanceof Error ? error.message : String(error)}`;
+const failure = (error: unknown) => `Markdown link validation failed: ${error instanceof Error ? error.message : String(error)}`;
+const isBrokenLinks = (error: unknown): error is Error => error instanceof Error && "brokenLinks" in error;
 
-const SHELL = {
+const SHELL: CommandShell<Args, Awaited<ReturnType<typeof validateMarkdownLinks>>> = {
   usage: `${USAGE}\n`,
   parse: parseCliArgs,
   operate: async ({ repoRoot }) => {
@@ -572,12 +594,12 @@ const SHELL = {
   },
   render: okLine,
   argumentExit: 2,
-  formatArgumentError: (error) => (/^(?:Unknown|Unexpected) argument/.test(error.message) ? `${error.message}\n\n${USAGE}` : failure(error)),
-  formatError: (error) => (error.brokenLinks ? error.message : failure(error)),
-  errorExit: (error) => (error.brokenLinks ? 1 : 2),
+  formatArgumentError: (error) => (/^(?:Unknown|Unexpected) argument/.test((error as Error).message) ? `${(error as Error).message}\n\n${USAGE}` : failure(error)),
+  formatError: (error) => (isBrokenLinks(error) ? error.message : failure(error)),
+  errorExit: (error) => (isBrokenLinks(error) ? 1 : 2),
 };
 
-async function runCli(argv, io) {
+async function runCli(argv: string[], io?: CommandIo) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

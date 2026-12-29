@@ -7,7 +7,8 @@ import { canonicalRepositoryRoot, piSessionDirectoryPrefix } from "../lib/audit-
 import { isDirectCliRun } from "../lib/direct-run.mts";
 import { auditEfficiency } from "../lib/efficiency-audit.mts";
 import { formatCliError } from "../lib/format-cli-error.mts";
-import { COMMAND_OPTIONS, runCommandCli } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 
 const USAGE = "Usage: lane-tokens.mjs (--start | --pr <n>)\n"
   + "Prints one line about PR lane tokens from the Claude Code and Pi subagent transcripts of the main checkout.\n"
@@ -15,18 +16,20 @@ const USAGE = "Usage: lane-tokens.mjs (--start | --pr <n>)\n"
   + "  --pr <n>  tokens of PR <n> in the last 15 days (a Pi part is a lower bound)";
 
 const DAY_MS = 24 * 3600 * 1000;
-const millions = (tokens) => `${(tokens / 1e6).toFixed(2)}M`;
+const millions = (tokens: number) => `${(tokens / 1e6).toFixed(2)}M`;
+
+type PrRow = Awaited<ReturnType<typeof auditEfficiency>>["prs"][number] & { harness: string };
 
 // PR rows of both harness roots; a root that does not exist is skipped.
-async function prRows(fromDaysAgo, toDaysAgo) {
+async function prRows(fromDaysAgo: number, toDaysAgo: number) {
   const now = Date.now();
   const window = { from: new Date(now - fromDaysAgo * DAY_MS).toISOString(), to: new Date(now - toDaysAgo * DAY_MS).toISOString() };
   const repo = canonicalRepositoryRoot(process.cwd());
-  const roots = [
+  const roots: [string, string][] = [
     ["claude", path.join(os.homedir(), ".claude", "projects", repo.replace(/[^a-zA-Z0-9]/g, "-"))],
     ["pi", path.join(os.homedir(), ".pi", "agent", "sessions", piSessionDirectoryPrefix(repo))],
   ];
-  const rows = [];
+  const rows: PrRow[] = [];
   for (const [harness, root] of roots) {
     if (!fs.statSync(root, { throwIfNoEntry: false })?.isDirectory()) continue;
     const { prs } = await auditEfficiency({ root, ...window });
@@ -40,45 +43,50 @@ async function startLine() {
   for (const row of await prRows(15, 1)) totals.set(row.pr, (totals.get(row.pr) ?? 0) + row.tokens);
   const sorted = [...totals.values()].sort((a, b) => a - b);
   if (sorted.length < 3) return `Recent PR lanes: too few PR lanes with transcripts started 1 to 15 days ago (${sorted.length})`;
-  const rank = (p) => sorted[Math.ceil(p * sorted.length) - 1];
+  const rank = (p: number) => sorted[Math.ceil(p * sorted.length) - 1]!;
   return `Recent PR lanes: ${millions(rank(0.25))} to ${millions(rank(0.75))} tokens (middle half of ${sorted.length} PR lanes, transcripts started 1 to 15 days ago)`;
 }
 
-async function prLine(pr) {
+async function prLine(pr: string) {
   const rows = (await prRows(15, 0)).filter((row) => row.pr === pr);
   if (rows.length === 0) return `Lane PR ${pr} so far: no data`;
   const lowerBound = rows.some((row) => row.harness === "pi") ? " (Pi part is a lower bound)" : "";
   const costs = rows.filter((row) => row.harness === "pi" && row.cost !== null);
-  const dollars = costs.length ? `; Pi reported $${costs.reduce((sum, row) => sum + row.cost, 0).toFixed(2)}` : "";
+  const dollars = costs.length ? `; Pi reported $${costs.reduce((sum, row) => sum + (row.cost ?? 0), 0).toFixed(2)}` : "";
   return `Lane PR ${pr} so far: ${millions(rows.reduce((sum, row) => sum + row.tokens, 0))} tokens${lowerBound}${dollars}`;
 }
 
-const ruleError = (message) => Object.assign(new Error(message), { isRule: true });
+const ruleError = (message: string) => Object.assign(new Error(message), { isRule: true });
 
-const OPTIONS = {
+interface Args extends OutputOptions {
+  start?: boolean;
+  pr?: string;
+}
+
+const OPTIONS: Record<string, OptionSpec> = {
   help: COMMAND_OPTIONS.help,
   start: { type: "boolean", inline: "refuse" },
   pr: { type: "string" },
 };
 
-const usageError = (error) => `${error.message}\n${USAGE}`;
+const usageError = (error: unknown) => `${(error as Error).message}\n${USAGE}`;
 
-async function operate({ start, pr }) {
+async function operate({ start, pr }: Args) {
   if (Boolean(start) === (pr !== undefined)) throw ruleError("give exactly one of --start and --pr <n>");
   if (pr !== undefined && !/^[1-9]\d*$/.test(pr)) throw ruleError("--pr must be a positive integer");
-  return { line: start ? await startLine() : await prLine(pr) };
+  return { line: start ? await startLine() : await prLine(pr!) };
 }
 
-const SHELL = {
+const SHELL: CommandShell<Args, Awaited<ReturnType<typeof operate>>> = {
   usage: `${USAGE}\n`,
-  parse: (argv) => parseCommandArgs(argv, OPTIONS, null),
+  parse: (argv) => parseCommandArgs<Args>(argv, OPTIONS, null),
   operate,
   render: ({ line }) => `${line}\n`,
   formatArgumentError: usageError,
-  formatError: (error) => (error.isRule ? usageError(error) : formatCliError(error)),
+  formatError: (error) => (error instanceof Error && "isRule" in error ? usageError(error) : formatCliError(error)),
 };
 
-async function runCli(argv, io) {
+async function runCli(argv: string[], io?: CommandIo) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

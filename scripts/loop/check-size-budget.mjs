@@ -44,7 +44,7 @@ import { parseArgs } from "node:util";
 import { analyzeDiff, classifyFile, decodeGitDiffPathToken, matchesGlob, RUNTIME_PIN_BASENAMES } from "@dev-loops/core/analysis/diff-analyzer";
 import { loadDevLoopConfig, resolveClassifyRules } from "@dev-loops/core/config";
 
-import { HOOK_BUNDLE_TARGETS } from "../lib/claude-hook-bundle.mts";
+import { HOOK_BUNDLE_TARGETS } from "../claude/generate-claude-assets.mts";
 import { isCommentLine } from "./check-comment-discipline.mjs";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { assertPlausibleRef, requireTokenValue } from "../_cli-primitives.mts";

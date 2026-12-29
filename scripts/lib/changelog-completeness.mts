@@ -18,6 +18,13 @@ import {
 
 const CHANGELOG_PATH = "CHANGELOG.md";
 
+interface ChangeInput {
+  commitSubjects: string[];
+  files: string[];
+  rules?: Parameters<typeof classifyFile>[1];
+  prTitle?: string;
+}
+
 /**
  * Conventional-commit type vocabulary, pinned to the same set the worktree
  * commit-msg guard enforces (`packages/core/src/loop/commit-msg-guard.mts`).
@@ -52,26 +59,18 @@ const CONVENTIONAL_SUBJECT_RE = /^([a-z]+)(?:\([^()\n]+\))?!?:\s+\S/u;
  * commit-msg guard, reusing its existing detection rather than a new heuristic;
  * the subject shape here is looser than the guard's — scope-less subjects and
  * a breaking-change `!` suffix are accepted).
- *
- * @param {string} subject
- * @returns {string|null} The type token (e.g. "feat"), or null.
  */
-export function parseConventionalType(subject) {
+export function parseConventionalType(subject: unknown) {
   const match = CONVENTIONAL_SUBJECT_RE.exec(String(subject ?? ""));
   if (!match) return null;
-  const type = match[1];
+  const type = match[1]!;
   return CONVENTIONAL_TYPES.has(type) ? type : null;
 }
 
-/**
- * Extract the list items under `## Unreleased` in a Keep-a-Changelog file.
- *
- * @param {string} changelog - Full CHANGELOG.md contents.
- * @returns {string[]} Item texts (marker and leading whitespace stripped).
- */
-export function extractUnreleasedItems(changelog) {
+/** The item texts under `## Unreleased` in a Keep-a-Changelog file (marker and leading whitespace stripped). */
+export function extractUnreleasedItems(changelog: unknown) {
   const lines = String(changelog ?? "").split(/\r?\n/);
-  const items = [];
+  const items: string[] = [];
   let inUnreleased = false;
   for (const line of lines) {
     if (/^##\s+Unreleased\b/i.test(line)) {
@@ -81,7 +80,7 @@ export function extractUnreleasedItems(changelog) {
     if (inUnreleased && /^##\s+\S/.test(line)) break;
     if (!inUnreleased) continue;
     const match = /^\s*[-*+]\s+(.*\S)\s*$/.exec(line);
-    if (match) items.push(match[1]);
+    if (match) items.push(match[1]!);
   }
   return items;
 }
@@ -92,11 +91,8 @@ export function extractUnreleasedItems(changelog) {
  * a conventional `feat`/`fix` commit subject, or a changed file that
  * classifies as code (`classifyFile()` from the diff analyzer — covers
  * packages/core and scripts source, excludes docs/config/test-only diffs).
- *
- * @param {{ commitSubjects: string[], files: string[], rules?: import("@dev-loops/core/analysis/diff-analyzer").ClassifyRules|null, prTitle?: string }} input
- * @returns {boolean}
  */
-export function isNotableChange({ commitSubjects, files, rules, prTitle }) {
+export function isNotableChange({ commitSubjects, files, rules, prTitle }: ChangeInput) {
   return notableTrigger({ commitSubjects, files, rules, prTitle }) !== null;
 }
 
@@ -105,13 +101,13 @@ export function isNotableChange({ commitSubjects, files, rules, prTitle }) {
  * only subject input (squash merge keeps just the title); otherwise the branch
  * commit subjects decide. The code-file rule applies in every case.
  */
-function notableTrigger({ commitSubjects, files, rules, prTitle }) {
+function notableTrigger({ commitSubjects, files, rules, prTitle }: ChangeInput) {
   const subjects = Array.isArray(commitSubjects) ? commitSubjects : [];
   const paths = Array.isArray(files) ? files : [];
   const title = typeof prTitle === "string" ? prTitle.trim() : "";
   if (title && parseConventionalType(title) !== null) {
-    if (NOTABLE_COMMIT_TYPES.has(parseConventionalType(title))) return "feat/fix PR title";
-  } else if (subjects.some((s) => NOTABLE_COMMIT_TYPES.has(parseConventionalType(s)))) {
+    if (NOTABLE_COMMIT_TYPES.has(parseConventionalType(title)!)) return "feat/fix PR title";
+  } else if (subjects.some((s) => NOTABLE_COMMIT_TYPES.has(parseConventionalType(s)!))) {
     return "feat/fix commit";
   }
   return paths.some((f) => classifyFile(f, rules) === "code") ? "code-file diff" : null;
@@ -134,17 +130,6 @@ function notableTrigger({ commitSubjects, files, rules, prTitle }) {
  * direct callers that do not separate them (the CLI always passes the added
  * list). The legacy path (an added `## Unreleased` item) still passes for
  * backward compatibility.
- *
- * @param {{
- *   baseChangelog: string,
- *   headChangelog: string,
- *   commitSubjects: string[],
- *   files: string[],
- *   addedFiles?: string[],
- *   rules?: import("@dev-loops/core/analysis/diff-analyzer").ClassifyRules|null,
- *   prTitle?: string,
- * }} input
- * @returns {{ notable: boolean, addedItems: string[], addedFragment: boolean, errors: string[] }}
  */
 export function validateChangelogCompleteness({
   baseChangelog,
@@ -154,10 +139,10 @@ export function validateChangelogCompleteness({
   addedFiles,
   rules,
   prTitle,
-}) {
+}: ChangeInput & { baseChangelog: string; headChangelog: string; addedFiles?: string[] }) {
   const trigger = notableTrigger({ commitSubjects, files, rules, prTitle });
   const notable = trigger !== null;
-  if (!notable) return { notable, addedItems: [], addedFragment: false, errors: [] };
+  if (!notable) return { notable, addedItems: [] as string[], addedFragment: false, errors: [] as string[] };
 
   const addedPaths = Array.isArray(addedFiles)
     ? addedFiles
@@ -168,7 +153,7 @@ export function validateChangelogCompleteness({
   const headItems = extractUnreleasedItems(headChangelog);
   const addedItems = headItems.filter((item) => !baseItems.has(item));
 
-  const errors = [];
+  const errors: string[] = [];
   if (!addedFragment && addedItems.length === 0) {
     errors.push(
       `notable change (${trigger}) records no changelog note; the PR is blocked until it either adds a changeset fragment (a new changes/<slug>.md file) or adds a list item under '## Unreleased' in CHANGELOG.md (LIFECYCLE-CHANGELOG-COMPLETENESS, issues #1864/#2293)`,
@@ -179,15 +164,15 @@ export function validateChangelogCompleteness({
 
 // Keep base resolution and existing validator operations on the shared client.
 // Lifecycle preflights validate committed bodies, allowing checkout line endings.
-export function createGitClient(root, exec = promisify(execFile)) {
+export function createGitClient(root: string, exec = promisify(execFile)) {
   return {
     ...createDocGitClient(root, exec),
     async assertHeadInputs() {
-      const bodies = new Map();
+      const bodies = new Map<string, string>();
       const { stdout } = await exec("git", ["ls-tree", "-rz", "HEAD", "--", CHANGELOG_PATH, FRAGMENTS_DIR], { cwd: root, env: gitEnvNoDirOverrides() });
       const entries = new Map(stdout.split("\0").filter(Boolean).map((row) => {
         const tab = row.indexOf("\t");
-        return [row.slice(tab + 1), row.slice(0, tab).split(" ")];
+        return [row.slice(tab + 1), row.slice(0, tab).split(" ")] as const;
       }).filter(([file]) => file === CHANGELOG_PATH || isChangelogFragmentPath(file)));
       const changesStat = await lstat(path.join(root, FRAGMENTS_DIR)).catch((error) => {
         if (error.code === "ENOENT") return null;
@@ -204,10 +189,10 @@ export function createGitClient(root, exec = promisify(execFile)) {
         const entry = entries.get(file);
         if (!entry && !stat) continue;
         const [mode, type, oid] = entry ?? [];
-        if (!stat?.isFile() || type !== "blob" || !["100644", "100755"].includes(mode)) {
+        if (!stat?.isFile() || type !== "blob" || !["100644", "100755"].includes(mode!)) {
           throw new Error(`${file}: validation input differs from HEAD; commit regular changelog inputs before retrying`);
         }
-        const { stdout: committed } = await exec("git", ["cat-file", "blob", oid], { cwd: root, env: gitEnvNoDirOverrides(), encoding: "buffer" });
+        const { stdout: committed } = await exec("git", ["cat-file", "blob", oid!], { cwd: root, env: gitEnvNoDirOverrides(), encoding: "buffer" });
         const body = committed.toString("utf8");
         const checkout = await readFile(path.join(root, file), "utf8");
         // Only newline conversion may differ; validation below uses the blob.
@@ -227,7 +212,14 @@ export function createGitClient(root, exec = promisify(execFile)) {
  * order, the degrade path, and exit codes), matching the sibling
  * validate-decision-records.mjs run({ root, git }) shape.
  */
-export async function main({ root, base: explicitBase, env = process.env, log = console, git = createGitClient(root), requireHeadInputs = false } = {}) {
+export async function main({ root, base: explicitBase, env = process.env, log = console, git = createGitClient(root), requireHeadInputs = false }: {
+  root: string;
+  base?: string;
+  env?: NodeJS.ProcessEnv;
+  log?: Pick<Console, "log" | "error">;
+  git?: ReturnType<typeof createGitClient>;
+  requireHeadInputs?: boolean;
+}) {
   // Opt-in: the rule applies only when the repo sets `changelog.required: true`.
   // A malformed value fails config load here and never enables the check.
   // With requireHeadInputs the switch comes from the committed HEAD `.devloops*` config file,
@@ -238,7 +230,7 @@ export async function main({ root, base: explicitBase, env = process.env, log = 
   let devloopsOverride;
   if (requireHeadInputs) {
     // Same source-selection rule as the loader's findConfigFile, read from HEAD via git.
-    const found = await selectConfigSource(".devloops", async (name) =>
+    const found = await selectConfigSource(".devloops", async (name: string) =>
       (await git.pathExistsIn("HEAD", name)) ? git.show(`HEAD:${name}`) : null);
     devloopsOverride = found ? { raw: found.raw, path: found.path } : { raw: null };
   }
@@ -259,15 +251,15 @@ export async function main({ root, base: explicitBase, env = process.env, log = 
     return 0;
   }
 
-  let headInputs;
+  let headInputs: Map<string, string> | undefined;
   if (requireHeadInputs) {
     try {
       headInputs = await git.assertHeadInputs();
     } catch (error) {
-      throw new Error(`base ${base}: ${error.message}`, { cause: error });
+      throw new Error(`base ${base}: ${(error as Error).message}`, { cause: error });
     }
   }
-  const readInput = async (file) => headInputs
+  const readInput = async (file: string) => headInputs
     ? headInputs.get(file) ?? ""
     : readFile(path.join(root, file), "utf8").catch(() => "");
 
@@ -292,7 +284,7 @@ export async function main({ root, base: explicitBase, env = process.env, log = 
   // external directory. When it is not a real directory, no fragment is trusted.
   const changesStat = await lstat(path.join(root, FRAGMENTS_DIR)).catch(() => null);
   const changesDirIsReal = Boolean(changesStat && changesStat.isDirectory());
-  const addedFilesWithNotes = [];
+  const addedFilesWithNotes: string[] = [];
   for (const f of addedFiles) {
     if (isChangelogFragmentPath(f)) {
       if (!changesDirIsReal) continue;
@@ -325,10 +317,10 @@ export async function main({ root, base: explicitBase, env = process.env, log = 
   if (changesDirIsReal) {
     // Only a missing changes/ dir means "no pending fragments"; any other read
     // failure fails closed so pending fragments are never silently unchecked.
-    let names = [];
+    let names: string[] = [];
     try {
       names = await readdir(path.join(root, FRAGMENTS_DIR));
-    } catch (err) {
+    } catch (err: any) {
       if (err?.code !== "ENOENT") errors.push(`${FRAGMENTS_DIR}/: cannot list pending fragments (${err?.code ?? err}); refusing to skip the format check`);
     }
     const pending = names.map((name) => `${FRAGMENTS_DIR}/${name}`);

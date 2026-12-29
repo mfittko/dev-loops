@@ -10,7 +10,8 @@
 // runner and also exits non-zero.
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs, runChild } from "../_cli-primitives.mts";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { scanDiffText } from "@dev-loops/core/security/secret-scan";
 
 const USAGE = `Usage: scan-staged-diff.mjs
 Secret scan over the ADDED lines of the currently staged git diff
@@ -21,18 +22,30 @@ finding — NEVER the matched value.
 ${JQ_OUTPUT_USAGE}`;
 
 // Loaded lazily so a missing scanner dependency surfaces as a named refusal instead of an unhandled import failure.
-async function defaultScanDiff(diffText) {
+async function defaultScanDiff(diffText: string) {
   const { scanDiffText } = await import("@dev-loops/core/security/secret-scan");
   return scanDiffText(diffText);
 }
 
-async function operate(_options, { env, cwd = process.cwd(), gitCommand = "git", scanDiff = defaultScanDiff }) {
+interface Seams {
+  cwd?: string;
+  gitCommand?: string;
+  scanDiff?: (diffText: string) => ReturnType<typeof scanDiffText> | Promise<ReturnType<typeof scanDiffText>>;
+}
+
+interface Payload {
+  ok: boolean;
+  error?: string;
+  hits: unknown;
+}
+
+async function operate(_options: OutputOptions, { env, cwd = process.cwd(), gitCommand = "git", scanDiff = defaultScanDiff }: CommandContext & Seams): Promise<Payload> {
   const diff = await runChild(gitCommand, ["diff", "--cached", "--no-color", "-U1000000"], env, undefined, { cwd });
   if (diff.code !== 0) throw new Error(diff.stderr.trim() || `${gitCommand} exited with code ${diff.code}`);
   let result;
   try {
     result = await scanDiff(diff.stdout);
-  } catch (error) {
+  } catch (error: any) {
     if (error?.code !== "ERR_MODULE_NOT_FOUND") throw error;
     const pkg = /Cannot find (?:package|module) ['"]([^'"]+)['"]/.exec(error.message)?.[1];
     if (!pkg || pkg.startsWith(".") || pkg.startsWith("/") || pkg.startsWith("file:")) throw error;
@@ -43,9 +56,9 @@ async function operate(_options, { env, cwd = process.cwd(), gitCommand = "git",
     : { ok: false, error: "secret_scan_hit", hits: result.findings };
 }
 
-const SHELL = {
+const SHELL: CommandShell<OutputOptions, Payload, Seams> = {
   usage: `${USAGE}\n`,
-  parse: (argv) => parseCommandArgs(argv, COMMAND_OPTIONS, buildParseError(USAGE)),
+  parse: (argv) => parseCommandArgs<OutputOptions>(argv, COMMAND_OPTIONS, buildParseError(USAGE)),
   operate,
   // A hit prints to stderr, mirroring the sibling guards: a git hook's stdout is easy to miss.
   outputToStderr: (result) => !result.ok,
@@ -53,7 +66,7 @@ const SHELL = {
   strictPaths: false,
 };
 
-async function runCli(argv, io) {
+async function runCli(argv: string[], io?: CommandIo & Seams) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

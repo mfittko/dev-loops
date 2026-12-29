@@ -18,19 +18,20 @@ import path from "node:path";
 
 import { transformAgent, transformSkill, transformCommand, stripPiOnlyBlocks, rewriteCliInvocation, splitFrontmatter, isSkillExcludedFromClaude } from "@dev-loops/core/claude/asset-generation";
 import { isDirectCliRun } from "../lib/direct-run.mts";
-import { HOOK_BUNDLE } from "../lib/claude-hook-bundle.mts";
 import { parseCommandArgs } from "../_cli-primitives.mts";
 import { formatCliError } from "../lib/format-cli-error.mts";
-import { COMMAND_OPTIONS, runCommandCli } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+
+export interface Asset {
+  target: string;
+  content: string;
+}
 import { toolchainRootMismatch } from "../loop/_repo-root-resolver.mjs";
 
-/**
- * Collect the generated assets as { target, content } pairs (target is repo-relative).
- * @param {{ repoRoot?: string }} [options]
- * @returns {{ target: string, content: string }[]}
- */
+/** Collect the generated assets as { target, content } pairs (target is repo-relative). */
 export function collectGeneratedAssets({ repoRoot = process.cwd() } = {}) {
-  const assets = [];
+  const assets: Asset[] = [];
 
   // The dev-loops package version stamps the plugin manifest so the generated plugin tree cannot
   // drift against the published version. Read it once here.
@@ -119,14 +120,69 @@ export function collectGeneratedAssets({ repoRoot = process.cwd() } = {}) {
   return assets;
 }
 
+/**
+ * The core modules vendored into `.claude/hooks/` for the self-contained hook bundle.
+ * `rewrites` rewrites cross-module import specifiers to the sibling vendored copies; node:
+ * builtins are left untouched.
+ */
+const HOOK_BUNDLE: { source: string; target: string; rewrites: [string, string][] }[] = [
+  { source: "packages/core/src/loop/bash-command-classify.mjs", target: ".claude/hooks/_bash-command-classify.mjs", rewrites: [] },
+  // The harness-neutral Bash-gate deny rules, vendored so the Claude PreToolUse hook reaches them
+  // without `@dev-loops/core` (unresolvable from the plugin cache).
+  {
+    source: "packages/core/src/loop/bash-gate-decisions.mjs",
+    target: ".claude/hooks/_bash-gate-decisions.mjs",
+    rewrites: [["\"./bash-command-classify.mjs\"", "\"./_bash-command-classify.mjs\""], ["\"./work-order-digest.mjs\"", "\"./_work-order-digest.mjs\""]],
+  },
+  { source: "packages/core/src/loop/run-context.mjs", target: ".claude/hooks/_run-context.mjs", rewrites: [["\"./harness-detect.mjs\"", "\"./_harness-detect.mjs\""]] },
+  { source: "packages/core/src/loop/harness-detect.mjs", target: ".claude/hooks/_harness-detect.mjs", rewrites: [] },
+  {
+    source: "packages/core/src/claude/hook-decisions.mjs",
+    target: ".claude/hooks/_hook-decisions.mjs",
+    rewrites: [
+      ['"../loop/bash-command-classify.mjs"', '"./_bash-command-classify.mjs"'],
+      ['"../loop/run-context.mjs"', '"./_run-context.mjs"'],
+      ['"../loop/bash-gate-decisions.mjs"', '"./_bash-gate-decisions.mjs"'],
+      ['"../loop/worktree-guard.mjs"', '"./_worktree-guard.mjs"'],
+      ['"../loop/work-order-digest.mjs"', '"./_work-order-digest.mjs"'],
+    ],
+  },
+  { source: "packages/core/src/loop/worktree-guard.mjs", target: ".claude/hooks/_worktree-guard.mjs", rewrites: [] },
+  // Fixer grant loader binds each plan to its workOrderDigest (ADR 0106).
+  { source: "packages/core/src/loop/work-order-digest.mjs", target: ".claude/hooks/_work-order-digest.mjs", rewrites: [] },
+  // One retirement predicate for the pull and the fixer hooks (ADR 0107).
+  { source: "packages/core/src/loop/gate-round-retirement.mjs", target: ".claude/hooks/_gate-round-retirement.mjs", rewrites: [] },
+  // Ask-dialog merge approval record and its path guard (ADR 0315).
+  {
+    source: "packages/core/src/github/ask-merge-approval.mjs",
+    target: ".claude/hooks/_ask-merge-approval.mjs",
+    rewrites: [
+      ['"./ask-question-texts.mjs"', '"./_ask-question-texts.mjs"'],
+      ['"./merge-owner-grant.mjs"', '"./_merge-owner-grant.mjs"'],
+    ],
+  },
+  { source: "packages/core/src/github/ask-question-texts.mjs", target: ".claude/hooks/_ask-question-texts.mjs", rewrites: [] },
+  {
+    source: "packages/core/src/github/merge-owner-grant.mjs",
+    target: ".claude/hooks/_merge-owner-grant.mjs",
+    rewrites: [
+      ['"../loop/bash-command-classify.mjs"', '"./_bash-command-classify.mjs"'],
+      ['"./ask-merge-approval.mjs"', '"./_ask-merge-approval.mjs"'],
+    ],
+  },
+];
+
+/** Generated hook-mirror paths; the size budget counts their `packages/core` sources instead. */
+export const HOOK_BUNDLE_TARGETS = Object.freeze(HOOK_BUNDLE.map(({ target }) => target));
+
 /** Marker that identifies a generated hook-bundle module (a JS comment, distinct from the
  * markdown `<!-- GENERATED -->` banner used by generated skills/agents/docs). Used both to
  * stamp generated bundle modules and to scope orphan detection to them within `.claude/hooks/`. */
 const HOOK_BUNDLE_BANNER_PREFIX = "// GENERATED from ";
 
 /** Collect the vendored self-contained hook bundle modules. */
-function collectHookBundle(repoRoot) {
-  const out = [];
+function collectHookBundle(repoRoot: string) {
+  const out: Asset[] = [];
   for (const { source, target, rewrites } of HOOK_BUNDLE) {
     const abs = path.join(repoRoot, source);
     if (!fs.existsSync(abs)) continue; // no-op when core sources are absent (e.g. consumer tree)
@@ -144,8 +200,8 @@ function collectHookBundle(repoRoot) {
  * prose out of the Claude copies via `<!-- pi-only -->` markers (a no-op for marker-free docs,
  * so the existing verbatim bundle is unchanged).
  */
-function collectBundle(repoRoot, srcRel, targetRel) {
-  const out = [];
+function collectBundle(repoRoot: string, srcRel: string, targetRel: string) {
+  const out: Asset[] = [];
   const absDir = path.join(repoRoot, srcRel);
   if (!fs.existsSync(absDir)) return out;
   for (const entry of fs.readdirSync(absDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
@@ -162,7 +218,7 @@ function collectBundle(repoRoot, srcRel, targetRel) {
 }
 
 /** Write the generated assets to disk. Returns the list of written targets. */
-export function writeAssets(assets, { repoRoot = process.cwd() } = {}) {
+export function writeAssets(assets: readonly Asset[], { repoRoot = process.cwd() } = {}) {
   for (const { target, content } of assets) {
     const abs = path.join(repoRoot, target);
     fs.mkdirSync(path.dirname(abs), { recursive: true });
@@ -172,8 +228,8 @@ export function writeAssets(assets, { repoRoot = process.cwd() } = {}) {
 }
 
 /** Recursively list committed files under a `.claude/` subtree (repo-relative, sorted). */
-function listFilesRecursive(repoRoot, rel) {
-  const out = [];
+function listFilesRecursive(repoRoot: string, rel: string) {
+  const out: string[] = [];
   const abs = path.join(repoRoot, rel);
   if (!fs.existsSync(abs)) return out;
   for (const entry of fs.readdirSync(abs, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
@@ -188,7 +244,7 @@ function listFilesRecursive(repoRoot, rel) {
  * Recurses the whole `.claude/agents` + `.claude/skills` trees so stale orphans — including
  * bundled docs/templates whose source was removed — are detected, not just SKILL.md files.
  */
-function listExistingAssetFiles(repoRoot) {
+function listExistingAssetFiles(repoRoot: string) {
   const files = [
     ...listFilesRecursive(repoRoot, ".claude/agents"),
     ...listFilesRecursive(repoRoot, ".claude/commands"),
@@ -214,8 +270,8 @@ function listExistingAssetFiles(repoRoot) {
  * missing/out-of-date generated files AND orphaned committed files no longer produced by a
  * source (e.g. after a source agent/skill is renamed or removed).
  */
-export function checkAssets(assets, { repoRoot = process.cwd() } = {}) {
-  const drifted = [];
+export function checkAssets(assets: readonly Asset[], { repoRoot = process.cwd() } = {}) {
+  const drifted: { target: string; reason: string }[] = [];
   const expected = new Set(assets.map((a) => a.target));
   for (const { target, content } of assets) {
     const abs = path.join(repoRoot, target);
@@ -234,13 +290,24 @@ export function checkAssets(assets, { repoRoot = process.cwd() } = {}) {
 
 const USAGE = "Usage: node scripts/claude/generate-claude-assets.mjs [--check] [--repo-root <path>] [--help]";
 
-const OPTIONS = {
+const OPTIONS: Record<string, OptionSpec> = {
   help: COMMAND_OPTIONS.help,
   check: { type: "boolean", inline: "refuse" },
   "repo-root": { type: "string" },
 };
 
-function operate({ check, repoRoot: value }) {
+interface Args extends OutputOptions {
+  check?: boolean;
+  repoRoot?: string;
+}
+
+interface Report {
+  ok: boolean;
+  written?: string[];
+  checked?: number;
+}
+
+function operate({ check, repoRoot: value }: Args): Report {
   let repoRoot = process.cwd();
   if (value !== undefined) {
     repoRoot = value;
@@ -259,24 +326,24 @@ function operate({ check, repoRoot: value }) {
   return { ok: true, checked: assets.length };
 }
 
-function argumentError(error) {
-  const line = error.message === "Missing value for --repo-root"
+function argumentError(error: unknown) {
+  const line = (error as Error).message ==="Missing value for --repo-root"
     ? JSON.stringify({ ok: false, error: "--repo-root requires a path value" })
     : formatCliError(error);
   return `${line}\n${USAGE}`;
 }
 
-const SHELL = {
+const SHELL: CommandShell<Args, Report> = {
   usage: `${USAGE}\n`,
-  parse: (argv) => parseCommandArgs(argv, OPTIONS, null),
+  parse: (argv) => parseCommandArgs<Args>(argv, OPTIONS, null),
   operate,
   // The write report is indented; the check report is one line.
   render: (result) => (result.written ? `${JSON.stringify(result, null, 2)}\n` : undefined),
   formatArgumentError: argumentError,
-  formatError: (error) => (error.isDrift ? error.message : formatCliError(error)),
+  formatError: (error) => (error instanceof Error && "isDrift" in error ? error.message : formatCliError(error)),
 };
 
-async function runCli(argv, io) {
+async function runCli(argv: string[], io?: CommandIo) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
