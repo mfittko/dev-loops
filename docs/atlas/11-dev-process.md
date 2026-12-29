@@ -319,7 +319,7 @@ mindmap
 
 Type: `flowchart`
 
-How a fresh session maps `.pi/dev-loop-retrospective-checkpoint.json` to a checkpoint state. The whole check runs only when `workflow.requireRetrospective` is true. An absent file never blocks. The identity and newer-merge checks live in `resolvePendingRetrospectives`, which startup and `merge-pr` share. Any broken, stale, identity-less or inline record maps to MISSING. Startup routes a MISSING state normally and reports `pendingRetrospectives`; `merge-pr` refuses the next merge until the cycle is discharged. Derived from `packages/core/src/loop/retrospective-checkpoint.mts`, `scripts/loop/resolve-dev-loop-startup.mjs`, `scripts/github/merge-pr.mjs` and `skills/docs/retrospective-checkpoint-contract.md`.
+How a fresh session maps `.pi/dev-loop-retrospective-checkpoint.json` to a checkpoint state. The whole check runs only when `workflow.requireRetrospective` is true. An absent file never blocks. The identity and newer-merge checks live in `resolvePendingRetrospectives`, which startup and `merge-pr` share. Any broken, stale, identity-less or inline record maps to MISSING. Startup routes a MISSING state normally and reports `pendingRetrospectives`; `merge-pr` refuses the next merge until the cycle is discharged. Derived from `packages/core/src/loop/retrospective-checkpoint.mts`, `scripts/loop/resolve-dev-loop-startup.mjs`, `scripts/loop/_retrospective-checkpoint.mts`, `scripts/github/merge-pr.mjs` and `skills/docs/retrospective-checkpoint-contract.md`.
 
 ```mermaid
 flowchart TD
