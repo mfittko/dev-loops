@@ -6763,6 +6763,13 @@ describe("onlyStaleGateRoundThreadsOpen", () => {
     unreadable.comments.nodes[0].body = unreadable.comments.nodes[0].body.replace(" round=1", "");
     assert.equal(await staleCase([ACT_AT_A], { threads: [unreadable] }), true);
   });
+
+  it("checks the readable finding of a merged thread beside an unreadable marker", async () => {
+    const merged = threadNode();
+    merged.comments.nodes[0].body += "\n<!-- dev-loops:finding bbbbbbbbbbbbbbbb severity=low angle=perf -->";
+    assert.equal(await staleCase([ACT_AT_A], { threads: [merged], history: ["merge"] }), false);
+    assert.equal(await staleCase([ACT_AT_A], { threads: [merged] }), true);
+  });
 });
 
 test("renderCliText renders the launcher but keeps a quoted --title value byte-identical", () => {

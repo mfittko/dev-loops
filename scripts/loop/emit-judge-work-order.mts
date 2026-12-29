@@ -419,7 +419,9 @@ export async function emitThreadJudgeWorkOrder({ repo, pr, headSha, threadsFile,
   // Read before the skip check so a bad --operator-focus-file refuses on both branches.
   const focusFile = await readOperatorFocusFile(operatorFocusFile ? abs(operatorFocusFile) : undefined);
   // A gate thread whose marker cannot be read is not external: the thread judge must not close it.
-  const threads = parsed.threads.filter((thread) => !parseFindingMarker(thread.bodies[0]) && unreadableFindingMarkers(thread.bodies[0]).length === 0)
+  // Only a body that starts with the marker is a gate comment; a partial marker quoted further down is external text.
+  const startsUnreadable = (body) => /^\s*<!--\s*dev-loops:finding\b/.test(body) && unreadableFindingMarkers(body).length > 0;
+  const threads = parsed.threads.filter((thread) => !parseFindingMarker(thread.bodies[0]) && !startsUnreadable(thread.bodies[0]))
     .map(({ threadId, path: file, line, bodies }, index) => ({ index, threadId, path: file, line, bodies }));
   if (threads.length === 0) return { judgeSkipped: true };
   const { spec, identitySource, identity, specDigest } = await readSpecSources({ specFile: abs(specFile), identityFile: abs(identityFile), headSha });

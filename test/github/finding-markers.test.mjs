@@ -33,6 +33,10 @@ const finding = (fp, rest) => `<!-- dev-loops:finding ${fp} ${rest} -->`;
 test.each([
   ["old", finding(A, "severity=high angle=dry round=1"), { judge: undefined, unreadable: [], open: 1, deferred: true }],
   ["new: judge field", `${finding(A, "severity=high angle=dry round=1")}<!-- dev-loops:judge act -->`, { judge: "act", unreadable: [], open: 1, deferred: true }],
+  ["judge defer", `${finding(A, "severity=high angle=dry round=1")}<!-- dev-loops:judge defer -->`, { judge: "defer", unreadable: [], open: 1, deferred: true }],
+  ["judge reject", `${finding(A, "severity=high angle=dry round=1")}<!-- dev-loops:judge reject -->`, { judge: "reject", unreadable: [], open: 1, deferred: true }],
+  ["malformed: unknown judge word", `${finding(A, "severity=high angle=dry round=1")}<!-- dev-loops:judge rejct -->`, { judge: undefined, unreadable: [A], open: 1, deferred: false }],
+  ["malformed: empty judge comment", `${finding(A, "severity=high angle=dry round=1")}<!-- dev-loops:judge -->`, { judge: undefined, unreadable: [A], open: 1, deferred: false }],
   ["malformed: no round", finding(A, "severity=high angle=dry"), { judge: undefined, unreadable: [A], open: 1, deferred: false }],
   ["malformed beside a good one", `${finding(A, "severity=high angle=dry round=1")}\n${finding(B, "severity=high angle=dry")}`,
     { judge: undefined, unreadable: [B], open: 1, deferred: false }],

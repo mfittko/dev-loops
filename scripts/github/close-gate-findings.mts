@@ -59,7 +59,8 @@ comments). Its only other comment is ONE batched deferral comment per tool run
 on a linked spec issue target (below; none on a PR target). Here, every unresolved gate-authored finding thread is reconciled
 against the current round. A thread whose finding the judge disposed \`act\`
 (current ledger first; on no match, the prior local ledgers, then the thread's
-rendered judge suffix; an ambiguous result at either ledger tier, meaning
+\`dev-loops:judge\` marker comment, or its rendered judge text for a comment of
+an earlier version; an ambiguous result at either ledger tier, meaning
 current-ledger duplicate-fingerprint entries that disagree or prior ledgers
 that disagree, also skips) is never
 selected, at any severity and round (ADR 0089): it gets no
@@ -76,11 +77,12 @@ input to the judge, and an unjudged or ambiguous thread stays open. A question a
 stands as defer (issue 3723) and closes through the deferral close; a question thread is also
 closed here by the reject-close (ADR 0088) when the judge's own
 disposition for that finding was \`reject\`, answered or not (resolved current-ledger-first, then a prior local findings-log
-ledger for the same PR/gate, then the \` — judge: reject\` suffix already
-rendered on the thread's own posted comment as a last resort — see
+ledger for the same PR/gate, then the \`dev-loops:judge\` marker comment on the
+thread's own posted comment as a last resort, with the rendered \`judge: reject\`
+text as its fallback for a comment of an earlier version — see
 resolveJudgeRejection). The closing reply cites the judge's rejection
-rationale when known, or a generic on-the-merits note when only the rendered
-disposition token survived. A medium, low or nit defect thread the judge rejected
+rationale when known, or a generic on-the-merits note when only the
+disposition token on the comment survived. A medium, low or nit defect thread the judge rejected
 (same lookup) is closed the same way with no answer reply required; its reply
 carries an Examined on merits rationale naming the summary and the judge
 rationale (ADR 0144). A judge-rejected high is never closed here. This never stamps disposition=deferred and never
@@ -246,8 +248,9 @@ export function buildMeritRationale({ body, judgeReason, judgeRationale }) {
 // close resolves it, or a judge rerun at the current head changes the
 // disposition. It gets no stamp, reply, or resolve. The disposition comes
 // from the current ledger first. On no current-ledger match, the prior local
-// ledgers and then the thread's rendered ` — judge: <disposition>` suffix
-// decide (a posted finding is suppressed from later ledgers). An ambiguous
+// ledgers and then the thread's `dev-loops:judge` marker comment (its rendered
+// text for a comment of an earlier version) decide (a posted finding is
+// suppressed from later ledgers). An ambiguous
 // prior-ledger result also skips the thread (fail closed).
 //
 // Fingerprints are not unique per ledger (two angles can share one), so the
@@ -503,11 +506,12 @@ function findingFingerprintMatches(finding, fp) {
 // in memory); (2) a PRIOR round's local findings-log ledger file for the SAME
 // repo/pr/gate (findJudgeDispositionForFingerprint, _gate-finding-surface.mjs
 // — the judge may have rejected the finding several rounds ago); (3) the
-// ` — judge: <disposition>` suffix already rendered on the thread's own
-// posted comment (parseRenderedJudgeDisposition), which survives a fresh
-// worktree/clone with no local ledger history but carries no rationale text.
+// `dev-loops:judge` marker comment on the thread's own posted comment, or its
+// rendered text (parseRenderedJudgeDisposition) for a comment of an earlier
+// version, which survives a fresh worktree/clone with no local ledger history
+// but carries no rationale text.
 // Every tier is tried in this order because judgeRationale — needed for the
-// closing reply's citation — lives ONLY in the ledger, never in the rendered
+// closing reply's citation — lives ONLY in the ledger, never in the posted
 // comment; tier 3 alone would always find the disposition but never the
 // rationale.
 //
@@ -818,7 +822,7 @@ async function verifyPreApprovalActs(options, gh, repoRoot) {
   const plannedThreads = [];
   const unverified = [];
   const unreadableFailures = [];
-  const rerun = `--verify-pre-approval --repo ${repo} --pr ${pr} --head-sha ${headSha}${ledger ? ` --ledger ${ledgerPath}` : ""}`;
+  const rerun = `--verify-pre-approval --repo ${repo} --pr ${pr} --head-sha ${headSha}${ledger ? ` --ledger ${ledgerPath}` : ""}${options.tmpRoot ? ` --tmp-root ${options.tmpRoot}` : ""}`;
   const selectors = new Map();
   const record = (threadId, { fp, angle }, reason) => {
     unverified.push({ threadId, fingerprint: fp, angle, reason, recovery: VERIFICATION_RECOVERY[reason] });
@@ -826,6 +830,8 @@ async function verifyPreApprovalActs(options, gh, repoRoot) {
   const planned = new Map(evidence?.receipt.threads.map((entry) => [entry.id, entry]));
   for (const thread of threads) {
     if (thread.isResolved) continue;
+    const failure = unreadableFailure(thread, login, rerun);
+    if (failure) unreadableFailures.push(failure);
     const saved = planned.get(thread.threadId);
     const review = snapshot.rootReviews.get(thread.threadId);
     const marker = parseFindingMarker(thread.body);
@@ -836,11 +842,7 @@ async function verifyPreApprovalActs(options, gh, repoRoot) {
       for (const member of saved.members) record(thread.threadId, member, "thread_changed");
       continue;
     }
-    if (!current.length) {
-      const failure = unreadableFailure(thread, login, rerun);
-      if (failure) unreadableFailures.push(failure);
-      continue;
-    }
+    if (!current.length) continue;
     const members = [];
     const recurring = new Set();
     for (const member of current) {
@@ -1244,8 +1246,10 @@ export async function closeGateFindings(options, { env = process.env, ghCommand 
   const { threads: allThreads, snapshot } = await fetchThreadsWithFullBodies({ repo, pr }, gh);
   // A marker that cannot be read never counts as a closed finding, so no pass replies to or resolves its thread.
   const unreadableFailures: Array<Record<string, any>> = [];
+  // The rerun must decide with the same inputs as this pass.
+  const rerun = `--ledger ${options.ledgerPath}${options.operatorFocusFile !== undefined ? ` --operator-focus-file ${options.operatorFocusFile}` : ""}${options.tmpRoot ? ` --tmp-root ${options.tmpRoot}` : ""}${options.allowedRefs?.length ? ` --allowed-refs ${options.allowedRefs.join(",")}` : ""}`;
   const threads = allThreads.filter((thread) => {
-    const failure = unreadableFailure(thread, login, `--ledger ${options.ledgerPath}`);
+    const failure = unreadableFailure(thread, login, rerun);
     if (!failure) return true;
     unreadableFailures.push(failure);
     return false;

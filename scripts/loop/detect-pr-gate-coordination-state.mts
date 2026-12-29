@@ -47,7 +47,7 @@ import { workOrderDigest } from "../github/_work-order-protocol.mts";
 import { checkLowOnlyDraftExit, loadDeliveredHandoff, verifyFixerDisposition } from "../github/verify-fixer-disposition.mts";
 import { fetchGithubReviewThreadsPayload } from "../github/capture-review-threads.mts";
 import { countUnresolvedGateAuthoredThreadsFromRawNodes, declineClosedFingerprints, fingerprintFinding, isStaleJudgeActFingerprint, priorPreApprovalCodeAct } from "../github/_gate-finding-surface.mts";
-import { collectFingerprints, fixedActThreadMembers, isDeferredGateThread, parseFindingMarker, resolvedGateThreadsOf, unreadableFindingMarkers } from "../github/_finding-markers.mts";
+import { fixedActThreadMembers, isDeferredGateThread, parseFindingMarker, resolvedGateThreadsOf, unreadableFindingMarkers } from "../github/_finding-markers.mts";
 import { resolveAuthenticatedLogin } from "../github/post-gate-findings.mts";
 import { detectPostConvergenceSignificantChange } from "./_post-convergence-change.mts";
 import { detectCheckpointEvidence } from "../github/detect-checkpoint-evidence.mts";
@@ -1107,8 +1107,8 @@ const countUnresolvedGateThreads = async (threadsPayload, runtime) => (await cou
 // recording round ran at a head other than the current head with a PR commit after it (a base merge alone does not count), read from
 // the ledgers of the gate whose round the route runs (the same ledgers that round's fixed-act close reads). A question, an ambiguous ledger, a failed read or a pre_approval_gate
 // clean or findings-present verdict already posted at the current head (a blocked verdict does not count) fails closed to false, which keeps the fixer route. A round whose ledger exists
-// but whose verdict is not yet posted does not block the route, so the poster can enter the gate. A thread with an unreadable
-// finding marker does not block it either.
+// but whose verdict is not yet posted does not block the route, so the poster can enter the gate. A thread without a readable
+// finding marker does not block it either; beside a readable marker, each readable one is still checked.
 export async function onlyStaleGateRoundThreadsOpen({ threadsPayload, repo, pr, currentHeadSha, preApprovalGate, runtime }) {
   const gate = "pre_approval_gate";
   try {
@@ -1123,13 +1123,11 @@ export async function onlyStaleGateRoundThreadsOpen({ threadsPayload, repo, pr, 
     if (preApprovalGate?.visible && closesRound && posted && (head.startsWith(posted) || posted.startsWith(head))) return false;
     for (const node of open) {
       const body = typeof node.comments.nodes[0].body === "string" ? node.comments.nodes[0].body : "";
-      // No fixer can close a thread with an unreadable marker, so it must not hold the round: the clean post names the comment.
-      if (unreadableFindingMarkers(body).length > 0) continue;
       const marker = parseFindingMarker(body);
+      // No fixer can close a thread without a readable marker, so it must not hold the round: the clean post names the comment.
+      if (!marker && unreadableFindingMarkers(body).length > 0) continue;
       if (!marker || marker.severity === "question") return false;
-      const fps = new Set([marker.fp]);
-      collectFingerprints(body, fps);
-      for (const fp of fps) {
+      for (const { fp } of fixedActThreadMembers(body, marker).filter((member) => !member.malformed)) {
         if (!(await isStaleJudgeActFingerprint({ repo, pr, gate, headSha: currentHeadSha, tmpRoot, repoRoot, fp }))) return false;
       }
     }

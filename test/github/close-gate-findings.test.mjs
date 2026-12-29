@@ -396,16 +396,23 @@ test("closeGateFindings leaves a thread with an unreadable finding marker open a
     // The read calls only: a reply or a resolve would overflow the stub.
     roundEntries({ issueComments: [{ id: 1, body: verdictBody("pre_approval_gate") }], threads: [threadNode({ id: "t1", commentId: 501, body })] }),
     async ({ env, ghCommand, runChild, repoRoot }) => {
-      const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
+      const operatorFocusFile = path.join(repoRoot, "focus.json");
+      await writeFile(operatorFocusFile, JSON.stringify({ items: [{ fingerprint: "bbbbbbbbbbbbbbbb", decision: "defer" }] }), "utf8");
+      const tmpRoot = path.join(repoRoot, "tmp");
+      const result = await closeGateFindings({ ledgerPath, operatorFocusFile, tmpRoot, allowedRefs: [12, 34] }, { env, ghCommand, runChild, repoRoot });
       assert.equal(result.unresolvedGateThreadCount, 1);
       assert.deepEqual(result.dispositionFailures.map((f) => f.commentId), [501]);
-      assert.match(result.dispositionFailures[0].error, /review comment 501 .*fingerprint aaaaaaaaaaaaaaaa.*close-gate-findings\.mjs --ledger /);
+      assert.match(result.dispositionFailures[0].error, /review comment 501 .*fingerprint aaaaaaaaaaaaaaaa/);
+      assert.ok(result.dispositionFailures[0].error.includes(`close-gate-findings.mjs --ledger ${ledgerPath} --operator-focus-file ${operatorFocusFile} --tmp-root ${tmpRoot} --allowed-refs 12,34\``));
     },
   ));
 });
 
-test("--verify-pre-approval names a thread with only an unreadable finding marker", async () => {
-  const thread = threadNode({ id: "t1", commentId: 501, body: "<!-- dev-loops:finding aaaaaaaaaaaaaaaa severity=low angle=dry -->\n**Problem:** x" });
+test.each([
+  ["only an unreadable finding marker", "<!-- dev-loops:finding aaaaaaaaaaaaaaaa severity=low angle=dry -->\n**Problem:** x"],
+  ["a readable and an unreadable finding marker", "<!-- dev-loops:finding bbbbbbbbbbbbbbbb severity=low angle=dry round=1 -->\n<!-- dev-loops:finding aaaaaaaaaaaaaaaa severity=low angle=dry -->\n**Problem:** x"],
+])("--verify-pre-approval names a thread with %s", async (_row, body) => {
+  const thread = threadNode({ id: "t1", commentId: 501, body });
   const stateEntry = { assertArgs: ["pr", "view", String(PR), "--repo", REPO, "--json", "headRefOid,isDraft,state,body"], stdout: JSON.stringify({ headRefOid: HEAD_SHA, isDraft: true, state: "OPEN", body: "Reviewed PR" }) };
   await withGhStub(
     [stateEntry, userEntry(), threadsEntry([thread]), threadsEntry([thread])],
@@ -414,6 +421,7 @@ test("--verify-pre-approval names a thread with only an unreadable finding marke
       const result = await closeGateFindings(parseCloseGateFindingsCliArgs(args), { env, ghCommand, runChild, repoRoot });
       assert.deepEqual(result.dispositionFailures.map((f) => f.commentId), [501]);
       assert.match(result.dispositionFailures[0].error, /review comment 501 .*close-gate-findings\.mjs --verify-pre-approval --repo /);
+      assert.ok(result.dispositionFailures[0].error.includes(` --tmp-root ${path.join(repoRoot, "tmp")}\``));
     },
   );
 });

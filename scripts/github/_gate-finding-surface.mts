@@ -40,8 +40,8 @@ export { buildFindingMarker, buildNonLocatableFindingMarker, buildReviewHeaderMa
 import { DEFERRED_SUMMARY_MARKER, LISTED_FINGERPRINT_RE, buildDeferredFindingsComment, collectFingerprints, collectSuppressedFingerprints, filterTrustedRoundInputs, isDeferralCommentFromPr, isDeferredGateThread, parseFindingMarker, parseReviewHeaderMarker, resolveTrustedEvidencePredicate, reviewHeaderMarkers, unreadableFindingMarkers } from "./_finding-markers.mts";
 import { renderInlineCommentBody } from "./_finding-rendering.mts";
 export { renderInlineCommentBody };
-// The poster, the context writer and the merge command read these through this module.
-export { DEFERRED_SUMMARY_MARKER, LISTED_FINGERPRINT_RE, collectFingerprints, collectSuppressedFingerprints, filterTrustedRoundInputs, isDeferralCommentFromPr, isDeferredGateThread, resolveTrustedEvidencePredicate };
+// The poster and the context writer read these through this module.
+export { collectFingerprints, collectSuppressedFingerprints, filterTrustedRoundInputs, isDeferredGateThread, resolveTrustedEvidencePredicate };
 import { resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { carryFromPostedVerdict } from "./_carried-verdict.mts";
 import { buildLogPath } from "./_gate-artifact-paths.mts";

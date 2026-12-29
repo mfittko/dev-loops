@@ -99,6 +99,14 @@ test("thread mode with only gate-authored threads writes no work order and print
   });
 });
 
+test("thread mode keeps an external thread that quotes a partial finding marker", async () => {
+  await withDir(async (root) => {
+    const quoted = "Use this form:\n```suggestion\n<!-- dev-loops:finding <fp16> severity=<s> angle=<a>\n```";
+    const plan = await emitThreadJudgeWorkOrder(await seed(root, { threads: [thread("T_quoted", quoted)] }));
+    assert.deepEqual(plan.workOrder.threads.map((t) => t.threadId), ["T_quoted"]);
+  });
+});
+
 test("thread mode refuses a capture of another PR and writes no work order", async () => {
   await withDir(async (root) => {
     const args = await seed(root);

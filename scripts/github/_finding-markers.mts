@@ -5,7 +5,7 @@
 import { isTrustedRestComment } from "@dev-loops/core/github/comment-trust";
 import { neutralizeBareIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import { sanitizeCopilotSummonTokens } from "@dev-loops/core/github/copilot-helpers";
-import { normalizeSeverity } from "@dev-loops/core/loop/gate-fanin";
+import { JUDGE_DISPOSITIONS, normalizeSeverity } from "@dev-loops/core/loop/gate-fanin";
 import { escapeProse, sanitizeCodeSpan, sanitizeInline } from "./_gate-finding-text.mts";
 import { resolveAuthenticatedLogin } from "./post-gate-findings.mts";
 
@@ -40,17 +40,23 @@ export function parseFindingMarker(text: unknown) {
     disposition: match[6] ?? null,
     issue: match[7] ? Number(match[7]) : null,
     // Absent on a comment of an earlier version; its reader then takes the disposition from the rendered text.
-    ...(match[8] ? { judge: match[8] } : {}),
+    ...(JUDGE_DISPOSITIONS.includes(match[8]!) ? { judge: match[8]! } : {}),
   };
+}
+
+// Readable: a round of at least 1, and a judge comment behind the marker, if one is there, holds one known word.
+function readableFindingMarkers(text: string) {
+  return [...text.matchAll(new RegExp(FINDING_MARKER_RE.source, "gm"))].filter((match) => {
+    const round = Number(match[4]);
+    if (!Number.isSafeInteger(round) || round < 1) return false;
+    return JUDGE_DISPOSITIONS.includes(match[8]!) || !/^<!--\s*dev-loops:judge\b/.test(text.slice(match.index + match[0].length));
+  });
 }
 
 /** The finding markers of a text that cannot be read, with the fingerprint each still shows. */
 export function unreadableFindingMarkers(text: unknown) {
   if (typeof text !== "string") return [];
-  const readable = new Set<number>();
-  for (const match of text.matchAll(new RegExp(FINDING_MARKER_RE.source, "gm"))) {
-    if (Number.isSafeInteger(Number(match[4])) && Number(match[4]) >= 1) readable.add(match.index);
-  }
+  const readable = new Set(readableFindingMarkers(text).map((match) => match.index));
   const unreadable: Array<{ fp: string | null; angle: string | null; malformed: true }> = [];
   for (const match of text.matchAll(/^<!--\s*dev-loops:finding\b(?:[ \t]+([0-9a-f]{1,16})\b)?/gm)) {
     if (readable.has(match.index)) continue;
@@ -69,9 +75,7 @@ export function collectFingerprints(text: unknown, set: { add(fp: string): unkno
 
 export function fixedActThreadMembers(body: string, marker: { fp: string; angle: string; severity: string }) {
   const members = new Map<string, { fp: string; angle: string; severity: string; malformed?: undefined }>([[`${marker.fp}:${marker.angle}`, { fp: marker.fp, angle: marker.angle, severity: marker.severity }]]);
-  for (const match of body.matchAll(new RegExp(FINDING_MARKER_RE.source, "gm"))) {
-    const [, fp, severity, angle, round] = match;
-    if (!Number.isSafeInteger(Number(round)) || Number(round) < 1) continue;
+  for (const [, fp, severity, angle] of readableFindingMarkers(body)) {
     const key = `${fp}:${angle}`;
     if (!members.has(key)) members.set(key, { fp: fp!, angle: angle!, severity: normalizeSeverity(severity) as string });
   }
