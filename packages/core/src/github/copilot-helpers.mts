@@ -648,7 +648,7 @@ type GateCandidate = Omit<IdentifiedGateFields, "blockedBy"> & {
 function newestGateCandidates<P extends IdentifiedGateFields, E extends object>(
   comments: unknown,
   parseBody: (body: unknown) => P | null,
-  extend: (parsed: P) => E | null,
+  extend: (parsed: P) => E | null
 ) {
   const summary: Record<"draft_gate" | "pre_approval_gate", (GateCandidate & E) | null> = { draft_gate: null, pre_approval_gate: null };
   const entries = Array.isArray(comments) ? comments : [];

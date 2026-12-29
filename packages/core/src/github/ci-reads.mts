@@ -6,7 +6,8 @@ import {
   listCommitStatuses, listCommitWorkflowRuns,
 } from "./ci-issue-transport.mts";
 import { isRateLimitError } from "./gh.mts";
-import { open, type Runtime } from "./issue-reads.mts";
+import { open } from "./issue-reads.mts";
+import type { Runtime } from "./issue-reads.mts";
 
 // null when GitHub did not give a usable answer: an HTTP or network failure, or a page without the list. An error
 // with a `code` (rate limit, refusal, pacing) is thrown.

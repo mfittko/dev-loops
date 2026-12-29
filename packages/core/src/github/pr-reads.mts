@@ -6,7 +6,8 @@
  */
 
 import { parseJsonText } from "./gh.mts";
-import { open, type Runtime as ReadRuntime } from "./issue-reads.mts";
+import { open } from "./issue-reads.mts";
+import type { Runtime as ReadRuntime } from "./issue-reads.mts";
 import { getPullRequest, isPrViewField, listAllIssueComments, listPullRequestReviews, listReviewThreads } from "./rest-reads.mts";
 import { runChild as defaultRunChild } from "./run-child.mts";
 
@@ -38,14 +39,14 @@ function untilAborted<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> 
  */
 export async function viewPr(
   options: PrTarget & { fields?: string; ghFields?: string },
-  runtime: ReadRuntime & { ghCommand?: string; run?: typeof defaultRunChild } = {},
+  runtime: ReadRuntime & { ghCommand?: string; run?: typeof defaultRunChild } = {}
 ): Promise<{ ok: true; pr: any }> {
   // `!`: each caller passes `fields` or `ghFields`; a call with neither throws here.
   const fields = (options.ghFields ?? options.fields)!.split(",");
   if (fields.every(isPrViewField)) {
     const read = async () => {
       const { client, target } = await open(options.repo, runtime);
-      return { ok: true as const, pr: await getPullRequest(client, { ...target, pr: Number(options.pr), fields }) };
+      return { ok: (true) as const, pr: await getPullRequest(client, { ...target, pr: Number(options.pr), fields }) };
     };
     return untilAborted(read(), runtime.signal);
   }

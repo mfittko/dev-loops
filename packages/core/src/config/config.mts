@@ -7,7 +7,8 @@ import { isDeepStrictEqual } from "node:util";
 import { parse as parseYaml } from "yaml";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { analyzeDiff, analyzeT0, analyzeT1, classifyFile, compileClassifyRules, decodeGitDiffPathToken, isDevLoopConfigSourcePath, matchesGlob, type ClassifyRules } from "../analysis/diff-analyzer.mts";
+import { analyzeDiff, analyzeT0, analyzeT1, classifyFile, compileClassifyRules, decodeGitDiffPathToken, isDevLoopConfigSourcePath, matchesGlob } from "../analysis/diff-analyzer.mts";
+import type { ClassifyRules } from "../analysis/diff-analyzer.mts";
 import { ChangeCategory, resolveDynamicAngles } from "../analysis/change-classifier.mts";
 export { CATEGORY_ANGLE_MAP } from "../analysis/change-classifier.mts";
 import { isClaudeHarness } from "../loop/run-context.mjs";
@@ -2029,7 +2030,7 @@ function configError(message: string, code: string, filePath: string) {
  */
 async function applyLayer(
   merged: RawConfig, basePaths: string | string[], layer: ConfigLayer, warnings: string[], errors: ConfigLoadError[],
-  options: { warnOnMissing?: boolean; repoRoot?: string } = {},
+  options: { warnOnMissing?: boolean; repoRoot?: string } = {}
 ): Promise<RawConfig> {
   let filePath, data = null;
   try {
@@ -2254,7 +2255,7 @@ export async function loadDevLoopConfig(options: LoadOptions = {}): Promise<Load
     });
     // Return merged as-is — caller gets validation errors but still has config with all layers applied
     // cast: the merged layers failed the schema; the errors tell the caller
-    return { config: merged as DevLoopConfig, warnings, errors, checkoutVersion };
+    return { config: (merged) as DevLoopConfig, warnings, errors, checkoutVersion };
   }
 
   return { config: result.data, warnings, errors, checkoutVersion };
@@ -2437,13 +2438,13 @@ export function resolveRefinementConfig(config: ConfigInput, key: string) {
  */
 export function resolveRefinement(config: ConfigInput) {
   // The casts below: each key of `resolveRefinementConfig` answers one of its types.
-  const fanOut = resolveRefinementConfig(config, "fanOut") as number;
-  const mode = resolveRefinementConfig(config, "mode") as "parallel" | "sequential";
-  const roles = resolveRefinementConfig(config, "roles") as string[] | null;
-  const maxCopilotRounds = resolveRefinementConfig(config, "maxCopilotRounds") as number;
-  const stopOnLowSignal = resolveRefinementConfig(config, "stopOnLowSignal") as boolean;
-  const lowSignalRoundThreshold = resolveRefinementConfig(config, "lowSignalRoundThreshold") as number;
-  const lowSignalMaxComments = resolveRefinementConfig(config, "lowSignalMaxComments") as number;
+  const fanOut = (resolveRefinementConfig(config, "fanOut")) as number;
+  const mode = (resolveRefinementConfig(config, "mode")) as "parallel" | "sequential";
+  const roles = (resolveRefinementConfig(config, "roles")) as string[] | null;
+  const maxCopilotRounds = (resolveRefinementConfig(config, "maxCopilotRounds")) as number;
+  const stopOnLowSignal = (resolveRefinementConfig(config, "stopOnLowSignal")) as boolean;
+  const lowSignalRoundThreshold = (resolveRefinementConfig(config, "lowSignalRoundThreshold")) as number;
+  const lowSignalMaxComments = (resolveRefinementConfig(config, "lowSignalMaxComments")) as number;
   // Centralize the pre-approval CI opt-out here so every caller building
   // its refinement config from resolveRefinement honors
   // gates.preApproval.requireCi: false.
@@ -2651,7 +2652,7 @@ export function resolveEffectiveCopilotRoundCap(config: ConfigInput, { lightweig
   // Clamp here, not only in the zod schema: programmatically-built config
   // objects bypass schema defaulting/validation, and a negative cap must never
   // reach round-cap comparisons.
-  const maxCopilotRounds = Math.max(0, resolveRefinementConfig(config, "maxCopilotRounds") as number); // cast: this key answers a number
+  const maxCopilotRounds = Math.max(0, (resolveRefinementConfig(config, "maxCopilotRounds")) as number); // cast: this key answers a number
   if (!lightweight) return maxCopilotRounds;
   const lightMaxRounds = config?.localImplementation?.lightMode?.maxCopilotRounds;
   const effectiveLightCap = typeof lightMaxRounds === "number" && Number.isFinite(lightMaxRounds)
@@ -2868,7 +2869,7 @@ export function touchesConfigSource(changedFiles: readonly string[]): boolean {
 export function lightModeCapState(
   config: ConfigInput,
   threshold: { maxFiles: number; maxLines: number },
-  { changedFiles, sizeOutcome }: { changedFiles?: string[] | null; sizeOutcome?: SizeOutcomeFacts | null } = {},
+  { changedFiles, sizeOutcome }: { changedFiles?: string[] | null; sizeOutcome?: SizeOutcomeFacts | null } = {}
 ): { over: boolean; locValid: boolean } {
   const wholeLogicLoc = sizeOutcome?.wholeLogicLoc;
   const locValid = typeof wholeLogicLoc === "number" && Number.isFinite(wholeLogicLoc) && wholeLogicLoc >= 0;
@@ -2928,7 +2929,7 @@ export function countLightModeFiles(config: ConfigInput, changedFiles: readonly 
 export function resolveGateDispatchMode(
   config: ConfigInput,
   gate: string,
-  { changedFiles, sizeOutcome, hasFullLabel = false, inlineFindingSeverities, versionOnlyManifests, hasLightTrack = false, lightTrackSource = null }: DispatchFacts = {},
+  { changedFiles, sizeOutcome, hasFullLabel = false, inlineFindingSeverities, versionOnlyManifests, hasLightTrack = false, lightTrackSource = null }: DispatchFacts = {}
 ): DispatchMode {
   if (hasFullLabel) {
     return { mode: "full_fanout", reason: "gate_full_label", threshold: null };

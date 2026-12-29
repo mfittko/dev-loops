@@ -2,7 +2,8 @@
 // Primary repo-wiki wrapper. Proxies to either the published @mfittko/repo-wiki
 // npm package (default) or a pinned local source checkout when --source local or
 // REPO_WIKI_SOURCE=local is set.
-import { spawnSync, type StdioOptions } from "node:child_process";
+import { spawnSync } from "node:child_process";
+import type { StdioOptions } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -102,7 +103,7 @@ export function parseCliArgs(argv: string[]): { source: string; prepareOnly: boo
 
   const sourceEnv = process.env.REPO_WIKI_SOURCE;
   // cast: a bare `--source` gives `true`, which the set below rejects.
-  const source = (values.source || sourceEnv || "npm") as string;
+  const source = values.source as string || sourceEnv || "npm";
   if (!VALID_REPO_WIKI_SOURCES.has(source)) {
     throw new Error(`Unknown repo-wiki source "${source}". Valid sources: npm, local`);
   }

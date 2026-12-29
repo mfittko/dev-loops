@@ -1,4 +1,5 @@
-import { createTrackerAdapter, type TrackerRef } from "./adapter.mts";
+import { createTrackerAdapter } from "./adapter.mts";
+import type { TrackerRef } from "./adapter.mts";
 import { viewIssue } from "../github/issue-ops.mts";
 
 /**

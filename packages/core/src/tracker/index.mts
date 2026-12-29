@@ -38,7 +38,7 @@ const BUILTIN_PROVIDERS = Object.freeze({
  */
 export function resolveTrackerAdapter(
   config: DevLoopConfig | null | undefined,
-  { env, ghCommand, providers = BUILTIN_PROVIDERS }: { env?: NodeJS.ProcessEnv; ghCommand?: string; providers?: TrackerProviders } = {},
+  { env, ghCommand, providers = BUILTIN_PROVIDERS }: { env?: NodeJS.ProcessEnv; ghCommand?: string; providers?: TrackerProviders } = {}
 ): TrackerAdapter {
   const provider = config?.tracker?.provider?.trim() || "github";
   const factory = providers[provider];

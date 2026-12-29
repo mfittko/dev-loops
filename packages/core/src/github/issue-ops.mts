@@ -6,7 +6,8 @@ import { guardCommentBodyNoIssuePrIds } from "./comment-id-guard.mts";
 import { extractLoneRefsIssue } from "./closing-ref-guard.mts";
 import { assertGithubWriteStubbedInTestMode } from "./test-mode-write-guard.mts";
 import { classifyOwnership, ownershipNeedsViewerLogin, OWNERSHIP_STATE } from "./ownership-helpers.mts";
-import { readIssueList, type Runtime } from "./issue-reads.mts";
+import { readIssueList } from "./issue-reads.mts";
+import type { Runtime } from "./issue-reads.mts";
 
 type RunChild = typeof defaultRunChild;
 
@@ -88,14 +89,14 @@ export function resolveCommentBody(options: { body?: string; bodyFile?: string }
 
 export async function commentIssue(options: any, { env = process.env, run = defaultRunChild, client, signal }: WriteRuntime = {}) {
   assertGithubWriteStubbedInTestMode(run, "issue comment", { env });
-  const body = await resolveCommentBody(options);
+  // `!`: a CLI caller passes `body` or `bodyFile`, so the resolver answers a string.
+  const body = await resolveCommentBody(options)!;
   // ISSUE/PR-ID GUARD (#1731): a generated comment body must never emit a raw
   // issue/PR id (fail-closed unless explicitly allowlisted). `allowedRefs` is
   // the ONLY sanctioned escape for a deliberate cross-reference, threaded from
   // the generic CLI writers' --allowed-refs option.
   guardCommentBodyNoIssuePrIds(body, { ref: "issue comment body", allowedRefs: options.allowedRefs, standingAuthorization: options.standingAuthorization === true });
-  // `!`: a CLI caller passes `body` or `bodyFile`, so the resolver answers a string
-  return postIssueComment({ repo: options.repo, issue: options.issue, body: body! }, { env, run, client, signal });
+  return postIssueComment({ repo: options.repo, issue: options.issue, body }, { env, run, client, signal });
 }
 
 // ── list-issues ─────────────────────────────────────────────────────────

@@ -42,7 +42,7 @@ function stripSafeIntegerBounds(node: unknown): void {
   }
   if (node === null || typeof node !== "object") return;
   // cast: the checks above leave a non-null object that is no array.
-  const obj = node as Record<string, unknown>;
+  const obj = (node) as Record<string, unknown>;
   if (obj.maximum === Number.MAX_SAFE_INTEGER) delete obj.maximum;
   if (obj.minimum === -Number.MAX_SAFE_INTEGER) delete obj.minimum;
   for (const value of Object.values(obj)) stripSafeIntegerBounds(value);

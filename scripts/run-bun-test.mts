@@ -1,9 +1,12 @@
 #!/usr/bin/env bun
 
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { closeSync, createReadStream, realpathSync, type ReadStream } from "node:fs";
-import { mkdir, mkdtemp, open, readFile, rm, stat, type FileHandle } from "node:fs/promises";
+import { closeSync, createReadStream, realpathSync } from "node:fs";
+import type { ReadStream } from "node:fs";
+import { mkdir, mkdtemp, open, readFile, rm, stat } from "node:fs/promises";
+import type { FileHandle } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
