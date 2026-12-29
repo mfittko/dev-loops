@@ -386,21 +386,12 @@ Success output shape:
 
 Aggregate the current Copilot-loop status for every open PR in one repository.
 
-Required:
-- `--repo <owner/name>`
-
 Contract:
 - lists all open PRs via `gh pr list --state open --limit 1000` to avoid GitHub CLI default truncation
 - reuses `detect-copilot-loop-state.mjs` logic for each PR instead of inventing a second state classifier
 - reports one queue-level summary with per-PR loop state, next action, and whether human follow-up is needed now
 - reports `queue_complete` when the open-PR queue is empty
 - keeps the current implementation human-in-the-loop; fully autonomous monitor ownership is a follow-up slice
-
-Success output shape:
-- `{ "ok": true, "repo": "owner/name", "checkedAt": "...", "prCount": 2, "queueStatus": "queue_complete"|"monitoring"|"attention_needed", "needsAttentionCount": 0, "summary": { "waiting": 0, "needsAttention": 0, "blocked": 0, "done": 0 }, "prs": [...] }`
-
-Failure behavior:
-- malformed arguments and unexpected `gh` failures emit `{ "ok": false, "error": "..." }` on stderr and exit non-zero
 
 ### `scripts/loop/detect-copilot-session-activity.mjs`
 
@@ -892,15 +883,6 @@ Thin deterministic outer-loop wrapper for the Copilot PR remediation path. It co
 the existing Copilot and reviewer inner-loop detectors into one machine-readable outer
 action so bounded external waits remain owned by the same remediation family instead of
 looking like terminal run endpoints.
-
-Required:
-- `--repo <owner/name>`
-- `--pr <number>`
-
-Optional:
-- `--checkpoint-dir <path>`
-- `--copilot-input <path>`
-- `--reviewer-input <path>`
 
 Reviewer-scope contract:
 - reviewer scope is auto-resolved from the PR's requested reviewers (aggregate all-reviewer scope

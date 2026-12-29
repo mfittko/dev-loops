@@ -21,15 +21,14 @@ import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-s
 import { keepSameRepoClosingRefs, selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
 import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
-import { requireTokenValue } from "../_cli-primitives.mts";
+import { parseCommandArgs } from "../_cli-primitives.mts";
 import { buildDevLoopHandoffEnvelope, CANONICAL_SPEC_SOURCE, STATELESS_UNIT_STRATEGIES } from "@dev-loops/core/loop/handoff-envelope";
 import { INTERNAL_DEV_LOOP_STRATEGY } from "@dev-loops/core/loop/public-dev-loop-routing-contract";
 import { trimmedOrNull } from "@dev-loops/core/loop/normalize";
 import { REFINEMENT_ARTIFACT_SPEC_SOURCE } from "@dev-loops/core/loop/pr-gate-coordination";
 import { ConfigLoadFailedError, loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { createPiAdapter } from "@dev-loops/core/harness";
-import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 import { SANCTIONED_COMMANDS } from "./sanctioned-commands.mts";
 import { gitEnvNoDirOverrides, listWorktreeEntries } from "./_repo-root-resolver.mts";
 import { classifyWorktreeIsolation, resolveContainingWorktreeRoot } from "@dev-loops/core/loop/worktree-guard";
@@ -61,10 +60,12 @@ Exit codes:
   1  Argument error or runtime failure
   2  Invalid --jq filter`.trim();
 
-const parseError = buildParseError(USAGE);
+function parseError(message) {
+  return buildParseError(USAGE)(message);
+}
 
-const GIT_READ_OPTIONS = { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
-  env: gitEnvNoDirOverrides(), timeout: 10000, maxBuffer: 1024 * 1024 };
+const gitReadOptions = () => ({ encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+  env: gitEnvNoDirOverrides(), timeout: 10000, maxBuffer: 1024 * 1024 });
 
 // Target kinds whose worktree the CLI may bind to the running checkout.
 const LOCAL_WORKTREE_KINDS = new Set(["issue", "local_branch", "local_phase"]);
@@ -135,13 +136,13 @@ function resolveLocalWorktree(bundle, repoRoot, cwd) {
   const expectedBranchRef = expectedWorktreeBranchRef(artifact, kind);
   if (!expectedBranchRef) return undefined;
   try {
-    const entries = listWorktreeEntries(repoRoot, GIT_READ_OPTIONS);
+    const entries = listWorktreeEntries(repoRoot, gitReadOptions());
     // An issue's slice lane is on `issue-<n>-<slice>`; a local_branch target owns only its exact branch.
     const root = selectLinkedWorktreeRoot(entries, cwd, expectedBranchRef, { allowSlice: kind !== "local_branch" });
     if (!root) return undefined;
     // The listing already came from THIS repository, so the bound checkout only has to
     // still be one of its worktrees: the same common-dir identity the PR path checks.
-    const git = (dir, ...args) => execFileSync("git", args, { ...GIT_READ_OPTIONS, cwd: dir }).trim();
+    const git = (dir, ...args) => execFileSync("git", args, { ...gitReadOptions(), cwd: dir }).trim();
     // realpath both spellings so a symlinked checkout path cannot read as a different repo.
     const commonDir = (dir) => realpathSync(
       git(dir, "rev-parse", "--path-format=absolute", "--git-common-dir"));
@@ -187,7 +188,7 @@ async function resolvePrWorktree(bundle, repoRoot, repoSlug) {
       || /[\x00-\x1f\x7f]/u.test(branch) || !/^[a-f0-9]{40}$/iu.test(pr.headRefOid ?? "")) {
       refuse("pr_worktree_identity_mismatch", "Live PR, repository and head branch facts do not agree");
     }
-    const git = (cwd, ...args) => execFileSync("git", args, { ...GIT_READ_OPTIONS, cwd }).trim();
+    const git = (cwd, ...args) => execFileSync("git", args, { ...gitReadOptions(), cwd }).trim();
     try { git(repoRoot, "check-ref-format", `refs/heads/${branch}`); } catch {
       refuse("pr_worktree_identity_mismatch", "Live PR head branch is not a valid Git ref");
     }
@@ -199,7 +200,7 @@ async function resolvePrWorktree(bundle, repoRoot, repoSlug) {
     };
     const anchor = canonical(git(repoRoot, "rev-parse", "--show-toplevel"));
     const common = canonical(git(repoRoot, "rev-parse", "--path-format=absolute", "--git-common-dir"));
-    const entries = listWorktreeEntries(repoRoot, GIT_READ_OPTIONS);
+    const entries = listWorktreeEntries(repoRoot, gitReadOptions());
     if (!entries.length || entries.some((entry) => !path.isAbsolute(entry.path)
       || !/^[a-f0-9]{40}$/iu.test(entry.head ?? ""))) {
       refuse("pr_worktree_verification_failed", "Git did not return valid registered worktrees");
@@ -246,67 +247,20 @@ function parseFlagJson(raw, flagName, parseErrorFn) {
   }
 }
 
+const OPTIONS = {
+  ...COMMAND_OPTIONS,
+  input: { type: "string" },
+  "gate-state": { type: "string" },
+  overrides: { type: "string" },
+  repo: { type: "string" },
+};
+
 export function parseBuildHandoffEnvelopeCliArgs(argv) {
-  const options = {
-    help: false,
-    inputPath: undefined,
-    gateState: undefined,
-    overrides: undefined,
-    repo: undefined,
-  };
-
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      input: { type: "string" },
-      "gate-state": { type: "string" },
-      overrides: { type: "string" },
-      repo: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "input") {
-      options.inputPath = requireTokenValue(token, parseError);
-      continue;
-    }
-    if (token.name === "gate-state") {
-      options.gateState = requireTokenValue(token, parseError);
-      continue;
-    }
-    if (token.name === "overrides") {
-      options.overrides = requireTokenValue(token, parseError);
-      continue;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError);
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
-
-  if (!options.inputPath) {
-    throw parseError("--input <path> is required");
-  }
-
-  return options;
+  const { input, ...options } = parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null });
+  if (options.help) return options;
+  if (!input) throw parseError("--input <path> is required");
+  return { help: false, ...options, inputPath: input };
 }
-
 
 export async function buildHandoffEnvelopeCli(
   options,
@@ -391,38 +345,23 @@ export async function buildHandoffEnvelopeCli(
   return envelope;
 }
 
-export async function runCli(
-  argv = process.argv.slice(2),
-  { stdout = process.stdout, stderr = process.stderr, adapter = createPiAdapter({ env: gitEnvNoDirOverrides() }) } = {},
-) {
-  let options;
-  try {
-    options = parseBuildHandoffEnvelopeCliArgs(argv);
-  } catch (err) {
-    stderr.write(`${formatCliError(err)}\n`);
-    process.exitCode = 1;
-    return;
-  }
-
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
-
-  try {
-    const envelope = await buildHandoffEnvelopeCli(options, { adapter });
-    process.exitCode = emitResult(envelope, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
-  } catch (err) {
-    const msg = err?.refusal
-      ? JSON.stringify({ ok: false, refusal: err.refusal, error: err.message })
-      : err?.reason
-        ? JSON.stringify({ ...JSON.parse(formatCliError(err)), reason: err.reason, detail: err.detail })
-        : formatCliError(err);
-    stderr.write(`${msg}\n`);
-    process.exitCode = 1;
-  }
+/** The line of a failed build: a worktree refusal and a typed refusal carry their own fields. */
+function formatBuildError(err) {
+  if (err?.refusal) return JSON.stringify({ ok: false, refusal: err.refusal, error: err.message });
+  if (err?.reason) return JSON.stringify({ ...JSON.parse(formatCliError(err)), reason: err.reason, detail: err.detail });
+  return formatCliError(err);
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  await runCli();
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: parseBuildHandoffEnvelopeCliArgs,
+  operate: (options, { adapter }) => buildHandoffEnvelopeCli(options, { adapter }),
+  formatError: formatBuildError,
+  strictPaths: false,
+};
+
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

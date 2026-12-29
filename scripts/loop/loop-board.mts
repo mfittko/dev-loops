@@ -1,14 +1,13 @@
 #!/usr/bin/env node
 import { readdir } from "node:fs/promises";
 import path from "node:path";
-import { parseArgs } from "node:util";
 import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { buildLoopBoard } from "@dev-loops/core/loop/loop-board";
 import { ASYNC_CONTEXT_ENV_MARKERS } from "@dev-loops/core/loop/run-context";
-import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { assertGhSuccess, runChild } from "../_cli-primitives.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
-import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mts";
+import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
+import { assertGhSuccess, parseCommandArgs, runChild } from "../_cli-primitives.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
+import { loadCommentTrustConfig, TRUST_REFUSAL } from "../github/_comment-trust-config.mts";
 import { countCompletedRounds } from "../github/_gate-rounds.mts";
 import { defaultRunnerCoordinationFilePathForTarget, loadRunnerCoordinationState, resolveRepoCoordinationRoot } from "./_pr-runner-coordination.mts";
 import { resolveRepoRoot } from "./_repo-root-resolver.mts";
@@ -38,29 +37,11 @@ Exit codes:
   2  Argument error or invalid --jq filter
   3  Comment trust config refused`;
 
+const OPTIONS = { ...COMMAND_OPTIONS, repo: { type: "string" }, json: { type: "boolean" } };
+
 function parseCliArgs(argv) {
-  const opts = { help: false, repo: undefined };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: { help: { type: "boolean", short: "h" }, repo: { type: "string" }, json: { type: "boolean" }, ...JQ_OUTPUT_PARSE_OPTIONS },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  const fail = (text) => { throw new Error(text); };
-  for (const token of tokens) {
-    if (token.kind === "positional") fail(`Unknown argument: ${token.value}`);
-    if (token.kind !== "option") continue;
-    if (token.name === "help") return { ...opts, help: true };
-    if (token.name === "json") continue;
-    if (token.name === "repo") {
-      if (!token.value || token.value.startsWith("-")) fail("--repo requires a value");
-      opts.repo = normalizeRepoSlug(token.value);
-      continue;
-    }
-    if (matchJqOutputToken(token, opts, (t) => t.value ?? fail(`${t.rawName} requires a value`))) continue;
-    fail(`Unknown option: ${token.rawName}`);
-  }
+  const opts = parseCommandArgs(argv, OPTIONS, buildParseError(USAGE), { positionalLabel: null });
+  if (!opts.help && opts.repo !== undefined) opts.repo = normalizeRepoSlug(opts.repo);
   return opts;
 }
 
@@ -88,28 +69,16 @@ async function readStates(repo, cwd) {
   }));
 }
 
-export async function runCli(argv = process.argv.slice(2), {
-  stdout = process.stdout,
-  stderr = process.stderr,
+async function operate(opts, {
   cwd = process.cwd(),
-  env = process.env,
+  env,
   detect = detectPrGateCoordinationState,
   laneInfo = buildLaneInfo,
   countRounds = countCompletedRounds,
   runChild: run = runChild,
-} = {}) {
+}) {
   // Bounds each child.
   const boundedRunChild = (command, args, childEnv, stdinText, options) => run(command, args, childEnv, stdinText, { timeoutMs: 60_000, ...options });
-  let opts;
-  try {
-    opts = parseCliArgs(argv);
-  } catch (error) {
-    stderr.write(`${formatCliError(error, { usage: USAGE })}\n`);
-    process.exitCode = 2;
-    return;
-  }
-  if (opts.help) { stdout.write(`${USAGE}\n`); return; }
-
   const repo = opts.repo ?? normalizeRepoSlug(detectRepoSlug(cwd), { errorMessage: "Repo auto-detection failed. Set origin remote or use --repo." });
   const repoRoot = resolveRepoRoot(cwd);
   const mainRoot = resolveRepoCoordinationRoot(cwd);
@@ -125,20 +94,27 @@ export async function runCli(argv = process.argv.slice(2), {
     checkBaseFreshness: (args) => checkBaseFreshness({ ...args, fetch: false }),
     releaseAsyncRunnerOwnershipImpl: async () => ({}),
   };
-  const board = await buildLoopBoard({
+  return buildLoopBoard({
     readOpenPrs: () => readOpenPrs(boundedRunChild, repo, runtime.env, mainRoot),
     readCoordinationStates: () => readStates(repo, cwd),
     readGateCoordination: (pr) => detect({ repo, pr, lightweight: false, spike: false }, runtime),
     readLaneInfo: (pr) => laneInfo({ kind: "pr", number: pr, repo, prNumber: pr, cwd }),
     countRounds: async (pr, gate, headSha) => await countRounds({ repo, pr, gate, headSha }, { repoRoot, includeLiveCurrentHead: true }) - 1,
   });
-  process.exitCode = emitResult(board, { jq: opts.jq, silent: opts.silent, fields: opts.fields, stdout, stderr });
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  loadCommentTrustConfigOrExit(undefined, () => process.argv.slice(2).some((arg) => arg === "--help" || arg === "-h"));
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
+const SHELL = {
+  ...TRUST_REFUSAL,
+  loadTrust: () => loadCommentTrustConfig(),
+  usage: `${USAGE}\n`,
+  parse: parseCliArgs,
+  argumentExit: 2,
+  operate,
+  strictPaths: false,
+};
+
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

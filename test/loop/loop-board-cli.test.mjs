@@ -110,7 +110,13 @@ test("a failed open PR list prints a JSON error on stderr and exits 1", async ()
 
 test("a failed repo auto-detection names --repo", async () => {
   await withTempDir(async (dir) => {
-    await assert.rejects(runCli([], { cwd: dir, env: {} }), /Repo auto-detection failed\. Set origin remote or use --repo\./);
+    let text = "";
+    const previousExitCode = process.exitCode;
+    await runCli([], { cwd: dir, env: {}, stderr: { write: (chunk) => { text += chunk; } } });
+    const exitCode = process.exitCode;
+    process.exitCode = previousExitCode ?? 0;
+    assert.equal(exitCode, 1);
+    assert.match(text, /Repo auto-detection failed\. Set origin remote or use --repo\./);
   });
 });
 

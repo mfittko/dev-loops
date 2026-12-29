@@ -1,15 +1,14 @@
 #!/usr/bin/env node
-import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mts";
-import { requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { loadCommentTrustConfig, TRUST_REFUSAL } from "../github/_comment-trust-config.mts";
+import { parseCommandArgs, runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { loadDevLoopConfig, resolveRefinement } from "@dev-loops/core/config";
 import { autoDetectSnapshot } from "./detect-copilot-loop-state.mts";
 import { interpretLoopState, summarizeLoopInterpretation } from "@dev-loops/core/loop/copilot-loop-state";
 import { listOpenPrs } from "./_loop-pr-aggregation.mts";
 import { resolveRepoRoot } from "./_repo-root-resolver.mts";
-import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 const USAGE = `Usage: conductor-monitor.mjs --repo <owner/name>
 Aggregate Copilot-loop status across all open PRs in one repo.
 Required:
@@ -67,45 +66,16 @@ Exit codes:
   1  Argument error, gh failure, or indeterminate PR status
   2  Invalid --jq filter
   3  Comment trust config refused (stderr JSON with a state field)`.trim();
-const parseError = buildParseError(USAGE);
+const OPTIONS = { ...COMMAND_OPTIONS, repo: { type: "string" } };
 
 function parseCliArgs(argv) {
-  const options = {
-    help: false,
-    repo: undefined,
-  };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+  const parseError = buildParseError(USAGE);
+  const options = parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null });
+  if (options.help) return options;
   if (options.repo === undefined) {
     throw parseError("conductor-monitor requires --repo <owner/name>");
   }
+  options.repo = options.repo.trim();
   try {
     parseRepoSlug(options.repo);
   } catch (error) {
@@ -209,26 +179,15 @@ export async function runConductorMonitor(
   const reports = await buildPrReports(prs, { repo, env, ghCommand, runChild, refinementConfig: resolveRefinement(config) });
   return buildBaseResult(repo, reports);
 }
-export async function runCli(
-  argv = process.argv.slice(2),
-  { stdout = process.stdout, stderr = process.stderr, env = process.env, ghCommand = "gh", cwd = process.cwd() } = {},
-) {
-  const options = parseCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
-  const result = await runConductorMonitor(options, {
-    env,
-    ghCommand,
-    repoRoot: cwd,
-  });
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
+const SHELL = {
+  ...TRUST_REFUSAL,
+  loadTrust: () => loadCommentTrustConfig(),
+  usage: `${USAGE}\n`,
+  parse: parseCliArgs,
+  operate: (options, { env, ghCommand, cwd = process.cwd() }) => runConductorMonitor(options, { env, ghCommand, repoRoot: cwd }),
+  strictPaths: false,
+};
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
-if (isDirectCliRun(import.meta.url)) {
-  loadCommentTrustConfigOrExit(undefined, () => parseCliArgs(process.argv.slice(2)).help);
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

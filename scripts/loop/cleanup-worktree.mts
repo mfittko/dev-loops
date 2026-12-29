@@ -33,14 +33,13 @@ import { execFileSync } from "node:child_process";
 import { readdirSync } from "node:fs";
 import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { parsePositiveInteger, requireTokenValue } from "../_cli-primitives.mts";
-import { parseArgs } from "node:util";
+import { parseCommandArgs, parsePositiveInteger } from "../_cli-primitives.mts";
 import { resolveWorktreePath, WORKTREE_NAMESPACE } from "@dev-loops/core/loop/handoff-envelope";
 import { WORKTREE_CLEANUP_TIMEOUT_MS } from "@dev-loops/core/loop/main-checkout-ff";
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { gitEnvNoDirOverrides, listWorktreeEntries } from "./_repo-root-resolver.mts";
 import { FULL_HEAD_SHA_ERROR, normalizeFullHeadSha } from "../lib/head-sha.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
   cleanup-worktree.mjs --repo-root <p> (--issue <n> | --pr <n> | --path <p> | --branch <name>) [--head-sha <sha>]
@@ -69,62 +68,26 @@ Output (stdout, JSON):
 
 ${JQ_OUTPUT_USAGE}`.trim();
 
-const parseError = buildParseError(USAGE);
+const OPTIONS = {
+  ...COMMAND_OPTIONS,
+  "repo-root": { type: "string" },
+  issue: { type: "string" },
+  pr: { type: "string" },
+  path: { type: "string" },
+  branch: { type: "string" },
+  "head-sha": { type: "string" },
+};
 
 export function parseCleanupWorktreeCliArgs(argv) {
-  const options = { help: false, repoRoot: undefined, issue: undefined, pr: undefined, path: undefined, branch: undefined, headSha: undefined };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      "repo-root": { type: "string" },
-      issue: { type: "string" },
-      pr: { type: "string" },
-      path: { type: "string" },
-      branch: { type: "string" },
-      "head-sha": { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
-    if (token.kind !== "option") continue;
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo-root") {
-      options.repoRoot = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (token.name === "issue") {
-      options.issue = parsePositiveInteger(requireTokenValue(token, parseError, { flagPattern: /^-/u }), "--issue", parseError);
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePositiveInteger(requireTokenValue(token, parseError, { flagPattern: /^-/u }), "--pr", parseError);
-      continue;
-    }
-    if (token.name === "path") {
-      options.path = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (token.name === "branch") {
-      options.branch = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (token.name === "head-sha") {
-      options.headSha = normalizeFullHeadSha(requireTokenValue(token, parseError, { flagPattern: /^-/u }));
-      if (options.headSha === null) throw parseError(FULL_HEAD_SHA_ERROR);
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+  const parseError = buildParseError(USAGE);
+  const options = parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null });
   if (options.help) return options;
+  if (options.issue !== undefined) options.issue = parsePositiveInteger(options.issue, "--issue", parseError);
+  if (options.pr !== undefined) options.pr = parsePositiveInteger(options.pr, "--pr", parseError);
+  if (options.headSha !== undefined) {
+    options.headSha = normalizeFullHeadSha(options.headSha);
+    if (options.headSha === null) throw parseError(FULL_HEAD_SHA_ERROR);
+  }
   if (!options.repoRoot) throw parseError("Missing required --repo-root");
   const selectors = [options.issue, options.pr, options.path, options.branch].filter((v) => v !== undefined);
   if (selectors.length === 0) throw parseError("One of --issue, --pr, --path, or --branch is required");
@@ -358,30 +321,20 @@ function removeWorktree(
   return { ok: true, removed: target, reason: "removed" };
 }
 
-export function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr } = {}) {
-  const options = parseCleanupWorktreeCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
-  const outputError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr }) ?? preflightJqFilter(options.jq, { stderr });
-  if (outputError !== undefined) {
-    process.exitCode = outputError;
-    return;
-  }
-  const result = cleanupWorktree(options);
-  // FAIL-SOFT contract (see file header): a parsed command always exits 0 on the
-  // non-jq path, even when `ok:false` (path refused) — it must never break a
-  // merge-completion caller. Force ok:true here so the default path keeps that
-  // contract; --jq/--silent can still read the real `ok` field explicitly.
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, ok: true });
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: parseCleanupWorktreeCliArgs,
+  operate: (options) => cleanupWorktree(options),
+  formatError: formatCliError,
+  // FAIL-SOFT contract (see file header): a parsed command exits 0 even when `ok:false` (path
+  // refused), so it never breaks a merge-completion caller. Only a falsy `--silent --jq` predicate
+  // keeps exit 1.
+  exitCode: (_result, options, code) => (code === 1 && !(options.silent && options.jq !== undefined) ? 0 : code),
+  strictPaths: false,
+};
+
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  try {
-    runCli();
-  } catch (error) {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  }
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

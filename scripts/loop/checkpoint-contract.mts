@@ -3,12 +3,11 @@ import { readFileSync, statSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
-import { parseArgs } from "node:util";
 import { isDirectCliRun } from "@dev-loops/core/cli/helpers";
 import { normalizeCheckpointCycleIdentity, normalizeRetroProvenance, RETROSPECTIVE_PROVENANCE } from "@dev-loops/core/loop/public-dev-loop-routing";
 import { resolveMainWorktreeRoot } from "./_repo-root-resolver.mts";
-import { parsePositiveInteger } from "../_cli-primitives.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mts";
+import { parseCommandArgs, parsePositiveInteger } from "../_cli-primitives.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 import { formatCliError } from "../_core-helpers.mts";
 
 export const CHECKPOINT_FILE = ".pi/dev-loop-retrospective-checkpoint.json";
@@ -105,33 +104,22 @@ export function buildRetrospectiveCheckpointPayload({ state, notes = null, reaso
   throw new Error(`Unsupported state: ${state}`);
 }
 
-function parseCliArgs(argv) {
-  let values;
-  try {
-    ({ values } = parseArgs({
-      args: argv,
-      options: {
-        state: { type: "string" },
-        notes: { type: "string" },
-        reason: { type: "string" },
-        repo: { type: "string" },
-        pr: { type: "string" },
-        "merge-commit": { type: "string" },
-        "retro-context": { type: "string" },
-        "record-source": { type: "string" },
-        help: { type: "boolean", short: "h" },
-        ...JQ_OUTPUT_PARSE_OPTIONS,
-      },
-      strict: true,
-      allowPositionals: false,
-    }));
-  } catch (err) {
-    throw parseError(err instanceof Error ? err.message : String(err));
-  }
+const OPTIONS = {
+  ...COMMAND_OPTIONS,
+  silent: { type: "boolean", short: "s", inline: "refuse" },
+  state: { type: "string" },
+  notes: { type: "string" },
+  reason: { type: "string" },
+  repo: { type: "string" },
+  pr: { type: "string" },
+  "merge-commit": { type: "string" },
+  "retro-context": { type: "string" },
+  "record-source": { type: "string" },
+};
 
-  if (values.help) {
-    return { help: true };
-  }
+function parseCliArgs(argv) {
+  const values = parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null });
+  if (values.help) return values;
 
   if (!values.state) throw parseError("Missing required option: --state");
   const state = values.state;
@@ -148,7 +136,7 @@ function parseCliArgs(argv) {
     throw parseError('state "skipped" requires --reason');
   }
 
-  const mergeCommit = values["merge-commit"];
+  const { mergeCommit } = values;
   const hasIdentityFlag = values.repo !== undefined || values.pr !== undefined || mergeCommit !== undefined;
   if (hasIdentityFlag && state === "none") {
     throw parseError("--state none does not accept a cycle identity; --repo/--pr/--merge-commit only apply to required/complete/skipped/missing");
@@ -188,7 +176,7 @@ function parseCliArgs(argv) {
   // reader fails closed on both).
   let provenance = null;
   if (state === "complete") {
-    const retroContext = values["retro-context"]?.trim().toLowerCase();
+    const retroContext = values.retroContext?.trim().toLowerCase();
     if (!retroContext) {
       throw parseError('state "complete" requires --retro-context fresh (RETRO-FRESH-CONTEXT-MANDATORY: the retrospective must be a fresh-context, independent pass over the tool-call record — an inline self-authored retro fails the checkpoint)');
     }
@@ -198,13 +186,13 @@ function parseCliArgs(argv) {
     if (retroContext !== RETROSPECTIVE_PROVENANCE.CONTEXT_FRESH) {
       throw parseError(`--retro-context must be "${RETROSPECTIVE_PROVENANCE.CONTEXT_FRESH}" (got "${retroContext}")`);
     }
-    if (!values["record-source"]?.trim()) {
+    if (!values.recordSource?.trim()) {
       throw parseError('state "complete" requires --record-source (RETRO-FRESH-CONTEXT-MANDATORY: the path of the agent/subagent tool-call record the fresh-context retro was seeded with)');
     }
     // The record must actually exist and carry content: a retro attested
     // against a record that does not exist is rejected at write time rather
     // than shipping an unverifiable provenance pointer.
-    const recordSource = values["record-source"].trim();
+    const recordSource = values.recordSource.trim();
     const recordPath = path.isAbsolute(recordSource) ? recordSource : path.resolve(process.cwd(), recordSource);
     let recordStat = null;
     try {
@@ -230,7 +218,7 @@ function parseCliArgs(argv) {
     if (provenance === null) {
       throw parseError("internal error: validated provenance failed normalization");
     }
-  } else if (values["retro-context"] !== undefined || values["record-source"] !== undefined) {
+  } else if (values.retroContext !== undefined || values.recordSource !== undefined) {
     throw parseError("--retro-context/--record-source only apply to --state complete");
   }
 
@@ -242,31 +230,28 @@ function parseCliArgs(argv) {
     provenance,
     jq: values.jq,
     fields: values.fields,
-    silent: values.silent === true,
+    silent: values.silent,
   };
 }
 
-async function run(argv) {
-  const parsed = parseCliArgs(argv);
-  if (parsed.help) {
-    process.stdout.write(`${USAGE}\n`);
-    return 0;
-  }
-
-  const { state, notes, reason, identity, provenance } = parsed;
+async function operate({ state, notes, reason, identity, provenance }) {
   const payload = buildRetrospectiveCheckpointPayload({ state, notes, reason, identity, provenance });
   const checkpointPath = path.join(resolveCheckpointRepoRoot(process.cwd()), CHECKPOINT_FILE);
   await mkdir(path.dirname(checkpointPath), { recursive: true });
   await writeFile(checkpointPath, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
-  return emitResult({ ok: true, path: CHECKPOINT_FILE, checkpoint: payload }, { jq: parsed.jq, silent: parsed.silent, fields: parsed.fields });
+  return { ok: true, path: CHECKPOINT_FILE, checkpoint: payload };
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  run(process.argv.slice(2)).then(
-    (code) => { process.exitCode = typeof code === "number" ? code : 0; },
-    (error) => {
-      process.stderr.write(`${formatCliError(error)}\n`);
-      process.exitCode = 1;
-    },
-  );
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: parseCliArgs,
+  operate,
+  formatError: formatCliError,
+  strictPaths: false,
+};
+
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

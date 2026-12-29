@@ -7,6 +7,7 @@ import { test } from "bun:test";
 
 import { ASYNC_CONTEXT_ENV_MARKERS } from "@dev-loops/core/loop/run-context";
 import { runCli, runOuterLoop } from "../../scripts/loop/outer-loop.mts";
+import { ensureTrustConfigCheckout } from "../_helpers.mjs";
 import {
   MINIMAL_COPILOT_SNAPSHOT,
   runNode,
@@ -16,6 +17,8 @@ import {
 } from "./outer-loop-test-helpers.mjs";
 // In-process runs resolve the config from process.cwd(); run them from a temp dir so they never read the checkout's .devloops.
 async function inCwd(dir, fn) {
+  // The command loads the trust config from the default branch of the cwd checkout.
+  ensureTrustConfigCheckout(dir);
   const previous = process.cwd();
   process.chdir(dir);
   try {
