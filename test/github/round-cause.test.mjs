@@ -4,7 +4,7 @@ import path from "node:path";
 import { test } from "bun:test";
 import { ROUND_CAUSES, deriveRoundCause, resolveRoundCause } from "../../scripts/github/_round-cause.mts";
 import { buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mts";
-import { resolveDraftRoundCap } from "../../scripts/github/write-gate-context.mts";
+import { resolveDraftRoundCap } from "../../scripts/github/_gate-round-cap.mts";
 import { initGitFixture, runGitFixture, withTempDir } from "../_helpers.mjs";
 
 const A = "a".repeat(40);
