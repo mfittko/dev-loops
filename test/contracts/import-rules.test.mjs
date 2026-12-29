@@ -28,7 +28,7 @@ function shippedFolders(root, entries) {
 }
 
 const SHIPPED_FOLDERS = shippedFolders(REPO, PKG.files);
-const SOURCE_DIRS = [...SHIPPED_FOLDERS,...readdirSync(path.join(REPO, "packages")).map((name) => `packages/${name}/src`)];
+const SOURCE_DIRS = [...SHIPPED_FOLDERS, ...readdirSync(path.join(REPO, "packages")).map((name) => `packages/${name}/src`)];
 const SOURCE_FILE = /\.(?:c|m)?[jt]sx?$/u;
 
 /** The `.mts` source of a `.mjs` name. */
@@ -108,7 +108,7 @@ function parse(root, file) {
         const from = exported && initializer && ts.isIdentifier(initializer) && imported.get(initializer.text);
         if (from) info.reexports.push({ line: line(statement), from });
         // shortcut: an empty collection or `let` counts as mutable state; a filled constant that a function mutates does not.
-        if (!constant || isEmptyCollection(initializer))info.state.push({ line: line(statement), name: name.getText() });
+        if (!constant || isEmptyCollection(initializer)) info.state.push({ line: line(statement), name: name.getText() });
       }
     }
   }
@@ -332,7 +332,6 @@ const LISTED = {
       "scripts/lib/anchor-base-ref.mts -> scripts/loop/_repo-root-resolver.mts",
       "scripts/lib/changelog-completeness.mts -> scripts/docs/_doc-git-client.mts",
       "scripts/lib/changelog-completeness.mts -> scripts/loop/_repo-root-resolver.mts",
-      "scripts/lib/changelog-completeness.mts -> scripts/release/assemble-changelog-fragments.mts",
       "scripts/lib/git-delta.mts -> scripts/loop/_repo-root-resolver.mts",
       "scripts/lib/reconcile-queue.mts -> scripts/loop/_pr-runner-coordination.mts",
       "scripts/lib/reconcile-queue.mts -> scripts/loop/_stale-runner-detection.mts",
@@ -359,7 +358,6 @@ const LISTED = {
       "scripts/github/_stale-round-retirement.mts -> scripts/github/retire-gate-round.mts",
     ],
     "types-dispatch": ["scripts/github/_stale-round-retirement.mts -> scripts/github/verify-fresh-review-context.mts"],
-    "runner-tools": ["scripts/github/_merge-stable-release.mts -> scripts/release/extract-changelog-section.mts"],
     "runner-review": [
       "scripts/github/_review-thread-mutations.mts -> scripts/github/capture-review-threads.mts",
       "scripts/loop/_copilot-convergence-carry.mts -> scripts/github/capture-review-threads.mts",
