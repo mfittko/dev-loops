@@ -6,16 +6,22 @@
  *
  * This slice is intentionally minimal. Add methods only when the dispatch/handoff
  * path needs them; do not turn the adapter into a generic process wrapper.
- *
- * @typedef {Object} HarnessAdapter
- * @property {() => string} getCwd - Current working directory for the active session.
- * @property {() => NodeJS.ProcessEnv} getEnv - Active environment variables.
- * @property {() => boolean} isInteractive - Whether the session is interactive (vs batch/automated).
- * @property {() => boolean} isInsidePi - Whether the session is running inside the Pi agent harness.
- * @property {() => string} getRepoRoot - Best-effort repository root; falls back to cwd.
  */
 
-const REQUIRED_METHODS = ["getCwd", "getEnv", "isInteractive", "isInsidePi", "getRepoRoot"];
+export interface HarnessAdapter {
+  /** Current working directory for the active session. */
+  getCwd: () => string;
+  /** Active environment variables. */
+  getEnv: () => NodeJS.ProcessEnv;
+  /** Whether the session is interactive (vs batch/automated). */
+  isInteractive: () => boolean;
+  /** Whether the session is running inside the Pi agent harness. */
+  isInsidePi: () => boolean;
+  /** Best-effort repository root; falls back to cwd. */
+  getRepoRoot: () => string;
+}
+
+const REQUIRED_METHODS = ["getCwd", "getEnv", "isInteractive", "isInsidePi", "getRepoRoot"] as const;
 
 /**
  * Validate and freeze a harness-adapter implementation.
@@ -23,7 +29,7 @@ const REQUIRED_METHODS = ["getCwd", "getEnv", "isInteractive", "isInsidePi", "ge
  * @param {Partial<HarnessAdapter>} impl
  * @returns {HarnessAdapter}
  */
-export function createHarnessAdapter(impl) {
+export function createHarnessAdapter(impl: Partial<HarnessAdapter>): Readonly<HarnessAdapter> {
   if (!impl || typeof impl !== "object") {
     throw new TypeError("createHarnessAdapter: impl must be an object");
   }
@@ -40,7 +46,7 @@ export function createHarnessAdapter(impl) {
     isInteractive: impl.isInteractive,
     isInsidePi: impl.isInsidePi,
     getRepoRoot: impl.getRepoRoot,
-  });
+  }) as Readonly<HarnessAdapter>;
 }
 
 /**
@@ -49,9 +55,9 @@ export function createHarnessAdapter(impl) {
  * @param {*} value
  * @returns {value is HarnessAdapter}
  */
-export function isHarnessAdapter(value) {
+export function isHarnessAdapter(value: unknown): value is HarnessAdapter {
   if (!value || typeof value !== "object") {
     return false;
   }
-  return REQUIRED_METHODS.every((method) => typeof value[method] === "function");
+  return REQUIRED_METHODS.every((method) => typeof (value as Partial<HarnessAdapter>)[method] === "function");
 }

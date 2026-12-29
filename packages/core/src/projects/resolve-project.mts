@@ -5,14 +5,23 @@ import type { ItemRef, ProjectRef, ProjectSelector } from "./board-access.mts";
 
 export type { ItemRef, ProjectRef, ProjectSelector };
 
+/** `.devloops` values are parsed YAML or JSON. */
+interface DevloopsSettings {
+  settings?: any;
+  tracker?: any;
+  priorities?: any;
+  trackerError?: string;
+  error?: string;
+}
+
 // Read .devloops (and extension variants). Returns { settings: <queue>, tracker, priorities }
 // (priorities raw, for resolvePriorities) from the first usable file, { error } when files
 // exist but none is usable, and nulls when no file exists. The one `.devloops` reader for the queue tooling.
 // A malformed tracker reports trackerError separately from usable queue settings.
-export function readDevloopsSettings(repoRoot) {
+export function readDevloopsSettings(repoRoot: string): DevloopsSettings {
   const base = path.join(repoRoot, ".devloops");
   const extensions = ["", ".yaml", ".yml", ".json"];
-  let foundError = null;
+  let foundError: any = null;
   for (const ext of extensions) {
     const file = base + ext;
     try {
@@ -38,7 +47,7 @@ export function readDevloopsSettings(repoRoot) {
 
 // Read a `tracker.board` selector: { project } for a positive integer number,
 // else { title } for a non-empty title, else null.
-export function boardSelector(board) {
+export function boardSelector(board: any): { project?: number; title?: string } | null {
   if (!board || typeof board !== "object") return null;
   if (Number.isInteger(board.number) && board.number > 0) return { project: board.number };
   if (typeof board.title === "string" && board.title.trim().length > 0) return { title: board.title.trim() };
@@ -51,10 +60,10 @@ export function boardSelector(board) {
 // The board resolves from `tracker.board` (the tracker-agnostic seam) — same
 // source as loadBoardConfig in ../loop/queue-board-sync.mts and
 // resolveTrackerBoard in ../config/config.mts.
-function resolveSettings(cwd) {
+function resolveSettings(cwd: string) {
   const { settings: queue, tracker, error } = readDevloopsSettings(cwd);
   if (error) return null;
-  const out = { ...boardSelector(tracker?.board) };
+  const out: { project?: number; title?: string; olderThanDays?: number } = { ...boardSelector(tracker?.board) };
   if (Number.isInteger(queue?.archiveOlderThanDays) && queue.archiveOlderThanDays > 0) {
     out.olderThanDays = queue.archiveOlderThanDays;
   }
@@ -83,7 +92,7 @@ const NODE_ID_RE = /^[A-Za-z]+_[A-Za-z0-9_-]+$/;
 // GitHub Projects V2 board URI pattern (user- or org-scoped boards).
 const BOARD_URI_RE = /^https:\/\/github\.com\/(users|orgs)\/([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)\/projects\/(\d+)$/;
 
-function parseProjectRef(raw): ProjectRef {
+function parseProjectRef(raw: unknown): ProjectRef {
   if (!raw || typeof raw !== "string" || raw.trim().length === 0) {
     throw Object.assign(new Error("--project is required"), { code: "INVALID_PROJECT" });
   }
@@ -127,7 +136,7 @@ function parseProjectRef(raw): ProjectRef {
 // Supported forms:
 //   <n>           positive integer → { kind:"number", value:<n> }
 //   <NODE_ID>     item node ID      → { kind:"id", value:<NODE_ID> }
-function parseItemRef(raw, label = "--item"): ItemRef {
+function parseItemRef(raw: unknown, label = "--item"): ItemRef {
   if (!raw || typeof raw !== "string" || raw.trim().length === 0) {
     throw Object.assign(new Error(`${label} is required`), { code: "INVALID_ITEM" });
   }
@@ -161,7 +170,7 @@ function resolveProjectSelector(args: { project?: unknown; projectTitle?: unknow
 
 // Apply .devloops board settings when --project was not passed. Precedence:
 // explicit --project flag > tracker.board.number/tracker.board.title. Mutates args.
-function applyDevloopsBoard(args, cwd, config) {
+function applyDevloopsBoard(args: { project?: unknown; projectTitle?: unknown }, cwd: string, config?: DevloopsSettings | null) {
   if (args.project === undefined) {
     const settings = boardSelector((config ?? readDevloopsSettings(cwd)).tracker?.board);
     if (settings?.project) args.project = String(settings.project);

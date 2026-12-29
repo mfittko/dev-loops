@@ -35,7 +35,7 @@ export function createPiAdapter({ cwd = process.cwd(), env = process.env } = {})
   }
 
   function isInsidePi() {
-    return env.PI_SESSION === "1" || env.PI_CODING_AGENT === "true" || typeof globalThis.pi !== "undefined";
+    return env.PI_SESSION === "1" || env.PI_CODING_AGENT === "true" || typeof (globalThis as { pi?: unknown }).pi !== "undefined"; // cast: the Pi host sets this global, which no type declares
   }
 
   return createHarnessAdapter({

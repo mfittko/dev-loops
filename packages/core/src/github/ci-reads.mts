@@ -6,13 +6,11 @@ import {
   listCommitStatuses, listCommitWorkflowRuns,
 } from "./ci-issue-transport.mts";
 import { isRateLimitError } from "./gh.mts";
-import { open } from "./issue-reads.mts";
-
-/** @typedef {import("./issue-reads.mts").Runtime} Runtime */
+import { open, type Runtime } from "./issue-reads.mts";
 
 // null when GitHub did not give a usable answer: an HTTP or network failure, or a page without the list. An error
 // with a `code` (rate limit, refusal, pacing) is thrown.
-const listOrNull = (read) => read.catch((error) => {
+const listOrNull = <T,>(read: Promise<T>) => read.catch((error: any) => {
   if (error.code) throw error;
   return null;
 });
@@ -21,7 +19,7 @@ const listOrNull = (read) => read.catch((error) => {
  * Every check run and commit status of one head SHA. A list is null when its read failed or a page has no list.
  * A rate limit or a missing login is thrown.
  */
-export async function readHeadCi({ repo, headSha }, runtime = {}) {
+export async function readHeadCi({ repo, headSha }: { repo: string; headSha: string }, runtime: Runtime = {}) {
   const { client, target } = await open(repo, runtime);
   const commit = { ...target, ref: headSha };
   const [checkRuns, statuses] = await Promise.all([
@@ -32,7 +30,7 @@ export async function readHeadCi({ repo, headSha }, runtime = {}) {
 }
 
 /** Every check suite of one head SHA, or null under the same conditions as the `readHeadCi` lists. */
-export async function readHeadCheckSuites({ repo, headSha }, runtime = {}) {
+export async function readHeadCheckSuites({ repo, headSha }: { repo: string; headSha: string }, runtime: Runtime = {}) {
   const { client, target } = await open(repo, runtime);
   return listOrNull(listCommitCheckSuites(client, { ...target, ref: headSha }));
 }
@@ -41,7 +39,7 @@ export async function readHeadCheckSuites({ repo, headSha }, runtime = {}) {
  * The PR head and its status check rollup. A rate-limited GraphQL read falls back to the REST pulls endpoint, which
  * has no rollup: only then is `statusCheckRollup` null (expected checks unknown).
  */
-export async function readPrHead({ repo, pr }, runtime = {}) {
+export async function readPrHead({ repo, pr }: { repo: string; pr: number | string }, runtime: Runtime = {}) {
   const { client, target } = await open(repo, runtime);
   const pull = { ...target, pr: Number(pr) };
   let headSha;
@@ -61,7 +59,7 @@ export async function readPrHead({ repo, pr }, runtime = {}) {
 }
 
 /** The GitHub Actions workflow runs of one commit. 100 entries can mean a cut list. */
-export async function listCommitRuns({ repo, commit }, runtime = {}) {
+export async function listCommitRuns({ repo, commit }: { repo: string; commit: string }, runtime: Runtime = {}) {
   const { client, target } = await open(repo, runtime);
   return listCommitWorkflowRuns(client, { ...target, ref: commit, limit: 100 });
 }

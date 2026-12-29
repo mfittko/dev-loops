@@ -28,11 +28,24 @@ export interface WriteRuntime {
   signal?: AbortSignal;
 }
 
-const readFirst = (what: string) => `Read ${what} before a retry: the write may have landed.`;
+export interface BodyInput {
+  /** Inline body value, returned as is when there is no `bodyFile`. */
+  body?: string;
+  /** Path to read the body from (`-` is stdin, when `allowStdin`). */
+  bodyFile?: string;
+  /** Skip the empty and `null` refusal (`--allow-empty-body`). */
+  allowEmptyBody?: boolean;
+  /** Recovery text appended to the `null` refusal; the default names `--allow-empty-body`. */
+  emptyBodyRemedy?: string;
+  /** Honor `bodyFile === "-"` as stdin (fd 0). */
+  allowStdin?: boolean;
+}
+
+const readFirst =(what: string) => `Read ${what} before a retry: the write may have landed.`;
 
 // A body that is empty or only `null` is the signature of a failed read written
 // back (an unextracted `--jq` result). Refuse it unless the caller opts in.
-export function assertWritableBody(body, source, allowEmptyBody = false, remedy = " Pass --allow-empty-body to write it anyway.") {
+export function assertWritableBody(body: string, source: string, allowEmptyBody = false, remedy = " Pass --allow-empty-body to write it anyway.") {
   if (allowEmptyBody) return;
   if (body.trim().length === 0) throw new Error(`${source} is empty`);
   if (body.trim() === "null") {
@@ -48,16 +61,8 @@ export function assertWritableBody(body, source, allowEmptyBody = false, remedy 
  * unreadable `--body-file` can never silently clear a PR/comment body. When
  * `bodyFile` is absent, `body` is returned unchanged; a defined inline `body`
  * gets the same empty and `null` refusal unless `allowEmptyBody` is set.
- *
- * @param {object} input
- * @param {string} [input.body] - inline body value, returned as-is when no bodyFile
- * @param {string} [input.bodyFile] - path to read the body from ("-" = stdin, when allowStdin)
- * @param {boolean} [input.allowEmptyBody] - skip the empty/`null` refusal (`--allow-empty-body`); default false
- * @param {string} [input.emptyBodyRemedy] - recovery text appended to the `null` refusal; default names `--allow-empty-body`
- * @param {boolean} [input.allowStdin] - honor `bodyFile === "-"` as stdin (fd 0); default false
- * @returns {Promise<string | undefined>}
  */
-export async function resolveBodyOrFile({ body, bodyFile, allowStdin = false, allowEmptyBody = false, emptyBodyRemedy } = {}) {
+export async function resolveBodyOrFile({ body, bodyFile, allowStdin = false, allowEmptyBody = false, emptyBodyRemedy }: BodyInput = {}): Promise<string | undefined> {
   if (bodyFile === undefined || bodyFile === null) {
     if (body !== undefined) assertWritableBody(body, "--body", allowEmptyBody, emptyBodyRemedy);
     return body;
@@ -76,13 +81,13 @@ export async function resolveBodyOrFile({ body, bodyFile, allowStdin = false, al
 // `/dev/fd/N`, ...) only catch known stdin-device spellings; a symlink to one
 // of those devices (or to /dev/null, a FIFO, etc.) dodges that regex.
 // `statSync` follows symlinks, so this closes that gap regardless of path shape.
-function assertRegularFilePath(path) {
+function assertRegularFilePath(path: string) {
   if (!statSync(path).isFile()) {
     throw new Error(`--body-file must be a regular file: ${path}`);
   }
 }
 
-async function resolveCreateBody(options) {
+async function resolveCreateBody(options: any) {
   if (options.bodyFile === undefined) return options.body;
   assertRegularFilePath(options.bodyFile);
   return await readFile(options.bodyFile, "utf8");
@@ -108,7 +113,7 @@ export async function createIssue(options: any, { env = process.env, run = defau
 
 // ── edit-issue ──────────────────────────────────────────────────────────
 
-function resolveEditBody(options) {
+function resolveEditBody(options: any) {
   return resolveBodyOrFile({ body: options.body, bodyFile: options.bodyFile, allowStdin: true, allowEmptyBody: options.allowEmptyBody });
 }
 

@@ -8,22 +8,25 @@
  * `createTrackerAdapter(impl)` validates the required method and freezes the
  * result; `resolveTrackerAdapter(config)` (see `./index.mts`) picks a provider
  * by config, with GitHub as the built-in default.
- *
- * @typedef {Object} TrackerIssue
- * @property {string|number} id
- * @property {string} title
- * @property {string} body
- * @property {string} url
- * @property {string} state
- * @property {string[]} assignees
- *
- * @typedef {Object} TrackerRef
- * @property {string} repo
- * @property {string|number} id
- *
- * @typedef {Object} TrackerAdapter
- * @property {(ref: TrackerRef) => Promise<TrackerIssue>} getIssue
  */
+
+export interface TrackerIssue {
+  id: string | number;
+  title: string;
+  body: string;
+  url: string;
+  state: string;
+  assignees: string[];
+}
+
+export interface TrackerRef {
+  repo: string;
+  id: string | number;
+}
+
+export interface TrackerAdapter {
+  getIssue: (ref: TrackerRef) => Promise<TrackerIssue>;
+}
 
 /**
  * Validate and freeze a tracker-adapter implementation.
@@ -31,7 +34,7 @@
  * @param {Partial<TrackerAdapter>} impl
  * @returns {TrackerAdapter}
  */
-export function createTrackerAdapter(impl) {
+export function createTrackerAdapter(impl: Partial<TrackerAdapter>): Readonly<TrackerAdapter> {
   if (!impl || typeof impl !== "object") {
     throw new TypeError("createTrackerAdapter: impl must be an object");
   }

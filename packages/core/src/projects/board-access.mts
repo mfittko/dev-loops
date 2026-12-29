@@ -58,7 +58,7 @@ const REPO_NAME_RE = /^[a-zA-Z0-9](?:[a-zA-Z0-9_.-]*[a-zA-Z0-9])?$/;
  * success. This is the strict Projects repository acceptance rule — narrower
  * than the general repo-slug parser, which is intentionally not substituted.
  */
-export function validateProjectsRepo(repo) {
+export function validateProjectsRepo(repo: unknown): string {
   if (!repo || typeof repo !== "string") {
     throw Object.assign(new Error("--repo is required"), { code: "INVALID_REPO" });
   }
@@ -113,7 +113,7 @@ export const discoverProjects = (login: string, kind: string, client: any) =>
 
 // Find the project in `projects` matching the resolved selector; throws
 // PROJECT_NOT_FOUND (desc: "<id>" / number N / title "T" / URI number N under "<owner>").
-export function findProject(projects, { projectRef, projectTitle }, owner) {
+export function findProject(projects: any[], { projectRef, projectTitle }: ProjectSelector, owner: string) {
   let project;
   if (projectRef) {
     if (projectRef.kind === "id") {
@@ -174,10 +174,11 @@ export async function resolveFieldOption({ project, fieldName, optionName = null
   }
   if (optionName === null) return { field, option: null };
   // A function picks the name from the options that the board has.
-  const wanted = typeof optionName === "function" ? optionName(field.options.map((o) => o.name)) : optionName;
-  const option = field.options.find((o) => o.name === wanted);
+  // `!`: the `find` above keeps only a field with options
+  const wanted = typeof optionName === "function" ? optionName(field.options!.map((o: any) => o.name)) : optionName;
+  const option = field.options!.find((o: any) => o.name === wanted);
   if (!option) {
-    const available = field.options.map((o) => o.name).join(", ");
+    const available = field.options!.map((o: any) => o.name).join(", ");
     throw Object.assign(
       new Error(`Column "${wanted}" not found in ${fieldName} field. Available: ${available}`),
       { code: "COLUMN_NOT_FOUND" },
@@ -193,7 +194,7 @@ export async function resolveFieldOption({ project, fieldName, optionName = null
  * A resolved item holds only the field that resolveProjectItem read, so the
  * caller passes the same `fieldName`.
  */
-export function readFieldValue(node, fieldName) {
+export function readFieldValue(node: any, fieldName: string) {
   if (node?.fieldValueByName !== undefined) return node.fieldValueByName?.name ?? null;
   const fvs = node?.fieldValues?.nodes ?? [];
   for (const fv of fvs) {
@@ -204,11 +205,11 @@ export function readFieldValue(node, fieldName) {
 
 // ── Single item resolution ─────────────────────────────────────────────────
 
-function itemNotFound(message) {
+function itemNotFound(message: string) {
   return Object.assign(new Error(message), { code: "ITEM_NOT_FOUND" });
 }
 
-function checkedItem(node, errors, fieldName) {
+function checkedItem(node: any, errors: unknown[] | undefined, fieldName: string) {
   const value = node.fieldValueByName;
   // Only an explicit null in a successful response establishes an empty field.
   if (value === null && !errors?.length) return node;
@@ -221,11 +222,11 @@ function checkedItem(node, errors, fieldName) {
  * Use it on a read with `errors` where NOT_FOUND means "no such entity" and
  * every other error must keep its message.
  */
-export function assertOnlyNotFoundErrors(payload) {
-  const other = (payload?.errors ?? []).filter((e) => e?.type !== "NOT_FOUND");
+export function assertOnlyNotFoundErrors(payload: any) {
+  const other = (payload?.errors ?? []).filter((e: any) => e?.type !== "NOT_FOUND");
   if (other.length > 0) {
     throw Object.assign(
-      new Error(`GraphQL errors: ${other.map((e) => e.message).join("; ")}`),
+      new Error(`GraphQL errors: ${other.map((e: any) => e.message).join("; ")}`),
       { code: "GRAPHQL_ERROR", errors: other },
     );
   }
@@ -243,13 +244,9 @@ export function assertOnlyNotFoundErrors(payload) {
  * Every miss or mismatch fails closed with code ITEM_NOT_FOUND. Returns a node
  * with a verified `fieldName` value in fieldValueByName, or throws if it is inconclusive.
  *
- * @param {object} opts
- * @param {string} opts.projectId
- * @param {string} [opts.projectTitle]  shown in ITEM_NOT_FOUND messages when present
- * @param {string} opts.repo  validated `owner/name`
- * @param {{kind:"number"|"id", value:number|string}} opts.itemRef  content number or item node id
- * @param {string} opts.fieldName  single-select field to read
- * @param {object} opts.client
+ * `projectTitle` is shown in ITEM_NOT_FOUND messages when present, `repo` is a
+ * validated `owner/name`, `itemRef` is a content number or item node id, and
+ * `fieldName` is the single-select field to read.
  */
 export async function resolveProjectItem({ projectId, projectTitle, repo, itemRef, fieldName, client }: {
   projectId: string; projectTitle?: string; repo: string; itemRef: ItemRef; fieldName: string; client: any;
@@ -273,7 +270,7 @@ export async function resolveProjectItem({ projectId, projectTitle, repo, itemRe
       if (connection && typeof connection.pageInfo?.hasNextPage !== "boolean") {
         throw Object.assign(new Error("Invalid projectItems payload: pageInfo.hasNextPage is missing"), { code: "GH_API_ERROR" });
       }
-      const match = (connection?.nodes ?? []).find((n) => n && n.project?.id === projectId && !n.isArchived);
+      const match = (connection?.nodes ?? []).find((n: any) =>n && n.project?.id === projectId && !n.isArchived);
       // Other boards can be unreadable. A populated value on this board still
       // wins, but a null in a partial response cannot authorize a write.
       if (match) return checkedItem(match, payload.errors, fieldName);
