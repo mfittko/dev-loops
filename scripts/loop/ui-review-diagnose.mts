@@ -11,14 +11,14 @@
  * Thin adapter: the diff fetch and the loop-info read are the only IO. All
  * parsing/mapping/ranking decisions live in core.
  */
-import { ghSync } from "@dev-loops/core/github/gh-call-log";
+import { createGitHubClient, getPullRequestDiff } from "@dev-loops/core/github/rest-reads";
 import { loadLoopInfo, readResultJson } from "./_ui-review-helpers.mts";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs, parsePositiveInteger } from "../_cli-primitives.mts";
-import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { detectRepoSlug, normalizeRepoSlug, parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { diagnoseFailures } from "@dev-loops/core/loop/ui-review-diagnose";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
   ui-review-diagnose.mjs --pr <number> --drive-result <path> [--repo <slug>] [--out <p>]
@@ -110,15 +110,7 @@ function loadPrInfo(pr: number, repo: string, cwd: string) {
   return normalizePrInfo(loadLoopInfo(pr, repo, cwd), pr);
 }
 
-/** Fetch the PR's unified diff. A bounded read: the diff is the head-vs-base
- * patch the anchor mapping needs; no ad-hoc file/hunk API stitching. */
-function loadPrDiff(pr: number, repo: string, cwd: string) {
-  return String(ghSync(["pr", "diff", String(pr), "--repo", repo], {
-    cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 16 * 1024 * 1024,
-  }));
-}
-
-async function operate(options: Args) {
+async function operate(options: Args, { env }: CommandContext) {
   const cwd = process.cwd();
   const rawRepo = options.repo || detectRepoSlug(cwd);
   if (!rawRepo) throw parseError("Repo auto-detection failed. Set origin remote or use --repo.");
@@ -126,7 +118,8 @@ async function operate(options: Args) {
 
   const drive = readResultJson(options.driveResult, parseError);
   const pr = loadPrInfo(options.pr, repo, cwd);
-  const diffOutput = loadPrDiff(options.pr, repo, cwd);
+  const { owner, name } = parseRepoSlug(repo);
+  const diffOutput = await getPullRequestDiff(await createGitHubClient({ env, cwd }), { owner, repo: name, pr: options.pr });
 
   const { findings, counts, states } = diagnoseFailures({
     failures: Array.isArray(drive.failures) ? drive.failures : [],
