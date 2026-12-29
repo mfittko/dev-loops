@@ -799,7 +799,7 @@ export async function fetchDraftGateEvidence({ repo, pr, headSha }, gh) {
   // name a remedy specific to each reported blocking reason; it stays the
   // all-zero default on a fail-closed (-1) read, same as the count.
   let unresolvedGateThreadCount;
-  let unresolvedGateThreadBreakdown = { total: 0, question: 0, nit: 0, other: 0, unreadable: [] };
+  let unresolvedGateThreadBreakdown = { total: 0, question: 0, nit: 0, other: 0, unreadable: [] as unknown[] };
   try {
     const state = await fetchUnresolvedGateThreadState({ repo, pr }, gh);
     unresolvedGateThreadCount = state.count;
