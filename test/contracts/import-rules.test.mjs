@@ -14,7 +14,19 @@ const manifest = (file) => JSON.parse(readFileSync(path.join(REPO, file), "utf8"
 const PKG = manifest("package.json");
 const CORE_EXPORTS = manifest("packages/core/package.json").exports;
 
-const SOURCE_DIRS = ["scripts", "cli", "lib", "extension", "skills", "packages/core/src", "packages/gh-wire/src"];
+
+/** The folders of a "files" list. A glob, or a slash that does not match the disk, would shrink the scan silently. */
+function shippedFolders(root, entries) {
+  return entries.flatMap((entry) => {
+    if (/[*?[\]{}]/u.test(entry)) throw new Error(`package.json files: ${entry} uses glob syntax; list the path`);
+    if (entry.startsWith("!")) return [];
+    const stats = statSync(path.join(root, entry.replace(/\/$/u, "")), { throwIfNoEntry: false });
+    if (stats && stats.isDirectory() !== entry.endsWith("/")) throw new Error(`package.json files: ${entry}: end a folder, and only a folder, with "/"`);
+    return entry.endsWith("/") ? [entry.slice(0, -1)] : [];
+  });
+}
+
+const SOURCE_DIRS = [...shippedFolders(REPO, PKG.files), ...readdirSync(path.join(REPO, "packages")).map((name) => `packages/${name}/src`)];
 const SOURCE_FILE = /\.(?:c|m)?[jt]sx?$/u;
 
 /** The `.mts` source of a `.mjs` name. */
@@ -48,8 +60,8 @@ function parse(root, file) {
     if (ts.isImportDeclaration(statement)) {
       const clause = statement.importClause;
       const named = clause?.namedBindings && ts.isNamedImports(clause.namedBindings) ? clause.namedBindings.elements : null;
-      const typeOnly = Boolean(clause && (clause.isTypeOnly || (!clause.name && named?.length && named.every((e) => e.isTypeOnly))));
-      add(statement, statement.moduleSpecifier.text, typeOnly);
+      // Under verbatimModuleSyntax an inline `type` keeps the load.
+      add(statement, statement.moduleSpecifier.text, Boolean(clause?.isTypeOnly));
       for (const element of named ?? []) imported.set(element.name.text, statement.moduleSpecifier.text);
     } else if (ts.isExportDeclaration(statement)) {
       const spec = literal(statement.moduleSpecifier);
@@ -62,7 +74,10 @@ function parse(root, file) {
       }
     } else if (ts.isVariableStatement(statement)) {
       const constant = statement.declarationList.flags & ts.NodeFlags.Const;
+      const exported = statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword);
       for (const { name, initializer } of statement.declarationList.declarations) {
+        const from = exported && initializer && ts.isIdentifier(initializer) && imported.get(initializer.text);
+        if (from) info.reexports.push({ line: line(statement), from });
         // shortcut: an empty collection or `let` counts as mutable state; a filled constant that a function mutates does not.
         const empty = initializer && (/^new (?:Weak)?(?:Map|Set)\b[^(]*(?:\(\))?$/u.test(initializer.getText()) || /^(?:\[\]|\{\})$/u.test(initializer.getText()));
         if (!constant || empty) info.state.push({ line: line(statement), name: name.getText() });
@@ -76,12 +91,29 @@ function parse(root, file) {
     if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
       const spec = literal(node.arguments[0]);
       if (spec) add(node, spec, false, true);
-    } else if (ts.isPropertyAccessExpression(node) && /^(?:process\.(?:env|argv|hrtime)|Date\.now|performance\.now)$/u.test(node.getText())) {
+    } else if (ts.isCallExpression(node) && node.expression.getText() === "require") {
+      const spec = literal(node.arguments[0]);
+      if (spec) add(node, spec, false);
+    } else if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
+      // The `require` of this form is no call expression.
+      add(node, node.moduleReference.expression.text, node.isTypeOnly);
+    } else if (ts.isIdentifier(node) && node.text === "process" && node.parent.name !== node && node.parent.propertyName !== node) {
+      const read = ts.isPropertyAccessExpression(node.parent) ? node.parent : node;
+      info.reads.push({ line: line(node), name: read.getText() });
+    } else if (ts.isPropertyAccessExpression(node) && /^(?:Date|performance)\.now$/u.test(node.getText())) {
       info.reads.push({ line: line(node), name: node.getText() });
     } else if (ts.isNewExpression(node) && node.expression.getText() === "Date" && !node.arguments?.length) {
       info.reads.push({ line: line(node), name: "new Date()" });
+    } else if (ts.isCallExpression(node) && node.expression.getText() === "Date") {
+      info.reads.push({ line: line(node), name: "Date()" });
     }
-    if (ts.isCallExpression(node) && (literal(node.arguments[0]) === "git" || node.arguments[0]?.getText() === "gitCommand")) info.gitStarts.push(node);
+    if (ts.isCallExpression(node) && node.arguments[0]) {
+      const [first] = node.arguments;
+      // An argv start names "git". A shell start begins the command string of an exec, spawn or run call with it.
+      const command = ts.isTemplateExpression(first) ? first.head.text : literal(first);
+      const shell = /^git\s/u.test(command ?? "") && /(?:exec|spawn|run)\w*$/iu.test(node.expression.getText());
+      if (command === "git" || shell || first.getText() === "gitCommand") info.gitStarts.push(node);
+    }
     ts.forEachChild(node, visit);
   };
   visit(source);
@@ -140,10 +172,12 @@ const DECLARED = new Set(Object.keys({ ...PKG.dependencies, ...PKG.peerDependenc
 // A bare specifier that starts with a folder of this repository is a forgotten "./".
 const TOP_DIRS = ["cli", "lib", "scripts", "extension", "skills", "agents", "packages", "test", "docs"];
 
+// The last two forms are a script with no guard: it calls main() or reads the argv at the top level.
+const CLI_ENTRY = /isDirect(?:Cli)?Run\(import\.meta|import\.meta\.main|isEntryScript\(|^(?:await |void )?main\(|^(?:export )?(?:const|let|var) .*process\.argv/mu;
 const hasCliEntry = (root) => {
   const cache = new Map();
   return (file) => {
-    if (!cache.has(file)) cache.set(file, existsSync(path.join(root, file)) && /isDirect(?:Cli)?Run\(import\.meta/u.test(readFileSync(path.join(root, file), "utf8")));
+    if (!cache.has(file)) cache.set(file, existsSync(path.join(root, file)) && CLI_ENTRY.test(readFileSync(path.join(root, file), "utf8")));
     return cache.get(file);
   };
 };
@@ -163,19 +197,18 @@ const PURE = [
   "scripts/lib/head-sha.mts",
   "packages/core/src/loop/finding.mts",
 ];
-const EFFECT_MODULES = /^(?:node:)?(?:child_process|cluster|dgram|dns|fs|http|http2|https|net|readline|tls|worker_threads)(?:\/|$)|^@octokit\//u;
+const EFFECT_MODULES = /^(?:node:)?(?:child_process|cluster|dgram|dns|fs|http|http2|https|net|process|readline|tls|worker_threads)(?:\/|$)|^@octokit\//u;
 
 function impure(graph) {
-  const found = new Map();
-  for (const entry of PURE.filter((file) => graph.has(file))) {
-    for (const file of closure(graph, entry)) {
-      const { imports: list = [], reads = [], state = [] } = graph.get(file) ?? {};
-      for (const { line, spec, typeOnly } of list) if (!typeOnly && EFFECT_MODULES.test(spec)) found.set(`${file} -> ${spec}`, { file, line });
-      for (const { line, name } of reads) found.set(`${file} reads ${name}`, { file, line });
-      for (const { line, name } of state) found.set(`${file} holds ${name}`, { file, line });
-    }
-  }
-  return [...found].map(([key, site]) => ({ ...site, key }));
+  const files = new Set(PURE.filter((file) => graph.has(file)).flatMap((entry) => [...closure(graph, entry)]));
+  return [...files].flatMap((file) => {
+    const { imports: list = [], reads = [], state = [] } = graph.get(file) ?? {};
+    return [
+      ...list.filter(({ spec, typeOnly }) => !typeOnly && EFFECT_MODULES.test(spec)).map(({ line, spec }) => ({ file, line, key: `${file} -> ${spec}` })),
+      ...reads.map(({ line, name }) => ({ file, line, key: `${file} reads ${name}` })),
+      ...state.map(({ line, name }) => ({ file, line, key: `${file} holds ${name}` })),
+    ];
+  });
 }
 
 /** Each import inside a cycle: the edges of the strongly connected components. */
@@ -183,6 +216,9 @@ function cycleEdges(graph) {
   const loads = new Map([...graph.keys()].map((file) => [file, closure(graph, file)]));
   return forbidden(graph, ({ file, target, typeOnly }) => !typeOnly && target !== file && loads.get(target)?.has(file));
 }
+
+// The hook folder of .claude holds generated copies, so only the rules of the packed install read it.
+const INSTALL_RULES = new Set(["shipped", "optional-peer", "declared-package"]);
 
 const RULES = {
   core: {
@@ -349,6 +385,8 @@ const LISTED = {
     "runner-checks": ["scripts/loop/check-adr-tripwire.mts"],
     "none named": [
       ["cli/index.mjs", 3],
+      ["extension/checks.ts", 2],
+      ["extension/post-merge-update.ts", 2],
       ["packages/core/src/loop/worktree-guard.mjs", 3],
       "scripts/controller/probes/u3-main-thread.mts",
       ["scripts/controller/probes/u6-claim-block.mts", 6],
@@ -400,7 +438,7 @@ const LISTED = {
       "scripts/refine/_refine-helpers.mts -> ../_core-helpers.mts",
     ],
     "gate-table": [
-      "scripts/github/_gate-finding-surface.mts -> ./_gate-finding-text.mts",
+      ["scripts/github/_gate-finding-surface.mts -> ./_gate-finding-text.mts", 2],
       "scripts/github/_gate-finding-surface.mts -> ./_verdict-body.mts",
       "scripts/github/_gate-finding-surface.mts -> @dev-loops/core/github/pr-reads",
     ],
@@ -422,6 +460,7 @@ const LISTED = {
       "packages/core/src/github/ask-merge-approval.mjs -> ./ask-question-texts.mjs",
       "packages/core/src/github/ask-merge-approval.mjs -> ./merge-owner-grant.mjs",
       "packages/core/src/github/closing-ref-guard.mts -> ../loop/issue-refinement-artifact.mts",
+      "packages/core/src/loop/async-start-contract.mts -> ./run-context.mjs",
       "packages/core/src/loop/gate-evidence-reconcile.mts -> ./copilot-ci-status.mts",
       ["packages/core/src/loop/gate-fanin.mts -> ./finding.mts", 2],
       "packages/core/src/loop/pr-gate-coordination.mts -> ./gate-actions.mts",
@@ -435,6 +474,7 @@ const LISTED = {
       ["packages/core/src/projects/resolve-project.mts -> ./board-access.mts", 2],
       "scripts/docs/validate-decision-records.mts -> ./_doc-git-client.mts",
       "scripts/github/_copilot-body-disposition.mts -> @dev-loops/core/github/copilot-body-disposition-marker",
+      "scripts/github/_work-order-protocol.mts -> @dev-loops/core/loop/review-dispatch-plan",
       "scripts/github/_work-order-protocol.mts -> @dev-loops/core/loop/work-order-digest",
       "scripts/github/detect-checkpoint-evidence.mts -> ./head-declared-keys-schema.mts",
       "scripts/github/detect-checkpoint-evidence.mts -> @dev-loops/core/config",
@@ -466,7 +506,8 @@ function check(rule, graph, listed = {}, root = REPO) {
     const [key, count] = [row].flat();
     return [key, { slice, count: count ?? 1 }];
   })));
-  const found = Map.groupBy(RULES[rule].breaches(graph, root), ({ key }) => key);
+  const scanned = INSTALL_RULES.has(rule) ? graph : new Map([...graph].filter(([file]) => !under(file, ".claude")));
+  const found = Map.groupBy(RULES[rule].breaches(scanned, root), ({ key }) => key);
   const messages = [];
   for (const [key, sites] of found) {
     const count = rows.get(key)?.count ?? 0;
@@ -535,6 +576,10 @@ test("each form of a breach is read from the graph", () =>
       "let calls = 0;",
       "const cache = new Map();",
       "export const read = (env = process.env) => [env, new Date()];",
+      "export const again = () => [process.env, Date(), { process: 1 }.process];",
+      'const fs = require("fs");',
+      'import cp = require("node:child_process");',
+      'import { type P } from "node:process";',
     ].join("\n"),
     "scripts/x.mts": [
       'import { a } from "./y.mts";',
@@ -543,20 +588,45 @@ test("each form of a breach is read from the graph", () =>
       'execFileSync("git", ["log"], OPTIONS);',
       'runChild(gitCommand, ["log"], env);',
       'import type { W } from "./write-gate-context.mts";',
+      "export const b = a;",
+      'exec("git rev-parse HEAD");',
+      "exec(`git -C ${dir} status`);",
     ].join("\n"),
+    "scripts/_lib.mts": ["one", "two", "three", "four"].map((name) => `import "./${name}.mts";`).join("\n"),
+    "scripts/one.mts": "if (import.meta.main) run();",
+    "scripts/two.mts": "if (isEntryScript(x)) run();",
+    "scripts/three.mts": "main().catch(fail);",
+    "scripts/four.mts": "const [a] = process.argv.slice(2);",
   }, (root) => {
     const graph = buildGraph(root);
     const keys = (rule) => RULES[rule].breaches(graph, root).map(({ key }) => key);
     assert.deepEqual(keys("pure"), [
       "scripts/lib/head-sha.mts -> node:fs",
+      "scripts/lib/head-sha.mts -> node:process",
+      "scripts/lib/head-sha.mts -> fs",
+      "scripts/lib/head-sha.mts -> node:child_process",
       "scripts/lib/head-sha.mts reads process.env",
       "scripts/lib/head-sha.mts reads new Date()",
+      "scripts/lib/head-sha.mts reads process.env",
+      "scripts/lib/head-sha.mts reads Date()",
       "scripts/lib/head-sha.mts holds calls",
       "scripts/lib/head-sha.mts holds cache",
     ]);
-    assert.deepEqual(keys("re-export"), ["scripts/x.mts -> ./y.mts"]);
-    assert.deepEqual(keys("git-env"), ["scripts/x.mts"]);
+    assert.deepEqual(keys("re-export"), ["scripts/x.mts -> ./y.mts", "scripts/x.mts -> ./y.mts"]);
+    assert.deepEqual(keys("git-env"), ["scripts/x.mts", "scripts/x.mts", "scripts/x.mts"]);
+    assert.deepEqual(keys("library-command"), ["one", "two", "three", "four"].map((name) => `scripts/_lib.mts -> scripts/${name}.mts`));
   }));
+
+test("each pure module of the list is in the graph", () => {
+  assert.deepEqual(PURE.filter((file) => !GRAPH.has(file)), []);
+});
+
+test("the scan reads the shipped hooks and refuses a files entry that would hide a folder", () => {
+  assert.ok(GRAPH.has(".claude/hooks/loop-board.mjs"));
+  assert.throws(() => shippedFolders(REPO, ["scripts/**"]), /glob/u);
+  assert.throws(() => shippedFolders(REPO, ["scripts"]), /folder/u);
+  assert.throws(() => shippedFolders(REPO, ["README.md/"]), /folder/u);
+});
 
 test("a listed breach that is gone fails with the instruction to delete the row", () => {
   assert.deepEqual(check("core", new Map(), { "none named": ["a -> b"] }), ['core: delete the row "a -> b", the breach is gone (slice none named)']);
