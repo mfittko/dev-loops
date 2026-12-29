@@ -13,12 +13,14 @@ import { fileURLToPath } from "node:url";
 
 import { resolveScriptPath } from "../lib/command-routes.mts";
 import { isDirectCliRun } from "../_core-helpers.mts";
+import { runCommandCli, type CommandIo, type CommandShell, type OutputOptions, type Sink } from "../lib/jq-output.mts";
+import { collectReport, REPORT_SHELL, type Report } from "../lib/report-shell.mts";
 import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mts";
 
 const SCRIPT_DIRS = Object.freeze(["scripts/github", "scripts/loop", "scripts/projects", "scripts/refine"]);
 // shortcut: the flag check sees only options declared to `parseArgs` of `node:util` during `--help`. A script
 // that prints its help first passes unchecked, also one that changes to that order. Upgrade when such a flag ships.
-const PRELOAD = new URL("./_record-parse-args.mts", import.meta.url).href;
+const PRELOAD = "./_record-parse-args.mts";
 
 /** Non-`_` files that are library modules with no CLI. */
 export const LIBRARY_MODULES = Object.freeze([
@@ -40,13 +42,16 @@ export const LIBRARY_MODULES = Object.freeze([
   "scripts/loop/usability-driver.mjs",
 ]);
 
+/** A failed check: its name, its detail and its own recovery. */
+type Failure = [string, string, string?];
+
 const DEFAULT_TIMEOUT_MS = 30_000;
 const RECOVERY = "Recovery: add an early `--help` branch that prints `USAGE` and exits 0, or add a library module to LIBRARY_MODULES in scripts/docs/lint-command-usage.mjs.";
 
 /** Lists the CLI candidates (non-`_` `.mjs` or `.mts` files, not libraries) in the script dirs, sorted by path. A library entry names the `.mjs` path. */
-export function listHelpScripts({ root, libraries = LIBRARY_MODULES } = {}) {
+export function listHelpScripts({ root, libraries = LIBRARY_MODULES }: { root: string; libraries?: readonly string[] }) {
   const listed = new Set(libraries);
-  const found = [];
+  const found: string[] = [];
   for (const dir of SCRIPT_DIRS) {
     const abs = path.join(root, dir);
     if (!existsSync(abs)) continue;
@@ -58,7 +63,7 @@ export function listHelpScripts({ root, libraries = LIBRARY_MODULES } = {}) {
   return found.sort();
 }
 
-function gitStatus(root) {
+function gitStatus(root: string) {
   // Ambient git variables (set inside git hooks) would make git read another repository.
   const result = spawnSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8", timeout: DEFAULT_TIMEOUT_MS, env: gitEnvNoDirOverrides() });
   if (result.status !== 0) throw new Error(`git status --porcelain failed in ${root}: ${result.error?.message ?? result.stderr.trim()}`);
@@ -69,12 +74,12 @@ function gitStatus(root) {
  * Runs `--help` for one script and returns `{ stdout, failures }`, where `failures` holds the failed checks as `[check, detail, recovery?]` tuples.
  * `ghStub` is a directory whose `gh` records each call in the file named by GH_STUB_LOG.
  */
-function checkScript({ root, rel, ghStub, ghLog, optionLog, timeoutMs }) {
+function checkScript({ root, rel, ghStub, ghLog, optionLog, timeoutMs }: { root: string; rel: string; ghStub: string; ghLog: string; optionLog: string; timeoutMs: number }) {
   writeFileSync(ghLog, "");
   writeFileSync(optionLog, "");
   const before = gitStatus(root);
   // `node`, as the router starts it: under Bun the preload records nothing.
-  const result = spawnSync("node", [`--import=${PRELOAD}`, path.join(root, rel), "--help"], {
+  const result = spawnSync("node", [`--import=${new URL(PRELOAD, import.meta.url).href}`, path.join(root, rel), "--help"], {
     cwd: root,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
@@ -82,8 +87,9 @@ function checkScript({ root, rel, ghStub, ghLog, optionLog, timeoutMs }) {
     killSignal: "SIGKILL",
     env: { ...process.env, PATH: `${ghStub}${path.delimiter}${process.env.PATH ?? ""}`, GH_STUB_LOG: ghLog, PARSE_ARGS_LOG: optionLog },
   });
-  const failures = [];
-  if (result.error?.code === "ETIMEDOUT") {
+  const failures: Failure[] = [];
+  // A spawn error of node carries a `code`.
+  if ((result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT") {
     failures.push(["timeout", `--help did not finish within ${timeoutMs} ms`]);
   } else {
     if (result.error || result.status !== 0) failures.push(["help-exit", `--help exited ${result.error?.message ?? result.status ?? result.signal}`]);
@@ -101,12 +107,9 @@ function checkScript({ root, rel, ghStub, ghLog, optionLog, timeoutMs }) {
   return { stdout: result.stdout ?? "", failures };
 }
 
-/**
- * Sweeps `--help` over every CLI script. `lines` holds one failure line per stale library entry or failed check.
- * @returns {{ lines: string[], results: Array<{ rel: string, stdout: string, failures: Array<[string, string, string?]> }> }}
- */
-export function sweepHelp({ root, libraries = LIBRARY_MODULES, timeoutMs = DEFAULT_TIMEOUT_MS }) {
-  const lines = [];
+/** Sweeps `--help` over every CLI script. `lines` holds one failure line per stale library entry or failed check. */
+export function sweepHelp({ root, libraries = LIBRARY_MODULES, timeoutMs = DEFAULT_TIMEOUT_MS }: { root: string; libraries?: readonly string[]; timeoutMs?: number }) {
+  const lines: string[] = [];
   for (const entry of libraries) {
     if (!existsSync(resolveScriptPath(entry, root))) lines.push(`${entry}: stale library entry, the file does not exist. Recovery: remove the entry from LIBRARY_MODULES in scripts/docs/lint-command-usage.mjs.`);
   }
@@ -128,17 +131,24 @@ export function sweepHelp({ root, libraries = LIBRARY_MODULES, timeoutMs = DEFAU
   }
 }
 
-/**
- * @param {{ root: string, out: { write(text: string): void }, libraries?: readonly string[], timeoutMs?: number }} options
- * @returns {number} the exit code
- */
-export function run({ root, out, libraries = LIBRARY_MODULES, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+/** Writes the report of the sweep and returns the exit code. */
+export function run({ root, out, libraries = LIBRARY_MODULES, timeoutMs = DEFAULT_TIMEOUT_MS }: { root: string; out: Sink; libraries?: readonly string[]; timeoutMs?: number }) {
   const { lines, results } = sweepHelp({ root, libraries, timeoutMs });
   if (lines.length) out.write(`Command usage lint failed:\n${lines.join("\n")}\n`);
   else out.write(`Command usage lint passed: ${results.length} scripts answer --help with a Usage: line.\n`);
   return lines.length ? 1 : 0;
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  process.exitCode = run({ root: fileURLToPath(new URL("../../", import.meta.url)), out: process.stdout });
+const SHELL: CommandShell<OutputOptions, Report> = {
+  ...REPORT_SHELL,
+  usage: "Usage: node scripts/docs/lint-command-usage.mjs\nRun every command with --help and check its help text; exit 1 on a failed check.\n",
+  operate: () => collectReport((out) => run({ root: fileURLToPath(new URL("../../", import.meta.url)), out })),
+};
+
+async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

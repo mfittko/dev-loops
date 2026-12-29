@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mts";
+import { gitEnvNoDirOverrides } from "./repo-root.mts";
 
 /**
  * Injectable git client shared by the two base-ref-dependent documentation
@@ -10,14 +10,16 @@ import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mts";
  * options (delimiter / directory) and only the changelog validator calls
  * logSubjects.
  */
-export function createGitClient(root, exec = promisify(execFile)) {
-  const run = (args) => exec("git", args, { cwd: root, env: gitEnvNoDirOverrides() });
+type Exec = (file: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }) => Promise<{ stdout: string }>;
+
+export function createGitClient(root: string, exec: Exec = promisify(execFile)) {
+  const run = (args: string[]) => exec("git", args, { cwd: root, env: gitEnvNoDirOverrides() });
   return {
-    async symbolicRef(ref) {
+    async symbolicRef(ref: string) {
       const { stdout } = await run(["symbolic-ref", ref]);
       return stdout.trim();
     },
-    async mergeBase(a, b) {
+    async mergeBase(a: string, b: string) {
       const { stdout } = await run(["merge-base", a, b]);
       return stdout.trim();
     },
@@ -31,7 +33,7 @@ export function createGitClient(root, exec = promisify(execFile)) {
      * (the changelog classifyFile seam); otherwise names are newline-split.
      * `dir` scopes the diff to a subtree (the decision-records path).
      */
-    async diffNameOnly(a, b, { dir = null, nulDelimited = false } = {}) {
+    async diffNameOnly(a: string, b: string, { dir = null, nulDelimited = false }: { dir?: string | null; nulDelimited?: boolean } = {}) {
       const args = ["diff", "--no-renames", "--name-only"];
       if (nulDelimited) args.push("-z");
       args.push(a, b);
@@ -41,7 +43,7 @@ export function createGitClient(root, exec = promisify(execFile)) {
         ? stdout.split("\0").filter(Boolean)
         : stdout.split(/\r?\n/).filter(Boolean);
     },
-    async diffAddedFiles(a, b, { nulDelimited = false } = {}) {
+    async diffAddedFiles(a: string, b: string, { nulDelimited = false } = {}) {
       // Only genuinely-NEW paths. Rename detection is ON (--find-renames), so a
       // `git mv changes/old.md changes/new.md` is classified R (rename), NOT A,
       // and excluded by --diff-filter=A. Without it (--no-renames), the rename's
@@ -56,15 +58,15 @@ export function createGitClient(root, exec = promisify(execFile)) {
         ? stdout.split("\0").filter(Boolean)
         : stdout.split(/\r?\n/).filter(Boolean);
     },
-    async logSubjects(a, b) {
+    async logSubjects(a: string, b: string) {
       const { stdout } = await run(["log", "--format=%s", `${a}..${b}`]);
       return stdout.split(/\r?\n/).filter(Boolean);
     },
-    async show(spec) {
+    async show(spec: string) {
       const { stdout } = await run(["show", spec]);
       return stdout;
     },
-    async pathExistsIn(rev, rel) {
+    async pathExistsIn(rev: string, rel: string) {
       // `git ls-tree <rev> -- <path>` prints the path iff it exists in <rev> and
       // exits 0 either way, so empty output is a clean-positive "absent from
       // base" (a newly added record) while a real git failure still throws and
@@ -84,8 +86,8 @@ export function createGitClient(root, exec = promisify(execFile)) {
  * Returns null when none resolve — the legitimate shallow-checkout / no-origin
  * degrade path.
  */
-export async function resolveBaseRef(git, env = process.env) {
-  let defaultBranch = null;
+export async function resolveBaseRef(git: { symbolicRef(ref: string): Promise<string>; mergeBase(a: string, b: string): Promise<string> }, env: NodeJS.ProcessEnv = process.env) {
+  let defaultBranch: string | null = null;
   try {
     defaultBranch = (await git.symbolicRef("refs/remotes/origin/HEAD")).replace(/^refs\/remotes\/origin\//, "");
   } catch {

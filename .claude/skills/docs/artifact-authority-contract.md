@@ -134,7 +134,7 @@ The shipped default posture is therefore local-planning (epic #947, decision #7)
 | `scripts/loop/consolidate-fanin.mjs` | Fail closed: throws with `--gate` |
 | `scripts/github/upsert-checkpoint-verdict.mjs` | Fail closed: throws |
 | `scripts/github/merge-pr.mjs` | Fail closed: refuses with `configError` |
-| `scripts/docs/validate-changelog-completeness.mjs` | Fail closed: throws |
+| `scripts/lib/changelog-completeness.mjs` | Fail closed: throws |
 | `scripts/github/withdraw-copilot-review-request.mjs` | Fail closed: throws |
 | `scripts/github/probe-ci-status.mjs` | Fail closed: `loadDevLoopConfigStrict` throws, so a broken `.devloops` cannot settle a check-less head as success. The key is read from the checkout the watcher runs in and applies to any watched repository, so a malformed `.devloops` fails the watcher for every repository, not only opted-in ones |
 | `scripts/github/verify-fixer-disposition.mjs` | Fail closed: `loadDevLoopConfigStrict` throws, so a broken `.devloops` cannot settle a check-less head as success |

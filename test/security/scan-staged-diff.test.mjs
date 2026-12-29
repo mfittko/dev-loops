@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { parseScanStagedDiffCliArgs, runCli } from "../../scripts/security/scan-staged-diff.mts";
+import { runCli } from "../../scripts/security/scan-staged-diff.mts";
 import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mts";
 import { runNode } from "../_helpers.mjs";
 
@@ -36,24 +36,25 @@ async function initRepo() {
   return dir;
 }
 
-test("parseScanStagedDiffCliArgs: --help returns help flag", () => {
-  assert.equal(parseScanStagedDiffCliArgs(["--help"]).help, true);
-});
-
-test("parseScanStagedDiffCliArgs: rejects an unknown argument", () => {
-  assert.throws(() => parseScanStagedDiffCliArgs(["--nope"]), /Unknown argument/i);
-});
+// runCli sets process.exitCode, so each call restores the value of the test process.
+async function runInProcess(io, args = []) {
+  const output = { stdout: "", stderr: "" };
+  const sink = (stream) => ({ write: (text) => { output[stream] += text; } });
+  const previous = process.exitCode;
+  try {
+    await runCli(args, { stdout: sink("stdout"), stderr: sink("stderr"), env: BASE_GIT_ENV, ...io });
+    return { code: process.exitCode, ...output };
+  } finally {
+    process.exitCode = previous ?? 0;
+  }
+}
 
 test("runCli: a clean staged diff exits 0 with no hits", async () => {
   const dir = await initRepo();
   try {
     await writeFile(path.join(dir, "clean.txt"), "nothing interesting here\n");
     git(dir, ["add", "clean.txt"]);
-    const out = { write: () => {} };
-    const err = { write: () => {} };
-    const result = await runCli([], { stdout: out, stderr: err, cwd: dir, env: BASE_GIT_ENV });
-    assert.equal(result.ok, true);
-    assert.deepEqual(result.hits, []);
+    assert.deepEqual(await runInProcess({ cwd: dir }), { code: 0, stdout: '{"ok":true,"hits":[]}\n', stderr: "" });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -85,26 +86,25 @@ test("runCli (spawned): a staged literal credential exits 1 with file/line/rule 
   }
 });
 
-test("runCli: an internal scanner error (not a git repo) rejects", async () => {
+test("runCli: an internal scanner error (not a git repo) exits 1", async () => {
   const nonRepoDir = await mkdtemp(path.join(tmpdir(), "scan-staged-diff-not-a-repo-"));
   try {
-    const out = { write: () => {} };
-    const err = { write: () => {} };
-    await assert.rejects(() => runCli([], { stdout: out, stderr: err, cwd: nonRepoDir, env: { ...BASE_GIT_ENV, LC_ALL: "C" } }), /usage: git diff --no-index|not a git repository/);
+    const { code, stderr } = await runInProcess({ cwd: nonRepoDir, env: { ...BASE_GIT_ENV, LC_ALL: "C" } });
+    assert.equal(code, 1);
+    assert.match(stderr, /usage: git diff --no-index|not a git repository/);
   } finally {
     await rm(nonRepoDir, { recursive: true, force: true });
   }
 });
 
-test("runCli: a non-bare or unmatched ERR_MODULE_NOT_FOUND rethrows the original error", async () => {
+test("runCli: a non-bare or unmatched ERR_MODULE_NOT_FOUND keeps the original error", async () => {
   const dir = await initRepo();
   try {
     for (const message of ["Cannot find module '/x/secret-scan.mjs'", "Cannot find module './secret-scan.mjs'", "Cannot find module 'file:///x/secret-scan.mjs'"]) {
       const original = Object.assign(new Error(message), { code: "ERR_MODULE_NOT_FOUND" });
-      await assert.rejects(
-        runCli([], { stdout: { write: () => {} }, stderr: { write: () => {} }, cwd: dir, env: BASE_GIT_ENV, scanDiff: () => { throw original; } }),
-        (error) => error === original && !error.message.includes("bun install"),
-      );
+      const { code, stderr } = await runInProcess({ cwd: dir, scanDiff: () => { throw original; } });
+      assert.equal(code, 1);
+      assert.equal(JSON.parse(stderr).error, message);
     }
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -115,10 +115,10 @@ test("runCli: a scanner ERR_MODULE_NOT_FOUND names the missing package and the i
   const dir = await initRepo();
   try {
     const missing = Object.assign(new Error("Cannot find package '@secretlint/core' imported from /x/secret-scan.mjs"), { code: "ERR_MODULE_NOT_FOUND" });
-    await assert.rejects(
-      runCli([], { stdout: { write: () => {} }, stderr: { write: () => {} }, cwd: dir, env: BASE_GIT_ENV, scanDiff: () => { throw missing; } }),
-      (error) => error.message.includes("@secretlint/core") && error.message.includes("bun install --frozen-lockfile") && error.message.includes(dir),
-    );
+    const { code, stderr } = await runInProcess({ cwd: dir, scanDiff: () => { throw missing; } });
+    assert.equal(code, 1);
+    const { error } = JSON.parse(stderr);
+    assert.ok(error.includes("@secretlint/core") && error.includes("bun install --frozen-lockfile") && error.includes(dir), error);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

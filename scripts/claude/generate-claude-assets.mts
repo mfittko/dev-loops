@@ -14,20 +14,24 @@
  *   --help, -h           Print usage and exit 0 without writing anything.
  */
 import fs from "node:fs";
-import { parseArgs } from "node:util";
 import path from "node:path";
 
 import { transformAgent, transformSkill, transformCommand, stripPiOnlyBlocks, rewriteCliInvocation, splitFrontmatter, isSkillExcludedFromClaude } from "@dev-loops/core/claude/asset-generation";
 import { isDirectCliRun } from "../lib/direct-run.mts";
+import { parseCommandArgs } from "../_cli-primitives.mts";
+import { formatCliError } from "../lib/format-cli-error.mts";
+import { COMMAND_OPTIONS, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { toolchainRootMismatch } from "../loop/_repo-root-resolver.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 
-/**
- * Collect the generated assets as { target, content } pairs (target is repo-relative).
- * @param {{ repoRoot?: string }} [options]
- * @returns {{ target: string, content: string }[]}
- */
+export interface Asset {
+  target: string;
+  content: string;
+}
+
+/** Collect the generated assets as { target, content } pairs (target is repo-relative). */
 export function collectGeneratedAssets({ repoRoot = process.cwd() } = {}) {
-  const assets = [];
+  const assets: Asset[] = [];
 
   // The dev-loops package version stamps the plugin manifest so the generated plugin tree cannot
   // drift against the published version. Read it once here.
@@ -117,24 +121,22 @@ export function collectGeneratedAssets({ repoRoot = process.cwd() } = {}) {
 }
 
 /**
- * The core modules vendored into `.claude/hooks/` for the self-contained hook bundle.
- * `rewrites` rewrites cross-module import specifiers to the sibling vendored copies; node:
+ * The core modules vendored into `.claude/hooks/` for the self-contained hook bundle, keyed by
+ * target. `rewrites` rewrites cross-module import specifiers to the sibling vendored copies; node:
  * builtins are left untouched.
  */
-const HOOK_BUNDLE = [
-  { source: "packages/core/src/loop/bash-command-classify.mjs", target: ".claude/hooks/_bash-command-classify.mjs", rewrites: [] },
+const HOOK_BUNDLE: Record<string, { source: string; rewrites: [string, string][] }> = {
+  ".claude/hooks/_bash-command-classify.mjs": { source: "packages/core/src/loop/bash-command-classify.mjs", rewrites: [] },
   // The harness-neutral Bash-gate deny rules, vendored so the Claude PreToolUse hook reaches them
   // without `@dev-loops/core` (unresolvable from the plugin cache).
-  {
+  ".claude/hooks/_bash-gate-decisions.mjs": {
     source: "packages/core/src/loop/bash-gate-decisions.mjs",
-    target: ".claude/hooks/_bash-gate-decisions.mjs",
     rewrites: [["\"./bash-command-classify.mjs\"", "\"./_bash-command-classify.mjs\""], ["\"./work-order-digest.mjs\"", "\"./_work-order-digest.mjs\""]],
   },
-  { source: "packages/core/src/loop/run-context.mjs", target: ".claude/hooks/_run-context.mjs", rewrites: [["\"./harness-detect.mjs\"", "\"./_harness-detect.mjs\""]] },
-  { source: "packages/core/src/loop/harness-detect.mjs", target: ".claude/hooks/_harness-detect.mjs", rewrites: [] },
-  {
+  ".claude/hooks/_run-context.mjs": { source: "packages/core/src/loop/run-context.mjs", rewrites: [["\"./harness-detect.mjs\"", "\"./_harness-detect.mjs\""]] },
+  ".claude/hooks/_harness-detect.mjs": { source: "packages/core/src/loop/harness-detect.mjs", rewrites: [] },
+  ".claude/hooks/_hook-decisions.mjs": {
     source: "packages/core/src/claude/hook-decisions.mjs",
-    target: ".claude/hooks/_hook-decisions.mjs",
     rewrites: [
       ['"../loop/bash-command-classify.mjs"', '"./_bash-command-classify.mjs"'],
       ['"../loop/run-context.mjs"', '"./_run-context.mjs"'],
@@ -143,33 +145,31 @@ const HOOK_BUNDLE = [
       ['"../loop/work-order-digest.mjs"', '"./_work-order-digest.mjs"'],
     ],
   },
-  { source: "packages/core/src/loop/worktree-guard.mjs", target: ".claude/hooks/_worktree-guard.mjs", rewrites: [] },
+  ".claude/hooks/_worktree-guard.mjs": { source: "packages/core/src/loop/worktree-guard.mjs", rewrites: [] },
   // Fixer grant loader binds each plan to its workOrderDigest (ADR 0106).
-  { source: "packages/core/src/loop/work-order-digest.mjs", target: ".claude/hooks/_work-order-digest.mjs", rewrites: [] },
+  ".claude/hooks/_work-order-digest.mjs": { source: "packages/core/src/loop/work-order-digest.mjs", rewrites: [] },
   // One retirement predicate for the pull and the fixer hooks (ADR 0107).
-  { source: "packages/core/src/loop/gate-round-retirement.mjs", target: ".claude/hooks/_gate-round-retirement.mjs", rewrites: [] },
+  ".claude/hooks/_gate-round-retirement.mjs": { source: "packages/core/src/loop/gate-round-retirement.mjs", rewrites: [] },
   // Ask-dialog merge approval record and its path guard (ADR 0315).
-  {
+  ".claude/hooks/_ask-merge-approval.mjs": {
     source: "packages/core/src/github/ask-merge-approval.mjs",
-    target: ".claude/hooks/_ask-merge-approval.mjs",
     rewrites: [
       ['"./ask-question-texts.mjs"', '"./_ask-question-texts.mjs"'],
       ['"./merge-owner-grant.mjs"', '"./_merge-owner-grant.mjs"'],
     ],
   },
-  { source: "packages/core/src/github/ask-question-texts.mjs", target: ".claude/hooks/_ask-question-texts.mjs", rewrites: [] },
-  {
+  ".claude/hooks/_ask-question-texts.mjs": { source: "packages/core/src/github/ask-question-texts.mjs", rewrites: [] },
+  ".claude/hooks/_merge-owner-grant.mjs": {
     source: "packages/core/src/github/merge-owner-grant.mjs",
-    target: ".claude/hooks/_merge-owner-grant.mjs",
     rewrites: [
       ['"../loop/bash-command-classify.mjs"', '"./_bash-command-classify.mjs"'],
       ['"./ask-merge-approval.mjs"', '"./_ask-merge-approval.mjs"'],
     ],
   },
-];
+};
 
 /** Generated hook-mirror paths; the size budget counts their `packages/core` sources instead. */
-export const HOOK_BUNDLE_TARGETS = Object.freeze(HOOK_BUNDLE.map(({ target }) => target));
+export const HOOK_BUNDLE_TARGETS = Object.freeze(Object.keys(HOOK_BUNDLE));
 
 /** Marker that identifies a generated hook-bundle module (a JS comment, distinct from the
  * markdown `<!-- GENERATED -->` banner used by generated skills/agents/docs). Used both to
@@ -177,9 +177,9 @@ export const HOOK_BUNDLE_TARGETS = Object.freeze(HOOK_BUNDLE.map(({ target }) =>
 const HOOK_BUNDLE_BANNER_PREFIX = "// GENERATED from ";
 
 /** Collect the vendored self-contained hook bundle modules. */
-function collectHookBundle(repoRoot) {
-  const out = [];
-  for (const { source, target, rewrites } of HOOK_BUNDLE) {
+function collectHookBundle(repoRoot: string) {
+  const out: Asset[] = [];
+  for (const [target, { source, rewrites }] of Object.entries(HOOK_BUNDLE)) {
     const abs = path.join(repoRoot, source);
     if (!fs.existsSync(abs)) continue; // no-op when core sources are absent (e.g. consumer tree)
     let body = fs.readFileSync(abs, "utf8");
@@ -196,8 +196,8 @@ function collectHookBundle(repoRoot) {
  * prose out of the Claude copies via `<!-- pi-only -->` markers (a no-op for marker-free docs,
  * so the existing verbatim bundle is unchanged).
  */
-function collectBundle(repoRoot, srcRel, targetRel) {
-  const out = [];
+function collectBundle(repoRoot: string, srcRel: string, targetRel: string) {
+  const out: Asset[] = [];
   const absDir = path.join(repoRoot, srcRel);
   if (!fs.existsSync(absDir)) return out;
   for (const entry of fs.readdirSync(absDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
@@ -214,7 +214,7 @@ function collectBundle(repoRoot, srcRel, targetRel) {
 }
 
 /** Write the generated assets to disk. Returns the list of written targets. */
-export function writeAssets(assets, { repoRoot = process.cwd() } = {}) {
+export function writeAssets(assets: readonly Asset[], { repoRoot = process.cwd() } = {}) {
   for (const { target, content } of assets) {
     const abs = path.join(repoRoot, target);
     fs.mkdirSync(path.dirname(abs), { recursive: true });
@@ -224,8 +224,8 @@ export function writeAssets(assets, { repoRoot = process.cwd() } = {}) {
 }
 
 /** Recursively list committed files under a `.claude/` subtree (repo-relative, sorted). */
-function listFilesRecursive(repoRoot, rel) {
-  const out = [];
+function listFilesRecursive(repoRoot: string, rel: string) {
+  const out: string[] = [];
   const abs = path.join(repoRoot, rel);
   if (!fs.existsSync(abs)) return out;
   for (const entry of fs.readdirSync(abs, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
@@ -240,7 +240,7 @@ function listFilesRecursive(repoRoot, rel) {
  * Recurses the whole `.claude/agents` + `.claude/skills` trees so stale orphans — including
  * bundled docs/templates whose source was removed — are detected, not just SKILL.md files.
  */
-function listExistingAssetFiles(repoRoot) {
+function listExistingAssetFiles(repoRoot: string) {
   const files = [
     ...listFilesRecursive(repoRoot, ".claude/agents"),
     ...listFilesRecursive(repoRoot, ".claude/commands"),
@@ -266,8 +266,8 @@ function listExistingAssetFiles(repoRoot) {
  * missing/out-of-date generated files AND orphaned committed files no longer produced by a
  * source (e.g. after a source agent/skill is renamed or removed).
  */
-export function checkAssets(assets, { repoRoot = process.cwd() } = {}) {
-  const drifted = [];
+export function checkAssets(assets: readonly Asset[], { repoRoot = process.cwd() } = {}) {
+  const drifted: { target: string; reason: string }[] = [];
   const expected = new Set(assets.map((a) => a.target));
   for (const { target, content } of assets) {
     const abs = path.join(repoRoot, target);
@@ -284,61 +284,70 @@ export function checkAssets(assets, { repoRoot = process.cwd() } = {}) {
   return drifted;
 }
 
-const USAGE = "Usage: node scripts/claude/generate-claude-assets.mjs [--check] [--repo-root <path>] [--help]\n";
+const USAGE = "Usage: node scripts/claude/generate-claude-assets.mjs [--check] [--repo-root <path>] [--help]";
 
-function main(argv) {
-  let values;
-  try {
-    ({ values } = parseArgs({
-      args: argv,
-      strict: true,
-      options: { check: { type: "boolean" }, "repo-root": { type: "string" }, help: { type: "boolean", short: "h" } },
-    }));
-  } catch (error) {
-    const missingValue = error?.code === "ERR_PARSE_ARGS_INVALID_OPTION_VALUE" && /repo-root/.test(error.message);
-    const message = missingValue ? "--repo-root requires a path value" : error.message;
-    process.stderr.write(JSON.stringify({ ok: false, error: message }) + "\n" + USAGE);
-    process.exit(1);
-  }
-  if (values.help) {
-    process.stdout.write(USAGE);
-    return;
-  }
-  const check = values.check === true;
+const OPTIONS: Record<string, OptionSpec> = {
+  help: COMMAND_OPTIONS.help,
+  check: { type: "boolean", inline: "refuse" },
+  "repo-root": { type: "string" },
+};
+
+interface Args extends OutputOptions {
+  check?: boolean;
+  repoRoot?: string;
+}
+
+interface Report {
+  ok: boolean;
+  written?: string[];
+  checked?: number;
+  error?: string;
+  drifted?: ReturnType<typeof checkAssets>;
+}
+
+function operate({ check, repoRoot: value }: Args): Report {
   let repoRoot = process.cwd();
-  if (values["repo-root"] !== undefined) {
-    const value = values["repo-root"];
-    if (value.length === 0) {
-      process.stderr.write(JSON.stringify({ ok: false, error: "--repo-root requires a path value" }) + "\n");
-      process.exit(1);
-    }
+  if (value !== undefined) {
     repoRoot = value;
     const mismatch = toolchainRootMismatch(path.resolve(value), "scripts/claude/generate-claude-assets.mjs");
-    if (mismatch) {
-      process.stderr.write(JSON.stringify({ ok: false, error: mismatch }) + "\n");
-      process.exit(1);
-    }
+    if (mismatch) throw new Error(mismatch);
   }
 
   const assets = collectGeneratedAssets({ repoRoot });
+  if (!check) return { ok: true, written: writeAssets(assets, { repoRoot }) };
 
-  if (check) {
-    const drifted = checkAssets(assets, { repoRoot });
-    if (drifted.length > 0) {
-      process.stderr.write(
-        JSON.stringify({ ok: false, error: "generated .claude assets are out of date", drifted }, null, 2) + "\n",
-      );
-      process.stderr.write("Run `node scripts/claude/generate-claude-assets.mts` and commit the result.\n");
-      process.exit(1);
-    }
-    process.stdout.write(JSON.stringify({ ok: true, checked: assets.length }) + "\n");
-    return;
-  }
-
-  const written = writeAssets(assets, { repoRoot });
-  process.stdout.write(JSON.stringify({ ok: true, written }, null, 2) + "\n");
+  const drifted = checkAssets(assets, { repoRoot });
+  if (drifted.length > 0) return { ok: false, error: "generated .claude assets are out of date", drifted };
+  return { ok: true, checked: assets.length };
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  main(process.argv.slice(2));
+function argumentError(error: unknown) {
+  // The parser throws only Error.
+  const line = (error as Error).message === "Missing value for --repo-root"
+    ? JSON.stringify({ ok: false, error: "--repo-root requires a path value" })
+    : formatCliError(error);
+  return `${line}\n${USAGE}`;
 }
+
+const SHELL: CommandShell<Args, Report> = {
+  usage: `${USAGE}\n`,
+  parse: (argv) => parseCommandArgs<Args>(argv, OPTIONS, null),
+  operate,
+  // The write and drift reports are indented; a passing check is one line.
+  render: (result) => {
+    if (result.written) return `${JSON.stringify(result, null, 2)}\n`;
+    return result.ok ? undefined : `${JSON.stringify(result, null, 2)}\nRun \`node scripts/claude/generate-claude-assets.mts\` and commit the result.\n`;
+  },
+  outputToStderr: (result) => !result.ok,
+  exitCode: ({ ok }, _options, code) => (ok ? code : 1),
+  formatArgumentError: argumentError,
+  formatError: formatCliError,
+};
+
+async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
+}
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

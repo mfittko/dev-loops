@@ -74,7 +74,7 @@ export function generateConfigJsonSchema(): Record<string, unknown> {
   const generated = z.toJSONSchema(FileConfigSchema, {
     target: "draft-2020-12",
     io: "input",
-    // cast: zod reads "defs" as "inline"; issue #4757 holds this defect.
+    // Cast: zod does not know "defs" and writes the shared parts inline, as for "inline".
     reused: "defs" as "inline",
   });
   stripSafeIntegerBounds(generated);

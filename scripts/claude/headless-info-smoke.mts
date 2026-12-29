@@ -18,107 +18,86 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
 
-function parseCliArgs(argv) {
-  const opts = { loopInfo: false };
-  const requireValue = (name, token) => {
-    const v = token.value;
-    if (typeof v !== "string" || v.length === 0 || v.startsWith("--")) {
-      throw new Error(`${name} requires a value`);
-    }
-    return v;
-  };
+import { parseCliTokens } from "../_cli-primitives.mts";
+import { isDirectCliRun } from "../lib/direct-run.mts";
+import { formatCliError } from "../lib/format-cli-error.mts";
+import { runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import { REPORT_SHELL, type Report } from "../lib/report-shell.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      "loop-info": { type: "boolean" },
-      issue: { type: "string" },
-      pr: { type: "string" },
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
+const OPTIONS: Record<string, OptionSpec> = {
+  "loop-info": { type: "boolean", inline: "refuse" },
+  issue: { type: "string" },
+  pr: { type: "string" },
+};
 
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw new Error(`unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    switch (token.name) {
-      case "loop-info":
-        if (token.value !== undefined) {
-          throw new Error(`unknown argument: ${token.rawName}=${token.value}`);
-        }
-        opts.loopInfo = true;
-        break;
-      case "issue":
-        opts.issue = requireValue("--issue", token);
-        break;
-      case "pr":
-        opts.pr = requireValue("--pr", token);
-        break;
-      default:
-        throw new Error(`unknown argument: ${token.rawName}`);
-    }
-  }
+interface Args extends OutputOptions {
+  loopInfo: boolean;
+  issue?: string;
+  pr?: string;
+}
 
+function parseCliArgs(argv: string[]): Args {
+  // No `--help`: the command has none and refuses it.
+  const { values } = parseCliTokens(argv, OPTIONS);
+  const opts: Args = { loopInfo: values.has("loop-info"), issue: values.get("issue"), pr: values.get("pr") };
   if (opts.issue != null && opts.pr != null) {
     throw new Error("--issue and --pr are mutually exclusive");
   }
   return opts;
 }
 
-function runCli(cliEntry, repoRoot, args) {
+const failedStep = (error: string, { status, stderr }: { status: number | null; stderr: string }): Report =>
+  ({ code: status ?? 1, text: `${JSON.stringify({ ok: false, error, status, stderr })}\n` });
+
+function runDevLoops(cliEntry: string, repoRoot: string, args: string[]) {
   return spawnSync(process.execPath, [cliEntry, ...args], { cwd: repoRoot, encoding: "utf8" });
 }
 
-function main(argv) {
-  let opts;
-  try {
-    opts = parseCliArgs(argv);
-  } catch (error) {
-    process.stderr.write(JSON.stringify({ ok: false, error: error.message }) + "\n");
-    return 1;
-  }
+function operate(opts: Args) {
   const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
   const cliEntry = path.join(repoRoot, "cli", "index.mjs");
 
   // Offline, secret-free read-only info path — the CI/Docker smoke.
-  const statusRes = runCli(cliEntry, repoRoot, ["status"]);
-  if (statusRes.status !== 0) {
-    process.stderr.write(
-      JSON.stringify({ ok: false, error: "headless `dev-loops status` smoke failed", status: statusRes.status, stderr: statusRes.stderr }) + "\n",
-    );
-    return statusRes.status ?? 1;
-  }
-  process.stdout.write(statusRes.stdout);
+  const statusRes = runDevLoops(cliEntry, repoRoot, ["status"]);
+  if (statusRes.status !== 0) return failedStep("headless `dev-loops status` smoke failed", statusRes);
+  let text = statusRes.stdout;
 
   // Opt-in GitHub-backed info path (needs read access; not run by the hermetic CI smoke).
   if (opts.loopInfo) {
     if (opts.issue == null && opts.pr == null) {
-      process.stderr.write(
-        JSON.stringify({ ok: false, error: "--loop-info requires an explicit --issue <n> or --pr <n> target" }) + "\n",
-      );
-      return 1;
+      throw new Error("--loop-info requires an explicit --issue <n> or --pr <n> target");
     }
     const target = opts.pr ? ["--pr", String(opts.pr)] : ["--issue", String(opts.issue)];
-    const infoRes = runCli(cliEntry, repoRoot, ["loop", "info", ...target]);
-    if (infoRes.status !== 0) {
-      process.stderr.write(
-        JSON.stringify({ ok: false, error: "headless `dev-loops loop info` smoke failed (needs GitHub read access)", status: infoRes.status, stderr: infoRes.stderr }) + "\n",
-      );
-      return infoRes.status ?? 1;
-    }
-    process.stdout.write(infoRes.stdout);
+    const infoRes = runDevLoops(cliEntry, repoRoot, ["loop", "info", ...target]);
+    if (infoRes.status !== 0) return failedStep("headless `dev-loops loop info` smoke failed (needs GitHub read access)", infoRes);
+    text += infoRes.stdout;
   }
 
-  process.stdout.write(JSON.stringify({ ok: true, smoke: "headless-info", loopInfo: opts.loopInfo }) + "\n");
-  return 0;
+  return { code: 0, text: `${text}${JSON.stringify({ ok: true, smoke: "headless-info", loopInfo: opts.loopInfo })}\n` };
 }
 
-process.exit(main(process.argv.slice(2)));
+function argumentError(error: unknown) {
+  // The parser throws only Error.
+  const flag = /^Missing value for (--\S+)$/.exec((error as Error).message)?.[1];
+  return flag ? JSON.stringify({ ok: false, error: `${flag} requires a value` }) : formatCliError(error);
+}
+
+const SHELL: CommandShell<Args, Report> = {
+  ...REPORT_SHELL,
+  usage: "",
+  parse: parseCliArgs,
+  operate,
+  outputToStderr: ({ code }) => code !== 0,
+  formatArgumentError: argumentError,
+  formatError: formatCliError,
+};
+
+async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
+}
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

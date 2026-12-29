@@ -115,7 +115,8 @@ export async function writeTesterBriefs({ repoRoot, flow, goals, personas: limit
   }
   const { config } = await loadDevLoopConfigStrict({ repoRoot: root });
   const shipped = await loadDevLoopConfigStrict({ repoRoot: root, devloopsOverride: { raw: null }, defaultsOverride: { raw: null } });
-  const selected = selectStudyPersonas(config.refinement?.personas ?? [], shipped.config.refinement.personas, limit);
+  // `!`: the shipped defaults always define refinement.personas; the config type marks both optional.
+  const selected = selectStudyPersonas(config.refinement?.personas ?? [], shipped.config.refinement!.personas!, limit);
   const catalog = resolveUsabilityRuleCatalog(config);
 
   const base = path.join(root, "tmp", "usability");

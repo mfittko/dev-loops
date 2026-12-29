@@ -10,16 +10,27 @@ import { fileURLToPath } from "node:url";
 
 import { SUBCOMMAND_DESCRIPTIONS, SUBCOMMAND_ROUTES } from "../lib/command-routes.mts";
 import { isDirectCliRun } from "../_core-helpers.mts";
-import { JQ_OUTPUT_USAGE } from "../lib/jq-output.mts";
+import { parseCommandArgs } from "../_cli-primitives.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions, type Sink } from "../lib/jq-output.mts";
+import { collectReport, REPORT_SHELL, type Report } from "../lib/report-shell.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { LIBRARY_MODULES, sweepHelp } from "./lint-command-usage.mts";
 
 const USAGE = "Usage: node scripts/docs/generate-command-catalog.mjs [--check]";
 export const CATALOG_PATH = "skills/docs/command-catalog.md";
 const REGENERATE = "Recovery: run `node scripts/docs/generate-command-catalog.mts`, then `node scripts/claude/generate-claude-assets.mts`, and commit the result.";
 
+/** Namespace to subcommand to script path, or to description. */
+type Routes = Readonly<Record<string, Readonly<Record<string, string>>>>;
+
+interface Route {
+  name: string;
+  description?: string;
+}
+
 /** Maps each routed script path to its `dev-loops <ns> <sub>` name and description. */
-function routedNames(routes, descriptions) {
-  const names = new Map();
+function routedNames(routes: Routes, descriptions: Routes) {
+  const names = new Map<string, Route>();
   for (const [ns, subs] of Object.entries(routes)) {
     for (const [sub, script] of Object.entries(subs)) {
       // The first route wins: later alias namespaces (`project` for `queue`) repeat its scripts.
@@ -33,11 +44,11 @@ function routedNames(routes, descriptions) {
  * Returns the first help line; for a bare `Usage:` it joins the indented synopsis lines that follow with ` | `.
  * It drops the `dev-loops ` or launcher prefix of a `<ns> <sub>` form: source docs name no bare `dev-loops <ns>` call.
  */
-function synopsis(stdout) {
-  const [first, ...rest] = stdout.split("\n");
+function synopsis(stdout: string) {
+  const [first = "", ...rest] = stdout.split("\n");
   let text = first;
   if (first.trim() === "Usage:") {
-    const forms = [];
+    const forms: string[] = [];
     for (const line of rest) {
       if (!/^\s+\S/.test(line)) break;
       forms.push(line.trim());
@@ -48,13 +59,13 @@ function synopsis(stdout) {
 }
 
 /** Wraps text in a code span with a fence longer than its longest backtick run, so `<placeholder>` text survives GitHub rendering. */
-function codeSpan(text) {
+function codeSpan(text: string) {
   const fence = "`".repeat(Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length)) + 1);
   return `${fence} ${text} ${fence}`;
 }
 
 /** Renders the catalog from help-sweep results already sorted by path. */
-function render(results, routed, libraries) {
+function render(results: { rel: string; stdout: string }[], routed: Map<string, Route>, libraries: readonly string[]) {
   const entries = results.map(({ rel, stdout }) => {
     // A command keeps its `.mjs` name; the swept file may be the `.mts` source.
     const command = rel.replace(/\.mts$/, ".mjs");
@@ -93,8 +104,8 @@ function render(results, routed, libraries) {
 }
 
 /** Splits a catalog into `{ path: list item line }` by its `- \`path\`` items. */
-function entriesOf(text) {
-  const map = new Map();
+function entriesOf(text: string) {
+  const map = new Map<string, string>();
   for (const line of text.split("\n")) {
     const rel = line.match(/^- `([^`]+)`/)?.[1];
     if (rel) map.set(rel, line);
@@ -102,11 +113,9 @@ function entriesOf(text) {
   return map;
 }
 
-/**
- * @param {{ root: string, out: { write(text: string): void }, check?: boolean, libraries?: readonly string[], timeoutMs?: number, routes?: object, descriptions?: object }} options
- * @returns {number} the exit code
- */
-export function run({ root, out, check = false, routes = SUBCOMMAND_ROUTES, descriptions = SUBCOMMAND_DESCRIPTIONS, libraries = LIBRARY_MODULES, ...sweepOptions }) {
+/** Writes or checks the catalog and returns the exit code. */
+export function run({ root, out, check = false, routes = SUBCOMMAND_ROUTES, descriptions = SUBCOMMAND_DESCRIPTIONS, libraries = LIBRARY_MODULES, ...sweepOptions }:
+{ root: string; out: Sink; check?: boolean; routes?: Routes; descriptions?: Routes; libraries?: readonly string[]; timeoutMs?: number }) {
   const { lines, results } = sweepHelp({ root, libraries, ...sweepOptions });
   if (lines.length) {
     out.write(`Command catalog not generated, the --help sweep failed:\n${lines.join("\n")}\n`);
@@ -130,14 +139,24 @@ export function run({ root, out, check = false, routes = SUBCOMMAND_ROUTES, desc
   return 1;
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  const args = process.argv.slice(2);
-  if (args.includes("--help")) {
-    process.stdout.write(`${USAGE}\n`);
-  } else if (args.some((a) => a !== "--check")) {
-    process.stderr.write(`${USAGE}\n`);
-    process.exitCode = 2;
-  } else {
-    process.exitCode = run({ root: fileURLToPath(new URL("../../", import.meta.url)), out: process.stdout, check: args.includes("--check") });
-  }
+interface Args extends OutputOptions {
+  check?: boolean;
 }
+
+const OPTIONS: Record<string, OptionSpec> = { help: COMMAND_OPTIONS.help, check: { type: "boolean", inline: "refuse" } };
+
+const SHELL: CommandShell<Args, Report> = {
+  ...REPORT_SHELL,
+  usage: `${USAGE}\n`,
+  parse: (argv) => parseCommandArgs<Args>(argv, OPTIONS, null),
+  operate: ({ check }) => collectReport((out) => run({ root: fileURLToPath(new URL("../../", import.meta.url)), out, check })),
+  argumentExit: 2,
+};
+
+async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
+}
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

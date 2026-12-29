@@ -71,6 +71,8 @@ export interface CommandShell<O extends OutputOptions, R, S extends object = obj
   parse: (argv: string[]) => O;
   operate: (options: O, context: CommandContext & S) => R | Promise<R>;
   argumentExit?: number;
+  formatArgumentError?: (error: unknown) => string;
+  outputToStderr?: (result: R) => boolean;
   loadTrust?: (options: O, context: CommandContext & S) => unknown;
   formatError?: (error: unknown) => string;
   errorExit?: (error: unknown) => number;
@@ -400,6 +402,9 @@ export function formatCodedError(error: unknown) {
 //   parse          argv -> options; a throw is an argument error, printed by formatCliError
 //   operate        (options, { env, ghCommand, run, trust?, ...seams }) -> result
 //   argumentExit   exit code of an argument error (default 1)
+//   formatArgumentError  the line of an argument error, for a command with a plain-text form
+//   outputToStderr (result) -> true writes the emitted result, or the rendered
+//                  text, to stderr
 //   loadTrust      (options, context) -> the trust settings, passed on as context.trust
 //   formatError    the line of a failed operation (default: { ok: false, error }, without
 //                  the usage hint, so a caller does not read it as an argument error)
@@ -413,7 +418,7 @@ export function formatCodedError(error: unknown) {
 // `run` is threaded through when injected (tests) and otherwise left undefined, so
 // each operation's own `runChild` default applies.
 export async function runCommandCli<O extends OutputOptions, R, S extends object = object>(
-  { usage, parse, operate, argumentExit = 1, loadTrust, formatError, errorExit, render, jqRootKey, strictPaths = true, exitCode }: CommandShell<O, R, S>,
+  { usage, parse, operate, argumentExit = 1, formatArgumentError = formatCliError, outputToStderr, loadTrust, formatError, errorExit, render, jqRootKey, strictPaths = true, exitCode }: CommandShell<O, R, S>,
   argv: string[],
   io?: CommandIo & S,
 ): Promise<number> {
@@ -422,7 +427,7 @@ export async function runCommandCli<O extends OutputOptions, R, S extends object
   try {
     options = parse(argv);
   } catch (error) {
-    stderr.write(`${formatCliError(error)}\n`);
+    stderr.write(`${formatArgumentError(error)}\n`);
     return argumentExit;
   }
   if (options.help) {
@@ -443,11 +448,11 @@ export async function runCommandCli<O extends OutputOptions, R, S extends object
   }
   const text = render?.(result, options);
   if (text !== undefined) {
-    stdout.write(text);
+    (outputToStderr?.(result) ? stderr : stdout).write(text);
     return exitCode ? exitCode(result, options, 0) : 0;
   }
   const inner = jqRootKey === undefined || !isObject(result) ? undefined : result[jqRootKey];
   const jqRoot = isObject(inner) && !Array.isArray(inner) ? { ...inner, ...(result as object) } : undefined;
-  const code = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, jqRoot, strictPaths, stdout, stderr });
+  const code = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, jqRoot, strictPaths, stdout: outputToStderr?.(result) ? stderr : stdout, stderr });
   return exitCode ? exitCode(result, options, code) : code;
 }

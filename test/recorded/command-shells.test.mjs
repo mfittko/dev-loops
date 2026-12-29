@@ -34,14 +34,51 @@ test("the record holds the help and wrong-option call of each command, the help 
   assert.doesNotMatch(text, LOCAL_PATH);
 });
 
-// The one allowed difference of a converted command: the text for an unknown option.
-function converted({ code, stdout, stderr }) {
+const HELP = "run the script with --help to list the accepted flags";
+const NO_HELP = "use only the flags the script documents";
+const unknown = (flag, next = HELP, extra = {}) =>
+  `${JSON.stringify({ ok: false, error: `Unknown argument: ${flag}`, recovery: `Rerun without ${flag} and any value given with it; ${next}.`, ...extra })}\n`;
+const missing = (flag) => `Missing value for ${flag}\n<help>\n`;
+
+// The listed differences of the recorded stderr, next to the `Unknown flag` text: the shared parser and the one
+// unknown-option text.
+const HEADLESS_HINT = "Usage: node scripts/claude/headless-dev-loop.mjs [--issue <n> | --pr <n>] [--prompt <text>] [--claude-bin <path>] [--dry-run]";
+const DIFFERENCES = {
+  "scripts/claude/headless-dev-loop.mjs --help": unknown("--help", NO_HELP, { hint: HEADLESS_HINT }),
+  "scripts/claude/headless-dev-loop.mjs --no-such-option": unknown("--no-such-option", NO_HELP, { hint: HEADLESS_HINT }),
+  "scripts/docs/generate-command-catalog.mjs --no-such-option": unknown("--no-such-option"),
+  "scripts/claude/generate-claude-assets.mjs --no-such-option": `${unknown("--no-such-option")}<help>\n`,
+  "scripts/claude/headless-info-smoke.mjs --help": unknown("--help", NO_HELP),
+  "scripts/claude/headless-info-smoke.mjs --no-such-option": unknown("--no-such-option", NO_HELP),
+  "scripts/efficiency/audit.mjs --no-such-option": "Unknown argument: --no-such-option\n<help>\n",
+  "scripts/efficiency/audit.mjs --silent=false": "Unknown argument: --silent=false\n<help>\n",
+  "scripts/efficiency/audit.mjs --root": missing("--root"),
+  "scripts/efficiency/audit.mjs --from": missing("--from"),
+  "scripts/efficiency/audit.mjs --to": missing("--to"),
+  "scripts/efficiency/audit.mjs --jq": missing("--jq"),
+  "scripts/efficiency/audit.mjs --fields": missing("--fields"),
+  "scripts/efficiency/lane-tokens.mjs --no-such-option": "Unknown argument: --no-such-option\n<help>\n",
+  "scripts/efficiency/lane-tokens.mjs --start=false": "Unknown argument: --start=false\n<help>\n",
+  "scripts/efficiency/lane-tokens.mjs --pr": missing("--pr"),
+  "scripts/security/scan-staged-diff.mjs --no-such-option": unknown("--no-such-option", HELP, { hint: "run with --help for usage" }),
+};
+
+// The exit codes that differ from the record: the validators ignored a wrong option and now refuse it.
+const CODES = {
+  "scripts/docs/validate-changelog-completeness.mjs --no-such-option": 1,
+  "scripts/docs/validate-decision-records.mjs --no-such-option": 1,
+  "scripts/docs/validate-rule-ownership.mjs --no-such-option": 1,
+};
+
+// `<help>` in the record stands for the help text of the command.
+function converted({ code, stdout, stderr }, difference, help) {
   return {
     code,
     stdout,
     // A recorded "Unknown argument" that already names its recovery stays as it is.
-    stderr: stderr.replace(/"error":"Unknown (?:flag|argument): ((?:[^"\\]|\\.)*)"(?!,"recovery")/u, (_match, flag) =>
-      `"error":"Unknown argument: ${flag}","recovery":"Rerun without ${flag} and any value given with it; run the script with --help to list the accepted flags."`),
+    stderr: (difference ?? stderr.replace(/"error":"Unknown (?:flag|argument): ((?:[^"\\]|\\.)*)"(?!,"recovery")/u, (_match, flag) =>
+      `"error":"Unknown argument: ${flag}","recovery":"Rerun without ${flag} and any value given with it; ${HELP}."`))
+      .replaceAll("<help>", () => help),
   };
 }
 
@@ -67,7 +104,13 @@ test("each converted command gives the recorded exit code and output in the proc
         const sink = (stream) => ({ write: (chunk) => { output[stream] += chunk; } });
         process.exitCode = 0;
         await runCli(args ? args.split(" ") : [], { cwd, env, stdout: sink("stdout"), stderr: sink("stderr") });
-        assert.deepEqual({ code: process.exitCode, ...output }, converted(recorded), `${name} ${args}`);
+        // A command of CODE_ONLY has a recorded exit code and no recorded output.
+        if (Object.hasOwn(CODE_ONLY, name)) {
+          assert.equal(process.exitCode, CODES[`${name} ${args}`] ?? recorded.code, `${name} ${args}`);
+          continue;
+        }
+        const help = commands[name]["--help"].stdout.trimEnd();
+        assert.deepEqual({ code: process.exitCode, ...output }, converted(recorded, DIFFERENCES[`${name} ${args}`], help), `${name} ${args}`);
       }
     }
   } finally {

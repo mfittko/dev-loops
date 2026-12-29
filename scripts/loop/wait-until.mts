@@ -100,7 +100,8 @@ export async function main(argv = process.argv.slice(2), { wait = waitUntil } = 
   try {
     const options = parseWaitUntilArgs(argv);
     if (options.help) { process.stdout.write(`${USAGE}\n`); return; }
-    const { timeoutMs, remainingMs } = capWait(options.timeoutMs);
+    // `!`: parseWaitUntilArgs throws without exactly one `--timeout`, so the value is set here.
+    const { timeoutMs, remainingMs } = capWait(options.timeoutMs!);
     result = await wait({ probe: options.probe, timeoutMs });
     if (result.outcome === "timeout" && remainingMs > 0) {
       // The re-issue keeps the probe after `--`, so the remaining --timeout goes ahead of it.

@@ -36,7 +36,7 @@ export const FULL_HEAD_SHA_ERROR =
  * avoids hand-rolled copies drifting on case-normalization / error handling.
  * Returns the lowercased full oid.
  */
-export async function fetchPrHeadRefOid({ repo, pr }: { repo: string; pr: string | number }, { env = process.env, ghCommand = "gh", runChild }: { env?: NodeJS.ProcessEnv; ghCommand?: string; runChild?: (command: string, args: string[], env: NodeJS.ProcessEnv) => Promise<{ code: number; stdout: string; stderr: string }> }): Promise<string> {
+export async function fetchPrHeadRefOid({ repo, pr }: { repo: string; pr: string | number }, { env = process.env, ghCommand = "gh", runChild }: { env?: NodeJS.ProcessEnv; ghCommand?: string; runChild?: (command: string, args: string[], env: NodeJS.ProcessEnv) => Promise<{ code: number | null; stdout: string; stderr: string }> }): Promise<string> {
   if (typeof runChild !== "function") {
     throw new Error("fetchPrHeadRefOid requires a runChild dispatch");
   }
