@@ -34,8 +34,7 @@ import { fixerEmitCarryAccepts } from "../github/_carried-verdict.mts";
 import { assertTmpRootOutsideLinkedWorktree, gitEnvNoDirOverrides, listWorktreeEntries, resolveGateArtifactTmpRoot, resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { authenticateOriginalPlan, beginFixerEmission } from "../github/_fixer-emission-evidence.mts";
 import { flattenPaginatedSlurp } from "../github/post-gate-findings.mts";
-import { ghJson as runGhJson } from "@dev-loops/core/github/gh";
-import { listRestPrReviews, normalizePrReviewsPayload, prReviewsApiArgs, resolveTrustedEvidencePredicate } from "../github/_gate-finding-surface.mts";
+import { listRestPrReviews, normalizePrReviewsPayload, resolveTrustedEvidencePredicate } from "../github/_gate-finding-surface.mts";
 import { summarizeGateReviewCommentMarkers } from "@dev-loops/core/github/copilot-helpers";
 import { isSanctionedCopilotReviewerLogin, isTrustedAssociation, isTrustedRestComment } from "@dev-loops/core/github/comment-trust";
 import { shellQuote } from "../_cli-primitives.mts";
@@ -124,7 +123,7 @@ async function defaultFetchPr({ repo, pr }: Json): Promise<Json> {
 // The posted verdict markers at `headSha`, keyed by gate: submitted reviews only (GATE-EXEC-POST-BEFORE-FIX); the head filter is summarizeGateReviewCommentMarkers's own.
 export async function defaultFetchVerdictMarkers({ repo, pr, headSha, runtime, readReviews }: Json) {
   // `readReviews` is the emitter's once-per-run reviews read (issue 3460 AC3); flattening an already flat list is a no-op.
-  const raw = flattenPaginatedSlurp(readReviews ? await readReviews() : await runGhJson(prReviewsApiArgs(repo, pr), runtime));
+  const raw = flattenPaginatedSlurp(readReviews ? await readReviews() : await listRestPrReviews({ repo, pr }, runtime));
   // A forged marker from an untrusted account must not block the fixer (GATE-REVIEW-COMMENT-TRUST); the trust inputs live on the raw review, not the normalized one.
   const isTrusted = await resolveTrustedEvidencePredicate(raw, runtime);
   return summarizeGateReviewCommentMarkers(normalizePrReviewsPayload(raw.filter(isTrusted)), { headSha });

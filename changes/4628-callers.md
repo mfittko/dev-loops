@@ -8,5 +8,5 @@
 - `reconcile-gate-evidence-status`, the CI check of `reconcile-draft-gate`, the head-declared keys fetch and the post-merge actions no longer start `gh` for API calls (#4628)
 - A re-run with a lost answer in `reconcile-gate-evidence-status` names the run to read before a retry (#4628)
 - The post-merge actions read the changed files from the file list of the pull request, so `onlyIfChanged` also applies above 300 files. The repository comes from `GH_REPO`, else from the origin remote (#4628)
-- The gate detector, the fixer work order and the fixer disposition verifier no longer start `gh` for API calls (#4628)
+- The gate detector, the fixer work order and the fixer disposition verifier read the pull request through gh-wire (#4628)
 - The gate detector reads the pull request facts in one query and lists every changed file (#4628)
