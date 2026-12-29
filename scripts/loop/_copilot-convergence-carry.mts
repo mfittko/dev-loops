@@ -33,35 +33,45 @@ import {
 } from "../github/_copilot-body-disposition.mts";
 import { fetchGateEvidenceComments } from "../github/_gate-finding-surface.mts";
 import { readSuppressionMarker } from "./_post-convergence-review-suppression.mts";
+import type { GhRuntime } from "./_copilot-review-request-status.mts";
 
 // The compare API caps `files` at 300 entries per page; a returned list AT
 // that cap may be truncated, so a >=300-file delta is never "provably
 // pure-doc" from one page.
 export const COMPARE_FILES_PAGE_CAP = 300;
 
-// The changed-file PATHS between two heads, via a single gh compare call.
-// Returns null on ANY uncertainty so the caller re-opens the round: a thrown
-// call, a non-zero exit, unparseable JSON, a non-linear advance
-// (status !== "ahead"), any rename/copy entry (a destination-path
-// classification could misread a code file moved to a doc path as pure-doc),
-// a possibly-truncated 300-file page, a missing files array, or any entry
-// without a filename (an unnamed entry cannot be classified).
-export async function fetchDeltaChangedFiles({ repo, base, head }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
+// The one compare read, for the carry and for the significant change. A failed call, a non-zero exit
+// and output that is no JSON give `payload: null`; a thrown call is also returned in `thrown`.
+export async function readCompare(
+  { repo, base, head }: { repo: string; base: string; head: string },
+  { env = process.env, ghCommand = "gh", runChild = defaultRunChild }: GhRuntime = {},
+): Promise<{ path: string; payload: ComparePayload | null; thrown?: unknown }> {
+  const path = `repos/${repo}/compare/${base}...${head}`;
   let result;
   try {
-    result = await runChild(ghCommand, ["api", `repos/${repo}/compare/${base}...${head}`], env);
-  } catch {
-    return null;
+    result = await runChild(ghCommand, ["api", path], env);
+  } catch (thrown) {
+    return { path, payload: null, thrown };
   }
-  if (result?.code !== 0) {
-    return null;
-  }
-  let payload;
+  if (result?.code !== 0) return { path, payload: null };
   try {
-    payload = JSON.parse(result.stdout);
+    return { path, payload: JSON.parse(result.stdout) };
   } catch {
-    return null;
+    return { path, payload: null };
   }
+}
+
+export interface ComparePayload {
+  status?: string;
+  files?: Array<{ filename?: string; status?: string; changes?: number; additions?: number; deletions?: number; patch?: string }>;
+}
+
+// The carry decision on a compare answer: the changed-file paths, or null on ANY uncertainty so the
+// caller re-opens the round: no payload, a non-linear advance (status !== "ahead"), any rename/copy
+// entry (a destination-path classification could misread a code file moved to a doc path as pure-doc),
+// a possibly-truncated 300-file page, a missing files array, or any entry without a filename (an
+// unnamed entry cannot be classified).
+export function decideDeltaFiles(payload: ComparePayload | null): string[] | null {
   if (payload?.status !== "ahead") {
     return null;
   }
@@ -69,7 +79,7 @@ export async function fetchDeltaChangedFiles({ repo, base, head }, { env = proce
   if (!Array.isArray(files) || files.length >= COMPARE_FILES_PAGE_CAP) {
     return null;
   }
-  const changed = [];
+  const changed: string[] = [];
   for (const file of files) {
     if (file?.status === "renamed" || file?.status === "copied") {
       return null;
@@ -80,6 +90,10 @@ export async function fetchDeltaChangedFiles({ repo, base, head }, { env = proce
     changed.push(file.filename);
   }
   return changed;
+}
+
+export async function fetchDeltaChangedFiles({ repo, base, head }, runtime = {}) {
+  return decideDeltaFiles((await readCompare({ repo, base, head }, runtime)).payload);
 }
 
 // The PR's base branch name, for the base-relative convergence reduction.
