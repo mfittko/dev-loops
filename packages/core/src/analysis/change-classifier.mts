@@ -128,19 +128,17 @@ interface DynamicAngleResult {
  * declaration; it never drops any angle the catalog map or ALWAYS_INCLUDE
  * would otherwise recommend.
  *
- * @param {object} options
- * @param {string[]} options.configuredAngles — all angles configured for this gate
- * @param {string[]} options.changeCategories — from diff analysis
- * @param {boolean} [options.ambiguous] — from diff analysis
- * @param {string[]} [options.anglePool] — catalog of angles eligible for additive
+ * @param options.configuredAngles — all angles configured for this gate
+ * @param options.changeCategories — from diff analysis
+ * @param [options.ambiguous] — from diff analysis
+ * @param [options.anglePool] — catalog of angles eligible for additive
  *   selection (caller pre-filters this against excludeAngles); when undefined,
  *   additive selection is disabled
- * @param {Record<string, {categories?: string[], kinds?: string[]}>} [options.angleDeclarations]
+ * @param [options.angleDeclarations]
  *   — per-angle category/file-kind bindings for any configured angle the
  *   category map did not already recommend for this diff; a match recommends the angle deterministically
- * @param {string[]} [options.fileKinds] — file kinds present in the diff
+ * @param [options.fileKinds] — file kinds present in the diff
  *   (classifyFile output), used to honor an angle's `kinds` declaration
- * @returns {DynamicAngleResult}
  */
 export function resolveDynamicAngles({
   configuredAngles,

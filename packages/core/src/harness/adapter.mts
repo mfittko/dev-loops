@@ -25,9 +25,6 @@ const REQUIRED_METHODS = ["getCwd", "getEnv", "isInteractive", "isInsidePi", "ge
 
 /**
  * Validate and freeze a harness-adapter implementation.
- *
- * @param {Partial<HarnessAdapter>} impl
- * @returns {HarnessAdapter}
  */
 export function createHarnessAdapter(impl: Partial<HarnessAdapter>): Readonly<HarnessAdapter> {
   if (!impl || typeof impl !== "object") {
@@ -52,9 +49,6 @@ export function createHarnessAdapter(impl: Partial<HarnessAdapter>): Readonly<Ha
 
 /**
  * Type guard for adapter values.
- *
- * @param {*} value
- * @returns {value is HarnessAdapter}
  */
 export function isHarnessAdapter(value: unknown): value is HarnessAdapter {
   if (!value || typeof value !== "object") {

@@ -31,9 +31,6 @@ const BUILTIN_PROVIDERS = Object.freeze({
  * silently falling back to GitHub. `config?.tracker?.plugin` is reserved for
  * a consumer's own module-loading resolver in front of this — not
  * implemented in this pass (non-goal, #1408).
- *
- * @param config
- * @param [deps]
  */
 export function resolveTrackerAdapter(
   config: DevLoopConfig | null | undefined,

@@ -30,9 +30,6 @@ export interface TrackerAdapter {
 
 /**
  * Validate and freeze a tracker-adapter implementation.
- *
- * @param {Partial<TrackerAdapter>} impl
- * @returns {TrackerAdapter}
  */
 export function createTrackerAdapter(impl: Partial<TrackerAdapter>): Readonly<TrackerAdapter> {
   if (!impl || typeof impl !== "object") {

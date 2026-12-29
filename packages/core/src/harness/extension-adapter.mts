@@ -65,9 +65,6 @@ const REQUIRED_METHODS = ["exec", "on", "registerCommand"] as const;
 
 /**
  * Validate and freeze an extension-surface harness-adapter implementation.
- *
- * @param {Partial<ExtensionHarnessAdapter>} impl
- * @returns {ExtensionHarnessAdapter}
  */
 export function createExtensionHarnessAdapter(impl: Partial<ExtensionHarnessAdapter>): Readonly<ExtensionHarnessAdapter> {
   if (!impl || typeof impl !== "object") {

@@ -529,7 +529,6 @@ export const RESERVED_PACKED_FANOUT_GROUP_NAME_RE = /^packed:sha256:[0-9a-f]{64}
  * them degrade silently at dispatch time. Applied via `.superRefine` where
  * `FanoutConfig` is used (zod v4 rejects `.partial()` on a schema that already
  * carries a refinement), not on `FanoutConfig` itself.
- * @param val
  */
 function rejectInvalidFanoutGroupNames(val: any, ctx: z.RefinementCtx) {
   if (!Array.isArray(val.groups)) return;
@@ -1727,7 +1726,7 @@ function unknownKeyGuidance(unknownKeys: string[], repoRoot: string) {
     parts.push(`This dev-loops checkout is ${checkoutVersion}${advice}.`);
   }
   for (const key of unknownKeys) {
-    // The two casts below: `hasOwn` just checked the key.
+    // cast: hasOwn proves that `key` is one of RENAMED_KEYS.
     const renamed = Object.hasOwn(RENAMED_KEYS, key) ? RENAMED_KEYS[key as keyof typeof RENAMED_KEYS] : null;
     if (renamed) parts.push(`${key} was renamed to ${renamed.to} in dev-loops ${renamed.release}; move the value to ${renamed.to}.`);
   }
@@ -2336,8 +2335,6 @@ function resolveExecutionDispatch(loadResult: DispatchLoad, { role, harness }: E
 /**
  * Resolve the autonomy stop-at list (gates that require operator confirmation)
  * from the merged config. Defaults to `["merge"]` when unset.
- * @param {DevLoopConfig} config
- * @returns {string[]}
  */
 export function resolveAutonomyStopAt(config: ConfigInput) {
   const base = (config?.autonomy?.stopAt && Array.isArray(config.autonomy.stopAt))
@@ -2354,8 +2351,6 @@ export function resolveAutonomyStopAt(config: ConfigInput) {
 /**
  * True when `autonomy.humanMergeOnly` forces merge to be a human-only action
  * (the agent never merges; per-run authorization is ignored). Defaults false.
- * @param {DevLoopConfig} config
- * @returns {boolean}
  */
 export function resolveHumanMergeOnly(config: ConfigInput) {
   return config?.autonomy?.humanMergeOnly === true;
@@ -2463,8 +2458,8 @@ export function resolveRefinement(config: ConfigInput) {
  *   is schema-invalid (non-array, empty, or containing an out-of-vocabulary
  *   entry).
  */
-function resolveBlockingSeverities(config: ConfigInput, gate: string): string[] {
-  const rawBlocking = config?.gates?.[gate as GateKey]?.blockCleanOnFindingSeverities; // cast: each caller passes a gate key
+function resolveBlockingSeverities(config: ConfigInput, gate: GateKey): string[] {
+  const rawBlocking = config?.gates?.[gate]?.blockCleanOnFindingSeverities;
   if (rawBlocking === undefined) return ["high"];
   if (!Array.isArray(rawBlocking)) {
     throw new Error(
@@ -3276,14 +3271,10 @@ const SEAM_GATES = new Set(["draft", "preApproval"]);
  * voids the WHOLE match (a typo'd tier angle is caught here, not by silently
  * dropping reviewers at gate time).
  *
- * @param {DevLoopConfig} config
- * @param {"draft"|"preApproval"|"spike"} gate
- * @param {object} facts
- * @param {string[]} [facts.changedFiles] — repo-relative changed file paths for this diff
- * @param {number} [facts.filesChanged] — count of changed files
- * @param {number} [facts.linesChanged] — count of changed lines (added + deleted)
- * @param {boolean} [facts.hasFullLabel] — `gate:full` label present on the PR
- * @returns {{ tier: string|null, angles: string[]|null, reason: string }}
+ * @param [facts.changedFiles] — repo-relative changed file paths for this diff
+ * @param [facts.filesChanged] — count of changed files
+ * @param [facts.linesChanged] — count of changed lines (added + deleted)
+ * @param [facts.hasFullLabel] — `gate:full` label present on the PR
  */
 export function resolveGateTier(config: ConfigInput, gate: string, { changedFiles, filesChanged, linesChanged, hasFullLabel = false }: {
   changedFiles?: string[] | null;
@@ -3723,9 +3714,7 @@ function autoDetectDefaultBranch(options: GitOptions): string {
  * Throws on an explicit probe timeout. Callers own the `origin/` prefix (worktree creation prepends it;
  * gh/PR base passes the bare name through).
  *
- * @param {DevLoopConfig|null|undefined} config
- * @param {{ cwd?: string, env?: NodeJS.ProcessEnv, timeout?: number }} [options]
- * @returns {string} bare branch name
+ * @returns bare branch name
  */
 export function resolveBaseBranch(config: ConfigInput, { cwd = process.cwd(), env, timeout }: GitOptions = {}) {
   const configured = config?.workflow?.baseBranch;
