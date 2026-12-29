@@ -371,6 +371,7 @@ const lingeringRequestEntries = (requestedAt) => [
   { stdout: `{"isDraft":false,"state":"OPEN","number":17,"headRefOid":"newsha","reviews":[${lingeringErrorReview}],"statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS","name":"ci"}]}\n` },
   { stdout: `{"login":"copilot-pull-request-reviewer[bot]","created_at":"${requestedAt}"}\n`, assertArgContains: ["/timeline"] },
   { stdout: '{"requested_reviewers":[]}\n', assertArgContains: ["DELETE"] },
+  { stdout: '{"users":[],"teams":[]}\n' },
   { stdout: '{"requested_reviewers":[{"login":"copilot-pull-request-reviewer[bot]"}]}\n', assertArgContains: ["POST"] },
   { stdout: '{"users":[{"login":"copilot-pull-request-reviewer[bot]"}],"teams":[]}\n' },
   { stdout: `{"headRefOid":"newsha","reviews":[${lingeringErrorReview}]}\n` },
@@ -386,6 +387,24 @@ test("request-copilot-review re-requests when the request lingers after a curren
   const postIndex = calls.findIndex((c) => c.args.includes("POST"));
   assert.ok(deleteIndex >= 0 && postIndex > deleteIndex);
 });
+
+for (const [answer, read, message] of [
+  ["still there", { stdout: '{"users":[{"login":"copilot-pull-request-reviewer[bot]"}],"teams":[]}\n' }, /still there after the withdrawal/],
+  ["not readable", { exitCode: 1, stderr: "rate limited\n" }, /not readable after the withdrawal/],
+]) {
+  test(`request-copilot-review posts no re-request when the withdrawn request is ${answer}, and names the next command`, async () => {
+    const entries = [...lingeringRequestEntries("2026-09-27T20:00:00Z").slice(0, 4), read, read, read, read];
+    await assert.rejects(
+      () => runInProcess(["--repo", "owner/repo", "--pr", "17"], entries, { delayImpl: async () => {} }),
+      (error) => {
+        assert.match(error.message, message);
+        assert.match(error.recovery, /^re-run `request-copilot-review\.mjs --repo owner\/repo --pr 17`/);
+        assert.ok(!error.calls.some((c) => c.args.includes("POST")));
+        return true;
+      },
+    );
+  });
+}
 
 test("request-copilot-review throws before the re-request POST when withdrawing the lingering request fails", async () => {
   const entries = lingeringRequestEntries("2026-09-27T20:00:00Z");

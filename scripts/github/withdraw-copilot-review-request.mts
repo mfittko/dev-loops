@@ -73,17 +73,8 @@ import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToke
 import { loadDevLoopConfigStrict, resolveClassifyRules } from "@dev-loops/core/config";
 import { classifyDeltaSinceLastReview, getLastCopilotReviewHeadSha } from "../loop/_copilot-convergence-carry.mts";
 import { writeSuppressionMarker } from "../loop/_post-convergence-review-suppression.mts";
-import { fetchCopilotRequested } from "../loop/_copilot-review-request-status.mts";
+import { fetchCopilotRequested, withdrawCopilotRequest } from "../loop/_copilot-review-request-status.mts";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
-
-// The requested-reviewers read that verifies a `gh pr edit --remove-reviewer`
-// request landed is eventually consistent, mirroring the identical race that
-// request-copilot-review.mjs guards against on its own request path: an
-// immediate read can still see stale (still-requested) state even though the
-// removal already succeeded. Re-read on this fixed backoff before declaring
-// failure — bounded, not open-ended, so a genuine failure still fails closed
-// after ~30s total instead of hanging indefinitely.
-const VERIFICATION_RETRY_DELAYS_MS = [5000, 10000, 15000];
 
 const USAGE = `Usage: withdraw-copilot-review-request.mjs --repo <owner/name> --pr <number> [--reason <text>]
 
@@ -321,57 +312,9 @@ async function main(args, { env = process.env, runChild = defaultRunChild, check
     };
   }
 
-  // `gh pr edit --remove-reviewer` is the documented inverse of the
-  // `--add-reviewer "@copilot"` the request path uses, so the reviewer identity
-  // is resolved by gh rather than guessed here. A raw requested_reviewers DELETE
-  // needs the literal login, which is the app-style
-  // `copilot-pull-request-reviewer[bot]`, not `Copilot` — getting that wrong
-  // deletes nothing and still exits 0.
-  const result = await runChild(
-    "gh",
-    ["pr", "edit", String(args.pr), "--repo", args.repo, "--remove-reviewer", "@copilot"],
-    env,
-  );
-  if (result.code !== 0) {
-    throw new Error(`gh command failed: ${result.stderr.trim() || `exit code ${result.code}`}`);
-  }
-  // Post-verify, mirroring the request path: an escape hatch whose whole job is
-  // unsticking a deadlock must never report a withdrawal it did not perform.
-  // Only the request flag matters here — re-reading reviews and threads would
-  // be two more API calls to answer a question neither can change.
-  //
-  // Bounded retry against the read-after-write race documented above: only the
-  // verification READ repeats here, never the `gh pr edit --remove-reviewer`
-  // itself. A transient throw from ANY verification read — the initial
-  // post-edit read included — consumes the next scheduled delay and re-probes
-  // instead of aborting immediately; the error only propagates if the FINAL
-  // read in the window also throws, in which case that last error is what
-  // the caller sees. The generic still-pending message below only requires
-  // that final read to succeed — earlier reads may have thrown and been
-  // recovered by a later successful (but still-pending) probe, which clears
-  // the recorded error.
-  let stillRequested = true;
-  let lastReadError = null;
-  try {
-    stillRequested = await fetchRequestedWithRecovery(args, { env, runChild });
-  } catch (error) {
-    lastReadError = error;
-  }
-  for (let attempt = 0; stillRequested && attempt < VERIFICATION_RETRY_DELAYS_MS.length; attempt += 1) {
-    await delayImpl(VERIFICATION_RETRY_DELAYS_MS[attempt]);
-    try {
-      stillRequested = await fetchRequestedWithRecovery(args, { env, runChild });
-      lastReadError = null;
-    } catch (error) {
-      lastReadError = error;
-    }
-  }
-  if (stillRequested) {
-    if (lastReadError) {
-      throw lastReadError;
-    }
-    throw new Error("Copilot review request is still pending after gh pr edit --remove-reviewer; nothing was withdrawn.");
-  }
+  // An escape hatch whose whole job is unsticking a deadlock must never report a withdrawal it did
+  // not perform, so the shared operation reads the request back.
+  await withdrawCopilotRequest(args, { env, runChild, delayImpl, rerun: `withdraw-copilot-review-request.mjs --repo ${args.repo} --pr ${args.pr}` });
 
   if (headAdvanced) {
     // Record the operator-authorized suppression marker (see the header

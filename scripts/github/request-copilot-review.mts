@@ -20,7 +20,7 @@ import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { buildSnapshotFromPrFacts, interpretLoopState } from "@dev-loops/core/loop/copilot-loop-state";
 import { loadDevLoopConfigStrict, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveRefinement } from "@dev-loops/core/config";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
-import { fetchCopilotRequested, readCopilotReviewObservable, resolveCopilotReviewRequestStatus } from "../loop/_copilot-review-request-status.mts";
+import { COPILOT_REVIEWER_BOT_LOGIN, fetchCopilotRequested, readCopilotReviewObservable, resolveCopilotReviewRequestStatus, withdrawCopilotRequest } from "../loop/_copilot-review-request-status.mts";
 import { REQUEST_NOT_OBSERVABLE_THRESHOLD, recordUnobservableRequest } from "../loop/_unobservable-review-request-record.mts";
 import { getLastCopilotReviewHeadSha, resolveCarriedConvergence, resolvePostConvergenceReviewSuppressed } from "../loop/_copilot-convergence-carry.mts";
 import { resolveCurrentHeadBodyFeedback } from "./_copilot-body-disposition.mts";
@@ -31,9 +31,6 @@ const ROUND_CAP_REACHED_STATUS = "round_cap_reached";
 const NO_CHANGES_SINCE_LAST_REVIEW_STATUS = "no_changes_since_last_review";
 const SUPPRESSED_POST_CONVERGENCE_STATUS = "suppressed_post_convergence";
 const SUPPRESSED_DRAFT_STATUS = "suppressed_draft";
-// The app-style Copilot reviewer login. The REST requested_reviewers endpoint
-// only registers the Copilot bot under this exact `[bot]`-suffixed login.
-const COPILOT_REVIEWER_BOT_LOGIN = "copilot-pull-request-reviewer[bot]";
 // The requested-reviewer / review-list reads that verify a review request
 // landed are eventually consistent: an immediate read can still see stale
 // (empty) state even though the request already succeeded. Re-read on this
@@ -387,24 +384,6 @@ function classifyRequestFailure(detail) {
     return "unavailable";
   }
   return undefined;
-}
-// Withdraws a lingering Copilot requested_reviewers entry so the next POST
-// registers a fresh review_requested event. A POST over a still-listed
-// reviewer can be a no-op that leaves the request settled by the error review.
-async function withdrawCopilotReviewRequest({ repo, pr }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
-  const result = await runChild(
-    ghCommand,
-    [
-      "api",
-      `repos/${repo}/pulls/${pr}/requested_reviewers`,
-      "-X",
-      "DELETE",
-      "-f",
-      `reviewers[]=${COPILOT_REVIEWER_BOT_LOGIN}`,
-    ],
-    env,
-  );
-  assertGhSuccess(result);
 }
 async function requestCopilotReview({ repo, pr }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
   // REST requested_reviewers with the app-style `[bot]`-suffixed login:
@@ -774,8 +753,9 @@ async function performRequest(
       reviewer: "Copilot",
     });
   }
+  // A POST over a still-listed reviewer can be a no-op that leaves the request settled by the error review.
   if (requestSettledByErrorReview) {
-    await withdrawCopilotReviewRequest(options, runtime);
+    await withdrawCopilotRequest(options, { ...runtime, delayImpl, rerun: `request-copilot-review.mjs --repo ${options.repo} --pr ${options.pr}` });
   }
   const requestResult = await requestCopilotReview(options, runtime);
   if (requestResult.status === "unavailable") {

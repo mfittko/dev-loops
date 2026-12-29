@@ -53,7 +53,7 @@ function stubGh({ copilotRequested, reviews, threads, headRefOid = "currentsha",
     },
     runChild: async (_cmd, argv) => {
       calls.push(argv);
-      if (argv.includes("--remove-reviewer")) {
+      if (argv.includes("DELETE")) {
         if (removeFails) return { code: 1, stdout: "", stderr: "gh: not authorized" };
         if (!removeIsNoop) requested = false;
         return { code: 0, stdout: "", stderr: "" };
@@ -111,7 +111,7 @@ describe("withdraw-copilot-review-request", () => {
       assert.equal(result.ok, true);
       assert.equal(result.status, "not-requested");
       assert.equal(result.withdrawn, false);
-      assert.ok(!gh.calls.some((argv) => argv.includes("--remove-reviewer")), "must not remove the reviewer");
+      assert.ok(!gh.calls.some((argv) => argv.includes("DELETE")), "must not remove the reviewer");
     });
 
     it("REFUSES when the only prior review is from a copilot-x account, which is not the sanctioned reviewer", async () => {
@@ -127,7 +127,7 @@ describe("withdraw-copilot-review-request", () => {
       assert.equal(result.ok, false);
       assert.equal(result.status, "refused");
       assert.match(result.reason, /no prior review to fall back on/);
-      assert.ok(!gh.calls.some((argv) => argv.includes("--remove-reviewer")), "must not remove the reviewer");
+      assert.ok(!gh.calls.some((argv) => argv.includes("DELETE")), "must not remove the reviewer");
     });
 
     it("counts a thread with no isResolved field as unresolved — unknown must not read as clean", async () => {
@@ -150,7 +150,7 @@ describe("withdraw-copilot-review-request", () => {
       assert.equal(result.ok, false);
       assert.equal(result.status, "refused");
       assert.match(result.reason, /1 unresolved review thread/);
-      assert.ok(!gh.calls.some((argv) => argv.includes("--remove-reviewer")), "must not remove the reviewer");
+      assert.ok(!gh.calls.some((argv) => argv.includes("DELETE")), "must not remove the reviewer");
     });
 
     it("REFUSES for an unresolved thread on the second review-thread page", async () => {
@@ -230,11 +230,10 @@ describe("withdraw-copilot-review-request", () => {
       assert.equal(result.withdrawn, true);
       assert.equal(result.status, "withdrawn");
       assert.equal(result.operatorReason, "Copilot declined a converged reword");
-      const removal = gh.calls.find((argv) => argv.includes("--remove-reviewer"));
+      const removal = gh.calls.find((argv) => argv.includes("DELETE"));
       assert.ok(removal, "expected the removal to fire");
-      // gh resolves the Copilot identity; hard-coding a login here is what
-      // silently deletes nothing (the real one is the [bot] form).
-      assert.ok(removal.includes("@copilot"));
+      // A wrong login removes nothing and still exits 0.
+      assert.ok(removal.includes("reviewers[]=copilot-pull-request-reviewer[bot]"));
       assert.equal(gh.requested, false);
     });
 
@@ -243,7 +242,7 @@ describe("withdraw-copilot-review-request", () => {
       const result = await main({ repo: "o/n", pr: 10, dryRun: true }, { env: {}, repoRoot: REPO_ROOT, runChild: gh.runChild });
       assert.equal(result.status, "dry-run");
       assert.equal(result.withdrawn, false);
-      assert.ok(!gh.calls.some((argv) => argv.includes("--remove-reviewer")), "dry-run must not remove the reviewer");
+      assert.ok(!gh.calls.some((argv) => argv.includes("DELETE")), "dry-run must not remove the reviewer");
     });
 
     it("surfaces a failing removal as an error rather than reporting success", async () => {
@@ -263,14 +262,14 @@ describe("withdraw-copilot-review-request", () => {
       const gh = ghStub({ copilotRequested: true, reviews: SUBMITTED_COPILOT_REVIEW, threads: [], removeIsNoop: true });
       await assert.rejects(
         () => main({ repo: "o/n", pr: 10 }, { env: {}, repoRoot: REPO_ROOT, runChild: gh.runChild, delayImpl: async () => {} }),
-        /still pending after/,
+        /still there after the withdrawal/,
       );
     });
   });
 
   // Race regressions on the post-verify read, mirroring
   // test/github/request-copilot-review.test.mjs: the requested-reviewers read
-  // that confirms a `gh pr edit --remove-reviewer` landed is eventually
+  // that confirms the removal landed is eventually
   // consistent, so it is retried on the same bounded backoff the request path
   // uses. A custom runChild scripts the exact requested_reviewers response
   // sequence (the before-state check, then the initial post-edit read, then
@@ -282,6 +281,9 @@ describe("withdraw-copilot-review-request", () => {
       let index = 0;
       const runChild = async (_cmd, argv) => {
         calls.push(argv);
+        if (argv.includes("DELETE")) {
+          return { code: 0, stdout: "", stderr: "" };
+        }
         if (argv.some((a) => typeof a === "string" && a.includes("requested_reviewers"))) {
           const step = requestedReviewersSequence[index];
           index += 1;
@@ -294,9 +296,6 @@ describe("withdraw-copilot-review-request", () => {
             stdout: JSON.stringify({ users: step.requested ? [{ login: "copilot-pull-request-reviewer[bot]" }] : [], teams: [] }),
             stderr: "",
           };
-        }
-        if (argv.includes("--remove-reviewer")) {
-          return { code: 0, stdout: "", stderr: "" };
         }
         if (argv.includes("graphql")) {
           return {
@@ -324,7 +323,7 @@ describe("withdraw-copilot-review-request", () => {
       const result = await main({ repo: "o/n", pr: 10 }, { env: {}, runChild, delayImpl });
       assert.equal(result.status, "withdrawn");
       assert.deepEqual(delayCalls, [5000]);
-      assert.equal(calls.filter((argv) => argv.includes("--remove-reviewer")).length, 1);
+      assert.equal(calls.filter((argv) => argv.includes("DELETE")).length, 1);
     });
 
     it("a throwing read consumes a delay and a later read succeeds", async () => {
@@ -341,10 +340,10 @@ describe("withdraw-copilot-review-request", () => {
       const result = await main({ repo: "o/n", pr: 10 }, { env: {}, runChild, delayImpl });
       assert.equal(result.status, "withdrawn");
       assert.deepEqual(delayCalls, [5000, 10000]);
-      assert.equal(calls.filter((argv) => argv.includes("--remove-reviewer")).length, 1);
+      assert.equal(calls.filter((argv) => argv.includes("DELETE")).length, 1);
     });
 
-    it("fails closed with the byte-identical exhaustion message when every bounded retry stays pending", async () => {
+    it("answers 'still there' and names the next command when every bounded read lists the request", async () => {
       const delayCalls = [];
       const delayImpl = async (ms) => {
         delayCalls.push(ms);
@@ -359,26 +358,17 @@ describe("withdraw-copilot-review-request", () => {
       await assert.rejects(
         () => main({ repo: "o/n", pr: 10 }, { env: {}, runChild, delayImpl }),
         (error) => {
-          // Exact match, not a substring: this is a claimed byte-identical
-          // contract with pre-retry-loop behavior, so any drift must fail.
-          assert.equal(
-            error.message,
-            "Copilot review request is still pending after gh pr edit --remove-reviewer; nothing was withdrawn.",
-          );
+          assert.equal(error.message, "Copilot review request is still there after the withdrawal; nothing was withdrawn.");
+          assert.equal(error.recovery, "re-run `withdraw-copilot-review-request.mjs --repo o/n --pr 10`");
           return true;
         },
       );
       assert.deepEqual(delayCalls, [5000, 10000, 15000]);
-      assert.equal(calls.filter((argv) => argv.includes("--remove-reviewer")).length, 1);
+      assert.equal(calls.filter((argv) => argv.includes("DELETE")).length, 1);
     });
 
     it("recovers when the INITIAL post-edit read throws and a later read succeeds", async () => {
-      // The initial post-edit read sits inside the retry window: a throw there
-      // consumes the first scheduled delay and re-probes instead of
-      // propagating, so a transient blip immediately after a successful
-      // removal self-heals. This also pins the fail-closed `stillRequested`
-      // initializer — an initial throw never touches `stillRequested`, so it
-      // must start `true` for the loop below to run at all.
+      // The initial post-edit read sits inside the retry window.
       const delayCalls = [];
       const delayImpl = async (ms) => {
         delayCalls.push(ms);
@@ -391,14 +381,11 @@ describe("withdraw-copilot-review-request", () => {
       const result = await main({ repo: "o/n", pr: 10 }, { env: {}, runChild, delayImpl });
       assert.equal(result.status, "withdrawn");
       assert.deepEqual(delayCalls, [5000]);
-      assert.equal(calls.filter((argv) => argv.includes("--remove-reviewer")).length, 1);
+      assert.equal(calls.filter((argv) => argv.includes("DELETE")).length, 1);
     });
 
-    it("fails closed with the byte-identical exhaustion message when a mid-window throw recovers into a still-pending read", async () => {
-      // Mixed window: a non-final attempt throws, later attempts succeed but
-      // stay pending. The recovery clears the recorded read error, so
-      // exhaustion yields the generic still-pending message, never the stale
-      // mid-window error.
+    it("answers 'still there' when a mid-window throw recovers into a still-pending read", async () => {
+      // The last read decides; a stale mid-window error is not the answer.
       const delayCalls = [];
       const delayImpl = async (ms) => {
         delayCalls.push(ms);
@@ -413,18 +400,15 @@ describe("withdraw-copilot-review-request", () => {
       await assert.rejects(
         () => main({ repo: "o/n", pr: 10 }, { env: {}, runChild, delayImpl }),
         (error) => {
-          assert.equal(
-            error.message,
-            "Copilot review request is still pending after gh pr edit --remove-reviewer; nothing was withdrawn.",
-          );
+          assert.equal(error.message, "Copilot review request is still there after the withdrawal; nothing was withdrawn.");
           return true;
         },
       );
       assert.deepEqual(delayCalls, [5000, 10000, 15000]);
-      assert.equal(calls.filter((argv) => argv.includes("--remove-reviewer")).length, 1);
+      assert.equal(calls.filter((argv) => argv.includes("DELETE")).length, 1);
     });
 
-    it("propagates the final attempt's raw read error when every bounded retry read throws", async () => {
+    it("answers 'not readable' with the last read error and names the next command", async () => {
       const delayCalls = [];
       const delayImpl = async (ms) => {
         delayCalls.push(ms);
@@ -439,12 +423,13 @@ describe("withdraw-copilot-review-request", () => {
       await assert.rejects(
         () => main({ repo: "o/n", pr: 10 }, { env: {}, runChild, delayImpl }),
         (error) => {
-          assert.equal(error.message, "rate limited (attempt 3, final)");
+          assert.match(error.message, /^Copilot review request is not readable after the withdrawal: .*rate limited \(attempt 3, final\)/);
+          assert.equal(error.recovery, "re-run `withdraw-copilot-review-request.mjs --repo o/n --pr 10` after `gh api repos/o/n/pulls/10/requested_reviewers` answers");
           return true;
         },
       );
       assert.deepEqual(delayCalls, [5000, 10000, 15000]);
-      assert.equal(calls.filter((argv) => argv.includes("--remove-reviewer")).length, 1);
+      assert.equal(calls.filter((argv) => argv.includes("DELETE")).length, 1);
     });
   });
 
@@ -526,7 +511,7 @@ describe("withdraw-copilot-review-request", () => {
         assert.equal(result.ok, false);
         assert.equal(result.status, "refused");
         assert.match(result.reason, /not provably a pure doc\/prose bump/);
-        assert.ok(!gh.calls.some((argv) => argv.includes("--remove-reviewer")), "must not remove the reviewer");
+        assert.ok(!gh.calls.some((argv) => argv.includes("DELETE")), "must not remove the reviewer");
         assert.equal(await readSuppressionMarker({ repo: "o/n", pr: 10 }, { checkpointDir }), null);
       });
     });
@@ -542,7 +527,7 @@ describe("withdraw-copilot-review-request", () => {
         const result = await main({ repo: "o/n", pr: 10 }, { env: {}, repoRoot: REPO_ROOT, runChild: gh.runChild, checkpointDir });
         assert.equal(result.status, "refused");
         assert.match(result.reason, /commit SHA data is unavailable/);
-        assert.ok(!gh.calls.some((argv) => argv.includes("--remove-reviewer")), "must not remove the reviewer");
+        assert.ok(!gh.calls.some((argv) => argv.includes("DELETE")), "must not remove the reviewer");
       });
     });
 
@@ -558,7 +543,7 @@ describe("withdraw-copilot-review-request", () => {
         const result = await main({ repo: "o/n", pr: 10, dryRun: true }, { env: {}, repoRoot: REPO_ROOT, runChild: gh.runChild, checkpointDir });
         assert.equal(result.status, "dry-run");
         assert.equal(result.headAdvanced, true);
-        assert.ok(!gh.calls.some((argv) => argv.includes("--remove-reviewer")), "dry-run must not remove the reviewer");
+        assert.ok(!gh.calls.some((argv) => argv.includes("DELETE")), "dry-run must not remove the reviewer");
         assert.equal(await readSuppressionMarker({ repo: "o/n", pr: 10 }, { checkpointDir }), null);
       });
     });
