@@ -5,13 +5,13 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
-import { gitEnvNoDirOverrides } from "../../packages/core/src/loop/git-env.mjs";
+import { gitEnvNoDirOverrides } from "../../packages/core/src/loop/git-env.mts";
 
 import {
   parseOfferCliArgs,
   applyHandoff,
   main,
-} from "../../scripts/github/offer-human-handoff.mjs";
+} from "../../scripts/github/offer-human-handoff.mts";
 
 test("parseOfferCliArgs: parses repeated --assign / --request-review", () => {
   const out = parseOfferCliArgs([
@@ -142,7 +142,7 @@ test("offer mode reads recent committers from the named checkout despite an inhe
     const other = repo("other-author");
     writeFileSync(path.join(named, ".devloops"), "version: 1\napproval:\n  enabled: true\n  candidatesFrom: [recent-committers]\n");
     const out = execFileSync(process.execPath, [
-      fileURLToPath(new URL("../../scripts/github/offer-human-handoff.mjs", import.meta.url)),
+      fileURLToPath(new URL("../../scripts/github/offer-human-handoff.mts", import.meta.url)),
       "--repo", "o/n", "--pr", "1", "--changed-files", "a.txt", "--pr-author", "someone",
     ], { cwd: named, env: { ...gitEnvNoDirOverrides(), GIT_DIR: path.join(other, ".git") }, encoding: "utf8" });
     assert.match(out, /named-author/);

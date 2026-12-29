@@ -52,7 +52,7 @@ test("every entry script that reads trust-filtered text loads the trust config",
   const readsDirect = (src) => /\b(isTrustedCommentAuthor|isTrustedGraphqlComment|isTrustedRestComment|parseReviewThreads|fetchAllReviewThreads(?:WithSkips)?|parseUnresolvedThreadBodies)\b/.test(src.replace(/^export \{[\s\S]*?\} from .*$/gm, ""));
   const isHelper = (f) => path.basename(f).startsWith("_");
   // shortcut: bindings imported from another entry module that never reach a trust read (paths, loaders, resolvers); add one here when an entry imports a pure helper, upgrade to a per-binding read analysis when the list grows.
-  const NON_READING_ENTRY_BINDINGS = new Set(["fixerPlanPath","locateFixerUnit", "loadRefinementArtifact", "resolveLinkedIssuesFromPr", "buildGateEmitPlanPath", "assertPlanSourceHasNoThreads", "deletePrGateCoordinationSnapshot"]);
+  const NON_READING_ENTRY_BINDINGS = new Set(["fixerPlanPath","locateFixerUnit", "loadRefinementArtifact", "resolveLinkedIssuesFromPr", "buildGateEmitPlanPath", "assertPlanSourceHasNoThreads", "deletePrGateCoordinationSnapshot", "readHeadDevloopsSource"]);
   const reads = (f, seen = new Set()) => {
     if (seen.has(f)) return false;
     seen.add(f);
@@ -83,7 +83,7 @@ const RAW_THREAD_NAMES = ["fetchGithubReviewThreadsPayload", "REVIEW_THREADS_QUE
 const THREAD_FILTERS = ["parseReviewThreads", "parseUnresolvedThreadBodies", "isTrustedGraphqlComment"];
 
 function rawReadViolations(file, source) {
-  if (commandName(file) === commandName("packages/core/src/github/pr-reads.mjs")) return [];
+  if (commandName(file) === commandName("packages/core/src/github/pr-reads.mts")) return [];
   const used = new Set();
   let importsPrReads = false;
   let importsRestReads = false;
@@ -121,13 +121,13 @@ test("source text that breaks a raw-read rule is reported", () => {
   const file = "scripts/loop/x.mjs";
   for (const source of [
     'import { viewPr } from "@dev-loops/core/github/pr-reads";',
-    'const load = () => import("../../packages/core/src/github/pr-reads.mjs");',
+    'const load = () => import("../../packages/core/src/github/pr-reads.mts");',
     'import { fetchGithubReviewThreadsPayload } from "../github/capture-review-threads.mjs"; fetchGithubReviewThreadsPayload({});',
     'import { LIST_REVIEW_THREADS_QUERY as q } from "../github/list-review-threads.mjs"; import { parseReviewThreads } from "x";',
     'export { REVIEW_THREADS_QUERY } from "../github/capture-review-threads.mjs";',
     'import { readReviewThreads } from "../github/x.mjs"; readReviewThreads({});',
     'import { listIssueCommentsPage } from "@dev-loops/core/github/rest-reads";',
-    'const load = () => import("../../packages/core/src/github/rest-reads.mjs");',
+    'const load = () => import("../../packages/core/src/github/rest-reads.mts");',
   ]) assert.equal(rawReadViolations(file, source).length, 1, source);
   assert.deepEqual(rawReadViolations("scripts/github/gh-read.mjs", 'import { listIssueCommentsPage } from "@dev-loops/core/github/rest-reads";'), []);
   assert.deepEqual(rawReadViolations(file, 'import { REVIEW_THREADS_QUERY } from "y"; parseReviewThreads(REVIEW_THREADS_QUERY);'), []);

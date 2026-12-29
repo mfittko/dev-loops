@@ -4,22 +4,22 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { initGitFixture, makeGhMock, mergeBaseBranch, rewrittenCommit, runGitFixture, runIdFreeEnv, runNode, trustCommentFixtures, writeGhStub } from "../_helpers.mjs";
+import { initGitFixture, makeGhMock, mergeBaseBranch, rewrittenCommit, runGitFixture, runIdFreeEnv, runNode, trustCommentFixtures, useGhBridge, writeGhStub } from "../_helpers.mjs";
 
 import {
   buildMeritRationale,
   closeGateFindings,
   parseCloseGateFindingsCliArgs,
-} from "../../scripts/github/close-gate-findings.mjs";
-import { buildDeferredFindingsComment, buildFindingMarker, fingerprintFinding, renderInlineCommentBody } from "../../scripts/github/_gate-finding-surface.mjs";
-import { releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mjs";
+} from "../../scripts/github/close-gate-findings.mts";
+import { buildDeferredFindingsComment, buildFindingMarker, fingerprintFinding, renderInlineCommentBody } from "../../scripts/github/_gate-finding-surface.mts";
+import { releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mts";
 import { writeFixerDelivery } from "../_fixer-delivery.mjs";
-import { buildGateArtifactPath, buildGateEmitPlanPath, buildPreApprovalVerificationPath, prBodyReadSuffix } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { readSealed, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
-import { buildGateBriefingPrefixPath, buildGateBriefingVolatilePath, buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { buildGateArtifactPath, buildGateEmitPlanPath, buildPreApprovalVerificationPath, prBodyReadSuffix } from "../../scripts/github/_gate-artifact-paths.mts";
+import { readSealed, writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
+import { buildGateBriefingPrefixPath, buildGateBriefingVolatilePath, buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import { prBodySha256 } from "../../scripts/github/_gate-context-reader.mts";
-import { main as emitFanoutDispatchMain } from "../../scripts/github/emit-fanout-dispatch.mjs";
-import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
+import { main as emitFanoutDispatchMain } from "../../scripts/github/emit-fanout-dispatch.mts";
+import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import { loadDevLoopConfig, resolveTrackerProvider } from "@dev-loops/core/config";
 
 // #1592: several fixtures below deliberately keep pre-rename severity
@@ -27,7 +27,7 @@ import { loadDevLoopConfig, resolveTrackerProvider } from "@dev-loops/core/confi
 // intentional backward-compat coverage (normalizeSeverity normalizes them on
 // read), not stale fixture drift; do not mass-rewrite them to the canonical
 // spelling.
-const SCRIPT_PATH = path.join(process.cwd(), "scripts/github/close-gate-findings.mjs");
+const SCRIPT_PATH = path.join(process.cwd(), "scripts/github/close-gate-findings.mts");
 const REPO = "owner/repo";
 const PR = 42;
 // A deferral comment from this PR: marker and source line, then the given bullets.
@@ -3635,7 +3635,7 @@ test("a pr_body close reply carries only digest prefixes: no 40-hex run appears 
         return runChild(cmd, args, ...rest);
       };
       await writePrBodyActFixture(repoRoot, findings);
-      const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild: spy, repoRoot });
+      const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild: useGhBridge(spy), repoRoot });
       assert.equal(result.prBodyActClosed, 1);
       assert.equal(replyBodies.length, 1);
       assert.doesNotMatch(replyBodies[0], /[0-9a-f]{40}/);

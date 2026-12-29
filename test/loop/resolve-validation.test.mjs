@@ -7,8 +7,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
-import { defaultReadCi, parseResolveValidationArgs, readBaseValidation, readCheckoutValidation, resolveValidation, validationDifferenceRefusal } from "../../scripts/loop/resolve-validation.mjs";
-import { buildValidationResultsPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { defaultReadCi, parseResolveValidationArgs, readBaseValidation, readCheckoutValidation, resolveValidation, validationDifferenceRefusal } from "../../scripts/loop/resolve-validation.mts";
+import { buildValidationResultsPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import { runNode } from "../_helpers.mjs";
 
 // Hermetic: the default PR title reader would otherwise shell out to gh.
@@ -17,7 +17,7 @@ process.env.DEVLOOPS_SKIP_PR_TITLE_READ = "1";
 process.env.GIT_CONFIG_GLOBAL = "/dev/null";
 process.env.GIT_CONFIG_SYSTEM = "/dev/null";
 
-const LEGACY = fileURLToPath(new URL("../../scripts/loop/run-gate-validation.mjs", import.meta.url));
+const LEGACY = fileURLToPath(new URL("../../scripts/loop/run-gate-validation.mts", import.meta.url));
 const CLI = fileURLToPath(new URL("../../cli/index.mjs", import.meta.url));
 const bunVersion = execFileSync("bun", ["--version"], { encoding: "utf8" }).trim();
 
@@ -87,7 +87,7 @@ test("full validation resolves through gate CLI and preserves the legacy artifac
 test("failed full suite returns an unsuccessful public result and retains failure artifact", async () => {
   const { repoRoot } = await fixture();
   try {
-    await writeFile(path.join(repoRoot, "scripts", "verify.mjs"), "console.error('fixture failure'); process.exit(2);\n");
+    await writeFile(path.join(repoRoot, "scripts", `verify.mjs`), "console.error('fixture failure'); process.exit(2);\n");
     execFileSync("git", ["add", "scripts/verify.mjs"], { cwd: repoRoot });
     execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "failing verifier"], { cwd: repoRoot });
     const headSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repoRoot, encoding: "utf8" }).trim();
@@ -255,7 +255,7 @@ test("an exception after the head check confirms a clean requested head writes a
 test("a suite that moves HEAD before a later step throws leaves no artifact", async () => {
   const { repoRoot } = await fixture();
   try {
-    await writeFile(path.join(repoRoot, "scripts", "verify.mjs"), "import { execFileSync } from 'node:child_process'; import { rmSync } from 'node:fs'; execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-q', '--allow-empty', '-m', 'x']); rmSync('tmp', { recursive: true, force: true });\n");
+    await writeFile(path.join(repoRoot, "scripts", `verify.mjs`), "import { execFileSync } from 'node:child_process'; import { rmSync } from 'node:fs'; execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-q', '--allow-empty', '-m', 'x']); rmSync('tmp', { recursive: true, force: true });\n");
     execFileSync("git", ["add", "scripts/verify.mjs"], { cwd: repoRoot });
     execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "head mover that removes the log dir"], { cwd: repoRoot });
     const headSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repoRoot, encoding: "utf8" }).trim();
@@ -430,7 +430,7 @@ test("a tracked modified file under .pi/agents still makes the tree dirty", asyn
 test("suite changes to tracked files leave typed incomplete evidence and no complete artifact", async () => {
   const { repoRoot } = await fixture();
   try {
-    await writeFile(path.join(repoRoot, "scripts", "verify.mjs"), "import { appendFileSync } from 'node:fs'; appendFileSync('package.json', '\\n');\n");
+    await writeFile(path.join(repoRoot, "scripts", `verify.mjs`), "import { appendFileSync } from 'node:fs'; appendFileSync('package.json', '\\n');\n");
     execFileSync("git", ["add", "scripts/verify.mjs"], { cwd: repoRoot });
     execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "mutator"], { cwd: repoRoot });
     const headSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repoRoot, encoding: "utf8" }).trim();
@@ -447,7 +447,7 @@ test("suite changes to tracked files leave typed incomplete evidence and no comp
 test("a suite that moves HEAD leaves no artifact", async () => {
   const { repoRoot } = await fixture();
   try {
-    await writeFile(path.join(repoRoot, "scripts", "verify.mjs"), "import { execFileSync } from 'node:child_process'; execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-q', '--allow-empty', '-m', 'x']);\n");
+    await writeFile(path.join(repoRoot, "scripts", `verify.mjs`), "import { execFileSync } from 'node:child_process'; execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-q', '--allow-empty', '-m', 'x']);\n");
     execFileSync("git", ["add", "scripts/verify.mjs"], { cwd: repoRoot });
     execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "head mover"], { cwd: repoRoot });
     const headSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repoRoot, encoding: "utf8" }).trim();
@@ -482,7 +482,7 @@ test("issue 2885: a stale-base head is incomplete and names the remedy for a pre
   const { repoRoot, headSha } = await fixture();
   try {
     const options = parseResolveValidationArgs([...args(headSha, "targeted", "pre_approval_gate"), "--suite", "test:scripts"]);
-    assert.equal((await resolveValidation(options, { repoRoot })).status, "complete");
+    assert.equal((await resolveValidation(options, { repoRoot, readCi: ciReader(headSha, "SUCCESS") })).status, "complete");
     advanceOrigin(repoRoot);
     const stale = await resolveValidation(options, { repoRoot });
     assert.equal(stale.status, "incomplete");
@@ -732,7 +732,9 @@ test("a targeted request in a local repo without package.json runs the declared 
 test("local mode runs the declared non-Node full command without package.json", async () => {
   const { repoRoot, headSha } = await bareFixture("version: 1\nvalidation:\n  mode: local\n  fullCommand: echo cargo-test-ran\n");
   try {
-    const result = await resolveValidation(parseResolveValidationArgs(args(headSha)), { repoRoot, readCi: () => { throw new Error("local mode must not read CI"); } });
+    let reads = 0;
+    const result = await resolveValidation(parseResolveValidationArgs(args(headSha)), { repoRoot, readCi: async () => { reads++; return ciReader(headSha, "SUCCESS")(); } });
+    assert.equal(reads, 0, "local draft_gate reads no CI");
     assert.equal(result.status, "complete");
     assert.equal(result.artifact.allPassed, true);
     assert.equal(result.artifact.authority, undefined);
@@ -1064,7 +1066,7 @@ async function secondGate(rewrite, firstProfile = "full-repository", secondProfi
     const first = await resolveValidation(parseResolveValidationArgs([...args(headSha, firstProfile), ...suite(firstProfile)]), { repoRoot, readPrTitle });
     const file = path.join(repoRoot, first.artifactPath);
     if (rewrite) await writeFile(file, JSON.stringify(rewrite(first.artifact)));
-    const second = await resolveValidation({ ...parseResolveValidationArgs([...args(headSha, secondProfile), ...suite(secondProfile)]), gate: "pre_approval_gate" }, { repoRoot, readPrTitle: async () => secondTitle });
+    const second = await resolveValidation({ ...parseResolveValidationArgs([...args(headSha, secondProfile), ...suite(secondProfile)]), gate: "pre_approval_gate" }, { repoRoot, readPrTitle: async () => secondTitle, readCi: ciReader(headSha, "SUCCESS") });
     return { first, second };
   } finally { await rm(repoRoot, { recursive: true, force: true }); }
 }
@@ -1127,7 +1129,7 @@ test("top-level allPassed matches the artifact, and --jq is validated before any
   const markedFixture = async () => {
     const f = await fixture();
     const marker = path.join(f.repoRoot, "tmp", "marker.txt");
-    await writeFile(path.join(f.repoRoot, "scripts", "verify.mjs"), `import { mkdirSync, writeFileSync } from "node:fs"; mkdirSync(${JSON.stringify(path.dirname(marker))}, { recursive: true }); writeFileSync(${JSON.stringify(marker)}, "ran");`);
+    await writeFile(path.join(f.repoRoot, "scripts", `verify.mjs`), `import { mkdirSync, writeFileSync } from "node:fs"; mkdirSync(${JSON.stringify(path.dirname(marker))}, { recursive: true }); writeFileSync(${JSON.stringify(marker)}, "ran");`);
     execFileSync("git", ["add", "scripts"], { cwd: f.repoRoot });
     execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "marker"], { cwd: f.repoRoot });
     const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: f.repoRoot, encoding: "utf8" }).trim();
@@ -1165,7 +1167,7 @@ test("a prior artifact from a different toolchain is not reused", async () => {
 async function countingFixture(mode) {
   const f = await fixture();
   const counter = `${f.repoRoot}-runs.log`;
-  await writeFile(path.join(f.repoRoot, "scripts", "verify.mjs"), `import { appendFileSync } from "node:fs"; appendFileSync(${JSON.stringify(counter)}, "run\\n");`);
+  await writeFile(path.join(f.repoRoot, "scripts", `verify.mjs`), `import { appendFileSync } from "node:fs"; appendFileSync(${JSON.stringify(counter)}, "run\\n");`);
   await writeFile(path.join(f.repoRoot, ".devloops"), `version: 1\nvalidation:\n  mode: ${mode}\n`);
   execFileSync("git", ["add", "scripts", ".devloops"], { cwd: f.repoRoot });
   execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "counting"], { cwd: f.repoRoot });
@@ -1181,7 +1183,7 @@ test("both lifecycle gates at one head and profile share one validation identity
   try {
     const readPrTitle = async () => "feat: x";
     const draft = await resolveValidation(parseResolveValidationArgs(args(headSha)), { repoRoot, readPrTitle });
-    const approval = await resolveValidation({ ...parseResolveValidationArgs(args(headSha)), gate: "pre_approval_gate" }, { repoRoot, readPrTitle });
+    const approval = await resolveValidation({ ...parseResolveValidationArgs(args(headSha)), gate: "pre_approval_gate" }, { repoRoot, readPrTitle, readCi: ciReader(headSha, "SUCCESS") });
     assert.equal(draft.status, "complete");
     assert.equal(approval.status, "complete");
     assert.equal(await runs(), 1);
@@ -1215,7 +1217,7 @@ test("a prior passing artifact is not reused at another head", async () => {
     const nextPath = path.resolve(repoRoot, buildValidationResultsPath({ ...parseResolveValidationArgs(args(nextHead)), gate: "draft_gate" }));
     await mkdir(path.dirname(nextPath), { recursive: true });
     await writeFile(nextPath, await readFile(priorPath, "utf8"));
-    const approval = await resolveValidation({ ...parseResolveValidationArgs(args(nextHead)), gate: "pre_approval_gate" }, { repoRoot, readPrTitle });
+    const approval = await resolveValidation({ ...parseResolveValidationArgs(args(nextHead)), gate: "pre_approval_gate" }, { repoRoot, readPrTitle, readCi: ciReader(nextHead, "SUCCESS") });
     assert.equal(approval.artifact.reusedFrom, undefined);
     assert.equal(await runs(), 2);
   } finally { await rm(repoRoot, { recursive: true, force: true }); await rm(`${repoRoot}-runs.log`, { force: true }); }
@@ -1323,14 +1325,14 @@ test("--profile auto in ci-only mode records the selected profile and runs no su
 });
 
 // A counting verify script: one line appended outside the tree per local full run.
-const countVerify = (r) => writeFile(path.join(r, "scripts", "verify.mjs"), `import { appendFileSync } from "node:fs"; appendFileSync(${JSON.stringify(`${r}-runs.log`)}, "run\\n");`);
+const countVerify = (r) => writeFile(path.join(r, "scripts", `verify.mjs`), `import { appendFileSync } from "node:fs"; appendFileSync(${JSON.stringify(`${r}-runs.log`)}, "run\\n");`);
 
 test("--profile auto at one head runs the suite once across both lifecycle gates", async () => {
   const { repoRoot, headSha } = await autoFixture(async (r) => { await countVerify(r); await writeFile(path.join(r, "other.txt"), "x\n"); });
   try {
     const readPrTitle = async () => "feat: x";
     const draft = await resolveValidation(parseResolveValidationArgs(autoArgs(headSha)), { repoRoot, readPrTitle });
-    const approval = await resolveValidation({ ...parseResolveValidationArgs(autoArgs(headSha)), gate: "pre_approval_gate" }, { repoRoot, readPrTitle });
+    const approval = await resolveValidation({ ...parseResolveValidationArgs(autoArgs(headSha)), gate: "pre_approval_gate" }, { repoRoot, readPrTitle, readCi: ciReader(headSha, "SUCCESS") });
     assert.equal(draft.status, "complete");
     assert.equal(approval.status, "complete");
     assert.equal((await readFile(`${repoRoot}-runs.log`, "utf8")).split("\n").filter(Boolean).length, 1);
@@ -1377,7 +1379,7 @@ test("--base completes for a head that contains that base and lacks commits of m
   const { repoRoot, headSha } = await integrationFixture();
   try {
     assert.equal((await resolveValidation(preApproval(headSha), { repoRoot })).status, "incomplete");
-    assert.equal((await resolveValidation(preApproval(headSha, ["--base", "integration/v2"]), { repoRoot })).status, "complete");
+    assert.equal((await resolveValidation(preApproval(headSha, ["--base", "integration/v2"]), { repoRoot, readCi: ciReader(headSha, "SUCCESS") })).status, "complete");
   } finally { await rm(repoRoot, { recursive: true, force: true }); }
 });
 
@@ -1421,7 +1423,7 @@ test("--base set to the default branch gives the same result as no --base, at a 
   const { repoRoot, headSha } = await fixture();
   try {
     const outcome = async (extra) => {
-      const { status, allPassed, profile, reason } = await resolveValidation(preApproval(headSha, extra), { repoRoot });
+      const { status, allPassed, profile, reason } = await resolveValidation(preApproval(headSha, extra), { repoRoot, readCi: ciReader(headSha, "SUCCESS") });
       return { status, allPassed, profile, reason };
     };
     const current = await outcome([]);
@@ -1454,7 +1456,7 @@ test("--base is repeated in the trusted-base recovery command and an unreachable
 test("--base that is not on origin gives the same result as no --base at pre_approval_gate", async () => {
   const { repoRoot, headSha } = await fixture();
   try {
-    const result = await resolveValidation(preApproval(headSha, ["--base", "no-such-branch"]), { repoRoot });
+    const result = await resolveValidation(preApproval(headSha, ["--base", "no-such-branch"]), { repoRoot, readCi: ciReader(headSha, "SUCCESS") });
     assert.equal(result.status, "complete", result.reason);
   } finally { await rm(repoRoot, { recursive: true, force: true }); }
 });
@@ -1487,4 +1489,68 @@ test("--base refuses a missing, repeated or invalid branch name and accepts any 
     assert.equal(parseResolveValidationArgs([...rest, "--base", base]).base, "integration/v2", base);
   }
   assert.equal(parseResolveValidationArgs([...rest, "--base", "release+1"]).base, "release+1");
+});
+
+test("local pre_approval_gate records currentHeadCi only for green CI at the head and never changes the local result", async () => {
+  const readPrTitle = async () => "feat: x";
+  const { repoRoot, headSha } = await fixture();
+  try {
+    const approval = (readCi, sha = headSha) => resolveValidation(parseResolveValidationArgs(args(sha, "full-repository", "pre_approval_gate")), { repoRoot, readPrTitle, readCi });
+    const file = (result) => readFile(path.join(repoRoot, result.artifactPath), "utf8");
+    const expectAbsent = async (readCi, label) => {
+      const result = await approval(readCi);
+      assert.equal(result.status, "complete", label);
+      assert.equal(result.ok, true, label);
+      assert.equal("currentHeadCi" in result.artifact, false, label);
+      assert.equal("currentHeadCi" in JSON.parse(await file(result)), false, label);
+    };
+
+    // success, then an unchanged rerun keeps the file byte-identical
+    const green = await approval(ciReader(headSha, "SUCCESS"));
+    assert.equal(green.status, "complete");
+    assert.equal(green.artifact.currentHeadCi, "success");
+    const first = await file(green);
+    assert.equal(JSON.parse(first).currentHeadCi, "success");
+    await approval(ciReader(headSha, "SUCCESS"));
+    assert.equal(await file(green), first);
+
+    await expectAbsent(async () => ({ headSha, rollup: [{ name: "ci", status: "IN_PROGRESS", conclusion: "" }] }), "pending");
+    await expectAbsent(ciReader(headSha, "FAILURE"), "red");
+    await expectAbsent(ciReader("b".repeat(40), "SUCCESS"), "wrong head");
+    await expectAbsent(ciReader(headSha, "SKIPPED"), "only skipped checks");
+    await expectAbsent(async () => ({ headSha, rollup: [
+      { name: "gate-evidence-runner", status: "COMPLETED", conclusion: "SUCCESS" },
+      { name: "ci", status: "COMPLETED", conclusion: "SKIPPED" },
+    ] }), "only a loop-derived success");
+    let reads = 0;
+    await expectAbsent(async () => { reads++; throw new Error("gh down"); }, "two failed reads");
+    assert.equal(reads, 2);
+    reads = 0;
+    const retried = await approval(async () => {
+      if (++reads === 1) throw new Error("gh timed out");
+      return ciReader(headSha, "SUCCESS")();
+    });
+    assert.equal(reads, 2);
+    assert.equal(retried.artifact.currentHeadCi, "success");
+
+    // a reused artifact with an old value
+    await rm(path.join(repoRoot, green.artifactPath));
+    reads = 0;
+    const draft = await resolveValidation(parseResolveValidationArgs(args(headSha)), { repoRoot, readPrTitle, readCi: async () => { reads++; return ciReader(headSha, "SUCCESS")(); } });
+    assert.equal(reads, 0, "draft_gate reads no CI");
+    await writeFile(path.join(repoRoot, draft.artifactPath), JSON.stringify({ ...draft.artifact, currentHeadCi: "success" }));
+    const reused = await approval(ciReader(headSha, "FAILURE"));
+    assert.equal(reused.artifact.reusedFrom, "draft_gate");
+    assert.equal("currentHeadCi" in reused.artifact, false);
+
+    // a failing local suite with green CI
+    await writeFile(path.join(repoRoot, "scripts", `verify.mjs`), "process.exit(2);\n");
+    commit(repoRoot, "failing verifier");
+    const failingHead = headOf(repoRoot);
+    const failed = await approval(ciReader(failingHead, "SUCCESS"), failingHead);
+    assert.equal(failed.status, "failed");
+    assert.equal(failed.ok, false);
+    assert.equal(failed.artifact.allPassed, false);
+    assert.equal(failed.artifact.currentHeadCi, "success");
+  } finally { await rm(repoRoot, { recursive: true, force: true }); }
 });

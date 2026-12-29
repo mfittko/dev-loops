@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, w
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { mergePr, main, runDeferralFollowUp } from "../../scripts/github/merge-pr.mjs";
-import { captureStream, initGitFixture, writeGhStub } from "../_helpers.mjs";
+import { captureStream, initGitFixture, useGhBridge, writeGhStub } from "../_helpers.mjs";
 import { NATIVE_PI_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
 import { boardRunChild } from "../projects/_fixtures.mjs";
 
@@ -343,47 +343,58 @@ test("a merged PR without a reported head branch skips the cleanup with a reason
 }));
 
 // Issue 3380: the merge moves the board card to Done. boardRunChild simulates the Projects calls of the move.
-function withBoard(repo, runtime, { board, failOn = null, log = [], done = "Done", timeouts = [], sleeps = [], hang = false }) {
+// `answer` replaces the answer of every board request.
+function withBoard(repo, runtime, { board, failOn = null, log = [], done = "Done", answer = null }) {
   const columns = done === "Done" ? "" : `queue:\n  statusColumns:\n    done: ${done}\n`;
   writeFileSync(path.join(repo.mainCheckout, ".devloops"), `version: 1\ntracker:\n  board:\n    number: 7\n${columns}`);
   const boardChild = boardRunChild({ board, log, failOn, repo: OPTIONS.repo, done });
-  const gh = runtime.runChild;
-  return {
-    ...runtime,
-    runChild: (command, args, env, stdin, opts) => {
-      if (args[0] !== "api" || args[1] !== "graphql") return gh(command, args, env, stdin, opts);
-      timeouts.push(opts?.timeoutMs);
-      sleeps.push(opts?.sleep);
-      return hang ? { code: null, timedOut: true, stdout: "", stderr: "" } : boardChild(command, args, env);
-    },
-  };
+  useGhBridge(answer ?? boardChild);
+  return runtime;
 }
 
-test("3380: every board child of the merge gets a timeoutMs of at most the 60 s deadline, and a timeout leaves ok, merged and the exit code unchanged", withRepo({}, async (repo) => {
-  const board = new Map([[7, "In Progress"]]);
-  const timeouts = [];
+test("3380: a board move that hangs ends at its 60 s deadline and leaves ok, merged and the exit code unchanged", withRepo({}, async (repo) => {
+  const board = new Map([[41, "In Progress"], [42, "In Progress"]]);
+  const timeout = AbortSignal.timeout;
+  // A 60 s timeout runs out when the test aborts it, so no real time decides; every other timeout stays.
+  const deadlines = [];
+  AbortSignal.timeout = (ms) => {
+    if (ms !== 60_000) return timeout.call(AbortSignal, ms);
+    deadlines.push(new AbortController());
+    return deadlines.at(-1).signal;
+  };
   const stdout = captureStream();
-  const code = await main(
-    ["--repo", OPTIONS.repo, "--pr", String(OPTIONS.pr), "--human-approved-by", "mfittko", "--standing-authorization"],
-    { ...withBoard(repo, makeRuntime(repo), { board, timeouts, hang: true }), stdout },
-  );
+  let code;
+  let requests = 0;
+  const hang = () => {
+    requests += 1;
+    for (const deadline of deadlines) deadline.abort(new DOMException("deadline passed", "TimeoutError"));
+    return new Promise(() => {});
+  };
+  try {
+    code = await main(
+      ["--repo", OPTIONS.repo, "--pr", String(OPTIONS.pr), "--human-approved-by", "mfittko", "--standing-authorization"],
+      { ...withBoard(repo, makeRuntime(repo, { prView: { closingIssuesReferences: [{ number: 41 }, { number: 42 }] } }), { board, answer: hang }), stdout },
+    );
+  } finally {
+    AbortSignal.timeout = timeout;
+  }
   const result = JSON.parse(stdout.get());
   assert.equal(code, 0);
   assert.equal(result.ok, true);
   assert.equal(result.merged, true);
-  assert.ok(timeouts.length > 0);
-  assert.ok(timeouts.every((ms) => ms > 0 && ms <= 60_000), `timeoutMs ${timeouts}`);
-  assert.equal(result.postMerge.board.results[0].skipped, true);
-  assert.equal(board.get(7), "In Progress");
+  assert.deepEqual(result.postMerge.board.results.map((r) => r.skipped), [true, true]);
+  // One deadline for both moves: it has passed before the second one, which sends no request.
+  assert.equal(requests, 1);
+  assert.equal(board.get(41), "In Progress");
 }));
 
-test("3380: the board move passes a backoff sleep that refuses every backoff retry", withRepo({}, async (repo) => {
-  const sleeps = [];
-  await mergePr(OPTIONS, withBoard(repo, makeRuntime(repo), { board: new Map([[7, "In Progress"]]), sleeps }));
-  assert.ok(sleeps.length > 0);
-  await assert.rejects(sleeps[0](60_000), /deadline/);
-  await assert.rejects(sleeps[0](1), /deadline/);
-  await assert.rejects(sleeps[0](60_000), /rate limit or transport failure/);
+test("3380: the board move refuses the backoff retry of a secondary rate limit", withRepo({}, async (repo) => {
+  const board = new Map([[7, "In Progress"]]);
+  const boardChild = boardRunChild({ board, repo: OPTIONS.repo });
+  const limited = { code: 1, stdout: JSON.stringify({ errors: [{ message: "You have exceeded a secondary rate limit" }] }), stderr: "gh: limited" };
+  const answer = async (command, args) => (args.some((arg) => arg.includes("projectsV2(")) ? limited : boardChild(command, args));
+  const result = await mergePr(OPTIONS, withBoard(repo, makeRuntime(repo), { board, answer }));
+  assert.match(result.postMerge.board.results[0].reason, /deadline/);
 }));
 
 test("3380: a merge moves the card to the renamed Done column of queue.statusColumns", withRepo({}, async (repo) => {
@@ -462,12 +473,12 @@ function followUp({ comments = [OWN], milestone = { number: 5, title: "v1.2.0" }
       if (path.startsWith(`repos/${REPO}/issues?`)) return open;
       return { milestone };
     },
-    runChild: async (cmd, args) => {
+    runChild: useGhBridge(async (cmd, args) => {
       runs.push(args);
       if (args[0] === "issue" && args[1] === "comment" && args[2] === "800") return failPost ? { code: 1, stdout: "", stderr: "post failed" } : { code: 0, stdout: `${RELEASE_URL}\n`, stderr: "" };
       if (args[0] === "issue" && args[1] === "comment") return failLink ? { code: 1, stdout: "", stderr: "link failed" } : { code: 0, stdout: `https://github.com/${REPO}/issues/41#issuecomment-1\n`, stderr: "" };
       throw new Error(`unexpected gh call: ${args.join(" ")}`);
-    },
+    }),
   };
   return { context, runs, reads, run: () => runDeferralFollowUp(context) };
 }
@@ -595,10 +606,10 @@ test("followUp: a merge through mergePr reports postMerge.deferralFollowUp and a
     return ghJson(args);
   };
   const run = runtime.runChild;
-  runtime.runChild = async (cmd, args, env) => {
+  runtime.runChild = useGhBridge(async (cmd, args, env) => {
     if (args[0] === "issue" && args[1] === "comment") return failing ? { code: 1, stdout: "", stderr: "post failed" } : { code: 0, stdout: `${RELEASE_URL}\n`, stderr: "" };
     return run(cmd, args, env);
-  };
+  });
   const filed = await mergePr(OPTIONS, runtime);
   assert.equal(filed.postMerge.deferralFollowUp.ok, true);
   assert.equal(filed.postMerge.deferralFollowUp.releaseIssue, 800);
@@ -674,11 +685,11 @@ async function mergeWithFocus(repo, items) {
   };
   const runs = [];
   const run = runtime.runChild;
-  runtime.runChild = async (cmd, args, env) => {
+  runtime.runChild = useGhBridge(async (cmd, args, env) => {
     runs.push(args);
     if (args[0] === "issue" && args[1] === "comment") return { code: 0, stdout: `${RELEASE_URL}\n`, stderr: "" };
     return run(cmd, args, env);
-  };
+  });
   const result = await mergePr({ ...OPTIONS, operatorFocusFile: focusFile }, runtime);
   return { result, runs };
 }

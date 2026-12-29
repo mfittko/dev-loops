@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { OPERATOR_OWNED_LINES } from "../../packages/core/src/github/operator-owned-lines.mjs";
+import { OPERATOR_OWNED_LINES } from "../../packages/core/src/github/operator-owned-lines.mts";
 import { findFallbackOperatorOwnedLine, postGateVerdictViaGh } from "../../skills/dev-loop/scripts/post-gate-verdict-fallback.mjs";
 
 const SHA = "a".repeat(40);

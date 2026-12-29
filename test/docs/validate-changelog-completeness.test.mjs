@@ -12,7 +12,7 @@ import {
   main,
   parseConventionalType,
   validateChangelogCompleteness,
-} from "../../scripts/docs/validate-changelog-completeness.mjs";
+} from "../../scripts/lib/changelog-completeness.mts";
 
 const BASE_CHANGELOG = `# Changelog
 
@@ -112,7 +112,7 @@ describe("isNotableChange", () => {
 
   it("flags a code file change even with a chore subject", () => {
     assert.equal(
-      isNotableChange({ commitSubjects: ["chore: x"], files: ["packages/core/src/loop/commit-msg-guard.mjs"] }),
+      isNotableChange({ commitSubjects: ["chore: x"], files: ["packages/core/src/loop/commit-msg-guard.mts"] }),
       true,
     );
   });

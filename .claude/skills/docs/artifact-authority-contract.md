@@ -86,9 +86,9 @@ The `strategy` key declares the repo's default artifact-authority posture and se
 
 ### Shipped default posture
 
-The effective default for a consumer comes from the config-merge layering in `packages/core/src/config/config.mjs`. Precedence, low to high:
+The effective default for a consumer comes from the config-merge layering in `packages/core/src/config/config.mts`. Precedence, low to high:
 
-1. `BUILT_IN_DEFAULTS` (frozen in `config.mjs`) — `strategy: local-first`, the code-level fallback.
+1. `BUILT_IN_DEFAULTS` (frozen in `config.mts`) — `strategy: local-first`, the code-level fallback.
 2. Extension-packaged defaults (`packages/core/src/config/extension-defaults.yaml`, loaded as the `extensionDefaults` layer) — `strategy: local-first`.
 3. Repo-local legacy `.pi/dev-loop/defaults.*` — applied when present (the package no longer ships one).
 4. Repo `.devloops` at repo root — the per-repo override, highest precedence.
@@ -98,7 +98,7 @@ The shipped default posture is therefore local-planning (epic #947, decision #7)
 ### Explicit non-knobs
 
 <!-- rule: ARTIFACT-STRATEGY-ENUM-FAIL-CLOSED -->
-`ARTIFACT-STRATEGY-ENUM-FAIL-CLOSED`: The strategy enum MUST accept only `tracker-first` or `local-first` (plus the deprecated accepted alias `github-first`, normalized to `tracker-first` with a warning) and MUST fail closed on any other value (`packages/core/src/config/config.mjs`). These are not valid artifact authority mode selectors:
+`ARTIFACT-STRATEGY-ENUM-FAIL-CLOSED`: The strategy enum MUST accept only `tracker-first` or `local-first` (plus the deprecated accepted alias `github-first`, normalized to `tracker-first` with a warning) and MUST fail closed on any other value (`packages/core/src/config/config.mts`). These are not valid artifact authority mode selectors:
 - `strategy: copilot` — not a valid mode
 - Free-form string values — MUST fail closed
 - Omitting `strategy` from every layer — resolves to `local-first` from `BUILT_IN_DEFAULTS`
@@ -134,7 +134,7 @@ The shipped default posture is therefore local-planning (epic #947, decision #7)
 | `scripts/loop/consolidate-fanin.mjs` | Fail closed: throws with `--gate` |
 | `scripts/github/upsert-checkpoint-verdict.mjs` | Fail closed: throws |
 | `scripts/github/merge-pr.mjs` | Fail closed: refuses with `configError` |
-| `scripts/docs/validate-changelog-completeness.mjs` | Fail closed: throws |
+| `scripts/lib/changelog-completeness.mjs` | Fail closed: throws |
 | `scripts/github/withdraw-copilot-review-request.mjs` | Fail closed: throws |
 | `scripts/github/probe-ci-status.mjs` | Fail closed: `loadDevLoopConfigStrict` throws, so a broken `.devloops` cannot settle a check-less head as success. The key is read from the checkout the watcher runs in and applies to any watched repository, so a malformed `.devloops` fails the watcher for every repository, not only opted-in ones |
 | `scripts/github/verify-fixer-disposition.mjs` | Fail closed: `loadDevLoopConfigStrict` throws, so a broken `.devloops` cannot settle a check-less head as success |
@@ -192,7 +192,7 @@ The shipped default posture is therefore local-planning (epic #947, decision #7)
 - P2: a normal defect or feature.
 - P3: nice to have. It is a candidate for closing at triage.
 
-Both P0 and P1 outrank feature work. A level does not decide milestone membership; the milestone rule `RELEASE-MILESTONE-SAVINGS-FIRST` in the [release runbook](release-runbook.md) owns it. The top-level `.devloops` `priorities` key maps each level to a GitHub label name (default `prio:0` to `prio:3`). Readers resolve a label to a level only through `labelToLevel` with `resolvePriorities` in `packages/core/src/config/config.mjs`; the model never infers a level. The filer sets the level, and the grill checks that the issue text supports it.
+Both P0 and P1 outrank feature work. A level does not decide milestone membership; the milestone rule `RELEASE-MILESTONE-SAVINGS-FIRST` in the [release runbook](release-runbook.md) owns it. The top-level `.devloops` `priorities` key maps each level to a GitHub label name (default `prio:0` to `prio:3`). Readers resolve a label to a level only through `labelToLevel` with `resolvePriorities` in `packages/core/src/config/config.mts`; the model never infers a level. The filer sets the level, and the grill checks that the issue text supports it.
 
 ## Local-first plan-file flow
 

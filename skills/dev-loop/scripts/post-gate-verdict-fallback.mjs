@@ -155,12 +155,12 @@ function collapseWhitespace(value) {
 }
 
 // Entity-encode the two literal delimiters a machine-artifact marker opens/closes
-// on (see packages/core/src/github/copilot-helpers.mjs's isGateMachineArtifactBody)
+// on (see packages/core/src/github/copilot-helpers.mts's isGateMachineArtifactBody)
 // so a free-text field can never quote one at column 0 of a rendered verdict comment
 // and get the whole comment mistaken for a machine artifact by the shared summarizers.
 // Hand-copied from scripts/github/_gate-finding-text.mjs's
 // encodeMachineArtifactMarkerDelimiters — this fallback is zero-dep and cannot import it.
-// ISSUE/PR-ID GUARD (zero-dep inline copy of packages/core/src/github/comment-id-guard.mjs,
+// ISSUE/PR-ID GUARD (zero-dep inline copy of packages/core/src/github/comment-id-guard.mts,
 // which this fallback cannot import — it ships in the plugin without @dev-loops/core). A
 // generated gate verdict body must never carry a raw `#<digits>` token: public comment
 // surfaces auto-link a bare `#<digits>` to that issue/PR, leaking internal cross-references.
@@ -223,7 +223,7 @@ function guardFallbackBodyNoIssuePrIds(body, ctx) {
 }
 
 // Local twin of the OPERATOR_OWNED_LINES registry in
-// packages/core/src/github/operator-owned-lines.mjs (OPERATOR-OWNED-LINE, ADR 0258).
+// packages/core/src/github/operator-owned-lines.mts (OPERATOR-OWNED-LINE, ADR 0258).
 // This fallback is zero-dep and cannot import it, and it has no wrap (ADR 0258
 // wraps only on the full gate writers): a body with an operator-owned line is
 // refused. Regexes and the strip are copied from the core registry and from

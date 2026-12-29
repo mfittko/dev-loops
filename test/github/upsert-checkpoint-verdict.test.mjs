@@ -5,9 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { afterAll as after, beforeAll as before, test } from "bun:test";
-import { evaluatePrSizeBudget as realEvaluatePrSizeBudget } from "../../scripts/loop/check-size-budget.mjs";
-import { readyForReview } from "../../scripts/github/ready-for-review.mjs";
-import { DEFAULT_TEST_PR_BODY, initGitFixture, initSizeBudgetFixtureRepo, repeatedLinesContent, makeGhMock as makeGhMockRaw, runGitFixture, runIdFreeEnv, runMain, runNode as runNodeHelper, trustCommentFixtures, trustGhEntries, withTempDir, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
+import { evaluatePrSizeBudget as realEvaluatePrSizeBudget } from "../../scripts/loop/check-size-budget.mts";
+import { readyForReview } from "../../scripts/github/ready-for-review.mts";
+import { DEFAULT_TEST_PR_BODY, initGitFixture, initSizeBudgetFixtureRepo, repeatedLinesContent, makeGhMock as makeGhMockRaw, runGitFixture, runIdFreeEnv, runMain, runNode as runNodeHelper, trustCommentFixtures, trustGhEntries, useGhBridge, withTempDir, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 
 import {
   assertGateValidationArtifact,
@@ -22,7 +22,7 @@ import {
   summarizeExistingComment,
   main as mainUnderTest,
   upsertCheckpointVerdict as upsertWithCap,
-} from "../../scripts/github/upsert-checkpoint-verdict.mjs";
+} from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import {
   normalizeStructuredFindings,
   renderAngleVerdictDigest,
@@ -30,23 +30,23 @@ import {
   renderStructuredFindings,
   summarizeCheckpointVerdictText,
 } from "../../scripts/github/_verdict-body.mts";
-import { formatCliError } from "../../scripts/lib/format-cli-error.mjs";
-import { recordUnobservableRequest } from "../../scripts/loop/_unobservable-review-request-record.mjs";
-import { claimRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mjs";
-import { detectStaleRunner } from "../../scripts/loop/_stale-runner-detection.mjs";
+import { formatCliError } from "../../scripts/lib/format-cli-error.mts";
+import { recordUnobservableRequest } from "../../scripts/loop/_unobservable-review-request-record.mts";
+import { claimRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mts";
+import { detectStaleRunner } from "../../scripts/loop/_stale-runner-detection.mts";
 import { writeRunContext } from "@dev-loops/core/loop/run-context";
-import { buildFanoutEnforcement, buildPreMergeGateCheck, deriveEvidenceState, detectCheckpointEvidence, EVIDENCE_STATE, evaluateInlineFanoutMode } from "../../scripts/github/detect-checkpoint-evidence.mjs";
-import { buildLogPath, writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
-import { buildGateEmitPlanPath, buildGateFaninLedgerPath } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
-import { buildGateContextPath, buildValidationResultsPath } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { loadPrGateCoordinationContext, writePrGateCoordinationSnapshot } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
+import { buildFanoutEnforcement, buildPreMergeGateCheck, deriveEvidenceState, detectCheckpointEvidence, EVIDENCE_STATE, evaluateInlineFanoutMode } from "../../scripts/github/detect-checkpoint-evidence.mts";
+import { buildLogPath, writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
+import { buildGateEmitPlanPath, buildGateFaninLedgerPath } from "../../scripts/github/_gate-artifact-paths.mts";
+import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
+import { buildGateContextPath, buildValidationResultsPath } from "../../scripts/github/_gate-artifact-paths.mts";
+import { loadPrGateCoordinationContext, writePrGateCoordinationSnapshot } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { evaluatePrGateCoordination, PR_CHECKPOINT_ACTION } from "@dev-loops/core/loop/pr-gate-coordination";
 import { renderFallbackGateReviewCommentBody } from "../../skills/dev-loop/scripts/post-gate-verdict-fallback.mjs";
 import { computeSpecDigest, extractSpecFromBody } from "@dev-loops/core/loop/spec-authority";
 import { QUESTION_DEFER_REASON } from "@dev-loops/core/loop/gate-fanin";
-import { collectFingerprints } from "../../scripts/github/_gate-finding-surface.mjs";
+import { collectFingerprints } from "../../scripts/github/_gate-finding-surface.mts";
 
 // The legacy input shapes in this file predate the round cap. A fixture repo root that does not set the cap gets
 // maxReviewRounds: 0 (the cap has its own tests in upsert-checkpoint-verdict-round-cap.test.mjs).
@@ -74,9 +74,9 @@ const upsertCheckpointVerdict = async (options, deps = {}) => {
 // summarizers' machine-artifact filter has to recognize the same line the
 // producer renders.
 import { GATE_REVIEW_COMMENT_HEADER_RE, isGateMachineArtifactBody, matchGateReviewCommentHeader, parseGateReviewCommentBody, summarizeGateReviewComments } from "@dev-loops/core/github/copilot-helpers";
-import { buildFindingMarker, collectSuppressedFingerprints, FINDING_MARKER_RE, findOwnPendingReview, findOwnSubmittedReview, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
+import { buildFindingMarker, collectSuppressedFingerprints, FINDING_MARKER_RE, findOwnPendingReview, findOwnSubmittedReview, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
 
-const scriptPath = path.resolve("scripts/github/upsert-checkpoint-verdict.mjs");
+const scriptPath = path.resolve("scripts/github/upsert-checkpoint-verdict.mts");
 
 // Hermetic in-process runtime: the cascade (repo-root/ledger/coordination
 // resolution) shells read-only `git` metadata reads via execFileSync, which
@@ -103,7 +103,8 @@ before(async () => {
   gitStubDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-upsert-gitstub-"));
   const gitStubPath = path.join(gitStubDir, "git");
   // symbolic-ref answers the default-branch lookup of the trust-config load; ls-tree prints nothing, so the built-in trust defaults apply.
-  await writeFile(gitStubPath, "#!/bin/sh\n[ \"$1\" = cat-file ] && exit 1\n[ \"$1\" = symbolic-ref ] && { echo refs/remotes/origin/main; exit 0; }\nexit 0\n", "utf8");
+  // The all-zero base oid of the gh mocks resolves as a commit that holds no config file.
+  await writeFile(gitStubPath, "#!/bin/sh\n[ \"$1\" = cat-file ] && case \"$3\" in *0000000000000000000000000000000000000000'^{commit}') exit 0;; *) exit 1;; esac\n[ \"$1\" = symbolic-ref ] && { echo refs/remotes/origin/main; exit 0; }\nexit 0\n", "utf8");
   await chmod(gitStubPath, 0o755);
   originalPath = process.env.PATH;
   process.env.PATH = [gitStubDir, process.env.PATH ?? ""].filter(Boolean).join(path.delimiter);
@@ -651,7 +652,7 @@ test("summarizeCheckpointVerdictText does not treat markdown headings as shell c
 // Producer hardening: a free-text findings summary that itself quotes one of
 // this repo's own machine-artifact marker literals (column 0 of a line) must
 // not let the rendered verdict comment get mistaken for that artifact by the
-// shared summarizers (packages/core/src/github/copilot-helpers.mjs) — which
+// shared summarizers (packages/core/src/github/copilot-helpers.mts) — which
 // would silently erase the gate's own evidence for the current head.
 test("a --findings-summary quoting the gate-findings-review marker literal is entity-encoded and the rendered comment still survives the shared-summarizer filter", () => {
   const options = parseUpsertCheckpointVerdictCliArgs([
@@ -1217,8 +1218,48 @@ test("upsert-checkpoint-verdict derives the size budget for pre_approval_gate fr
   }, { prefix: "dev-loops-upsert-size-budget-autoderive-" });
 });
 
-// The poster measures against the PR baseRefOid and the ready flip (ready-for-review.mjs) against
-// origin/<baseRefName>. One real fixture diff, no stub: both callers must report the same outcome.
+// Through the real main(), which owns the stderr write. An empty `post` list makes the review POST fail.
+async function postSizeBlockViaMain({ post, extraArgs = [] }) {
+  const entries = preApprovalDeriveEntries(post, { baseRefName: "main" });
+  const { runChild } = makeGhMock(entries, { repeatLastOnOverflow: true });
+  let baseSeen = null;
+  const { code: exitCode, ...result } = await runMain(mainUnderTest, [...augmentInlineReason(preApprovalDeriveArgs), ...extraArgs], {
+    env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: fanoutDisabledRepoRoot,
+    evaluatePrSizeBudget: async ({ base }) => { baseSeen = base; return { outcome: "block", t1SliceLoc: 0, reasons: ["base config is broken; fix it"] }; },
+  });
+  return { ...result, exitCode, baseSeen };
+}
+const sizeBlockPost = () => [{
+  matchByClaims: true,
+  assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"],
+  assertStdinIncludes: ["**Size-budget outcome:** block"],
+  stdout: '{"id":101,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-101"}\n',
+}];
+
+test("upsert-checkpoint-verdict measures against origin/<baseRefName> and writes the reasons of a size block to stderr", async () => {
+  const result = await postSizeBlockViaMain({ post: sizeBlockPost() });
+  assert.ok(!result.exitCode, result.stderr);
+  assert.equal(result.baseSeen, "origin/main");
+  assert.match(result.stderr, /size budget block: base config is broken; fix it/);
+  assert.doesNotMatch(result.stdout, /base config is broken/);
+});
+
+test("a failed review POST after a size block leaves stderr as the JSON error envelope", async () => {
+  const result = await postSizeBlockViaMain({ post: [] });
+  assert.equal(result.exitCode, 1);
+  assert.equal(result.baseSeen, "origin/main");
+  assert.equal(JSON.parse(result.stderr).ok, false);
+});
+
+test("--silent writes no size block reasons", async () => {
+  const result = await postSizeBlockViaMain({ post: sizeBlockPost(), extraArgs: ["--silent"] });
+  assert.ok(!result.exitCode, result.stderr);
+  assert.equal(result.baseSeen, "origin/main");
+  assert.equal(result.stderr, "");
+});
+
+// The poster and the ready flip (ready-for-review.mjs) both measure against origin/<baseRefName>.
+// One real fixture diff, no stub: both callers must report the same outcome.
 test("upsert-checkpoint-verdict posts the size outcome that the ready flip computes for the same diff", async () => {
   await withTempDir(async (tempDir) => {
     // Over the default softLoc (400), so both callers must report escalate.
@@ -1276,7 +1317,7 @@ test("upsert-checkpoint-verdict posts the size outcome that the ready flip compu
     const args = preApprovalDeriveArgs.map((arg) => (arg === "abc1234000000000000000000000000000000000" ? headSha : arg));
     const result = await runNode(args, { env, cwd: tempDir, evaluatePrSizeBudget });
     assert.equal(result.code, 0, result.stderr);
-    assert.equal(posterBase, baseSha);
+    assert.equal(posterBase, `origin/${baseBranch}`);
   }, { prefix: "dev-loops-upsert-size-agreement-" });
 });
 
@@ -4038,7 +4079,7 @@ test("upsert-checkpoint-verdict refuses draft_gate entry (not self-heal) for a b
     // itself is reached) AND failing CI with no Copilot review yet, which
     // `interpretLoopState` resolves to BLOCKED_NEEDS_USER_DECISION — a boundary
     // outside the five draft_gate-evidence-guarded boundaries
-    // (pr-gate-coordination.mjs's DRAFT_GATE_EVIDENCE_GUARDED_BOUNDARIES), so
+    // (pr-gate-coordination.mts's DRAFT_GATE_EVIDENCE_GUARDED_BOUNDARIES), so
     // coordination forbids RUN_DRAFT_GATE without ever granting
     // RECONCILE_DRAFT_GATE (allowedNextActions is just [report_blocked]). The
     // poster must refuse gate entry, NOT convert the PR to draft.
@@ -4494,13 +4535,13 @@ test("upsert-checkpoint-verdict self-heals a ROUND-CAP ready PR via draft transi
   // but already-correct ROUND_CAP_CLEAN_FALLBACK branch) requires the two
   // interpreters' independent Copilot-convergence signals to diverge: the
   // 5th (current-head) Copilot review carries a 🔵 "Needs a closer look" body,
-  // which copilot-loop-state.mjs's `cleanThreads` treats as unresolved body
+  // which copilot-loop-state.mts's `cleanThreads` treats as unresolved body
   // feedback (so its own round-cap block leaves `state` undecided), while
-  // pr-gate-coordination.mjs's independent `copilotBodyConvergence` treats a
+  // pr-gate-coordination.mts's independent `copilotBodyConvergence` treats a
   // thread-clean 🔵 as converged. Combined with a genuinely outstanding
   // (stranded) Copilot review request lodged AFTER the 5th round settles,
-  // copilot-loop-state.mjs's round-cap block defers to its normal routing,
-  // which lands on UNRESOLVED_FEEDBACK_PRESENT; pr-gate-coordination.mjs's
+  // copilot-loop-state.mts's round-cap block defers to its normal routing,
+  // which lands on UNRESOLVED_FEEDBACK_PRESENT; pr-gate-coordination.mts's
   // gate-entry reconciliation then promotes that to READY_TO_REREQUEST_REVIEW
   // while roundCapReached stays true — the exact deadlock shape.
   await withTempDir(async (tempDir) => {
@@ -4523,7 +4564,7 @@ test("upsert-checkpoint-verdict self-heals a ROUND-CAP ready PR via draft transi
     };
     // Four completed rounds on prior heads, then the 5th (the round cap) on
     // the current head with a thread-clean 🔵 body — convergence-ok, but a
-    // body finding by copilot-loop-state.mjs's own reading.
+    // body finding by copilot-loop-state.mts's own reading.
     const copilotReviews = [1, 2, 3, 4].map((round) => ({
       id: round,
       author: { login: "copilot-pull-request-reviewer" },
@@ -4541,7 +4582,7 @@ test("upsert-checkpoint-verdict self-heals a ROUND-CAP ready PR via draft transi
     });
     const requestedReviewersStdout = '{"users":[{"login":"copilot-pull-request-reviewer"}],"teams":[]}\n';
     // A `review_requested` timeline event AFTER the 5th round settles — the
-    // stranded in-flight request that keeps copilot-loop-state.mjs's round-cap
+    // stranded in-flight request that keeps copilot-loop-state.mts's round-cap
     // block from resolving ROUND_CAP_CLEAN_FALLBACK on its own.
     const timelineStdout = JSON.stringify({
       login: "copilot-pull-request-reviewer",
@@ -5428,7 +5469,7 @@ test("parseUpsertCheckpointVerdictCliArgs accepts an at-limit --inline-reason in
 });
 
 test("renderGateReviewCommentBody renders the execution-mode line round-trippable by the marker parser", async () => {
-  const { parseGateReviewCommentMarkerBody } = await import("../../scripts/_core-helpers.mjs");
+  const { parseGateReviewCommentMarkerBody } = await import("../../scripts/_core-helpers.mts");
   const inlineBody = renderGateReviewCommentBody({
     gate: "draft_gate", headSha: "abc1234000000000000000000000000000000000", verdict: "clean", findingsSummary: "none", nextAction: "go",
     executionMode: "inline_single_agent", inlineReason: "quick fix",
@@ -5447,7 +5488,7 @@ test("renderGateReviewCommentBody renders the execution-mode line round-trippabl
 });
 
 test("renderGateReviewCommentBody renders structured per-angle fan-in findings as a readable multi-line block (#898)", async () => {
-  const { parseGateReviewCommentMarkerBody } = await import("../../scripts/_core-helpers.mjs");
+  const { parseGateReviewCommentMarkerBody } = await import("../../scripts/_core-helpers.mts");
   const body = renderGateReviewCommentBody({
     gate: "draft_gate",
     headSha: "abc1234000000000000000000000000000000000",
@@ -5594,7 +5635,7 @@ test("renderGateReviewCommentBody renders an at-limit gate evidence note in full
 });
 
 test("renderGateReviewCommentBody neutralizes bare @copilot/`/copilot`* tokens so the rendered body cannot arm the anti-summon guard", async () => {
-  const { containsBareCopilotSummon } = await import("../../scripts/_core-helpers.mjs");
+  const { containsBareCopilotSummon } = await import("../../scripts/_core-helpers.mts");
   const body = renderGateReviewCommentBody({
     gate: "draft_gate",
     headSha: "abc1234000000000000000000000000000000000",
@@ -5609,7 +5650,7 @@ test("renderGateReviewCommentBody neutralizes bare @copilot/`/copilot`* tokens s
 });
 
 test("renderGateReviewCommentBody sanitizes structured angle/finding text and survives parsing (#898)", async () => {
-  const { parseGateReviewCommentMarkerBody } = await import("../../scripts/_core-helpers.mjs");
+  const { parseGateReviewCommentMarkerBody } = await import("../../scripts/_core-helpers.mts");
   const body = renderGateReviewCommentBody({
     gate: "pre_approval_gate",
     headSha: "deadbeef",
@@ -5694,7 +5735,7 @@ for (const { name, finding, section, present = [], absent = [] } of [
 }
 
 test("renderGateReviewCommentBody renders NESTED per-angle findings input correctly (#898)", async () => {
-  const { parseGateReviewCommentMarkerBody } = await import("../../scripts/_core-helpers.mjs");
+  const { parseGateReviewCommentMarkerBody } = await import("../../scripts/_core-helpers.mts");
   const body = renderGateReviewCommentBody({
     gate: "draft_gate",
     headSha: "abc1234000000000000000000000000000000000",
@@ -5761,7 +5802,7 @@ for (const { name, structuredFindings, counts, summary } of [
 }
 
 test("renderGateReviewCommentBody groups FLAT per-finding input by angle without dropping findings (#898)", async () => {
-  const { parseGateReviewCommentMarkerBody } = await import("../../scripts/_core-helpers.mjs");
+  const { parseGateReviewCommentMarkerBody } = await import("../../scripts/_core-helpers.mts");
   // This is consolidateFanin's OUTPUT / toFindingsLogShape: a FLAT array where
   // each finding carries its own `.angle` (and `files`, not `file`). Before the
   // fix this shape silently rendered every angle clean (findings dropped).
@@ -5835,7 +5876,7 @@ for (const { name, findings, order } of [
 }
 
 test("renderGateReviewCommentBody renders an angle-less NESTED entry under `general` instead of dropping it (Copilot review)", async () => {
-  const { parseGateReviewCommentMarkerBody } = await import("../../scripts/_core-helpers.mjs");
+  const { parseGateReviewCommentMarkerBody } = await import("../../scripts/_core-helpers.mts");
   // A nested entry whose `angle` is missing/blank must NOT be dropped — its
   // findings still matter. It renders under the `general` fallback label, and a
   // non-empty structured payload must NOT silently degrade to the free-text path.
@@ -6559,7 +6600,7 @@ test("upsert-checkpoint-verdict --findings-json structured verdict renders the g
     // gateEvidenceNote puts the note on its own labeled line (not spliced into
     // the digest), and the marker parser still recovers the plain summary line
     // (parse contract stays intact).
-    const { parseGateReviewCommentMarkerBody } = await import("../../scripts/_core-helpers.mjs");
+    const { parseGateReviewCommentMarkerBody } = await import("../../scripts/_core-helpers.mts");
     const expectedSummaryLine = "1 angle reviewed; 1 finding (see per-angle breakdown below).";
     const body = renderGateReviewCommentBody({
       gate: "pre_approval_gate",
@@ -9935,7 +9976,9 @@ function verdictEnforcementEntries() {
 // the verdict-enforcement happy path makes (coordination, finding surface,
 // review POST) without the fragile sequential-entry ordering makeGhMock
 // requires. Used for the derive/match/absent tests that reach resolveFindingSurface.
-function permissiveVerdictRunChild(headSha) {
+// A stub `runChild` also answers the client's reads.
+const permissiveVerdictRunChild = (headSha) => useGhBridge(permissiveStub(headSha));
+function permissiveStub(headSha) {
   const prJson = JSON.stringify({
     number: 17, state: "OPEN", isDraft: true, headRefOid: headSha, body: DEFAULT_TEST_PR_BODY,
     closingIssuesReferences: [], reviews: [], statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }],
@@ -10254,7 +10297,7 @@ function makeAcRunChild({
     if (args[0] === "pr" && args[1] === "view") return { code: 0, stdout: prJson(), stderr: "" };
     return { code: 0, stdout: "{}\n", stderr: "" };
   };
-  return { runChild, calls, editedBodies, control };
+  return { runChild: useGhBridge(runChild), calls, editedBodies, control };
 }
 
 // Stage a repoRoot whose .devloops mirrors the real config with
@@ -13783,7 +13826,7 @@ function noLedgerReviewHarness({ threads = [] } = {}) {
     }
     return inner(cmd, args, env, stdin);
   };
-  return { runChild, calls, notes };
+  return { runChild: useGhBridge(runChild), calls, notes };
 }
 async function postNoLedgerReview(tempDir, runChild, findings, extra = {}) {
   const findingsJson = path.join(tempDir, "findings.json");
@@ -14106,7 +14149,7 @@ test("human mode: a deferred medium stays listed after the collapsed deferred fi
 const withoutExemptText = (text) => text.replace(/<!--[\s\S]*?-->/g, "").replace(/```[\s\S]*?```/g, "").replace(/`[^`]+`/g, "").replace(/\]\([^)\s]*\)/g, "]");
 
 test("human mode: no human-visible text holds a gate term, an angle label or a rule id, and the collapsed block still holds them", async () => {
-  const { loadKnownRuleIds } = await import("../../scripts/lib/known-rule-ids.mjs");
+  const { loadKnownRuleIds } = await import("../../scripts/lib/known-rule-ids.mts");
   for (const [findings, judgeSpecSource] of [[HUMAN_ROUND_JUDGED, "issue"], [HUMAN_ROUND_UNJUDGED, "none"]]) {
     await withTempDir(async (tempDir) => {
       const { body, comments } = await humanRound(tempDir, findings, { judgeSpecSource });

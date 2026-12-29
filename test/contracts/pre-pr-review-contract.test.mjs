@@ -195,7 +195,7 @@ test("every PR-creating route loads Copilot Loop Operations or the local SKILL",
   }
   // Runtime requiredReads: STRATEGY_REQUIRED_READS is not exported, so slice
   // each strategy entry from the resolver source text.
-  const resolver = readRepo("scripts/loop/resolve-dev-loop-startup.mjs");
+  const resolver = readRepo("scripts/loop/resolve-dev-loop-startup.mts");
   for (const route of ["issue_intake", "copilot_pr_followup", "external_pr_followup", "reviewer_fixer", "final_approval"]) {
     const start = resolver.indexOf(`  ${route}: [`);
     const end = start === -1 ? -1 : resolver.indexOf("],", start);
@@ -241,8 +241,8 @@ test("no pre-PR-reviewer role key remains in config, code or contract prose (no 
   const oldRole = ["pre", "PR", "reviewer"].join("-");
   const out = spawnSync(
     "git",
-    // config.mjs names the old key only in its rename diagnostic.
-    ["grep", "-l", oldRole, "--", ".devloops", "packages", "scripts", "cli", "skills", "agents", ".claude", ":(exclude,glob)packages/*/test/**", ":!packages/core/src/config/config.mjs"],
+    // config.mts names the old key only in its rename diagnostic.
+    ["grep", "-l", oldRole, "--", ".devloops", "packages", "scripts", "cli", "skills", "agents", ".claude", ":(exclude,glob)packages/*/test/**", ":!packages/core/src/config/config.mts"],
     { cwd: repoRoot, encoding: "utf8" },
   );
   assert.equal(out.stdout.trim(), "", `old role key found in: ${out.stdout}`);

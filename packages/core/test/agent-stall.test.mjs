@@ -7,7 +7,7 @@ import {
   DEFAULT_AGENT_STALL_THRESHOLD_MS,
   AGENT_STALL_STATUS,
   AGENT_STALL_REASON,
-} from "../src/loop/agent-stall.mjs";
+} from "../src/loop/agent-stall.mts";
 
 const NOW = 1_750_000_000_000;
 const MIN = 60_000;

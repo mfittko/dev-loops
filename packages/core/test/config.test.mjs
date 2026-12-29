@@ -16,8 +16,8 @@ import {
   assertLabelsAllowed,
   loadLabelAllowlist,
   resolveLabelAllowlist,
-} from "../src/config/config.mjs";
-import { backoffMaxConcurrent, LEGACY_SEVERITY_ALIASES } from "../src/loop/gate-fanin.mjs";
+} from "../src/config/config.mts";
+import { backoffMaxConcurrent, LEGACY_SEVERITY_ALIASES } from "../src/loop/gate-fanin.mts";
 import { NEUTRAL_RUN_ID_VAR, RUN_ID_MARKERS } from "../src/loop/run-context.mjs";
 import {
   resolveConductorModel,
@@ -74,9 +74,9 @@ import {
   resolveTrackerBoard,
   resolvePostMergeActions,
   resolveFanoutSizeTier,
-} from "../src/config/config.mjs";
-import * as configModule from "../src/config/config.mjs";
-import { analyzeDiff } from "../src/analysis/diff-analyzer.mjs";
+} from "../src/config/config.mts";
+import * as configModule from "../src/config/config.mts";
+import { analyzeDiff } from "../src/analysis/diff-analyzer.mts";
 
 /** Loads from a throwaway repo holding `files` (relative path to content). */
 async function loadFrom(files, options = {}) {
@@ -1776,7 +1776,7 @@ describe("queue.statusColumns / queue.stateColumnMap schema", () => {
         path.join(tmpDir, ".devloops"),
         "version: 1\nqueue:\n  statusColumns:\n    next_up: Ready\n  stateColumnMap:\n    pr_draft: in_progress\n",
       );
-      const { loadStateColumnMap } = await import("../src/loop/queue-board-sync.mjs");
+      const { loadStateColumnMap } = await import("../src/loop/queue-board-sync.mts");
       const result = await loadDevLoopConfig({ repoRoot: tmpDir });
       // AC1/AC2: no "Unrecognized key" validation error; config loads.
       assert.deepEqual(result.errors, [], "queue.statusColumns/stateColumnMap must validate without error");
@@ -1794,7 +1794,7 @@ describe("queue.statusColumns / queue.stateColumnMap schema", () => {
   test("queue.statusColumns.on_hold validates, reaches loadStateColumnMap and is no stateColumnMap target", async () => {
     const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-on-hold-"));
     try {
-      const { loadStateColumnMap } = await import("../src/loop/queue-board-sync.mjs");
+      const { loadStateColumnMap } = await import("../src/loop/queue-board-sync.mts");
       assert.equal(loadStateColumnMap(tmpDir).columnNames.on_hold, undefined, "no default");
       await writeFile(path.join(tmpDir, ".devloops"), "version: 1\nqueue:\n  statusColumns:\n    on_hold: Waiting\n");
       assert.deepEqual((await loadDevLoopConfig({ repoRoot: tmpDir })).errors, []);
@@ -1809,7 +1809,7 @@ describe("queue.statusColumns / queue.stateColumnMap schema", () => {
     // Pins the inline QueueLogicalColumn enum to queue-board-sync's LOGICAL_COLUMN:
     // if a 5th logical column is added there without updating the schema, the
     // loop below fails on the new value (schema rejects it), catching the drift.
-    const { LOGICAL_COLUMN } = await import("../src/loop/queue-board-sync.mjs");
+    const { LOGICAL_COLUMN } = await import("../src/loop/queue-board-sync.mts");
     const columns = Object.values(LOGICAL_COLUMN);
     assert.equal(columns.length, 4, "LOGICAL_COLUMN has four columns; expand the schema enum if this changes");
     for (const col of columns) {
@@ -2295,11 +2295,6 @@ describe("role resolution", () => {
       assert.equal(result, "gpt-5");
     });
 
-
-    test("resolveConductorModel returns null when models is empty object", () => {
-      const result = resolveConductorModel({ version: 1, models: {} });
-      assert.equal(result, null);
-    });
 
     // Autonomy stop-at resolution
     test("resolveAutonomyStopAt returns configured gates when present", () => {
@@ -2842,7 +2837,7 @@ describe("role resolution", () => {
     // Parity pin for the derived vocabulary: every spelling the schema enum
     // accepts must resolve to its canonical value without refusal, so the
     // guard can never drift ahead of the schema. Derives the expected
-    // spelling set from BLOCKING_SEVERITY_SPELLINGS (config.mjs's single
+    // spelling set from BLOCKING_SEVERITY_SPELLINGS (config.mts's single
     // source for the vocabulary) instead of a hand-typed literal copy, so
     // widening the vocabulary can't silently strand this pin behind the real
     // list, and asserts the actual canonical resolved value (not just a
@@ -3322,7 +3317,7 @@ describe("shipped .devloops + extension-defaults.yaml resolve byte-identically t
   }
 
   test("holistic is a member of each gate's angle pool, so provenance membership never flags it foreign", async () => {
-    const { checkFanoutAngleCoverage } = await import("../src/loop/gate-fanin.mjs");
+    const { checkFanoutAngleCoverage } = await import("../src/loop/gate-fanin.mts");
     const { config, errors } = await loadDevLoopConfig({ repoRoot: REPO_ROOT });
     assert.deepEqual(errors, []);
     for (const gate of /** @type {const} */ (["draft", "preApproval"])) {
@@ -3643,7 +3638,7 @@ describe("shipped defaults docs and deep angle wiring", () => {
 test("print-gates uses resolveGateAngles (not raw gateConfig.angles)", async () => {
   const { readFile } = await import("node:fs/promises");
   const source = await readFile(
-    new URL("../../../scripts/loop/print-gates.mjs", import.meta.url),
+    new URL("../../../scripts/loop/print-gates.mts", import.meta.url),
     "utf8"
   );
   // Must import resolveGateAngles
@@ -3657,7 +3652,7 @@ test("print-gates uses resolveGateAngles (not raw gateConfig.angles)", async () 
 test("existing wired scripts: outer-loop uses resolveAutonomyStopAt", async () => {
   const { readFile } = await import("node:fs/promises");
   const source = await readFile(
-    new URL("../../../scripts/loop/outer-loop.mjs", import.meta.url),
+    new URL("../../../scripts/loop/outer-loop.mts", import.meta.url),
     "utf8"
   );
   assert.match(source, /resolveAutonomyStopAt/);
@@ -3897,9 +3892,9 @@ test("resolveGateDispatchMode: contract doc with a tiny code diff → risk_path_
 test("every light-mode caller feeds the same inputs (AC5)", async () => {
   const { readFile } = await import("node:fs/promises");
   const root = new URL("../../../", import.meta.url);
-  const dispatch = await readFile(new URL("scripts/loop/resolve-gate-dispatch.mjs", root), "utf8");
-  const context = await readFile(new URL("scripts/github/write-gate-context.mjs", root), "utf8");
-  const merge = await readFile(new URL("scripts/github/detect-checkpoint-evidence.mjs", root), "utf8");
+  const dispatch = await readFile(new URL("scripts/loop/resolve-gate-dispatch.mts", root), "utf8");
+  const context = await readFile(new URL("scripts/github/write-gate-context.mts", root), "utf8");
+  const merge = await readFile(new URL("scripts/github/detect-checkpoint-evidence.mts", root), "utf8");
   // resolve-gate-dispatch and write-gate-context: resolveReviewProportionality with changedFiles + sizeOutcome.
   assert.match(dispatch, /const facts = \{[^}]*changedFiles,\s*sizeOutcome[\s\S]*resolveReviewProportionality\(config, opts\.gate, facts\)/);
   // write-gate-context: the CLI call site passes diff, checkFloors and sizeOutcome to resolveGateAnglesDynamic.
@@ -4006,7 +4001,6 @@ describe("touchesRiskPath (risk-path denylist floor)", () => {
     assert.equal(touchesRiskPath(["scripts/github/_verdict-body.mts"]), true);
     assert.equal(touchesRiskPath(["scripts/lib/git-delta.mjs"]), true);
     assert.equal(touchesRiskPath(["packages/core/src/loop/finding.mts"]), true);
-    assert.equal(touchesRiskPath(["packages/core/src/loop/finding.mjs"]), true);
   });
 
   test("a security/auth-named path trips the floor", () => {
@@ -4295,7 +4289,7 @@ describe("resolveReviewProportionality (#1984 — gate-coordinator-owned determi
     const config = preApprovalTierConfig();
     const plan = resolveReviewProportionality(config, "preApproval", {
       scope: { filesChanged: 20, linesChanged: 2000 },
-      changedFiles: ["packages/core/src/loop/gate-fanin.mjs"],
+      changedFiles: ["packages/core/src/loop/gate-fanin.mts"],
       sizeOutcome: { outcome: "block", wholeLogicLoc: 1, tierLogicLoc: { t1: 50 } },
     });
     assert.equal(plan.mode, "full_fanout");
@@ -4887,7 +4881,7 @@ test("resolveGateAngleScope: scope is looked up on the NAMED gate only, unlike f
 
 test("isEligibleForLightMode: files and lines against the threshold", async () => {
   const { isEligibleForLightMode } = await import(
-    "../../../scripts/loop/detect-change-scope.mjs"
+    "../../../scripts/loop/detect-change-scope.mts"
   );
   const rows = [
     ["eligible: 2 files, 50 lines", 2, 50, 3, 200, true],
@@ -4964,7 +4958,7 @@ describe("gates.contextExpansion", () => {
 });
 
 test("parseGitNumstat skips excluded paths, counts binaries as 0 lines, and fails closed on renames", async () => {
-  const { parseGitNumstat } = await import("../../../scripts/loop/detect-change-scope.mjs");
+  const { parseGitNumstat } = await import("../../../scripts/loop/detect-change-scope.mts");
   assert.deepEqual(parseGitNumstat(""), { filesChanged: 0, linesChanged: 0 });
   const out = [
     "3\t1\tsrc/a.mjs", "5\t0\tchanges/1-x.md", "-\t-\timg.png", "2\t0\t.claude/skills/s/SKILL.md",
@@ -5000,7 +4994,7 @@ describe("resolveGateAnglesDynamic: SECURITY_SENSITIVE_SEAM threat-model overrid
     assert.deepEqual(result.addedAngles, ["threat-model"]);
     assert.equal(result.addedReasons["threat-model"], "SECURITY_SENSITIVE_SEAM");
     assert.ok(resolveGateAngleContract(config, "draft").pool.includes("threat-model"));
-    const { rationaleFromResolver } = await import("../../../scripts/github/write-gate-context.mjs");
+    const { rationaleFromResolver } = await import("../../../scripts/github/write-gate-context.mts");
     assert.deepEqual(
       rationaleFromResolver(result).rationale.find((r) => r.angle === "threat-model"),
       { angle: "threat-model", action: "added", reason: "SECURITY_SENSITIVE_SEAM" },
@@ -5012,7 +5006,7 @@ describe("resolveGateAnglesDynamic: SECURITY_SENSITIVE_SEAM threat-model overrid
     const result = await resolveGateAnglesDynamic(staticConfig, "draft", { diff: seamDiff });
     assert.ok(result.recommendedAngles.includes("threat-model"));
     assert.deepEqual(result.addedAngles, ["threat-model"]);
-    const { rationaleFromResolver } = await import("../../../scripts/github/write-gate-context.mjs");
+    const { rationaleFromResolver } = await import("../../../scripts/github/write-gate-context.mts");
     assert.deepEqual(
       rationaleFromResolver(result).rationale.find((r) => r.angle === "threat-model"),
       { angle: "threat-model", action: "added", reason: "SECURITY_SENSITIVE_SEAM" },

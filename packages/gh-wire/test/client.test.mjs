@@ -364,6 +364,12 @@ test("the signal of a client ends a request that does not answer and a rate-limi
   const stuck = await client({ fetch: hang, signal: AbortSignal.timeout(100) });
   await assert.rejects(stuck.request("GET /a"), /timed out|aborted/u);
   assert.equal(sent, 1);
+  // A deadline with its own reason ends the read too, without a repeat.
+  const own = new AbortController();
+  const ended = await client({ fetch: hang, signal: own.signal });
+  own.abort(new Error("deadline passed"));
+  await assert.rejects(ended.request("GET /a"), /deadline passed/u);
+  assert.equal(sent, 2);
   // The stub ignores the signal and the abort follows the answer, so the speed of the machine does not matter.
   const abort = new AbortController();
   const answer = async () => {

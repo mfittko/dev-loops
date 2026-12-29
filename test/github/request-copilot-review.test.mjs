@@ -10,13 +10,13 @@ import { captureStream, makeGhMock as makeGhMockRaw, runNode as runNodeHelper, t
 
 // Gate-formatted fixture comments need a maintainer identity (ADR 0248).
 const makeGhMock = (entries, options) => makeGhMockRaw(trustGhEntries(entries), options);
-import { checkForCopilotComments, isCopilotReviewObservableViaGraphql, parseRequestCliArgs, performCopilotReviewRequest, runCli } from "../../scripts/github/request-copilot-review.mjs";
-import { formatCliError } from "../../scripts/_core-helpers.mjs";
-import { writeSuppressionMarker } from "../../scripts/loop/_post-convergence-review-suppression.mjs";
-import { pullReceiptPath, templateReceiptPath, workOrderDigest } from "../../scripts/github/_work-order-protocol.mjs";
+import { checkForCopilotComments, isCopilotReviewObservableViaGraphql, parseRequestCliArgs, performCopilotReviewRequest, runCli } from "../../scripts/github/request-copilot-review.mts";
+import { formatCliError } from "../../scripts/_core-helpers.mts";
+import { writeSuppressionMarker } from "../../scripts/loop/_post-convergence-review-suppression.mts";
+import { pullReceiptPath, templateReceiptPath, workOrderDigest } from "../../scripts/github/_work-order-protocol.mts";
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 
-const scriptPath = path.resolve("scripts/github/request-copilot-review.mjs");
+const scriptPath = path.resolve("scripts/github/request-copilot-review.mts");
 
 const GH_ENTRIES = Symbol("request-copilot-review gh entries");
 const UNRESOLVED_THREAD_GRAPHQL = '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"t-1","isResolved":false,"comments":{"nodes":[]}}]}}}}}\n';
@@ -2388,13 +2388,13 @@ async function withFixerHandoff(fn, { checkpoint = false, active, receiptMtime }
       if (receiptMtime) await utimes(receipt, receiptMtime, receiptMtime);
       if (active === "missing") await rm(output);
       else await writeFile(output, active === "malformed" ? "{" : JSON.stringify({ headSha: active === "stale" ? "b".repeat(40) : head, dispositions: [] }));
-      const { buildLogPath } = await import("../../scripts/github/write-gate-findings-log.mjs");
+      const { buildLogPath } = await import("../../scripts/github/write-gate-findings-log.mts");
       const logPath = buildLogPath({ repo: "owner/repo", pr: 17, gate: "fixer-disposition", headSha: head, tmpRoot: path.join(repoRoot, "tmp") });
       await mkdir(path.dirname(logPath), { recursive: true });
       await writeFile(logPath, JSON.stringify({ headSha: head, dispositions: [] }));
     }
     if (checkpoint) {
-      const { buildLogPath } = await import("../../scripts/github/write-gate-findings-log.mjs");
+      const { buildLogPath } = await import("../../scripts/github/write-gate-findings-log.mts");
       const logPath = path.join(repoRoot, buildLogPath({ repo: "owner/repo", pr: 17, gate: "fixer-disposition", headSha: FIXER_HEAD, tmpRoot: "tmp" }));
       await mkdir(path.dirname(logPath), { recursive: true });
       // A deferred entry needs no live evidence, so the recorded checkpoint is complete.

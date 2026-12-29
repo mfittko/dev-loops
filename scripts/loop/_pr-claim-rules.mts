@@ -1,8 +1,8 @@
 // The claim rules as pure functions: a rule reads the current claim and returns the answer and the next claim.
 // A claim of a run by hand keeps the v1 rules. A controller claim has no expiry and outlives its runs.
-import { isClaimGeneration, ownerVerdictSuffix, RUNNER_OWNERSHIP_ERROR as ERROR } from "./_pr-runner-coordination.mjs";
-import { shellQuote } from "../lib/checkout-delegation-refusal.mjs";
-import { describeRunnerLiveness, resolveStaleRunnerMaxAgeMs } from "./_stale-runner-detection.mjs";
+import { isClaimGeneration, ownerVerdictSuffix, RUNNER_OWNERSHIP_ERROR as ERROR } from "./_pr-runner-coordination.mts";
+import { shellQuote } from "../lib/checkout-delegation-refusal.mts";
+import { describeRunnerLiveness, resolveStaleRunnerMaxAgeMs } from "./_stale-runner-detection.mts";
 
 export type Target = { repo: string; issue?: number; pr?: number };
 export type ActiveRun = { runId: string; claimedAt: string; updatedAt: string };

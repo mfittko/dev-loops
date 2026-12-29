@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { describe, test } from "bun:test";
-import { WAIT_CAP_MS, capWait, pendingFields, resolveTimeoutMs } from "../../scripts/lib/timeout-flag.mjs";
+import { WAIT_CAP_MS, capWait, pendingFields, resolveTimeoutMs } from "../../scripts/lib/timeout-flag.mts";
 
 describe("removed --timeout-ms alias", () => {
   const scripts = {

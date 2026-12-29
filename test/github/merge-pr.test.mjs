@@ -1,16 +1,16 @@
 import { test, mock, spyOn } from "bun:test";
 import assert from "node:assert/strict";
-import { parseDecisionWatch } from "../../scripts/github/_signed-decision-handoff.mjs";
-import { recordUnobservableRequest } from "../../scripts/loop/_unobservable-review-request-record.mjs";
-import { fetchHeadDeclaredKeys } from "../../scripts/github/fetch-head-declared-keys.mjs";
+import { parseDecisionWatch } from "../../scripts/github/_signed-decision-handoff.mts";
+import { recordUnobservableRequest } from "../../scripts/loop/_unobservable-review-request-record.mts";
+import { fetchHeadDeclaredKeys } from "../../scripts/github/fetch-head-declared-keys.mts";
 import { boundedHeadKeysExec, mergePr, parseMergePrCliArgs, main, defaultReadMergeDiff, defaultIsAncestor, defaultComputePatchId, defaultFetchPrHead, buildDetectEvidenceArgv, defaultPostMergeComment } from "../../scripts/github/merge-pr.mjs";
 import * as askMergeApproval from "@dev-loops/core/github/ask-merge-approval";
-import { extractYesApproval, buildApprovalQuestion, writeApprovalRecord, buildApprovalComment } from "@dev-loops/core/github/ask-merge-approval";
-import { runChild, shellQuote } from "../../scripts/_cli-primitives.mjs";
+import { extractYesAnswer, buildApprovalQuestion, writeApprovalRecord, buildApprovalComment } from "@dev-loops/core/github/ask-merge-approval";
+import { runChild, shellQuote } from "../../scripts/_cli-primitives.mts";
 import { NATIVE_PI_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
-import { detectStableRelease } from "../../scripts/github/_merge-stable-release.mjs";
-import { readHeadDevloopsSource } from "../../scripts/github/detect-checkpoint-evidence.mjs";
-import { captureStream } from "../_helpers.mjs";
+import { detectStableRelease } from "../../scripts/github/_merge-stable-release.mts";
+import { readHeadDevloopsSource } from "../../scripts/github/detect-checkpoint-evidence.mts";
+import { captureStream, useGhBridge } from "../_helpers.mjs";
 import { ghJson as defaultGhJson } from "@dev-loops/core/github/gh";
 import { scanDiffText } from "@dev-loops/core/security/secret-scan";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
@@ -18,8 +18,8 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { chmodSync, readdirSync } from "node:fs";
-import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { parseResolveValidationArgs } from "../../scripts/loop/resolve-validation.mjs";
+import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mts";
+import { parseResolveValidationArgs } from "../../scripts/loop/resolve-validation.mts";
 
 // The ask-approval directory is isolated and absent, so no host hook key makes every plain approve-merge comment need a record (MERGE-ASK-APPROVAL).
 const TEST_ENV = { GH_TOKEN: "t", DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: path.join(os.tmpdir(), `pr-no-approval-key-${process.pid}`) };
@@ -80,7 +80,9 @@ function makeRuntime({
     statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }],
     ...prView,
   };
-  return {
+  // The client's reads go to the runtime's `runChild`, also one that a test sets later.
+  useGhBridge((...args) => built.runtime.runChild(...args));
+  const built = {
     calls,
     runtime: {
       env: { ...TEST_ENV },
@@ -153,6 +155,7 @@ function makeRuntime({
       },
     },
   };
+  return built;
 }
 
 test("parse: --human-approved-by is mandatory and login-validated", () => {
@@ -1659,13 +1662,13 @@ test("a record naming a later older-commit review does not clear a current-head 
 test("merge-pr default evidence probe shells the same detect-checkpoint-evidence script as gate-evidence CI", async () => {
   const { readFile } = await import("node:fs/promises");
   const source = await readFile(new URL("../../scripts/github/merge-pr.mjs", import.meta.url), "utf8");
-  assert.match(source, /new URL\("\.\/detect-checkpoint-evidence\.mjs", import\.meta\.url\)/u);
+  assert.match(source, /new URL\("\.\/detect-checkpoint-evidence\.mts", import\.meta\.url\)/u);
 });
 
 // ---- retrospective_checkpoint precondition (#2488) ----
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { buildResolveDevLoopStartupResult, resolvePendingRetrospectives } from "../../scripts/loop/resolve-dev-loop-startup.mjs";
+import { buildResolveDevLoopStartupResult, resolvePendingRetrospectives } from "../../scripts/loop/resolve-dev-loop-startup.mts";
 import { initGitFixture, resolverTestEnv, runGitFixture } from "../_helpers.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -2125,7 +2128,7 @@ async function askApprovalRuntime({ mode }) {
   const env = { ...process.env, CLAUDECODE: undefined, [NATIVE_PI_SESSION_MARKER]: undefined, CODEX_THREAD_ID: undefined, DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: path.join(dir, "approvals") };
   const text = buildApprovalQuestion({ repo: "mfittko/dev-loops", pr: 5, headSha: OLD_HEAD, patchId: PATCH_ID });
   const q = { question: text, options: [{ label: "Yes", description: "Approve this merge" }, { label: "No", description: "Do not merge" }], multiSelect: false };
-  const approval = extractYesApproval({ tool_input: { questions: [q] }, tool_response: { answers: { [text]: "Yes" } } });
+  const approval = extractYesAnswer({ tool_input: { questions: [q] }, tool_response: { answers: { [text]: "Yes" } } }, "approval");
   // Every mode writes one record, so the hook key exists: a made-up id or a typed line is then refused. Without a key a reader passes the comment through.
   const written = writeApprovalRecord({ approval }, env);
   const body = mode === "typed" ? `approve merge ${OLD_HEAD} patch-id ${PATCH_ID}` : buildApprovalComment({ id: mode === "forge" ? "f".repeat(64) : written.id, headSha: OLD_HEAD, patchId: PATCH_ID });

@@ -8,9 +8,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll as after, test } from "bun:test";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
-import { captureStream, initGitFixture, resolverTestEnv, runNode as runNodeHelper, withTempDir, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
+import { captureStream, initGitFixture, resolverTestEnv, runNode as runNodeHelper, useGhBridge, withTempDir,writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 import { createPiAdapter } from "@dev-loops/core/harness";
-import { runCli as runDetectorCli } from "../../scripts/loop/detect-refinement-grill-state.mjs";
+import { runCli as runDetectorCli } from "../../scripts/loop/detect-refinement-grill-state.mts";
 import { boardRunChild } from "../projects/_fixtures.mjs";
 
 import {
@@ -28,10 +28,10 @@ import {
   shouldRunStartupReconcile,
   withClaimRunContext,
   OPERATOR_BRIEFING,
-} from "../../scripts/loop/resolve-dev-loop-startup.mjs";
+} from "../../scripts/loop/resolve-dev-loop-startup.mts";
 import { buildDevLoopHandoffEnvelope, resolveWorktreePath, validateHandoffEnvelope } from "@dev-loops/core/loop/handoff-envelope";
 import { ISSUE_PARENT_QUERY, selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
-import { claimRunnerOwnership, defaultRunnerCoordinationFilePathForTarget, handoffRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mjs";
+import { claimRunnerOwnership, defaultRunnerCoordinationFilePathForTarget, handoffRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mts";
 
 // Every ok:true startup result carries the static operatorBriefing pointer.
 function assertOperatorBriefing(parsed) {
@@ -40,7 +40,7 @@ function assertOperatorBriefing(parsed) {
   assert.equal(parsed.operatorBriefing, OPERATOR_BRIEFING);
 }
 
-const scriptPath = path.resolve("scripts/loop/resolve-dev-loop-startup.mjs");
+const scriptPath = path.resolve("scripts/loop/resolve-dev-loop-startup.mts");
 
 const runNode = async (args = [], options = {}) => {
   // Keep one real process boundary for the public CLI surface. Functional
@@ -3139,7 +3139,7 @@ test("#2456: --pr on an existing draft PR routes into draft_gate instead of the 
     // the draft-start nextAction and must not be a stop (reconcile) envelope.
     const startupPath = path.join(tempDir, "startup.json");
     await writeFile(startupPath, result.stdout);
-    const envelopeResult = await runNodeHelper(path.resolve("scripts/loop/build-handoff-envelope.mjs"), ["--input", startupPath, "--repo", "mfittko/dev-loops"], {
+    const envelopeResult = await runNodeHelper(path.resolve("scripts/loop/build-handoff-envelope.mts"), ["--input", startupPath, "--repo", "mfittko/dev-loops"], {
       cwd: tempDir, env: { ...ghStub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) },
     });
     assert.equal(envelopeResult.code, 0, envelopeResult.stderr);
@@ -3220,7 +3220,7 @@ test("3105 AC49: a ready, viewer-assigned PR carries readyStart whatever its aut
       assert.equal(parsed.nextAction, parsed.readyStart.nextAction);
       const startupPath = path.join(tempDir, "startup.json");
       await writeFile(startupPath, result.stdout);
-      const order = await runNodeHelper(path.resolve("scripts/loop/emit-coordinator-work-order.mjs"), ["--input", startupPath, "--repo", "mfittko/dev-loops"], { cwd: tempDir, env });
+      const order = await runNodeHelper(path.resolve("scripts/loop/emit-coordinator-work-order.mts"), ["--input", startupPath, "--repo", "mfittko/dev-loops"], { cwd: tempDir, env });
       assert.equal(order.code, 0, order.stderr || order.stdout);
       assert.match(JSON.parse(order.stdout).workOrder.handoff.nextAction, /loop gate-coordination --repo mfittko\/dev-loops --pr 3239/);
     }, { prefix: "resolve-dev-loop-ready-start-" });
@@ -5172,6 +5172,7 @@ test("startup → build-envelope CLI end-to-end: a direct-only newer commit does
       headRefName: "issue-9007", headRefOid: directSha, author: { login: "copilot-swe-agent" },
       headRepository: { name: "dev-loops" }, headRepositoryOwner: { login: "mfittko" },
       state: "OPEN",
+      isDraft: false,
       mergedAt: null,
       mergeCommit: null,
       assignees: [],
@@ -5456,7 +5457,7 @@ test("inspectNewerMergeSinceCheckpoint: names the oldest newer merge, in git rev
 // Startup eligibility and gate dispatch share one cap predicate (weighted logic LOC and non-doc files).
 test("resolveIssuelessLightweightEligibility and resolveGateDispatchMode agree on the same diffs; config-source edits fail closed", async () => {
   const { resolveGateDispatchMode } = await import("@dev-loops/core/config");
-  const { evaluateWorkingTreeSizeBudget } = await import("../../scripts/loop/check-size-budget.mjs");
+  const { evaluateWorkingTreeSizeBudget } = await import("../../scripts/loop/check-size-budget.mts");
   const cases = [
     // Small code change plus a large doc: weighted LOC stays under the cap.
     { name: "small", files: { "a.mjs": "const a = 1;\nconst b = 2;\n", "note.md": "doc\n".repeat(50) }, eligible: true, reason: "under_threshold" },
@@ -5928,7 +5929,8 @@ async function runBoardLane(tempDir, argv, { entries, board = new Map(), failOn 
     const adapter = createPiAdapter({ cwd: tempDir, env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined, ...env }) } });
     const board0 = boardRunChild({ board, log, failOn, repo: "mfittko/dev-loops" });
     // `overrideAdd` replaces the answer of the add mutation: a never-settling promise or a canned child result.
-    const runChild = overrideAdd === null ? board0 : (command, args, childEnv, stdinText, opts) => (args.some((arg) => arg.includes("addProjectV2ItemById")) ? overrideAdd(opts) : board0(command, args));
+    const runChild = overrideAdd === null ? board0 : (command, args) => (args.some((arg) => arg.includes("addProjectV2ItemById")) ? overrideAdd() : board0(command, args));
+    useGhBridge(runChild);
     await runCli(argv, { stdout, stderr, adapter, runChild });
     return { code: process.exitCode ?? 0, parsed: JSON.parse(stdout.get()), stderr: stderr.get(), emittedAt, log, board };
   } finally {
@@ -5971,6 +5973,14 @@ for (const [label, initial, lookups, adds] of [
     });
   });
 }
+
+test("4628: the board claim reads a configured In Progress name that is an old name of Next Up from the settings", async () => {
+  await withBoardRepo(async (tempDir) => {
+    const lane = await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries(), board: new Map([[735, "Backlog"]]) });
+    assert.equal(lane.stderr, "");
+    assert.equal(lane.board.get(735), "In Progress");
+  }, { devloops: `${BOARD_DEVLOOPS}queue:\n  statusColumns:\n    in_progress: Ready\n` });
+});
 
 test("3380: a started PR lane claims its closing issue, or the PR when it closes none, with or without --claim", async () => {
   await withBoardRepo(async (tempDir) => {
@@ -6047,8 +6057,15 @@ test("3380: a board claim whose first call answers just before the budget starts
   await withBoardRepo(async (tempDir) => {
     const log = [];
     const realNow = Date.now;
-    // The clock jumps past the 20 s budget once the item lookup has answered.
-    Date.now = () => realNow() + (countKind(log, "projectItems(") >= 1 ? 25000 : 0);
+    const realTimeout = AbortSignal.timeout;
+    const budget = new AbortController();
+    AbortSignal.timeout = (ms) => (ms === 20000 ? budget.signal : realTimeout.call(AbortSignal, ms));
+    // The clock jumps past the 20 s budget once the item lookup has answered, and its signal fires.
+    Date.now = () => {
+      const late = countKind(log, "projectItems(") >= 1;
+      if (late) budget.abort(new Error("board claim deadline of 20000 ms passed"));
+      return realNow() + (late ? 25000 : 0);
+    };
     try {
       const late = await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries(), log });
       assert.equal(late.code, 0);
@@ -6058,20 +6075,16 @@ test("3380: a board claim whose first call answers just before the budget starts
       assert.match(late.stderr, /^loop startup: board claim for item 735 failed: [^\n]*deadline[^\n]*\n$/);
     } finally {
       Date.now = realNow;
+      AbortSignal.timeout = realTimeout;
     }
   });
 });
 
-test("3380: the board claim passes a backoff sleep that refuses every backoff retry", async () => {
+test("3380: the board claim refuses the backoff retry of a secondary rate limit", async () => {
   await withBoardRepo(async (tempDir) => {
-    let sleepOutcome = null;
-    const overrideAdd = async (opts) => {
-      sleepOutcome = await opts.sleep(30000).then(() => "resolved", (error) => error.message);
-      return { code: 0, stdout: "{}", stderr: "" };
-    };
-    await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries(), overrideAdd });
-    assert.match(sleepOutcome, /deadline/);
-    assert.match(sleepOutcome, /rate limit or transport failure/);
+    const limited = async () => ({ code: 1, stdout: JSON.stringify({ errors: [{ message: "You have exceeded a secondary rate limit" }] }), stderr: "gh: limited" });
+    const lane = await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries(), overrideAdd: limited });
+    assert.match(lane.stderr, /rate limit or transport failure: the backoff retry would end after the board deadline/);
   });
 });
 
@@ -6263,7 +6276,7 @@ for (const linkedPr of [false, true]) {
     const failure = JSON.parse(held.stderr.trim().split("\n").at(-1));
     assert.equal(failure.reason, "open_design_spike");
     assert.deepEqual(failure.detail, { spike: "tmp/usability/run-x/spike.md" });
-    for (const part of [/Complete the Recommendation/u, /exit-spike\.mjs --spike-file/u, /remove the `Design spike:` line/u, /run startup again/u,
+    for (const part of [/Complete the Recommendation/u, /exit-spike\.mts --spike-file/u, /remove the `Design spike:` line/u, /run startup again/u,
       /not reachable from the checkout that ran the study or from this one, remove the line and record the reason in an issue comment/u]) assert.match(failure.error, part);
     assert.doesNotMatch(held.log, /--add-assignee|"pr","view"/u);
 
@@ -6325,3 +6338,38 @@ test("a phase-docs start refuses an open design spike and warns when the issue b
     assert.match(start(offline).warnings[0], /no open design spike was checked/u);
   });
 });
+
+test("--pr --claim refuses a second Claude Code session of the same linked worktree", async () => {
+  await withTempDir(async (tempDir) => {
+    const main = realpathSync(tempDir);
+    const repo = path.join(main, "repo");
+    const lane = path.join(main, "lane");
+    mkdirSync(repo);
+    initGitFixture(repo, { remote: "git@github.com:mfittko/dev-loops.git" });
+    execFileSync("git", ["worktree", "add", "-q", "-b", "lane", lane], { cwd: repo, stdio: "ignore" });
+    const start = async (session, name) => {
+      const stubDir = path.join(main, name);
+      mkdirSync(stubDir);
+      const stub = await writeGhStubHelper(stubDir, [
+        { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(openPr({ closingIssuesReferences: [{ number: 735 }] })) },
+        { assertArgs: ["issue", "view", "735"], stdout: OWN_ASSIGNEES },
+        VIEWER,
+        parentEntry(735, null),
+      ], { matchMode: "claims" });
+      const env = { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined, DEVLOOPS_RUN_ID: undefined }),
+        CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: session };
+      const result = await runNodeHelper(scriptPath, ["--pr", "740", "--claim"], { cwd: lane, env });
+      assert.equal(result.code, 0, result.stderr);
+      return JSON.parse(result.stdout);
+    };
+
+    const first = await start("session-a", "one");
+    assert.equal(first.runnerClaim?.status, "claimed_new", JSON.stringify(first));
+    const second = await start("session-b", "two");
+    assert.equal(second.bundleKind, "needs_reconcile");
+    assert.equal(second.reason, "active_run_exists");
+    assert.equal(second.runnerClaim, undefined);
+    const repeat = await start("session-a", "three");
+    assert.deepEqual(repeat.runnerClaim, { status: "refreshed", runId: first.runnerClaim.runId });
+  }, { prefix: "resolve-dev-loop-two-sessions-" });
+}, 30000);

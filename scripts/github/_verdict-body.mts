@@ -5,7 +5,7 @@ import { neutralizeBareIssuePrIds } from "@dev-loops/core/github/comment-id-guar
 import { sanitizeCopilotSummonTokens } from "@dev-loops/core/github/copilot-helpers";
 import { wrapOperatorOwnedPhrases } from "@dev-loops/core/github/operator-owned-lines";
 import { QUESTION_DEFER_REASON, SEVERITY_ORDER, normalizeSeverity, resolveFindingFile, severityRank } from "@dev-loops/core/loop/gate-fanin";
-import { normalizeFullHeadSha } from "../lib/head-sha.mjs";
+import { normalizeFullHeadSha } from "../lib/head-sha.mts";
 import {
   MAX_GATE_COMMENT_TEXT_LENGTH,
   PROBLEM_CAP,
@@ -26,7 +26,7 @@ import {
   sanitizeCodeSpan,
   sanitizeInline,
   stripHumanLead,
-} from "./_gate-finding-text.mjs";
+} from "./_gate-finding-text.mts";
 
 /** A finding, a ledger item or a render option bag: loose data that each function checks where it reads it. */
 type Loose = Record<string, any>;
@@ -252,7 +252,7 @@ export function renderVerdictDetailsBlock({ foldedFindings = [], cleanRosterLine
       const hasFile = Array.isArray(finding.files) && finding.files.length > 0;
       const lineRef = hasFile && Number.isInteger(finding.line) ? `:${finding.line}` : "";
       const locationPrefix = hasFile ? `\`${sanitizeCodeSpan(finding.files[0])}${lineRef}\` ` : "";
-      lines.push(`- ${locationPrefix}${renderFindingLine({ ...finding, severity })}`);
+      lines.push(`- ${locationPrefix}${renderFindingLine({ ...finding, severity } as Parameters<typeof renderFindingLine>[0])}`);
     }
     lines.push("");
   }
@@ -686,7 +686,7 @@ function renderBodyOnlyFindingLine(finding: Loose, ctx: Loose): string {
     : "";
   // Judge relevance-based disposition.
   const judgeSuffix = finding.judgeDisposition
-    ? ` — judge: _\`${sanitizeStructuredCodeSpan(finding.judgeDisposition)}\`_${renderJudgeDetail(finding)}${renderEvidenceOnlyLabel(finding)}`
+    ? ` — judge: _\`${sanitizeStructuredCodeSpan(finding.judgeDisposition)}\`_${renderJudgeDetail(finding as Parameters<typeof renderJudgeDetail>[0])}${renderEvidenceOnlyLabel(finding as Parameters<typeof renderEvidenceOnlyLabel>[0])}`
     : "";
   const angleSuffix = finding.angle ? ` _(${sanitizeStructuredInline(finding.angle)})_` : "";
   return `- ${markerPrefix}${summary}${location}${dispositionSuffix}${judgeSuffix}${angleSuffix}`;
@@ -846,14 +846,14 @@ function renderExecutionModeLine(executionMode: unknown, inlineReason: unknown):
 // — a caller that never ran the size-budget check keeps the exact body shape
 // it has always had). Each field is its own line, matching the existing
 // one-field-per-line convention, so parseGateReviewCommentFields's per-line
-// label matching (copilot-helpers.mjs) round-trips them. The parser still reads
+// label matching (copilot-helpers.mts) round-trips them. The parser still reads
 // a `**Size-budget waiver:**` line on an old verdict; this renderer never writes one.
 //
 // All-or-nothing: `sizeOutcome` alone is not enough. A caller that leaves
 // `sizeTouchesT1` missing or ill-typed gets NOTHING
 // rendered — never a coerced "not touched" line, which would read back
 // downstream as genuine benign evidence and defeat
-// resolveSizeBudgetHumanApprovalRequired's (size-budget-merge-gate.mjs)
+// resolveSizeBudgetHumanApprovalRequired's (size-budget-merge-gate.mts)
 // fail-closed-on-absent-evidence contract. An omitted section round-trips as
 // absent (null), which that resolver already treats as "human approval
 // required".

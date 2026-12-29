@@ -9,7 +9,7 @@ import {
   USER_FACING_AGENT_SURFACE,
 } from "../imported-assets-helpers.mjs";
 import { assertRuleOwned } from "./_rule-helpers.mjs";
-import { extractRelativeMarkdownLinks } from "../../scripts/docs/validate-links.mjs";
+import { extractRelativeMarkdownLinks } from "../../scripts/docs/validate-links.mts";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -43,7 +43,7 @@ test("behavioral pin: review proceeds on a foreign-owned PR while the write/merg
   const FOREIGN_ASSIGNEE = "foreign-dev";
 
   // ---- Half A: the review pipeline proceeds on the foreign-owned PR ----
-  const { main } = await import("../../scripts/github/write-gate-context.mjs");
+  const { main } = await import("../../scripts/github/write-gate-context.mts");
   const { readGateContext } = await import("../../scripts/github/_gate-context-reader.mts");
   const reviewHalfRoot = mkdtempSync(path.join(os.tmpdir(), "review-pin-1893-a-"));
   try {
@@ -116,7 +116,7 @@ test("behavioral pin: review proceeds on a foreign-owned PR while the write/merg
       { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
     ], { matchMode: "claims" });
 
-    const result = await runNode(path.resolve("scripts/loop/resolve-dev-loop-startup.mjs"), ["--pr", String(PR)], {
+    const result = await runNode(path.resolve("scripts/loop/resolve-dev-loop-startup.mts"), ["--pr", String(PR)], {
       cwd: resolverHalfRoot,
       env: { ...ghStub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) },
     });
@@ -238,7 +238,7 @@ test("CI gates the Playwright WebKit smoke behind inspect-run viewer change dete
   assert.match(ciWorkflow, /actions\/checkout@v5/i);
   assert.match(ciWorkflow, /actions\/setup-node@v5/i);
   assert.match(ciWorkflow, /changes:[\s\S]*Set up Node\.js[\s\S]*node-version:\s*24/i);
-  assert.match(ciWorkflow, /GITHUB_OUTPUT="\$GITHUB_OUTPUT" node scripts\/loop\/inspect-run-viewer-ci-changes\.mjs \.inspect-run-viewer-changed-files\.txt/i);
+  assert.match(ciWorkflow, /GITHUB_OUTPUT="\$GITHUB_OUTPUT" node scripts\/loop\/inspect-run-viewer-ci-changes\.mts \.inspect-run-viewer-changed-files\.txt/i);
   assert.doesNotMatch(ciWorkflow, /inspect_run_viewer_relevant_paths_json/i);
   assert.match(ciWorkflow, /viewer-smoke:[\s\S]*needs:[\s\S]*- changes/i);
   assert.match(ciWorkflow, /viewer-smoke:[\s\S]*if:\s*needs\.changes\.outputs\.inspect_run_viewer\s*==\s*'true'/i);
@@ -302,9 +302,9 @@ test("standalone review route stays structurally decoupled from the single-contr
     readRepo("skills/review/SKILL.md"),
     readRepo("skills/docs/public-dev-loop-contract.md"),
     readRepo("skills/docs/public-dev-loop-maintainer-contract.md"),
-    readRepo("scripts/github/write-gate-context.mjs"),
-    readRepo("scripts/loop/consolidate-fanin.mjs"),
-    readRepo("scripts/github/upsert-checkpoint-verdict.mjs"),
+    readRepo("scripts/github/write-gate-context.mts"),
+    readRepo("scripts/loop/consolidate-fanin.mts"),
+    readRepo("scripts/github/upsert-checkpoint-verdict.mts"),
   ]);
 
   // Check the actual route/owner links; the differential test above exercises

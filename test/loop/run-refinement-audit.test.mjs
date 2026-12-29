@@ -7,10 +7,10 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
 import { runNode } from "../_helpers.mjs";
-import { parseRefinementAuditCliArgs } from "../../scripts/loop/run-refinement-audit.mjs";
+import { parseRefinementAuditCliArgs } from "../../scripts/loop/run-refinement-audit.mts";
 
 const execFileAsync = promisify(execFile);
-const scriptPath = path.resolve("scripts/loop/run-refinement-audit.mjs");
+const scriptPath = path.resolve("scripts/loop/run-refinement-audit.mts");
 const runAudit = (args = [], options = {}) => runNode(scriptPath, args, options);
 
 async function writeRepoFile(repoRoot, relativePath, content) {

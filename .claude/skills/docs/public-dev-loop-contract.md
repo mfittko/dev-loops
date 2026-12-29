@@ -62,7 +62,7 @@ The public router consumes one canonical current state with these top-level dime
 | `status` | `active` \| `waiting` \| `blocked` \| `approval_ready` \| `merge_ready` \| `done` |
 | `authorization` | `authorized` \| `needs_confirmation` \| `not_authorized` |
 
-`resolveAuthoritativeStartupResumeBundle()` in `packages/core/src/loop/public-dev-loop-routing.mjs` evaluates the route and builds the startup/resume bundle. Tests: `packages/core/test/public-dev-loop-routing-*.test.mjs`.
+`resolveAuthoritativeStartupResumeBundle()` in `packages/core/src/loop/public-dev-loop-routing.mts` evaluates the route and builds the startup/resume bundle. Tests: `packages/core/test/public-dev-loop-routing-*.test.mjs`.
 
 ## Authoritative-state-first status reporting contract
 
@@ -84,7 +84,7 @@ When the routed next step requires confirmation for a mutation, the status/start
 
 ## Authoritative startup/resume bundle contract
 
-The bundle schema has one definition. `resolveAuthoritativeStartupResumeBundle` in `packages/core/src/loop/public-dev-loop-routing.mjs` validates the authoritative inputs and builds the bundle, `scripts/loop/resolve-dev-loop-startup.mjs` resolves those inputs and emits it, and `validateHandoffEnvelope` in `packages/core/src/loop/handoff-envelope.mjs` states the envelope fields a coordinator reads. The initial Codex coordinator dispatch is owned by [Codex coordinator dispatch](main-agent-contract.md#codex-coordinator-dispatch). The rest of this section states the startup fields those three do not.
+The bundle schema has one definition. `resolveAuthoritativeStartupResumeBundle` in `packages/core/src/loop/public-dev-loop-routing.mts` validates the authoritative inputs and builds the bundle, `scripts/loop/resolve-dev-loop-startup.mjs` resolves those inputs and emits it, and `validateHandoffEnvelope` in `packages/core/src/loop/handoff-envelope.mts` states the envelope fields a coordinator reads. The initial Codex coordinator dispatch is owned by [Codex coordinator dispatch](main-agent-contract.md#codex-coordinator-dispatch). The rest of this section states the startup fields those three do not.
 
 On Codex, for a routed tracker issue with no open linked PR, `loop startup --issue <n>`
 reads the issue worktree. If its branch is ahead of `origin/<base>`, startup
@@ -188,7 +188,7 @@ Authoritative route selection is a two-step boundary for this slice:
 1. resolve one authoritative canonical current state
 2. map that state to one explicit gate, then to the corresponding route/strategy outcome
 
-The shared machine-checkable gate contract is exported from `packages/core/src/loop/public-dev-loop-routing.mjs` as `DEV_LOOP_GATE` and `PUBLIC_DEV_LOOP_GATE_CONTRACT`.
+The shared machine-checkable gate contract is exported from `packages/core/src/loop/public-dev-loop-routing.mts` as `DEV_LOOP_GATE` and `PUBLIC_DEV_LOOP_GATE_CONTRACT`.
 
 | Gate | Route kind | Strategy | Meaning |
 |---|---|---|---|

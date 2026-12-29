@@ -35,6 +35,6 @@ A reviewer asks which commit was tested. The reply “I tested `abc1234`.” alr
 
 A draft PR comment says “Both harness checks passed.” Just before posting, the author sees a passing Pi result and a running Claude check. Revise the claim to “The Pi check passed. The Claude check is still running.”
 
-A spec says that a line names Pi “only when the environment holds a Pi marker”. After the edit it says “only when `isInsidePi()` in `packages/core/src/harness/pi-adapter.mjs:37` returns true: `PI_SESSION=1`, `PI_CODING_AGENT=true` or a `globalThis.pi` object”.
+A spec says that a line names Pi “only when the environment holds a Pi marker”. After the edit it says “only when `isInsidePi()` in `packages/core/src/harness/pi-adapter.mts:37` returns true: `PI_SESSION=1`, `PI_CODING_AGENT=true` or a `globalThis.pi` object”.
 
-A reviewer writes that the Pi adapter accepts `PI_CODING_AGENT=true`. The draft reply “Good point, agreed.” becomes “Agreed: `packages/core/src/harness/pi-adapter.mjs:37` accepts `PI_CODING_AGENT=true`. I did not run a Pi session.”
+A reviewer writes that the Pi adapter accepts `PI_CODING_AGENT=true`. The draft reply “Good point, agreed.” becomes “Agreed: `packages/core/src/harness/pi-adapter.mts:37` accepts `PI_CODING_AGENT=true`. I did not run a Pi session.”

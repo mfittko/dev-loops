@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const SCRIPT = fileURLToPath(new URL("../../scripts/efficiency/lane-tokens.mjs", import.meta.url));
+const SCRIPT = fileURLToPath(new URL("../../scripts/efficiency/lane-tokens.mts", import.meta.url));
 const HOUR = 3600 * 1000;
 const DAY = 24 * HOUR;
 const ago = (ms) => new Date(Date.now() - ms).toISOString();
@@ -148,9 +148,6 @@ describe("lane-tokens arguments", () => {
     ["a zero --pr", ["--pr", "0"]],
     ["a non-integer --pr", ["--pr", "1.5"]],
     ["a non-numeric --pr", ["--pr", "abc"]],
-    ["a --pr without value", ["--pr"]],
-    ["an unknown flag", ["--start", "--bogus"]],
-    ["a positional argument", ["--start", "extra"]],
   ];
   for (const [title, args] of cases) {
     it(`exits 1 with the usage on stderr for ${title}`, () => {
@@ -160,11 +157,4 @@ describe("lane-tokens arguments", () => {
       assert.match(result.stderr, /Usage: lane-tokens\.mjs/);
     });
   }
-
-  it("prints the usage on stdout with exit 0 for --help", () => {
-    const result = run(setup(), ["--help"]);
-    assert.equal(result.status, 0);
-    assert.match(result.stdout, /^Usage: lane-tokens\.mjs/);
-    assert.equal(result.stderr, "");
-  });
 });

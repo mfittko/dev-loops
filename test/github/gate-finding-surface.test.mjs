@@ -5,9 +5,9 @@ import path from "node:path";
 import { test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 
-import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
-import { containsBareCopilotSummon } from "../../scripts/_core-helpers.mjs";
-import { trustCommentFixtures } from "../_helpers.mjs";
+import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
+import { containsBareCopilotSummon } from "../../scripts/_core-helpers.mts";
+import { trustCommentFixtures, useGhBridge } from "../_helpers.mjs";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import {
   buildCommentableLineSet,
@@ -41,10 +41,10 @@ import {
   resolveTrustedEvidencePredicate,
   unwrapReviewDetails,
   updateGateReview,
-} from "../../scripts/github/_gate-finding-surface.mjs";
-import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
-import { prBodyReopensIssue, rejectClosingRefRemoval, releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mjs";
-import { resolveLinkedIssuesFromPr } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
+} from "../../scripts/github/_gate-finding-surface.mts";
+import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mts";
+import { prBodyReopensIssue, rejectClosingRefRemoval, releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mts";
+import { resolveLinkedIssuesFromPr } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
 import { extractClosingIssueNumbers } from "@dev-loops/core/github/closing-ref-guard";
 import { validateTrackerBackedPrBodySpec } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
@@ -852,7 +852,7 @@ import {
   findJudgeDispositionForFingerprint,
   parseRenderedJudgeDisposition,
   renderFindingLine,
-} from "../../scripts/github/_gate-finding-surface.mjs";
+} from "../../scripts/github/_gate-finding-surface.mts";
 
 const GATE_LOGIN = "gate-bot";
 
@@ -935,7 +935,7 @@ test("#2381: countUnresolvedGateAuthoredThreadsBySeverity splits question from e
 
 // Copilot review (PR 2402): a nit must split out of "other" into its OWN
 // bucket — a nit is never a fixer target (NON_DEFECT_SEVERITIES,
-// gate-fanin.mjs), unlike high/medium/low, so lumping it into "other" told
+// gate-fanin.mts), unlike high/medium/low, so lumping it into "other" told
 // operators to use a remedy (a close-gate-findings rerun) that cannot clear it.
 test("#2381: countUnresolvedGateAuthoredThreadsBySeverity splits nit into its own bucket, separate from question and other defect severities", () => {
   const nit = thread({ body: `${buildFindingMarker({ fp: "9".repeat(16), severity: "nit", angle: "style", round: 1 })}\n**nit** (\`style\`): x` });
@@ -1339,6 +1339,7 @@ function fakeGh({ closing = [], listedComments = [], body = "", stickyClosing = 
     }
     throw new Error(`unexpected gh call: ${args.join(" ")}`);
   };
+  useGhBridge(run);
   return { run, calls, state };
 }
 const sameRepo = (number) => ({ number, repository: { name: "r", owner: { login: "o" } } });
@@ -1749,6 +1750,7 @@ test("fetchDraftGateEvidence: a stranger's clean draft_gate comment is not evide
     const runChild = async (_cmd, args) => (args.some((a) => String(a).includes("issues/7/comments"))
       ? { code: 0, stdout: JSON.stringify([[{ id: 1, body: draft, user: { login: "someone", type: "User" }, author_association: association, created_at: "2026-01-01T00:00:00Z" }]]), stderr: "" }
       : { code: 1, stdout: "", stderr: "unavailable" });
+    useGhBridge(runChild);
     return (await fetchDraftGateEvidence({ repo: "o/r", pr: 7, headSha: HEAD_SHA }, { env: {}, ghCommand: "gh", runChild })).currentHeadClean;
   };
   assert.equal(await run("MEMBER"), true);
@@ -1765,6 +1767,7 @@ test("fetchDraftGateEvidence: a stranger's clean draft_gate PR review is not evi
       if (joined.includes("pulls/7/reviews")) return { code: 0, stdout: JSON.stringify([[review]]), stderr: "" };
       return { code: 1, stdout: "", stderr: "unavailable" };
     };
+    useGhBridge(runChild);
     return (await fetchDraftGateEvidence({ repo: "o/r", pr: 7, headSha: HEAD_SHA }, { env: {}, ghCommand: "gh", runChild })).currentHeadClean;
   };
   assert.equal(await run("MEMBER"), true);

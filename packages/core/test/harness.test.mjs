@@ -10,7 +10,7 @@ import {
   isHarnessAdapter,
   createPiAdapter,
   createNoopAdapter,
-} from "../src/harness/index.mjs";
+} from "../src/harness/index.mts";
 
 test("createHarnessAdapter validates required methods", () => {
   assert.throws(

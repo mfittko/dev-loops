@@ -7,14 +7,15 @@
  * decisions here makes the deny/allow boundary fully unit-testable without spawning hooks, and
  * keeps the Claude-specific stdin/stdout IO at the edge.
  *
- * The deciders are side-effect free; they read the file system only to check that a work-order execution index entry is a regular file.
+ * The deciders are side-effect free and read no work-order file. The hook reads the two file facts they take with
+ * `isRootPullLineWithIndexEntry` and `isIndexedEmitterVerdict`.
  */
 
 import { statSync } from "node:fs";
 import { readScriptNames, stripLeadingWrappers, tokenizeShellCommand } from "./_bash-command-classify.mjs";
 import { resolveRunId } from "./_run-context.mjs";
 import { isUnderWorktreePath } from "./_worktree-guard.mjs";
-import { DISPATCH_POINTER_MAX_BYTES, EXECUTION_IDENTITY_RE, IDENTITY_ROLES, executionIndexPath } from "./_work-order-digest.mjs";
+import { DISPATCH_POINTER_MAX_BYTES, EXECUTION_IDENTITY_RE, IDENTITY_ROLES, executionIndexPath, rolesWith } from "./_work-order-digest.mjs";
 import {
   DEV_LOOP_AGENT_TYPE,
   GATE_COORDINATOR_AGENT_TYPE,
@@ -39,13 +40,14 @@ export { BASH_GATE_RULES, DEV_LOOP_AGENT_TYPE, GATE_COORDINATOR_AGENT_TYPE, deci
  *   (exit 2 + plain-text stderr), used by `decideSubagentStopGuard`; `allow`/`deny` are the PreToolUse
  *   vocabulary used by `decideBashGate`/`decideWriteGuard`.
  * @property {string} [reason] - Human-readable reason (shown to the agent on deny/block).
- * @property {boolean} [advisory] - True on an `allow` that carries a reason for the actor to read (the read-only-role stop exemption).
+ * @property {boolean} [advisory] - True on an `allow` that carries a reason for the actor to read (the read-only-role stop exemption, or a continued stop with uncommitted changes).
+ * @property {"raw-write"|"external-write"} [kind] - On a raw write deny that the hook may explain with its comment text.
  */
 
 const ALLOW = Object.freeze({ decision: "allow" });
 
 /** Worker agents that keep write access to tracked worktree files under the main-agent read-only boundary. */
-const WORKER_AGENT_TYPES = new Set(["developer", "fixer", "quality", "docs"]);
+const WORKER_AGENT_TYPES = new Set(rolesWith("worker"));
 /** A worker by bare name or the `dev-loops:` plugin namespace only; `otherplugin:docs` is not a worker. */
 const isWorkerAgentType = (agentType) =>
   typeof agentType === "string" && WORKER_AGENT_TYPES.has(agentType.startsWith("dev-loops:") ? agentType.slice("dev-loops:".length) : agentType);
@@ -210,6 +212,7 @@ export const isFixerPullAttempt = (command) => typeof command === "string" && co
  *   gates `decideCoordinatorWriteGuard`. Default fail-open (mirrors that boundary).
  * @param {{path: string, op: string, unresolvable: boolean, repoMutation?: boolean, existingFile?: boolean, gitDir?: boolean}[]} [params.shellWrites] - The command's
  *   shell write targets (`shellWriteTargets`), each classified by the hook against its cwd (OPS-EDITOR-TOOL-WRITES).
+ * @param {boolean} [params.rootPullIndexed] - `isRootPullLineWithIndexEntry` of the command (with `.mts` script names read as `.mjs`); absent denies every root pull line.
  * @returns {HookDecision}
  */
 export function decideBashGate({
@@ -223,11 +226,12 @@ export function decideBashGate({
   humanMergeOnly = false,
   enforceCoordinator = false,
   shellWrites = [],
+  rootPullIndexed = false,
 }) {
   const written = command;
   command = readScriptNames(command);
   if (normalizeAgentType(agentType) === JUDGE_AGENT_TYPE) {
-    return parseSanctionedPullLine(command) || isPlainTemplatePullLine(command) || isRootPullLineWithIndexEntry(command) || isJudgeDecisionCheckLine(command) || isJudgeSearchLine(command) ? ALLOW : {
+    return parseSanctionedPullLine(command) || isPlainTemplatePullLine(command) || rootPullIndexed === true || isJudgeDecisionCheckLine(command) || isJudgeSearchLine(command) ? ALLOW : {
       decision: "deny",
       reason: withHookMarker("JUDGE_READ_BOUNDARY",
         "Judge read-only boundary (agents/judge.agent.md, ADR 0106): the judge may run only its " +
@@ -240,7 +244,7 @@ export function decideBashGate({
   }
   // The fixer's binding is recorded only for the exact pull line (ADR 0107), so a modified one denies with the fix.
   // The plain template forms (ADR 2482) pass too, and so do the root forms anchored on an execution index entry (a loop in a second repository).
-  if (normalizeAgentType(agentType) === FIXER_AGENT_TYPE && isFixerPullAttempt(command) && !parseSanctionedPullLine(command) && !isPlainTemplatePullLine(command) && !isRootPullLineWithIndexEntry(command)) {
+  if (normalizeAgentType(agentType) === FIXER_AGENT_TYPE && isFixerPullAttempt(command) && !parseSanctionedPullLine(command) && !isPlainTemplatePullLine(command) && rootPullIndexed !== true) {
     const identity = command.match(FIXER_IDENTITY_TOKEN_RE)[0];
     // Only the exact root shapes can be denied for their root alone; any other line was denied for how it was modified.
     const templatePull = TEMPLATE_PULL_RE.exec(command.trim());
@@ -260,7 +264,7 @@ export function decideBashGate({
     return ALLOW;
   }
   if (workerContextRole(agentType) && !parseSanctionedPullLine(command)
-      && !isPlainTemplatePullLine(command) && !isRootPullLineWithIndexEntry(command) && isWorkerPullAttempt(command)) {
+      && !isPlainTemplatePullLine(command) && rootPullIndexed !== true && isWorkerPullAttempt(command)) {
     return {
       decision: "deny",
       reason: withHookMarker("WORKER_PULL_LINE", "WORKER_PULL_LINE: Run the context and bound template pulls as printed, one command at a time."),
@@ -283,7 +287,7 @@ export function decideBashGate({
     shellWrites,
     readyGate: { passed: gatePassed, error: gateError },
   });
-  return deny ? { decision: "deny", reason: deny.reason } : ALLOW;
+  return deny ? { decision: "deny", reason: deny.reason, ...(deny.kind && { kind: deny.kind }) } : ALLOW;
 }
 
 /**
@@ -393,8 +397,8 @@ export function judgeVerdictRoot(targetPath) {
   return n > 8 && parts[n - 7] === "tmp" && parts[n - 6] === "gate-judge" ? parts.slice(0, n - 7).join("/") : null;
 }
 
-// A verdict file in the emitter layout whose root is safe and holds the execution index entry of the judge identity in the path.
-function isEmitterLayoutVerdict(targetPath) {
+/** True for a verdict file in the emitter layout whose root is safe and holds the execution index entry of the judge identity in the path. */
+export function isIndexedEmitterVerdict(targetPath) {
   const root = judgeVerdictRoot(targetPath);
   if (root === null || !SAFE_ROOT_RE.test(root) || hasDotDot(root)) return false;
   const parts = targetPath.split("/").slice(1);
@@ -426,16 +430,17 @@ function isEmitterLayoutVerdict(targetPath) {
  * @param {string|null} [params.targetPath] - Realpath-normalized absolute target path.
  * @param {string[]} [params.gateJudgeRoots] - Realpath-normalized allowed gate-judge roots.
  * @param {boolean} [params.symlinked] - The target path crosses a symlink under its root.
+ * @param {boolean} [params.layoutVerdictIndexed] - `isIndexedEmitterVerdict(targetPath)`; absent denies every target outside the listed roots.
  * @returns {HookDecision}
  */
-export function decideJudgeWriteGuard({ agentType = null, targetPath = null, gateJudgeRoots = [], symlinked = false }) {
+export function decideJudgeWriteGuard({ agentType = null, targetPath = null, gateJudgeRoots = [], symlinked = false, layoutVerdictIndexed = false }) {
   if (normalizeAgentType(agentType) !== JUDGE_AGENT_TYPE) return ALLOW;
   const root = typeof targetPath === "string" && targetPath.startsWith("/")
     ? gateJudgeRoots.find((r) => typeof r === "string" && r.startsWith("/") && targetPath.startsWith(`${r}/`)) : undefined;
   const segments = root ? targetPath.slice(root.length + 1).split("/") : [];
   const allowed = !symlinked && segments.length >= 2 && !segments.some((s) => s === "" || s === "." || s === "..")
     && JUDGE_VERDICT_FILES.has(segments.at(-1));
-  return allowed || (!symlinked && isEmitterLayoutVerdict(targetPath)) ? ALLOW : {
+  return allowed || (!symlinked && layoutVerdictIndexed === true) ? ALLOW : {
     decision: "deny",
     reason: withHookMarker("JUDGE_WRITE_BOUNDARY",
       `Judge write boundary (agents/judge.agent.md, ADR 0106): refusing to write ${JSON.stringify(targetPath)}. ` +
@@ -556,10 +561,10 @@ export const DEVLOOPS_COMMIT_AUTH_PENDING_VAR = "DEVLOOPS_COMMIT_AUTH_PENDING";
  * Subagent roles whose Bash and write surface is restricted to read-only work. The Pi read-only
  * gate role mapping mirrors this list.
  */
-export const READONLY_SUBAGENT_ROLES = Object.freeze(["judge", "review", "gate-coordinator"]);
+export const READONLY_SUBAGENT_ROLES = rolesWith("readOnly");
 
 /** Editing roles that must commit their own work before exit; every other non-empty string agent type gets the advisory allow. */
-const EDITING_SUBAGENT_ROLES = Object.freeze(["developer", "fixer", "docs", "quality", "general-purpose", "dev-loop"]);
+const EDITING_SUBAGENT_ROLES = rolesWith("edits");
 
 /**
  * Decide whether a SubagentStop must be blocked because the subagent's worktree has
@@ -568,20 +573,19 @@ const EDITING_SUBAGENT_ROLES = Object.freeze(["developer", "fixer", "docs", "qua
  * `scripts/loop/cleanup-worktree.mjs` removes a worktree with `git worktree remove --force` for its
  * `--issue`, `--pr` and `--path` selectors, so uncommitted changes are destroyed with no warning.
  * The `--branch` path that `merge-pr.mjs` uses does not force, and git skips a dirty worktree there.
- * `LOCAL-COMMIT-BEFORE-EXIT` existed only as prose. This decider makes it mechanical: refuse the subagent stop when the
- * cwd is under `tmp/worktrees/` and `git status --porcelain` is non-empty, unless the session
- * is an interactive one awaiting commit authorization (exempt). A clean worktree, a cwd
- * outside `tmp/worktrees/`, and a git-error/empty-porcelain case all allow the stop.
+ * `LOCAL-COMMIT-BEFORE-EXIT` existed only as prose. This decider makes it mechanical: refuse the first stop of a
+ * sequence when `git status --porcelain` of a cwd under `tmp/worktrees/` or `editedDirty` is non-empty, unless the
+ * session is an interactive one awaiting commit authorization (exempt). With both sources clean (a git error
+ * counts as clean) the stop is allowed.
  *
- * The editing roles in `EDITING_SUBAGENT_ROLES` stay fully enforced: an editing
- * sub-delegate commits its own work before exit (`LOCAL-COMMIT-BEFORE-EXIT`), so a dirty exit is
- * always a real defect, never a sanctioned "orchestrator owns the commit" split. The removed
+ * The editing roles in `EDITING_SUBAGENT_ROLES` stay enforced: an editing
+ * sub-delegate commits its own work before exit (`LOCAL-COMMIT-BEFORE-EXIT`); there is no
+ * sanctioned "orchestrator owns the commit" split. The removed
  * `DEVLOOPS_ORCHESTRATOR_OWNS_COMMIT` env-var exemption deadlocked such a role under a
  * task-scoped no-commit instruction whenever the orchestrator could not set a per-dispatch env
  * var (the Claude harness): the hook demanded a commit the session then denied, then re-blocked
- * the exit. Disallowing the edit-here/commit-there split at the contract level makes the
- * guard the enforcer and the deadlock structurally impossible while preserving data-loss
- * protection. An orchestrator that wants one consolidated commit performs the edits itself.
+ * the exit. The contract disallows the edit-here/commit-there split.
+ * An orchestrator that wants one consolidated commit performs the edits itself.
  *
  * Pure and side-effect free. The hook script gathers `cwd` and the `git status --porcelain`
  * output and calls this; the block decision is surfaced via exit code 2 + plain-text stderr by the
@@ -601,8 +605,8 @@ const EDITING_SUBAGENT_ROLES = Object.freeze(["developer", "fixer", "docs", "qua
  *   cannot or must not commit would otherwise loop with no exit.
  * @param {string[]} [params.editedDirty] - Dirty lines (each carrying its worktree root) of the paths the
  *   subagent edited through absolute paths, from the transcript; independent of the cwd scope (`LOCAL-COMMIT-BEFORE-EXIT`).
- * @param {boolean} [params.stopHookActive] - Payload `stop_hook_active`; a second stop with only
- *   `editedDirty` is allowed with an advisory.
+ * @param {boolean} [params.stopHookActive] - Payload `stop_hook_active`; the second stop of a
+ *   sequence is allowed with an advisory that lists the dirty paths of both sources.
  * @returns {HookDecision}
  */
 export function decideSubagentStopGuard({ cwd, porcelain, pendingCommitAuthorization = false, agentType = null, editedDirty = [], stopHookActive = false }) {
@@ -633,8 +637,8 @@ export function decideSubagentStopGuard({ cwd, porcelain, pendingCommitAuthoriza
         "and is responsible for committing it before its own stop.",
     };
   }
-  // The reason is fed back to the stopping subagent as context, so the path
-  // enumeration is capped: an unbounded list on a very dirty worktree produces a
+  // The refusal reason is fed back to the stopping subagent as context, so its path
+  // enumeration is capped:an unbounded list on a very dirty worktree produces a
   // multi-megabyte reason that consumers truncate or choke on, burying the one
   // actionable line. The "Dirty paths (N):" header always carries the full
   // dirty count; the trailing "… and X more" line (when present) carries the
@@ -647,18 +651,17 @@ export function decideSubagentStopGuard({ cwd, porcelain, pendingCommitAuthoriza
     }
     return lines.join("\n");
   };
-  // The edited-path check blocks once per stop sequence: a second stop (`stop_hook_active`) with only
-  // edited-path dirt is allowed with an advisory, so a denied `git commit` leaves an exit (`LOCAL-COMMIT-BEFORE-EXIT`).
-  if (cwdDirty.length === 0 && stopHookActive === true) {
+  const dirty = [...cwdDirty, ...edited];
+  // Both sources block once per stop sequence: a second stop (`stop_hook_active`) is allowed with an
+  // advisory, so foreign changes or a denied `git commit` leave an exit (`LOCAL-COMMIT-BEFORE-EXIT`).
+  if (stopHookActive === true) {
     return {
       decision: "allow",
       advisory: true,
-      reason: `LOCAL-COMMIT-BEFORE-EXIT: uncommitted edits remain on a continued stop (\`stop_hook_active\`); allowing this stop. Dirty paths (${edited.length}):\n` +
-        listPaths(edited),
+      reason: `LOCAL-COMMIT-BEFORE-EXIT: uncommitted changes remain on a continued stop (\`stop_hook_active\`); allowing this stop. Dirty paths (${dirty.length}):\n` +
+        dirty.map((p) => "  " + p).join("\n"),
     };
   }
-  const dirty = [...cwdDirty, ...edited];
-  const listed = listPaths(dirty);
   return {
     decision: "block",
     reason: withHookMarker("LOCAL-COMMIT-BEFORE-EXIT",
@@ -666,13 +669,13 @@ export function decideSubagentStopGuard({ cwd, porcelain, pendingCommitAuthoriza
       "Committing prevents data loss when the worktree is removed. Commit your work before stopping. " +
       "Move a scratch file you created into tmp/ or delete it. " +
       `Dirty paths (${dirty.length}):\n` +
-      listed),
+      listPaths(dirty)),
   };
 }
 
 /** The editing fixer agent: its repo mutations need a current pulled work order (ADR 0106, 0107). */
 export const FIXER_AGENT_TYPE = "fixer";
-export const WORKER_CONTEXT_ROLES = Object.freeze(["developer", "docs", "quality"]);
+export const WORKER_CONTEXT_ROLES = rolesWith("contextPull");
 /** A dev-loops implementation worker by bare name or the plugin's own namespace. */
 export function workerContextRole(agentType) {
   const role = normalizeAgentType(agentType);
@@ -733,12 +736,16 @@ const isInsidePath = (p, root) => p === root || p.startsWith(`${root}/`);
 /** True when checkout-relative `rel` is under one of a grant's `allowedPaths` (segment prefix). */
 const inAllowedPaths = (rel, allowedPaths) => Array.isArray(allowedPaths) && allowedPaths.some((p) => p === "." || rel === p || rel.startsWith(`${p}/`));
 
+// ADR 3961: every grant deny names why a bound receipt granted less than a full grant, in one form for every worker role.
+const droppedGrantsText = (dropped) => dropped.length === 0 ? ""
+  : ` Dropped grants: ${dropped.map((d) => `${d.executionIdentity ?? "(no execution identity)"}: ${d.reason}`).join(" | ")}.`;
+
 /** A worker's pulled context grants its branch; fixer path and output grants are handled separately. */
-export function decideWorkerWriteGuard({ agentType, targetPath, symlinked = false, checkouts = [], grants = [] }) {
+export function decideWorkerWriteGuard({ agentType, targetPath, symlinked = false, checkouts = [], grants = [], dropped = [] }) {
   if (!workerContextRole(agentType)) return ALLOW;
   const deny = (why) => ({
     decision: "deny",
-    reason: withHookMarker("WORKER_NO_GRANT", `WORKER_NO_GRANT: ${why}. Run the exact dispatched context pull, then its first required read, the bound role-template pull. Both must be pulled by this agent for the target branch.`),
+    reason: withHookMarker("WORKER_NO_GRANT", `WORKER_NO_GRANT: ${why}. Run the exact dispatched context pull, then its first required read, the bound role-template pull. Both must be pulled by this agent for the target branch.${droppedGrantsText(dropped)}`),
   });
   if (typeof targetPath !== "string" || !targetPath.startsWith("/") || symlinked || !checkouts.length) {
     return deny("the target must be an absolute path without symlinks and the checkout list must resolve");
@@ -776,9 +783,8 @@ export function decideWorkerWriteGuard({ agentType, targetPath, symlinked = fals
  */
 export function decideFixerWriteGuard({ agentType = null, targetPath = null, symlinked = false, checkouts = [], grants = [], dropped = [] }) {
   if (normalizeAgentType(agentType) !== FIXER_AGENT_TYPE) return ALLOW;
-  // ADR 3961: every deny names why a bound receipt granted less than a full grant.
-  const droppedText = dropped.length === 0 ? ""
-    : ` Dropped grants: ${dropped.map((d) => `${d.executionIdentity ?? "(no execution identity)"}: ${d.reason}`).join(" | ")}.`;
+  const droppedText = droppedGrantsText(dropped);
+  /** @returns {HookDecision} */
   const deny = (why, denyId = "FIXER_MUTATION_BOUNDARY") => ({
     decision: "deny",
     reason: withHookMarker(denyId,
@@ -808,7 +814,7 @@ export function decideFixerWriteGuard({ agentType = null, targetPath = null, sym
   grants.length === 0 ? "FIXER_NO_GRANT" : "FIXER_MUTATION_BOUNDARY");
 }
 
-const GATE_ROUND_CHILD_ROLES = new Set(["review", "judge"]);
+const GATE_ROUND_CHILD_ROLES = new Set(rolesWith("gateChild"));
 const MAIN_SESSION_REVIEW_FORM = "run `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> --pr <n> --review` and dispatch its printed `dispatchPayload` unchanged to the `dev-loop` coordinator";
 const MAIN_SESSION_FIXER_FORM = POLICY_HOOK_COMPLIANT_FORMS.MAIN_AGENT_FIXER_VIA_COORDINATOR;
 // A gate unit is reachable only through its work-order ref or execution identity, so a dev-loop or main-session `review` or `judge` prompt

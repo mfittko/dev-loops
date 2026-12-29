@@ -6,10 +6,10 @@ import { chmod, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
 import { loadDevLoopConfigStrict, resolveRoleModel } from "@dev-loops/core/config";
-import { main } from "../../scripts/loop/ask-second-refiner.mjs";
+import { main } from "../../scripts/loop/ask-second-refiner.mts";
 import { initGitFixture, withTempDir } from "../_helpers.mjs";
 
-const SCRIPT = path.resolve("scripts/loop/ask-second-refiner.mjs");
+const SCRIPT = path.resolve("scripts/loop/ask-second-refiner.mts");
 const ENABLED = "version: 1\nrefinement:\n  secondModel: pi\nmodels:\n  tiers:\n    high:\n      claude: opus\n      pi: stub/refiner-model\n";
 
 async function stubCli(dir, name, { version = "1.0.4", out = "the answer\n", exit = 0, sleep = 0 } = {}) {

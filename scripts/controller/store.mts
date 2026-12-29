@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { normalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { resolveRepoCoordinationRoot } from "../loop/_pr-runner-coordination.mjs";
+import { resolveRepoCoordinationRoot } from "../loop/_pr-runner-coordination.mts";
 import {
   assertRule, bindPrRule, claimRule, controllerClaimRule, dropRule, handoffRule, releaseRule,
   type Claim, type Decision, type Request, type Result, type Target,

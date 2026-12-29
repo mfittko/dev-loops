@@ -10,13 +10,15 @@ import {
   parseItemRef,
   resolveProjectSelector,
   findProject,
-} from "../src/projects/resolve-project.mjs";
-import { main as moveQueueItem } from "../src/projects/move-queue-item.mjs";
-import { main as listQueueItems } from "../src/projects/list-queue-items.mjs";
+} from "../src/projects/resolve-project.mts";
+import { main as moveQueueItem } from "../src/projects/move-queue-item.mts";
+import { main as listQueueItems } from "../src/projects/list-queue-items.mts";
+import { useGhBridge } from "../../../test/_helpers.mjs";
 
 // ── Shared stub helpers (mirrors test/projects/*.test.mjs stub pattern) ────
 
-function mockRunChild(responses) {
+const mockRunChild = (responses) => useGhBridge(ghMock(responses));
+function ghMock(responses) {
   let callIndex = 0;
   return async (_cmd, _args, _env) => {
     if (callIndex >= responses.length) {
@@ -73,7 +75,7 @@ function makeContent(type, number, repo = "mfittko/dev-loops") {
 // The issue-side lookup envelope: `issueOrPullRequest(n).projectItems` on the project.
 function issueSideItemsResponse(items) {
   const nodes = items.map((n) => ({ isArchived: false, project: { id: EXISTING_PROJECT.id }, ...n }));
-  return { data: { repository: { issueOrPullRequest: { projectItems: { nodes } } } } };
+  return { data: { repository: { issueOrPullRequest: { projectItems: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } } } };
 }
 
 function getItemsResponse(items) {
@@ -153,17 +155,19 @@ describe("resolve-project", () => {
 
 // ── move-queue-item ──────────────────────────────────────────────────────
 
+const moveRequest = (toColumn, repo = "mfittko/dev-loops") => ({ repo, project: resolveProjectSelector({ project: "1" }), item: parseItemRef("10"), toColumn });
+
 describe("move-queue-item", () => {
   it("main: INVALID_REPO on bad repo", async () => {
     await assert.rejects(
-      () => moveQueueItem({ repo: "not-a-repo", project: "1", item: "10", toColumn: "Next Up" }),
+      () => moveQueueItem(moveRequest("Next Up", "not-a-repo")),
       (err) => err.code === "INVALID_REPO",
     );
   });
 
   it("main: INVALID_COLUMN on missing --to-column", async () => {
     await assert.rejects(
-      () => moveQueueItem({ repo: "mfittko/dev-loops", project: "1", item: "10" }),
+      () => moveQueueItem(moveRequest(undefined)),
       (err) => err.code === "INVALID_COLUMN",
     );
   });
@@ -177,12 +181,12 @@ describe("move-queue-item", () => {
       { payload: updateItemFieldResponse() },
     ];
     const result = await moveQueueItem(
-      { repo: "mfittko/dev-loops", project: "1", item: "10", toColumn: "Next Up" },
+      moveRequest("In Progress"),
       { env: {}, runChild: mockRunChild(responses) },
     );
     assert.equal(result.ok, true);
     assert.equal(result.item.previousColumn, "Backlog");
-    assert.equal(result.item.newColumn, "Next Up");
+    assert.equal(result.item.newColumn, "In Progress");
   });
 
   it("main: stubbed same-column no-op returns unchanged:true", async () => {
@@ -193,7 +197,7 @@ describe("move-queue-item", () => {
       { payload: issueSideItemsResponse([makeItemNode("PVTI_1", makeContent("Issue", 10), "Next Up")]) },
     ];
     const result = await moveQueueItem(
-      { repo: "mfittko/dev-loops", project: "1", item: "10", toColumn: "Next Up" },
+      moveRequest("Next Up"),
       { env: {}, runChild: mockRunChild(responses) },
     );
     assert.equal(result.ok, true);
@@ -209,7 +213,7 @@ describe("move-queue-item", () => {
     ];
     await assert.rejects(
       () => moveQueueItem(
-        { repo: "mfittko/dev-loops", project: "1", item: "10", toColumn: "Next Up" },
+        moveRequest("Next Up"),
         { env: {}, runChild: mockRunChild(responses) },
       ),
       (err) => err.code === "ITEM_NOT_FOUND",

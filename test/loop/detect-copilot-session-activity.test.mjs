@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "bun:test";
 import { runNode as runNodeHelper, writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
 
-const scriptPath = path.resolve("scripts/loop/detect-copilot-session-activity.mjs");
+const scriptPath = path.resolve("scripts/loop/detect-copilot-session-activity.mts");
 
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
 

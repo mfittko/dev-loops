@@ -80,7 +80,8 @@ export function pacing(octokit: Octokit, options: OctokitOptions): void {
       record(error.response);
       // A refusal of the client's own fetch arrives wrapped.
       if (error.cause?.code === "GH_API_ERROR") throw error.cause;
-      stopSlowRepeat(error.cause?.name === "TimeoutError");
+      // A passed deadline fails each repeat too, after the backoff delays of the retry plugin.
+      stopSlowRepeat(signal?.aborted || error.cause?.name === "TimeoutError");
       throw error;
     }
     record(response);

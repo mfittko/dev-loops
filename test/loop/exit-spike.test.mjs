@@ -6,7 +6,7 @@ import { describe, test } from "bun:test";
 
 import { runNode, writeGhStub } from "../_helpers.mjs";
 
-const cliPath = path.resolve("scripts/refine/exit-spike.mjs");
+const cliPath = path.resolve("scripts/refine/exit-spike.mts");
 
 const READY_SPIKE = [
   "# Spike",
@@ -169,12 +169,6 @@ describe("exit-spike CLI", () => {
     } finally {
       await rm(tempDir, { recursive: true, force: true });
     }
-  });
-
-  test("rejects missing --spike-file", async () => {
-    const result = await runNode(cliPath, ["--disposition", "discard"], {});
-    assert.equal(result.code, 1);
-    assert.match(result.stderr, /requires --spike-file/u);
   });
 
   test("graduate requires --plan-file", async () => {

@@ -4,7 +4,7 @@ This document defines what UI end-to-end (e2e) coverage asserts under `dev-loop`
 
 ## When UI e2e is required (auto-scoping, not opt-in)
 
-A PR must carry passing UI e2e coverage when its changed-file set touches a rendered artifact. An annotation in a phase doc or PR description does not opt a PR in or out. [UI e2e scoping step](./ui-e2e-scoping-step.md) owns the criterion: globs, registries, fail-closed semantics and the satisfiable CI jobs. The membership list lives in `packages/core/src/loop/ui-e2e-scoping.mjs`, and the gate precondition `ui_e2e_scoping` in `packages/core/src/loop/pr-gate-coordination.mjs` enforces it.
+A PR must carry passing UI e2e coverage when its changed-file set touches a rendered artifact. An annotation in a phase doc or PR description does not opt a PR in or out. [UI e2e scoping step](./ui-e2e-scoping-step.md) owns the criterion: globs, registries, fail-closed semantics and the satisfiable CI jobs. The membership list lives in `packages/core/src/loop/ui-e2e-scoping.mts`, and the gate precondition `ui_e2e_scoping` in `packages/core/src/loop/pr-gate-coordination.mts` enforces it.
 
 ## What the shared harness asserts
 

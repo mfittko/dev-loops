@@ -2,6 +2,57 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.4.0-pre.5
+
+### Fixed
+
+- Open gate findings are no longer lost when the base branch is merged by hand before the fix; the next round of the same gate judges them again (#4708)
+- On a PR with a linked issue, the pre-approval gate now verifies a "CI is green" checklist row from the validation record, so you no longer have to tick it by hand (#4710)
+- A PR-body fix on a PR with no linked issue no longer needs an operator retirement when the posted gate round held only PR-body items (#4716)
+- A second Claude Code session in the same worktree can no longer take over a live PR runner claim; its refusal names the recovery (#4718)
+- A fixer emission that refuses an operator focus item or an empty act list with a focus file now says how to correct the file (#4719)
+- A new Claude Code plugin install gets its toolchain again: the plugin lock has no download link without a hash (#4724)
+- The README shows how to run the pre-release channel as a Claude Code plugin (#4724)
+
+## 1.4.0-pre.4
+
+### Changed
+
+- The PR size budget reads `gates.size` and `classify` from the base branch, so a change to them applies after it reaches the base (#4693)
+
+### Fixed
+
+- The `steer-loop.mjs` readback commands run as printed; `pre-flight-gate.mjs` recovery texts name the running harness's command (#4695)
+- The `queue.maxParallel` and `queue.reDispatchMaxRetries` descriptions now say that no command reads them (#4695)
+- The `round_cap_reached` next action now points to `loop gate-coordination` (#4695)
+- An editing subagent is no longer refused at every stop for uncommitted changes in its start folder; the second stop is allowed and lists the paths (#4698)
+- The usability run waits at most 5 seconds, not 30, for the accessibility snapshot of a page without a body (#4692)
+
+## 1.4.0-pre.3
+
+### Changed
+
+- The published package no longer holds the diagram library that only the public-site build reads (#4620)
+- `dev-loops-run` starts `x.mts` for `x.mjs` when only `x.mts` exists; the Bash guard and operator approval treat both alike, but `decision record` runs only as `.mjs` (#4621)
+- CI config-key report, installed commit hook and work order pull also work when a checkout's scripts are `.mts`; refresh hooks with `ensure-worktree` (#4621)
+
+### Fixed
+
+- A compare answer that cannot be used counts as an open change, and the message names the command to check (#4620)
+- Every reader of the gate diff now gets the same text for a file name, including names that git quotes, and a backslash stays part of the name (#4620)
+- Commands act on the checkout that the caller names when the environment holds another repository's `GIT_DIR`, `GIT_INDEX_FILE` or `GIT_OBJECT_DIRECTORY` (#4620)
+- `dev-loops queue add` sends a Status option ID of digits as text (#4620)
+- A malformed `--jq` or `--fields` stops seven state-changing commands with exit 2 before they change anything (#4620)
+- `resolve-pr-conflicts` (`--push`, `--no-verify`) and `write-gate-findings-log` (`--full-label`, `--rejudge-same-round`) read `=false` as off (#4620)
+- The refinement floor, the spec extraction and `refine verify` accept the same section headings, and an exact name wins over another accepted form. (#4620)
+- The spec digest of an open pull request changes once when its body or its linked issue body uses another accepted heading. (#4620)
+- A non-ASCII character that arrives in two chunks from a child process or standard input is no longer replaced (#4620)
+- UI review writes the accessibility snapshot of each state instead of `null`, and the review names states that have none (#4662)
+- UI review steps with the same name no longer overwrite each other's screenshot and other evidence files (#4681)
+- The outer loop no longer waits for a human reviewer because of Copilot reviews, gate verdicts, thread replies or a Copilot review request (#4683)
+- PRs in five Copilot states, such as `round_cap_reached`, no longer stop with `unknown_state` (#4683)
+- The guards read the target repository of a `gh pr` command as gh reads it, and compare it with one shared function (#4658)
+
 ## 1.4.0-pre.2
 
 ### Added

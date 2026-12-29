@@ -6,10 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
-import { SUBCOMMAND_ROUTES } from "../../scripts/lib/command-routes.mjs";
-import { main, parseWaitUntilArgs, waitUntil } from "../../scripts/loop/wait-until.mjs";
+import { SUBCOMMAND_ROUTES } from "../../scripts/lib/command-routes.mts";
+import { main, parseWaitUntilArgs, waitUntil } from "../../scripts/loop/wait-until.mts";
 
-const SCRIPT = fileURLToPath(new URL("../../scripts/loop/wait-until.mjs", import.meta.url));
+const SCRIPT = fileURLToPath(new URL("../../scripts/loop/wait-until.mts", import.meta.url));
 const NODE = process.execPath;
 const run = (...args) => {
   const cli = spawnSync(NODE, [SCRIPT, ...args], { encoding: "utf8", timeout: 30_000 });
@@ -150,7 +150,7 @@ test("loop wait-until with the path-exists probe is met for an existing file and
   const probeFor = (name) => ["dev-loops-run", "--repo-root", fileURLToPath(new URL("../..", import.meta.url)), "scripts/loop/path-exists.mjs", "--path", join(dir, name)];
   try {
     writeFileSync(join(dir, "here"), "");
-    const spawn = (_cmd, args, options) => spawnSync(NODE, [fileURLToPath(new URL("../../scripts/loop/path-exists.mjs", import.meta.url)), ...args.slice(args.indexOf("--path"))], options);
+    const spawn = (_cmd, args, options) => spawnSync(NODE, [fileURLToPath(new URL("../../scripts/loop/path-exists.mts", import.meta.url)), ...args.slice(args.indexOf("--path"))], options);
     const met = await waitUntil({ probe: probeFor("here"), timeoutMs: 0, spawn });
     assert.equal(met.outcome, "met");
     const late = await waitUntil({ probe: probeFor("never"), timeoutMs: 0, spawn });

@@ -10,8 +10,8 @@ import {
   ensureWorktree,
   parseEnsureWorktreeCliArgs,
   runCli,
-} from "../../scripts/loop/ensure-worktree.mjs";
-import { cleanupWorktree } from "../../scripts/loop/cleanup-worktree.mjs";
+} from "../../scripts/loop/ensure-worktree.mts";
+import { cleanupWorktree } from "../../scripts/loop/cleanup-worktree.mts";
 
 // Scrubbed at the PROCESS level, not just the test's own git() helper: the
 // module under test (ensureWorktree's installGuard) spawns its own git

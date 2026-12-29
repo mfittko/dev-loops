@@ -7,10 +7,10 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, test } from "bun:test";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
-import { buildLightTrackComment, buildLightTrackQuestion, extractYesLightTrack, writeApprovalRecord } from "@dev-loops/core/github/ask-merge-approval";
-import { buildFanoutEnforcement, buildPreMergeGateCheck, evaluateInlineFanoutMode } from "../../scripts/github/detect-checkpoint-evidence.mjs";
-import { enforcePostTimeFanoutMode } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
-import { readLightTrack } from "../../scripts/github/_gate-light-track-grant.mjs";
+import { buildLightTrackComment, buildLightTrackQuestion, extractYesAnswer, writeApprovalRecord } from "@dev-loops/core/github/ask-merge-approval";
+import { buildFanoutEnforcement, buildPreMergeGateCheck, evaluateInlineFanoutMode } from "../../scripts/github/detect-checkpoint-evidence.mts";
+import { enforcePostTimeFanoutMode } from "../../scripts/github/upsert-checkpoint-verdict.mts";
+import { readLightTrack } from "../../scripts/github/_gate-light-track-grant.mts";
 import { NO_APPROVAL_KEY_ENV } from "../_helpers.mjs";
 
 const REPO = "owner/repo";
@@ -50,7 +50,7 @@ const OPTIONS = [{ label: "Yes", description: "Approve the light track" }, { lab
 function grant(env, { targetType = "issue", pr = 42 } = {}) {
   const text = buildLightTrackQuestion({ repo: REPO, targetType, pr });
   const q = { question: text, header: "Light track", options: OPTIONS, multiSelect: false };
-  return writeApprovalRecord({ approval: extractYesLightTrack({ tool_input: { questions: [q] }, tool_response: { questions: [q], answers: { [text]: "Yes" } } }), session: "s1" }, env);
+  return writeApprovalRecord({ approval: extractYesAnswer({ tool_input: { questions: [q] }, tool_response: { questions: [q], answers: { [text]: "Yes" } } }, "lightTrack"), session: "s1" }, env);
 }
 const LINKED = { body: "", closingIssuesReferences: [{ number: 42, repository: { name: "repo", owner: { login: "owner" } } }], isCrossRepository: false };
 function ghStub({ baseRef, labels = [], facts = LINKED, calls = [], comments = {} }) {
@@ -77,11 +77,11 @@ async function mergeCheck(fx, { readLightTrack: reader, hasFullLabel = false, ba
   return { enforcement, failure: enforcement.required ? evaluateInlineFanoutMode(enforcement.gates[0], enforcement) : null };
 }
 // Post time: the seam upsert-checkpoint-verdict.mjs calls before it posts an inline verdict.
-async function postCheck(fx, { env, labels = [], baseRef = fx.baseRef, headSha = fx.headSha, calls = [], facts } = {}) {
+async function postCheck(fx, { env, labels = [], baseRef = fx.baseRef, headSha = fx.headSha, calls = [], facts, baseRefName } = {}) {
   const { config } = await loadDevLoopConfig({ repoRoot: fx.dir });
   try {
     const enforcement = await enforcePostTimeFanoutMode(
-      { repo: REPO, pr: PR, gate: "draft_gate", executionMode: "inline_single_agent", inlineReason: "operator_light_track (issue #42)", headSha, config },
+      { repo: REPO, pr: PR, gate: "draft_gate", executionMode: "inline_single_agent", inlineReason: "operator_light_track (issue #42)", headSha, config, baseRefName },
       { env, ghCommand: "gh", repoRoot: fx.dir, runChild: ghStub({ baseRef, labels, calls, facts }) },
     );
     return { enforcement, failure: null };
@@ -158,6 +158,39 @@ test("merge time and post time still refuse with a grant when the changed files 
   const approvals = approvalFixture();
   grant(approvals.env);
   assert.match((await postCheck(fx, { env: approvals.env, baseRef: missing })).failure, /inline gate verdicts are not accepted/);
+});
+
+test("post time reads the size config at origin/<base>, so a fixed and fetched base config applies", async () => {
+  // The broken base file is the defaults one: a broken .devloops at the head already fails the head angle layer.
+  const fx = repoFixture();
+  const g = (...args) => execFileSync("git", args, { cwd: fx.dir, encoding: "utf8" }).trim();
+  g("checkout", "-q", "--detach", fx.baseRef);
+  const brokenBase = fx.commit({ ".pi/dev-loop/defaults.yaml": "gates: [unclosed\n" }, "broken base config");
+  const headSha = fx.commit({ "src/a.css": "a{}\n" });
+  g("checkout", "-q", "--detach", brokenBase);
+  fx.commit({ ".pi/dev-loop/defaults.yaml": "version: 1\n" }, "fix base config");
+  g("update-ref", "refs/remotes/origin/main", "HEAD");
+  g("checkout", "-q", "--detach", headSha);
+  Object.assign(fx, { baseRef: brokenBase, headSha });
+  assert.equal((await postCheck(fx, { env: NO_APPROVAL_KEY_ENV, baseRefName: "main" })).failure, null);
+  assert.match((await postCheck(fx, { env: NO_APPROVAL_KEY_ENV })).failure, /inline gate verdicts are not accepted/);
+});
+
+test("post time names the fetch command when origin/<base> does not resolve", async () => {
+  const fx = repoFixture();
+  const { failure } = await postCheck(fx, { env: NO_APPROVAL_KEY_ENV, baseRefName: "main" });
+  assert.match(failure, /inline gate verdicts are not accepted\. Cause: the base ref origin\/main does not resolve; run `git fetch origin main`/);
+});
+
+test("post time names the broken base config file and its recovery", async () => {
+  const fx = repoFixture();
+  const g = (...args) => execFileSync("git", args, { cwd: fx.dir, encoding: "utf8" }).trim();
+  g("checkout", "-q", "--detach", fx.baseRef);
+  fx.commit({ ".pi/dev-loop/defaults.yaml": "gates: [unclosed\n" }, "broken base config");
+  g("update-ref", "refs/remotes/origin/main", "HEAD");
+  g("checkout", "-q", "--detach", fx.headSha);
+  const { failure } = await postCheck(fx, { env: NO_APPROVAL_KEY_ENV, baseRefName: "main" });
+  assert.match(failure, /Cause: config errors present .*base config at origin\/main: defaults\.yaml[\s\S]*fix the file on the base branch, then run `git fetch origin main`/);
 });
 
 test("post time accepts the over-threshold inline verdict with a verified keyed grant on the linked issue", async () => {

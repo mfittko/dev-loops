@@ -8,7 +8,7 @@ import {
   computeRootCauseKey,
   dedupeActListByCluster,
   projectClusterDisposition,
-} from "../src/loop/finding-cluster.mjs";
+} from "../src/loop/finding-cluster.mts";
 
 const HEAD = "abc123def456";
 

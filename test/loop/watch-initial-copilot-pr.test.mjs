@@ -9,9 +9,9 @@ import {
   parseWatchInitialCopilotPrCliArgs,
   runCli,
   watchInitialCopilotPr,
-} from "../../scripts/loop/watch-initial-copilot-pr.mjs";
+} from "../../scripts/loop/watch-initial-copilot-pr.mts";
 
-const scriptPath = path.resolve("scripts/loop/watch-initial-copilot-pr.mjs");
+const scriptPath = path.resolve("scripts/loop/watch-initial-copilot-pr.mts");
 
 // ---------------------------------------------------------------------------
 // Subprocess helper
@@ -612,7 +612,7 @@ test("watch-initial-copilot-pr returns ready_for_followup via CLI when PR is imm
 });
 
 test("watchCopilotRunUntilComplete retries with the remaining budget and throws RATE_LIMITED when it is spent", async () => {
-  const { watchCopilotRunUntilComplete } = await import("../../scripts/loop/watch-initial-copilot-pr.mjs");
+  const { watchCopilotRunUntilComplete } = await import("../../scripts/loop/watch-initial-copilot-pr.mts");
   let clock = 0;
   const limited = () => Object.assign(new Error("failed"), { stderr: "You have exceeded a secondary rate limit" });
   const run = (firstFailAt, backoff) => {
@@ -634,7 +634,7 @@ test("watchCopilotRunUntilComplete retries with the remaining budget and throws 
 });
 
 test("watchCopilotRunUntilComplete rethrows a first transport failure unchanged when the backoff spends the budget", async () => {
-  const { watchCopilotRunUntilComplete } = await import("../../scripts/loop/watch-initial-copilot-pr.mjs");
+  const { watchCopilotRunUntilComplete } = await import("../../scripts/loop/watch-initial-copilot-pr.mts");
   let clock = 0;
   const transport = new Error("gh command failed: dial tcp 1.2.3.4:443: i/o timeout");
   const spawn = async () => { clock += 20_000; throw transport; };
@@ -646,7 +646,7 @@ test("watchCopilotRunUntilComplete rethrows a first transport failure unchanged 
 });
 
 test("watchCopilotRunUntilComplete returns a first resolved failed result when the backoff spends the budget", async () => {
-  const { watchCopilotRunUntilComplete } = await import("../../scripts/loop/watch-initial-copilot-pr.mjs");
+  const { watchCopilotRunUntilComplete } = await import("../../scripts/loop/watch-initial-copilot-pr.mts");
   let clock = 0;
   const failed = { code: 1, stderr: "dial tcp 1.2.3.4:443: i/o timeout" };
   const spawn = async () => { clock += 20_000; return failed; };
@@ -656,7 +656,7 @@ test("watchCopilotRunUntilComplete returns a first resolved failed result when t
 });
 
 test("watchCopilotRunUntilComplete rejects with the spawn error for a command that does not exist", async () => {
-  const { watchCopilotRunUntilComplete } = await import("../../scripts/loop/watch-initial-copilot-pr.mjs");
+  const { watchCopilotRunUntilComplete } = await import("../../scripts/loop/watch-initial-copilot-pr.mts");
   await assert.rejects(
     () => watchCopilotRunUntilComplete({ repo: "o/r", runId: 1, timeoutMs: 20_000 }, { env: { DEV_LOOPS_GH_STUB: "1" }, ghCommand: "dev-loops-no-such-command" }),
     { code: "ENOENT" },

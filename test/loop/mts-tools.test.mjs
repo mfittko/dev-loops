@@ -6,15 +6,15 @@ import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { resolveScriptPath } from "../../scripts/lib/command-routes.mjs";
-import { isRuntimeSourceFile, collectRuntimeCitations } from "../../scripts/docs/validate-rule-ownership.mjs";
-import { listHelpScripts } from "../../scripts/docs/lint-command-usage.mjs";
-import { resolveRelativeImport } from "../../scripts/github/build-adjacent-bundle.mjs";
-import { scanRefusals } from "../../scripts/loop/check-refusal-recovery.mjs";
-import { buildImplementationBrief } from "../../scripts/loop/implementation-brief.mjs";
+import { resolveScriptPath } from "../../scripts/lib/command-routes.mts";
+import { isRuntimeSourceFile, collectRuntimeCitations } from "../../scripts/docs/validate-rule-ownership.mts";
+import { listHelpScripts } from "../../scripts/docs/lint-command-usage.mts";
+import { resolveRelativeImport } from "../../scripts/github/build-adjacent-bundle.mts";
+import { scanRefusals } from "../../scripts/loop/check-refusal-recovery.mts";
+import { buildImplementationBrief } from "../../scripts/loop/implementation-brief.mts";
 import { classifyValidationCommand, resolveTargetedValidation, readValidationPaths } from "@dev-loops/core/loop/validation-classify";
 import { renderGuardHook } from "@dev-loops/core/loop/default-branch-guard";
-import { scriptCommand } from "../../scripts/lib/timeout-flag.mjs";
+import { scriptCommand } from "../../scripts/lib/timeout-flag.mts";
 import { ensureTrustConfigCheckout, isSourceModule, runGitFixture, withFiles } from "../_helpers.mjs";
 
 const REPO = path.resolve(import.meta.dirname, "../..");

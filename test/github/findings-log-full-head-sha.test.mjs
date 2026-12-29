@@ -14,15 +14,15 @@ import path from "node:path";
 import { test } from "bun:test";
 
 import { runNode as runNodeHelper } from "../_helpers.mjs";
-import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mjs";
-import { buildFanoutEnforcement } from "../../scripts/github/detect-checkpoint-evidence.mjs";
-import { parseUpsertCheckpointVerdictCliArgs } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
-import { FULL_HEAD_SHA_RE, normalizeFullHeadSha } from "../../scripts/lib/head-sha.mjs";
-import { parseRetireGateRoundArgs, retireGateRound } from "../../scripts/github/retire-gate-round.mjs";
-import { main as verifyBriefingPrefixesMain } from "../../scripts/github/verify-briefing-prefixes.mjs";
-import { main as verifyDispatchPromptLayoutMain } from "../../scripts/github/verify-dispatch-prompt-layout.mjs";
+import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mts";
+import { buildFanoutEnforcement } from "../../scripts/github/detect-checkpoint-evidence.mts";
+import { parseUpsertCheckpointVerdictCliArgs } from "../../scripts/github/upsert-checkpoint-verdict.mts";
+import { FULL_HEAD_SHA_RE, normalizeFullHeadSha } from "../../scripts/lib/head-sha.mts";
+import { parseRetireGateRoundArgs, retireGateRound } from "../../scripts/github/retire-gate-round.mts";
+import { main as verifyBriefingPrefixesMain } from "../../scripts/github/verify-briefing-prefixes.mts";
+import { main as verifyDispatchPromptLayoutMain } from "../../scripts/github/verify-dispatch-prompt-layout.mts";
 
-const writeGateFindingsLogScript = path.resolve("scripts/github/write-gate-findings-log.mjs");
+const writeGateFindingsLogScript = path.resolve("scripts/github/write-gate-findings-log.mts");
 const fallbackPosterScript = path.resolve("skills/dev-loop/scripts/post-gate-verdict-fallback.mjs");
 
 test("write-gate-findings-log (#1407): a SHORT --head-sha fails closed and writes no ledger", async () => {

@@ -424,7 +424,7 @@ export function deckRegistryEntry(key) {
 // reuses fit assertions without requiring prose markup or a locked CSP.
 // Each page is one data entry plus a thin spec.
 // `file` is the docs/articles/<file> basename; path keying in
-// ui-e2e-scoping.mjs uses the full repo-relative path so it can't alias a deck.
+// ui-e2e-scoping.mts uses the full repo-relative path so it can't alias a deck.
 export const ARTICLE_REGISTRY = {
   "intro-article": {
     sliceId: "intro-article",

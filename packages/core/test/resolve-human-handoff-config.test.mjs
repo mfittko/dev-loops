@@ -5,7 +5,7 @@ import {
   resolveHumanHandoffConfig,
   FileConfigSchema,
   BUILT_IN_DEFAULTS,
-} from "../src/config/config.mjs";
+} from "../src/config/config.mts";
 
 test("resolveHumanHandoffConfig: defaults to disabled no-op when absent", () => {
   const expected = { enabled: false, candidatesFrom: [], assignees: [] };

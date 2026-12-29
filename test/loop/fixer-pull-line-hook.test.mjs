@@ -8,7 +8,7 @@ import { mkdir, realpath, rm, symlink } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
 import { isFixerExecution, parseFixerPullCommand } from "../../.claude/hooks/_fixer-grants.mjs";
-import { writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
+import { writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mts";
 import { runIdFreeEnv, withTempDir } from "../_helpers.mjs";
 
 const BASH_HOOK = path.resolve(".claude/hooks/pre-tool-use-bash-gate.mjs");

@@ -71,11 +71,11 @@ test("no file under skills/ reaches into packages/core via a cross-package relat
 
 test("importsCoreViaRelativePath detects static, side-effect, and dynamic relative core imports without prose false positives", () => {
   assert.equal(
-    importsCoreViaRelativePath('import { x } from "../../../packages/core/src/bash-exit-one.mjs";'),
+    importsCoreViaRelativePath('import { x } from "../../../packages/core/src/bash-exit-one.mts";'),
     true,
   );
   assert.equal(
-    importsCoreViaRelativePath("export { y } from '../../packages/core/src/loop/phase-files.mjs';"),
+    importsCoreViaRelativePath("export { y } from '../../packages/core/src/loop/phase-files.mts';"),
     true,
   );
   assert.equal(
@@ -116,7 +116,7 @@ test("importsCoreViaRelativePath detects static, side-effect, and dynamic relati
   );
   // Prose mentions of the path must NOT trip the detector.
   assert.equal(
-    importsCoreViaRelativePath("// see ../../../packages/core/src/loop/phase-files.mjs"),
+    importsCoreViaRelativePath("// see ../../../packages/core/src/loop/phase-files.mts"),
     false,
   );
   assert.equal(

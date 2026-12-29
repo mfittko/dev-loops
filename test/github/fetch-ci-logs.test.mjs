@@ -5,7 +5,7 @@ import {
   parseFetchCiLogsCliArgs,
   fetchCiLogs,
   runCli,
-} from "../../scripts/github/fetch-ci-logs.mjs";
+} from "../../scripts/github/fetch-ci-logs.mts";
 import { captureStream, makeGhStub } from "../_helpers.mjs";
 
 // Stub gh by matching the leading subcommand of each invocation. Each matcher is

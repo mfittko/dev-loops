@@ -4,10 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { runNode as runNodeHelper, trustCommentFixtures, trustGhEntries, writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
-import { auditGateEvidence, parseAuditGateEvidenceCliArgs } from "../../scripts/github/audit-gate-evidence.mjs";
+import { runNode as runNodeHelper, trustCommentFixtures, trustGhEntries, useGhBridge, writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
+import { auditGateEvidence, parseAuditGateEvidenceCliArgs } from "../../scripts/github/audit-gate-evidence.mts";
 
-const scriptPath = path.resolve("scripts/github/audit-gate-evidence.mjs");
+const scriptPath = path.resolve("scripts/github/audit-gate-evidence.mts");
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
 const writeGhStub = (tempDir, entries) => writeGhStubHelper(tempDir, trustGhEntries(entries));
 
@@ -19,7 +19,8 @@ test("parseAuditGateEvidenceCliArgs carries --fields into the returned options",
 // Build a runChild that routes each gh invocation by its first positional arg
 // after the verb: `pr view` -> head oid; `api ... issues/.../comments` ->
 // issue-comment payload; `api ... pulls/.../reviews` -> review payload.
-function stubRunChild({ headRefOid = "3d4f0389", issueComments = [], reviews = [] }) {
+const stubRunChild = (options) => useGhBridge(ghStub(options));
+function ghStub({ headRefOid = "3d4f0389", issueComments = [], reviews = [] }) {
   return async function runChild(command, args, env) {
     assert.equal(command, "gh");
     const joined = args.join(" ");
@@ -121,7 +122,7 @@ test("audit-gate-evidence: a failed reviews read is surfaced truthfully (surface
   const result = await auditGateEvidence(
     { repo: "owner/repo", pr: 17, headSha: "3d4f0389" },
     {
-      runChild: async function runChild(command, args) {
+      runChild: useGhBridge(async function runChild(command, args) {
         assert.equal(command, "gh");
         const joined = args.join(" ");
         if (joined.includes(`repos/owner/repo/issues/17/comments`)) {
@@ -131,7 +132,7 @@ test("audit-gate-evidence: a failed reviews read is surfaced truthfully (surface
           throw new Error(`gh api reviews failed (transient)`);
         }
         throw new Error(`Unexpected gh invocation: ${joined}`);
-      },
+      }),
     },
   );
 
@@ -140,6 +141,16 @@ test("audit-gate-evidence: a failed reviews read is surfaced truthfully (surface
   // issue-comment surface was scanned.
   assert.deepEqual(result.surfaces, ["issue_comment"]);
   assert.equal(result.allVerdictsPosted, false);
+});
+
+test("audit-gate-evidence: when the gh program cannot start both surfaces are read through the client", async () => {
+  stubRunChild({ reviews: [DRAFT_CLEAN, PRE_APPROVAL_CLEAN] });
+  const runChild = async (command) => {
+    throw Object.assign(new Error(`spawn ${command} ENOENT`), { code: "ENOENT", syscall: `spawn ${command}` });
+  };
+  const result = await auditGateEvidence({ repo: "owner/repo", pr: 17, headSha: "3d4f0389" }, { runChild });
+  assert.deepEqual(result.surfaces, ["review", "issue_comment"]);
+  assert.equal(result.allVerdictsPosted, true);
 });
 
 test("audit-gate-evidence: missing verdicts are reported in the missing list", async () => {

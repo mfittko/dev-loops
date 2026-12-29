@@ -10,9 +10,9 @@ import {
   expectedWorktreeBranchRef,
   parseBuildHandoffEnvelopeCliArgs,
   selectLinkedWorktreeRoot,
-} from "../../scripts/loop/build-handoff-envelope.mjs";
+} from "../../scripts/loop/build-handoff-envelope.mts";
 
-const scriptPath = path.resolve("scripts/loop/build-handoff-envelope.mjs");
+const scriptPath = path.resolve("scripts/loop/build-handoff-envelope.mts");
 
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
 
@@ -73,7 +73,7 @@ for (const strategy of ["review", "wait_watch"]) test(`build-handoff-envelope pr
     const bin = path.join(tempDir, "bin");
     await mkdir(bin);
     const pr = {
-      number: 42, url: "https://github.com/o/r/pull/42", state: "OPEN", isDraft: false,
+      number: 42, url: "https://github.com/o/r/pull/42", state: "OPEN", isDraft: false, mergedAt: null,
       headRefName: "review-target", headRefOid: runGitFixture(checkout, ["rev-parse", "HEAD"]),
       headRepository: { name: "r" }, headRepositoryOwner: { login: "o" },
       author: { login: "someone-else" }, assignees: [], body: "Review this change.",

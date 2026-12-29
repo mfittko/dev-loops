@@ -6,10 +6,10 @@ import { spawn } from "node:child_process";
 import { test } from "bun:test";
 import { runNode as runNodeHelper, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 
-import { detectLinkedIssuePr, selectLinkedIssuePr } from "../../scripts/github/detect-linked-issue-pr.mjs";
+import { detectLinkedIssuePr, selectLinkedIssuePr } from "../../scripts/github/detect-linked-issue-pr.mts";
 import { detectLinkedIssuePrs } from "@dev-loops/core/github/issue-ops";
 
-const scriptPath = path.resolve("scripts/github/detect-linked-issue-pr.mjs");
+const scriptPath = path.resolve("scripts/github/detect-linked-issue-pr.mts");
 
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
 

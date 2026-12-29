@@ -5,11 +5,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { main, parseCliArgs, runCli } from "../../scripts/github/withdraw-copilot-review-request.mjs";
+import { main, parseCliArgs, runCli } from "../../scripts/github/withdraw-copilot-review-request.mts";
 import { interpretLoopState } from "@dev-loops/core/loop/copilot-loop-state";
 import { evaluatePrGateCoordination } from "@dev-loops/core/loop/pr-gate-coordination";
-import { readSuppressionMarker } from "../../scripts/loop/_post-convergence-review-suppression.mjs";
-import { resolvePostConvergenceReviewSuppressed } from "../../scripts/loop/_copilot-convergence-carry.mjs";
+import { readSuppressionMarker } from "../../scripts/loop/_post-convergence-review-suppression.mts";
+import { resolvePostConvergenceReviewSuppressed } from "../../scripts/loop/_copilot-convergence-carry.mts";
+import { useGhBridge } from "../_helpers.mjs";
 
 // Empty repo root: classification rules never depend on the runner cwd .devloops.
 const REPO_ROOT = mkdtempSync(path.join(os.tmpdir(), "withdraw-repo-"));
@@ -33,7 +34,13 @@ function collectingStream() {
 // withdrawing and merely reporting. Defaults every review's commit to the
 // default `headRefOid` ("currentsha"), i.e. the same-head case, unless a test
 // overrides either.
-function ghStub({ copilotRequested, reviews, threads, headRefOid = "currentsha", compare, removeFails = false, removeIsNoop = false } = {}) {
+// The stub's `runChild` also answers the client's reads.
+const ghStub = (options) => {
+  const gh = stubGh(options);
+  useGhBridge(gh.runChild);
+  return gh;
+};
+function stubGh({ copilotRequested, reviews, threads, headRefOid = "currentsha", compare, removeFails = false, removeIsNoop = false } = {}) {
   const calls = [];
   // Payload shapes are the REAL ones gh emits: `gh pr view --json` has no
   // reviewThreads field (threads come from the GraphQL connection), so a stub
@@ -159,6 +166,7 @@ describe("withdraw-copilot-review-request", () => {
           ? page("t2", false, { hasNextPage: false, endCursor: null })
           : page("t1", true, { hasNextPage: true, endCursor: "p2" });
       };
+      useGhBridge(runChild);
       const result = await main({ repo: "o/n", pr: 10 }, { env: {}, repoRoot: REPO_ROOT, runChild });
       assert.equal(result.status, "refused");
       assert.match(result.reason, /1 unresolved review thread/);
@@ -299,6 +307,7 @@ describe("withdraw-copilot-review-request", () => {
         }
         return { code: 0, stdout: JSON.stringify({ headRefOid: "currentsha", reviews: SUBMITTED_COPILOT_REVIEW }), stderr: "" };
       };
+      useGhBridge(runChild);
       return { calls, runChild };
     }
 

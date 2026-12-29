@@ -18,7 +18,7 @@ recomputable from the issue/PR number alone. Work with no issue or PR uses
 `tmp/worktrees/dev-loops/<slug>`, where the slug matches
 `^[A-Za-z0-9][A-Za-z0-9._-]*$`. `resolveWorktreePath({ repoRoot, kind,
 number })` or `resolveWorktreePath({ repoRoot, slug })` in
-`packages/core/src/loop/handoff-envelope.mjs` is the sole resolver for
+`packages/core/src/loop/handoff-envelope.mts` is the sole resolver for
 create, provision, and cleanup.
 
 This acquisition naming rule does not rename an existing PR checkout. Handoff
@@ -62,7 +62,7 @@ node <dev-loops-package-root>/scripts/loop/ensure-worktree.mjs --repo-root <p> (
 
 Use `--slug <name>` for work with no issue or PR. The default branch is `<name>`.
 
-With `--pr <n>` and no `--branch`, the CLI reads the PR head branch with `gh` and
+With `--pr <n>` and no `--branch`, the CLI reads the PR head branch from GitHub and
 uses it as the branch. A lookup failure (including an origin that names no GitHub
 repository) exits 1 and names the recovery, `--branch <head branch>`. The library
 `ensureWorktree({ pr })` keeps its `pr-<n>` default. A worktree that an earlier run
@@ -219,7 +219,7 @@ contract at commit time instead of leaving it to agent discipline:
 Same refusal/degraded-coverage shape as the default-branch guard (a
 pre-existing `commit-msg` hook is never clobbered; `core.hooksPath` pointing
 elsewhere refuses the install) — see `installCommitMsgGuard` in
-`packages/core/src/loop/commit-msg-guard.mjs`.
+`packages/core/src/loop/commit-msg-guard.mts`.
 
 ### Wrong-checkout file-mutation guard
 

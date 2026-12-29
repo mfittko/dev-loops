@@ -9,14 +9,14 @@ import {
   describeRetryAfter,
   isRateLimitError,
   readRateLimitResetMs,
-} from "../../scripts/loop/_inspect-run-viewer-adapter.mjs";
+} from "../../scripts/loop/_inspect-run-viewer-adapter.mts";
 import {
   formatInspectRunViewerUrl,
   listListeningPidsForPort,
   parseInspectRunViewerCliArgs,
   restartExistingPortListener,
   runCli,
-} from "../../scripts/loop/inspect-run-viewer.mjs";
+} from "../../scripts/loop/inspect-run-viewer.mts";
 import { makeSnapshot } from "./inspect-run-viewer-test-helpers.mjs";
 test("createInspectionViewerAdapter loadSnapshot validates target deterministically", async () => {
   const adapter = createInspectionViewerAdapter({

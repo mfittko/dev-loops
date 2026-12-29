@@ -5,13 +5,13 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mjs";
+import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mts";
 import { initGitFixture, runNode } from "../_helpers.mjs";
 
 // An explicit --tmp-root inside a LINKED worktree is refused, so a merge-relevant
 // ledger can never land where a prune deletes it.
 
-const SCRIPT = path.resolve("scripts/github/write-gate-findings-log.mjs");
+const SCRIPT = path.resolve("scripts/github/write-gate-findings-log.mts");
 const HEAD = "945391c0abcdef1234567890abcdef1234567890";
 
 // `rawBase` keeps the un-realpath'd tmpdir form (macOS /var -> /private/var)

@@ -1,11 +1,11 @@
 // Fixer emitter admission rules, decided in memory: every fact arrives through a fake reader, no process starts and no repository is built.
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { CI_ACT_RETRY, Refusal, admitFixerItems, admitFixerSources } from "../../scripts/loop/_fixer-admission.mjs";
-import { buildFindingMarker } from "../../scripts/github/_gate-finding-surface.mjs";
+import { CI_ACT_RETRY, Refusal, admitFixerItems, admitFixerSources } from "../../scripts/loop/_fixer-admission.mts";
+import { buildFindingMarker } from "../../scripts/github/_gate-finding-surface.mts";
 import { HUMAN_DECISION_RECOVERY } from "@dev-loops/core/loop/spec-authority";
-import { OperatorFocusRefusal } from "../../scripts/loop/_operator-focus.mjs";
-import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
+import { OperatorFocusRefusal } from "../../scripts/loop/_operator-focus.mts";
+import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
 
 const REPO = "o/r";
 const PR = 7;
@@ -215,6 +215,10 @@ test("an empty act list with no operator focus item that binds a ledger finding 
   assert.equal(noFocus.refusal, undefined);
   const roundOnly = await catches(admitFixerItems(items({ source: empty, guardParsed: [], operatorFocusRaw: { round: "note" } }), io));
   assert.match(roundOnly.message, /is empty and no operator focus item bound/);
+  assert.match(roundOnly.recovery, /detect-pr-gate-coordination-state\.mjs/);
+  assert.match(roundOnly.recovery, /no item left other than `defer` or `reject:` items \(keep those\)/);
+  // A focus file that normalizes to null (`{}`) reaches the refusal without operatorFocusRaw.
+  assert.equal(noFocus.recovery, roundOnly.recovery);
   assert.ok(!kinds(io).includes("read"));
 });
 

@@ -29,13 +29,7 @@ registry/pack/publish/dist-tag/provenance behavior.
 
 ### `scripts/docs/validate-links.mjs`
 
-Validate repo-owned markdown relative links for the shipped docs / skills / agent surface.
-
-Usage:
-- `node scripts/docs/validate-links.mjs`
-
-Optional:
-- `--root <path>` — override the repo root to scan (used by deterministic tests and local dry-runs against another checkout)
+Validate repo-owned markdown relative links for the shipped docs / skills / agent surface. `--help` lists the options.
 
 Contract:
 - scans these markdown sources only: `README.md`, `AGENTS.md`, `scripts/README.md`, `extension/README.md`, `docs/**/*.md` (excluding `docs/archive/**`), `skills/**/*.md`, and `agents/**/*.md`
@@ -82,7 +76,7 @@ Failure behavior:
 Canonical wrapper around `gh pr create`. Every PR opened through this tool is ALWAYS a draft and is always assigned — self-assigned by default (`--assignee @me` when none is given), while still honoring an explicit `--assignee <login>`. Never call raw `gh pr create` to open a PR. (`dev-loops pr create` dispatches here; the legacy `dev-loops pr create-draft` subcommand still works as a deprecated alias.)
 
 Usage:
-- `node scripts/github/create-pr.mjs [gh pr create args...]`
+- `dev-loops-run scripts/github/create-pr.mjs [gh pr create args...]`
 - `node <dev-loops-package-root>/scripts/github/create-pr.mjs [gh pr create args...]`
 
 Contract:
@@ -171,7 +165,7 @@ Allowed inputs:
 
 Contract:
 - deterministically resolves exactly one repo slug + issue number pair
-- reads the fields `number,title,body,url,state` of the GitHub issue through the issue view read of gh-wire (`packages/core/src/github/issue-ops.mjs`)
+- reads the fields `number,title,body,url,state` of the GitHub issue through the issue view read of gh-wire (`packages/core/src/github/issue-ops.mts`)
 - treats the issue as canonical for tracker-backed local sessions
 - always reports `localPhaseDocAllowed: false` so callers do not silently maintain a duplicate local phase doc for the same session
 - leaves full tracker-sync policy to higher-level callers; this helper's bounded responsibility is spec resolution only
@@ -220,11 +214,7 @@ Failure behavior:
 
 ### `scripts/refine/verify.mjs`
 
-Verify epic-tree refinement structure and contracts in one pass.
-
-Usage:
-- `node scripts/refine/verify.mjs --issue <number> [--repo <owner/name>] [--json]`
-- `node scripts/refine/verify.mjs --input <path> [--json]`
+Verify epic-tree refinement structure and contracts in one pass. `--help` lists the options.
 
 Contract:
 - runs four deterministic checkers:
@@ -768,7 +758,7 @@ Success output shape:
 - `toolchain` (`root`, `headSha`, `selfHosting`) is always emitted (issue 3139): the toolchain checkout that answered, its `HEAD`, and whether the PR changes the gate toolchain of this repository; `headSha` is `null` when `selfHosting` is `false`. `selfHosting` is `true` only when all of these hold: the toolchain root is a dev-loops checkout and its own git top level, the PR is open, the `origin` remote of the toolchain root names the PR's repository, and the PR changes a path under `scripts/`, `packages/` or `cli/`. A self-hosting PR whose head is neither the toolchain `HEAD` nor one of its ancestors is refused with `toolchain_head_mismatch`
 - A ready PR that lacks clean `draft_gate` evidence gets `reconcile_draft_gate` alone, whatever its cap round state (issue 3461)
 - `fixerDispositionWarning` (`{ "warning": "...", "incomplete": [...] }`) is present only when the fixer disposition is incomplete; it is advisory (ADR 0155) and blocks nothing
-- A `report_blocked` result, and a `reply_resolve_review_threads` or `address_review_feedback` result that carries a remedy, has exactly one of `agentRemedy` (`{ "command": "...", "summary": "..." }`, when the repo and PR form an agent command) or `blockedOn` (when they cannot, or the state needs an operator decision); (a `reconcile_draft_gate` result carries neither); results listed in `KNOWN_GAPS` in `packages/core/src/loop/gate-no-dead-end.mjs` carry neither until the issue 3105 slices that remove them land; the draft-branch and `ciHold` pending `wait_for_ci` results carry the wait `agentRemedy` when the repo and PR form an agent command, and the `waiting_for_ci` lifecycle result, the `round_cap_reached` pending-CI hold and the `mergeable=UNKNOWN` `wait_for_ci` hold carry none
+- A `report_blocked` result, and a `reply_resolve_review_threads` or `address_review_feedback` result that carries a remedy, has exactly one of `agentRemedy` (`{ "command": "...", "summary": "..." }`, when the repo and PR form an agent command) or `blockedOn` (when they cannot, or the state needs an operator decision); (a `reconcile_draft_gate` result carries neither); results listed in `KNOWN_GAPS` in `packages/core/src/loop/gate-no-dead-end.mts` carry neither until the issue 3105 slices that remove them land; the draft-branch and `ciHold` pending `wait_for_ci` results carry the wait `agentRemedy` when the repo and PR form an agent command, and the `waiting_for_ci` lifecycle result, the `round_cap_reached` pending-CI hold and the `mergeable=UNKNOWN` `wait_for_ci` hold carry none
 - `runnerRelease` (`{ "status": "skipped_no_async_run_id", "remedy": "..." }`) is present only on a terminal action when the automatic release status is `skipped_no_async_run_id`; `remedy` names the explicit `handoff --run-id` command
 - `draftGate` / `preApprovalGate` report both latest visible evidence (`visible`, `headSha`, `verdict`, `findingsSummary`, `nextAction`) and whether the evidence is current-head + contract-complete (`currentHead`, `contractComplete`, `currentHeadClean`)
 - `draftGate.currentHeadClean` (ADR 0088) also folds in the login-narrowed `unresolvedGateThreadCount`: it is `true` only when the marker verdict is clean AND no gate-authored review thread (e.g. an unanswered or not-yet-reject-closed `question`) is still unresolved; `preApprovalGate.currentHeadClean` never receives this signal and depends on the marker verdict alone. For both gates, `currentHeadClean` is also `false` when the `gate:full` label invalidates an inline verdict (`GATE-EXEC-LIGHT-ESCALATION`). `draftGate.markerCleanThreadsUnresolved` is `true` when the marker is clean but a real thread still dangles; `draftGate.markerCleanThreadStateUnreadable` is `true` when the thread count itself could not be read (fail-closed -1)
@@ -812,8 +802,8 @@ Optional:
   `gate-evidence` CI check (`.github/workflows/gate-evidence.yml`); client-side
   callers should omit it.
 
-When the `gh` binary is not on PATH, gh calls fall back to GitHub's REST/GraphQL
-API directly, given a `GH_TOKEN`/`GITHUB_TOKEN` in the environment — so a gh-less
+When the `gh` binary is not on PATH, the gate-evidence reads use a REST fallback
+against GitHub's API, given a `GH_TOKEN`/`GITHUB_TOKEN` in the environment — so a gh-less
 session can still read gate evidence instead of having no option but to bypass
 the check.
 
@@ -1062,8 +1052,8 @@ Local manual verification path:
    - `/dev-loops inspect resume`
    - `/dev-loops inspect stop`
 2. Script fallback for manual/debug verification:
-   - `node scripts/loop/inspect-run-viewer.mjs`
-   - `node scripts/loop/inspect-run-viewer.mjs --repo <owner/name>`
+   - `dev-loops-run scripts/loop/inspect-run-viewer.mjs`
+   - `dev-loops-run scripts/loop/inspect-run-viewer.mjs --repo <owner/name>`
 3. Open the printed/resolved URL in a local browser and verify the human-oriented `/` page
 4. Select a PR via the sidebar or by adding `?repo=<owner/name>&pr=<number>` to the viewer URL
 5. Open `/snapshot.json` for that selected/query-targeted PR and verify it returns the matching full inspection snapshot JSON

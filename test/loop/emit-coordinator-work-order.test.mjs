@@ -5,9 +5,9 @@ import path from "node:path";
 import { test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { initGitFixture, runNode as runNodeHelper, withTempDir, writeGhStub } from "../_helpers.mjs";
-import { buildReadyStart } from "../../scripts/loop/resolve-dev-loop-startup.mjs";
+import { buildReadyStart } from "../../scripts/loop/resolve-dev-loop-startup.mts";
 
-const runNode = (args) => runNodeHelper(path.resolve("scripts/loop/emit-coordinator-work-order.mjs"), args);
+const runNode = (args) => runNodeHelper(path.resolve("scripts/loop/emit-coordinator-work-order.mts"), args);
 const resolverOutput = {
   ok: true,
   bundle: {
@@ -54,7 +54,7 @@ test("3105 AC49: the coordinator order passes the bundle nextAction through, her
     const bundle = { ...resolverOutput.bundle, activeArtifact: { kind: "pr", issue: 3105, pr: 3239, branch: "issue-3105", phase: null }, selectedStrategy: "external_pr_followup", nextAction: readyStart.nextAction };
     const input = path.join(tempDir, "startup.json");
     await writeFile(input, JSON.stringify({ ok: true, nextAction: readyStart.nextAction, readyStart, bundle }));
-    const result = await runNodeHelper(path.resolve("scripts/loop/emit-coordinator-work-order.mjs"), ["--input", input, "--repo", "mfittko/dev-loops"], { cwd: tempDir, env: ghStub.env });
+    const result = await runNodeHelper(path.resolve("scripts/loop/emit-coordinator-work-order.mts"), ["--input", input, "--repo", "mfittko/dev-loops"], { cwd: tempDir, env: ghStub.env });
     assert.equal(result.code, 0, result.stderr || result.stdout);
     assert.match(JSON.parse(result.stdout).workOrder.handoff.nextAction, /loop gate-coordination --repo mfittko\/dev-loops --pr 3239/);
   }, { prefix: "emit-coordinator-ready-" });
@@ -76,7 +76,7 @@ test("emit-coordinator-work-order forwards the pr_not_open reason and detail whe
     const bundle = { ...resolverOutput.bundle, activeArtifact: { kind: "pr", issue: 3105, pr: 3239, branch: "issue-3105", phase: null }, selectedStrategy: "external_pr_followup", nextAction: readyStart.nextAction };
     const input = path.join(tempDir, "startup.json");
     await writeFile(input, JSON.stringify({ ok: true, nextAction: readyStart.nextAction, readyStart, bundle }));
-    const result = await runNodeHelper(path.resolve("scripts/loop/emit-coordinator-work-order.mjs"), ["--input", input, "--repo", "mfittko/dev-loops"], { cwd: tempDir, env: ghStub.env });
+    const result = await runNodeHelper(path.resolve("scripts/loop/emit-coordinator-work-order.mts"), ["--input", input, "--repo", "mfittko/dev-loops"], { cwd: tempDir, env: ghStub.env });
     assert.equal(result.code, 1);
     const out = JSON.parse(result.stdout);
     assert.equal(out.refusal, "pr_not_open");
@@ -111,7 +111,7 @@ test("the dispatch prompt holds the root-form pull line with the checkout that h
     const input = path.join(dir, "resolver.json");
     await writeFile(input, JSON.stringify(resolverOutput));
     initGitFixture(dir, { branch: "main" });
-    const result = await runNodeHelper(path.resolve("scripts/loop/emit-coordinator-work-order.mjs"), ["--input", input, "--repo", "o/r", "--harness", "claude", "--entry", "queue", "--tmp-root", path.join(dir, "tmp")], { cwd: dir });
+    const result = await runNodeHelper(path.resolve("scripts/loop/emit-coordinator-work-order.mts"), ["--input", input, "--repo", "o/r", "--harness", "claude", "--entry", "queue", "--tmp-root", path.join(dir, "tmp")], { cwd: dir });
     assert.equal(result.code, 0, result.stderr);
     const out = JSON.parse(result.stdout);
     assert.ok(out.dispatchPrompt.startsWith(`Run \`dev-loops-run --repo-root ${dir} scripts/github/pull-work-order.mjs ${out.executionIdentity}\``), out.dispatchPrompt);
@@ -127,7 +127,7 @@ test("C19 the documented resume form emits an order with no allowedFiles for cla
     await writeFile(input, JSON.stringify(resolverOutput));
     initGitFixture(dir, { branch: "main" });
     for (const harness of ["claude", "pi", "codex"]) {
-      const result = await runNodeHelper(path.resolve("scripts/loop/emit-coordinator-work-order.mjs"), ["--input", input, "--repo", "o/r", "--harness", harness, "--entry", "queue", "--tmp-root", path.join(dir, "tmp")], { cwd: dir });
+      const result = await runNodeHelper(path.resolve("scripts/loop/emit-coordinator-work-order.mts"), ["--input", input, "--repo", "o/r", "--harness", harness, "--entry", "queue", "--tmp-root", path.join(dir, "tmp")], { cwd: dir });
       assert.equal(result.code, 0, `${harness}: ${result.stderr}`);
       assert.equal("allowedFiles" in JSON.parse(await readFile(JSON.parse(result.stdout).planPath, "utf8")).workOrder, false, harness);
     }
@@ -143,10 +143,10 @@ test("a pinned handoff read that changed after emission refuses the context pull
     await writeFile(input, JSON.stringify(resolverOutput));
     initGitFixture(dir, { branch: "main" });
     const tmpRoot = path.join(dir, "tmp");
-    const emitted = await runNodeHelper(path.resolve("scripts/loop/emit-coordinator-work-order.mjs"), ["--input", input, "--repo", "o/r", "--harness", "claude", "--entry", "queue", "--tmp-root", tmpRoot], { cwd: dir });
+    const emitted = await runNodeHelper(path.resolve("scripts/loop/emit-coordinator-work-order.mts"), ["--input", input, "--repo", "o/r", "--harness", "claude", "--entry", "queue", "--tmp-root", tmpRoot], { cwd: dir });
     assert.equal(emitted.code, 0, emitted.stderr);
     const out = JSON.parse(emitted.stdout);
-    const pull = () => runNodeHelper(path.resolve("scripts/github/pull-work-order.mjs"), [out.executionIdentity, "--tmp-root", tmpRoot], { cwd: dir });
+    const pull = () => runNodeHelper(path.resolve("scripts/github/pull-work-order.mts"), [out.executionIdentity, "--tmp-root", tmpRoot], { cwd: dir });
     const first = await pull();
     assert.equal(first.code, 0, first.stderr);
     assert.ok(first.stdout.includes("public-dev-loop-contract.md"), "the unchanged read prints in the context");
@@ -170,17 +170,17 @@ test("a pinned handoff read that changed after both pulls leaves the hand-back a
     await writeFile(input, JSON.stringify(resolverOutput));
     initGitFixture(dir, { branch: "main" });
     const tmpRoot = path.join(dir, "tmp");
-    const emitted = await runNodeHelper(path.resolve("scripts/loop/emit-coordinator-work-order.mjs"), ["--input", input, "--repo", "o/r", "--harness", "claude", "--entry", "queue", "--tmp-root", tmpRoot], { cwd: dir });
+    const emitted = await runNodeHelper(path.resolve("scripts/loop/emit-coordinator-work-order.mts"), ["--input", input, "--repo", "o/r", "--harness", "claude", "--entry", "queue", "--tmp-root", tmpRoot], { cwd: dir });
     assert.equal(emitted.code, 0, emitted.stderr);
     const out = JSON.parse(emitted.stdout);
-    const pull = (...role) => runNodeHelper(path.resolve("scripts/github/pull-work-order.mjs"), [...role, out.executionIdentity, "--tmp-root", tmpRoot], { cwd: dir });
+    const pull = (...role) => runNodeHelper(path.resolve("scripts/github/pull-work-order.mts"), [...role, out.executionIdentity, "--tmp-root", tmpRoot], { cwd: dir });
     assert.equal((await pull()).code, 0);
     assert.equal((await pull("--role", "coordinator")).code, 0);
     const plan = JSON.parse(await readFile(out.planPath, "utf8"));
     plan.workOrder.handoff.requiredReads[0].sha256 = "0".repeat(64);
     await writeFile(out.planPath, JSON.stringify(plan));
-    await import("../../scripts/loop/emit-coordinator-work-order.mjs");
-    const { verifyExecutionReceipts } = await import("../../scripts/github/_work-order-protocol.mjs");
+    await import("../../scripts/loop/emit-coordinator-work-order.mts");
+    const { verifyExecutionReceipts } = await import("../../scripts/github/_work-order-protocol.mts");
     const check = await verifyExecutionReceipts({ execution: out.executionIdentity, cwd: dir, tmpRoots: [tmpRoot], receiptTmpRoot: tmpRoot, role: "coordinator" });
     assert.equal(check.ok, true, JSON.stringify(check));
   } finally {

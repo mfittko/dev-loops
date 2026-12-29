@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { ASK_APPROVAL_KEY_RECOVERY } from "../src/github/ask-merge-approval.mjs";
-import { FOCUS_FILE_SPENT_TEXT, ROUND_CAP_ONCE_RULE, decideCapRound, describeCapStop, describeGrantExit, isCapRound, isRoundRefused } from "../src/loop/review-round-cap.mjs";
+import { FOCUS_FILE_SPENT_TEXT, ROUND_CAP_ONCE_RULE, decideCapRound, describeCapStop, describeGrantExit, isCapRound, isRoundRefused } from "../src/loop/review-round-cap.mts";
 
 describe("review-round-cap", () => {
   test("cap 0 disables the cap", () => {

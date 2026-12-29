@@ -6,10 +6,10 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { declaredGateOf, evaluateBriefingPrefixes } from "../../scripts/github/verify-briefing-prefixes.mjs";
+import { declaredGateOf, evaluateBriefingPrefixes } from "../../scripts/github/verify-briefing-prefixes.mts";
 
-const checkerPath = path.resolve("scripts/github/verify-briefing-prefixes.mjs");
-const contextGuardPath = path.resolve("scripts/github/verify-fresh-review-context.mjs");
+const checkerPath = path.resolve("scripts/github/verify-briefing-prefixes.mts");
+const contextGuardPath = path.resolve("scripts/github/verify-fresh-review-context.mts");
 
 function runChecker(args = [], opts = {}) {
   return spawnSync("node", [checkerPath, ...args], { encoding: "utf8", ...opts });

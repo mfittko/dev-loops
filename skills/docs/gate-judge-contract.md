@@ -37,6 +37,8 @@ durable log with `write-gate-findings-log.mjs` without `--judge-verdict` and wit
 This is the same rule as `REVIEW-GATE-JUDGE-PHASE` on the review gate. A skipped round has no
 `judge-emit-plan.json` and no approvals record.
 
+**Open items across a base merge:** when only base merges (a conflicted one included) follow the latest closed round of the same gate, the gate context lists that round's open act items in `scope.openBeforeMerge`, and `consolidate-fanin` adds each one to the ledger as an `unjudged` finding with `openSince: <head of that round>`. The judge disposes it like any other cluster: it checks the item at the reviewed head and rejects it when that head already fixes it. The round number and a missing repeat are no reason to reject it, and a `high` stays `act`. For an item with `openSince` below `high`, this check of the reviewed head is an exception to `GATE-EXEC-JUDGE-AUTHORITY-SPLIT`.
+
 **Inputs:** the consolidated disposition ledger (`consolidate-fanin`'s `{overallVerdict,
 findings}`), the linked issue's AC / DoD / non-goals, the PR's declared scope, the
 prior-round judge verdict artifacts for this gate, and — engaged by default on every gate
@@ -93,7 +95,7 @@ round's judge-pass act list at `act-list.json` (the `judge-pass --out` path), wh
 - `index` is the cluster's `clusterId` from the consolidated ledger (the finding's 0-based
   position in `findings` only when the ledger carries no `clusterId`). One disposition per cluster.
   `title`, `detail` and `fix` are required on every disposition and `reason` on `defer` and `reject`.
-  `failOpen` is an optional boolean, set on a `low` `act` that is a fail-open defect (a `defer` with `failOpen` keeps its disposition and is never floored); `GATE-EXEC-LOW-ROUND-FLOOR` owns its promotion.
+  `failOpen` is an optional boolean, set on a `low` `act` that is a fail-open defect, or on a finding with `openSince` that already carries `failOpen: true` (a `defer` with `failOpen` keeps its disposition and is never floored); `GATE-EXEC-LOW-ROUND-FLOOR` owns its promotion.
   `lowException` is an optional string, one of `unmet_ac`, `regression` or `security`, that keeps a `defer` on a `low` cluster at the judge's disposition from draft round 2 on; `GATE-EXEC-LOW-ROUND-FLOOR` owns its meaning.
 - `act` — a genuine defect or in-scope gap relevant to this PR's acceptance criteria / definition
   of done (a correctness bug, a fail-open/fail-closed gap, a security regression, or an AC-breaking
@@ -165,7 +167,7 @@ node <dev-loops-package-root>/scripts/loop/spec-context.mjs changed-paths --base
   --jq '.changedFiles' > <changed-paths-path>
 ```
 
-**AC1 — one identity stamp, every durable record writer (issue 2008 / ADR 0061).** The SAME `spec-context.mjs` call also writes the round's revision-identity stamp once via `--identity-out <identity-path>` (`{ specDigest, headSha, contentDigest, checkedCriteria }`, `buildRevisionIdentity` + `specCriterionIds`; see `packages/core/src/loop/spec-authority.mjs`). The conductor passes `--spec-authority <identity-path>` to every durable record writer this round invokes, by default, on every round: `consolidate-fanin --spec-authority <identity-path>` (Phase 3's fan-in ledger), `write-gate-findings-log.mjs --spec-authority <identity-path>`, `upsert-checkpoint-verdict.mjs --spec-authority <identity-path>` (the posted verdict record), and, on a carry-forward round, `resolve-angle-carry-forward.mjs --spec-authority <identity-path>` (the carry-forward plan). Each writer threads the identity through the ONE shared `stampSpecAuthorityIdentity`/`stampOptionalSpecAuthority` helper (`scripts/lib/spec-authority-stamp.mjs`), never recomputing it, so every gate/fixer/carry-forward record pins both revision identities and the checked criteria (judge-pass's own `--ledger-out`/`--approvals-out` carry the identities natively via its `--spec-file`/`--content-digest`/`--spec-authority-verdict` flags below).
+**AC1 — one identity stamp, every durable record writer (issue 2008 / ADR 0061).** The SAME `spec-context.mjs` call also writes the round's revision-identity stamp once via `--identity-out <identity-path>` (`{ specDigest, headSha, contentDigest, checkedCriteria }`, `buildRevisionIdentity` + `specCriterionIds`; see `packages/core/src/loop/spec-authority.mts`). The conductor passes `--spec-authority <identity-path>` to every durable record writer this round invokes, by default, on every round: `consolidate-fanin --spec-authority <identity-path>` (Phase 3's fan-in ledger), `write-gate-findings-log.mjs --spec-authority <identity-path>`, `upsert-checkpoint-verdict.mjs --spec-authority <identity-path>` (the posted verdict record), and, on a carry-forward round, `resolve-angle-carry-forward.mjs --spec-authority <identity-path>` (the carry-forward plan). Each writer threads the identity through the ONE shared `stampSpecAuthorityIdentity`/`stampOptionalSpecAuthority` helper (`scripts/lib/spec-authority-stamp.mjs`), never recomputing it, so every gate/fixer/carry-forward record pins both revision identities and the checked criteria (judge-pass's own `--ledger-out`/`--approvals-out` carry the identities natively via its `--spec-file`/`--content-digest`/`--spec-authority-verdict` flags below).
 
 **Dispatch bridge (runtime wiring).** After the judge agent writes its verdict
 artifacts, the conductor runs the

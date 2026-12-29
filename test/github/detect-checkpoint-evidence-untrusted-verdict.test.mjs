@@ -8,7 +8,7 @@ import { addLocalOrigin, initGitFixture, runGitFixture, runIdFreeEnv, runNode as
 
 // ADR 0238/0248: a gate-formatted comment from a stranger must not become evidence text.
 
-const scriptPath = path.resolve("scripts/github/detect-checkpoint-evidence.mjs");
+const scriptPath = path.resolve("scripts/github/detect-checkpoint-evidence.mts");
 const preloadPath = path.resolve("test/github/ask-approval-userinfo-preload.mjs");
 const HEAD = "a".repeat(40);
 

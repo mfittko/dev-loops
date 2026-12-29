@@ -6,10 +6,10 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { parseEditPrCliArgs, editPr as editPrRaw, runCli } from "../../scripts/github/edit-pr.mjs";
+import { parseEditPrCliArgs, editPr as editPrRaw, runCli } from "../../scripts/github/edit-pr.mts";
 import { checklistLineScopes } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { tickVerifiedCheckboxes } from "../../scripts/github/tick-verified-checkboxes.mjs";
-import { captureStream, makeGhStub } from "../_helpers.mjs";
+import { tickVerifiedCheckboxes } from "../../scripts/github/tick-verified-checkboxes.mts";
+import { BRIDGE_IMPORT, captureStream, makeGhStub } from "../_helpers.mjs";
 
 // A body edit reads the PR's current body (waiver-line baseline) through
 // fetchPrContext. Default it to an empty-body PR; a test-supplied context
@@ -70,15 +70,17 @@ test("editPr: builds gh pr edit args and reports edited fields", async () => {
   );
   assert.equal(result.ok, true);
   assert.deepEqual(result.edited, ["title", "body", "add-assignee"]);
-  assert.deepEqual(calls[0], [
-    "pr", "edit", "17", "--repo", "o/n", "--title", "New", "--body", "Body", "--add-assignee", "me",
+  // GitHub keeps assignees and the milestone on the issue of the pull request.
+  assert.deepEqual(calls, [
+    ["pr", "edit", "17", "--repo", "o/n", "--title", "New", "--body", "Body"],
+    ["issue", "edit", "17", "--repo", "o/n", "--add-assignee", "me"],
   ]);
 });
 
 test("editPr: empty --milestone clears (passes empty string through)", async () => {
   const { run, calls } = stubGh();
   await editPr({ repo: "o/n", pr: 1, addAssignees: [], removeAssignees: [], milestone: "" }, { run });
-  assert.deepEqual(calls[0], ["pr", "edit", "1", "--repo", "o/n", "--milestone", ""]);
+  assert.deepEqual(calls[0], ["issue", "edit", "1", "--repo", "o/n", "--milestone", ""]);
 });
 
 test("editPr: throws when gh fails", async () => {
@@ -106,13 +108,11 @@ test("editPr: a 'Something went wrong' error after a lost body edit throws with 
   );
 });
 
-test("editPr: a 'Something went wrong' error on a non-body edit throws with a recovery and reads nothing back", async () => {
-  const { run, calls } = makeGhStub([WENT_WRONG]);
-  await assert.rejects(
-    () => editPr({ repo: "o/n", pr: 17, title: "New", addAssignees: [], removeAssignees: [] }, { run }),
-    (error) => /view-pr\.mjs/.test(error.recovery),
-  );
-  assert.equal(calls.length, 1);
+test("editPr: a 'Something went wrong' error on a title edit reads the title back and returns readBack", async () => {
+  const { run, calls } = makeGhStub([WENT_WRONG, { stdout: JSON.stringify({ title: "New" }) }]);
+  const result = await editPr({ repo: "o/n", pr: 17, title: "New", addAssignees: [], removeAssignees: [] }, { run });
+  assert.equal(result.readBack, true);
+  assert.deepEqual(calls[1], ["pr", "view", "17", "--repo", "o/n", "--json", "title"]);
 });
 
 test("editPr: a 'Something went wrong' error with an unreadable read-back throws with a recovery", async () => {
@@ -124,13 +124,13 @@ test("editPr: a 'Something went wrong' error with an unreadable read-back throws
   assert.equal(calls.length, 2);
 });
 
-test("editPr: a 'Something went wrong' error on a body plus title edit reads nothing back and carries a recovery", async () => {
-  const { run, calls } = makeGhStub([WENT_WRONG]);
+test("editPr: a 'Something went wrong' error where only one of body and title landed carries a recovery", async () => {
+  const { run, calls } = makeGhStub([WENT_WRONG, { stdout: JSON.stringify({ title: "New", body: "old" }) }]);
   await assert.rejects(
     () => editPr({ repo: "o/n", pr: 17, title: "New", body: "Body", addAssignees: [], removeAssignees: [] }, { run }),
     (error) => /view-pr\.mjs/.test(error.recovery),
   );
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 2);
 });
 
 test("editPr --sync-checklists: a 'Something went wrong' error reads the rendered body back and returns readBack", async () => {
@@ -194,16 +194,16 @@ test("editPr: --body-file - reads stdin and passes it inline as --body (never re
   // would make gh re-read an already-drained stdin and clear the PR body. So the
   // resolved stdin content must be passed inline via --body. Exercised in a child
   // process because resolveBody reads the real fd 0 (stdin).
-  const modUrl = new URL("../../scripts/github/edit-pr.mjs", import.meta.url).href;
+  const modUrl = new URL("../../scripts/github/edit-pr.mts", import.meta.url).href;
   const dir = mkdtempSync(join(tmpdir(), "edit-pr-stdin-"));
   const driver = join(dir, "driver.mjs");
   writeFileSync(
     driver,
-    `import { editPr } from ${JSON.stringify(modUrl)};\n` +
+    `import { editPr } from ${JSON.stringify(modUrl)};\n${BRIDGE_IMPORT}` +
       "const calls = [];\n" +
       "await editPr(\n" +
       "  { repo: \"o/n\", pr: 17, bodyFile: \"-\", addAssignees: [], removeAssignees: [] },\n" +
-      "  { fetchPrContext: async () => ({ headRefName: \"x\", closingIssuesReferences: [], body: \"\" }), run: async (_cmd, args) => { calls.push(args); return { code: 0, stdout: \"\", stderr: \"\" }; } },\n" +
+      "  { fetchPrContext: async () => ({ headRefName: \"x\", closingIssuesReferences: [], body: \"\" }), run: useGhBridge(async (_cmd, args) => { calls.push(args); return { code: 0, stdout: \"\", stderr: \"\" }; }) },\n" +
       ");\n" +
       "process.stdout.write(JSON.stringify(calls[0]));\n",
   );
@@ -221,9 +221,9 @@ test("editPr: --remove-assignee builds gh args and reports the edited field", as
     { run },
   );
   assert.deepEqual(result.edited, ["add-assignee", "remove-assignee"]);
-  assert.deepEqual(calls[0], [
-    "pr", "edit", "5", "--repo", "o/n",
-    "--add-assignee", "a", "--remove-assignee", "b", "--remove-assignee", "c",
+  assert.deepEqual(calls, [
+    ["issue", "edit", "5", "--repo", "o/n", "--add-assignee", "a"],
+    ["issue", "edit", "5", "--repo", "o/n", "--remove-assignee", "b", "--remove-assignee", "c"],
   ]);
 });
 
@@ -510,16 +510,16 @@ test("editPr: --allow-cross-issue=false still enforces the mismatch guard (the d
 test("editPr: --enforce-grill with --body-file - forwards stdin inline (no fd 0 double-read), not --body-file -", () => {
   // Under --enforce-grill the grill check reads std IN first; the fix forwards
   // the resolved text inline so the gh call never re-reads the exhausted fd 0.
-  const modUrl = new URL("../../scripts/github/edit-pr.mjs", import.meta.url).href;
+  const modUrl = new URL("../../scripts/github/edit-pr.mts", import.meta.url).href;
   const dir = mkdtempSync(join(tmpdir(), "edit-pr-grill-stdin-"));
   const driver = join(dir, "driver.mjs");
   writeFileSync(
     driver,
-    `import { editPr } from ${JSON.stringify(modUrl)};\n` +
+    `import { editPr } from ${JSON.stringify(modUrl)};\n${BRIDGE_IMPORT}` +
       "const calls = [];\n" +
       "await editPr(\n" +
       "  { repo: \"o/n\", pr: 17, bodyFile: \"-\", enforceGrill: true, addAssignees: [], removeAssignees: [] },\n" +
-      "  { fetchPrContext: async () => ({ headRefName: \"x\", closingIssuesReferences: [], body: \"\" }), run: async (_c, args) => { calls.push(args); return { code: 0, stdout: \"\", stderr: \"\" }; } },\n" +
+      "  { fetchPrContext: async () => ({ headRefName: \"x\", closingIssuesReferences: [], body: \"\" }), run: useGhBridge(async (_c, args) => { calls.push(args); return { code: 0, stdout: \"\", stderr: \"\" }; }) },\n" +
       ");\n" +
       "process.stdout.write(JSON.stringify(calls[0]));\n",
   );
@@ -722,16 +722,16 @@ test("runCli: a Closes body renders the matrix rows and the Merge conditions lin
 });
 
 test("runCli: --body-file - reads stdin once and writes the rendered body", () => {
-  const modUrl = new URL("../../scripts/github/edit-pr.mjs", import.meta.url).href;
+  const modUrl = new URL("../../scripts/github/edit-pr.mts", import.meta.url).href;
   const driver = join(mkdtempSync(join(tmpdir(), "edit-pr-render-stdin-")), "driver.mjs");
   writeFileSync(
     driver,
-    `import { runCli } from ${JSON.stringify(modUrl)};\n` +
+    `import { runCli } from ${JSON.stringify(modUrl)};\n${BRIDGE_IMPORT}` +
       "const calls = [];\n" +
       `const issueBody = ${JSON.stringify(CLOSES_ISSUE)};\n` +
       "const run = async (_cmd, args) => { calls.push(args); const out = args[0] === \"issue\" ? JSON.stringify({ body: issueBody }) : args[1] === \"view\" ? JSON.stringify({ headRefName: \"x\", closingIssuesReferences: [], body: \"\" }) : \"\"; return { code: 0, stdout: out, stderr: \"\" }; };\n" +
       "const sink = { write() {} };\n" +
-      "const code = await runCli([\"--repo\", \"o/n\", \"--pr\", \"5\", \"--body-file\", \"-\"], { run, stdout: sink, stderr: sink });\n" +
+      "const code = await runCli([\"--repo\", \"o/n\", \"--pr\", \"5\", \"--body-file\", \"-\"], { run: useGhBridge(run), stdout: sink, stderr: sink });\n" +
       "const edits = calls.filter((args) => args[0] === \"pr\" && args[1] === \"edit\");\n" +
       "process.stdout.write(JSON.stringify({ code, edits }));\n",
   );

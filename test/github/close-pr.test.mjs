@@ -3,7 +3,7 @@ import { test } from "bun:test";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { runCli } from "../../scripts/github/close-pr.mjs";
+import { runCli } from "../../scripts/github/close-pr.mts";
 import { captureStream, makeGhStub, withTempDir } from "../_helpers.mjs";
 
 const COMMENT_URL = "https://github.com/o/n/pull/7#issuecomment-123";

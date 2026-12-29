@@ -100,12 +100,12 @@ test("Pi packaging is preserved in package.json (dual-harness)", async () => {
 // (harness-agnosticism is a property of the code, not the docs).
 // ---------------------------------------------------------------------------
 
-const PI_ADAPTER = path.join("packages", "core", "src", "harness", "pi-adapter.mjs");
+const PI_ADAPTER = path.join("packages", "core", "src", "harness", "pi-adapter.mts");
 const PI_ADAPTER_TEST = path.join("packages", "core", "test", "harness.test.mjs");
 const COMMENT_ISSUE_TEST = path.join("test", "github", "comment-issue.test.mjs");
 const RUN_CONTEXT = path.join("packages", "core", "src", "loop", "run-context.mjs");
 const RUN_CONTEXT_TEST = path.join("packages", "core", "test", "run-context.test.mjs");
-const ASYNC_START = path.join("packages", "core", "src", "loop", "async-start-contract.mjs");
+const ASYNC_START = path.join("packages", "core", "src", "loop", "async-start-contract.mts");
 const ASYNC_START_TEST = path.join("packages", "core", "test", "async-start-contract.test.mjs");
 // CLI integration test injects native markers into a child to verify the public startup boundary.
 const STARTUP_CLI_TEST = path.join("test", "loop", "resolve-dev-loop-startup-cli-contract.test.mjs");

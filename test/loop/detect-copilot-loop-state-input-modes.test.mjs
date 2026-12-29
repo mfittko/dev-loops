@@ -6,7 +6,7 @@ import { test } from "bun:test";
 
 import {
   autoDetectSnapshot,
-} from "../../scripts/loop/detect-copilot-loop-state.mjs";
+} from "../../scripts/loop/detect-copilot-loop-state.mts";
 import {
   GH_RUNNER,
   runNode,
@@ -279,7 +279,7 @@ test("detect-copilot-loop-state --input routes blocked exhausted rounds to round
     const output = JSON.parse(result.stdout);
     assert.equal(output.state, "round_cap_reached");
     assert.equal(output.terminal, true);
-    assert.match(output.nextAction, /do not re-request review/i);
+    assert.match(output.nextAction, /request no further Copilot review and follow the next action of `loop gate-coordination`/);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -638,6 +638,6 @@ test("detect-copilot-loop-state fails closed when review threads cannot be fetch
   assert.equal(result.stdout, "");
   assert.deepEqual(JSON.parse(result.stderr), {
     ok: false,
-    error: "Could not determine review-thread state: gh command failed: GraphQL error: reviewThreads unavailable",
+    error: "Could not determine review-thread state: GraphQL error: reviewThreads unavailable",
   });
 });

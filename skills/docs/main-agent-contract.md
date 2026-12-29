@@ -445,8 +445,9 @@ because "the user said yes," not because it is running from a worktree.
   first push is deferred to the pre-PR review step so the branch reaches origin once, already
   cleaned — a sub-delegate commits but does not push. An editing sub-delegate is never told not
   to commit; a `dev-loop` session that wants a single consolidated commit performs the edits
-  itself. The `subagent-stop-uncommitted-guard` hook stays fully enforced for every editing role
-  (#1936).
+  itself. The `subagent-stop-uncommitted-guard` hook stays enforced for every editing role
+  (#1936). It refuses a dirty stop once per stop sequence and allows the second stop with an
+  advisory that lists the dirty paths.
   See [Delegation contract](../local-implementation/SKILL.md#delegation-contract).
 - On Claude Code a gate coordinator's completion notification is the join signal for its round and is never dismissed as a repeat (`GATE-EXEC-HARNESS-JOIN` in [Gate Review Sub-Loop Contract](gate-review-sub-loop-contract.md)).
 

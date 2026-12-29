@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { parseViewPrCliArgs, viewPr, runCli } from "../../scripts/github/view-pr.mjs";
+import { parseViewPrCliArgs, viewPr, runCli } from "../../scripts/github/view-pr.mts";
+import { readFullLabel } from "../../scripts/github/write-gate-context.mts";
+import { defaultReadCi } from "../../scripts/loop/resolve-validation.mts";
 import { captureStream, makeJsonGhStub as stubGh } from "../_helpers.mjs";
 
 const PR = {
@@ -13,6 +15,11 @@ const PR = {
   baseRefName: "main",
   headRefOid: "abc123",
   mergeStateStatus: "CLEAN",
+  author: { login: "mfittko" },
+  body: "b",
+  mergeable: "MERGEABLE",
+  mergedAt: null,
+  url: "https://github.com/o/n/pull/88",
 };
 
 test("parseViewPrCliArgs: defaults include the loop field set", () => {
@@ -35,26 +42,42 @@ test("parseViewPrCliArgs: --json overrides fields and rejects junk", () => {
   assert.throws(() => parseViewPrCliArgs(["--repo", "o/n", "--pr", "1", "--json", " "]), /at least one field/);
 });
 
-test("viewPr: passes the field list to gh and returns the object", async () => {
+test("viewPr: reads the named fields and returns them as gh pr view does", async () => {
   const { run, calls } = stubGh(PR);
   const result = await viewPr({ repo: "o/n", pr: 88, fields: "number,state,mergeStateStatus" }, { run });
-  assert.equal(result.ok, true);
-  assert.equal(result.pr.number, 88);
-  assert.deepEqual(calls[0], ["pr", "view", "88", "--repo", "o/n", "--json", "number,state,mergeStateStatus"]);
+  assert.deepEqual(result, { ok: true, pr: { mergeStateStatus: "CLEAN", number: 88, state: "OPEN" } });
+  assert.deepEqual(calls, [["pr", "view", "88", "--repo", "o/n", "--json", "number,state,mergeStateStatus"]]);
 });
 
-test("viewPr: throws when gh fails", async () => {
-  const { run } = stubGh(null, { code: 1, stderr: "no such PR" });
-  await assert.rejects(() => viewPr({ repo: "o/n", pr: 88, fields: "state" }, { run }), /gh pr view failed: no such PR/);
+test("readFullLabel and defaultReadCi pass their time limit to the read", async () => {
+  stubGh({ labels: [], headRefOid: "abc123", statusCheckRollup: [] });
+  const timeout = AbortSignal.timeout;
+  // Only the two limits of the callers: 30 s for the label, 10 s for the CI status.
+  AbortSignal.timeout = (ms) => (ms === 30_000 || ms === 10_000 ? AbortSignal.abort(new Error(`limit ${ms}`)) : timeout.call(AbortSignal, ms));
+  try {
+    assert.equal((await readFullLabel({ repo: "o/n", pr: 88 })).error?.message, "limit 30000");
+    await assert.rejects(defaultReadCi({ repo: "o/n", pr: 88 }), /limit 10000/);
+  } finally {
+    AbortSignal.timeout = timeout;
+  }
 });
 
-test("viewPr: throws when gh returns a non-object", async () => {
-  const { run } = stubGh([1, 2]);
-  await assert.rejects(() => viewPr({ repo: "o/n", pr: 88, fields: "state" }, { run }), /did not return a JSON object/);
+test("viewPr: a failed read and an answer without the pull request throw", async () => {
+  stubGh(null, { code: 1, stderr: "no such PR" });
+  await assert.rejects(() => viewPr({ repo: "o/n", pr: 88, fields: "state" }), /no such PR/);
+  stubGh([1, 2]);
+  await assert.rejects(() => viewPr({ repo: "o/n", pr: 88, fields: "state" }), /no field state/);
+});
+
+test("viewPr: a field without a gh-wire reader is read by gh, also beside a known one", async () => {
+  const { run, calls } = stubGh({ title: "t", files: [] });
+  await viewPr({ repo: "o/n", pr: 88, fields: "title,files" }, { run });
+  assert.deepEqual(calls[0], ["pr", "view", "88", "--repo", "o/n", "--json", "title,files"]);
+  await assert.rejects(() => viewPr({ repo: "o/n", pr: 88, fields: "commits" }, { run: stubGh(null, { code: 1, stderr: "boom" }).run }), /gh pr view failed: boom/);
 });
 
 // Wiring: this command's parser + viewPr operation compose through the shared
-// runReadCommandCli shell to produce the `.pr.*` result shape. The generic shell
+// runCommandCli shell to produce the `.pr.*` result shape. The generic shell
 // matrix (--silent, invalid-filter refusal, parse-vs-runtime errors) is covered
 // once in test/lib/run-read-command-cli.test.mjs (#2037).
 test("runCli: parser + viewPr wire through the shared shell (--jq extracts mergeStateStatus)", async () => {

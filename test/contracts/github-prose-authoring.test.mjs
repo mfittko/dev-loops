@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
-import { renderPiAgent } from "../../scripts/lib/pi-agent-render.mjs";
-import { buildAngleNamingSuffix } from "../../scripts/github/emit-fanout-dispatch.mjs";
-import { TEMPLATE_WORKER_RULES } from "../../scripts/github/_work-order-protocol.mjs";
-import { roleTemplateBuilder } from "../../scripts/github/_role-template.mjs";
+import { renderPiAgent } from "../../scripts/lib/pi-agent-render.mts";
+import { buildAngleNamingSuffix } from "../../scripts/github/emit-fanout-dispatch.mts";
+import { TEMPLATE_WORKER_RULES } from "../../scripts/github/_work-order-protocol.mts";
+import { roleTemplateBuilder } from "../../scripts/github/_role-template.mts";
 
 const root = new URL("../../", import.meta.url);
 const read = (file) => readFileSync(new URL(file, root), "utf8");

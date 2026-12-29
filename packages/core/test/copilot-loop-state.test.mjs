@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "bun:test";
-import { summarizeCopilotReviews } from "../src/github/copilot-helpers.mjs";
+import { summarizeCopilotReviews } from "../src/github/copilot-helpers.mts";
 
 import {
   DISPOSITION,
@@ -16,8 +16,8 @@ import {
   buildSnapshotFromPrFacts,
   STATE_TABLE,
   classifyMergeability,
-} from "../src/loop/copilot-loop-state.mjs";
-import { LIFECYCLE_STATE } from "../src/loop/lifecycle-state.mjs";
+} from "../src/loop/copilot-loop-state.mts";
+import { LIFECYCLE_STATE } from "../src/loop/lifecycle-state.mts";
 
 const pick = (actual, expected) => Object.fromEntries(Object.keys(expected).map((key) => [key, actual[key]]));
 

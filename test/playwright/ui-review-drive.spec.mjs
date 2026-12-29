@@ -9,7 +9,7 @@ import {
   attachPageListeners,
   makeRunStep,
   openServerLogTail,
-} from "../../scripts/loop/ui-review-drive.mjs";
+} from "../../scripts/loop/ui-review-drive.mts";
 import { startFixtureServer, stopFixtureServer } from "./harness/webkit-smoke-harness.mjs";
 
 // A tiny fixture app that authenticates via a dev-login button, shows a cookie

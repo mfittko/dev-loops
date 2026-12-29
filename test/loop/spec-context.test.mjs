@@ -10,9 +10,10 @@ import {
   runCli,
   specContextChangedPaths,
   specContextExtract,
-} from "../../scripts/loop/spec-context.mjs";
+} from "../../scripts/loop/spec-context.mts";
+import { useGhBridge } from "../_helpers.mjs";
 import { computeContentDigest, computeSpecDigest, specCriterionIds } from "@dev-loops/core/loop/spec-authority";
-import { readSpecAuthorityIdentity } from "../../scripts/lib/spec-authority-stamp.mjs";
+import { readSpecAuthorityIdentity } from "../../scripts/lib/spec-authority-stamp.mts";
 import { GRAPHQL_RATE_LIMIT_MAX_WAIT_MS } from "@dev-loops/core/loop/policy-constants";
 
 const BODY = [
@@ -48,6 +49,7 @@ function prRead(pr = PR) {
 }
 
 async function capturePrCli(args, deps) {
+  if (deps?.runChild) useGhBridge(deps.runChild);
   let stdout = "";
   let stderr = "";
   const code = await runCli(["--repo", "mfittko/dev-loops", ...args], {
@@ -158,13 +160,13 @@ test("PR source failures return exit 1 before spec or identity artifacts", async
       { selector: ["--pr", "invalid"], error: /positive integer/ },
       { pr: { ...PR, number: 7 }, error: /PR data/ },
       { pr: { ...PR, body: null }, error: /PR data/ },
-      { pr: { ...PR, headRefOid: undefined }, error: /PR data/ },
+      { pr: { ...PR, headRefOid: undefined }, error: /no field headRefOid/ },
       { pr: { ...PR, headRefOid: "bad" }, error: /PR data/ },
       { pr: { ...PR, body: "no formal spec" }, error: /no acceptance criteria and no definition of done/ },
       { head: "d".repeat(40), error: /live PR head/ },
       { head: PR_HEAD.slice(0, 7), error: /live PR head/ },
       { runChild: async () => ({ code: 1, stdout: "", stderr: "HTTP 404: Not Found" }), error: /HTTP 404/ },
-      { runChild: async () => ({ code: 0, stdout: "not json", stderr: "" }), error: /JSON/ },
+      { runChild: async () => ({ code: 0, stdout: "not json", stderr: "" }), error: /no field/ },
     ];
     for (const entry of cases) {
       const result = await capturePrCli([
@@ -556,7 +558,7 @@ test("spec-context --jq '.contentDigest' still writes RATE_LIMITED with resetAt 
 });
 
 test("spec-context --help names the RATE_LIMITED result and its resetAt field", () => {
-  const stdout = execFileSync(process.execPath, [path.resolve("scripts/loop/spec-context.mjs"), "--help"], { encoding: "utf8" });
+  const stdout = execFileSync(process.execPath, [path.resolve("scripts/loop/spec-context.mts"), "--help"], { encoding: "utf8" });
   assert(stdout.includes("RATE_LIMITED"));
   assert(stdout.includes("resetAt"));
 });

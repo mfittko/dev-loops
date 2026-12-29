@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { OPERATOR_OWNED_LINES, findOperatorOwnedLineRefusal, wrapOperatorOwnedPhrases } from "../src/github/operator-owned-lines.mjs";
-import { guardCommentBodyNoIssuePrIds } from "../src/github/comment-id-guard.mjs";
-import { parseCopilotBodyDispositionMarker } from "../src/github/copilot-body-disposition-marker.mjs";
-import { verifyFreshHumanApproval } from "../src/loop/merge-approval.mjs";
-import { resolveApprovalState, stripNonAssertionMarkdown as releaseStrip } from "../../../scripts/release/verify-release-approval.mjs";
-import { stripNonAssertionMarkdown } from "../src/github/non-assertion-markdown.mjs";
+import { OPERATOR_OWNED_LINES, findOperatorOwnedLineRefusal, wrapOperatorOwnedPhrases } from "../src/github/operator-owned-lines.mts";
+import { guardCommentBodyNoIssuePrIds } from "../src/github/comment-id-guard.mts";
+import { parseCopilotBodyDispositionMarker } from "../src/github/copilot-body-disposition-marker.mts";
+import { verifyFreshHumanApproval } from "../src/loop/merge-approval.mts";
+import { resolveApprovalState, stripNonAssertionMarkdown as releaseStrip } from "../../../scripts/release/verify-release-approval.mts";
+import { stripNonAssertionMarkdown } from "../src/github/non-assertion-markdown.mts";
 import { APPROVAL_CODE_SPAN_FIXTURES } from "../../../test/fixtures/code-span-fixtures.mjs";
-import { extractWaiverLines } from "../../../scripts/loop/adr-waiver-markers.mjs";
+import { extractWaiverLines } from "../../../scripts/loop/adr-waiver-markers.mts";
 
 const SHA = "a".repeat(40);
 const FIX = "b".repeat(40);

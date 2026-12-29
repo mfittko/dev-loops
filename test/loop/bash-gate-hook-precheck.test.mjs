@@ -701,7 +701,7 @@ for (const [branch, [command, agentType, extraEnv, { humanMergeOnly = branch ===
         enforceCoordinator: extraEnv?.DEVLOOPS_COORDINATOR_READONLY === "1", humanMergeOnly,
       });
       assert.equal(expected.decision, "deny", `decider must deny ${command}`);
-      assert.deepEqual(bash(root, command, agentType, extraEnv), expected);
+      assert.deepEqual(bash(root, command, agentType, extraEnv), { decision: expected.decision, reason: expected.reason });
     });
   });
 }

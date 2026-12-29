@@ -17,7 +17,7 @@ async function writeGhStub(tempDir, entries) {
   return { ...stub, env: { ...stub.env, PATH: `${gitBin}${path.delimiter}${stub.env.PATH}` } };
 }
 
-const runNode = (args, options) => runNodeWithPrePrRecord(path.resolve("scripts/github/create-pr.mjs"), args, options);
+const runNode = (args, options) => runNodeWithPrePrRecord(path.resolve("scripts/github/create-pr.mts"), args, options);
 const baseArgs = ["--repo", "owner/repo", "--assignee", "@me", "--base", "main", "--head", "feature", "--title", "Add feature"];
 
 // The issue read of `pr create`: a matrix whose Slice cells name m1, with the rows of CONFORMANT.

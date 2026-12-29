@@ -3,10 +3,10 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { DEFAULT_TEST_PR_BODY, initGitFixture, runGitFixture, runIdFreeEnv, withTempDir } from "../_helpers.mjs";
-import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
-import { closeGateThreadsOfCleanPost, parseUpsertCheckpointVerdictCliArgs, renderGateReviewCommentBody, resolveDeferredGateThreads, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
-import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
+import { DEFAULT_TEST_PR_BODY, initGitFixture, runGitFixture, runIdFreeEnv, useGhBridge, withTempDir } from "../_helpers.mjs";
+import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
+import { closeGateThreadsOfCleanPost, parseUpsertCheckpointVerdictCliArgs, renderGateReviewCommentBody, resolveDeferredGateThreads, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mts";
+import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
 
 // GATE-EXEC-OPERATOR-FOCUS: the clean post closes the gate thread of each deferred fingerprint and no other thread.
 const REPO = "owner/repo";
@@ -24,7 +24,8 @@ const node = (id, commentId, fp, author = "gate-bot", body = `${buildFindingMark
   comments: { nodes: [{ id: `gid-${commentId}`, databaseId: commentId, body, authorAssociation: "OWNER", author: { login: author, __typename: "User" } }] },
 });
 
-function makeRunChild(nodes, calls) {
+const makeRunChild = (...args) => useGhBridge(stubRunChild(...args));
+function stubRunChild(nodes, calls) {
   return async (cmd, args = [], _env, stdin = "") => {
     const a = args.join(" ");
     calls.push({ a, stdin: String(stdin ?? "") });
@@ -109,7 +110,8 @@ test("3652: no thread closes for a non-clean verdict, a focus file without a def
 
 // Issue 3572: the clean post runs the close-gate-findings.mjs passes in the same call (GATE-EXEC-THREAD-DISPOSITION).
 // A stateful runChild: a resolve flips the thread, so the close re-reads what the operator close already closed.
-function makeCloseRunChild(nodes, calls, gate, { failThreadRead = false } = {}) {
+const makeCloseRunChild = (...args) => useGhBridge(stubCloseRunChild(...args));
+function stubCloseRunChild(nodes, calls, gate, { failThreadRead = false } = {}) {
   const verdictComment = [{ id: 1, body: renderGateReviewCommentBody({ gate, headSha: HEAD, verdict: "clean", findingsSummary: "no issues found", nextAction: "proceed" }), author_association: "MEMBER", user: { login: "maintainer", type: "User" } }];
   return async (cmd, args = [], env, stdin = "") => {
     const a = args.join(" ");
@@ -127,7 +129,7 @@ function makeCloseRunChild(nodes, calls, gate, { failThreadRead = false } = {}) 
     if (a.includes("issue comment")) return { code: 0, stdout: "https://github.com/owner/repo/issues/9500#issuecomment-1\n", stderr: "" };
     const commentId = a.match(/pulls\/comments\/(\d+)/)?.[1];
     if (commentId) return { code: 0, stdout: `${JSON.stringify({ id: Number(commentId), body: nodes.find((n) => String(n.comments.nodes[0].databaseId) === commentId).comments.nodes[0].body })}\n`, stderr: "" };
-    return makeRunChild(nodes, calls)(cmd, args, env, stdin);
+    return stubRunChild(nodes, calls)(cmd, args, env, stdin);
   };
 }
 

@@ -66,7 +66,7 @@ Generated artifacts under `.llmwiki/run/`, `.llmwiki/wiki/`, and `.llmwiki/searc
 Prepare the pinned local-helper fallback (only needed for the fallback path):
 
 ```bash
-node scripts/repo-wiki.mjs --source local prepare
+dev-loops-run scripts/repo-wiki.mjs --source local prepare
 ```
 
 Run a full local bootstrap export from a clean checkout (scan + plan + compile, no LLM key required for the deterministic compile step):
@@ -81,27 +81,27 @@ flags a pre-existing `OPENAI_API_KEY` mention in `README.md` as secret-like cont
 issue is outside this slice. Run lint separately (`bun run repo-wiki:lint`, and `lint-docs` for the ingested markdown docs) to inspect wiki page health.
 
 ```bash
-node scripts/repo-wiki.mjs scan --repo .
-node scripts/repo-wiki.mjs plan --repo .
-node scripts/repo-wiki.mjs lint-docs --repo .
-node scripts/repo-wiki.mjs compile --repo .
+dev-loops-run scripts/repo-wiki.mjs scan --repo .
+dev-loops-run scripts/repo-wiki.mjs plan --repo .
+dev-loops-run scripts/repo-wiki.mjs lint-docs --repo .
+dev-loops-run scripts/repo-wiki.mjs compile --repo .
 bun run repo-wiki:lint
 ```
 
 To run the same stages against the offline fallback source checkout instead of the published npm package, add `--source local` to each stage:
 
 ```bash
-node scripts/repo-wiki.mjs --source local scan --repo .
-node scripts/repo-wiki.mjs --source local plan --repo .
-node scripts/repo-wiki.mjs --source local lint-docs --repo .
-node scripts/repo-wiki.mjs --source local compile --repo .
-node scripts/repo-wiki.mjs --source local lint --repo .
+dev-loops-run scripts/repo-wiki.mjs --source local scan --repo .
+dev-loops-run scripts/repo-wiki.mjs --source local plan --repo .
+dev-loops-run scripts/repo-wiki.mjs --source local lint-docs --repo .
+dev-loops-run scripts/repo-wiki.mjs --source local compile --repo .
+dev-loops-run scripts/repo-wiki.mjs --source local lint --repo .
 ```
 
 Search the generated local wiki output:
 
 ```bash
-node scripts/repo-wiki.mjs search --repo . "dev-loop"
+dev-loops-run scripts/repo-wiki.mjs search --repo . "dev-loop"
 ```
 
 Inspect the generated wiki pages directly:
@@ -113,7 +113,7 @@ find .llmwiki/wiki -maxdepth 1 -type f | sort
 If you want to regenerate `.llmwiki/config.json` and `.llmwiki/schema.md` from the helper instead of using the checked-in versions:
 
 ```bash
-node scripts/repo-wiki.mjs init --repo .
+dev-loops-run scripts/repo-wiki.mjs init --repo .
 ```
 
 ## What each path does

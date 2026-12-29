@@ -16,7 +16,7 @@ dev-loops is a workflow toolchain that drives GitHub issues to reviewed, tested 
 
 Type: `C4Context`
 
-The operator, the agent roles, the three harnesses and the external systems around dev-loops. The insight: GitHub is reached in two ways. The converted reads use the Octokit client of gh-wire (`createGitHubClient` in `packages/gh-wire/src/client.ts`), and the other calls go through the `gh` CLI that gh-wire wraps and core re-exports (`ghJson` in `packages/gh-wire/src/gh.ts`). The [integrations page](./06-integrations.md#external-integrations-and-adapters) lists the Octokit reads. The CLI reaches the npm registry only in the `doctor` stale-install check, and publishing runs in the `npm-publish.yml` workflow. Codex has no packaged plugin; core only detects it by environment. The agent box lists all 10 files in `agents/` (`ls agents/*.agent.md`). Derived from `packages/core/src/loop/run-context.mjs` (`resolveRuntimeHarness`), `packages/gh-wire/src/gh.ts`, `packages/gh-wire/src/client.ts`, `cli/index.mjs` (`fetchLatestPublishedVersion`, `buildStaleInstallChecks`), `.github/workflows/npm-publish.yml`, `agents/*.agent.md` and `package.json` (`pi` manifest).
+The operator, the agent roles, the three harnesses and the external systems around dev-loops. The insight: GitHub is reached in two ways. The converted reads and writes use the Octokit client of gh-wire (`createGitHubClient` in `packages/gh-wire/src/client.ts`), and the other calls go through the `gh` CLI that gh-wire wraps and core re-exports (`ghJson` in `packages/gh-wire/src/gh.ts`). The [integrations page](./06-integrations.md#external-integrations-and-adapters) lists the Octokit reads and writes. The CLI reaches the npm registry only in the `doctor` stale-install check, and publishing runs in the `npm-publish.yml` workflow. Codex has no packaged plugin; core only detects it by environment. The agent box lists all 10 files in `agents/` (`ls agents/*.agent.md`). Derived from `packages/core/src/loop/run-context.mjs` (`resolveRuntimeHarness`), `packages/gh-wire/src/gh.ts`, `packages/gh-wire/src/client.ts`, `cli/index.mjs` (`fetchLatestPublishedVersion`, `buildStaleInstallChecks`), `.github/workflows/npm-publish.yml`, `agents/*.agent.md` and `package.json` (`pi` manifest).
 
 ```mermaid
 C4Context
@@ -42,7 +42,7 @@ C4Context
   Rel(cx, agents, "Loads")
   Rel(agents, tool, "Runs via Bash")
   Rel(tool, core, "Imports")
-  Rel(core, gh, "Octokit reads, gh CLI calls")
+  Rel(core, gh, "Octokit reads and writes, gh CLI calls")
   Rel(cop, gh, "Posts reviews")
   Rel(tool, npm, "doctor stale-install check")
   Rel(gh, npm, "npm-publish workflow")
@@ -109,7 +109,7 @@ block-beta
 
 Type: `flowchart`
 
-Import and generation edges between the top-level directories. The insight: `.claude/` is a generated tree. `scripts/claude/generate-claude-assets.mjs` writes it from `agents/`, `skills/`, `commands/` and eight vendored core modules, and `--check` fails on drift. Core has zero imports from `scripts/` (`grep -rlE "from ['\"]\.\./(\.\./)?scripts" packages/core/src | wc -l` gives 0). Only 2 of the 6 non-test skill scripts import core, `log-bash-exit-1.mjs` and `phase-files.mjs` (`grep -lE "@dev-loops/core" skills/dev-loop/scripts/*.mjs`); `post-gate-verdict-fallback.mjs` stays zero-dependency on purpose. Derived from `cli/index.mjs`, `lib/dev-loops-core.mjs`, `extension/index.ts`, `scripts/claude/generate-claude-assets.mjs`, `packages/core/src/github/repo-slug.mjs` and `test/core-runtime-boundary.test.mjs`.
+Import and generation edges between the top-level directories. The insight: `.claude/` is a generated tree. `scripts/claude/generate-claude-assets.mjs` writes it from `agents/`, `skills/`, `commands/` and eight vendored core modules, and `--check` fails on drift. Core has zero imports from `scripts/` (`grep -rlE "from ['\"]\.\./(\.\./)?scripts" packages/core/src | wc -l` gives 0). Only 2 of the 6 non-test skill scripts import core, `log-bash-exit-1.mjs` and `phase-files.mjs` (`grep -lE "@dev-loops/core" skills/dev-loop/scripts/*.mjs`); `post-gate-verdict-fallback.mjs` stays zero-dependency on purpose. Derived from `cli/index.mjs`, `lib/dev-loops-core.mjs`, `extension/index.ts`, `scripts/claude/generate-claude-assets.mjs`, `packages/core/src/github/repo-slug.mts` and `test/core-runtime-boundary.test.mjs`.
 
 ```mermaid
 flowchart LR
@@ -379,7 +379,7 @@ flowchart TD
 
 Type: `classDiagram`
 
-The two adapter seams in core. `createHarnessAdapter` and `createTrackerAdapter` validate the required methods and freeze the object. The insight: the tracker contract is one read, `getIssue`. GitHub is the only registered tracker provider (`BUILTIN_PROVIDERS` in `tracker/index.mjs`). Other providers, such as Jira, are spec-only. The class names stand for factory functions (`createPiAdapter`, `createExtensionHarnessAdapter`, `createNoopAdapter`, `createGithubTrackerAdapter`); core defines no classes for them. Derived from `packages/core/src/harness/adapter.mjs`, `packages/core/src/harness/index.mjs`, `packages/core/src/tracker/adapter.mjs` and `packages/core/src/tracker/index.mjs`.
+The two adapter seams in core. `createHarnessAdapter` and `createTrackerAdapter` validate the required methods and freeze the object. The insight: the tracker contract is one read, `getIssue`. GitHub is the only registered tracker provider (`BUILTIN_PROVIDERS` in `tracker/index.mts`). Other providers, such as Jira, are spec-only. The class names stand for factory functions (`createPiAdapter`, `createExtensionHarnessAdapter`, `createNoopAdapter`, `createGithubTrackerAdapter`); core defines no classes for them. Derived from `packages/core/src/harness/adapter.mts`, `packages/core/src/harness/index.mts`, `packages/core/src/tracker/adapter.mts` and `packages/core/src/tracker/index.mts`.
 
 ```mermaid
 classDiagram
@@ -415,7 +415,7 @@ classDiagram
 
 Type: `flowchart`
 
-The seven Claude Code hook entry files, the event that triggers each one, and the local modules each imports. The insight: every hook entry reaches core policy only through `_`-prefixed sibling files, and 8 of those are generated copies of core modules (the `HOOK_BUNDLE` list). `_hook-io.mjs` and `_fixer-grants.mjs` are hand-authored. The count 8 comes from reading the `HOOK_BUNDLE` array in `generate-claude-assets.mjs` (8 `source` entries). The edges come from `grep -oE "from \"\./_[a-z-]+\.mjs\""` per hook file. Derived from `.claude/hooks/hooks.json`, `.claude/hooks/*.mjs` and `scripts/claude/generate-claude-assets.mjs`.
+The seven Claude Code hook entry files, the event that triggers each one, and the local modules each imports. The insight: every hook entry reaches core policy only through `_`-prefixed sibling files, and 11 of those are generated copies of core modules (the `HOOK_BUNDLE` list). `_hook-io.mjs` and `_fixer-grants.mjs` are hand-authored. The count 11 comes from reading the `HOOK_BUNDLE` table in `generate-claude-assets.mjs` (11 `source` entries). The edges come from `grep -oE "from \"\./_[a-z-]+\.mjs\""` per hook file. Derived from `.claude/hooks/hooks.json`, `.claude/hooks/*.mjs` and `scripts/claude/generate-claude-assets.mjs`.
 
 ```mermaid
 flowchart LR
@@ -450,6 +450,9 @@ flowchart LR
     digest["_work-order-digest"]
     retire["_gate-round-retirement"]
     askMerge["_ask-merge-approval"]
+    harness["_harness-detect"]
+    askTexts["_ask-question-texts"]
+    ownerGrant["_merge-owner-grant"]
   end
   eTools --> approvalGuard
   eAsk --> askAnswers
@@ -480,5 +483,20 @@ flowchart LR
   grants --> digest
   grants --> retire
   grants --> wtGuard
+  runCtx --> harness
+  askMerge --> askTexts
+  askMerge --> ownerGrant
+  ownerGrant --> askMerge
+  ownerGrant --> classify
+  decisions --> classify
+  gateDec --> digest
+  io --> gateDec
+  approvalGuard --> gateDec
+  askAnswers --> gateDec
+  writeGuard --> gateDec
+  bashGate --> gateDec
+  bashGate --> wtGuard
+  bashGate --> askMerge
+  stopGuard --> wtGuard
 ```
 

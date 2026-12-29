@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { computePatchIdWhenIntegrated, defaultComputePatchId } from "../../scripts/github/_patch-id.mjs";
+import { computePatchIdWhenIntegrated, defaultComputePatchId } from "../../scripts/github/_patch-id.mts";
 
 // The detector (CI path, no --patch-id) derives the id with computePatchIdWhenIntegrated (ADR 0279).
 test("computePatchIdWhenIntegrated returns the patch-id only when the head contains the base tip", () => {

@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
-import { buildValidationResultsPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { buildValidationResultsPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import {
   parseRunGateValidationCliArgs,
   readPackageScripts,
@@ -14,14 +14,14 @@ import {
   buildValidationArtifact,
   defaultReadPrTitle,
   classifyPackageSuites,
-} from "../../scripts/loop/run-gate-validation.mjs";
+} from "../../scripts/loop/run-gate-validation.mts";
 import { initGitFixture, runGitFixture, runNode } from "../_helpers.mjs";
-import { commandEnv } from "../../scripts/loop/_worktree-deps.mjs";
+import { commandEnv } from "../../scripts/loop/_worktree-deps.mts";
 
 // Hermetic: the default PR title reader would otherwise shell out to gh.
 process.env.DEVLOOPS_SKIP_PR_TITLE_READ = "1";
 
-const SCRIPT = fileURLToPath(new URL("../../scripts/loop/run-gate-validation.mjs", import.meta.url));
+const SCRIPT = fileURLToPath(new URL("../../scripts/loop/run-gate-validation.mts", import.meta.url));
 
 function git(repoRoot, args) {
   return runGitFixture(repoRoot, args);
@@ -322,7 +322,7 @@ test("a suite name containing ':' writes its log under a '-'-mapped filename (Wi
       "utf8",
     );
     await mkdir(path.join(repoRoot, "scripts", "claude"));
-    await writeFile(path.join(repoRoot, "scripts", "claude", "generate-claude-assets.mjs"), "console.log('colon-ran')");
+    await writeFile(path.join(repoRoot, "scripts", "claude", `generate-claude-assets.mjs`), "console.log('colon-ran')");
     const { code, stdout, stderr } = await runNode(SCRIPT, [
       "--repo", "owner/repo", "--pr", "10", "--gate", "draft_gate", "--head-sha", headSha,
       "--suite", "assets:check",
@@ -797,21 +797,15 @@ test("defaultReadPrTitle: returns the title, and a never-settling read maps to n
   assert.ok(Date.now() - started < 2000);
 });
 
-test("defaultReadPrTitle: the timeout kills the spawned child", async () => {
+test("defaultReadPrTitle: the timeout aborts the read", async () => {
   const env = { ...process.env, DEVLOOPS_SKIP_PR_TITLE_READ: "0" };
-  let runRejection;
-  const started = Date.now();
+  let aborted;
   const title = await defaultReadPrTitle({ repo: "o/r", pr: 1 }, env, {
-    read: (_opts, { run }) => {
-      const child = run("sleep", ["30"], env);
-      runRejection = child.catch((error) => error);
-      return child;
-    },
+    read: (_opts, { signal }) => new Promise((_, reject) => {
+      aborted = new Promise((done) => signal.addEventListener("abort", () => { reject(signal.reason); done(true); }));
+    }),
     timeoutMs: 100,
   });
   assert.equal(title, null);
-  // The kill itself: execFile rejects with killed=true only when its timeout fired.
-  const error = await runRejection;
-  assert.equal(error.killed, true);
-  assert.ok(Date.now() - started < 5000);
+  assert.equal(await aborted, true);
 });

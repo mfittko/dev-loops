@@ -7,10 +7,10 @@ import {
   BLOCKED_ON,
   evaluatePrGateCoordination,
   PR_CHECKPOINT_ACTION,
-} from "../../packages/core/src/loop/pr-gate-coordination.mjs";
-import { hasRunnableCommand, isTyped, isTypedOrKnownGap, KNOWN_GAPS } from "../../packages/core/src/loop/gate-no-dead-end.mjs";
-import { DISPOSITION, STATE } from "../../packages/core/src/loop/copilot-loop-state.mjs";
-import { SUBCOMMAND_ROUTES } from "../../scripts/lib/command-routes.mjs";
+} from "../../packages/core/src/loop/pr-gate-coordination.mts";
+import { hasRunnableCommand, isTyped, isTypedOrKnownGap, KNOWN_GAPS } from "../../packages/core/src/loop/gate-no-dead-end.mts";
+import { DISPOSITION, STATE } from "../../packages/core/src/loop/copilot-loop-state.mts";
+import { SUBCOMMAND_ROUTES } from "../../scripts/lib/command-routes.mts";
 
 // Issue 3105 slice 1: no-dead-end invariant. Every report_blocked result names who decides
 // (`blockedOn`) or the command an agent can run (`agentRemedy.command`), unless it is a listed
@@ -227,7 +227,7 @@ test("a refused draft cap round is typed: the operator decision, never a command
 });
 
 test("the remedy texts of the cap-round tools name only CLI commands that exist", () => {
-  for (const file of ["packages/core/src/loop/pr-gate-coordination.mjs"]) {
+  for (const file of ["packages/core/src/loop/pr-gate-coordination.mts", "packages/core/src/loop/gate-remedies.mts"]) {
     const source = readFileSync(path.join(import.meta.dir, "..", "..", file), "utf8");
     const seen = [...source.matchAll(COMMAND_PATTERN)].map((m) => `${m[1]} ${m[2]}`);
     assert.ok(seen.length > 0, file);

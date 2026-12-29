@@ -1,7 +1,7 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
-import { FileConfigSchema, resolveValidationConfig } from "../src/config/config.mjs";
-import { resolveTargetedValidation } from "../src/loop/validation-classify.mjs";
+import { FileConfigSchema, resolveValidationConfig } from "../src/config/config.mts";
+import { resolveTargetedValidation } from "../src/loop/validation-classify.mts";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { parse as parseYaml } from "yaml";

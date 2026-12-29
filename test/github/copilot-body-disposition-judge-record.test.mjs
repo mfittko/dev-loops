@@ -4,9 +4,9 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, test } from "bun:test";
-import { hasOperatorDispositionMarker, operatorMarkerWrapPattern, parseCopilotBodyDispositionMarker } from "../../packages/core/src/github/copilot-body-disposition-marker.mjs";
-import { resolveCopilotBodyDisposition, resolveCurrentHeadBodyFeedback } from "../../scripts/github/_copilot-body-disposition.mjs";
-import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { hasOperatorDispositionMarker, operatorMarkerWrapPattern, parseCopilotBodyDispositionMarker } from "../../packages/core/src/github/copilot-body-disposition-marker.mts";
+import { resolveCopilotBodyDisposition, resolveCurrentHeadBodyFeedback } from "../../scripts/github/_copilot-body-disposition.mts";
+import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mts";
 
 const REPO = "o/r";
 const PR = 7;

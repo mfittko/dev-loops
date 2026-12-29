@@ -2,9 +2,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { PROJECT_AGENTS_SUBPATH, TOOLS_LINE_RE, parseToolList, syncProjectAgentsDir, writeSyncedAgents } from "../scripts/lib/pi-agent-render.mjs";
+import { PROJECT_AGENTS_SUBPATH, TOOLS_LINE_RE, parseToolList, syncProjectAgentsDir, writeSyncedAgents } from "../scripts/lib/pi-agent-render.mts";
 
-export { TOOL_NAME_MAP_PI, mapAgentToolsForPi, renderPiAgent, renderProjectAgents, syncProjectAgentsDir } from "../scripts/lib/pi-agent-render.mjs";
+export { TOOL_NAME_MAP_PI, mapAgentToolsForPi, renderPiAgent, renderProjectAgents, syncProjectAgentsDir } from "../scripts/lib/pi-agent-render.mts";
 
 const PACKAGED_AGENTS_ROOT = new URL("../agents/", import.meta.url);
 const PROJECT_TRUST_CEILING = "This preflight cannot read Pi's project-trust state, so it cannot tell whether Pi loads the project agents in `.pi/agents`.";

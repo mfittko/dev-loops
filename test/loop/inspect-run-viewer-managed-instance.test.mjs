@@ -9,12 +9,11 @@ import {
   buildManagedServerInvocation,
   buildOpenBrowserInvocation,
   createInspectRunViewerLifecycleManager,
-} from '../../scripts/loop/inspect-run-viewer/managed-instance.mjs';
+} from '../../scripts/loop/inspect-run-viewer/managed-instance.mts';
 import {
   classifyInspectRunViewerCiChanges,
-  isInspectRunViewerRelevantPath,
   runCli as runInspectRunViewerCiChangesCli,
-} from '../../scripts/loop/inspect-run-viewer-ci-changes.mjs';
+} from '../../scripts/loop/inspect-run-viewer-ci-changes.mts';
 
 // Every temp dir this suite creates is removed once the suite ends, pass or fail.
 const tempDirs = [];
@@ -35,7 +34,7 @@ test('managed viewer launches with the Node product runtime even when its caller
     {
       command: node,
       args: [
-        path.resolve('scripts/loop/inspect-run-viewer.mjs'),
+        path.resolve('scripts/loop/inspect-run-viewer.mts'),
         '--host',
         '127.0.0.1',
         '--port',
@@ -747,27 +746,31 @@ test('defaultHealthcheck fetches without AbortSignal (Node v24 compatibility)', 
   }
 });
 
-test('isInspectRunViewerRelevantPath matches the bounded inspect-run viewer smoke surface', () => {
-  assert.equal(isInspectRunViewerRelevantPath('.github/workflows/ci.yml'), true);
-  assert.equal(isInspectRunViewerRelevantPath('package.json'), true);
-  assert.equal(isInspectRunViewerRelevantPath('bun.lock'), true);
-  assert.equal(isInspectRunViewerRelevantPath('package-lock.json'), false);
-  assert.equal(isInspectRunViewerRelevantPath('scripts/loop/inspect-run-viewer/rendering.mjs'), true);
-  assert.equal(isInspectRunViewerRelevantPath('scripts/loop/inspect-run-viewer-ci-changes.mjs'), true);
-  assert.equal(isInspectRunViewerRelevantPath('test/playwright/harness/webkit-smoke-harness.mjs'), true);
-  assert.equal(isInspectRunViewerRelevantPath('test/playwright/inspect-run-viewer.spec.mjs'), true);
-  assert.equal(isInspectRunViewerRelevantPath('test/playwright/fixtures/inspect-run-viewer-fixture.mjs'), true);
-  assert.equal(isInspectRunViewerRelevantPath('test/playwright/harness/inspect-run-viewer-harness.mjs'), true);
-  assert.equal(isInspectRunViewerRelevantPath('test/playwright/harness/deck-fit-harness.mjs'), true);
-  assert.equal(isInspectRunViewerRelevantPath('.github/actions/playwright-webkit/action.yml'), true);
-  assert.equal(isInspectRunViewerRelevantPath('test/playwright/ui-review-drive.spec.mjs'), true);
-  assert.equal(isInspectRunViewerRelevantPath('scripts/loop/ui-review-drive.mjs'), true);
-  assert.equal(isInspectRunViewerRelevantPath('packages/core/src/loop/ui-review-drive.mjs'), true);
-  assert.equal(isInspectRunViewerRelevantPath('test/playwright/some-other-ui.spec.mjs'), false);
-
-  assert.equal(isInspectRunViewerRelevantPath('README.md'), false);
-  assert.equal(isInspectRunViewerRelevantPath('docs/index.md'), false);
-  assert.equal(isInspectRunViewerRelevantPath('test/loop/inspect-run-viewer.test.mjs'), false);
+test('classifyInspectRunViewerCiChanges matches the bounded inspect-run viewer smoke surface', () => {
+  const relevant = [
+    '.github/workflows/ci.yml',
+    'package.json',
+    'bun.lock',
+    'scripts/loop/inspect-run-viewer/rendering.mjs',
+    'scripts/loop/inspect-run-viewer-ci-changes.mjs',
+    'test/playwright/harness/webkit-smoke-harness.mjs',
+    'test/playwright/inspect-run-viewer.spec.mjs',
+    'test/playwright/fixtures/inspect-run-viewer-fixture.mjs',
+    'test/playwright/harness/inspect-run-viewer-harness.mjs',
+    'test/playwright/harness/deck-fit-harness.mjs',
+    '.github/actions/playwright-webkit/action.yml',
+    'test/playwright/ui-review-drive.spec.mjs',
+    'scripts/loop/ui-review-drive.mjs',
+    'packages/core/src/loop/ui-review-drive.mts',
+  ];
+  const irrelevant = [
+    'package-lock.json',
+    'test/playwright/some-other-ui.spec.mjs',
+    'README.md',
+    'docs/index.md',
+    'test/loop/inspect-run-viewer.test.mjs',
+  ];
+  assert.deepEqual(classifyInspectRunViewerCiChanges([...relevant, ...irrelevant]).relevantPaths, [...relevant].sort());
 });
 
 test('classifyInspectRunViewerCiChanges only requests browser smoke when relevant paths changed', () => {

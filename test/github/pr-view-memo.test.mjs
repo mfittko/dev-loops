@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readPrViewOnce } from "../../scripts/github/_pr-view-memo.mjs";
+import { readPrViewOnce } from "../../scripts/github/_pr-view-memo.mts";
 
 const target = { repo: "owner/repo", pr: 1, fields: "baseRefOid,labels" };
 

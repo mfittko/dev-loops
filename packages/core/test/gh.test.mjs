@@ -4,9 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeEach, describe, test } from "bun:test";
 
-import { runChild } from "../src/cli/primitives.mjs";
-import { ghCommandFailed, ghJson, ghGraphql, isGhTransportError, isRateLimitError, isSecondaryRateLimitError, rateLimitedResult, resolveOwner, SECONDARY_RATE_LIMIT_BACKOFF_MS, withGraphqlRateLimitWait, withSecondaryLimitBackoff } from "../src/github/gh.mjs";
-import { GRAPHQL_RATE_LIMIT_MAX_WAIT_MS } from "../src/loop/policy-constants.mjs";
+import { runChild } from "../src/cli/primitives.mts";
+import { ghCommandFailed, ghJson, ghGraphql, isGhTransportError, isRateLimitError, isSecondaryRateLimitError, rateLimitedResult, resolveOwner, SECONDARY_RATE_LIMIT_BACKOFF_MS, withGraphqlRateLimitWait, withSecondaryLimitBackoff } from "../src/github/gh.mts";
+import { GRAPHQL_RATE_LIMIT_MAX_WAIT_MS } from "../src/loop/policy-constants.mts";
 
 function stubRunChild(result) {
   return async () => result;

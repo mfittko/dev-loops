@@ -4,11 +4,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { decideBashGate, decideJudgeWriteGuard, decideWriteGuard, decideCoordinatorWriteGuard, decideSubagentStopGuard, decideWorktreeCheckoutGuard, WORKTREE_CHECKOUT_GUARD_OVERRIDE_ENV, normalizeAgentType, decideFixerWriteGuard, decideWorkerWriteGuard, decideAgentDispatch, isFixerPullAttempt, judgeVerdictRoot, parseSanctionedPullLine, isRootPullLineWithIndexEntry } from "../src/claude/hook-decisions.mjs";
+import { decideBashGate as decide, isIndexedEmitterVerdict, decideJudgeWriteGuard, decideWriteGuard, decideCoordinatorWriteGuard, decideSubagentStopGuard, decideWorktreeCheckoutGuard, WORKTREE_CHECKOUT_GUARD_OVERRIDE_ENV, normalizeAgentType, decideFixerWriteGuard, decideWorkerWriteGuard, decideAgentDispatch, isFixerPullAttempt, judgeVerdictRoot, parseSanctionedPullLine, isRootPullLineWithIndexEntry } from "../src/claude/hook-decisions.mjs";
 import { shellWriteTargets } from "../src/loop/bash-command-classify.mjs";
 import { withHookMarker } from "../src/loop/bash-gate-decisions.mjs";
 import { DISPATCH_POINTER_MAX_BYTES as CORE_DISPATCH_POINTER_MAX_BYTES } from "../src/loop/work-order-digest.mjs";
-import { DISPATCH_POINTER_MAX_BYTES, buildDispatchPointer } from "../../../scripts/github/_work-order-protocol.mjs";
+import { DISPATCH_POINTER_MAX_BYTES, buildDispatchPointer } from "../../../scripts/github/_work-order-protocol.mts";
 
 const TARGET = "mfittko/dev-loops";
 
@@ -81,6 +81,9 @@ test("worker template lookup accepts only the sanctioned role argument form", ()
   }
 });
 
+// The hook reads the root pull line's index entry and passes it in.
+const decideBashGate = (facts) => decide({ ...facts, rootPullIndexed: isRootPullLineWithIndexEntry(facts.command) });
+
 // The judge's root form of the pull line: allowed only for a safe root that holds the execution index entry.
 const ROOT_ID = "j1-0123abcd";
 const rootPull = (root, id = ROOT_ID) => `dev-loops-run --repo-root ${root} scripts/github/pull-work-order.mjs ${id}`;
@@ -94,6 +97,7 @@ const indexedRoot = (parent, name = "root") => {
 test("decideBashGate lets the judge run the root pull form with an index entry, and the plain line", () => {
   const root = indexedRoot(mkdtempSync(path.join(tmpdir(), "root-pull-")));
   assert.equal(decideBashGate({ command: rootPull(root), agentType: "judge" }).decision, "allow");
+  assert.equal(decide({ command: rootPull(root), agentType: "judge" }).decision, "deny", "without the file fact the root form is denied");
   assert.equal(decideBashGate({ command: `dev-loops-run scripts/github/pull-work-order.mjs ${ROOT_ID}`, agentType: "judge" }).decision, "allow");
   const check = `dev-loops-run scripts/loop/check-judge-decision.mjs --file ${root}/tmp/gate-judge/o-r/pr-1/draft_gate-abc/${ROOT_ID}/judge-verdict.json`;
   assert.equal(decideBashGate({ command: check, agentType: "judge" }).decision, "allow");
@@ -939,12 +943,26 @@ test("decideSubagentStopGuard allows with an advisory on a second stop that has 
   assert.match(d.reason, /a\.mjs/);
 });
 
-test("decideSubagentStopGuard keeps blocking the cwd check when stopHookActive is true (#3801)", () => {
-  const d = decideSubagentStopGuard({ cwd: WT, porcelain: "?? x.txt", editedDirty: EDITED, stopHookActive: true, agentType: "developer" });
-  assert.equal(d.decision, "block");
-  assert.match(d.reason, /x\.txt/);
-  assert.match(d.reason, /a\.mjs/);
-  assert.match(d.reason, /Dirty paths \(2\)/);
+test("decideSubagentStopGuard allows the cwd check, alone or with edited paths, when stopHookActive is true", () => {
+  const both = decideSubagentStopGuard({ cwd: WT, porcelain: "?? x.txt", editedDirty: EDITED, stopHookActive: true, agentType: "developer" });
+  assert.equal(both.decision, "allow");
+  assert.equal(both.advisory, true);
+  assert.match(both.reason, /x\.txt/);
+  assert.match(both.reason, /a\.mjs/);
+  assert.match(both.reason, /Dirty paths \(2\)/);
+  const cwdOnly = decideSubagentStopGuard({ cwd: WT, porcelain: "?? x.txt", stopHookActive: true, agentType: "developer" });
+  assert.equal(cwdOnly.decision, "allow");
+  assert.equal(cwdOnly.advisory, true);
+  assert.match(cwdOnly.reason, /x\.txt/);
+});
+
+test("decideSubagentStopGuard lists every dirty path in the continued-stop advisory, past the refusal's 50-path limit", () => {
+  const foreign = Array.from({ length: 60 }, (_, i) => `?? foreign-${i}.txt`);
+  const d = decideSubagentStopGuard({ cwd: WT, porcelain: foreign.join("\n"), editedDirty: EDITED, stopHookActive: true, agentType: "developer" });
+  assert.equal(d.decision, "allow");
+  assert.equal(d.advisory, true);
+  assert.match(d.reason, /Dirty paths \(61\)/);
+  assert.deepEqual(d.reason.split("\n").slice(1), [...foreign, ...EDITED].map((p) => `  ${p}`));
 });
 
 test("decideSubagentStopGuard gives a non-editing role the advisory allow on editedDirty, and honors the commit-auth exemption (#3801)", () => {
@@ -1875,7 +1893,7 @@ test("decideJudgeWriteGuard allows a verdict file in the emitter layout under an
   const root = indexedRoot(parent);
   const bare = path.join(parent, "bare");
   const layout = (r, identity = ROOT_ID, file = "judge-verdict.json", extra = "") => `${r}/tmp/gate-judge/o-r/pr-7/draft_gate-abc${extra}/${identity}/${file}`;
-  const decide = (targetPath, symlinked = false) => decideJudgeWriteGuard({ agentType: "judge", targetPath, gateJudgeRoots: [], symlinked });
+  const decide = (targetPath, symlinked = false) => decideJudgeWriteGuard({ agentType: "judge", targetPath, gateJudgeRoots: [], symlinked, layoutVerdictIndexed: isIndexedEmitterVerdict(targetPath) });
   assert.equal(judgeVerdictRoot(layout(root)), root);
   assert.equal(judgeVerdictRoot(`${root}/tmp/gate-judge/o-r/pr-7/judge-verdict.json`), null);
   assert.equal(decide(layout(root)).decision, "allow");

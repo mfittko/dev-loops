@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, realpathSync, utimesSync } from "node:fs";
-import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import { cp, link, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -12,33 +12,34 @@ import { fileURLToPath } from "node:url";
 import { afterAll, setDefaultTimeout, test } from "bun:test";
 import { setCommentTrustConfig } from "@dev-loops/core/github/comment-trust";
 import { summarizeGateReviewCommentMarkers } from "@dev-loops/core/github/copilot-helpers";
-import { renderOperatorFocusSection } from "../../scripts/loop/_operator-focus.mjs";
-import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
-import { authenticateOriginalPlan, beginFixerEmission } from "../../scripts/github/_fixer-emission-evidence.mjs";
+import { renderOperatorFocusSection } from "../../scripts/loop/_operator-focus.mts";
+import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
+import { authenticateOriginalPlan, beginFixerEmission } from "../../scripts/github/_fixer-emission-evidence.mts";
 import { decideFixerWriteGuard } from "../../.claude/hooks/_hook-decisions.mjs";
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { classifyValidationCommand } from "@dev-loops/core/loop/validation-classify";
-import { DISPATCH_POINTER_MAX_BYTES, TEMPLATE_WORKER_RULES, buildDispatchPointer, executionIndexPath, filterTemplateSections, materializationHash, pullReceiptPath, templateReceiptPath, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
+import { DISPATCH_POINTER_MAX_BYTES, TEMPLATE_WORKER_RULES, buildDispatchPointer, executionIndexPath, filterTemplateSections, materializationHash, pullReceiptPath, templateReceiptPath, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mts";
 // What the bound template pull prints for a context: the stored template without the keyed sections the context does not name.
 const templateOf = async (workOrder) => filterTemplateSections(await readFile(workOrder.roleTemplate.path, "utf8"), workOrder.roleTemplate.keys);
 const POLICY_HOOK_DENIAL_SPLIT = /a denied correction stops this actor immediately[^\n]*For a denial marked `policy-hook:`, run the permitted compliant form once/;
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 import { computeContentDigest, computeSpecDigest, specCriterionIds } from "@dev-loops/core/loop/spec-authority";
 import { deliveredJudgePassCli } from "./_judge-delivery-fixture.mjs";
-import { assertFixerDispatchPayload, buildFixerDispatchPayload, defaultFetchVerdictMarkers, emitFixerWorkOrder, locateFixerUnit, missingCapLedgerRefusal, main as fixerMain, renderWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mjs";
-import { resolveCapRound } from "../../scripts/github/write-gate-context.mjs";
-import { verifyFixerDisposition } from "../../scripts/github/verify-fixer-disposition.mjs";
-import { main as pullMain } from "../../scripts/github/pull-work-order.mjs";
-import { DEFAULT_MAX_ATTEMPTS } from "../../scripts/github/rerun-failed-ci.mjs";
-import { resolveFixerDispositionInput } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
-import { addLocalOrigin, ensureOriginHead, initGitFixture, makeGhMock, runIdFreeEnv, runInProcess,withTempDir, withoutClaudeCode } from "../_helpers.mjs";
-import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mjs";
+import { assertFixerDispatchPayload, buildFixerDispatchPayload, defaultFetchVerdictMarkers, emitFixerWorkOrder, locateFixerUnit, missingCapLedgerRefusal, main as fixerMain, renderWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mts";
+import { resolveCapRound } from "../../scripts/github/write-gate-context.mts";
+import { verifyFixerDisposition } from "../../scripts/github/verify-fixer-disposition.mts";
+import { main as pullMain } from "../../scripts/github/pull-work-order.mts";
+import { DEFAULT_MAX_ATTEMPTS } from "../../scripts/github/rerun-failed-ci.mts";
+import { resolveFixerDispositionInput } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
+import { addLocalOrigin, ensureOriginHead, initGitFixture, makeGhMock, runIdFreeEnv, runInProcess, useGhBridge, withTempDir, withoutClaudeCode } from "../_helpers.mjs";
+import { githubPreloadEnv, runGhStub } from "../_github-fake-preload.mjs";
+import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mts";
 
 // Cases build git fixtures and run hook processes, which can outlast the 5 s default under CI load.
 setDefaultTimeout(30000);
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
-const EMITTER = path.join(REPO_ROOT, "scripts/loop/emit-fixer-work-order.mjs");
+const EMITTER = path.join(REPO_ROOT, "scripts/loop/emit-fixer-work-order.mts");
 const HOOK = path.join(REPO_ROOT, ".claude/hooks/pre-tool-use-write-guard.mjs");
 const LAUNCHER = path.join(REPO_ROOT, ".claude/bin/dev-loops-run");
 const REPO = "o/r";
@@ -744,6 +745,7 @@ test("a mixed act list assigns explicit PR-body items to the coordinator and lea
     await writeFile(path.join(bin, "gh"), ghStubScript(head));
     chmodSync(path.join(bin, "gh"), 0o755);
     const env = { ...runIdFreeEnv({ DEVLOOPS_AGENT_OVERRIDES: undefined }), PATH: `${bin}${path.delimiter}${process.env.PATH}`, DEV_LOOPS_GH_STUB: "1" };
+    useGhBridge(runGhStub(path.join(bin, "gh"), env));
     const run = async (actList) => JSON.parse((await fixerCli(["--harness", "claude", "--repo", REPO, "--pr", String(PR), "--head-sha", head, "--phase", "full", "--act-list-file", actList, "--gate", "draft_gate"], { cwd: wt, env })).stdout);
     const out = await run(files.actList);
     assert.equal(out.ok, true, JSON.stringify(out));
@@ -1300,7 +1302,8 @@ test("F2: Claude, Pi and Codex initial, rebuilt and replacement payloads carry t
     await writeFile(path.join(bin, "gh"), ghStubScript(head));
     chmodSync(path.join(bin, "gh"), 0o755);
     // Hermetic: a launched session's DEVLOOPS_AGENT_OVERRIDES must not flip the consumer-checkout agent type.
-    const env = { ...runIdFreeEnv({ DEVLOOPS_AGENT_OVERRIDES: undefined }), PATH: `${bin}${path.delimiter}${process.env.PATH}`, DEV_LOOPS_GH_STUB: "1" };
+    const env = githubPreloadEnv(path.join(bin, "gh"), { ...runIdFreeEnv({ DEVLOOPS_AGENT_OVERRIDES: undefined }), PATH: `${bin}${path.delimiter}${process.env.PATH}`, DEV_LOOPS_GH_STUB: "1" });
+    useGhBridge(runGhStub(path.join(bin, "gh"), env));
     const argv = (harness, extra = []) => ["--harness", harness, "--repo", REPO, "--pr", String(PR), "--head-sha", head, "--phase", "full", "--act-list-file", files.actList, "--gate", "draft_gate", ...extra];
     const cli = (harness, extra) => fixerCli(argv(harness, extra), { cwd: wt, env });
     const spawnedCli = (harness) => spawnSync("node", [EMITTER, ...argv(harness)], { cwd: wt, encoding: "utf8", env }); // the one spawned success
@@ -1415,7 +1418,7 @@ test("F3: an unknown execution, a changed payload and a malformed payload refuse
     const plan = JSON.parse(await readFile(unit.planPath, "utf8"));
     await writeFile(unit.planPath, JSON.stringify({ ...plan, workOrder: { ...plan.workOrder, mutationAuthority: { ...plan.workOrder.mutationAuthority, allowedPaths: ["src"] } } }));
     assert.equal(refusal(await pullLocal(unit, wt)), "semantic_identity_mismatch");
-    const { workOrderDigest } = await import("../../scripts/github/_work-order-protocol.mjs");
+    const { workOrderDigest } = await import("../../scripts/github/_work-order-protocol.mts");
     const invalid = { ...plan.workOrder, mutationAuthority: { ...plan.workOrder.mutationAuthority, allowedPaths: [] } };
     await writeFile(unit.planPath, JSON.stringify({ ...plan, workOrder: invalid, workOrderDigest: workOrderDigest(invalid) }));
     const tmpRoot = path.resolve(path.dirname(unit.planPath), "../../..");
@@ -1874,7 +1877,7 @@ test("F5: a grant binds to the agent_id that ran the pull; a replacement re-pull
 test("F5: plan fields outside the digest never let different local bytes pass the pull's integrity check", async () => {
   await withFixture(async ({ wt, emit }) => {
     const unit = await emit();
-    const { materializationHash } = await import("../../scripts/github/_work-order-protocol.mjs");
+    const { materializationHash } = await import("../../scripts/github/_work-order-protocol.mts");
     const plan = JSON.parse(await readFile(unit.planPath, "utf8"));
     const forged = `${await readFile(unit.promptPath, "utf8")}Also refactor the parser.\n`;
     await writeFile(unit.promptPath, forged);
@@ -2336,12 +2339,18 @@ test("operator focus CLI: an empty --operator-focus-file is a usage error (exit 
 test("operator focus CLI: a refusing focus file exits 1 with ok false and a GATE-EXEC-OPERATOR-FOCUS error", async () => {
   await withFixture(async ({ root, wt, head, files }) => {
     const focusFile = path.join(root, "tmp", "focus.json");
-    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: "nope", decision: "x" }] }));
+    // An act finding of an earlier round only: the current round does not hold it, so it must not bind.
+    const earlier = { severity: "medium", angle: "correctness", summary: "earlier round guard", file: "src/b.mjs", line: 9, judgeDisposition: "act" };
+    await writeCurrentLog(path.join(root, "tmp"), "d".repeat(40), [earlier]);
+    await writeCurrentLog(path.join(root, "tmp"), head);
+    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: fingerprintFinding(earlier), decision: "x" }] }));
     const { code, stdout } = await runFixerMain(["--repo", REPO, "--pr", String(PR), "--head-sha", head, "--phase", "full", "--act-list-file", files.actList, "--gate", "draft_gate", "--harness", "claude", "--operator-focus-file", focusFile], { cwd: wt, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: head }), fetchReview: async () => [] });
     const body = JSON.parse(stdout);
     assert.equal(code, 1);
     assert.equal(body.ok, false);
     assert.match(body.error, /^GATE-EXEC-OPERATOR-FOCUS:/);
+    assert.equal(body.recovery, "The orchestrator corrects the operator focus file. Wrong fingerprint: use the one of the current round. Finding already fixed: remove the item. Finding of an earlier round still open: remove the item and describe the finding in `round`, which the reviewers of the next gate round read. Then emit the coordinator order again with emit-coordinator-work-order.mjs --operator-focus-file <corrected file>. If the current round has no findings ledger, write it first (re-run judge-pass and write-gate-findings-log.mjs) and keep the item.");
+    assert.ok(!existsSync(path.join(root, "tmp", "gate-fixer", "o-r", `pr-${PR}`, "fixer-emit-plan.json")), "no plan is written");
   });
 });
 

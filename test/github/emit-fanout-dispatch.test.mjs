@@ -5,35 +5,36 @@ import { initGitFixture, runInProcess, seedFaninProvenance, spawnSyncTrusted as 
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { REVIEWER_WORK_ORDER_MAX_BYTES, buildAngleNamingSuffix, listPriorFindingsLogHeads, main as emitMain, unitBudgetBasis, unitTemplateKeys } from "../../scripts/github/emit-fanout-dispatch.mjs";
-import { dispatchUnitScope, expandDispatchUnits, packDispatchUnits, sanitizeScopeSegment, splitSubUnitName, unitScopeSegment } from "../../scripts/github/_dispatch-units.mjs";
-import { buildSourceTemplate, registerRoleTemplate, roleTemplateBuilder } from "../../scripts/github/_role-template.mjs";
-import { buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, mapGateToConfigKey } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { REVIEWER_WORK_ORDER_MAX_BYTES, buildAngleNamingSuffix, main as emitMain, unitBudgetBasis, unitTemplateKeys } from "../../scripts/github/emit-fanout-dispatch.mts";
+import { listPriorFindingsLogHeads } from "../../scripts/github/_gate-rounds.mts";
+import { dispatchUnitScope, expandDispatchUnits, packDispatchUnits, sanitizeScopeSegment, splitSubUnitName, unitScopeSegment } from "../../scripts/github/_dispatch-units.mts";
+import { buildSourceTemplate, registerRoleTemplate, roleTemplateBuilder } from "../../scripts/github/_role-template.mts";
+import { buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, mapGateToConfigKey } from "../../scripts/github/_gate-artifact-paths.mts";
 import { readCompletedAnglesForHead, renderPrBodyRead, renderRequiredReadLine } from "../../scripts/github/_gate-context-reader.mts";
-import { parseWriteGateContextCliArgs, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
-import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
-import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { parseWriteGateContextCliArgs, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mts";
+import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
+import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import { loadDevLoopConfig, resolveGateAngles, resolveGateAnglesDynamic, resolveReviewerRole } from "@dev-loops/core/config";
 import { fileURLToPath } from "node:url";
-import { buildCarryForwardPlan } from "../../scripts/github/resolve-angle-carry-forward.mjs";
+import { buildCarryForwardPlan } from "../../scripts/github/resolve-angle-carry-forward.mts";
 import { countFreshDispatchUnits } from "@dev-loops/core/loop/gate-fanin";
-import { consolidateGateFanin, parseConsolidateFaninCliArgs } from "../../scripts/loop/consolidate-fanin.mjs";
-import { verifyEmitPlanProvenance, writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
+import { consolidateGateFanin, parseConsolidateFaninCliArgs } from "../../scripts/loop/consolidate-fanin.mts";
+import { verifyEmitPlanProvenance, writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
 import { PROHIBITED_REVIEWER_OPERATIONS, REVIEWER_UNIT_BUDGET, REVIEWER_UNIT_MAX_ANGLES } from "@dev-loops/core/loop/reviewer-unit-bound";
-import { VALID_SCOPE_RE } from "../../scripts/github/record-dispatch-prompt-layout.mjs";
-import { verifyDispatchPromptLayoutForHead } from "../../scripts/github/verify-dispatch-prompt-layout.mjs";
-import { CHECKPOINT_SENTINEL_PREFIX } from "../../scripts/github/verify-fresh-review-context.mjs";
-import { verifyBriefingPrefixesForHead } from "../../scripts/github/verify-briefing-prefixes.mjs";
+import { VALID_SCOPE_RE } from "../../scripts/github/record-dispatch-prompt-layout.mts";
+import { verifyDispatchPromptLayoutForHead } from "../../scripts/github/verify-dispatch-prompt-layout.mts";
+import { CHECKPOINT_SENTINEL_PREFIX } from "../../scripts/github/verify-fresh-review-context.mts";
+import { verifyBriefingPrefixesForHead } from "../../scripts/github/verify-briefing-prefixes.mts";
 import { createHash } from "node:crypto";
-import { main as pullMain } from "../../scripts/github/pull-work-order.mjs";
-import { main as priorHeadsMain } from "../../scripts/loop/gate-prior-heads.mjs";
-import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mjs";
-import { executionIndexPath, filterTemplateSections, pullReceiptPath, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
+import { main as pullMain } from "../../scripts/github/pull-work-order.mts";
+import { main as priorHeadsMain } from "../../scripts/loop/gate-prior-heads.mts";
+import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mts";
+import { executionIndexPath, filterTemplateSections, pullReceiptPath, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mts";
 
 // The angle sections a unit's pinned template prints (ADR 2482): the persona and focus prompt of each angle of the unit.
 const unitAngleText = async (unit) => filterTemplateSections(await readFile(unit.workOrder.roleTemplate.path, "utf8"), unit.workOrder.roleTemplate.keys);
 
-const emitCliPath = path.resolve("scripts/github/emit-fanout-dispatch.mjs");
+const emitCliPath = path.resolve("scripts/github/emit-fanout-dispatch.mts");
 
 // The writer takes provenance only from the keyed fan-in ledger, so these guard
 // tests place their hand-built provenance there before the write.
@@ -736,7 +737,7 @@ test("fan-in join: consolidateGateFanin consumes per-angle findings artifacts fo
       assert.equal(pulled.status, 0, pulled.stdout + pulled.stderr);
     }
     // One per-angle findings artifact per emitted angle at the canonical
-    // per-angle path (packages/core/src/loop/gate-fanin.mjs header docs) —
+    // per-angle path (packages/core/src/loop/gate-fanin.mts header docs) —
     // including determinism/state-concurrency, the auto-chunk bundle's own
     // angles, even though that unit's emitted scope is the group form
     // "pre-approval-gate-group-determinism-state-concurrency".
@@ -2284,6 +2285,14 @@ test("buildAngleNamingSuffix names the angles and carries no angle prompt", () =
 // The review template source: the procedure, bounded contract and keyed optional sections of every reviewer unit (ADR 2482).
 const REVIEW_TEMPLATE = readFileSync(path.resolve(import.meta.dirname, "../../agents/templates/review.md"), "utf8");
 
+test("the verified-items section verifies a CI row from the validation record at that head", () => {
+  const section = REVIEW_TEMPLATE.split("<!-- section: verified-items -->")[1].split("<!-- /section -->")[0];
+  const sentence = section.match(/A row that asks for green CI at the PR head[^.]*\./)?.[0] ?? "";
+  assert.ok(sentence.includes("`headSha`") && sentence.includes("is that head"), sentence);
+  assert.ok(sentence.includes('`authority: "ci-authoritative"`'), sentence);
+  assert.ok(sentence.includes('`currentHeadCi: "success"`'), sentence);
+});
+
 test("the review template names the Secret leaks check as an exception to the unassigned-angle prohibition", () => {
   assert.match(REVIEW_TEMPLATE, /reviewing an unassigned angle is prohibited\. The one exception: also apply the Secret leaks check/);
   assert.match(REVIEW_TEMPLATE, /it is never an unassigned angle/);
@@ -3477,7 +3486,7 @@ test("emit-fanout-dispatch.mjs draft_gate without --ci-file reads current-head C
     assert.match(out.error, /no gate-context artifact/);
     assert.equal(calls.length, 1);
     assert.deepEqual(calls[0].args.slice(1), ["--repo", REPO, "--pr", "7", "--timeout", "0"]);
-    assert.match(calls[0].args[0], /wait-pr-checks\.mjs$/);
+    assert.match(calls[0].args[0], /wait-pr-checks\.mts$/);
     assert.equal(typeof calls[0].opts.timeoutMs, "number");
   });
 });

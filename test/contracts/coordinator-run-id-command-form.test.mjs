@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mjs";
+import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mts";
 
 const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
 const COORDINATOR_DOCS = [
@@ -50,5 +50,6 @@ test("RUNNER-HANDOFF-TEARDOWN names the routed handoff form and the stale-claim 
     assert.ok(rule.includes(`\`${prefix} loop runner-coordination handoff --repo <owner/name> --pr <number>\``), rel);
     assert.match(rule, /with no `--run-id`, no `DEVLOOPS_RUN_ID=` prefix and no `export`/, rel);
     assert.match(rule, /Stale-claim recovery: .*takeover --repo <owner\/name> --pr <number> --run-id/, rel);
+    assert.ok(rule.includes(`\`${prefix} loop runner-coordination release --repo <owner/name> --pr <number> --run-id X\`, then \`loop startup --claim\``), rel);
   }
 });

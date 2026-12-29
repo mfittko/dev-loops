@@ -1,7 +1,7 @@
 import { access } from "node:fs/promises";
-import { extractRelativeMarkdownLinks } from "../../scripts/docs/validate-links.mjs";
-import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mjs";
-import { parseMarkdownSections } from "../../packages/core/src/loop/issue-refinement-artifact.mjs";
+import { extractRelativeMarkdownLinks } from "../../scripts/docs/validate-links.mts";
+import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mts";
+import { parseMarkdownSections } from "../../packages/core/src/loop/issue-refinement-artifact.mts";
 import { assertRuleOwned } from "./_rule-helpers.mjs";
 
 import {
@@ -216,7 +216,7 @@ test("phase routing checks accept wrapped prose but cannot borrow a sibling's co
 });
 
 test("the carry-forward CLI the SKILL routes to exists", async () => {
-  await access(fromRepoRoot("scripts/github/resolve-angle-carry-forward.mjs"));
+  await access(fromRepoRoot("scripts/github/resolve-angle-carry-forward.mts"));
 });
 
 test("copilot-pr-followup SKILL defers retry scoping to Phase 1.2 at both retry entry points", async () => {
@@ -272,8 +272,8 @@ test("Phase 2 routes known-findings reads to the full-body helper and dispositio
   assert.throws(() => assertRead(step.replace(command, "list-review-threads.mjs --unresolved-only")));
   assert.throws(() => assertRead(step.replace(owner, "../docs/other.md")));
   // Routing is structural. Carry defaults and known-findings placement require
-  // semantic scenarios (docs/skills-prose-coverage.md); runtime carry/prompt tests
-  // prove helper behavior, not the conductor's decision to invoke it correctly.
+  // semantic scenarios; runtime carry/prompt tests prove helper behavior, not the
+  // conductor's decision to invoke it correctly.
 });
 
 test("Phase 2 delivers known findings by reference and never appends to the compact dispatchPrompt", async () => {
@@ -287,7 +287,7 @@ test("detect-checkpoint-evidence.mjs has no gate-thread-specific second unresolv
   // Anti-double-enforcement pin: gate-authored finding threads must route
   // through the SAME unresolvedThreadCount check as every other review
   // thread, never a second, gate-scoped counter alongside it.
-  const content = await readRepo("scripts/github/detect-checkpoint-evidence.mjs");
+  const content = await readRepo("scripts/github/detect-checkpoint-evidence.mts");
   assert.doesNotMatch(
     content,
     /gate[A-Za-z]*Thread[A-Za-z]*Count/,

@@ -4,7 +4,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { INSTALL_ENV_HINT, defaultInstallDeps, depsFingerprint, ensureDeps, refreshDepsIfChanged } from "../../scripts/loop/_worktree-deps.mjs";
+import { INSTALL_ENV_HINT, defaultInstallDeps, depsFingerprint, ensureDeps, refreshDepsIfChanged } from "../../scripts/loop/_worktree-deps.mts";
 
 function setup() {
   const dir = mkdtempSync(path.join(tmpdir(), "worktree-deps-"));

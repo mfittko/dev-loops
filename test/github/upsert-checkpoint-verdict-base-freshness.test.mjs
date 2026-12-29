@@ -3,9 +3,9 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises
 import os from "node:os";
 import path from "node:path";
 import { afterAll as after, beforeAll as before, test } from "bun:test";
-import { DEFAULT_TEST_PR_BODY, runIdFreeEnv, withTempDir } from "../_helpers.mjs";
-import { buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { parseUpsertCheckpointVerdictCliArgs, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
+import { DEFAULT_TEST_PR_BODY, runIdFreeEnv, useGhBridge, withTempDir } from "../_helpers.mjs";
+import { buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mts";
+import { parseUpsertCheckpointVerdictCliArgs, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 
 // Issue 2885 slice 2b: a clean draft_gate verdict refuses at a head that lacks origin/<base>.
 
@@ -31,7 +31,8 @@ after(async () => {
 
 const CLEAN_DRAFT_REVIEW = [{ id: 55, state: "COMMENTED", submitted_at: "2026-10-20T10:00:00Z", body: ["### Gate review: `draft_gate`", "", `**Reviewed head SHA:** \`${HEAD}\``, "**Verdict:** clean", "**Findings summary:** none", "**Next action:** mark ready"].join("\n"), html_url: "https://github.com/owner/repo/pull/17#pullrequestreview-55", user: { login: "gate-bot" }, commit_id: HEAD }];
 
-function makeRunChild(posted, { isDraft: initialDraft = true, mutations = [], reviews = [] } = {}) {
+const makeRunChild = (...args) => useGhBridge(stubRunChild(...args));
+function stubRunChild(posted, { isDraft: initialDraft = true, mutations = [], reviews = [] } = {}) {
   let isDraft = initialDraft;
   const prJson = () => JSON.stringify({
     number: 17, state: "OPEN", isDraft, headRefOid: HEAD, baseRefName: "main", baseRefOid: "b".repeat(40), body: DEFAULT_TEST_PR_BODY,

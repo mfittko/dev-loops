@@ -4,9 +4,9 @@ import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { runCli as runCommentIssue, parseCommentIssueCliArgs } from "../../scripts/github/comment-issue.mjs";
-import { runCli as runEditComment, parseEditCommentCliArgs } from "../../scripts/github/edit-comment.mjs";
-import { OPERATOR_OWNED_LINES } from "../../packages/core/src/github/operator-owned-lines.mjs";
+import { runCli as runCommentIssue, parseCommentIssueCliArgs } from "../../scripts/github/comment-issue.mts";
+import { runCli as runEditComment, parseEditCommentCliArgs } from "../../scripts/github/edit-comment.mts";
+import { OPERATOR_OWNED_LINES } from "../../packages/core/src/github/operator-owned-lines.mts";
 import { captureStream, makeGhStub } from "../_helpers.mjs";
 
 const SHA = "a".repeat(40);

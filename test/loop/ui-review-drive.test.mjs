@@ -26,8 +26,8 @@ import {
   toPerStateConsolePayload,
   runCli,
   authenticate,
-} from "../../scripts/loop/ui-review-drive.mjs";
-import { PLAYWRIGHT_MISSING_MESSAGE, WEBKIT_MISSING_MESSAGE } from "../../scripts/loop/ui-review-capture.mjs";
+} from "../../scripts/loop/ui-review-drive.mts";
+import { PLAYWRIGHT_MISSING_MESSAGE, WEBKIT_MISSING_MESSAGE } from "../../scripts/loop/ui-review-capture.mts";
 
 // #1456 fix 1: a cookie-consent interstitial can overlay the login form and
 // swallow the submit click, so authenticate() must dismiss declared interstitials
@@ -878,7 +878,7 @@ test("resolveUiReviewDriveRecipe: honours an explicit log-exception pattern over
 
 // ── light profile (issue 4191) ───────────────────────────────────────────────
 
-const DRIVE_CLI_PATH = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../scripts/loop/ui-review-drive.mjs");
+const DRIVE_CLI_PATH = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../scripts/loop/ui-review-drive.mts");
 const LIGHT = {
   states: [{ name: "Summary", path: "/{locale}/summary" }, { name: "Cart", path: "/{locale}/cart" }],
   viewports: [{ width: 1280, height: 800 }, { width: 390, height: 844 }],

@@ -20,7 +20,7 @@ import path from "node:path";
 import { test } from "bun:test";
 import { fileURLToPath } from "node:url";
 
-import { resolveScriptPath } from "../../scripts/lib/command-routes.mjs";
+import { resolveScriptPath } from "../../scripts/lib/command-routes.mts";
 import { withFiles } from "../_helpers.mjs";
 import { ALWAYS_EXCLUDED_DIR_NAMES, flatDir, walkByExt } from "./_walk-helpers.mjs";
 
@@ -82,14 +82,14 @@ function surfaceFiles(repoRoot) {
     ...flatDir(path.join(repoRoot, "commands"), ".md", []),
     ...flatDir(path.join(repoRoot, "agents"), ".md", []),
     ...walkByExt(path.join(repoRoot, ".claude"), [".md"], []),
-    path.join(repoRoot, "scripts/loop/resolve-dev-loop-startup.mjs"),
-    path.join(repoRoot, "scripts/loop/build-handoff-envelope.mjs"),
+    path.join(repoRoot, "scripts/loop/resolve-dev-loop-startup.mts"),
+    path.join(repoRoot, "scripts/loop/build-handoff-envelope.mts"),
     // The route table is the largest single set of scripts/...mjs references in
     // the package — a mistyped or unshipped route is exactly the
     // dangling-reference symptom this contract guards against, and nothing else
     // validates those route targets.
     path.join(repoRoot, "cli/index.mjs"),
-    path.join(repoRoot, "scripts/lib/command-routes.mjs"),
+    path.join(repoRoot, "scripts/lib/command-routes.mts"),
     ...walkByExt(path.join(repoRoot, "packages/core/src"), [".mjs", ".mts"], []),
   ];
 }
@@ -177,7 +177,7 @@ test("every scripts/...mjs reference in the shipped instruction surfaces is in t
 test("a `!` files entry removes its paths from the packed set", () => {
   const packedFiles = expandPackedFileSet(REPO_ROOT);
   assert.ok(!packedFiles.has("scripts/loop/inspect-run-viewer/vendor/mermaid.min.js"));
-  assert.ok(packedFiles.has("scripts/loop/consolidate-fanin.mjs"));
+  assert.ok(packedFiles.has("scripts/loop/consolidate-fanin.mts"));
 });
 
 // Negative self-test: proves the contract can actually FAIL, not just pass

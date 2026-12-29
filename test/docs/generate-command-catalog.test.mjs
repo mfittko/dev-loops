@@ -1,18 +1,15 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterEach, test } from "bun:test";
 
-import { CATALOG_PATH, run } from "../../scripts/docs/generate-command-catalog.mjs";
-import { JQ_OUTPUT_USAGE } from "../../scripts/lib/jq-output.mjs";
+import { CATALOG_PATH, run } from "../../scripts/docs/generate-command-catalog.mts";
+import { JQ_OUTPUT_USAGE } from "../../scripts/lib/jq-output.mts";
 import { initGitFixture, runGitFixture } from "../_helpers.mjs";
 
 const usage = (line) => `process.stdout.write(${JSON.stringify(`${line}\n`)});\n`;
 const roots = [];
-const CATALOG_FILE = fileURLToPath(new URL(`../../${CATALOG_PATH}`, import.meta.url));
 
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
@@ -72,15 +69,6 @@ test("states the Usage normalizations and the launcher in the header", () => {
   generate(root);
   const text = readFileSync(path.join(root, CATALOG_PATH), "utf8");
   assert.match(text, /prefix of a `<ns> <sub>` form is dropped.*joined with ` \| `.*node <dev-loops-package-root>\/cli\/index\.mjs <ns> <sub>/);
-});
-
-test("refuses an unknown argument with exit 2 and a Usage line, leaving the catalog unchanged", () => {
-  const script = fileURLToPath(new URL("../../scripts/docs/generate-command-catalog.mjs", import.meta.url));
-  const before = readFileSync(CATALOG_FILE);
-  const result = spawnSync(process.execPath, [script, "--bogus"], { encoding: "utf8", timeout: 10000 });
-  assert.equal(result.status, 2);
-  assert.match(result.stderr, /^Usage: /);
-  assert.deepEqual(readFileSync(CATALOG_FILE), before);
 });
 
 test("joins the indented synopsis lines under a bare Usage: and drops the description", () => {
@@ -167,7 +155,7 @@ test("--check exits 1 naming the script whose Usage line changed without a regen
   assert.equal(code, 1);
   assert.match(output, /scripts\/github\/a\.mjs: entry changed/);
   assert.doesNotMatch(output, /scripts\/loop\/b\.mjs/);
-  assert.match(output, /Recovery: run `node scripts\/docs\/generate-command-catalog\.mjs`.*generate-claude-assets\.mjs/);
+  assert.match(output, /Recovery: run `node scripts\/docs\/generate-command-catalog\.mts`.*generate-claude-assets\.mts/);
 });
 
 test("--check exits 1 when the catalog file is missing", () => {

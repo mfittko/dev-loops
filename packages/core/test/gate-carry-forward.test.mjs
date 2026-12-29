@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { describe, test } from "bun:test";
 
-import { CATEGORY_ANGLE_MAP } from "../src/analysis/change-classifier.mjs";
-import { isDevLoopConfigSourcePath } from "../src/analysis/diff-analyzer.mjs";
+import { CATEGORY_ANGLE_MAP } from "../src/analysis/change-classifier.mts";
+import { isDevLoopConfigSourcePath } from "../src/analysis/diff-analyzer.mts";
 import {
   RENAME_ONLY_ANGLES,
   angleReviewSurface,
   resolveAngleCarryForward,
   resolveConvergenceCarryForward,
-} from "../src/loop/gate-carry-forward.mjs";
+} from "../src/loop/gate-carry-forward.mts";
 
 describe("RENAME_ONLY_ANGLES — derived from the single source of truth", () => {
   test("matches CATEGORY_ANGLE_MAP[RENAME_ONLY] and is non-empty", () => {
@@ -45,7 +45,7 @@ describe("angleReviewSurface — the pure angle -> surface mapping", () => {
       assert.deepEqual([...angleReviewSurface(angle).kinds].sort(), ["code", "test"]);
       const run = (file) => resolveAngleCarryForward({ angle, changedFiles: [file], prevVerdict: "clean" });
       assert.equal(run("docs/guide.md").carryForward, true);
-      assert.equal(run("packages/core/src/loop/gate-carry-forward.mjs").carryForward, false);
+      assert.equal(run("packages/core/src/loop/gate-carry-forward.mts").carryForward, false);
       assert.equal(run("packages/core/test/gate-carry-forward.test.mjs").carryForward, false);
       assert.ok(!Object.values(CATEGORY_ANGLE_MAP).some((angles) => angles.includes(angle)));
     });
@@ -164,7 +164,7 @@ describe("resolveAngleCarryForward — fail-closed decision", () => {
     for (const p of [".devloops", ".devloops.yaml", ".devloops.yml", ".devloops.json", "sub/.devloops", ".pi/dev-loop/settings.yaml", ".pi/dev-loop/defaults.json", ".pi/dev-loop/defaults", ".pi\\dev-loop\\settings.yaml", "packages/core/src/config/extension-defaults.yaml"]) {
       assert.equal(isDevLoopConfigSourcePath(p), true, p);
     }
-    for (const p of ["package.json", "my.devloops", "docs/devloops.md", ".devloopsx", "packages/core/src/config/config.mjs", null]) {
+    for (const p of ["package.json", "my.devloops", "docs/devloops.md", ".devloopsx", "packages/core/src/config/config.mts", null]) {
       assert.equal(isDevLoopConfigSourcePath(p), false, String(p));
     }
   });

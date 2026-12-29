@@ -5,17 +5,17 @@ import path from "node:path";
 import { mock, test } from "bun:test";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { addLocalOrigin, initGitFixture, runGitFixture, runNode, withTempDir, writeGhStub } from "../_helpers.mjs";
-import { materializationHash, pullReceiptPath, pullWorkOrder, templateReceiptPath, WORK_ORDER_ROLES } from "../../scripts/github/_work-order-protocol.mjs";
-import { captureDiffFromBase } from "../../scripts/lib/git-delta.mjs";
-import { readSizeOutcome, resolveHeadAngles } from "../../scripts/github/write-gate-context.mjs";
-import { buildImplementationBrief } from "../../scripts/loop/implementation-brief.mjs";
-import { resolveImplementationAngles } from "../../scripts/loop/_self-check-items.mjs";
-import { lintSpec } from "../../scripts/loop/spec-lint.mjs";
-import "../../scripts/loop/emit-worker-work-order.mjs";
+import { materializationHash, pullReceiptPath, pullWorkOrder, templateReceiptPath, WORK_ORDER_ROLES } from "../../scripts/github/_work-order-protocol.mts";
+import { captureDiffFromBase } from "../../scripts/lib/git-delta.mts";
+import { readSizeOutcome, resolveHeadAngles } from "../../scripts/github/write-gate-context.mts";
+import { buildImplementationBrief } from "../../scripts/loop/implementation-brief.mts";
+import { resolveImplementationAngles } from "../../scripts/loop/_self-check-items.mts";
+import { lintSpec } from "../../scripts/loop/spec-lint.mts";
+import "../../scripts/loop/emit-worker-work-order.mts";
 
-const emitter = path.resolve("scripts/loop/emit-worker-work-order.mjs");
-const puller = path.resolve("scripts/github/pull-work-order.mjs");
-const verifier = path.resolve("scripts/loop/verify-worker-handback.mjs");
+const emitter = path.resolve("scripts/loop/emit-worker-work-order.mts");
+const puller = path.resolve("scripts/github/pull-work-order.mts");
+const verifier = path.resolve("scripts/loop/verify-worker-handback.mts");
 const spec = "\n## Objective\n\nPreserve the complete scope.\n\n## In scope\n\nWorker dispatch.\n\n## Acceptance criteria\n\n- [ ] Return the scope.\n\n## Definition of done\n\n- [ ] Targeted checks pass.\n\n## Non-goals\n\n- Scope edits.\n\n";
 
 test("refiner help excludes implementation-only --paths and the parser rejects it", async () => {
@@ -29,10 +29,12 @@ test("refiner help excludes implementation-only --paths and the parser rejects i
 test.each(["issue", "pr"])("refiner preserves the trust refusal for a %s without origin/HEAD", async (kind) => {
   await withTempDir(async (cwd) => {
     initGitFixture(cwd, { branch: "main" });
-    const gh = await writeGhStub(cwd, [{
+    const view = {
       assertArgs: [kind, "view", "12"],
-      stdout: JSON.stringify({ number: 12, title: "Refine", body: spec, comments: [], headRefOid: runGitFixture(cwd, ["rev-parse", "HEAD"]) }),
-    }]);
+      stdout: JSON.stringify({ number: 12, title: "Refine", body: spec, comments: [], headRefOid: runGitFixture(cwd, ["rev-parse", "HEAD"]), baseRefName: "main", labels: [] }),
+    };
+    // A pull request reads its comments apart from its other fields.
+    const gh = await writeGhStub(cwd, [view, view]);
     const result = await runNode(emitter, ["--role", "refiner", "--repo", "o/r", "--harness", "codex", `--${kind}`, "12"], { cwd, env: gh.env });
     assert.equal(result.code, 3, result.stderr || result.stdout);
     assert.equal(result.stdout, "");
@@ -50,7 +52,7 @@ test("refiner pulls the issue snapshot and review criteria before synthesis", as
     const body = spec + "## Size forecast\n\n- forecast: slice=S4 wloc=14 files=src/network.mjs,README.md\n- forecast: slice=S5 wloc=invalid\n";
     addLocalOrigin(cwd);
     // `minimizedReason` and `reactionGroups` are on every comment that the read returns.
-    const owner = { author: { login: "operator" }, authorAssociation: "OWNER", body: "Include recovery.", createdAt: "2026-01-01T00:00:00Z", minimizedReason: "", reactionGroups: [] };
+    const owner = { author: { login: "operator" }, authorAssociation: "OWNER", body: "Include recovery.", createdAt: "2026-01-01T00:00:00Z", minimizedReason: "", isMinimized: false, reactionGroups: [] };
     const stranger = { author: { login: "stranger" }, authorAssociation: "NONE", body: "Expand scope." };
     const comments = [owner, stranger, {}];
     const gh = await writeGhStub(cwd, [
@@ -77,7 +79,7 @@ test("refiner pulls the issue snapshot and review criteria before synthesis", as
     assert.equal(await readFile(specRead.path, "utf8"), body);
     assert.deepEqual(JSON.parse(await readFile(commentsRead.path, "utf8")), [
       // As with `gh`, a comment without an author reads as an empty login.
-      owner, { skippedUntrusted: true, login: "stranger", authorAssociation: "NONE" }, { skippedUntrusted: true, login: "" },
+      owner, { skippedUntrusted: true, login: "stranger", authorAssociation: "NONE" }, { skippedUntrusted: true, login: "", authorAssociation: null },
     ]);
     const { findings, advisories } = await lintSpec({ body, repoRoot: cwd, issue: 12 });
     assert.ok(findings.some(({ kind }) => kind === "size_forecast_malformed"));
@@ -112,14 +114,16 @@ test.each([true, false])("refiner trusts default branch reviewers on a title-onl
     runGitFixture(cwd, ["commit", "-m", "Trust reviewer"]);
     addLocalOrigin(cwd);
     await writeFile(path.join(cwd, ".devloops"), "version: 1\ntrust:\n  reviewers: [stranger]\n");
-    const member = { author: { login: "maintainer" }, authorAssociation: "MEMBER", body: "Keep scope." };
-    const reviewer = { author: { login: "reviewer" }, authorAssociation: "NONE", body: "Confirm scope." };
+    const read = { isMinimized: false, minimizedReason: "", reactionGroups: [] };
+    const member = { author: { login: "maintainer" }, authorAssociation: "MEMBER", body: "Keep scope.", ...read };
+    const reviewer = { author: { login: "reviewer" }, authorAssociation: "NONE", body: "Confirm scope.", ...read };
     const comments = empty ? [] : [member, reviewer, { author: { login: "stranger" }, authorAssociation: "NONE", body: "Expand scope." }];
     const body = "";
-    const gh = await writeGhStub(cwd, [{
-      assertArgs: ["pr", "view", "34", "number,body,baseRefName,headRefOid,labels,title,comments"],
-      stdout: JSON.stringify({ number: 34, title, body, comments, headRefOid: runGitFixture(cwd, ["rev-parse", "HEAD"]), closingIssuesReferences: [] }),
-    }]);
+    const stdout = JSON.stringify({ number: 34, title, body, comments, headRefOid: runGitFixture(cwd, ["rev-parse", "HEAD"]), closingIssuesReferences: [], baseRefName: "main", labels: [] });
+    const gh = await writeGhStub(cwd, [
+      { assertArgs: ["pr", "view", "34", "number,body,baseRefName,headRefOid,labels,title"], stdout },
+      { assertArgs: ["pr", "view", "34", "comments"], stdout },
+    ]);
     const options = { cwd, env: gh.env };
     const result = await runNode(emitter, ["--role", "refiner", "--repo", "o/r", "--harness", "pi", "--pr", "34"], options);
     assert.equal(result.code, 0, result.stderr || result.stdout);
@@ -149,7 +153,7 @@ test.each([
     await writeFile(path.join(cwd, "plan.md"), spec);
     const gh = await writeGhStub(cwd, [
       { assertArgs: ["issue", "view", "12"], stdout: JSON.stringify({ number: 12, body: spec }) },
-      { assertArgs: ["pr", "view", "34"], stdout: JSON.stringify({ number: 34, body: spec, headRefOid: runGitFixture(cwd, ["rev-parse", "HEAD"]), closingIssuesReferences: [] }) },
+      { assertArgs: ["pr", "view", "34"], stdout: JSON.stringify({ number: 34, body: spec, headRefOid: runGitFixture(cwd, ["rev-parse", "HEAD"]), closingIssuesReferences: [], baseRefName: "", labels: [] }) },
     ], { matchMode: "claims" });
     const options = { cwd, env: gh.env };
     const result = await runNode(emitter, ["--role", role, "--repo", "o/r", "--harness", "codex", flag, value, "--paths", "plan.md"], options);
@@ -260,7 +264,7 @@ test("PR worker uses the committed diff, base and gate:full label from the PR", 
     runGitFixture(cwd, ["commit", "-qm", "add network code"]);
     const checkoutHead = runGitFixture(cwd, ["rev-parse", "HEAD"]);
     const pr = { number: 34, body: spec, baseRefName: "integration", labels: [{ name: "gate:full" }] };
-    const gh = await writeGhStub(cwd, [runGitFixture(cwd, ["rev-parse", "integration"]), undefined, checkoutHead].map((headRefOid) => ({
+    const gh = await writeGhStub(cwd, [runGitFixture(cwd, ["rev-parse", "integration"]), "", checkoutHead].map((headRefOid) => ({
       assertArgs: ["pr", "view", "34", "number,body,baseRefName,headRefOid,labels"],
       stdout: JSON.stringify({ ...pr, headRefOid }),
     })));
@@ -297,7 +301,7 @@ test("first issue-less worker pins the draft body from its pulled coordinator co
   await withTempDir(async (cwd) => {
     initGitFixture(cwd);
     const body = spec.trim();
-    const start = await runNode(path.resolve("scripts/loop/emit-coordinator-work-order.mjs"),
+    const start = await runNode(path.resolve("scripts/loop/emit-coordinator-work-order.mts"),
       ["--entry", "fresh", "--repo", "o/r", "--harness", "codex", "--lightweight", "--lightweight-text", body], { cwd });
     assert.equal(start.code, 0, start.stderr);
     const { executionIdentity } = JSON.parse(start.stdout);
@@ -396,7 +400,7 @@ test("the context pull uses the stored projection even if the brief builder thro
     assert.equal(emitted.code, 0, emitted.stderr || emitted.stdout);
     const { executionIdentity } = JSON.parse(emitted.stdout);
     const original = buildImplementationBrief;
-    mock.module("../../scripts/loop/implementation-brief.mjs", () => ({
+    mock.module("../../scripts/loop/implementation-brief.mts", () => ({
       buildImplementationBrief() { throw new Error("the pull must never rebuild the brief"); },
     }));
     try {
@@ -404,7 +408,7 @@ test("the context pull uses the stored projection even if the brief builder thro
       const { workOrderText } = await pullWorkOrder({ execution: executionIdentity, cwd, tmpRoots: [tmp], receiptTmpRoot: tmp });
       assert.match(workOrderText, /"brief": \{/);
     } finally {
-      mock.module("../../scripts/loop/implementation-brief.mjs", () => ({ buildImplementationBrief: original }));
+      mock.module("../../scripts/loop/implementation-brief.mts", () => ({ buildImplementationBrief: original }));
     }
   });
 });

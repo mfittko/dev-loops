@@ -35,6 +35,9 @@ import crypto from "node:crypto";
 import fsDefault from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { isClaudeHarness, resolveRuntimeHarness } from "./harness-detect.mjs";
+
+export { CLAUDE_HARNESS_MARKER, isClaudeHarness, resolveRuntimeHarness } from "./harness-detect.mjs";
 
 /**
  * Env var names that carry the async-context run id, in resolution precedence order.
@@ -88,34 +91,6 @@ export const ASYNC_CONTEXT_ENV_MARKERS = Object.freeze([
 /** State-file name (under `.pi/`, consistent with existing dev-loop checkpoint files). */
 export const RUN_CONTEXT_FILENAME = "dev-loop-run-context.json";
 
-/**
- * Env var Claude Code sets in every tool/subagent shell it spawns.
- * Used as the harness signal — see `isClaudeHarness`.
- */
-export const CLAUDE_HARNESS_MARKER = "CLAUDECODE";
-
-/**
- * True when running under the Claude Code harness.
- *
- * Claude Code sets `CLAUDECODE=1` in the environment of every Bash tool and
- * subagent it spawns. This is the harness-detection seam used to relax
- * Pi-specific runtime contracts (e.g. the async-start contract) that do not
- * apply to Claude's execution model.
- *
- * @param {Record<string, string|undefined>} [env]
- * @returns {boolean}
- */
-export function isClaudeHarness(env = process.env) {
-  return env?.[CLAUDE_HARNESS_MARKER] === "1";
-}
-
-/** Resolve the active CLI harness without choosing a model for it. */
-export function resolveRuntimeHarness(env = process.env) {
-  if (isClaudeHarness(env)) return "claude";
-  if (typeof env?.CODEX_THREAD_ID === "string" && env.CODEX_THREAD_ID.trim()) return "codex";
-  return "pi";
-}
-
 /** Current native session header compatibility bridge; never returns instructions or history. */
 export function validateNativeCodexMetadata(header, threadId) {
   const payload = header?.payload;
@@ -165,8 +140,7 @@ const UUIDV7_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-
 /**
  * True when `value` is the UUIDv7 shape native Codex thread identities use.
  *
- * Shared so request validation in the terminal-evidence adapter and discovery here
- * cannot drift to two different notions of a valid lookup key.
+ * Shared, so no second reader grows its own notion of a valid lookup key.
  *
  * @param {unknown} value
  * @returns {boolean}
@@ -178,9 +152,8 @@ export function isNativeCodexThreadId(value) {
 /**
  * The one native Codex home resolution.
  *
- * Both the header-only identity reader and the terminal-evidence adapter derive the
- * native store from here, so a change (a new alias, a different default) moves both
- * to the same root instead of separating one reader's probe from the other's read.
+ * The header-only identity reader derives the native store from here, so a change
+ * (a new alias, a different default) has one place.
  *
  * @param {Record<string, string|undefined>} [env]
  * @returns {string}
@@ -193,9 +166,8 @@ export function resolveNativeCodexHome(env = process.env) {
  * Resolve the one rollout journal belonging to a native Codex thread.
  *
  * Finite UUIDv7-date discovery, bounded entry count, one match or none: no
- * recursive history scan, no global session search and no cache. Shared by the
- * header-only identity reader and the terminal-evidence adapter so both bind to
- * the same single journal file instead of adding a second locator.
+ * recursive history scan, no global session search and no cache. The header-only
+ * identity reader binds to this single journal file.
  *
  * A lookup key that is not a UUIDv7 identity is reported as `not_found`: it names no
  * thread, so there is nothing to read. Reporting it as `unreadable` (a thrown parse
@@ -205,9 +177,9 @@ export function resolveNativeCodexHome(env = process.env) {
  * @param {string} params.threadId - UUIDv7 thread identity used as the filename suffix.
  * @param {Record<string, string|undefined>} [params.env]
  * @param {typeof import("node:fs")} [params.fs]
- * @returns {{ ok: true, file: string } | { ok: false, code: "entry_bound"|"not_regular_file"|"ambiguous"|"not_found"|"unreadable" }}
+ * @returns {{ ok: boolean, file?: string, code?: "entry_bound"|"not_regular_file"|"ambiguous"|"not_found"|"unreadable" }} `file` on ok, else `code`.
  */
-export function resolveCodexRolloutJournal({ threadId, env = process.env, fs = fsDefault } = {}) {
+export function resolveCodexRolloutJournal({ threadId, env = process.env, fs = fsDefault } = /** @type {any} */ ({})) {
   if (!isNativeCodexThreadId(threadId)) return { ok: false, code: "not_found" };
   const home = resolveNativeCodexHome(env);
   const createdAt = Number.parseInt(threadId.slice(0, 13).replaceAll("-", ""), 16);
@@ -361,6 +333,7 @@ function resolveRunIdCarrier(env) {
  * is a synthesized id from the child's own session id, if available, or its parent. Only on the
  * Pi runtime can a proven descendant use the id from the local, non-redirected lane file instead.
  * Without those markers, fall back to the linked-worktree file written by `loop startup --claim`.
+ * A Claude Code session that did not mint that file's id gets it with its own session key.
  * Without `cwd`, Pi and Claude callers stay env-only. No run id at all returns null.
  *
  * @param {Record<string, string|undefined>} [env]
@@ -380,29 +353,54 @@ export function resolveRunId(env = process.env, { cwd = null, fs = fsDefault } =
     const ownRunId = synthesizePiRunId(childSessionId ?? env[NATIVE_PI_PARENT_SESSION_MARKER]);
     const sessionFile = env.PI_SESSION_FILE;
     if (harness !== "pi" || !sessionFile) return ownRunId;
-    const laneRunId = resolveLaneFileRunId(cwd, fs, { rejectRedirects: true });
+    const laneRunId = resolveLaneFileRunId(cwd, env, fs, { rejectRedirects: true });
     if (laneRunId?.startsWith(NATIVE_PI_RUN_ID_PREFIX) && laneRunId !== ownRunId &&
         isPiSessionDescendant(sessionFile, childSessionId, laneRunId.slice(NATIVE_PI_RUN_ID_PREFIX.length), fs)) {
       return laneRunId;
     }
     return ownRunId;
   }
-  return resolveLaneFileRunId(cwd, fs);
+  return resolveLaneFileRunId(cwd, env, fs);
 }
 
-function resolveLaneFileRunId(cwd, fs, { rejectRedirects = false } = {}) {
+function resolveLaneFileRunId(cwd, env, fs, { rejectRedirects = false } = {}) {
   const root = typeof cwd === "string" && cwd.length > 0 ? resolveRunContextRoot(cwd, { fs }) : null;
   if (root === null) return null;
   if (rejectRedirects) {
     try { assertNoRedirectedRunContext(runContextPath(root), fs); }
     catch { return null; } // A redirected or unverifiable path supplies no local ancestry evidence.
   }
-  const fileRunId = readRunContext({ root, fs })?.runId ?? null;
+  const fileRunId = laneRunIdForSession(readRunContext({ root, fs })?.runId, env);
   // The file can arrive with PR content, so only a well-formed id becomes the lane identity.
   return fileRunId !== null && FILE_RUN_ID_PATTERN.test(fileRunId) ? fileRunId : null;
 }
 
 const FILE_RUN_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
+// `devloops-<uuid>.<session key>`: an id that a Claude Code session minted.
+const SESSION_RUN_ID_PATTERN = /^(devloops-[0-9a-f-]{36})\.([0-9a-f]{12})$/;
+
+// Short hash of the Claude Code session id; null on another harness or without the variable.
+function claudeSessionKey(env) {
+  const session = isClaudeHarness(env) ? env.CLAUDE_CODE_SESSION_ID?.trim() : null;
+  return session ? crypto.createHash("sha256").update(session).digest("hex").slice(0, 12) : null;
+}
+
+// The lane file's id, with the caller's session key when another Claude Code session minted it.
+function laneRunIdForSession(fileRunId, env) {
+  const key = claudeSessionKey(env);
+  return (key && fileRunId?.replace(SESSION_RUN_ID_PATTERN, `$1.${key}`)) ?? fileRunId ?? null;
+}
+
+// The raw match covers an env carrier that holds the file's id under another session id.
+function laneFileHolds(fileRunId, runId, env) {
+  return fileRunId === runId || laneRunIdForSession(fileRunId, env) === runId;
+}
+
+/** True when two different run ids name two Claude Code sessions of one lane file. */
+export function isOtherSessionOfLane(a, b) {
+  const lane = SESSION_RUN_ID_PATTERN.exec(a)?.[1];
+  return a !== b && lane !== undefined && lane === SESSION_RUN_ID_PATTERN.exec(b)?.[1];
+}
 
 // A linked worktree's `.git` file points at `<git dir>/worktrees/<name>`; a submodule's points at `<git dir>/modules/<name>`.
 function linkedWorktreeGitDir(dir, fs) {
@@ -568,13 +566,14 @@ export function readRunContext({ root, fs = fsDefault }) {
  * @param {object} params
  * @param {string} params.runId
  * @param {string} params.cwd
+ * @param {Record<string, string|undefined>} [params.env] - The caller's env; its session id selects the id the file holds for it.
  * @param {typeof import("node:fs")} [params.fs]
  * @returns {boolean} true when the file was deleted
  */
-export function clearRunContextForRun({ runId, cwd, fs = fsDefault }) {
+export function clearRunContextForRun({ runId, cwd, env = process.env, fs = fsDefault }) {
   try {
     const root = resolveRunContextRoot(cwd, { fs });
-    if (root === null || readRunContext({ root, fs })?.runId !== runId) return false;
+    if (root === null || !laneFileHolds(readRunContext({ root, fs })?.runId, runId, env)) return false;
     const file = runContextPath(root);
     assertNoRedirectedRunContext(file, fs);
     fs.rmSync(file);
@@ -590,6 +589,7 @@ export function clearRunContextForRun({ runId, cwd, fs = fsDefault }) {
  * read-only startup preview that `loop info` spawns never counts as lane activity. Keeps
  * `runId` and `mintedAt`; publishes with temp file plus rename.
  *
+ * @param {{ env?: NodeJS.ProcessEnv, cwd?: string, now?: Date, fs?: typeof import("node:fs") }} [params]
  * @returns {string|null} The time written, or null when nothing was written.
  */
 export function refreshRunContextHeartbeat({ env = process.env, cwd, now = new Date(), fs = fsDefault } = {}) {
@@ -630,12 +630,12 @@ export function ensureRunId({ env = process.env, root, mintedAt, atomic = false,
     return { runId: existing, minted: false, statePath: null };
   }
   if (resolveRuntimeHarness(env) === "codex") throw new Error("Cannot mint a run identity for unverified native Codex context.");
-  const runId = mintRunId();
+  const runId = [mintRunId(), claudeSessionKey(env)].filter(Boolean).join(".");
   let statePath = null;
   if (typeof root === "string" && root.length > 0) {
     statePath = writeRunContext({ runId, root, mintedAt, atomic, fs });
     if (statePath === null) {
-      return { runId: readRunContext({ root, fs }).runId, minted: false, statePath: null };
+      return { runId: laneRunIdForSession(readRunContext({ root, fs }).runId, env), minted: false, statePath: null };
     }
   }
   return { runId, minted: true, statePath };
@@ -657,10 +657,11 @@ export function ensureRunId({ env = process.env, root, mintedAt, atomic = false,
  * @param {string} [params.mintedAt]
  * @param {typeof import("node:fs")} [params.fs]
  * @returns {{ runId: string, minted: boolean, statePath: string|null }|null} `statePath` is the
- *   run-context file path when that file holds the id (minted, persisted or reused), else null.
+ *   run-context file path when that file holds the id, or the same lane id with the key of
+ *   another session (minted, persisted or reused), else null.
  *   The result is null on native Codex, or when neither an id nor a linked worktree resolves.
  */
-export function ensureLaneRunContext({ env = process.env, cwd, mintedAt, fs = fsDefault } = {}) {
+export function ensureLaneRunContext({ env = process.env, cwd, mintedAt, fs = fsDefault } = /** @type {any} */ ({})) {
   const harness = resolveRuntimeHarness(env);
   if (harness === "codex") return null;
   const existing = resolveRunId(env, { cwd, fs });
@@ -668,7 +669,7 @@ export function ensureLaneRunContext({ env = process.env, cwd, mintedAt, fs = fs
   if (existing) {
     if (root === null) return { runId: existing, minted: false, statePath: null };
     // Reuse of the id the lane file holds reports that file, so a repeat startup shows the reuse.
-    if (readRunContext({ root, fs })?.runId === existing) {
+    if (laneFileHolds(readRunContext({ root, fs })?.runId, existing, env)) {
       assertNoRedirectedRunContext(runContextPath(root), fs);
       return { runId: existing, minted: false, statePath: runContextPath(root) };
     }
@@ -686,7 +687,7 @@ export function ensureLaneRunContext({ env = process.env, cwd, mintedAt, fs = fs
   // Mint through ensureRunId with an atomic publish: a concurrent startup's winner id is reused.
   const result = ensureRunId({ env, root, mintedAt, atomic: true, fs });
   if (result.minted) excludeRunContextFile(root, fs);
-  // A lost race reports no path, but the winner's file holds the id.
+  // A lost race reports no path, but the winner's file holds the id, or the same lane id with the key of another session.
   return result.statePath === null ? { ...result, statePath: runContextPath(root) } : result;
 }
 

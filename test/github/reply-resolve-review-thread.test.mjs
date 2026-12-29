@@ -5,10 +5,10 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { afterAll, test } from "bun:test";
 import { initGitFixture, runNode as runNodeHelper, writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
-import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mjs";
-import { hasCommitShaReference } from "../../scripts/github/reply-resolve-review-thread.mjs";
+import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mts";
+import { hasCommitShaReference } from "../../scripts/github/reply-resolve-review-thread.mts";
 
-const scriptPath = path.resolve("scripts/github/reply-resolve-review-thread.mjs");
+const scriptPath = path.resolve("scripts/github/reply-resolve-review-thread.mts");
 
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
 
@@ -240,7 +240,8 @@ test("reply-resolve-review-thread reports reply and resolve failures determinist
   assert.equal(missingReplyFields.stdout, "");
   assert.deepEqual(JSON.parse(missingReplyFields.stderr), {
     ok: false,
-    error: "Reply payload from gh did not include both id and html_url",
+    error: "gh command failed: Reply payload did not include both id and html_url. Read the review threads of PR #17 of owner/repo before a retry: the reply may have landed.",
+    recovery: "Read the review threads of PR #17 of owner/repo before a retry: the reply may have landed.",
   });
 
   const { result: resolveFailure } = await runReply(body, [
@@ -252,7 +253,8 @@ test("reply-resolve-review-thread reports reply and resolve failures determinist
   assert.equal(resolveFailure.stdout, "");
   assert.deepEqual(JSON.parse(resolveFailure.stderr), {
     ok: false,
-    error: "Review thread did not resolve successfully: THREAD_123",
+    error: "gh command failed: Review thread did not resolve successfully: THREAD_123. Read review thread THREAD_123 before a retry: the write may have landed.",
+    recovery: "Read review thread THREAD_123 before a retry: the write may have landed.",
   });
 });
 

@@ -10,9 +10,9 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { collectGeneratedAssets } from "../../scripts/claude/generate-claude-assets.mjs";
-import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mjs";
-import { run } from "../../scripts/loop/print-gates.mjs";
+import { collectGeneratedAssets } from "../../scripts/claude/generate-claude-assets.mts";
+import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mts";
+import { run } from "../../scripts/loop/print-gates.mts";
 
 const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
 
@@ -41,7 +41,7 @@ const REVIEWER_SURFACES = [
   "skills/copilot-pr-followup/SKILL.md",
   "skills/docs/gate-coordinator-fanout-contract.md",
   "skills/docs/gate-review-comment-contract.md",
-  "scripts/github/emit-fanout-dispatch.mjs",
+  "scripts/github/emit-fanout-dispatch.mts",
 ];
 
 // Sources this issue edited to name the CLI as the sanctioned role source;
@@ -71,7 +71,7 @@ const INLINE_CALL_RE = /resolveReviewerRole\(\s*config\b/;
 
 test("no reviewer surface instructs an inline resolveReviewerRole(config, ...) call", () => {
   for (const rel of REVIEWER_SURFACES) {
-    if (rel === "scripts/github/emit-fanout-dispatch.mjs") continue;
+    if (rel === "scripts/github/emit-fanout-dispatch.mts") continue;
     // The fanout doc is one of five gate docs: an inline call in any of them is the defect.
     const content = rel === "skills/docs/gate-coordinator-fanout-contract.md" ? GATE_DOCS.map((name) => read(`skills/docs/${name}`)).join("\n") : read(rel);
     assert.doesNotMatch(
@@ -161,14 +161,14 @@ test("extension-defaults.yaml is named only in a prohibition context on every re
 // ONE shared operation-angle-pool authority, and the CLI carries no
 // membership/union/additive/disabled/spike classifier of its own.
 test("the CLI and write-gate-context.mjs both import the shared review-operation authority", () => {
-  const cli = read("scripts/loop/resolve-reviewer-role.mjs");
+  const cli = read("scripts/loop/resolve-reviewer-role.mts");
   assert.match(cli, /@dev-loops\/core\/loop\/review-operation/);
-  const writeGateContext = read("scripts/github/write-gate-context.mjs");
+  const writeGateContext = read("scripts/github/write-gate-context.mts");
   assert.match(writeGateContext, /@dev-loops\/core\/loop\/review-operation/);
 });
 
 test("the CLI source carries no independent membership/union/additive classifier", () => {
-  const cli = read("scripts/loop/resolve-reviewer-role.mjs");
+  const cli = read("scripts/loop/resolve-reviewer-role.mts");
   for (const banned of ["resolveGateAngleContract", "resolveGateAngles", "resolveAnglePool"]) {
     assert.equal(cli.includes(banned), false, `resolve-reviewer-role.mjs must not import/reference ${banned} directly`);
   }

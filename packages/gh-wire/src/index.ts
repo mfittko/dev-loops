@@ -46,7 +46,7 @@ export {
   withSecondaryLimitBackoff,
 } from "./gh.ts";
 export { gitEnvNoDirOverrides } from "./git-env.ts";
-export { readThreadPages, type ThreadConnection } from "./reads.ts";
+export { listAllIssueComments, listPullRequestReviews, listReviewThreads, readThreadPages, type ThreadConnection } from "./reads.ts";
 export {
   getPullRequestCheckRollup,
   getPullRequestHeadSha,
@@ -57,6 +57,7 @@ export {
   type CommitTarget,
 } from "./ci-reads.ts";
 export { getIssue, listIssues, type IssueFilter } from "./issue-reads.ts";
+export { getPullRequest, isPrViewField } from "./pr-reads.ts";
 export {
   dedupeRepoSlugOptions,
   detectRepoSlug,
@@ -72,7 +73,33 @@ export {
 } from "./repo-slug.ts";
 export { assertGhSuccess, runChild, type ChildResult, type RunChild, type RunChildOptions } from "./run-child.ts";
 export { GH_STUB_ATTESTATION_ENV, assertGithubWriteStubbedInTestMode, isLiveExecutor } from "./test-mode-write-guard.ts";
-export { WRITE_RESULTS, sendWrite, type WriteOutcome, type WriteResult } from "./write-result.ts";
+export { WRITE_RESULTS, sendWrite, unwrapWrite, type RejectReason, type WriteOutcome, type WriteResult } from "./write-result.ts";
+export {
+  addSubIssue,
+  convertPullRequestToDraft,
+  createIssue,
+  createIssueComment,
+  createMilestone,
+  createPullRequest,
+  editIssue,
+  editPullRequest,
+  markPullRequestReady,
+  mergePullRequest,
+  removeSubIssue,
+  reorderSubIssue,
+  replyToReviewComment,
+  rerunWorkflowRun,
+  resolveReviewThread,
+  setIssueState,
+  setPullRequestState,
+  unresolveReviewThread,
+  updateIssueComment,
+  updateMilestone,
+  type IssueFields,
+  type MilestoneFields,
+  type NewIssue,
+  type PullRequestEdit,
+} from "./writes.ts";
 export { createGitHubClient, type GitHubClient, type GitHubClientOptions } from "./client.ts";
 export {
   getBranchProtection,
@@ -100,3 +127,29 @@ export {
   type PullRequestFilter,
   type RepoTarget,
 } from "./rest-reads.ts";
+export {
+  addItemMutation,
+  archiveItemMutation,
+  createFieldMutation,
+  createProjectMutation,
+  deleteItemMutation,
+  fieldOptionMutation,
+  getContentRef,
+  getItemsOfContent,
+  getOwnerId,
+  getProjectItem,
+  getRepositoryId,
+  linkProjectMutation,
+  listArchiveItems,
+  listProjectFields,
+  listProjectItems,
+  listProjectItemsByPosition,
+  listProjects,
+  positionMutation,
+  sendBoardMutation,
+  updateFieldMutation,
+  type BoardColumnInput,
+  type BoardMutation,
+  type BoardOwnerKind,
+  type PartialRead,
+} from "./board.ts";

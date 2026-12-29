@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { parseViewIssueCliArgs, viewIssue, runCli } from "../../scripts/github/view-issue.mjs";
+import { parseViewIssueCliArgs, viewIssue, runCli } from "../../scripts/github/view-issue.mts";
 import { captureStream, makeJsonGhStub as stubGh } from "../_helpers.mjs";
 
 const ISSUE = {
@@ -52,7 +52,7 @@ test("viewIssue: throws when gh returns a non-object", async () => {
 });
 
 // Wiring: this command's parser + viewIssue operation compose through the shared
-// runReadCommandCli shell to produce the `.issue.*` result shape. The generic
+// runCommandCli shell to produce the `.issue.*` result shape. The generic
 // shell matrix (--silent, invalid-filter refusal, parse-vs-runtime errors) is
 // covered once in test/lib/run-read-command-cli.test.mjs (#2037).
 test("runCli: parser + viewIssue wire through the shared shell (--jq extracts the issue body)", async () => {

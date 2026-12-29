@@ -1,8 +1,8 @@
 // #2123 DoD gap: `claude-plugin-manifest-lockfile.test.mjs` asserts the committed
 // `.claude/package.json` + `.claude/package-lock.json` shape (first-party entries carry
-// `resolved` with NO `integrity`), but no test actually RUNS `npm ci` against them — the
-// load-bearing AC1 assumption ("npm ci accepts `resolved` without `integrity`, recomputing it on
-// download") was asserted only by inspection, never exercised. This closes that gap: it copies the
+// NO `resolved` and NO `integrity`), but no test actually RUNS `npm ci` against them — the
+// load-bearing assumption ("npm ci finds the exact version of such an entry through the
+// registry") was asserted only by inspection, never exercised. This closes that gap: it copies the
 // committed manifest + lock into a throwaway dir, runs `npm ci --ignore-scripts` there (the exact
 // install Claude Code's native plugin dependency auto-install performs), and asserts a
 // representative wrapper resolves on disk afterward.

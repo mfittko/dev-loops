@@ -4,6 +4,7 @@ import { test } from "bun:test";
 import {
   BLOCKED_ON,
   evaluatePrGateCoordination,
+  NOT_READ,
   PR_CHECKPOINT_ACTION,
   PR_CHECKPOINT,
   shouldGuardCopilotReviewRequest,
@@ -11,10 +12,10 @@ import {
   buildAdrTripwireField,
   buildSizeBudgetField,
   isCleanDraftVerdict,
-} from "../src/loop/pr-gate-coordination.mjs";
-import { renderCliText } from "../src/loop/cli-command.mjs";
-import { DISPOSITION, interpretLoopState, STATE } from "../src/loop/copilot-loop-state.mjs";
-import { REGISTERED_ARTIFACT_PATHS } from "../src/loop/ui-e2e-scoping.mjs";
+} from "../src/loop/pr-gate-coordination.mts";
+import { renderCliText } from "../src/loop/cli-command.mts";
+import { DISPOSITION, interpretLoopState, STATE } from "../src/loop/copilot-loop-state.mts";
+import { REGISTERED_ARTIFACT_PATHS } from "../src/loop/ui-e2e-scoping.mts";
 
 // The UI-scoping registry is a frozen module constant (no repo file is read), and
 // the evaluator takes no registry parameter, so the tests take their artifact
@@ -50,6 +51,15 @@ test("draft PR only allows mark-ready after current-head clean draft gate eviden
   assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE));
   assert.equal(result.draftGate.currentHead, true);
   assert.equal(result.draftGate.currentHeadClean, true);
+});
+
+test("a fact with the value NOT_READ gives the same result as a left-out fact", () => {
+  const read = { pr: 10, currentHeadSha: "abc123456789", prDraft: true, lifecycleState: STATE.PR_DRAFT, ciStatus: "success" };
+  const notRead = ["repo", "mergeable", "mergeStateStatus", "unresolvedGateThreadCount", "draftRefusedItems", "refinementArtifact", "maxCopilotRounds"];
+  assert.deepEqual(
+    evaluatePrGateCoordination({ ...read, ...Object.fromEntries(notRead.map((fact) => [fact, NOT_READ])) }),
+    evaluatePrGateCoordination(read),
+  );
 });
 
 test("#2456: draft-start keeps mark-ready and the Copilot request blocked until a clean current-head draft_gate verdict", () => {
@@ -592,7 +602,7 @@ test("#1190: outstanding Copilot review request refuses pre_approval_gate entry 
   assert(!result.allowedNextActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE));
   assert.match(result.reason, /outstanding/i);
   // Bypass regression: the synthesized wait result must forbid the FULL
-  // postDraftForbidden set — dropping run_draft_gate here would let
+  // POST_DRAFT_FORBIDDEN set — dropping run_draft_gate here would let
   // upsert-checkpoint-verdict post a draft_gate verdict on a non-draft PR
   // (gate=draft_gate, no clean draft evidence, outstanding request) where the
   // replaced boundary result would have refused it.
@@ -1142,7 +1152,7 @@ test("guard still fires at the cap without a clean-fallback signal (#896 backwar
 // Parity (#1126): copilot-pr-handoff.mjs enforces the round cap by calling
 // interpretLoopState; detect-pr-gate-coordination-state.mjs enforces it by
 // calling evaluatePrGateCoordination. Both must reach the shared
-// isCopilotRoundCapReached predicate (via copilot-loop-state.mjs) for the same
+// isCopilotRoundCapReached predicate (via copilot-loop-state.mts) for the same
 // PR facts and agree on whether a Copilot re-request may be offered — the
 // coordination-state detector must never advertise `rerequest_copilot_review`
 // once the handoff would refuse it.
@@ -2243,7 +2253,7 @@ test("draft PR at the round cap waits for CI without a false-satisfied draft gat
 
 // ── LOW_SIGNAL_CONVERGED gate routing tests ─────────────────────────────
 
-import { normalizeSnapshot } from "../src/loop/copilot-loop-state.mjs";
+import { normalizeSnapshot } from "../src/loop/copilot-loop-state.mts";
 
 test("LOW_SIGNAL_CONVERGED routes to pre-approval gate when CI is green", () => {
   const result = evaluatePrGateCoordination({
@@ -4070,6 +4080,11 @@ test("an act-list fix pass pushed in the full phase routes the pushed head to th
   assert.equal(atPushedHead.nextAction, PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE, atPushedHead.reason);
 });
 
+test("a visible findings_present draft_gate marker with no current head and no act list does not throw", () => {
+  const verdict = { visible: true, headSha: "ab".repeat(20), verdict: "findings_present", contractComplete: true };
+  assert.doesNotThrow(() => evaluatePrGateCoordination({ pr: 9, prDraft: true, lifecycleState: STATE.PR_DRAFT, draftGate: verdict, draftGateMarker: verdict }));
+});
+
 test("3309: a cap-round body-only act list routes to the converged post, never the fixer; a clean converged verdict ends the block", async () => {
   const head = "ab".repeat(20);
   const verdict = { visible: true, headSha: head, verdict: "findings_present", contractComplete: true };
@@ -4079,7 +4094,7 @@ test("3309: a cap-round body-only act list routes to the converged post, never t
   assert.match(result.agentRemedy.command, /^node <dev-loops-package-root>\/cli\/index\.mjs gate upsert-verdict --repo o\/r --pr 9 .*--converged-json/);
   assert.equal(result.agentRemedy.command, `node <dev-loops-package-root>/cli/index.mjs gate upsert-verdict --repo o/r --pr 9 --gate draft_gate --verdict clean --head-sha ${head} --findings-ledger '<draft_gate ledger of the act list round>' --findings-summary '<text>' --next-action "mark ready for review" --execution-mode fanout_fanin --converged-json '<path to a file holding { fixerCommit, actList, bodyOnly: true }>'`);
   // The filled command parses: every flag the CLI requires on draft_gate is present and --converged-json takes a path.
-  const { parseUpsertCheckpointVerdictCliArgs } = await import("../../../scripts/github/upsert-checkpoint-verdict.mjs");
+  const { parseUpsertCheckpointVerdictCliArgs } = await import("../../../scripts/github/upsert-checkpoint-verdict.mts");
   const parsed = parseUpsertCheckpointVerdictCliArgs(["--repo", "o/r", "--pr", "9", "--gate", "draft_gate", "--verdict", "clean", "--head-sha", head, "--findings-ledger", "ledger.json", "--findings-summary", "converged", "--next-action", "mark ready for review", "--execution-mode", "fanout_fanin", "--converged-json", "converged.json"]);
   assert.equal(parsed.convergedJson, "converged.json");
   // A BEHIND draft PR at the cap merges the base first: the GitHub mergeStateStatus BEHIND route requires it.

@@ -3,8 +3,8 @@ import { test } from "bun:test";
 import { createGitHubClient } from "@dev-loops/gh-wire";
 
 import { FAKE_GITHUB_ENV, fakeGitHubFetch, githubAnswer } from "../../../test/_github-fake.mjs";
-import { listIssues } from "../src/github/issue-ops.mjs";
-import { readIssueList, viewIssue } from "../src/github/issue-reads.mjs";
+import { listIssues } from "../src/github/issue-ops.mts";
+import { readIssueList, viewIssue } from "../src/github/issue-reads.mts";
 
 const runtime = async (graphql) => {
   const github = fakeGitHubFetch({ "POST /graphql": graphql });

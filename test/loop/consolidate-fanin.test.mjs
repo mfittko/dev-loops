@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { readSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
+import { readSealed } from "../../scripts/github/_gate-artifact-seal.mts";
 
 import {
   consolidateGateFanin as consolidateGateFaninAt,
@@ -14,20 +14,20 @@ import {
   detectMisplacedFindingsDiagnostic,
   fitsRenderBudget,
   parseConsolidateFaninCliArgs,
-} from "../../scripts/loop/consolidate-fanin.mjs";
+} from "../../scripts/loop/consolidate-fanin.mts";
 import { execFileSync } from "node:child_process";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
-import { buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { parseWriteGateContextCliArgs, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
-import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { retireGateRound } from "../../scripts/github/retire-gate-round.mjs";
-import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
-import { normalizeStructuredFindings, renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
+import { buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir } from "../../scripts/github/_gate-artifact-paths.mts";
+import { parseWriteGateContextCliArgs, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mts";
+import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mts";
+import { retireGateRound } from "../../scripts/github/retire-gate-round.mts";
+import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
+import { normalizeStructuredFindings, renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import { checkFanoutAngleCoverage } from "@dev-loops/core/loop/gate-fanin";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import { renderBriefingPointerLine, sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
-import { dispatchPromptLayoutRecordPath } from "../../scripts/github/record-dispatch-prompt-layout.mjs";
-import { pullReceiptPath, templateReceiptPath } from "../../scripts/github/_work-order-protocol.mjs";
+import { dispatchPromptLayoutRecordPath } from "../../scripts/github/record-dispatch-prompt-layout.mts";
+import { pullReceiptPath, templateReceiptPath } from "../../scripts/github/_work-order-protocol.mts";
 import { writeJson } from "@dev-loops/core/loop/phase-files";
 import { addLocalOrigin, initGitFixture, runNode, withTempDir } from "../_helpers.mjs";
 
@@ -596,7 +596,7 @@ test("consolidate-fanin CLI refuses an unsupported --jq filter with exit 2 befor
     const out = path.join(dir, "out", "findings.json");
     const ledgerOut = path.join(dir, "out", "ledger.json");
     const { code, stderr } = await runNode(
-      path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mjs"),
+      path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mts"),
       ["--findings-dir", dir, "--gate", "review", "--head-sha", VERIFIED_HEAD, "--repo", "owner/repo", "--pr", "45", "--tmp-root", path.join(dir, "tmp"), "--out", out, "--ledger-out", ledgerOut, "--jq", "{a:.b}"],
     );
     assert.equal(code, 2, stderr);
@@ -609,7 +609,7 @@ test("consolidate-fanin CLI refuses an unsupported --jq filter with exit 2 befor
 test("consolidate-fanin CLI: the verified_items_mismatch refusal prints its typed JSON on stderr and exits 1", async () => {
   await withLabelContext(["Open label"], mismatchFiles(), async ({ options }) => {
     const cliResult = await runNode(
-      path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mjs"),
+      path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mts"),
       ["--findings-dir", options.findingsDir, "--gate", options.gate, "--head-sha", options.headSha, "--repo", options.repo, "--pr", String(options.pr), "--tmp-root", options.tmpRoot, "--ledger-out", options.ledgerOut],
     );
     assert.equal(cliResult.code, 1);
@@ -838,7 +838,7 @@ test("consolidate-fanin CLI: one invocation with --out/--ledger-out/--jq writes 
         const outPath = path.join(cliOutDir, "findings.json");
         const ledgerPath = path.join(cliOutDir, "ledger.json");
         const cliResult = await runNode(
-          path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mjs"),
+          path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mts"),
           ["--findings-dir", dir, "--out", outPath, "--ledger-out", ledgerPath, "--jq", ".severityCounts"],
         );
         assert.equal(cliResult.code, 0, cliResult.stderr);
@@ -857,7 +857,7 @@ test("consolidate-fanin CLI: one invocation with --out/--ledger-out/--jq writes 
 // only under --help, which is unaffected.
 test("consolidate-fanin CLI: an argument error prints a short hint (not the full USAGE text), exit 1", async () => {
   const cliResult = await runNode(
-    path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mjs"),
+    path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mts"),
     [],
   );
   assert.equal(cliResult.code, 1);
@@ -872,7 +872,7 @@ test("consolidate-fanin CLI: an argument error prints a short hint (not the full
 
 test("consolidate-fanin CLI: --help still prints the full USAGE text on stdout, exit 0", async () => {
   const cliResult = await runNode(
-    path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mjs"),
+    path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mts"),
     ["--help"],
   );
   assert.equal(cliResult.code, 0);
@@ -1042,6 +1042,10 @@ async function writeEmitPlan(dir, plan, filename = "emit-plan.json") {
   }
   await mkdir(path.dirname(planPath), { recursive: true });
   await writeFile(planPath, typeof plan === "string" ? plan : JSON.stringify(plan), "utf8");
+  // A draft_gate or pre_approval_gate fan-in reads the gate context beside its plan.
+  if (typeof plan === "object" && ["draft_gate", "pre_approval_gate"].includes(plan.gate) && planPath !== path.join(dir, filename)) {
+    await writeJson(buildGateContextPath({ repo: plan.repo, pr: plan.pr, gate: plan.gate, headSha: plan.headSha.toLowerCase(), tmpRoot: dir }), { scope: {} });
+  }
   return planPath;
 }
 
@@ -1549,7 +1553,7 @@ test("consolidate-fanin CLI: --emit-plan without --gate/--head-sha preserves pre
         await writeFile(outPath, priorOut, "utf8");
         await writeFile(ledgerPath, priorLedger, "utf8");
         const cliResult = await runNode(
-          path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mjs"),
+          path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mts"),
           [
             "--findings-dir", dir,
             "--emit-plan", planPath,
@@ -1586,7 +1590,7 @@ test("consolidate-fanin CLI: --emit-plan key mismatch preserves pre-existing out
         await writeFile(outPath, priorOut, "utf8");
         await writeFile(ledgerPath, priorLedger, "utf8");
         const cliResult = await runNode(
-          path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mjs"),
+          path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mts"),
           [
             "--findings-dir", dir,
             "--emit-plan", planPath,
@@ -1633,7 +1637,7 @@ test("emit CLI then consolidate-fanin CLI with --emit-plan: one round end to end
       "utf8",
     );
     const emit = await runNode(
-      path.join(import.meta.dirname, "..", "..", "scripts", "github", "emit-fanout-dispatch.mjs"),
+      path.join(import.meta.dirname, "..", "..", "scripts", "github", "emit-fanout-dispatch.mts"),
       ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA],
       { cwd: workDir },
     );
@@ -1644,12 +1648,12 @@ test("emit CLI then consolidate-fanin CLI with --emit-plan: one round end to end
     assert.ok(existsSync(planPath), "the keyed emit-plan artifact exists");
     const [unit] = emitPayload.units;
     const pulled = await runNode(
-      path.join(import.meta.dirname, "..", "..", "scripts", "github", "pull-work-order.mjs"),
+      path.join(import.meta.dirname, "..", "..", "scripts", "github", "pull-work-order.mts"),
       [unit.executionIdentity],
       { cwd: workDir },
     );
     assert.equal(pulled.code, 0, pulled.stdout + pulled.stderr);
-    const templatePulled = await runNode(path.join(import.meta.dirname, "..", "..", "scripts", "github", "pull-work-order.mjs"), ["--role", "review", unit.executionIdentity], { cwd: workDir });
+    const templatePulled = await runNode(path.join(import.meta.dirname, "..", "..", "scripts", "github", "pull-work-order.mts"), ["--role", "review", unit.executionIdentity], { cwd: workDir });
     assert.equal(templatePulled.code, 0, templatePulled.stdout + templatePulled.stderr);
 
     // The canonical per-angle findings dir, stamped for the head.
@@ -1663,7 +1667,7 @@ test("emit CLI then consolidate-fanin CLI with --emit-plan: one round end to end
     const outPath = path.join(workDir, "out", "findings.json");
     const ledgerPath = path.join(workDir, "out", "ledger.json");
     const cliResult = await runNode(
-      path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mjs"),
+      path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mts"),
       [
         "--findings-dir", findingsDir,
         "--emit-plan", planPath,
@@ -2759,7 +2763,7 @@ test("fitsRenderBudget rethrows a non-length-bound error instead of misreporting
 // and fails closed above it — so a large fan-in must be shrunk as a whole,
 // not just per field. Prove acceptance by driving the REAL renderer.
 test("large fan-ins are budgeted so upsert-verdict's whole-block render bound accepts them", async () => {
-  const { renderGateReviewCommentBody } = await import("../../scripts/github/upsert-checkpoint-verdict.mjs");
+  const { renderGateReviewCommentBody } = await import("../../scripts/github/upsert-checkpoint-verdict.mts");
   const files = {};
   for (let i = 0; i < 6; i++) {
     files[`angle-${i}.json`] = {
@@ -3012,7 +3016,7 @@ test("a fan-in too large to render at minimum summary length withholds --out (ne
     const cliOutDir = await mkdtemp(path.join(os.tmpdir(), "consolidate-fanin-cli-out-"));
     try {
       const cliResult = await runNode(
-        path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mjs"),
+        path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mts"),
         ["--findings-dir", dir, "--out", path.join(cliOutDir, "findings.json"), "--ledger-out", path.join(cliOutDir, "ledger.json")],
       );
       assert.equal(cliResult.code, 0, cliResult.stderr);
@@ -4234,7 +4238,7 @@ test("issue 2511: a mixed-unit carry round-trips through consolidateGateFanin an
     await writeGateContext({ ...contextOptions, config, fanoutDispatch: fanout }, { repoRoot });
     const ciFile = path.join(repoRoot, "green-ci.json");
     await writeFile(ciFile, JSON.stringify({ ok: true, status: "success", settled: true, ciStatus: "success", headSha }), "utf8");
-    const emitted = await runNode(path.join(import.meta.dirname, "..", "..", "scripts", "github", "emit-fanout-dispatch.mjs"), ["--repo", repo, "--pr", "7", "--gate", gate, "--head-sha", headSha, "--pending", "--ci-file", ciFile], { cwd: repoRoot });
+    const emitted = await runNode(path.join(import.meta.dirname, "..", "..", "scripts", "github", "emit-fanout-dispatch.mts"), ["--repo", repo, "--pr", "7", "--gate", gate, "--head-sha", headSha, "--pending", "--ci-file", ciFile], { cwd: repoRoot });
     assert.equal(emitted.code, 0, emitted.stderr || emitted.stdout);
     const emitPlan = buildGateEmitPlanPath({ repo, pr: "7", gate, headSha, tmpRoot: path.join(repoRoot, "tmp") });
     const plan = JSON.parse(await readFile(emitPlan, "utf8"));
@@ -4786,7 +4790,7 @@ test("consolidate-fanin CLI: an unlisted-angle refusal prints the full-emission 
     initGitFixture(root, { branch: "main" });
     addLocalOrigin(root);
     const cliResult = await runNode(
-      path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mjs"),
+      path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mts"),
       ["--findings-dir", base.findingsDir, "--emit-plan", base.emitPlan, "--gate", "draft_gate", "--head-sha", PROV_HEAD, "--tmp-root", base.tmpRoot, "--repo-root", root],
     );
     assert.equal(cliResult.code, 1, cliResult.stdout);
@@ -4844,14 +4848,70 @@ test("the toolchain_root_mismatch refusal names its rerun as recovery", async ()
   await withTempDir(async (dir) => {
     await mkdir(path.join(dir, "scripts"), { recursive: true });
     await writeFile(path.join(dir, "package.json"), JSON.stringify({ name: "dev-loops" }));
-    const script = fileURLToPath(new URL("../../scripts/loop/consolidate-fanin.mjs", import.meta.url));
+    const script = fileURLToPath(new URL("../../scripts/loop/consolidate-fanin.mts", import.meta.url));
     // The absolute-script launcher form keeps the cwd, so relative argv paths still resolve.
     const real = await realpath(dir);
     for (const root of [dir, "."]) {
       const run = await runNode(script, ["--findings-dir", dir, "--repo-root", root], { cwd: dir });
       assert.equal(run.code, 1, run.stderr);
-      const target = path.join(root === "." ? real : dir, "scripts/loop/consolidate-fanin.mjs");
+      // The `.mjs` command name also runs in a checkout that has no `.mts` file.
+      const target = path.join(root === "." ? real : dir, `scripts/loop/consolidate-fanin.mjs`);
       assert.equal(JSON.parse(run.stderr).recovery, `dev-loops-run ${target} --findings-dir ${dir} --repo-root ${root}`);
     }
+  });
+});
+
+// A draft_gate round with one fresh `coverage` unit, ready to consolidate under `tmpRoot`.
+async function seedDraftRound(tmpRoot, artifact) {
+  const plan = { ...matchingEmitPlan(), gate: "draft_gate" };
+  plan.units[0].scope = "draft-gate-coverage";
+  const planPath = await writeEmitPlan(tmpRoot, plan);
+  await writeEmitPlanReceipt(tmpRoot);
+  await writeEmitPlanLayoutRecord(tmpRoot, plan.units[0], "draft_gate");
+  const findingsDir = buildGateReviewsDir({ repo: plan.repo, pr: plan.pr, gate: plan.gate, headSha: EMIT_HEAD, tmpRoot });
+  await writeJson(path.join(findingsDir, "coverage.json"), { angle: "coverage", headSha: EMIT_HEAD, executionIdentity: plan.units[0].executionIdentity, ...artifact });
+  const contextPath = buildGateContextPath({ repo: plan.repo, pr: plan.pr, gate: plan.gate, headSha: EMIT_HEAD, tmpRoot });
+  return { contextPath, options: { findingsDir, emitPlan: planPath, gate: "draft_gate", headSha: EMIT_HEAD, tmpRoot, receiptTmpRoot: tmpRoot } };
+}
+
+test("a listed item joins a repeated finding by fingerprint and never a cluster by root-cause key", async () => {
+  await withTempDir(async (tmpRoot) => {
+    const shared = { file: "a.mjs", line: 3, recommendation: "guard it" };
+    const { contextPath, options } = await seedDraftRound(tmpRoot, { verdict: "findings_present", findings: [{ severity: "nit", summary: "same defect", ...shared }] });
+    const item = (over) => ({ angle: "correctness", severity: "low", failingCase: null, defectKey: null, failOpen: false, ...shared, ...over });
+    await writeJson(contextPath, { scope: { openBeforeMerge: { fromHead: "a".repeat(40), items: [item({ summary: "same defect" }), item({ summary: "another defect", failOpen: true })] } } });
+
+    await consolidateGateFanin({ ...options, ledgerOut: path.join(tmpRoot, "ledger.json") });
+    const { findings } = JSON.parse(await readFile(path.join(tmpRoot, "ledger.json"), "utf8"));
+    assert.deepEqual(findings.map((f) => [f.summary, f.clusterId, f.openSince, f.failOpen]), [
+      ["same defect", 0, undefined, undefined],
+      ["same defect", 0, "a".repeat(40), undefined],
+      ["another defect", 2, "a".repeat(40), true],
+    ]);
+  });
+});
+
+test("a listed item of an angle outside the configured pool stays in findings and gets no findingsJson section", async () => {
+  await withTempDir(async (tmpRoot) => {
+    const { contextPath, options } = await seedDraftRound(tmpRoot, { verdict: "clean", findings: [] });
+    const item = (angle) => ({ angle, severity: "low", summary: `${angle} defect`, file: "a.mjs", line: 3, recommendation: "guard it", failingCase: null, defectKey: null, failOpen: false });
+    await writeJson(contextPath, { scope: { openBeforeMerge: { fromHead: "a".repeat(40), items: [item("adversarial"), item("removed-angle"), item("correctness")] } } });
+
+    const result = await consolidateGateFanin(options);
+    assert.deepEqual(result.findings.map((f) => f.angle), ["adversarial", "removed-angle", "correctness"]);
+    assert.deepEqual(result.findingsJson.map((s) => s.angle), ["coverage", "correctness"]);
+  });
+});
+
+test("fan-in refuses gate_context_unreadable beside an emit plan and passes once the context is back", async () => {
+  await withTempDir(async (tmpRoot) => {
+    const { contextPath, options } = await seedDraftRound(tmpRoot, { verdict: "clean", findings: [] });
+    for (const bytes of [null, "{ truncated"]) {
+      await rm(contextPath, { force: true });
+      if (bytes !== null) await writeFile(contextPath, bytes);
+      await assert.rejects(consolidateGateFanin(options), ({ refusalPayload }) => refusalPayload.refusal === "gate_context_unreadable" && refusalPayload.recovery.includes("write-gate-context.mjs --repo o/r --pr 7 --gate draft_gate") && /emit-fanout-dispatch\.mjs --repo o\/r --pr 7 --gate draft_gate .* --pending\b/.test(refusalPayload.recovery));
+    }
+    await writeJson(contextPath, { scope: {} });
+    assert.equal((await consolidateGateFanin(options)).overallVerdict, "clean");
   });
 });

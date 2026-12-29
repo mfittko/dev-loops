@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { deriveInboxSignalFromSnapshot, summarizeCurrentPrStatus } from "../../scripts/loop/inspect-run-viewer/status.mjs";
+import { deriveInboxSignalFromSnapshot, summarizeCurrentPrStatus } from "../../scripts/loop/inspect-run-viewer/status.mts";
 
 function staleReviewSnapshot() {
   return {

@@ -4,7 +4,7 @@ import { test } from "bun:test";
 import {
   resolveWorktreePath,
   WORKTREE_NAMESPACE,
-} from "../src/loop/handoff-envelope.mjs";
+} from "../src/loop/handoff-envelope.mts";
 
 test("resolveWorktreePath: issue → namespaced no-suffix path", () => {
   assert.equal(

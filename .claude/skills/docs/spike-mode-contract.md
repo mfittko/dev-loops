@@ -8,12 +8,12 @@ The spike artifact lives outside the tracker. It is exempt from the production-g
 
 | Stage | Helper script | Pure logic |
 |---|---|---|
-| Scaffold | `scripts/refine/scaffold-spike-file.mjs --question <text> --out <path>` | A section builder and file writer (in the script); writes a startable artifact with the Recommendation left open |
-| Validate | `scripts/refine/validate-spike-file.mjs` | `validateSpikeFile` / `validateSpikeExplorationSections` (in the helper script) |
+| Scaffold | `scripts/refine/scaffold-spike-file.mjs --question <text> --out <path>` | A section builder and file writer (in `scripts/refine/_spike-scaffold.mts`); writes a startable artifact with the Recommendation left open |
+| Validate | `scripts/refine/validate-spike-file.mjs` | `validateSpikeFile` / `validateSpikeExplorationSections` (in `scripts/refine/_spike-file-validator.mts`) |
 | Start | `scripts/loop/resolve-dev-loop-startup.mjs --spike <path>` | `buildSpikeInput` (in the script) + `evaluateSpikeIntakeState` (`@dev-loops/core/loop/spike-intake-contract`) |
 | Exit | `scripts/refine/exit-spike.mjs` | `evaluateSpikeExit` / `buildGraduatedPlanBody` (`@dev-loops/core/loop/spike-exit-contract`) |
 
-The spike findings artifact carries four authoring sections (`scripts/refine/validate-spike-file.mjs`, `SPIKE_FILE_BASE_SECTIONS`):
+The spike findings artifact carries four authoring sections (`scripts/refine/_spike-file-validator.mts`, `SPIKE_FILE_BASE_SECTIONS`):
 
 - `## Question` — what the spike investigates
 - `## Approach` — how the exploration was carried out
@@ -24,7 +24,7 @@ The first three (`SPIKE_FILE_EXPLORATION_SECTIONS`) are the exploration scaffold
 
 ## Intake states
 
-`evaluateSpikeIntakeState` (`packages/core/src/loop/spike-intake-contract.mjs`) classifies the artifact into one of three `SPIKE_INTAKE_STATE` values from two facts — whether the exploration scaffold is valid, and whether a Recommendation is present:
+`evaluateSpikeIntakeState` (`packages/core/src/loop/spike-intake-contract.mts`) classifies the artifact into one of three `SPIKE_INTAKE_STATE` values from two facts — whether the exploration scaffold is valid, and whether a Recommendation is present:
 
 | State | Meaning |
 |---|---|
@@ -70,7 +70,7 @@ dev-loops-run scripts/refine/exit-spike.mjs --spike-file <spike.md> --dispositio
 ```
 
 <!-- rule: SPIKE-EXIT-ELIGIBILITY -->
-`evaluateSpikeExit` (`packages/core/src/loop/spike-exit-contract.mjs`) MUST be eligible only from `spike_ready_for_exit`: from any other state it MUST fail closed with `not_ready_for_exit`, and an unrecognized disposition MUST fail closed with `unknown_disposition`. On a fail-closed path the CLI MUST make zero tracker mutation, write no plan file, and exit 1.
+`evaluateSpikeExit` (`packages/core/src/loop/spike-exit-contract.mts`) MUST be eligible only from `spike_ready_for_exit`: from any other state it MUST fail closed with `not_ready_for_exit`, and an unrecognized disposition MUST fail closed with `unknown_disposition`. On a fail-closed path the CLI MUST make zero tracker mutation, write no plan file, and exit 1.
 
 ## Stretch target
 
@@ -130,7 +130,7 @@ gates:
 | `required` | `false`: the gate is advisory and the loop proceeds without a passing verdict | `true` |
 | `requireCi` | `false` | `true` (CI required by default; both gates honor an opt-out via `requireCi: false`) |
 
-`gates.spike` resolves through the same config-merge layering and the same `resolveGateConfig(config, "spike")` path as `draft` and `preApproval` (`packages/core/src/config/config.mjs`). It is `optional()` in the schema (`packages/core/src/config/config.mjs`, `schemas/dev-loop-config.schema.json`) and absent for non-spike work, so production gates are unaffected. A repo `.devloops` can override any of these knobs.
+`gates.spike` resolves through the same config-merge layering and the same `resolveGateConfig(config, "spike")` path as `draft` and `preApproval` (`packages/core/src/config/config.mts`). It is `optional()` in the schema (`packages/core/src/config/config.mts`, `schemas/dev-loop-config.schema.json`) and absent for non-spike work, so production gates are unaffected. A repo `.devloops` can override any of these knobs.
 
 ## Worked example
 

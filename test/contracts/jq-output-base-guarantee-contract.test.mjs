@@ -9,7 +9,7 @@
 //      command (a direct-run guard + a JSON.stringify usage) and assert each
 //      discovered file routes its output through the shared jq-output module —
 //      directly, or transitively through scripts/refine/_refine-helpers.mjs's
-//      shared writeCheckerOutput/parseCheckerCliArgs (used by the six refine
+//      shared CHECKER_SHELL/parseCheckerCliArgs (used by the six refine
 //      checker scripts). A file that is neither wired nor in the reasoned
 //      EXCLUDED allowlist below fails the test — the omission is loud, not
 //      silent. This is what would have caught the original gap
@@ -27,13 +27,14 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import ts from "typescript";
 import { mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, test } from "bun:test";
 
-import { resolveScriptPath } from "../../scripts/lib/command-routes.mjs";
+import { resolveScriptPath } from "../../scripts/lib/command-routes.mts";
 import { commandName, isSourceModule, runNode, withFiles, withTempDir } from "../_helpers.mjs";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
@@ -58,16 +59,11 @@ const DIRECT_RUN_GUARD_RE =
 // the real risk (a regression sailing through silently), so this stays loose.
 const JSON_STRINGIFY_RE = /JSON\.stringify/;
 
-// A file is ALSO JSON-emitting if it delegates its whole CLI to the shared
-// read-command execution shell (issue #2037): view-issue/view-pr/list-issues
-// moved their parse -> help -> operate -> emit boilerplate (including the
-// `JSON.stringify` runtime-error envelope) into `runReadCommandCli` in
-// scripts/lib/jq-output.mjs, so the migrated files no longer literally contain
-// `JSON.stringify` themselves. Without this signal the extraction would make
-// them silently disappear from discovery — the exact vacuous-pass this guard
-// exists to prevent. The shell still emits their JSON, so they remain
-// JSON-emitting direct-CLI commands and must stay discovered.
-const RUN_READ_COMMAND_SHELL_RE = /runReadCommandCli/;
+// A file is ALSO JSON-emitting if it delegates its whole CLI to the command
+// shell `runCommandCli` in scripts/lib/jq-output.mjs: the shell prints the
+// result and the error line, so such a file holds no literal `JSON.stringify`.
+// Without this signal it would silently disappear from discovery.
+const RUN_COMMAND_SHELL_RE = /runCommandCli/;
 
 // Accepted "routes through the shared emit path" evidence: a direct import of
 // jq-output.mjs (emitResult), or the refine checkers' shared
@@ -160,7 +156,7 @@ async function discoverJsonEmittingCliScripts(root = scriptsRoot) {
     const source = await readFile(absPath, "utf8");
     if (
       DIRECT_RUN_GUARD_RE.test(source) &&
-      (JSON_STRINGIFY_RE.test(source) || RUN_READ_COMMAND_SHELL_RE.test(source))
+      (JSON_STRINGIFY_RE.test(source) || RUN_COMMAND_SHELL_RE.test(source))
     ) {
       candidates.push({ absPath, relPath: commandName(path.relative(root, absPath)), source });
     }
@@ -201,7 +197,7 @@ test("_refine-helpers.mjs (the refine checkers' shared output wrapper) itself ro
   assert.match(
     helperSource,
     JQ_OUTPUT_REFERENCE_RE,
-    "_refine-helpers.mjs must import the shared jq-output module so every checker built on writeCheckerOutput inherits --jq/--silent",
+    "_refine-helpers.mjs must import the shared jq-output module so every checker built on CHECKER_SHELL inherits --jq/--silent",
   );
 });
 
@@ -228,7 +224,7 @@ test("every JSON-emitting direct-CLI script routes through the shared jq-output 
 });
 
 test("the shared read-command shell keeps the migrated commands discovered (#2037: extraction cannot pass vacuously)", async () => {
-  // view-issue/view-pr/list-issues delegate to runReadCommandCli and no longer
+  // view-issue/view-pr/list-issues delegate to runCommandCli and no longer
   // contain a literal JSON.stringify. This asserts the discovery signal above
   // still finds all three AND that each routes through the shared emit path —
   // so the consolidation cannot silently drop them from the base-guarantee set.
@@ -245,6 +241,83 @@ test("every EXCLUDED entry is still a real, currently-discovered file (no stale 
   const discovered = new Set(candidates.map((c) => c.relPath));
   const stale = [...EXCLUDED.keys()].filter((rel) => !discovered.has(rel));
   assert.deepEqual(stale, [], `stale EXCLUDED entries (no longer discovered as JSON-emitting direct-CLI scripts): ${stale.join(", ")}`);
+});
+
+// A command on the runner does no work before the output check, because its entry only calls
+// runCommandCli. unconverted-commands.json lists the commands that are not on the runner yet;
+// each conversion removes its files from it.
+const UNCONVERTED = JSON.parse(readFileSync(path.join(repoRoot, "test/fixtures/recorded/unconverted-commands.json"), "utf8"));
+const DECLARATIONS = [ts.isImportDeclaration, ts.isExportDeclaration, ts.isVariableStatement, ts.isFunctionDeclaration, ts.isInterfaceDeclaration, ts.isTypeAliasDeclaration];
+
+// A top-level initializer runs on import, before the runner, so it may call only Object.*, new Map,
+// new Set, the trim of a literal and the join of a named list (the usage texts). A function body
+// does not run on import.
+// Writes inside `parse` stay unchecked.
+function callsOnImport(node) {
+  if (ts.isFunctionLike(node)) return false;
+  if (ts.isTaggedTemplateExpression(node)) return true;
+  if (ts.isNewExpression(node) && !/^(?:Map|Set)$/u.test(node.expression.getText())) return true;
+  if (ts.isCallExpression(node)) {
+    const callee = node.expression;
+    const allowed = ts.isPropertyAccessExpression(callee) && (callee.expression.getText() === "Object"
+      || (callee.name.text === "trim" && (ts.isStringLiteralLike(callee.expression) || ts.isTemplateExpression(callee.expression)))
+      || (callee.name.text === "join" && ts.isIdentifier(callee.expression)));
+    if (!allowed) return true;
+  }
+  return ts.forEachChild(node, callsOnImport) ?? false;
+}
+
+function runnerProblems(source) {
+  const file = ts.createSourceFile("command.mts", source, ts.ScriptTarget.Latest, true);
+  const problems = [];
+  let entry;
+  for (const statement of file.statements) {
+    if (ts.isIfStatement(statement) && statement.expression.getText() === "isDirectCliRun(import.meta.url)"
+      && statement.thenStatement.getText() === "void runCli(process.argv.slice(2));" && !statement.elseStatement) continue;
+    if (ts.isFunctionDeclaration(statement) && statement.name?.text === "runCli") entry = statement;
+    if (!DECLARATIONS.some((is) => is(statement))) problems.push("a statement outside the entry runs without the runner runCommandCli");
+    if (ts.isVariableStatement(statement) && callsOnImport(statement)) problems.push("a top-level initializer calls code before the runner runCommandCli");
+  }
+  // A default value or a pattern of a parameter runs before the runner call.
+  if (entry?.parameters.some((parameter) => parameter.initializer || !ts.isIdentifier(parameter.name))) {
+    problems.push("runCli must take plain parameters, so nothing runs before the runner runCommandCli");
+  }
+  const body = entry?.body?.statements;
+  if (body?.length !== 1 || !/^process\.exitCode = await runCommandCli\(\w+, argv, io\);$/u.test(body[0].getText())) {
+    problems.push("runCli must only call the runner: process.exitCode = await runCommandCli(SHELL, argv, io);");
+  }
+  if (/\bemitResult\(|process\.stdout|console\.(?:log|info)\(/u.test(source)) problems.push("the result must be written by the runner runCommandCli only");
+  return problems;
+}
+
+test("every command outside the unconverted list only calls the runner, and the list holds no stale entry", async () => {
+  const commands = [];
+  for (const absPath of await walk(scriptsRoot)) {
+    const source = await readFile(absPath, "utf8");
+    // A bare `main();` also starts a command.
+    if (DIRECT_RUN_GUARD_RE.test(source) || /^main\(\);$/mu.test(source)) commands.push({ relPath: commandName(path.relative(scriptsRoot, absPath)), source });
+  }
+  assert.deepEqual(UNCONVERTED.filter((rel) => !commands.some((command) => command.relPath === rel)), []);
+  const problems = commands.filter(({ relPath }) => !UNCONVERTED.includes(relPath))
+    .flatMap(({ relPath, source }) => runnerProblems(source).map((problem) => `${relPath}: ${problem}`));
+  assert.deepEqual(problems, [], problems.join("\n"));
+});
+
+test("a command that writes its result itself or changes a file before the runner call fails the check, which names the runner", () => {
+  const command = (entry, operation = "") => `${operation}\nasync function runCli(argv, io) {\n  ${entry}\n}\nif (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));\n`;
+  const call = "process.exitCode = await runCommandCli(SHELL, argv, io);";
+  assert.deepEqual(runnerProblems(command(call)), []);
+  for (const planted of [
+    command(call, "function operate(result) { process.stdout.write(JSON.stringify(result)); }"),
+    command(`writeFileSync("state", "1");\n  ${call}`),
+    command(call, 'writeFileSync("state", "1");'),
+    command(call, 'const state = writeFileSync("state", "1");'),
+    command(call).replace("runCli(argv, io)", 'runCli(argv, io = writeFileSync("state", "1"))'),
+  ]) {
+    const problems = runnerProblems(planted);
+    assert.equal(problems.length, 1, planted);
+    assert.match(problems[0], /runner.*runCommandCli|runCommandCli/u);
+  }
 });
 
 // --fields is part of the base guarantee: a script that accepts it through
@@ -278,7 +351,7 @@ function emitResultCallTexts(source) {
 }
 
 test("every emitResult call in a --fields-accepting script passes fields (or the file is a reasoned exclusion)", async () => {
-  const files = (await walk(scriptsRoot)).filter((f) => path.relative(scriptsRoot, f) !== "lib/jq-output.mjs");
+  const files = (await walk(scriptsRoot)).filter((f) => commandName(path.relative(scriptsRoot, f)) !== "lib/jq-output.mjs");
   const missing = [];
   let checkedCalls = 0;
   for (const absPath of files) {
@@ -298,8 +371,8 @@ test("every emitResult call in a --fields-accepting script passes fields (or the
   assert.deepEqual(missing, [], `emitResult call(s) drop options.fields; add fields: options.fields:\n  ${missing.join("\n  ")}`);
 });
 
-test("runReadCommandCli passes fields", async () => {
-  const shell = await readFile(path.join(scriptsRoot, "lib/jq-output.mjs"), "utf8");
+test("runCommandCli passes fields", async () => {
+  const shell = await readFile(path.join(scriptsRoot, "lib/jq-output.mts"), "utf8");
   const readShellCall = emitResultCallTexts(shell).find((call) => call.includes("jqRoot, strictPaths"));
   assert.match(readShellCall ?? "", /fields: options\.fields/);
 });
@@ -365,7 +438,7 @@ describe("sync-item-status.mjs (the originally observed gap): --jq/--silent/inva
 
 // --fields reaches the output for a read shell, a loop script and a projects script.
 test("github/view-issue.mjs: --fields number prints only the number", async () => {
-  const { runCli } = await import("../../scripts/github/view-issue.mjs");
+  const { runCli } = await import("../../scripts/github/view-issue.mts");
   const { makeJsonGhStub } = await import("../_helpers.mjs");
   const { run } = makeJsonGhStub({ number: 1354, title: "t", body: "b", state: "OPEN" });
   const out = [];
@@ -425,14 +498,7 @@ const MUTATION_WRAPPERS = [
   // fixture is needed here: a bad --jq/--fields never reaches that read.
   ["github/verify-fixer-disposition.mjs", (dir) => ["--repo", "o/n", "--pr", "1", "--head-sha", "a".repeat(40), "--fixer-plan", path.join(dir, "fixer-plan.json")]],
   ["projects/add-queue-item.mjs", () => ["--repo", "o/n", "--item", "1"]],
-  ["projects/archive-done-items.mjs", () => ["--repo", "o/n"]],
-  ["projects/ensure-queue-board.mjs", () => ["--repo", "o/n"]],
   ["projects/move-queue-item.mjs", () => ["--repo", "o/n", "--item", "1", "--to-column", "Done"]],
-  ["projects/reconcile-queue.mjs", () => ["--repo", "o/n"]],
-  ["projects/remove-queue-item.mjs", () => ["--repo", "o/n", "--item", "1"]],
-  ["projects/reorder-queue-item.mjs", () => ["by-priority", "--repo", "o/n"]],
-  ["projects/resolve-active-board-item.mjs", () => ["--repo", "o/n"]],
-  ["projects/sync-item-status.mjs", () => ["--repo", "o/n", "--item", "1", "--to-column", "Done"]],
   ["loop/copilot-pr-handoff.mjs", () => ["--pr", "1", "--repo", "o/n"]],
   // judge-pass.mjs's main() runs preflightFieldsSpec/preflightJqFilter before judgePassCli is
   // ever called, and --judge-plan is enforced only inside judgePassCli (verifyJudgeDelivery), so
@@ -487,7 +553,6 @@ const HELP_DOCUMENTS_JQ_FLAGS_SCRIPTS = [
   "loop/detect-tracker-pr-state.mjs",
   "loop/cleanup-worktree.mjs",
   "loop/inspect-run-viewer-ci-changes.mjs",
-  "refine/validate-plan-file.mjs",
   "github/close-gate-findings.mjs",
 ];
 

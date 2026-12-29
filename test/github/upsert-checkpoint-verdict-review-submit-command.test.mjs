@@ -3,8 +3,8 @@ import { afterAll, beforeAll, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { buildReviewSubmitCommand, main, parseUpsertCheckpointVerdictCliArgs } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
-import { DEFAULT_TEST_PR_BODY, runIdFreeEnv, withTempDir } from "../_helpers.mjs";
+import { buildReviewSubmitCommand, main, parseUpsertCheckpointVerdictCliArgs } from "../../scripts/github/upsert-checkpoint-verdict.mts";
+import { DEFAULT_TEST_PR_BODY, runIdFreeEnv, useGhBridge, withTempDir } from "../_helpers.mjs";
 
 const HEAD = "a".repeat(40);
 const SCRIPT = "scripts/github/upsert-checkpoint-verdict.mjs";
@@ -27,7 +27,8 @@ afterAll(async () => {
 });
 
 // author: an object for the `pr view --json author` read, or "fail" for a failed read.
-function makeRunChild({ posted = [], calls = [], reviews = [], author, puts = [] }) {
+const makeRunChild = (options) => useGhBridge(stubRunChild(options));
+function stubRunChild({ posted = [], calls = [], reviews = [], author, puts = [] }) {
   const prJson = JSON.stringify({
     number: 7, state: "OPEN", isDraft: true, headRefOid: HEAD, body: DEFAULT_TEST_PR_BODY,
     closingIssuesReferences: [], reviews: [], statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }],

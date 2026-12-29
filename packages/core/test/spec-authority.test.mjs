@@ -22,8 +22,8 @@ import {
   resolvePrDescriptionSpec,
   EXPECTED_SPEC_SHAPE,
 } from "@dev-loops/core/loop/spec-authority";
-import { detectAcDodMatrix, validatePrBodySpec, extractChecklistItems } from "../src/loop/issue-refinement-artifact.mjs";
-import { extractSection } from "../src/loop/markdown-sections.mjs";
+import { detectAcDodMatrix, validatePrBodySpec, extractChecklistItems } from "../src/loop/issue-refinement-artifact.mts";
+import { extractSection } from "../src/loop/markdown-sections.mts";
 
 const HEAD_A = "a".repeat(40);
 const HEAD_B = "b".repeat(40);

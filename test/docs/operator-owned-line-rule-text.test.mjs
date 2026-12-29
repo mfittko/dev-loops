@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "bun:test";
 
-import { OPERATOR_OWNED_LINES } from "../../packages/core/src/github/operator-owned-lines.mjs";
+import { OPERATOR_OWNED_LINES } from "../../packages/core/src/github/operator-owned-lines.mts";
 
 const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
 const ruleRow = (doc, id) => doc.split("\n").find((line) => line.includes(`<!-- rule: ${id} -->`)) ?? "";

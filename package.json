@@ -22,17 +22,17 @@
     "packages/*"
   ],
   "scripts": {
-    "verify": "bun scripts/verify.mjs",
+    "verify": "bun scripts/verify.mts",
     "test": "bun run verify",
-    "test:all": "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsync GIT_CONFIG_VALUE_0=none bun scripts/run-bun-test.mjs --all",
-    "test:timings:refresh": "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsync GIT_CONFIG_VALUE_0=none bun scripts/refresh-test-timings.mjs",
-    "test:assets": "bun scripts/run-bun-test.mjs test/dev-loop-init-phase-smoke.test.mjs test/core-runtime-boundary.test.mjs test/contracts/*.test.mjs test/workflow-handoff-contract.test.mjs",
-    "test:doc-guard": "bun scripts/run-bun-test.mjs test/contracts/*.test.mjs test/workflow-handoff-contract.test.mjs",
-    "test:extension": "bun scripts/run-bun-test.mjs test/extension-checks.test.mjs test/extension-post-merge-update.test.mjs test/extension-command-contract.test.mjs test/extension-package-contract.test.mjs test/extension-pi-adapter.test.mjs test/dev-loops-core.test.mjs test/dev-loops-cli.test.mjs test/cli-deps-less-checkout-preflight.test.mjs test/extension-pi-agent-tools.test.mjs test/extension-pi-readonly-role-gate.test.mjs test/extension-pi-required-child-extensions.test.mjs test/extension-agent-set-preflight.test.mjs test/extension-pi-extra-tools-cross-harness.test.mjs",
-    "test:scripts": "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsync GIT_CONFIG_VALUE_0=none bun scripts/run-bun-test.mjs test/github/*.test.mjs test/loop/*.test.mjs test/docs/*.test.mjs test/projects/*.test.mjs test/pages/*.test.mjs test/security/*.test.mjs",
-    "test:core": "bun scripts/run-bun-test.mjs packages/core/test/*.test.mjs",
-    "test:gh-wire": "bun scripts/run-bun-test.mjs packages/gh-wire/test/*.test.mjs",
-    "test:dev-loop": "bun scripts/run-bun-test.mjs skills/dev-loop/scripts/dev-mode-context.test.mjs skills/dev-loop/scripts/render-template.test.mjs skills/dev-loop/scripts/post-gate-verdict-fallback.test.mjs",
+    "test:all": "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsync GIT_CONFIG_VALUE_0=none bun scripts/run-bun-test.mts --all",
+    "test:timings:refresh": "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsync GIT_CONFIG_VALUE_0=none bun scripts/refresh-test-timings.mts",
+    "test:assets": "bun scripts/run-bun-test.mts test/dev-loop-init-phase-smoke.test.mjs test/core-runtime-boundary.test.mjs test/contracts/*.test.mjs test/workflow-handoff-contract.test.mjs",
+    "test:doc-guard": "bun scripts/run-bun-test.mts test/contracts/*.test.mjs test/workflow-handoff-contract.test.mjs",
+    "test:extension": "bun scripts/run-bun-test.mts test/extension-checks.test.mjs test/extension-post-merge-update.test.mjs test/extension-command-contract.test.mjs test/extension-package-contract.test.mjs test/extension-pi-adapter.test.mjs test/dev-loops-core.test.mjs test/dev-loops-cli.test.mjs test/cli-deps-less-checkout-preflight.test.mjs test/extension-pi-agent-tools.test.mjs test/extension-pi-readonly-role-gate.test.mjs test/extension-pi-required-child-extensions.test.mjs test/extension-agent-set-preflight.test.mjs test/extension-pi-extra-tools-cross-harness.test.mjs",
+    "test:scripts": "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsync GIT_CONFIG_VALUE_0=none bun scripts/run-bun-test.mts test/github/*.test.mjs test/loop/*.test.mjs test/docs/*.test.mjs test/projects/*.test.mjs test/pages/*.test.mjs test/security/*.test.mjs",
+    "test:core": "bun scripts/run-bun-test.mts packages/core/test/*.test.mjs",
+    "test:gh-wire": "bun scripts/run-bun-test.mts packages/gh-wire/test/*.test.mjs",
+    "test:dev-loop": "bun scripts/run-bun-test.mts skills/dev-loop/scripts/dev-mode-context.test.mjs skills/dev-loop/scripts/render-template.test.mjs skills/dev-loop/scripts/post-gate-verdict-fallback.test.mjs",
     "test:playwright:viewer": "PW_UI_SLICE=inspect-run-viewer playwright test --project=inspect-run-viewer --workers=2",
     "test:playwright:ui-review-drive": "PW_UI_SLICE=ui-review-drive playwright test --project=ui-review-drive",
     "test:playwright:deep-dive": "PW_UI_SLICE=deep-dive-deck playwright test --project=deep-dive-deck",
@@ -45,16 +45,16 @@
     "test:playwright:how-decided-article": "PW_UI_SLICE=how-decided-article playwright test --project=how-decided-article",
     "test:playwright:simulator-article": "PW_UI_SLICE=simulator-article playwright test --project=simulator-article",
     "test:playwright:simulator-overview-article": "PW_UI_SLICE=simulator-overview-article playwright test --project=simulator-overview-article",
-    "smoke:headless": "node scripts/claude/headless-info-smoke.mjs",
-    "test:docs": "bun scripts/docs/docs-validators.mjs",
-    "test:workflows": "bun scripts/github/lint-workflows.mjs",
-    "test:pack": "bun scripts/run-bun-test.mjs test/packaged-install-smoke.test.mjs",
-    "schema:check": "bun scripts/generate-config-schema.mjs --check",
-    "assets:check": "bun scripts/claude/generate-claude-assets.mjs --check",
-    "articles:render": "bun scripts/pages/render-article.mjs",
-    "repo-wiki": "bun scripts/repo-wiki.mjs",
-    "repo-wiki:bootstrap": "bun scripts/repo-wiki.mjs scan --repo . && bun scripts/repo-wiki.mjs plan --repo . && bun scripts/repo-wiki.mjs compile --repo .",
-    "repo-wiki:lint": "bun scripts/repo-wiki.mjs lint --repo ."
+    "smoke:headless": "node scripts/claude/headless-info-smoke.mts",
+    "test:docs": "bun scripts/docs/docs-validators.mts",
+    "test:workflows": "bun scripts/github/lint-workflows.mts",
+    "test:pack": "bun scripts/run-bun-test.mts test/packaged-install-smoke.test.mjs",
+    "schema:check": "bun scripts/generate-config-schema.mts --check",
+    "assets:check": "bun scripts/claude/generate-claude-assets.mts --check",
+    "articles:render": "bun scripts/pages/render-article.mts",
+    "repo-wiki": "bun scripts/repo-wiki.mts",
+    "repo-wiki:bootstrap": "bun scripts/repo-wiki.mts scan --repo . && bun scripts/repo-wiki.mts plan --repo . && bun scripts/repo-wiki.mts compile --repo .",
+    "repo-wiki:lint": "bun scripts/repo-wiki.mts lint --repo ."
   },
   "bin": {
     "dev-loops": "./cli/index.mjs"
@@ -99,7 +99,7 @@
   },
   "dependencies": {
     "@dagrejs/dagre": "1.1.8",
-    "@dev-loops/core": "^1.4.0-pre.2",
+    "@dev-loops/core": "^1.4.0-pre.5",
     "yaml": "^2.9.0",
     "zod": "^4.6.6"
   },
@@ -111,7 +111,7 @@
     "url": "https://github.com/mfittko/dev-loops/issues"
   },
   "homepage": "https://github.com/mfittko/dev-loops#readme",
-  "version": "1.4.0-pre.2",
+  "version": "1.4.0-pre.5",
   "files": [
     "cli/",
     "lib/",

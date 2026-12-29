@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmod, link, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { beforeEach, test } from "bun:test";
@@ -11,21 +11,20 @@ import { findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement"
 
 import { GATE_ANGLE_SCOPES, loadDevLoopConfig, loadDevLoopConfigStrict, resolveGateAngles, resolveGateAnglesDynamic, resolveReviewerRole } from "@dev-loops/core/config";
 import { composeReviewerPromptText, DIFF_PART_MAX_BYTES, DIFF_PART_MAX_LINES } from "@dev-loops/core/loop/review-dispatch-plan";
-import { isWithinDirectory } from "../../scripts/github/verify-fresh-review-context.mjs";
+import { isWithinDirectory } from "../../scripts/github/verify-fresh-review-context.mts";
 import { buildGrantQuestion, ASK_APPROVAL_KEY_RECOVERY } from "@dev-loops/core/github/ask-merge-approval";
 import { initGitFixture, makeGhMock, makeRoundGrantEnv, runGitFixture, trustGhEntries, useGhBridge } from "../_helpers.mjs";
-import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
-import { buildPreApprovalVerificationPath } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { checkBaseFreshness } from "../../scripts/loop/pre-write-remote-freshness-guard.mjs";
+import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mts";
+import { buildPreApprovalVerificationPath } from "../../scripts/github/_gate-artifact-paths.mts";
+import { checkBaseFreshness } from "../../scripts/loop/pre-write-remote-freshness-guard.mts";
 
-import { assertWorktreeAtHead, captureDiffFromBase, reviewedWorktreeRoot } from "../../scripts/lib/git-delta.mjs";
-import { buildGateBriefingEvidencePath, buildGateBriefingPrefixPath, buildGateBriefingScopePath, buildGateBriefingVolatilePath, buildGateContextPath, buildGateDiffPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateRequestPlanPath, buildGateReviewsDir, buildValidationResultsPath, mapGateToConfigKey } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { assertWorktreeAtHead, captureDiffFromBase, reviewedWorktreeRoot } from "../../scripts/lib/git-delta.mts";
+import { buildGateBriefingEvidencePath, buildGateBriefingPrefixPath, buildGateBriefingScopePath, buildGateBriefingVolatilePath, buildGateContextPath, buildGateDiffPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateRequestPlanPath, buildGateReviewsDir, buildValidationResultsPath, mapGateToConfigKey } from "../../scripts/github/_gate-artifact-paths.mts";
 import { PR_BODY_ABSENT_SENTINEL, dropBodyReadingCarriedAngles, prBodySha256, readCompletedAnglesForHead, readGateContext, readsPrBody, renderPrBodyRead, renderRequiredReadLine } from "../../scripts/github/_gate-context-reader.mts";
 import {
   BRIEFING_PREFIX_INLINE_DIFF_CAP_BYTES,
   buildGateContextArtifact,
   closureDeltaFrom,
-  actFingerprintSet,
   refusesPastScopedRound,
   resolveScopedFinalRound,
   parseDiffFileBlocks,
@@ -34,21 +33,15 @@ import {
   main as mainImpl,
   parseWriteGateContextCliArgs,
   rationaleFromResolver,
-  readClosedPriorRoundLogs,
   resolveDiffScope,
   resolveFanoutDispatch,
   resolveHeadAngles,
   resolvePrSpecContext,
   resolvePriorDispositions,
-  countCompletedRounds,
-  countCapRounds,
-  effectiveRounds,
   resolveDraftRoundCap,
   closureFromHeadOf,
   resolveClosureRound,
   resolveCapRound,
-  isInRoundRewrite,
-  capRoundActList,
   renderBriefingEvidence,
   renderBriefingPrefix,
   renderBriefingVolatile,
@@ -57,15 +50,17 @@ import {
   resolveReviewFollowUp,
   resolveReviewGateAngles,
   writeGateContext,
-} from "../../scripts/github/write-gate-context.mjs";
-import { buildSourceTemplate } from "../../scripts/github/_role-template.mjs";
-import { parseChangedFiles } from "../../scripts/lib/git-delta.mjs";
-import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mjs";
-import { writePrGateCoordinationSnapshot } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
-import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
+} from "../../scripts/github/write-gate-context.mts";
+import { actFingerprintSet, capRoundActList, countCapRounds, countCompletedRounds, effectiveRounds, isInRoundRewrite, listPriorActItems, readClosedPriorRoundLogs } from "../../scripts/github/_gate-rounds.mts";
+import { buildSourceTemplate } from "../../scripts/github/_role-template.mts";
+import { parseChangedFiles } from "../../scripts/lib/git-delta.mts";
+import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mts";
+import { resolveBodyOnlyRetire, writePrGateCoordinationSnapshot } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
+import { retireGateRound } from "../../scripts/github/retire-gate-round.mts";
+import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
 import { workOrderDigest } from "../../packages/core/src/loop/work-order-digest.mjs";
-import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
-import { dispatchUnitScope, expandDispatchUnits, packedUnitName } from "../../scripts/github/_dispatch-units.mjs";
+import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
+import { dispatchUnitScope, expandDispatchUnits, packedUnitName } from "../../scripts/github/_dispatch-units.mts";
 import { specDigestFromBody } from "@dev-loops/core/loop/spec-authority";
 import { RECORDED_BODY, specBody } from "../fixtures/stale-spec-digest-bodies.mjs";
 
@@ -80,8 +75,8 @@ const SKIP_UNDER_ROOT = typeof process.getuid === "function" && process.getuid()
 // ("must-fix"/"worth-fixing-now"/"nice-to-have") as generic example diff text
 // or backward-compat INPUT — not
 // stale fixture drift; do not mass-rewrite them to the canonical spelling.
-const contextGuardPath = path.resolve("scripts/github/verify-fresh-review-context.mjs");
-const briefingCheckerPath = path.resolve("scripts/github/verify-briefing-prefixes.mjs");
+const contextGuardPath = path.resolve("scripts/github/verify-fresh-review-context.mts");
+const briefingCheckerPath = path.resolve("scripts/github/verify-briefing-prefixes.mts");
 
 function git(cwd, args) {
   return execFileSync("git", args, { cwd, encoding: "utf8" });
@@ -95,7 +90,7 @@ beforeEach(() => installGhBridge(stubGhRun));
 // that has a body and closes no issue — the shape most of these tests assume.
 async function stubGhRun(_command, args) {
   if (args[0] === "pr" && args[1] === "view") {
-    return { code: 0, stdout: JSON.stringify({ body: "stub PR body", closingIssuesReferences: [], baseRefName: "main" }), stderr: "" };
+    return { code: 0, stdout: JSON.stringify({ body: "stub PR body", closingIssuesReferences: [], baseRefName: "main", labels: [] }), stderr: "" };
   }
   if (args[0] === "issue" && args[1] === "view") {
     return { code: 0, stdout: JSON.stringify({ body: "stub issue body" }), stderr: "" };
@@ -338,7 +333,10 @@ async function runMain(input, { repoRoot }) {
   process.exitCode = undefined;
   try {
     await main(argv, { repoRoot, run: specStubRun({ prBody: input.prBody ?? "stub PR body", closing, issueBody: input.issueBody ?? "stub issue body" }) });
-    if (process.exitCode === 1) throw new Error(JSON.parse(err.trim().split("\n").at(-1)).error);
+    if (process.exitCode === 1) {
+      const payload = JSON.parse(err.trim().split("\n").at(-1));
+      throw Object.assign(new Error(payload.error), { recovery: payload.recovery });
+    }
     return JSON.parse(out);
   } finally {
     process.stdout.write = stdoutWrite;
@@ -4212,7 +4210,7 @@ test("resolvePrSpecContext: a linked issue with a real Acceptance criteria secti
 
 test("resolvePrSpecContext: all three spec flags provided short-circuits before any gh call", async () => {
   const options = { repo: "owner/repo", pr: 7, prBody: "flag body", issueBody: "flag issue", acceptanceCriteria: "docs/plan.md" };
-  const run = async () => { throw new Error("must not call gh"); };
+  const run = useGhBridge(async () => { throw new Error("must not call gh"); });
   await resolvePrSpecContext(options, { run });
   assert.equal(options.prBody, "flag body");
   assert.equal(options.issueBody, "flag issue");
@@ -4258,11 +4256,11 @@ test("main: whitespace-only spec flags resolve as if omitted — live body fetch
 });
 
 test("resolvePrSpecContext: --acceptance-criteria provided without --issue-body never fetches an issue body and keeps source=provided", async () => {
-  const options = { repo: "owner/repo", pr: 7, prBody: "flag body", issueBody: null, acceptanceCriteria: "docs/plan.md" };
-  const run = async (_command, args) => {
+  const options = { repo: "owner/repo", pr: 7, prBody: null, issueBody: null, acceptanceCriteria: "docs/plan.md" };
+  const run = useGhBridge(async (_command, args) => {
     if (args[0] === "issue") throw new Error("must not fetch an issue body when the AC pointer was caller-provided");
     return { code: 0, stdout: JSON.stringify({ body: "unused", closingIssuesReferences: [{ number: 42 }] }), stderr: "" };
-  };
+  });
   await resolvePrSpecContext(options, { run });
   assert.equal(options.acceptanceCriteria, "docs/plan.md", "caller pointer is never overwritten");
   assert.equal(options.issueBody, null, "no issue body attached under an unrelated pointer");
@@ -4913,7 +4911,7 @@ test("writeGateContext REFUSES on a broken live-sentinel scan (fail-closed: cann
         assert.match(err.message, /cannot rule out an in-flight fan-out/);
         assert.match(err.message, /existing \(recorded\) prefix hash is [0-9a-f]{64}; the attempted rebuild would write hash [0-9a-f]{64}/);
         assert.match(err.message, /make tmp\/ listable again/);
-        assert.match(err.message, /retire-gate-round\.mjs --gate draft_gate/);
+        assert.match(err.message, /retire-gate-round\.mts --gate draft_gate/);
         return true;
       },
     );
@@ -4970,7 +4968,7 @@ test("writeGateContext keeps the unreadable-existing-prefix (readError) case ADV
     await chmod(path.resolve(repoRoot, prefixPath), 0o222);
     const result = await writeGateContext(parseWriteGateContextCliArgs([...baseArgs, "--issue-body", "Corrected body."]), { repoRoot });
     assert.match(result.warning, /Could not read the existing briefing prefix/, "the unreadable-prefix case surfaces an advisory warning");
-    assert.match(result.warning, /retire-gate-round\.mjs --gate draft_gate/);
+    assert.match(result.warning, /retire-gate-round\.mts --gate draft_gate/);
     assert.equal(result.ok, true, "the rebuild proceeds (advisory, not a refusal) — bytes cannot be proven to differ");
     // Restore and confirm the new bytes landed (the advisory did not block the write).
     await chmod(path.resolve(repoRoot, prefixPath), 0o644);
@@ -7699,7 +7697,7 @@ test("resolvePrSpecContext (review): a closing issue whose body is not formal, s
 
 test("resolvePrSpecContext (review): caller-supplied spec flags leave the formal-spec facts unknown", async () => {
   const options = { gate: "review", repo: "owner/repo", pr: 7, prBody: "flag body", issueBody: "flag issue", acceptanceCriteria: "docs/plan.md" };
-  await resolvePrSpecContext(options, { run: async () => { throw new Error("must not call gh"); } });
+  await resolvePrSpecContext(options, { run: useGhBridge(async () => { throw new Error("must not call gh"); }) });
   assert.equal(options.hasFormalIssueSpec, undefined);
   assert.equal(options.hasFormalPrSpec, undefined);
 });
@@ -7708,6 +7706,8 @@ test("resolvePrSpecContext (review): caller-supplied spec flags leave the formal
 // The stale-base tests below call mainImpl with a real or stale checker instead.
 const currentBase = async ({ base }) => ({ ok: true, status: "base_current", base });
 function main(argv, runtime = {}) {
+  // The PR reads answer from the runner of the case.
+  if (runtime.run) installGhBridge(runtime.run);
   return mainImpl(argv, { checkBaseFreshness: currentBase, ...runtime });
 }
 
@@ -7780,7 +7780,7 @@ test("issue 2885: write-gate-context records baseFreshness on a current base and
 });
 
 test("seamFirstRoundFor: pre_approval is a seam-first round only when no draft_gate round ran threat-model at the head", async () => {
-  const { seamFirstRoundFor } = await import("../../scripts/github/write-gate-context.mjs");
+  const { seamFirstRoundFor } = await import("../../scripts/github/write-gate-context.mts");
   const root = await mkdtemp(path.join(os.tmpdir(), "seam-first-"));
   try {
     const id = { repo: "o/r", pr: 7, headSha: "a".repeat(40), tmpRoot: "tmp" };
@@ -7808,6 +7808,7 @@ async function expectRefusal(argv, runtime, pattern, clone) {
   let errText = "";
   process.stderr.write = (chunk) => { errText += String(chunk); return true; };
   try {
+    installGhBridge(runtime.run);
     await mainImpl(argv, runtime);
     assert.equal(process.exitCode, 1);
     assert.match(errText, pattern);
@@ -9036,6 +9037,367 @@ test("a PR-body spec edit under live sentinels refuses and moves nothing", async
     assert.ok(linked.bodyOnlyRerun);
   } finally {
     await rm(linkedRoot, { recursive: true, force: true });
+  }
+});
+
+// A PR whose body is the spec of record (it closes no issue): the three units of bodyRerunUnits, on either gate.
+const specInput = (prBody, gate) => {
+  const base = bodyRerunInput(prBody);
+  return { ...base, gate, acceptanceCriteriaSource: "none", config: { ...base.config, gates: { ...base.config.gates, preApproval: base.config.gates.draft } } };
+};
+const PR_BODY_ITEM = { angle: "scope", severity: "low", summary: "body", judgeDisposition: "act", remedyKind: "pr_body" };
+const CODE_ITEM = { angle: "scope", severity: "low", summary: "code", file: "a.mjs", judgeDisposition: "act" };
+const specIds = (gate) => ({ repo: "owner/repo", pr: 90, gate, headSha: BODY_RERUN_SHA });
+const specUnitScopes = (gate) => Object.values(bodyRerunUnits).map((scope) => scope.replace("draft-gate", gate.replaceAll("_", "-")));
+const specSentinel = (repoRoot, scope) => path.join(repoRoot, "tmp", `checkpoint-context-sentinel-${scope}-${BODY_RERUN_SHA}.json`);
+const specReviews = (repoRoot, gate) => path.resolve(repoRoot, buildGateReviewsDir(specIds(gate)));
+const specLedger = (repoRoot, gate) => path.resolve(repoRoot, buildLogPath({ ...specIds(gate), tmpRoot: "tmp" }));
+const retainedLedger = (repoRoot, gate, n) => specLedger(repoRoot, gate).replace(/\.json$/, `.round-${n}.json`);
+const bodyShaOf = (result) => result.artifact.requiredReads.find((r) => r.kind === "pr-body").sha256;
+const roundFiles = async (repoRoot) => (await readdir(path.join(repoRoot, "tmp"), { recursive: true })).filter((n) => /checkpoint-|gate-findings|reviews/.test(n)).sort();
+
+// The sentinels, dispatch records and artifacts of one finished fan-out. Sentinel mtimes sit in the past: an artifact must be newer.
+async function seedSpecRound(repoRoot, gate) {
+  const plan = buildGateEmitPlanPath({ ...specIds(gate), tmpRoot: path.join(repoRoot, "tmp") });
+  await mkdir(path.dirname(plan), { recursive: true });
+  const [processScope] = specUnitScopes(gate);
+  await writeFile(plan, JSON.stringify({ units: [{ scope: processScope, angles: ["scope", "pr-description", "gate-evidence"] }] }), "utf8");
+  await seedSpecFiles(repoRoot, gate, specUnitScopes(gate));
+}
+async function seedSpecFiles(repoRoot, gate, scopes) {
+  const past = new Date(Date.now() - 10_000);
+  for (const scope of scopes) {
+    await writeFile(specSentinel(repoRoot, scope), "{}\n", "utf8");
+    await utimes(specSentinel(repoRoot, scope), past, past);
+    await writeFile(path.join(repoRoot, "tmp", `checkpoint-dispatch-prompt-${scope}-${BODY_RERUN_SHA}.json`), "{}\n", "utf8");
+  }
+  await mkdir(specReviews(repoRoot, gate), { recursive: true });
+  for (const angle of BODY_RERUN_ANGLES) {
+    await writeFile(path.join(specReviews(repoRoot, gate), `${angle}.json`), JSON.stringify({ angle, verdict: "clean", headSha: BODY_RERUN_SHA, findings: [] }), "utf8");
+  }
+}
+
+async function postSpecRound(repoRoot, gate, context, { findings = [PR_BODY_ITEM], ...overrides } = {}) {
+  const ledger = specLedger(repoRoot, gate);
+  await mkdir(path.dirname(ledger), { recursive: true });
+  // loggedAt is later than the seeded sentinels, as in a real posted round.
+  await writeFile(ledger, JSON.stringify({ ...specIds(gate), verdict: "findings_present", loggedAt: new Date().toISOString(),prBodySha256: bodyShaOf(context), findings, ...overrides }), "utf8");
+}
+
+async function withSpecRoot(gate, run) {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-spec-retire-"));
+  const rebuild = (body) => runMain(specInput(body, gate), { repoRoot });
+  try {
+    await run({ repoRoot, rebuild, first: await rebuild("Original") });
+  } finally {
+    await chmod(path.join(repoRoot, "tmp"), 0o700).catch(() => {});
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+}
+
+const assertAllPending = (result) => assert.deepEqual(result.artifact.fanout.pendingGroups.map((g) => g.name).sort(), ["holistic", "process", "renderer-security"]);
+
+for (const gate of ["pre_approval_gate", "draft_gate"]) {
+  test(`issue 4716: a posted round of PR-body act items retires after a body edit when the PR body is the spec (${gate})`, async () => {
+    await withSpecRoot(gate, async ({ repoRoot, rebuild, first }) => {
+      await seedSpecRound(repoRoot, gate);
+      await postSpecRound(repoRoot, gate, first);
+      const second = await rebuild("Edited");
+      assert.equal(second.prefixHash, first.prefixHash);
+      assert.equal(second.retiredRound.sentinels.length, 3);
+      assertAllPending(second);
+      assert.deepEqual(await readdir(specReviews(repoRoot, gate)).catch(() => []), []);
+      assert.ok(!existsSync(specLedger(repoRoot, gate)));
+      assert.ok(existsSync(retainedLedger(repoRoot, gate, 1)));
+    });
+  });
+}
+
+test("issue 4716: three PR-body fixes at one head", async () => {
+  const gate = "pre_approval_gate";
+  await withSpecRoot(gate, async ({ repoRoot, rebuild, first }) => {
+    const emit = () => {
+      const ciFile = path.join(repoRoot, "ci.json");
+      writeFileSync(ciFile, JSON.stringify({ ok: true, status: "success", settled: true, ciStatus: "success", headSha: BODY_RERUN_SHA }));
+      const child = spawnSync("node", [path.resolve("scripts/github/emit-fanout-dispatch.mts"), "--repo", "owner/repo", "--pr", "90", "--gate", gate, "--head-sha", BODY_RERUN_SHA, "--pending", "--ci-file", ciFile], { cwd: repoRoot, encoding: "utf8" });
+      assert.equal(child.status, 0, child.stderr);
+      assert.equal(JSON.parse(child.stdout).units.length, 3);
+    };
+    let context = first;
+    const capRounds = [];
+    emit();
+    for (const round of [1, 2, 3]) {
+      await seedSpecFiles(repoRoot, gate, specUnitScopes(gate));
+      await postSpecRound(repoRoot, gate, context, { findings:[{ ...PR_BODY_ITEM, summary: `body fix ${round}` }] });
+      const body = `Fixed ${round}`;
+      assert.equal(await resolveBodyOnlyRetire({ repo: "owner/repo", pr: 90, currentHeadSha: BODY_RERUN_SHA, prData: { body, isDraft: false } }, { repoRoot }), true);
+      context = await rebuild(body);
+      emit();
+      assert.ok(existsSync(retainedLedger(repoRoot, gate, round)));
+      capRounds.push(await countCapRounds(specIds(gate), { repoRoot }));
+    }
+    assert.equal(new Set(capRounds).size, 1, capRounds.join(","));
+    assert.equal((await listPriorActItems({ ...specIds(gate), headSha: "cd".repeat(20) }, { repoRoot })).length, 3);
+  });
+});
+
+test("issue 4716: a reviewer in flight keeps the round", async () => {
+  const gate = "pre_approval_gate";
+  await withSpecRoot(gate, async ({ repoRoot, rebuild, first }) => {
+    const refusesAndKeeps = async (body) => {
+      const before = await roundFiles(repoRoot);
+      await assert.rejects(rebuild(body), (err) => /^wait for the running reviewers/.test(err.recovery));
+      assert.deepEqual(await roundFiles(repoRoot), before);
+    };
+    const artifact = path.join(specReviews(repoRoot, gate), "pr-description.json");
+    await seedSpecRound(repoRoot, gate);
+    await postSpecRound(repoRoot, gate, first);
+    await rm(artifact);
+    await refusesAndKeeps("Edited");
+    await writeFile(artifact, JSON.stringify({ angle: "pr-description", verdict: "clean", headSha: BODY_RERUN_SHA, findings: [] }), "utf8");
+    await rebuild("Edited");
+    await seedSpecFiles(repoRoot, gate, specUnitScopes(gate));
+    await rm(artifact);
+    await refusesAndKeeps("Edited again");
+  });
+});
+
+test("issue 4716: every other posted round keeps the refusal", async () => {
+  const gate = "pre_approval_gate";
+  const cases = {
+    "code act item beside a PR-body item": { findings: [PR_BODY_ITEM, CODE_ITEM] },
+    pendingHumanDecision: { findings: [{ angle: "scope", severity: "low", summary: "decide", judgeDisposition: "act", pendingHumanDecision: true }] },
+    clean: { verdict: "clean", findings: [] },
+    "blocked without a finding": { verdict: "blocked", findings: [] },
+  };
+  for (const [label, log] of Object.entries(cases)) {
+    await withSpecRoot(gate, async ({ repoRoot, rebuild, first }) => {
+      await seedSpecRound(repoRoot, gate);
+      await postSpecRound(repoRoot, gate, first, log);
+      const before = await roundFiles(repoRoot);
+      await assert.rejects(rebuild("Edited"), (err) => /^operator: .*retire-gate-round\.mjs/.test(err.recovery), label);
+      assert.deepEqual(await roundFiles(repoRoot), before, label);
+    });
+  }
+});
+
+// Round 1 posts and retires, then a finished round 2 that never posted runs under `body`. The round-1 log is older than the round-2 sentinels.
+async function seedUnpostedSecondRound({ repoRoot, rebuild, first }, retire, body = "Edited", { ageLog = true } = {}) {
+  const gate = "pre_approval_gate";
+  await seedSpecRound(repoRoot, gate);
+  await postSpecRound(repoRoot, gate, first);
+  await retire();
+  const older = new Date(Date.now() - 20_000).toISOString();
+  for (const file of ageLog ? [specLedger(repoRoot, gate), retainedLedger(repoRoot, gate, 1)] : []) {
+    if (existsSync(file)) await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, "utf8")), loggedAt: older }), "utf8");
+  }
+  await rebuild(body);
+  await seedSpecFiles(repoRoot, gate, specUnitScopes(gate));
+}
+
+test("issue 4716: only the log of the same round retires it", async () => {
+  const gate = "pre_approval_gate";
+  const retireByHand = ({ repoRoot }) => retireGateRound({ gate, headSha: BODY_RERUN_SHA, tmpRoot: path.join(repoRoot, "tmp"), repo: "owner/repo", pr: 90, reason: "operator", findingsDir: specReviews(repoRoot, gate) });
+  const cases = {
+    "no findings log": async ({ repoRoot }) => seedSpecRound(repoRoot, gate),
+    "truncated log": async ({ repoRoot, first }) => {
+      await seedSpecRound(repoRoot, gate);
+      await postSpecRound(repoRoot, gate, first);
+      await writeFile(specLedger(repoRoot, gate), "{\"verdict\":", "utf8");
+    },
+    "log without prBodySha256": async ({ repoRoot, first }) => {
+      await seedSpecRound(repoRoot, gate);
+      await postSpecRound(repoRoot, gate, first, { prBodySha256: undefined });
+    },
+    // The log keeps its loggedAt, later than the round-2 sentinels, so only the digest comparison can refuse.
+    "round 2 without a log after round 1 retired": async (round) => seedUnpostedSecondRound(round, () => round.rebuild("Edited"), "Edited", { ageLog: false }),
+    "round 2 after a hand retirement left the log of round 1": async (round) => {
+      await seedUnpostedSecondRound(round, () => retireByHand(round));
+      assert.ok(existsSync(specLedger(round.repoRoot, gate)));
+    },
+    "round 2 under the digest of round 1, retired by hand without a body edit": async (round) => seedUnpostedSecondRound(round, () => retireByHand(round), "Original"),
+    // A retention copy gets a fresh file time but keeps loggedAt.
+    "only a retained copy of the round-1 log, with a fresh file time": async (round) => {
+      await seedUnpostedSecondRound(round, () => retireByHand(round), "Original");
+      const retained = retainedLedger(round.repoRoot, gate, 1);
+      await rename(specLedger(round.repoRoot, gate), retained);
+      await utimes(retained, new Date(), new Date());
+    },
+    "round 2 under a reverted body":async (round) => seedUnpostedSecondRound(round, () => round.rebuild("Edited"), "Original"),
+  };
+  for (const [label, arrange] of Object.entries(cases)) {
+    await withSpecRoot(gate, async (round) => {
+      await arrange(round);
+      const before = await roundFiles(round.repoRoot);
+      await assert.rejects(round.rebuild("Edited again"), (err) => /operator: .*retire-gate-round\.mjs/.test(err.recovery), label);
+      assert.deepEqual(await roundFiles(round.repoRoot), before, label);
+    });
+  }
+});
+
+test("issue 4716: without a previous context the findings log or the .pr-body-baseline file supplies the reviewed body digest", async () => {
+  const gate = "pre_approval_gate";
+  // The pr-body reads go too: they rank above the log and the baseline file.
+  const dropContext = async (repoRoot, headSha = BODY_RERUN_SHA) => {
+    const context = path.join(repoRoot, buildGateContextPath({ ...specIds(gate), headSha }));
+    await rm(context);
+    const reads = (await readdir(path.dirname(context))).filter((name) => name.startsWith(`${gate}-${headSha}.pr-body-`) && /\.pr-body-[0-9a-f]{12}\.md$/.test(name));
+    for (const name of reads) await rm(path.join(path.dirname(context), name));
+  };
+  await withSpecRoot(gate, async ({ repoRoot, rebuild, first }) => {
+    await seedSpecRound(repoRoot, gate);
+    await postSpecRound(repoRoot, gate, first);
+    await dropContext(repoRoot);
+    const second = await rebuild("Edited");
+    assert.equal(second.retiredRound.sentinels.length, 3);
+    assertAllPending(second);
+    assert.deepEqual(await readdir(specReviews(repoRoot, gate)).catch(() => []), []);
+  });
+  await withSpecRoot(gate, async ({ repoRoot, rebuild, first }) => {
+    await seedSpecRound(repoRoot, gate);
+    await postSpecRound(repoRoot, gate, first, { findings: [CODE_ITEM] });
+    await dropContext(repoRoot);
+    const before = await roundFiles(repoRoot);
+    await assert.rejects(rebuild("Edited"), (err) => /^operator: .*retire-gate-round\.mjs/.test(err.recovery));
+    assert.deepEqual(await roundFiles(repoRoot), before);
+  });
+  await withSpecRoot(gate, async ({ repoRoot, first }) => {
+    const headSha = BODY_RERUN_SHA.slice(0, 12);
+    const rebuild = (body) => runMain({ ...specInput(body, gate), headSha }, { repoRoot });
+    await rebuild("Original");
+    await seedSpecRound(repoRoot, gate);
+    await postSpecRound(repoRoot, gate, first);
+    await dropContext(repoRoot, headSha);
+    const before = await roundFiles(repoRoot);
+    await assert.rejects(rebuild("Edited"), (err) => /^stop: /.test(err.recovery));
+    assert.deepEqual(await roundFiles(repoRoot), before);
+  });
+  // Round 2 never posted and the only log is the older one of round 1, so its digest alone must not retire round 2.
+  await withSpecRoot(gate, async (round) => {
+    await seedUnpostedSecondRound(round, () => round.rebuild("Edited"));
+    await dropContext(round.repoRoot);
+    const before = await roundFiles(round.repoRoot);
+    await assert.rejects(round.rebuild("Edited again"), (err) => /^wait for the running reviewers.*operator: .*retire-gate-round\.mjs/.test(err.recovery));
+    assert.deepEqual(await roundFiles(round.repoRoot), before);
+  });
+  // No log supplies a digest either, so the sticky baseline file does.
+  const unknownDigest = {
+    "blocked log": [/^operator: /, async ({ repoRoot, first }) => postSpecRound(repoRoot, gate, first, { verdict: "blocked" })],
+    "truncated log": [/^operator: /, async ({ repoRoot, first }) => {
+      await postSpecRound(repoRoot, gate, first);
+      await writeFile(specLedger(repoRoot, gate), "{\"verdict\":", "utf8");
+    }],
+    "log without prBodySha256": [/^operator: /, async ({ repoRoot, first }) => postSpecRound(repoRoot, gate, first, { prBodySha256: undefined })],
+    "finished run without a log": [/^wait for the running reviewers.*operator: /, async () => {}],
+  };
+  for (const [label, [recovery, post]] of Object.entries(unknownDigest)) {
+    await withSpecRoot(gate, async (round) => {
+      await seedSpecRound(round.repoRoot, gate);
+      await post(round);
+      await dropContext(round.repoRoot);
+      const before = await roundFiles(round.repoRoot);
+      await assert.rejects(round.rebuild("Edited"), (err) => recovery.test(err.recovery), label);
+      assert.deepEqual(await roundFiles(round.repoRoot), before, label);
+    });
+  }
+  await withSpecRoot(gate, async ({ repoRoot, rebuild }) => {
+    await seedSpecRound(repoRoot, gate);
+    await dropContext(repoRoot);
+    await rebuild("Original");
+  });
+});
+
+test("issue 4716: without a previous context a return to the first body keeps the refusal", async () => {
+  const gate = "pre_approval_gate";
+  // Run 1 reads "Original" and retires. Run 2 reads "Edited" and finishes. The context file is then lost.
+  const arrange = async ({ repoRoot, rebuild, first }, postSecond) => {
+    await seedSpecRound(repoRoot, gate);
+    await postSpecRound(repoRoot, gate, first);
+    const second = await rebuild("Edited");
+    await seedSpecFiles(repoRoot, gate, specUnitScopes(gate));
+    await postSecond(second);
+    for (const [result, ageMs] of [[first, 60_000], [second, 30_000]]) {
+      const time = new Date(Date.now() - ageMs);
+      await utimes(path.resolve(repoRoot, result.artifact.requiredReads.find((r) => r.kind === "pr-body").path), time, time);
+    }
+    await rm(path.join(repoRoot, buildGateContextPath(specIds(gate))));
+  };
+  const cases = {
+    "no log of run 2": () => async () => {},
+    "blocked log of run 2": (repoRoot) => async (second) => postSpecRound(repoRoot, gate, second, { verdict: "blocked" }),
+  };
+  for (const [label, postSecond] of Object.entries(cases)) {
+    await withSpecRoot(gate, async (round) => {
+      await arrange(round, postSecond(round.repoRoot));
+      const before = await roundFiles(round.repoRoot);
+      await assert.rejects(round.rebuild("Original"), (err) => /operator: .*retire-gate-round\.mjs/.test(err.recovery), label);
+      assert.deepEqual(await roundFiles(round.repoRoot), before, label);
+    });
+    await withSpecRoot(gate, async (round) => {
+      await arrange(round, postSecond(round.repoRoot));
+      await round.rebuild("Edited");
+    });
+  }
+});
+
+test("issue 4716: a build with an earlier body refreshes its pr-body read, so it survives a lost context", async () => {
+  const gate = "pre_approval_gate";
+  await withSpecRoot(gate, async ({ repoRoot, rebuild, first }) => {
+    const readPath = (result) => path.resolve(repoRoot, result.artifact.requiredReads.find((r) => r.kind === "pr-body").path);
+    await seedSpecRound(repoRoot, gate);
+    await postSpecRound(repoRoot, gate, first);
+    const second = await rebuild("Edited");
+    assert.equal(second.retiredRound.sentinels.length, 3);
+    for (const [result, ageMs] of [[first, 60_000], [second, 30_000]]) {
+      const time = new Date(Date.now() - ageMs);
+      await utimes(readPath(result), time, time);
+    }
+    const third = await rebuild("Original");
+    assert.equal(readPath(third), readPath(first));
+    assert.ok((await stat(readPath(third))).mtimeMs > (await stat(readPath(second))).mtimeMs);
+    await seedSpecFiles(repoRoot, gate, specUnitScopes(gate));
+    await rm(path.join(repoRoot, buildGateContextPath(specIds(gate))));
+    // A stale file time on the body 1 read would name body 2 as reviewed and refuse this rebuild.
+    await rebuild("Original");
+  });
+});
+
+test("issue 4716: the refusals name a working exit",{ skip: SKIP_UNDER_ROOT }, async () => {
+  const gate = "pre_approval_gate";
+  await withSpecRoot(gate, async ({ repoRoot, rebuild }) => {
+    await seedSpecRound(repoRoot, gate);
+    const refusal = await rebuild("Edited").catch((err) => err);
+    assert.match(refusal.recovery, /^wait for the running reviewers/);
+    const command = refusal.recovery.match(/operator: run `dev-loops-run (scripts\/github\/retire-gate-round\.mjs[^`]*)`/)[1];
+    // The launcher resolves the command name to the `.mts` source; this direct run does the same.
+    execFileSync("sh", ["-c", `node ${path.resolve(".")}/${command.replace("retire-gate-round.mjs", "retire-gate-round.mts")}`], { cwd: repoRoot, stdio: "pipe" });
+    assertAllPending(await rebuild("Edited"));
+  });
+  await withSpecRoot(gate, async ({ repoRoot, rebuild, first }) => {
+    await seedSpecRound(repoRoot, gate);
+    await postSpecRound(repoRoot, gate, first);
+    await chmod(path.join(repoRoot, "tmp"), 0o300);
+    await assert.rejects(rebuild("Edited"), (err) => /^make tmp\/ listable again .*rerun this write-gate-context command$/.test(err.recovery));
+    await chmod(path.join(repoRoot, "tmp"), 0o700);
+    assertAllPending(await rebuild("Edited"));
+  });
+});
+
+test("issue 4716: a halfway retirement finishes", async () => {
+  const gate = "pre_approval_gate";
+  const movedSentinels = { "no sentinel moved": 0, "1 sentinel moved": 1, "all sentinels moved": 3 };
+  for (const [label, count] of Object.entries(movedSentinels)) {
+    await withSpecRoot(gate, async ({ repoRoot, rebuild, first }) => {
+      await seedSpecRound(repoRoot, gate);
+      await postSpecRound(repoRoot, gate, first);
+      await rename(specLedger(repoRoot, gate), retainedLedger(repoRoot, gate, 1));
+      for (const scope of specUnitScopes(gate).slice(0, count)) {
+        await rm(specSentinel(repoRoot, scope));
+        await rm(path.join(repoRoot, "tmp", `checkpoint-dispatch-prompt-${scope}-${BODY_RERUN_SHA}.json`));
+      }
+      assertAllPending(await rebuild("Edited"));
+      assert.deepEqual(await readdir(specReviews(repoRoot, gate)).catch(() => []), [], label);
+    });
   }
 });
 
@@ -10370,6 +10732,88 @@ async function conflictedBaseMergeRepo({ mainLines = 1 } = {}) {
   };
   return { ...fixture, mergeConflicted, fix };
 }
+
+const OPEN_ITEM = { angle: "correctness", severity: "low", summary: "guard missing", files: ["src/changed.mjs"], line: 2, judgeDisposition: "act", judgeTitle: "Guard is missing" };
+const OPEN_NIT = { ...OPEN_ITEM, severity: "nit", summary: "name is unclear", failOpen: true };
+
+async function writeRoundLedger(repoRoot, { gate, headSha, findings, loggedAt = "2026-11-01T00:00:00.000Z" }) {
+  const dir = path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-77");
+  await mkdir(dir, { recursive: true });
+  await writeFile(path.join(dir, `${gate}-${headSha}.json`), JSON.stringify({ repo: "owner/repo", pr: 77, gate, headSha, verdict: "findings_present", loggedAt, findings }), "utf8");
+}
+
+// Builds the context of `headSha` and returns its `scope.openBeforeMerge`.
+async function openBeforeMergeAt(repoRoot, headSha, gate, { extra = [], posted = null, resolvedGateThreads = [] } = {}) {
+  git(repoRoot, ["checkout", "-q", "--detach", headSha]);
+  const clean = { visible: true, verdict: "clean", headSha: "0ld1234" };
+  const gateEvidence = gate === "draft_gate" ? { draftGate: posted ?? { visible: false } } : { draftGate: clean, preApprovalGate: posted ?? { visible: false } };
+  const loadCoordination = async () => ({ prData: { isDraft: gate === "draft_gate" }, gateEvidence, resolvedGateThreads });
+  const built = await runPreApprovalContext(repoRoot, 77, headSha, "origin/main", gate, extra, { loadCoordination });
+  assert.notEqual(built.exitCode, 1, built.out);
+  return (await readGateContext({ repo: "owner/repo", pr: 77, gate, headSha }, { repoRoot })).scope.openBeforeMerge;
+}
+
+for (const gate of ["draft_gate", "pre_approval_gate"]) test(`a ${gate} context after a conflicted base merge lists the open act items of the latest closed round`, async () => {
+  const { repoRoot, headSha, mergeConflicted } = await conflictedBaseMergeRepo();
+  try {
+    const merged = await mergeConflicted(headSha);
+    await writeRoundLedger(repoRoot, { gate, headSha, findings: [OPEN_ITEM, OPEN_NIT, { ...OPEN_ITEM, summary: "rejected one", judgeDisposition: "reject" }] });
+    const open = await openBeforeMergeAt(repoRoot, merged, gate);
+    assert.equal(open.fromHead, headSha);
+    assert.deepEqual(open.items.map((i) => [i.summary, i.file, i.failOpen]), [["guard missing", "src/changed.mjs", false], ["name is unclear", "src/changed.mjs", true]]);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("an item closed by a PR commit, a posted clean verdict, an operator defer or reject, or a coordinator decline does not come back", async () => {
+  const { repoRoot, headSha, mergeConflicted, fix } = await conflictedBaseMergeRepo();
+  try {
+    const gate = "draft_gate";
+    const merged = await mergeConflicted(headSha);
+    const fixedThenMerged = await mergeConflicted(await fix(headSha));
+    await writeRoundLedger(repoRoot, { gate, headSha, findings: [OPEN_ITEM, OPEN_NIT] });
+    const summaries = async (head, opts) => (await openBeforeMergeAt(repoRoot, head, gate, opts))?.items.map((i) => i.summary) ?? [];
+    assert.deepEqual(await summaries(fixedThenMerged), [], "a PR commit after the round");
+    assert.deepEqual(await summaries(merged, { posted: { visible: true, verdict: "clean", headSha } }), [], "a posted clean verdict at the earlier head");
+    const fingerprint = fingerprintFinding(OPEN_ITEM);
+    for (const decision of ["defer", "reject: not a defect"]) {
+      const focus = path.join(repoRoot, "tmp", "focus.json");
+      await writeFile(focus, JSON.stringify({ items: [{ fingerprint, decision }] }), "utf8");
+      assert.deepEqual(await summaries(merged, { extra: ["--operator-focus-file", focus] }), ["name is unclear"], decision);
+    }
+    const resolvedGateThreads = [{ fps: [fingerprint], repliedAt: [Date.parse("2026-11-02T00:00:00.000Z")] }];
+    assert.deepEqual(await summaries(merged, { resolvedGateThreads }), ["name is unclear"], "a coordinator decline after the ledger");
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("a same-head rebuild lists the same items, and a second base merge lists only those still open at the newest earlier round", async () => {
+  const { repoRoot, headSha, mergeConflicted } = await conflictedBaseMergeRepo();
+  try {
+    const gate = "draft_gate";
+    const merged = await mergeConflicted(headSha);
+    await writeRoundLedger(repoRoot, { gate, headSha, findings: [OPEN_ITEM, OPEN_NIT] });
+    const first = await openBeforeMergeAt(repoRoot, merged, gate);
+    await writeRoundLedger(repoRoot, { gate, headSha: merged, loggedAt: "2026-11-03T00:00:00.000Z", findings: [OPEN_ITEM, { ...OPEN_NIT, judgeDisposition: "reject" }, { ...OPEN_ITEM, angle: "copilot-body", summary: "body item" }] });
+    assert.deepEqual(await openBeforeMergeAt(repoRoot, merged, gate), first);
+
+    git(repoRoot, ["checkout", "-q", "mainline"]);
+    await writeFile(path.join(repoRoot, "src/other.mjs"), "export const other = 1;\n", "utf8");
+    git(repoRoot, ["add", "src/other.mjs"]);
+    git(repoRoot, ["commit", "-q", "-m", "main advances again"]);
+    const mainSha = git(repoRoot, ["rev-parse", "HEAD"]).trim();
+    git(repoRoot, ["update-ref", "refs/remotes/origin/main", mainSha]);
+    git(repoRoot, ["checkout", "-q", "--detach", merged]);
+    git(repoRoot, ["merge", "--no-ff", "-q", "-m", "merge main again", mainSha]);
+    const again = await openBeforeMergeAt(repoRoot, git(repoRoot, ["rev-parse", "HEAD"]).trim(), gate);
+    assert.equal(again.fromHead, merged);
+    assert.deepEqual(again.items.map((i) => i.summary), ["guard missing"]);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
 
 test("a conflicted merge-only head after the cap round does not count as a round, while a fix commit before it does (#3630 AC1)", async () => {
   const { repoRoot, headSha, mergeConflicted, fix } = await conflictedBaseMergeRepo();

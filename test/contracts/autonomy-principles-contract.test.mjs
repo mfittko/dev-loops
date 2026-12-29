@@ -4,7 +4,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { collectContractMarkdownFiles, extractRuleDefinitions, findEmbeddedRuleBodies } from "../../scripts/docs/validate-rule-ownership.mjs";
+import { collectContractMarkdownFiles, extractRuleDefinitions, findEmbeddedRuleBodies } from "../../scripts/lib/rule-text.mts";
 
 const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), "utf8");
 const OWNERS = {
@@ -47,8 +47,8 @@ test("the low/nit refusal and coercion code is pinned to the rule text", async (
   const text = ruleText("GATE-EXEC-LOW-ROUND-FLOOR");
   assert.match(text, /`low_floor`/);
   const code = "low_floor";
-  assert.match(read("scripts/loop/_fixer-round-authority.mjs"), new RegExp(`"${code}", \`${code} \\(GATE-EXEC-LOW-ROUND-FLOOR\\)`));
-  assert.match(read("packages/core/src/loop/gate-fanin.mjs"), new RegExp(`"${code} \\(a low or nit finding closes without a fix after round 1\\)"`));
+  assert.match(read("scripts/loop/_fixer-round-authority.mts"), new RegExp(`"${code}", \`${code} \\(GATE-EXEC-LOW-ROUND-FLOOR\\)`));
+  assert.match(read("packages/core/src/loop/gate-fanin.mts"), new RegExp(`"${code} \\(a low or nit finding closes without a fix after round 1\\)"`));
 });
 
 // A paraphrased restatement of a rule outcome is a second definition even when no verbatim body is pasted (AC10).

@@ -14,9 +14,9 @@ import {
 } from "@dev-loops/core/loop/ui-review-report";
 import { buildDraftReviewPayload } from "@dev-loops/core/loop/reviewer-loop-state";
 import { containsBareCopilotSummon } from "@dev-loops/core/github/copilot-helpers";
-import { parseUiReviewReportCliArgs, loadScreenshot, loadStateScreenshots, publishGist, runCli } from "../../scripts/loop/ui-review-report.mjs";
+import { parseUiReviewReportCliArgs, loadScreenshot, loadStateScreenshots, publishGist, runCli } from "../../scripts/loop/ui-review-report.mts";
 import { makeGhMock } from "../_helpers.mjs";
-import { driveIncompleteReason } from "../../scripts/loop/ui-review-diagnose.mjs";
+import { driveIncompleteReason } from "../../scripts/loop/ui-review-diagnose.mts";
 
 const HEAD_SHA = "a".repeat(40);
 

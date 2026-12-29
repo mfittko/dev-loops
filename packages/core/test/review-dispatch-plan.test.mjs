@@ -14,8 +14,8 @@ import {
   classifyDiffFileExclusion,
   filterDiffForInline,
   splitDiffIntoParts,
-} from "../src/loop/review-dispatch-plan.mjs";
-import { matchesGlob } from "../src/analysis/diff-analyzer.mjs";
+} from "../src/loop/review-dispatch-plan.mts";
+import { matchesGlob } from "../src/analysis/diff-analyzer.mts";
 
 describe("buildReviewDispatchPlan — AC-2: deterministic request-plan artifact", () => {
   const fp = "sha256:" + "a".repeat(64);
@@ -413,7 +413,7 @@ describe("matchesGlob / classifyDiffFileExclusion — diff-inline exclude patter
   });
 
   test("classifyDiffFileExclusion: a review-relevant source file is never classified", () => {
-    assert.equal(classifyDiffFileExclusion("packages/core/src/loop/review-dispatch-plan.mjs"), null);
+    assert.equal(classifyDiffFileExclusion("packages/core/src/loop/review-dispatch-plan.mts"), null);
   });
 
   test("classifyDiffFileExclusion: hand-written .claude/ and lib/ source is not excluded by default", () => {

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, test } from "bun:test";
 
-const SCRIPT = path.resolve(import.meta.dirname, "..", "..", "scripts", "release", "assert-gh-wire-release.mjs");
+const SCRIPT = path.resolve(import.meta.dirname, "..", "..", "scripts", "release", "assert-gh-wire-release.mts");
 const tmp = mkdtempSync(path.join(tmpdir(), "gh-wire-release-"));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 

@@ -7,29 +7,29 @@
 // the request tool would re-request.
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, it, test } from "bun:test";
-import { makeGhMock as makeGhMockRaw, runIdFreeEnv, trustGhEntries } from "../_helpers.mjs";
+import { makeGhMock as makeGhMockRaw, runIdFreeEnv, trustGhEntries, useGhBridge } from "../_helpers.mjs";
 
 // Gate-formatted fixture comments need a maintainer identity (ADR 0248).
 const makeGhMock = (entries, options) => makeGhMockRaw(trustGhEntries(entries), options);
-import { performCopilotReviewRequest } from "../../scripts/github/request-copilot-review.mjs";
-import { resolveDraftGateAdjustedRoundCount } from "../../scripts/github/_gate-finding-surface.mjs";
+import { performCopilotReviewRequest } from "../../scripts/github/request-copilot-review.mts";
+import { resolveDraftGateAdjustedRoundCount } from "../../scripts/github/_gate-finding-surface.mts";
 import { mergePr } from "../../scripts/github/merge-pr.mjs";
-import { detectPrGateCoordinationState, loadPrGateCoordinationContext } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
-import { runHandoff } from "../../scripts/loop/copilot-pr-handoff.mjs";
-import { autoDetectSnapshot } from "../../scripts/loop/detect-copilot-loop-state.mjs";
-import { buildCoordinationEvaluatorInput } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
+import { detectPrGateCoordinationState, loadPrGateCoordinationContext } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
+import { runHandoff } from "../../scripts/loop/copilot-pr-handoff.mts";
+import { autoDetectSnapshot } from "../../scripts/loop/detect-copilot-loop-state.mts";
+import { buildCoordinationEvaluatorInput } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import {
   isTrustedDispositionAuthor,
   parseCopilotBodyDispositionMarker,
   resolveCopilotBodyDisposition,
   resolveLatestCopilotReview,
-} from "../../scripts/github/_copilot-body-disposition.mjs";
-import { fetchDeltaChangedFiles, hasCurrentHeadCopilotReview, isBelowCopilotRoundCap, resolveCarriedConvergence, resolvePostConvergenceReviewSuppressed } from "../../scripts/loop/_copilot-convergence-carry.mjs";
-import { writeSuppressionMarker } from "../../scripts/loop/_post-convergence-review-suppression.mjs";
+} from "../../scripts/github/_copilot-body-disposition.mts";
+import { fetchDeltaChangedFiles, hasCurrentHeadCopilotReview, isBelowCopilotRoundCap, resolveCarriedConvergence, resolvePostConvergenceReviewSuppressed } from "../../scripts/loop/_copilot-convergence-carry.mts";
+import { writeSuppressionMarker } from "../../scripts/loop/_post-convergence-review-suppression.mts";
 import { summarizeCopilotReviews } from "@dev-loops/core/github/copilot-helpers";
 import { interpretLoopState } from "@dev-loops/core/loop/copilot-loop-state";
 import { evaluatePrGateCoordination, PR_CHECKPOINT_ACTION } from "@dev-loops/core/loop/pr-gate-coordination";
@@ -152,7 +152,7 @@ function strictRunChild(entries) {
     if (result.code === 97) unmatched.push(args[1].join(" "));
     return result;
   };
-  return { runChild, calls: mock.calls, unmatched };
+  return { runChild: useGhBridge(runChild), calls: mock.calls, unmatched };
 }
 
 function requestEntries({ reviews, shared, gateComments }) {
@@ -841,6 +841,7 @@ async function runMerge(fixture, { threads = [], delta = DOCS_DELTA, prOwn = del
     if (joined.includes(`compare/${PRIOR}...${HEAD}`)) return ok(delta);
     return { code: 97, stdout: "", stderr: `unexpected gh call: ${joined}` };
   };
+  useGhBridge(runChild);
   try {
     return await mergePr({ repo: REPO, pr: PR, humanApprovedBy: "maintainer", method: "squash", stableRelease: false, standingAuthorization: true }, {
       env: {},

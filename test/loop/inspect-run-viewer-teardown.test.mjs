@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "bun:test";
 
-import { installServerTeardown } from "../../scripts/loop/inspect-run-viewer.mjs";
+import { installServerTeardown } from "../../scripts/loop/inspect-run-viewer.mts";
 
 function makeServerStub() {
   let closeCount = 0;

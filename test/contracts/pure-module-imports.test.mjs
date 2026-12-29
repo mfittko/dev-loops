@@ -15,16 +15,16 @@ const PURE = {
     "@dev-loops/core/github/copilot-helpers",
     "@dev-loops/core/github/operator-owned-lines",
     "@dev-loops/core/loop/gate-fanin",
-    "../lib/head-sha.mjs",
-    "./_gate-finding-text.mjs",
+    "../lib/head-sha.mts",
+    "./_gate-finding-text.mts",
   ],
-  "scripts/github/_gate-finding-text.mjs": [
+  "scripts/github/_gate-finding-text.mts": [
     "node:crypto",
     "@dev-loops/core/github/comment-id-guard",
     "@dev-loops/core/github/operator-owned-lines",
     "@dev-loops/core/loop/gate-fanin",
   ],
-  "scripts/lib/head-sha.mjs": [],
+  "scripts/lib/head-sha.mts": [],
   "packages/core/src/loop/finding.mts": [],
 };
 

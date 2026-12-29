@@ -3,8 +3,8 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { runCli } from "../../scripts/loop/detect-refinement-grill-state.mjs";
-import { evaluateJqFilter } from "../../scripts/lib/jq-output.mjs";
+import { runCli } from "../../scripts/loop/detect-refinement-grill-state.mts";
+import { evaluateJqFilter } from "../../scripts/lib/jq-filter.mts";
 
 // Minimal writable that accumulates written strings, matching how the detector
 // writes JSON to `stdout` / errors to `stderr` via emitResult.

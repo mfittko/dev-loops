@@ -16,9 +16,9 @@ import {
   DEV_LOOP_CHECK_IDS,
   SETUP_GUIDANCE,
   findRecorderSettingsProblems,
-} from "../lib/dev-loops-core.mjs";
-import { resolveScriptPath, SUBCOMMAND_DESCRIPTIONS, SUBCOMMAND_ROUTES } from "../scripts/lib/command-routes.mjs";
-import { compareSemver, fetchLatestPublishedVersion } from "../scripts/lib/semver.mjs";
+} from "../lib/dev-loops-core.mts";
+import { resolveScriptPath, SUBCOMMAND_DESCRIPTIONS, SUBCOMMAND_ROUTES } from "../scripts/lib/command-routes.mts";
+import { compareSemver, fetchLatestPublishedVersion } from "../scripts/lib/semver.mts";
 
 // Zero-dep preflight: a Claude Code plugin marketplace checkout ships
 // `.claude/` (and this `cli/`) with no `node_modules` — no install hook runs.
@@ -235,7 +235,8 @@ function buildCliHelpLines() {
     "`/dev-loops hide` remains an extension-only Pi command.",
     "Run via `npx dev-loops@<version>` pinned to your plugin/extension version (a global",
     "`npm install -g dev-loops` can drift and is not the supported invocation path, except for",
-    "the Codex setup, which needs a global install at the plugin's version); see the README for",
+    "the Codex setup, which needs a global install at the plugin's version, and the Claude Code",
+    "pre-release channel, which runs the plugin from the global install); see the README for",
     "Pi-extension, Claude Code plugin and Codex setup.",
   ];
 }
@@ -265,7 +266,7 @@ function orderedCliSetupSteps(checks) {
   return [
     "1. Use `/dev-loop` (Claude Code) or `/skill:dev-loop` (Pi) to start or continue a dev loop — the single public entry.",
     "2. Run `dev-loops status` whenever you want a concise readiness snapshot.",
-    "3. Run via `npx dev-loops@<version>` pinned to your plugin/extension version (a global `npm install -g dev-loops` can drift and is not the supported invocation path, except for the Codex setup, which needs a global install at the plugin's version); see the README for Pi-extension, Claude Code plugin and Codex setup.",
+    "3. Run via `npx dev-loops@<version>` pinned to your plugin/extension version (a global `npm install -g dev-loops` can drift and is not the supported invocation path, except for the Codex setup, which needs a global install at the plugin's version, and the Claude Code pre-release channel, which runs the plugin from the global install); see the README for Pi-extension, Claude Code plugin and Codex setup.",
   ];
 }
 
@@ -504,7 +505,7 @@ async function delegateToCheckout({ argv, cwd, env, stdout, stderr, spawnMaxBuff
   }
   if (result.error) {
     // Lazy: the refusal module loads only on this error path and has no @dev-loops/core dependency.
-    const { checkoutDelegationRefusal } = await import("../scripts/lib/checkout-delegation-refusal.mjs");
+    const { checkoutDelegationRefusal } = await import("../scripts/lib/checkout-delegation-refusal.mts");
     writeLines(stderr, [checkoutDelegationRefusal({ installed, checkoutVersion: checkout.version, root: checkout.root, code: result.error.code ?? result.error.message, argv })]);
     return 1;
   }
@@ -573,7 +574,7 @@ export async function runCli({
       }
       const activeRuntime = runtime ?? createCliRuntime({ cwd });
       if (fromTop.action === "inspect" && !activeRuntime.uiLifecycle) {
-        const { createInspectRunViewerLifecycleManager } = await import("../scripts/loop/inspect-run-viewer/managed-instance.mjs");
+        const { createInspectRunViewerLifecycleManager } = await import("../scripts/loop/inspect-run-viewer/managed-instance.mts");
         activeRuntime.uiLifecycle = createInspectRunViewerLifecycleManager();
       }
       const result = await executeDevLoopsCommand({ input: argv, surface: "cli", runtime: activeRuntime, stdout });

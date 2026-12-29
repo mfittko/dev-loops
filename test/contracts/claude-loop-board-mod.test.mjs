@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { agentRowLabel, newToasts, register, renderBoard } from "../../.claude/hooks/loop-board.mjs";
-import { formatCliError } from "../../scripts/lib/format-cli-error.mjs";
+import { formatCliError } from "../../scripts/lib/format-cli-error.mts";
 
 const hooksDir = path.resolve(fileURLToPath(new URL("../../.claude/hooks/", import.meta.url)));
 const ROOT = "/work/my repo";

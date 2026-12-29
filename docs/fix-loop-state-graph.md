@@ -12,7 +12,7 @@ Open-thread descendant delivery keeps the authenticated candidate X and fixing c
 
 The C19 replays cover descendant delivery and known-findings intake with a satisfied draft boundary; they do not prove recovery admission with unresolved gate-authored threads. The `head_moved` and `no_commit` full-gate edges therefore remain `known_gap`. Completion re-entry is verified: `emit-fixer-work-order.mjs --completion-only` re-enters an incomplete full act-list, threads or `ci-failure` plan whose report is missing or predates the pull, at the plan head or at a descendant of it (`ahead` only), with delivery-only authority. An unpulled plan, a plan whose pinned required read drifted and a retired review round are superseded without a refusal; an unpulled completion order refuses `--completion-only` and names pulling it. The CI-failure source (`--ci-file`) lets `ci_red` reach `act_pending` ([ADR 0235](decisions/0235-ci-failure-source-and-delta-findings-intake.md)). Recovery admission with unresolved gate-authored threads has no replay proof and needs a separate operator decision ([issue 2787](https://github.com/mfittko/dev-loops/issues/2787#issuecomment-6513403927)).
 
-Implementation: `packages/core/src/loop/fix-loop-state.mjs` (`FIX_LOOP_STATE`, `FIX_LOOP_TRANSITIONS`, `normalizeFixLoopSnapshot`, `interpretFixLoopState`).
+Implementation: `packages/core/src/loop/fix-loop-state.mts` (`FIX_LOOP_STATE`, `FIX_LOOP_TRANSITIONS`, `normalizeFixLoopSnapshot`, `interpretFixLoopState`).
 
 ## State Definitions
 

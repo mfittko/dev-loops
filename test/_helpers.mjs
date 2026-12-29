@@ -7,21 +7,24 @@ import os from "node:os";
 import path from "node:path";
 import { ASYNC_CONTEXT_ENV_MARKERS, CLAUDE_HARNESS_MARKER, ensureLaneRunContext } from "@dev-loops/core/loop/run-context";
 import { buildGrantQuestion, writeApprovalRecord } from "@dev-loops/core/github/ask-merge-approval";
-import { resolveScriptPath } from "../scripts/lib/command-routes.mjs";
-import { writePrePrReviewRecord } from "../scripts/loop/_pre-pr-review-record.mjs";
-import { dispatchPromptLayoutRecordPath } from "../scripts/github/record-dispatch-prompt-layout.mjs";
-import { buildGateFaninLedgerPath } from "../scripts/github/_gate-artifact-paths.mjs";
-import { writeSealed } from "../scripts/github/_gate-artifact-seal.mjs";
-import { formatCliError } from "../scripts/_core-helpers.mjs";
+import { resolveScriptPath } from "../scripts/lib/command-routes.mts";
+import { writePrePrReviewRecord } from "../scripts/loop/_pre-pr-review-record.mts";
+import { dispatchPromptLayoutRecordPath } from "../scripts/github/record-dispatch-prompt-layout.mts";
+import { buildGateFaninLedgerPath } from "../scripts/github/_gate-artifact-paths.mts";
+import { writeSealed } from "../scripts/github/_gate-artifact-seal.mts";
+import { formatCliError } from "../scripts/_core-helpers.mts";
 import { installGhBridge } from "./_github-fake.mjs";
-import { githubPreloadEnv } from "./_github-fake-preload.mjs";
+import { githubPreloadEnv, runGhStub } from "./_github-fake-preload.mjs";
 
-// The CI and issue reads answer from `runChild` until the current test ends (`_gh-call-log-preload.mjs`
-// removes the bridge). Returns `runChild`.
+// The reads and writes of the package answer from `runChild` until the current test ends
+// (`_gh-call-log-preload.mjs` removes the bridge). Returns `runChild`.
 export function useGhBridge(runChild) {
   installGhBridge(runChild);
   return runChild;
 }
+
+// The import line of `useGhBridge` for a driver script that a test writes and starts.
+export const BRIDGE_IMPORT = `import { useGhBridge } from ${JSON.stringify(import.meta.url)};\n`;
 
 // The spawned result shape without a child process, for a case that reads only the exit code, output and files.
 // `env` replaces process.env for the call (undefined values are left out); a throw maps to exit 2 as in the CLI wrapper.
@@ -307,7 +310,8 @@ export function makeGhMock(entries = [], {
       stderr: entry.stderr ?? "",
     };
   };
-  useGhBridge(runChild);
+  // The reads and writes of the package answer from the same entries.
+  if (command === "gh") useGhBridge(runChild);
   return { runChild, calls };
 }
 
@@ -690,7 +694,7 @@ export async function seedFaninProvenance(options, { repoRoot }) {
 }
 
 // Standard env for tests that spawn or in-process-call the dev-loop startup
-// resolver. The async-start contract (packages/core/src/loop/async-start-contract.mjs)
+// resolver. The async-start contract (packages/core/src/loop/async-start-contract.mts)
 // requires a recognized async-context marker (see run-context.mjs's
 // ASYNC_CONTEXT_ENV_MARKERS)
 // for async-dispatch strategies; hand-rolled env objects that omit it are
@@ -852,6 +856,9 @@ export async function writeGhStub(tempDir, entries = [], {
     env.GH_LOG_PATH = ghLogPath;
   }
 
+  // A read of this process answers from the stub too, as `env` does for a started command.
+  if (commandName === "gh") installGhBridge(runGhStub(ghPath, env));
+
   return {
     env,
     ghPath,
@@ -898,15 +905,6 @@ export async function runNodeWithPrePrRecord(scriptPath, args = [], options = {}
     if (created && !fixture) git("branch", "-D", head);
     if (fixture) await rm(fixture, { recursive: true, force: true });
   }
-}
-
-/** Run `fn` while capturing process.stderr writes; returns the captured text. */
-export function captureStderr(fn) {
-  const original = process.stderr.write;
-  let out = "";
-  process.stderr.write = (chunk) => { out += String(chunk); return true; };
-  try { fn(); } finally { process.stderr.write = original; }
-  return out;
 }
 
 // Issue 3224: run `fn` with the process cwd inside a fake linked worktree whose run-context file

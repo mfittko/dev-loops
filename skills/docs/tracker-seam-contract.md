@@ -26,12 +26,12 @@ One required method, mirroring the existing harness-adapter idiom
 (`packages/core/src/harness/`): `getIssue`.
 
 Implementation: `packages/core/src/tracker/`
-- `adapter.mjs` — `createTrackerAdapter(impl)` validates `getIssue` and freezes
+- `adapter.mts` — `createTrackerAdapter(impl)` validates `getIssue` and freezes
   the result.
-- `github-adapter.mjs` — `createGithubTrackerAdapter()`, the v1 built-in
+- `github-adapter.mts` — `createGithubTrackerAdapter()`, the v1 built-in
   reference implementation (a facade over the issue view read, through
-  `packages/core/src/github/issue-ops.mjs`).
-- `index.mjs` — `resolveTrackerAdapter(config, deps?)`, the provider registry.
+  `packages/core/src/github/issue-ops.mts`).
+- `index.mts` — `resolveTrackerAdapter(config, deps?)`, the provider registry.
 
 Exported from `@dev-loops/core/tracker`.
 
@@ -56,10 +56,10 @@ strategy: tracker-first          # renamed from "github-first" (still accepted, 
 - `tracker.board` is the canonical (and only) board config key. The former
   `queue`-section board alias was removed at the v1.0.0 cut (ADR 0017) — it no
   longer resolves a board (see `resolveTrackerBoard` in
-  `packages/core/src/config/config.mjs`).
+  `packages/core/src/config/config.mts`).
 - **No `tracker.fieldMappings` key.** The GitHub board's logical-column ->
   Status mapping is `queue.statusColumns` (read by `loadStateColumnMap` in
-  `packages/core/src/loop/queue-board-sync.mjs`, keyed by the
+  `packages/core/src/projects/board-columns.mts`, keyed by the
   `LOGICAL_COLUMN` values `next_up`, `in_progress`, `ready_for_review` and
   `done`; unset keys fall back to `DEFAULT_STATE_COLUMN_NAMES`). The optional
   `on_hold` key has no default and no loop state maps to it.
@@ -76,7 +76,7 @@ Registering a provider is a drop-in against the stable `Tracker` interface
 above — no core changes needed:
 
 1. Implement `getIssue` against the shapes documented in
-   `packages/core/src/tracker/adapter.mjs`. Wrap it with
+   `packages/core/src/tracker/adapter.mts`. Wrap it with
    `createTrackerAdapter(impl)` so it is validated and frozen the same way the
    built-in GitHub provider is.
 2. Register it with `resolveTrackerAdapter`:

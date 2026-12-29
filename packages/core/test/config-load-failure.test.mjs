@@ -9,7 +9,7 @@ import {
   configLoadFailure,
   assertConfigLoaded,
   ConfigLoadFailedError,
-} from "../src/config/config.mjs";
+} from "../src/config/config.mts";
 import pkg from "../package.json" with { type: "json" };
 
 async function withRepo(devloops, fn, { packageJson } = {}) {
@@ -124,7 +124,7 @@ test("assertConfigLoaded passes a clean load and throws a typed error otherwise"
 });
 
 test("formatCliError carries code and configError for a ConfigLoadFailedError", async () => {
-  const { formatCliError } = await import("../src/github/review-threads.mjs");
+  const { formatCliError } = await import("../src/github/review-threads.mts");
   const configError = { reason: "config_load_failed", errors: ["x"], unknownKeys: ["k"], runningVersion: "1", checkoutVersion: null };
   const payload = JSON.parse(formatCliError(new ConfigLoadFailedError(configError)));
   assert.equal(payload.code, "config_load_failed");

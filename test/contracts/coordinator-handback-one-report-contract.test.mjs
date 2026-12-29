@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { collectContractMarkdownFiles, findEmbeddedRuleBodies } from "../../scripts/docs/validate-rule-ownership.mjs";
+import { collectContractMarkdownFiles, findEmbeddedRuleBodies } from "../../scripts/lib/rule-text.mts";
 import { assert, fromRepoRoot, readRepo, test } from "../imported-assets-helpers.mjs";
 
 const MAIN = "skills/docs/main-agent-contract.md";

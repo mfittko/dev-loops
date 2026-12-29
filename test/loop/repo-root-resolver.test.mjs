@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { TOOLCHAIN_ROOT, gitEnvNoDirOverrides, isDevLoopsCheckout, listWorktreeEntries, resolveRepoRoot, resolveLedgerCheckouts, toolchainRootMismatch } from "../../scripts/loop/_repo-root-resolver.mjs";
+import { TOOLCHAIN_ROOT, gitEnvNoDirOverrides, isDevLoopsCheckout, listWorktreeEntries, resolveRepoRoot, resolveLedgerCheckouts, toolchainRootMismatch } from "../../scripts/loop/_repo-root-resolver.mts";
 import { initGitFixture } from "../_helpers.mjs";
 
 function git(cwd, args) {

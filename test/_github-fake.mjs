@@ -50,8 +50,8 @@ const issueNode = ({ labels = [], assignees = [], comments = [], ...issue }) => 
   assignees: { nodes: assignees.map((user) => ({ id: `U_${user.login}`, name: "", databaseId: 1, ...user })) },
   comments: {
     pageInfo: { hasNextPage: false, endCursor: null },
-    // A comment keeps the fields of the stub, so a case can leave an author or an association out.
-    nodes: comments.map((comment) => ({ reactionGroups: [], ...comment })),
+    // A field that a stub leaves out reads as GitHub's null or false, so a case can leave an author out.
+    nodes: comments.map(pagedRow),
   },
 });
 
@@ -64,16 +64,85 @@ const parsed = (text) => {
   }
 };
 
-// The names of the top-level fields of the `... on Issue{}` selection.
-function selectedFields(query) {
-  let flat = query.slice(query.indexOf("... on Issue{") + 13, query.indexOf("... on PullRequest{")).replace(/\([^)]*\)/gu, "");
+// The names of the top-level fields of one selection.
+function selectedFields(selection) {
+  let flat = selection.replace(/\([^)]*\)/gu, "");
   while (/\{[^{}]*\}/u.test(flat)) flat = flat.replace(/\{[^{}]*\}/gu, "");
   return flat.match(/\w+/gu).join(",");
+}
+
+// An actor of `gh pr view --json` as GraphQL answers it: a user has an id, a bot has none.
+const actorNode = (actor) => actor && {
+  ...actor,
+  id: actor.id ?? (actor.is_bot || actor.login?.startsWith("app/") ? undefined : `U_${actor.login}`),
+  login: actor.login?.replace(/^app\//u, ""),
+};
+
+// A thread and its comments with the fields a stub leaves out, as GitHub's null or false.
+const threadNode = (thread) => ({
+  id: null,
+  isResolved: false,
+  ...thread,
+  comments: {
+    pageInfo: { hasNextPage: false },
+    ...thread.comments,
+    nodes: (thread.comments?.nodes ?? []).map((comment) => ({
+      authorAssociation: null, body: null, viewerDidAuthor: false, ...comment,
+      author: comment.author ? { __typename: comment.author.type ?? "User", ...comment.author } : null,
+    })),
+  },
+});
+
+// A comment or review of `gh pr view --json` as GraphQL answers it.
+const pagedRow = (row) => ({ author: null, authorAssociation: null, body: null, isMinimized: false, reactionGroups: [], ...row });
+
+// A pull request in the shape of `gh pr view --json`, as GraphQL answers it. A missing field stays missing.
+function pullNode(view) {
+  const node = { ...view };
+  for (const name of ["author", "mergedBy"]) if (name in node) node[name] = actorNode(node[name]);
+  for (const name of ["labels", "assignees", "closingIssuesReferences"]) if (Array.isArray(node[name])) node[name] = pageOf(node[name]);
+  if (Array.isArray(node.comments)) node.comments = pageOf(node.comments.map(pagedRow));
+  if (Array.isArray(node.reviews)) node.reviews = pageOf(node.reviews.map((review) => pagedRow({ commit: null, state: null, ...review })));
+  return node;
+}
+
+// A check of `gh pr view --json statusCheckRollup` as GraphQL answers it.
+function contextNode(row) {
+  const type = row.__typename ?? (row.context ? "StatusContext" : "CheckRun");
+  if (type === "StatusContext") return { createdAt: row.startedAt ?? null, state: "", targetUrl: null, ...row, __typename: type };
+  return {
+    completedAt: null, conclusion: null, detailsUrl: null, startedAt: null, status: "", ...row, __typename: type,
+    checkSuite: { workflowRun: { workflow: { name: row.workflowName ?? "" } } },
+  };
+}
+
+// The queries and mutations of the board reads and writes.
+const BOARD_QUERY = /ProjectV2|projectV2|projectsV2|projectItems|query\(\$login:String!\)|\.\.\. on Issue \{ id __typename|repository\(owner:\$owner, name:\$name\) \{\n {4}id\n/u;
+
+// The `gh api graphql` command of one board request. Its stdout is the answer of GitHub, errors included.
+function boardCommand(query, variables) {
+  const args = ["api", "graphql", "--field", `query=${query}`];
+  for (const [key, value] of Object.entries(variables)) {
+    if (Array.isArray(value)) {
+      for (const item of value) for (const [name, entry] of Object.entries(item)) args.push("--raw-field", `${key}[][${name}]=${entry}`);
+    } else if (value !== null) args.push(key === "optionId" ? "--raw-field" : "--field", `${key}=${value}`);
+  }
+  return {
+    args,
+    // As `gh`, a failed exit with a JSON error list on stdout is an answer of GitHub.
+    errorAnswer: (stdout) => (Array.isArray(parsed(stdout)?.errors) ? parsed(stdout) : undefined),
+    // Output of another shape ends at once: a status 200 without `data` would be repeated as a server error.
+    answer: (stdout) => {
+      const payload = parsed(stdout);
+      return payload?.data || payload?.errors ? payload : githubAnswer({ message: "fake GitHub: the gh stub gave no GraphQL answer" }, 422);
+    },
+  };
 }
 
 // The `gh` command that a read stood for, and the answer of GitHub that its output stands for.
 function ghCommandOf(url, { query = "", variables = {} }) {
   const path = url.pathname.slice(1);
+  if (path === "graphql" && BOARD_QUERY.test(query)) return boardCommand(query, variables);
   const commit = path.match(/^repos\/.+\/commits\/[^/]+\/(check-runs|status|check-suites)$/u);
   if (commit) {
     const key = { "check-runs": "check_runs", status: "statuses", "check-suites": "check_suites" }[commit[1]];
@@ -85,6 +154,21 @@ function ghCommandOf(url, { query = "", variables = {} }) {
         const payload = parsed(stdout);
         const pages = Array.isArray(payload) ? payload : [payload];
         return pages.length > 0 && pages.every((page) => Array.isArray(page?.[key])) ? { [key]: pages.flatMap((page) => page[key]) } : {};
+      },
+    };
+  }
+  if (/^repos\/.+\/(?:issues\/\d+\/comments|pulls\/\d+\/reviews)$/u.test(path)) {
+    return {
+      args: ["api", "--paginate", "--slurp", `${path}?per_page=100`],
+      answer: (stdout) => {
+        const payload = parsed(stdout);
+        // Output that is no JSON stays an error. JSON of another shape is an empty list, as for `flattenPaginatedSlurp`.
+        if (payload === undefined) return {};
+        // A field that a stub leaves out reads as GitHub's null, which no trust filter accepts.
+        return (Array.isArray(payload) ? payload.flat() : []).map((row) => ({
+          author_association: null, state: null, body: null, ...row,
+          user: row.user ? { type: "User", ...row.user } : null,
+        }));
       },
     };
   }
@@ -106,14 +190,43 @@ function ghCommandOf(url, { query = "", variables = {} }) {
       args: ["pr", "view", String(variables.pr), "--repo", repo, "--json", "headRefOid,statusCheckRollup"],
       answer: (stdout) => {
         const view = parsed(stdout);
-        const contexts = Array.isArray(view?.statusCheckRollup) ? pageOf(view.statusCheckRollup) : null;
+        // Only the `pr view` read asks for more than the names of the checks.
+        const rows = query.includes("detailsUrl") ? view?.statusCheckRollup?.map?.(contextNode) : view?.statusCheckRollup;
+        const contexts = Array.isArray(rows) ? pageOf(rows) : null;
         return { data: { repository: { pullRequest: { headRefOid: view?.headRefOid ?? "", commits: { nodes: [{ commit: { statusCheckRollup: contexts && { contexts } } }] } } } } };
       },
     };
   }
-  if (query.includes("issueOrPullRequest(")) {
+  if (query.includes("reviewThreads(") && !query.includes("mutation")) {
+    const after = variables.after ? ["--field", `after=${variables.after}`] : [];
     return {
-      args: ["issue", "view", String(variables.number), "--repo", repo, "--json", selectedFields(query)],
+      args: ["api", "graphql", "--field", `owner=${variables.owner}`, "--field", `name=${variables.name}`, "--field", `pr=${variables.pr}`, "--field", `query=${query}`, ...after],
+      answer: (stdout) => {
+        const payload = parsed(stdout) ?? {};
+        const threads = payload.data?.repository?.pullRequest?.reviewThreads;
+        if (Array.isArray(threads?.nodes)) {
+          threads.pageInfo ??= { hasNextPage: false, endCursor: null };
+          threads.nodes = threads.nodes.map(threadNode);
+        }
+        return payload;
+      },
+    };
+  }
+  if (query.startsWith("query PullRequestView(")) {
+    const selection = query.slice(query.indexOf("pullRequest(number:$pr){") + "pullRequest(number:$pr){".length, -3);
+    return {
+      args: ["pr", "view", String(variables.pr), "--repo", repo, "--json", selectedFields(selection)],
+      answer: (stdout) => {
+        const view = parsed(stdout);
+        const found = view !== null && typeof view === "object" && !Array.isArray(view);
+        return { data: { repository: { pullRequest: found ? pullNode(view) : null } } };
+      },
+    };
+  }
+  if (query.includes("issueOrPullRequest(")) {
+    const issueSelection = query.slice(query.indexOf("... on Issue{") + 13, query.indexOf("... on PullRequest{"));
+    return {
+      args: ["issue", "view", String(variables.number), "--repo", repo, "--json", selectedFields(issueSelection)],
       answer: (stdout) => {
         const issue = parsed(stdout);
         const found = issue !== null && typeof issue === "object" && !Array.isArray(issue);
@@ -140,14 +253,99 @@ function ghCommandOf(url, { query = "", variables = {} }) {
   return undefined;
 }
 
+const flags = (name, values = []) => values.flatMap((value) => [name, String(value)]);
+const given = (entries) => entries.flatMap(([name, value]) => (value === undefined ? [] : [name, String(value)]));
+
+// The milestones that a stubbed repository has. A write resolves a title among these only; `4` is a title
+// that looks like a number.
+const MILESTONES = ["v1", "v1.0", "4"];
+const milestoneTitle = (number) => (number === null ? "" : MILESTONES[number - 1]);
+
+// The `gh` command that a write stood for. A read that only prepares a write has a fixed answer, so it
+// takes no entry of a sequential stub.
+function ghWriteOf(method, url, body = {}) {
+  const { query = "", variables = {} } = body;
+  const path = url.pathname.slice(1);
+  if (path === "graphql") {
+    const fields = (answer) => ({ answer: (stdout) => parsed(stdout) ?? {}, ...answer });
+    if (query.startsWith("query WriteState(")) {
+      // No known state: every state write goes on to the stub.
+      return { body: { data: { repository: { issueOrPullRequest: { id: `WS:${variables.owner}/${variables.name}:${variables.number}`, state: "UNKNOWN", isDraft: true } } } } };
+    }
+    if (query.startsWith("query AssignableActors(")) {
+      return { body: { data: { repository: { suggestedActors: { nodes: [{ login: "copilot-swe-agent" }], pageInfo: { hasNextPage: false, endCursor: null } } } } } };
+    }
+    if (query.includes("markPullRequestReadyForReview")) {
+      const [, repo, number] = variables.pullRequestId.split(":");
+      return { args: ["pr", "ready", number, "--repo", repo], answer: () => ({ data: {} }) };
+    }
+    if (query.includes("convertPullRequestToDraft")) {
+      return fields({ args: ["api", "graphql", "-f", `query=${query}`, "-F", `pullRequestId=${variables.pullRequestId}`] });
+    }
+    if (query.includes("resolveReviewThread(") && !query.includes("unresolveReviewThread(")) {
+      return fields({ args: ["api", "graphql", "--field", `threadId=${variables.threadId}`, "--field", `query=${query}`] });
+    }
+    if (/^query\(\$owner:String!, \$name:String!, \$number:Int!\)/u.test(query) && /id\s+isDraft\s*\}/u.test(query)) {
+      return fields({ args: ["api", "graphql", "-f", `query=${query}`, "-f", `owner=${variables.owner}`, "-f", `name=${variables.name}`, "-F", `number=${variables.number}`] });
+    }
+    return undefined;
+  }
+  if (method === "GET") {
+    if (path === "user") return { body: { login: "@me" } };
+    if (/^repos\/[^/]+\/[^/]+\/milestones$/u.test(path)) return { body: MILESTONES.map((title, index) => ({ title, number: index + 1 })) };
+    return /^repos\/[^/]+\/[^/]+\/(?:labels|assignees)\/[^/]+$/u.test(path) ? { body: {} } : undefined;
+  }
+  const [, repo, rest] = path.match(/^repos\/([^/]+\/[^/]+)\/(.+)$/u) ?? [];
+  if (!repo) return undefined;
+  const run = (args, answer = () => ({}), stdin) => ({ args, answer, stdin });
+  const lastLine = (stdout) => stdout.split(/\r?\n/u).map((line) => line.trim()).filter(Boolean).pop() ?? "";
+  let match;
+  // A write answers with the resulting fields, as GitHub does.
+  const logins = (names = []) => names.map((login) => ({ login }));
+  const labelRows = (names = []) => names.map((name) => ({ name }));
+  const milestone = body.milestone ? { number: body.milestone } : null;
+  if (rest === "issues") {
+    const args = [
+      "issue", "create", "--repo", repo, "--title", body.title, "--body", body.body,
+      ...given([["--milestone", body.milestone && milestoneTitle(body.milestone)]]), ...flags("--label", body.labels), ...flags("--assignee", body.assignees),
+    ];
+    return run(args, (stdout) => ({ html_url: lastLine(stdout), number: Number(lastLine(stdout).match(/\/issues\/(\d+)/u)?.[1]), labels: labelRows(body.labels), assignees: logins(body.assignees), milestone }));
+  }
+  if ((match = rest.match(/^issues\/(\d+)\/comments$/u))) return run(["issue", "comment", match[1], "--repo", repo, "--body", body.body], (stdout) => ({ html_url: lastLine(stdout) }));
+  if (/^issues\/comments\/\d+$/u.test(rest)) return run(["api", "-X", "PATCH", path, "-f", `body=${body.body}`], (stdout) => parsed(stdout) ?? {});
+  if ((match = rest.match(/^pulls\/\d+\/comments\/\d+\/replies$/u))) {
+    return run(["api", "-X", "POST", path, "--input", "-"], (stdout) => parsed(stdout) ?? {}, `${JSON.stringify(body)}\n`);
+  }
+  if ((match = rest.match(/^actions\/runs\/(\d+)\/(rerun|rerun-failed-jobs)$/u))) {
+    return run(["run", "rerun", match[1], "--repo", repo, ...(match[2] === "rerun" ? [] : ["--failed"])]);
+  }
+  if ((match = rest.match(/^(issues|pulls)\/(\d+)$/u))) {
+    if (method !== "PATCH") return undefined;
+    const noun = match[1] === "pulls" ? "pr" : "issue";
+    if (body.state) {
+      return run([noun, body.state === "closed" ? "close" : "reopen", match[2], "--repo", repo, ...given([["--reason", body.state_reason?.replace("_", " ")]])]);
+    }
+    return run([noun, "edit", match[2], "--repo", repo, ...given([["--title", body.title], ["--body", body.body], ["--base", body.base], ["--milestone", body.milestone === undefined ? undefined : milestoneTitle(body.milestone)]])], () => ({ milestone }));
+  }
+  if ((match = rest.match(/^issues\/(\d+)\/(assignees|labels)(?:\/(.+))?$/u))) {
+    const kind = match[2] === "labels" ? "label" : "assignee";
+    const names = match[3] ? [decodeURIComponent(match[3])] : body[match[2]];
+    const left = method === "DELETE" ? [] : names;
+    const answer = () => (kind === "label" ? labelRows(left) : { assignees: logins(left) });
+    return run(["issue", "edit", match[1], "--repo", repo, ...flags(`--${method === "DELETE" ? "remove" : "add"}-${kind}`, names)], answer);
+  }
+  return undefined;
+}
+
 // Restores the real `fetch`, not the one before a bridge: hooks of a test can run in any order.
 export function removeGhBridge() {
   if (FAKE_FETCH in globalThis.fetch) globalThis.fetch = REAL_FETCH;
 }
 
 /**
- * The CI and issue reads of this process answer from a `gh` stub until `removeGhBridge`: `runChild(command, args)`
- * gets the `gh` arguments of each read, and its stdout or stderr becomes the answer of GitHub.
+ * The reads and writes of the package in this process answer from a `gh` stub until `removeGhBridge`:
+ * `runChild(command, args, env, stdin)` gets the `gh` arguments of each one, and its stdout or stderr becomes
+ * the answer of GitHub.
  */
 export function installGhBridge(runChild) {
   const fetch = async (address, { method, body, signal } = {}) => {
@@ -156,18 +354,22 @@ export function installGhBridge(runChild) {
     // An abort after the race, or on a route without one, is not an unhandled rejection.
     aborted.catch(() => {});
     const url = new URL(address);
-    const command = ghCommandOf(url, body ? JSON.parse(body) : {});
+    const sent = body ? JSON.parse(body) : {};
+    const command = ghWriteOf(method, url, sent) ?? (method === "GET" || url.pathname === "/graphql" ? ghCommandOf(url, sent) : undefined);
     let answer = command && "body" in command ? githubAnswer(command.body) : undefined;
     if (!answer) {
       // A throw of the stub keeps its text: with this code the client neither wraps nor repeats it.
-      const run = async () => runChild("gh", command.args, {});
+      const run = async () => runChild("gh", command.args, {}, command.stdin);
       const result = command
         ? await Promise.race([run().catch((error) => { throw Object.assign(error, { code: "GH_API_ERROR" }); }), aborted])
         : { code: 1, stderr: `fake GitHub: no gh command for ${method} ${url.pathname}` };
       const message = result.stderr?.trim() || `exit code ${result.code}`;
       // 422 is a status the client neither repeats nor waits for; a used-up limit on a commit check read is a 403.
-      const status = url.pathname.includes("/commits/") && message.includes("API rate limit exceeded") ? 403 : 422;
-      answer = result.code === 0 ? githubAnswer(command.answer(result.stdout)) : githubAnswer({ message }, status);
+      // "Something went wrong" is the answer of GitHub that leaves a write open.
+      const status = url.pathname.includes("/commits/") && message.includes("API rate limit exceeded") ? 403 : message.includes("Something went wrong") ? 500 : 422;
+      const errorBody = result.code === 0 ? undefined : command?.errorAnswer?.(result.stdout);
+      const body = result.code === 0 ? command.answer(result.stdout) : undefined;
+      answer = body instanceof Response ? body : result.code === 0 ? githubAnswer(body) : errorBody ? githubAnswer(errorBody) : githubAnswer({ message }, status);
     }
     return Object.defineProperty(answer, "url", { value: url.href });
   };

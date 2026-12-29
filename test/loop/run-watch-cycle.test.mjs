@@ -12,8 +12,8 @@ import {
   parseWatchCycleCliArgs,
   runWatchCycle as runWatchCycleAtCwd,
   watchWorkflowRun,
-} from "../../scripts/loop/run-watch-cycle.mjs";
-import { runHandoff } from "../../scripts/loop/copilot-pr-handoff.mjs";
+} from "../../scripts/loop/run-watch-cycle.mts";
+import { runHandoff } from "../../scripts/loop/copilot-pr-handoff.mts";
 import { EXTERNAL_HEALTHY_WAIT_TIMEOUT_POLICY } from "@dev-loops/core/loop/timeout-policy";
 
 // Config-hermeticity (issue #2055): the integration tests that exercise the real
@@ -771,7 +771,7 @@ test("runWatchCycle stops with round cap reached when maxCopilotRounds is exceed
         action: "stop",
         state: "round_cap_reached",
         allowedTransitions: [],
-        nextAction: "Stop: Copilot review round limit reached with unresolved threads or failing CI",
+        nextAction: "Copilot review round limit reached with unresolved threads or failing CI; request no further Copilot review and follow the next action of `loop gate-coordination`",
         snapshot: {
           prExists: true,
           prNumber: 17,
@@ -1262,7 +1262,7 @@ test("execution-record telemetry: a blocked CI gate attaches a record whose outc
   assert.equal(result.executionRecord.outcome, result.cycleDisposition);
 });
 
-test("execution-record telemetry: toolCalls counts each gh call of the real Copilot watch", async () => {
+test("execution-record telemetry: toolCalls counts each gh call and each client read of the real Copilot watch", async () => {
   const gh = makeWatchCycleGhRunner();
   const calls = [];
   const result = await runWatchCycle(
@@ -1274,9 +1274,9 @@ test("execution-record telemetry: toolCalls counts each gh call of the real Copi
     },
   );
   assert.equal(result.watchStatus, "no_review_pending");
-  // Two activity reads of two calls each, plus the two request-status reads.
-  assert.equal(calls.length, 6);
-  assert.equal(result.executionRecord.metrics.toolCalls, calls.length);
+  // Two activity reads and the two request-status reads start `gh`; the two thread reads go through the client.
+  assert.equal(calls.length, 4);
+  assert.equal(result.executionRecord.metrics.toolCalls, 6);
 });
 
 test("execution-record telemetry: the record names the codex, claude and pi harness", async () => {

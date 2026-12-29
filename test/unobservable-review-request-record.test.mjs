@@ -8,7 +8,7 @@ import {
   readRequestNotObservable,
   recordPath,
   recordUnobservableRequest,
-} from "../scripts/loop/_unobservable-review-request-record.mjs";
+} from "../scripts/loop/_unobservable-review-request-record.mts";
 
 const pr = { repo: "o/r", pr: 1 };
 

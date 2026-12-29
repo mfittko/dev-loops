@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
-import { evaluateShellSlugInjection } from "../../scripts/loop/check-shell-slug-injection.mjs";
+import { evaluateShellSlugInjection } from "../../scripts/loop/check-shell-slug-injection.mts";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 

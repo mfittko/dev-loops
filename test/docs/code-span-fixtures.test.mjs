@@ -19,7 +19,7 @@ import {
 import {
   resolveApprovalState,
   stripNonAssertionMarkdown,
-} from "../../scripts/release/verify-release-approval.mjs";
+} from "../../scripts/release/verify-release-approval.mts";
 
 const RELEASE_REF = "2020-01-01T00:00:00Z";
 const AFTER = "2020-01-02T00:00:00Z";

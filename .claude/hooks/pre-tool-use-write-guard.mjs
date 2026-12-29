@@ -39,7 +39,7 @@ import { execFileSync } from "node:child_process";
 import { lstatSync, realpathSync } from "node:fs";
 import path from "node:path";
 
-import { decideFixerWriteGuard, decideWorkerWriteGuard, FIXER_AGENT_TYPE, workerContextRole, decideJudgeWriteGuard, judgeVerdictRoot, JUDGE_AGENT_TYPE, normalizeAgentType, decideWriteGuard, decideCoordinatorWriteGuard, decideWorktreeCheckoutGuard, WORKTREE_CHECKOUT_GUARD_OVERRIDE_ENV } from "./_hook-decisions.mjs";
+import { decideFixerWriteGuard, decideWorkerWriteGuard, FIXER_AGENT_TYPE, workerContextRole, decideJudgeWriteGuard, isIndexedEmitterVerdict, judgeVerdictRoot, JUDGE_AGENT_TYPE, normalizeAgentType, decideWriteGuard, decideCoordinatorWriteGuard, decideWorktreeCheckoutGuard, WORKTREE_CHECKOUT_GUARD_OVERRIDE_ENV } from "./_hook-decisions.mjs";
 import { withHookMarker } from "./_bash-gate-decisions.mjs";
 import { isMainCheckout, isUnderWorktreePath, parseMainWorktreePath, parseAllWorktreePaths, resolveContainingWorktreeRoot, realpathNearestExisting, resolveTrackedFromCheckIgnore, classifyRepoMutation } from "./_worktree-guard.mjs";
 
@@ -105,7 +105,8 @@ if (typeof input?.agent_type === "string" && normalizeAgentType(input.agent_type
   } catch { /* no git context: no listed checkout, so only the emitter layout can pass */ }
   const judgeReal = judgeAbs ? realpathNearestExisting(judgeAbs) : null;
   // The round's own root, read from the emitter layout of the target. It only ends the symlink walk;
-  // decideJudgeWriteGuard checks that root and its index entry itself, so it never joins gateJudgeRoots.
+  // isIndexedEmitterVerdict, passed to decideJudgeWriteGuard, checks that root and its index entry,
+  // so the root never joins gateJudgeRoots.
   // A target under a listed gate-judge root has no layout root: its walk ends only at that listed root.
   const layoutRoot = gateJudgeRoots.some((r) => judgeReal?.startsWith(`${r}/`)) ? null : judgeVerdictRoot(judgeReal);
   const layoutGateJudge = layoutRoot ? `${layoutRoot}/tmp/gate-judge` : null;
@@ -124,6 +125,7 @@ if (typeof input?.agent_type === "string" && normalizeAgentType(input.agent_type
     targetPath: judgeReal,
     gateJudgeRoots,
     symlinked: judgeAbs ? crossesSymlink(judgeAbs) : false,
+    layoutVerdictIndexed: isIndexedEmitterVerdict(judgeReal),
   });
   if (judgeDecision.decision === "deny") {
     emitDeny(judgeDecision.reason);

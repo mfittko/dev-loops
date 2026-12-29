@@ -1,0 +1,1 @@
+- The gate round history has its own module, so readers of earlier rounds no longer load it from the context writer (#4623)

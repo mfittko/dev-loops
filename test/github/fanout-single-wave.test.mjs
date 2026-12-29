@@ -13,11 +13,11 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, test } from "bun:test";
-import { expandDispatchUnits, isPackedUnitName, packDispatchUnits } from "../../scripts/github/_dispatch-units.mjs";
-import { dispatchUnitScope } from "../../scripts/github/_dispatch-units.mjs";
-import { DISPATCH_POINTER_MAX_BYTES, filterTemplateSections } from "../../scripts/github/_work-order-protocol.mjs";
-import { buildGateContextPath, mapGateToConfigKey } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { parseWriteGateContextCliArgs, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
+import { expandDispatchUnits, isPackedUnitName, packDispatchUnits } from "../../scripts/github/_dispatch-units.mts";
+import { dispatchUnitScope } from "../../scripts/github/_dispatch-units.mts";
+import { DISPATCH_POINTER_MAX_BYTES, filterTemplateSections } from "../../scripts/github/_work-order-protocol.mts";
+import { buildGateContextPath, mapGateToConfigKey } from "../../scripts/github/_gate-artifact-paths.mts";
+import { parseWriteGateContextCliArgs, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mts";
 import {
   loadDevLoopConfig,
   resolveFanoutEffectiveConcurrency,
@@ -31,7 +31,7 @@ import { REVIEWER_UNIT_MAX_ANGLES } from "@dev-loops/core/loop/reviewer-unit-bou
 import { NEUTRAL_RUN_ID_VAR, RUN_ID_MARKERS } from "@dev-loops/core/loop/run-context";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
-const emitCliPath = path.resolve(REPO_ROOT, "scripts/github/emit-fanout-dispatch.mjs");
+const emitCliPath = path.resolve(REPO_ROOT, "scripts/github/emit-fanout-dispatch.mts");
 const REPO = "o/r";
 const PR = "7";
 const HEAD_SHA = "c".repeat(40);
@@ -695,7 +695,7 @@ describe("emitter-side GATE-EXEC-FANOUT-CAPACITY is scoped to a cross-harness pa
 // Copilot review (PR #2450): the reserved synthetic packed-bin name shape is
 // declared authoritatively in scripts/github/_dispatch-units.mjs
 // (PACKED_UNIT_NAME_RE, consumed by isPackedUnitName) and mirrored in
-// packages/core/src/config/config.mjs (config validation must not import
+// packages/core/src/config/config.mts (config validation must not import
 // scripts/ — see test/core-runtime-boundary.test.mjs). Pin both declarations
 // against the same samples so the two literals cannot silently drift.
 test("the core reserved packed-group pattern and the dispatch-unit packed-name predicate agree", () => {

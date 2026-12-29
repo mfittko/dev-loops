@@ -4,15 +4,15 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises
 import os from "node:os";
 import path from "node:path";
 import { afterAll as after, beforeAll as before, test } from "bun:test";
-import { DEFAULT_TEST_PR_BODY, NO_APPROVAL_KEY_ENV, makeRoundGrantEnv, runIdFreeEnv, withTempDir } from "../_helpers.mjs";
+import { DEFAULT_TEST_PR_BODY, NO_APPROVAL_KEY_ENV, makeRoundGrantEnv, runIdFreeEnv, useGhBridge, withTempDir } from "../_helpers.mjs";
 import { buildGrantQuestion } from "@dev-loops/core/github/ask-merge-approval";
 import { prBodySha256 } from "../../scripts/github/_gate-context-reader.mts";
-import { actFingerprintSet } from "../../scripts/github/write-gate-context.mjs";
-import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
-import { buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
-import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
-import { parseUpsertCheckpointVerdictCliArgs, renderGateReviewCommentBody, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
+import { actFingerprintSet } from "../../scripts/github/_gate-rounds.mts";
+import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
+import { buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mts";
+import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
+import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
+import { parseUpsertCheckpointVerdictCliArgs, renderGateReviewCommentBody, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 
 // GATE-EXEC-ROUND-CAP + GATE-EXEC-SOFT-CAP: the cap reads only the judged ledger and counts completed rounds. Past the cap round
 // only a high act item from a security angle or a closed finding with a named human decision blocks;
@@ -70,7 +70,8 @@ async function seedPrior(root, heads, { extraNames = [], unreadable = [], withAc
   for (const name of extraNames) await writeFile(path.join(dir, name), "[]", "utf8");
 }
 
-function makeRunChild(posted, { isDraft = true, state = "OPEN", calls = [], body = DEFAULT_TEST_PR_BODY, conclusion = "SUCCESS", status = "COMPLETED", issueComments = [], head = HEAD, threads = [] } = {}) {
+const makeRunChild = (...args) => useGhBridge(stubRunChild(...args));
+function stubRunChild(posted, { isDraft = true, state = "OPEN", calls = [], body = DEFAULT_TEST_PR_BODY, conclusion = "SUCCESS", status = "COMPLETED", issueComments = [], head = HEAD, threads = [] } = {}) {
   const prJson = JSON.stringify({
     number: 17, state, isDraft, headRefOid: head, baseRefName: "main", baseRefOid: "b".repeat(40), body,
     closingIssuesReferences: [], reviews: [], statusCheckRollup: [{ __typename: "CheckRun", status, conclusion, name: "ci" }],
@@ -618,7 +619,7 @@ test("a judge-marked failOpen act item with a judgeFix at the cap round goes to 
 
 
 test("closureFromHeadOf, shared by the poster and resolveClosureRound, refuses a blank or non-string last head with one message", async () => {
-  const { closureFromHeadOf } = await import("../../scripts/github/write-gate-context.mjs");
+  const { closureFromHeadOf } = await import("../../scripts/github/write-gate-context.mts");
   const message = /closure round reached but the latest closed prior round's head cannot be recovered/;
   for (const headSha of ["", "  ", 7, undefined]) assert.throws(() => closureFromHeadOf([{ headSha }]), message);
   assert.throws(() => closureFromHeadOf([]), message);

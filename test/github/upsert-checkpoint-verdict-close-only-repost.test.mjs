@@ -3,9 +3,9 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { DEFAULT_TEST_PR_BODY, runIdFreeEnv } from "../_helpers.mjs";
-import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
-import { parseUpsertCheckpointVerdictCliArgs, renderGateReviewCommentBody, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
+import { DEFAULT_TEST_PR_BODY, runIdFreeEnv, useGhBridge } from "../_helpers.mjs";
+import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
+import { parseUpsertCheckpointVerdictCliArgs, renderGateReviewCommentBody, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 
 // Issue 3868: a same-head clean repost is the close-only step for open defer, reject, evidence-only and pr_body gate threads.
 const REPO = "owner/repo";
@@ -89,6 +89,7 @@ async function repost({ gate, draft, markers, ledgerGate = gate, ledgerHead = HE
       "--next-action", "proceed", "--inline-reason", "same-head repost", "--verdict", verdict,
       "--findings-severity-counts", JSON.stringify({ high: 0, medium: 1, low: 0, question: 0, nit: 0 }),
     ];
+    useGhBridge(runChild);
     const run = await upsertCheckpointVerdict(parseUpsertCheckpointVerdictCliArgs(args), { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", repoRoot: root, runChild }).then((out) => ({ out }), (error) => ({ error }));
     return { ...run, calls, nodes };
   } finally {

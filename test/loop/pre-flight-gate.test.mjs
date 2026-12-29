@@ -4,7 +4,9 @@ import { mkdtempSync, mkdirSync, realpathSync, writeFileSync, rmSync, symlinkSyn
 import { tmpdir } from "node:os";
 import { test } from "bun:test";
 
-import { parsePreFlightGateCliArgs, runCli } from "../../scripts/loop/pre-flight-gate.mjs";
+import { parsePreFlightGateCliArgs, runCli } from "../../scripts/loop/pre-flight-gate.mts";
+
+const ENSURE_WORKTREE_LINE = "  node <dev-loops-package-root>/cli/index.mjs loop ensure-worktree --repo-root <main> --issue <n>\n";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -193,6 +195,10 @@ test("gate fails when cwd is main checkout (detects main_checkout_detected)", as
     assert.equal(payload.ok, false);
     assert.equal(payload.error, "main_checkout_detected");
     assert.ok(payload.guidance.includes("main git checkout"));
+    assert.ok(payload.guidance.includes(ENSURE_WORKTREE_LINE), payload.guidance);
+
+    const claude = await runGate([], { cwd: tempDir, env: { CLAUDECODE: "1" } });
+    assert.ok(JSON.parse(claude.stderr).guidance.includes("  dev-loops-run --repo-root <checkout> cli/index.mjs loop ensure-worktree --repo-root <main> --issue <n>\n"), claude.stderr);
   } finally {
     rmSync(tempDir, { recursive: true, force: true });
   }
@@ -258,6 +264,7 @@ test("gate fails when cwd is under tmp/worktrees/ but not a real git worktree", 
       payload.guidance.includes("not a real git worktree"),
       "guidance should mention not a real worktree",
     );
+    assert.ok(payload.guidance.includes(ENSURE_WORKTREE_LINE), payload.guidance);
   } finally {
     rmSync(tempDir, { recursive: true, force: true });
   }
@@ -582,6 +589,7 @@ test("gate fails when a worktree's @dev-loops/core link escapes to the main chec
     assert.equal(payload.ok, false);
     assert.equal(payload.error, "core_link_escapes");
     assert.ok(payload.guidance.includes("node_modules/@dev-loops/core"));
+    assert.ok(payload.guidance.includes(ENSURE_WORKTREE_LINE), payload.guidance);
   } finally {
     rmSync(tempDir, { recursive: true, force: true });
   }
@@ -675,6 +683,7 @@ test("gate fails closed for a checkout OUTSIDE tmp/worktrees whose @dev-loops/co
     assert.equal(payload.ok, false);
     assert.equal(payload.error, "not_in_worktree");
     assert.ok(payload.guidance.includes("own packages/core"));
+    assert.ok(payload.guidance.includes(ENSURE_WORKTREE_LINE), payload.guidance);
   } finally {
     rmSync(parent, { recursive: true, force: true });
   }

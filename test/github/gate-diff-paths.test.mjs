@@ -6,18 +6,18 @@ import path from "node:path";
 import { after, before, describe, it } from "node:test";
 
 import { analyzeDiff, analyzeT0, classifyFile, compileClassifyRules, decodeGitDiffPathToken, diffHasSecuritySeam, isProsePath, matchesGlob } from "@dev-loops/core/analysis/diff-analyzer";
-import { resolveDynamicAngles } from "../../packages/core/src/analysis/change-classifier.mjs";
-import { resolveGateAnglesDynamic, touchesRiskPath } from "../../packages/core/src/config/config.mjs";
-import { filterDiffForInline } from "../../packages/core/src/loop/review-dispatch-plan.mjs";
-import { buildAdjacentBundle, classifyStripReason } from "../../scripts/github/build-adjacent-bundle.mjs";
-import { captureDiffFromBase } from "../../scripts/lib/git-delta.mjs";
-import { parseDiffFileBlocks, resolveDiffScope } from "../../scripts/github/write-gate-context.mjs";
-import { captureChangedFilesBetween, captureMainRelativeChangedFilesSince, parseChangedFiles } from "../../scripts/lib/git-delta.mjs";
-import { computeSizeBudget, countCommentChangedLinesByFile, parseNumstatZ } from "../../scripts/loop/check-size-budget.mjs";
-import { evaluateCommentDiscipline } from "../../scripts/loop/check-comment-discipline.mjs";
-import { evaluateSpawnTimeout } from "../../scripts/loop/check-spawn-timeout.mjs";
-import { detectMergeBaseChangedFiles, detectWorkingTreeChangedFiles } from "../../scripts/loop/detect-change-scope.mjs";
-import { parseNameStatus } from "../../scripts/loop/check-adr-tripwire.mjs";
+import { resolveDynamicAngles } from "../../packages/core/src/analysis/change-classifier.mts";
+import { resolveGateAnglesDynamic, touchesRiskPath } from "../../packages/core/src/config/config.mts";
+import { filterDiffForInline } from "../../packages/core/src/loop/review-dispatch-plan.mts";
+import { buildAdjacentBundle, classifyStripReason } from "../../scripts/github/build-adjacent-bundle.mts";
+import { captureDiffFromBase } from "../../scripts/lib/git-delta.mts";
+import { parseDiffFileBlocks, resolveDiffScope } from "../../scripts/github/write-gate-context.mts";
+import { captureChangedFilesBetween, captureMainRelativeChangedFilesSince, parseChangedFiles } from "../../scripts/lib/git-delta.mts";
+import { computeSizeBudget, countCommentChangedLinesByFile, parseNumstatZ } from "../../scripts/loop/check-size-budget.mts";
+import { evaluateCommentDiscipline } from "../../scripts/loop/check-comment-discipline.mts";
+import { evaluateSpawnTimeout } from "../../scripts/loop/check-spawn-timeout.mts";
+import { detectMergeBaseChangedFiles, detectWorkingTreeChangedFiles } from "../../scripts/loop/detect-change-scope.mts";
+import { parseNameStatus } from "../../scripts/loop/check-adr-tripwire.mts";
 import { runGitFixture } from "../_helpers.mjs";
 
 // [label, path at head, path at base (rename or deletion), why the filtered diff excludes it]

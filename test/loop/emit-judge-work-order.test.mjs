@@ -6,24 +6,25 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
-import { DISPATCH_POINTER_MAX_BYTES, TEMPLATE_WORKER_RULES, buildDispatchPointer, executionIndexPath, filterTemplateSections, pullReceiptPath, pullWorkOrder, verifyPullReceipt, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
-import { copilotBodyJudgePath } from "../../scripts/github/_copilot-body-disposition.mjs";
-import { buildGateContextPath, buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { DISPATCH_POINTER_MAX_BYTES, TEMPLATE_WORKER_RULES, buildDispatchPointer, executionIndexPath, filterTemplateSections, pullReceiptPath, pullWorkOrder, verifyPullReceipt, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mts";
+import { copilotBodyJudgePath } from "../../scripts/github/_copilot-body-disposition.mts";
+import { buildGateContextPath, buildLogPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import { renderPrBodyRead } from "../../scripts/github/_gate-context-reader.mts";
-import { setCommentTrustConfig } from "../../packages/core/src/github/comment-trust.mjs";
-import { emitJudgeWorkOrder, main, renderWorkOrder } from "../../scripts/loop/emit-judge-work-order.mjs";
-import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
+import { setCommentTrustConfig } from "../../packages/core/src/github/comment-trust.mts";
+import { emitJudgeWorkOrder, main, renderWorkOrder } from "../../scripts/loop/emit-judge-work-order.mts";
+import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
 import { ensureTrustConfigCheckout, initGitFixture, withTempDir, writeGhStub } from "../_helpers.mjs";
-import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mjs";
+import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mts";
 import { bindEvidenceToPrBody, deliverJudge, seedJudgeSources, writeVerdictAfterPull } from "./_judge-delivery-fixture.mjs";
-import { waitForUnits } from "../../scripts/loop/wait-for-gate-units.mjs";
-import { SPEC_AUTHORITY_OUTCOME_VALUES, SPEC_AUTHORITY_VERDICT_SCHEMA, computeSpecDigest, validateSpecAuthorityVerdict } from "../../packages/core/src/loop/spec-authority.mjs";
+import { waitForUnits } from "../../scripts/loop/wait-for-gate-units.mts";
+import { resolveScriptPath } from "../../scripts/lib/command-routes.mts";
+import { SPEC_AUTHORITY_OUTCOME_VALUES, SPEC_AUTHORITY_VERDICT_SCHEMA, computeSpecDigest, validateSpecAuthorityVerdict } from "../../packages/core/src/loop/spec-authority.mts";
 
 const HEAD = "d".repeat(40);
 const withDir = (fn) => withTempDir(async (dir) => fn(await realpath(dir)), { prefix: "dev-loops-judge-wo-" });
 const node = (script, args, cwd, env) => {
-  ensureTrustConfigCheckout(cwd, path.resolve(script));
-  return spawnSync("node", [path.resolve(script), ...args], { cwd, encoding: "utf8", ...(env ? { env } : {}) });
+  ensureTrustConfigCheckout(cwd, resolveScriptPath(script));
+  return spawnSync("node", [resolveScriptPath(script), ...args], { cwd, encoding: "utf8", ...(env ? { env } : {}) });
 };
 // The emitter's default live PR body read goes through gh; stub it with the fixture body.
 const ghEnv = async (dir, body = "Declared scope: fix the finding.\n") => (await writeGhStub(dir, [{ stdout: JSON.stringify({ body }) }], { repeatLastOnOverflow: true })).env;
@@ -280,8 +281,8 @@ test("J2: every dispatch is the fixed compact pointer under the shared cap, reus
     // Initial, resumed and replacement dispatches pull the same unit through the same path.
     const args = plan.dispatchPrompt.match(/`dev-loops-run --repo-root \S+ scripts\/github\/pull-work-order\.mjs ([^`]+)`/)[1];
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      ensureTrustConfigCheckout(root, path.resolve("scripts/github/pull-work-order.mjs"));
-      const result = spawnSync("sh", ["-c", `node ${path.resolve("scripts/github/pull-work-order.mjs")} ${args}`], { cwd: root, encoding: "utf8" });
+      ensureTrustConfigCheckout(root, path.resolve("scripts/github/pull-work-order.mts"));
+      const result = spawnSync("sh", ["-c", `node ${path.resolve("scripts/github/pull-work-order.mts")} ${args}`], { cwd: root, encoding: "utf8" });
       assert.equal(result.stdout, await readFile(plan.promptPath, "utf8"), result.stderr);
     }
   });
@@ -979,7 +980,7 @@ test("issue 3093 AC1: the work order names the checker command, the outputRef it
 });
 
 test("issue 3093 AC3: the rendered outputSchemas examples are valid verdicts for the checker", async () => {
-  const { main: check } = await import("../../scripts/loop/check-judge-decision.mjs");
+  const { main: check } = await import("../../scripts/loop/check-judge-decision.mts");
   await withDir(async (root) => {
     const plan = await emitJudgeWorkOrder(await seed(root));
     const { examples } = renderedJson(await readFile(plan.promptPath, "utf8")).outputSchemas["spec-authority-verdict.json"];

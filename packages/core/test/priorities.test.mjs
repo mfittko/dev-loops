@@ -4,8 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { configLoadFailure, labelToLevel, loadDevLoopConfig, resolvePriorities } from "../src/config/config.mjs";
-import { priorityRank } from "../src/projects/next-up-placement.mjs";
+import { configLoadFailure, labelToLevel, loadDevLoopConfig, resolvePriorities } from "../src/config/config.mts";
+import { priorityRank } from "../src/projects/next-up-placement.mts";
 
 const DEFAULTS = { P0: "prio:0", P1: "prio:1", P2: "prio:2", P3: "prio:3" };
 

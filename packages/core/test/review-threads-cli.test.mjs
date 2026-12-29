@@ -36,7 +36,7 @@ function runNode(scriptPath, args = [], options = {}) {
   });
 }
 
-const cliPath = fileURLToPath(new URL("../bin/parse-review-threads.mjs", import.meta.url));
+const cliPath = fileURLToPath(new URL("../bin/parse-review-threads.mts", import.meta.url));
 const fixturePath = fileURLToPath(new URL("./fixtures/github/review-threads/mixed-threads.json", import.meta.url));
 
 test("parse-review-threads CLI emits stable machine-readable success output", async () => {

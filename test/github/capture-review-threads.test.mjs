@@ -4,9 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { test } from "bun:test";
-import { runNode as runNodeHelper, writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
+import { runNode as runNodeHelper, useGhBridge, writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
 
-const scriptPath = path.resolve("scripts/github/capture-review-threads.mjs");
+const scriptPath = path.resolve("scripts/github/capture-review-threads.mts");
 const fixturePath = path.resolve("packages/core/test/fixtures/github/review-threads/mixed-threads.json");
 const { REVIEW_THREADS_QUERY } = await import(pathToFileURL(scriptPath).href);
 
@@ -267,7 +267,7 @@ test("capture-review-threads reports gh failures deterministically", async () =>
     assert.equal(result.stdout, "");
     assert.deepEqual(JSON.parse(result.stderr), {
       ok: false,
-      error: "gh command failed: gh: authentication required",
+      error: "gh: authentication required",
     });
   } finally {
     await rm(tempDir, { recursive: true, force: true });
@@ -455,7 +455,7 @@ test("the pagination walk fails closed on non-advancing and unbounded cursor seq
   await assert.rejects(
     () => fetchGithubReviewThreadsPayload(
       { repo: "owner/repo", pr: 1 },
-      { env: {}, runChild: async () => { calls += 1; return page("SAME"); } },
+      { env: {}, runChild: useGhBridge(async () => { calls += 1; return page("SAME"); }) },
     ),
     /pagination did not advance/,
   );
@@ -466,7 +466,7 @@ test("the pagination walk fails closed on non-advancing and unbounded cursor seq
   await assert.rejects(
     () => fetchGithubReviewThreadsPayload(
       { repo: "owner/repo", pr: 1 },
-      { env: {}, runChild: async () => { cycleCalls += 1; return page(cycleCalls % 2 === 0 ? "A" : "B"); } },
+      { env: {}, runChild: useGhBridge(async () => { cycleCalls += 1; return page(cycleCalls % 2 === 0 ? "A" : "B"); }) },
     ),
     /exceeded 100 pages/,
   );
@@ -476,7 +476,7 @@ test("the pagination walk fails closed on non-advancing and unbounded cursor seq
   await assert.rejects(
     () => fetchGithubReviewThreadsPayload(
       { repo: "owner/repo", pr: 1 },
-      { env: {}, runChild: async () => page(null) },
+      { env: {}, runChild: useGhBridge(async () => page(null)) },
     ),
     /endCursor is missing/,
   );
@@ -497,13 +497,13 @@ test("a LIVE page with non-array nodes fails closed in the pagination walk", asy
   await assert.rejects(
     () => fetchGithubReviewThreadsPayload(
       { repo: "owner/repo", pr: 1 },
-      { env: {}, runChild: async () => ({
+      { env: {}, runChild: useGhBridge(async () => ({
         code: 0,
         stderr: "",
         stdout: JSON.stringify({
           data: { repository: { pullRequest: { reviewThreads: { nodes: null, pageInfo: { hasNextPage: false } } } } },
         }),
-      }) },
+      })) },
     ),
     { message: "Could not find review threads in payload", recovery: "Run the command again." },
   );

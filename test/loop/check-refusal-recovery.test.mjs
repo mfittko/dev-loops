@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkAgainstBaseline, missingCounts, scanRefusals } from "../../scripts/loop/check-refusal-recovery.mjs";
+import { checkAgainstBaseline, missingCounts, scanRefusals } from "../../scripts/loop/check-refusal-recovery.mts";
 
 test("flags a refusal without recovery and passes one with it", () => {
   const dir = mkdtempSync(join(tmpdir(), "pr-refusal-"));
@@ -105,7 +105,7 @@ test("checkAgainstBaseline rejects a baseline value that is not a non-negative i
 });
 
 test("the CLI prints usage on --help and refuses unknown arguments before any write", () => {
-  const script = fileURLToPath(new URL("../../scripts/loop/check-refusal-recovery.mjs", import.meta.url));
+  const script = fileURLToPath(new URL("../../scripts/loop/check-refusal-recovery.mts", import.meta.url));
   const help = spawnSync(process.execPath, [script, "--help"], { encoding: "utf8" });
   assert.equal(help.status, 0);
   assert.match(help.stdout, /Usage:/);

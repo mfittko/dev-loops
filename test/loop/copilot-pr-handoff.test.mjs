@@ -10,17 +10,17 @@ import { makeGhMock as makeGhMockRaw, runIdFreeEnv, withLaneRunContext, runMain,
 // Gate-formatted fixture comments need a maintainer identity (ADR 0248).
 const makeGhMock = (entries, options) => makeGhMockRaw(trustGhEntries(entries), options);
 
-import { detectRecentHumanComments, isBehindBaseMergeState, isConflictingMergeState, parseHandoffCliArgs, runBasePickupPreflight, runCli, runHandoff } from "../../scripts/loop/copilot-pr-handoff.mjs";
-import { STATE } from "../../packages/core/src/loop/copilot-loop-state.mjs";
-import { evaluateMergePreconditions } from "../../packages/core/src/loop/merge-approval.mjs";
-import { evaluatePrGateCoordination, PR_CHECKPOINT_ACTION } from "../../packages/core/src/loop/pr-gate-coordination.mjs";
-import { formatPrSummary } from "../../scripts/loop/info.mjs";
-import { renderCarriedHeadsBody } from "../../scripts/github/_carried-verdict.mjs";
-import { claimRunnerOwnership, loadRunnerCoordinationState, recordExitSignalForRunner } from "../../scripts/loop/_pr-runner-coordination.mjs";
-import { STALE_RUNNER_DEFAULT_MAX_AGE_MS } from "../../scripts/loop/_stale-runner-detection.mjs";
-import { EXTERNAL_HEALTHY_WAIT_TIMEOUT_POLICY } from "../../packages/core/src/loop/timeout-policy.mjs";
+import { detectRecentHumanComments, isBehindBaseMergeState, isConflictingMergeState, parseHandoffCliArgs, runBasePickupPreflight, runCli, runHandoff } from "../../scripts/loop/copilot-pr-handoff.mts";
+import { STATE } from "../../packages/core/src/loop/copilot-loop-state.mts";
+import { evaluateMergePreconditions } from "../../packages/core/src/loop/merge-approval.mts";
+import { evaluatePrGateCoordination, PR_CHECKPOINT_ACTION } from "../../packages/core/src/loop/pr-gate-coordination.mts";
+import { formatPrSummary } from "../../scripts/loop/info.mts";
+import { renderCarriedHeadsBody } from "../../scripts/github/_carried-verdict.mts";
+import { claimRunnerOwnership, loadRunnerCoordinationState, recordExitSignalForRunner } from "../../scripts/loop/_pr-runner-coordination.mts";
+import { STALE_RUNNER_DEFAULT_MAX_AGE_MS } from "../../scripts/loop/_stale-runner-detection.mts";
+import { EXTERNAL_HEALTHY_WAIT_TIMEOUT_POLICY } from "../../packages/core/src/loop/timeout-policy.mts";
 
-const scriptPath = path.resolve("scripts/loop/copilot-pr-handoff.mjs");
+const scriptPath = path.resolve("scripts/loop/copilot-pr-handoff.mts");
 
 // No-op `git` stub used ONLY while the in-process runHandoff executes, so the
 // coordination git-common-dir read (execFileSync, which bypasses the injected
@@ -346,13 +346,13 @@ test("copilot-pr-handoff reports copilot_unavailable and stops when the request 
 });
 
 // ADR 0155: an incomplete tackled disposition places the request and the handoff output carries the warning.
-test("copilot-pr-handoff places the request and carries fixerDispositionWarning for an incomplete disposition", async () => {
+test("copilot-pr-handoff carries fixerDispositionWarning from its request and prints none when it does not call the requester", async () => {
   const head = "abc9988776";
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "dev-loops-handoff-fixer-warning-"));
   try {
     const { initGitFixture } = await import("../_helpers.mjs");
     const { mkdir } = await import("node:fs/promises");
-    const { buildLogPath } = await import("../../scripts/github/write-gate-findings-log.mjs");
+    const { buildLogPath } = await import("../../scripts/github/write-gate-findings-log.mts");
     initGitFixture(repoRoot);
     await writeFile(path.join(repoRoot, ".devloops"), await readFile(path.join(capFixtureRepoRoot, ".devloops"), "utf8"), "utf8");
     const logPath = path.join(repoRoot, buildLogPath({ repo: "owner/repo", pr: 17, gate: "fixer-disposition", headSha: head, tmpRoot: "tmp" }));
@@ -382,6 +382,21 @@ test("copilot-pr-handoff places the request and carries fixerDispositionWarning 
     assert.equal(output.reviewRequestStatus, "requested");
     assert.equal(output.action, "watch");
     assert.equal(output.fixerDispositionWarning.incomplete[0].threadId, "PRRT_T1");
+
+    // Same disposition on disk, but an open thread means no request.
+    const stubDir = path.join(repoRoot, "no-request");
+    await mkdir(stubDir);
+    const { env: noRequestEnv } = await writeGhStubHelper(stubDir, [
+      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo"], stdout: JSON.stringify({ ...JSON.parse(OPEN_PR), headRefOid: head }) + "\n" },
+      { assertArgs: requestedReviewers, stdout: '{"users":[],"teams":[]}\n' },
+      { assertArgs: ["api", "graphql"], stdout: threads + "\n" },
+    ], { matchMode: "claims" });
+    const noRequest = await runNode(["--repo", "owner/repo", "--pr", "17"], { env: { ...noRequestEnv, DEVLOOPS_RUN_ID: "" }, cwd: repoRoot });
+    assert.equal(noRequest.stderr, "");
+    const withoutRequest = JSON.parse(noRequest.stdout);
+    assert.equal(withoutRequest.action, "fix");
+    assert.equal(withoutRequest.reviewRequestStatus, undefined);
+    assert.equal(withoutRequest.fixerDispositionWarning, undefined);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }

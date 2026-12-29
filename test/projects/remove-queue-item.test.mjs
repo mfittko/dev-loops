@@ -1,13 +1,15 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import { main, parseCliArgs } from "../../scripts/projects/remove-queue-item.mjs";
+import { main, parseCliArgs } from "../../scripts/projects/remove-queue-item.mts";
 import {
   userPayload,
   existingProject,
   issueSideItemsResponse,
 } from "./_fixtures.mjs";
+import { useGhBridge } from "../_helpers.mjs";
 
-function recordingRunChild(responses, calls) {
+const recordingRunChild = (responses, calls) => useGhBridge(ghRecorder(responses, calls));
+function ghRecorder(responses, calls) {
   let callIndex = 0;
   return async (_cmd, args) => {
     const fields = {};

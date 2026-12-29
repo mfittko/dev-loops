@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 import { test } from "bun:test";
 
@@ -8,8 +8,8 @@ import {
   tickVerifiedCheckboxes,
   parseTickVerifiedCliArgs,
   runCli,
-} from "../../scripts/github/tick-verified-checkboxes.mjs";
-import { captureStream, makeGhStub } from "../_helpers.mjs";
+} from "../../scripts/github/tick-verified-checkboxes.mts";
+import { captureStream, makeGhStub, useGhBridge } from "../_helpers.mjs";
 
 const stubGh = (responses) => makeGhStub(responses);
 
@@ -75,7 +75,7 @@ test("tickVerifiedCheckboxes: preserves indentation and */+ bullets", () => {
 });
 
 // #1877 round-1 grammar parity: the extractor (parseChecklistItems in
-// packages/core/src/loop/issue-refinement-artifact.mjs) accepts ordered
+// packages/core/src/loop/issue-refinement-artifact.mts) accepts ordered
 // `N.`/`N)` and blockquote-nested forms; the tick tool must flip every form
 // the extractor surfaces, or a genuinely-verified ordered-form box stays
 // unchecked and permanently blocks the deterministic pre-approval check.
@@ -192,13 +192,12 @@ test("runCli: --issue ticks the linked issue body via gh issue edit", async () =
   let editedBody;
   const runCapturing = async (cmd, args, env) => {
     if (args[0] === "issue" && args[1] === "edit") {
-      const idx = args.indexOf("--body-file");
-      if (idx !== -1) editedBody = readFileSync(args[idx + 1], "utf8");
+      editedBody = args[args.indexOf("--body") + 1];
     }
     return run(cmd, args, env);
   };
   const stdout = captureStream();
-  const code = await runCli(["--repo", "o/n", "--issue", "42", "--verified", "Alpha"], { run: runCapturing, stdout });
+  const code = await runCli(["--repo", "o/n", "--issue", "42", "--verified", "Alpha"], { run: useGhBridge(runCapturing), stdout });
   assert.equal(code, 0);
   assert.equal(calls.length, 4);
   assert.deepEqual(calls[0], ["issue", "view", "42", "--repo", "o/n", "--json", "body"]);
@@ -249,7 +248,7 @@ test("runCli: --pr and --issue with a failing gh pr view edits neither body", as
   const stderr = captureStream();
   const code = await runCli(["--repo", "o/n", "--pr", "17", "--issue", "42", "--verified", "Alpha"], { run, stderr, stdout: captureStream() });
   assert.equal(code, 1);
-  assert.match(stderr.get(), /gh pr view failed: no such PR/);
+  assert.match(stderr.get(), /no such PR/);
   assert.equal(calls.filter((args) => args[1] === "edit").length, 0);
 });
 
@@ -282,7 +281,7 @@ test("runCli: --pr and --issue with a failing second gh pr view keeps the issue 
   const stderr = captureStream();
   const code = await runCli(combinedArgs, { run, stderr, stdout: captureStream() });
   assert.equal(code, 1);
-  assert.match(stderr.get(), /gh pr view failed after the issue 42 tick: rate limited; rerun the same command/);
+  assert.match(stderr.get(), /The PR body read failed after the issue 42 tick: rate limited.*; rerun the same command/);
   assert.deepEqual(calls.filter((args) => args[1] === "edit").map((args) => args[0]), ["issue"]);
 });
 
@@ -338,7 +337,7 @@ test("runCli: gh pr view failure returns exit 1", async () => {
   const stderr = captureStream();
   const code = await runCli(["--repo", "o/n", "--pr", "17", "--verified", "Alpha"], { run, stderr, stdout: captureStream() });
   assert.equal(code, 1);
-  assert.match(stderr.get(), /gh pr view failed: no such PR/);
+  assert.match(stderr.get(), /no such PR/);
 });
 
 test("runCli: gh pr edit failure returns exit 1 with stderr JSON", async () => {

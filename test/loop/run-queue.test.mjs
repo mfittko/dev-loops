@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
-const scriptPath = fileURLToPath(new URL("../../scripts/loop/run-queue.mjs", import.meta.url));
+const scriptPath = fileURLToPath(new URL("../../scripts/loop/run-queue.mts", import.meta.url));
 const ALL_OPTIONS = ["--repo", "own/repo", "--merge-authorized", "--parallel", "--max-parallel", "2", "--redispatch-max-retries", "2"];
 
 async function snapshot(dir) {

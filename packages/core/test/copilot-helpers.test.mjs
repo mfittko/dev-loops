@@ -21,7 +21,7 @@ import {
   summarizeCopilotReviews,
   summarizeGateReviewCommentMarkers,
   summarizeGateReviewComments,
-} from "../src/github/copilot-helpers.mjs";
+} from "../src/github/copilot-helpers.mts";
 
 test("a shorter fence line inside a longer fenced block does not close it", () => {
   assert.equal(containsBareCopilotSummon("````md\n```\n@copilot\n````"), false);

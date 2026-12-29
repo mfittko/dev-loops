@@ -4,9 +4,9 @@ import {
   test,
 } from "../imported-assets-helpers.mjs";
 import { assertRuleOwned } from "./_rule-helpers.mjs";
-import { extractRelativeMarkdownLinks } from "../../scripts/docs/validate-links.mjs";
-import { parseReadyForReviewCliArgs } from "../../scripts/github/ready-for-review.mjs";
-import { parseEditPrCliArgs } from "../../scripts/github/edit-pr.mjs";
+import { extractRelativeMarkdownLinks } from "../../scripts/docs/validate-links.mts";
+import { parseReadyForReviewCliArgs } from "../../scripts/github/ready-for-review.mts";
+import { parseEditPrCliArgs } from "../../scripts/github/edit-pr.mts";
 
 // The intake PR edit example must run the sanctioned edit-pr.mjs wrapper with the
 // resolved repo and PR identity, and must not fall back to a raw `gh pr edit`.

@@ -8,7 +8,7 @@ Turn a GitHub issue into a merged PR autonomously, up to a human-approval checkp
 
 ## What is a dev loop?
 
-A dev loop takes a GitHub issue through seven lifecycle phases — from intake to merge — with deterministic routing, self-correcting review gates, and autonomous execution until a human approves. The phase is always consultable from the deterministic state model in `packages/core/src/loop/lifecycle-state.mjs`.
+A dev loop takes a GitHub issue through seven lifecycle phases — from intake to merge — with deterministic routing, self-correcting review gates, and autonomous execution until a human approves. The phase is always consultable from the deterministic state model in `packages/core/src/loop/lifecycle-state.mts`.
 
 | Phase | What happens |
 |---|---|
@@ -66,7 +66,7 @@ Beyond the per-issue loop entrypoints, the Pi `/dev-loops` command and the `dev-
 
 ## Install
 
-All examples pin to `<version>` = the `dev-loops` version you installed; keep the CLI, plugin, and extension on the same version so behavior can't drift.
+All examples pin to `<version>` = the `dev-loops` version you installed, except the [pre-release channel](#pre-release-channel); keep the CLI, plugin, and extension on the same version so behavior can't drift.
 
 ### Claude Code plugin
 
@@ -138,7 +138,22 @@ Observed during the v1.0.5 drain: only an exact command prefix matched, and a mi
 
 Gate reviewers write their findings artifacts under `tmp/gate-reviews/` with the Write tool. The Write tool path needs no allow rule. The classifier denies a Bash write of an artifact (redirect, heredoc, `tee`, or an inline script), observed with reasons "[Self-Approval]" and "[CI Bypass]". A `Write(...)` or `Edit(...)` path rule does not apply to a Bash command. A reviewer's `blocked` artifact goes through `dev-loops-run scripts/github/emit-reviewer-blocked.mjs` under the `Bash(dev-loops-run:*)` rule above. That rule applies in default mode. Auto mode drops it.
 
-**Consumer entry contract.** The plugin ships prompts, skills, agents, and hooks, plus a hand-authored `.claude/package.json` + `.claude/package-lock.json` that pin the published `dev-loops` npm package to the release version. Claude Code's native plugin dependency auto-install runs `npm ci --ignore-scripts` at cache time, landing the full toolchain under `.claude/node_modules/dev-loops/` (only the manifest and lockfile are committed — never `node_modules`). Every generated skill/command/agent invocation runs through the `dev-loops-run` launcher on the plugin `bin/` PATH, which resolves the dev-loops root in order (an absolute script path selects its own root instead, see [ADR 4257](docs/decisions/4257-absolute-script-path-selects-the-toolchain-root.md)): a live source checkout found by walking up from the current directory wins when it passes the main-worktree trust rule of `CLI-CHECKOUT-DELEGATION` (so local edits are dogfooded with no release; see [ADR 3920](docs/decisions/3920-main-worktree-decides-the-toolchain.md)), else a live source checkout found by walking up from the launcher's own real binary location, else the installed `dev-loops` package (the npm package that holds the launcher when it lies directly in a `node_modules` folder, which skips the binary-location step, else the plugin's auto-installed `.claude/node_modules/dev-loops`; see [ADR 4612](docs/decisions/4612-npm-package-holding-the-launcher-is-the-installed-package.md)), else a loud hard-stop that names the unresolved wrapper — never a raw `node scripts/*.mjs` against the checkout, and never a silent raw-`gh` fallback. The single-source CLI subcommand reference is tracked in [issue #1376](https://github.com/mfittko/dev-loops/issues/1376).
+**Consumer entry contract.** The plugin ships prompts, skills, agents, and hooks, plus a hand-authored `.claude/package.json` + `.claude/package-lock.json` that pin the published `dev-loops` npm package to the release version. Claude Code's native plugin dependency auto-install runs `npm ci --ignore-scripts` at cache time, landing the full toolchain under `.claude/node_modules/dev-loops/` (only the manifest and lockfile are committed — never `node_modules`). Every generated skill/command/agent invocation runs through the `dev-loops-run` launcher on the plugin `bin/` PATH, which resolves the dev-loops root in order (an absolute script path selects its own root instead, see [ADR 4257](docs/decisions/4257-absolute-script-path-selects-the-toolchain-root.md)): a live source checkout found by walking up from the current directory wins when it passes the main-worktree trust rule of `CLI-CHECKOUT-DELEGATION` (so local edits are dogfooded with no release; see [ADR 3920](docs/decisions/3920-main-worktree-decides-the-toolchain.md)), else a live source checkout found by walking up from the launcher's own real binary location, else the installed `dev-loops` package (the npm package that holds the launcher when it lies directly in a `node_modules` folder, which skips the binary-location step, else the plugin's auto-installed `.claude/node_modules/dev-loops`; see [ADR 4612](docs/decisions/4612-npm-package-holding-the-launcher-is-the-installed-package.md)), else a loud hard-stop that names the unresolved wrapper — never a raw `node scripts/*.mjs` against the checkout, and never a silent raw-`gh` fallback. The single-source CLI subcommand reference is the [command catalog](skills/docs/command-catalog.md).
+
+#### Pre-release channel
+
+To run the pre-release channel as a Claude Code plugin, install it from npm:
+
+```bash
+npm install -g dev-loops@pre
+claude plugin marketplace remove dev-loops    # only if the marketplace is configured
+claude plugin marketplace add "$(npm root -g)/dev-loops"
+claude plugin install dev-loops@dev-loops
+```
+
+The npm package holds the plugin and its toolchain in one version, and Claude Code reads the plugin from that folder.
+
+To update, run `npm install -g dev-loops@pre` again and start a new session. To go back to the stable version, run `npm install -g dev-loops@latest`. This works from stable 1.4.0 on.
 
 ### Pi extension
 
@@ -182,7 +197,7 @@ Run the CLI version-pinned:
 npx dev-loops@<version> --help
 ```
 
-A global `npm install -g dev-loops` is an optional bare-shell convenience only — it is not version-pinned, updates independently of the plugin/extension, and can silently drift out of sync (#833/#1036). Prefer the pinned `npx` invocation. The exception is the [Codex setup](#codex), which needs a global install at the plugin's version.
+A global `npm install -g dev-loops` is an optional bare-shell convenience only — it is not version-pinned, updates independently of the plugin/extension, and can silently drift out of sync (#833/#1036). Prefer the pinned `npx` invocation. The exceptions are the [Codex setup](#codex), which needs a global install at the plugin's version, and the Claude Code [pre-release channel](#pre-release-channel), which runs the plugin from the global install.
 
 ## Requirements
 
@@ -233,17 +248,17 @@ Key surfaces:
 - **Refinement** — fan-out count and mode for parallel review variants; `refinement.maxCopilotRounds` caps Copilot re-review rounds (default `5`). Set `maxCopilotRounds: 0` to disable the Copilot gate entirely — local-harness-only review (`draft_gate → pre_approval_gate`), useful when the repo has no Copilot reviewer configured. One converged Copilot review stands for later heads, and `pre_approval_gate` reviews each head.
 - **Models** — per-role and per-angle model tiers (`models.tiers`, `models.roleTiers`, `models.roles`), including the Pi thinking-level `:level` suffix; see [Model tiers](./extension/README.md#model-tiers-modelstiers--modelsroletiers)
 - **UI review** — the `uiReview` surface configures the `/loop-review-ui` route (per-project run/boot command, login recipe, log/exception patterns)
-- **Post-merge actions** — `postMerge.actions` declares local actions (sync checkout, restart a local service, smoke check) that `merge-pr.mjs` runs sequentially, in order, after the dev-loop's merge succeeds. Each action needs `name` + `run`; optional `onlyIfChanged` scopes it to the merged PR's changed files (plain substring matching: a pattern matches when any changed file path *contains* it, and glob or regex syntax is matched literally), `verify` polls a command until it exits 0, and `timeoutMs`/`verifyTimeoutMs`/`verifyIntervalMs` bound the run/verify/poll timing. Absent (the default) means no action runs. See `packages/core/src/loop/run-post-merge-actions.mjs` for the runner and `scripts/loop/run-post-merge-actions.mjs` for the CLI that `merge-pr.mjs` and the Pi `post-merge-update` hook invoke.
+- **Post-merge actions** — `postMerge.actions` declares local actions (sync checkout, restart a local service, smoke check) that `merge-pr.mjs` runs sequentially, in order, after the dev-loop's merge succeeds. Each action needs `name` + `run`; optional `onlyIfChanged` scopes it to the merged PR's changed files (plain substring matching: a pattern matches when any changed file path *contains* it, and glob or regex syntax is matched literally), `verify` polls a command until it exits 0, and `timeoutMs`/`verifyTimeoutMs`/`verifyIntervalMs` bound the run/verify/poll timing. Absent (the default) means no action runs. See `packages/core/src/loop/run-post-merge-actions.mts` for the runner and `scripts/loop/run-post-merge-actions.mjs` for the CLI that `merge-pr.mjs` and the Pi `post-merge-update` hook invoke.
 - **Autonomy** — which gates require operator confirmation
 - **Workflow defaults** — retrospective enforcement, draft-first posture, dev-mode policy
 
-Full details: the shipped defaults in `packages/core/src/config/extension-defaults.yaml` and the loader in `packages/core/src/config/config.mjs`.
+Full details: the shipped defaults in `packages/core/src/config/extension-defaults.yaml` and the loader in `packages/core/src/config/config.mts`.
 
 ## Stability
 
 From **1.0**, `dev-loops` follows [semantic versioning](https://semver.org/) for its public surface — breaking changes to it bump the major version:
 
-- **The `.devloops` configuration surface** — gate angles, personas, `gates.*` (including each gate's `requireCi` toggle and `gates.preApproval.requireCi`), `refinement.*`, `uiReview.*`, `postMerge.*`, `merge.requireCi`, `autonomy.*`, and `workflow.*`. The authoritative validator is the config loader in `packages/core/src/config/config.mjs`; `schemas/dev-loop-config.schema.json` is generated from it (`node scripts/generate-config-schema.mjs`) and covers the full file-level surface — only cross-field refinements stay zod-only.
+- **The `.devloops` configuration surface** — gate angles, personas, `gates.*` (including each gate's `requireCi` toggle and `gates.preApproval.requireCi`), `refinement.*`, `uiReview.*`, `postMerge.*`, `merge.requireCi`, `autonomy.*`, and `workflow.*`. The authoritative validator is the config loader in `packages/core/src/config/config.mts`; `schemas/dev-loop-config.schema.json` is generated from it (`dev-loops-run scripts/generate-config-schema.mjs`) and covers the full file-level surface — only cross-field refinements stay zod-only.
 - **The public `dev-loop` command and skill surface** — the natural-language `dev-loop` router and the named `/loop-*` entrypoints.
 - **The routing contract** — the [Public Dev Loop Contract](./skills/docs/public-dev-loop-contract.md).
 

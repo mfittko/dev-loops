@@ -5,7 +5,8 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { afterAll, beforeAll, test } from "bun:test";
 import { buildGhWireDist, initSizeBudgetFixtureRepo, runIdFreeEnv, runGitFixture } from "../_helpers.mjs";
-import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
+import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mts";
+import { githubPreloadEnv } from "../_github-fake-preload.mjs";
 
 const source = path.resolve(import.meta.dirname, "../..");
 const ready = "scripts/loop/pre-pr-ready-gate.mjs";
@@ -28,7 +29,7 @@ let built, builtRoot;
 function builtPackages() {
   if (!built) {
     builtRoot ??= fs.mkdtempSync(path.join(os.tmpdir(), "hook-built-"));
-    const result = spawnSync("node", [path.join(source, "scripts/release/build-packages.mjs"), builtRoot], { encoding: "utf8", timeout: 300_000 });
+    const result = spawnSync("node", [path.join(source, "scripts/release/build-packages.mts"), builtRoot], { encoding: "utf8", timeout: 300_000 });
     assert.equal(result.status, 0, result.stderr);
     built = builtRoot;
   }
@@ -53,6 +54,8 @@ async function installedFixture() {
   fs.mkdirSync(path.join(pkg, "node_modules/@dev-loops"), { recursive: true });
   fs.symlinkSync(path.join(pkg, "packages/core"), path.join(pkg, "node_modules/@dev-loops/core"));
   fs.cpSync(ghWireDist(), path.join(pkg, "node_modules/@dev-loops/gh-wire"), { recursive: true });
+  // An install brings the package's own dependencies with it.
+  fs.symlinkSync(path.join(source, "packages/gh-wire/node_modules"), path.join(pkg, "node_modules/@dev-loops/gh-wire/node_modules"));
   for (const dep of ["yaml", "zod"]) fs.cpSync(fs.realpathSync(path.join(source, "node_modules", dep)), path.join(pkg, "node_modules", dep), { recursive: true });
   for (const tool of ["node", "git"]) {
     const result = spawnSync("which", [tool], { encoding: "utf8" });
@@ -100,6 +103,8 @@ else throw new Error('Unexpected transport: ' + key);
 console.log(JSON.stringify(result));
 `);
     fs.chmodSync(path.join(f.bin, "gh"), 0o755);
+    // The ready helper reads through the client, which this preload answers from the same stub.
+    Object.assign(f.env, githubPreloadEnv(path.join(f.bin, "gh"), f.env));
     for (const [surface, kind] of [["review", "clean"], ["comment", "clean"], ["review", "absent"], ["review", "stale"], ["review", "nonclean"]]) {
       const evidence = { id: 1, state: "COMMENTED", user: { login: "owner" }, submitted_at: "2026-10-15T00:00:00Z", created_at: "2026-10-15T00:00:00Z",
         body: renderGateReviewCommentBody({ gate: "draft_gate", headSha: kind === "stale" ? "a".repeat(40) : f.headSha, verdict: kind === "nonclean" ? "findings_present" : "clean", findingsSummary: "No findings", nextAction: "Mark ready" }) };
@@ -141,7 +146,7 @@ test("installed hook keeps all helper targets, consumer config, overrides and so
     assert.equal(f.run(), null);
     assert.equal(selected().at(-1).file, `file://${f.consumer}/${ready}`);
     fs.rmSync(path.join(f.consumer, "package.json")); fs.rmSync(path.join(f.consumer, "scripts"), { recursive: true });
-    fs.copyFileSync(path.join(source, human), path.join(f.pkg, human));
+    fs.copyFileSync(path.join(builtPackages(), "dev-loops", human), path.join(f.pkg, human));
     fs.writeFileSync(path.join(f.pkg, ".devloops"), "version: 1\nautonomy:\n  humanMergeOnly: false\n");
     assert.match(f.run("merge"), /humanMergeOnly/);
     fs.rmSync(path.join(f.pkg, human));

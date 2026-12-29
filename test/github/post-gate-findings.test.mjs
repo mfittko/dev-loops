@@ -6,7 +6,7 @@ import path from "node:path";
 import { test } from "bun:test";
 
 import { writeGhStub } from "../_helpers.mjs";
-import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
+import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
 
 import {
   buildFindingsMarker,
@@ -17,7 +17,7 @@ import {
   postGateFindings,
   renderBoundedFindingsCommentBody,
   renderFindingsCommentBody,
-} from "../../scripts/github/post-gate-findings.mjs";
+} from "../../scripts/github/post-gate-findings.mts";
 
 // #1592: several fixtures below deliberately keep pre-rename severity
 // spellings ("must-fix"/"worth-fixing-now"/"nice-to-have") as INPUT — this is
@@ -257,7 +257,7 @@ test("post-gate-findings CLI prints the recovery for an edited sealed --findings
     await writeSealed(findingsFile, FINDINGS_JSON);
     await writeFile(findingsFile, "[]", "utf8");
     const run = spawnSync(process.execPath, [
-      path.resolve("scripts/github/post-gate-findings.mjs"),
+      path.resolve("scripts/github/post-gate-findings.mts"),
       "--repo", "owner/repo", "--pr", "42", "--gate", "draft_gate", "--head-sha", "abc1234", "--findings-file", findingsFile,
     ], { encoding: "utf8", timeout: 30_000 });
     assert.equal(run.status, 1);
@@ -377,7 +377,7 @@ test("renderFindingsCommentBody sanitizes file refs (collapses whitespace/newlin
 });
 
 test("renderFindingsCommentBody neutralizes bare @copilot/`/copilot`* tokens so the rendered body cannot arm the anti-summon guard", async () => {
-  const { containsBareCopilotSummon } = await import("../../scripts/_core-helpers.mjs");
+  const { containsBareCopilotSummon } = await import("../../scripts/_core-helpers.mts");
   const findings = parseFindings(JSON.stringify([
     {
       severity: "must-fix",
@@ -737,7 +737,7 @@ test("postGateFindings falls back to the default (skips) when the config fails t
 // match the other tool's rendered body (the class of silent overwrite
 // observed live on PR 1513 before the single-surface rework).
 test("findings comment and verdict body are mutually unclaimable (#1514)", async () => {
-  const { renderGateReviewCommentBody } = await import("../../scripts/github/upsert-checkpoint-verdict.mjs");
+  const { renderGateReviewCommentBody } = await import("../../scripts/github/upsert-checkpoint-verdict.mts");
   const { parseGateReviewCommentMarkerBody, summarizeGateReviewCommentMarkers } = await import("@dev-loops/core/github/copilot-helpers");
 
   const findingsBody = renderFindingsCommentBody({
@@ -979,7 +979,7 @@ test("renderFindingsCommentBody never renders a heading for a severity with zero
 // that shape would pass vacuously for that renderer — the payload for each
 // renderer targets a field that is actually exercised there.
 test("both gate finding renderers neutralize a link-injection payload built entirely from bare-prose fields (parity guard: sanitizeInline / sanitizeStructuredInline)", async () => {
-  const { renderGateReviewCommentBody } = await import("../../scripts/github/upsert-checkpoint-verdict.mjs");
+  const { renderGateReviewCommentBody } = await import("../../scripts/github/upsert-checkpoint-verdict.mts");
 
   // post-gate-findings.mjs: a dangling `[` in `summary` completes into a live
   // link when combined with `](url)` supplied by `disposition`, another bare
@@ -1024,7 +1024,7 @@ test("both gate finding renderers neutralize a link-injection payload built enti
 });
 
 test("both gate finding renderers neutralize a backtick-unbalance payload that would otherwise unwrap a later field's code span (parity guard: sanitizeCodeSpan / sanitizeStructuredCodeSpan)", async () => {
-  const { renderGateReviewCommentBody } = await import("../../scripts/github/upsert-checkpoint-verdict.mjs");
+  const { renderGateReviewCommentBody } = await import("../../scripts/github/upsert-checkpoint-verdict.mts");
 
   // A stray backtick in `summary` (bare prose) can shift CommonMark's
   // left-to-right backtick pairing and steal a LATER field's own opening

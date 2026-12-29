@@ -7,12 +7,12 @@ import { test } from "bun:test";
 import {
   claimRunnerOwnership,
   recordExitSignalForRunner,
-} from "../../scripts/loop/_pr-runner-coordination.mjs";
+} from "../../scripts/loop/_pr-runner-coordination.mts";
 import { runIdFreeEnv, runNode as runNodeHelper, trustGhEntries, writeGhStub as writeGhStubRaw } from "../_helpers.mjs";
 
 const writeGhStubHelper = (tempDir, entries, options) => writeGhStubRaw(tempDir, trustGhEntries(entries), options);
 
-const scriptPath = path.resolve("scripts/github/detect-checkpoint-evidence.mjs");
+const scriptPath = path.resolve("scripts/github/detect-checkpoint-evidence.mts");
 
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, {
   ...options,

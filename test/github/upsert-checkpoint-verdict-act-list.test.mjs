@@ -1,22 +1,22 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { closeGateFindings } from "../../scripts/github/close-gate-findings.mjs";
-import { withPinnedJudgeClusters } from "../../scripts/github/_copilot-body-disposition.mjs";
+import { closeGateFindings } from "../../scripts/github/close-gate-findings.mts";
+import { withPinnedJudgeClusters } from "../../scripts/github/_copilot-body-disposition.mts";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll as after, beforeAll as before, test } from "bun:test";
-import { DEFAULT_TEST_PR_BODY, runIdFreeEnv, trustCommentFixtures, withTempDir } from "../_helpers.mjs";
-import { parseUpsertCheckpointVerdictCliArgs, renderGateReviewCommentBody, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
-import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
-import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
-import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
-import { resolveGateArtifactTmpRoot } from "../../scripts/loop/_repo-root-resolver.mjs";
-import { judgePassCli } from "../../scripts/loop/judge-pass.mjs";
-import { copilotBodyJudgePath } from "../../scripts/github/_copilot-body-disposition.mjs";
+import { DEFAULT_TEST_PR_BODY, runIdFreeEnv, trustCommentFixtures, useGhBridge, withTempDir } from "../_helpers.mjs";
+import { parseUpsertCheckpointVerdictCliArgs, renderGateReviewCommentBody, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mts";
+import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
+import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mts";
+import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
+import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
+import { resolveGateArtifactTmpRoot } from "../../scripts/loop/_repo-root-resolver.mts";
+import { judgePassCli } from "../../scripts/loop/judge-pass.mts";
+import { copilotBodyJudgePath } from "../../scripts/github/_copilot-body-disposition.mts";
 import { deliverJudge, seedJudgeSources, writeVerdictAfterPull } from "../loop/_judge-delivery-fixture.mjs";
-import { secondModelResultPath } from "../../scripts/github/_second-model-review.mjs";
+import { secondModelResultPath } from "../../scripts/github/_second-model-review.mts";
 
 // A judge act list drives the review verdict read from the findings ledger:
 // a non-empty act list keeps the round from clean, whatever the severities.
@@ -67,7 +67,8 @@ async function writeLedger(tempDir, { overallVerdict, verdict = overallVerdict, 
 }
 
 // Answers every gh call the draft_gate ledger path makes and records posted review bodies.
-function makeRunChild(posted, threadNodes = [], prFiles = [], labels = undefined) {
+const makeRunChild = (...args) => useGhBridge(stubRunChild(...args));
+function stubRunChild(posted, threadNodes = [], prFiles = [], labels = undefined) {
   const prJson = JSON.stringify({
     labels, number: 17, state: "OPEN", isDraft: true, headRefOid: HEAD, body: DEFAULT_TEST_PR_BODY,
     closingIssuesReferences: [], reviews: [], statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }],
@@ -824,7 +825,7 @@ async function postPreApproval(tempDir, { declinedRepliedAt, focusDecision } = {
       repo: "owner/repo", pr: 17, gate: "pre_approval_gate", headSha: HEAD, verdict: "clean",
       findingsSummary: "closed act items", nextAction: "await final human approval", findingsLedger: ledgerPath,
       executionMode: "inline_single_agent", inlineReason: "act list test", operatorFocusFile,
-    }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", repoRoot, runChild });
+    }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", repoRoot, runChild: useGhBridge(runChild) });
     return { body, posted: posted.join("\n") };
   } catch (error) {
     return { body, error: error instanceof Error ? error.message : String(error) };

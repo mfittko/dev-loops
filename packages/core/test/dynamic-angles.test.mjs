@@ -5,8 +5,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { loadDevLoopConfigStrict, resolveFanoutGroups } from "../src/config/config.mjs";
-import { ALWAYS_INCLUDE, ChangeCategory, resolveDynamicAngles } from "../src/analysis/change-classifier.mjs";
+import { loadDevLoopConfigStrict, resolveFanoutGroups } from "../src/config/config.mts";
+import { ALWAYS_INCLUDE, ChangeCategory, resolveDynamicAngles } from "../src/analysis/change-classifier.mts";
 
 const DRAFT_ANGLES = [
   "scope", "coverage", "correctness", "ci-guard", "contract-surface",

@@ -2,7 +2,7 @@ import { test } from "bun:test";
 import assert from "node:assert/strict";
 
 import { mergePr } from "../../scripts/github/merge-pr.mjs";
-import { editPr } from "../../scripts/github/edit-pr.mjs";
+import { editPr } from "../../scripts/github/edit-pr.mts";
 import {
   closePullRequest,
   convertPullRequestToDraft,
@@ -13,7 +13,7 @@ import {
   rerunWorkflowRun,
   resolveThread,
   spawnCreatePr,
-} from "../../packages/core/src/github/pr-writes.mjs";
+} from "../../packages/core/src/github/pr-writes.mts";
 
 // PR-side-helper fail-closed regression for issue 2216: the guard is wired
 // into mergePr/editPr/spawnCreatePr, but nothing asserted they actually throw
