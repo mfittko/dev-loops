@@ -22,10 +22,12 @@ import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment
 import { readRequestedReviewers, readTimeline } from "@dev-loops/core/github/pr-reads";
 
 interface PrTarget { repo: string; pr: number | string }
-interface ReadRuntime { env?: NodeJS.ProcessEnv }
+// A caller that counts its GitHub reads hangs `countCalls` on its `runChild`.
+interface ReadRuntime { env?: NodeJS.ProcessEnv; runChild?: any }
 
 // Whether Copilot is currently listed in the PR's `requested_reviewers`.
-export async function fetchCopilotRequested({ repo, pr }: PrTarget, { env = process.env }: ReadRuntime = {}) {
+export async function fetchCopilotRequested({ repo, pr }: PrTarget, { env = process.env, runChild }: ReadRuntime = {}) {
+  runChild?.countCalls?.(1);
   const payload = await readRequestedReviewers({ repo, pr }, { env });
   const users = payload?.users;
   if (!Array.isArray(users)) {
@@ -40,7 +42,8 @@ export async function fetchCopilotRequested({ repo, pr }: PrTarget, { env = proc
 // the timeline is unavailable / no Copilot request event exists. Used by the
 // reconciliation to decide whether a lingering `requested_reviewers` entry is
 // stale (predates the latest same-head submitted review) or genuinely active.
-export async function fetchLatestCopilotReviewRequestAt({ repo, pr }: PrTarget, { env = process.env }: ReadRuntime = {}): Promise<string | null> {
+export async function fetchLatestCopilotReviewRequestAt({ repo, pr }: PrTarget, { env = process.env, runChild }: ReadRuntime = {}): Promise<string | null> {
+  runChild?.countCalls?.(1);
   let events: any[];
   try {
     events = await readTimeline({ repo, pr }, { env });
@@ -69,10 +72,10 @@ export async function fetchLatestCopilotReviewRequestAt({ repo, pr }: PrTarget, 
 // @param {number} params.pr
 // @param {object} params.reviewSummary - from summarizeCopilotReviews()
 // @param {boolean} [params.copilotRequested] - pre-fetched requested_reviewers result (avoids duplicate API call)
-// @param {object} runtime - { env }
+// @param {object} runtime - { env, runChild }
 export async function resolveCopilotReviewRequestStatus(
   { repo, pr, reviewSummary, copilotRequested }: PrTarget & { reviewSummary?: any; copilotRequested?: boolean },
-  { env = process.env }: ReadRuntime = {},
+  runtime: ReadRuntime = {},
 ): Promise<"none" | "requested"> {
   // A PENDING review on the current head is genuinely unsettled (Copilot is
   // actively reviewing); do not reconcile it away.
@@ -80,7 +83,7 @@ export async function resolveCopilotReviewRequestStatus(
     return "requested";
   }
   if (copilotRequested === undefined) {
-    copilotRequested = await fetchCopilotRequested({ repo, pr }, { env });
+    copilotRequested = await fetchCopilotRequested({ repo, pr }, runtime);
   }
   if (!copilotRequested) {
     return "none";
@@ -99,7 +102,7 @@ export async function resolveCopilotReviewRequestStatus(
   // not newer than the latest submitted review. A request newer than the
   // latest review is genuinely outstanding (re-requested after convergence).
   // An unknown request OR review timestamp fails closed to "requested".
-  const latestRequestAt = await fetchLatestCopilotReviewRequestAt({ repo, pr }, { env });
+  const latestRequestAt = await fetchLatestCopilotReviewRequestAt({ repo, pr }, runtime);
   if (latestRequestAt === null || latestReviewAt === null) {
     return "requested";
   }

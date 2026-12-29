@@ -81,7 +81,9 @@ function comparedPaths(payload: any): string[] | null {
 
 // The delta between two heads from one compare read; null when the read fails
 // or its answer is uncertain.
-export async function readDeltaChangedFiles({ repo, base, head }: DeltaTarget, { env = process.env }: CarryRuntime = {}) {
+export async function readDeltaChangedFiles({ repo, base, head }: DeltaTarget, { env = process.env, runChild }: CarryRuntime = {}) {
+  // A caller that counts its GitHub reads hangs `countCalls` on its `runChild`.
+  (runChild as any)?.countCalls?.(1);
   try {
     return comparedPaths(await compareCommits({ repo, base, head }, { env }));
   } catch {
@@ -103,7 +105,8 @@ export async function fetchDeltaChangedFiles({ repo, base, head }: DeltaTarget, 
 // The PR's base branch name, for the base-relative convergence reduction.
 // Returns "" on any failure: the caller then skips the reduction and keeps
 // the raw delta, so a non-doc delta still re-opens the round.
-export async function fetchPrBaseRefName({ repo, pr }: PrTarget, { env = process.env }: CarryRuntime = {}): Promise<string> {
+export async function fetchPrBaseRefName({ repo, pr }: PrTarget, { env = process.env, runChild }: CarryRuntime = {}): Promise<string> {
+  (runChild as any)?.countCalls?.(1);
   try {
     const { pr: view } = await viewPr({ repo, pr, fields: "baseRefName" }, { env });
     return typeof view.baseRefName === "string" ? view.baseRefName.trim() : "";

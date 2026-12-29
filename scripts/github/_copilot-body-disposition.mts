@@ -43,7 +43,13 @@ import { resolveLedgerCheckouts } from "../loop/_repo-root-resolver.mts";
 // A review as GraphQL or REST answers it; the two shapes name some fields differently.
 type Review = any;
 interface PrTarget { repo: string; pr: number | string }
-export interface DispositionRuntime { env?: NodeJS.ProcessEnv; cwd?: string; repoRoot?: string; ledgerCheckouts?: string[] }
+export interface DispositionRuntime { env?: NodeJS.ProcessEnv; cwd?: string; repoRoot?: string; ledgerCheckouts?: string[]; runChild?: any }
+
+// A caller that counts its GitHub reads hangs `countCalls` on its `runChild`.
+const readComments = (target: PrTarget, { env = process.env, runChild }: DispositionRuntime) => {
+  runChild?.countCalls?.(1);
+  return readIssueCommentRows(target, { env });
+};
 
 // Synthetic angle name of the judge finding built from a Copilot review body (not a gate angle).
 export const COPILOT_BODY_ANGLE = "copilot-body";
@@ -65,9 +71,9 @@ export function parseReviewBodyDispositionMarkers(body: unknown) {
 
 // Every review-body marker on the PR's issue comments for `reviewIds`, trusted or not, so a caller can
 // tell "no marker" from "marker by an untrusted author". Throws on a failed read.
-export async function readReviewBodyMarkers(reviewIds: string[], { repo, pr }: PrTarget, { env = process.env }: DispositionRuntime = {}) {
+export async function readReviewBodyMarkers(reviewIds: string[], { repo, pr }: PrTarget, runtime: DispositionRuntime = {}) {
   if (!reviewIds.length) return [];
-  return (await readIssueCommentRows({ repo, pr }, { env })).flatMap((comment) => parseReviewBodyDispositionMarkers(comment.body)
+  return (await readComments({ repo, pr }, runtime)).flatMap((comment) => parseReviewBodyDispositionMarkers(comment.body)
     .filter((marker) => reviewIds.includes(marker.reviewId))
     .map((marker) => ({ ...marker, trusted: isTrustedDispositionAuthor(comment), author: comment?.user?.login ?? null })));
 }
@@ -88,9 +94,9 @@ export function isTrustedDispositionAuthor(comment: unknown) {
 // Every trusted, well-formed disposition record on the PR's issue comments.
 // Throws on a failed read, so a partially unreadable list never clears;
 // resolveCopilotBodyDisposition turns that into "not cleared".
-export async function fetchCopilotBodyDispositionMarkers({ repo, pr }: PrTarget, { env = process.env }: DispositionRuntime = {}) {
+export async function fetchCopilotBodyDispositionMarkers({ repo, pr }: PrTarget, runtime: DispositionRuntime = {}) {
   const markers: any[] = [];
-  for (const comment of await readIssueCommentRows({ repo, pr }, { env })) {
+  for (const comment of await readComments({ repo, pr }, runtime)) {
     const marker = parseCopilotBodyDispositionMarker(comment?.body);
     if (!marker || !isTrustedDispositionAuthor(comment)) continue;
     markers.push({ ...marker, commentId: comment?.id ?? null, author: comment?.user?.login ?? null });
