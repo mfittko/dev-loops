@@ -21,7 +21,7 @@ import { JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output
 import { buildValidationArtifact, classifyPackageSuites, defaultReadPrTitle, parseRunGateValidationCliArgs, readPackageScripts, stripAnsi } from "./run-gate-validation.mts";
 import { gitEnvNoDirOverrides, resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { staleBaseReason } from "./pre-write-remote-freshness-guard.mts";
-import { DEVLOOPS_CONFIG_PATHS } from "./check-adr-tripwire.mts";
+import { DEVLOOPS_CONFIG_PATHS } from "../lib/gate-config-sources.mts";
 import { readDefaultBranchConfig } from "./standing-authorization.mts";
 
 const USAGE = `Usage: dev-loops gate resolve-validation --profile <auto|targeted|full-repository> --repo <owner/name> --pr <number> --gate <gate> --head-sha <full SHA> [--suite <script>]... [--tmp-root <dir>] [--base <branch>]\nTargeted profile requires at least one explicit --suite. Profile auto selects the profile and suites from the changed paths and takes no --suite.\n--base names the PR base: the stale-base check and the changed-path diff use origin/<branch>. Without it they use origin/HEAD.\n${JQ_OUTPUT_USAGE}`;

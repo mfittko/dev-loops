@@ -61,6 +61,7 @@ import { decodeGitDiffPathToken, matchesGlob } from "@dev-loops/core/analysis/di
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { assertPlausibleRef, requireTokenValue } from "../_cli-primitives.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
+import { DEVLOOPS_CONFIG_PATHS, GATE_CONFIG_PATH, isConfigSource, PI_DEFAULTS_PATHS, PROPORTIONALITY_PATHS } from "../lib/gate-config-sources.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 
 const USAGE = `Usage: check-adr-tripwire.mjs --base <ref> [--head <ref>] [--pr-body-file <path>]
@@ -120,20 +121,8 @@ const parseError = buildParseError(USAGE);
 // ---------------------------------------------------------------------------
 
 export const ADR_PATH_RE = /^docs\/decisions\/\d{4}-[a-z0-9-]+\.md$/u;
-export const GATE_CONFIG_PATH = "packages/core/src/config/extension-defaults.yaml";
-// The repo-root devloops config-source family — every filename
-// loadDevLoopConfig (packages/core/src/config/config.mts) itself probes, in
-// its own probe order: the bare `.devloops` and its `.yaml`/`.yml`/`.json`
-// variants. A proportionality-field change landing in ANY one of these is
-// exactly as decision-shaped as a change to the bare filename — scanning only
-// the bare name would let a repo bypass the ADR requirement by simply
-// authoring `.devloops.yaml` instead.
-export const DEVLOOPS_CONFIG_PATHS = Object.freeze([".devloops", ".devloops.yaml", ".devloops.yml", ".devloops.json"]);
 const touchesFamily = (f) => DEVLOOPS_CONFIG_PATHS.includes(f.path) || DEVLOOPS_CONFIG_PATHS.includes(f.origPath);
-const piDefaultsPaths = [".pi/dev-loop/defaults.yaml", ".pi/dev-loop/defaults.yml", ".pi/dev-loop/defaults.json"];
-const touchesPiDefaults = (file) => piDefaultsPaths.includes(file.origPath) || piDefaultsPaths.includes(file.path);
-const PROPORTIONALITY_PATHS = new Set([...DEVLOOPS_CONFIG_PATHS, ...piDefaultsPaths]);
-export const isConfigSource = (name) => name === GATE_CONFIG_PATH || PROPORTIONALITY_PATHS.has(name);
+const touchesPiDefaults = (file) => PI_DEFAULTS_PATHS.includes(file.origPath) || PI_DEFAULTS_PATHS.includes(file.path);
 // Back-compat alias for the single canonical (bare) filename — still the
 // path recorded on a matched trigger/scan entry.
 export const DEVLOOPS_CONFIG_PATH = DEVLOOPS_CONFIG_PATHS[0];
@@ -330,8 +319,8 @@ export function computeAdrTripwire({
   });
   // Even an empty override can change which variant selectConfigSource reads.
   if (files.some(touchesPiDefaults)) {
-    const origPath = piDefaultsPaths.find((name) => baseContents[name] != null);
-    const path = piDefaultsPaths.find((name) => headContents[name] != null);
+    const origPath = PI_DEFAULTS_PATHS.find((name) => baseContents[name] != null);
+    const path = PI_DEFAULTS_PATHS.find((name) => headContents[name] != null);
     if (origPath && path && origPath !== path && !files.some((f) => f.origPath === origPath && f.path === path)) {
       configChanges.push({ origPath, path });
     }
@@ -547,7 +536,7 @@ export async function evaluateAdrTripwire({
     try { headContents[file.path] = runGit(["show", `${head}:${file.path}`], { repoRoot, env: gitEnv }); } catch { /* absent at head */ }
   }
   // Effective-file comparisons also need unchanged siblings.
-  for (const [matches, paths] of [[touchesFamily, DEVLOOPS_CONFIG_PATHS], [touchesPiDefaults, piDefaultsPaths]]) {
+  for (const [matches, paths] of [[touchesFamily, DEVLOOPS_CONFIG_PATHS], [touchesPiDefaults, PI_DEFAULTS_PATHS]]) {
     if (!files.some(matches)) continue;
     for (const name of paths) {
       if (baseContents[name] === undefined) {

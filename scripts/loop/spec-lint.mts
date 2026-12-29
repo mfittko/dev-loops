@@ -26,7 +26,7 @@ import {
 } from "../lib/rule-text.mts";
 import { firstMeaningfulLine, isAcceptedOrSuperseded, splitStatus } from "../lib/decision-record-status.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mts";
-import { isConfigSource } from "./check-adr-tripwire.mts";
+import { isConfigSource } from "../lib/gate-config-sources.mts";
 import { fetchIssueBody } from "./detect-issue-refinement-artifact.mts";
 
 export const SPEC_LINT_FINDING_KINDS = `Finding kinds: unknown_rule_id, unknown_adr, adr_not_accepted, adr_superseded, adr_amended,

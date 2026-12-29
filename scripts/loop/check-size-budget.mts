@@ -45,7 +45,7 @@ import { analyzeDiff, classifyFile, decodeGitDiffPathToken, matchesGlob, RUNTIME
 import { loadDevLoopConfig, resolveClassifyRules } from "@dev-loops/core/config";
 
 import { HOOK_BUNDLE_TARGETS } from "../claude/generate-claude-assets.mts";
-import { isCommentLine } from "./check-comment-discipline.mts";
+import { isCommentLine } from "../lib/comment-line.mts";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { assertPlausibleRef, requireTokenValue } from "../_cli-primitives.mts";
 import { readHeadDevloopsSource } from "../github/detect-checkpoint-evidence.mts";
