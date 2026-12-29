@@ -238,7 +238,7 @@ function deleteBranchAtHead(root: string, branch: string | undefined, headSha: s
     tip = git(["rev-parse", "--verify", "--quiet", ref]).trim();
   } catch (err) {
     // --verify --quiet exits 1 with no output for a missing ref.
-    return (err as GitError).status === 1 && !(err as GitError).stderr ?kept(`skipped: no local branch ${branch}`) : failed(err);
+    return (err as GitError).status === 1 && !(err as GitError).stderr ? kept(`skipped: no local branch ${branch}`) : failed(err);
   }
   if (tip !== headSha) return kept(`kept: ${ref} is at ${tip}, not the merged head ${headSha}`);
   try {
