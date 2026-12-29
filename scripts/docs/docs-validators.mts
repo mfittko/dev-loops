@@ -23,7 +23,7 @@ interface Validator {
 }
 
 export const DOCS_VALIDATORS: readonly Validator[] = Object.freeze<Validator[]>([
-  { id: "links", run: ({ root, out }) => linksRun({ root, out, err: out }) },
+  { id: "links", run: ({ root, out }) => linksRun({ root, out }) },
   { id: "rule-ownership", run: ({ root, out }) => ruleOwnershipRun({ root, out }) },
   { id: "decision-records", run: ({ root, out, git }) => decisionRecordsRun({ root, out, ...(git ? { git } : {}) }) },
   { id: "command-catalog", run: ({ root, out }) => commandCatalogRun({ root, out, check: true }) },
@@ -37,14 +37,13 @@ export const DOCS_VALIDATORS: readonly Validator[] = Object.freeze<Validator[]>(
  * Run the validators named in `ids` (default: all, in list order).
  * @returns {Promise<Array<{ id: string, code: number, output: string, crashed: boolean }>>} `crashed`: the validator threw instead of returning a code
  */
-export async function runDocsValidators({ root, ids = DOCS_VALIDATORS.map((v) => v.id), out, git }: { root: string; ids?: string[]; out?: Sink; git?: GitClient }) {
+export async function runDocsValidators({ root, ids = DOCS_VALIDATORS.map((v) => v.id), git }: { root: string; ids?: string[]; git?: GitClient }) {
   const results: { id: string; code: number; output: string; crashed: boolean }[] = [];
   for (const validator of DOCS_VALIDATORS.filter((v) => ids.includes(v.id))) {
     let output = "";
     const sink: Sink = { write: (text) => { output += text; } };
     let code: number, crashed = false;
     try { code = await validator.run({ root, out: sink, git }); } catch (error: any) { output += `${error.message}\n`; code = 1; crashed = true; }
-    out?.write(output);
     results.push({ id: validator.id, code, output, crashed });
   }
   return results;

@@ -403,8 +403,8 @@ export function formatCodedError(error: unknown) {
 //   operate        (options, { env, ghCommand, run, trust?, ...seams }) -> result
 //   argumentExit   exit code of an argument error (default 1)
 //   formatArgumentError  the line of an argument error, for a command with a plain-text form
-//   outputToStderr (result) -> true writes the emitted result to stderr; a rendered
-//                  text stays on stdout
+//   outputToStderr (result) -> true writes the emitted result, or the rendered
+//                  text, to stderr
 //   loadTrust      (options, context) -> the trust settings, passed on as context.trust
 //   formatError    the line of a failed operation (default: { ok: false, error }, without
 //                  the usage hint, so a caller does not read it as an argument error)
@@ -448,7 +448,7 @@ export async function runCommandCli<O extends OutputOptions, R, S extends object
   }
   const text = render?.(result, options);
   if (text !== undefined) {
-    stdout.write(text);
+    (outputToStderr?.(result) ? stderr : stdout).write(text);
     return exitCode ? exitCode(result, options, 0) : 0;
   }
   const inner = jqRootKey === undefined || !isObject(result) ? undefined : result[jqRootKey];

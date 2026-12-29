@@ -301,6 +301,8 @@ interface Report {
   ok: boolean;
   written?: string[];
   checked?: number;
+  error?: string;
+  drifted?: ReturnType<typeof checkAssets>;
 }
 
 function operate({ check, repoRoot: value }: Args): Report {
@@ -315,10 +317,7 @@ function operate({ check, repoRoot: value }: Args): Report {
   if (!check) return { ok: true, written: writeAssets(assets, { repoRoot }) };
 
   const drifted = checkAssets(assets, { repoRoot });
-  if (drifted.length > 0) {
-    const report = `${JSON.stringify({ ok: false, error: "generated .claude assets are out of date", drifted }, null, 2)}\nRun \`node scripts/claude/generate-claude-assets.mts\` and commit the result.`;
-    throw Object.assign(new Error(report), { isDrift: true });
-  }
+  if (drifted.length > 0) return { ok: false, error: "generated .claude assets are out of date", drifted };
   return { ok: true, checked: assets.length };
 }
 
@@ -334,10 +333,15 @@ const SHELL: CommandShell<Args, Report> = {
   usage: `${USAGE}\n`,
   parse: (argv) => parseCommandArgs<Args>(argv, OPTIONS, null),
   operate,
-  // The write report is indented; the check report is one line.
-  render: (result) => (result.written ? `${JSON.stringify(result, null, 2)}\n` : undefined),
+  // The write and drift reports are indented; a passing check is one line.
+  render: (result) => {
+    if (result.written) return `${JSON.stringify(result, null, 2)}\n`;
+    return result.ok ? undefined : `${JSON.stringify(result, null, 2)}\nRun \`node scripts/claude/generate-claude-assets.mts\` and commit the result.\n`;
+  },
+  outputToStderr: (result) => !result.ok,
+  exitCode: ({ ok }, _options, code) => (ok ? code : 1),
   formatArgumentError: argumentError,
-  formatError: (error) => (error instanceof Error && "isDrift" in error ? error.message : formatCliError(error)),
+  formatError: formatCliError,
 };
 
 async function runCli(argv: string[], io?: CommandIo) {

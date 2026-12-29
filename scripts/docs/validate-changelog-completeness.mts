@@ -19,17 +19,16 @@ async function operate(_options: OutputOptions, { env }: CommandContext): Promis
     env,
     log: { log: (line: string) => { text += `${line}\n`; }, error: (line: string) => { errors.push(line); } },
   });
-  // A failed check is a report on stderr, with exit code 1.
-  if (code !== 0) throw Object.assign(new Error(errors.join("\n")), { report: true });
-  return { code, text };
+  // A failed check is a report on stderr.
+  return { code, text: code === 0 ? text : `${errors.join("\n")}\n` };
 }
 
 const SHELL: CommandShell<OutputOptions, Report> = {
   ...REPORT_SHELL,
   usage: `${USAGE}\n`,
   operate,
-  // Only the failed check sets `report`; its message is the report.
-  formatError: (error) => ((error as { report?: boolean }).report ? (error as Error).message : formatCliError(error)),
+  outputToStderr: ({ code }) => code !== 0,
+  formatError: formatCliError,
 };
 
 async function runCli(argv: string[], io?: CommandIo) {

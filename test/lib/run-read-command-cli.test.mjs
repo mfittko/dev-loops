@@ -72,6 +72,7 @@ test("the table values: trust settings, argument and operation exit codes, error
   assert.deepEqual(await run({ parse: () => { throw new Error("bad"); }, argumentExit: 64 }), [64, "", '{"ok":false,"error":"bad"}\n']);
   assert.deepEqual(await run({ operate: () => { throw new Error("gone"); }, errorExit: () => 3, formatError: (error) => `line ${error.message}` }), [3, "", "line gone\n"]);
   assert.deepEqual(await run({ render: () => "table\n" }), [0, "table\n", ""]);
+  assert.deepEqual(await run({ render: () => "failed\n", outputToStderr: () => true }), [0, "", "failed\n"]);
   assert.deepEqual(await run({ exitCode: (_result, _options, code) => code + 3 }), [3, '{"ok":true}\n', ""]);
 });
 

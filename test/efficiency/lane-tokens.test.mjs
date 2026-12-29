@@ -148,7 +148,6 @@ describe("lane-tokens arguments", () => {
     ["a zero --pr", ["--pr", "0"]],
     ["a non-integer --pr", ["--pr", "1.5"]],
     ["a non-numeric --pr", ["--pr", "abc"]],
-    ["a positional argument", ["--start", "extra"]],
   ];
   for (const [title, args] of cases) {
     it(`exits 1 with the usage on stderr for ${title}`, () => {

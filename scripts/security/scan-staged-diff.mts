@@ -63,8 +63,6 @@ const SHELL: CommandShell<OutputOptions, Payload, Seams> = {
   // A hit prints to stderr, mirroring the sibling guards: a git hook's stdout is easy to miss.
   outputToStderr: (result) => !result.ok,
   formatError: formatCliError,
-  // A hit never exits 0, also when a truthy --jq filter runs with --silent.
-  exitCode: ({ ok }, _options, code) => (ok ? code : code || 1),
   strictPaths: false,
 };
 

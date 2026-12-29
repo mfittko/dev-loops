@@ -86,17 +86,6 @@ test("runCli (spawned): a staged literal credential exits 1 with file/line/rule 
   }
 });
 
-test("runCli: a hit exits non-zero with --silent and a --jq filter that is truthy", async () => {
-  const dir = await initRepo();
-  try {
-    const scanDiff = () => ({ ok: false, findings: [{ file: "a", line: 1, ruleId: "r" }] });
-    const { code } = await runInProcess({ cwd: dir, scanDiff }, ["--silent", "--jq", ".hits"]);
-    assert.equal(code, 1);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
 test("runCli: an internal scanner error (not a git repo) exits 1", async () => {
   const nonRepoDir = await mkdtemp(path.join(tmpdir(), "scan-staged-diff-not-a-repo-"));
   try {

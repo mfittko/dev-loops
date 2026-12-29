@@ -345,4 +345,3 @@ export async function main({ root, base: explicitBase, env = process.env, log = 
   log.log(`CHANGELOG completeness check passed (base ${base.slice(0, 12)}).`);
   return 0;
 }
-

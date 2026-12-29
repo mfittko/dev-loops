@@ -569,35 +569,32 @@ export function formatBrokenLinkReport(brokenLinks: readonly BrokenLink[]) {
 
 const okLine = (result: { scannedFiles: string[]; checkedLinkCount: number }) => `Markdown links OK (${result.scannedFiles.length} files, ${result.checkedLinkCount} links checked).\n`;
 
-/** Run the validator, write the report (`err` for a broken-link report) and return the exit code. */
-export async function run({ root = resolveDefaultRepoRoot(), out, err = out }: { root?: string; out: Sink; err?: Sink }) {
+/** Run the validator, write the report and return the exit code. */
+export async function run({ root = resolveDefaultRepoRoot(), out }: { root?: string; out: Sink }) {
   const result = await validateMarkdownLinks({ repoRoot: root });
   if (result.ok) {
     out.write(okLine(result));
     return 0;
   }
-  err.write(`${formatBrokenLinkReport(result.brokenLinks)}\n`);
+  out.write(`${formatBrokenLinkReport(result.brokenLinks)}\n`);
   return 1;
 }
 
 // This command's error output is plain text, not the JSON envelope.
 const failure = (error: unknown) => `Markdown link validation failed: ${error instanceof Error ? error.message : String(error)}`;
-const isBrokenLinks = (error: unknown): error is Error => error instanceof Error && "brokenLinks" in error;
 
 const SHELL: CommandShell<Args, Awaited<ReturnType<typeof validateMarkdownLinks>>> = {
   usage: `${USAGE}\n`,
   parse: parseCliArgs,
-  operate: async ({ repoRoot }) => {
-    const result = await validateMarkdownLinks({ repoRoot });
-    if (!result.ok) throw Object.assign(new Error(formatBrokenLinkReport(result.brokenLinks)), { brokenLinks: true });
-    return result;
-  },
-  render: okLine,
+  operate: ({ repoRoot }) => validateMarkdownLinks({ repoRoot }),
+  render: (result) => (result.ok ? okLine(result) : `${formatBrokenLinkReport(result.brokenLinks)}\n`),
+  outputToStderr: (result) => !result.ok,
+  exitCode: ({ ok }) => (ok ? 0 : 1),
   argumentExit: 2,
   // The parser throws only Error.
   formatArgumentError: (error) => (/^(?:Unknown|Unexpected) argument/.test((error as Error).message) ? `${(error as Error).message}\n\n${USAGE}` : failure(error)),
-  formatError: (error) => (isBrokenLinks(error) ? error.message : failure(error)),
-  errorExit: (error) => (isBrokenLinks(error) ? 1 : 2),
+  formatError: failure,
+  errorExit: () => 2,
 };
 
 async function runCli(argv: string[], io?: CommandIo) {
