@@ -31,7 +31,8 @@ import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helper
 import { assertPlausibleRef, parseCommandArgs } from "../_cli-primitives.mts";
 import { isCommentLine } from "../lib/comment-line.mts";
 import { DIFF_ISOLATION_FLAGS } from "../lib/git-delta.mts";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
 
 // Calibration knob (ponytail: default; raise if long invariant docs trip it).
@@ -48,13 +49,26 @@ const SHELL_RE = /\.sh\s*$/u;
 const EXCLUDED_PATH_RE = /(^|\/)(node_modules|\.claude|tmp|docs)\//u;
 const TEST_FILE_RE = /(^|\/)(test|__tests__)\/|\.test\.[mc]?[jt]s\s*$/u;
 
-function isRuntimeSourceFile(p) {
+interface Finding {
+  type: string;
+  path: string;
+  lines?: number;
+  snippet: string;
+}
+
+interface Span {
+  file: string;
+  lines: string[];
+  escaped: boolean;
+}
+
+function isRuntimeSourceFile(p: unknown) {
   if (typeof p !== "string" || p.length === 0) return false;
   if (EXCLUDED_PATH_RE.test(p) || TEST_FILE_RE.test(p)) return false;
   return JS_FAMILY_RE.test(p) || SHELL_RE.test(p);
 }
 
-function countDistinctIssueRefs(text) {
+function countDistinctIssueRefs(text: string) {
   const refs = new Set(text.match(ISSUE_REF_RE) ?? []);
   return refs.size;
 }
@@ -70,11 +84,11 @@ function countDistinctIssueRefs(text) {
 export function computeCommentDiscipline({
   diffOutput = "",
   maxAddedCommentBlockLines = DEFAULT_MAX_ADDED_COMMENT_BLOCK_LINES,
-} = {}) {
-  const findings = [];
-  let currentFile = null;
+}: { diffOutput?: string; maxAddedCommentBlockLines?: number } = {}) {
+  const findings: Finding[] = [];
+  let currentFile: string | null = null;
   let runtimeFile = false;
-  let span = null; // { file, lines: [], escaped }
+  let span: Span | null = null;
 
   const flushSpan = () => {
     if (span === null) return;
@@ -109,7 +123,7 @@ export function computeCommentDiscipline({
     // Added content line (a `+` that is not the `+++` file header).
     if (line.startsWith("+")) {
       const content = line.slice(1);
-      if (runtimeFile && isCommentLine(content, currentFile)) {
+      if (runtimeFile && currentFile !== null && isCommentLine(content, currentFile)) {
         if (span === null) span = { file: currentFile, lines: [], escaped: false };
         span.lines.push(content);
         if (content.includes(ESCAPE_MARKER)) span.escaped = true;
@@ -140,12 +154,12 @@ export function computeCommentDiscipline({
  * Never runs `git fetch`; three-dot diff scopes to what this branch added.
  */
 export async function evaluateCommentDiscipline({
-  base,
+  base = "",
   head = "HEAD",
   repoRoot = process.cwd(),
   env = process.env,
   maxAddedCommentBlockLines = DEFAULT_MAX_ADDED_COMMENT_BLOCK_LINES,
-} = {}) {
+}: { base?: string; head?: string; repoRoot?: string; env?: NodeJS.ProcessEnv; maxAddedCommentBlockLines?: number } = {}) {
   assertPlausibleRef(base, "--base");
   assertPlausibleRef(head, "--head");
   const gitEnv = gitEnvNoDirOverrides(env);
@@ -178,23 +192,34 @@ Exit codes:
 
 ${JQ_OUTPUT_USAGE}`;
 
-const OPTIONS = { ...COMMAND_OPTIONS, base: { type: "string" as const }, head: { type: "string" as const } };
+const OPTIONS: Record<string, OptionSpec> = { ...COMMAND_OPTIONS, base: { type: "string" }, head: { type: "string" } };
 
-export function parseCheckCommentDisciplineCliArgs(argv) {
+interface Options extends OutputOptions {
+  base?: string;
+  head?: string;
+}
+
+interface Seams {
+  repoRoot?: string;
+}
+
+type Payload = ReturnType<typeof computeCommentDiscipline> & { error?: string };
+
+export function parseCheckCommentDisciplineCliArgs(argv: readonly string[]) {
   const parseError = buildParseError(USAGE);
-  const options = { base: undefined, head: "HEAD", help: false, ...parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null }) };
+  const options: Options = { base: undefined, head: "HEAD", help: false, ...parseCommandArgs<Options>(argv, OPTIONS, parseError, { positionalLabel: null }) };
   if (!options.help && !options.base) throw parseError("check-comment-discipline requires --base <ref>");
   return options;
 }
 
-async function operate({ base, head }, { env, repoRoot = process.cwd() }) {
+async function operate({ base, head }: Options, { env, repoRoot = process.cwd() }: CommandContext & Seams) {
   const result = await evaluateCommentDiscipline({ base, head, repoRoot, env });
-  const payload = { ...result, ok: result.outcome === "pass" };
+  const payload: Payload = { ...result, ok: result.outcome === "pass" };
   if (result.outcome !== "pass") payload.error = "comment_discipline_block";
   return payload;
 }
 
-const SHELL = {
+const SHELL: CommandShell<Options, Payload, Seams> = {
   usage: `${USAGE}\n`,
   parse: parseCheckCommentDisciplineCliArgs,
   operate,
@@ -204,7 +229,7 @@ const SHELL = {
   strictPaths: false,
 };
 
-async function runCli(argv, io) {
+async function runCli(argv: string[], io?: CommandIo & Seams) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

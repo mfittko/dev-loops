@@ -10,7 +10,7 @@ const SHELL_RE = /\.sh\s*$/u;
 // Exported so the size budget's comment-aware logic-LOC discount classifies a
 // changed line with the exact same fail-closed lexical rule this guard uses:
 // anything not confidently a comment stays non-comment (counted as logic).
-export function isCommentLine(text, filePath) {
+export function isCommentLine(text: string, filePath: string) {
   const t = text.trim();
   if (t.length === 0) return false;
   if (SHELL_RE.test(filePath)) return t.startsWith("#");

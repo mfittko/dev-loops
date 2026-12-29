@@ -63,7 +63,32 @@ import process from "node:process";
 import { isDirectCliRun } from "@dev-loops/core/cli/helpers";
 import { isPayloadWord, scanInlineInterpreter, stripLeadingWrappers, tokenizeShellCommand } from "@dev-loops/core/loop/bash-command-classify";
 import { parseCommandArgs } from "../_cli-primitives.mts";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+
+// The parts of a tokenizeShellCommand result that this checker reads.
+interface Word {
+  raw: string;
+  value: string;
+  start: number;
+  end: number;
+  subs: { segments: Segment[] }[];
+}
+
+interface Heredoc {
+  delimiter: string;
+  quoted: boolean;
+  closed: boolean;
+  body: string;
+  bodyStart: number;
+  bodyEnd: number;
+}
+
+interface Segment {
+  words: Word[];
+  heredocs: Heredoc[];
+  pipedOut?: boolean;
+}
 
 const USAGE = `Usage: check-retro-tooling.mjs [--transcript <path>]... [--json]
 
@@ -106,11 +131,11 @@ const ALLOWED_WRITE_OPS = Object.freeze([
  * (`--notes "11 were node -e; python3 -c denied"`) never starts a segment. A line the tokenizer cannot close
  * (a transcript entry such as `don't merge yet`) falls back to the plain split on &&, ||, |, ;.
  */
-function splitSegments(line) {
+function splitSegments(line: string): string[] {
   const tok = tokenizeShellCommand(line);
   // Segments inside `$(...)`/backticks run too, so each substitution's segments are traversed like top-level ones (offsets index LINE).
-  const walk = (segments) => segments.filter((s) => s.words.length > 0).flatMap((s) => [line.slice(s.words[0].start, s.words.at(-1).end), ...s.words.filter((w, k) => isPayloadWord(s.words, k)).flatMap((w) => splitSegments(w.value)), ...s.words.flatMap((w) => w.subs.flatMap((sub) => walk(sub.segments)))]);
-  const parts = tok.incomplete ? line.split(/&&|\|\||\||;/g) : walk(tok.segments);
+  const walk = (segments: Segment[]): string[] => segments.filter((s) => s.words.length > 0).flatMap((s) => [line.slice(s.words[0].start, s.words.at(-1)?.end), ...s.words.filter((w, k) => isPayloadWord(s.words, k)).flatMap((w) => splitSegments(w.value)), ...s.words.flatMap((w) => w.subs.flatMap((sub) => walk(sub.segments)))]);
+  const parts: string[] = tok.incomplete ? line.split(/&&|\|\||\||;/g) : walk(tok.segments);
   return parts.map((s) => s.trim()).filter((s) => s.length > 0);
 }
 
@@ -118,7 +143,7 @@ function splitSegments(line) {
  * Classify a single command segment.
  * @returns {{ kind: "violation"|"allowedWriteOp"|"clean", tool?: string }}
  */
-function classifySegment(rawSegment) {
+function classifySegment(rawSegment: string) {
   // The shared matcher runs first, so an allowed head (`gh pr ready 5 $(node -e 1)`) never hides a substitution from it.
   if (scanInlineInterpreter(rawSegment)) {
     // The label names the matched form: a python head (plain, wrapped, or at the head of a substitution), else node inline.
@@ -155,9 +180,9 @@ const UNPROVEN_HEREDOC = "\u0000unproven-heredoc:";
  * @param {string} transcript
  * @returns {{ violations: string[], allowedWriteOps: string[], internalToolingOnly: boolean }}
  */
-export function analyzeTranscript(transcript) {
-  const violations = [];
-  const allowedWriteOps = [];
+export function analyzeTranscript(transcript: unknown) {
+  const violations: string[] = [];
+  const allowedWriteOps: string[] = [];
   const lines = String(transcript ?? "").split(/\r?\n/);
   for (const raw of lines) {
     const line = raw.trim();
@@ -182,7 +207,7 @@ export function analyzeTranscript(transcript) {
  * A Claude Code session transcript is JSONL; its Bash tool_use inputs are the commands. A line that is
  * not a JSON object stays a plain command line, so a newline-delimited transcript passes unchanged.
  */
-export function extractBashCommands(text) {
+export function extractBashCommands(text: unknown) {
   return String(text ?? "").split(/\r?\n/).flatMap((line) => {
     if (!line.trimStart().startsWith("{")) return [line];
     let entry;
@@ -194,7 +219,7 @@ export function extractBashCommands(text) {
 }
 
 // A trailing `\` continues the line only when the tokenizer still sees it as a word: a comment (full-line or trailing) swallows it.
-function continues(line) {
+function continues(line: string) {
   const words = tokenizeShellCommand(line).segments.at(-1)?.words;
   return Boolean(words?.length) && /(?:^|[^\\])(?:\\\\)*\\$/.test(words.at(-1).raw); // an even run of backslashes is escaped backslashes, not a continuation
 }
@@ -207,16 +232,16 @@ function continues(line) {
  * A command whose later logical line starts with `#` is reported as an unproven heredoc, because the line analyzer cannot tell a comment from text inside a quoted argument.
  * shortcut: a quoted multi-line argument still splits per line; upgrade when a real session shows it.
  */
-function collapseCommand(command) {
+function collapseCommand(command: string) {
   const tok = tokenizeShellCommand(command);
   let text = command;
   // Fail closed: an unterminated heredoc runs to end of input and its body may expand, so any incomplete parse holding `<<` is reported.
   if (tok.incomplete && command.includes("<<")) return `${UNPROVEN_HEREDOC}${command.split("\n")[0]}`;
   if (!tok.incomplete) {
-    const dropped = tok.segments.flatMap((seg) => dataHeredocs(seg, tok.segments.length === 1));
+    const dropped: Heredoc[] = tok.segments.flatMap((seg: Segment) => dataHeredocs(seg, tok.segments.length === 1));
     // Fail closed: a closed heredoc that is not provably data (any host, quoted or not, at any substitution depth) is never proven clean.
     // The shell may expand its body, and the line analyzer cannot tell a literal `#` from a comment there, so the command is reported.
-    const allHeredocs = (segments) => segments.flatMap((seg) => [...seg.heredocs, ...seg.words.flatMap((w) => w.subs.flatMap((sub) => allHeredocs(sub.segments)))]);
+    const allHeredocs = (segments: Segment[]): Heredoc[] => segments.flatMap((seg) => [...seg.heredocs, ...seg.words.flatMap((w) => w.subs.flatMap((sub) => allHeredocs(sub.segments)))]);
     if (allHeredocs(tok.segments).some((h) => h.closed && !dropped.includes(h))) return `${UNPROVEN_HEREDOC}${command.split("\n")[0]}`;
     for (const h of dropped.sort((x, y) => y.bodyStart - x.bodyStart)) {
       // An empty body with an empty delimiter puts bodyEnd on the delimiter line's own newline; any other bodyEnd precedes the delimiter line.
@@ -245,11 +270,11 @@ function collapseCommand(command) {
  * a bare cat, tee or git commit head with no env-assignment, substitution, process-substitution or `-c`/alias word, no pipe onward,
  * and a quoted delimiter or a body with no `$(`, backtick or `${ `. A cat or tee counts only as the lone segment, because a later segment may run the file it writes.
  */
-function dataHeredocs(seg, alone) {
+function dataHeredocs(seg: Segment, alone: boolean): Heredoc[] {
   const [head, sub] = seg.words.map((w) => w.value);
   const host = ((head === "cat" || head === "tee") && alone) || (head === "git" && sub === "commit" && !seg.words.some((w) => /^(?:-c|--config)|alias\./i.test(w.value)));
   if (!host || seg.pipedOut || seg.words.some((w) => /^[A-Za-z_]\w*=/.test(w.raw) || /[<>]\(/.test(w.raw) || /[<>]\(/.test(w.value))) return [];
-  const isData = (h) => h.closed && (h.quoted || !/\$\(|`|\$\{[\s|]/.test(h.body.replace(/\\\n/g, "")));
+  const isData = (h: Heredoc) =>h.closed && (h.quoted || !/\$\(|`|\$\{[\s|]/.test(h.body.replace(/\\\n/g, "")));
   const subs = seg.words.flatMap((w) => w.subs);
   if (subs.length === 0) return seg.heredocs.filter(isData);
   // `git commit -m "$(cat <<'EOF' ... EOF)"`: one substitution holding one bare, substitution-free cat segment is data, as in the shared rule
@@ -258,16 +283,34 @@ function dataHeredocs(seg, alone) {
   return inner.heredocs.filter(isData);
 }
 
-const OPTIONS = {
+const OPTIONS: Record<string, OptionSpec> = {
   ...COMMAND_OPTIONS,
-  silent: { type: "boolean" as const, short: "s", inline: "refuse" as const },
-  transcript: { type: "string" as const, multiple: true },
-  json: { type: "boolean" as const, inline: "refuse" as const },
+  silent: { type: "boolean", short: "s", inline: "refuse" },
+  transcript: { type: "string", multiple: true },
+  json: { type: "boolean", inline: "refuse" },
 };
 
-async function readStdin(stdin) {
+interface Options extends OutputOptions {
+  transcript?: string[];
+  json?: boolean;
+}
+
+interface Seams {
+  stdin?: AsyncIterable<string | Buffer>;
+}
+
+/** The JSON payload, or `text` for the human summary. */
+interface Result {
+  ok: boolean;
+  text?: string;
+  internalToolingOnly?: boolean;
+  rawCallViolations?: string[];
+  allowedWriteOps?: string[];
+}
+
+async function readStdin(stdin: AsyncIterable<string | Buffer>) {
   try {
-    const chunks = [];
+    const chunks: Buffer[] = [];
     for await (const chunk of stdin) chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
     return Buffer.concat(chunks).toString("utf8");
   } catch (err) {
@@ -275,7 +318,7 @@ async function readStdin(stdin) {
   }
 }
 
-async function operate({ transcript: files, json }, { stdin = process.stdin }) {
+async function operate({ transcript: files, json }: Options, { stdin = process.stdin }: CommandContext & Seams): Promise<Result> {
   const raw = files ? files.map((file) => readFileSync(file, "utf8")).join("\n") : await readStdin(stdin);
   // Empty means no input at all; a session with no Bash commands extracts to nothing and is clean.
   if (raw.trim().length === 0) throw new Error("empty transcript");
@@ -292,12 +335,12 @@ async function operate({ transcript: files, json }, { stdin = process.stdin }) {
 }
 
 // The error output of this command is plain text: the message, and the usage for an argument error.
-const SHELL = {
+const SHELL: CommandShell<Options, Result, Seams> = {
   usage: `${USAGE}\n`,
-  parse: (argv) => parseCommandArgs(argv, OPTIONS, null, { positionalLabel: null }),
+  parse: (argv) => parseCommandArgs<Options>(argv, OPTIONS, null, { positionalLabel: null }),
   operate,
   argumentExit: 2,
-  formatArgumentError: (error) => `${error.message}\n${USAGE}`,
+  formatArgumentError: (error) => `${(error as Error).message}\n${USAGE}`,
   formatError: (error) => (error instanceof Error ? error.message : String(error)),
   errorExit: () => 2,
   render: (result) => result.text,
@@ -306,7 +349,7 @@ const SHELL = {
   strictPaths: false,
 };
 
-async function runCli(argv, io) {
+async function runCli(argv: string[], io?: CommandIo & Seams) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

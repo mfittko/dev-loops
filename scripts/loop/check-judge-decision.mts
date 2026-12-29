@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { validateSpecAuthorityDecision } from "@dev-loops/core/loop/spec-authority";
 import { parseCommandArgs } from "../_cli-primitives.mts";
 import { isDirectCliRun } from "../_core-helpers.mts";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 
 const USAGE = `Usage: check-judge-decision.mjs --file <spec-authority-verdict.json> [--jq <filter>] [--silent]
 
@@ -22,14 +23,31 @@ ${JQ_OUTPUT_USAGE}`;
 const USAGE_HINT = "this checker validates the spec-authority-verdict.json outputRef, not judge-verdict.json; usage: check-judge-decision.mjs --file <spec-authority-verdict.json>";
 
 // An option without its value counts as absent, so a call without a file prints the usage.
-const OPTIONS = {
+const OPTIONS: Record<string, OptionSpec> = {
   ...COMMAND_OPTIONS,
-  file: { type: "string" as const, blank: "omit" as const },
-  jq: { type: "string" as const, blank: "omit" as const },
-  fields: { type: "string" as const, blank: "omit" as const },
+  file: { type: "string", blank: "omit" },
+  jq: { type: "string", blank: "omit" },
+  fields: { type: "string", blank: "omit" },
 };
 
-async function operate({ file }) {
+interface Options extends OutputOptions {
+  file?: string;
+}
+
+interface Result {
+  ok?: boolean;
+  noFile?: boolean;
+  checked?: number;
+  error?: string;
+  decisionIndex?: unknown;
+  code?: unknown;
+  field?: unknown;
+}
+
+// The fields that a failure of the reader or of the decision validator carries.
+type DecisionError = Error & { decisionIndex?: unknown; code?: unknown; field?: unknown };
+
+async function operate({ file }: Options): Promise<Result> {
   if (!file) return { noFile: true };
   try {
     const verdict = JSON.parse(await readFile(path.resolve(file), "utf8"));
@@ -40,28 +58,29 @@ async function operate({ file }) {
       try {
         validateSpecAuthorityDecision(d, { specDigest: verdict.specDigest, headSha: verdict.headSha, contentDigest: verdict.contentDigest, criterionIds });
       } catch (error) {
-        error.decisionIndex ??= d?.index ?? i;
+        (error as DecisionError).decisionIndex ??= d?.index ?? i;
         throw error;
       }
     }
     return { ok: true, checked: decisions.length };
-  } catch (error) {
+  } catch (thrown) {
+    const error = thrown as DecisionError;
     // Any failure that is not a decision-validator error is a usage mistake: name the file this checker validates.
     const wrongFile = error.decisionIndex === undefined;
     return { ok: false, error: wrongFile ? `${error.message}; ${USAGE_HINT}` : error.message, ...(error.decisionIndex !== undefined ? { decisionIndex: error.decisionIndex } : {}), ...(error.code === "spec_authority_decision_invalid" ? { code: error.code, field: error.field } : {}) };
   }
 }
 
-const SHELL = {
+const SHELL: CommandShell<Options, Result> = {
   usage: `${USAGE}\n`,
-  parse: (argv) => parseCommandArgs(argv, OPTIONS, null, { positionalLabel: null }),
+  parse: (argv) => parseCommandArgs<Options>(argv, OPTIONS, null, { positionalLabel: null }),
   operate,
   render: (result) => (result.noFile ? `${USAGE}\n` : undefined),
   exitCode: (result, _options, code) => (result.noFile ? 1 : code),
   strictPaths: false,
 };
 
-async function runCli(argv, io) {
+async function runCli(argv: string[], io?: CommandIo) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

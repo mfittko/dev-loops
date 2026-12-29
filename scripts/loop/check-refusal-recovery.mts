@@ -16,13 +16,20 @@ import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseCommandArgs } from "../_cli-primitives.mts";
 import { isDirectCliRun } from "../lib/direct-run.mts";
-import { runCommandCli } from "../lib/jq-output.mts";
+import { runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+
+interface Site {
+  file: string;
+  line: number;
+  recovery: boolean;
+}
 
 const repoRoot = () => join(fileURLToPath(import.meta.url), "..", "..", "..");
 const DIRS = ["scripts/github", "scripts/loop", "scripts/lib", "cli", "lib", "packages/core/src", "packages/gh-wire/src"];
 const BASELINE = "docs/refusal-recovery-baseline.json";
 
-function* walk(dir) {
+function* walk(dir: string): Generator<string> {
   const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   for (const e of entries) {
     if (e.name === "node_modules" || e.name === "vendor") continue;
@@ -36,14 +43,14 @@ const REGEX_PREV = new Set([..."(,=:[!&|?{;+-*%<>~^"]);
 const REGEX_KEYWORDS = new Set(["return", "typeof", "case", "in", "of", "delete", "void", "throw", "new", "else", "do", "yield", "await"]);
 
 /** Length of the quote literal at `i` (string quote `q`), escapes honored. */
-function quoteEnd(src, i, q) {
+function quoteEnd(src: string, i: number, q: string) {
   let end = i + 1;
   while (end < src.length && src[end] !== q) end += src[end] === "\\" ? 2 : 1;
   return Math.min(end + 1, src.length);
 }
 
 /** End of the regex literal at `i`, or -1 when the line ends first (then `/` is a division). */
-function regexEnd(src, i) {
+function regexEnd(src: string, i: number) {
   let inClass = false;
   for (let j = i + 1; j < src.length && src[j] !== "\n"; j++) {
     if (src[j] === "\\") j++;
@@ -62,14 +69,14 @@ function regexEnd(src, i) {
  * Blank string, regex, comment and template text (same length, newlines kept) so scanning sees code only.
  * `${...}` template expressions stay code; their `${` and closing `}` are blanked to keep braces balanced.
  */
-export function stripLiterals(src) {
+export function stripLiterals(src: string) {
   let out = "";
-  const blank = (a, b) => { out += src.slice(a, b).replace(/[^\n]/g, " "); };
-  const stack = []; // brace depth of the code context that a template expression interrupted
+  const blank = (a: number, b: number) => { out += src.slice(a, b).replace(/[^\n]/g, " "); };
+  const stack: number[] = [];// brace depth of the code context that a template expression interrupted
   let depth = 0;
   let last = ""; // last significant code char; "v" after a literal (value, so `/` divides)
   let word = "";
-  const templateText = (from) => {
+  const templateText = (from: number) => {
     let j = from;
     while (j < src.length && src[j] !== "`" && !(src[j] === "$" && src[j + 1] === "{")) j += src[j] === "\\" ? 2 : 1;
     j = Math.min(j, src.length);
@@ -106,7 +113,7 @@ export function stripLiterals(src) {
       last = "v";
     } else if (c === "}" && depth === 0 && stack.length) {
       blank(i, i + 1);
-      depth = stack.pop();
+      depth = stack.pop() ?? 0;
       i = templateText(i + 1);
     } else {
       if (c === "{") depth++;
@@ -121,7 +128,7 @@ export function stripLiterals(src) {
 }
 
 /** True when the object text carries a `recovery` key at depth 1 (`recovery:` or shorthand) in key position. */
-function hasRecoveryKey(obj) {
+function hasRecoveryKey(obj: string) {
   let depth = 0;
   let top = "";
   for (const ch of obj) {
@@ -133,7 +140,7 @@ function hasRecoveryKey(obj) {
 }
 
 /** Return the enclosing `{...}` object text of the match at `idx`, or "" when unbalanced. */
-function enclosingObject(src, idx) {
+function enclosingObject(src: string, idx: number) {
   let depth = 0;
   let start = -1;
   for (let i = idx; i >= 0; i--) {
@@ -150,13 +157,13 @@ function enclosingObject(src, idx) {
 }
 
 export function scanRefusals(rootDir = repoRoot()) {
-  const sites = [];
+  const sites: Site[] = [];
   for (const d of DIRS) {
-    let files;
+    let files: string[];
     try {
       files = [...walk(join(rootDir, d))];
     } catch (err) {
-      if (err.code === "ENOENT") continue;
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") continue;
       throw err;
     }
     for (const file of files) {
@@ -175,15 +182,15 @@ export function scanRefusals(rootDir = repoRoot()) {
 }
 
 /** Per-file count of refusal sites without `recovery`, keys in scan order. */
-export function missingCounts(sites) {
-  const counts = {};
+export function missingCounts(sites: Site[]) {
+  const counts: Record<string, number> = {};
   for (const s of sites) if (!s.recovery) counts[s.file] = (counts[s.file] ?? 0) + 1;
   return counts;
 }
 
 /** Ratchet: errors only for a file whose count rose above its baseline (or has no entry). A fall is not an error. */
-export function checkAgainstBaseline(sites, baseline) {
-  const errors = [];
+export function checkAgainstBaseline(sites: Site[], baseline: Record<string, number>) {
+  const errors: string[] = [];
   for (const [f, b] of Object.entries(baseline)) {
     if (!Number.isInteger(b) || b < 0) errors.push(`${f}: baseline value ${JSON.stringify(b)} is not a non-negative integer`);
   }
@@ -198,15 +205,25 @@ export function checkAgainstBaseline(sites, baseline) {
 
 const USAGE = "Usage: check-refusal-recovery.mjs [--write-baseline | --help]";
 
-const OPTIONS = {
-  help: { type: "boolean" as const, inline: "refuse" as const },
-  "write-baseline": { type: "boolean" as const, inline: "refuse" as const },
+const OPTIONS: Record<string, OptionSpec> = {
+  help: { type: "boolean", inline: "refuse" },
+  "write-baseline": { type: "boolean", inline: "refuse" },
 };
 
-function operate({ writeBaseline }) {
+interface Options extends OutputOptions {
+  writeBaseline?: boolean;
+}
+
+interface Result {
+  ok: boolean;
+  text: string;
+  recovery?: string;
+}
+
+function operate({ writeBaseline }: Options): Result {
   const root = repoRoot();
   const sites = scanRefusals(root);
-  const write = (counts) => writeFileSync(join(root, BASELINE), `${JSON.stringify(counts, null, 2)}\n`);
+  const write = (counts: Record<string, number>) =>writeFileSync(join(root, BASELINE), `${JSON.stringify(counts, null, 2)}\n`);
   if (writeBaseline) {
     write(missingCounts(sites));
     return { ok: true, text: "" };
@@ -226,18 +243,18 @@ function operate({ writeBaseline }) {
   return { ok: true, text };
 }
 
-const SHELL = {
+const SHELL: CommandShell<Options, Result> = {
   usage: `${USAGE}\n`,
-  parse: (argv) => parseCommandArgs(argv, OPTIONS, null, { positionalLabel: null }),
+  parse: (argv) => parseCommandArgs<Options>(argv, OPTIONS, null, { positionalLabel: null }),
   operate,
-  formatArgumentError: (error) => `${error.message}\n${USAGE}`,
+  formatArgumentError: (error) => `${(error as Error).message}\n${USAGE}`,
   formatError: (error) => (error instanceof Error ? error.message : String(error)),
   render: (result) => result.text,
   outputToStderr: (result) => !result.ok,
   exitCode: (result) => (result.ok ? 0 : 1),
 };
 
-async function runCli(argv, io) {
+async function runCli(argv: string[], io?: CommandIo) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
