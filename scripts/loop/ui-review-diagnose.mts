@@ -11,47 +11,14 @@
  * Thin adapter: the diff fetch and the loop-info read are the only IO. All
  * parsing/mapping/ranking decisions live in core.
  */
-import { execFileSync } from "node:child_process";
-import { ghSync } from "@dev-loops/core/github/gh-call-log";
-import { readFileSync, statSync } from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
+import { createGitHubClient, getPullRequestDiff } from "@dev-loops/core/github/rest-reads";
+import { loadLoopInfo, readResultJson } from "./_ui-review-helpers.mts";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { requireTokenValue, parsePositiveInteger } from "../_cli-primitives.mts";
-import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { parseCommandArgs, parsePositiveInteger } from "../_cli-primitives.mts";
+import { detectRepoSlug, normalizeRepoSlug, parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { diagnoseFailures } from "@dev-loops/core/loop/ui-review-diagnose";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
-
-/** The `loop info` script is a same-dir sibling (both live in scripts/loop/). */
-export const LOOP_INFO_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "info.mts");
-
-/** Bound a prior-stage result read, matching the PR diff fetch's maxBuffer. */
-const MAX_RESULT_BYTES = 16 * 1024 * 1024;
-
-/** Read + parse a prior-stage result JSON, bounded. Returns null ONLY for a
- * genuinely OMITTED path (`file === undefined`); a SUPPLIED path that can't be
- * stat/read/parsed FAILS CLOSED (throws `parseError`). A supplied-but-unreadable
- * path silently nulled would let a stage proceed on an incomplete ledger. */
-export function readResultJson(file, parseError) {
-  if (file === undefined) return null;
-  let size;
-  try {
-    size = statSync(file).size;
-  } catch (err) {
-    throw parseError(`cannot read ${file}: ${(err.message ?? err).toString()}`);
-  }
-  if (size > MAX_RESULT_BYTES) throw parseError(`${file} is too large (${size} bytes > ${MAX_RESULT_BYTES} cap)`);
-  return JSON.parse(readFileSync(file, "utf8"));
-}
-
-/** Reuse PR state from `loop info --pr --json` rather than re-fetching ad hoc. */
-export function loadLoopInfo(pr, repo, cwd) {
-  const raw = execFileSync(process.execPath, [LOOP_INFO_SCRIPT, "--pr", String(pr), "--repo", repo, "--json"], {
-    cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
-  });
-  return JSON.parse(raw);
-}
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
   ui-review-diagnose.mjs --pr <number> --drive-result <path> [--repo <slug>] [--out <p>]
@@ -75,47 +42,38 @@ Output (stdout, JSON):
 
 ${JQ_OUTPUT_USAGE}`.trim();
 
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => buildParseError(USAGE)(message);
 
-export function parseUiReviewDiagnoseCliArgs(argv) {
-  const options = { help: false, pr: undefined, driveResult: undefined, repo: undefined };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      pr: { type: "string" },
-      "drive-result": { type: "string" },
-      repo: { type: "string" },
-      out: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
-    if (token.kind !== "option") continue;
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePositiveInteger(requireTokenValue(token, parseError), "--pr", parseError);
-      continue;
-    }
-    if (token.name === "drive-result") {
-      options.driveResult = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError);
-      continue;
-    }
-    if (token.name === "out") { options.out = requireTokenValue(token, parseError); continue; }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+const OPTIONS: Record<string, OptionSpec> = { ...COMMAND_OPTIONS, pr: { type: "string" }, "drive-result": { type: "string" }, repo: { type: "string" }, out: { type: "string" } };
+
+/** `pr` and `driveResult` are set unless `help` is. */
+interface Args extends OutputOptions {
+  pr: number;
+  driveResult: string;
+  repo?: string;
+  out?: string;
+}
+
+interface LoopInfo {
+  pr?: { number?: number; headRefName?: string; headRefOid?: string; baseRefName?: string; state?: string };
+}
+
+interface Cell {
+  state?: string;
+  viewport?: { width?: number; height?: number };
+  locale?: string;
+}
+
+interface DriveSummary {
+  steps?: unknown;
+  stopReason?: unknown;
+  coverage?: { captured?: unknown[]; expected?: unknown[]; missing?: Cell[] };
+}
+
+export function parseUiReviewDiagnoseCliArgs(argv: string[]): Args {
+  const options = parseCommandArgs<Args>(argv, OPTIONS, parseError, { positionalLabel: null });
+  if (options.help) return options;
+  if (options.pr !== undefined) options.pr = parsePositiveInteger(String(options.pr), "--pr", parseError);
   if (options.pr === undefined) throw parseError("Missing required --pr");
   if (!options.driveResult) throw parseError("Missing required --drive-result");
   return options;
@@ -124,7 +82,7 @@ export function parseUiReviewDiagnoseCliArgs(argv) {
 /** Shape the loop-info JSON into the emitted `pr` envelope. Surfaces the reviewed
  * head SHA (`headRefOid` -> `headSha`): Stage 4's inline poster needs a commit_id
  * and must detect the head advancing between diagnose and post. */
-export function normalizePrInfo(info, pr) {
+export function normalizePrInfo(info: LoopInfo | null | undefined, pr: number) {
   const p = info?.pr ?? {};
   return {
     number: p.number ?? pr,
@@ -136,37 +94,23 @@ export function normalizePrInfo(info, pr) {
 }
 
 /** A drive that ran no steps never exercised the UI, so its result is not a clean review. */
-export function driveIncompleteReason(drive) {
+export function driveIncompleteReason(drive: DriveSummary | null | undefined) {
   if (!(Array.isArray(drive?.steps) && drive.steps.length > 0)) {
     return (typeof drive?.stopReason === "string" && drive.stopReason) || "the drive ran 0 steps";
   }
   // Light profile: any cell the matrix expected but the drive did not capture makes the result unclean.
   const missing = Array.isArray(drive?.coverage?.missing) ? drive.coverage.missing : [];
   if (missing.length === 0) return null;
-  const cell = (c) => `${c.state} ${c.viewport?.width}x${c.viewport?.height}${c.locale ? ` ${c.locale}` : ""}`;
+  const cell = (c: Cell) => `${c.state} ${c.viewport?.width}x${c.viewport?.height}${c.locale ? ` ${c.locale}` : ""}`;
   const listed = missing.slice(0, 5).map(cell).join(", ");
-  return `light profile captured ${drive.coverage.captured?.length ?? 0} of ${drive.coverage.expected?.length ?? missing.length} expected cell(s); ${missing.length} missing (${listed}${missing.length > 5 ? ", ..." : ""})`;
+  return `light profile captured ${drive.coverage?.captured?.length ?? 0} of ${drive.coverage?.expected?.length ?? missing.length} expected cell(s); ${missing.length} missing (${listed}${missing.length > 5 ? ", ..." : ""})`;
 }
 
-function loadPrInfo(pr, repo, cwd) {
+function loadPrInfo(pr: number, repo: string, cwd: string) {
   return normalizePrInfo(loadLoopInfo(pr, repo, cwd), pr);
 }
 
-/** Fetch the PR's unified diff. A bounded read: the diff is the head-vs-base
- * patch the anchor mapping needs; no ad-hoc file/hunk API stitching. */
-function loadPrDiff(pr, repo, cwd) {
-  return ghSync(["pr", "diff", String(pr), "--repo", repo], {
-    cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 16 * 1024 * 1024,
-  });
-}
-
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr } = {}) {
-  const options = parseUiReviewDiagnoseCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
-
+async function operate(options: Args, { env }: CommandContext) {
   const cwd = process.cwd();
   const rawRepo = options.repo || detectRepoSlug(cwd);
   if (!rawRepo) throw parseError("Repo auto-detection failed. Set origin remote or use --repo.");
@@ -174,7 +118,8 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
 
   const drive = readResultJson(options.driveResult, parseError);
   const pr = loadPrInfo(options.pr, repo, cwd);
-  const diffOutput = loadPrDiff(options.pr, repo, cwd);
+  const { owner, name } = parseRepoSlug(repo);
+  const diffOutput = await getPullRequestDiff(await createGitHubClient({ env, cwd }), { owner, repo: name, pr: options.pr });
 
   const { findings, counts, states } = diagnoseFailures({
     failures: Array.isArray(drive.failures) ? drive.failures : [],
@@ -184,13 +129,20 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
 
   // ok reflects a clean review: no findings and a drive that ran.
   const driveIncomplete = driveIncompleteReason(drive);
-  const result = { ok: counts.total === 0 && driveIncomplete === null, pr, findings, counts, states, driveIncomplete };
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, ok: result.ok, out: options.out });
+  return { ok: counts.total === 0 && driveIncomplete === null, pr, findings, counts, states, driveIncomplete };
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
+const SHELL: CommandShell<Args, Awaited<ReturnType<typeof operate>>> = {
+  usage: `${USAGE}\n`,
+  parse: parseUiReviewDiagnoseCliArgs,
+  operate,
+  formatError: formatCliError,
+  strictPaths: false,
+  outFile: (options) => options.out,
+};
+
+export async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

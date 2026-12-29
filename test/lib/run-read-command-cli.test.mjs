@@ -6,6 +6,9 @@
 // behavior stays in each command's own test.
 
 import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "bun:test";
 
 import { runCommandCli } from "../../scripts/lib/jq-output.mts";
@@ -91,7 +94,31 @@ test("success: threads env/ghCommand/run into the operation and emits the verbat
   assert.equal(code, 0);
   assert.deepEqual(JSON.parse(stdout.get().trim()), { ok: true, value: 42 });
   assert.equal(seen.options.marker, "hello");
-  assert.deepEqual(seen.ctx, { env: { A: "1" }, ghCommand: "gh-x", run: "RUN" });
+  assert.deepEqual(seen.ctx, { env: { A: "1" }, ghCommand: "gh-x", run: "RUN", stderr: process.stderr });
+});
+
+test("outFile also writes the full result to the named path, past --silent; a failed write exits 1", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "run-command-out-"));
+  try {
+    const run = async (file) => {
+      const stdout = captureStream();
+      const stderr = captureStream();
+      const code = await runCommandCli(
+        { parse: () => ({ silent: true }), operate: async () => ({ ok: true, value: 1 }), usage: USAGE, outFile: () => file },
+        [],
+        { stdout, stderr },
+      );
+      return { code, out: stdout.get(), err: stderr.get() };
+    };
+    const file = path.join(dir, "sub", "result.json");
+    assert.deepEqual(await run(file), { code: 0, out: "", err: "" });
+    assert.equal(readFileSync(file, "utf8"), '{"ok":true,"value":1}\n');
+    const failed = await run(dir);
+    assert.equal(failed.code, 1);
+    assert.equal(JSON.parse(failed.err).ok, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("--jq filters the result and exits 0", async () => {

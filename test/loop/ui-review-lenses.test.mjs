@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { runMain } from '../_helpers.mjs';
 
 import {
   runCli,
@@ -480,10 +481,15 @@ test('runCli names the --input file when it is malformed JSON or not a plain obj
   try {
     const bad = join(dir, 'bad.json');
     await writeFile(bad, '{ not json', 'utf8');
-    assert.throws(() => runCli(['--input', bad], { stdout: { write() {} } }), (error) => error.message.includes(`Cannot read --input ${bad}`));
+    const refused = async (file) => {
+      const { code, stderr } = await runMain(runCli, ['--input', file]);
+      assert.equal(code, 1);
+      return JSON.parse(stderr).error;
+    };
+    assert.ok((await refused(bad)).includes(`Cannot read --input ${bad}`));
     const list = join(dir, 'list.json');
     await writeFile(list, '[]', 'utf8');
-    assert.throws(() => runCli(['--input', list], { stdout: { write() {} } }), (error) => error.message.includes(`--input ${list} must hold a JSON object`));
+    assert.ok((await refused(list)).includes(`--input ${list} must hold a JSON object`));
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -495,12 +501,12 @@ test('runCli converges a fixture file and prints the same JSON as the seam', asy
     const input = { findings: [{ lens: 'a11y', ...F() }], acceptanceCriteria: AC };
     const file = join(dir, 'input.json');
     await writeFile(file, JSON.stringify(input), 'utf8');
-    let out = '';
-    assert.equal(runCli(['--input', file], { stdout: { write: (chunk) => { out += chunk; } } }), 0);
+    const { code, stdout: out } = await runMain(runCli, ['--input', file]);
+    assert.equal(code, 0);
     const { findings, ...options } = input;
     assert.deepEqual(JSON.parse(out), convergeUiReviewRouteFindings(findings, options));
     assert.equal(JSON.parse(out).outcome, UI_REVIEW_OUTCOMES.SATISFIED);
-    assert.throws(() => runCli([], { stdout: { write() {} } }), /Missing required --input/);
+    assert.match((await runMain(runCli, [])).stderr, /Missing required --input/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
