@@ -64,12 +64,34 @@ function isEmptyCollection(node) {
   return !first || (!rest.length && ts.isArrayLiteralExpression(first) && !first.elements.length);
 }
 
+const MUTATORS = /^(?:add|set|delete|clear|push|pop|shift|unshift|splice|sort|reverse)$/u;
+
+/** The name a property chain such as `a.b[0]` starts from, or null. */
+function chainRoot(node) {
+  while (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) || ts.isNonNullExpression(node)
+    || ts.isAsExpression(node) || ts.isParenthesizedExpression(node)) node = node.expression;
+  return ts.isIdentifier(node) ? node : null;
+}
+
+/** The property that `node` assigns, increments, deletes or calls a mutating method on, or null. */
+function mutated(node) {
+  const isAccess = (target) => ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target);
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) return isAccess(node.left) ? node.left : null;
+  if ((ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node))
+    && (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)) return isAccess(node.operand) ? node.operand : null;
+  if (ts.isDeleteExpression(node)) return node.expression;
+  return ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && MUTATORS.test(node.expression.name.text) ? node.expression : null;
+}
+
 /** Imports, re-exports, reads of environment and clock, mutable module state and git starts of one file. */
 function parse(root, file) {
   const source = ts.createSourceFile(file, readFileSync(path.join(root, file), "utf8"), ts.ScriptTarget.Latest, true);
   const line = (node) => source.getLineAndCharacterOfPosition(node.getStart()).line + 1;
-  const info = { file, imports: [], reexports: [], reads: [], state: [], gitStarts: [] };
+  const info = { file, generated: source.text.startsWith("// GENERATED from "), imports: [], reexports: [], reads: [], state: [], gitStarts: [] };
   const imported = new Map();
+  // Filled module constants, by name, and the names of the mutated properties' roots.
+  const constants = new Map();
+  const mutations = [];
   // Per scope: each declared name and its initializer, or null when there is none.
   const scopes = new Map();
   const declare = (node, name, value) => {
@@ -77,12 +99,13 @@ function parse(root, file) {
     if (!scopes.has(scope)) scopes.set(scope, new Map());
     scopes.get(scope).set(name, value ?? null);
   };
-  const lookup = (use) => {
+  const scopeOf = (use) => {
     for (let node = use.parent; node; node = node.parent) {
-      if (scopes.get(node)?.has(use.text)) return scopes.get(node).get(use.text);
+      if (scopes.get(node)?.has(use.text)) return node;
     }
     return null;
   };
+  const lookup = (use) => scopes.get(scopeOf(use))?.get(use.text) ?? null;
   const add = (node, spec, typeOnly, dynamic = false) => info.imports.push({ line: line(node), spec, typeOnly, dynamic, target: resolve(root, file, spec) });
 
   for (const statement of source.statements) {
@@ -109,8 +132,9 @@ function parse(root, file) {
       for (const { name, initializer } of statement.declarationList.declarations) {
         const from = exported && initializer && ts.isIdentifier(initializer) && imported.get(initializer.text);
         if (from) info.reexports.push({ line: line(statement), from });
-        // shortcut: an empty collection or `let` counts as mutable state; a filled constant that a function mutates does not.
+        // shortcut: a filled constant counts as state only when this file mutates it by name; an alias, Object.assign or an importer is not seen.
         if (!constant || isEmptyCollection(initializer)) info.state.push({ line: line(statement), name: name.getText() });
+        else constants.set(name.getText(), line(statement));
       }
     }
   }
@@ -131,7 +155,7 @@ function parse(root, file) {
       || ts.isShorthandPropertyAssignment(node.parent) || node.parent.getText() === "globalThis.process")) {
       const read = ts.isPropertyAccessExpression(node.parent) ? node.parent : node;
       info.reads.push({ line: line(node), name: read.getText() });
-    } else if (ts.isPropertyAccessExpression(node) && /^(?:Date\.now|performance\.now|Bun\.env)$/u.test(node.getText())) {
+    } else if (ts.isPropertyAccessExpression(node) && /^(?:Date\.now|performance\.now|Bun\.env|import\.meta\.env)$/u.test(node.getText())) {
       info.reads.push({ line: line(node), name: node.getText() });
     } else if (ts.isNewExpression(node) && node.expression.getText() === "Date" && !node.arguments?.length) {
       info.reads.push({ line: line(node), name: "new Date()" });
@@ -150,9 +174,17 @@ function parse(root, file) {
       // The options are the object itself, or follow the command string of a shell start or the argv list of an argv start.
       if (command === "git" || shell || first.getText() === "gitCommand") info.gitStarts.push({ node, optionsFrom: object ? 0 : shell ? 1 : 2 });
     }
+    const target = mutated(node) && chainRoot(mutated(node));
+    if (target) mutations.push(target);
     ts.forEachChild(node, visit);
   };
   visit(source);
+  // Resolved after the walk, when every scope knows its names.
+  for (const use of mutations) {
+    if (scopeOf(use) !== source || !constants.has(use.text)) continue;
+    info.state.push({ line: constants.get(use.text), name: use.text });
+    constants.delete(use.text);
+  }
 
   // A git start may get the shared environment through a constant, a default or a wrapper of the same file.
   // shortcut: an environment that arrives as a parameter without a default counts as a breach.
@@ -237,7 +269,7 @@ const PURE = [
   "scripts/lib/head-sha.mts",
   "packages/core/src/loop/finding.mts",
 ];
-const EFFECT_MODULES = /^(?:node:)?(?:child_process|cluster|dgram|dns|fs|http|http2|https|net|process|readline|tls|worker_threads)(?:\/|$)|^@octokit\//u;
+const EFFECT_MODULES = /^(?:node:)?(?:child_process|cluster|dgram|dns|fs|http|http2|https|net|process|readline|tls|worker_threads)(?:\/|$)|^bun(?::|$)|^@octokit\//u;
 
 function impure(graph) {
   const files = new Set(PURE.filter((file) => graph.has(file)).flatMap((entry) => [...closure(graph, entry)]));
@@ -257,7 +289,7 @@ function cycleEdges(graph) {
   return forbidden(graph, ({ file, target, typeOnly }) => !typeOnly && target !== file && loads.get(target)?.has(file));
 }
 
-// The hook folder of .claude holds generated copies, so only the rules of the packed install read it.
+// A generated copy repeats its source, so only the rules of the packed install read it.
 const INSTALL_RULES = new Set(["shipped", "optional-peer", "declared-package"]);
 
 const RULES = {
@@ -418,6 +450,12 @@ const LISTED = {
     merge: [["scripts/github/merge-pr.mjs", 3]],
     "runner-spec": ["scripts/loop/check-adr-tripwire.mts"],
     "none named": [
+      // Hand-written hooks import only Node modules and their own hook files.
+      [".claude/hooks/_fixer-grants.mjs", 2],
+      ".claude/hooks/post-tool-use-ask-approval.mjs",
+      [".claude/hooks/pre-tool-use-bash-gate.mjs", 2],
+      [".claude/hooks/pre-tool-use-write-guard.mjs", 3],
+      [".claude/hooks/subagent-stop-uncommitted-guard.mjs", 3],
       ["cli/index.mjs", 3],
       ["extension/checks.ts", 2],
       ["extension/post-merge-update.ts", 5],
@@ -542,7 +580,7 @@ function check(rule, graph, listed = {}, root = REPO) {
     const [key, count] = [row].flat();
     return [key, { slice, count: count ?? 1 }];
   })));
-  const scanned = INSTALL_RULES.has(rule) ? graph : new Map([...graph].filter(([file]) => !under(file, ".claude")));
+  const scanned = INSTALL_RULES.has(rule) ? graph : new Map([...graph].filter(([, info]) => !info.generated));
   const found = Map.groupBy(RULES[rule].breaches(scanned, root), ({ key }) => key);
   const messages = [];
   for (const [key, sites] of found) {
@@ -588,7 +626,11 @@ const PLANTED = {
   "context-writer": { "scripts/github/b.mts": 'import "./write-gate-context.mjs";', "scripts/github/write-gate-context.mts": "" },
   cycle: { "scripts/c.mts": 'import "./d.mts";', "scripts/d.mts": 'import "./c.mts";' },
   pure: { "scripts/lib/head-sha.mts": 'import "./clock.mts";', "scripts/lib/clock.mts": "const now = () => Date.now();" },
-  "git-env": { "scripts/e.mts": 'execFileSync("git", ["status"], { env: process.env });' },
+  "git-env": {
+    "scripts/e.mts": 'execFileSync("git", ["status"], { env: process.env });',
+    ".claude/hooks/hand.mjs": 'execFileSync("git", ["status"]);',
+    ".claude/hooks/copy.mjs": '// GENERATED from x.mjs\nexecFileSync("git", ["status"]);',
+  },
   "re-export": { "scripts/f.mts": 'export { x } from "./g.mts";' },
 };
 
@@ -603,6 +645,9 @@ test("a planted violation of each row is reported with file, line, rule and the 
         assert.ok(messages.some((message) => message.startsWith(`${named}:1: ${rule}: allowed: ${RULES[rule].allowed}`)), `${rule}: ${messages.join("; ")}`);
       }
     }
+    // A hand-written hook is a source; a generated copy is not.
+    const hooks = check("git-env", graph, {}, root).filter((message) => message.startsWith(".claude/"));
+    assert.deepEqual(hooks.map((message) => message.split(":")[0]), [".claude/hooks/hand.mjs"]);
   }));
 
 test("each form of a breach is read from the graph", () =>
@@ -624,6 +669,20 @@ test("each form of a breach is read from the graph", () =>
       "const generic = new Map<string, () => void>();",
       'const LABELS = ["a"] as const;',
       'const TABLE = new Map([["a", 1]]);',
+      'import { env } from "bun";',
+      'import { Database } from "bun:sqlite";',
+      "export const meta = () => import.meta.env.HOME;",
+      "export const here = () => import.meta.url;",
+      "const counter = { calls: 0 };",
+      "export const next = () => ++counter.calls;",
+      "const table = { a: 1 };",
+      "export const put = (value) => { table.a = value; };",
+      'const seen = new Set(["a"]);',
+      "export const mark = (value) => seen.add(value);",
+      "const dropped = { a: { b: 1 } };",
+      "export const drop = () => delete dropped.a.b;",
+      'export const get = () => TABLE.get("a");',
+      'export const own = () => { const LABELS = ["b"]; LABELS.push("c"); return LABELS; };',
     ].join("\n"),
     "packages/core/src/a.mts": [
       'import "./b.mts";',
@@ -684,6 +743,8 @@ test("each form of a breach is read from the graph", () =>
     assert.deepEqual(keys("pure"), [
       "scripts/lib/head-sha.mts -> node:fs",
       "scripts/lib/head-sha.mts -> node:process",
+      "scripts/lib/head-sha.mts -> bun",
+      "scripts/lib/head-sha.mts -> bun:sqlite",
       "scripts/lib/head-sha.mts -> fs",
       "scripts/lib/head-sha.mts -> node:child_process",
       "scripts/lib/head-sha.mts reads process.env",
@@ -693,11 +754,16 @@ test("each form of a breach is read from the graph", () =>
       "scripts/lib/head-sha.mts reads globalThis.process",
       "scripts/lib/head-sha.mts reads process",
       "scripts/lib/head-sha.mts reads Bun.env",
+      "scripts/lib/head-sha.mts reads import.meta.env",
       "scripts/lib/head-sha.mts holds calls",
       "scripts/lib/head-sha.mts holds cache",
       "scripts/lib/head-sha.mts holds typed",
       "scripts/lib/head-sha.mts holds listed",
       "scripts/lib/head-sha.mts holds generic",
+      "scripts/lib/head-sha.mts holds counter",
+      "scripts/lib/head-sha.mts holds table",
+      "scripts/lib/head-sha.mts holds seen",
+      "scripts/lib/head-sha.mts holds dropped",
     ]);
     assert.deepEqual(keys("package-root"), ["packages/core/src/a.mts -> scripts/projects/move-queue-item.mts", "packages/core/src/a.mts -> schemas/x.json"]);
     assert.deepEqual(keys("shipped"), ["scripts/loop/entry.mts -> scripts/loop/inspect-run-viewer/vendor/mermaid.min.js"]);
