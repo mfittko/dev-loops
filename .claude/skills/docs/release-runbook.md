@@ -18,8 +18,13 @@ codex plugin marketplace remove dev-loops    # Codex, only if the marketplace is
 codex plugin marketplace add mfittko/dev-loops --ref v<prerelease>
 codex plugin add dev-loops@dev-loops
 npm install -g dev-loops@<prerelease>
-PATH="$(npm root -g)/dev-loops/.claude/bin:$PATH" codex
+PATH="$(npm root -g)/dev-loops/.claude/bin:$PATH" codex --no-daemon
 ```
+
+In the Codex session, check the launcher path and the writable Git folder as the
+[Codex section of the README](https://github.com/mfittko/dev-loops/blob/main/README.md#codex)
+describes. The writable Git folder setting must be in place before the start
+line.
 
 Run both from a repository other than a dev-loops checkout, so the installed
 prerelease supplies the toolchain. To prove which toolchain ran, run this
