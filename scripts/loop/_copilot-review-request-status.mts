@@ -70,7 +70,8 @@ interface GraphqlReviewNodes {
 }
 
 // Whether a Copilot review request, or a Copilot review in any state on `headSha`, is observable.
-// "unreadable" (a failed or unusable read) is never "no"; `recovery` names the read to repeat.
+// "unreadable" (a failed or unusable read, or no head to match a review against) is never "no";
+// `recovery` names the read to run.
 export async function readCopilotReviewObservable(
   { repo, pr, headSha = null }: ObservableTarget,
   { env = process.env, ghCommand = "gh", runChild = defaultRunChild }: GhRuntime = {},
@@ -105,12 +106,16 @@ export async function readCopilotReviewObservable(
       return { answer: "yes" };
     }
     // Only current-head reviews count: a stale review on an old head does not cover the current
-    // round, and an unverifiable head SHA (null) matches no review.
+    // round.
     if (headSha !== null && Array.isArray(reviewNodes)
       && reviewNodes.some((node) => isSanctionedCopilotReviewerLogin(node?.author?.login) && node?.commit?.oid === headSha)) {
       return { answer: "yes" };
     }
-    return Array.isArray(requestNodes) && Array.isArray(reviewNodes) ? { answer: "no" } : unreadable;
+    if (!Array.isArray(requestNodes) || !Array.isArray(reviewNodes)) return unreadable;
+    if (headSha === null) {
+      return { answer: "unreadable", recovery: `read the head with \`gh pr view ${pr} --repo ${repo} --json headRefOid\` and re-run this command with it` };
+    }
+    return { answer: "no" };
   } catch {
     return unreadable;
   }

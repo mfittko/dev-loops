@@ -2,7 +2,7 @@
 // exit code, structured result and the order of the GitHub writes.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, test } from "bun:test";
@@ -58,12 +58,13 @@ async function associationEnv(kind) {
   const answer = kind === "unreadable"
     ? { stdout: "", stderr: "HTTP 502", exitCode: 1 }
     : { stdout: JSON.stringify({ data: { repository: { object: { associatedPullRequests: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } } } }) };
-  const { env } = await writeGhStub(stubDir, [answer], { repeatLastOnOverflow: true });
-  return { ...env, ...resolverTestEnv(), PATH: env.PATH };
+  const { env, ghLogPath } = await writeGhStub(stubDir, [answer], { repeatLastOnOverflow: true, logCalls: true });
+  return { ...env, ...resolverTestEnv(), PATH: env.PATH, GH_LOG_PATH: ghLogPath };
 }
 
 const isWrite = (args) => args.includes("POST") || args.includes("PATCH") || args.includes("PUT") || args.includes("DELETE")
-  || (args[0] === "pr" && ["merge", "comment", "edit", "ready"].includes(args[1]));
+  || (["pr", "issue"].includes(args[0]) && ["merge", "comment", "edit", "ready"].includes(args[1]));
+const written = (argsList) => argsList.filter(isWrite).map((args) => args.slice(0, 4).join(" "));
 
 const review = (commit, body, day) => ({ user: { login: COPILOT }, state: "COMMENTED", commit_id: commit, body, submitted_at: `2026-01-0${day}T00:00:00Z`, node_id: `PRR_${day}` });
 const CONVERGED_AT_CAP = [review(MID_HEAD, "### 🟡 Changes recommended", 1), review(OLD_HEAD, "### 🟢 Approval recommended", 2)];
@@ -147,8 +148,11 @@ test.each(["readable", "unreadable", "refused"])("loop startup: retrospective %s
   const env = await associationEnv(kind);
   const run = await runNode(STARTUP, ["--input", inputPath], { cwd: dir, env });
   const output = JSON.parse(run.stdout);
+  const calls = (await readFile(env.GH_LOG_PATH, "utf8")).split("\n").filter(Boolean).map((line) => JSON.parse(line));
+  // The log holds the association read, so an empty write list is a measured one.
+  assert.ok(calls.length > 0);
   assert.deepEqual(
-    { code: run.code, result: { ok: output.ok, bundleKind: output.bundleKind, pendingRetrospectives: output.bundle?.pendingRetrospectives }, writes: [] },
+    { code: run.code, result: { ok: output.ok, bundleKind: output.bundleKind, pendingRetrospectives: output.bundle?.pendingRetrospectives }, writes: written(calls) },
     expected(`startup retrospective ${kind}`),
   );
 });
@@ -161,14 +165,17 @@ const HANDOFF_PR = JSON.stringify({ headRefOid: "newsha", isDraft: false, state:
 const NONE_REQUESTED = { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}' };
 const POST = ["api", "repos/owner/repo/pulls/17/requested_reviewers", "-X", "POST"];
 
+const REQUESTED_ENTRIES = [
+  { assertArgs: POST, stdout: '{"requested_reviewers":[{"login":"copilot-pull-request-reviewer[bot]"}]}' },
+  { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[{"login":"Copilot"}],"teams":[]}' },
+];
+
 const HANDOFF_ROWS = [
   ["readable", { stdout: JSON.stringify({ status: "ahead", files: [{ filename: "docs/guide.md", changes: 500 }] }) }, []],
-  ["unreadable", { stderr: "HTTP 502", exitCode: 1 }, [
-    { assertArgs: POST, stdout: '{"requested_reviewers":[{"login":"copilot-pull-request-reviewer[bot]"}]}' },
-    { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[{"login":"Copilot"}],"teams":[]}' },
-  ]],
+  ["readable with a significant delta", { stdout: JSON.stringify({ status: "ahead", files: [{ filename: "src/a.mjs", changes: 500 }] }) }, REQUESTED_ENTRIES],
+  ["unreadable", { stderr: "HTTP 502", exitCode: 1 }, REQUESTED_ENTRIES],
   // GitHub refuses the request that follows the reopened round.
-  ["refused", { stderr: "HTTP 502", exitCode: 1 }, [
+  ["unreadable with a refused request", { stderr: "HTTP 502", exitCode: 1 }, [
     { assertArgs: POST, stderr: "gh: Reviews may only be requested from collaborators.\n", exitCode: 1 },
     NONE_REQUESTED,
     NONE_REQUESTED,
@@ -219,8 +226,9 @@ test.each([
   ["a non-zero exit", () => exit("HTTP 502"), "unreadable"],
   ["no pull request in the answer", () => graphqlPull(null), "unreadable"],
   ["a thrown call", THROWS, "unreadable"],
-])("observable review read: %s", async (_name, answer, value) => {
-  const actual = await readCopilotReviewObservable({ repo: "o/r", pr: 5, headSha: HEAD }, { env: {}, runChild: async () => answer() });
+  ["no head and no request", () => graphqlPull(NODES([], [{ author: { login: COPILOT }, commit: { oid: HEAD } }])), "unreadable", null],
+])("observable review read: %s", async (_name, answer, value, headSha = HEAD) => {
+  const actual = await readCopilotReviewObservable({ repo: "o/r", pr: 5, headSha }, { env: {}, runChild: async () => answer() });
   assert.equal(actual.answer, value);
   assert.equal(actual.recovery?.includes("`gh pr view 5 --repo o/r"), value === "unreadable" ? true : undefined);
 });
@@ -234,12 +242,16 @@ test.each([
   ["no review on an earlier head", HEAD, () => files("docs/a.md"), "unreadable"],
 ])("significant change read: %s", async (_name, reviewed, answer, value) => {
   const actual = await readSignificantChange(
-    { repo: "o/r", currentHeadSha: HEAD, reviews: [{ author: { login: COPILOT }, state: "COMMENTED", commit: { oid: reviewed }, submittedAt: "2026-01-01T00:00:00Z" }] },
+    { repo: "o/r", pr: 5, currentHeadSha: HEAD, reviews: [{ author: { login: COPILOT }, state: "COMMENTED", commit: { oid: reviewed }, submittedAt: "2026-01-01T00:00:00Z" }] },
     { env: {}, runChild: async () => answer() },
   );
   assert.equal(actual.answer, value);
-  // The recovery names the compare read, or the review read when there is nothing to compare.
-  if (value === "unreadable") assert.ok(actual.recovery.includes(reviewed === HEAD ? "`gh pr view --json reviews`" : `compare/${OLD_HEAD}...${HEAD}`), actual.recovery);
+  if (value !== "unreadable") return;
+  // A failed read is repeated; a refused delta or a review on the current head needs a new review.
+  const request = "scripts/github/request-copilot-review.mjs --repo o/r --pr 5";
+  const failed = _name === "a failed compare" || _name === "a thrown compare";
+  assert.ok(actual.recovery.includes(failed ? `gh api repos/o/r/compare/${OLD_HEAD}...${HEAD}` : request), actual.recovery);
+  assert.equal(actual.recovery.includes("--force-rerequest-review"), _name === "a delta the carry refuses", actual.recovery);
 });
 
 // Recorded from the unchanged commands.
@@ -265,7 +277,8 @@ function expected(row) {
     "startup retrospective unreadable": startup({ pr: null, mergeCommit: null, reason: "ancestry_or_association_unverifiable" }),
     "startup retrospective refused": startup({ pr: 44, mergeCommit: mergedCommit }),
     "handoff compare readable": handedOff("stop", "round_cap_reached", "", []),
+    "handoff compare readable with a significant delta": handedOff("watch", "waiting_for_copilot_review", "", post),
     "handoff compare unreadable": handedOff("watch", "waiting_for_copilot_review", unusable, post),
-    "handoff compare refused": handedOff("stop", "review_request_unavailable", unusable, post),
+    "handoff compare unreadable with a refused request": handedOff("stop", "review_request_unavailable", unusable, post),
   }[row];
 }

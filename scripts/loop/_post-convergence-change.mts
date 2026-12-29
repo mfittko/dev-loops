@@ -9,6 +9,7 @@
 // It lives in scripts/loop/ (not packages/core) because significance is derived
 // from a `gh api .../compare` diff — gh I/O that does not belong in core.
 import { classifyFile } from "@dev-loops/core/analysis/diff-analyzer";
+import { renderCliText } from "@dev-loops/core/loop/cli-command";
 import { extractReviewCommitSha } from "../_core-helpers.mts";
 import { resolveLatestCopilotReview } from "../github/_copilot-body-disposition.mts";
 import { runChild as defaultRunChild } from "../_cli-primitives.mts";
@@ -172,18 +173,25 @@ export function decideSignificantChange(payload: ComparePayload | null, rules?: 
 
 // The merge command's fact: did a significant change land since the last Copilot review? Its trust is
 // the carry's: a delta that decideDeltaFiles refuses, or no earlier reviewed head, is "unreadable",
-// never "no".
+// never "no". A failed read is repeated; a refused answer repeats too, so its recovery asks for a new review.
 export async function readSignificantChange(
-  { repo, currentHeadSha, reviews, rules }: { repo: string; currentHeadSha: string; reviews: unknown[]; rules?: unknown },
+  { repo, pr, currentHeadSha, reviews, rules }: { repo: string; pr: number; currentHeadSha: string; reviews: unknown[]; rules?: unknown },
   runtime: Parameters<typeof readCompare>[1] = {},
 ): Promise<{ answer: "yes" | "no" } | { answer: "unreadable"; recovery: string }> {
+  const newReview = (flag = "") => ({
+    answer: "unreadable" as const,
+    recovery: `request a new Copilot review on the current head with \`${renderCliText(`node <dev-loops-package-root>/scripts/github/request-copilot-review.mjs --repo ${repo} --pr ${pr}${flag}`, { env: runtime.env })}\`, then re-run the command`,
+  });
   const base = getLatestSubmittedCopilotReviewHeadSha(reviews);
-  if (!base || !currentHeadSha || base === currentHeadSha) {
-    return { answer: "unreadable", recovery: "re-run this command after the PR has a submitted Copilot review on an earlier head (`gh pr view --json reviews`)" };
+  if (!base || !currentHeadSha) {
+    return { answer: "unreadable", recovery: `re-run this command after the PR has a submitted Copilot review on an earlier head (\`gh pr view ${pr} --repo ${repo} --json headRefOid,reviews\`)` };
   }
+  if (base === currentHeadSha) return newReview();
   const { path, payload } = await readCompare({ repo, base, head: currentHeadSha }, runtime);
+  if (payload === null) return { answer: "unreadable", recovery: `check \`gh api ${path}\` and re-run the command` };
   const answer = decideDeltaFiles(payload) === null ? "unreadable" : decideSignificantChange(payload, rules);
-  return answer === "unreadable" ? { answer, recovery: `check \`gh api ${path}\` and re-run the command` } : { answer };
+  // The head moved since the last review, so the request may pass the round cap.
+  return answer === "unreadable" ? newReview(" --force-rerequest-review") : { answer };
 }
 
 export async function detectPostConvergenceSignificantChange(
