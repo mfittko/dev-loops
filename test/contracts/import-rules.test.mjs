@@ -387,7 +387,6 @@ const LISTED = {
     ],
     "ctx-angles": ["scripts/loop/_self-check-items.mts -> scripts/github/write-gate-context.mts"],
     "detector-split": ["scripts/github/_draft-transition.mts -> scripts/loop/detect-pr-gate-coordination-state.mts"],
-    "size-decision": ["scripts/loop/early-surface-checks.mts -> scripts/loop/check-size-budget.mts"],
     "types-evidence": [
       "scripts/github/_carried-verdict.mts -> scripts/github/classify-base-merge-carry.mts",
       "scripts/github/_stale-round-retirement.mts -> scripts/github/retire-gate-round.mts",
@@ -405,11 +404,6 @@ const LISTED = {
       "scripts/loop/_loop-evidence.mts -> scripts/loop/detect-copilot-loop-state.mts",
       "scripts/loop/_loop-evidence.mts -> scripts/loop/detect-reviewer-loop-state.mts",
       "scripts/loop/_pre-pr-stale-surface.mts -> scripts/loop/detect-issue-refinement-artifact.mts",
-    ],
-    "runner-checks": [
-      "scripts/loop/early-surface-checks.mts -> scripts/loop/check-adr-tripwire.mts",
-      "scripts/loop/implementation-brief.mts -> scripts/loop/check-adr-tripwire.mts",
-      "scripts/loop/standing-authorization.mts -> scripts/loop/check-adr-tripwire.mts",
     ],
     "runner-ui": ["scripts/loop/usability-driver.mts -> scripts/loop/ui-review-drive.mts"],
     "none named": [
