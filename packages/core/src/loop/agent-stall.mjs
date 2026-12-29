@@ -100,17 +100,6 @@ export function detectAgentStall({
     };
   }
 
-  if (!hasTurn && !hasWatch) {
-    return {
-      status: AGENT_STALL_STATUS.NO_EVIDENCE,
-      reason: AGENT_STALL_REASON.NO_SIGNAL,
-      stalled: false,
-      turnAgeMs: null,
-      watchAgeMs: null,
-      thresholdMs,
-    };
-  }
-
   const turnAgeMs = hasTurn ? Math.max(0, nowMs - actMs) : Infinity;
   const watchAgeMs = hasWatch ? Math.max(0, nowMs - watchMs) : Infinity;
 
@@ -151,11 +140,11 @@ export function detectAgentStall({
     };
   }
 
-  // No turn signal at all and no fresh watch heartbeat => treat as stalled.
+  // No turn signal and no fresh watch heartbeat: a stall needs evidence.
   return {
-    status: AGENT_STALL_STATUS.STALLED,
+    status: AGENT_STALL_STATUS.NO_EVIDENCE,
     reason: AGENT_STALL_REASON.NO_SIGNAL,
-    stalled: true,
+    stalled: false,
     turnAgeMs: null,
     watchAgeMs: hasWatch ? watchAgeMs : null,
     thresholdMs,
