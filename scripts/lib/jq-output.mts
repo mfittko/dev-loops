@@ -403,7 +403,7 @@ export function formatCodedError(error: unknown) {
 //   usage          printed verbatim on --help
 //   parse          argv -> options; a throw is an argument error, printed by formatCliError
 //   operate        (options, { env, ghCommand, run, stderr, trust?, ...seams }) -> result;
-//                  stderr is for progress lines only
+//                  stderr takes progress lines and the error of a failed cleanup after a complete result
 //   argumentExit   exit code of an argument error (default 1)
 //   formatArgumentError  the line of an argument error, for a command with a plain-text form
 //   outputToStderr (result) -> true writes the emitted result, or the rendered

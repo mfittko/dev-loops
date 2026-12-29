@@ -1019,7 +1019,7 @@ test("runCli: a failed browser close exits 1 with the error envelope and keeps t
   assert.equal(result.ok, true);
   assert.deepEqual(Object.keys(result).filter((k) => !STOP_KEYS.includes(k)), ["screensSkipped"]);
   assert.equal(readFileSync(outFile, "utf8"), text);
-  assert.match(stderr, /"ok":false,"error":"close boom"/);
+  assert.match(stderr, /"ok":false,"error":"close boom; the drive finished and its result is in the output"/);
 
   // A thrown drive with a failed close prints one envelope, the drive error.
   fake.browser.newContext = async () => { throw new Error("drive boom"); };
@@ -1037,7 +1037,7 @@ test("runCli: a failed browser close exits 1 with the error envelope and keeps t
   assert.equal(late.exitCode, 1);
   assert.equal(late.result.ok, true);
   assert.equal(readFileSync(outFile, "utf8"), late.text);
-  assert.match(stderr, /browser close did not finish within 10 ms/);
+  assert.match(stderr, /browser close did not finish within 10 ms; the drive finished and its result is in the output/);
 });
 
 test("runCli --profile light: a repo without uiReview.light stops with a stated reason", async () => {

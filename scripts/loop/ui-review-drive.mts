@@ -376,7 +376,7 @@ async function operate(options: Args, {
     } catch (error) {
       options.closeFailed = true;
       // A thrown drive error is printed by the runner and stays the only envelope.
-      if (drove) stderr.write(`${formatCliError(error)}\n`);
+      if (drove) stderr.write(`${formatCliError(new Error(`${error instanceof Error ? error.message : String(error)}; the drive finished and its result is in the output`))}\n`);
     } finally {
       clearTimeout(timer);
     }
