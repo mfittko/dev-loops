@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
 import { parseCommandArgs, parsePositiveInteger } from "../_cli-primitives.mts";
 import { detectRepoSlug, parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { ghJson } from "@dev-loops/core/github/gh";
+import { openRepo, readSubIssues, viewIssue } from "@dev-loops/core/github/issue-ops";
 import { extractSection } from "@dev-loops/core/loop/markdown-sections";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, type OutputOptions } from "../lib/jq-output.mts";
@@ -169,7 +169,7 @@ export async function loadTreeFromInput(inputPath: string): Promise<Tree> {
   return normalizeTreePayload(parseJsonText(raw));
 }
 
-export async function loadTreeOnline({ issue, repo, cwd = process.cwd(), ghCommand = "gh", env = process.env }: { issue: number; repo?: string; cwd?: string; ghCommand?: string; env?: NodeJS.ProcessEnv }): Promise<Tree> {
+export async function loadTreeOnline({ issue, repo, cwd = process.cwd(), env = process.env }: { issue: number; repo?: string; cwd?: string; env?: NodeJS.ProcessEnv }): Promise<Tree> {
   const resolvedRepo = typeof repo === "string" && repo.trim().length > 0
     ? repo.trim()
     : detectRepoSlug(cwd);
@@ -179,6 +179,7 @@ export async function loadTreeOnline({ issue, repo, cwd = process.cwd(), ghComma
   const parsed = parseRepoSlug(resolvedRepo, { errorMessage: "--repo must match <owner/name>" });
   const { owner, name } = parsed;
 
+  const { client } = await openRepo(resolvedRepo, { env });
   const byNumber = new Map<number, TreeIssue>();
   const edges: TreeEdge[] = [];
   const queuedNumbers = new Set([issue]);
@@ -190,9 +191,7 @@ export async function loadTreeOnline({ issue, repo, cwd = process.cwd(), ghComma
       continue;
     }
 
-    const issuePayload = await ghJson([
-      "api", `repos/${owner}/${name}/issues/${current.number}`,
-    ], { ghCommand, env, label: "gh api command" });
+    const { issue: issuePayload } = await viewIssue({ repo: `${owner}/${name}`, issue: current.number, fields: "number,title,body,state" }, { env, client }) as { issue: Record<string, any> };
 
     const number = issuePayload?.number;
     if (!Number.isInteger(number) || number <= 0) {
@@ -205,7 +204,8 @@ export async function loadTreeOnline({ issue, repo, cwd = process.cwd(), ghComma
         number,
         title: typeof issuePayload.title === "string" ? issuePayload.title : "",
         body: typeof issuePayload.body === "string" ? issuePayload.body : "",
-        state: typeof issuePayload.state === "string" ? issuePayload.state : "open",
+        // GraphQL answers OPEN and CLOSED; the offline tree input uses lower case.
+        state: typeof issuePayload.state === "string" ? issuePayload.state.toLowerCase() : "open",
         parentNumber: current.parentNumber,
         children: [],
       });
@@ -213,9 +213,7 @@ export async function loadTreeOnline({ issue, repo, cwd = process.cwd(), ghComma
       existing.parentNumber = current.parentNumber;
     }
 
-    const subIssuesPayload = await ghJson([
-      "api", `repos/${owner}/${name}/issues/${number}/sub_issues`,
-    ], { ghCommand, env, label: "gh api command" });
+    const subIssuesPayload = await readSubIssues({ repo: `${owner}/${name}`, issue: number }, { env, client });
 
     const currentIssue = byNumber.get(number)!;
     const children: number[] = [];

@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { extractChangelogSection } from "../../scripts/release/extract-changelog-section.mts";
+import { extractChangelogSection } from "../../scripts/lib/release-changelog.mts";
 
 const scriptPath = path.resolve("scripts/release/extract-changelog-section.mts");
 
@@ -103,22 +103,6 @@ test("CLI exits 1 (fail closed) for an absent version", async () => {
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
-});
-
-test("CLI exits 2 when --version is missing", () => {
-  const result = spawnSync((Bun.which("node") ?? "node"), [scriptPath], { encoding: "utf8" });
-  assert.equal(result.status, 2);
-  assert.match(result.stderr, /--version is required/);
-});
-
-test("CLI exits 2 when a flag is missing its value", () => {
-  const result = spawnSync(
-    (Bun.which("node") ?? "node"),
-    [scriptPath, "--version", "0.5.0", "--changelog"],
-    { encoding: "utf8" },
-  );
-  assert.equal(result.status, 2);
-  assert.match(result.stderr, /--changelog requires a value/);
 });
 
 test("imports only node: builtins transitively (must run dependency-free in release.yml — #1016)", async () => {

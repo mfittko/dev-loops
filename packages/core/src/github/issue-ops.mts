@@ -8,7 +8,7 @@ import { assertGithubWriteStubbedInTestMode } from "./test-mode-write-guard.mts"
 import { classifyOwnership, ownershipNeedsViewerLogin, OWNERSHIP_STATE } from "./ownership-helpers.mts";
 import { readIssueList } from "./issue-reads.mts";
 
-export { viewIssue, VIEW_ISSUE_DEFAULT_FIELDS, ISSUE_PARENT_QUERY, buildIssueParentGhArgs } from "./issue-reads.mts";
+export { open as openRepo, viewIssue, readSubIssues, VIEW_ISSUE_DEFAULT_FIELDS, ISSUE_PARENT_QUERY, buildIssueParentGhArgs } from "./issue-reads.mts";
 export { createIssue, editIssue, assertWritableBody, NO_OVERRIDE_BODY_REMEDY, updateIssueComment } from "./issue-writes.mts";
 
 /**
