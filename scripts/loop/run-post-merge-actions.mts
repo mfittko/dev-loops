@@ -22,7 +22,7 @@
  * verify output into a command string.
  */
 import { execFileSync, spawn } from "node:child_process";
-import { createGitHubClient, listPullRequestFiles } from "@dev-loops/core/github/rest-reads";
+import { createGitHubClient, listPullRequestFiles } from "@dev-loops/core/github/ci-reads";
 import { detectRepoSlug, parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";

@@ -6,7 +6,7 @@
  * reader and receipt stay in _work-order-protocol.mjs.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { viewPr } from "@dev-loops/core/github/pr-reads";
+import { readPrBranchFacts } from "@dev-loops/core/github/ci-reads";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
 import { readFile, rename } from "node:fs/promises";
@@ -116,9 +116,7 @@ async function readSource(kind: string, filePath: string, capture: Json, recover
   return { read: { kind, path: filePath, sha256: sha256(bytes), bytes: bytes.length, required: true, before: "edit" }, parsed };
 }
 
-async function defaultFetchPr({ repo, pr }: Json): Promise<Json> {
-  return (await viewPr({ repo, pr, fields: "headRefName,headRefOid,baseRefName,labels" })).pr;
-}
+const defaultFetchPr = ({ repo, pr }: Json): Promise<Json> => readPrBranchFacts({ repo, pr });
 
 // The posted verdict markers at `headSha`, keyed by gate: submitted reviews only (GATE-EXEC-POST-BEFORE-FIX); the head filter is summarizeGateReviewCommentMarkers's own.
 export async function defaultFetchVerdictMarkers({ repo, pr, headSha, runtime, readReviews }: Json) {

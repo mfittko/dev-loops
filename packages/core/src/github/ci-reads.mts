@@ -10,6 +10,8 @@ import {
 import { isRateLimitError } from "./gh.mts";
 import { open } from "./issue-reads.mts";
 
+export { createGitHubClient, listPullRequestFiles } from "./ci-issue-transport.mts";
+
 /** @typedef {import("./issue-reads.mts").Runtime} Runtime */
 
 // null when GitHub did not give a usable answer: an HTTP or network failure, or a page without the list. An error
@@ -100,6 +102,12 @@ export async function readPrHeadSha(pull: Target, runtime: ReadRuntime = {}): Pr
   const head = (await readPrField(pull, "headRefOid", runtime)).toLowerCase();
   if (!head) throw new Error(`The read of pull request #${pull.pr} returned no headRefOid`);
   return head;
+}
+
+/** The head, base and labels of a pull request under the field names of `gh pr view --json`. */
+export async function readPrBranchFacts({ repo, pr }: Target, runtime: ReadRuntime = {}): Promise<any> {
+  const { client, target } = await open(repo, runtime);
+  return getPullRequest(client, { ...target, pr: Number(pr), fields: ["headRefName", "headRefOid", "baseRefName", "labels"] });
 }
 
 /** The base branch name of a pull request, or "" when the answer has none. */
