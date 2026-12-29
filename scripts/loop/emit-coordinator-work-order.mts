@@ -191,7 +191,7 @@ registerWorkOrderRole("coordinator", {
 });
 
 /** `templateKeys` adds role-template sections for a caller in this process (the controller); the command line has no flag for it. */
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, cwd = process.cwd(), templateKeys = [] } = {}) {
+export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, cwd = process.cwd(), templateKeys = [] as string[] } = {}) {
   let values;
   const options = {
     input: { type: "string" }, repo: { type: "string" }, issue: { type: "string" }, pr: { type: "string" },

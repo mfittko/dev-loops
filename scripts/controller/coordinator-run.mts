@@ -7,11 +7,11 @@ import path from "node:path";
 import { Writable } from "node:stream";
 import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { buildHeadlessClaudeInvocation } from "@dev-loops/core/claude/headless-entry";
-import { claudeAgentType } from "../github/_work-order-protocol.mjs";
-import { TOOLCHAIN_ROOT, gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mjs";
-import { ROUTINE_NEXT_ACTIONS } from "../loop/_coordinator-handback.mjs";
-import { runCli as emitWorkOrder } from "../loop/emit-coordinator-work-order.mjs";
-import { runCli as checkHandback } from "../loop/validate-coordinator-handback.mjs";
+import { claudeAgentType } from "../github/_work-order-protocol.mts";
+import { TOOLCHAIN_ROOT, gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mts";
+import { ROUTINE_NEXT_ACTIONS } from "../loop/_coordinator-handback.mts";
+import { runCli as emitWorkOrder } from "../loop/emit-coordinator-work-order.mts";
+import { runCli as checkHandback } from "../loop/validate-coordinator-handback.mts";
 import type { Target } from "../loop/_pr-claim-rules.mts";
 import type { openClaimStore } from "./store.mts";
 
@@ -42,8 +42,9 @@ export type Options = {
 };
 
 /** Runs a v1 command of this process and returns the JSON line that it prints. */
-async function json(run: (out: Writable) => Promise<number>): Promise<any> {
+async function json(run: (out: any) => Promise<number>): Promise<any> {
   let text = "";
+  // The commands type their streams as the process streams and only write to them.
   const out = new Writable({ write: (chunk, _encoding, done) => { text += chunk; done(); } });
   await run(out);
   return JSON.parse(text.trim().split("\n")[0] || "{}");
@@ -150,7 +151,11 @@ export async function startCoordinatorRun(store: Store, target: Target, options:
     let packet: Packet;
     try {
       const file = packetPath(log, worktree);
-      if (!file) return fail("crashed", `The output ${log} names no hand-back packet.`);
+      if (!file) {
+        // Only a stderr line counts: a tool result in the JSON stream can quote the same words.
+        const untrusted = /^(?!\{).*this workspace has not been trusted/m.test(readFileSync(log, "utf8"));
+        return fail("crashed", `The output ${log} names no hand-back packet.${untrusted ? " Claude Code ignored the permissions.allow rules of the worktree, because the workspace has not been trusted." : ""}`);
+      }
       const check = await json((out) => checkHandback({ argv: ["--packet", file, "--execution", execution], stdout: out, stderr: out, cwd: worktree, env }));
       if (!check.ok) return fail("crashed", `The hand-back packet ${file} is refused: ${check.message ?? check.error}`);
       packet = JSON.parse(readFileSync(file, "utf8"));
@@ -164,7 +169,7 @@ export async function startCoordinatorRun(store: Store, target: Target, options:
     } catch (error) {
       return fail("crashed", `The hand-back of ${log} cannot be read or recorded: ${(error as Error).message}`);
     }
-    return { ok: true, runId, result: "handback", packet, routine: ROUTINE_NEXT_ACTIONS.includes(packet.nextAction) && !packet.openQuestions?.length };
+    return { ok: true, runId, result: "handback", packet, routine: (ROUTINE_NEXT_ACTIONS as readonly string[]).includes(packet.nextAction) && !packet.openQuestions?.length };
   };
   const done = exited.then(finish);
   const stop = (): Promise<Outcome> => {

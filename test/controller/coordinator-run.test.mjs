@@ -17,7 +17,7 @@ const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const prompt = process.argv[process.argv.indexOf("-p") + 1];
 const execution = prompt.match(/pull-work-order\\.mjs (c\\d+-[0-9a-f]{8})/)[1];
-const pull = (...args) => execFileSync("node", [${JSON.stringify(path.join(TOOLCHAIN, "scripts/github/pull-work-order.mjs"))}, ...args, execution], { encoding: "utf8" });
+const pull = (...args) => execFileSync("node", [${JSON.stringify(path.join(TOOLCHAIN, "scripts/github/pull-work-order.mts"))}, ...args, execution], { encoding: "utf8" });
 pull();
 const template = pull("--role", "coordinator");
 fs.writeFileSync("seen.json", JSON.stringify({ args: process.argv.slice(2), runId: process.env.DEVLOOPS_RUN_ID, interrupted: process.env.DEVLOOPS_INTERRUPTED_RUN_START ?? null, template }));
@@ -26,8 +26,9 @@ if (mode === "sleep") setInterval(() => {}, 1000);
 else {
   const packet = { pr: 7, head: "a".repeat(40), nextAction: process.env.FAKE_NEXT ?? "wait_for_ci", status: "blocked", workerRunning: mode === "worker" };
   fs.writeFileSync("packet.json", JSON.stringify(packet));
+  if (mode === "untrusted") console.error("Ignoring 8 permissions.allow entries from .claude/settings.json: this workspace has not been trusted.");
   const line = mode === "wrapped" ? "**handback-packet:** \`packet.json\`" : "handback-packet: packet.json";
-  console.log(JSON.stringify({ type: "result", is_error: mode === "error", result: mode === "silent" ? "done" : "done\\n" + line }));
+  console.log(JSON.stringify({ type: "result", is_error: mode === "error", result: mode === "silent" || mode === "untrusted" ? "done" : "done\\n" + line }));
 }
 `;
 
@@ -160,8 +161,10 @@ test("a run that waits also blocks its pull request after a drop of the claim", 
 
 test("a crashed issue run blocks a pull request in its worktree, and only the issue target resumes it", async () => {
   const { store, start } = checkout();
-  const run = await start(ISSUE, "silent");
-  assert.equal((await run.done).result, "crashed");
+  const run = await start(ISSUE, "untrusted");
+  const outcome = await run.done;
+  assert.equal(outcome.result, "crashed");
+  assert.match(outcome.message, /names no hand-back packet\. .*ignored the permissions\.allow rules/, "an untrusted workspace is named");
   const refused = await start(PR);
   assert.equal(refused.error, "unconfirmed_run");
   assert.match(refused.message, new RegExp(`Run ${run.runId} of issue o/r#5`));
