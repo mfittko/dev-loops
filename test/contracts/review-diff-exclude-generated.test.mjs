@@ -4,7 +4,8 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-import { GENERATED_MIRROR_GLOBS, loadDevLoopConfig } from "../../packages/core/src/config/config.mts";
+import { loadDevLoopConfig } from "../../packages/core/src/config/config.mts";
+import { GENERATED_MIRROR_GLOBS } from "../../packages/core/src/loop/gate-dispatch-policy.mts";
 import { matchesGlob } from "../../packages/core/src/analysis/diff-analyzer.mts";
 import { collectGeneratedAssets } from "../../scripts/claude/generate-claude-assets.mts";
 
