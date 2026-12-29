@@ -262,7 +262,7 @@ export function composeRunInspectionSnapshot({
   outerState?: string;
   outerAllowedTransitions?: string[];
   outerAction?: string;
-  outerReason?: string;
+  outerReason?: string | null;
   // Detector and checkpoint payloads are parsed JSON.
   copilotEvidence: any;
   reviewerEvidence: any;
