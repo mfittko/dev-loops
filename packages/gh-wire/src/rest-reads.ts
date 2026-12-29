@@ -25,7 +25,10 @@ export const getCommitComparison = (client: GitHubClient, { owner, repo, base, h
   get(client, "GET /repos/{owner}/{repo}/compare/{basehead}", { owner, repo, basehead: `${base}...${head}` });
 export const getRequestedReviewers = (client: GitHubClient, { owner, repo, pr }: RepoTarget & { pr: number }) =>
   get(client, "GET /repos/{owner}/{repo}/pulls/{pull_number}/requested_reviewers", { owner, repo, pull_number: pr });
-export const getIssueComment =(client: GitHubClient, { owner, repo, commentId }: RepoTarget & { commentId: number }) =>
+// GitHub allows 100 sub-issues for one parent, so one page holds them all.
+export const listSubIssues = (client: GitHubClient, { owner, repo, issue }: RepoTarget & { issue: number }) =>
+  get(client, "GET /repos/{owner}/{repo}/issues/{issue_number}/sub_issues", { owner, repo, issue_number: issue, per_page: 100 });
+export const getIssueComment = (client: GitHubClient, { owner, repo, commentId }: RepoTarget & { commentId: number }) =>
   get(client, "GET /repos/{owner}/{repo}/issues/comments/{comment_id}", { owner, repo, comment_id: commentId });
 export const getReviewComment = (client: GitHubClient, { owner, repo, commentId }: RepoTarget & { commentId: number }) =>
   get(client, "GET /repos/{owner}/{repo}/pulls/comments/{comment_id}", { owner, repo, comment_id: commentId });

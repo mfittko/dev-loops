@@ -2,7 +2,7 @@
 // The raw pull request, comment and review reads are in `./rest-reads.mts`.
 export {
   createGitHubClient, getIssue, getPullRequestCheckRollup, getPullRequestHeadSha,
-  listCommitCheckRuns, listCommitCheckSuites, listCommitStatuses, listCommitWorkflowRuns, listIssues,
+  listCommitCheckRuns, listCommitCheckSuites, listCommitStatuses, listCommitWorkflowRuns, listIssues, listSubIssues,
   getCommitComparison, getPullRequest, getRequestedReviewers, listTimelineEvents,
   downloadArtifactZip, getPullRequestChecks, listRepositoryArtifacts, listPullRequestFiles,
 } from "@dev-loops/gh-wire";

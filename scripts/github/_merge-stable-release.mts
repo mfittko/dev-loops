@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mts";
-import { extractChangelogSection } from "../release/extract-changelog-section.mts";
+import { extractChangelogSection } from "../lib/release-changelog.mts";
 
 const defaultMergeBase = ({ base, head, repoRoot }) =>
   execFileSync("git", ["merge-base", base, head], { cwd: repoRoot, env: gitEnvNoDirOverrides(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 30_000 }).trim();

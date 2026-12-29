@@ -126,6 +126,7 @@ export {
   listPullRequests,
   listRulesetsPage,
   listRunJobsPage,
+  listSubIssues,
   listTimelinePage,
   listWorkflowRuns,
   searchIssues,

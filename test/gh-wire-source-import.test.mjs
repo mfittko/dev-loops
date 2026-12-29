@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
 import { WRITE_RESULTS } from "@dev-loops/gh-wire";
-import { parseBunLock } from "../scripts/release/assert-core-dependency-version.mts";
+import { parseBunLock } from "../scripts/lib/release-bun-lock.mts";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const SOURCE = path.join(ROOT, "packages", "gh-wire", "src", "index.ts");

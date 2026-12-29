@@ -5,13 +5,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import {
-  assembleFragments,
   fragmentBodyClosesSection,
   fragmentFormatErrors,
   isChangelogFragmentPath,
-  readFragments,
   unreleasedFormatErrors,
-} from "../../scripts/release/assemble-changelog-fragments.mts";
+} from "../../scripts/lib/release-changelog.mts";
+import { assembleFragments, readFragments } from "../../scripts/release/assemble-changelog-fragments.mts";
 
 const CHANGELOG = `# Changelog
 
