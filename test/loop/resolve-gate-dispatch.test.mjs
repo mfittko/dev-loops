@@ -151,7 +151,8 @@ test("a version-only release diff resolves inline, and a manifest that also chan
 });
 
 test("resolveGateDispatchMode without versionOnlyManifests returns risk_path_touch for the version-only release files", async () => {
-  const { loadDevLoopConfig, resolveGateDispatchMode } = await import("@dev-loops/core/config");
+  const { loadDevLoopConfig } = await import("@dev-loops/core/config");
+  const { resolveGateDispatchMode } = await import("@dev-loops/core/loop/gate-dispatch-policy");
   const { tmp, fixture } = await makeFixture({ devloops: LIGHT_DEVLOOPS, headFiles: { "docs/note.md": "x\n" } });
   try {
     const { config } = await loadDevLoopConfig({ repoRoot: fixture });

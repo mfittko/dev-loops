@@ -7,7 +7,8 @@ import { after, before, describe, it } from "node:test";
 
 import { analyzeDiff, analyzeT0, classifyFile, compileClassifyRules, decodeGitDiffPathToken, diffHasSecuritySeam, isProsePath, matchesGlob } from "@dev-loops/core/analysis/diff-analyzer";
 import { resolveDynamicAngles } from "../../packages/core/src/analysis/change-classifier.mts";
-import { resolveGateAnglesDynamic, touchesRiskPath } from "../../packages/core/src/config/config.mts";
+import { resolveGateAnglesDynamic } from "../../packages/core/src/loop/gate-angle-selection.mts";
+import { touchesRiskPath } from "../../packages/core/src/loop/gate-dispatch-policy.mts";
 import { filterDiffForInline } from "../../packages/core/src/loop/review-dispatch-plan.mts";
 import { buildAdjacentBundle, classifyStripReason } from "../../scripts/github/build-adjacent-bundle.mts";
 import { captureDiffFromBase } from "../../scripts/lib/git-delta.mts";

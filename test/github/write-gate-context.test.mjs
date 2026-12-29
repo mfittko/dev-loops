@@ -9,7 +9,9 @@ import { beforeEach, test } from "bun:test";
 import { installGhBridge } from "../_github-fake.mjs";
 import { findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement";
 
-import { GATE_ANGLE_SCOPES, loadDevLoopConfig, loadDevLoopConfigStrict, resolveGateAngles, resolveGateAnglesDynamic, resolveReviewerRole } from "@dev-loops/core/config";
+import { GATE_ANGLE_SCOPES, loadDevLoopConfig, loadDevLoopConfigStrict, resolveReviewerRole } from "@dev-loops/core/config";
+import { resolveGateAnglesDynamic } from "@dev-loops/core/loop/gate-angle-selection";
+import { resolveGateAngles } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { composeReviewerPromptText, DIFF_PART_MAX_BYTES, DIFF_PART_MAX_LINES } from "@dev-loops/core/loop/review-dispatch-plan";
 import { isWithinDirectory } from "../../scripts/github/verify-fresh-review-context.mts";
 import { buildGrantQuestion, ASK_APPROVAL_KEY_RECOVERY } from "@dev-loops/core/github/ask-merge-approval";

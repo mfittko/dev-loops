@@ -522,7 +522,7 @@ describe("ledgerAngleNames", () => {
     const names = ledgerAngleNames(perAngle, catalog);
     assert.deepEqual(names, catalog, "the delta spelling occupies its base angle's catalog rank");
 
-    const { resolveFanoutGroups } = await import("../src/config/config.mts");
+    const { resolveFanoutGroups } = await import("../src/loop/gate-dispatch-policy.mts");
     const config = { version: 1, gates: { fanout: { groups: [{ name: "configured", angles: ["group-a", "group-b"] }] } } };
     assert.deepEqual(resolveFanoutGroups(config, "draft", names), [
       { name: "configured", angles: ["group-a", "group-b"] },
@@ -648,7 +648,7 @@ describe("fanoutReviewerPairingError (#1431 — one scoped reviewer per fresh an
     // into DIFFERENT auto-chunk bundles still fails closed, so removing the
     // emitter's singleton-split does not reopen the #2100/#2101 fail-open.
     test("(issue 2180 / ADR 0048) accepts a shared identity for a REAL resolveFanoutGroups auto-chunk bundle (positive)", async () => {
-      const { resolveFanoutGroups } = await import("../src/config/config.mts");
+      const { resolveFanoutGroups } = await import("../src/loop/gate-dispatch-policy.mts");
       // No configured groups; default maxAnglesPerGroup (5) auto-chunks
       // ["a", "b"] into ONE leftover bundle "group:a+b".
       const config = { version: 1 };
@@ -665,7 +665,7 @@ describe("fanoutReviewerPairingError (#1431 — one scoped reviewer per fresh an
     });
 
     test("(issue 2180 / ADR 0048) rejects a fabricated group label spanning angles resolveFanoutGroups auto-chunked into DIFFERENT leftover bundles (adversarial fail-closed)", async () => {
-      const { resolveFanoutGroups } = await import("../src/config/config.mts");
+      const { resolveFanoutGroups } = await import("../src/loop/gate-dispatch-policy.mts");
       // maxAnglesPerGroup: 1 forces every leftover angle into its OWN
       // single-angle bundle, so "a" and "b" resolve to DIFFERENT units.
       const config = { version: 1, gates: { fanout: { maxAnglesPerGroup: 1 } } };
@@ -716,7 +716,7 @@ describe("fanoutReviewerPairingError × the shipped preApproval grouping (light-
     const { mkdtemp, rm } = await import("node:fs/promises");
     const path = await import("node:path");
     const { loadDevLoopConfig } = await import("../src/config/config.mts");
-    const { resolveFanoutGroups } = await import("../src/config/config.mts");
+    const { resolveFanoutGroups } = await import("../src/loop/gate-dispatch-policy.mts");
     const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-gatefanin-preapproval-"));
     try {
       const { config } = await loadDevLoopConfig({ repoRoot: tmpDir });

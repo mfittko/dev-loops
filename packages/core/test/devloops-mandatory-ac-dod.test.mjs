@@ -6,8 +6,8 @@ import { describe, test } from "bun:test";
 import {
   loadDevLoopConfig,
   resolveGateConfig,
-  resolveGateAnglesDynamic,
 } from "../src/config/config.mts";
+import { resolveGateAnglesDynamic } from "../src/loop/gate-angle-selection.mts";
 
 // packages/core/test -> repo root is three levels up.
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
