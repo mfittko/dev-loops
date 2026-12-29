@@ -33,34 +33,12 @@ import { readFile } from "node:fs/promises";
 
 // Shared node:-builtins-only predicate: import-safe in release.yml (no `npm ci`).
 import { isDirectCliRun } from "../lib/direct-run.mts";
+import { runCommandCli, type CommandIo, type CommandShell, type OutputOptions, type Sink } from "../lib/jq-output.mts";
+import { parseBunLock, type BunLock } from "../lib/release-bun-lock.mts";
+import { extractFullVersion } from "../lib/release-versions.mts";
 
 const CORE_DEP = "@dev-loops/core";
 const CORE_WORKSPACE_KEY = "packages/core";
-
-/**
- * Extract the full version token (`major.minor.patch[-prerelease]`) from a
- * semver version or npm range. Anchored at the start of the spec: only leading
- * range operators (^, ~, >=, <, =) and whitespace plus a `v`/`V` shorthand may
- * precede the version, so a spec that merely CONTAINS a version substring
- * (e.g. `workspace:^1.0.0-rc.7`, `file:core-1.0.0-rc.7.tgz`) fails closed
- * instead of false-passing. Takes the first
- * version token in a compound range; build metadata (`+build`) is dropped
- * because it does not affect version precedence.
- * @param {string} spec
- * @returns {string} e.g. "1.0.0-rc.7"
- */
-export function extractFullVersion(spec) {
-  const match = String(spec).match(
-    /^[\s^~>=<]*[vV]?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?/,
-  );
-  if (!match) {
-    throw new Error(`cannot parse a full version from "${spec}"`);
-  }
-  const [, major, minor, patch, prerelease] = match;
-  return prerelease === undefined
-    ? `${major}.${minor}.${patch}`
-    : `${major}.${minor}.${patch}-${prerelease}`;
-}
 
 /**
  * Assert the `@dev-loops/core` dependency range is in lockstep (same full
@@ -69,7 +47,7 @@ export function extractFullVersion(spec) {
  * @param {{releaseVersion: string, coreRange: string}} input
  * @returns {{releaseVersion: string, coreRange: string, fullVersion: string}}
  */
-export function assertCoreDependencyInLockstep({ releaseVersion, coreRange } = {}) {
+export function assertCoreDependencyInLockstep({ releaseVersion, coreRange }: { releaseVersion?: string; coreRange?: string } = {}) {
   if (!releaseVersion) throw new Error("releaseVersion is required");
   if (!coreRange) {
     throw new Error(`root package must declare a "${CORE_DEP}" dependency`);
@@ -99,7 +77,7 @@ export function assertCoreDependencyInLockstep({ releaseVersion, coreRange } = {
  * @param {{releaseVersion: string, lockfile: object}} input
  * @returns {{releaseVersion: string, expectedVersion: string, checked: string[]}}
  */
-export function assertBunLockInLockstep({ releaseVersion, lockfile } = {}) {
+export function assertBunLockInLockstep({ releaseVersion, lockfile }: { releaseVersion?: string; lockfile?: BunLock } = {}) {
   if (!releaseVersion) throw new Error("releaseVersion is required");
   if (!lockfile || typeof lockfile !== "object") {
     throw new Error("a parsed bun.lock object is required");
@@ -111,7 +89,7 @@ export function assertBunLockInLockstep({ releaseVersion, lockfile } = {}) {
     ["workspace entry version", workspace?.version],
     [`${CORE_DEP} dependency spec`, root.dependencies?.[CORE_DEP]],
   ];
-  const failures = [];
+  const failures: string[] = [];
   for (const [label, value] of checks) {
     let actualFull;
     try {
@@ -141,24 +119,6 @@ export function assertBunLockInLockstep({ releaseVersion, lockfile } = {}) {
   };
 }
 
-/** Parse Bun's text lockfile (JSONC with trailing commas) without dependencies. */
-export function parseBunLock(raw) {
-  return JSON.parse(String(raw).replace(/"(?:\\.|[^"\\])*"|,\s*([}\]])/gu, (match, close) => close ?? match));
-}
-
-/** Names of the root workspace's dependencies, devDependencies and optionalDependencies in a parsed bun.lock. */
-export function rootWorkspaceDependencyNames(lock) {
-  const root = lock?.workspaces?.[""] ?? {};
-  return new Set([root.dependencies, root.devDependencies, root.optionalDependencies].flatMap((d) => Object.keys(d ?? {})));
-}
-
-/** Whether a lockfile package entry is installable on this host, given its optional `os`/`cpu` gates. */
-export function isInstallableOnHost(pkg) {
-  if (pkg.os && !pkg.os.includes(process.platform)) return false;
-  if (pkg.cpu && !pkg.cpu.includes(process.arch)) return false;
-  return true;
-}
-
 /**
  * Escape untrusted interpolated values for GitHub-Actions log output the way
  * the toolkit does: percent-encode `%`, then escape carriage returns and
@@ -168,23 +128,29 @@ export function isInstallableOnHost(pkg) {
  * @param {string} text
  * @returns {string}
  */
-function ciSafe(text) {
-  return String(text)
+function ciSafe(text: string) {
+  return text
     .replace(/%/g, "%25")
     .replace(/\r/g, "%0D")
     .replace(/\n/g, "%0A");
 }
 
-function usageError(message) {
-  const err = new Error(message);
-  err.usage = true;
-  return err;
+const errorLine = (error: unknown) => `::error::${ciSafe((error as Error).message)}`;
+
+/** An unreadable input or a wrong argument: exit 2, apart from a mismatch (exit 1). */
+const usageError = (message: string) => Object.assign(new Error(message), { usage: true });
+
+interface Args extends OutputOptions {
+  releaseVersion?: string;
+  manifest: string;
+  lockfile: string;
 }
 
-function parseArgs(argv) {
-  const out = { manifest: "package.json", lockfile: "bun.lock", releaseVersion: null };
+// A hand parser: the release workflows run this file before any install.
+function parseArgs(argv: string[]): Args {
+  const out: Args = { manifest: "package.json", lockfile: "bun.lock" };
   for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
+    const arg = argv[i]!;
     if (arg === "--release-version" || arg === "--manifest" || arg === "--lockfile") {
       const value = argv[++i];
       // Fail closed like extract-changelog-section.mjs: a flag missing its value
@@ -194,28 +160,27 @@ function parseArgs(argv) {
       else if (arg === "--manifest") out.manifest = value;
       else out.lockfile = value;
     } else {
-      throw usageError(`unknown argument: ${arg}`);
+      throw usageError(`Unknown argument: ${arg}`);
     }
   }
   return out;
 }
 
-async function main(argv) {
-  const { manifest, lockfile: lockfilePath, releaseVersion } = parseArgs(argv);
+async function checkLockstep({ manifest, lockfile: lockfilePath, releaseVersion }: Args, out: Sink) {
   // An unreadable or invalid manifest is a usage/parse error (exit 2), not a
   // lockstep mismatch (exit 1) — matches the header contract and extract-changelog-section.mjs.
-  let pkg;
+  let pkg: { version?: string; dependencies?: Record<string, string> };
   try {
     pkg = JSON.parse(await readFile(manifest, "utf8"));
   } catch (err) {
-    throw usageError(`cannot read or parse manifest "${manifest}": ${err.message}`);
+    throw usageError(`cannot read or parse manifest "${manifest}": ${(err as Error).message}`);
   }
   const version = releaseVersion ?? pkg.version;
   const coreResult = assertCoreDependencyInLockstep({
     releaseVersion: version,
     coreRange: pkg.dependencies?.[CORE_DEP],
   });
-  process.stdout.write(
+  out.write(
     ciSafe(
       `${CORE_DEP} ${coreResult.coreRange} is in lockstep with release ${coreResult.releaseVersion} (version ${coreResult.fullVersion}).`,
     ) + "\n",
@@ -224,24 +189,45 @@ async function main(argv) {
   // The lockfile version fields are also part of the release contract.
   // Same exit discipline as the manifest: unreadable/invalid = exit 2,
   // out-of-lockstep = exit 1.
-  let lockfile;
+  let lockfile: BunLock;
   try {
     const rawLockfile = await readFile(lockfilePath, "utf8");
     lockfile = parseBunLock(rawLockfile);
   } catch (err) {
-    throw usageError(`cannot read or parse lockfile "${lockfilePath}": ${err.message}`);
+    throw usageError(`cannot read or parse lockfile "${lockfilePath}": ${(err as Error).message}`);
   }
   const lockResult = assertBunLockInLockstep({ releaseVersion: version, lockfile });
-  process.stdout.write(
+  out.write(
     ciSafe(
       `bun.lock version fields are in lockstep with release ${lockResult.releaseVersion} (version ${lockResult.expectedVersion}).`,
     ) + "\n",
   );
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  main(process.argv.slice(2)).catch((err) => {
-    process.stderr.write(`::error::${ciSafe(err.message)}\n`);
-    process.exit(err.usage ? 2 : 1);
-  });
+const SHELL: CommandShell<Args, { code: number; text: string }> = {
+  // No --help: the command has none and refuses it.
+  usage: "",
+  parse: parseArgs,
+  argumentExit: 2,
+  formatArgumentError: errorLine,
+  // A failed second check keeps the line of the first one, so the error goes to stderr here.
+  operate: async (options) => {
+    let text = "";
+    let code = 0;
+    try {
+      await checkLockstep(options, { write: (chunk) => { text += chunk; } });
+    } catch (error) {
+      process.stderr.write(`${errorLine(error)}\n`);
+      code = (error as { usage?: boolean }).usage ? 2 : 1;
+    }
+    return { code, text };
+  },
+  render: ({ text }) => text,
+  exitCode: ({ code }) => code,
+};
+
+export async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

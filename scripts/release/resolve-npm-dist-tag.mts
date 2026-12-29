@@ -21,40 +21,16 @@
 // invocation still detects direct-run (a brittle string compare could miss and
 // skip main(), yielding an empty `npm publish --tag ""`).
 import { isDirectCliRun } from "../lib/direct-run.mts";
+import { runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import { resolveNpmDistTag } from "../lib/release-versions.mts";
 
-// A release-safety helper must fail closed: a non-SemVer input (e.g. "foo", a
-// truncated tag, or one with a leading-zero component like "01.2.3") must NOT
-// slip through as a stable release and publish under the default `latest`
-// dist-tag. This is the canonical SemVer 2.0.0 regex (semver.org) — it forbids
-// leading zeros in numeric identifiers and validates prerelease/build fields.
-const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/;
-
-export function resolveNpmDistTag(version) {
-  if (typeof version !== "string" || version.trim().length === 0) {
-    throw new Error("version must be a non-empty string");
-  }
-  const v = version.trim();
-  if (!SEMVER_RE.test(v)) {
-    throw new Error(`not a valid SemVer version: ${version}`);
-  }
-  // SemVer: the prerelease component is everything after the first `-` and
-  // before any `+build` metadata.
-  const withoutBuild = v.split("+", 1)[0];
-  const dashIndex = withoutBuild.indexOf("-");
-  if (dashIndex === -1) return "latest"; // stable release
-  const prerelease = withoutBuild.slice(dashIndex + 1);
-  const firstIdentifier = prerelease.split(".")[0] ?? "";
-  const alpha = (firstIdentifier.match(/^[a-zA-Z]+/) ?? [])[0];
-  const tag = alpha ? alpha.toLowerCase() : "next";
-  // A prerelease NEVER publishes under `latest`. A purely-numeric prerelease
-  // (`1.0.0-1`) has no alpha token, and the pathological `1.0.0-latest` would
-  // otherwise resolve to `latest` — both fall back to `next` so the invariant
-  // holds for every input, not just bump-script-generated `rc.N` tags.
-  return tag === "latest" ? "next" : tag;
+interface Args extends OutputOptions {
+  version: string;
 }
 
-function parseArgs(argv) {
-  let version = null;
+// A hand parser: the release workflows run this file before any install.
+function parseArgs(argv: string[]): Args {
+  let version: string | undefined;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--version") {
       version = argv[i + 1];
@@ -66,30 +42,26 @@ function parseArgs(argv) {
       throw new Error(`Unknown argument: ${argv[i]}`);
     }
   }
+  if (version === undefined) throw new Error("Missing required --version <v>");
   return { version };
 }
 
-function main() {
-  let parsed;
-  try {
-    parsed = parseArgs(process.argv.slice(2));
-  } catch (error) {
-    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-    process.exit(2);
-  }
-  const { version } = parsed;
-  if (version == null) {
-    process.stderr.write("Missing required --version <v>\n");
-    process.exit(2);
-  }
-  try {
-    process.stdout.write(`${resolveNpmDistTag(version)}\n`);
-  } catch (error) {
-    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-    process.exit(2);
-  }
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+const SHELL: CommandShell<Args, string> = {
+  // No --help: the command has none and refuses it.
+  usage: "",
+  parse: parseArgs,
+  argumentExit: 2,
+  formatArgumentError: message,
+  operate: ({ version }) => resolveNpmDistTag(version),
+  formatError: message,
+  errorExit: () => 2,
+  render: (tag) => `${tag}\n`,
+};
+
+export async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  main();
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

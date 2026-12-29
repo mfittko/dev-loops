@@ -28,7 +28,7 @@ import { buildValidationResultsPath } from "../github/_gate-artifact-paths.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 import { viewPr } from "../github/view-pr.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
-import { isInstallableOnHost, parseBunLock, rootWorkspaceDependencyNames } from "../release/assert-core-dependency-version.mts";
+import { isInstallableOnHost, parseBunLock, rootWorkspaceDependencyNames } from "../lib/release-bun-lock.mts";
 import { classifyValidationCommand } from "@dev-loops/core/loop/validation-classify";
 import { verificationCommandSegments } from "@dev-loops/core/loop/bash-command-classify";
 import { cliError } from "@dev-loops/core/loop/cli-command";
