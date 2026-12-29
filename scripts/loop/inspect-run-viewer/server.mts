@@ -50,12 +50,11 @@ export interface ViewerServerOptions {
   host?: string;
   port?: number;
   steeringStateFile?: string;
-  reviewerLogin?: string;
   copilotInputPath?: string;
   reviewerInputPath?: string;
 }
 
-type AdapterOptions = Pick<ViewerServerOptions, "steeringStateFile" | "reviewerLogin" | "copilotInputPath" | "reviewerInputPath">
+type AdapterOptions = Pick<ViewerServerOptions, "steeringStateFile" | "copilotInputPath" | "reviewerInputPath">
   & { refresh?: boolean; includeLoopIterations?: boolean };
 
 // The adapter methods the server calls. A replaced adapter may leave out the optional ones.
@@ -84,9 +83,6 @@ function makeAdapterOptions(options: ViewerServerOptions) {
   const adapterOptions: AdapterOptions = {};
   if (options.steeringStateFile !== undefined) {
     adapterOptions.steeringStateFile = options.steeringStateFile;
-  }
-  if (options.reviewerLogin !== undefined) {
-    adapterOptions.reviewerLogin = options.reviewerLogin;
   }
   if (options.copilotInputPath !== undefined) {
     adapterOptions.copilotInputPath = options.copilotInputPath;

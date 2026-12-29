@@ -322,6 +322,11 @@ export function summarizeCurrentPrStatus(snapshot: ViewerSnapshot | null | undef
 
   const { copilotState, reviewerState, outerState, outerAction, statusClass, converged, outer, copilot, reviewer } = readStates(snapshot);
 
+  // The router maps these inner stop states to stop_needs_human, so their rows say more than the outer text.
+  if (outerState === OUTER_STATE.STOP_NEEDS_HUMAN) {
+    if (copilot && (copilotState === "review_request_unavailable" || copilotState === "blocked_needs_user_decision")) return statusText(copilot);
+    if (reviewer && reviewerState === "blocked_needs_user_decision") return statusText(reviewer);
+  }
   if (outer && LEADING_OUTER_STATES.has(outerState)) return statusText(outer);
   if (copilot && (copilotState === "round_cap_clean_fallback" || copilotState === "round_cap_reached")) return statusText(copilot);
   if (statusClass === "done" || outerAction === "done" || copilotState === "done") return { ...PR_COMPLETE };
@@ -351,6 +356,8 @@ export function summarizeCurrentPrStatus(snapshot: ViewerSnapshot | null | undef
   }
   if (copilot && copilotState === "waiting_for_ci") return statusText(copilot);
 
+  // A missing PR has no outer state.
+  if (outerState === "unknown" && copilot && copilotState === "no_pr") return statusText(copilot);
   if (outerState === "unknown" && snapshot.needsAttention) {
     return {
       label: "Needs attention",

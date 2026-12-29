@@ -10,12 +10,12 @@ import {
   readInput,
 } from "../_core-helpers.mts";
 import { parseArgs } from "node:util";
-import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
-import { readReviewThreads, REVIEW_THREADS_QUERY } from "@dev-loops/core/github/pr-reads";
+import { parsePrNumber, requireTokenValue } from "../_cli-primitives.mts";
+import { REVIEW_THREADS_QUERY } from "@dev-loops/core/github/pr-reads";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
-import { MAX_REVIEW_THREAD_PAGES } from "./_review-threads-read.mts";
-export { REVIEW_THREADS_QUERY };
+import { fetchGithubReviewThreadsPayload } from "./_review-threads-read.mts";
+export { fetchGithubReviewThreadsPayload, REVIEW_THREADS_QUERY };
 const HELP = `Usage: capture-review-threads.mjs [--input <path> | --repo <owner/name> --pr <number>] [--unresolved --bodies] [--output <path>]
 Capture review threads from a GitHub PR or from a local JSON snapshot.
 Modes:
@@ -131,25 +131,6 @@ export function parseCaptureCliArgs(argv) {
     throw new Error("Choose exactly one input source: --input <path>, stdin, or live --repo/--pr");
   }
   return options;
-}
-// A session without the `gh` program reads with GH_TOKEN or GITHUB_TOKEN. A failed,
-// cut or refused read is an error.
-//
-// Paginates past 100 threads (resolved threads consume the same page budget, so
-// the working-set view must walk every page to honor "exactly the unresolved
-// threads"). Returns the merged raw thread-node array, which the parsers accept
-// directly.
-export async function fetchGithubReviewThreadsPayload(
-  target,
-  { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {},
-) {
-  return readReviewThreads(target, {
-    query: REVIEW_THREADS_QUERY,
-    maxPages: MAX_REVIEW_THREAD_PAGES,
-    env,
-    ghCommand,
-    runChild,
-  });
 }
 function createSuccessPayload(source, result, outputPath) {
   return {

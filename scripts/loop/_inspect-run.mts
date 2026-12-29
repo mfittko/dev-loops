@@ -27,7 +27,6 @@ export interface InspectRunOptions {
   steeringStateFile?: string;
   copilotInputPath?: string;
   reviewerInputPath?: string;
-  reviewerLogin?: string;
   includeLoopIterations?: boolean;
 }
 

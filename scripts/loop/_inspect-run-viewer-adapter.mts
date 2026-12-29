@@ -288,7 +288,6 @@ function snapshotCacheKey(target: ViewerTarget, options: SnapshotOptions) {
     options.steeringStateFile ?? null,
     options.copilotInputPath ?? null,
     options.reviewerInputPath ?? null,
-    options.reviewerLogin ?? null,
     options.ghCommand ?? null,
     options.includeLoopIterations !== false,
   ]);
