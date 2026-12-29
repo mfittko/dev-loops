@@ -405,7 +405,6 @@ const LISTED = {
       "scripts/loop/_loop-evidence.mts -> scripts/loop/detect-reviewer-loop-state.mts",
       "scripts/loop/_pre-pr-stale-surface.mts -> scripts/loop/detect-issue-refinement-artifact.mts",
     ],
-    "runner-ui": ["scripts/loop/usability-driver.mts -> scripts/loop/ui-review-drive.mts"],
     "none named": [
       "scripts/loop/_retrospective-checkpoint.mts -> scripts/loop/checkpoint-contract.mts",
     ],
