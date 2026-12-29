@@ -35,7 +35,7 @@ export async function resolveDraftRoundCap(options: RoundQuery, { repoRoot, incl
     const { count, fromHead: from } = await completedRoundState(options, { repoRoot, includeLiveCurrentHead });
     round = count;
     const head = String(options.headSha).trim().toLowerCase();
-    const unresolved = (why: string) =>new Error(`round_cap_base_unresolved: no gate-context artifact under --context-tmp-root, the ledger tmp root or the checkout tmp records the PR base, so a base-merge-forced round cannot be told from a real one${why}; pass --context-tmp-root (the tmp root that holds this head's gate-context artifact) (GATE-EXEC-ROUND-CAP).`);
+    const unresolved = (why: string) => new Error(`round_cap_base_unresolved: no gate-context artifact under --context-tmp-root, the ledger tmp root or the checkout tmp records the PR base, so a base-merge-forced round cannot be told from a real one${why}; pass --context-tmp-root (the tmp root that holds this head's gate-context artifact) (GATE-EXEC-ROUND-CAP).`);
     if (from && from !== head) {
       // Only exit 0 with empty stdout rules a merge out; a nonzero exit, a spawn error or a timeout (an unknown head, a shallow clone) is unresolved.
       // git-delta declares no `repoRoot` option type, so the call states the shape it uses.
@@ -52,7 +52,7 @@ export async function resolveDraftRoundCap(options: RoundQuery, { repoRoot, incl
   return { pastCap, round, cap, lowFixCapped: false };
 }
 
-export const CAP_STOP_RECOVERY ="stop: report_blocked with blockedOn operator_decision; the operator raises gates.<draft|preApproval>.maxReviewRounds (0 disables the ceiling) or retires the PR route (GATE-EXEC-CAP-BRAKES)";
+export const CAP_STOP_RECOVERY = "stop: report_blocked with blockedOn operator_decision; the operator raises gates.<draft|preApproval>.maxReviewRounds (0 disables the ceiling) or retires the PR route (GATE-EXEC-CAP-BRAKES)";
 
 /** The one closure-round fromHead derivation: the head of the latest closed ledger; throws when it is not a non-blank string. */
 export function closureFromHeadOf(closed: readonly { headSha?: unknown }[]) {
@@ -95,7 +95,7 @@ export async function operatorDecidedLatestRound(options: FocusFileOption, { rep
  * GATE-EXEC-CAP-BRAKES: the one operator-clear predicate of the cap stops. Whether the direct operator focus file covers every act fingerprint of the latest of the closed `logs`.
  * The decision names the round's own act items by fingerprint; nothing else is read, so a rerun at the same head gives the same answer.
  */
-export const operatorClearsCapStop = (options: FocusFileOption, { repoRoot, logs }: { repoRoot: string; logs: RoundLog[] }) =>operatorDecidedLatestRound(options, { repoRoot, last: actFingerprintSet(logs.at(-1)!) });
+export const operatorClearsCapStop = (options: FocusFileOption, { repoRoot, logs }: { repoRoot: string; logs: RoundLog[] }) => operatorDecidedLatestRound(options, { repoRoot, last: actFingerprintSet(logs.at(-1)!) });
 
 /**
  * The grant facts of `round` (a countCapRounds value) of the gate and head in `options`, and whether the operator granted that round.
