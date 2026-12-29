@@ -91,7 +91,9 @@ function parse(root, file) {
       const named = clause?.namedBindings && ts.isNamedImports(clause.namedBindings) ? clause.namedBindings.elements : null;
       // Under verbatimModuleSyntax an inline `type` keeps the load.
       add(statement, statement.moduleSpecifier.text, Boolean(clause?.isTypeOnly));
-      for (const element of named ?? []) imported.set(element.name.text, statement.moduleSpecifier.text);
+      const bindings = clause?.namedBindings;
+      const locals = [clause?.name, ...(named ?? []).map((element) => element.name), bindings && ts.isNamespaceImport(bindings) ? bindings.name : null];
+      for (const name of locals.filter(Boolean)) imported.set(name.text, statement.moduleSpecifier.text);
     } else if (ts.isExportDeclaration(statement)) {
       const spec = literal(statement.moduleSpecifier);
       if (spec) {
@@ -138,11 +140,15 @@ function parse(root, file) {
     }
     if (ts.isCallExpression(node) && node.arguments[0]) {
       const [first] = node.arguments;
+      const starter = /(?:exec|spawn|run)\w*$/iu.test(node.expression.getText());
+      // An exec, spawn or run call may name the command in the `command` property of an object argument.
+      const object = starter && ts.isObjectLiteralExpression(first);
+      const value = object ? first.properties.find((p) => p.name?.getText() === "command")?.initializer : first;
       // An argv start names "git". A shell start begins the command string of an exec, spawn or run call with it.
-      const command = ts.isTemplateExpression(first) ? first.head.text : literal(first);
-      const shell = /^git\s/u.test(command ?? "") && /(?:exec|spawn|run)\w*$/iu.test(node.expression.getText());
-      // The options of a shell start follow the command string; those of an argv start follow the argv list.
-      if (command === "git" || shell || first.getText() === "gitCommand") info.gitStarts.push({ node, optionsFrom: shell ? 1 : 2 });
+      const command = value && ts.isTemplateExpression(value) ? value.head.text : literal(value);
+      const shell = /^git\s/u.test(command ?? "") && starter;
+      // The options are the object itself, or follow the command string of a shell start or the argv list of an argv start.
+      if (command === "git" || shell || first.getText() === "gitCommand") info.gitStarts.push({ node, optionsFrom: object ? 0 : shell ? 1 : 2 });
     }
     ts.forEachChild(node, visit);
   };
@@ -150,10 +156,13 @@ function parse(root, file) {
 
   // A git start may get the shared environment through a constant, a default or a wrapper of the same file.
   // shortcut: an environment that arrives as a parameter without a default counts as a breach.
+  // A command string that reaches the start through a variable or a later argument is not seen.
   const expand = (node, seen) => {
     let text = node.getText();
     const walk = (child) => {
-      const value = ts.isIdentifier(child) && lookup(child);
+      // The name in `process.env` or `{ env: x }` is no use of a variable.
+      const isName = (ts.isPropertyAccessExpression(child.parent) || ts.isPropertyAssignment(child.parent)) && child.parent.name === child;
+      const value = !isName && ts.isIdentifier(child) && lookup(child);
       if (value && !seen.has(value)) {
         seen.add(value);
         text += expand(value, seen);
@@ -195,13 +204,13 @@ const forbidden = (graph, isBreach) => imports(graph).filter(isBreach).map(({ fi
 
 // The shipped set: the folders of the "files" list. A file entry of that list ships one file and is not scanned.
 const SHIPPED = PKG.files.filter((entry) => !entry.startsWith("!")).map((entry) => entry.replace(/\/$/u, ""));
-const UNSHIPPED = PKG.files.filter((entry) => entry.startsWith("!")).map((entry) => entry.slice(1));
+const UNSHIPPED = PKG.files.filter((entry) => entry.startsWith("!")).map((entry) => entry.slice(1).replace(/\/$/u, ""));
 const shipped = (file) => under(file, ...SHIPPED) && !under(file, ...UNSHIPPED);
 const shippedSource = (file) => under(file, ...SHIPPED_FOLDERS);
 const OPTIONAL_PEERS = Object.entries(PKG.peerDependenciesMeta ?? {}).filter(([, meta]) => meta.optional).map(([name]) => name);
 const DECLARED = new Set(Object.keys({ ...PKG.dependencies, ...PKG.peerDependencies }));
 // A bare specifier that starts with a folder of this repository is a forgotten "./".
-const TOP_DIRS = ["cli", "lib", "scripts", "extension", "skills", "agents", "packages", "test", "docs"];
+const TOP_DIRS = ["cli", "lib", "scripts", "extension", "skills", "agents", "packages", "test", "docs", "changes", "commands", "docker", "schemas"];
 
 // The last two forms are a script with no guard: it calls main() or reads the argv at the top level.
 const CLI_ENTRY = /isDirect(?:Cli)?Run\(import\.meta|import\.meta\.main|isEntryScript\(|^(?:await |void )?main\(|^(?:export )?(?:const|let|var) .*process\.argv/mu;
@@ -362,14 +371,18 @@ const LISTED = {
       "scripts/github/_review-thread-mutations.mts -> scripts/github/capture-review-threads.mts",
       "scripts/loop/_copilot-convergence-carry.mts -> scripts/github/capture-review-threads.mts",
     ],
-    "runner-checks": [
+    "runner-spec": [
       "scripts/github/_role-template.mts -> scripts/loop/spec-lint.mts",
+      "scripts/loop/implementation-brief.mts -> scripts/loop/spec-lint.mts",
+    ],
+    "runner-detect": [
       "scripts/loop/_loop-evidence.mts -> scripts/loop/detect-copilot-loop-state.mts",
       "scripts/loop/_loop-evidence.mts -> scripts/loop/detect-reviewer-loop-state.mts",
       "scripts/loop/_pre-pr-stale-surface.mts -> scripts/loop/detect-issue-refinement-artifact.mts",
+    ],
+    "runner-checks": [
       "scripts/loop/early-surface-checks.mts -> scripts/loop/check-adr-tripwire.mts",
       "scripts/loop/implementation-brief.mts -> scripts/loop/check-adr-tripwire.mts",
-      "scripts/loop/implementation-brief.mts -> scripts/loop/spec-lint.mts",
       "scripts/loop/standing-authorization.mts -> scripts/loop/check-adr-tripwire.mts",
     ],
     "runner-ui": ["scripts/loop/usability-driver.mts -> scripts/loop/ui-review-drive.mts"],
@@ -415,11 +428,11 @@ const LISTED = {
   },
   "git-env": {
     merge: [["scripts/github/merge-pr.mjs", 3]],
-    "runner-checks": ["scripts/loop/check-adr-tripwire.mts"],
+    "runner-spec": ["scripts/loop/check-adr-tripwire.mts"],
     "none named": [
       ["cli/index.mjs", 3],
       ["extension/checks.ts", 2],
-      ["extension/post-merge-update.ts", 2],
+      ["extension/post-merge-update.ts", 5],
       ["packages/core/src/loop/worktree-guard.mjs", 3],
       "scripts/controller/probes/u3-main-thread.mts",
       ["scripts/controller/probes/u6-claim-block.mts", 6],
@@ -626,7 +639,15 @@ test("each form of a breach is read from the graph", () =>
       'import "./b.mts";',
       'import "zod";',
       'const lazy = () => import("scripts/projects/move-queue-item.mts");',
+      'const data = () => import("schemas/x.json");',
     ].join("\n"),
+    "scripts/loop/entry.mts": 'import "./inspect-run-viewer/vendor/mermaid.min.js";',
+    "scripts/z.mts": [
+      'import * as gh from "./gh.mts";',
+      'import dh from "./dh.mts";',
+      "export { gh, dh };",
+    ].join("\n"),
+    "scripts/scope-name.mts": 'function f() { const env = gitEnvNoDirOverrides(); use(env); execFileSync("git", ["status"], { env: process.env }); }',
     "extension/pi-extension-adapter.ts": 'export type { ExtensionAPI } from "@earendil-works/pi-coding-agent";',
     // A name resolves in its own scope, in both orders.
     "scripts/scope-ok.mts": [
@@ -645,8 +666,12 @@ test("each form of a breach is read from the graph", () =>
       'exec("git rev-parse HEAD", { env: gitEnvNoDirOverrides() });',
       'execSync("git status", { env: gitEnvNoDirOverrides() });',
       'execFileSync("git", ["log"], { env: gitEnvNoDirOverrides() });',
+      'runCommand({ command: "git worktree list", cwd, env: gitEnvNoDirOverrides() });',
     ].join("\n"),
-    "scripts/shell-bad.mts": 'exec("git rev-parse HEAD", { timeout: 5000 });',
+    "scripts/shell-bad.mts": [
+      'exec("git rev-parse HEAD", { timeout: 5000 });',
+      'runCommand({ command: "git worktree list", cwd });',
+    ].join("\n"),
     "scripts/x.mts": [
       'import { a } from "./y.mts";',
       "export { a };",
@@ -684,9 +709,10 @@ test("each form of a breach is read from the graph", () =>
       "scripts/lib/head-sha.mts holds listed",
       "scripts/lib/head-sha.mts holds generic",
     ]);
-    assert.deepEqual(keys("package-root"), ["packages/core/src/a.mts -> scripts/projects/move-queue-item.mts"]);
-    assert.deepEqual(keys("re-export"), ["scripts/x.mts -> ./y.mts", "scripts/x.mts -> ./y.mts"]);
-    assert.deepEqual(keys("git-env").sort(), ["scripts/scope-default.mts", "scripts/scope-param.mts", "scripts/shell-bad.mts", "scripts/x.mts", "scripts/x.mts", "scripts/x.mts"]);
+    assert.deepEqual(keys("package-root"), ["packages/core/src/a.mts -> scripts/projects/move-queue-item.mts", "packages/core/src/a.mts -> schemas/x.json"]);
+    assert.deepEqual(keys("shipped"), ["scripts/loop/entry.mts -> scripts/loop/inspect-run-viewer/vendor/mermaid.min.js"]);
+    assert.deepEqual(keys("re-export").sort(), ["scripts/x.mts -> ./y.mts", "scripts/x.mts -> ./y.mts", "scripts/z.mts -> ./dh.mts", "scripts/z.mts -> ./gh.mts"]);
+    assert.deepEqual(keys("git-env").sort(), ["scripts/scope-default.mts", "scripts/scope-name.mts", "scripts/scope-param.mts", "scripts/shell-bad.mts", "scripts/shell-bad.mts", "scripts/x.mts", "scripts/x.mts", "scripts/x.mts"]);
     assert.deepEqual(keys("library-command"), ["one", "two", "three", "four"].map((name) => `scripts/_lib.mts -> scripts/${name}.mts`));
   }));
 
