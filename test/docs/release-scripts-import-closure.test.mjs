@@ -41,8 +41,7 @@ RELEASE_ENTRIES.push(path.join(REPO_ROOT, "scripts", "github", "report-head-decl
 
 // Static `import ... from`, side-effect `import "x"`, and `export ... from`
 // specifiers — the imports that execute at module load. The match is anchored
-// to a line-leading import/export STATEMENT (the shape the core-runtime-boundary
-// contract uses) so a `from "..."` inside a string literal or help text is not
+// to a line-leading import/export STATEMENT so a `from "..."` inside a string literal or help text is not
 // mistaken for an import, and dynamic `import(...)` (lazy/guarded, no load-time
 // crash) is excluded by requiring whitespace after `import`. The binding-list
 // char class spans newlines so multi-line import blocks still resolve.

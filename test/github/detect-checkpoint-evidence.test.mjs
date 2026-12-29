@@ -40,11 +40,11 @@ import {
   buildFanoutEnforcement,
   detectCheckpointEvidence,
   deriveEvidenceState,
-  isSizeOutcomeT1Clean,
   coerceUnresolvedThreadCount,
   EVIDENCE_STATE,
   readHeadDevloopsSource,
 } from "../../scripts/github/detect-checkpoint-evidence.mts";
+import { isSizeOutcomeT1Clean } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { evaluatePrGateCoordination } from "@dev-loops/core/loop/pr-gate-coordination";
 import { STATE, DISPOSITION } from "@dev-loops/core/loop/copilot-loop-state";
 import { claimRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mts";
