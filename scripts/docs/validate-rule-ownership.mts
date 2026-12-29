@@ -39,8 +39,31 @@ import {
   normalizeRuleEntry,
   stripFences,
 } from "../lib/rule-text.mts";
-import { runCommandCli } from "../lib/jq-output.mts";
-import { collectReport, REPORT_SHELL } from "../lib/report-shell.mts";
+import { runCommandCli, type CommandIo, type CommandShell, type OutputOptions, type Sink } from "../lib/jq-output.mts";
+import { collectReport, REPORT_SHELL, type Report } from "../lib/report-shell.mts";
+import type { RuleDefinition } from "../lib/rule-text.mts";
+
+interface FileContent {
+  file: string;
+  content: string;
+}
+
+interface Finding {
+  kind: string;
+  id?: string;
+  key?: string;
+  token?: string;
+  location?: string;
+  locations?: string[];
+}
+
+interface Term {
+  kind: string;
+  value: string;
+  key: string;
+  file: string;
+  line: number;
+}
 
 const TERM_RE = /<!--\s*term:\s*(state|reason|gate):([a-zA-Z0-9_.:-]+)\s*-->/g;
 const CODE_TOKEN_RE = /`([a-z][a-z0-9_:-]+)`/g;
@@ -69,9 +92,9 @@ const REFUSAL_SIGNAL_RE = /\b(?:refus|throw|new Error|errors\.push|process\.exit
 // template-literal `${...}` interpolation nesting (including a nested backtick
 // string inside an interpolation), which naive quote-parity cannot (that is why
 // a backtick-string nesting like the jq-output refusal breaks simple parity).
-export function indexInsideStringLiteral(line, index) {
+export function indexInsideStringLiteral(line: string, index: number) {
   const n = line.length;
-  const stack = []; // 'sq' | 'dq' | 'tick' | 'interp'
+  const stack: string[] = []; // 'sq' | 'dq' | 'tick' | 'interp'
   let i = 0;
   while (i < n) {
     const top = stack[stack.length - 1];
@@ -114,7 +137,7 @@ export function indexInsideStringLiteral(line, index) {
 // A citation occurrence counts as an enforcement (refusal-path) site only when
 // the rule ID sits inside a string literal that is part of a refusal/error
 // emission on that line. `tokenIndex` is the 0-based column of the token in `line`.
-export function isRefusalPathCitation(line, tokenIndex) {
+export function isRefusalPathCitation(line: string, tokenIndex: number) {
   // A string literal that is simply the right-hand side of a data assignment
   // (`x = "..."`) is data, not an enforcement message, whatever keyword the
   // string happens to contain: `const isActive =
@@ -126,7 +149,7 @@ export function isRefusalPathCitation(line, tokenIndex) {
   return indexInsideStringLiteral(line, tokenIndex) && REFUSAL_SIGNAL_RE.test(line);
 }
 
-export function isRuntimeSourceFile(basename, relPath) {
+export function isRuntimeSourceFile(basename: string, relPath: string) {
   // Shared setup executes before test cases and can refuse unsafe validation.
   if (toPosix(relPath) === "test/_helpers.mjs") return true;
   const parts = relPath.split(/[\\/]/);
@@ -139,7 +162,7 @@ export function isRuntimeSourceFile(basename, relPath) {
 // credited as enforcement: the structural-quality.md convention requires the rule ID
 // in an actual enforcement error message/check, not just a comment. .json has no
 // comments and its string values are data, not enforcement sites, so it is excluded.
-function stripSourceComments(content, ext) {
+function stripSourceComments(content: string, ext: string) {
   if (ext === ".json") return ""; // json values are data, never enforcement citations
   if (ext === ".sh") {
     return content.replace(/^[ \t]*#.*$/gm, "");
@@ -165,11 +188,11 @@ function stripSourceComments(content, ext) {
   return out;
 }
 
-async function* walkRuntime(dir) {
+async function* walkRuntime(dir: string): AsyncGenerator<string> {
   let entries;
   try {
     entries = await readdir(dir, { withFileTypes: true });
-  } catch (err) {
+  } catch (err: any) {
     if (err?.code === "ENOENT") return;
     throw err;
   }
@@ -191,7 +214,7 @@ async function* walkRuntime(dir) {
 // Phantom detection (unknown IDs) scans all presence; enforcement credit uses
 // `refusalPath` only (see validateRuleOwnership).
 export async function collectRuntimeCitations(repoRoot = REPO_ROOT) {
-  const tokens = [];
+  const tokens: { id: string; file: string; refusalPath: boolean }[] = [];
   for (const root of RUNTIME_ROOTS) {
     for await (const file of walkRuntime(path.join(repoRoot, root))) {
       const rel = toPosix(path.relative(repoRoot, file));
@@ -248,22 +271,23 @@ gating (exit 1).
 Options:
   --help, -h   Show this help`.trim();
 
-export function isImperativeSentence(sentence) {
+export function isImperativeSentence(sentence: string) {
   return IMPERATIVE_PATTERNS.some((pattern) => pattern.test(sentence));
 }
 
-export function normalizeSentence(text) {
+export function normalizeSentence(text: string) {
   return text.replace(/\s+/g, " ").trim();
 }
 
-export function extractImperativeSentences(content) {
+export function extractImperativeSentences(content: string) {
   const lines = content.split(/\r?\n/);
-  const sentences = [];
+  const sentences: { text: string; line: number }[] = [];
   let inFencedBlock = false;
   let fencedDelimiter = "";
 
   for (let i = 0; i < lines.length; i++) {
-    let line = lines[i];
+    // The index is below the length.
+    let line = lines[i]!;
     const rawTrimmed = line.trim();
 
     if (/^\s*#/.test(line) || /^\s*>/.test(line)) continue;
@@ -272,7 +296,7 @@ export function extractImperativeSentences(content) {
     if (fenceMatch) {
       if (!inFencedBlock) {
         inFencedBlock = true;
-        fencedDelimiter = fenceMatch[1];
+        fencedDelimiter = fenceMatch[1]!;
         continue;
       } else if (rawTrimmed.startsWith(fencedDelimiter)) {
         inFencedBlock = false;
@@ -295,15 +319,15 @@ export function extractImperativeSentences(content) {
   return sentences;
 }
 
-export function detectDuplicateImperativeSentences(fileContents) {
-  const bySentence = new Map();
+export function detectDuplicateImperativeSentences(fileContents: readonly FileContent[]) {
+  const bySentence = new Map<string, { file: string; line: number }[]>();
   for (const { file, content } of fileContents) {
     for (const { text, line } of extractImperativeSentences(content)) {
       if (!bySentence.has(text)) bySentence.set(text, []);
-      bySentence.get(text).push({ file, line });
+      bySentence.get(text)!.push({ file, line });
     }
   }
-  const findings = [];
+  const findings: { kind: string; text: string; occurrences: { file: string; line: number }[] }[] = [];
   for (const [text, occurrences] of bySentence) {
     if (KNOWN_INTENTIONAL_DUPLICATE_SENTENCES.has(text)) continue;
     const files = new Set(occurrences.map((o) => o.file));
@@ -314,24 +338,25 @@ export function detectDuplicateImperativeSentences(fileContents) {
   return findings;
 }
 
-function toPosix(p) {
+function toPosix(p: string) {
   return p.replace(/\\/g, "/");
 }
 
-export function extractTermDefinitions(content, file) {
-  const terms = [];
+export function extractTermDefinitions(content: string, file: string) {
+  const terms: Term[] = [];
   const scan = stripFences(content);
   for (const match of scan.matchAll(TERM_RE)) {
-    terms.push({ kind: match[1], value: match[2], key: `${match[1]}:${match[2]}`, file, line: lineFor(scan, match.index) });
+    // Both groups of TERM_RE are required.
+    terms.push({ kind: match[1]!, value: match[2]!, key: `${match[1]}:${match[2]}`, file, line: lineFor(scan, match.index) });
   }
   return terms;
 }
 
-export function extractTermUses(content, file) {
+export function extractTermUses(content: string, file: string) {
   const terms = extractTermDefinitions(content, file);
   if (terms.length === 0 && !/<!--\s*rule:\s*[A-Z][A-Z0-9-]*\s*-->/u.test(stripFences(content))) return [];
   const defs = new Set(terms.map((t) => t.value));
-  const uses = [];
+  const uses: { token: string; file: string; line: number }[] = [];
   const scan = stripFences(content);
   for (const match of scan.matchAll(CODE_TOKEN_RE)) {
     const token = match[1];
@@ -345,9 +370,9 @@ export function extractTermUses(content, file) {
   return uses;
 }
 
-export function detectNearDuplicates(definitions) {
-  const seen = new Map();
-  const findings = [];
+export function detectNearDuplicates(definitions: readonly RuleDefinition[]) {
+  const seen = new Map<string, RuleDefinition>();
+  const findings: { kind: string; a: RuleDefinition; b: RuleDefinition }[] = [];
   for (const def of definitions) {
     const normalized = normalizeRuleBody(def.body);
     if (!normalized || normalized.length < MIN_NORMALIZED_BODY_LENGTH) continue;
@@ -358,13 +383,14 @@ export function detectNearDuplicates(definitions) {
   return findings;
 }
 
-export function detectModalityConflicts(definitions) {
+export function detectModalityConflicts(definitions: readonly RuleDefinition[]) {
   // Order-insensitive: group every definition per normalized subject first,
   // then compare all pairs, so file-walk order can never mask a conflict
   // (this scan gates the build).
-  const bySubject = new Map();
+  const bySubject = new Map<string, { def: RuleDefinition; modalities: string[] }[]>();
   for (const def of definitions) {
-    const modalities = [...def.body.matchAll(MODAL_RE)].map((m) => m[1]);
+    // The one group of MODAL_RE is required.
+    const modalities = [...def.body.matchAll(MODAL_RE)].map((m) => m[1]!);
     if (modalities.length === 0) continue;
     const subject = def.body
       .replace(MODAL_RE, "")
@@ -374,22 +400,23 @@ export function detectModalityConflicts(definitions) {
       .trim();
     if (!subject) continue;
     if (!bySubject.has(subject)) bySubject.set(subject, []);
-    bySubject.get(subject).push({ def, modalities });
+    bySubject.get(subject)!.push({ def, modalities });
   }
-  const findings = [];
+  const findings: { kind: string; a: RuleDefinition; b: RuleDefinition }[] = [];
   for (const entries of bySubject.values()) {
     for (let i = 0; i < entries.length; i += 1) {
       for (let j = i + 1; j < entries.length; j += 1) {
-        const a = entries[i];
-        const b = entries[j];
+        // Both indexes are below the length.
+        const a = entries[i]!;
+        const b = entries[j]!;
         const aNegative = a.modalities.some((m) => m.endsWith("NOT"));
         const bNegative = b.modalities.some((m) => m.endsWith("NOT"));
         // MUST and SHALL are equivalent strong forms (RFC 2119); either
         // downgrading to SHOULD/MAY (or the negative equivalents) flags.
-        const strongPositive = (mods) => mods.some((m) => m === "MUST" || m === "SHALL");
-        const strongNegative = (mods) => mods.some((m) => m === "MUST NOT" || m === "SHALL NOT");
-        const weakPositive = (mods) => mods.some((m) => m === "SHOULD" || m === "MAY");
-        const weakNegative = (mods) => mods.some((m) => m === "SHOULD NOT" || m === "MAY NOT");
+        const strongPositive = (mods: string[]) => mods.some((m) => m === "MUST" || m === "SHALL");
+        const strongNegative = (mods: string[]) => mods.some((m) => m === "MUST NOT" || m === "SHALL NOT");
+        const weakPositive = (mods: string[]) => mods.some((m) => m === "SHOULD" || m === "MAY");
+        const weakNegative = (mods: string[]) => mods.some((m) => m === "SHOULD NOT" || m === "MAY NOT");
         const weaker = (strongPositive(a.modalities) && weakPositive(b.modalities))
           || (strongPositive(b.modalities) && weakPositive(a.modalities))
           || (strongNegative(a.modalities) && weakNegative(b.modalities))
@@ -401,7 +428,7 @@ export function detectModalityConflicts(definitions) {
   return findings;
 }
 
-async function readRequiredRules(repoRoot) {
+async function readRequiredRules(repoRoot: string): Promise<{ requiredRules: ReturnType<typeof normalizeRuleEntry>[]; optOutRules: string[] }> {
   const rulesPath = path.join(repoRoot, "skills", "docs", "required-rules.json");
   const text = await readFile(rulesPath, "utf8");
   let parsed;
@@ -423,15 +450,15 @@ async function readRequiredRules(repoRoot) {
 // cross-file duplicate: the sentence would not be flagged even without the allowlist (absent,
 // single-file, or only across canonical-mirror docs). A dead entry silently pre-authorizes
 // reintroducing that exact duplicate, so it gates.
-export function detectDeadAllowlistEntries(fileContents, allowlist = KNOWN_INTENTIONAL_DUPLICATE_SENTENCES) {
-  const filesBySentence = new Map();
+export function detectDeadAllowlistEntries(fileContents: readonly FileContent[], allowlist: ReadonlySet<string> | readonly string[] = KNOWN_INTENTIONAL_DUPLICATE_SENTENCES) {
+  const filesBySentence = new Map<string, Set<string>>();
   for (const { file, content } of fileContents) {
     for (const { text } of extractImperativeSentences(content)) {
       if (!filesBySentence.has(text)) filesBySentence.set(text, new Set());
-      filesBySentence.get(text).add(file);
+      filesBySentence.get(text)!.add(file);
     }
   }
-  const dead = [];
+  const dead: string[] = [];
   for (const text of allowlist) {
     const files = filesBySentence.get(text);
     const wouldFlag = files && files.size > 1 && ![...files].every((f) => CANONICAL_MIRROR_DOCS.has(f));
@@ -442,11 +469,11 @@ export function detectDeadAllowlistEntries(fileContents, allowlist = KNOWN_INTEN
 
 export async function validateRuleOwnership(repoRoot = REPO_ROOT) {
   const files = await collectContractMarkdownFiles(repoRoot);
-  const definitions = [];
-  const references = [];
-  const termDefs = [];
-  const termUses = [];
-  const fileContents = [];
+  const definitions: RuleDefinition[] = [];
+  const references: ReturnType<typeof extractRuleReferences> = [];
+  const termDefs: Term[] = [];
+  const termUses: ReturnType<typeof extractTermUses> = [];
+  const fileContents: FileContent[] = [];
 
   for (const filePath of files) {
     const rel = toPosix(path.relative(repoRoot, filePath));
@@ -458,11 +485,11 @@ export async function validateRuleOwnership(repoRoot = REPO_ROOT) {
     termUses.push(...extractTermUses(content, rel));
   }
 
-  const errors = [];
-  const byId = new Map();
+  const errors: Finding[] = [];
+  const byId = new Map<string, RuleDefinition[]>();
   for (const def of definitions) {
     if (!byId.has(def.id)) byId.set(def.id, []);
-    byId.get(def.id).push(def);
+    byId.get(def.id)!.push(def);
   }
   for (const [id, defs] of byId) {
     if (defs.length !== 1) errors.push({ kind: "duplicate_rule_definition", id, locations: defs.map(({ file, line }) => `${file}:${line}`) });
@@ -474,7 +501,8 @@ export async function validateRuleOwnership(repoRoot = REPO_ROOT) {
   for (const entry of requiredRules) {
     if (entry.invalid) errors.push({ kind: "invalid_manifest_entry", id: entry.id, location: `required-rules.json: ${entry.reason}` });
   }
-  const validRequiredRules = requiredRules.filter((entry) => !entry.invalid);
+  // normalizeRuleEntry marks every entry without a string ID as invalid.
+  const validRequiredRules = requiredRules.filter((entry): entry is typeof entry & { id: string; enforcement: string } => !entry.invalid);
   const requiredSet = new Set(validRequiredRules.map((entry) => entry.id));
   const optOutSet = new Set(optOutRules);
   for (const id of validRequiredRules.map((entry) => entry.id)) {
@@ -514,10 +542,10 @@ export async function validateRuleOwnership(repoRoot = REPO_ROOT) {
     if (byId.has(id)) errors.push({ kind: "resolved_forward_reference_entry", id, location: "FORWARD_RULE_REFERENCES in scripts/lib/rule-text.mjs" });
   }
 
-  const termsByKey = new Map();
+  const termsByKey = new Map<string, Term[]>();
   for (const term of termDefs) {
     if (!termsByKey.has(term.key)) termsByKey.set(term.key, []);
-    termsByKey.get(term.key).push(term);
+    termsByKey.get(term.key)!.push(term);
   }
   for (const [key, defs] of termsByKey) {
     if (defs.length !== 1) errors.push({ kind: "duplicate_term_definition", key, locations: defs.map(({ file, line }) => `${file}:${line}`) });
@@ -548,8 +576,8 @@ export async function validateRuleOwnership(repoRoot = REPO_ROOT) {
   //     rule that appears in runtime source counts as enforced; the rest are a
   //     non-increasing ratchet pinned by a test (do not backfill in one sweep).
   const runtimeCitations = await collectRuntimeCitations(repoRoot);
-  const unknownById = new Map();
-  const citedRuntimeIds = new Set();
+  const unknownById = new Map<string, { count: number; file: string }>();
+  const citedRuntimeIds = new Set<string>();
   for (const token of runtimeCitations) {
     if (byId.has(token.id)) {
       // Enforcement credit is refusal-path-based: only a citation in an
@@ -576,7 +604,7 @@ export async function validateRuleOwnership(repoRoot = REPO_ROOT) {
 }
 
 /** Run the validator against `root`, write the CLI report to `out`, return the exit code. */
-export async function run({ root = REPO_ROOT, out }) {
+export async function run({ root = REPO_ROOT, out }: { root?: string; out: Sink }) {
   const result = await validateRuleOwnership(root);
   if (result.ok) {
     const e = result.enforcement;
@@ -588,13 +616,13 @@ export async function run({ root = REPO_ROOT, out }) {
   return 1;
 }
 
-const SHELL = {
+const SHELL: CommandShell<OutputOptions, Report> = {
   ...REPORT_SHELL,
   usage: `${USAGE}\n`,
   operate: () => collectReport((out) => run({ out })),
 };
 
-async function runCli(argv, io) {
+async function runCli(argv: string[], io?: CommandIo) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

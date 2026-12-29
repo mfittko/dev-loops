@@ -24,7 +24,9 @@ import { fileURLToPath } from "node:url";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { parseCliTokens } from "../_cli-primitives.mts";
 import { isDirectCliRun } from "../lib/direct-run.mts";
-import { runCommandCli } from "../lib/jq-output.mts";
+import { runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import { REPORT_SHELL, type Report } from "../lib/report-shell.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { ensureRunId } from "@dev-loops/core/loop/run-context";
 import {
@@ -36,7 +38,15 @@ import { releaseRunClaimsOnExit } from "../loop/_pr-runner-coordination.mjs";
 
 const USAGE = "node scripts/claude/headless-dev-loop.mjs [--issue <n> | --pr <n>] [--prompt <text>] [--claude-bin <path>] [--dry-run]";
 
-const OPTIONS = {
+interface Args extends OutputOptions {
+  dryRun: boolean;
+  claudeBin: string;
+  issue?: string;
+  pr?: string;
+  prompt?: string;
+}
+
+const OPTIONS: Record<string, OptionSpec> = {
   "dry-run": { type: "boolean", inline: "refuse" },
   issue: { type: "string" },
   pr: { type: "string" },
@@ -44,7 +54,7 @@ const OPTIONS = {
   prompt: { type: "string" },
 };
 
-function parseCliArgs(argv) {
+function parseCliArgs(argv: string[]): Args {
   // No `--help`: the command has none and refuses it.
   const { values } = parseCliTokens(argv, OPTIONS);
   const opts = {
@@ -61,11 +71,13 @@ function parseCliArgs(argv) {
 }
 
 // An argument error names the usage line in `hint`, because the command has no --help.
-function argumentError(error) {
-  return JSON.stringify({ ok: false, error: error.message, recovery: error.recovery, hint: `Usage: ${USAGE}` });
+function argumentError(error: unknown) {
+  // The parser and the rule between the options throw an Error; only the parser names a recovery.
+  const { message, recovery } = error as Error & { recovery?: string };
+  return JSON.stringify({ ok: false, error: message, recovery, hint: `Usage: ${USAGE}` });
 }
 
-async function operate(opts, { env: baseEnv }) {
+async function operate(opts: Args, { env: baseEnv }: CommandContext): Promise<Report> {
   const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
 
   // --dry-run is side-effect-free: mint a run id in-memory without persisting the state file.
@@ -123,17 +135,17 @@ async function operate(opts, { env: baseEnv }) {
   return { code: res.status ?? 1, text: "" };
 }
 
-const SHELL = {
+const SHELL: CommandShell<Args, Report> = {
+  ...REPORT_SHELL,
   usage: `Usage: ${USAGE}\n`,
   parse: parseCliArgs,
   operate,
-  render: ({ text }) => text,
-  exitCode: ({ code }) => code,
   formatArgumentError: argumentError,
-  errorExit: (error) => error.exit ?? 1,
+  // Only the failed spawn sets `exit`.
+  errorExit: (error) => (error as Error & { exit?: number }).exit ?? 1,
 };
 
-async function runCli(argv, io) {
+async function runCli(argv: string[], io?: CommandIo) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

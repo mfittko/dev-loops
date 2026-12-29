@@ -6,20 +6,30 @@ import { fileURLToPath } from "node:url";
 import { isDirectCliRun } from "../_core-helpers.mts";
 import { createGitClient, resolveBaseRef } from "./_doc-git-client.mts";
 import { isAcceptedOrSuperseded, splitStatus } from "../lib/decision-record-status.mts";
-import { runCommandCli } from "../lib/jq-output.mts";
-import { collectReport, REPORT_SHELL } from "../lib/report-shell.mts";
+import { runCommandCli, type CommandIo, type CommandShell, type OutputOptions, type Sink } from "../lib/jq-output.mts";
+import { collectReport, REPORT_SHELL, type Report } from "../lib/report-shell.mts";
 
 const FILENAME_RE = /^\d{4}-[a-z0-9-]+\.md$/;
 const TEMPLATE = "0000-template.md"; // permanently reserved template, not a record
 const DECISIONS_DIR = "docs/decisions";
 
+interface RecordError {
+  kind: string;
+  rule: string;
+  file: string;
+  prefix?: string;
+  message: string;
+}
+
+type GitClient = ReturnType<typeof createGitClient>;
+
 /**
  * Index checks (ADR-PATH-NUMBERING): filename shape and unique four-digit prefix.
  * Returns a list of named errors, one per violation.
  */
-export function detectIndexErrors(names) {
-  const errors = [];
-  const seen = new Map();
+export function detectIndexErrors(names: readonly string[]) {
+  const errors: RecordError[] = [];
+  const seen = new Map<string, string>();
   for (const name of names) {
     if (name === TEMPLATE) continue; // template is exempt, not a record
     if (!FILENAME_RE.test(name)) {
@@ -48,7 +58,7 @@ export function detectIndexErrors(names) {
 }
 
 /** Drop each `(as amended by ...)` qualifier up to its matching parenthesis; link parentheses nest inside it. */
-function dropQualifiers(text) {
+function dropQualifiers(text: string) {
   let out = "";
   let depth = 0;
   for (let i = 0; i < text.length; i += 1) {
@@ -64,13 +74,14 @@ function dropQualifiers(text) {
  * Record numbers linked by the Status clauses that start with `prefix`, up to the first ` for `, `: ` or `. `.
  * Links of an `as amended by` qualifier do not count.
  */
-function linkedNumbers(status, prefix) {
-  const numbers = new Set();
+function linkedNumbers(status: string, prefix: string) {
+  const numbers = new Set<string | undefined>();
   for (const line of status.split("\n")) {
     // Both clauses are also written inline, as a later sentence of the Status line.
     for (const clause of line.split(/\. (?=Amend(?:s|ed by) )/)) {
       if (!clause.startsWith(prefix)) continue;
-      const head = dropQualifiers(clause).split(/ for |: |\. /)[0].split(/,? as amended by /)[0];
+      // `split` returns at least one part.
+      const head = dropQualifiers(clause).split(/ for |: |\. /)[0]!.split(/,? as amended by /)[0]!;
       for (const [, number] of head.matchAll(/\]\((?:[^)]*\/)?(\d{4})-[^)/]*\)/g)) numbers.add(number);
     }
   }
@@ -78,10 +89,10 @@ function linkedNumbers(status, prefix) {
 }
 
 /** An `Amends` link that the diff adds needs an `Amended by` line in the amended record. Older links are not checked. */
-async function missingBackrefs({ dir, names, rel, baseStatus, status }) {
+async function missingBackrefs({ dir, names, rel, baseStatus, status }: { dir: string; names: string[]; rel: string; baseStatus: string; status: string }) {
   const amender = path.posix.basename(rel).slice(0, 4);
   const known = linkedNumbers(baseStatus, "Amends ");
-  const errors = [];
+  const errors: RecordError[] = [];
   for (const number of linkedNumbers(status, "Amends ")) {
     if (known.has(number)) continue;
     const target = names.find((name) => name.startsWith(`${number}-`));
@@ -124,14 +135,14 @@ export { createGitClient };
  * pre-existing 0047 incident of that class was resolved by reverting the record, not by
  * retro-validation.
  */
-export async function validateDecisionRecords({ root, git = createGitClient(root) }) {
+export async function validateDecisionRecords({ root, git = createGitClient(root) }: { root: string; git?: GitClient }) {
   const dir = path.join(root, DECISIONS_DIR);
-  const errors = [];
-  let names;
+  const errors: RecordError[] = [];
+  let names: string[];
   try {
     const entries = await readdir(dir);
     names = entries.filter((e) => e.endsWith(".md")).sort();
-  } catch (err) {
+  } catch (err: any) {
     // docs/decisions is an internal path that is always expected to exist;
     // a genuine readdir failure must fail closed, not silently skip ALL index
     // checks while reporting a successful '0 records scanned'.
@@ -158,7 +169,7 @@ export async function validateDecisionRecords({ root, git = createGitClient(root
     }
   }
 
-  let rule3 = { state: "not_run", notice: null };
+  let rule3: { state: string; notice?: string | null; base?: string } = { state: "not_run", notice: null };
   // Only base-resolution failures degrade rule 3 (the legitimate no-history case).
   // Any error inside the per-record loop is a real failure and must surface
   // (fail closed) rather than silently disabling the guard.
@@ -185,7 +196,7 @@ export async function validateDecisionRecords({ root, git = createGitClient(root
       let currentText = null;
       try {
         currentText = await readFile(path.join(root, rel), "utf8");
-      } catch (err) {
+      } catch (err: any) {
         if (err.code !== "ENOENT") throw err; // real read error surfaces (fail closed)
       }
       if (currentText !== null) {
@@ -228,7 +239,7 @@ function resolveDefaultRepoRoot() {
  * fail-closed guard is mutation-anchored rather than only reachable through a
  * real CI run).
  */
-export async function run({ root = resolveDefaultRepoRoot(), git = createGitClient(root), env = process.env, out }) {
+export async function run({ root = resolveDefaultRepoRoot(), git = createGitClient(root), env = process.env, out }: { root?: string; git?: GitClient; env?: NodeJS.ProcessEnv; out: Sink }) {
   const result = await validateDecisionRecords({ root, git });
   if (result.rule3.notice) out.write(`${result.rule3.notice}\n`);
   if (result.ok) {
@@ -247,13 +258,13 @@ export async function run({ root = resolveDefaultRepoRoot(), git = createGitClie
   return 1;
 }
 
-const SHELL = {
+const SHELL: CommandShell<OutputOptions, Report> = {
   ...REPORT_SHELL,
   usage: "Usage: validate-decision-records.mjs\nCheck the records under docs/decisions; exit 1 on a broken rule.\n",
   operate: (_options, { env }) => collectReport((out) => run({ env, out })),
 };
 
-async function runCli(argv, io) {
+async function runCli(argv: string[], io?: CommandIo) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
