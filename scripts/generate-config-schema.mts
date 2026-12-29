@@ -74,8 +74,7 @@ export function generateConfigJsonSchema(): Record<string, unknown> {
   const generated = z.toJSONSchema(FileConfigSchema, {
     target: "draft-2020-12",
     io: "input",
-    // cast: zod accepts only "ref" or "inline" and reads "defs" as "inline". The value stays unchanged here.
-    reused: "defs" as "inline",
+    reused: "inline",
   });
   stripSafeIntegerBounds(generated);
   restoreBareStringAngleSugar(generated);
