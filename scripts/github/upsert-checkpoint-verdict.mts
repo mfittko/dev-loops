@@ -3463,17 +3463,17 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     const preview = previewFinalReviewBody({ options, submitMode: reviewSubmitMode, body: desiredBody, baseResult: { ...previewBase, ...(operatorOnly.length > 0 ? { operatorOnly } : {}) }, ownSubmitted, comments: reviewComments });
     if (preview) return preview;
   }
-  // The untrusted-comments note posts after every refusal and preview above, so a refused or previewed round writes nothing.
-  if (roundRead) await postSkipNoteFromRead({ options, headSha: canonicalHeadSha, read: roundRead }, gh);
   // SUBMITTED-REVIEW RESOLUTION (review gate): a same-head own SUBMITTED review
   // is this round's existing surface. Without this, a same-head rerun POSTs a
   // duplicate submitted review (resolvePendingReview above only sees the
   // author-only PENDING draft, never a submitted one). --new-round is the
   // deliberate escape hatch that bypasses this dedup to force a fresh review.
   // The lookup is read-only and runs before the render (see humanMode); its refusal below
-  // runs before the queued ticks, once findingSurface.locatable tells whether a correction
-  // needs a new inline comment GitHub cannot add to an already-submitted review.
+  // runs before the note and the queued ticks, once findingSurface.locatable tells whether a
+  // correction needs a new inline comment GitHub cannot add to an already-submitted review.
   refuseInlineOnSubmittedReview(options, ownSubmitted, findingSurface);
+  // The untrusted-comments note posts after every refusal and preview above, so a refused or previewed round writes nothing.
+  if (roundRead) await postSkipNoteFromRead({ options, headSha: canonicalHeadSha, read: roundRead }, gh);
   // The last refusal has passed: apply the queued reviewer-verified ticks now, before the first review or comment write, so a refused post leaves no ticked box.
   // A failed write throws before any post. A failed post (HTTP error) after the write keeps the ticks; a rerun is idempotent and re-ticks only the rows still unticked.
   // Validate every live checklist against its dry-run first, so a concurrent row change refuses before any body write.

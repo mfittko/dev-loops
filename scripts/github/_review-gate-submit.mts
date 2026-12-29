@@ -17,7 +17,7 @@ import {
   submitPendingReview,
   updateGateReview,
 } from "./_gate-finding-surface.mts";
-import { DEFAULT_EXECUTION_MODE, REVIEW_LEDGER_VALUE_RE, wrapHumanReviewBody } from "./_verdict-body.mts";
+import { REVIEW_LEDGER_VALUE_RE, wrapHumanReviewBody } from "./_verdict-body.mts";
 import { readReviewLedgerLine } from "./audit-review-marker-presence.mts";
 import { resolveGateArtifactTmpRoot, resolveMainWorktreeRoot } from "../loop/_repo-root-resolver.mts";
 

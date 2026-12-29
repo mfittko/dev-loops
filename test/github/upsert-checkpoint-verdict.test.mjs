@@ -13060,6 +13060,7 @@ test("tick (#2898): a review-gate rerun is refused with the already-submitted re
         pendingReviews: [submitted],
         reviews: [submitted],
         submittedReviews: [submitted],
+        threads: [UNTRUSTED_THREAD],
       }),
     );
     await assert.rejects(
@@ -13071,6 +13072,8 @@ test("tick (#2898): a review-gate rerun is refused with the already-submitted re
       /already-submitted review 982/,
     );
     assert.equal(bodyEdits(calls).length, 0);
+    // The untrusted-comments note is a write; a failed post only warns, so read the calls.
+    assert.equal(calls.some((c) => c.args.includes("repos/owner/repo/issues/17/comments")), false);
   }, { prefix: "dev-loops-upsert-review-refused-no-tick-" });
 });
 
