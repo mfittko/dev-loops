@@ -10,7 +10,7 @@
  *
  * The count unit is the dispatch unit (one entry of the emit plan's `units`).
  * A review unit is done when its pull receipt verifies and every covered angle
- * has a post-pull result (the verification consolidate-fanin.mjs applies). The
+ * has a post-pull result that this execution stamped (unitDelivery, which consolidate-fanin.mjs also calls). The
  * judge unit is done when every one of its outputRefs verifies with role `judge`.
  */
 import { readFile, stat } from "node:fs/promises";
@@ -20,7 +20,7 @@ import { rethrowParseArgsError } from "@dev-loops/core/cli/primitives";
 import { WAIT_CAP_MS, capWait, pendingFields, resolveTimeoutMs, scriptCommand } from "../lib/timeout-flag.mts";
 import { isDirectCliRun } from "../_core-helpers.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mts";
-import { resultCarriesExecutionStamp, verifyPullReceipt, verifyPulledResult } from "../github/_work-order-protocol.mts";
+import { unitDelivery } from "../github/_work-order-protocol.mts";
 import { CHECKPOINT_SENTINEL_PREFIX } from "../github/verify-fresh-review-context.mts";
 import { ANY_SCOPE, findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement";
 import { resolveGateArtifactTmpRoot } from "./_repo-root-resolver.mts";
@@ -145,11 +145,9 @@ const exists = (file) => stat(file).then(() => true, (error) => { if (error?.cod
 
 async function checkUnit(unit, { role, receiptTmpRoot, tmpRoot, headSha }) {
   const query = { receiptTmpRoot, role, workOrderRef: unit.workOrderRef, workOrderDigest: unit.workOrderDigest, executionIdentity: unit.executionIdentity };
-  const receipt = await verifyPullReceipt(query);
-  const results = await Promise.all(unit.outputRefs.map((resultPath) => verifyPulledResult({ resultPath, ...query })));
   // A review result another execution stamped is no delivery: fan-in refuses it.
-  const stamped = role === "review" ? await Promise.all(unit.outputRefs.map((resultPath) => resultCarriesExecutionStamp(resultPath, unit.executionIdentity))) : null;
-  const missingAngles = unit.angles.filter((_, index) => !results[index].ok || stamped?.[index] === false);
+  const { receipt, states } = await unitDelivery({ ...query, results: unit.outputRefs.map((resultPath) => ({ path: resultPath })) });
+  const missingAngles = unit.angles.filter((_, index) => states[index] !== "delivered");
   if (receipt.ok && missingAngles.length === 0) return null;
   const pulledCount = unit.angles.length - missingAngles.length;
   const started = receipt.reason !== "receipt_missing" || await exists(path.join(tmpRoot, `${CHECKPOINT_SENTINEL_PREFIX}${unit.scope}-${headSha}.json`));
