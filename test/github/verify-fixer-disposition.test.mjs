@@ -1067,6 +1067,7 @@ test("checked incomplete binds false only after live checks and canonical byte r
         if (supersede && args[1].some((arg) => String(arg).includes("/compare/"))) await writeFile(f.planPath, `${JSON.stringify(f.plan)}\n`);
         return result;
       };
+      useGhBridge(deps.runChild);
       const result = await resolveFixerDispositionInput({ repo: REPO, pr: PR, currentHeadSha: HEAD_SHA }, deps);
       assert.equal(result.complete, false);
       assert.equal(result.incomplete[0].failedStep, "commit_not_contained");
@@ -1087,6 +1088,7 @@ test("missing binding preserves original A subject at observed B and refuses res
         if (supersede) await writeFile(f.planPath, `${JSON.stringify(f.plan)}\n`);
         return result;
       };
+      useGhBridge(deps.runChild);
       const result = await resolveFixerDispositionInput({ repo: REPO, pr: PR, currentHeadSha: FIX_SHA }, deps);
       assert.equal(result.complete, false);
       assert.equal(result.activeFixer?.subject.headSha, supersede ? undefined : HEAD_SHA);
@@ -1996,7 +1998,7 @@ test("the CLI prints a thrown refusal's recovery on stderr and in the refused re
 const lowAct = (extra = {}) => ({ severity: "low", summary: "s", judgeDisposition: "act", ...extra });
 async function lowOnly(repoRoot, { findings = [lowAct()], actItems = findings, actList = actItems, fixed = FIX_SHA, order = {}, compare = "ahead", deliverPlan = true, fixedHead = FIX_SHA, ciState } = {}) {
   if (deliverPlan) await writeFixerDelivery(repoRoot, { repo: REPO, pr: PR, reviewed: HEAD_SHA, fixed, order, actList, ciState });
-  const runChild = async () => ({ code: 0, stdout: JSON.stringify({ status: compare }), stderr: "" });
+  const runChild = useGhBridge(async () => ({ code: 0, stdout: JSON.stringify({ status: compare }), stderr: "" }));
   return checkLowOnlyDraftExit({ repo: REPO, pr: PR, reviewedHeadSha: HEAD_SHA, fixedHeadSha: fixedHead, findings, actItems }, { repoRoot, runtime: { env: {}, ghCommand: "gh", runChild } });
 }
 
