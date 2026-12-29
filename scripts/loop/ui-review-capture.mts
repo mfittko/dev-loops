@@ -13,6 +13,32 @@
 import { createRequire } from "node:module";
 import path from "node:path";
 import { mkdir, writeFile } from "node:fs/promises";
+import type { BrowserContextOptions, BrowserType, Page } from "@playwright/test";
+
+export interface Viewport {
+  width: number;
+  height: number;
+}
+
+interface NamedUiState {
+  sliceId: string;
+  stateName: string;
+  viewport?: Viewport | string | null;
+  interactionState?: string | null;
+}
+
+interface TestInfo {
+  project?: { name?: string; outputDir?: string };
+  config?: { outputDir?: string };
+  outputDir?: string;
+  title?: string;
+  file?: string;
+}
+
+interface AxeSkip {
+  skipped?: boolean;
+  reason?: string;
+}
 
 // Playwright is an OPTIONAL peer dependency: a consumer who never runs a UI
 // review should not carry the download. So the browser-driving stages load it
@@ -43,16 +69,17 @@ export const STOP_REASON_MAX_CHARS = 300;
  * line, and first-line-only would hand the operator a problem with no fix. The
  * cap keeps a pathological error from bloating a stage's stdout envelope.
  */
-export function toStopReason(err) {
+export function toStopReason(err: unknown) {
   // Total by construction: this runs inside handlers that owe the caller a
   // structured envelope, so a thrown non-Error must not crash the formatter.
-  const detail = String(err?.message ?? err);
+  const thrown = err as Error | null | undefined;
+  const detail = String(thrown?.message ?? err);
   // Keyed on the wrapper's own identity, not on the cause's wording: matching
   // "playwright install" as a substring would also swallow the host-deps remedy
   // (`playwright install-deps`), which is precisely what launchWebkit preserves.
   // First non-empty line only: a multi-line cause (Node's `Require stack:`) would
   // lose its closing parenthesis to the line filter below.
-  const cause = String(err?.cause?.message ?? "").split("\n").map((line) => line.trim()).find(Boolean);
+  const cause = String((thrown?.cause as Error | undefined)?.message ?? "").split("\n").map((line) => line.trim()).find(Boolean);
   const combined = cause && detail !== WEBKIT_MISSING_MESSAGE ? `${detail} (${cause})` : detail;
 
   // Keep the headline plus any remedy lines, rather than every line: Playwright
@@ -82,8 +109,9 @@ const MODULE_ABSENT_CODES = new Set(["ERR_MODULE_NOT_FOUND", "MODULE_NOT_FOUND",
 // be misreported as "Playwright is not installed".
 const PLAYWRIGHT_UNRESOLVED_RE = /Cannot find (?:package|module) ['"]@playwright\/test['"]/;
 
-function isPlaywrightItselfAbsent(err) {
-  if (!MODULE_ABSENT_CODES.has(err?.code)) return false;
+function isPlaywrightItselfAbsent(thrown: unknown) {
+  const err = thrown as NodeJS.ErrnoException | undefined;
+  if (!err?.code || !MODULE_ABSENT_CODES.has(err.code)) return false;
   // The package resolves but exposes no usable entry — installed yet unusable,
   // and reinstalling is still the right remedy, so accept it without the
   // specifier check (this code carries no "Cannot find" text).
@@ -102,6 +130,11 @@ export async function launchWebkit({
   importPlaywright = () => createRequire(path.resolve(repoRoot, "package.json"))("@playwright/test"),
   userDataDir,
   contextOptions,
+}: {
+  repoRoot?: string;
+  importPlaywright?: () => unknown;
+  userDataDir?: string;
+  contextOptions?: BrowserContextOptions;
 } = {}) {
   let playwright;
   try {
@@ -110,7 +143,7 @@ export async function launchWebkit({
     if (!isPlaywrightItselfAbsent(err)) throw err;
     throw new Error(`${PLAYWRIGHT_MISSING_MESSAGE} (in ${path.resolve(repoRoot)})`, { cause: err });
   }
-  const webkit = playwright?.webkit;
+  const webkit = (playwright as { webkit?: BrowserType } | undefined)?.webkit;
   // A resolvable module with no usable `webkit` export means version skew or a
   // partial install. It deliberately reuses the install message rather than
   // introducing a third: reinstalling is the remedy either way, and the point
@@ -130,14 +163,14 @@ export async function launchWebkit({
     // playwright install-deps`), and rewriting that one to "install webkit"
     // would hand a Linux/container consumer the wrong remedy and discard the
     // list of missing libraries — so it is left to propagate unchanged.
-    if (/Executable doesn't exist/i.test(err?.message ?? String(err))) {
+    if (/Executable doesn't exist/i.test((err as Error | undefined)?.message ?? String(err))) {
       throw new Error(WEBKIT_MISSING_MESSAGE, { cause: err });
     }
     throw err;
   }
 }
 
-export function normalizeUiStateSegment(value) {
+export function normalizeUiStateSegment(value: unknown) {
   const normalized = String(value ?? '')
     .trim()
     .toLowerCase()
@@ -161,7 +194,7 @@ const UI_INTERACTION_STATES = new Set(['none', 'focus', 'hover', 'error']);
 // any other segment; an unspecified viewport defaults to `default`. A malformed
 // viewport (non-positive/non-integer dimensions, or a non-object/non-string) is
 // rejected — a bad descriptor must fail closed, never collapse to a silent default.
-export function normalizeViewportSegment(viewport) {
+export function normalizeViewportSegment(viewport: NamedUiState["viewport"]) {
   if (viewport === undefined || viewport === null) {
     return 'default';
   }
@@ -180,7 +213,7 @@ export function normalizeViewportSegment(viewport) {
 
 // Normalize an interaction state into a stable slug segment. Unspecified defaults to
 // `none`; anything outside the known set is rejected (fail closed, not silently kept).
-export function normalizeInteractionSegment(interactionState) {
+export function normalizeInteractionSegment(interactionState: NamedUiState["interactionState"]) {
   if (interactionState === undefined || interactionState === null) {
     return 'none';
   }
@@ -205,18 +238,18 @@ export function normalizeInteractionSegment(interactionState) {
 // DIFFERENT state slug-colliding to that path is still rejected.
 const claimedStatePaths = new Map();
 
-function requireOutputDir(outputDir) {
+function requireOutputDir(outputDir: string | undefined) {
   if (typeof outputDir !== 'string' || outputDir.trim().length === 0) {
     throw new Error('A deterministic outputDir is required for named UI state artifacts');
   }
   return outputDir;
 }
 
-function buildRunId({ sliceId, stateSlug, projectName }) {
+function buildRunId({ sliceId, stateSlug, projectName }: { sliceId: string; stateSlug: string; projectName: string | null }) {
   return [sliceId, stateSlug, projectName ?? 'unknown'].map((part) => normalizeUiStateSegment(part)).join('-');
 }
 
-export function buildNamedUiStateArtifactPaths({ outputDir, sliceId, stateName, viewport, interactionState }) {
+export function buildNamedUiStateArtifactPaths({ outputDir, sliceId, stateName, viewport, interactionState }: NamedUiState & { outputDir?: string }) {
   const normalizedSliceId = normalizeUiStateSegment(sliceId);
   // The slug bakes viewport + interaction into the directory so a mobile vs desktop
   // render, or a default vs error state, are distinct reviewable dirs that never
@@ -245,7 +278,7 @@ export function buildNamedUiStateArtifactPaths({ outputDir, sliceId, stateName, 
 // dev-loops has no @axe-core/playwright next to it), then from dev-loops itself.
 // Any failure yields a STATED skip object ({ skipped, reason }) written into
 // axe.json — never a silent null — so the run output says why axe had nothing.
-export async function defaultRunAxe(page, worktree = process.cwd(), importFallback = () => import('@axe-core/playwright')) {
+export async function defaultRunAxe(page: Page, worktree = process.cwd(), importFallback = () => import('@axe-core/playwright')) {
   let mod;
   try {
     mod = createRequire(path.resolve(worktree, 'package.json'))('@axe-core/playwright');
@@ -260,7 +293,7 @@ export async function defaultRunAxe(page, worktree = process.cwd(), importFallba
     const AxeBuilder = mod.default ?? mod;
     return (await new AxeBuilder({ page }).analyze()) ?? { skipped: true, reason: 'axe: analyze returned no results' };
   } catch (error) {
-    return { skipped: true, reason: `axe: analyze failed: ${error?.message ?? error}` };
+    return { skipped: true, reason: `axe: analyze failed: ${(error as Error | undefined)?.message ?? error}` };
   }
 }
 
@@ -275,7 +308,18 @@ function defaultCaptureConsole() {
   return null;
 }
 
-export async function captureNamedUiState({ page, testInfo, sliceId, stateName, viewport, interactionState, metadata = {}, fullPage = true, outputDir, runAxe = defaultRunAxe, repoRoot = process.cwd(), captureConsole = defaultCaptureConsole } = {}) {
+export interface CaptureInput extends NamedUiState {
+  page: Page;
+  testInfo?: TestInfo;
+  metadata?: { fixture?: unknown; route?: unknown; reviewHint?: unknown };
+  fullPage?: boolean;
+  outputDir?: string;
+  runAxe?: (page: Page, worktree?: string) => unknown;
+  repoRoot?: string;
+  captureConsole?: (page: Page) => unknown;
+}
+
+export async function captureNamedUiState({ page, testInfo, sliceId, stateName, viewport, interactionState, metadata = {}, fullPage = true, outputDir, runAxe = defaultRunAxe, repoRoot = process.cwd(), captureConsole = defaultCaptureConsole }: CaptureInput) {
   const resolvedOutputDir = outputDir ?? testInfo?.project?.outputDir ?? testInfo?.config?.outputDir ?? testInfo?.outputDir;
   const paths = buildNamedUiStateArtifactPaths({
     outputDir: resolvedOutputDir,
@@ -310,7 +354,7 @@ export async function captureNamedUiState({ page, testInfo, sliceId, stateName, 
     snapshot = tree.split('\n').filter(Boolean);
   } catch (error) {
     // First line only: the call log can quote markup of the page under review.
-    const [headline] = String(error?.message ?? error).split('\n');
+    const [headline] = String((error as Error | undefined)?.message ?? error).split('\n');
     snapshot = { skipped: true, reason: toStopReason(`snapshot: ${headline}`) };
   }
   await writeFile(paths.snapshotPath, `${JSON.stringify(snapshot, null, 2)}\n`, 'utf8');
@@ -318,11 +362,11 @@ export async function captureNamedUiState({ page, testInfo, sliceId, stateName, 
   // Computed a11y facts: axe-core results next to the pixels/tree. Best-effort
   // for the same reason as the snapshot (see defaultRunAxe); either way a
   // deterministic JSON payload (raw axe results, or a { skipped, reason } object) is emitted.
-  let axeResults;
+  let axeResults: AxeSkip;
   try {
-    axeResults = (await runAxe(page, repoRoot)) ?? { skipped: true, reason: 'axe: runner returned no results' };
+    axeResults = ((await runAxe(page, repoRoot)) as AxeSkip | null | undefined) ?? { skipped: true, reason: 'axe: runner returned no results' };
   } catch (error) {
-    axeResults = { skipped: true, reason: `axe: runner failed: ${error?.message ?? error}` };
+    axeResults = { skipped: true, reason: `axe: runner failed: ${(error as Error | undefined)?.message ?? error}` };
   }
   await writeFile(paths.axePath, `${JSON.stringify(axeResults, null, 2)}\n`, 'utf8');
 
@@ -347,7 +391,7 @@ export async function captureNamedUiState({ page, testInfo, sliceId, stateName, 
     reviewHint: metadata.reviewHint ?? null,
   };
 
-  const ref = (filePath) => ({ fileName: path.basename(filePath), relativePath: path.basename(filePath), path: filePath });
+  const ref = (filePath: string) => ({ fileName: path.basename(filePath), relativePath: path.basename(filePath), path: filePath });
   const stateArtifact = {
     schemaVersion: 5,
     artifactType: 'named-ui-state',
@@ -377,6 +421,6 @@ export async function captureNamedUiState({ page, testInfo, sliceId, stateName, 
   return {
     ...paths,
     ...(axeReason && { axeSkipReason: axeReason }),
-    ...(snapshot.skipped && { snapshotSkipReason: snapshot.reason }),
+    ...(!Array.isArray(snapshot) && { snapshotSkipReason: snapshot.reason }),
   };
 }

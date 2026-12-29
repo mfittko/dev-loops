@@ -120,7 +120,7 @@ export interface DriveFailure {
 
 interface CapturedEvents {
   responses?: { url?: string; status: number }[];
-  requestFailures?: { url?: string; failure?: string }[];
+  requestFailures?: { url?: string; failure?: string | null }[];
   pageErrors?: { message?: string; stack?: string | null }[];
 }
 

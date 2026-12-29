@@ -1,6 +1,6 @@
 /** One pull request on Octokit, with the fields of `gh pr view --json`. */
 
-import { getPullRequestRollup } from "./ci-reads.ts";
+import { getPullRequestRollup, ROLLUP_SELECTION, rollupContexts, rollupRow } from "./ci-reads.ts";
 import type { GitHubClient } from "./client.ts";
 import { need, PAGED_FIELDS, PR_FIELDS, prSelection, mapPr } from "./pr-fields.ts";
 import { allNodes, type RepoTarget } from "./rest-reads.ts";
@@ -33,6 +33,45 @@ export async function getPullRequest(
   return out;
 }
 
+const GATE_PLAIN_FIELDS = ["number", "state", "isDraft", "headRefOid", "baseRefName", "mergeable", "mergeStateStatus", "body", "title", "closingIssuesReferences"];
+const FILES_SELECTION = "files(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{path additions deletions}}";
+
+/**
+ * The facts of the gate detector: the plain fields, `reviews`, `files` and `statusCheckRollup`, in the shape of
+ * `gh pr view --json`. One query reads all first pages, so they belong to one head. A later page that answers
+ * another head is an error.
+ */
+export async function getPullRequestGateFacts(client: GitHubClient, { owner, repo, pr }: RepoTarget & { pr: number }): Promise<Record<string, unknown>> {
+  const variables = { owner, name: repo, pr };
+  const read = async (operation: string, selection: string, after: string | null): Promise<any> => {
+    const query = `query ${operation}($owner:String!,$name:String!,$pr:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$pr){${selection}}}}`;
+    const data: any = await client.graphql(query, { ...variables, after });
+    return need(need(data, "repository"), "pullRequest");
+  };
+  const reviews = PAGED_FIELDS.reviews;
+  const node = await read("PullRequestGateFacts", [prSelection(GATE_PLAIN_FIELDS), reviews.select, FILES_SELECTION, ROLLUP_SELECTION].join(" "), null);
+  refuseCutClosingReferences(node, pr);
+  const all = (noun: string, selection: string, pick: (pull: any) => any) => allNodes(async (after) => {
+    if (after === null) return pick(node);
+    const page = await read("PullRequestGateFactsPage", `headRefOid ${selection}`, after);
+    if (need(page, "headRefOid") !== node.headRefOid) throw new Error(`The head of pull request #${pr} moved during the read. Run the command again.`);
+    return pick(page);
+  }, noun);
+  return {
+    ...mapPr(node, GATE_PLAIN_FIELDS),
+    reviews: reviews.map!({ nodes: await all("reviews", reviews.select!, (pull) => need(pull, "reviews")) }),
+    files: await all("files", FILES_SELECTION, (pull) => need(pull, "files")),
+    statusCheckRollup: (await all("checks", ROLLUP_SELECTION, rollupContexts)).map(rollupRow),
+  };
+}
+
+// `gh` reads every page of the closing issues; a cut list would read as "closes nothing more".
+function refuseCutClosingReferences(node: any, pr: number): void {
+  if (need(need(need(node, "closingIssuesReferences"), "pageInfo"), "hasNextPage") !== false) {
+    throw new Error(`Pull request #${pr} closes more than 100 issues; this read holds the first 100 only. Remove closing references from the pull request until at most 100 remain, then run the command again.`);
+  }
+}
+
 async function readPlain(
   client: GitHubClient,
   { owner, repo, pr, fields }: RepoTarget & { pr: number; fields: string[] },
@@ -56,9 +95,6 @@ async function readPlain(
   if (rollupHead !== undefined && need(node, "headRefOid") !== rollupHead) {
     throw new Error(`The head of pull request #${pr} moved during the read. Run the command again.`);
   }
-  // `gh` reads every page of the closing issues; a cut list would read as "closes nothing more".
-  if (plain.includes("closingIssuesReferences") && need(need(need(node, "closingIssuesReferences"), "pageInfo"), "hasNextPage") !== false) {
-    throw new Error(`Pull request #${pr} closes more than 100 issues; this read holds the first 100 only. Remove closing references from the pull request until at most 100 remain, then run the command again.`);
-  }
+  if (plain.includes("closingIssuesReferences")) refuseCutClosingReferences(node, pr);
   return { ...mapPr(node, plain), ...rollup };
 }

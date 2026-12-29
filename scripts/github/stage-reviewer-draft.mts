@@ -1,9 +1,7 @@
 #!/usr/bin/env node
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { spawnRecorded } from "@dev-loops/core/github/gh-call-log";
-import { takeGhSlot } from "@dev-loops/core/github/gh-throttle";
-import { withSecondaryLimitBackoff } from "@dev-loops/core/github/gh";
+import { stagePendingReview } from "@dev-loops/core/github/pr-writes";
 import { formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
 import { parseArgs } from "node:util";
 import { parsePositiveInteger, requireTokenValue } from "../_cli-primitives.mts";
@@ -27,7 +25,17 @@ Exit codes:
   1   Error
   2   Invalid --jq filter
 `;
-export function parseStageDraftCliArgs(argv) {
+interface StageDraftOptions {
+  repo?: string;
+  pr?: number;
+  reviewFile?: string;
+  localStateOutput?: string;
+  help: boolean;
+  jq?: string;
+  silent?: boolean;
+  fields?: string;
+}
+export function parseStageDraftCliArgs(argv: readonly string[]): StageDraftOptions {
   const { tokens } = parseArgs({
     args: [...argv],
     options: {
@@ -42,7 +50,7 @@ export function parseStageDraftCliArgs(argv) {
     strict: false,
     tokens: true,
   });
-  const options = {
+  const options: StageDraftOptions = {
     repo: undefined,
     pr: undefined,
     reviewFile: undefined,
@@ -87,48 +95,7 @@ export function parseStageDraftCliArgs(argv) {
   parseRepoSlug(options.repo);
   return options;
 }
-function runChild(command, args, env, stdinText) {
-  const attempt = async () => {
-    if (command === "gh") await takeGhSlot({ env });
-    return spawnChild(command, args, env, stdinText);
-  };
-  return command === "gh" ? withSecondaryLimitBackoff(attempt) : attempt();
-}
-function spawnChild(command, args, env, stdinText) {
-  return new Promise((resolve, reject) => {
-    const child = spawnRecorded(command, args, {
-      env,
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => {
-      stdout += String(chunk);
-    });
-    child.stderr.on("data", (chunk) => {
-      stderr += String(chunk);
-    });
-    if (stdinText === undefined) {
-      child.stdin.end();
-    } else {
-      child.stdin.end(stdinText);
-    }
-    child.on("error", reject);
-    child.on("close", (code) => {
-      resolve({ code, stdout, stderr });
-    });
-  });
-}
-function parseJson(text) {
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw new Error(`Invalid JSON from gh: ${text.trim() || "<empty>"}`);
-  }
-}
-function parseDraftReviewResponse(payload) {
+function parseDraftReviewResponse(payload: any) {
   const reviewId = payload?.id;
   const reviewUrl = typeof payload?.html_url === "string"
     ? payload.html_url
@@ -142,7 +109,7 @@ function parseDraftReviewResponse(payload) {
   }
   return { reviewId, reviewUrl, state, commitSha };
 }
-async function postDraftReview({ repo, pr, reviewPayload }, { env = process.env, ghCommand = "gh" } = {}) {
+async function postDraftReview({ repo, pr, reviewPayload }: { repo: string; pr: number; reviewPayload: any }, env: NodeJS.ProcessEnv) {
   // ISSUE/PR-ID GUARD (#1731): a staged review body must never emit a raw
   // issue/PR id (fail-closed unless explicitly allowlisted), mirroring the
   // guarded gate-review write helpers.
@@ -150,19 +117,9 @@ async function postDraftReview({ repo, pr, reviewPayload }, { env = process.env,
   for (const comment of reviewPayload?.comments ?? []) {
     guardCommentBodyNoIssuePrIds(comment?.body, { ref: "staged reviewer-draft inline comment" });
   }
-  const result = await runChild(
-    ghCommand,
-    ["api", "-X", "POST", `repos/${repo}/pulls/${pr}/reviews`, "--input", "-"],
-    env,
-    `${JSON.stringify(reviewPayload)}\n`,
-  );
-  if (result.code !== 0) {
-    const detail = result.stderr.trim() || `exit code ${result.code}`;
-    throw new Error(`gh command failed: ${detail}`);
-  }
-  return parseJson(result.stdout);
+  return stagePendingReview({ repo, pr, review: reviewPayload }, { env });
 }
-async function writeLocalState(pathname, fragment) {
+async function writeLocalState(pathname: string | undefined, fragment: ReturnType<typeof parseDraftReviewResponse>) {
   if (!pathname) {
     return null;
   }
@@ -173,7 +130,7 @@ async function writeLocalState(pathname, fragment) {
     if (parsed && typeof parsed === "object") {
       current = parsed;
     }
-  } catch (error) {
+  } catch (error: any) {
     if (error && error.code !== "ENOENT") {
       throw error;
     }
@@ -192,13 +149,12 @@ async function writeLocalState(pathname, fragment) {
   return pathname;
 }
 export async function runCli(
-  argv = process.argv.slice(2),
+  argv: string[] = process.argv.slice(2),
   {
     stdout = process.stdout,
     stderr = process.stderr,
     env = process.env,
-    ghCommand = "gh",
-  } = {},
+  }: { stdout?: NodeJS.WritableStream; stderr?: NodeJS.WritableStream; env?: NodeJS.ProcessEnv } = {},
 ) {
   const options = parseStageDraftCliArgs(argv);
   if (options.help) {
@@ -210,7 +166,9 @@ export async function runCli(
     process.exitCode = outputError;
     return;
   }
-  const rawReview = parseJsonText(await readFile(options.reviewFile, "utf8"));
+  // The parser refused a missing one above.
+  const { repo, pr, reviewFile } = options as Required<Pick<StageDraftOptions, "repo" | "pr" | "reviewFile">>;
+  const rawReview = parseJsonText(await readFile(reviewFile, "utf8"));
   if (!rawReview || typeof rawReview !== "object") {
     throw new Error("--review-file must contain a JSON object");
   }
@@ -218,14 +176,12 @@ export async function runCli(
   if (!reviewPayload.commit_id) {
     throw new Error("Merged review payload must include headSha so the pending review is pinned to a commit");
   }
-  const draftReview = parseDraftReviewResponse(
-    await postDraftReview({ repo: options.repo, pr: options.pr, reviewPayload }, { env, ghCommand }),
-  );
+  const draftReview = parseDraftReviewResponse(await postDraftReview({ repo, pr, reviewPayload }, env));
   const localStatePath = await writeLocalState(options.localStateOutput, draftReview);
   process.exitCode = emitResult({
     ok: true,
-    repo: options.repo,
-    pr: options.pr,
+    repo,
+    pr,
     reviewId: draftReview.reviewId,
     reviewUrl: draftReview.reviewUrl,
     reviewState: draftReview.state,

@@ -18,10 +18,9 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { booleanFlagValue, requireTokenValue, parsePositiveInteger, runChild, shellQuote } from "../_cli-primitives.mts";
-import { loadLoopInfo, readResultJson } from "./ui-review-diagnose.mts";
+import { booleanFlagValue, parseCommandArgs, parsePositiveInteger, runChild, shellQuote } from "../_cli-primitives.mts";
+import { loadLoopInfo, readResultJson } from "./_ui-review-helpers.mts";
 import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
 import {
   buildArtifactHtml,
@@ -30,12 +29,12 @@ import {
   severityToEvent,
   ARTIFACT_MAX_SCREENSHOT_BYTES,
 } from "@dev-loops/core/loop/ui-review-report";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-export const STAGE_REVIEWER_DRAFT_SCRIPT = path.join(HERE, "..", "github", "stage-reviewer-draft.mts");
+const stageReviewerDraftScript = () => path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "github", "stage-reviewer-draft.mts");
 
-const MIME_BY_EXT = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif" };
+const MIME_BY_EXT: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif" };
 
 const USAGE = `Usage:
   ui-review-report.mjs --pr <n> --diagnose-result <p> --html-output <p> [--repo <slug>] [--out <p>] [options]
@@ -61,48 +60,59 @@ Output (stdout, JSON):
 
 ${JQ_OUTPUT_USAGE}`.trim();
 
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => buildParseError(USAGE)(message);
 
-export function parseUiReviewReportCliArgs(argv) {
-  const options = {
-    help: false, pr: undefined, diagnoseResult: undefined, htmlOutput: undefined,
-    repo: undefined, reviewFile: undefined, submitAuthorized: false, hostedUrl: undefined, dryRun: false,
-  };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      pr: { type: "string" },
-      "diagnose-result": { type: "string" },
-      "html-output": { type: "string" },
-      repo: { type: "string" },
-      "review-file": { type: "string" },
-      "submit-authorized": { type: "boolean" },
-      "hosted-url": { type: "string" },
-      "dry-run": { type: "boolean" },
-      out: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
-    if (token.kind !== "option") continue;
-    if (token.name === "help") { options.help = true; return options; }
-    if (token.name === "pr") { options.pr = parsePositiveInteger(requireTokenValue(token, parseError), "--pr", parseError); continue; }
-    if (token.name === "diagnose-result") { options.diagnoseResult = requireTokenValue(token, parseError, { flagPattern: /^-/u }); continue; }
-    if (token.name === "html-output") { options.htmlOutput = requireTokenValue(token, parseError, { flagPattern: /^-/u }); continue; }
-    if (token.name === "repo") { options.repo = requireTokenValue(token, parseError); continue; }
-    if (token.name === "review-file") { options.reviewFile = requireTokenValue(token, parseError, { flagPattern: /^-/u }); continue; }
-    if (token.name === "submit-authorized") { options.submitAuthorized = booleanFlagValue(token.value); continue; }
-    if (token.name === "hosted-url") { options.hostedUrl = requireTokenValue(token, parseError); continue; }
-    if (token.name === "dry-run") { options.dryRun = booleanFlagValue(token.value); continue; }
-    if (token.name === "out") { options.out = requireTokenValue(token, parseError); continue; }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+/** `pr`, `diagnoseResult` and `htmlOutput` are set unless `help` is. */
+interface Args extends OutputOptions {
+  pr: number;
+  diagnoseResult: string;
+  htmlOutput: string;
+  repo?: string;
+  reviewFile?: string;
+  submitAuthorized?: boolean;
+  hostedUrl?: string;
+  dryRun?: boolean;
+  out?: string;
+}
+
+type BuildArtifactInput = NonNullable<Parameters<typeof buildArtifactHtml>[0]>;
+
+interface Review {
+  reviewId: unknown;
+  reviewUrl: string | null;
+  commitSha: string | null;
+}
+
+interface PostInput {
+  repo: string;
+  pr: number;
+  reviewFile: string;
+  cwd: string;
+}
+
+interface Seams {
+  run?: typeof runChild;
+  loadLiveHead?: (pr: number, repo: string, cwd: string) => string | null;
+  postReview?: (input: PostInput) => Review;
+}
+
+const OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  pr: { type: "string" },
+  "diagnose-result": { type: "string" },
+  "html-output": { type: "string" },
+  repo: { type: "string" },
+  "review-file": { type: "string" },
+  "submit-authorized": { type: "boolean", read: booleanFlagValue },
+  "hosted-url": { type: "string" },
+  "dry-run": { type: "boolean", read: booleanFlagValue },
+  out: { type: "string" },
+};
+
+export function parseUiReviewReportCliArgs(argv: string[]): Args {
+  const options = { submitAuthorized: false, dryRun: false, ...parseCommandArgs<Args>(argv, OPTIONS, parseError, { positionalLabel: null }) };
+  if (options.help) return options;
+  if (options.pr !== undefined) options.pr = parsePositiveInteger(String(options.pr), "--pr", parseError);
   if (options.pr === undefined) throw parseError("Missing required --pr");
   if (!options.diagnoseResult) throw parseError("Missing required --diagnose-result");
   if (!options.htmlOutput) throw parseError("Missing required --html-output");
@@ -111,7 +121,7 @@ export function parseUiReviewReportCliArgs(argv) {
 
 /** Reuse the live head SHA from `loop info --pr` (never an ad-hoc re-fetch), so
  * the report can detect the head advancing since diagnose and fail closed. */
-function loadLiveHeadSha(pr, repo, cwd) {
+function loadLiveHeadSha(pr: number, repo: string, cwd: string) {
   const sha = loadLoopInfo(pr, repo, cwd)?.pr?.headRefOid;
   return typeof sha === "string" && sha.trim().length > 0 ? sha.trim() : null;
 }
@@ -125,23 +135,23 @@ function loadLiveHeadSha(pr, repo, cwd) {
  * prefix, so we derive the largest raw file size whose data URI still fits that
  * budget and omit oversize files here — before the wasted read+encode that
  * buildArtifactHtml would only drop again. Both layers then apply one limit. */
-export function loadScreenshot(findings, caps) {
+export function loadScreenshot(findings: { evidence?: { screenshotPath?: string } | null }[], caps: string[]) {
   const withEvidence = findings.find((f) => f?.evidence?.screenshotPath);
   const p = withEvidence?.evidence?.screenshotPath;
   return p ? loadScreenshotFile(p, caps, "evidence") : null;
 }
 
 /** Load one named-state screenshot per entry (same size cap); failures push a cap, never throw. */
-export function loadStateScreenshots(states, caps) {
+export function loadStateScreenshots(states: { screenshotPath?: unknown; flow?: string | null; step?: string | null }[] | undefined, caps: string[]) {
   return (Array.isArray(states) ? states : [])
     .map((s) => {
       const shot = typeof s?.screenshotPath === "string" ? loadScreenshotFile(s.screenshotPath, caps, "state") : null;
       return shot ? { flow: s.flow ?? null, step: s.step ?? null, ...shot } : null;
     })
-    .filter(Boolean);
+    .filter((shot) => shot !== null);
 }
 
-function loadScreenshotFile(p, caps, label) {
+function loadScreenshotFile(p: string, caps: string[], label: string) {
   let size;
   try {
     size = statSync(p).size;
@@ -170,8 +180,8 @@ function loadScreenshotFile(p, caps, label) {
 
 /** Post the head-pinned PENDING review via the shared poster and return its
  * parsed result. The poster asserts state === PENDING and pins to commit_id. */
-function postPendingReview({ repo, pr, reviewFile, cwd }) {
-  const raw = execFileSync(process.execPath, [STAGE_REVIEWER_DRAFT_SCRIPT, "--repo", repo, "--pr", String(pr), "--review-file", reviewFile], {
+function postPendingReview({ repo, pr, reviewFile, cwd }: PostInput): Review {
+  const raw = execFileSync(process.execPath, [stageReviewerDraftScript(), "--repo", repo, "--pr", String(pr), "--review-file", reviewFile], {
     cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
   });
   const parsed = JSON.parse(raw);
@@ -184,7 +194,7 @@ function postPendingReview({ repo, pr, reviewFile, cwd }) {
  * consumes the recorded id). A gist renders HTML as source, so the raw file URL
  * is the plain-text/download view. Fails closed: a non-zero gh exit or missing
  * URL throws — the caller states the reason and never links a fake URL. */
-export async function publishGist({ htmlPath, pr, run = runChild, ghCommand = "gh", env = process.env }) {
+export async function publishGist({ htmlPath, pr, run = runChild, ghCommand = "gh", env = process.env }: { htmlPath: string; pr: number; run?: typeof runChild; ghCommand?: string; env?: NodeJS.ProcessEnv }) {
   const desc = `UI review findings — PR #${pr} (self-contained HTML; renders as source on GitHub Gist)`;
   const result = await run(ghCommand, ["gist", "create", htmlPath, "--desc", desc], env);
   if (result.code !== 0) {
@@ -202,13 +212,7 @@ export async function publishGist({ htmlPath, pr, run = runChild, ghCommand = "g
   return { url, id, rawUrl: `${url}/raw` };
 }
 
-export async function runCli(
-  argv = process.argv.slice(2),
-  { stdout = process.stdout, stderr = process.stderr, env = process.env, run = runChild, loadLiveHead = loadLiveHeadSha, postReview = postPendingReview } = {},
-) {
-  const options = parseUiReviewReportCliArgs(argv);
-  if (options.help) { stdout.write(`${USAGE}\n`); return; }
-
+async function operate(options: Args, { stderr, env, run = runChild, loadLiveHead = loadLiveHeadSha, postReview = postPendingReview }: CommandContext & Seams) {
   const cwd = process.cwd();
   const rawRepo = options.repo || detectRepoSlug(cwd);
   if (!rawRepo) throw parseError("Repo auto-detection failed. Set origin remote or use --repo.");
@@ -232,7 +236,7 @@ export async function runCli(
     throw parseError(`Live PR head (${liveHeadSha}) advanced past the diagnosed head (${diagnosedHeadSha}); re-run diagnose. Failing closed.`);
   }
 
-  const caps = [];
+  const caps: string[] = [];
   const screenshot = loadScreenshot(findings, caps);
   const { html, caps: artifactCaps } = buildArtifactHtml({
     findings,
@@ -247,7 +251,7 @@ export async function runCli(
   mkdirSync(path.dirname(path.resolve(options.htmlOutput)), { recursive: true });
   writeFileSync(options.htmlOutput, html, "utf8");
 
-  let hosting = decideHosting({ htmlPath: path.resolve(options.htmlOutput), env });
+  let hosting: ReturnType<typeof decideHosting> & { gist?: { id: string | null; url: string; rawUrl: string }; reason?: string } = decideHosting({ htmlPath: path.resolve(options.htmlOutput), env });
   const policy = severityToEvent({ findings, submitAuthorized: options.submitAuthorized });
 
   // Off-Claude default: publish the HTML as a secret gist to yield a real hosted
@@ -261,7 +265,7 @@ export async function runCli(
       hostedUrl = gist.url;
       hosting = { ...hosting, gist: { id: gist.id, url: gist.url, rawUrl: gist.rawUrl } };
     } catch (err) {
-      const reason = `GitHub-native gist publish failed: ${err?.message ?? err}`;
+      const reason = `GitHub-native gist publish failed: ${(err as Error | undefined)?.message ?? err}`;
       hosting = { hosting: "unavailable", publishable: false, htmlPath: hosting.htmlPath, reason };
       caps.push(`hosting: ${reason}`);
     }
@@ -284,13 +288,14 @@ export async function runCli(
   for (const cap of caps) stderr.write(`[ui-review-report] cap: ${cap}\n`);
 
   // A refused staging still hands back the artifacts and the gist id, so teardown can use this result.
-  let review = null;
-  let error = null;
+  let review: Review | null = null;
+  let error: string | null = null;
   if (!options.dryRun) {
     try {
       review = postReview({ repo, pr: options.pr, reviewFile, cwd });
     } catch (err) {
-      error = err?.stderr?.trim() || err?.message || String(err);
+      const failed = err as { stderr?: string; message?: string } | undefined;
+      error = failed?.stderr?.trim() || failed?.message || String(err);
     }
   }
 
@@ -318,12 +323,20 @@ export async function runCli(
   if (error !== null) {
     stderr.write(`[ui-review-report] staging failed: ${error.replace(/\s*[\r\n]+\s*/gu, " ")} ${result.recovery}\n`);
   }
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, ok: result.ok, out: options.out });
+  return result;
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
+const SHELL: CommandShell<Args, Awaited<ReturnType<typeof operate>>, Seams> = {
+  usage: `${USAGE}\n`,
+  parse: parseUiReviewReportCliArgs,
+  operate,
+  formatError: formatCliError,
+  strictPaths: false,
+  outFile: (options) => options.out,
+};
+
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

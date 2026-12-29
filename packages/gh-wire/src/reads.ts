@@ -82,19 +82,16 @@ export async function listReviewThreads(
 }
 
 /**
- * The rows of all pages of a REST list, by the `Link` header. Each row holds the `required` keys.
+ * The rows of all pages of a REST list, by the `Link` header. `check` refuses a row.
  * `client.paginate` is not used: it turns a 409 and an answer without a body into an empty page.
  */
-async function restList(client: GitHubClient, route: string, params: object, required: string[]): Promise<any[]> {
+async function linkedRows(client: GitHubClient, route: string, params: object, check?: (row: any) => void): Promise<any[]> {
   const rows: any[] = [];
   const seen = new Set<string>();
   let response: any = await client.request(route, { ...params, per_page: 100 } as any);
   for (;;) {
     if (!Array.isArray(response.data)) throw new Error("The answer of GitHub is not a list. Run the command again.");
-    for (const row of response.data) {
-      for (const key of required) need(row, key);
-      needActor(row, "user", ["login", "type"]);
-    }
+    if (check) response.data.forEach(check);
     rows.push(...response.data);
     const next = /<([^<>]+)>;\s*rel="next"/u.exec(response.headers.link ?? "")?.[1];
     if (!next) return rows;
@@ -103,6 +100,21 @@ async function restList(client: GitHubClient, route: string, params: object, req
     response = await client.request(`GET ${next}`);
   }
 }
+
+// Each row holds the `required` keys and the fields of its user that decide its trust.
+const restList = (client: GitHubClient, route: string, params: object, required: string[]) =>
+  linkedRows(client, route, params, (row) => {
+    for (const key of required) need(row, key);
+    needActor(row, "user", ["login", "type"]);
+  });
+
+/** Every issue comment as GitHub sends it: a row without a trust field is kept. */
+export const listIssueCommentRows = (client: GitHubClient, { owner, repo, issue }: RepoTarget & { issue: number }) =>
+  linkedRows(client, "GET /repos/{owner}/{repo}/issues/{issue_number}/comments", { owner, repo, issue_number: issue, page: 1 });
+
+/** Every timeline event of an issue or pull request. */
+export const listTimelineEvents = (client: GitHubClient, { owner, repo, issue }: RepoTarget & { issue: number }) =>
+  linkedRows(client, "GET /repos/{owner}/{repo}/issues/{issue_number}/timeline", { owner, repo, issue_number: issue, page: 1 });
 
 /** The issue comments of an issue or pull request, as REST answers them. */
 export const listAllIssueComments = (client: GitHubClient, { owner, repo, issue }: RepoTarget & { issue: number }) =>

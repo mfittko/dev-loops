@@ -24,11 +24,21 @@ export function buildIssueParentGhArgs({ repo, number }: { repo: string; number:
 
 export const VIEW_ISSUE_DEFAULT_FIELDS = "number,title,body,state,author,labels,url,createdAt,updatedAt";
 
-export type Runtime = { env?: Record<string, string | undefined>; client?: Awaited<ReturnType<typeof createGitHubClient>>; signal?: AbortSignal };
+export type Runtime = { env?: Record<string, string | undefined>; client?: Awaited<ReturnType<typeof createGitHubClient>>; signal?: AbortSignal; runChild?: any };
 
 export const open = async (repo: string, { env = process.env, client, signal }: Runtime) => {
   const { owner, name } = parseRepoSlug(repo);
   return { client: client ?? await createGitHubClient({ env, signal }), target: { owner, repo: name } };
+};
+
+/**
+ * `open` for one read of a caller that counts its GitHub calls: it hangs `countCalls` on its `runChild`,
+ * and the reads start no child. shortcut: a read with several pages counts once; count in the client's hook
+ * when a budget needs each request.
+ */
+export const counted = (repo: string, runtime: Runtime) => {
+  runtime.runChild?.countCalls?.(1);
+  return open(repo, runtime);
 };
 
 /** `signal` is a deadline for the whole read. */
