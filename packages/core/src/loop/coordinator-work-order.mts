@@ -30,8 +30,12 @@ export const RULE_REFERENCES = {
   guardFailure: { onFailure: "stop_and_report", rules: [`${WORKTREE_DOC}#WORKTREE-COMMIT-MSG-GUARD`, `${WORKTREE_DOC}#WORKTREE-DEFAULT-BRANCH-GUARD`, `${WORKTREE_DOC}#WORKTREE-WRONG-CHECKOUT-GUARD`] },
 };
 
-export class CoordinatorWorkOrderRefusal extends Error {
+// Merged with the class: a class field would change the emitted JavaScript, and Playwright's Babel rejects `declare` fields.
+export interface CoordinatorWorkOrderRefusal {
   recovery: string | undefined;
+}
+
+export class CoordinatorWorkOrderRefusal extends Error {
   constructor(message: string, recovery?: string) { super(message); this.recovery = recovery; }
 }
 

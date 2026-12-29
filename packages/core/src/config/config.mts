@@ -1754,10 +1754,13 @@ export function configLoadFailure(loadResult: { errors?: ConfigLoadError[]; chec
   };
 }
 
-export class ConfigLoadFailedError extends Error {
+// Merged with the class: a class field would change the emitted JavaScript, and Playwright's Babel rejects `declare` fields.
+export interface ConfigLoadFailedError {
   code: string;
   configError: ConfigLoadFailure;
+}
 
+export class ConfigLoadFailedError extends Error {
   constructor(configError: ConfigLoadFailure) {
     super(`config_load_failed: invalid dev-loops config: ${configError.errors.join("; ")} (CONFIG-LOAD-FAIL-CLOSED)`);
     this.name = "ConfigLoadFailedError";
