@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
-import { parseTranscriptFile } from "./audit-pi-session.mts";
+import { parseTranscriptFile } from "./session-reader.mts";
 
 export class ArgError extends Error {}
 

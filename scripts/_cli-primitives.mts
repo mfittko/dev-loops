@@ -17,4 +17,4 @@ export {
 } from "@dev-loops/core/cli/primitives";
 
 // A branch name that is safe to print into a shell command and to pass to git as `origin/<name>`.
-export const isPlainBranchName = (value) => typeof value === "string" && /^(?![-/])(?!.*\.\.)[A-Za-z0-9._/-]+$/.test(value);
+export const isPlainBranchName = (value: unknown): boolean => typeof value === "string" && /^(?![-/])(?!.*\.\.)[A-Za-z0-9._/-]+$/.test(value);

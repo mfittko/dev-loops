@@ -14,7 +14,8 @@ import {
 } from "../../packages/core/src/loop/run-inspection.mts";
 import { STATE as COPILOT_STATE } from "../../packages/core/src/loop/copilot-loop-state.mts";
 import { interpretReviewerLoopState } from "../../packages/core/src/loop/reviewer-loop-state.mts";
-import { inspectRun, inspectRunLoopIterations, parseInspectRunCliArgs } from "../../scripts/loop/inspect-run.mts";
+import { inspectRun, inspectRunLoopIterations } from "../../scripts/loop/_inspect-run.mts";
+import { parseInspectRunCliArgs } from "../../scripts/loop/inspect-run.mts";
 import {
   makeCopilotEvidence,
   makeReviewerEvidence,

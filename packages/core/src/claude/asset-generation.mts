@@ -45,7 +45,7 @@ export const TOOL_NAME_MAP = Object.freeze({
   review_loop: ["Agent"],
 });
 
-const GENERATED_NOTE = (source) =>
+const GENERATED_NOTE = (source: string) =>
   `<!-- GENERATED from ${source} by scripts/claude/generate-claude-assets.mjs — do not edit; edit the source and regenerate. -->`;
 
 /**
@@ -57,11 +57,8 @@ const GENERATED_NOTE = (source) =>
  * wrapped in the source with `<!-- pi-only -->` … `<!-- /pi-only -->` and removed here. Resulting
  * blank-line runs are collapsed so the stripped body stays clean. `subagent` prose in general is
  * NOT stripped — Claude has subagents too.
- *
- * @param {string} body
- * @returns {string}
  */
-export function stripPiOnlyBlocks(body) {
+export function stripPiOnlyBlocks(body: unknown): string {
   const s = String(body);
   // True no-op when there are no markers — must NOT touch blank-line runs in marker-free
   // bodies (they may carry intentional spacing; collapsing them would drift the committed tree).
@@ -86,11 +83,8 @@ export function stripPiOnlyBlocks(body) {
  * resolves a live dev-loops checkout first and otherwise the plugin's pinned installed package
  * (`.claude/package.json`), so the generator stays repository-agnostic. The Pi-only
  * package-root resolution note is removed separately by `stripPiOnlyBlocks`.
- *
- * @param {string} body
- * @returns {string}
  */
-export function rewriteCliInvocation(body) {
+export function rewriteCliInvocation(body: unknown) {
   return String(body)
     .split("node <dev-loops-package-root>/").join("dev-loops-run ")
     // A source link `agents/<name>.agent.md` names the generated `.claude/agents/<name>.md` in the mirror.
@@ -113,11 +107,8 @@ export function rewriteCliInvocation(body) {
  * `.claude/` (e.g. `../skills/docs/x` → the bundled `.claude/skills/docs/x`), whose relative depth
  * is preserved verbatim — shifting those would break them. Skills need no rewrite at all for the
  * same reason (their `../docs/x` targets the bundled `.claude/skills/docs/x`).
- *
- * @param {string} body
- * @returns {string}
  */
-export function rewriteGeneratedRepoDocLinks(body) {
+export function rewriteGeneratedRepoDocLinks(body: unknown) {
   return String(body).replace(/(\]\(<?)(\.\.\/docs\/)/g, "$1../$2");
 }
 
@@ -174,32 +165,22 @@ export const BARE_DEV_LOOPS_NS_SOURCE = String.raw`\bdev-loops\s+(${WRAPPER_NS})
  * Namespace invocations render as `dev-loops-run cli/index.mjs <namespace> <sub>` (ADR 0118). Idempotent: the rewritten output never
  * re-matches (the launcher name is followed by a path/`cli/index.mjs`, not `scripts/` or a bare
  * namespace token).
- * @param {string} body
- * @param {string} [launcher]
- * @returns {string}
  */
-export function rewriteWrapperInvocation(body, launcher = WRAPPER_LAUNCHER) {
+export function rewriteWrapperInvocation(body: unknown, launcher = WRAPPER_LAUNCHER) {
   return String(body)
     .replace(new RegExp(BARE_NODE_SCRIPTS_SOURCE, "g"), `${launcher} $1`)
     .replace(new RegExp(BARE_DEV_LOOPS_NS_SOURCE, "g"), `${launcher} cli/index.mjs $1 `);
 }
 
-/**
- * Map a single Pi tool name to its Claude tool name(s).
- * @param {string} name
- * @returns {string[]} Claude tool names (empty if unknown).
- */
-export function mapTool(name) {
-  return TOOL_NAME_MAP[String(name).trim()] ?? [];
+/** Map a single Pi tool name to its Claude tool name(s); empty if unknown. */
+export function mapTool(name: unknown): string[] {
+  // cast: `?? []` answers a name that is no key of the map
+  return TOOL_NAME_MAP[String(name).trim() as keyof typeof TOOL_NAME_MAP] ?? [];
 }
 
-/**
- * Map a list of Pi tool names to deduped Claude tool names, preserving first-seen order.
- * @param {string[]} tools
- * @returns {string[]}
- */
-export function mapTools(tools) {
-  const out = [];
+/** Map a list of Pi tool names to deduped Claude tool names, preserving first-seen order. */
+export function mapTools(tools: string[] | null | undefined): string[] {
+  const out: string[] = [];
   for (const tool of tools ?? []) {
     for (const mapped of mapTool(tool)) {
       if (!out.includes(mapped)) {
@@ -210,12 +191,8 @@ export function mapTools(tools) {
   return out;
 }
 
-/**
- * Split a source markdown file into its parsed frontmatter and verbatim body.
- * @param {string} raw
- * @returns {{ frontmatter: Record<string, unknown>, body: string }}
- */
-export function splitFrontmatter(raw, source) {
+/** Split a source markdown file into its parsed frontmatter and verbatim body. */
+export function splitFrontmatter(raw: unknown, source?: string): { frontmatter: any; body: string } {
   const where = source ? ` (${source})` : "";
   const match = String(raw).match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
   if (!match) {
@@ -231,7 +208,7 @@ export function splitFrontmatter(raw, source) {
 }
 
 /** Normalize a Pi `tools` value (YAML list) into a string[] of names. */
-function normalizeToolList(value) {
+function normalizeToolList(value: unknown) {
   if (Array.isArray(value)) {
     return value.map((v) => String(v).trim()).filter(Boolean);
   }
@@ -251,10 +228,10 @@ function normalizeToolList(value) {
  * loaded config to tune the generated tree per repo. A Claude-only `claudeModel`
  * frontmatter key is the fallback when the resolver returns inherit, so a role
  * without a tier does not inherit its dispatcher's model and config still wins.
- * @param {{ source: string, raw: string, config?: object }} input
- * @returns {string} Full generated file content.
+ *
+ * Returns the full generated file content.
  */
-export function transformAgent({ source, raw, config = {} }) {
+export function transformAgent({ source, raw, config = {} }: { source: string; raw: string; config?: Parameters<typeof resolveRoleModel>[0] }) {
   const { frontmatter, body: rawBody } = splitFrontmatter(raw, source);
   const body = rewriteWrapperInvocation(rewriteGeneratedRepoDocLinks(rewriteCliInvocation(stripPiOnlyBlocks(rawBody))));
   const tools = mapTools(normalizeToolList(frontmatter.tools));
@@ -296,10 +273,10 @@ export function transformAgent({ source, raw, config = {} }) {
  * is a prompt (with `$ARGUMENTS`) that invokes the existing entrypoint, so there is NO routing
  * logic here. Frontmatter keeps Claude's command fields (`description`, `argument-hint`); the body
  * is passed through `stripPiOnlyBlocks` + `rewriteCliInvocation` like agents/skills.
- * @param {{ source: string, raw: string }} input
- * @returns {string} Full generated file content.
+ *
+ * Returns the full generated file content.
  */
-export function transformCommand({ source, raw }) {
+export function transformCommand({ source, raw }: { source: string; raw: string }) {
   const { frontmatter, body: rawBody } = splitFrontmatter(raw, source);
   const body = rewriteWrapperInvocation(rewriteGeneratedRepoDocLinks(rewriteCliInvocation(stripPiOnlyBlocks(rawBody))));
 
@@ -322,11 +299,8 @@ export function transformCommand({ source, raw }) {
  * - `claude-sync: false`
  * - `harness: pi` (or `harness: ["pi"]`)
  * - `pi-only: true`
- *
- * @param {Record<string, unknown> | undefined} frontmatter
- * @returns {boolean}
  */
-export function isSkillExcludedFromClaude(frontmatter) {
+export function isSkillExcludedFromClaude(frontmatter: Record<string, unknown> | undefined) {
   if (!frontmatter || typeof frontmatter !== "object") {
     return false;
   }
@@ -350,10 +324,9 @@ export function isSkillExcludedFromClaude(frontmatter) {
 
 /**
  * Transform a canonical `skills/<name>/SKILL.md` into a Claude `.claude/skills/<name>/SKILL.md`.
- * @param {{ source: string, raw: string }} input
- * @returns {string} Full generated file content.
+ * Returns the full generated file content.
  */
-export function transformSkill({ source, raw }) {
+export function transformSkill({ source, raw }: { source: string; raw: string }) {
   const { frontmatter, body: rawBody } = splitFrontmatter(raw, source);
   const body = rewriteWrapperInvocation(rewriteCliInvocation(stripPiOnlyBlocks(rawBody)));
   const tools = mapTools(normalizeToolList(frontmatter["allowed-tools"]));

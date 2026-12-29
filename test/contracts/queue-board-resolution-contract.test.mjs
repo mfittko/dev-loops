@@ -39,9 +39,9 @@ async function projectScripts(dir = projectsRoot) {
   );
 }
 
-// The reconcile operation is in scripts/lib, so the scan reads it with its command.
+// The reconcile operation is in scripts/loop, so the scan reads it with its command.
 const operationSource = async (name) => (commandName(name) === "reconcile-queue.mjs"
-  ? readFile(path.join(repoRoot, "scripts/lib/reconcile-queue.mts"), "utf8")
+  ? readFile(path.join(repoRoot, "scripts/loop/_reconcile-queue.mts"), "utf8")
   : "");
 
 test("the queue command scan reads .mts scripts and keeps the exclusions", () =>

@@ -40,7 +40,8 @@ import { resolveLinkedIssuesFromPr } from "./detect-pr-gate-coordination-state.m
 import { closingRefs } from "./_slice-linkage.mts";
 import { stripFencedCode } from "@dev-loops/core/loop/markdown-sections";
 import { designSpikeFiles } from "@dev-loops/core/loop/usability-judge";
-import { configLoadFailure, countLightModeFiles, lightModeCapState, loadDevLoopConfig, normalizeToBareBranch, resolveBaseBranch, resolveIssuelessEnabled, resolveLightMode, resolveWorkflowConfig, touchesConfigSource } from "@dev-loops/core/config";
+import { configLoadFailure, loadDevLoopConfig, normalizeToBareBranch, resolveBaseBranch, resolveIssuelessEnabled, resolveWorkflowConfig } from "@dev-loops/core/config";
+import { countLightModeFiles, lightModeCapState, resolveLightMode, touchesConfigSource } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { repoLinkedDocResolver } from "./detect-issue-refinement-artifact.mts";
 import { detectScope, detectWorkingTreeChangedFiles } from "./detect-change-scope.mts";
 import { evaluateWorkingTreeSizeBudget } from "./check-size-budget.mts";
@@ -66,7 +67,7 @@ import {
 } from "@dev-loops/core/loop/refinement-grill-state";
 import { LOGICAL_COLUMN, loadBoardConfig, loadStateColumnMap, syncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
 import { enqueueBoardItem } from "../github/create-pr.mts";
-import { main as reconcileQueue } from "../lib/reconcile-queue.mts";
+import { main as reconcileQueue } from "./_reconcile-queue.mts";
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 

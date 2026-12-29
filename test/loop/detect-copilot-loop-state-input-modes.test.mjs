@@ -519,7 +519,7 @@ test("detect-copilot-loop-state auto-detect fails when the gh stub is missing a 
   assert.equal(result.stdout, "");
   assert.deepEqual(JSON.parse(result.stderr), {
     ok: false,
-    error: "gh command failed: unexpected gh args: api repos/owner/repo/pulls/17/requested_reviewers",
+    error: "no unclaimed gh fixture matched: api repos/owner/repo/pulls/17/requested_reviewers",
   });
 });
 

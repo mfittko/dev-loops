@@ -22,6 +22,7 @@ import { parseRepoSlug } from "../github/repo-slug.mts";
  * - `integer`: the smallest accepted value, 0 or 1; the value is a number.
  * - `repo`: the value is an `<owner/name>` slug.
  * - `inline` on a boolean: "refuse" or "ignore" an inline value such as `=false`; without it the value is read.
+ * - `read` on a boolean: which inline values mean true (default: every value but `false`).
  * - `blank: "omit"`: an empty or whitespace value counts as absent.
  *
  * Returns a Map of canonical option name -> value (last-wins for repeats, which
@@ -72,7 +73,7 @@ export function parseCliTokens(
       }
       // A bare boolean flag carries no value (parseArgs → undefined) and means true;
       // an explicit inline value (e.g. --flag=false) is honored rather than forced true.
-      const on = spec.inline === "ignore" || token.value === undefined || token.value !== "false";
+      const on = spec.inline === "ignore" || token.value === undefined || (spec.read ? spec.read(token.value) : token.value !== "false");
       values.set(token.name, on);
       if (token.name === "help" && on) return { values, positionals };
       continue;
@@ -105,6 +106,7 @@ export interface OptionSpec {
   integer?: 0 | 1;
   repo?: boolean;
   inline?: "refuse" | "ignore";
+  read?: (value: string) => boolean;
   blank?: "omit";
 }
 

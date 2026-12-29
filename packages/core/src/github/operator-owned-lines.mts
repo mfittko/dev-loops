@@ -18,34 +18,34 @@ const APPROVE_LIGHT_TRACK_LINE_RE = /^[ \t>*-]*approve\s+light-track(?:\s|$)/imu
 const APPROVE_RELEASE_RE = /\bapprove\s+release\s+(?:gh-wire\s+)?v?\d/i;
 const WAIVER_LINE_RE = /^\s*adr-tripwire:allow(?:\s|$)/mu;
 
-const refusal = (label, tail) => `OPERATOR-OWNED-LINE: refusing a comment with ${label}. ${tail} The human posts the line.`;
+const refusal = (label: string, tail: string) => `OPERATOR-OWNED-LINE: refusing a comment with ${label}. ${tail} The human posts the line.`;
 
 export const OPERATOR_OWNED_LINES = Object.freeze([
   Object.freeze({
     id: "approve-merge",
     label: "a line that opens with `approve merge`",
-    matches: (body) => APPROVE_MERGE_LINE_RE.test(body),
+    matches: (body: string) => APPROVE_MERGE_LINE_RE.test(body),
     standingAuthorization: false,
     refusal: refusal("a line that opens with `approve merge`", "That line is the operator's per-merge approval. No agent writes it and no flag overrides this."),
   }),
   Object.freeze({
     id: "approve-light-track",
     label: "a line that opens with `approve light-track`",
-    matches: (body) => APPROVE_LIGHT_TRACK_LINE_RE.test(body),
+    matches: (body: string) => APPROVE_LIGHT_TRACK_LINE_RE.test(body),
     standingAuthorization: false,
     refusal: refusal("a line that opens with `approve light-track`", "That line is the operator's light-track grant, which the ask-dialog hook posts. No agent writes it and no flag overrides this."),
   }),
   Object.freeze({
     id: "approve-release",
     label: "`approve release v<version>`",
-    matches: (body) => APPROVE_RELEASE_RE.test(stripNonAssertionMarkdown(body)),
+    matches: (body: string) => APPROVE_RELEASE_RE.test(stripNonAssertionMarkdown(body)),
     standingAuthorization: false,
     refusal: refusal("`approve release v<version>`", "That phrase, also as `approve release gh-wire v<version>`, is the operator's stable-release approval. No agent writes it and no flag overrides this."),
   }),
   Object.freeze({
     id: "adr-tripwire-allow",
     label: "an `adr-tripwire:allow` line",
-    matches: (body) => WAIVER_LINE_RE.test(body),
+    matches: (body: string) => WAIVER_LINE_RE.test(body),
     standingAuthorization: false,
     refusal: refusal("an `adr-tripwire:allow` line", "That line is the ADR tripwire waiver. Only the operator writes it, by editing the PR body in the GitHub UI. Add a decision record instead. No flag overrides this."),
   }),
@@ -59,7 +59,7 @@ export const OPERATOR_OWNED_LINES = Object.freeze([
 ]);
 
 /** Refusal text of the first matching entry the flag does not clear, else null. */
-export function findOperatorOwnedLineRefusal(body, { standingAuthorization = false } = {}) {
+export function findOperatorOwnedLineRefusal(body: unknown, { standingAuthorization = false } = {}) {
   if (typeof body !== "string") return null;
   for (const entry of OPERATOR_OWNED_LINES) {
     if (standingAuthorization === true && entry.standingAuthorization) continue;
@@ -88,7 +88,7 @@ const WRAP_RES = Object.freeze([
 ]);
 
 /** `text` with every operator-owned phrase wrapped in a code span (whitespace inside it collapsed to one line). */
-export function wrapOperatorOwnedPhrases(text) {
+export function wrapOperatorOwnedPhrases(text: unknown) {
   let out = String(text);
   for (const re of WRAP_RES) out = out.replace(re, (match) => `\`${match.replace(/\s+/g, " ")}\``);
   return out;

@@ -11,13 +11,29 @@ import { dedupeRepoSlugOptions, repoSlugEquals } from "@dev-loops/core/github/re
 import {
   escapeHtml,
   formatStateToken,
-  normalizeInboxSignal,
   renderSnapshotStateLabel,
   renderTargetKey,
 } from "./shared.mts";
-import { deriveInboxSignalFromSnapshot, summarizeCurrentPrStatus } from "./status.mts";
+import type { InboxSignal, ViewerSnapshot, ViewerTarget } from "./shared.mts";
+import { deriveInboxSignal, summarizeCurrentPrStatus } from "./run-state.mts";
 
-function formatInboxUpdatedAt(updatedAt) {
+export interface InboxItem {
+  target: ViewerTarget;
+  title?: string | null;
+  updatedAt?: string | null;
+  signal?: string | null;
+  snapshot?: ViewerSnapshot | null;
+}
+
+export interface InboxView {
+  scopeFilter?: string | null;
+  updatedWithinDays?: number | null;
+  state?: string;
+  mode?: string;
+  page?: number;
+}
+
+function formatInboxUpdatedAt(updatedAt: string | null | undefined) {
   if (typeof updatedAt !== "string" || updatedAt.trim().length === 0) {
     return "updated unknown";
   }
@@ -28,72 +44,35 @@ function formatInboxUpdatedAt(updatedAt) {
   return `updated ${new Date(parsed).toISOString().slice(0, 10)}`;
 }
 
-function inboxSignalEmoji(signal) {
-  switch (signal) {
-    case "ready": return "✅";
-    case "attention": return "🔴";
-    case "waiting": return "⏳";
-    case "pending": return "🔄";
-    case "gate": return "🛡️";
-    case "closed": return "✖️";
-    default: return "❓";
-  }
-}
+const INBOX_SIGNALS: Record<InboxSignal, { emoji: string; label: string }> = {
+  ready: { emoji: "✅", label: "Ready" },
+  attention: { emoji: "🔴", label: "Needs attention" },
+  waiting: { emoji: "⏳", label: "Waiting" },
+  pending: { emoji: "🔄", label: "CI pending" },
+  gate: { emoji: "🛡️", label: "Gate review required" },
+  closed: { emoji: "✖️", label: "Closed" },
+  unknown: { emoji: "❓", label: "State unavailable" },
+};
 
-function describeInboxSignal(signal) {
-  switch (signal) {
-    case "attention":
-      return { label: "Needs attention" };
-    case "pending":
-      return { label: "CI pending" };
-    case "gate":
-      return { label: "Gate review required" };
-    case "ready":
-      return { label: "Ready" };
-    case "closed":
-      return { label: "Closed" };
-    case "unknown":
-      return { label: "State unavailable" };
-    case "waiting":
-    default:
-      return { label: "Waiting" };
-  }
-}
-
-function summarizeInboxRow(snapshot, fallbackSignal = "unknown") {
-  const normalizedFallbackSignal = normalizeInboxSignal(fallbackSignal);
-  const signal = normalizedFallbackSignal !== "unknown"
-    ? normalizedFallbackSignal
-    : snapshot
-      ? deriveInboxSignalFromSnapshot(snapshot)
-      : normalizedFallbackSignal;
-  if (!snapshot) {
-    return {
-      signal,
-      signalLabel: describeInboxSignal(signal),
-      statusClass: null,
-      trustLabel: null,
-      headline: null,
-    };
-  }
-
+function summarizeInboxRow(snapshot: ViewerSnapshot | null, listSignal: string) {
+  const signal = deriveInboxSignal(snapshot, listSignal);
   return {
     signal,
-    signalLabel: describeInboxSignal(signal),
-    statusClass: formatStateToken(snapshot.statusClass, "unknown"),
-    trustLabel: renderSnapshotStateLabel(snapshot),
-    headline: summarizeCurrentPrStatus(snapshot).headline,
+    ...INBOX_SIGNALS[signal],
+    statusClass: snapshot ? formatStateToken(snapshot.statusClass, "unknown") : null,
+    trustLabel: snapshot ? renderSnapshotStateLabel(snapshot) : null,
+    headline: snapshot ? summarizeCurrentPrStatus(snapshot).label : null,
   };
 }
 
-function appendInboxViewParams(params, {
+function appendInboxViewParams(params: URLSearchParams, {
   selectedTarget = null,
   scopeFilter = null,
   updatedWithinDays = DEFAULT_INBOX_UPDATED_WITHIN_DAYS,
   state = DEFAULT_INBOX_PR_STATE,
   mode = DEFAULT_INBOX_MODE,
   page = DEFAULT_INBOX_PAGE,
-} = {}) {
+}: InboxView & { selectedTarget?: ViewerTarget | null } = {}) {
   if (typeof scopeFilter === "string" && scopeFilter.trim().length > 0) {
     params.set("scope", scopeFilter.trim());
   }
@@ -115,20 +94,20 @@ function appendInboxViewParams(params, {
   params.set("mode", mode);
 }
 
-function buildInboxHref(target, { scopeFilter = null, updatedWithinDays = DEFAULT_INBOX_UPDATED_WITHIN_DAYS, state = DEFAULT_INBOX_PR_STATE, mode = DEFAULT_INBOX_MODE, page = DEFAULT_INBOX_PAGE } = {}) {
+function buildInboxHref(target: ViewerTarget | null, { scopeFilter = null, updatedWithinDays = DEFAULT_INBOX_UPDATED_WITHIN_DAYS, state = DEFAULT_INBOX_PR_STATE, mode = DEFAULT_INBOX_MODE, page = DEFAULT_INBOX_PAGE }: InboxView = {}) {
   const params = new URLSearchParams();
   appendInboxViewParams(params, { selectedTarget: target, scopeFilter, updatedWithinDays, state, mode, page });
   return `/?${params.toString()}`;
 }
 
-function renderScopeSelectHref(selectedTarget, scopeFilter, { updatedWithinDays = DEFAULT_INBOX_UPDATED_WITHIN_DAYS, state = DEFAULT_INBOX_PR_STATE, mode = DEFAULT_INBOX_MODE } = {}) {
+function renderScopeSelectHref(selectedTarget: ViewerTarget | null, scopeFilter: string | null, { updatedWithinDays = DEFAULT_INBOX_UPDATED_WITHIN_DAYS, state = DEFAULT_INBOX_PR_STATE, mode = DEFAULT_INBOX_MODE }: InboxView = {}) {
   const retainedTarget = selectedTarget && (scopeFilter === null || repoSlugEquals(selectedTarget.repo, scopeFilter))
     ? selectedTarget
     : null;
   return buildInboxHref(retainedTarget, { scopeFilter, updatedWithinDays, state, mode, page: DEFAULT_INBOX_PAGE });
 }
 
-function renderInboxPagination({ selectedTarget = null, scopeFilter = null, updatedWithinDays = DEFAULT_INBOX_UPDATED_WITHIN_DAYS, state = DEFAULT_INBOX_PR_STATE, mode = DEFAULT_INBOX_MODE, page = DEFAULT_INBOX_PAGE, totalPages = 1 } = {}) {
+function renderInboxPagination({ selectedTarget = null, scopeFilter = null, updatedWithinDays = DEFAULT_INBOX_UPDATED_WITHIN_DAYS, state = DEFAULT_INBOX_PR_STATE, mode = DEFAULT_INBOX_MODE, page = DEFAULT_INBOX_PAGE, totalPages = 1 }: InboxView & { selectedTarget?: ViewerTarget | null; totalPages?: number } = {}) {
   if (totalPages <= 1) {
     return "";
   }
@@ -143,7 +122,7 @@ function renderInboxPagination({ selectedTarget = null, scopeFilter = null, upda
   </nav>`;
 }
 
-export function renderInboxSidebar(items, selectedTarget, { scopeFilter = null, scopeOptions = [], updatedWithinDays = DEFAULT_INBOX_UPDATED_WITHIN_DAYS, state = DEFAULT_INBOX_PR_STATE, mode = DEFAULT_INBOX_MODE, page = DEFAULT_INBOX_PAGE, totalPages = 1, errorMessage = null } = {}) {
+export function renderInboxSidebar(items: InboxItem[], selectedTarget: ViewerTarget | null, { scopeFilter = null, scopeOptions = [], updatedWithinDays = DEFAULT_INBOX_UPDATED_WITHIN_DAYS, state = DEFAULT_INBOX_PR_STATE, mode = DEFAULT_INBOX_MODE, page = DEFAULT_INBOX_PAGE, totalPages = 1, errorMessage = null }: InboxView & { scopeOptions?: string[]; totalPages?: number; errorMessage?: string | null } = {}) {
   const selectedKey = renderTargetKey(selectedTarget);
   const uniqueScopeOptions = ["All repos", ...dedupeRepoSlugOptions(scopeOptions)].sort((left, right) => {
     if (left === "All repos") {
@@ -200,13 +179,13 @@ export function renderInboxSidebar(items, selectedTarget, { scopeFilter = null, 
     const target = item.target;
     const key = renderTargetKey(target);
     const selected = key === selectedKey;
-    const searchText = `${target.repo} #${target.pr} ${item.title ?? ""} ${summary.signalLabel.label} ${summary.statusClass ?? ""} ${summary.trustLabel ?? ""} ${summary.headline ?? ""} ${item.updatedAt ?? ""}`.toLowerCase();
+    const searchText = `${target.repo} #${target.pr} ${item.title ?? ""} ${summary.label} ${summary.statusClass ?? ""} ${summary.trustLabel ?? ""} ${summary.headline ?? ""} ${item.updatedAt ?? ""}`.toLowerCase();
     return `<li class="assigned-pr-row assigned-pr-row-${escapeHtml(summary.signal)} ${selected ? "is-selected" : ""}" data-inbox-item data-inbox-signal="${escapeHtml(summary.signal)}" data-search="${escapeHtml(searchText)}">
           <a class="assigned-pr-link" href="${escapeHtml(buildInboxHref(target, { scopeFilter, updatedWithinDays, state, mode, page }))}" ${selected ? 'aria-current="page"' : ""}>
             <div class="assigned-pr-line assigned-pr-title-line">
               <span class="assigned-pr-id-col">
                 <span class="assigned-pr-id">#${escapeHtml(String(target.pr))}</span>
-                <span class="assigned-pr-signal-emoji" aria-label="${escapeHtml(summary.signalLabel.label)}">${inboxSignalEmoji(summary.signal)}</span>
+                <span class="assigned-pr-signal-emoji" aria-label="${escapeHtml(summary.label)}">${summary.emoji}</span>
               </span>
               <span class="assigned-pr-title">${escapeHtml(item.title ?? "Untitled pull request")}</span>
             </div>

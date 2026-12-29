@@ -21,7 +21,7 @@ import { JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output
 import { buildValidationArtifact, classifyPackageSuites, defaultReadPrTitle, parseRunGateValidationCliArgs, readPackageScripts, stripAnsi } from "./run-gate-validation.mts";
 import { gitEnvNoDirOverrides, resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { staleBaseReason } from "./pre-write-remote-freshness-guard.mts";
-import { DEVLOOPS_CONFIG_PATHS } from "./check-adr-tripwire.mts";
+import { DEVLOOPS_CONFIG_PATHS } from "../lib/gate-config-sources.mts";
 import { readDefaultBranchConfig } from "./standing-authorization.mts";
 
 const USAGE = `Usage: dev-loops gate resolve-validation --profile <auto|targeted|full-repository> --repo <owner/name> --pr <number> --gate <gate> --head-sha <full SHA> [--suite <script>]... [--tmp-root <dir>] [--base <branch>]\nTargeted profile requires at least one explicit --suite. Profile auto selects the profile and suites from the changed paths and takes no --suite.\n--base names the PR base: the stale-base check and the changed-path diff use origin/<branch>. Without it they use origin/HEAD.\n${JQ_OUTPUT_USAGE}`;
@@ -84,7 +84,7 @@ export function parseResolveValidationArgs(argv) {
 // after the timeout: ci-only resolves typed incomplete; local reads once more, then omits `currentHeadCi`.
 export async function defaultReadCi({ repo, pr }, { read = viewPr, timeoutMs = 10_000 } = {}) {
   let timer;
-  const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`reading the PR CI status timed out after ${timeoutMs}ms`)), timeoutMs); });
+  const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`reading the PR CI status timed out after ${timeoutMs}ms`)), timeoutMs); });
   try {
     const { pr: view } = await Promise.race([read({ repo, pr, fields: "headRefOid,statusCheckRollup" }, { signal: AbortSignal.timeout(timeoutMs) }), timeout]);
     return { headSha: view.headRefOid, rollup: view.statusCheckRollup };

@@ -1,18 +1,38 @@
 /**
- * Raw CI reads. This module imports only the GitHub transport; callers apply dev-loops check names and classification.
+ * Raw CI reads and pull request facts. No result holds comment or review text. This module imports only the
+ * GitHub transport; callers apply dev-loops check names and classification.
  */
 import {
-  getPullRequestCheckRollup,getPullRequestHeadSha, listCommitCheckRuns, listCommitCheckSuites,
-  listCommitStatuses, listCommitWorkflowRuns,
+  getCommitComparison, getPullRequest, getPullRequestCheckRollup, getPullRequestHeadSha, getRequestedReviewers,
+  listCommitCheckRuns, listCommitCheckSuites, listCommitStatuses, listCommitWorkflowRuns, listTimelineEvents,
+  downloadArtifactZip, getPullRequestChecks, listRepositoryArtifacts, createGitHubClient, listPullRequestFiles,
 } from "./ci-issue-transport.mts";
 import { isRateLimitError } from "./gh.mts";
-import { open } from "./issue-reads.mts";
+import { counted, open } from "./issue-reads.mts";
+import type { Runtime } from "./issue-reads.mts";
 
-/** @typedef {import("./issue-reads.mts").Runtime} Runtime */
+// GitHub lists no more files of a pull request.
+const MAX_PR_FILES = 3000;
+
+/** The changed file paths of a pull request. A list at the limit of GitHub is an error, never a partial list. */
+export async function readPrFilePaths(
+  { owner, repo, pr }: { owner: string; repo: string; pr: number },
+  { env, cwd, signal }: { env: Record<string, string | undefined>; cwd: string; signal: AbortSignal },
+): Promise<string[]> {
+  const client = await createGitHubClient({ env, cwd, signal });
+  const paths: string[] = [];
+  for (let page = 1; ; page += 1) {
+    const files = await listPullRequestFiles(client, { owner, repo, pr, perPage: 100, page });
+    if (!Array.isArray(files)) throw new Error("the answer of GitHub is not a file list");
+    paths.push(...files.map((file: { filename: string }) => file.filename));
+    if (paths.length >= MAX_PR_FILES) throw new Error(`GitHub lists at most ${MAX_PR_FILES} files of a pull request`);
+    if (files.length < 100) return paths;
+  }
+}
 
 // null when GitHub did not give a usable answer: an HTTP or network failure, or a page without the list. An error
 // with a `code` (rate limit, refusal, pacing) is thrown.
-const listOrNull = (read) => read.catch((error) => {
+const listOrNull = <T,>(read: Promise<T>) => read.catch((error: any) => {
   if (error.code) throw error;
   return null;
 });
@@ -21,7 +41,7 @@ const listOrNull = (read) => read.catch((error) => {
  * Every check run and commit status of one head SHA. A list is null when its read failed or a page has no list.
  * A rate limit or a missing login is thrown.
  */
-export async function readHeadCi({ repo, headSha }, runtime = {}) {
+export async function readHeadCi({ repo, headSha }: { repo: string; headSha: string }, runtime: Runtime = {}) {
   const { client, target } = await open(repo, runtime);
   const commit = { ...target, ref: headSha };
   const [checkRuns, statuses] = await Promise.all([
@@ -31,8 +51,32 @@ export async function readHeadCi({ repo, headSha }, runtime = {}) {
   return { checkRuns, statuses };
 }
 
+/** Every commit status of one head SHA. A failed read is thrown. */
+export async function readHeadStatuses({ repo, headSha }: { repo: string; headSha: string }, runtime: ReadRuntime = {}): Promise<any[]> {
+  const { client, target } = await counted(repo, runtime);
+  return listCommitStatuses(client, { ...target, ref: headSha });
+}
+
+/** The checks of a pull request head with their `gh pr checks` buckets. */
+export async function readPrChecks({ repo, pr }: Target, runtime: ReadRuntime = {}) {
+  const { client, target } = await counted(repo, runtime);
+  return getPullRequestChecks(client, { ...target, pr: Number(pr) });
+}
+
+/** The workflow artifacts of a repository with exactly this name. */
+export async function readArtifacts({ repo, name }: { repo: string; name: string }, runtime: ReadRuntime = {}): Promise<any[]> {
+  const { client, target } = await counted(repo, runtime);
+  return listRepositoryArtifacts(client, { ...target, name });
+}
+
+/** The zip of one artifact, at most `maxBytes`. The signed download address is read without the token. */
+export async function readArtifactZip({ repo, artifactId, maxBytes }: { repo: string; artifactId: number; maxBytes: number }, runtime: ReadRuntime = {}): Promise<Buffer> {
+  const { client, target } = await counted(repo, runtime);
+  return downloadArtifactZip(client, { ...target, artifactId, maxBytes, signal: runtime.signal });
+}
+
 /** Every check suite of one head SHA, or null under the same conditions as the `readHeadCi` lists. */
-export async function readHeadCheckSuites({ repo, headSha }, runtime = {}) {
+export async function readHeadCheckSuites({ repo, headSha }: { repo: string; headSha: string }, runtime: Runtime = {}) {
   const { client, target } = await open(repo, runtime);
   return listOrNull(listCommitCheckSuites(client, { ...target, ref: headSha }));
 }
@@ -41,7 +85,7 @@ export async function readHeadCheckSuites({ repo, headSha }, runtime = {}) {
  * The PR head and its status check rollup. A rate-limited GraphQL read falls back to the REST pulls endpoint, which
  * has no rollup: only then is `statusCheckRollup` null (expected checks unknown).
  */
-export async function readPrHead({ repo, pr }, runtime = {}) {
+export async function readPrHead({ repo, pr }: { repo: string; pr: number | string }, runtime: Runtime = {}) {
   const { client, target } = await open(repo, runtime);
   const pull = { ...target, pr: Number(pr) };
   let headSha;
@@ -60,8 +104,54 @@ export async function readPrHead({ repo, pr }, runtime = {}) {
   return { headSha, statusCheckRollup };
 }
 
+type Target = { repo: string; pr: number | string };
+type ReadRuntime = { env?: Record<string, string | undefined>; client?: any; signal?: AbortSignal; runChild?: any };
+
+async function readPrField({ repo, pr }: Target, field: string, runtime: ReadRuntime): Promise<string> {
+  const { client, target } = await counted(repo, runtime);
+  const value = (await getPullRequest(client, { ...target, pr: Number(pr), fields: [field] }))[field];
+  return typeof value === "string" ? value.trim() : "";
+}
+
+/** The lowercased head commit of a pull request. An answer without one is an error. */
+export async function readPrHeadSha(pull: Target, runtime: ReadRuntime = {}): Promise<string> {
+  const head = (await readPrField(pull, "headRefOid", runtime)).toLowerCase();
+  if (!head) throw new Error(`The read of pull request #${pull.pr} returned no headRefOid`);
+  return head;
+}
+
+/** The head, base and labels of a pull request under the field names of `gh pr view --json`. */
+export async function readPrBranchFacts({ repo, pr }: Target, runtime: ReadRuntime = {}): Promise<any> {
+  const { client, target } = await counted(repo, runtime);
+  return getPullRequest(client, { ...target, pr: Number(pr), fields: ["headRefName", "headRefOid", "baseRefName", "labels"] });
+}
+
+/** The base branch name of a pull request, or "" when the answer has none. */
+export const readPrBaseRefName = (pull: Target, runtime: ReadRuntime = {}) => readPrField(pull, "baseRefName", runtime);
+
+/** The answer of the compare API for `base...head`. */
+export async function compareCommits({ repo, base, head }: { repo: string; base: string; head: string }, runtime: ReadRuntime = {}): Promise<any> {
+  const { client, target } = await counted(repo, runtime);
+  return getCommitComparison(client, { ...target, base, head });
+}
+
+/** The requested reviewers of a pull request, as REST answers them. */
+export async function readRequestedReviewers({ repo, pr }: Target, runtime: ReadRuntime = {}): Promise<any> {
+  const { client, target } = await counted(repo, runtime);
+  return getRequestedReviewers(client, { ...target, pr: Number(pr) });
+}
+
+/** Every review request of the timeline of a pull request: who was asked and when. */
+export async function readReviewRequests({ repo, pr }: Target, runtime: ReadRuntime = {}): Promise<{ login: unknown; createdAt: string }[]> {
+  const { client, target } = await counted(repo, runtime);
+  const events = await listTimelineEvents(client, { ...target, issue: Number(pr) });
+  return events
+    .filter((event: any) => event?.event === "review_requested")
+    .map((event: any) => ({ login: event.requested_reviewer?.login, createdAt: event.created_at }));
+}
+
 /** The GitHub Actions workflow runs of one commit. 100 entries can mean a cut list. */
-export async function listCommitRuns({ repo, commit }, runtime = {}) {
+export async function listCommitRuns({ repo, commit }: { repo: string; commit: string }, runtime: Runtime = {}) {
   const { client, target } = await open(repo, runtime);
   return listCommitWorkflowRuns(client, { ...target, ref: commit, limit: 100 });
 }

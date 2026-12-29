@@ -8,7 +8,7 @@
  * builder, a writer, a reader for round-trip use, and the CLI entrypoint (`main`).
  *
  * Angle resolution is NOT re-implemented here. The single source of truth is
- * `resolveGateAnglesDynamic(config, gate, { diff })` from @dev-loops/core/config:
+ * `resolveGateAnglesDynamic(config, gate, { diff })` from @dev-loops/core/loop/gate-angle-selection:
  * it honors the mandatory-angle floor and keeps the static pool when dynamic
  * resolution is disabled or no diff exists. This module only maps that
  * resolver's output (see `rationaleFromResolver`).
@@ -27,7 +27,10 @@ import { parseArgs } from "node:util";
 import { readSealed } from "./_gate-artifact-seal.mts";
 import { closedFingerprints, readOperatorFocusFile } from "../loop/_operator-focus.mts";
 
-import { GATE_ANGLE_SCOPES, GATE_FULL_LABEL, findAngleEntry, loadDevLoopConfigStrict, resolveClassifyRules, resolveFanoutGroups, resolveFanoutMaxConcurrent, resolveFanoutSequential, resolveFanoutEffectiveConcurrency, resolveFanoutSizeTier, resolveGateAngleContract, resolveGateAngleScope, resolveGateAnglesDynamic, resolveMaxAnglesPerGroup, resolveReviewerRole, resolveRoleModel } from "@dev-loops/core/config";
+import { GATE_ANGLE_SCOPES, findAngleEntry, loadDevLoopConfigStrict, resolveClassifyRules, resolveGateAngleScope, resolveReviewerRole, resolveRoleModel } from "@dev-loops/core/config";
+import type { ConfigInput } from "@dev-loops/core/config";
+import { resolveGateAnglesDynamic } from "@dev-loops/core/loop/gate-angle-selection";
+import { GATE_FULL_LABEL, resolveFanoutGroups, resolveFanoutMaxConcurrent, resolveFanoutSequential, resolveFanoutEffectiveConcurrency, resolveFanoutSizeTier, resolveGateAngleContract, resolveMaxAnglesPerGroup } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { evaluatePrSizeBudget } from "../loop/check-size-budget.mts";
 import { angleReviewSurface } from "@dev-loops/core/loop/gate-carry-forward";
 import { baseAngleName, listOpenActItems, orderAnglesByCatalog, pastCapBlockers, resolveFindingFile, resolveGateAngleCatalogKey, reviewerBudgetPreflight, scheduleFanoutWaves } from "@dev-loops/core/loop/gate-fanin";
@@ -73,19 +76,8 @@ import { existsSync } from "node:fs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
 import type { RoundLog } from "./_gate-rounds.mts";
 
-type AngleEntry = string | { name?: string };
 type SizeTier = { maxWholeLogicLoc?: number; maxAnglesPerUnit?: number };
-// The part of the loaded config that this module reads itself; the config resolvers read the rest.
-type Config = {
-  gates?: {
-    draft?: { angles?: AngleEntry[] };
-    preApproval?: { angles?: AngleEntry[] };
-    spike?: { angles?: AngleEntry[] };
-    reviewDiff?: { excludeGlobs?: string[] };
-    fanout?: { mode?: string; sizeTiers?: SizeTier[] };
-    contextExpansion?: { maxFiles?: number; maxBytes?: number };
-  };
-};
+type Config = NonNullable<ConfigInput>;
 type Env = NodeJS.ProcessEnv;
 type Coordination = {
   prData?: { isDraft?: boolean };
@@ -720,7 +712,7 @@ export async function unionMustRerunAngles(resolvedAngles: string[], { repo, pr,
   }
   const same = (a: unknown, b: unknown) => String(a ?? "").trim().toLowerCase() === String(b ?? "").trim().toLowerCase();
   if (plan?.ok !== true || !Array.isArray(plan.mustRerun) || !same(plan.repo, repo) || !same(plan.gate, gate) || !same(plan.headSha, headSha) || String(plan.pr) !== String(pr)) return none;
-  const configured = (["draft", "preApproval", "spike"] as const).flatMap((g): AngleEntry[] => (Array.isArray(config?.gates?.[g]?.angles) ? config.gates[g].angles : []))
+  const configured = (["draft", "preApproval", "spike"] as const).flatMap((g) => (Array.isArray(config?.gates?.[g]?.angles) ? config.gates[g].angles : []))
     .map((a) => (typeof a === "string" ? a : a?.name)).filter((n) => typeof n === "string");
   // An angle whose every config entry is `enabled: false` stays undispatched, except `threat-model` (ADR 0195) and an open act item. The match is case-insensitive, like `same`.
   const findEntry = findAngleEntry as unknown as (config: Config | undefined, name: string) => { enabled?: boolean } | undefined;

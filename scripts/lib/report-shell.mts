@@ -1,5 +1,5 @@
 /** The runner values of a command whose operation writes a text report and returns its own exit code. */
-import { parseCommandArgs } from "../_cli-primitives.mts";
+import { parseCommandArgs } from "@dev-loops/core/cli/primitives";
 import { COMMAND_OPTIONS, type OutputOptions, type Sink } from "./jq-output.mts";
 
 export interface Report {

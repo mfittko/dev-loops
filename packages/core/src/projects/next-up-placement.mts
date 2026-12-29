@@ -89,7 +89,7 @@ export async function writeStatus({ projectId, itemId, fieldId, optionId, column
 const NO_PRIORITY_RANK = PRIORITY_LEVELS.length;
 
 /** Rank labels: level P0 is 0 ... P3 is 3, no priority label is 4. The highest level wins. */
-export function priorityRank(labelNames, priorities) {
+export function priorityRank(labelNames: string[], priorities: any) {
   const ranks = labelNames.map((name) => {
     const level = labelToLevel(name, priorities);
     return level ? PRIORITY_LEVELS.indexOf(level) : NO_PRIORITY_RANK;
@@ -98,13 +98,15 @@ export function priorityRank(labelNames, priorities) {
 }
 
 /** Label names on a board item. */
-export const contentLabelNames = (item: any): string[] => (item.content?.labels?.nodes ?? []).map((l) => l?.name).filter(Boolean);
+export const contentLabelNames = (item: any): string[] => (item.content?.labels?.nodes ?? []).map((l: any) => l?.name).filter(Boolean);
 
 /**
  * The id of the last other same-repo `nextUpColumn` card whose rank is the same or higher
  * than `rank`, from `items` in position order; null when none exists (move to top).
  */
-export function pickPlacementAnchor({ items, repo, itemId, nextUpColumn, rank, priorities }) {
+export function pickPlacementAnchor({ items, repo, itemId, nextUpColumn, rank, priorities }: {
+  items: any[]; repo: string; itemId: string; nextUpColumn: string; rank: number; priorities: any;
+}): string | null {
   let anchor = null;
   for (const item of items) {
     if (!item || item.id === itemId || !repoSlugEquals(item.content?.repository?.nameWithOwner, repo)) continue;

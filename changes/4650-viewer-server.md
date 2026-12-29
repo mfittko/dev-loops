@@ -1,0 +1,1 @@
+- The run viewer loads snapshot and handoff data in its own module; each route answers as before (#4650)

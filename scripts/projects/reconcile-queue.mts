@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// Reconcile board Status columns from live GitHub state. The operation is in scripts/lib/reconcile-queue.mts.
+// Reconcile board Status columns from live GitHub state. The operation is in scripts/loop/_reconcile-queue.mts.
 import { isDirectCliRun } from "../_core-helpers.mts";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, formatCodedError, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { parseCommandArgs, type runChild as runChildType } from "../_cli-primitives.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
-import { main } from "../lib/reconcile-queue.mts";
+import { main } from "../loop/_reconcile-queue.mts";
 import { classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";
 
 const USAGE = `Usage: dev-loops queue reconcile --repo <owner/name> [--project <number|id|board-uri>]

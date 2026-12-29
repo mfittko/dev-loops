@@ -7,7 +7,7 @@ import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helper
 import { requireTokenValue } from "../_cli-primitives.mts";
 import { DIFF_ISOLATION_FLAGS } from "../lib/git-delta.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
-import { isScopeCountExcluded, isVersionOnlyManifestChange } from "@dev-loops/core/config";
+import { isScopeCountExcluded, isVersionOnlyManifestChange } from "@dev-loops/core/loop/gate-dispatch-policy";
 
 const USAGE = `Usage: detect-change-scope.mjs [--base <ref>] [--head <ref>]
 Detect change scope from git diff (base...head when both are set). The counts and eligibleForLightMode are informational;
@@ -176,9 +176,8 @@ async function main() {
   let threshold = { maxFiles: 3, maxLines: 200 };
   let eligible = false;
   try {
-    const { loadDevLoopConfig, resolveLightMode } = await import(
-      "@dev-loops/core/config"
-    );
+    const { loadDevLoopConfig } = await import("@dev-loops/core/config");
+    const { resolveLightMode } = await import("@dev-loops/core/loop/gate-dispatch-policy");
     const { config, errors } = await loadDevLoopConfig({ repoRoot: process.cwd() });
     if (Array.isArray(errors) && errors.length > 0) {
     } else {

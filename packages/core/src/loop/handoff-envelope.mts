@@ -25,7 +25,8 @@ import { COPILOT_REVIEW_WAIT_TIMEOUT_MS } from "./policy-constants.mts";
 import { posix as posixPath, win32 as win32Path } from "node:path";
 import { deepFreeze, trimmedOrNull } from "./normalize.mts";
 import { ASYNC_START_MODE, resolveEffectiveAsyncStartMode } from "./async-start-contract.mts";
-import { resolveGateAngleContract, resolveGateAngles, resolveGateConfig, resolveHumanMergeOnly } from "../config/config.mts";
+import { resolveGateConfig, resolveHumanMergeOnly } from "../config/config.mts";
+import { resolveGateAngleContract, resolveGateAngles } from "./gate-dispatch-policy.mts";
 
 // ---------------------------------------------------------------------------
 // Types

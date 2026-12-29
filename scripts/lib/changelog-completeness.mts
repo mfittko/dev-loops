@@ -4,8 +4,8 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import path from "node:path";
 
-import { createGitClient as createDocGitClient, resolveBaseRef } from "../docs/_doc-git-client.mts";
-import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mts";
+import { createGitClient as createDocGitClient, resolveBaseRef } from "./_doc-git-client.mts";
+import { gitEnvNoDirOverrides } from "./repo-root.mts";
 import { classifyFile } from "@dev-loops/core/analysis/diff-analyzer";
 import { loadDevLoopConfigStrict, resolveClassifyRules, selectConfigSource } from "@dev-loops/core/config";
 import {
@@ -142,7 +142,7 @@ export function validateChangelogCompleteness({
 }: ChangeInput & { baseChangelog: string; headChangelog: string; addedFiles?: string[] }) {
   const trigger = notableTrigger({ commitSubjects, files, rules, prTitle });
   const notable = trigger !== null;
-  if (!notable) return { notable, addedItems: [] as string[], addedFragment: false, errors: [] as string[] };
+  if (!notable) return { notable, addedItems: [] as string[], addedFragment: false, errors: [] as string[] }; // cast: a bare `[]` does not name the item type.
 
   const addedPaths = Array.isArray(addedFiles)
     ? addedFiles

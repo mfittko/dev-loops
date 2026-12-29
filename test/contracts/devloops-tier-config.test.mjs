@@ -4,7 +4,8 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
 import { renderPiAgent } from "../../scripts/lib/pi-agent-render.mts";
-import { loadDevLoopConfig, resolveConductorSettings, resolveGateAngleContract, resolveGateConfig, resolveGateTier, resolveRoleModel } from "@dev-loops/core/config";
+import { loadDevLoopConfig, resolveConductorSettings, resolveGateConfig, resolveRoleModel } from "@dev-loops/core/config";
+import { resolveGateAngleContract, resolveGateTier } from "@dev-loops/core/loop/gate-dispatch-policy";
 
 // ---------------------------------------------------------------------------
 // gates.<gate>.tiers (GATE-EXEC-DIFF-CLASS-TIER) is a plain string array of

@@ -5,19 +5,23 @@ import {
   buildParseError,
   formatCliError,
   isDirectCliRun,
-  parseJsonText,
   parseReviewThreads,
   resolveDraftGateRoundResetMs,
   summarizeCopilotReviews,
 } from "../_core-helpers.mts";
 import { parsePositiveInteger, parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
-import { loadDevLoopConfigStrict, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveGateConfig, resolveLightMode, resolveRefinement } from "@dev-loops/core/config";
+import { loadDevLoopConfigStrict, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveGateConfig, resolveRefinement } from "@dev-loops/core/config";
+import { resolveLightMode } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { viewIssue } from "@dev-loops/core/github/issue-ops";
+import { readPrGateFacts, viewPr } from "@dev-loops/core/github/pr-reads";
+import { readReviewRequests } from "@dev-loops/core/github/ci-reads";
 import { extractLoneRefsIssue, extractSliceRef } from "@dev-loops/core/github/closing-ref-guard";
 import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment-trust";
 import { buildSnapshotFromPrFacts, interpretLoopState, isCopilotRoundCapReached, reopenRoundCapCycle, STATE, summarizeLoopInterpretation } from "@dev-loops/core/loop/copilot-loop-state";
 import { evaluateEarlySurface } from "./early-surface-checks.mts";
 import { evaluatePrSizeBudget } from "./check-size-budget.mts";
+import { evaluateAdrTripwire } from "./check-adr-tripwire.mts";
 import { forecastWlocs } from "./spec-lint.mts";
 import { checkBaseFreshness } from "./pre-write-remote-freshness-guard.mts";
 import { applyFormalRequestGuard, applyStaleBase, buildAdrTripwireField, buildSizeBudgetField, evaluatePrGateCoordination, isRoundCapReachedCleanGrant, PR_CHECKPOINT, PR_CHECKPOINT_ACTION, PRE_APPROVAL_BOUNDARIES, REFINEMENT_ARTIFACT_SPEC_SOURCE } from "@dev-loops/core/loop/pr-gate-coordination";
@@ -193,6 +197,9 @@ Exit codes:
   2  Invalid --jq filter
   3  Comment trust config refused (stderr JSON with a state field)`.trim();
 const parseError = buildParseError(USAGE);
+// The target and the GitHub answers are parsed JSON; each field is checked where it is read.
+type Json = any;
+
 export function parseDetectPrGateCoordinationCliArgs(argv) {
   const options = {
     help: false,
@@ -301,20 +308,12 @@ export function parseGitStatusConflictFiles(text) {
   }
   return conflictFiles;
 }
-async function readPrView(fields, { repo, pr }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
-  const result = await runChild(ghCommand, ["pr", "view", String(pr), "--repo", repo, "--json", fields], env);
-  if (result.code !== 0) {
-    throw new Error(`gh command failed: ${result.stderr.trim() || `exit code ${result.code}`}`);
-  }
-  return parseJsonText(result.stdout, { label: "gh pr view" });
-}
-
-const fetchPrFacts = (target, runtime) => readPrView("number,state,isDraft,headRefOid,baseRefName,mergeable,mergeStateStatus,body,title,closingIssuesReferences,reviews,statusCheckRollup,files", target, runtime);
+const fetchPrFacts = (target: Json, { env }: Json) => readPrGateFacts(target, { env });
 
 // Only `mergeable` and `mergeStateStatus` change while GitHub settles, so the
 // re-polls read just those two plus `headRefOid`. A re-poll that sees a different
 // head falls back to one full fetch, so `mergeable` always belongs to the head returned.
-const fetchPrMergeable = (target, runtime) => readPrView("headRefOid,mergeable,mergeStateStatus", target, runtime);
+const fetchPrMergeable = async (target: Json, { env }: Json) => (await viewPr({ ...target, fields: "headRefOid,mergeable,mergeStateStatus" }, { env })).pr;
 
 // GitHub computes `mergeable` asynchronously, so a freshly-pushed head briefly
 // reads `UNKNOWN`. After the initial fetch, re-poll up to `maxPolls` more times
@@ -324,28 +323,26 @@ const fetchPrMergeable = (target, runtime) => readPrView("headRefOid,mergeable,m
 // result is `{ headRefOid: <new>, headMoved: true, mergeable: "UNKNOWN", mergeStateStatus: "UNKNOWN", stale: true }`
 // with no other field; loadPrGateCoordinationContext fails closed on it.
 export async function fetchPrFactsWithSettledMergeable(
-  options,
+  options: Json,
   {
     env = process.env,
-    ghCommand = "gh",
-    runChild = defaultRunChild,
     maxPolls = 3,
     pollDelayMs = 1500,
-    sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
-  } = {},
+    sleep = (ms: number) => new Promise((r) => setTimeout(r, ms)),
+  }: Json = {},
 ) {
-  let prData = await fetchPrFacts(options, { env, ghCommand, runChild });
+  let prData = await fetchPrFacts(options, { env });
   let polls = 0;
   while (String(prData?.mergeable || "").toUpperCase() === "UNKNOWN" && polls < maxPolls) {
     polls += 1;
     await sleep(pollDelayMs);
-    const next = await fetchPrMergeable(options, { env, ghCommand, runChild });
+    const next = await fetchPrMergeable(options, { env });
     if (typeof next?.headRefOid === "string" && next.headRefOid !== "" && next.headRefOid === prData?.headRefOid) {
       prData = { ...prData, mergeable: next.mergeable ?? prData.mergeable, mergeStateStatus: next.mergeStateStatus ?? prData.mergeStateStatus };
     } else if (polls < maxPolls) {
       // The head-change full fetch counts against the cap too.
       polls += 1;
-      prData = await fetchPrFacts(options, { env, ghCommand, runChild });
+      prData = await fetchPrFacts(options, { env });
     } else {
       // Cap edge: the last narrow re-poll saw a new head and no further gh call is allowed.
       // Return only the new head with `stale: true`, so no superseded-head field reads as current.
@@ -354,7 +351,7 @@ export async function fetchPrFactsWithSettledMergeable(
   }
   return prData;
 }
-// Changed-file paths from `gh pr view --json files`. Feeds the path-triggered
+// Changed-file paths from the `files` of the pull request read. Feeds the path-triggered
 // UI e2e scoping precondition in the evaluator.
 export function extractChangedFiles(prData) {
   const files = Array.isArray(prData?.files) ? prData.files : [];
@@ -491,17 +488,9 @@ function currentSpecDigests(prData, issueBodies) {
   return digest ? [digest] : [];
 }
 
-async function fetchIssueBody({ repo, issue }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
-  const result = await runChild(
-    ghCommand,
-    ["issue", "view", String(issue), "--repo", repo, "--json", "body"],
-    env,
-  );
-  if (result.code !== 0) {
-    return null;
-  }
+async function fetchIssueBody({ repo, issue }: Json, { env = process.env } = {}) {
   try {
-    const payload = parseJsonText(result.stdout, { label: "gh issue view" });
+    const { issue: payload } = await viewIssue({ repo, issue, fields: "body" }, { env });
     return typeof payload?.body === "string" ? payload.body : "";
   } catch {
     return null;
@@ -615,7 +604,7 @@ async function resolveNoIssueRefinementArtifact(body, expectedIssue) {
 // The ready-PR path reuses the SAME evaluated results to surface the
 // spec-of-record's AC data (acItems/uncheckedAcItems) for the pre_approval_gate
 // unticked-AC check without re-deriving it.
-async function evaluateLinkedIssueArtifacts(linkedIssues, { repo, env, ghCommand, runChild, issueBodies }) {
+async function evaluateLinkedIssueArtifacts(linkedIssues, { repo, env, issueBodies }) {
   const { detectIssueRefinementArtifact } = await import("@dev-loops/core/loop/issue-refinement-artifact");
   // Anchor linked refinement doc resolution to the repo root, never the
   // ambient cwd — cwd is untrusted in this script (children run with
@@ -624,7 +613,7 @@ async function evaluateLinkedIssueArtifacts(linkedIssues, { repo, env, ghCommand
   const docAnchor = resolveRepoRoot(process.cwd());
   const evaluated = [];
   for (const issue of linkedIssues) {
-    const body = await fetchIssueBody({ repo, issue }, { env, ghCommand, runChild });
+    const body = await fetchIssueBody({ repo, issue }, { env });
     if (body === null) {
       evaluated.push({ issue, artifact: null });
       continue;
@@ -655,7 +644,7 @@ async function evaluateLinkedIssueArtifacts(linkedIssues, { repo, env, ghCommand
   return { evaluated, refinedIssues, firstPresent, firstFetched, allFailed, forecastReadFor };
 }
 
-export async function loadRefinementArtifact({ repo, prData, prDraft, prClosed, prMerged, expectedIssue = null, issueBodies }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
+export async function loadRefinementArtifact({ repo, prData, prDraft, prClosed, prMerged, expectedIssue = null, issueBodies }, { env = process.env } = {}) {
   const linkedIssues = resolveLinkedIssuesFromPr(prData);
   if (linkedIssues.length === 0) {
     if (prDraft || (!prClosed && !prMerged)) {
@@ -687,7 +676,7 @@ export async function loadRefinementArtifact({ repo, prData, prDraft, prClosed, 
     // remain, reading exactly this field. `_onlyEnforcedWhenDraft: false`
     // keeps the draft-gate missing-enforcement off for ready PRs.
     const { evaluated, refinedIssues, firstPresent, firstFetched, allFailed, forecastReadFor } =
-      await evaluateLinkedIssueArtifacts(linkedIssues, { repo, env, ghCommand, runChild, issueBodies });
+      await evaluateLinkedIssueArtifacts(linkedIssues, { repo, env, issueBodies });
     const base = {
       status: "unknown",
       linkedIssue: linkedIssues.length === 1 ? linkedIssues[0] : null,
@@ -761,7 +750,7 @@ export async function loadRefinementArtifact({ repo, prData, prDraft, prClosed, 
     };
   }
   const { evaluated, refinedIssues, firstPresent, firstFetched, allFailed, forecastReadFor } =
-    await evaluateLinkedIssueArtifacts(linkedIssues, { repo, env, ghCommand, runChild, issueBodies });
+    await evaluateLinkedIssueArtifacts(linkedIssues, { repo, env, issueBodies });
 
   if (firstPresent) {
     const a = firstPresent.artifact;
@@ -1502,19 +1491,14 @@ export function resolveRoundCapCleanFallback({ roundCapCleanEligible, evaluatorR
   return roundCapCleanEligible === true || isRoundCapReachedCleanGrant(evaluatorResult);
 }
 
-export async function fetchCopilotEverFormallyRequested({ repo, pr }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
-  const result = await runChild(
-    ghCommand,
-    ["api", `repos/${repo}/issues/${pr}/timeline`, "--paginate", "--jq",
-      '.[] | select(.event == "review_requested") | select(.requested_reviewer.login != null) | .requested_reviewer.login'],
-    env,
-  );
-  if (result.code !== 0) return false;
-  for (const line of result.stdout.trim().split("\n")) {
-    const login = line.trim();
-    if (login && isSanctionedCopilotReviewerLogin(login)) return true;
+export async function fetchCopilotEverFormallyRequested({ repo, pr }: Json, { env = process.env }: Json = {}) {
+  let requests;
+  try {
+    requests = await readReviewRequests({ repo, pr }, { env });
+  } catch {
+    return false;
   }
-  return false;
+  return requests.some(({ login }) => typeof login === "string" && isSanctionedCopilotReviewerLogin(login));
 }
 
 /**
@@ -1894,6 +1878,8 @@ export async function detectPrGateCoordinationState(options, baseRuntime = {}) {
         head: context.currentHeadSha,
         prBody: typeof context.prData?.body === "string" ? context.prData.body : "",
         repoRoot,
+        evaluateAdrTripwireFn: evaluateAdrTripwire,
+        evaluatePrSizeBudgetFn: evaluatePrSizeBudget,
       });
   // Probe the next review independently of the posted round, including a fresh head after a fixer push.
   const isDraft = context.prData?.isDraft;

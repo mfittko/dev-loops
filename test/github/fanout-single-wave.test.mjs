@@ -20,11 +20,13 @@ import { buildGateContextPath, mapGateToConfigKey } from "../../scripts/github/_
 import { parseWriteGateContextCliArgs, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mts";
 import {
   loadDevLoopConfig,
+  RESERVED_PACKED_FANOUT_GROUP_NAME_RE,
+} from "@dev-loops/core/config";
+import {
   resolveFanoutEffectiveConcurrency,
   resolveFanoutGroups,
   resolveGateAngleContract,
-  RESERVED_PACKED_FANOUT_GROUP_NAME_RE,
-} from "@dev-loops/core/config";
+} from "@dev-loops/core/loop/gate-dispatch-policy";
 import { angleReviewSurface } from "@dev-loops/core/loop/gate-carry-forward";
 import { fanoutReviewerPairingError, scheduleFanoutWaves } from "@dev-loops/core/loop/gate-fanin";
 import { REVIEWER_UNIT_MAX_ANGLES } from "@dev-loops/core/loop/reviewer-unit-bound";
@@ -696,7 +698,7 @@ describe("emitter-side GATE-EXEC-FANOUT-CAPACITY is scoped to a cross-harness pa
 // declared authoritatively in scripts/github/_dispatch-units.mjs
 // (PACKED_UNIT_NAME_RE, consumed by isPackedUnitName) and mirrored in
 // packages/core/src/config/config.mts (config validation must not import
-// scripts/ — see test/core-runtime-boundary.test.mjs). Pin both declarations
+// scripts/ — see test/contracts/import-rules.test.mjs). Pin both declarations
 // against the same samples so the two literals cannot silently drift.
 test("the core reserved packed-group pattern and the dispatch-unit packed-name predicate agree", () => {
   const hex = "0123456789abcdef".repeat(4);

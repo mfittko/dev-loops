@@ -1274,8 +1274,8 @@ test("execution-record telemetry: toolCalls counts each gh call and each client 
     },
   );
   assert.equal(result.watchStatus, "no_review_pending");
-  // Two activity reads and the two request-status reads start `gh`; the two thread reads go through the client.
-  assert.equal(calls.length, 4);
+  // Three reads start `gh` through `runChild`; the other three go through the client.
+  assert.equal(calls.length, 3);
   assert.equal(result.executionRecord.metrics.toolCalls, 6);
 });
 
