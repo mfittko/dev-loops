@@ -124,7 +124,7 @@ export function assertDispatchAdapter(role, harness) {
 }
 
 /** The harness payload for one dispatch pointer. `unit` names the PR in the Claude description, which the agent row hook reads. */
-export function buildDispatchPayload({ role, harness, prompt, cwd = process.cwd(), executionIdentity, model = null, unit = null }) {
+export function buildDispatchPayload({ role, harness, prompt, cwd = process.cwd(), executionIdentity, model = null as string | null, unit = null }) { // cast: the default alone types `model` as `null`.
   const agent = assertDispatchAdapter(role, harness);
   if (harness === "claude") return { subagent_type: claudeAgentType(agent, cwd), description: `${role} ${unit ?? "work order"}`, prompt, ...(model ? { model } : {}) };
   if (harness === "pi") return { agent, task: prompt, ...(model ? { model } : {}) };

@@ -8,23 +8,31 @@ import { tmpdir, release } from "node:os";
 import { join } from "node:path";
 import { discoverRepositoryTests } from "./run-bun-test.mts";
 
-const LIMIT = 200_000;
-export const digest = (value) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-const object = (value) => value && typeof value === "object" && !Array.isArray(value);
-const positive = (value) => Number.isSafeInteger(value) && value > 0;
-const artifactName = (run, attempt) => `ci-timings-${run}-${attempt}`;
+// The Bun member this file uses; the strict check loads the Node types only.
+declare const Bun: { version: string };
 
-function filesOf(profile) {
+// A timing profile, a run or an artifact is parsed JSON.
+type Json = any;
+type ApiRequest = (path: string, binary?: boolean) => Json;
+
+const LIMIT = 200_000;
+export const digest = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const object = (value: unknown) => value && typeof value === "object" && !Array.isArray(value);
+// cast: a value that is no number fails isSafeInteger before the comparison.
+const positive = (value: unknown) => Number.isSafeInteger(value) && (value as number) > 0;
+const artifactName = (run: number, attempt: number) => `ci-timings-${run}-${attempt}`;
+
+function filesOf(profile: Json): Record<string, number> {
   assert.ok(profile?.version === 1 && object(profile.files), "invalid timing schema");
-  for (const [path, duration] of Object.entries(profile.files)) {
+  for (const [path, duration] of Object.entries<any>(profile.files)) {
     assert.ok(path.length < 500 && !path.startsWith("/") && !path.includes("\\") && !path.split("/").some((part) => !part || part === "." || part === ".."), "invalid timing path");
     assert.ok(Number.isInteger(duration) && duration >= 0 && duration <= 0xffffffff, "invalid duration");
   }
   return profile.files;
 }
 
-export function validateProfile(profile, runtime) {
+export function validateProfile(profile: Json, runtime: unknown): Json {
   const files = filesOf(profile), meta = profile.metadata;
   assert.ok(object(meta) && same(meta.runtime, runtime), "incompatible runtime metadata");
   assert.ok(Array.isArray(meta.inventory) && same(Object.keys(files).sort(), meta.inventory), "incomplete inventory");
@@ -34,9 +42,9 @@ export function validateProfile(profile, runtime) {
   return profile;
 }
 
-export function combine(records, metadata) {
+export function combine(records: Json[], metadata: Json): Json {
   assert.equal(records.length, 4, "incomplete shards");
-  const files = {}, shards = new Set();
+  const files: Record<string, number> = {}, shards = new Set<number>();
   for (const record of records) {
     const { shard, ...meta } = record.metadata ?? {};
     assert.ok(same(meta, metadata), "mismatched shard metadata");
@@ -50,13 +58,19 @@ export function combine(records, metadata) {
   return validateProfile({ version: 1, files, metadata }, metadata.runtime);
 }
 
-export async function selectSnapshot({ inventory, runtime, bootstrap, restore, log = console.log }) {
-  let profile;
+export async function selectSnapshot({ inventory, runtime, bootstrap, restore, log = console.log }: {
+  inventory: string[];
+  runtime: Json;
+  bootstrap: Json;
+  restore: () => Promise<Json>;
+  log?: (message: string) => void;
+}) {
+  let profile: Json;
   try {
     profile = validateProfile(await restore(), runtime);
     assert.ok(JSON.stringify(profile).length <= LIMIT, "oversized learned profile");
     log(`Timing source: run ${profile.metadata.run} attempt ${profile.metadata.attempt}, commit ${profile.metadata.commit}`);
-  } catch (error) {
+  } catch (error: any) {
     log(`Timing bootstrap fallback: ${error.message}`);
     try { filesOf(bootstrap); profile = bootstrap; } catch { profile = { version: 1, files: {} }; }
   }
@@ -64,25 +78,26 @@ export async function selectSnapshot({ inventory, runtime, bootstrap, restore, l
   return { version: 1, files, provenance: { ...runtime, source: profile.metadata ?? profile.provenance ?? "committed bootstrap" } };
 }
 
-export function trustedRun(run, repository, workflow, branch) {
+export function trustedRun(run: Json, repository: string | undefined, workflow: number, branch: string | undefined) {
   assert.ok(run?.status === "completed" && run.conclusion === "success" && run.event === "push" && run.head_branch === branch && run.workflow_id === workflow && run.repository?.full_name === repository && run.head_repository?.full_name === repository, "untrusted source run");
   assert.ok(positive(run.id) && positive(run.run_attempt) && /^[a-f0-9]{40}$/.test(run.head_sha), "invalid run identity");
   return { repository, workflow, run: run.id, attempt: run.run_attempt, commit: run.head_sha };
 }
 
-function api(path, binary = false) {
+function api(path: string, binary = false): Json {
   const output = ghSync(["api", path], { timeout: 15000, maxBuffer: LIMIT, encoding: binary ? "buffer" : "utf8" });
-  return binary ? output : JSON.parse(output);
+  // cast: the "utf8" encoding gives a string when `binary` is false.
+  return binary ? output : JSON.parse(output as string);
 }
 
-export async function restore(runtime, env, request = api) {
-  const repo = env.GITHUB_REPOSITORY, branch = env.DEFAULT_BRANCH;
+export async function restore(runtime: unknown, env: NodeJS.ProcessEnv, request: ApiRequest = api): Promise<Json> {
+  const repo = env.GITHUB_REPOSITORY, branch = env.DEFAULT_BRANCH!; // `!`: CI sets it; encodeURIComponent writes "undefined" without it.
   const workflow = request(`repos/${repo}/actions/workflows/ci.yml`).id;
   const runs = request(`repos/${repo}/actions/workflows/${workflow}/runs?event=push&branch=${encodeURIComponent(branch)}&status=success&per_page=1`).workflow_runs;
   assert.ok(runs?.length === 1, "no successful CI source");
   const source = trustedRun(request(`repos/${repo}/actions/runs/${runs[0].id}`), repo, workflow, branch);
   const artifacts = request(`repos/${repo}/actions/runs/${source.run}/artifacts?per_page=100`).artifacts;
-  const matches = artifacts.filter((a) => a.name === artifactName(source.run, source.attempt) && !a.expired);
+  const matches = artifacts.filter((a: Json) => a.name === artifactName(source.run, source.attempt) && !a.expired);
   assert.equal(matches.length, 1, "missing/ambiguous learned artifact");
   const artifact = matches[0];
   assert.ok(artifact.size_in_bytes <= LIMIT && artifact.workflow_run?.id === source.run && artifact.workflow_run?.head_sha === source.commit, "invalid artifact provenance");
@@ -98,7 +113,7 @@ export async function restore(runtime, env, request = api) {
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
 
-async function context(env) {
+async function context(env: NodeJS.ProcessEnv) {
   const inventory = await discoverRepositoryTests();
   const run = api(`repos/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`);
   assert.ok(env.GITHUB_EVENT_NAME === "push" && env.GITHUB_REF === `refs/heads/${env.DEFAULT_BRANCH}`, "publication requires default-branch push");
@@ -107,32 +122,32 @@ async function context(env) {
   assert.equal(run.id, Number(env.GITHUB_RUN_ID));
   assert.equal(run.run_attempt, Number(env.GITHUB_RUN_ATTEMPT));
   const runtime = currentRuntime(env);
-  const input = JSON.parse(env.TIMING_INPUT);
+  const input = JSON.parse(env.TIMING_INPUT!); // `!`: the CI step sets it; JSON.parse throws without it.
   return { repository: env.GITHUB_REPOSITORY, workflow: run.workflow_id, run: Number(env.GITHUB_RUN_ID), attempt: Number(env.GITHUB_RUN_ATTEMPT), commit: env.GITHUB_SHA, runtime, inventory, inventoryDigest: digest(inventory), inputDigest: digest(input) };
 }
 
-function currentRuntime(env) {
+function currentRuntime(env: NodeJS.ProcessEnv) {
   assert.equal(Bun.version, "1.4.1");
   assert.equal(Number(env.BUN_TEST_PARALLELISM), 2, "timing runtime requires two workers");
   return { bunVersion: Bun.version, platform: `${process.platform}-${process.arch}`, image: env.ImageOS ?? "unknown", parallelism: 2, shards: 4, isolation: false };
 }
 
-async function readProfile(path) {
+async function readProfile(path: string): Promise<Json> {
   const text = await readFile(path, "utf8");
   assert.ok(Buffer.byteLength(text) <= LIMIT, "oversized profile");
   return JSON.parse(text);
 }
 
-async function main(command, env = process.env) {
+async function main(command: string | undefined, env: NodeJS.ProcessEnv = process.env) {
   if (command === "prepare") {
     let bootstrap;
     try { bootstrap = await readProfile(".bun-test-timings.json"); } catch { bootstrap = {}; }
     const snapshot = await selectSnapshot({ inventory: await discoverRepositoryTests(), runtime: currentRuntime(env), bootstrap, restore: () => restore(currentRuntime(env), env) });
     const text = JSON.stringify(snapshot);
     assert.ok(Buffer.byteLength(text) <= LIMIT, "snapshot exceeds output budget");
-    await appendFile(env.GITHUB_OUTPUT, `timing_input=${text}\n`);
+    await appendFile(env.GITHUB_OUTPUT!, `timing_input=${text}\n`); // `!`: CI sets it; appendFile throws without it.
   } else if (command === "input") {
-    const profile = JSON.parse(env.TIMING_INPUT);
+    const profile = JSON.parse(env.TIMING_INPUT!); // `!`: the CI step sets it; JSON.parse throws without it.
     filesOf(profile);
     await writeFile(".ci-timing-input.json", JSON.stringify(profile), { flag: "wx" });
     // Never seed the first timings path: sharded updates must contain measurements only.
@@ -145,7 +160,7 @@ async function main(command, env = process.env) {
     profile.osRelease = release();
     await writeFile("shard.json", JSON.stringify(profile));
   } else if (command === "merge") {
-    const records = [];
+    const records: Json[] = [];
     for (const directory of await readdir("timing-shards")) records.push(await readProfile(join("timing-shards", directory, "shard.json")));
     const profile = combine(records, await context(env));
     await writeFile("profile.json", JSON.stringify(profile));

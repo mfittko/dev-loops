@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 // release/entrypoint suites. realpath both sides so a relative
 // `node scripts/release/foo.mjs` invocation still detects direct-run through a
 // symlinked path (a brittle string compare could miss and skip main()).
-export function isDirectCliRun(importMetaUrl, argv1 = process.argv[1]) {
+export function isDirectCliRun(importMetaUrl: string, argv1: string | undefined = process.argv[1]): boolean {
   if (typeof argv1 !== "string" || argv1.length === 0) return false;
   try {
     return realpathSync(argv1) === realpathSync(fileURLToPath(importMetaUrl));

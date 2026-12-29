@@ -23,7 +23,23 @@ import { splitFrontmatter, transformAgent } from "./asset-generation.mts";
 /** Default Claude CLI binary name. */
 export const DEFAULT_CLAUDE_BIN = "claude";
 
-function readJson(file) {
+interface ExtraToolsDetect {
+  /** Where to detect session MCP servers; defaults to `repoRoot`. */
+  projectRoot?: string;
+  homeDir?: string;
+  env?: Record<string, string | undefined>;
+}
+
+interface AgentOverride {
+  description: string;
+  prompt: string;
+  tools: string[];
+  model?: string;
+}
+
+type DevLoopsConfig = Parameters<typeof resolveExtraToolsGuidance>[0];
+
+function readJson(file: string): any {
   try {
     const data = JSON.parse(fs.readFileSync(file, "utf8"));
     return data && typeof data === "object" ? data : {};
@@ -32,23 +48,20 @@ function readJson(file) {
   }
 }
 
-const serverNames = (servers) => (servers && typeof servers === "object" && !Array.isArray(servers) ? Object.keys(servers) : []);
+const serverNames = (servers: unknown) => (servers && typeof servers === "object" && !Array.isArray(servers) ? Object.keys(servers) : []);
 
 /**
  * Names of the MCP servers that the launched session loads from its config files: user and local
  * scope in `<config>/.claude.json`, project scope in `<repoRoot>/.mcp.json`. Servers listed in the
  * local `disabledMcpServers` are removed. A missing or malformed file contributes nothing. No
  * process is spawned; plugin, managed, connector and `--mcp-config` servers are not seen.
- *
- * @param {{ repoRoot: string, homeDir?: string, env?: Record<string,string|undefined> }} params
- * @returns {Set<string>}
  */
-export function detectSessionMcpServers({ repoRoot, homeDir, env = process.env }) {
+export function detectSessionMcpServers({ repoRoot, homeDir, env = process.env }: { repoRoot: string; homeDir?: string; env?: Record<string, string | undefined> }): Set<string> {
   const configDir = env.CLAUDE_CONFIG_DIR || homeDir || env.HOME || os.homedir();
   repoRoot = path.resolve(repoRoot);
   const claudeJson = readJson(path.join(configDir, ".claude.json"));
   const local = claudeJson.projects?.[repoRoot] ?? {};
-  const servers = new Set([
+  const servers = new Set<string>([
     ...serverNames(claudeJson.mcpServers),
     ...serverNames(local.mcpServers),
     ...serverNames(readJson(path.join(repoRoot, ".mcp.json")).mcpServers),
@@ -59,7 +72,7 @@ export function detectSessionMcpServers({ repoRoot, homeDir, env = process.env }
 
 const GUIDANCE_FRAME = "## Session MCP tool guidance\n\nApply a line only when tools named `mcp__<server>__*` for that server are in your tool list.\n";
 
-function renderGuidance(extra, guidance, detectedServers) {
+function renderGuidance(extra: string[], guidance: Record<string, string>, detectedServers: Set<string>) {
   // Claude Code maps characters outside [A-Za-z0-9_-] in a server name to `_` in tool names.
   const toolServers = new Set([...detectedServers].map((name) => String(name).replace(/[^A-Za-z0-9_-]/g, "_")));
   const lines = extra
@@ -73,14 +86,12 @@ function renderGuidance(extra, guidance, detectedServers) {
  * Each override is the shipped role (via `transformAgent`) with the configured entries
  * appended, deduplicated, after the mapped built-in tools. Roles without entries are absent.
  *
- * @param {object} config - Loaded dev-loops config.
- * @param {string} repoRoot - Root that holds `agents/<role>.agent.md`.
- * @param {Set<string>} [detectedServers] - Detected MCP server names; gates `extraToolsGuidance` only.
- * @returns {Record<string, { description: string, prompt: string, tools: string[], model?: string }>}
+ * `repoRoot` holds `agents/<role>.agent.md`; `detectedServers` are the detected
+ * MCP server names, which gate `extraToolsGuidance` only.
  */
-export function buildAgentOverrides(config, repoRoot, detectedServers = new Set()) {
+export function buildAgentOverrides(config: DevLoopsConfig, repoRoot: string, detectedServers: Set<string> = new Set()) {
   const guidance = resolveExtraToolsGuidance(config);
-  const overrides = {};
+  const overrides: Record<string, AgentOverride> = {};
   for (const role of EXTRA_TOOLS_ROLES) {
     const extra = resolveRoleExtraTools(config, role);
     if (extra.length === 0) continue;
@@ -102,15 +113,12 @@ export function buildAgentOverrides(config, repoRoot, detectedServers = new Set(
  * Claude args and env that deliver `extraTools`; empty when no role has entries.
  * `--allowedTools=<entries>` is one token because the option is variadic and would swallow a following positional.
  *
- * @param {object} config
- * @param {string} repoRoot - Root that holds `agents/<role>.agent.md`.
- * @param {{ projectRoot?: string, homeDir?: string, env?: Record<string,string|undefined> }} [detect] - Where to detect session MCP servers; `projectRoot` defaults to `repoRoot`.
- * @returns {{ args: string[], env: Record<string,string> }}
+ * `repoRoot` holds `agents/<role>.agent.md`.
  */
-export function buildExtraToolsLaunch(config, repoRoot, { projectRoot = repoRoot, homeDir, env } = {}) {
+export function buildExtraToolsLaunch(config: DevLoopsConfig, repoRoot: string, { projectRoot = repoRoot, homeDir, env }: ExtraToolsDetect = {}): { args: string[]; env: Record<string, string> } {
   const detected = Object.keys(resolveExtraToolsGuidance(config)).length > 0
     ? detectSessionMcpServers({ repoRoot: projectRoot, homeDir, env })
-    : new Set();
+    : new Set<string>();
   const overrides = buildAgentOverrides(config, repoRoot, detected);
   const roles = Object.keys(overrides);
   if (roles.length === 0) return { args: [], env: {} };
@@ -121,15 +129,8 @@ export function buildExtraToolsLaunch(config, repoRoot, { projectRoot = repoRoot
   };
 }
 
-/**
- * Build the headless dev-loop prompt for a target.
- *
- * @param {Object} [params]
- * @param {number|string} [params.issue]
- * @param {number|string} [params.pr]
- * @returns {string}
- */
-export function buildDevLoopPrompt({ issue, pr } = {}) {
+/** Build the headless dev-loop prompt for a target. */
+export function buildDevLoopPrompt({ issue, pr }: { issue?: number | string | null; pr?: number | string | null } = {}): string {
   if (issue != null && `${issue}`.trim() && pr != null && `${pr}`.trim()) {
     throw new TypeError("buildDevLoopPrompt: provide at most one target (issue or pr), not both");
   }
@@ -143,7 +144,7 @@ export function buildDevLoopPrompt({ issue, pr } = {}) {
 }
 
 // A stale value inherited from a parent session must not outlive a launch that renders no roles.
-function withoutAgentOverrides(baseEnv) {
+function withoutAgentOverrides(baseEnv: Record<string, string | undefined>) {
   const { DEVLOOPS_AGENT_OVERRIDES: _stale, ...rest } = baseEnv;
   return rest;
 }
@@ -151,16 +152,18 @@ function withoutAgentOverrides(baseEnv) {
 /**
  * Build a non-interactive `claude -p` invocation for the dev-loop.
  *
- * @param {Object} params
- * @param {string} params.prompt - The headless prompt (see buildDevLoopPrompt).
- * @param {string} params.runId - The dev-loop run id to propagate (see ensureRunId).
- * @param {string} [params.claudeBin] - Claude CLI binary (default "claude").
- * @param {string[]} [params.extraArgs] - Extra args appended after `-p <prompt>`.
- * @param {Record<string,string|undefined>} [params.baseEnv] - Base env (default process.env).
- * @param {{ config: object, repoRoot: string, projectRoot?: string }} [params.extraTools] - When set, adds the `extraTools` --agents/--allowedTools args and env.
- * @returns {{ command: string, args: string[], env: Record<string,string|undefined> }}
+ * `prompt` is the headless prompt (see buildDevLoopPrompt), `runId` the dev-loop
+ * run id to propagate (see ensureRunId), `extraArgs` follow `-p <prompt>`, and
+ * `extraTools`, when set, adds the `extraTools` --agents/--allowedTools args and env.
  */
-export function buildHeadlessClaudeInvocation({ prompt, runId, claudeBin = DEFAULT_CLAUDE_BIN, extraArgs = [], baseEnv = process.env, extraTools }) {
+export function buildHeadlessClaudeInvocation({ prompt, runId, claudeBin = DEFAULT_CLAUDE_BIN, extraArgs = [], baseEnv = process.env, extraTools }: {
+  prompt: string;
+  runId: string;
+  claudeBin?: string;
+  extraArgs?: string[];
+  baseEnv?: Record<string, string | undefined>;
+  extraTools?: { config: DevLoopsConfig; repoRoot: string; projectRoot?: string };
+}): { command: string; args: string[]; env: Record<string, string | undefined> } {
   if (typeof prompt !== "string" || prompt.trim().length === 0) {
     throw new TypeError("buildHeadlessClaudeInvocation: prompt must be a non-empty string");
   }
@@ -185,16 +188,17 @@ export function buildHeadlessClaudeInvocation({ prompt, runId, claudeBin = DEFAU
  * Build the interactive `claude` invocation for `dev-loops-run cli/index.mjs loop claude-launch`.
  * With no `extraTools` entry the argv is the passthrough args only and no env is added.
  *
- * @param {Object} params
- * @param {object} params.config
- * @param {string} params.repoRoot - Root that holds `agents/<role>.agent.md`.
- * @param {string} [params.projectRoot] - The consuming project's root, for MCP server detection (default `repoRoot`).
- * @param {string[]} [params.passthroughArgs]
- * @param {string} [params.claudeBin]
- * @param {Record<string,string|undefined>} [params.baseEnv]
- * @returns {{ command: string, args: string[], env: Record<string,string|undefined> }}
+ * `repoRoot` holds `agents/<role>.agent.md`; `projectRoot` is the consuming
+ * project's root, for MCP server detection (default `repoRoot`).
  */
-export function buildClaudeLaunch({ config, repoRoot, projectRoot, passthroughArgs = [], claudeBin = DEFAULT_CLAUDE_BIN, baseEnv = process.env }) {
+export function buildClaudeLaunch({ config, repoRoot, projectRoot, passthroughArgs = [], claudeBin = DEFAULT_CLAUDE_BIN, baseEnv = process.env }: {
+  config: DevLoopsConfig;
+  repoRoot: string;
+  projectRoot?: string;
+  passthroughArgs?: string[];
+  claudeBin?: string;
+  baseEnv?: Record<string, string | undefined>;
+}): { command: string; args: string[]; env: Record<string, string | undefined> } {
   const launch = buildExtraToolsLaunch(config, repoRoot, { projectRoot, env: baseEnv });
   return { command: claudeBin, args: [...launch.args, ...passthroughArgs], env: { ...withoutAgentOverrides(baseEnv), ...launch.env } };
 }

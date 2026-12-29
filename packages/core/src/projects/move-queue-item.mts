@@ -69,7 +69,8 @@ async function main(request: MoveQueueItemRequest, { env = process.env, runChild
 
   // The expected column also counts under its board spelling; unreadable settings keep only the exact name.
   const expected = expectedColumn && !columnError
-    ? resolveColumnRef(expectedColumn, statusField.options.map((o) => o.name), columnNames ?? DEFAULT_STATE_COLUMN_NAMES).name
+    // `!`: `resolveFieldOption` answers only a field with options
+    ? resolveColumnRef(expectedColumn, statusField.options!.map((o: any) => o.name), columnNames ?? DEFAULT_STATE_COLUMN_NAMES).name
     : expectedColumn;
 
   // A conditional move must respect a claim observed since the caller's read.

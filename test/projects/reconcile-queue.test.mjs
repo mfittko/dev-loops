@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { runCli } from "../../scripts/projects/reconcile-queue.mts";
-import { main, gatherLiveFacts } from "../../scripts/lib/reconcile-queue.mts";
+import { main, gatherLiveFacts } from "../../scripts/loop/_reconcile-queue.mts";
 import { boardRunChild, itemNodeResponse } from "./_fixtures.mjs";
 import { useGhBridge } from "../_helpers.mjs";
 import { claimRunnerOwnership, defaultRunnerCoordinationFilePathForTarget, loadRunnerCoordinationState, recordExitSignalForRunner, releaseRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mts";
