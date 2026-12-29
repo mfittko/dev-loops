@@ -4,5 +4,5 @@ export {
   createGitHubClient, getIssue, getPullRequestCheckRollup, getPullRequestHeadSha,
   listCommitCheckRuns, listCommitCheckSuites, listCommitStatuses, listCommitWorkflowRuns, listIssues,
   getCommitComparison, getPullRequest, getRequestedReviewers, listTimelinePage,
-  downloadArtifactZip, listRepositoryArtifacts,
+  downloadArtifactZip, getPullRequestChecks, listRepositoryArtifacts,
 } from "@dev-loops/gh-wire";

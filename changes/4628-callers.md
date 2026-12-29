@@ -5,3 +5,6 @@
 - The commit containment, review request, body disposition and carried convergence reads use gh-wire (#4628)
 - The PR head read of the audit and reply commands uses gh-wire (#4628)
 - A failed read of these reports the error text of the request (#4628)
+- `reconcile-gate-evidence-status`, the CI check of `reconcile-draft-gate`, the head-declared keys fetch and the post-merge actions no longer start `gh` for API calls (#4628)
+- A re-run with a lost answer in `reconcile-gate-evidence-status` names the run to read before a retry (#4628)
+- The post-merge actions read the changed files from the file list of the pull request, so `onlyIfChanged` also applies above 300 files. The repository comes from the origin remote; `GH_REPO` is not read (#4628)

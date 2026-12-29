@@ -5,7 +5,7 @@
 import {
   getCommitComparison, getPullRequest, getPullRequestCheckRollup, getPullRequestHeadSha, getRequestedReviewers,
   listCommitCheckRuns, listCommitCheckSuites, listCommitStatuses, listCommitWorkflowRuns, listTimelinePage,
-  downloadArtifactZip, listRepositoryArtifacts,
+  downloadArtifactZip, getPullRequestChecks, listRepositoryArtifacts,
 } from "./ci-issue-transport.mts";
 import { isRateLimitError } from "./gh.mts";
 import { open } from "./issue-reads.mts";
@@ -37,6 +37,12 @@ export async function readHeadCi({ repo, headSha }, runtime = {}) {
 export async function readHeadStatuses({ repo, headSha }: { repo: string; headSha: string }, runtime: ReadRuntime = {}): Promise<any[]> {
   const { client, target } = await open(repo, runtime);
   return listCommitStatuses(client, { ...target, ref: headSha });
+}
+
+/** The checks of a pull request head with their `gh pr checks` buckets. */
+export async function readPrChecks({ repo, pr }: Target, runtime: ReadRuntime = {}) {
+  const { client, target } = await open(repo, runtime);
+  return getPullRequestChecks(client, { ...target, pr: Number(pr) });
 }
 
 /** The workflow artifacts of a repository with exactly this name. */

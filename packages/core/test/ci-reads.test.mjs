@@ -3,7 +3,7 @@ import { test } from "bun:test";
 import { createGitHubClient } from "@dev-loops/gh-wire";
 
 import { FAKE_GITHUB_ENV, fakeGitHubFetch, githubAnswer } from "../../../test/_github-fake.mjs";
-import { listCommitRuns, readHeadCheckSuites, readHeadCi, readPrHead } from "../src/github/ci-reads.mts";
+import { listCommitRuns, readHeadCheckSuites, readHeadCi, readPrChecks, readPrHead } from "../src/github/ci-reads.mts";
 
 const COMMIT = "GET /repos/o/r/commits/abc";
 const EMPTY = { [`${COMMIT}/check-runs`]: { check_runs: [] }, [`${COMMIT}/status`]: { statuses: [] } };
@@ -69,6 +69,25 @@ test("readPrHead throws on a refused read and on a missing field or head", async
   await assert.rejects(prHead(githubAnswer({ errors: [{ message: "Resource not accessible" }] })), /Resource not accessible/u);
   await assert.rejects(prHead({ data: { repository: { pullRequest: {} } } }), /no field headRefOid/u);
   await assert.rejects(prHead(pull(null, { headRefOid: "" })), /Missing required PR facts: headRefOid/u);
+});
+
+test("readPrChecks buckets each check, and of one name, workflow and event only the last started run counts", async () => {
+  const run = (conclusion, startedAt, event = "pull_request", status = "COMPLETED") => ({
+    __typename: "CheckRun", name: "verify", status, conclusion, startedAt, checkSuite: { workflowRun: { event, workflow: { name: "CI" } } },
+  });
+  const read = async (nodes) => readPrChecks({ repo: "o/r", pr: 7 }, await runtime({ "POST /graphql": pull(contexts(nodes)) }));
+  assert.deepEqual(await read([
+    run("CANCELLED", "2026-01-01T00:00:00Z"),
+    run("SUCCESS", "2026-01-02T00:00:00Z"),
+    run("FAILURE", "2026-01-01T00:00:00Z", "push"),
+    run(null, "2026-01-01T00:00:00Z", "workflow_dispatch", "IN_PROGRESS"),
+    { __typename: "StatusContext", context: "gate-evidence", state: "ERROR", createdAt: "2026-01-01T00:00:00Z" },
+  ]), [
+    { bucket: "pass", state: "SUCCESS", name: "verify", workflow: "CI" },
+    { bucket: "fail", state: "FAILURE", name: "verify", workflow: "CI" },
+    { bucket: "pending", state: "IN_PROGRESS", name: "verify", workflow: "CI" },
+    { bucket: "fail", state: "ERROR", name: "gate-evidence", workflow: "" },
+  ]);
 });
 
 test("listCommitRuns returns name, status and conclusion and refuses a run without one of them", async () => {

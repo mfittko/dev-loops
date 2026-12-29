@@ -214,6 +214,23 @@ function ghCommandOf(url, { query = "", variables = {} }) {
   }
   if (path !== "graphql") return undefined;
   const repo = `${variables.owner}/${variables.name}`;
+  if (query.startsWith("query PullRequestChecks(")) {
+    // `gh pr checks` prints its rows also when it exits 1 or 8 for a failed or pending check.
+    const rollup = (stdout) => {
+      const rows = parsed(stdout);
+      if (!Array.isArray(rows)) return undefined;
+      const nodes = rows.map(({ name, workflow = "", state = "" }) => {
+        const running = ["PENDING", "QUEUED", "IN_PROGRESS"].includes(state);
+        return contextNode({ __typename: "CheckRun", name, workflowName: workflow, status: running ? state : "COMPLETED", conclusion: running ? null : state });
+      });
+      return { data: { repository: { pullRequest: { headRefOid: "head", commits: { nodes: [{ commit: { statusCheckRollup: { contexts: pageOf(nodes) } } }] } } } } };
+    };
+    return {
+      args: ["pr", "checks", String(variables.pr), "--repo", repo, "--json", "bucket,state,name,workflow"],
+      answer: (stdout) => rollup(stdout || "[]") ?? {},
+      errorAnswer: rollup,
+    };
+  }
   if (query.includes("statusCheckRollup")) {
     return {
       args: ["pr", "view", String(variables.pr), "--repo", repo, "--json", "headRefOid,statusCheckRollup"],

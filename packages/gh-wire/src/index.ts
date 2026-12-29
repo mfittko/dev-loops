@@ -49,6 +49,8 @@ export { gitEnvNoDirOverrides } from "./git-env.ts";
 export { listAllIssueComments, listPullRequestReviews, listReviewThreads, readThreadPages, type ThreadConnection } from "./reads.ts";
 export {
   getPullRequestCheckRollup,
+  getPullRequestChecks,
+  type PullRequestCheck,
   getPullRequestHeadSha,
   listCommitCheckRuns,
   listCommitCheckSuites,

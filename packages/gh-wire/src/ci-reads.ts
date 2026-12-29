@@ -70,6 +70,36 @@ export async function getPullRequestRollup(client: GitHubClient, target: RepoTar
   return { headRefOid, statusCheckRollup: statusCheckRollup.map(rollupRow) };
 }
 
+const CHECKS_QUERY = headQuery("name status conclusion startedAt checkSuite{workflowRun{event workflow{name}}}", "context state createdAt").replace("query(", "query PullRequestChecks(");
+
+const BUCKETS: Record<string, string> = {
+  SUCCESS: "pass", SKIPPED: "skipping", NEUTRAL: "skipping", CANCELLED: "cancel",
+  ERROR: "fail", FAILURE: "fail", TIMED_OUT: "fail", ACTION_REQUIRED: "fail",
+};
+
+export interface PullRequestCheck { bucket: string; state: string; name: string; workflow: string }
+
+/**
+ * The checks of a pull request head, in the shape of `gh pr checks --json bucket,state,name,workflow`. As `gh`,
+ * of the runs with one name, workflow and event only the last started one counts.
+ */
+export async function getPullRequestChecks(client: GitHubClient, target: RepoTarget & { pr: number }): Promise<PullRequestCheck[]> {
+  const { headRefOid, heads, statusCheckRollup } = await readRollup(client, CHECKS_QUERY, target);
+  if (heads.some((head) => head !== headRefOid)) throw new Error(`The head of pull request #${target.pr} moved during the read. Run the command again.`);
+  const started = (node: any) => String(node.startedAt ?? node.createdAt ?? "");
+  const rows = new Map<string, PullRequestCheck>();
+  for (const node of [...statusCheckRollup].sort((a, b) => (started(a) < started(b) ? 1 : started(a) > started(b) ? -1 : 0))) {
+    const status = need(node, "__typename") === "StatusContext";
+    const run = status ? null : need(node, "checkSuite")?.workflowRun;
+    const name: string = need(node, status ? "context" : "name");
+    const workflow: string = run?.workflow?.name ?? "";
+    const state: string = status ? need(node, "state") : need(node, "status") === "COMPLETED" ? need(node, "conclusion") ?? "" : node.status;
+    const key = status ? JSON.stringify([name]) : JSON.stringify([name, workflow, run?.event ?? ""]);
+    if (!rows.has(key)) rows.set(key, { bucket: BUCKETS[state] ?? "pending", state, name, workflow });
+  }
+  return [...rows.values()];
+}
+
 /** The head of a pull request over REST, which has its own rate limit and no rollup. */
 export async function getPullRequestHeadSha(client: GitHubClient, { owner, repo, pr }: RepoTarget & { pr: number }): Promise<unknown> {
   const { data } = await client.request("GET /repos/{owner}/{repo}/pulls/{pull_number}", { owner, repo, pull_number: pr });
