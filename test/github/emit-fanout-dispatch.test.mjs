@@ -3859,19 +3859,21 @@ test("issue 3884: trimming a full-cap split part keeps the one-angle same-group 
   });
 });
 
-test("issue 3884: --pending counts a prior entry with a non-string work order reference as undelivered and does not throw", async () => {
-  await withTmpDir(async (repoRoot) => {
-    const round = await setupThreeAngleRound(repoRoot, ["srp"]);
-    await pullFinished(round, repoRoot, ["srp"]);
-    await rebuildThreeAngleContext(repoRoot, round.id);
-    const planPath = buildGateEmitPlanPath({ ...round.id, tmpRoot: round.tmpRoot });
-    const plan = JSON.parse(await readFile(planPath, "utf8"));
-    plan.units[0] = { ...plan.units[0], workOrderRef: 7, workOrderDigest: null };
-    await writeFile(planPath, JSON.stringify(plan), "utf8");
-    const pending = await runEmitInProcess([...round.emitArgs, "--pending"], { cwd: repoRoot });
-    assert.equal(pending.status, 0, pending.stderr || pending.stdout);
-    assert.ok(JSON.parse(pending.stdout).units.some((unit) => unit.angles.includes("srp")), "the malformed entry is undelivered, so srp is emitted again");
-  });
+test("issue 3884: --pending counts a prior entry with a non-string work order reference or an empty executionIdentity as undelivered and does not throw", async () => {
+  for (const patch of [{ workOrderRef: 7, workOrderDigest: null }, { executionIdentity: "" }]) {
+    await withTmpDir(async (repoRoot) => {
+      const round = await setupThreeAngleRound(repoRoot, ["srp"]);
+      await pullFinished(round, repoRoot, ["srp"]);
+      await rebuildThreeAngleContext(repoRoot, round.id);
+      const planPath = buildGateEmitPlanPath({ ...round.id, tmpRoot: round.tmpRoot });
+      const plan = JSON.parse(await readFile(planPath, "utf8"));
+      plan.units[0] = { ...plan.units[0], ...patch };
+      await writeFile(planPath, JSON.stringify(plan), "utf8");
+      const pending = await runEmitInProcess([...round.emitArgs, "--pending"], { cwd: repoRoot });
+      assert.equal(pending.status, 0, pending.stderr || pending.stdout);
+      assert.ok(JSON.parse(pending.stdout).units.some((unit) => unit.angles.includes("srp")), "the malformed entry is undelivered, so srp is emitted again");
+    });
+  }
 });
 
 test("issue 3884: --pending after a same-head rebuild with every unit delivered restores the keyed plan and returns the fan-in recovery", async () => {
