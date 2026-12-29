@@ -97,7 +97,8 @@ export async function gatherLiveFacts(items: QueueItem[], repo: string, { env, r
   });
 
   const isOpenIssue = (item: QueueItem) => item.prNumber == null && String(item.contentState ?? "").toUpperCase() === "OPEN";
-  const openIssues = eligible.filter(isOpenIssue).map((item) => item.issueNumber);
+  // cast: `eligible` keeps only items with a PR number or an issue number, and isOpenIssue has no PR number.
+  const openIssues = eligible.filter(isOpenIssue).map((item) => item.issueNumber as number);
   const linked = openIssues.length > 0
     ? await detectLinkedIssuePrs({ repo, issues: openIssues }, { env, runChild })
     : new Map();

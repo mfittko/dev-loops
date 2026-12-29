@@ -8,16 +8,19 @@ import { promisify } from "node:util";
 import { discoverRepositoryTests, resolveBunTestParallelism, runBunTest } from "./run-bun-test.mts";
 import { gitEnvNoDirOverrides } from "./loop/_repo-root-resolver.mjs";
 
+// The Bun member this file uses; the strict check loads the Node types only.
+declare const Bun: { version: string };
+
 const TIMINGS_PATH = ".bun-test-timings.json";
 const execFileAsync = promisify(execFile);
 
 export async function refreshTestTimings({
   env = process.env,
   runTests = runBunTest,
-  readText = (file) => readFile(file, "utf8"),
+  readText = (file: string) => readFile(file, "utf8"),
   writeText = writeFile,
   renameFile = rename,
-  removeFile = (file) => rm(file, { force: true }),
+  removeFile = (file: string) => rm(file, { force: true }),
   resolveInventory = discoverRepositoryTests,
   resolveCommit = async () => (await execFileAsync("git", ["rev-parse", "HEAD"], { env: gitEnvNoDirOverrides(env) })).stdout.trim(),
   tempPath = `${TIMINGS_PATH}.tmp-${process.pid}-${Date.now()}`,

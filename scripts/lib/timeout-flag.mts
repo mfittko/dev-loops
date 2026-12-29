@@ -2,15 +2,12 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { shellQuote } from "@dev-loops/core/cli/primitives";
-import { resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
+import { resolveRepoRoot } from "./repo-root.mts";
 
 const NON_NEGATIVE_NUMBER = /^\d+(?:\.\d+)?$/u;
 
-/**
- * @param {{ timeout?: string }} raw raw flag values (undefined when absent)
- * @returns {number | undefined} budget in milliseconds, undefined when the flag is absent
- */
-export function resolveTimeoutMs({ timeout }) {
+/** Raw flag values in (undefined when absent); the budget in milliseconds out, undefined when the flag is absent. */
+export function resolveTimeoutMs({ timeout }: { timeout?: string }): number | undefined {
   if (timeout !== undefined) {
     if (!NON_NEGATIVE_NUMBER.test(timeout)) throw new Error("--timeout must be a non-negative number of seconds");
     const seconds = Number(timeout);
@@ -23,7 +20,7 @@ export function resolveTimeoutMs({ timeout }) {
 }
 
 /** Validate the internal --baseline-sha value: a full 40-character lowercase hex SHA. */
-export function parseBaselineSha(value, parseError) {
+export function parseBaselineSha(value: string, parseError: (message: string) => Error): string {
   const sha = value.trim();
   if (!/^[0-9a-f]{40}$/u.test(sha)) throw parseError("--baseline-sha must be a full 40-character lowercase hex SHA");
   return sha;
@@ -33,18 +30,15 @@ export function parseBaselineSha(value, parseError) {
 // so one invocation waits at most WAIT_CAP_MS and a longer request is split across re-issues.
 export const WAIT_CAP_MS = 170_000;
 
-/**
- * @param {number} requestedMs requested budget (0 stays 0: one immediate check)
- * @returns {{ timeoutMs: number, remainingMs: number }} this invocation's budget and what is left for the re-issue
- */
-export function capWait(requestedMs) {
+/** Requested budget in (0 stays 0: one immediate check); this invocation's budget and what is left for the re-issue out. */
+export function capWait(requestedMs: number): { timeoutMs: number; remainingMs: number } {
   return requestedMs > WAIT_CAP_MS ? { timeoutMs: WAIT_CAP_MS, remainingMs: requestedMs - WAIT_CAP_MS } : { timeoutMs: requestedMs, remainingMs: 0 };
 }
 
-export const shellWord = (word) => (/^[\w@%+=:,./-]+$/u.test(word) ? word : shellQuote(word));
+export const shellWord = (word: string): string => (/^[\w@%+=:,./-]+$/u.test(word) ? word : shellQuote(word));
 
 /** The reissue launcher: the sanctioned `dev-loops-run --repo-root <checkout> <repo-relative script>` form (WORKTREE-SCRIPT-LAUNCHER-CWD), so the re-issue keeps the original checkout from any cwd. */
-export const scriptCommand = (importMetaUrl) => `dev-loops-run --repo-root ${shellWord(resolveRepoRoot(process.cwd()))} ${shellWord(path.relative(fileURLToPath(new URL("../..", import.meta.url)), fileURLToPath(importMetaUrl)).replace(/\.mts$/u, ".mjs"))}`;
+export const scriptCommand = (importMetaUrl: string): string =>`dev-loops-run --repo-root ${shellWord(resolveRepoRoot(process.cwd()))} ${shellWord(path.relative(fileURLToPath(new URL("../..", import.meta.url)), fileURLToPath(importMetaUrl)).replace(/\.mts$/u, ".mjs"))}`;
 
 /**
  * The fields a capped wait adds to its non-terminal result: `outcome: "pending"` and the exact
@@ -53,10 +47,10 @@ export const scriptCommand = (importMetaUrl) => `dev-loops-run --repo-root ${she
  * re-issue so a resumed call keeps it; a flag already in `argv` is replaced, a null value is skipped,
  * `true` carries a bare flag.
  */
-export function pendingFields({ remainingMs, command, argv, carry = {} }) {
+export function pendingFields({ remainingMs, command, argv, carry = {} }: { remainingMs: number; command: string; argv: string[]; carry?: Record<string, string | number | boolean | null | undefined> }) {
   const skipWithValue = new Set(["--timeout", ...Object.keys(carry).filter((flag) => carry[flag] !== true)]);
-  const carriedWithValue = (token) => Object.keys(carry).some((flag) => carry[flag] !== true && token.startsWith(`${flag}=`));
-  const kept = [];
+  const carriedWithValue = (token: string) =>Object.keys(carry).some((flag) => carry[flag] !== true && token.startsWith(`${flag}=`));
+  const kept: string[] = [];
   for (let i = 0; i < argv.length; i += 1) {
     if (skipWithValue.has(argv[i])) i += 1;
     else if (carry[argv[i]] !== true && !/^--timeout=/u.test(argv[i]) && !carriedWithValue(argv[i])) kept.push(argv[i]);

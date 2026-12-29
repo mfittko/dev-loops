@@ -5,7 +5,11 @@
 import { execFileSync, spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 import { decodeGitDiffPathToken } from "@dev-loops/core/analysis/diff-analyzer";
-import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mjs";
+import { gitEnvNoDirOverrides } from "./repo-root.mts";
+
+interface GitResult { code: number; signal?: NodeJS.Signals | null; stdout: string; stderr: string }
+interface GitRunOptions { repoRoot?: string; env?: NodeJS.ProcessEnv; spawnImpl?: typeof spawn; timeout?: number }
+type RunGit = (args: string[], options: { repoRoot?: string }) => Promise<GitResult>;
 
 // ponytail: a DENYLIST, not an allowlist — the `git diff` call runs via
 // execFileSync's argv array (no shell), so `base` cannot inject shell syntax
@@ -20,7 +24,7 @@ import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mjs";
 // Revisit toward an explicit allowlist if `base` ever reaches a shell (or any
 // call without execFileSync's no-shell argv guarantee), or if a malformed ref
 // shape is found slipping past these checks into `git diff`.
-export function normalizeBaseRef(value) {
+export function normalizeBaseRef(value: unknown): string | null {
   const trimmed = String(value).trim();
   if (trimmed.length === 0 || trimmed.startsWith("-") || trimmed.includes("..")) return null;
   return trimmed;
@@ -30,10 +34,8 @@ export function normalizeBaseRef(value) {
  * Parse `git diff --name-status` output into full repo-relative changed file
  * paths. Handles rename/copy entries (R100 old new, C75 old new) by recording
  * the destination path. Tolerates blank lines and malformed rows.
- * @param {string} nameStatusOutput
- * @returns {string[]}
  */
-export function parseChangedFiles(nameStatusOutput) {
+export function parseChangedFiles(nameStatusOutput: unknown): string[] {
   if (typeof nameStatusOutput !== "string" || nameStatusOutput.length === 0) {
     return [];
   }
@@ -44,7 +46,7 @@ export function parseChangedFiles(nameStatusOutput) {
     const cols = trimmed.split("\t");
     if (cols.length < 2) continue;
     const status = cols[0].trim();
-    let dest;
+    let dest: string;
     if (/^[RC]\d*$/i.test(status)) {
       // Rename (Rxxx) / copy (Cxxx) entries carry status + old + new paths and
       // must have >= 3 columns; record the new (last) path. A malformed 2-column
@@ -68,10 +70,8 @@ export function parseChangedFiles(nameStatusOutput) {
  * path, so classifying that path alone would miss what the rename itself
  * implicates (a moved doc breaking a link, a moved test/code file shifting
  * scope/contract-surface). Tolerates blank lines and malformed rows.
- * @param {string} nameStatusOutput
- * @returns {boolean}
  */
-export function hasRenameEntry(nameStatusOutput) {
+export function hasRenameEntry(nameStatusOutput: unknown): boolean {
   if (typeof nameStatusOutput !== "string" || nameStatusOutput.length === 0) {
     return false;
   }
@@ -97,14 +97,14 @@ const GIT_ISOLATION = [
 // captureChangedFilesBetween keeps the unpinned diff.
 const GIT_DIFF = [...GIT_ISOLATION, "diff", "--no-ext-diff", "--ignore-submodules=none"];
 
-export function runGitCommand(args, { repoRoot, env = gitEnvNoDirOverrides(), spawnImpl = spawn, timeout } = {}) {
+export function runGitCommand(args: string[], { repoRoot, env = gitEnvNoDirOverrides(), spawnImpl = spawn, timeout }: GitRunOptions = {}): Promise<GitResult> {
   return new Promise((resolve, reject) => {
     const child = spawnImpl("git", args, { cwd: repoRoot, env, stdio: ["ignore", "pipe", "pipe"], ...(timeout ? { timeout } : {}) });
     const stdoutDecoder = new StringDecoder("utf8");
     const stderrDecoder = new StringDecoder("utf8");
     let stdout = "";
     let stderr = "";
-    let spawnError = null;
+    let spawnError: Error | null = null;
     child.stdout?.on("data", (chunk) => { stdout += stdoutDecoder.write(chunk); });
     child.stderr?.on("data", (chunk) => { stderr += stderrDecoder.write(chunk); });
     child.once("error", (error) => { spawnError = error; });
@@ -122,13 +122,8 @@ export function runGitCommand(args, { repoRoot, env = gitEnvNoDirOverrides(), sp
  * NOT three-dot (`base...head`, which diffs merge-base(base,head)..head and can
  * omit a file that differs between the two but happens to equal their
  * merge-base under a non-fast-forward advance).
- * @param {object} input
- * @param {string} input.base
- * @param {string} [input.head] — default "HEAD"
- * @param {string} input.repoRoot
- * @returns {Promise<{ changedFiles: string[], hasRename: boolean }>}
  */
-export async function captureChangedFilesBetween({ base, head = "HEAD", repoRoot, runGit = runGitCommand }) {
+export async function captureChangedFilesBetween({ base, head = "HEAD", repoRoot, runGit = runGitCommand }: { base: string; head?: string; repoRoot?: string; runGit?: RunGit }): Promise<{ changedFiles: string[]; hasRename: boolean }> {
   // The ref-shape guard of this module's normalizeBaseRef: reject a leading "-" (flag-injection shape) and
   // ".." (ambiguous with this function's own "<base>..<head>" construction)
   // before either ref reaches `git diff`, so a malformed ref fails closed here
@@ -180,14 +175,9 @@ export async function captureChangedFilesBetween({ base, head = "HEAD", repoRoot
  *   and returns `reduced: false` so the caller keeps the fail-closed empty-delta
  *   posture (no wrongful carry without the main-relative proof).
  *
- * @param {object} input
- * @param {string} input.base — prior reviewed head (head A)
- * @param {string} [input.mainRef] — the already-reviewed baseline ref, default "origin/main"
- * @param {string} [input.head] — default "HEAD"
- * @param {string} input.repoRoot
- * @returns {Promise<{ changedFiles: string[], incrementalFiles: string[], hasRename: boolean, renameSources?: string[], reduced: boolean }>}
+ * `base` is the prior reviewed head (head A); `mainRef` is the already-reviewed baseline ref.
  */
-export async function captureMainRelativeChangedFilesSince({ base, mainRef = "origin/main", head = "HEAD", repoRoot, runGit = runGitCommand }) {
+export async function captureMainRelativeChangedFilesSince({ base, mainRef = "origin/main", head = "HEAD", repoRoot, runGit = runGitCommand }: { base: string; mainRef?: string; head?: string; repoRoot?: string; runGit?: RunGit }): Promise<{ changedFiles: string[]; incrementalFiles: string[]; hasRename: boolean; renameSources?: string[]; reduced: boolean }> {
   const normalizedBase = normalizeBaseRef(base);
   const normalizedHead = normalizeBaseRef(head);
   const normalizedMain = normalizeBaseRef(mainRef);
@@ -198,11 +188,12 @@ export async function captureMainRelativeChangedFilesSince({ base, mainRef = "or
   const incRange = `${normalizedBase}..${normalizedHead}`;
   const incResult = await runGit([...GIT_DIFF, "--name-status",incRange], { repoRoot });
   if (incResult.code !== 0) throw new Error(`git diff ${incRange} failed: ${incResult.stderr.trim() || `exit ${incResult.code}`}`);
-  const incrementalFiles = [];
+  const incrementalFiles: string[] = [];
   for (const line of incResult.stdout.split("\n")) {
     const cols = line.replace(/\r$/, "").split("\t");
     if (/^[RC]\d*$/i.test(cols[0]?.trim()) && cols[1]?.trim()) incrementalFiles.push(decodeGitDiffPathToken(cols[1]));
-    if (cols.length >= 2 && cols.at(-1)?.trim()) incrementalFiles.push(decodeGitDiffPathToken(cols.at(-1)));
+    // `!`: the optional chain above proves that the last column exists.
+    if (cols.length >= 2 && cols.at(-1)?.trim()) incrementalFiles.push(decodeGitDiffPathToken(cols.at(-1)!));
   }
 
   // The main-relative exclusion needs mainRef to resolve. If it does not, fall
@@ -225,7 +216,7 @@ export async function captureMainRelativeChangedFilesSince({ base, mainRef = "or
   // A PR-side revert/delete toward main equals main at head, so it is absent from
   // prOwn yet is not a base-side change; it stays PR-own. Unresolved merge-base:
   // baseSide stays null and behavior is unchanged.
-  let baseSide = null;
+  let baseSide: Set<string> | null = null;
   const mb = await runGit(["merge-base", normalizedBase, normalizedMain], { repoRoot });
   if (mb.code === 0 && mb.stdout.trim()) {
     const baseRange = `${mb.stdout.trim()}..${normalizedMain}`;
@@ -241,8 +232,8 @@ export async function captureMainRelativeChangedFilesSince({ base, mainRef = "or
   // Keep only incremental entries whose destination path is genuinely PR-own.
   // Parse the name-status per line here (rather than via parseChangedFiles) so a
   // surviving rename entry's R-status is tracked for hasRename.
-  const changedFiles = [];
-  const renameSources = [];
+  const changedFiles: string[] = [];
+  const renameSources: string[] = [];
   let hasRename = false;
   for (const line of incResult.stdout.split("\n")) {
     const trimmed = line.replace(/\r$/, "");
@@ -251,7 +242,7 @@ export async function captureMainRelativeChangedFilesSince({ base, mainRef = "or
     if (cols.length < 2) continue;
     const status = cols[0].trim();
     const isRenameOrCopy = /^[RC]\d*$/i.test(status);
-    let dest;
+    let dest: string;
     let src = "";
     if (isRenameOrCopy) {
       if (cols.length < 3) continue;
@@ -307,9 +298,7 @@ export async function captureMainRelativeChangedFilesSince({ base, mainRef = "or
  *   (the existing safety net). scope.diffSource stays "base" — it IS a
  *   base-derived bundle, just without the persisted full diff.
  *
- * @param {string} base
- * @param {{ repoRoot: string, maxBuffer?: number }} opts — maxBuffer overridable for tests
- * @returns {{ nameStatusOutput: string, diffOutput: string }}
+ * `maxBuffer` is overridable for tests.
  */
 // Isolate diff BYTES from ambient global/system gitconfig so every reviewer is
 // seeded with an IDENTICAL neutral bundle (build-once). Shared verbatim with
@@ -338,11 +327,11 @@ export const DIFF_ISOLATION_FLAGS = [
   "-c", "core.autocrlf=false",
   "-c", "core.quotePath=false",
 ];
-export function captureDiffFromBase(base, { repoRoot, maxBuffer = 64 * 1024 * 1024, paths = [], twoDot = false, head = "HEAD" }) {
+export function captureDiffFromBase(base: string, { repoRoot, maxBuffer = 64 * 1024 * 1024, paths = [], twoDot = false, head = "HEAD" }: { repoRoot?: string; maxBuffer?: number; paths?: string[]; twoDot?: boolean; head?: string }): { nameStatusOutput: string; diffOutput: string } {
   const pathspec = paths.length > 0 ? ["--", ...paths] : []; // closure round (ADR 0197): only the PR-own files
   const range = twoDot ? [base, head] : [`${base}...${head}`]; // a merged-base tree is no commit, so it diffs two-dot
   const isolation = paths.length > 0 ? ["--literal-pathspecs", ...DIFF_ISOLATION_FLAGS] : DIFF_ISOLATION_FLAGS;
-  const runGit = (args) => execFileSync("git", [...isolation, ...args], { // spawn-timeout:allow local git diff, bounded by maxBuffer; a timeout would add a refusal
+  const runGit = (args: string[]) => execFileSync("git", [...isolation, ...args], { // spawn-timeout:allow local git diff, bounded by maxBuffer; a timeout would add a refusal
     cwd: repoRoot,
     encoding: "utf8",
     maxBuffer,
@@ -355,7 +344,7 @@ export function captureDiffFromBase(base, { repoRoot, maxBuffer = 64 * 1024 * 10
   let nameStatusOutput;
   try {
     nameStatusOutput = runGit(["diff", "--no-ext-diff", "--name-status", ...range, ...pathspec]);
-  } catch (err) {
+  } catch (err: any) {
     throw new Error(`git diff against --base ${JSON.stringify(base)} failed: ${err?.message ?? err}`);
   }
   // BEST-EFFORT: the full diff only feeds the persisted scope.diffPath; on
@@ -363,7 +352,7 @@ export function captureDiffFromBase(base, { repoRoot, maxBuffer = 64 * 1024 * 10
   let diffOutput = "";
   try {
     diffOutput = runGit(["diff", "--no-ext-diff", ...range, ...pathspec]);
-  } catch (err) {
+  } catch (err: any) {
     process.stderr.write(`[gate-context] full-diff capture against --base ${JSON.stringify(base)} failed (continuing without scope.diffPath): ${err?.message ?? err}\n`);
     diffOutput = "";
   }
@@ -386,10 +375,9 @@ export function captureDiffFromBase(base, { repoRoot, maxBuffer = 64 * 1024 * 10
  * so accept `headSha` when it is a prefix of that HEAD rather than requiring
  * exact equality.
  *
- * @param {string} headSha — the declared --head-sha (already normalized lowercase)
- * @param {{ repoRoot: string }} opts
+ * `headSha` is the declared --head-sha (already normalized lowercase).
  */
-export function assertWorktreeAtHead(headSha, { repoRoot }) {
+export function assertWorktreeAtHead(headSha: unknown, { repoRoot }: { repoRoot?: string }): void {
   // reviewedWorktreeRoot (below) is the non-throwing sibling used by the briefing evidence.
   // Fail-closed self-guard: the abbreviation prefix-match below (declared must be a
   // prefix of the full-length HEAD) FALSE-ACCEPTS an
@@ -402,7 +390,7 @@ export function assertWorktreeAtHead(headSha, { repoRoot }) {
       `assertWorktreeAtHead: headSha ${JSON.stringify(headSha)} is not a 7-64 character hex SHA — refusing to prefix-match against the worktree HEAD (an empty/short value would false-accept).`,
     );
   }
-  let actualHead;
+  let actualHead: string;
   try {
     actualHead = execFileSync("git", ["rev-parse", "HEAD"], { // spawn-timeout:allow local rev-parse, no network or prompt
       cwd: repoRoot,
@@ -412,7 +400,7 @@ export function assertWorktreeAtHead(headSha, { repoRoot }) {
       // gates could pass/fail against two different repos. Scrub both here too.
       env: gitEnvNoDirOverrides(),
     }).trim().toLowerCase();
-  } catch (err) {
+  } catch (err: any) {
     throw new Error(
       `--base was given but the current working directory (${repoRoot}) is not inside a git worktree (git rev-parse HEAD failed: ${err?.message ?? err}). cd into the PR's worktree — the one checked out at --head-sha ${headSha} — before building its gate context.`,
     );
@@ -433,9 +421,9 @@ export function assertWorktreeAtHead(headSha, { repoRoot }) {
  * Absolute git toplevel of `repoRoot` when its HEAD is the reviewed head, else null.
  * The briefing evidence names a worktree only when verified, never a bare cwd.
  */
-export function reviewedWorktreeRoot(headSha, { repoRoot }) {
+export function reviewedWorktreeRoot(headSha: unknown, { repoRoot }: { repoRoot?: string }): string | null {
   try {
-    const git = (...args) => execFileSync("git", args, { cwd: repoRoot, encoding: "utf8", env: gitEnvNoDirOverrides(), stdio: ["ignore", "pipe", "ignore"] }).trim(); // spawn-timeout:allow local rev-parse, no network or prompt
+    const git = (...args: string[]) =>execFileSync("git", args, { cwd: repoRoot, encoding: "utf8", env: gitEnvNoDirOverrides(), stdio: ["ignore", "pipe", "ignore"] }).trim(); // spawn-timeout:allow local rev-parse, no network or prompt
     const declared = String(headSha).trim().toLowerCase();
     if (!/^[0-9a-f]{7,64}$/.test(declared) || !git("rev-parse", "HEAD").toLowerCase().startsWith(declared)) return null;
     return git("rev-parse", "--show-toplevel");
@@ -451,7 +439,7 @@ export function reviewedWorktreeRoot(headSha, { repoRoot }) {
  * `mainRef` tip, so a later base advance cannot misclassify the merge; an unresolved `mainRef` is never base-only. A PR-own file at
  * `fromHead` (`merge-base(fromHead, mergedBase)..fromHead`) that equals the merged base at `head` was discarded by the merge, so it is never base-only, unless the head holds that file byte-identical to `fromHead` (main landed the same change), which is carried.
  */
-export async function isBaseOnlyMergeSince({ fromHead, head, mainRef, repoRoot, runGit = runGitCommand }) {
+export async function isBaseOnlyMergeSince({ fromHead, head, mainRef, repoRoot, runGit = runGitCommand }: { fromHead: string; head: string; mainRef: string; repoRoot?: string; runGit?: RunGit }): Promise<boolean> {
   const ancestor = await runGit(["merge-base", "--is-ancestor", fromHead, head], { repoRoot });
   if (ancestor.code !== 0) return false;
   const mb = await runGit(["merge-base", head, mainRef], { repoRoot });
@@ -463,9 +451,9 @@ export async function isBaseOnlyMergeSince({ fromHead, head, mainRef, repoRoot, 
   if (!delta.reduced || delta.changedFiles.length !== 0) return false;
   const ownBase = await runGit(["merge-base", fromHead, mergedBase], { repoRoot });
   if (ownBase.code !== 0 || !ownBase.stdout.trim()) return false;
-  const names = async (a, b) => {
+  const names = async (a: string, b: string) => {
     const r = await runGit([...GIT_DIFF, "--no-renames", "--name-only", `${a}..${b}`], { repoRoot });
-    return r.code === 0 ? new Set(r.stdout.split("\n").map((l) => decodeGitDiffPathToken(l)).filter(Boolean)) : null;
+    return r.code === 0 ? new Set(r.stdout.split("\n").map((l) =>decodeGitDiffPathToken(l)).filter(Boolean)) : null;
   };
   const prOwnAtFromHead = await names(ownBase.stdout.trim(), fromHead);
   const prOwnAtHead = await names(mergedBase, head);

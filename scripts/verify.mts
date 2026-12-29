@@ -5,24 +5,31 @@ import { StringDecoder } from "node:string_decoder";
 
 export const VERIFY_SUITES = Object.freeze(["test:all", "test:docs", "test:workflows"]);
 
-export function createAttributedWriter(stream, suite) {
+export function createAttributedWriter(stream: { write(chunk: string): unknown }, suite: string) {
   const decoder = new StringDecoder("utf8");
   let pending = "";
   return {
-    write(chunk) {
+    write(chunk: string | Buffer) {
       pending += typeof chunk === "string" ? chunk : decoder.write(chunk);
       const lines = pending.split("\n");
-      pending = lines.pop();
+      // `!`: split() returns at least one element.
+      pending = lines.pop()!;
       for (const line of lines) stream.write(`[${suite}] ${line}\n`);
     },
     end() { pending += decoder.end(); if (pending) stream.write(`[${suite}] ${pending}\n`); },
   };
 }
 
-export function runSuite(suite, {
+export function runSuite(suite: string, {
   cwd = process.cwd(), command = process.env.BUN_BIN || "bun",
   stdout = process.stdout, stderr = process.stderr, spawnImpl = spawn,
-} = {}) {
+}: {
+  cwd?: string;
+  command?: string;
+  stdout?: { write(chunk: string): unknown };
+  stderr?: { write(chunk: string): unknown };
+  spawnImpl?: typeof spawn;
+} = {}): Promise<number> {
   const child = spawnImpl(command, ["run", suite], { cwd, env: process.env, stdio: ["ignore", "pipe", "pipe"] });
   const out = createAttributedWriter(stdout, suite);
   const err = createAttributedWriter(stderr, suite);
@@ -30,7 +37,7 @@ export function runSuite(suite, {
   child.stderr?.on("data", (chunk) => err.write(chunk));
   return new Promise((resolve) => {
     let settled = false;
-    const finish = (code) => {
+    const finish = (code: number | null) => {
       if (settled) return;
       settled = true;
       out.end(); err.end(); resolve(code ?? 1);
@@ -50,7 +57,7 @@ export async function runVerification({ suites = VERIFY_SUITES, execute = runSui
   return { ok: results.every(({ exitCode }) => exitCode === 0), results, wallMs: now() - wallStarted };
 }
 
-export function formatDuration(milliseconds) {
+export function formatDuration(milliseconds: number): string {
   return milliseconds < 1000 ? `${Math.round(milliseconds)}ms` : `${(milliseconds / 1000).toFixed(2)}s`;
 }
 

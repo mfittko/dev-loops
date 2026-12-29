@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
 // A command keeps its `.mjs` name; a source tree may hold the file as `.mts` only.
-export function resolveScriptPath(relative, root = REPO_ROOT) {
+export function resolveScriptPath(relative: string, root = REPO_ROOT): string {
   const named = path.resolve(root, relative);
   const source = named.replace(/\.mjs$/, ".mts");
   return !existsSync(named) && existsSync(source) ? source : named;
@@ -120,7 +120,7 @@ const ROWS = {
   },
 };
 
-const column = (index) => Object.fromEntries(Object.entries(ROWS).map(([category, rows]) =>
+const column = (index: number) =>Object.fromEntries(Object.entries(ROWS).map(([category, rows]) =>
   [category, Object.fromEntries(Object.entries(rows).map(([subcommand, row]) => [subcommand, row[index]]))]));
 
 export const SUBCOMMAND_ROUTES = column(0);
