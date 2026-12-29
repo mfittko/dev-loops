@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { get } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "bun:test";
 
 import { createInspectRunViewerServer } from "../../scripts/loop/inspect-run-viewer.mts";
 import { makeSnapshot, requestOnce } from "./inspect-run-viewer-test-helpers.mjs";
-import { runResolverForTarget } from "../../scripts/loop/inspect-run-viewer/server.mts";
+import { runResolverForTarget } from "../../scripts/loop/inspect-run-viewer/snapshot-loader.mts";
 
 async function withViewerServer(options, deps, fn) {
   const server = createInspectRunViewerServer(options, deps);
@@ -16,6 +19,29 @@ async function withViewerServer(options, deps, fn) {
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+}
+
+for (const [name, copilotContent] of [["missing", null], ["broken", "{ not json"]]) {
+  test(`/snapshot.json and the page name the failed detection for a ${name} run file`, async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "viewer-run-file-"));
+    try {
+      const copilotInputPath = path.join(dir, "copilot.json");
+      const reviewerInputPath = path.join(dir, "reviewer.json");
+      if (copilotContent !== null) await writeFile(copilotInputPath, copilotContent);
+      await writeFile(reviewerInputPath, JSON.stringify({ prExists: true, prNumber: 55, prHeadSha: "abc123" }));
+      // The real adapter: with both run files given, no route here calls gh.
+      await withViewerServer({ repo: "owner/repo", pr: 55, copilotInputPath, reviewerInputPath }, {}, async (base) => {
+        const json = await requestOnce(`${base}/snapshot.json`);
+        assert.equal(json.statusCode, 200, json.body);
+        assert.ok(JSON.parse(json.body).markers.missing.includes("live Copilot loop state (detection failed)"), json.body);
+        const page = await requestOnce(`${base}/`);
+        assert.equal(page.statusCode, 200, page.body);
+        assert.match(page.body, /live Copilot loop state \(detection failed\)/);
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 }
 
 test("runResolverForTarget returns null without spawning for a foreign repo", async () => {
