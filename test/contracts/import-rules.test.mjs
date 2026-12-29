@@ -1,6 +1,7 @@
 // The import rules of the target structure. Each file is parsed once, and every row reads the same graph.
 // Each row holds the exact list of its present breaches: a new breach fails, and so does a listed breach that is gone.
 // A row may be removed or its count lowered, and a row is never added for a new breach.
+// shortcut: the test recognizes the syntax forms that occur in this repository; add a later form when it first occurs.
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { isBuiltin } from "node:module";
@@ -151,6 +152,10 @@ function parse(root, file) {
     } else if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
       // The `require` of this form is no call expression.
       add(node, node.moduleReference.expression.text, node.isTypeOnly);
+    } else if (ts.isImportTypeNode(node)) {
+      // `import("x").Y` and `typeof import("x")` in a type position.
+      const spec = literal(node.argument.literal);
+      if (spec) add(node, spec, true);
     } else if (ts.isIdentifier(node) && node.text === "process" && ((node.parent.name !== node && node.parent.propertyName !== node)
       || ts.isShorthandPropertyAssignment(node.parent) || node.parent.getText() === "globalThis.process")) {
       const read = ts.isPropertyAccessExpression(node.parent) ? node.parent : node;
@@ -244,8 +249,8 @@ const DECLARED = new Set(Object.keys({ ...PKG.dependencies, ...PKG.peerDependenc
 // A bare specifier that starts with a folder of this repository is a forgotten "./".
 const TOP_DIRS = ["cli", "lib", "scripts", "extension", "skills", "agents", "packages", "test", "docs", "changes", "commands", "docker", "schemas"];
 
-// The last two forms are a script with no guard: it calls main() or reads the argv at the top level.
-const CLI_ENTRY = /isDirect(?:Cli)?Run\(import\.meta|import\.meta\.main|isEntryScript\(|^(?:await |void )?main\(|^(?:export )?(?:const|let|var) .*process\.argv/mu;
+// The last four forms are a script with no guard: at the top level it calls main() or report(), reads the argv or writes to stdout.
+const CLI_ENTRY = /isDirect(?:Cli)?Run\(import\.meta|import\.meta\.main|isEntryScript\(|^(?:await |void )?main\(|^(?:export )?(?:const|let|var) .*process\.argv|^process\.stdout\.write\(|^report\(/mu;
 const hasCliEntry = (root) => {
   const cache = new Map();
   return (file) => {
@@ -269,7 +274,7 @@ const PURE = [
   "scripts/lib/head-sha.mts",
   "packages/core/src/loop/finding.mts",
 ];
-const EFFECT_MODULES = /^(?:node:)?(?:child_process|cluster|dgram|dns|fs|http|http2|https|net|process|readline|tls|worker_threads)(?:\/|$)|^bun(?::|$)|^@octokit\//u;
+const EFFECT_MODULES = /^(?:node:)?(?:child_process|cluster|dgram|dns|fs|http|http2|https|net|os|perf_hooks|process|readline|sqlite|tls|worker_threads)(?:\/|$)|^bun(?::|$)|^@octokit\//u;
 
 function impure(graph) {
   const files = new Set(PURE.filter((file) => graph.has(file)).flatMap((entry) => [...closure(graph, entry)]));
@@ -683,12 +688,19 @@ test("each form of a breach is read from the graph", () =>
       "export const drop = () => delete dropped.a.b;",
       'export const get = () => TABLE.get("a");',
       'export const own = () => { const LABELS = ["b"]; LABELS.push("c"); return LABELS; };',
+      'import { homedir } from "node:os";',
+      'import { performance as clock } from "node:perf_hooks";',
+      'import { DatabaseSync } from "node:sqlite";',
+      'import { createHash } from "node:crypto";',
     ].join("\n"),
     "packages/core/src/a.mts": [
       'import "./b.mts";',
       'import "zod";',
       'const lazy = () => import("scripts/projects/move-queue-item.mts");',
       'const data = () => import("schemas/x.json");',
+      'type X = import("../../../scripts/x.mts").Y;',
+      'type M = typeof import("../../../scripts/x.mts");',
+      'type Z = import("zod").ZodType;',
     ].join("\n"),
     "scripts/loop/entry.mts": 'import "./inspect-run-viewer/vendor/mermaid.min.js";',
     "scripts/z.mts": [
@@ -732,7 +744,10 @@ test("each form of a breach is read from the graph", () =>
       'exec("git rev-parse HEAD");',
       "exec(`git -C ${dir} status`);",
     ].join("\n"),
-    "scripts/_lib.mts": ["one", "two", "three", "four"].map((name) => `import "./${name}.mts";`).join("\n"),
+    "scripts/_lib.mts": ["one", "two", "three", "four", "five", "six", "seven"].map((name) => `import "./${name}.mts";`).join("\n"),
+    "scripts/five.mts": 'process.stdout.write("true\\n");',
+    "scripts/six.mts": 'report("U1", {}, []);',
+    "scripts/seven.mts": 'export const print = () => {\n  process.stdout.write("x");\n};',
     "scripts/one.mts": "if (import.meta.main) run();",
     "scripts/two.mts": "if (isEntryScript(x)) run();",
     "scripts/three.mts": "main().catch(fail);",
@@ -745,6 +760,9 @@ test("each form of a breach is read from the graph", () =>
       "scripts/lib/head-sha.mts -> node:process",
       "scripts/lib/head-sha.mts -> bun",
       "scripts/lib/head-sha.mts -> bun:sqlite",
+      "scripts/lib/head-sha.mts -> node:os",
+      "scripts/lib/head-sha.mts -> node:perf_hooks",
+      "scripts/lib/head-sha.mts -> node:sqlite",
       "scripts/lib/head-sha.mts -> fs",
       "scripts/lib/head-sha.mts -> node:child_process",
       "scripts/lib/head-sha.mts reads process.env",
@@ -765,11 +783,11 @@ test("each form of a breach is read from the graph", () =>
       "scripts/lib/head-sha.mts holds seen",
       "scripts/lib/head-sha.mts holds dropped",
     ]);
-    assert.deepEqual(keys("package-root"), ["packages/core/src/a.mts -> scripts/projects/move-queue-item.mts", "packages/core/src/a.mts -> schemas/x.json"]);
+    assert.deepEqual(keys("package-root"), ["packages/core/src/a.mts -> scripts/projects/move-queue-item.mts", "packages/core/src/a.mts -> schemas/x.json", "packages/core/src/a.mts -> scripts/x.mts", "packages/core/src/a.mts -> scripts/x.mts"]);
     assert.deepEqual(keys("shipped"), ["scripts/loop/entry.mts -> scripts/loop/inspect-run-viewer/vendor/mermaid.min.js"]);
     assert.deepEqual(keys("re-export").sort(), ["scripts/x.mts -> ./y.mts", "scripts/x.mts -> ./y.mts", "scripts/z.mts -> ./dh.mts", "scripts/z.mts -> ./gh.mts"]);
     assert.deepEqual(keys("git-env").sort(), ["scripts/scope-default.mts", "scripts/scope-name.mts", "scripts/scope-param.mts", "scripts/shell-bad.mts", "scripts/shell-bad.mts", "scripts/x.mts", "scripts/x.mts", "scripts/x.mts"]);
-    assert.deepEqual(keys("library-command"), ["one", "two", "three", "four"].map((name) => `scripts/_lib.mts -> scripts/${name}.mts`));
+    assert.deepEqual(keys("library-command"), ["one", "two", "three", "four", "five", "six"].map((name) => `scripts/_lib.mts -> scripts/${name}.mts`));
   }));
 
 test("each pure module of the list is in the graph", () => {
