@@ -50,18 +50,18 @@ Exit codes:
   2   Invalid --jq filter
 `;
 const parseError = buildParseError(USAGE);
-export function normalizeInspectRunViewerPath(filePath) {
+export function normalizeInspectRunViewerPath(filePath: unknown) {
   return String(filePath ?? "")
     .trim()
     .replace(/^\.\/+/u, "");
 }
-function isInspectRunViewerRelevantNormalizedPath(normalizedPath) {
+function isInspectRunViewerRelevantNormalizedPath(normalizedPath: string) {
   return normalizedPath.length > 0 && (
     INSPECT_RUN_VIEWER_RELEVANT_EXACT_PATHS.some((pattern) => matchesGlob(normalizedPath, pattern))
     || INSPECT_RUN_VIEWER_RELEVANT_PREFIXES.some((prefix) => normalizedPath.startsWith(prefix))
   );
 }
-export function classifyInspectRunViewerCiChanges(changedPaths = []) {
+export function classifyInspectRunViewerCiChanges(changedPaths: string[] = []) {
   const relevantPaths = [...new Set(changedPaths
     .map((entry) => normalizeInspectRunViewerPath(entry))
     .filter((entry) => isInspectRunViewerRelevantNormalizedPath(entry)))].sort();
@@ -92,7 +92,9 @@ export async function runCli(
   if (env.GITHUB_OUTPUT) {
     await appendFile(env.GITHUB_OUTPUT, `inspect_run_viewer=${result.shouldRun}\n`, "utf8");
   }
-  process.exitCode = emitResult({ ok: true, ...result }, { jq: values.jq, silent: values.silent, fields: values.fields, stdout, stderr });
+  // `strict: false` widens each value type; the declared option types hold for the known flags.
+  const { jq, silent, fields } = values as { jq?: string; silent?: boolean; fields?: string };
+  process.exitCode = emitResult({ ok: true, ...result }, { jq, silent, fields, stdout, stderr });
   return result;
 }
 if (isDirectCliRun(import.meta.url)) {
