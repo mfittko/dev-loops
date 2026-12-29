@@ -1178,7 +1178,7 @@ function roundRefusalReason(input: ReadFacts, gate: string, spent: boolean | und
   const exit = focusFileCleared
     ? `the operator clears it with an operator focus item whose decision names the open act items by fingerprint, passed as --operator-focus-file <path> to ${OPERATOR_FOCUS_COMMANDS}. Rule: ${ROUND_CAP_ONCE_RULE}`
     : `${FOCUS_FILE_SPENT_TEXT}. Commands accepting --operator-focus-file: ${OPERATOR_FOCUS_COMMANDS}`;
-  // Cast: review-round-cap.mts is not typed yet, and `grant` supplies the round.
+  // Cast: `repo` and `pr` are optional facts, and `grant` is a `Json` record, so its spread names no `round`.
   const grantExit = grant ? ` ${describeGrantExit({ gate, repo: input.repo, pr: input.pr, focusFile: focusFileCleared, ...grant } as Parameters<typeof describeGrantExit>[0])}` : "";
   return `The next \`${gate}\` round is past the two scoped rounds of the round cap (\`round_cap_reached\`, GATE-EXEC-CAP-BRAKES). Report blocked with blockedOn operator_decision. ${exit}.${items.length ? ` Open act items: ${items.join(", ")}.` : ""}${grantExit}`;
 }
@@ -1355,7 +1355,7 @@ function roundFacts({ input, currentHeadSha, draftReady, draftGate, invalidated 
   // Issue 3604: `bodyOnlyRetire` marks a posted round of PR-body act items whose PR body was edited since; the gate round is a body-only rerun, so it is no cap round and no fixer or body-only converged post applies.
   // On draft_gate it applies only when the cap refuses the round: below the cap the ADR 0332 body-only converged post stays the route.
   const bodyOnlyRetire = input.bodyOnlyRetire === true && (input.draftRoundRefused === true || input.capBrakes?.gate === "pre_approval_gate");
-  // Cast: review-round-cap.mts is not typed yet, and `capBrakes` carries the round facts.
+  // Cast: the `capBrakes` fact is a `Json` record, so its spread names no `round` or `cap`.
   const capStop = input.capBrakes ? decideCapRound({ ...input.capBrakes, bodyOnlyRerun: bodyOnlyRetire } as Parameters<typeof decideCapRound>[0]) : null;
   // The detector supplies the current head's open act list for the active gate.
   // `!`: a read without `?.` sits behind actListHeadBound, which proves a list.
@@ -1402,13 +1402,14 @@ function capBrakeStage({ input, capStop, capStopApplies, growthUnread, allowedNe
       gateBoundary: PR_CHECKPOINT.BLOCKED,
       nextAction: PR_CHECKPOINT_ACTION.REPORT_BLOCKED,
       blockedOn: BLOCKED_ON.OPERATOR_DECISION,
-      // `input.capBrakes!` in this block: capStopApplies and growthUnread are false without brakes. `as Json`: capStop is untyped.
-      recovery: (capStop as Json)?.reason === "round_cap_reached"
+      // `input.capBrakes!` in this block: capStopApplies and growthUnread are false without brakes.
+      recovery: capStop?.reason === "round_cap_reached"
         // The posted round is past the ceiling: its act items need a focus decision before the fixer, and the round after the fix push needs its own grant (head unknown until the push).
         ? roundRefusalReason(input, input.capBrakes!.gate, isFocusFileSpent(input.capBrakes!.round, input.capBrakes!.cap), input.capBrakes!.items?.map((item: string) => item.split(" ")[0]), { round: input.capBrakes!.round + 1, headSha: null, keyProblem: null, focusFile: isOperatorClearRound(input.capBrakes!.round + 1, input.capBrakes!.cap) })
         : null,
+      // Cast: roundFacts sets capStopApplies only when capStop.action is "operator", which carries `reason` and `numbers`.
       reason: capStopApplies
-        ? `${describeCapStop(capStop as Json as Parameters<typeof describeCapStop>[0])/* cast: capStopApplies proved the operator decision, which carries reason and numbers */} (${input.capBrakes!.gate}).${named} Pass --operator-focus-file <path> to ${OPERATOR_FOCUS_COMMANDS}.`
+        ? `${describeCapStop(capStop as Parameters<typeof describeCapStop>[0])} (${input.capBrakes!.gate}).${named} Pass --operator-focus-file <path> to ${OPERATOR_FOCUS_COMMANDS}.`
         : `growth_unread: the growth limit${input.capBrakes!.forecastWloc > 0 ? ` against forecast wloc ${input.capBrakes!.forecastWloc}` : ""} could not be read (${input.capBrakes!.growthReadError}) (${input.capBrakes!.gate}).${named} A rerun of loop gate-coordination after a successful read re-evaluates growth. Or clear the stop with --operator-focus-file <path> on loop gate-coordination.`,
     });
   }
@@ -1438,8 +1439,7 @@ function mergeabilityUnknownStage({ mergeable, effectiveLifecycleState, allowedN
   // number of times; if it still reads UNKNOWN here, hold gate progression and
   // recheck rather than guess.
   // A mergeable value that was not read (null) does not hold.
-  // Casts below: copilot-loop-state.mts is not typed yet, so its null defaults infer the parameter types.
-  if (mergeable !== null && classifyMergeability({ mergeable } as Json as Parameters<typeof classifyMergeability>[0]) === "unknown") {
+  if (mergeable !== null && classifyMergeability({ mergeable }) === "unknown") {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.WAIT_FOR_CI]);
     pushUnique(forbiddenActions, MERGEABILITY_UNKNOWN_FORBIDDEN);
     return result({
@@ -1469,7 +1469,7 @@ function blockerFacts({ input, actList, headActList }: BaseFacts & ReturnType<ty
 
 function mergeConflictStage({ mergeable, mergeStateStatus, conflictFiles, headActList, bodyOnlyList, actBlockers, prDraft, effectiveLifecycleState, allowedNextActions, forbiddenActions, result }: GateContext): StageResult {
   // An eligible draft act list wins over a BEHIND-only refresh; a real conflict (CONFLICTING, DIRTY, conflict files) still resolves first.
-  const mergeability = classifyMergeability({ mergeable, mergeStateStatus } as Json as Parameters<typeof classifyMergeability>[0]);
+  const mergeability = classifyMergeability({ mergeable, mergeStateStatus });
   const actListWinsOverBehind = mergeability === "behind" && conflictFiles.length === 0
     && headActList && !bodyOnlyList && actBlockers.length === 0 && (prDraft || effectiveLifecycleState === STATE.PR_DRAFT);
   // "CONFLICTING" as a mergeStateStatus is this caller's own blocked value.
@@ -1497,8 +1497,7 @@ function uiE2eStage({ changedFiles, uiE2ePassed, effectiveLifecycleState, allowe
   // blocks here with a reason naming the artifact. Distinct seam from the
   // mergeability preconditions to minimize
   // merge-time conflict. Non-UI changes pass through untouched (required=false).
-  // `as never[]`: the two UI scoping modules are not typed yet, so their `[]` default infers never[].
-  const uiE2eScoping = evaluateUiE2eScoping(changedFiles as never[], { uiE2ePassed } as Json as Parameters<typeof evaluateUiE2eScoping>[1]);
+  const uiE2eScoping = evaluateUiE2eScoping(changedFiles, { uiE2ePassed });
   if (uiE2eScoping.required && !uiE2eScoping.satisfied) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.RUN_UI_E2E_SUITE]);
     pushUnique(forbiddenActions, UI_EVIDENCE_FORBIDDEN);
@@ -1522,10 +1521,10 @@ function designerReviewStage({ changedFiles, designerReviewEvidence, designerRev
   // `ui_review_satisfied`. A rendered-artifact change with missing or unsatisfied
   // recorded evidence blocks here, naming the artifact. Light/spike relaxed-gate
   // carve-outs exempt the requirement. Non-UI changes pass through untouched.
-  const uiDesignerScoping = evaluateUiDesignerReviewScoping(changedFiles as never[], {
+  const uiDesignerScoping = evaluateUiDesignerReviewScoping(changedFiles, {
     designerReviewEvidence,
     designerReviewExempt,
-  } as Json as Parameters<typeof evaluateUiDesignerReviewScoping>[1]);
+  });
   if (uiDesignerScoping.required && !uiDesignerScoping.satisfied) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.RECORD_DESIGNER_REVIEW]);
     pushUnique(forbiddenActions, UI_EVIDENCE_FORBIDDEN);

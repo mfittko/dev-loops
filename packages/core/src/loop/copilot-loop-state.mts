@@ -112,7 +112,7 @@ export const TRANSITIONS = Object.freeze({
   [STATE.COPILOT_UNAVAILABLE]: [],
 });
 
-const row = (routerClass, safePoint, lifecyclePhase, nextAction) =>
+const row = (routerClass: string, safePoint: string, lifecyclePhase: string, nextAction: string) =>
   Object.freeze({ nextAction, routerClass, safePoint, lifecyclePhase });
 
 /**
@@ -142,8 +142,9 @@ export const STATE_TABLE = Object.freeze({
 });
 
 /** The table row of a state, or null for a string that is no state. */
-export function copilotStateRow(state) {
-  return typeof state === "string" && Object.hasOwn(STATE_TABLE, state) ? STATE_TABLE[state] : null;
+export function copilotStateRow(state: unknown) {
+  // `hasOwn` is the check for the cast.
+  return typeof state === "string" && Object.hasOwn(STATE_TABLE, state) ? STATE_TABLE[state as keyof typeof STATE_TABLE] : null;
 }
 
 /** Recommended next action for each state. */
@@ -160,7 +161,7 @@ export const NEXT_ACTIONS = Object.freeze(
  * @param {{ mergeable?: string|null, mergeStateStatus?: string|null }} [facts]
  * @returns {"conflict"|"behind"|"blocked"|"unknown"|"clean"}
  */
-export function classifyMergeability({ mergeable = null, mergeStateStatus = null } = {}) {
+export function classifyMergeability({ mergeable = null, mergeStateStatus = null }: { mergeable?: string | null; mergeStateStatus?: string | null } = {}): "conflict" | "behind" | "blocked" | "unknown" | "clean" {
   if (mergeable === "CONFLICTING" || mergeStateStatus === "DIRTY") return "conflict";
   if (mergeStateStatus === "BEHIND") return "behind";
   if (mergeStateStatus === "BLOCKED") return "blocked";
@@ -186,17 +187,18 @@ export const VALID_REVIEW_REQUEST_STATUSES = new Set(["requested", "already-requ
  * @param {string|undefined} status
  * @returns {string} a member of VALID_REVIEW_REQUEST_STATUSES
  */
-export function toSharedRequestStatus(status) {
-  return VALID_REVIEW_REQUEST_STATUSES.has(status) ? status : "none";
+export function toSharedRequestStatus(status: string | undefined): string {
+  // `has` is the check for the casts.
+  return VALID_REVIEW_REQUEST_STATUSES.has(status as string) ? status as string : "none";
 }
 const VALID_CI_STATUSES = new Set(["success", "failure", "pending", "none", "crediblyGreen"]);
 const ACTIVE_REQUEST_STATUSES = new Set(["requested", "already-requested"]);
 
-function isWaitingCiStatus(status) {
+function isWaitingCiStatus(status: string) {
   return status === "pending" || status === "none";
 }
 
-function isBlockedCiStatus(status) {
+function isBlockedCiStatus(status: string) {
   return status === "failure";
 }
 
@@ -215,13 +217,13 @@ function isBlockedCiStatus(status) {
  * @param {number|null} [params.maxCopilotRounds]
  * @returns {boolean}
  */
-export function isCopilotRoundCapReached({ copilotReviewRoundCount, maxCopilotRounds }) {
+export function isCopilotRoundCapReached({ copilotReviewRoundCount, maxCopilotRounds }: { copilotReviewRoundCount?: number | null; maxCopilotRounds?: number | null }): boolean {
   return typeof maxCopilotRounds === "number" && maxCopilotRounds > 0
     && typeof copilotReviewRoundCount === "number"
     && copilotReviewRoundCount >= maxCopilotRounds;
 }
 
-export function normalizeCiStatus(rollup) {
+export function normalizeCiStatus(rollup: unknown) {
   return deriveLoopCiStatusFromRollup(rollup).status;
 }
 
@@ -245,6 +247,23 @@ export function buildSnapshotFromPrFacts({
   // Omitted, it is counted over the unfiltered reviews.
   copilotErrorReviewCountOnCurrentHead,
   copilotRequestNotObservable = false,
+}: {
+  prData?: any;
+  prNumber?: number | null;
+  copilotReviewRequestStatus?: string;
+  copilotReviewPresent?: boolean;
+  copilotReviewOnCurrentHead?: boolean;
+  unresolvedThreadCount?: number;
+  actionableThreadCount?: number;
+  copilotReviewRoundCount?: number;
+  ciStatus?: string | null;
+  lastCopilotRoundMaxSignal?: string | null;
+  failureDetails?: string[];
+  excludedFailureDetails?: string[];
+  copilotBodyFeedbackUnresolved?: boolean;
+  copilotPriorHeadBodyFeedbackUnresolved?: boolean;
+  copilotErrorReviewCountOnCurrentHead?: number;
+  copilotRequestNotObservable?: boolean;
 }) {
   const prState = typeof prData?.state === "string" ? prData.state.toUpperCase() : "OPEN";
   const prMerged = prState === "MERGED";
@@ -282,7 +301,7 @@ export function buildSnapshotFromPrFacts({
   });
 }
 
-function isAutoRerequestEligible(snapshot, state) {
+function isAutoRerequestEligible(snapshot: ReturnType<typeof normalizeSnapshot>, state: string) {
   if (state !== STATE.READY_TO_REREQUEST_REVIEW) return false;
   // A fresh submitted Copilot review on the current head with no unresolved feedback
   // is converged for that head on the automatic path. Auto re-request eligibility
@@ -309,7 +328,7 @@ const VALID_SIGNAL_LEVELS = new Set(["high", "mid", "low"]);
  * @param {object} raw - raw snapshot input
  * @returns {object} normalized snapshot
  */
-export function normalizeSnapshot(raw) {
+export function normalizeSnapshot(raw: any) {
   if (!raw || typeof raw !== "object") {
     throw new Error("Snapshot must be a non-null object");
   }
@@ -376,7 +395,7 @@ export function normalizeSnapshot(raw) {
  * @param {string} reviewRequestStatus
  * @returns {object}
  */
-export function applyConfirmedReviewRequest(snapshot, reviewRequestStatus) {
+export function applyConfirmedReviewRequest(snapshot: unknown, reviewRequestStatus: string) {
   const s = normalizeSnapshot(snapshot);
 
   // The wrapper reports a Copilot-unavailable record (2 unobservable requests on the head) as this status.
@@ -429,7 +448,7 @@ export function applyConfirmedReviewRequest(snapshot, reviewRequestStatus) {
  *   roundCapReopenEligible: boolean
  * }}
  */
-export function interpretLoopState(snapshot, refinementConfig) {
+export function interpretLoopState(snapshot: unknown, refinementConfig?: RefinementConfig) {
   const s = normalizeSnapshot(snapshot);
 
   // Pre-approval CI opt-out: when `gates.preApproval.requireCi` is false, the CI
@@ -589,6 +608,15 @@ export function interpretLoopState(snapshot, refinementConfig) {
   };
 }
 
+/** The refinement settings that the interpretation reads. */
+interface RefinementConfig {
+  preApprovalRequireCi?: boolean;
+  maxCopilotRounds?: number;
+  stopOnLowSignal?: boolean;
+  lowSignalRoundThreshold?: number;
+  lowSignalMaxComments?: number;
+}
+
 /**
  * Reopen a Copilot cycle at the round cap after a significant post-convergence
  * change landed on a newer head (see `roundCapReopenEligible`).
@@ -596,7 +624,7 @@ export function interpretLoopState(snapshot, refinementConfig) {
  * @param {object} interpretation - interpretLoopState() output
  * @returns {object} the interpretation routed to READY_TO_REREQUEST_REVIEW
  */
-export function reopenRoundCapCycle(interpretation) {
+export function reopenRoundCapCycle(interpretation: ReturnType<typeof interpretLoopState>) {
   return {
     ...interpretation,
     state: STATE.READY_TO_REREQUEST_REVIEW,
@@ -615,7 +643,7 @@ export function reopenRoundCapCycle(interpretation) {
  * @param {object} snapshotOrInterpretation - raw snapshot, normalized snapshot, or interpretLoopState() output
  * @returns {{ loopDisposition: string, terminal: boolean }}
  */
-export function summarizeLoopInterpretation(snapshotOrInterpretation, refinementConfig) {
+export function summarizeLoopInterpretation(snapshotOrInterpretation: any, refinementConfig?: RefinementConfig) {
   const interpretation = Array.isArray(snapshotOrInterpretation?.allowedTransitions)
     && typeof snapshotOrInterpretation?.state === "string"
     && typeof snapshotOrInterpretation?.nextAction === "string"

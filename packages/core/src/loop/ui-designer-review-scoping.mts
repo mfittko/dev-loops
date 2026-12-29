@@ -40,8 +40,8 @@ export const DESIGNER_REVIEW_SATISFIED_OUTCOME = "ui_review_satisfied";
  * @param {Array<{artifact:string,outcome:string,artifactBundle?:object}>|Record<string,{outcome:string,artifactBundle?:object}>|null} evidence
  * @returns {Map<string,{outcome:string,artifactBundle?:object}>}
  */
-export function normalizeDesignerReviewEvidence(evidence) {
-  const byArtifact = new Map();
+export function normalizeDesignerReviewEvidence(evidence: any): Map<string, { outcome: string; artifactBundle?: object }> {
+  const byArtifact = new Map<string, { outcome: string; artifactBundle?: object }>();
   if (evidence == null) return byArtifact;
   if (Array.isArray(evidence)) {
     for (const entry of evidence) {
@@ -54,7 +54,8 @@ export function normalizeDesignerReviewEvidence(evidence) {
   if (typeof evidence === "object") {
     for (const [artifact, record] of Object.entries(evidence)) {
       if (record && typeof record === "object") {
-        byArtifact.set(artifact, record);
+        // A record object of parsed evidence; the reader checks `outcome`.
+        byArtifact.set(artifact, record as { outcome: string; artifactBundle?: object });
       }
     }
   }
@@ -82,11 +83,11 @@ export function normalizeDesignerReviewEvidence(evidence) {
  *   reason: string|null,
  * }}
  */
-export function evaluateUiDesignerReviewScoping(changedPaths = [], {
+export function evaluateUiDesignerReviewScoping(changedPaths: string[] = [], {
   designerReviewEvidence = null,
   designerReviewExempt = false,
-} = {}) {
-  const artifacts = [];
+}: { designerReviewEvidence?: unknown; designerReviewExempt?: boolean } = {}) {
+  const artifacts: NonNullable<ReturnType<typeof classifyRenderedArtifactPath>>[] = [];
   const seen = new Set();
   for (const p of Array.isArray(changedPaths) ? changedPaths : []) {
     const descriptor = classifyRenderedArtifactPath(p);

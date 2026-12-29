@@ -38,15 +38,51 @@ export const ARTIFACT_MAX_SCREENSHOT_BYTES = 4 * 1024 * 1024;
  * a server-log exception the request raised. */
 const SERVER_ERROR_KINDS = new Set(["error-response", "server-log-exception"]);
 
+interface Anchor {
+  path: string;
+  line: number;
+  side: string;
+}
+
+/** The fields that this module reads from a Stage-3 finding. */
+interface ReportFinding {
+  severity?: string | null;
+  kind?: string | null;
+  message?: string | null;
+  exception?: { type?: string | null; message?: string | null } | null;
+  anchor?: Anchor | null;
+  anchorable?: boolean;
+  nonAnchorableReason?: string | null;
+}
+
+interface SnapshotState {
+  screenshotPath: string;
+  snapshotSkipReason?: string;
+}
+
+interface ImageState {
+  flow?: string | null;
+  step?: string | null;
+  path?: string;
+  dataUri?: string;
+}
+
+interface Hosting {
+  hosting?: string;
+  reason?: string;
+  gist?: { rawUrl?: string | null } | null;
+}
+
 /** A confirmed user-facing server error: a must-fix error-response / server-log
  * exception. This is the single-source predicate the severity policy keys off. */
-function isBlockingFinding(finding) {
-  return finding?.severity === MUST_FIX && SERVER_ERROR_KINDS.has(finding?.kind);
+function isBlockingFinding(finding: ReportFinding) {
+  // `has` is false for a missing kind.
+  return finding?.severity === MUST_FIX && SERVER_ERROR_KINDS.has(finding?.kind as string);
 }
 
 /** Render a finding's reproduced exception as one line, falling back to its
  * message when the drive captured no parseable exception. */
-function reproducedLine(finding) {
+function reproducedLine(finding: ReportFinding) {
   const type = finding?.exception?.type;
   const message = finding?.exception?.message;
   if (typeof type === "string" && type.length > 0) {
@@ -59,7 +95,7 @@ function reproducedLine(finding) {
 
 /** A short, kind-specific fix direction. Deliberately generic — the goal is to
  * point the author at the changed line, not to prescribe the patch. */
-function fixDirection(kind) {
+function fixDirection(kind: unknown) {
   switch (kind) {
     case "error-response":
       return "Fix the request path so it no longer returns an error response.";
@@ -74,7 +110,7 @@ function fixDirection(kind) {
 }
 
 /** Inline-comment body for an anchorable finding: reproduced exception + fix direction. */
-export function formatInlineBody(finding) {
+export function formatInlineBody(finding: ReportFinding): string {
   return `Reproduced in the running app: ${reproducedLine(finding)}\nFix direction: ${fixDirection(finding?.kind)}`;
 }
 
@@ -86,7 +122,7 @@ export function formatInlineBody(finding) {
  * @param {{findings?: object[], submitAuthorized?: boolean}} [input]
  * @returns {{event: "REQUEST_CHANGES"|null, blocking: boolean, submitAuthorized: boolean, severity: string}}
  */
-export function severityToEvent({ findings = [], submitAuthorized = false } = {}) {
+export function severityToEvent({ findings = [], submitAuthorized = false }: { findings?: ReportFinding[]; submitAuthorized?: boolean } = {}) {
   const list = Array.isArray(findings) ? findings : [];
   const blocking = list.some(isBlockingFinding);
   const severity = blocking
@@ -111,7 +147,7 @@ export function severityToEvent({ findings = [], submitAuthorized = false } = {}
  *
  * @param {{htmlPath: string, env?: Record<string,string|undefined>}} input
  */
-export function decideHosting({ htmlPath, env = process.env } = {}) {
+export function decideHosting({ htmlPath, env = process.env }: { htmlPath?: string | null; env?: Record<string, string | undefined> } = {}) {
   if (isClaudeHarness(env)) {
     return { hosting: "claude-artifact", publishable: true, htmlPath: htmlPath ?? null };
   }
@@ -121,7 +157,7 @@ export function decideHosting({ htmlPath, env = process.env } = {}) {
 /** One review-body line describing where the screenshot artifact lives. Links a
  * real hosted URL when one exists; otherwise states the harness-aware status so
  * the review never blocks on hosting. */
-function artifactBodyLine({ hosting, hostedUrl }) {
+function artifactBodyLine({ hosting, hostedUrl }: { hosting: Hosting | null; hostedUrl: unknown }) {
   if (typeof hostedUrl === "string" && hostedUrl.length > 0) {
     // Only an ACTUALLY-published gist gets the source-rendered caveat: an explicit
     // --hosted-url override leaves the strategy as github-gist but sets no gist, so
@@ -146,7 +182,7 @@ function artifactBodyLine({ hosting, hostedUrl }) {
  * filter), side RIGHT. A finding flagged anchorable but carrying a
  * malformed/incomplete anchor (blank path, line <= 0) falls back to the body
  * (summaryFindings) instead of being dropped by the payload's inline filter. */
-function hasValidAnchor(finding) {
+function hasValidAnchor(finding: ReportFinding): finding is ReportFinding & { anchor: Anchor } {
   const a = finding?.anchor;
   return Boolean(
     finding?.anchorable &&
@@ -158,12 +194,12 @@ function hasValidAnchor(finding) {
 }
 
 /** Body line for a non-anchorable finding: it is kept, never dropped. */
-function nonAnchorableBodyMessage(finding) {
+function nonAnchorableBodyMessage(finding: ReportFinding) {
   const reason = finding?.nonAnchorableReason ? ` — not inlined: ${finding.nonAnchorableReason}` : "";
   return `${reproducedLine(finding)}${reason}`;
 }
 
-function missingSnapshotLine(unsnapped, total) {
+function missingSnapshotLine(unsnapped: SnapshotState[], total: number) {
   const names = unsnapped.map((s) => path.basename(path.dirname(s.screenshotPath)));
   const reasons = [...new Set(unsnapped.map((s) => s.snapshotSkipReason))];
   return `No accessibility snapshot for ${unsnapped.length} of ${total} states: ${names.join(", ")}. Reason: ${reasons.join("; ")}`;
@@ -177,7 +213,14 @@ function missingSnapshotLine(unsnapped, total) {
  *
  * @param {{findings?: object[], headSha?: string|null, hosting?: object, hostedUrl?: string, driveIncomplete?: string|null, states?: {screenshotPath:string,snapshotSkipReason?:string}[]}} input
  */
-export function buildReviewInput({ findings = [], headSha = null, hosting = null, hostedUrl = null, driveIncomplete = null, states = [] } = {}) {
+export function buildReviewInput({ findings = [], headSha = null, hosting = null, hostedUrl = null, driveIncomplete = null, states = [] }: {
+  findings?: ReportFinding[];
+  headSha?: string | null;
+  hosting?: Hosting | null;
+  hostedUrl?: string | null;
+  driveIncomplete?: string | null;
+  states?: SnapshotState[];
+} = {}) {
   const unsnapped = states.filter((s) => s?.snapshotSkipReason);
   const list = Array.isArray(findings) ? findings : [];
   const anchorable = list.filter(hasValidAnchor);
@@ -217,9 +260,10 @@ export function buildReviewInput({ findings = [], headSha = null, hosting = null
   };
 }
 
-function escapeHtml(value) {
+function escapeHtml(value: unknown) {
   return String(value).replace(/[&<>"']/gu, (c) => (
-    { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
+    // The pattern matches only these five keys.
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" } as Record<string, string>)[c]
   ));
 }
 
@@ -249,8 +293,15 @@ const ARTIFACT_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src dat
  * @param {{findings?: object[], counts?: object, pr?: object, screenshot?: {path:string,dataUri:string}|null, states?: {flow:string|null,step:string|null,path:string,dataUri:string}[], generatedAt?: string}} input
  * @returns {{html: string, caps: string[]}}
  */
-export function buildArtifactHtml({ findings = [], counts = {}, pr = {}, screenshot = null, states = [], generatedAt } = {}) {
-  const caps = [];
+export function buildArtifactHtml({ findings = [], counts = {}, pr = {}, screenshot = null, states = [], generatedAt }: {
+  findings?: ReportFinding[];
+  counts?: { total?: number; anchorable?: number };
+  pr?: { number?: number; headSha?: string | null };
+  screenshot?: { dataUri?: string; path?: string } | null;
+  states?: ImageState[];
+  generatedAt?: string;
+} = {}): { html: string; caps: string[] } {
+  const caps: string[] = [];
   const list = Array.isArray(findings) ? findings : [];
 
   let shown = list;
@@ -269,7 +320,7 @@ export function buildArtifactHtml({ findings = [], counts = {}, pr = {}, screens
   }
 
   // One labeled image per named state, shown whether or not the state has a finding.
-  const stateImgs = [];
+  const stateImgs: string[] = [];
   for (const s of Array.isArray(states) ? states : []) {
     if (typeof s?.dataUri !== "string") continue;
     if (screenshot && s.path === screenshot.path) continue; // already shown as reproduced evidence

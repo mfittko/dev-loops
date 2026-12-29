@@ -5,7 +5,7 @@
 
 /** Build the case-insensitive, multiline `^## <heading>$` matcher shared by
  * extractSection/hasSection/stripSection. */
-export function buildSectionHeadingPattern(headingText) {
+export function buildSectionHeadingPattern(headingText: unknown): RegExp {
   // Public export: a non-string or empty heading has no section to match, so
   // return a never-match pattern rather than throwing (non-string) or building
   // a bare `^##\s+\s*$` that matches any H2 (empty). Every in-repo caller passes
@@ -21,7 +21,7 @@ export function buildSectionHeadingPattern(headingText) {
  * Extract the trimmed body of a `## <headingText>` section from `body`, or
  * null when the heading isn't present.
  */
-export function extractSection(body, headingText) {
+export function extractSection(body: unknown, headingText: string): string | null {
   if (typeof body !== "string" || body.length === 0) {
     return null;
   }
@@ -39,6 +39,8 @@ export function extractSection(body, headingText) {
   return body.slice(start, end).trim();
 }
 
+type Fence = { char: string; len: number } | null;
+
 /**
  * Fenced-code-span tracker. Given the previous fence state and the current
  * line, returns { fence, insideFence } where:
@@ -51,7 +53,7 @@ export function extractSection(body, headingText) {
  * truth for the fence readers in this module and in
  * issue-refinement-artifact.mts, so their anti-spoof layers cannot drift.
  */
-export function stepFence(fence, line) {
+export function stepFence(fence: Fence, line: string): { fence: Fence; insideFence: boolean } {
   const openMatch = /^\s*(`{3,}|~{3,})/u.exec(line);
   if (openMatch) {
     const char = openMatch[1][0];
@@ -71,8 +73,8 @@ export function stepFence(fence, line) {
 }
 
 /** The lines outside a fenced code span, in order. Fence lines are dropped too. */
-export function unfencedLines(lines) {
-  let fence = null;
+export function unfencedLines(lines: string[]): string[] {
+  let fence: Fence = null;
   return lines.filter((line) => {
     const step = stepFence(fence, line);
     fence = step.fence;
@@ -81,6 +83,6 @@ export function unfencedLines(lines) {
 }
 
 /** Drop fenced code blocks, so a quoted heading never counts as a section. */
-export function stripFencedCode(body) {
+export function stripFencedCode(body: string): string {
   return unfencedLines(body.split(/\r?\n/)).join("\n");
 }

@@ -57,15 +57,15 @@ if (profileKeys.length !== harnessKeys.length || profileKeys.some((k, i) => k !=
 }
 
 /** @param {unknown} value @returns {boolean} */
-function isHexHeadSha(value) {
+function isHexHeadSha(value: unknown): boolean {
   return typeof value === "string" && /^[0-9a-f]{7,64}$/i.test(value.trim());
 }
 /** @param {unknown} value @returns {boolean} discrete non-negative counter. */
-function isNonNegativeInteger(value) {
+function isNonNegativeInteger(value: unknown): boolean {
   return typeof value === "number" && Number.isInteger(value) && value >= 0;
 }
 /** @param {unknown} value @returns {boolean} a genuine measurable non-negative duration/count. */
-function isNonNegativeFiniteNumber(value) {
+function isNonNegativeFiniteNumber(value: unknown): boolean {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
 /**
@@ -76,7 +76,7 @@ function isNonNegativeFiniteNumber(value) {
  * and fails closed (a harness that cannot observe the metric must never
  * report a number for it).
  */
-function resolveProviderTokenDimension({ harness, dim, value, reason, role, observable }) {
+function resolveProviderTokenDimension({ harness, dim, value, reason, role, observable }: { harness: string; dim: string; value: unknown; reason: unknown; role: string; observable: boolean }) {
   if (value === null || value === undefined) {
     const defaultReason = observable
       ? `harness ${harness} exposes token telemetry but no value was reported for this ${role}`
@@ -97,7 +97,7 @@ function resolveProviderTokenDimension({ harness, dim, value, reason, role, obse
  * measurement, not provider telemetry) — measured-or-unavailable-with-reason,
  * never gated on the provider-token profile.
  */
-function resolveChildWallTime({ value, reason, role }) {
+function resolveChildWallTime({ value, reason, role }: { value: unknown; reason: unknown; role: string }) {
   if (value === null || value === undefined) {
     const defaultReason = `child wall time not reported by harness for this ${role}`;
     return Object.freeze({ available: false, value: null, reason: isNonEmptyString(reason) ? reason.trim() : defaultReason });
@@ -136,7 +136,23 @@ export function buildExecutionUnitRecord({
   childWallTimeMsReason,
   waitOwner = null,
   outcome,
-} = {}) {
+}: {
+  // The function refuses a missing or unknown harness, role or identity.
+  harness: string;
+  role: string;
+  identity: { headSha: string; unitId?: unknown; unit?: unknown; round?: unknown; phase?: unknown };
+  promptBytes?: number;
+  contextBytes?: number;
+  turns?: number;
+  toolCalls?: number;
+  providerTokens?: { input?: unknown; output?: unknown; cacheRead?: unknown; reasons?: { input?: unknown; output?: unknown; cacheRead?: unknown } };
+  localToolTimeMs?: number;
+  childWallTimeMs?: number | null;
+  childWallTimeMsReason?: string;
+  waitOwner?: string | null;
+  outcome?: string;
+  // The default only keeps the destructure safe; the checks below refuse an empty input.
+} = {} as { harness: string; role: string; identity: { headSha: string } }) {
   if (!HARNESS_VALUES.includes(harness)) {
     throw new TypeError(`buildExecutionUnitRecord requires harness to be one of ${HARNESS_VALUES.join(", ")}, got ${JSON.stringify(harness)}`);
   }
@@ -159,7 +175,7 @@ export function buildExecutionUnitRecord({
     throw new TypeError("buildExecutionUnitRecord requires waitOwner to be a non-empty string or null");
   }
 
-  const localMetric = (value, label) => {
+  const localMetric = (value: unknown, label: string) => {
     if (!isNonNegativeInteger(value)) {
       throw new TypeError(`${label} must be a finite non-negative integer, got ${JSON.stringify(value)}`);
     }
@@ -176,7 +192,8 @@ export function buildExecutionUnitRecord({
     localToolTimeMs,
   });
 
-  const observable = TELEMETRY_HARNESS_PROFILES[harness].providerTokens === "available";
+  // The HARNESS_VALUES check above covers every profile key.
+  const observable = TELEMETRY_HARNESS_PROFILES[harness as keyof typeof TELEMETRY_HARNESS_PROFILES].providerTokens === "available";
   const reasons = providerTokens.reasons ?? {};
   const providerTokensNorm = Object.freeze({
     input: resolveProviderTokenDimension({ harness, dim: "input", value: providerTokens.input ?? null, reason: reasons.input, role, observable }),

@@ -22,11 +22,25 @@
 export const BASE_MERGE_CARRY_DECISIONS = Object.freeze(["carry_verdict", "partial_carry", "resolution_delta", "full_regate", "fallback_full"]);
 
 const FULL_SHA_RE = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
-const entryPath = (e) => e.split("\t").slice(0, -2).join("\t");
-const isPathList = (v) => Array.isArray(v) && v.every((p) => typeof p === "string" && p.length > 0);
+const entryPath = (e: string) => e.split("\t").slice(0, -2).join("\t");
+const isPathList = (v: unknown) => Array.isArray(v) && v.every((p) => typeof p === "string" && p.length > 0);
 // A carry needs real facts: a nonempty array of nonempty strings (numbers, booleans, empty strings and empty lists refuse).
-const isShaList = (v) => Array.isArray(v) && v.every((s) => typeof s === "string" && FULL_SHA_RE.test(s));
-const isFactList =(v) => Array.isArray(v) && v.length > 0 && isPathList(v);
+const isShaList = (v: unknown) => Array.isArray(v) && v.every((s) => typeof s === "string" && FULL_SHA_RE.test(s));
+const isFactList = (v: unknown) => Array.isArray(v) && v.length > 0 && isPathList(v);
+
+/** The git facts of one base merge. */
+interface BaseMergeFacts {
+  sourceHead: string;
+  newHead: string;
+  prBlobsBefore: string[];
+  prBlobsAfter: string[];
+  baseDeltaPaths: string[];
+  conflictResolutionHunks?: boolean;
+  resolutionPaths?: string[];
+  resolutionMerges?: string[];
+  prHunkDigests?: Record<string, { before: string | null; after: string | null }>;
+  detectionError?: string;
+}
 
 /**
  * @param {object} input
@@ -42,9 +56,20 @@ const isFactList =(v) => Array.isArray(v) && v.length > 0 && isPathList(v);
  *   sha256 of the PR's own -U0 hunk bodies at each head (null when no sound digest exists, e.g. binary)
  * @param {string} [input.detectionError] set when computing any input failed
  */
-export function classifyBaseMergeCarry(input = {}) {
+export function classifyBaseMergeCarry(input: BaseMergeFacts = {} as BaseMergeFacts) { // the checks below refuse a missing fact
   const { sourceHead, newHead, prBlobsBefore, prBlobsAfter, baseDeltaPaths, conflictResolutionHunks = false, resolutionPaths = [], resolutionMerges = [], prHunkDigests = {}, detectionError } = input;
-  const evidence = {
+  const evidence: {
+    sourceHead: string | null;
+    newHead: string | null;
+    prBlobsBefore: string[] | null;
+    prBlobsAfter: string[] | null;
+    prDiffPaths: string[] | null;
+    baseDeltaPaths: string[] | null;
+    conflictResolutionHunks: boolean | null;
+    pathIntersection: string[];
+    decision: string;
+    reason: string;
+  } = {
     sourceHead: sourceHead ?? null,
     newHead: newHead ?? null,
     prBlobsBefore: prBlobsBefore ?? null,
@@ -56,9 +81,9 @@ export function classifyBaseMergeCarry(input = {}) {
     decision: "fallback_full",
     reason: "",
   };
-  let rerunPaths = [];
+  let rerunPaths: string[] = [];
   // The issue 3284 keys appear only when nonempty, so a carry_verdict record holds only the base key set.
-  const done = (decision, reason) => ({
+  const done = (decision: string, reason: string) => ({
     ...evidence, decision, reason,
     ...(Array.isArray(resolutionPaths) && resolutionPaths.length > 0 ? { resolutionPaths } : {}),
     ...(Array.isArray(resolutionMerges) && resolutionMerges.length > 0 ? { resolutionMerges } : {}),
@@ -75,17 +100,17 @@ export function classifyBaseMergeCarry(input = {}) {
     return done("fallback_full", "malformed path lists");
   }
   // Derived from the blob facts, never trusted as an input: the PR paths at either head.
-  evidence.prDiffPaths = [...new Set([...prBlobsBefore, ...prBlobsAfter].map(entryPath))].sort();
+  evidence.prDiffPaths = [...new Set<string>([...prBlobsBefore, ...prBlobsAfter].map(entryPath))].sort();
   const prPaths = new Set(evidence.prDiffPaths);
-  evidence.pathIntersection = [...new Set(baseDeltaPaths.filter((p) => prPaths.has(p)))].sort();
+  evidence.pathIntersection = [...new Set<string>(baseDeltaPaths.filter((p: string) => prPaths.has(p)))].sort();
 
-  const before = new Map(prBlobsBefore.map((e) => [entryPath(e), e]));
-  const after = new Map(prBlobsAfter.map((e) => [entryPath(e), e]));
+  const before = new Map(prBlobsBefore.map((e: string) => [entryPath(e), e]));
+  const after = new Map(prBlobsAfter.map((e: string) => [entryPath(e), e]));
   const changed = evidence.prDiffPaths.filter((p) => before.get(p) !== after.get(p));
   // Own keys only: a file named __proto__ or constructor must not read an inherited value.
-  const digestOf = (p) => (Object.hasOwn(prHunkDigests, p) ? prHunkDigests[p] : undefined);
+  const digestOf = (p: string) => (Object.hasOwn(prHunkDigests, p) ? prHunkDigests[p] : undefined);
   // A changed file carries only when the base delta touched it and both heads show the same PR hunks.
-  const sameHunks = (p) => {
+  const sameHunks = (p: string) => {
     const d = digestOf(p);
     return baseDeltaPaths.includes(p) && typeof d?.before === "string" && d.before === d.after;
   };
@@ -119,7 +144,7 @@ export function classifyBaseMergeCarry(input = {}) {
  * expectedNewHead bind the record to the heads the caller is merging.
  * Returns { ok, reason }.
  */
-export function validateBaseMergeCarryEvidence(evidence, { expectedSourceHead, expectedNewHead } = {}) {
+export function validateBaseMergeCarryEvidence(evidence: any, { expectedSourceHead, expectedNewHead }: { expectedSourceHead?: string; expectedNewHead?: string } = {}): { ok: boolean; reason: string } {
   if (!evidence || typeof evidence !== "object") return { ok: false, reason: "evidence missing" };
   const keys = ["sourceHead", "newHead", "prBlobsBefore", "prBlobsAfter", "prDiffPaths", "baseDeltaPaths", "conflictResolutionHunks", "pathIntersection", "decision", "reason"];
   for (const k of keys) if (!(k in evidence)) return { ok: false, reason: `missing field ${k}` };
@@ -130,7 +155,7 @@ export function validateBaseMergeCarryEvidence(evidence, { expectedSourceHead, e
   if (evidence.decision === "fallback_full") return { ok: true, reason: "" }; // never carries
   for (const k of ["resolutionPaths", "rerunPaths"]) if (k in evidence && !isPathList(evidence[k])) return { ok: false, reason: `malformed ${k}` };
   if ("resolutionMerges" in evidence && !isShaList(evidence.resolutionMerges)) return { ok: false, reason: "malformed resolutionMerges" };
-  const re = classifyBaseMergeCarry(evidence);
+  const re: Record<string, unknown> = classifyBaseMergeCarry(evidence);
   if (re.decision !== evidence.decision) return { ok: false, reason: `decision recomputes to ${re.decision}` };
   for (const k of ["prDiffPaths", "pathIntersection", "rerunPaths", "reason"]) {
     const fallback = k === "rerunPaths" ? [] : undefined;

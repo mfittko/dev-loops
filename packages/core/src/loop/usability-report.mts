@@ -19,12 +19,20 @@ const ACTIONS = Object.freeze([
   ["fresh profile", "close the browser, delete the profile directory and open the browser again"],
 ]);
 
+interface Persona {
+  id: string;
+  brief?: string;
+  device: keyof typeof VIEWPORTS;
+}
+
+type Catalog = Parameters<typeof judgeCitationIds>[0];
+
 /**
  * `first-time-user` first (the shipped entry when the list has none), the rest in
  * list order. `limit` only lowers the count.
  */
-export function selectStudyPersonas(personas, shippedPersonas, limit) {
-  const isFirstTime = (p) => p.id === FIRST_TIME_USER_ID;
+export function selectStudyPersonas(personas: Persona[], shippedPersonas: Persona[], limit?: number | null) {
+  const isFirstTime = (p: Persona) => p.id === FIRST_TIME_USER_ID;
   const first = personas.find(isFirstTime) ?? shippedPersonas.find(isFirstTime);
   if (!first) throw new Error(`the shipped refinement.personas list has no ${FIRST_TIME_USER_ID}`);
   const ordered = [first, ...personas.filter((p) => !isFirstTime(p))];
@@ -41,9 +49,9 @@ export function selectStudyPersonas(personas, shippedPersonas, limit) {
 }
 
 /** Rubric keys of one task: the four points, then the consumer-app rules. */
-export const rubricKeys = (catalog) => [...RUBRIC_POINTS, ...testerRubricRules(catalog).map((r) => r.id)];
+export const rubricKeys = (catalog: Catalog) => [...RUBRIC_POINTS, ...testerRubricRules(catalog).map((r) => r.id)];
 
-function exampleReport(personaId, tasks, keys) {
+function exampleReport(personaId: string, tasks: string[], keys: string[]) {
   const rubric = Object.fromEntries(keys.map((key) => [key, { rating: "pass|fail", reason: "why" }]));
   return {
     persona: personaId,
@@ -70,7 +78,16 @@ function exampleReport(personaId, tasks, keys) {
 }
 
 /** The whole tester input: persona, goals and rules. It never holds flow steps. */
-export function renderTesterBrief({ persona, tasks, catalog, stubs, zoomChecks, driverPath, contractPath, baselineFirst }) {
+export function renderTesterBrief({ persona, tasks, catalog, stubs, zoomChecks, driverPath, contractPath, baselineFirst }: {
+  persona: Persona & { viewport: { width: number; height: number } };
+  tasks: string[];
+  catalog: Catalog;
+  stubs: string[];
+  zoomChecks?: boolean;
+  driverPath: string;
+  contractPath: string;
+  baselineFirst?: boolean;
+}): string {
   const [firstBuild, secondBuild] = baselineFirst ? ["baseline", "candidate"] : ["candidate", "baseline"];
   return [
     `# Usability tester: ${persona.id}`,
@@ -125,7 +142,7 @@ export function renderTesterBrief({ persona, tasks, catalog, stubs, zoomChecks, 
 const text = z.string().trim().min(1);
 const passFail = z.enum(["pass", "fail"]);
 
-function reportSchema({ persona, taskCount, keys, ruleIds }) {
+function reportSchema({ persona, taskCount, keys, ruleIds }: { persona: string; taskCount: number; keys: string[]; ruleIds: string[] }) {
   const rubric = z.strictObject(Object.fromEntries(keys.map((key) => [key, z.strictObject({ rating: passFail, reason: text })])));
   const task = z.strictObject({
     task: z.number().int(),
@@ -154,7 +171,7 @@ function reportSchema({ persona, taskCount, keys, ruleIds }) {
 }
 
 /** The parsed value, or a throw that names every failing field. */
-export function parseOrThrow(schema, value, what, recovery) {
+export function parseOrThrow<S extends z.ZodType>(schema: S, value: unknown, what: string, recovery: string): z.infer<S> {
   const result = schema.safeParse(value);
   if (result.success) return result.data;
   const issues = result.error.issues.map((i) => `${i.path.join(".") || "<root>"}: ${i.message}`).join("; ");
@@ -162,7 +179,7 @@ export function parseOrThrow(schema, value, what, recovery) {
 }
 
 /** The parsed report, or a throw that names every failing field. */
-export function parseTesterReport(report, { persona, taskCount, catalog }) {
+export function parseTesterReport(report: unknown, { persona, taskCount, catalog }: { persona: string; taskCount: number; catalog: Catalog }) {
   return parseOrThrow(
     reportSchema({ persona, taskCount, keys: rubricKeys(catalog), ruleIds: judgeCitationIds(catalog) }),
     report,

@@ -74,7 +74,7 @@ export const RETROSPECTIVE_PROVENANCE = Object.freeze({
  * @param {unknown} value
  * @returns {{context: "fresh", seededFrom: "agent_tool_call_record", recordSource: string}|null}
  */
-export function normalizeRetroProvenance(value) {
+export function normalizeRetroProvenance(value: any) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return null;
   }
@@ -95,13 +95,14 @@ export function normalizeRetroProvenance(value) {
  * @param {unknown} value
  * @returns {"none"|"complete"|"skipped"|"missing"|null}
  */
-export function normalizeRetrospectiveCheckpointState(value) {
+export function normalizeRetrospectiveCheckpointState(value: unknown): "none" | "complete" | "skipped" | "missing" | null {
   if (value === undefined || value === null) {
     return null;
   }
 
   const normalized = typeof value === "string" ? value.trim().toLowerCase() : "";
-  return Object.values(RETROSPECTIVE_CHECKPOINT_STATE).includes(normalized) ? normalized : null;
+  // `includes` is the check for the cast.
+  return (Object.values(RETROSPECTIVE_CHECKPOINT_STATE) as readonly string[]).includes(normalized) ? normalized as "none" | "complete" | "skipped" | "missing" : null;
 }
 
 /**
@@ -113,7 +114,7 @@ export function normalizeRetrospectiveCheckpointState(value) {
  * @param {unknown} identity
  * @returns {{repo: string, prNumber: number, mergeCommit: string}|null}
  */
-export function normalizeCheckpointCycleIdentity(identity) {
+export function normalizeCheckpointCycleIdentity(identity: any) {
   if (!identity || typeof identity !== "object") {
     return null;
   }
@@ -161,7 +162,7 @@ export function normalizeCheckpointCycleIdentity(identity) {
  *   `workflow.requireRetrospective` disabled) see unchanged behavior.
  * @returns {"none"|"complete"|"skipped"|"missing"}
  */
-export function resolveCheckpointStateFromArtifact(artifact, { hasNewerMergeSinceCheckpoint = false } = {}) {
+export function resolveCheckpointStateFromArtifact(artifact: any, { hasNewerMergeSinceCheckpoint = false }: { hasNewerMergeSinceCheckpoint?: boolean } = {}) {
   if (artifact === undefined) {
     return RETROSPECTIVE_CHECKPOINT_STATE.NONE;
   }
@@ -219,8 +220,9 @@ export function resolveCheckpointStateFromArtifact(artifact, { hasNewerMergeSinc
  * @param {object} input.proposedRouting - The routed result that resolveAuthoritativeStartupResumeBundle passes in before it builds the bundle
  * @returns {object} The original or replacement routing result
  */
-export function evaluateRetrospectiveGate({ checkpointState, proposedRouting } = {}) {
+export function evaluateRetrospectiveGate<T extends { routeKind?: string; waitSemantics?: string; issueAssignmentSeam?: string }>({ checkpointState, proposedRouting }: { checkpointState?: unknown; proposedRouting?: T } = {}): T {
   if (!proposedRouting || typeof proposedRouting !== "object") {
+    // The two reconcile results below have the route-result shape of the caller.
     return {
       publicEntrypoint: "dev-loop",
       routeKind: "needs_reconcile",
@@ -232,7 +234,7 @@ export function evaluateRetrospectiveGate({ checkpointState, proposedRouting } =
       issueAssignmentSeam: "not_applicable",
       nextAction: "Reconcile the retrospective checkpoint state before routing.",
       reason: "Missing or invalid proposed routing result for retrospective gate evaluation.",
-    };
+    } as object as T;
   }
 
   // Already a terminal/inspect result — pass through regardless of checkpoint state.
@@ -267,5 +269,5 @@ export function evaluateRetrospectiveGate({ checkpointState, proposedRouting } =
     issueAssignmentSeam: proposedRouting.issueAssignmentSeam ?? "not_applicable",
     nextAction: "Reconcile the retrospective checkpoint state before routing.",
     reason: `Unrecognized retrospective checkpoint state: "${String(checkpointState)}".`,
-  };
+  } as object as T;
 }
