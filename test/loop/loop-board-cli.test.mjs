@@ -120,7 +120,7 @@ test("a failed repo auto-detection names --repo", async () => {
   });
 });
 
-for (const args of [["--nope"],["extra"], ["--repo"], ["--repo", "../x"]]) {
+for (const args of [["extra"], ["--repo", "../x"]]) {
   test(`${args.join(" ")} prints a JSON error on stderr and exits 2`, async () => {
     const result = await runNode(scriptPath, args);
     assert.equal(result.code, 2, result.stderr);

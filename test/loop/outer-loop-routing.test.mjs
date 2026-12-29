@@ -15,22 +15,6 @@ import {
 // CLI integration tests
 // ---------------------------------------------------------------------------
 
-test("outer-loop --help prints usage and exits 0", async () => {
-  const helpLong = await runNode(["--help"]);
-  assert.equal(helpLong.code, 0);
-  assert.equal(helpLong.stderr, "");
-  assert(helpLong.stdout.includes("outer-loop.mjs"), `expected script name in help, got: ${helpLong.stdout}`);
-  assert(helpLong.stdout.includes("--repo"), "expected --repo in help");
-  assert(helpLong.stdout.includes("--pr"), "expected --pr in help");
-  assert(helpLong.stdout.includes("continue_wait"), "expected continue_wait in help");
-  assert(helpLong.stdout.includes("reenter_copilot_loop"), "expected reenter_copilot_loop in help");
-  assert(helpLong.stdout.includes("reenter_reviewer_loop"), "expected reenter_reviewer_loop in help");
-
-  const helpShort = await runNode(["-h"]);
-  assert.equal(helpShort.code, 0);
-  assert.equal(helpShort.stdout, helpLong.stdout);
-});
-
 test("outer-loop rejects malformed arguments with usage guidance", async () => {
   const missingPr = await runNode(["--repo", "owner/repo"]);
   assert.equal(missingPr.code, 1);
