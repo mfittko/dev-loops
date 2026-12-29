@@ -5456,7 +5456,7 @@ test("inspectNewerMergeSinceCheckpoint: names the oldest newer merge, in git rev
 
 // Startup eligibility and gate dispatch share one cap predicate (weighted logic LOC and non-doc files).
 test("resolveIssuelessLightweightEligibility and resolveGateDispatchMode agree on the same diffs; config-source edits fail closed", async () => {
-  const { resolveGateDispatchMode } = await import("@dev-loops/core/config");
+  const { resolveGateDispatchMode } = await import("@dev-loops/core/loop/gate-dispatch-policy");
   const { evaluateWorkingTreeSizeBudget } = await import("../../scripts/loop/check-size-budget.mts");
   const cases = [
     // Small code change plus a large doc: weighted LOC stays under the cap.

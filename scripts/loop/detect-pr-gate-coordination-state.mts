@@ -11,7 +11,8 @@ import {
   summarizeCopilotReviews,
 } from "../_core-helpers.mts";
 import { parsePositiveInteger, parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
-import { loadDevLoopConfigStrict, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveGateConfig, resolveLightMode, resolveRefinement } from "@dev-loops/core/config";
+import { loadDevLoopConfigStrict, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveGateConfig, resolveRefinement } from "@dev-loops/core/config";
+import { resolveLightMode } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { extractLoneRefsIssue, extractSliceRef } from "@dev-loops/core/github/closing-ref-guard";
 import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment-trust";

@@ -5011,7 +5011,7 @@ test("buildFanoutEnforcement + buildPreMergeGateCheck PASSES on an auto-chunked 
 // buildPreMergeGateCheck here.
 test("buildFanoutEnforcement + buildPreMergeGateCheck PASSES a ledger built from the REAL emitter's expandDispatchUnits output for an auto-chunk bundle (issue 2180 / ADR 0048)", async () => {
   const { expandDispatchUnits } = await import("../../scripts/github/_dispatch-units.mts");
-  const { resolveFanoutGroups } = await import("@dev-loops/core/config");
+  const { resolveFanoutGroups } = await import("@dev-loops/core/loop/gate-dispatch-policy");
   const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-fanout-emitter-autochunk-"));
   try {
     await writeFile(
@@ -5083,7 +5083,7 @@ test("buildFanoutEnforcement + buildPreMergeGateCheck PASSES a ledger built from
 
 test("buildFanoutEnforcement selects and passes a one-reviewer ledger for a single size-tier unit with a corroborating context artifact (#3166)", async () => {
   const { expandDispatchUnits } = await import("../../scripts/github/_dispatch-units.mts");
-  const { resolveFanoutGroups } = await import("@dev-loops/core/config");
+  const { resolveFanoutGroups } = await import("@dev-loops/core/loop/gate-dispatch-policy");
   const { buildGateContextPath } = await import("../../scripts/github/_gate-artifact-paths.mts");
   const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-fanout-onetier-"));
   try {

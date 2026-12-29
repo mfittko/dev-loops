@@ -2,12 +2,12 @@
 import process from "node:process";
 import { parseArgs } from "node:util";
 import { parsePrNumber, rethrowParseArgsError } from "@dev-loops/core/cli/primitives";
+import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import {
-  loadDevLoopConfigStrict,
   resolveReviewProportionality,
   resolveLightMode,
   GATE_FULL_LABEL,
-} from "@dev-loops/core/config";
+} from "@dev-loops/core/loop/gate-dispatch-policy";
 import { detectMergeBaseChangedFiles, detectScope, detectVersionOnlyManifests, detectWorkingTreeChangedFiles } from "./detect-change-scope.mts";
 import { evaluatePrSizeBudget } from "./check-size-budget.mts";
 import { readFullLabel } from "../github/write-gate-context.mts";
