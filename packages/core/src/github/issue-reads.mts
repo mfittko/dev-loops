@@ -24,13 +24,9 @@ export function buildIssueParentGhArgs({ repo, number }) {
 
 export const VIEW_ISSUE_DEFAULT_FIELDS = "number,title,body,state,author,labels,url,createdAt,updatedAt";
 
-/** @typedef {{ env?: Record<string, string | undefined>, client?: any, signal?: AbortSignal }} Runtime */
+export type Runtime = { env?: Record<string, string | undefined>; client?: Awaited<ReturnType<typeof createGitHubClient>>; signal?: AbortSignal };
 
-/**
- * @param {string} repo
- * @param {Runtime} runtime
- */
-export const open = async (repo, { env = process.env, client, signal }) => {
+export const open = async (repo: string, { env = process.env, client, signal }: Runtime) => {
   const { owner, name } = parseRepoSlug(repo);
   return { client: client ?? await createGitHubClient({ env, signal }), target: { owner, repo: name } };
 };
@@ -46,7 +42,7 @@ export async function viewIssue(options, runtime = {}) {
   return { ok: true, issue: await getIssue(client, { ...target, number: Number(options.issue), fields }) };
 }
 
-export async function readSubIssues(options, runtime = {}) {
+export async function readSubIssues(options: { repo: string; issue: number }, runtime: Runtime = {}) {
   const { client, target } = await open(options.repo, runtime);
   return listSubIssues(client, { ...target, issue: Number(options.issue) });
 }
