@@ -69,7 +69,7 @@ import { parseReviewThreads } from "@dev-loops/core/github/review-threads";
 import { fetchGithubReviewThreadsPayload } from "./capture-review-threads.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { ghJson } from "@dev-loops/core/github/gh";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { loadDevLoopConfigStrict, resolveClassifyRules } from "@dev-loops/core/config";
 import { classifyDeltaSinceLastReview, getLastCopilotReviewHeadSha } from "../loop/_copilot-convergence-carry.mts";
 import { writeSuppressionMarker } from "../loop/_post-convergence-review-suppression.mts";
@@ -142,11 +142,24 @@ const OPTIONS: Record<string, OptionSpec> = {
   "dry-run": { type: "boolean", inline: "ignore" },
 };
 
-function parseCliArgs(argv) {
-  const parseError = (message) => Object.assign(new Error(message), { usage: USAGE });
-  const args = { dryRun: false, ...parseCommandArgs(argv, OPTIONS, parseError) };
+interface Args extends OutputOptions { repo: string; pr: number; reason?: string; dryRun?: boolean }
+interface Seams { runChild?: typeof defaultRunChild; checkpointDir?: string; delayImpl?: (ms: number) => Promise<unknown>; repoRoot?: string }
+interface MainDeps extends Seams { env?: NodeJS.ProcessEnv }
+interface Result {
+  ok: boolean;
+  withdrawn: boolean;
+  status: "withdrawn" | "refused" | "not-requested" | "dry-run";
+  reason: string;
+  operatorReason?: string | null;
+  headAdvanced?: boolean;
+  markerPath?: string;
+}
+
+function parseCliArgs(argv: string[]): Args {
+  const parseError = (message: string) => Object.assign(new Error(message), { usage: USAGE });
+  const parsed = parseCommandArgs<OutputOptions & { repo?: string; pr?: string; reason?: string; dryRun?: boolean }>(argv, OPTIONS, parseError);
+  const args = { dryRun: false, ...parsed, pr: parsed.pr === undefined || parsed.help ? undefined : parsePrNumber(parsed.pr, parseError) };
   if (!args.help) {
-    if (args.pr !== undefined) args.pr = parsePrNumber(args.pr, parseError);
     if (!args.repo) throw parseError("--repo is required");
     if (args.pr === undefined) throw parseError("--pr is required");
     try {
@@ -155,22 +168,23 @@ function parseCliArgs(argv) {
       throw parseError(err instanceof Error ? err.message : String(err));
     }
   }
-  return args;
+  // cast: a help run reads no repository and no PR number; every other run has both after the checks above.
+  return args as Args;
 }
 
 // The shared helper's recovery names no caller; name this script here.
-async function fetchRequestedWithRecovery(args, opts) {
+async function fetchRequestedWithRecovery(args: Args, opts: { env: NodeJS.ProcessEnv; runChild: typeof defaultRunChild }) {
   try {
     return await fetchCopilotRequested(args, opts);
   } catch (error) {
-    if (typeof error?.recovery === "string") {
+    if (error instanceof Error && "recovery" in error && typeof error.recovery === "string") {
       error.recovery = error.recovery.replace(/^re-run this command/, "re-run withdraw-copilot-review-request.mjs");
     }
     throw error;
   }
 }
 
-async function collectState(args, { env, runChild }) {
+async function collectState(args: Args, { env, runChild }: { env: NodeJS.ProcessEnv; runChild: typeof defaultRunChild }) {
   const copilotRequested = await fetchRequestedWithRecovery(args, { env, runChild });
 
   const pr = await ghJson([
@@ -178,7 +192,7 @@ async function collectState(args, { env, runChild }) {
   ], { env, runChild });
   const reviews = Array.isArray(pr?.reviews) ? pr.reviews : [];
   const submittedCopilotReviews = reviews.filter(
-    (review) => isSanctionedCopilotReviewerLogin(review?.author?.login)
+    (review: any) => isSanctionedCopilotReviewerLogin(review?.author?.login)
       && SUBMITTED_REVIEW_STATES.has(String(review?.state ?? "").toUpperCase())
       && !isCopilotErrorReview(review),
   );
@@ -189,7 +203,7 @@ async function collectState(args, { env, runChild }) {
   // Tolerate both GraphQL commit.oid and REST commit_id shapes, mirroring
   // getLastCopilotReviewHeadSha in _copilot-convergence-carry.mjs.
   const hasSubmittedReviewOnCurrentHead = currentHeadSha !== null
-    && submittedCopilotReviews.some((review) => {
+    && submittedCopilotReviews.some((review: any) => {
       const sha = review?.commit?.oid ?? review?.commit_id;
       return typeof sha === "string" && sha.trim() === currentHeadSha;
     });
@@ -212,7 +226,7 @@ async function collectState(args, { env, runChild }) {
   };
 }
 
-async function main(args, { env = process.env, runChild = defaultRunChild, checkpointDir, delayImpl = delay, repoRoot = process.cwd() } = {}) {
+async function main(args: Args, { env = process.env, runChild = defaultRunChild, checkpointDir, delayImpl = delay, repoRoot = process.cwd() }: MainDeps = {}): Promise<Result> {
   const state = await collectState(args, { env, runChild });
 
   if (!state.copilotRequested) {
@@ -245,7 +259,7 @@ async function main(args, { env = process.env, runChild = defaultRunChild, check
   // what counts as "provably docs-only".
   const headAdvanced = !state.hasSubmittedReviewOnCurrentHead;
   let deltaClassification = null;
-  let lastReviewedHeadSha = null;
+  let lastReviewedHeadSha: string | null = null;
   if (headAdvanced) {
     lastReviewedHeadSha = getLastCopilotReviewHeadSha(state.prData);
     if (!state.currentHeadSha || !lastReviewedHeadSha) {
@@ -285,7 +299,8 @@ async function main(args, { env = process.env, runChild = defaultRunChild, check
   // not perform, so the shared operation reads the request back.
   await withdrawCopilotRequest(args, { env, runChild, delayImpl, rerun: `withdraw-copilot-review-request.mjs --repo ${args.repo} --pr ${args.pr}` });
 
-  if (headAdvanced) {
+  // A head-advanced run that reaches this point has a classification; the refusals above return early.
+  if (deltaClassification) {
     // Record the operator-authorized suppression marker (see the header
     // comment): scoped to this exact head, so request-copilot-review.mjs
     // recognizes it as already-settled instead of re-requesting. Any further
@@ -321,7 +336,7 @@ async function main(args, { env = process.env, runChild = defaultRunChild, check
   };
 }
 
-const SHELL = {
+const SHELL: CommandShell<Args, Result, Seams> = {
   ...TRUST_SHELL,
   usage: `${USAGE}\n`,
   parse: parseCliArgs,
@@ -329,7 +344,7 @@ const SHELL = {
   strictPaths: false,
 };
 
-async function runCli(argv, io) {
+async function runCli(argv: string[], io?: CommandIo & Seams) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

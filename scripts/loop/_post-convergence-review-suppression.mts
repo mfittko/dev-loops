@@ -73,8 +73,8 @@ function isValidMarker(parsed, { repo, pr }) {
  * @param {string|null} [params.operatorReason] - the operator's --reason, if given
  */
 export async function writeSuppressionMarker(
-  { repo, pr, headSha, lastReviewedHeadSha, reason, operatorReason = null },
-  { checkpointDir } = {},
+  { repo, pr, headSha, lastReviewedHeadSha, reason, operatorReason = null as string | null },
+  { checkpointDir }: { checkpointDir?: string } = {},
 ) {
   const filePath = buildSuppressionMarkerPath(repo, pr, { checkpointDir });
   await mkdir(path.dirname(filePath), { recursive: true });

@@ -9,6 +9,7 @@ import { formatCliError } from "../lib/format-cli-error.mts";
 export const TRUST_CONFIG_REFUSED_EXIT = 3;
 
 export class CommentTrustConfigError extends Error {
+  declare state: unknown;
   constructor(state, detail) {
     super(`comment trust config: ${state}: ${detail}`);
     this.name = "CommentTrustConfigError";

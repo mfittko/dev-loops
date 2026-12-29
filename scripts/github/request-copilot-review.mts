@@ -17,8 +17,8 @@ import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { buildSnapshotFromPrFacts, interpretLoopState } from "@dev-loops/core/loop/copilot-loop-state";
 import { loadDevLoopConfigStrict, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveRefinement } from "@dev-loops/core/config";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
-import { COPILOT_REVIEWER_BOT_LOGIN, fetchCopilotRequested, readCopilotReviewObservable, resolveCopilotReviewRequestStatus, withdrawCopilotRequest } from "../loop/_copilot-review-request-status.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import { COPILOT_REVIEWER_BOT_LOGIN, fetchCopilotRequested, readCopilotReviewObservable, resolveCopilotReviewRequestStatus, withdrawCopilotRequest, type GhRuntime } from "../loop/_copilot-review-request-status.mts";
 import { REQUEST_NOT_OBSERVABLE_THRESHOLD, recordUnobservableRequest } from "../loop/_unobservable-review-request-record.mts";
 import { getLastCopilotReviewHeadSha, resolveCarriedConvergence, resolvePostConvergenceReviewSuppressed } from "../loop/_copilot-convergence-carry.mts";
 import { resolveCurrentHeadBodyFeedback } from "./_copilot-body-disposition.mts";
@@ -140,22 +140,34 @@ const OPTIONS: Record<string, OptionSpec> = {
   pr: { type: "string" },
 };
 
-export function parseRequestCliArgs(argv) {
-  const args = parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null });
-  const options = { help: false, forceRerequestReview: false, lightweight: false, ...args, repo: args.repo?.trim(), pr: undefined };
-  if (args.pr !== undefined) options.pr = parsePrNumber(args.pr, parseError);
-  if (options.help) return options;
-  if (options.repo === undefined || options.pr === undefined) {
+interface PrTarget { repo: string; pr: number }
+interface RequestOptions extends OutputOptions, PrTarget {
+  forceRerequestReview: boolean;
+  lightweight: boolean;
+  checkpointDir?: string;
+  sameHeadCleanConverged?: boolean;
+}
+interface Seams { delayImpl?: (ms: number) => Promise<unknown>; repoRoot?: string; runChild?: typeof defaultRunChild }
+interface Runtime { env: NodeJS.ProcessEnv; ghCommand: string; runChild: typeof defaultRunChild; checkpointDir?: string }
+
+export function parseRequestCliArgs(argv: string[]): RequestOptions {
+  const args = parseCommandArgs<OutputOptions & { repo?: string; pr?: string }>(argv, OPTIONS, parseError, { positionalLabel: null });
+  const repo = args.repo?.trim();
+  const pr = args.pr === undefined ? undefined : parsePrNumber(args.pr, parseError);
+  const options = { help: false, forceRerequestReview: false, lightweight: false, ...args, repo, pr };
+  // cast: a help run reads no repository and no PR number; every other run has both after the checks below.
+  if (options.help) return options as RequestOptions;
+  if (repo === undefined || pr === undefined) {
     throw parseError("Requesting Copilot review requires both --repo <owner/name> and --pr <number>");
   }
   try {
-    parseRepoSlug(options.repo);
+    parseRepoSlug(repo);
   } catch (error) {
     throw parseError(error instanceof Error ? error.message : String(error));
   }
-  return options;
+  return { ...options, repo, pr };
 }
-function parseReviewsPayload(payload, { draftGateResetAtMs = null } = {}) {
+function parseReviewsPayload(payload: any, { draftGateResetAtMs = null }: { draftGateResetAtMs?: number | null } = {}) {
   const headSha = typeof payload?.headRefOid === "string" && payload.headRefOid.trim().length > 0
     ? payload.headRefOid.trim()
     : null;
@@ -177,7 +189,7 @@ function parseReviewsPayload(payload, { draftGateResetAtMs = null } = {}) {
     reviewSummary,
   };
 }
-async function fetchCopilotReviewIds({ repo, pr }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
+async function fetchCopilotReviewIds({ repo, pr }: PrTarget, { env = process.env, ghCommand = "gh", runChild = defaultRunChild }: Partial<Runtime> = {}) {
   return parseReviewsPayload(await ghJson(
     ["pr", "view", String(pr), "--repo", repo, "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
     { env, ghCommand, runChild },
@@ -192,8 +204,9 @@ async function fetchCopilotReviewIds({ repo, pr }, { env = process.env, ghComman
 // shared gate-evidence comment reader, not the full checkpoint pipeline.
 // Best-effort: a fetch failure falls back to the raw count, never disabling
 // the cap.
-function resolveDraftGateAdjustedRounds(options, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}, before) {
-  return resolveDraftGateAdjustedRoundCount({ repo: options.repo, pr: options.pr, currentHeadSha: before?.prData?.headRefOid, reviews: before?.prData?.reviews, rawCount: before.completedCopilotReviewRounds ?? 0 }, { env, ghCommand, runChild });
+function resolveDraftGateAdjustedRounds(options: PrTarget, { env, ghCommand, runChild }: Runtime, before: ReviewState): Promise<number> {
+  // No effective cap: the count is already at the cap here, so it is always re-derived.
+  return resolveDraftGateAdjustedRoundCount({ repo: options.repo, pr: options.pr, currentHeadSha: before?.prData?.headRefOid, reviews: before?.prData?.reviews, rawCount: before.completedCopilotReviewRounds ?? 0, effectiveCap: undefined }, { env, ghCommand, runChild });
 }
 
 // Review-surface presence: Copilot is present when it is a requested reviewer
@@ -202,7 +215,7 @@ function resolveDraftGateAdjustedRounds(options, { env = process.env, ghCommand 
 // auto-reviews without appearing in requested_reviewers and `@copilot` can be a
 // silent no-op, so prior submitted reviews prove presence and must not be
 // misreported as "Copilot absent / not enabled".
-function isReviewNowObservablyInProgress(before, after) {
+function isReviewNowObservablyInProgress(before: ReviewState, after: ReviewState) {
   const reviewCountIncreased = after.copilotReviewIds.length > before.copilotReviewIds.length;
   const reviewPresence = resolveCopilotReviewPresence({
     requested: after.requested,
@@ -216,34 +229,37 @@ function isReviewNowObservablyInProgress(before, after) {
 // Shared verification-read step: re-fetch review state and check presence in
 // one call, so the initial post-request read and every in-loop retry read below
 // share one implementation instead of two copies that could drift.
-async function checkReviewObservablyInProgress(options, runtime, before) {
+async function checkReviewObservablyInProgress(options: PrTarget, runtime: Runtime, before: ReviewState) {
   const after = await fetchCopilotReviewState(options, runtime);
   return isReviewNowObservablyInProgress(before, after);
 }
 
 // Fail-soft boolean form for the request verification, where this signal only ever ADDS a success path.
 // merge-pr imports it from here until the merge command reads the three answers itself.
-export async function isCopilotReviewObservableViaGraphql(target, runtime) {
+export async function isCopilotReviewObservableViaGraphql(target: PrTarget & { headSha?: string | null }, runtime: GhRuntime) {
   return (await readCopilotReviewObservable(target, runtime)).answer === "yes";
 }
 
-async function fetchCopilotReviewState(options, runtime) {
+async function fetchCopilotReviewState(options: PrTarget, runtime: Runtime) {
   const requested = await fetchCopilotRequested(options, runtime);
   const reviews = await fetchCopilotReviewIds(options, runtime);
   return { requested, ...reviews };
 }
+type ReviewState = Awaited<ReturnType<typeof fetchCopilotReviewState>>;
+type RefinementConfig = ReturnType<typeof resolveRefinement>;
 // The body-feedback snapshot fields, through the resolver both detectors use,
 // so a trusted copilot-body-disposition record settles the same head here as
 // there. Without a review summary (injected test state) the raw current-head
 // flag stands.
-async function resolveBodyFeedbackFacts(options, runtime, priorReviewState, reviewThreads) {
+async function resolveBodyFeedbackFacts(options: PrTarget, runtime: Runtime, priorReviewState: Partial<ReviewState>, reviewThreads: unknown) {
   const { prData = null, reviewSummary = null, hasBodyFindingOnCurrentHead = false } = priorReviewState;
   if (reviewSummary === null) {
     return { copilotBodyFeedbackUnresolved: hasBodyFindingOnCurrentHead, copilotPriorHeadBodyFeedbackUnresolved: false };
   }
   const headSha = typeof prData?.headRefOid === "string" ? prData.headRefOid.trim() : null;
   const bodyFeedback = await resolveCurrentHeadBodyFeedback(
-    { repo: options.repo, pr: options.pr, headSha, reviewSummary, reviewThreads },
+    // cast: the resolver accepts a missing head and then settles nothing.
+    { repo: options.repo, pr: options.pr, headSha: headSha as string, reviewSummary, reviewThreads },
     runtime,
   );
   return {
@@ -252,7 +268,7 @@ async function resolveBodyFeedbackFacts(options, runtime, priorReviewState, revi
   };
 }
 // The loop interpretation both convergence detectors read: live threads and the reconciled request status, folded into one snapshot.
-async function interpretCurrentHead(options, runtime, priorReviewState, refinementConfig) {
+async function interpretCurrentHead(options: PrTarget, runtime: Runtime, priorReviewState: Partial<ReviewState>, refinementConfig: RefinementConfig | {}) {
   const {
     requested = false,
     prData = null,
@@ -295,7 +311,7 @@ async function interpretCurrentHead(options, runtime, priorReviewState, refineme
   });
   return interpretLoopState(snapshot, refinementConfig);
 }
-async function detectSameHeadCleanConvergence(options, runtime, priorReviewState = {}, refinementConfig = {}) {
+async function detectSameHeadCleanConvergence(options: RequestInput, runtime: Runtime, priorReviewState: Partial<ReviewState> = {}, refinementConfig: RefinementConfig | {} = {}) {
   const {
     prData = null,
     hasPendingReviewOnCurrentHead = false,
@@ -317,7 +333,7 @@ async function detectSameHeadCleanConvergence(options, runtime, priorReviewState
     return false;
   }
 }
-async function detectRoundCapAutoRerequestEligibility(options, runtime, priorReviewState = {}, refinementConfig = {}) {
+async function detectRoundCapAutoRerequestEligibility(options: PrTarget, runtime: Runtime, priorReviewState: Partial<ReviewState> = {}, refinementConfig: RefinementConfig | {} = {}) {
   if ((priorReviewState.prData ?? null) === null) {
     return false;
   }
@@ -332,7 +348,7 @@ async function detectRoundCapAutoRerequestEligibility(options, runtime, priorRev
     return false;
   }
 }
-function classifyRequestFailure(detail) {
+function classifyRequestFailure(detail: string) {
   const normalized = detail.toLowerCase();
   if (
     normalized.includes("not a collaborator") ||
@@ -344,7 +360,7 @@ function classifyRequestFailure(detail) {
   }
   return undefined;
 }
-async function requestCopilotReview({ repo, pr }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
+async function requestCopilotReview({ repo, pr }: PrTarget, { env, ghCommand, runChild }: Runtime) {
   // REST requested_reviewers with the app-style `[bot]`-suffixed login:
   // `gh pr edit --add-reviewer @copilot` / the GraphQL requestReviews
   // mutation silently register no reviewer on repos whose Copilot reviewer is
@@ -409,7 +425,7 @@ async function requestCopilotReview({ repo, pr }, { env = process.env, ghCommand
     reviewer: "Copilot",
   };
 }
-export async function checkForCopilotComments({ repo, pr }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
+export async function checkForCopilotComments({ repo, pr }: PrTarget, { env = process.env, ghCommand = "gh", runChild = defaultRunChild }: Partial<Runtime> = {}) {
   const result = await runChild(
     ghCommand,
     ["api", `repos/${repo}/issues/${pr}/comments`, "--paginate", "--jq", ".[]"],
@@ -421,7 +437,7 @@ export async function checkForCopilotComments({ repo, pr }, { env = process.env,
   try {
     comments = lines.map((line) => JSON.parse(line));
   } catch (e) {
-    throw new Error(`Invalid JSON from gh: ${e.message} (${result.stdout.trim().slice(0, 200) || "<empty>"})`);
+    throw new Error(`Invalid JSON from gh: ${e instanceof Error ? e.message : String(e)} (${result.stdout.trim().slice(0, 200) || "<empty>"})`);
   }
   if (!Array.isArray(comments)) {
     return { blocked: false, violationCommentIds: [] };
@@ -444,14 +460,33 @@ export async function checkForCopilotComments({ repo, pr }, { env = process.env,
     violationCommentIds,
   };
 }
-export async function performCopilotReviewRequest(options, deps = {}) {
-  const advisory = {};
-  const result = await performRequest(options, deps, advisory);
+/** The options a caller gives; the two flags default to false. */
+type RequestInput = PrTarget & Partial<RequestOptions>;
+type RequestDeps = Partial<Runtime> & Seams;
+interface Advisory { fixerDispositionWarning?: { warning: unknown; incomplete: unknown } }
+
+export async function performCopilotReviewRequest(options: RequestInput, deps: RequestDeps = {}) {
+  const advisory: Advisory = {};
+  const result: RequestResult = await performRequest(options, deps, advisory);
   return { ...result, ...advisory };
 }
 
+interface RequestResult {
+  ok: boolean;
+  status: string;
+  repo: string;
+  pr: number;
+  reviewer: string;
+  detail?: string;
+  warning?: string;
+  sameHeadCleanConverged?: boolean;
+  violationCommentIds?: unknown[];
+  completedRounds?: number;
+  maxRounds?: number;
+}
+
 async function performRequest(
-  options,
+  options: RequestInput,
   {
     env = process.env,
     ghCommand = "gh",
@@ -459,9 +494,9 @@ async function performRequest(
     delayImpl = delay,
     repoRoot = process.cwd(),
     checkpointDir = undefined,
-  } = {},
-  advisory,
-) {
+  }: RequestDeps,
+  advisory: Advisory,
+): Promise<RequestResult> {
   const runtime = { env, ghCommand, runChild, checkpointDir };
   const before = await fetchCopilotReviewState(options, runtime);
   if (before.prData?.isDraft) {
@@ -508,7 +543,7 @@ async function performRequest(
     )
     : null;
   // ADR 0155: an incomplete disposition is advisory; the warning rides on the final result.
-  if (fixerDisposition?.warning) advisory.fixerDispositionWarning = { warning: fixerDisposition.warning, incomplete: fixerDisposition.incomplete };
+  if (fixerDisposition && "warning" in fixerDisposition && fixerDisposition.warning) advisory.fixerDispositionWarning = { warning: fixerDisposition.warning, incomplete: fixerDisposition.incomplete };
   if (currentHeadSha && !before.requested && !before.hasPendingReviewOnCurrentHead && !before.hasSubmittedReviewOnCurrentHead) {
     const markerCarry = await resolvePostConvergenceReviewSuppressed(
       { repo: options.repo, pr: options.pr, currentHeadSha, prData: before.prData, copilotReviewRequestStatus: "none", rules: resolveClassifyRules(config) },
@@ -538,7 +573,7 @@ async function performRequest(
     return carriedConvergence;
   };
   // A carried convergence suppresses the request (converged-once, any delta).
-  const carriedStatus = (convergence) => ({
+  const carriedStatus = (convergence: Awaited<ReturnType<typeof resolveCarriedConvergence>>) => ({
     status: SUPPRESSED_POST_CONVERGENCE_STATUS,
     detail: `The latest Copilot review converged on an earlier head (${convergence.reason}); no fresh Copilot round is opened. Proceed to the gate: pre_approval_gate reviews the current head.`,
   });
@@ -793,7 +828,7 @@ async function performRequest(
       );
       unobservableRequests = record?.unobservableRequests ?? 0;
     } catch (error) {
-      recordWarning = `could not record the unobservable request: ${error?.message ?? error}`;
+      recordWarning = `could not record the unobservable request: ${error instanceof Error ? error.message : String(error)}`;
     }
     if (unobservableRequests >= REQUEST_NOT_OBSERVABLE_THRESHOLD) {
       return ({
@@ -812,7 +847,7 @@ async function performRequest(
     ...requestResult,
   });
 }
-const SHELL = {
+const SHELL: CommandShell<RequestOptions, RequestResult, Seams> = {
   ...TRUST_SHELL,
   usage: `${USAGE}\n`,
   parse: parseRequestCliArgs,
@@ -824,7 +859,7 @@ const SHELL = {
   exitCode: (result, options, code) => (options.silent && options.jq === undefined ? (result.status === "requested" ? 0 : 1) : code),
 };
 
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
