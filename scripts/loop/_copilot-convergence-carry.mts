@@ -93,7 +93,7 @@ export async function readDeltaChangedFiles({ repo, base, head }: DeltaTarget, {
 // through `runChild`. merge-pr replays a captured answer through it.
 export async function fetchDeltaChangedFiles({ repo, base, head }: DeltaTarget, { env = process.env, ghCommand = "gh", runChild = defaultRunChild }: CarryRuntime = {}) {
   try {
-    const result = await runChild(ghCommand, ["api", `repos/${repo}/compare/${base}...${head}`], env);
+    const result = await runChild(ghCommand, ["api", `repos/${repo}/compare/${base}...${head}`], env, undefined, { timeoutMs: 60_000 });
     return result?.code === 0 ? comparedPaths(JSON.parse(result.stdout)) : null;
   } catch {
     return null;
