@@ -7,9 +7,11 @@ import { isBranchName, normalizeBaseBranch } from "../lib/anchor-base-ref.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 
-const USAGE = `Usage: pre-write-remote-freshness-guard.mjs (--branch <name> | --base <name>)\nRefresh remote branch state before starting local file writes (--branch), or check that HEAD contains the current origin/<base> (--base; exits nonzero with base_stale_integrate_first when stale, base_fetch_failed when the fetch fails or times out, or base_not_origin_branch for a SHA, revision expression or non-origin remote ref).\n\n${JQ_OUTPUT_USAGE}`;
+const USAGE = `Usage: pre-write-remote-freshness-guard.mjs (--branch <name> | --base <name>)\nRefresh remote branch state before starting local file writes (--branch), or check that HEAD contains the current origin/<base> (--base; exits nonzero with base_stale_integrate_first when stale, base_fetch_failed when the fetch fails or times out, or base_not_origin_branch for a SHA, revision expression or non-origin remote ref). --branch exits nonzero with remote_ahead, or with remote_branch_missing and a recovery when origin has no such branch.\n\n${JQ_OUTPUT_USAGE}`;
 const execFileAsync = promisify(execFile);
 const SANDBOX_FETCH_RECOVERY = 'operator: in the Codex config, set sandbox_workspace_write.writable_roots to ["<repo>/.git","<repo>/.git/worktrees/<name>"], then start a new Codex session and rerun this command. The second path is needed once per worktree, and only when the session starts in that worktree. With this setting, a sandboxed Codex session can also change the Git hooks and the Git configuration of the repository.';
+// A linked worktree's metadata sits under .git, which the Codex workspace-write sandbox protects. Match English Git output (LC_ALL=C).
+export const sandboxFetchRecovery = (stderr: string) => (/\/\.git\/worktrees\/[^/\n]+\/FETCH_HEAD'?: Operation not permitted/u.test(stderr) ? SANDBOX_FETCH_RECOVERY : undefined);
 const parseError = buildParseError(USAGE);
 const lines = (s) => s.split(/\r?\n/u).map((l) => l.trim()).filter((l) => l.length > 0);
 async function runGit(command, args, env, cwd) {
@@ -55,9 +57,8 @@ export async function checkBaseFreshness({ base: rawBase, head: rawHead = "HEAD"
     // A hex-only value with no such origin branch is an abbreviated SHA, not a stale-base failure.
     if (/^[0-9a-f]+$/iu.test(base) && /couldn't find remote ref/u.test(error?.stderr ?? "")) return notBranch(`${rawBase} is not an origin branch (looks like a SHA)`);
     const message = error?.killed ? `git fetch timed out after ${fetchTimeoutMs}ms` : (error?.stderr?.trim() || error?.message || String(error));
-    // A linked worktree's metadata sits under .git, which the Codex workspace-write sandbox protects.
-    const sandboxed = /\/\.git\/worktrees\/[^/\n]+\/FETCH_HEAD'?: Operation not permitted/u.test(message);
-    return { ok: false, error: "base_fetch_failed", base, message, ...(sandboxed && { recovery: SANDBOX_FETCH_RECOVERY }) };
+    const recovery = sandboxFetchRecovery(message);
+    return { ok: false, error: "base_fetch_failed", base, message, ...(recovery && { recovery }) };
   }
   // The verdict describes the reviewed head, not the checkout: fail closed when it does not resolve locally.
   let head = "HEAD";
@@ -148,7 +149,16 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     return p;
   }
   const gitEnv = gitEnvNoDirOverrides(env);
-  await runGit(gitCommand, ["fetch", "origin", options.branch], gitEnv, cwd);
+  try {
+    await runGit(gitCommand, ["fetch", "origin", options.branch], { ...gitEnv, LC_ALL: "C", LANGUAGE: "C" }, cwd);
+  } catch (error) {
+    const { message } = error as Error;
+    if (!/couldn't find remote ref/u.test(message)) throw Object.assign(error as Error, { recovery: sandboxFetchRecovery(message) });
+    const recovery = `When this branch has no PR and \`git rev-parse --verify --quiet refs/remotes/origin/${shellQuote(options.branch)}\` prints nothing, the branch was never pushed: skip only this check and continue with the next step of your route. Otherwise write and push nothing and hand back this refusal; operator: restore the branch on origin or close its PR.`;
+    const p = { ok: false, error: "remote_branch_missing", branch: options.branch, recovery };
+    process.exitCode = emitResult(p, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: stderr, stderr });
+    return p;
+  }
   const logOutput = await runGit(gitCommand, ["log", `HEAD..origin/${options.branch}`, "--oneline"], gitEnv, cwd);
   const newCommits = logOutput.split(/\r?\n/u).map(l => l.trim()).filter(l => l.length > 0);
   if (newCommits.length === 0) {

@@ -11,6 +11,7 @@ import { buildCreatePrArgs, main as createPrMain, resolveBaseDefault } from "../
 import { hasSpikePrMarker } from "../../scripts/github/_spike-pr-marker.mts";
 import { renderPrChecklistSections } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { writePrePrReviewRecord } from "../../scripts/loop/_pre-pr-review-record.mts";
+import { formatCliError } from "../../scripts/lib/format-cli-error.mts";
 
 // Fixtures opt in to the changelog rule (`changelog.required: true`); the default-off cases use `initBareFixtureRepo`.
 const CHANGELOG_OPT_IN = "changelog:\n  required: true\n";
@@ -2979,3 +2980,30 @@ test("hasSpikePrMarker is live only as the last non-empty line, exactly equal", 
   assert.equal(hasSpikePrMarker(`  ${m}`), false);
   assert.equal(hasSpikePrMarker(`text ${m}`), false);
 });
+
+for (const [name, line, recoverable] of [
+  ["a denied FETCH_HEAD", "error: cannot open '/r/.git/worktrees/wt/FETCH_HEAD': Operation not permitted", true],
+  ["a network error", "fatal: unable to access 'https://example.test/r.git/': Could not resolve host", false],
+]) {
+  test(`create-pr base fetch ${recoverable ? "adds the operator recovery for" : "adds no recovery for"} ${name} under a non-English caller locale`, async () => {
+    const cwd = await mkdtemp(path.join(os.tmpdir(), "create-pr-denied-"));
+    try {
+      runGitFixture(cwd, ["init", "-q"]);
+      const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+      // The fetch prints the English text under the C locale only, as a translated git would not.
+      await writeFile(path.join(cwd, "git"), `#!/bin/sh\nif [ "$1" = fetch ]; then\n  if [ "$LC_ALL" = C ] && [ "$LANGUAGE" = C ]; then cat >&2 <<'EOF'\n${line}\nEOF\n  else echo 'Vorgang nicht zulassig' >&2\n  fi\n  exit 1\nfi\nexec '${realGit}' "$@"\n`);
+      await chmod(path.join(cwd, "git"), 0o755);
+      const env = { ...process.env, LC_ALL: "de_DE.UTF-8", LANGUAGE: "de", PATH: `${cwd}${path.delimiter}${process.env.PATH}` };
+      await assert.rejects(createPrMain(["--base", "main", "--title", "fix(local): x", "--body", "notes"], { cwd, env, validatePrePrReview: async () => ({ ok: true }) }), (error) => {
+        assert.equal(error.code, "base_fetch_failed_before_pr");
+        assert.ok(error.message.includes(line));
+        const printed = JSON.parse(formatCliError(error));
+        assert.equal(Object.hasOwn(printed, "recovery"), recoverable);
+        if (recoverable) assert.match(printed.recovery, /^operator: .*writable_roots/u);
+        return true;
+      });
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+}
