@@ -33,6 +33,7 @@ import {
 } from "../github/_copilot-body-disposition.mts";
 import { fetchGateEvidenceComments } from "../github/_gate-finding-surface.mts";
 import { readSuppressionMarker } from "./_post-convergence-review-suppression.mts";
+import type { GhRuntime } from "./_copilot-review-request-status.mts";
 
 // The compare API caps `files` at 300 entries per page; a returned list AT
 // that cap may be truncated, so a >=300-file delta is never "provably
@@ -43,11 +44,7 @@ export const COMPARE_FILES_PAGE_CAP = 300;
 // and output that is no JSON give `payload: null`; a thrown call is also returned in `thrown`.
 export async function readCompare(
   { repo, base, head }: { repo: string; base: string; head: string },
-  { env = process.env, ghCommand = "gh", runChild = defaultRunChild }: {
-    env?: NodeJS.ProcessEnv;
-    ghCommand?: string;
-    runChild?: (command: string, args: string[], env: NodeJS.ProcessEnv) => Promise<{ code: number | null; stdout: string }>;
-  } = {},
+  { env = process.env, ghCommand = "gh", runChild = defaultRunChild }: GhRuntime = {},
 ): Promise<{ path: string; payload: ComparePayload | null; thrown?: unknown }> {
   const path = `repos/${repo}/compare/${base}...${head}`;
   let result;

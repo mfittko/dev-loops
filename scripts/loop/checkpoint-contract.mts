@@ -64,7 +64,7 @@ function parseError(message) {
  * write get silently discarded the moment the worktree is removed (e.g. the
  * post-merge cleanup step) and let the main checkout and a worktree of the
  * same repo disagree about the checkpoint state depending on which one last
- * wrote it. `resolve-dev-loop-startup.mjs`'s read path uses this exact same
+ * wrote it. The read path in `scripts/loop/_retrospective-checkpoint.mts` uses this exact same
  * helper so read and write always address one file.
  *
  * This is `resolveMainWorktreeRoot`: the main worktree regardless of which

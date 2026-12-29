@@ -228,11 +228,11 @@ single-line, single-purpose commands in transcripts.
 ### Checkpoint path resolves from the repo root, not cwd
 
 <!-- rule: RETRO-CHECKPOINT-REPO-ROOT -->
-`.pi/dev-loop-retrospective-checkpoint.json` is gitignored and lives **once per repo**, not once per worktree. Both the read path (`resolve-dev-loop-startup.mjs`) and the write path (`checkpoint-contract.mjs`) resolve the checkpoint's directory through `resolveCheckpointRepoRoot(cwd)`: the first line of `git worktree list` (always the main worktree), parsed by `parseMainWorktreePath`. It falls back to `cwd`, never throwing, only when `git worktree list` cannot be resolved at all. The best-effort `required`-marker write in `.pi/extensions/dev-loop-behavioral-review.ts` uses a vendored copy of the same logic.
+`.pi/dev-loop-retrospective-checkpoint.json` is gitignored and lives **once per repo**, not once per worktree. Both the read path (`scripts/loop/_retrospective-checkpoint.mts`) and the write path (`checkpoint-contract.mjs`) resolve the checkpoint's directory through `resolveCheckpointRepoRoot(cwd)`: the first line of `git worktree list` (always the main worktree), parsed by `parseMainWorktreePath`. It falls back to `cwd`, never throwing, only when `git worktree list` cannot be resolved at all. The best-effort `required`-marker write in `.pi/extensions/dev-loop-behavioral-review.ts` uses a vendored copy of the same logic.
 
 ## Durable artifact format
 
-`resolve-dev-loop-startup.mjs` only reads this file. The file is written by:
+`scripts/loop/_retrospective-checkpoint.mts` only reads this file. The file is written by:
 
 - **`.pi/extensions/dev-loop-behavioral-review.ts`** (best-effort, Pi-harness-specific): fires when it observes the standard async `dev-loop` completion message and writes a `required` marker without a cycle identity; `required` maps to `MISSING` regardless of identity.
 - **`scripts/loop/checkpoint-contract.mjs`** (operator/skill-driven): records `complete`/`skipped`/`required`/`missing`/`none`, carrying the cycle identity via `--repo`/`--pr`/`--merge-commit` — MUST for `complete`/`skipped` (see [Cycle scoping](#cycle-scoping--a-checkpoint-discharges-exactly-one-qualifying-completion) above), optional for `required`/`missing`, rejected for `none`.

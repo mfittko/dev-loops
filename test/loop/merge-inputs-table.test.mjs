@@ -1,7 +1,6 @@
 // The facts merge-pr --check, loop startup and the hand-off read, per readable, unreadable and refused input:
 // exit code, structured result and the order of the GitHub writes.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -10,7 +9,7 @@ import { main as mergeMain } from "../../scripts/github/merge-pr.mjs";
 import { runCli as handoff } from "../../scripts/loop/copilot-pr-handoff.mts";
 import { readCopilotReviewObservable } from "../../scripts/loop/_copilot-review-request-status.mts";
 import { readSignificantChange } from "../../scripts/loop/_post-convergence-change.mts";
-import { captureStream, makeGhMock, resolverTestEnv, runMain, runNode, trustGhEntries, useGhBridge, withReviewRequestDefaults, writeGhStub } from "../_helpers.mjs";
+import { captureStream, makeGhMock, resolverTestEnv, runGitFixture, runMain, runNode, trustGhEntries, useGhBridge, withReviewRequestDefaults, writeGhStub } from "../_helpers.mjs";
 
 const STARTUP = path.resolve("scripts/loop/resolve-dev-loop-startup.mts");
 const HEAD = "3f8a1c9d2b7e4a6f0c5d8e1b3a7f2c9d5e8b1a4c";
@@ -25,7 +24,7 @@ let inputPath;
 
 beforeAll(async () => {
   dir = await mkdtemp(path.join(os.tmpdir(), "merge-inputs-"));
-  const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  const git = (...args) => runGitFixture(dir, args);
   git("init", "--quiet", "--initial-branch=main");
   git("remote", "add", "origin", "git@github.com:mfittko/dev-loops.git");
   // No network: the best-effort fetch of the checkpoint fails at once.
@@ -227,6 +226,7 @@ test.each([
   ["no pull request in the answer", () => graphqlPull(null), "unreadable"],
   ["a thrown call", THROWS, "unreadable"],
   ["no head and no request", () => graphqlPull(NODES([], [{ author: { login: COPILOT }, commit: { oid: HEAD } }])), "unreadable", null],
+  ["an empty head and no request", () => graphqlPull(NODES([], [{ author: { login: COPILOT }, commit: { oid: HEAD } }])), "unreadable", ""],
 ])("observable review read: %s", async (_name, answer, value, headSha = HEAD) => {
   const actual = await readCopilotReviewObservable({ repo: "o/r", pr: 5, headSha }, { env: {}, runChild: async () => answer() });
   assert.equal(actual.answer, value);
@@ -239,7 +239,7 @@ test.each([
   ["a delta the carry refuses", OLD_HEAD, () => ok({ status: "diverged", files: [] }), "unreadable"],
   ["a failed compare", OLD_HEAD, () => exit("HTTP 502"), "unreadable"],
   ["a thrown compare", OLD_HEAD, THROWS, "unreadable"],
-  ["no review on an earlier head", HEAD, () => files("docs/a.md"), "unreadable"],
+  ["a review on the current head", HEAD, () => files("docs/a.md"), "no"],
 ])("significant change read: %s", async (_name, reviewed, answer, value) => {
   const actual = await readSignificantChange(
     { repo: "o/r", pr: 5, currentHeadSha: HEAD, reviews: [{ author: { login: COPILOT }, state: "COMMENTED", commit: { oid: reviewed }, submittedAt: "2026-01-01T00:00:00Z" }] },
@@ -247,7 +247,7 @@ test.each([
   );
   assert.equal(actual.answer, value);
   if (value !== "unreadable") return;
-  // A failed read is repeated; a refused delta or a review on the current head needs a new review.
+  // A failed read is repeated; a refused delta needs a new review.
   const request = "scripts/github/request-copilot-review.mjs --repo o/r --pr 5";
   const failed = _name === "a failed compare" || _name === "a thrown compare";
   assert.ok(actual.recovery.includes(failed ? `gh api repos/o/r/compare/${OLD_HEAD}...${HEAD}` : request), actual.recovery);

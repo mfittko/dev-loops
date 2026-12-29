@@ -58,7 +58,7 @@ interface ObservableTarget {
   headSha?: string | null;
 }
 
-interface GhRuntime {
+export interface GhRuntime {
   env?: NodeJS.ProcessEnv;
   ghCommand?: string;
   runChild?: (command: string, args: string[], env: NodeJS.ProcessEnv) => Promise<{ code: number | null; stdout: string }>;
@@ -107,12 +107,12 @@ export async function readCopilotReviewObservable(
     }
     // Only current-head reviews count: a stale review on an old head does not cover the current
     // round.
-    if (headSha !== null && Array.isArray(reviewNodes)
+    if (headSha && Array.isArray(reviewNodes)
       && reviewNodes.some((node) => isSanctionedCopilotReviewerLogin(node?.author?.login) && node?.commit?.oid === headSha)) {
       return { answer: "yes" };
     }
     if (!Array.isArray(requestNodes) || !Array.isArray(reviewNodes)) return unreadable;
-    if (headSha === null) {
+    if (!headSha) {
       return { answer: "unreadable", recovery: `read the head with \`gh pr view ${pr} --repo ${repo} --json headRefOid\` and re-run this command with it` };
     }
     return { answer: "no" };
