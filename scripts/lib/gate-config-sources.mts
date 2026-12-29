@@ -9,6 +9,6 @@ export const GATE_CONFIG_PATH = "packages/core/src/config/extension-defaults.yam
 // the bare name would let a repo bypass the ADR requirement by simply
 // authoring `.devloops.yaml` instead.
 export const DEVLOOPS_CONFIG_PATHS = Object.freeze([".devloops", ".devloops.yaml", ".devloops.yml", ".devloops.json"]);
-export const PI_DEFAULTS_PATHS = [".pi/dev-loop/defaults.yaml", ".pi/dev-loop/defaults.yml", ".pi/dev-loop/defaults.json"];
-export const PROPORTIONALITY_PATHS = new Set([...DEVLOOPS_CONFIG_PATHS, ...PI_DEFAULTS_PATHS]);
+export const piDefaultsPaths = [".pi/dev-loop/defaults.yaml", ".pi/dev-loop/defaults.yml", ".pi/dev-loop/defaults.json"];
+export const PROPORTIONALITY_PATHS = new Set([...DEVLOOPS_CONFIG_PATHS, ...piDefaultsPaths]);
 export const isConfigSource = (name: string | null) => name === GATE_CONFIG_PATH || PROPORTIONALITY_PATHS.has(name ?? "");

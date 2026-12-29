@@ -62,7 +62,7 @@ import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { assertPlausibleRef, parseCommandArgs } from "../_cli-primitives.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
-import { DEVLOOPS_CONFIG_PATHS, GATE_CONFIG_PATH, isConfigSource, PI_DEFAULTS_PATHS, PROPORTIONALITY_PATHS } from "../lib/gate-config-sources.mts";
+import { DEVLOOPS_CONFIG_PATHS, GATE_CONFIG_PATH, isConfigSource, piDefaultsPaths, PROPORTIONALITY_PATHS } from "../lib/gate-config-sources.mts";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 
 /** One name-status row; `origPath` is the old side of a rename. */
@@ -142,7 +142,7 @@ ${JQ_OUTPUT_USAGE}`;
 
 export const ADR_PATH_RE = /^docs\/decisions\/\d{4}-[a-z0-9-]+\.md$/u;
 const touchesFamily = (f: ChangedFile) => DEVLOOPS_CONFIG_PATHS.includes(f.path) || DEVLOOPS_CONFIG_PATHS.includes(f.origPath ?? "");
-const touchesPiDefaults = (file: ChangedFile) => PI_DEFAULTS_PATHS.includes(file.origPath ?? "") || PI_DEFAULTS_PATHS.includes(file.path);
+const touchesPiDefaults = (file: ChangedFile) => piDefaultsPaths.includes(file.origPath ?? "") || piDefaultsPaths.includes(file.path);
 // Back-compat alias for the single canonical (bare) filename — still the
 // path recorded on a matched trigger/scan entry.
 export const DEVLOOPS_CONFIG_PATH = DEVLOOPS_CONFIG_PATHS[0];
@@ -339,8 +339,8 @@ export function computeAdrTripwire({
   });
   // Even an empty override can change which variant selectConfigSource reads.
   if (files.some(touchesPiDefaults)) {
-    const origPath = PI_DEFAULTS_PATHS.find((name) => baseContents[name] != null);
-    const path = PI_DEFAULTS_PATHS.find((name) => headContents[name] != null);
+    const origPath = piDefaultsPaths.find((name) => baseContents[name] != null);
+    const path = piDefaultsPaths.find((name) => headContents[name] != null);
     if (origPath && path && origPath !== path && !files.some((f) => f.origPath === origPath && f.path === path)) {
       configChanges.push({ origPath, path });
     }
@@ -556,7 +556,7 @@ export async function evaluateAdrTripwire({
     try { headContents[file.path] = runGit(["show", `${head}:${file.path}`], { repoRoot, env: gitEnv }); } catch { /* absent at head */ }
   }
   // Effective-file comparisons also need unchanged siblings.
-  const layers: [(file: ChangedFile) => boolean, readonly string[]][] = [[touchesFamily, DEVLOOPS_CONFIG_PATHS], [touchesPiDefaults, PI_DEFAULTS_PATHS]];
+  const layers: [(file: ChangedFile) => boolean, readonly string[]][] = [[touchesFamily, DEVLOOPS_CONFIG_PATHS], [touchesPiDefaults, piDefaultsPaths]];
   for (const [matches, paths] of layers) {
     if (!files.some(matches)) continue;
     for (const name of paths) {
