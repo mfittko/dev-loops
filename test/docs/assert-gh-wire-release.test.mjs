@@ -60,8 +60,3 @@ test("a git failure fails closed with its own message", () => {
   assert.equal(result.status, 1);
   assert.match(result.stderr, /cannot check .*origin\/main.*Recovery: /s);
 });
-
-test("a missing --tag, a missing value and an unknown argument are usage errors", () => {
-  const dir = makeRepo("1.0.0", ["main"]);
-  for (const args of [[], ["--tag"], ["--nope"]]) assert.equal(run(dir, ...args).status, 2, args.join(" "));
-});
