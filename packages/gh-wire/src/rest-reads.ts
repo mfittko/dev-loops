@@ -248,3 +248,32 @@ export async function getWorkflowRun(client: GitHubClient, { owner, repo, runId 
   ]);
   return { ...runFields(run, workflows), jobs: jobs.map(jobFields), startedAt: need(run, "run_started_at") };
 }
+
+/** The workflow artifacts of the repository with exactly this name. */
+export const listRepositoryArtifacts = (client: GitHubClient, { owner, repo, name }: RepoTarget & { name: string }) =>
+  allRows(client, "GET /repos/{owner}/{repo}/actions/artifacts", { owner, repo, name }, "artifacts");
+
+/**
+ * The zip of one artifact, at most `maxBytes`. GitHub answers with a signed URL on another host. The client
+ * reads that URL with its own request: it carries no token and no other header.
+ */
+export async function downloadArtifactZip(
+  client: GitHubClient,
+  { owner, repo, artifactId, maxBytes, signal, fetch = globalThis.fetch }: RepoTarget & { artifactId: number; maxBytes: number; signal?: AbortSignal; fetch?: (url: string, options?: any) => Promise<Response> },
+): Promise<Buffer> {
+  const answer = await client.request("GET /repos/{owner}/{repo}/actions/artifacts/{artifact_id}/{archive_format}", {
+    owner, repo, artifact_id: artifactId, archive_format: "zip", request: { redirect: "manual" },
+  });
+  const location = answer.headers.location;
+  if (!location || new URL(location).protocol !== "https:") throw new Error("GitHub gave no https download address for the artifact.");
+  const response = await fetch(location, { method: "GET", redirect: "error", signal });
+  if (!response.ok || !response.body) throw new Error(`The artifact download failed with status ${response.status}.`);
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+    size += chunk.byteLength;
+    if (size > maxBytes) throw new Error(`The artifact is larger than ${maxBytes} bytes.`);
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}

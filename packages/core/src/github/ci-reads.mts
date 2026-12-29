@@ -5,6 +5,7 @@
 import {
   getCommitComparison, getPullRequest, getPullRequestCheckRollup, getPullRequestHeadSha, getRequestedReviewers,
   listCommitCheckRuns, listCommitCheckSuites, listCommitStatuses, listCommitWorkflowRuns, listTimelinePage,
+  downloadArtifactZip, listRepositoryArtifacts,
 } from "./ci-issue-transport.mts";
 import { isRateLimitError } from "./gh.mts";
 import { open } from "./issue-reads.mts";
@@ -36,6 +37,18 @@ export async function readHeadCi({ repo, headSha }, runtime = {}) {
 export async function readHeadStatuses({ repo, headSha }: { repo: string; headSha: string }, runtime: ReadRuntime = {}): Promise<any[]> {
   const { client, target } = await open(repo, runtime);
   return listCommitStatuses(client, { ...target, ref: headSha });
+}
+
+/** The workflow artifacts of a repository with exactly this name. */
+export async function readArtifacts({ repo, name }: { repo: string; name: string }, runtime: ReadRuntime = {}): Promise<any[]> {
+  const { client, target } = await open(repo, runtime);
+  return listRepositoryArtifacts(client, { ...target, name });
+}
+
+/** The zip of one artifact, at most `maxBytes`. The signed download address is read without the token. */
+export async function readArtifactZip({ repo, artifactId, maxBytes }: { repo: string; artifactId: number; maxBytes: number }, runtime: ReadRuntime = {}): Promise<Buffer> {
+  const { client, target } = await open(repo, runtime);
+  return downloadArtifactZip(client, { ...target, artifactId, maxBytes, signal: runtime.signal });
 }
 
 /** Every check suite of one head SHA, or null under the same conditions as the `readHeadCi` lists. */

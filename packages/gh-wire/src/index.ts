@@ -126,6 +126,8 @@ export {
   listTimelinePage,
   listWorkflowRuns,
   searchIssues,
+  downloadArtifactZip,
+  listRepositoryArtifacts,
   type PageTarget,
   type PullRequestFilter,
   type RepoTarget,

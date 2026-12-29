@@ -68,7 +68,8 @@ export async function createGitHubClient({ env = process.env, cwd, baseUrl, fetc
       }
       const response = await (fetch ?? globalThis.fetch)(target.href, { ...options, redirect: "manual", signal });
       const location = REDIRECTS.has(response.status) && response.headers.get("location");
-      if (!location) {
+      // A caller of `redirect: "manual"` gets a redirect to another origin back and reads it without the token.
+      if (!location || (options?.redirect === "manual" && new URL(location, target).origin !== origin)) {
         await response.clone().arrayBuffer();
         return response;
       }
