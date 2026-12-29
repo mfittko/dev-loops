@@ -216,7 +216,10 @@ export const WORK_ORDER_ROLES = new Map();
 export const registerWorkOrderRole = (role, adapter) => WORK_ORDER_ROLES.set(role, adapter);
 
 export class WorkOrderRefusal extends Error {
-  constructor(refusal, message, retryable = false, recovery = undefined) { super(message); Object.assign(this, { refusal, retryable, recovery }); }
+  declare refusal: string;
+  declare retryable: boolean;
+  declare recovery?: string;
+  constructor(refusal: string, message: string, retryable = false, recovery: string | undefined = undefined) { super(message); Object.assign(this, { refusal, retryable, recovery }); }
 }
 
 // Every role keys its receipts by ref and execution identity: a ref can repeat across rounds and replacements, so a pull publishes only to its own execution.
