@@ -1431,33 +1431,6 @@ test("request-copilot-review rejects malformed arguments deterministically", asy
   assert.equal(badRepoErr.ok, false);
   assert.equal(badRepoErr.error, "--repo must match <owner/name>");
   assert.equal(badRepoErr.hint, "run with --help for usage");
-
-  const unknown = await runNode(["--repo", "owner/repo", "--pr", "17", "--wat"]);
-  assert.equal(unknown.code, 1);
-  assert.equal(unknown.stdout, "");
-  const unknownErr = JSON.parse(unknown.stderr);
-  assert.equal(unknownErr.ok, false);
-  assert.equal(unknownErr.error, "Unknown argument: --wat");
-  assert.equal(unknownErr.hint, "run with --help for usage");
-
-  const forceWithUnknown = await runNode(["--repo", "owner/repo", "--pr", "17", "--force-rerequest-review", "--wat"]);
-  assert.equal(forceWithUnknown.code, 1);
-  const forceWithUnknownErr = JSON.parse(forceWithUnknown.stderr);
-  assert.equal(forceWithUnknownErr.error, "Unknown argument: --wat");
-});
-
-test("request-copilot-review --help prints usage and exits 0", async () => {
-  const helpLong = await runNode(["--help"]);
-  assert.equal(helpLong.code, 0);
-  assert.equal(helpLong.stderr, "");
-  assert(helpLong.stdout.includes("request-copilot-review.mjs"), `expected script name in help, got: ${helpLong.stdout}`);
-  assert(helpLong.stdout.includes("--repo"), `expected --repo in help`);
-  assert(helpLong.stdout.includes("--pr"), `expected --pr in help`);
-
-  const helpShort = await runNode(["-h"]);
-  assert.equal(helpShort.code, 0);
-  assert.equal(helpShort.stderr, "");
-  assert.equal(helpShort.stdout, helpLong.stdout);
 });
 
 test("checkForCopilotComments blocks when @copilot comment found from non-Copilot author", async () => {

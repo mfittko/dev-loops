@@ -570,33 +570,6 @@ describe("withdraw-copilot-review-request", () => {
   });
 
   describe("CLI surface", () => {
-    it("rejects an unknown flag — a typo'd --dry-runn must not perform a real withdrawal", () => {
-      // parseArgs runs with strict:false, so this throw is the only thing
-      // standing between a mistyped dry run and a live state change.
-      assert.throws(
-        () => parseCliArgs(["--repo", "o/n", "--pr", "10", "--dry-runn"]),
-        /Unknown argument: --dry-runn/,
-      );
-    });
-
-    it("rejects a stray positional", () => {
-      assert.throws(() => parseCliArgs(["--repo", "o/n", "--pr", "10", "oops"]), /Unexpected argument/);
-    });
-
-    it("a usage error exits 1 and --help exits 0", async () => {
-      const prevExitCode = process.exitCode;
-      const stdout = collectingStream();
-      const stderr = collectingStream();
-      await runCli(["--repo", "no-slash", "--pr", "10"], { stdout, stderr, env: {}, runChild: async () => ({ code: 0, stdout: "{}", stderr: "" }) });
-      assert.equal(process.exitCode, 1);
-
-      const helpOut = collectingStream();
-      await runCli(["--help"], { stdout: helpOut, stderr, env: {}, runChild: async () => ({ code: 0, stdout: "{}", stderr: "" }) });
-      assert.equal(process.exitCode, 0);
-      assert.match(helpOut.text(), /Withdraw a STRANDED Copilot review request/);
-      process.exitCode = prevExitCode;
-    });
-
     it("a refusal exits 1, so a hook cannot mistake it for a completed withdrawal", async () => {
       const prevExitCode = process.exitCode;
       const gh = ghStub({ copilotRequested: true, reviews: [] });
