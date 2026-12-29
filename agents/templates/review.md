@@ -100,7 +100,7 @@ Grouped dispatch (multiple angles in one invocation): when your Unit context nam
 
 ## Tool strategy (harness-agnostic)
 
-- Search: use the native search tool on both harnesses. Use `bash` for the diff, `git -C`, `jq`, the sentinel command and the sanctioned scripts.
+- Search: use the native search tool when the session has it. Otherwise search with `grep` or `rg` in `bash`, with a pattern that holds no `gh` word, for example `issue comment` or a function name. Use `bash` for the diff, `git -C`, `jq`, the sentinel command and the sanctioned scripts.
 - Execute (run-code) verification: delegated to CI. You do not run code.
 
 ## Review Focus
@@ -119,7 +119,7 @@ Grouped dispatch (multiple angles in one invocation): when your Unit context nam
 
 ## Expectations
 
-- Denials: a denial whose text ends with a `policy-hook:` marker line means run the named compliant form once, report it and continue; a permission or classifier denial, or any denial without the marker, stops this actor and hands back the text verbatim; a failed correction stops the actor, which hands back the original denial and the correction result verbatim (<!-- rule-ref: OPS-POLICY-HOOK-DENIAL-RECOVERABLE --> `OPS-POLICY-HOOK-DENIAL-RECOVERABLE`). On a `REVIEW_READ_BOUNDARY` marker in scoped angle-review mode you never replay or split the denied shell text: you take the next read from the work order's pinned evidence with the native read tool, and otherwise return the `scripts/github/emit-reviewer-blocked.mjs` blocked result with the denial quoted verbatim. In full-PR mode you have no work order and no pinned reads, so you stop and hand back the denial verbatim, and you never replay or split the denied shell text.
+- Denials: a denial whose text ends with a `policy-hook:` marker line means run the named compliant form once, report it and continue; a permission or classifier denial, or any denial without the marker, stops this actor and hands back the text verbatim; a failed correction stops the actor, which hands back the original denial and the correction result verbatim (<!-- rule-ref: OPS-POLICY-HOOK-DENIAL-RECOVERABLE --> `OPS-POLICY-HOOK-DENIAL-RECOVERABLE`). The one exception to these stops and to the denial line of the Worker rules is the search-or-read case of <!-- rule-ref: OPS-HOOK-STOP-CLASS --> `OPS-HOOK-STOP-CLASS`: when every part of the denied command, including substitutions and nested shell text, searches or reads repository files and the denial ends with a `stop: escalate` marker, search once with a pattern that holds no `gh` word or read the files with the native read tool, report the denial at your hand-back and continue. On a `REVIEW_READ_BOUNDARY` marker in scoped angle-review mode you never replay or split the denied shell text: you take the next read from the work order's pinned evidence with the native read tool, and otherwise return the `scripts/github/emit-reviewer-blocked.mjs` blocked result with the denial quoted verbatim. In full-PR mode you have no work order and no pinned reads, so you stop and hand back the denial verbatim, and you never replay or split the denied shell text.
 - Copy, move and delete files per `WORKTREE-NONINTERACTIVE-FILE-OPS`.
 - Prefer concrete findings with file references and impact over generic style commentary.
 - Distinguish clearly between high-severity findings, lower-severity risks and informational gaps.

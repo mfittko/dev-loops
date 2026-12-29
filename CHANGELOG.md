@@ -2,6 +2,23 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.4.0-pre.7
+
+### Fixed
+
+- The Codex setup starts with `codex --no-daemon` and names the launcher check and the writable Git folder (#4751)
+- The stall probe returns `no_evidence` instead of `stalled` without a turn signal or fresh heartbeat (#4751)
+- Worker role templates now say that a test name filter holds no `gh` word, so the Bash hook does not deny a local test run (#4752)
+- A small inline gate round with only a minor finding no longer posts `blocked` from the round cap on (#4754)
+
+## 1.4.0-pre.6
+
+### Fixed
+
+- Codex can start a gate round: the gate coordinator task name has no hyphen (#4744)
+- `pr create` and the freshness guard print the recovery when the Codex sandbox denies a fetch (#4744)
+- The freshness guard names a branch that origin does not have and prints a recovery (#4744)
+
 ## 1.4.0-pre.5
 
 ### Fixed
