@@ -10,12 +10,6 @@
 // Behavior is byte-identical to the canonical formatter and pinned by
 // test/docs/format-cli-error.test.mjs (parity against the core export), the
 // same drift-guard pattern direct-run.mjs uses.
-//
-// Renders the one shared { ok: false, error, hint?, recovery? } envelope every
-// JSON-emitting gate CLI's main() catch block prints to stderr. `usage` is a
-// PRESENCE check only: when the error carries a usage string (or a caller
-// passes one), a one-line `hint` points at --help rather than inlining the
-// multi-KB usage text into the JSON payload.
 
 /** The fields that a CLI error can add to `Error`. */
 interface CliError extends Error {
@@ -25,6 +19,11 @@ interface CliError extends Error {
   usage?: unknown;
 }
 
+// Renders the one shared { ok: false, error, hint?, recovery? } envelope every
+// JSON-emitting gate CLI's main() catch block prints to stderr. `usage` is a
+// PRESENCE check only: when the error carries a usage string (or a caller
+// passes one), a one-line `hint` points at --help rather than inlining the
+// multi-KB usage text into the JSON payload.
 export function formatCliError(error: unknown, { usage }: { usage?: string } = {}): string {
   const payload: { ok: boolean; error: string; code?: string; configError?: unknown; recovery?: unknown; hint?: string } = { ok: false, error: error instanceof Error ? error.message : String(error) };
   // cast: a caller passes any thrown value. Each `as CliError` below reads an optional field behind an instanceof Error check.

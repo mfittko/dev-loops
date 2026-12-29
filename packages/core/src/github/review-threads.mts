@@ -322,7 +322,7 @@ export function classifyReviewThreadsSignal(parsedResult: any, isCopilotLoginFn:
   for (const thread of threads) {
     const threadComments = commentsByThread.get(thread.id) ?? [];
     const hasCopilotComment = threadComments.some(
-      (c: any) =>typeof c?.author?.login === "string" && isCopilotLoginFn(c.author.login),
+      (c: any) => typeof c?.author?.login === "string" && isCopilotLoginFn(c.author.login),
     );
     if (!hasCopilotComment) continue;
     const signal = classifyThreadSignal({ comments: threadComments });

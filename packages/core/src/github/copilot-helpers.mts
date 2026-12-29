@@ -658,7 +658,7 @@ function newestGateCandidates<P extends IdentifiedGateFields, E extends object>(
     if (isGateMachineArtifactBody(comment?.body)) {
       continue;
     }
-    const parsed = parseBody(comment?.body)!; // cast: `extra` is set only when `parsed` is
+    const parsed = parseBody(comment?.body)!; // `!`: the later `!extra` check skips a null parse
     const extra = parsed ? extend(parsed) : null;
     if (!extra) {
       continue;

@@ -41,7 +41,7 @@ export interface BodyInput {
   allowStdin?: boolean;
 }
 
-const readFirst =(what: string) => `Read ${what} before a retry: the write may have landed.`;
+const readFirst = (what: string) => `Read ${what} before a retry: the write may have landed.`;
 
 // A body that is empty or only `null` is the signature of a failed read written
 // back (an unextracted `--jq` result). Refuse it unless the caller opts in.

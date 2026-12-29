@@ -120,7 +120,7 @@ const ROWS = {
   },
 };
 
-const column = (index: number) =>Object.fromEntries(Object.entries(ROWS).map(([category, rows]) =>
+const column = (index: number) => Object.fromEntries(Object.entries(ROWS).map(([category, rows]) =>
   [category, Object.fromEntries(Object.entries(rows).map(([subcommand, row]) => [subcommand, row[index]]))]));
 
 export const SUBCOMMAND_ROUTES = column(0);

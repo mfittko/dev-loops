@@ -11,7 +11,7 @@ import { isCopilotLogin } from "./copilot-helpers.mts";
 
 type Assignees = ReadonlyArray<{ login?: string | null } | null | undefined> | null | undefined;
 
-export const OWNERSHIP_STATE =Object.freeze({
+export const OWNERSHIP_STATE = Object.freeze({
   ASSIGNED_TO_ME: "assigned_to_me",
   ASSIGNED_TO_OTHER: "assigned_to_other",
   ASSIGNED_TO_COPILOT: "assigned_to_copilot",

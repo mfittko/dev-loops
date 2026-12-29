@@ -18,7 +18,7 @@ const APPROVE_LIGHT_TRACK_LINE_RE = /^[ \t>*-]*approve\s+light-track(?:\s|$)/imu
 const APPROVE_RELEASE_RE = /\bapprove\s+release\s+(?:gh-wire\s+)?v?\d/i;
 const WAIVER_LINE_RE = /^\s*adr-tripwire:allow(?:\s|$)/mu;
 
-const refusal = (label: string, tail: string) =>`OPERATOR-OWNED-LINE: refusing a comment with ${label}. ${tail} The human posts the line.`;
+const refusal = (label: string, tail: string) => `OPERATOR-OWNED-LINE: refusing a comment with ${label}. ${tail} The human posts the line.`;
 
 export const OPERATOR_OWNED_LINES = Object.freeze([
   Object.freeze({

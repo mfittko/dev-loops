@@ -48,7 +48,7 @@ function readJson(file: string): any {
   }
 }
 
-const serverNames = (servers: unknown) =>(servers && typeof servers === "object" && !Array.isArray(servers) ? Object.keys(servers) : []);
+const serverNames = (servers: unknown) => (servers && typeof servers === "object" && !Array.isArray(servers) ? Object.keys(servers) : []);
 
 /**
  * Names of the MCP servers that the launched session loads from its config files: user and local

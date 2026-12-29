@@ -97,7 +97,7 @@ export async function restore(runtime: unknown, env: NodeJS.ProcessEnv, request:
   assert.ok(runs?.length === 1, "no successful CI source");
   const source = trustedRun(request(`repos/${repo}/actions/runs/${runs[0].id}`), repo, workflow, branch);
   const artifacts = request(`repos/${repo}/actions/runs/${source.run}/artifacts?per_page=100`).artifacts;
-  const matches = artifacts.filter((a: Json) =>a.name === artifactName(source.run, source.attempt) && !a.expired);
+  const matches = artifacts.filter((a: Json) => a.name === artifactName(source.run, source.attempt) && !a.expired);
   assert.equal(matches.length, 1, "missing/ambiguous learned artifact");
   const artifact = matches[0];
   assert.ok(artifact.size_in_bytes <= LIMIT && artifact.workflow_run?.id === source.run && artifact.workflow_run?.head_sha === source.commit, "invalid artifact provenance");

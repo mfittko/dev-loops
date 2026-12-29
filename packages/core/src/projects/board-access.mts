@@ -270,7 +270,7 @@ export async function resolveProjectItem({ projectId, projectTitle, repo, itemRe
       if (connection && typeof connection.pageInfo?.hasNextPage !== "boolean") {
         throw Object.assign(new Error("Invalid projectItems payload: pageInfo.hasNextPage is missing"), { code: "GH_API_ERROR" });
       }
-      const match = (connection?.nodes ?? []).find((n: any) =>n && n.project?.id === projectId && !n.isArchived);
+      const match = (connection?.nodes ?? []).find((n: any) => n && n.project?.id === projectId && !n.isArchived);
       // Other boards can be unreadable. A populated value on this board still
       // wins, but a null in a partial response cannot authorize a write.
       if (match) return checkedItem(match, payload.errors, fieldName);

@@ -424,7 +424,7 @@ const GateConfig = z.strictObject({
   // never block a clean verdict by severity (their own answered/defer
   // dispositions decide their fate).
   blockCleanOnFindingSeverities: z
-    .array(z.enum(/** @type {[string, ...string[]]} */ (BLOCKING_SEVERITY_SPELLINGS)))
+    .array(z.enum(BLOCKING_SEVERITY_SPELLINGS))
     .min(1)
     .default(["high"])
     .describe("Defect finding severities that block a clean gate verdict only when the round is not fully judged; a fully judged round is decided by the judge's act dispositions instead (high/medium/low only — \"question\"/\"nit\" are non-defect categories and never block by severity). \"must-fix\" is the deprecated legacy spelling of \"high\", \"worth-fixing-now\" of \"medium\", and \"nice-to-have\"/\"defer\" of \"low\"; consumers normalize them."),
@@ -529,7 +529,7 @@ export const RESERVED_PACKED_FANOUT_GROUP_NAME_RE = /^packed:sha256:[0-9a-f]{64}
  * them degrade silently at dispatch time. Applied via `.superRefine` where
  * `FanoutConfig` is used (zod v4 rejects `.partial()` on a schema that already
  * carries a refinement), not on `FanoutConfig` itself.
- * @param {{ groups?: Array<{ name: string }> }} val
+ * @param val
  */
 function rejectInvalidFanoutGroupNames(val: any, ctx: z.RefinementCtx) {
   if (!Array.isArray(val.groups)) return;
@@ -1839,7 +1839,7 @@ function mergeGatesFamily(target: RawConfig, source: RawConfig): RawConfig {
   const result = { ...(target || {}) };
   for (const key of Object.keys(source || {})) {
     // cast: `includes` only compares
-    if (GATE_KEYS.includes(key as GateKey) &&isPlainObject(source[key]) && isPlainObject(result[key])) {
+    if (GATE_KEYS.includes(key as GateKey) && isPlainObject(source[key]) && isPlainObject(result[key])) {
       result[key] = mergeGateObject(result[key], source[key]);
     } else if (isPlainObject(source[key]) && isPlainObject(result[key])) {
       result[key] = { ...(result[key] || {}), ...(source[key] || {}) };
@@ -1924,7 +1924,7 @@ function parseConfigContent(raw: string, filePath: string): RawConfig {
       try {
         parsed = JSON.parse(raw);
       } catch (err: any) {
-        throw configError(`Invalid config file (tried YAML and JSON):${err.message}`, "INVALID_BARE_FILE", filePath);
+        throw configError(`Invalid config file (tried YAML and JSON): ${err.message}`, "INVALID_BARE_FILE", filePath);
       }
     }
   }
@@ -2370,9 +2370,8 @@ export function resolveHumanMergeOnly(config: ConfigInput) {
  * explicit "merge" instruction) cannot override the repo invariant. Fails
  * closed: a non-boolean `mergeAuthorized` is treated as not authorized.
  *
- * @param {boolean} mergeAuthorized per-run authorization signal
- * @param {DevLoopConfig} config merged dev-loop config
- * @returns {boolean}
+ * @param mergeAuthorized per-run authorization signal
+ * @param config merged dev-loop config
  */
 export function resolveEffectiveMergeAuthorized(mergeAuthorized: unknown, config: ConfigInput) {
   if (resolveHumanMergeOnly(config)) return false;
@@ -2388,9 +2387,8 @@ export function resolveEffectiveMergeAuthorized(mergeAuthorized: unknown, config
  * may be the very one that failed — so merge authorization is denied rather than
  * silently granted from a fallback config that lacks the invariant.
  *
- * @param {boolean} mergeAuthorized per-run authorization signal
- * @param {{ config?: DevLoopConfig, errors?: Array<unknown> }} loadResult result of `loadDevLoopConfig`
- * @returns {boolean}
+ * @param mergeAuthorized per-run authorization signal
+ * @param loadResult result of `loadDevLoopConfig`
  */
 export function resolveEffectiveMergeAuthorizedFromLoad(mergeAuthorized: unknown, loadResult: { config?: ConfigInput; errors?: unknown[] } | null | undefined) {
   const errors = loadResult?.errors ?? [];
@@ -2629,7 +2627,7 @@ export function resolveLightMode(config: ConfigInput) {
     // Repo-specific ADDITIONS to the risk-path floor (see touchesRiskPath) —
     // never the floor itself, which is hard-coded and always applied first.
     riskPaths: Array.isArray(cfg.riskPaths)
-      ? cfg.riskPaths.filter((p: unknown) =>typeof p === "string" && p.trim().length > 0)
+      ? cfg.riskPaths.filter((p: unknown) => typeof p === "string" && p.trim().length > 0)
       : [],
   };
 }

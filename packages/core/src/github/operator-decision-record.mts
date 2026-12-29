@@ -75,4 +75,4 @@ export function parseDecisionHeader(comment: string) {
   return m ? { kind: m[1], targetType: m[2], number: Number(m[3]), head: m[4] === "none" ? null : m[4], answerSha256: m[5] } : null;
 }
 
-export const isFullHead = (value: unknown) =>typeof value === "string" && HEAD_RE.test(value);
+export const isFullHead = (value: unknown) => typeof value === "string" && HEAD_RE.test(value);

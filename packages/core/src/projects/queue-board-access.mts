@@ -21,7 +21,7 @@ export * as boardWire from "../github/board-transport.mts";
 const STATUS_FIELD_NAME = "Status";
 
 /** Read the Status of a resolved item or a board listing node. */
-export const extractStatus = (node: any) =>readFieldValue(node, STATUS_FIELD_NAME);
+export const extractStatus = (node: any) => readFieldValue(node, STATUS_FIELD_NAME);
 
 /**
  * `resolveFieldOption` for the Status field. A column word can be a configured, default or old name;
@@ -50,7 +50,7 @@ export async function resolveBoardColumnNames({ statuses, columnNames, owner, se
     if (!status) return false;
     const { logical } = resolveColumnRef(status, [status], columnNames);
     // cast: a null logical name is in no list, so the second read does not run.
-    return keys.includes(logical as string) &&columnNames[logical as string] !== status;
+    return keys.includes(logical as string) && columnNames[logical as string] !== status;
   });
   if (!otherName) return columnNames;
   const client = await openBoard({ env });
@@ -62,7 +62,7 @@ export async function resolveBoardColumnNames({ statuses, columnNames, owner, se
 }
 
 /** `resolveProjectItem` with a verified Status. */
-export const resolveProjectItem = (options: Omit<Parameters<typeof resolveItemWithField>[0], "fieldName">) =>resolveItemWithField({ ...options, fieldName: STATUS_FIELD_NAME });
+export const resolveProjectItem = (options: Omit<Parameters<typeof resolveItemWithField>[0], "fieldName">) => resolveItemWithField({ ...options, fieldName: STATUS_FIELD_NAME });
 
 /**
  * Exit code for a queue script error: `INVALID_*` exits 1, `*_NOT_FOUND` exits

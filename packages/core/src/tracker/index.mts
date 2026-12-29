@@ -32,9 +32,8 @@ const BUILTIN_PROVIDERS = Object.freeze({
  * a consumer's own module-loading resolver in front of this — not
  * implemented in this pass (non-goal, #1408).
  *
- * @param {import("../config/config.mts").DevLoopConfig|null|undefined} config
- * @param {{ env?: NodeJS.ProcessEnv, ghCommand?: string, providers?: Record<string, Function> }} [deps]
- * @returns {import("./adapter.mts").TrackerAdapter}
+ * @param config
+ * @param [deps]
  */
 export function resolveTrackerAdapter(
   config: DevLoopConfig | null | undefined,

@@ -423,7 +423,7 @@ export function assertWorktreeAtHead(headSha: unknown, { repoRoot }: { repoRoot?
  */
 export function reviewedWorktreeRoot(headSha: unknown, { repoRoot }: { repoRoot?: string }): string | null {
   try {
-    const git = (...args: string[]) =>execFileSync("git", args, { cwd: repoRoot, encoding: "utf8", env: gitEnvNoDirOverrides(), stdio: ["ignore", "pipe", "ignore"] }).trim(); // spawn-timeout:allow local rev-parse, no network or prompt
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: repoRoot, encoding: "utf8", env: gitEnvNoDirOverrides(), stdio: ["ignore", "pipe", "ignore"] }).trim(); // spawn-timeout:allow local rev-parse, no network or prompt
     const declared = String(headSha).trim().toLowerCase();
     if (!/^[0-9a-f]{7,64}$/.test(declared) || !git("rev-parse", "HEAD").toLowerCase().startsWith(declared)) return null;
     return git("rev-parse", "--show-toplevel");
@@ -453,7 +453,7 @@ export async function isBaseOnlyMergeSince({ fromHead, head, mainRef, repoRoot, 
   if (ownBase.code !== 0 || !ownBase.stdout.trim()) return false;
   const names = async (a: string, b: string) => {
     const r = await runGit([...GIT_DIFF, "--no-renames", "--name-only", `${a}..${b}`], { repoRoot });
-    return r.code === 0 ? new Set(r.stdout.split("\n").map((l) =>decodeGitDiffPathToken(l)).filter(Boolean)) : null;
+    return r.code === 0 ? new Set(r.stdout.split("\n").map((l) => decodeGitDiffPathToken(l)).filter(Boolean)) : null;
   };
   const prOwnAtFromHead = await names(ownBase.stdout.trim(), fromHead);
   const prOwnAtHead = await names(mergedBase, head);

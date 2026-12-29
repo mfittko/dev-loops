@@ -153,7 +153,7 @@ export function decodeGitDiffPathToken(raw: unknown): string {
 }
 
 /** A `diff --git`/`---`/`+++` token without its one-letter prefix (`a/`, `b/`, mnemonic). */
-const headerTokenPath = (token: string) =>decodeGitDiffPathToken(token).replace(/^[abciow]\//, "");
+const headerTokenPath = (token: string) => decodeGitDiffPathToken(token).replace(/^[abciow]\//, "");
 
 /**
  * The old and new path of one diff file block, read from its header lines (before

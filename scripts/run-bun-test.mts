@@ -11,16 +11,16 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-// Pre-import core resolution guard (the only implementation). In a worktree without node_modules,
-// `@dev-loops/core` and `@dev-loops/gh-wire` resolve to the main checkout's
-// copy or fail with ERR_MODULE_NOT_FOUND before the guard could run, so this script must check using
-// only node builtins before its first `@dev-loops/core` import.
 type CoreResolution = { ok: boolean; code?: string; message?: string };
 
 // The Bun members this file uses; the strict check loads the Node types only.
 declare const Bun: { Glob: new (pattern: string) => { scan(options: { cwd: string; onlyFiles: boolean }): AsyncIterable<string> } };
 declare global { interface ArrayConstructor { fromAsync<T>(items: AsyncIterable<T>): Promise<T[]> } }
 
+// Pre-import core resolution guard (the only implementation). In a worktree without node_modules,
+// `@dev-loops/core` and `@dev-loops/gh-wire` resolve to the main checkout's
+// copy or fail with ERR_MODULE_NOT_FOUND before the guard could run, so this script must check using
+// only node builtins before its first `@dev-loops/core` import.
 export function checkCoreResolutionBeforeImport(root: string): CoreResolution {
   const real = (p: string): string | null => { try { return realpathSync(p); } catch { return null; } };
   const fix = "Run `bun install --frozen-lockfile` inside the worktree.";

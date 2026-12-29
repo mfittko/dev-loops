@@ -3,7 +3,7 @@
 // registry (operator-owned-lines.mts) both import it: no second marker regex.
 import { stripMarkdownCodeForScan } from "./copilot-helpers.mts";
 
-const markerBody = (form: string) =>`\\s*dev-loops:copilot-body-disposition\\s+review=(\\S+)\\s+head=([0-9a-fA-F]{40})\\s+${form}\\s*`;
+const markerBody = (form: string) => `\\s*dev-loops:copilot-body-disposition\\s+review=(\\S+)\\s+head=([0-9a-fA-F]{40})\\s+${form}\\s*`;
 const MARKER_RE = new RegExp(`<!--${markerBody("(?:fix=(?<fix>[0-9a-fA-F]{40})|(?<action>reject|defer)=(?<gate>draft_gate|pre_approval_gate)|(?<operator>operator))")}-->`);
 
 /** Global, case-insensitive pattern for an `operator`-form marker, also in its entity-encoded delimiter spelling. Built from the same grammar as the parser. */
@@ -13,7 +13,7 @@ export const operatorMarkerWrapPattern = () => new RegExp(`(?:<|&lt;)!--${marker
 // lines are dropped before matching, so a quoted or code-formatted marker is
 // never a record. The review-body marker also drops 4-space and tab indented
 // lines (`dropIndented`); the Copilot record keeps them, as before.
-export const bareMarkdown = (body: unknown, { dropIndented = false } = {}) =>stripMarkdownCodeForScan(body)
+export const bareMarkdown = (body: unknown, { dropIndented = false } = {}) => stripMarkdownCodeForScan(body)
   .split("\n")
   .filter((bodyLine) => !/^\s*>/.test(bodyLine) && !(dropIndented && /^(?: {4}|\t)/.test(bodyLine)))
   .join("\n");

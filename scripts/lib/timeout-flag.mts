@@ -38,7 +38,7 @@ export function capWait(requestedMs: number): { timeoutMs: number; remainingMs: 
 export const shellWord = (word: string): string => (/^[\w@%+=:,./-]+$/u.test(word) ? word : shellQuote(word));
 
 /** The reissue launcher: the sanctioned `dev-loops-run --repo-root <checkout> <repo-relative script>` form (WORKTREE-SCRIPT-LAUNCHER-CWD), so the re-issue keeps the original checkout from any cwd. */
-export const scriptCommand = (importMetaUrl: string): string =>`dev-loops-run --repo-root ${shellWord(resolveRepoRoot(process.cwd()))} ${shellWord(path.relative(fileURLToPath(new URL("../..", import.meta.url)), fileURLToPath(importMetaUrl)).replace(/\.mts$/u, ".mjs"))}`;
+export const scriptCommand = (importMetaUrl: string): string => `dev-loops-run --repo-root ${shellWord(resolveRepoRoot(process.cwd()))} ${shellWord(path.relative(fileURLToPath(new URL("../..", import.meta.url)), fileURLToPath(importMetaUrl)).replace(/\.mts$/u, ".mjs"))}`;
 
 /**
  * The fields a capped wait adds to its non-terminal result: `outcome: "pending"` and the exact
@@ -49,7 +49,7 @@ export const scriptCommand = (importMetaUrl: string): string =>`dev-loops-run --
  */
 export function pendingFields({ remainingMs, command, argv, carry = {} }: { remainingMs: number; command: string; argv: string[]; carry?: Record<string, string | number | boolean | null | undefined> }) {
   const skipWithValue = new Set(["--timeout", ...Object.keys(carry).filter((flag) => carry[flag] !== true)]);
-  const carriedWithValue = (token: string) =>Object.keys(carry).some((flag) => carry[flag] !== true && token.startsWith(`${flag}=`));
+  const carriedWithValue = (token: string) => Object.keys(carry).some((flag) => carry[flag] !== true && token.startsWith(`${flag}=`));
   const kept: string[] = [];
   for (let i = 0; i < argv.length; i += 1) {
     if (skipWithValue.has(argv[i])) i += 1;
