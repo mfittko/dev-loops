@@ -1,6 +1,7 @@
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import type { SpawnOptions } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -16,32 +17,87 @@ export const INSPECT_RUN_VIEWER_SURFACE_ID = 'inspect-run-viewer';
 export const INSPECT_RUN_VIEWER_MANAGED_RECORD_PATH = '.pi/ui-servers/inspect-run-viewer.json';
 const VIEWER_SCRIPT_PATH = fileURLToPath(new URL('../inspect-run-viewer.mts', import.meta.url));
 
-function sleep(ms) {
+interface LaunchArgs {
+  repo: string | null;
+  host: string;
+  port: number;
+}
+
+interface ManagedRecord {
+  schemaVersion: number;
+  surfaceId: string;
+  argsFingerprint: string;
+  launchArgs: LaunchArgs;
+  host: string;
+  port: number;
+  url: string;
+  pid: number;
+  startedAt: string;
+  cwd: string;
+}
+
+interface InvalidRecord {
+  invalidRecord: true;
+  parseError: string;
+}
+
+interface RecordSnapshot {
+  recordPath: string;
+  record: ManagedRecord | null;
+  state: string;
+  url: string | null;
+  detail: string;
+  listeners: number[];
+}
+
+interface LifecycleResult {
+  state: string;
+  url: string | null;
+  detail: string;
+  warning?: string | null;
+  recordPath?: string;
+  record?: ManagedRecord | null;
+  startedFresh?: boolean;
+  reusedExisting?: boolean;
+  resumedExisting?: boolean;
+}
+
+interface LifecycleRequest {
+  repoRoot?: string;
+  repo?: string | null;
+}
+
+type ListListeningPids = (port: number) => Promise<number[]>;
+type IsProcessAlive = (pid: number) => Promise<boolean>;
+type StopManagedProcess = (pid: number) => unknown;
+type Wait = (ms: number) => Promise<unknown>;
+
+function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function normalizeListenerDiscoveryError(error) {
+function normalizeListenerDiscoveryError(error: unknown) {
   if (!isMissingLsofError(error)) {
     return error;
   }
   return new Error('inspect-run viewer lifecycle requires lsof/POSIX support to inspect local listeners; install lsof or use the script fallback.');
 }
 
-function normalizeRequestedRepo(repo) {
+function normalizeRequestedRepo(repo: unknown) {
   if (repo === undefined || repo === null || `${repo}`.trim() === '') {
     return null;
   }
   return normalizeCliRepoOption(`${repo}`);
 }
 
-function requireRepoRoot(repoRoot) {
+function requireRepoRoot(repoRoot: unknown) {
   if (typeof repoRoot !== 'string' || repoRoot.trim() === '') {
     throw new Error('inspect-run viewer lifecycle requires a repoRoot.');
   }
   return repoRoot;
 }
 
-function buildLaunchArgs(repo) {
+function buildLaunchArgs(repo: string | null): LaunchArgs {
   return {
     repo,
     host: DEFAULT_HOST,
@@ -49,11 +105,11 @@ function buildLaunchArgs(repo) {
   };
 }
 
-function buildArgsFingerprint(launchArgs) {
+function buildArgsFingerprint(launchArgs: LaunchArgs) {
   return JSON.stringify({ repo: launchArgs.repo, host: launchArgs.host, port: launchArgs.port });
 }
 
-function buildRecordPayload({ repoRoot, launchArgs, pid, startedAt }) {
+function buildRecordPayload({ repoRoot, launchArgs, pid, startedAt }: { repoRoot: string; launchArgs: LaunchArgs; pid: number; startedAt: string }): ManagedRecord {
   return {
     schemaVersion: 1,
     surfaceId: INSPECT_RUN_VIEWER_SURFACE_ID,
@@ -68,7 +124,8 @@ function buildRecordPayload({ repoRoot, launchArgs, pid, startedAt }) {
   };
 }
 
-function isManagedRecordShape(record) {
+// The record is parsed JSON.
+function isManagedRecordShape(record: any) {
   return Boolean(record)
     && record.surfaceId === INSPECT_RUN_VIEWER_SURFACE_ID
     && record.schemaVersion === 1
@@ -81,13 +138,13 @@ function isManagedRecordShape(record) {
     && record.launchArgs.port === DEFAULT_PORT;
 }
 
-function baseUrlForRecord(record) {
+function baseUrlForRecord(record: ManagedRecord | null | undefined) {
   const host = record?.host ?? DEFAULT_HOST;
   const port = record?.port ?? DEFAULT_PORT;
   return formatInspectRunViewerUrl(host, port);
 }
 
-function buildOperatorUrl(record, requestedRepo) {
+function buildOperatorUrl(record: ManagedRecord | null, requestedRepo: string | null) {
   const baseUrl = baseUrlForRecord(record);
   const managedRepo = record?.launchArgs?.repo ?? null;
   if (requestedRepo === null || managedRepo !== null) {
@@ -98,7 +155,7 @@ function buildOperatorUrl(record, requestedRepo) {
   return url.toString().replace(/\/$/, '');
 }
 
-function canServeRequestedRepo(record, requestedRepo) {
+function canServeRequestedRepo(record: ManagedRecord | null, requestedRepo: string | null) {
   if (!record) {
     return false;
   }
@@ -109,11 +166,11 @@ function canServeRequestedRepo(record, requestedRepo) {
   return managedRepo === null || managedRepo === requestedRepo;
 }
 
-async function defaultIsProcessAlive(pid) {
+async function defaultIsProcessAlive(pid: number) {
   try {
     process.kill(pid, 0);
     return true;
-  } catch (error) {
+  } catch (error: any) {
     if (error?.code === 'ESRCH') {
       return false;
     }
@@ -124,7 +181,7 @@ async function defaultIsProcessAlive(pid) {
 // `/healthz` answers from memory. Probing `/` instead used to render the whole
 // dashboard (inbox search + snapshot fan-out) just to prove the port was live,
 // which is what made starting the viewer slow.
-async function defaultHealthcheck(baseUrl) {
+async function defaultHealthcheck(baseUrl: string) {
   try {
     const response = await fetch(new URL('/healthz', baseUrl), { method: 'GET' });
     return response.status === 200;
@@ -133,19 +190,19 @@ async function defaultHealthcheck(baseUrl) {
   }
 }
 
-export function buildManagedServerInvocation({ repo, host, port }) {
+export function buildManagedServerInvocation({ repo, host, port }: LaunchArgs) {
   const args = [VIEWER_SCRIPT_PATH, '--host', host, '--port', String(port)];
   if (repo !== null) {
     args.push('--repo', repo);
   }
-  const command = process.versions.bun ? globalThis.Bun?.which('node') : process.execPath;
+  const command = process.versions.bun ? (globalThis as { Bun?: { which(name: string): string | null } }).Bun?.which('node') : process.execPath;
   if (!command) throw new Error('inspect-run viewer lifecycle requires Node on PATH.');
   return { command, args };
 }
 
-async function defaultLaunchManagedServer({ repoRoot, repo, host, port }) {
+async function defaultLaunchManagedServer({ repoRoot, repo, host, port }: LaunchArgs & { repoRoot: string; url?: string }) {
   const { command, args } = buildManagedServerInvocation({ repo, host, port });
-  return await new Promise((resolve, reject) => {
+  return await new Promise<{ pid?: number }>((resolve, reject) => {
     const child = spawn(command, args, {
       cwd: repoRoot,
       detached: true,
@@ -160,14 +217,14 @@ async function defaultLaunchManagedServer({ repoRoot, repo, host, port }) {
   });
 }
 
-async function defaultStopManagedProcess(pid) {
+async function defaultStopManagedProcess(pid: number) {
   process.kill(pid, 'SIGTERM');
 }
 
-export function buildOpenBrowserInvocation(url, platform = process.platform) {
-  let command;
-  let args;
-  let options = { detached: true, stdio: 'ignore' };
+export function buildOpenBrowserInvocation(url: string, platform: NodeJS.Platform = process.platform) {
+  let command: string;
+  let args: string[];
+  let options: SpawnOptions = { detached: true, stdio: 'ignore' };
   switch (platform) {
     case 'darwin':
       command = 'open';
@@ -187,22 +244,22 @@ export function buildOpenBrowserInvocation(url, platform = process.platform) {
   return { command, args, options };
 }
 
-async function defaultOpenBrowser(url) {
+async function defaultOpenBrowser(url: string) {
   const { command, args, options } = buildOpenBrowserInvocation(url);
-  await new Promise((resolve, reject) => {
+  await new Promise<void>((resolve, reject) => {
     const child = spawn(command, args, options);
     child.once('error', reject);
     child.once('spawn', () => {
       child.unref();
-      resolve(undefined);
+      resolve();
     });
   });
 }
 
-async function readManagedRecord(recordPath) {
+async function readManagedRecord(recordPath: string): Promise<(ManagedRecord & { invalidRecord?: undefined }) | InvalidRecord | null> {
   try {
     return JSON.parse(await readFile(recordPath, 'utf8'));
-  } catch (error) {
+  } catch (error: any) {
     if (error?.code === 'ENOENT') {
       return null;
     }
@@ -216,26 +273,33 @@ async function readManagedRecord(recordPath) {
   }
 }
 
-async function writeManagedRecord(recordPath, payload) {
+async function writeManagedRecord(recordPath: string, payload: ManagedRecord) {
   await mkdir(path.dirname(recordPath), { recursive: true });
   await writeFile(recordPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
 }
 
-async function removeManagedRecord(recordPath) {
+async function removeManagedRecord(recordPath: string) {
   await rm(recordPath, { force: true, recursive: true });
 }
 
-async function stopManagedProcessSafely(pid, { stopManagedProcessImpl }) {
+async function stopManagedProcessSafely(pid: number, { stopManagedProcessImpl }: { stopManagedProcessImpl: StopManagedProcess }) {
   try {
     await stopManagedProcessImpl(pid);
-  } catch (error) {
+  } catch (error: any) {
     if (error?.code !== 'ESRCH') {
       throw error;
     }
   }
 }
 
-async function waitForManagedExit(record, { isProcessAliveImpl, listListeningPidsImpl: listListeningPids, waitImpl, nowMsImpl, timeoutMs = 3000, pollIntervalMs = 100 }) {
+async function waitForManagedExit(record: ManagedRecord, { isProcessAliveImpl, listListeningPidsImpl: listListeningPids, waitImpl, nowMsImpl, timeoutMs = 3000, pollIntervalMs = 100 }: {
+  isProcessAliveImpl: IsProcessAlive;
+  listListeningPidsImpl: ListListeningPids;
+  waitImpl: Wait;
+  nowMsImpl: () => number;
+  timeoutMs?: number;
+  pollIntervalMs?: number;
+}) {
   if (!record?.pid) {
     return true;
   }
@@ -258,7 +322,7 @@ async function waitForManagedExit(record, { isProcessAliveImpl, listListeningPid
   return !alive && !listeners.includes(record.pid);
 }
 
-function buildFailedStopResult({ record, recordPath, detail }) {
+function buildFailedStopResult({ record, recordPath, detail }: { record: ManagedRecord; recordPath: string; detail: string }): LifecycleResult {
   return {
     state: 'stale_record',
     url: baseUrlForRecord(record),
@@ -269,7 +333,7 @@ function buildFailedStopResult({ record, recordPath, detail }) {
   };
 }
 
-function summarizeRunning(record, requestedRepo) {
+function summarizeRunning(record: ManagedRecord | null, requestedRepo: string | null) {
   return {
     state: 'running',
     url: buildOperatorUrl(record, requestedRepo),
@@ -287,8 +351,18 @@ export function createInspectRunViewerLifecycleManager({
   nowImpl = () => new Date().toISOString(),
   nowMsImpl = () => Date.now(),
   waitImpl = sleep,
+}: {
+  listListeningPidsImpl?: ListListeningPids;
+  isProcessAliveImpl?: IsProcessAlive;
+  healthcheckUrlImpl?: (baseUrl: string) => Promise<boolean>;
+  launchManagedServerImpl?: (launch: LaunchArgs & { repoRoot: string; url: string }) => Promise<{ pid?: number }>;
+  stopManagedProcessImpl?: StopManagedProcess;
+  openBrowserImpl?: (url: string) => unknown;
+  nowImpl?: () => string;
+  nowMsImpl?: () => number;
+  waitImpl?: Wait;
 } = {}) {
-  async function listListeningPids(port) {
+  async function listListeningPids(port: number) {
     try {
       return await listListeningPidsImpl(port);
     } catch (error) {
@@ -296,7 +370,7 @@ export function createInspectRunViewerLifecycleManager({
     }
   }
 
-  async function inspectRecord({ repoRoot }) {
+  async function inspectRecord({ repoRoot }: LifecycleRequest): Promise<RecordSnapshot> {
     const recordPath = path.join(requireRepoRoot(repoRoot), INSPECT_RUN_VIEWER_MANAGED_RECORD_PATH);
     const record = await readManagedRecord(recordPath);
     if (record?.invalidRecord === true || (record !== null && !isManagedRecordShape(record))) {
@@ -359,7 +433,7 @@ export function createInspectRunViewerLifecycleManager({
     };
   }
 
-  async function stopAndWait(record) {
+  async function stopAndWait(record: ManagedRecord) {
     await stopManagedProcessSafely(record.pid, { stopManagedProcessImpl });
     return waitForManagedExit(record, {
       isProcessAliveImpl,
@@ -370,7 +444,7 @@ export function createInspectRunViewerLifecycleManager({
   }
 
   // Returns the failed-stop result, or null after it removed the record. Signals only a live recorded pid that owns the port.
-  async function clearStaleRecord(snapshot) {
+  async function clearStaleRecord(snapshot: RecordSnapshot) {
     if (snapshot.record?.pid
       && snapshot.listeners.includes(snapshot.record.pid)
       && await isProcessAliveImpl(snapshot.record.pid)) {
@@ -387,7 +461,7 @@ export function createInspectRunViewerLifecycleManager({
     return null;
   }
 
-  async function startFresh({ repoRoot, requestedRepo }) {
+  async function startFresh({ repoRoot, requestedRepo }: { repoRoot: string; requestedRepo: string | null }): Promise<LifecycleResult> {
     const launchArgs = buildLaunchArgs(requestedRepo);
     const recordPath = path.join(repoRoot, INSPECT_RUN_VIEWER_MANAGED_RECORD_PATH);
     const baseUrl = formatInspectRunViewerUrl(launchArgs.host, launchArgs.port);
@@ -410,7 +484,7 @@ export function createInspectRunViewerLifecycleManager({
       port: launchArgs.port,
       url: baseUrl,
     });
-    if (!Number.isInteger(pid) || pid <= 0) {
+    if (pid === undefined || !Number.isInteger(pid) || pid <= 0) {
       throw new Error('inspect-run viewer launch must return a positive integer pid');
     }
     const record = buildRecordPayload({ repoRoot, launchArgs, pid, startedAt: nowImpl() });
@@ -456,7 +530,7 @@ export function createInspectRunViewerLifecycleManager({
     }
   }
 
-  async function maybeOpenBrowser(result) {
+  async function maybeOpenBrowser(result: LifecycleResult): Promise<LifecycleResult> {
     if (result.state !== 'running' || typeof result.url !== 'string' || result.url.length === 0) {
       return result;
     }
@@ -472,7 +546,7 @@ export function createInspectRunViewerLifecycleManager({
   }
 
   return {
-    async open({ repoRoot, repo } = {}) {
+    async open({ repoRoot, repo }: LifecycleRequest = {}): Promise<LifecycleResult> {
       const requestedRepo = normalizeRequestedRepo(repo);
       const snapshot = await inspectRecord({ repoRoot });
       if (snapshot.state === 'running' && canServeRequestedRepo(snapshot.record, requestedRepo)) {
@@ -509,10 +583,11 @@ export function createInspectRunViewerLifecycleManager({
         }
       }
 
-      return maybeOpenBrowser(await startFresh({ repoRoot, requestedRepo }));
+      // inspectRecord above refused a missing repoRoot.
+      return maybeOpenBrowser(await startFresh({ repoRoot: repoRoot!, requestedRepo }));
     },
 
-    async resume({ repoRoot, repo } = {}) {
+    async resume({ repoRoot, repo }: LifecycleRequest = {}): Promise<LifecycleResult> {
       const requestedRepo = normalizeRequestedRepo(repo);
       const snapshot = await inspectRecord({ repoRoot });
       if (snapshot.state === 'running' && canServeRequestedRepo(snapshot.record, requestedRepo)) {
@@ -539,7 +614,7 @@ export function createInspectRunViewerLifecycleManager({
       };
     },
 
-    async status({ repoRoot, repo } = {}) {
+    async status({ repoRoot, repo }: LifecycleRequest = {}): Promise<LifecycleResult> {
       const requestedRepo = normalizeRequestedRepo(repo);
       const snapshot = await inspectRecord({ repoRoot });
       if (snapshot.state === 'running') {
@@ -570,7 +645,7 @@ export function createInspectRunViewerLifecycleManager({
       };
     },
 
-    async stop({ repoRoot, repo } = {}) {
+    async stop({ repoRoot, repo }: LifecycleRequest = {}): Promise<LifecycleResult> {
       const requestedRepo = normalizeRequestedRepo(repo);
       const snapshot = await inspectRecord({ repoRoot });
       if (snapshot.state === 'running' && snapshot.record && canServeRequestedRepo(snapshot.record, requestedRepo)) {
@@ -643,7 +718,7 @@ export function createInspectRunViewerLifecycleManager({
       };
     },
 
-    async restart({ repoRoot, repo } = {}) {
+    async restart({ repoRoot, repo }: LifecycleRequest = {}): Promise<LifecycleResult> {
       const requestedRepo = normalizeRequestedRepo(repo);
       const snapshot = await inspectRecord({ repoRoot });
       const restartRepo = snapshot.record?.launchArgs?.repo ?? requestedRepo;
@@ -675,7 +750,7 @@ export function createInspectRunViewerLifecycleManager({
         }
       }
 
-      const restarted = await startFresh({ repoRoot, requestedRepo: restartRepo });
+      const restarted = await startFresh({ repoRoot: repoRoot!, requestedRepo: restartRepo });
       return restarted.state === 'running'
         ? {
             ...restarted,

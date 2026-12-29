@@ -5,18 +5,28 @@ const BOUNDARY_EPSILON = 0.000001;
 // Leave fallback-font headroom beyond one em for ASCII; non-ASCII reserves two columns.
 const STATE_TEXT_COLUMNS = 16;
 const CUE_TEXT_COLUMNS = 8;
-const compareIds = (a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+const compareIds = (a: { id: string }, b: { id: string }) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 
-function fail(code, message, cause) {
-  const error = new Error(message, cause ? { cause } : undefined);
-  error.code = code;
-  throw error;
+export interface TopologyNode { id: string; stateId: string; label: string }
+export interface TopologyCue { id: string; kind: string; label: string }
+export interface TopologyEdge { id: string; from: string; to: string; kind?: string }
+export interface Topology {
+  nodes: TopologyNode[];
+  edges: TopologyEdge[];
+  cues: TopologyCue[];
+  cueLinks: TopologyEdge[];
+}
+interface Point { x: number; y: number }
+interface Box extends Point { width: number; height: number }
+
+function fail(code: string, message: string, cause?: unknown): never {
+  throw Object.assign(new Error(message, cause ? { cause } : undefined), { code });
 }
 
 // Keep separators as well as Unicode code points: wrapping must not discard text.
-function wrapText(text, budget) {
+function wrapText(text: string, budget: number) {
   const characters = Array.from(text);
-  const lines = [];
+  const lines: string[] = [];
   let start = 0;
   while (start < characters.length) {
     let end = start;
@@ -41,19 +51,19 @@ function wrapText(text, budget) {
   return lines.length ? lines : [""];
 }
 
-function validateTopology(topology) {
-  if (!topology || !["nodes", "edges", "cues", "cueLinks"].every((key) => Array.isArray(topology[key]))) {
+function validateTopology(topology: Topology) {
+  if (!topology || !(["nodes", "edges", "cues", "cueLinks"] as const).every((key) => Array.isArray(topology[key]))) {
     fail("invalid_graph", "Inspection layout requires nodes, edges, cues and cueLinks arrays.");
   }
-  const identities = new Set();
-  function identity(item) {
+  const identities = new Set<string>();
+  function identity(item: { id: string }) {
     if (!item || typeof item.id !== "string" || !item.id.trim() || identities.has(item.id)) {
       fail("invalid_graph", "Inspection graph identities must be nonempty and unique.");
     }
     identities.add(item.id);
   }
-  const states = new Set();
-  const cues = new Map();
+  const states = new Set<string>();
+  const cues = new Map<string, string>();
   for (const node of topology.nodes) {
     identity(node);
     if (typeof node.stateId !== "string" || !node.stateId.trim() || typeof node.label !== "string") {
@@ -68,8 +78,8 @@ function validateTopology(topology) {
     }
     cues.set(cue.id, cue.kind);
   }
-  const pairs = new Map();
-  function edgeIdentity(edge) {
+  const pairs = new Map<string, Set<string>>();
+  function edgeIdentity(edge: TopologyEdge) {
     identity(edge);
     if (typeof edge.from !== "string" || typeof edge.to !== "string") {
       fail("invalid_graph", `Invalid endpoints for ${edge.id}.`);
@@ -96,7 +106,7 @@ function validateTopology(topology) {
   }
 }
 
-function onBoundary(point, node) {
+function onBoundary(point: Point, node: Box) {
   return point.x >= node.x - BOUNDARY_EPSILON && point.x <= node.x + node.width + BOUNDARY_EPSILON &&
     point.y >= node.y - BOUNDARY_EPSILON && point.y <= node.y + node.height + BOUNDARY_EPSILON && (
       Math.abs(point.x - node.x) <= BOUNDARY_EPSILON ||
@@ -107,7 +117,7 @@ function onBoundary(point, node) {
 }
 
 /** Server-only layout of authoritative topology; snapshot flags never affect geometry. */
-export function layoutInspectionLayer(topology) {
+export function layoutInspectionLayer(topology: Topology) {
   validateTopology(topology);
   try {
     const vertices = [
@@ -119,7 +129,7 @@ export function layoutInspectionLayer(topology) {
       }),
       ...topology.cues.map((cue) => {
         const labelLines = wrapText(cue.label, CUE_TEXT_COLUMNS);
-        return { id: cue.id, width: 160, height: 32 + 20 * labelLines.length, labelLines, stateIdLines: [] };
+        return { id: cue.id, width: 160, height: 32 + 20 * labelLines.length, labelLines, stateIdLines: [] as string[] };
       }),
     ].sort(compareIds);
     const links = [...topology.edges, ...topology.cueLinks].sort(compareIds);
@@ -139,7 +149,7 @@ export function layoutInspectionLayer(topology) {
     let minY = Infinity;
     let maxX = -Infinity;
     let maxY = -Infinity;
-    function includePoint(point) {
+    function includePoint(point: Point) {
       if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) {
         fail("layout_failed", "Layout returned nonfinite geometry.");
       }
@@ -165,12 +175,12 @@ export function layoutInspectionLayer(topology) {
       if (!route || !Array.isArray(route.points) || route.points.length < 2) {
         fail("layout_failed", `Layout omitted route ${link.id}.`);
       }
-      const points = route.points.map((point) => {
+      const points = route.points.map((point: Point) => {
         includePoint(point);
         return { x: point.x, y: point.y };
       });
-      if (!points.some((point) => point.x !== points[0].x || point.y !== points[0].y) ||
-        !onBoundary(points[0], byId.get(link.from)) || !onBoundary(points.at(-1), byId.get(link.to))) {
+      if (!points.some((point: Point) => point.x !== points[0].x || point.y !== points[0].y) ||
+        !onBoundary(points[0], byId.get(link.from)!) || !onBoundary(points.at(-1)!, byId.get(link.to)!)) {
         fail("layout_failed", `Layout returned invalid directed attachments for ${link.id}.`);
       }
       return { id: link.id, points };
@@ -184,7 +194,7 @@ export function layoutInspectionLayer(topology) {
       fail("layout_failed", "Layout returned invalid graph bounds.");
     }
     return { status: "available", bounds, nodes, edges };
-  } catch (error) {
+  } catch (error: any) {
     if (error.code === "layout_failed") throw error;
     fail("layout_failed", "Inspection graph layout failed.", error);
   }

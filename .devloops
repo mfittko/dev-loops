@@ -319,8 +319,8 @@ validation:
     - { match: ["docs/articles/assets/simulator-shared.mjs"], surface: ui, commands: ["bun run test:playwright:simulator-article", "bun run test:playwright:simulator-overview-article"] }
     - { match: ["scripts/loop/inspect-run-viewer.m*s", "scripts/loop/inspect-run-viewer/**", "test/playwright/inspect-run-viewer.spec.mjs"], surface: ui, commands: ["bun run test:playwright:viewer"] }
     - { match: ["docs/presentations/*.html", "docs/articles/*.html", "test/playwright/*.spec.mjs"], surface: unregistered-ui, commands: [] }
-    - { match: "scripts/lib/pi-agent-render.m*s", surface: extension, commands: ["bun run test:extension", "bun run test:scripts"] }
-    - { match: ["scripts/**", "cli/**", "lib/**"], surface: scripts, commands: ["bun run test:scripts"] }
+    - { match: "scripts/lib/pi-agent-render.m*s", surface: extension, commands: ["bun run test:extension", "bun scripts/run-bun-test.mts --referencing {path}"], gateSuites: [test:scripts] }
+    - { match: ["scripts/**", "cli/**", "lib/**"], surface: scripts, commands: ["bun scripts/run-bun-test.mts --referencing {path}"], gateSuites: [test:scripts] }
     - { match: ["docs/**", "AGENTS.md", "README.md"], surface: docs, commands: ["bun run test:docs", "bun run test:doc-guard"] }
     - { match: ".github/workflows/**", surface: workflow, commands: ["bun run test:workflows"] }
     - { match: "extension/**", surface: extension, commands: ["bun run test:extension"] }

@@ -10,7 +10,7 @@ import {
 } from "./inspect-run-viewer/listener.mts";
 import { createInspectRunViewerServer, restartExistingPortListener } from "./inspect-run-viewer/server.mts";
 import { renderInspectRunViewerHtml } from "./inspect-run-viewer/rendering.mts";
-function normalizeRestartCapabilityError(error) {
+function normalizeRestartCapabilityError(error: unknown) {
   if (!isMissingLsofError(error)) {
     return error;
   }
@@ -35,7 +35,7 @@ export const DEFAULT_SERVER_LIFETIME_MS = 8 * 60 * 60 * 1000;
 // always torn down instead of leaking across sessions. Returns an idempotent
 // teardown() that closes the server and detaches every handler it installed.
 export function installServerTeardown(
-  server,
+  server: { close(): unknown },
   {
     signals = ["SIGINT", "SIGTERM"],
     lifetimeMs = DEFAULT_SERVER_LIFETIME_MS,
@@ -43,10 +43,20 @@ export function installServerTeardown(
     processImpl = process,
     setTimeoutImpl = setTimeout,
     clearTimeoutImpl = clearTimeout,
+  }: {
+    signals?: string[];
+    lifetimeMs?: number;
+    onTeardown?: (reason: string) => void;
+    processImpl?: {
+      on(signal: string, listener: (signal: string) => void): unknown;
+      removeListener(signal: string, listener: (signal: string) => void): unknown;
+    };
+    setTimeoutImpl?: (callback: () => void, ms: number) => any;
+    clearTimeoutImpl?: (timer: any) => void;
   } = {},
 ) {
   let closed = false;
-  let lifetimeTimer = null;
+  let lifetimeTimer: any = null;
 
   const teardown = (reason = "teardown") => {
     if (closed) {
@@ -67,7 +77,7 @@ export function installServerTeardown(
     }
   };
 
-  function signalHandler(signal) {
+  function signalHandler(signal: string) {
     teardown(signal);
   }
 
@@ -105,7 +115,7 @@ export async function runCli(
     }
   }
   const server = createInspectRunViewerServer(options);
-  await new Promise((resolve, reject) => {
+  await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(options.port, options.host, resolve);
   });

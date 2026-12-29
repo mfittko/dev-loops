@@ -10,8 +10,9 @@ import {
   renderStateVisualizationSection,
 } from "./graph.mts";
 import { renderInboxShellScript, renderInboxSidebar } from "./inbox.mts";
+import type { InboxItem } from "./inbox.mts";
+import { deriveInboxSignal } from "./run-state.mts";
 import {
-  deriveInboxSignalFromSnapshot,
   renderCopilotLayerSection,
   renderCurrentStateBanner,
   renderOuterLoopSummarySection,
@@ -26,23 +27,26 @@ import {
   renderTargetKey,
 } from "./shared.mts";
 import { renderHandoffEnvelopeSection } from "./handoff-envelope-renderer.mts";
+import type { HandoffEnvelope } from "./handoff-envelope-renderer.mts";
+
+import type { ViewerSnapshot, ViewerTarget } from "./shared.mts";
 
 export {
-  deriveInboxSignalFromSnapshot,
+  deriveInboxSignal,
   normalizeInboxSignal,
   renderTargetKey,
 };
 
 // The handoff envelope needs a resolver spawn, so the panel loads on first open
 // instead of on every page render.
-function renderHandoffFragmentHref(target) {
+function renderHandoffFragmentHref(target: ViewerTarget) {
   const params = new URLSearchParams({ repo: target.repo, pr: String(target.pr) });
   return `/handoff-envelope.html?${params.toString()}`;
 }
 
 // Round metrics are pulled right after first paint: the page is interactive
 // while the 6-call fan-out that produces them is still running.
-function renderRoundMetricsLazyScript(target) {
+function renderRoundMetricsLazyScript(target: ViewerTarget | null) {
   if (target === null) {
     return "";
   }
@@ -96,21 +100,34 @@ export function renderInspectRunViewerHtml({
   target = null,
   snapshot = null,
   handoffEnvelope = null,
-  // False when the caller already resolved the envelope inline (an injected
-  // loader): a null envelope then means "no envelope", not "not fetched yet",
-  // so the lazy fragment must not re-ask for it.
-  handoffDeferred = true,
   error = null,
   // Rendered in the sidebar, next to the empty list it would otherwise look like.
   inboxError = null,
   inboxItems = [],
   selectedTitle = null,
+  selectedSignal = null,
   scopeOptions = [],
   inboxUpdatedWithinDays = DEFAULT_INBOX_UPDATED_WITHIN_DAYS,
   inboxState = DEFAULT_INBOX_PR_STATE,
   inboxMode = DEFAULT_INBOX_MODE,
   inboxPage = DEFAULT_INBOX_PAGE,
   inboxTotalPages = 1,
+}: {
+  repo?: string | null;
+  target?: ViewerTarget | null;
+  snapshot?: ViewerSnapshot | null;
+  handoffEnvelope?: HandoffEnvelope | null;
+  error?: { message?: string } | null;
+  inboxError?: string | null;
+  inboxItems?: InboxItem[];
+  selectedTitle?: string | null;
+  selectedSignal?: string | null;
+  scopeOptions?: string[];
+  inboxUpdatedWithinDays?: number | null;
+  inboxState?: string;
+  inboxMode?: string;
+  inboxPage?: number;
+  inboxTotalPages?: number;
 }) {
   const normalizedSnapshot = snapshot ?? null;
   const graph = target ? buildInspectionGraph(normalizedSnapshot) : null;
@@ -429,7 +446,7 @@ export function renderInspectRunViewerHtml({
                 <p>The dashboard can span all assigned repos or be narrowed to one repo. Sidebar defaults to open PRs from last ${DEFAULT_INBOX_UPDATED_WITHIN_DAYS} days and paginates through result set.</p>
               </div>
             </section>`
-          : `${renderCurrentStateBanner(normalizedSnapshot, target, stateLabel, effectiveSelectedTitle)}
+          : `${renderCurrentStateBanner(normalizedSnapshot, target, stateLabel, effectiveSelectedTitle, selectedSignal ?? selectedInboxItem?.signal ?? null)}
             <div class="viewer-tab-shell" role="tablist" aria-label="Inspect run viewer tabs">
               <div class="viewer-tabs">
                 <button id="tab-btn-overview" class="viewer-tab active" role="tab" aria-selected="true" aria-controls="tab-overview" data-tab="overview" onclick="switchTab('overview')">Overview</button>
@@ -465,7 +482,7 @@ export function renderInspectRunViewerHtml({
               </section>
             </div>
             <div class="tab-content" id="tab-handoff" role="tabpanel" aria-labelledby="tab-btn-handoff">
-              ${handoffDeferred && handoffEnvelope === null && target !== null
+              ${handoffEnvelope === null && target !== null
                 ? `<div data-handoff-lazy data-handoff-src="${escapeHtml(renderHandoffFragmentHref(target))}">
                 <section class="viewer-card"><h3>Agent handoff</h3><p data-handoff-status>Loading the handoff envelope…</p></section>
               </div>`

@@ -23,7 +23,7 @@ import {
   SOURCE_MODE,
   TRUST,
 } from "@dev-loops/core/loop/run-inspection";
-import { inspectRun } from "./inspect-run.mts";
+import { inspectRun } from "./_inspect-run.mts";
 import {
   defaultStateFilePath,
   defaultStateFilePathForTarget,
