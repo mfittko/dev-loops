@@ -192,7 +192,7 @@ export async function loadTreeOnline({ issue, repo, cwd = process.cwd(), env = p
       continue;
     }
 
-    const { issue: issuePayload } = await viewIssue({ repo: `${owner}/${name}`, issue: current.number, fields: "number,title,body,state" }, { env, client });
+    const { issue: issuePayload } = await viewIssue({ repo: `${owner}/${name}`, issue: current.number, fields: "number,title,body,state" }, { env, client }) as { issue: Record<string, any> };
 
     const number = issuePayload?.number;
     if (!Number.isInteger(number) || number <= 0) {

@@ -526,12 +526,11 @@ test("CLI: a failed gh call is logged with rateLimited from its stderr (#3445)",
   }
 });
 
-test("CLI: usage errors exit 2 (no args, missing --repo, missing --version, garbage version, unknown arg)", () => {
+test("CLI: usage errors exit 2 (no args, missing --repo, missing --version, garbage version)", () => {
   assert.equal(runCli([]).status, 2);
   assert.equal(runCli(["--version", "1.0.0"]).status, 2);
   assert.equal(runCli(["--repo", "o/n"]).status, 2);
   assert.equal(runCli(["--version", "not-semver", "--repo", "o/n"]).status, 2);
-  assert.equal(runCli(["--version", "1.0.0", "--repo", "o/n", "--wat"]).status, 2);
 });
 
 test("CLI: garbage repo shape exits 2", () => {

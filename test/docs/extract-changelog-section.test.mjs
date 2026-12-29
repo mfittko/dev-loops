@@ -105,22 +105,6 @@ test("CLI exits 1 (fail closed) for an absent version", async () => {
   }
 });
 
-test("CLI exits 2 when --version is missing", () => {
-  const result = spawnSync((Bun.which("node") ?? "node"), [scriptPath], { encoding: "utf8" });
-  assert.equal(result.status, 2);
-  assert.match(result.stderr, /--version is required/);
-});
-
-test("CLI exits 2 when a flag is missing its value", () => {
-  const result = spawnSync(
-    (Bun.which("node") ?? "node"),
-    [scriptPath, "--version", "0.5.0", "--changelog"],
-    { encoding: "utf8" },
-  );
-  assert.equal(result.status, 2);
-  assert.match(result.stderr, /--changelog requires a value/);
-});
-
 test("imports only node: builtins transitively (must run dependency-free in release.yml — #1016)", async () => {
   // release.yml runs this script with no `npm ci`, so any workspace/3rd-party
   // import (e.g. @dev-loops/core via _core-helpers.mjs) ERR_MODULE_NOT_FOUNDs

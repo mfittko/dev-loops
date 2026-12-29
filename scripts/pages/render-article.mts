@@ -46,32 +46,37 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
-import { isDirectCliRun } from "../_core-helpers.mts";
+import { parseCommandArgs } from "../_cli-primitives.mts";
+import { isDirectCliRun } from "../lib/direct-run.mts";
+import { COMMAND_OPTIONS, runCommandCli, type CommandIo, type CommandShell, type OutputOptions, type Sink } from "../lib/jq-output.mts";
+import { collectReport, type Report } from "../lib/report-shell.mts";
+import { RENDERED_ARTICLES } from "./pages.mts";
 
-const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
-const ARTICLES_DIR = path.join(REPO_ROOT, "docs", "articles");
-const SHELL_PATH = path.join(REPO_ROOT, "scripts", "pages", "article-shell.html");
+export { RENDERED_ARTICLES };
 
-// Rendered articles: markdown source → derived HTML twin.
-export const RENDERED_ARTICLES = [
-  { md: "introducing-dev-loops.md", html: "introducing-dev-loops.html" },
-  { md: "dev-loops-deep-dive.md", html: "dev-loops-deep-dive.html" },
-  { md: "how-dev-loops-decided-itself.md", html: "how-dev-loops-decided-itself.html" },
-];
+const USAGE = `Usage: node scripts/pages/render-article.mjs [--check]
+Without --check the HTML twins are written. With --check the exit code is 1 when a twin is stale.
+`;
+
+type Block =
+  | { type: "h1" | "h2" | "blockquote" | "p" | "code"; text: string }
+  | { type: "diagram"; caption: string; inner: string }
+  | { type: "part"; num: string; title: string }
+  | { type: "metrics" | "list"; items: string[] };
 
 // Quote-escaping matters even under the strict CSP: rendered text is also
 // interpolated into href="" attributes, where a bare quote breaks out.
-const escapeHtml = (s) =>
+const escapeHtml = (s: string) =>
   s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 
-const slugify = (s) =>
+const slugify = (s: string) =>
   s.toLowerCase().replace(/[^a-z0-9\s-]/g, "").trim().replace(/\s+/g, "-");
 
 /** Inline markdown → HTML: escape first, then `code`, **bold**, *em*, [links]. */
-function renderInline(text) {
+function renderInline(text: string) {
   let out = escapeHtml(text);
   // Code spans are lifted out first so bold, emphasis and links never touch their content.
-  const codeSpans = [];
+  const codeSpans: string[] = [];
   out = out.replace(/`([^`]+)`/g, (_, code) => `\u0000${codeSpans.push(`<code>${code}</code>`) - 1}\u0000`);
   out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
   out = out.replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>");
@@ -83,7 +88,7 @@ function renderInline(text) {
 }
 
 /** Wrap `#`-to-end-of-line comments of an escaped code block in .cm spans. */
-const markCodeComments = (escaped) =>
+const markCodeComments = (escaped: string) =>
   escaped
     .split("\n")
     .map((line) => line.replace(/(^|\s)(#.*)$/, '$1<span class="cm">$2</span>'))
@@ -100,7 +105,7 @@ const PART_HEADING_RE = /^Part (\d+) [—-] (.+)$/;
  * other line inside the region carrying `<!--` or `-->` throws, so a nested
  * HTML comment fails the build instead of silently truncating the region.
  */
-function parseDiagramRegion(lines, startIndex) {
+function parseDiagramRegion(lines: string[], startIndex: number) {
   let j = startIndex;
   while (j < lines.length && lines[j].trim() === "") j++;
   if (j >= lines.length || !DIAGRAM_CAPTION_RE.test(lines[j].trim())) {
@@ -113,7 +118,7 @@ function parseDiagramRegion(lines, startIndex) {
     throw new Error(`diagram caption must be followed by a "<!-- figure" region at line ${j + 1}`);
   }
   j++;
-  const inner = [];
+  const inner: string[] = [];
   let closed = false;
   for (; j < lines.length; j++) {
     if (lines[j].trim() === "-->") { closed = true; j++; break; }
@@ -131,9 +136,9 @@ function parseDiagramRegion(lines, startIndex) {
 }
 
 /** Parse the markdown body into a flat block list. Throws on unknown syntax. */
-function parseBlocks(body) {
+function parseBlocks(body: string) {
   const lines = body.split("\n");
-  const blocks = [];
+  const blocks: Block[] = [];
   let metricsPending = false;
   let seenH1 = false;
   for (let i = 0; i < lines.length; i++) {
@@ -173,7 +178,7 @@ function parseBlocks(body) {
         if (!part) {
           throw new Error(`non-first h1 must be a "Part N — Title" divider at line ${i + 1}: ${JSON.stringify(text)}`);
         }
-        blocks.push({ type: "part", num: part[1], title: part[2] });
+        blocks.push({ type: "part", num: part[1]!, title: part[2]! });
       }
     } else if (line.startsWith("> ")) {
       const quote = [];
@@ -201,18 +206,18 @@ function parseBlocks(body) {
 }
 
 /** Diagram figcaption: bold-split the caption's first sentence from the rest. */
-function renderDiagramCaption(caption) {
+function renderDiagramCaption(caption: string) {
   const dot = caption.indexOf(". ");
   const head = dot === -1 ? caption : caption.slice(0, dot + 1);
   const rest = dot === -1 ? "" : caption.slice(dot + 2);
   return rest ? `<b>${renderInline(head)}</b> ${renderInline(rest)}` : `<b>${renderInline(head)}</b>`;
 }
 
-function renderMetrics(items) {
+function renderMetrics(items: string[]) {
   const cards = items.map((item) => {
     const m = item.match(/^\*\*([^*]+)\*\*\s+(.*)$/);
     if (!m) throw new Error(`metrics item must be "**<num>** <label>": ${JSON.stringify(item)}`);
-    return `    <div class="metric" role="listitem"><div class="num">${renderInline(m[1])}</div><div class="lab">${renderInline(m[2])}</div></div>`;
+    return `    <div class="metric" role="listitem"><div class="num">${renderInline(m[1]!)}</div><div class="lab">${renderInline(m[2]!)}</div></div>`;
   });
   return `  <div class="metrics" role="list">\n${cards.join("\n")}\n  </div>`;
 }
@@ -224,11 +229,11 @@ function renderMetrics(items) {
  * @param {string} sourceBasename - the markdown file's basename, for the GENERATED marker
  * @returns {string}
  */
-export function renderArticleHtml(mdSource, shell, sourceBasename) {
+export function renderArticleHtml(mdSource: string, shell: string, sourceBasename: string) {
   if (!sourceBasename) throw new Error("renderArticleHtml requires the markdown sourceBasename");
   const fm = mdSource.match(/^---\n([\s\S]*?)\n---\n/);
   if (!fm) throw new Error("article markdown must start with YAML frontmatter");
-  const meta = parseYaml(fm[1]);
+  const meta = parseYaml(fm[1]!);
   if (!meta?.title || !meta?.heroLede) {
     throw new Error("article frontmatter must set title and heroLede");
   }
@@ -244,7 +249,7 @@ export function renderArticleHtml(mdSource, shell, sourceBasename) {
 
   const lastH2 = blocks.reduce((last, b, i) => (b.type === "h2" ? i : last), -1);
   const lastP = blocks.reduce((last, b, i) => (b.type === "p" ? i : last), -1);
-  const out = [];
+  const out: string[] = [];
   out.push(`  <header class="hero-card">
     <p class="kicker">dev-loops</p>
     <h1>${renderInline(meta.title)}</h1>
@@ -300,41 +305,57 @@ export function renderArticleHtml(mdSource, shell, sourceBasename) {
   );
 }
 
-async function renderAll() {
-  const shell = await readFile(SHELL_PATH, "utf8");
-  const results = [];
+async function renderAll(articlesDir: string, shellPath: string) {
+  const shell = await readFile(shellPath, "utf8");
+  const results: { md: string; html: string; rendered: string }[] = [];
   for (const { md, html } of RENDERED_ARTICLES) {
-    const mdSource = await readFile(path.join(ARTICLES_DIR, md), "utf8");
+    const mdSource = await readFile(path.join(articlesDir, md), "utf8");
     results.push({ md, html, rendered: renderArticleHtml(mdSource, shell, md) });
   }
   return results;
 }
 
-async function main() {
-  const check = process.argv.includes("--check");
-  for (const { md, html, rendered } of await renderAll()) {
-    const htmlPath = path.join(ARTICLES_DIR, html);
+async function renderTwins(check: boolean, out: Sink) {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+  const articlesDir = path.join(repoRoot, "docs", "articles");
+  for (const { md, html, rendered } of await renderAll(articlesDir, path.join(repoRoot, "scripts", "pages", "article-shell.html"))) {
+    const htmlPath = path.join(articlesDir, html);
     if (check) {
-      let existing = null;
+      let existing: string | null = null;
       try {
         existing = await readFile(htmlPath, "utf8");
       } catch (err) {
-        if (err?.code !== "ENOENT") throw err;
+        if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") throw err;
       }
       if (existing !== rendered) {
-        console.error(
-          `docs/articles/${html} is stale relative to ${md} — regenerate with \`node scripts/pages/render-article.mts\``
+        process.stderr.write(
+          `docs/articles/${html} is stale relative to ${md} — regenerate with \`node scripts/pages/render-article.mts\`\n`
         );
-        process.exit(1);
+        return 1;
       }
-      console.log(`docs/articles/${html} is up to date`);
+      out.write(`docs/articles/${html} is up to date\n`);
     } else {
       await writeFile(htmlPath, rendered, "utf8");
-      console.log(`rendered docs/articles/${html} from ${md}`);
+      out.write(`rendered docs/articles/${html} from ${md}\n`);
     }
   }
+  return 0;
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  await main();
+interface Args extends OutputOptions {
+  check?: boolean;
 }
+
+const SHELL: CommandShell<Args, Report> = {
+  usage: USAGE,
+  parse: (argv) => parseCommandArgs<Args>(argv, { help: COMMAND_OPTIONS.help, check: { type: "boolean" } }, null),
+  operate: ({ check }) => collectReport((out) => renderTwins(check === true, out)),
+  render: ({ text }) => text,
+  exitCode: ({ code }) => code,
+};
+
+export async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
+}
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

@@ -49,7 +49,7 @@ import { fileURLToPath } from "node:url";
 import { isDirectCliRun } from "../lib/direct-run.mts";
 import { parseCliTokens } from "../_cli-primitives.mts";
 import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mts";
-import { emitResult } from "../lib/jq-output.mts";
+import { runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { extractFullVersion } from "../lib/release-versions.mts";
 import { FRAGMENTS_DIR, FRAGMENT_SECTIONS, UNRELEASED_HEADING_RE, extractChangelogSection, groupUnreleasedLines, versionHeadingRe } from "../lib/release-changelog.mts";
 import { assembleFragments, readFragments } from "./assemble-changelog-fragments.mts";
@@ -60,12 +60,13 @@ const CORE_DEP = "@dev-loops/core";
 // nothing on the release surfaces carries a build suffix.
 const TARGET_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 
-function readJson(file) {
+// A release surface is JSON that each reader checks for the fields it needs.
+function readJson(file: string): Record<string, any> {
   return JSON.parse(readFileSync(file, "utf8"));
 }
 
 // Write JSON in the repo's canonical shape: 2-space indent, trailing newline.
-function writeJson(file, value) {
+function writeJson(file: string, value: unknown) {
   writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`);
 }
 
@@ -76,7 +77,7 @@ function writeJson(file, value) {
 // genuine error still surfaces under --silent. maxBuffer: Infinity under silent
 // so capture matches the fd-inherit path's unbounded output and never
 // reclassifies an otherwise-successful large-output child as a failure.
-export function run(command, args, cwd, silent = false) {
+export function run(command: string, args: string[], cwd: string, silent = false) {
   const result = spawnSync(command, args, {
     cwd,
     env: gitEnvNoDirOverrides(),
@@ -98,7 +99,7 @@ export function run(command, args, cwd, silent = false) {
  * core package version). Returns the enumerated file paths touched.
  * @returns {string[]}
  */
-export function writeManifestSurfaces(repoRoot, version) {
+export function writeManifestSurfaces(repoRoot: string, version: string) {
   const rootPath = path.join(repoRoot, "package.json");
   const corePath = path.join(repoRoot, "packages/core/package.json");
 
@@ -136,7 +137,7 @@ const CLAUDE_PLUGIN_LOCKSTEP = ["node_modules/dev-loops", "node_modules/@dev-loo
  * finds the exact version through the registry and checks the hash the registry reports.
  * @returns {string[]} the two file paths touched.
  */
-export function writeClaudePluginPin(repoRoot, version) {
+export function writeClaudePluginPin(repoRoot: string, version: string) {
   const manifestPath = path.join(repoRoot, ".claude/package.json");
   const manifest = readJson(manifestPath);
   if (!manifest.dependencies || !("dev-loops" in manifest.dependencies)) {
@@ -193,37 +194,37 @@ export function writeClaudePluginPin(repoRoot, version) {
  * @param {boolean} [hasFragments] - True when fragments were assembled into Unreleased.
  * @returns {string}
  */
-export function foldPrereleaseSections(changelog, version, hasFragments = false) {
+export function foldPrereleaseSections(changelog: string, version: string, hasFragments = false) {
   if (version.includes("-")) return changelog;
   const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const preRe = new RegExp(`^##\\s+v?${escaped}-[0-9A-Za-z.-]+(?=\\s|$)`);
   const lines = changelog.split("\n");
   const heads = lines.flatMap((l, i) => (/^##\s/.test(l) ? [i] : []));
   const sections = heads.map((start, k) => ({ start, end: heads[k + 1] ?? lines.length }));
-  const pre = sections.filter((s) => preRe.test(lines[s.start]));
-  const unreleased = sections.find((s) => UNRELEASED_HEADING_RE.test(lines[s.start]));
+  const pre = sections.filter((s) => preRe.test(lines[s.start]!));
+  const unreleased = sections.find((s) => UNRELEASED_HEADING_RE.test(lines[s.start]!));
   if (pre.length === 0 && (!unreleased || !hasFragments)) return changelog;
   if (pre.length > 0 && versionHeadingRe(version, "m").test(changelog)) {
     throw new Error(`CHANGELOG.md already has a "## ${version}" section and prerelease section(s) to fold into it; resolve by hand before bumping`);
   }
-  const existing = unreleased && hasFragments ? sections.find((s) => versionHeadingRe(version).test(lines[s.start])) : undefined;
-  const merged = new Map(FRAGMENT_SECTIONS.map((name) => [name, []]));
-  const seen = new Set();
+  const existing = unreleased && hasFragments ? sections.find((s) => versionHeadingRe(version).test(lines[s.start]!)) : undefined;
+  const merged = new Map<string, string[]>(FRAGMENT_SECTIONS.map((name) => [name, []]));
+  const seen = new Set<string>();
   for (const s of [...(existing ? [existing] : []), ...(unreleased ? [unreleased] : []), ...pre]) {
-    const heading = lines[s.start].trim();
+    const heading = lines[s.start]!.trim();
     const { ordered, errors } = groupUnreleasedLines(lines.slice(s.start + 1, s.end), `"${heading}"`);
     if (errors.length > 0) throw new Error(`${errors[0]}; fold it by hand before bumping`);
     // Document order, so the first occurrence wins even across sections.
     for (const [name, line] of ordered) {
       if (seen.has(line)) continue;
       seen.add(line);
-      merged.get(name).push(line);
+      merged.get(name)!.push(line);
     }
   }
-  if (pre.length === 0 && FRAGMENT_SECTIONS.every((n) => merged.get(n).length === 0)) return changelog;
+  if (pre.length === 0 && FRAGMENT_SECTIONS.every((n) => merged.get(n)!.length === 0)) return changelog;
   const block = [
     `## ${version}`,
-    ...FRAGMENT_SECTIONS.filter((n) => merged.get(n).length > 0).flatMap((n) => ["", `### ${n}`, "", ...merged.get(n)]),
+    ...FRAGMENT_SECTIONS.filter((n) => merged.get(n)!.length > 0).flatMap((n) => ["", `### ${n}`, "", ...merged.get(n)!]),
     "",
   ];
   const anchor = existing ?? unreleased ?? pre[0];
@@ -249,17 +250,17 @@ export function foldPrereleaseSections(changelog, version, hasFragments = false)
  * @param {string} version - Bare full version token to stamp.
  * @returns {{ changelog: string, changed: boolean }}
  */
-export function stampChangelog(changelog, version) {
+export function stampChangelog(changelog: string, version: string) {
   const lines = changelog.split("\n");
   const headingIdx = lines.findIndex((line) => UNRELEASED_HEADING_RE.test(line));
 
   if (headingIdx !== -1) {
     // Body = entries until the next "## " heading. Empty body means an
     // undocumented release — fail closed.
-    const body = [];
-    for (let i = headingIdx + 1; i < lines.length; i += 1) {
-      if (/^##\s/.test(lines[i])) break;
-      body.push(lines[i]);
+    const body: string[] = [];
+    for (const line of lines.slice(headingIdx + 1)) {
+      if (/^##\s/.test(line)) break;
+      body.push(line);
     }
     if (body.join("").trim() === "") {
       throw new Error(
@@ -286,7 +287,7 @@ export function stampChangelog(changelog, version) {
  * Pure inspection over on-disk state; returns per-surface { name, value, ok }.
  * @returns {{name:string,value:string,ok:boolean}[]}
  */
-export function inspectSurfaces(repoRoot, version) {
+export function inspectSurfaces(repoRoot: string, version: string) {
   const root = readJson(path.join(repoRoot, "package.json"));
   const core = readJson(path.join(repoRoot, "packages/core/package.json"));
   const manifest = readJson(path.join(repoRoot, ".claude/.claude-plugin/plugin.json"));
@@ -332,7 +333,7 @@ export function inspectSurfaces(repoRoot, version) {
 // `run` is injectable so the orchestration (surface writes → regen → guards →
 // staging → drift-throw) is testable without a resolvable @dev-loops/core or a
 // real bun install; production passes the default module `run`.
-export function bumpVersion({ repoRoot, version, stage = true, silent = false, run: runChild = run }) {
+export function bumpVersion({ repoRoot, version, stage = true, silent = false, run: runChild = run }: { repoRoot: string; version: string; stage?: boolean; silent?: boolean; run?: typeof run }) {
   const full = extractFullVersion(version);
   if (full !== version) {
     // extractFullVersion tolerates leading range operators / `v`; the target
@@ -437,46 +438,50 @@ export function bumpVersion({ repoRoot, version, stage = true, silent = false, r
 
 const USAGE = "Usage: node scripts/release/bump-version.mjs <target-version> [--repo-root <path>] [--jq <filter>] [--silent]";
 
+interface Args extends OutputOptions {
+  version: string;
+  repoRoot?: string;
+}
+
+/** A target that is no version: the line carries no usage text. */
+const targetError = (message: string) => Object.assign(new Error(message), { target: true });
+
 // An unknown flag, a valueless --repo-root or --jq, or anything but one positional version is a usage error.
-function parseArgs(argv) {
-  try {
-    const { values, positionals } = parseCliTokens(
-      argv,
-      { "repo-root": { type: "string" }, jq: { type: "string" }, silent: { type: "boolean", short: "s" } },
-      null,
-      { allowPositionals: true },
-    );
-    if (positionals.length !== 1) return null;
-    return { version: positionals[0], repoRoot: values.get("repo-root") ?? null, jq: values.get("jq"), silent: values.get("silent") === true };
-  } catch (error) {
-    process.stderr.write(`${error.message}\n`);
-    return null;
-  }
-}
-
-function main(argv) {
-  const parsed = parseArgs(argv);
-  if (parsed === null) {
-    process.stderr.write(`${USAGE}\n`);
-    process.exit(2);
-  }
-  const { version, repoRoot: repoRootArg, jq, silent } = parsed;
-  if (!TARGET_RE.test(version)) {
-    process.stderr.write(`Invalid target version "${version}": expected a bare semver token (e.g. 1.0.2 or 1.0.2-slim.0).\n`);
-    process.exit(2);
-  }
-  const repoRoot = path.resolve(
-    repoRootArg ?? path.join(path.dirname(fileURLToPath(import.meta.url)), "../.."),
+function parseArgs(argv: string[]): Args {
+  const { values, positionals } = parseCliTokens(
+    argv,
+    { "repo-root": { type: "string" }, jq: { type: "string" }, silent: { type: "boolean", short: "s" } },
+    null,
+    { allowPositionals: true },
   );
-  try {
-    const result = bumpVersion({ repoRoot, version, silent });
-    process.exit(emitResult(result, { jq, silent }));
-  } catch (error) {
-    process.stderr.write(`[bump-version] ${error.message}\n`);
-    process.exit(1);
+  const [version] = positionals;
+  if (positionals.length !== 1 || version === undefined) throw new Error("");
+  if (!TARGET_RE.test(version)) {
+    throw targetError(`Invalid target version "${version}": expected a bare semver token (e.g. 1.0.2 or 1.0.2-slim.0).`);
   }
+  return { version, repoRoot: values.get("repo-root"), jq: values.get("jq"), silent: values.get("silent") === true };
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  main(process.argv.slice(2));
+const SHELL: CommandShell<Args, ReturnType<typeof bumpVersion>> = {
+  // No --help: the command has none and refuses it.
+  usage: `${USAGE}\n`,
+  parse: parseArgs,
+  argumentExit: 2,
+  formatArgumentError: (error) => {
+    const { message, target } = error as Error & { target?: boolean };
+    return target ? message : [message, USAGE].filter(Boolean).join("\n");
+  },
+  operate: ({ version, repoRoot, silent }) => bumpVersion({
+    repoRoot: path.resolve(repoRoot ?? path.join(path.dirname(fileURLToPath(import.meta.url)), "../..")),
+    version,
+    silent,
+  }),
+  formatError: (error) => `[bump-version] ${(error as Error).message}`,
+  strictPaths: false,
+};
+
+export async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

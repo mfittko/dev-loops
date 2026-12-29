@@ -28,7 +28,7 @@ const TERM = /done|terminal|complete|merged/;
 // TERM is tested before STOP so names carrying both (e.g. stop_done_terminal)
 // classify as terminal, not blocked. `conflict` is a stop keyword: a conflicted
 // head is a blocked/detour state, never active progress.
-function classify(name) {
+function classify(name: string) {
   if (WAIT.test(name)) return 'wait';
   if (TERM.test(name)) return 'term';
   if (STOP.test(name)) return 'stop';
@@ -45,8 +45,8 @@ const CLASSDEFS = [
 ];
 
 // A state with no legal transitions in its table is terminal → edge to [*].
-function edgesFromTransitions(values, transitions) {
-  const edges = [];
+function edgesFromTransitions(values: readonly string[], transitions: Readonly<Record<string, readonly string[] | undefined>>) {
+  const edges: [string, string][] = [];
   for (const s of values) {
     const targets = transitions[s] ?? [];
     if (targets.length === 0) edges.push([s, '[*]']);
@@ -61,7 +61,7 @@ function edgesFromTransitions(values, transitions) {
 // so the escaping is defense-in-depth against future drift, not load-bearing:
 // today's sources contain `>` (in `-->` arrows) but never `<` or `&`, and the
 // arrows survive verbatim in the built bytes for the atlas tests.
-function renderStateDiagram(edges, states) {
+function renderStateDiagram(edges: readonly (readonly string[])[], states: readonly string[]) {
   const lines = ['stateDiagram-v2'];
   for (const [a, b] of edges) lines.push(`    ${a} --> ${b}`);
   lines.push(...CLASSDEFS);
@@ -75,14 +75,16 @@ function renderStateDiagram(edges, states) {
 // stop/needs_reconcile→stop) instead of the name heuristic — e.g.
 // waiting_for_merge_authorization names "waiting" but its routeKind is stop.
 // Terminal-named gates (stop_done_terminal) still classify as term.
-function gateClass(row) {
+type GateRow = (typeof PUBLIC_DEV_LOOP_GATE_CONTRACT)[number];
+
+function gateClass(row: GateRow) {
   if (TERM.test(row.gate)) return 'term';
   if (row.routeKind === 'route') return 'act';
   if (row.routeKind === 'wait') return 'wait';
   return 'stop';
 }
 
-function renderGateFlowchart(contract) {
+function renderGateFlowchart(contract: readonly GateRow[]) {
   const lines = ['flowchart LR', '    router(["dev-loop router"])'];
   for (const row of contract) {
     const strategy = row.selectedStrategy ?? 'none';
@@ -254,16 +256,16 @@ const SECTIONS = [
   },
 ];
 
-function proseParagraphs(prose) {
+function proseParagraphs(prose: string[]) {
   return prose.map((p) => `        <p>${p}</p>`).join('\n');
 }
 
 // Escape mermaid source for HTML embedding: & first, then <. The HTML parser
 // unescapes these before mermaid reads the element's textContent, so mermaid
 // sees the exact original source (and `-->` arrows pass through untouched).
-const escapeMermaid = (src) => src.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+const escapeMermaid = (src: string) => src.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 
-function sectionMarkup(s) {
+function sectionMarkup(s: (typeof SECTIONS)[number]) {
   return `      <section class="atlas-section" id="${s.id}">
         <h2>${s.title}</h2>
         <p class="source">Diagram generated from <code>${s.source}</code></p>
