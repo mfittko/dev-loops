@@ -22,7 +22,7 @@ import { renderHandoffEnvelopeSection } from "./handoff-envelope-renderer.mts";
 import { renderLoopIterationMetrics } from "./status.mts";
 import { escapeHtml } from "./shared.mts";
 import {
-  deriveInboxSignalFromSnapshot,
+  deriveInboxSignal,
   normalizeInboxSignal,
   renderInspectRunViewerHtml,
   renderTargetKey,
@@ -34,6 +34,9 @@ import {
   normalizeInspectionTarget,
   readRateLimitResetMs,
 } from "../_inspect-run-viewer-adapter.mts";
+import type { InboxEntry } from "../_inspect-run-viewer-adapter.mts";
+import type { HandoffEnvelope } from "./handoff-envelope-renderer.mts";
+import type { InboxSignal, LoopIterations, ViewerSnapshot, ViewerTarget } from "./shared.mts";
 import { dedupeRepoSlugOptions, detectRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
 import { buildDevLoopHandoffEnvelope } from "@dev-loops/core/loop/handoff-envelope";
 import { runContextEnv } from "@dev-loops/core/loop/run-context";
@@ -41,8 +44,44 @@ import { loadDevLoopConfig } from "@dev-loops/core/config";
 
 const execFile = promisify(execFileCallback);
 
-function makeAdapterOptions(options) {
-  const adapterOptions = {};
+export interface ViewerServerOptions {
+  repo?: string;
+  pr?: number | string | null;
+  host?: string;
+  port?: number;
+  steeringStateFile?: string;
+  reviewerLogin?: string;
+  copilotInputPath?: string;
+  reviewerInputPath?: string;
+}
+
+type AdapterOptions = Pick<ViewerServerOptions, "steeringStateFile" | "reviewerLogin" | "copilotInputPath" | "reviewerInputPath">
+  & { refresh?: boolean; includeLoopIterations?: boolean };
+
+// The adapter methods the server calls. A replaced adapter may leave out the optional ones.
+export interface ViewerAdapter {
+  loadSnapshot(target: ViewerTarget, options: AdapterOptions): Promise<ViewerSnapshot | null | undefined>;
+  loadLoopIterations?(target: ViewerTarget, options: AdapterOptions): Promise<LoopIterations | null | undefined>;
+  listAssignedPullRequests?(options: AdapterOptions & { repo?: string; updatedWithinDays: number | null; limit: number; state: string; mode: string }): Promise<unknown>;
+}
+
+export interface ViewerServerDeps {
+  adapter?: ViewerAdapter;
+  loadInspectionGraphBrowserScriptImpl?: () => Promise<string>;
+  logErrorImpl?: (error: unknown) => void;
+  runResolverForTargetImpl?: (target: ViewerTarget, options: { repoRoot?: string; timeoutMs?: number }) => Promise<any>;
+  loadDevLoopConfigImpl?: (options: { repoRoot: string }) => Promise<{ config: any; errors?: unknown[] }>;
+  readRateLimitResetMsImpl?: (options: AdapterOptions) => Promise<number | null>;
+}
+
+interface Response {
+  statusCode: number;
+  setHeader(name: string, value: string): unknown;
+  end(body?: string): unknown;
+}
+
+function makeAdapterOptions(options: ViewerServerOptions) {
+  const adapterOptions: AdapterOptions = {};
   if (options.steeringStateFile !== undefined) {
     adapterOptions.steeringStateFile = options.steeringStateFile;
   }
@@ -58,11 +97,11 @@ function makeAdapterOptions(options) {
   return adapterOptions;
 }
 
-function setNoStore(response) {
+function setNoStore(response: Response) {
   response.setHeader("cache-control", "no-store");
 }
 
-function writeText(response, statusCode, body, headers = {}) {
+function writeText(response: Response, statusCode: number, body: string, headers: Record<string, string> = {}) {
   setNoStore(response);
   response.statusCode = statusCode;
   for (const [name, value] of Object.entries(headers)) {
@@ -71,7 +110,7 @@ function writeText(response, statusCode, body, headers = {}) {
   response.end(body);
 }
 
-function writeJson(response, statusCode, payload) {
+function writeJson(response: Response, statusCode: number, payload: unknown) {
   setNoStore(response);
   writeText(
     response,
@@ -81,12 +120,12 @@ function writeJson(response, statusCode, payload) {
   );
 }
 
-function writeHtml(response, html) {
+function writeHtml(response: Response, html: string) {
   setNoStore(response);
   writeText(response, 200, html, { "content-type": "text/html; charset=utf-8" });
 }
 
-function jsonErrorPayload(target, error) {
+function jsonErrorPayload(target: unknown, error: unknown) {
   return {
     ok: false,
     target,
@@ -96,7 +135,7 @@ function jsonErrorPayload(target, error) {
   };
 }
 
-function requireSnapshotForJson(snapshot) {
+function requireSnapshotForJson(snapshot: ViewerSnapshot | null | undefined) {
   if (snapshot === null || snapshot === undefined) {
     throw new Error("inspection snapshot unavailable");
   }
@@ -105,7 +144,9 @@ function requireSnapshotForJson(snapshot) {
 }
 
 
-export async function runResolverForTarget(target, { repoRoot = process.cwd(), timeoutMs = 30000, detectRepoSlugImpl = detectRepoSlug, execFileImpl = execFile } = {}) {
+type ExecFileImpl = (file: string, args: string[], options: { cwd?: string; timeout?: number; env?: NodeJS.ProcessEnv }) => Promise<{ stdout: string; stderr?: string }>;
+
+export async function runResolverForTarget(target: ViewerTarget, { repoRoot = process.cwd(), timeoutMs = 30000, detectRepoSlugImpl = detectRepoSlug, execFileImpl = execFile as ExecFileImpl }: { repoRoot?: string; timeoutMs?: number; detectRepoSlugImpl?: (repoRoot: string) => string | null | undefined; execFileImpl?: ExecFileImpl } = {}) {
   if (typeof target.repo !== "string" || target.repo.trim().length === 0) {
     throw new Error("Cannot resolve handoff envelope: target repo is required");
   }
@@ -124,11 +165,11 @@ export async function runResolverForTarget(target, { repoRoot = process.cwd(), t
   let stderr;
   try {
     ({ stdout, stderr } = await execFileImpl("node", args, { cwd: repoRoot, timeout: timeoutMs, env }));
-  } catch (err) {
+  } catch (err: any) {
     // A closed or merged PR has no coordinator envelope: startup refuses it with a typed pr_not_open reason.
     let reason;
     // The refusal JSON is the last non-empty stderr line; a runtime warning line may precede it.
-    try { reason = JSON.parse(String(err?.stderr ?? "").trim().split("\n").pop()).reason; } catch { /* untyped failure */ }
+    try { reason = JSON.parse(String(err?.stderr ?? "").trim().split("\n").pop()!).reason; } catch { /* untyped failure */ }
     if (reason === "pr_not_open") return null;
     throw err;
   }
@@ -140,13 +181,11 @@ export async function runResolverForTarget(target, { repoRoot = process.cwd(), t
   }
 }
 
-function malformedTarget(message, cause) {
-  const error = new Error(message, cause === undefined ? undefined : { cause });
-  error.code = "MALFORMED_TARGET";
-  return error;
+function malformedTarget(message: string, cause?: unknown) {
+  return Object.assign(new Error(message, cause === undefined ? undefined : { cause }), { code: "MALFORMED_TARGET" });
 }
 
-function parseUpdatedWithinDaysFromUrl(rawValue) {
+function parseUpdatedWithinDaysFromUrl(rawValue: string | null) {
   if (rawValue === null || rawValue === undefined || rawValue === "") {
     return DEFAULT_INBOX_UPDATED_WITHIN_DAYS;
   }
@@ -160,7 +199,7 @@ function parseUpdatedWithinDaysFromUrl(rawValue) {
   throw malformedTarget("updated must be a positive integer or 'all'");
 }
 
-function parseInboxPageFromUrl(rawValue) {
+function parseInboxPageFromUrl(rawValue: string | null) {
   if (rawValue === null || rawValue === undefined || rawValue === "") {
     return DEFAULT_INBOX_PAGE;
   }
@@ -171,7 +210,7 @@ function parseInboxPageFromUrl(rawValue) {
   throw malformedTarget("page must be a positive integer");
 }
 
-function parseInboxStateFromUrl(rawValue) {
+function parseInboxStateFromUrl(rawValue: string | null) {
   if (rawValue === null || rawValue === undefined || rawValue === "") {
     return DEFAULT_INBOX_PR_STATE;
   }
@@ -182,7 +221,7 @@ function parseInboxStateFromUrl(rawValue) {
   throw malformedTarget(`state must be one of: ${Array.from(INBOX_STATE_FILTER_VALUES).join(", ")}`);
 }
 
-function parseInboxModeFromUrl(rawValue) {
+function parseInboxModeFromUrl(rawValue: string | null) {
   if (rawValue === null || rawValue === undefined || rawValue === "") {
     return DEFAULT_INBOX_MODE;
   }
@@ -193,7 +232,7 @@ function parseInboxModeFromUrl(rawValue) {
   throw malformedTarget(`mode must be one of: ${Array.from(INBOX_MODE_FILTER_VALUES).join(", ")}`);
 }
 
-function normalizeRepoQueryParam(rawValue) {
+function normalizeRepoQueryParam(rawValue: string) {
   try {
     return normalizeCliRepoOption(rawValue);
   } catch (error) {
@@ -201,7 +240,7 @@ function normalizeRepoQueryParam(rawValue) {
   }
 }
 
-function normalizeRequestedViewFromUrl(rawUrl, fixedRepo = null, fallbackTarget = null) {
+function normalizeRequestedViewFromUrl(rawUrl: string | undefined, fixedRepo: string | null = null, fallbackTarget: ViewerTarget | null = null) {
   if (typeof rawUrl !== "string" || rawUrl.length === 0) {
     return {
       scopeFilter: fixedRepo,
@@ -249,9 +288,9 @@ function normalizeRequestedViewFromUrl(rawUrl, fixedRepo = null, fallbackTarget 
   };
 }
 
-function dedupeInboxEntries(entries) {
-  const seen = new Map();
-  const deduped = [];
+function dedupeInboxEntries(entries: InboxEntry[]) {
+  const seen = new Map<string, InboxEntry>();
+  const deduped: InboxEntry[] = [];
   for (const entry of entries) {
     const key = renderTargetKey(entry.target);
     const existing = seen.get(key);
@@ -279,8 +318,8 @@ function dedupeInboxEntries(entries) {
   return deduped;
 }
 
-function collectScopeOptions(entries, { selectedTarget = null, scopeFilter = null } = {}) {
-  const repos = [];
+function collectScopeOptions(entries: InboxEntry[], { selectedTarget = null, scopeFilter = null }: { selectedTarget?: ViewerTarget | null; scopeFilter?: string | null } = {}) {
+  const repos: string[] = [];
   if (typeof scopeFilter === "string") {
     repos.push(scopeFilter);
   }
@@ -299,7 +338,7 @@ function collectScopeOptions(entries, { selectedTarget = null, scopeFilter = nul
 const VIEWER_COMMAND_LINE = /^((?:.*?\/)?(?:node|bun))(?:\s+--inspect(?:-brk|-wait)?(?:=\S+)?)*\s+((?:\/.*?\/|\S*\/)?inspect-run-viewer\.m[jt]s)(?=\s|$)/;
 
 // A failed or empty read is no proof of a viewer.
-async function isViewerProcess(pid, execFileImpl) {
+async function isViewerProcess(pid: number, execFileImpl: ExecFileImpl) {
   try {
     const { stdout } = await execFileImpl("ps", ["-ww", "-o", "command=", "-p", String(pid)], { timeout: 5000 });
     // ps joins arguments with spaces, so a path with a space counts only when that absolute file exists.
@@ -311,14 +350,21 @@ async function isViewerProcess(pid, execFileImpl) {
 }
 
 export async function restartExistingPortListener(
-  port,
+  port: number,
   {
-    execFileImpl = execFile,
+    execFileImpl = execFile as ExecFileImpl,
     listListeningPidsImpl = listListeningPidsForPort,
     killProcessImpl = (pid, signal) => process.kill(pid, signal),
     sleepImpl = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     timeoutMs = 1500,
     pollIntervalMs = 50,
+  }: {
+    execFileImpl?: ExecFileImpl;
+    listListeningPidsImpl?: (port: number) => Promise<number[]>;
+    killProcessImpl?: (pid: number, signal: NodeJS.Signals) => unknown;
+    sleepImpl?: (ms: number) => Promise<unknown>;
+    timeoutMs?: number;
+    pollIntervalMs?: number;
   } = {},
 ) {
   const pids = (await listListeningPidsImpl(port)).filter((pid) => pid !== process.pid);
@@ -339,7 +385,7 @@ export async function restartExistingPortListener(
   for (const pid of viewers) {
     try {
       killProcessImpl(pid, "SIGTERM");
-    } catch (error) {
+    } catch (error: any) {
       if (error?.code !== "ESRCH") {
         throw error;
       }
@@ -358,8 +404,8 @@ export async function restartExistingPortListener(
   throw new Error(`--restart could not stop existing listener on port ${port}`);
 }
 
-export function createInspectRunViewerServer(options, deps = {}) {
-  const adapter = deps.adapter ?? createInspectionViewerAdapter();
+export function createInspectRunViewerServer(options: ViewerServerOptions, deps: ViewerServerDeps = {}) {
+  const adapter: ViewerAdapter = deps.adapter ?? createInspectionViewerAdapter();
   const loadGraphBrowserScriptImpl = deps.loadInspectionGraphBrowserScriptImpl
     ?? (() => readFile(INSPECTION_GRAPH_BROWSER_ASSET_PATH, "utf8"));
   const logErrorImpl = deps.logErrorImpl ?? (() => {});
@@ -377,20 +423,20 @@ export function createInspectRunViewerServer(options, deps = {}) {
   const adapterOptions = makeAdapterOptions(options);
   const supportsAssignedInbox = options.copilotInputPath === undefined && options.reviewerInputPath === undefined;
   const jsonErrorTarget = fallbackTarget ?? { repo: fixedRepo, pr: null };
-  const cachedInboxSignals = new Map();
+  const cachedInboxSignals = new Map<string, InboxSignal>();
   const CACHED_INBOX_SIGNALS_MAX = 200;
   // The handoff envelope needs a full resolver spawn (tens of seconds), so the
   // page render never waits on it: it renders whatever is already cached, and
   // the resolve happens only when the operator opens the handoff tab and the
   // client fetches `/handoff-envelope.html`. `/handoff-envelope.json` still
   // resolves synchronously for callers that want the envelope itself.
-  const handoffEnvelopeCache = new Map();
+  const handoffEnvelopeCache = new Map<string, { cachedAt: number; envelope: HandoffEnvelope | null }>();
   const HANDOFF_ENVELOPE_CACHE_TTL_MS = 5 * 60 * 1000;
   const RATE_LIMIT_PROBE_TTL_MS = 60 * 1000;
-  let rateLimitResetProbe = null;
-  function setCachedInboxSignal(key, value) {
+  let rateLimitResetProbe: { promise: Promise<number | null>; expiresAt: number } | null = null;
+  function setCachedInboxSignal(key: string, value: InboxSignal) {
     if (cachedInboxSignals.size >= CACHED_INBOX_SIGNALS_MAX) {
-      cachedInboxSignals.delete(cachedInboxSignals.keys().next().value);
+      cachedInboxSignals.delete(cachedInboxSignals.keys().next().value!);
     }
     cachedInboxSignals.set(key, value);
   }
@@ -398,7 +444,7 @@ export function createInspectRunViewerServer(options, deps = {}) {
   // Returns the ENTRY, not the envelope: a target whose envelope legitimately
   // resolves to null must still count as a hit, or the 5-minute cache never
   // suppresses anything and every handoff-tab open re-spawns the resolver.
-  function readCachedHandoffEnvelope(target) {
+  function readCachedHandoffEnvelope(target: ViewerTarget) {
     const entry = handoffEnvelopeCache.get(renderTargetKey(target));
     if (!entry || (Date.now() - entry.cachedAt) > HANDOFF_ENVELOPE_CACHE_TTL_MS) {
       return null;
@@ -406,13 +452,13 @@ export function createInspectRunViewerServer(options, deps = {}) {
     return entry;
   }
 
-  function writeCachedHandoffEnvelope(target, envelope) {
+  function writeCachedHandoffEnvelope(target: ViewerTarget, envelope: HandoffEnvelope | null) {
     handoffEnvelopeCache.set(renderTargetKey(target), { cachedAt: Date.now(), envelope });
   }
 
   // One in-flight warm per target: repeated renders never stack resolver spawns.
-  const handoffEnvelopeWarming = new Map();
-  function warmHandoffEnvelope(target) {
+  const handoffEnvelopeWarming = new Map<string, Promise<HandoffEnvelope | null>>();
+  function warmHandoffEnvelope(target: ViewerTarget) {
     const key = renderTargetKey(target);
     const inFlight = handoffEnvelopeWarming.get(key);
     if (inFlight) {
@@ -437,7 +483,8 @@ export function createInspectRunViewerServer(options, deps = {}) {
         { repoSlug: target.repo },
       );
     })()
-      .then((envelope) => {
+      .then((built) => {
+        const envelope = built as HandoffEnvelope | null;
         writeCachedHandoffEnvelope(target, envelope);
         return envelope;
       })
@@ -452,29 +499,13 @@ export function createInspectRunViewerServer(options, deps = {}) {
     return warming;
   }
 
-  async function resolveHandoffEnvelopeForFragment(target) {
+  async function resolveHandoffEnvelopeForFragment(target: ViewerTarget) {
     const cached = readCachedHandoffEnvelope(target);
-    if (cached) {
-      return cached.envelope;
-    }
-    // Both branches read the same memoized snapshot the page render reads, so
-    // no representation of one target can disagree with another: the injected
-    // loader gets that snapshot verbatim (exactly what `/` hands it) and the
-    // resolver path gets the gate state distilled from it.
-    let snapshot = null;
-    try {
-      snapshot = await adapter.loadSnapshot(target, { ...adapterOptions, includeLoopIterations: false });
-    } catch {
-      snapshot = null;
-    }
-    if (typeof adapter.loadHandoffEnvelope === "function") {
-      return adapter.loadHandoffEnvelope(target, snapshot, adapterOptions);
-    }
-    return warmHandoffEnvelope(target);
+    return cached ? cached.envelope : warmHandoffEnvelope(target);
   }
 
   const HTML_HEADERS = { "content-type": "text/html; charset=utf-8" };
-  async function respondWithFragment(requestPath, target, response) {
+  async function respondWithFragment(requestPath: string, target: ViewerTarget | null, response: Response) {
     const roundMetrics = requestPath === "/round-metrics.html";
     if (target === null) {
       writeText(
@@ -564,7 +595,7 @@ export function createInspectRunViewerServer(options, deps = {}) {
       let requestedView;
       try {
         requestedView = normalizeRequestedViewFromUrl(request.url, fixedRepo, fallbackTarget);
-      } catch (error) {
+      } catch (error: any) {
         if (requestPath === "/snapshot.json" && error?.code === "MALFORMED_TARGET") {
           writeJson(response, 400, jsonErrorPayload(jsonErrorTarget, error));
           return;
@@ -596,7 +627,7 @@ export function createInspectRunViewerServer(options, deps = {}) {
       const listAssignedPullRequests = typeof adapter.listAssignedPullRequests === "function"
         ? adapter.listAssignedPullRequests.bind(adapter)
         : async () => [];
-      const normalizeAssignedEntries = (rawEntries) => (Array.isArray(rawEntries)
+      const normalizeAssignedEntries = (rawEntries: unknown): InboxEntry[] => (Array.isArray(rawEntries)
         ? rawEntries.flatMap((entry) => {
           try {
             if (entry && typeof entry === "object" && entry.target) {
@@ -614,15 +645,15 @@ export function createInspectRunViewerServer(options, deps = {}) {
         })
         : []);
 
-      let assignedEntries = [];
-      let scopeSourceEntries = [];
+      let assignedEntries: InboxEntry[] = [];
+      let scopeSourceEntries: InboxEntry[] = [];
       // A failed inbox query (rate limit, auth, network) used to render exactly
       // like a genuinely empty inbox. Keep it and surface it on the page.
-      let inboxError = null;
+      let inboxError: Error | null = null;
       // A JSON request that names a PR discards the inbox, so only the page and target-less requests search.
       if (supportsAssignedInbox && (requestedView.target === null || requestPath === "/")) {
         try {
-          const loadAssignedEntries = (repo) => listAssignedPullRequests({
+          const loadAssignedEntries = (repo?: string) => listAssignedPullRequests({
             ...adapterOptions,
             repo,
             updatedWithinDays: requestedView.updatedWithinDays,
@@ -715,7 +746,7 @@ export function createInspectRunViewerServer(options, deps = {}) {
         }
         try {
           const snapshot = requireSnapshotForJson(await adapter.loadSnapshot(requestTarget, selectedTargetOptions));
-          setCachedInboxSignal(renderTargetKey(requestTarget), deriveInboxSignalFromSnapshot(snapshot));
+          setCachedInboxSignal(renderTargetKey(requestTarget), deriveInboxSignal(snapshot));
           writeJson(response, 200, snapshot);
         } catch (error) {
           writeJson(response, 500, jsonErrorPayload(requestTarget, error));
@@ -725,33 +756,23 @@ export function createInspectRunViewerServer(options, deps = {}) {
 
       const inboxEntries = dedupeInboxEntries(pagedEntries);
 
-      let snapshot = null;
-      let handoffEnvelope = null;
-      let error = null;
+      let snapshot: ViewerSnapshot | null | undefined = null;
+      let handoffEnvelope: HandoffEnvelope | null = null;
+      let error: Error | null = null;
       if (requestTarget !== null) {
         try {
           // Page render skips the loop-iteration fan-out (6 of ~20 gh calls);
           // the client pulls it from /round-metrics.html after first paint.
           snapshot = await adapter.loadSnapshot(requestTarget, { ...selectedTargetOptions, includeLoopIterations: false });
           if (snapshot !== null && snapshot !== undefined) {
-            setCachedInboxSignal(renderTargetKey(requestTarget), deriveInboxSignalFromSnapshot(snapshot));
+            setCachedInboxSignal(renderTargetKey(requestTarget), deriveInboxSignal(snapshot));
           }
         } catch (caught) {
           error = caught instanceof Error ? caught : new Error(String(caught));
         }
-        if (typeof adapter.loadHandoffEnvelope === "function") {
-          // Injected loader: in-process and cheap, so it still resolves inline.
-          try {
-            handoffEnvelope = await adapter.loadHandoffEnvelope(requestTarget, snapshot, adapterOptions);
-          } catch (caught) {
-            logErrorImpl(Object.assign(new Error("handoff envelope resolution failed"), { cause: caught }));
-            handoffEnvelope = null;
-          }
-        } else {
-          // Resolver-backed envelope: served lazily to the handoff tab via
-          // /handoff-envelope.html, so the page render never waits on a spawn.
-          handoffEnvelope = readCachedHandoffEnvelope(requestTarget)?.envelope ?? null;
-        }
+        // Served lazily to the handoff tab via /handoff-envelope.html, so the
+        // page render never waits on a resolver spawn.
+        handoffEnvelope = readCachedHandoffEnvelope(requestTarget)?.envelope ?? null;
       }
 
       const inboxItems = inboxEntries.map((inboxEntry) => {
@@ -772,9 +793,6 @@ export function createInspectRunViewerServer(options, deps = {}) {
         target: requestTarget,
         snapshot: snapshot ?? null,
         handoffEnvelope,
-        // An injected loader already resolved inline above, so a null envelope
-        // is final: only the resolver-backed path defers to the fragment route.
-        handoffDeferred: typeof adapter.loadHandoffEnvelope !== "function",
         error,
         inboxError: inboxError === null ? null : inboxError.message,
         inboxItems,
@@ -789,7 +807,7 @@ export function createInspectRunViewerServer(options, deps = {}) {
         inboxTotalPages: totalPages,
       });
       writeHtml(response, html);
-    } catch (caught) {
+    } catch (caught: any) {
       const message = caught instanceof Error ? caught.message : String(caught);
       const malformedRequest = /invalid url|uri malformed/i.test(message) || caught?.code === "MALFORMED_TARGET";
       writeText(

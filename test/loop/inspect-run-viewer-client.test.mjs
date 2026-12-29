@@ -464,7 +464,7 @@ test("createInspectionViewerAdapter lists assigned open PRs for the current user
     "--order",
     "desc",
     "--updated",
-    ">=2026-05-14",
+    ">=2026-05-18",
     "--limit",
     "25",
     "--json",

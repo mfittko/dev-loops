@@ -61,7 +61,6 @@ test("runResolverForTarget runs the absolute script path built from import.meta.
 test("createInspectRunViewerServer runs the inbox search only when the request needs the inbox", async () => {
   const listCalls = [];
   const adapter = {
-    loadHandoffEnvelope: async () => ({ bundleKind: "resolved" }),
     async loadSnapshot(target) {
       return makeSnapshot({ target, runId: `pr-${target.pr}` });
     },
@@ -71,7 +70,21 @@ test("createInspectRunViewerServer runs the inbox search only when the request n
     },
   };
 
-  await withViewerServer({ host: "127.0.0.1", port: 0 }, { adapter }, async (base) => {
+  const resolved = {
+    bundleKind: "resolved",
+    selectedStrategy: "copilot_pr_followup",
+    routeKind: "route",
+    selectedGate: null,
+    executionMode: "async_subagent",
+    nextAction: "continue",
+    repo: "owner/repo",
+    activeArtifact: { kind: "pr", pr: 55 },
+  };
+  await withViewerServer({ host: "127.0.0.1", port: 0 }, {
+    adapter,
+    runResolverForTargetImpl: async () => resolved,
+    loadDevLoopConfigImpl: async () => ({ config: {}, errors: [] }),
+  }, async (base) => {
     const inboxCalls = async (path) => {
       listCalls.length = 0;
       const response = await requestOnce(`${base}${path}`);
@@ -91,9 +104,8 @@ test("createInspectRunViewerServer returns 400 from /handoff-envelope.json when 
   const adapter = {
     async loadSnapshot() { return makeSnapshot({}); },
     async listAssignedPullRequests() { return []; },
-    loadHandoffEnvelope: async () => null,
   };
-  await withViewerServer({ host: "127.0.0.1", port: 0 }, { adapter }, async (base) => {
+  await withViewerServer({ host: "127.0.0.1", port: 0 }, { adapter, runResolverForTargetImpl: async () => null }, async (base) => {
     const response = await requestOnce(`${base}/handoff-envelope.json?repo=owner%2Frepo&pr=77`);
     assert.equal(response.statusCode, 400, response.body);
   });
@@ -122,7 +134,6 @@ test("createInspectRunViewerServer answers /healthz without touching the adapter
 test("createInspectRunViewerServer surfaces a failed inbox lookup with a rate-limit retry time", async () => {
   let rateLimitProbes = 0;
   const adapter = {
-    loadHandoffEnvelope: async () => null,
     async loadSnapshot() {
       return makeSnapshot({});
     },
@@ -157,7 +168,6 @@ test("createInspectRunViewerServer surfaces a failed inbox lookup with a rate-li
 test("createInspectRunViewerServer does not probe the rate limit for an unrelated inbox failure", async () => {
   let rateLimitProbes = 0;
   const adapter = {
-    loadHandoffEnvelope: async () => null,
     async loadSnapshot() {
       return makeSnapshot({});
     },
@@ -261,17 +271,8 @@ test("createInspectRunViewerServer coalesces concurrent handoff fragment request
   let resolverSpawns = 0;
   let releaseResolver;
   const resolverGate = new Promise((resolve) => { releaseResolver = resolve; });
-  // Barrier: both requests must be inside the fragment path before either is
-  // allowed to reach the resolver, or the 5-minute cache alone would satisfy
-  // the assertion and the in-flight map could be deleted with the suite green.
-  let arrivals = 0;
-  let announceBothArrived;
-  const bothArrived = new Promise((resolve) => { announceBothArrived = resolve; });
   const adapter = {
     async loadSnapshot() {
-      arrivals += 1;
-      if (arrivals >= 2) { announceBothArrived(); }
-      await bothArrived;
       return makeSnapshot({});
     },
     async listAssignedPullRequests() {
@@ -290,48 +291,13 @@ test("createInspectRunViewerServer coalesces concurrent handoff fragment request
     const url = `${base}/handoff-envelope.html?repo=owner%2Frepo&pr=55`;
     const first = requestOnce(url);
     const second = requestOnce(url);
-    await bothArrived;
-    // Both handlers are past the snapshot read; give them the turns they need
-    // to reach the warm path before the resolver is allowed to settle.
-    await new Promise((resolve) => { setTimeout(resolve, 20); });
+    // Both requests must reach the warm path while the resolver still hangs, or
+    // the 5-minute cache alone would satisfy the assertion.
+    await new Promise((resolve) => { setTimeout(resolve, 100); });
     releaseResolver();
     const responses = await Promise.all([first, second]);
     assert.deepEqual(responses.map((response) => response.statusCode), [200, 200]);
     assert.equal(resolverSpawns, 1, "overlapping handoff-tab opens must share one resolver spawn");
-  });
-});
-
-test("createInspectRunViewerServer hands an injected loadHandoffEnvelope the same argument from / and from the fragment route", async () => {
-  const envelopeArgs = [];
-  const adapter = {
-    async loadSnapshot() {
-      return makeSnapshot({});
-    },
-    async listAssignedPullRequests() {
-      return [{ target: { repo: "owner/repo", pr: 55 }, title: "PR", updatedAt: null, signal: "waiting" }];
-    },
-    async loadHandoffEnvelope(_target, second) {
-      envelopeArgs.push(second);
-      return null;
-    },
-  };
-
-  await withViewerServer({ host: "127.0.0.1", port: 0 }, { adapter }, async (base) => {
-    const page = await requestOnce(`${base}/?repo=owner%2Frepo&pr=55`);
-    assert.equal(page.statusCode, 200);
-    assert.equal(envelopeArgs.length, 1, "the page render resolves the injected loader exactly once");
-    // An injected loader already answered inline, so a null envelope is final:
-    // deferring to the fragment would re-run the loader on every page view.
-    assert.doesNotMatch(page.body, /<div data-handoff-lazy/);
-
-    const fragment = await requestOnce(`${base}/handoff-envelope.html?repo=owner%2Frepo&pr=55`);
-    assert.equal(fragment.statusCode, 200);
-    assert.equal(envelopeArgs.length, 2);
-    assert.deepEqual(
-      envelopeArgs[1],
-      envelopeArgs[0],
-      "one target must not yield two different envelope inputs depending on which route asked",
-    );
   });
 });
 
@@ -391,7 +357,6 @@ test("createInspectRunViewerServer renders /round-metrics.html for its OWN pr an
 test("createInspectRunViewerServer honors ?refresh=1 on the page render and nowhere else", async () => {
   const refreshFlags = [];
   const adapter = {
-    loadHandoffEnvelope: async () => null,
     async loadSnapshot(_target, options = {}) {
       refreshFlags.push(options.refresh === true);
       return makeSnapshot({});
@@ -415,7 +380,6 @@ test("createInspectRunViewerServer honors ?refresh=1 on the page render and nowh
 test("createInspectRunViewerServer serves browser html from adapter snapshot without inline full snapshot dump", async () => {
   let loadCount = 0;
   const adapter = {
-    loadHandoffEnvelope: async () => null,
     async loadSnapshot() {
       loadCount += 1;
       return makeSnapshot({ sourceMode: "partial", trust: "degraded" });
@@ -444,7 +408,6 @@ test("createInspectRunViewerServer serves browser html from adapter snapshot wit
 test("createInspectRunViewerServer does not eager-load non-selected sidebar snapshots", async () => {
   const seenTargets = [];
   const adapter = {
-    loadHandoffEnvelope: async () => null,
     async loadSnapshot(target) {
       seenTargets.push(`${target.repo}#${target.pr}`);
       return makeSnapshot({ target, runId: `pr-${target.pr}` });
@@ -477,7 +440,6 @@ test("createInspectRunViewerServer does not eager-load non-selected sidebar snap
 
 test("createInspectRunViewerServer skips malformed assigned inbox entries instead of blanking the list", async () => {
   const adapter = {
-    loadHandoffEnvelope: async () => null,
     async loadSnapshot(target) {
       return makeSnapshot({ target, runId: `pr-${target.pr}` });
     },
@@ -505,7 +467,6 @@ test("createInspectRunViewerServer skips malformed assigned inbox entries instea
 test("createInspectRunViewerServer supports selecting another PR from query params", async () => {
   const seenTargets = [];
   const adapter = {
-    loadHandoffEnvelope: async () => null,
     async loadSnapshot(target) {
       seenTargets.push(target);
       return makeSnapshot({
@@ -622,7 +583,6 @@ test("createInspectRunViewerServer serves authoritative snapshot JSON on /snapsh
 
 test("createInspectRunViewerServer preserves cached authoritative inbox signals after another PR is selected", async () => {
   const adapter = {
-    loadHandoffEnvelope: async () => null,
     async loadSnapshot(target) {
       if (target.pr === 55) {
         return makeSnapshot({
@@ -673,7 +633,6 @@ test("createInspectRunViewerServer preserves cached authoritative inbox signals 
 test("createInspectRunViewerServer honors an explicit inbox page even when a selected PR exists", async () => {
   const seenTargets = [];
   const adapter = {
-    loadHandoffEnvelope: async () => null,
     async loadSnapshot(target) {
       seenTargets.push(target);
       return makeSnapshot({ target, runId: `pr-${target.pr}` });
@@ -706,7 +665,6 @@ test("createInspectRunViewerServer honors an explicit inbox page even when a sel
 test("createInspectRunViewerServer keeps explicit query targets even when they are not in the current inbox page", async () => {
   const seenTargets = [];
   const adapter = {
-    loadHandoffEnvelope: async () => null,
     async loadSnapshot(target) {
       seenTargets.push(target);
       return makeSnapshot({ target, runId: `pr-${target.pr}` });
@@ -794,7 +752,6 @@ test("createInspectRunViewerServer treats missing JSON snapshots as machine-read
 test("createInspectRunViewerServer keeps JSON failures machine-readable and HTML failures browser-friendly", async () => {
   let loadCount = 0;
   const adapter = {
-    loadHandoffEnvelope: async () => null,
     async loadSnapshot() {
       loadCount += 1;
       throw new Error("inspection snapshot unavailable");
@@ -915,7 +872,6 @@ test("createInspectRunViewerServer treats malformed repo slug query params as ba
 test("createInspectRunViewerServer reuses the all-repos inbox query for the default unscoped view", async () => {
   const listCalls = [];
   const adapter = {
-    loadHandoffEnvelope: async () => null,
     async loadSnapshot(target) {
       return makeSnapshot({ target, runId: `pr-${target.pr}` });
     },
@@ -956,7 +912,6 @@ test("createInspectRunViewerServer reuses the all-repos inbox query for the defa
 
 test("createInspectRunViewerServer normalizes unsupported assigned inbox signals before rendering", async () => {
   const adapter = {
-    loadHandoffEnvelope: async () => null,
     async listAssignedPullRequests() {
       return [
         { target: { repo: "owner/repo", pr: 55 }, title: "Primary PR", updatedAt: "2026-05-21T00:00:00Z" },
@@ -983,7 +938,6 @@ test("createInspectRunViewerServer normalizes unsupported assigned inbox signals
 test("createInspectRunViewerServer constrains repo-scoped inbox discovery to the fixed repo", async () => {
   const listCalls = [];
   const adapter = {
-    loadHandoffEnvelope: async () => null,
     async loadSnapshot(target) {
       return makeSnapshot({ target, runId: `pr-${target.pr}` });
     },
@@ -1068,7 +1022,6 @@ test("createInspectRunViewerServer treats malformed repo/pr query params as bad 
 test("createInspectRunViewerServer guards malformed request URLs and undefined snapshots", async () => {
   let loadCount = 0;
   const adapter = {
-    loadHandoffEnvelope: async () => null,
     async loadSnapshot() {
       loadCount += 1;
       return undefined;

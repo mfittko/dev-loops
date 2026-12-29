@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { deriveInboxSignalFromSnapshot, summarizeCurrentPrStatus } from "../../scripts/loop/inspect-run-viewer/status.mts";
+import { deriveInboxSignal, summarizeCurrentPrStatus } from "../../scripts/loop/inspect-run-viewer/run-state.mts";
 
 function staleReviewSnapshot() {
   return {
@@ -19,11 +19,16 @@ function staleReviewSnapshot() {
 
 test("summarizeCurrentPrStatus surfaces re_review_needed as a re-review headline", () => {
   const summary = summarizeCurrentPrStatus(staleReviewSnapshot());
-  assert.equal(summary.headline, "Re-review needed");
-  assert.equal(summary.detail, "The latest submitted review predates the current head commit.");
+  assert.equal(summary.label, "Re-review needed");
+  assert.equal(summary.summary, "The latest submitted review predates the current head commit.");
   assert.equal(summary.nextAction, "Request a fresh review on the current head.");
 });
 
-test("deriveInboxSignalFromSnapshot classifies re_review_needed as waiting", () => {
-  assert.equal(deriveInboxSignalFromSnapshot(staleReviewSnapshot()), "waiting");
+test("summarizeCurrentPrStatus names a state that had the general text", () => {
+  const snapshot = { layers: { copilot: { currentState: "pr_draft" } } };
+  assert.equal(summarizeCurrentPrStatus(snapshot).label, "Draft pull request");
+});
+
+test("deriveInboxSignal classifies re_review_needed as waiting", () => {
+  assert.equal(deriveInboxSignal(staleReviewSnapshot()), "waiting");
 });

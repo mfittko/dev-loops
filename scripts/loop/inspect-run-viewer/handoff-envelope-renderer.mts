@@ -5,7 +5,46 @@
  */
 import { escapeHtml } from "./shared.mts";
 
-const LABELS = {
+// The parts of a handoff envelope that the viewer reads.
+export interface HandoffEnvelope {
+  handoffVersion?: number;
+  target?: { kind?: string; repo?: string; pr?: number; issue?: number; branch?: string; phase?: string };
+  currentGate?: string;
+  gateState?: {
+    derivedAt?: string;
+    currentHeadSha?: string | null;
+    ciStatus?: string | null;
+    unresolvedThreadCount?: number;
+    copilotRoundCount?: number;
+  };
+  maxCopilotRounds?: number;
+  executionMode?: string;
+  nextAction?: string;
+  requiredReads?: string[];
+  stopRules?: string[];
+  asyncStartMode?: string;
+  requireDraftFirst?: boolean;
+  cwd?: string | null;
+  worktreeRequired?: boolean;
+  gateConfig?: { angles?: string[]; excludeAngles?: string[]; blockCleanOnFindingSeverities?: string[]; requireCi?: boolean };
+  acceptance?: { criteria?: Criterion[]; evidence?: string[]; maxFinalizationTurns?: number };
+  control?: { needsAttentionAfterMs?: number; activeNoticeAfterMs?: number };
+  overrides?: object;
+}
+
+interface Criterion {
+  id?: string;
+  must?: string;
+  severity?: string;
+}
+
+interface Row {
+  key?: string;
+  label: string;
+  valueHtml: string;
+}
+
+const LABELS: Record<string, string> = {
   kind: "Kind",
   repo: "Repository",
   pr: "PR",
@@ -34,7 +73,7 @@ const LABELS = {
   activeNoticeAfterMs: "Active notice after",
 };
 
-function humanizeKey(key) {
+function humanizeKey(key: string) {
   if (LABELS[key]) {
     return LABELS[key];
   }
@@ -44,11 +83,11 @@ function humanizeKey(key) {
     .replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
-function normalizeToken(value) {
+function normalizeToken(value: unknown) {
   return typeof value === "string" ? value.trim().toLowerCase() : "";
 }
 
-function formatDurationMs(value) {
+function formatDurationMs(value: unknown) {
   if (typeof value !== "number" || !Number.isFinite(value)) {
     return renderPlainValue(value);
   }
@@ -64,18 +103,18 @@ function formatDurationMs(value) {
   return `${escapeHtml(String(hours))} hr · ${escapeHtml(String(value))} ms`;
 }
 
-function renderBadge(label, tone = "neutral", extraClass = "") {
+function renderBadge(label: unknown, tone = "neutral", extraClass = "") {
   return `<span class="handoff-badge handoff-badge-${escapeHtml(tone)}${extraClass ? ` ${escapeHtml(extraClass)}` : ""}">${escapeHtml(String(label))}</span>`;
 }
 
-function renderBooleanBadge(value, { trueLabel = "Yes", falseLabel = "No" } = {}) {
+function renderBooleanBadge(value: unknown, { trueLabel = "Yes", falseLabel = "No" } = {}) {
   if (value === null || value === undefined) {
     return `<span class="handoff-empty-value">not set</span>`;
   }
   return value ? renderBadge(trueLabel, "success") : renderBadge(falseLabel, "muted");
 }
 
-function toneForGate(value) {
+function toneForGate(value: unknown) {
   const token = normalizeToken(value);
   if (["clean", "ready", "pass", "passed", "approved"].includes(token)) return "success";
   if (["draft", "pending", "queued", "review"].includes(token)) return "warning";
@@ -83,7 +122,7 @@ function toneForGate(value) {
   return "info";
 }
 
-function toneForCi(value) {
+function toneForCi(value: unknown) {
   const token = normalizeToken(value);
   if (["success", "passed", "green"].includes(token)) return "success";
   if (["failure", "failed", "error", "red"].includes(token)) return "danger";
@@ -92,21 +131,21 @@ function toneForCi(value) {
   return "neutral";
 }
 
-function toneForSeverity(value) {
+function toneForSeverity(value: unknown) {
   const token = normalizeToken(value);
   if (["required", "must-fix", "blocker", "high"].includes(token)) return "danger";
   if (["worth-fixing-now", "warning", "medium"].includes(token)) return "warning";
   return "info";
 }
 
-function renderPlainValue(value) {
+function renderPlainValue(value: unknown) {
   if (value === null || value === undefined) {
     return `<span class="handoff-empty-value">not set</span>`;
   }
   return escapeHtml(String(value));
 }
 
-function renderInlineValue(value, key = "") {
+function renderInlineValue(value: unknown, key = ""): string {
   if (value === null || value === undefined) {
     return `<span class="handoff-empty-value">not set</span>`;
   }
@@ -132,21 +171,21 @@ function renderInlineValue(value, key = "") {
   return renderPlainValue(value);
 }
 
-function renderChipList(items, tone = "neutral", { code = false } = {}) {
+function renderChipList(items: unknown[] | undefined, tone = "neutral", { code = false } = {}) {
   if (!Array.isArray(items) || items.length === 0) {
     return `<ul class="handoff-chip-list"><li>${renderBadge("none", "muted")}</li></ul>`;
   }
   return `<ul class="handoff-chip-list">${items.map((item) => `<li>${code ? `<code>${escapeHtml(String(item))}</code>` : renderBadge(item, tone)}</li>`).join("")}</ul>`;
 }
 
-function renderReadList(items) {
+function renderReadList(items: unknown[] | undefined) {
   if (!Array.isArray(items) || items.length === 0) {
     return `<p class="handoff-empty-copy">none</p>`;
   }
   return `<ol class="handoff-read-list">${items.map((item) => `<li><code>${escapeHtml(String(item))}</code></li>`).join("")}</ol>`;
 }
 
-function renderCriteria(criteria) {
+function renderCriteria(criteria: Criterion[] | undefined) {
   if (!Array.isArray(criteria) || criteria.length === 0) {
     return `<p class="handoff-empty-copy">none</p>`;
   }
@@ -161,7 +200,7 @@ function renderCriteria(criteria) {
   `).join("")}</ol>`;
 }
 
-function renderKeyValueList(entries, { compact = false } = {}) {
+function renderKeyValueList(entries: Row[], { compact = false } = {}) {
   if (!Array.isArray(entries) || entries.length === 0) {
     return `<p class="handoff-empty-copy">none</p>`;
   }
@@ -173,7 +212,7 @@ function renderKeyValueList(entries, { compact = false } = {}) {
   `).join("")}</dl>`;
 }
 
-function renderObjectAsKeyValue(value) {
+function renderObjectAsKeyValue(value: object | null | undefined): string {
   if (value === null || value === undefined) {
     return `<span class="handoff-empty-value">not set</span>`;
   }
@@ -187,7 +226,7 @@ function renderObjectAsKeyValue(value) {
   return renderKeyValueList(entries, { compact: true });
 }
 
-function renderEnvelopeValue(value, key = "") {
+function renderEnvelopeValue(value: unknown, key = ""): string {
   if (value === null || value === undefined) {
     return `<span class="handoff-empty-value">not set</span>`;
   }
@@ -200,7 +239,7 @@ function renderEnvelopeValue(value, key = "") {
   return renderInlineValue(value, key);
 }
 
-function renderCard({ title, kicker = null, content, className = "" }) {
+function renderCard({ title, kicker = null, content, className = "" }: { title: string; kicker?: string | null; content: string; className?: string }) {
   return `<article class="handoff-card${className ? ` ${escapeHtml(className)}` : ""}">
     ${kicker ? `<p class="handoff-card-kicker">${escapeHtml(kicker)}</p>` : ""}
     <h3>${escapeHtml(title)}</h3>
@@ -208,7 +247,7 @@ function renderCard({ title, kicker = null, content, className = "" }) {
   </article>`;
 }
 
-function renderStatGrid(items) {
+function renderStatGrid(items: Row[]) {
   const normalizedItems = Array.isArray(items) ? items.filter(Boolean) : [];
   if (normalizedItems.length === 0) {
     return `<p class="handoff-empty-copy">none</p>`;
@@ -221,7 +260,7 @@ function renderStatGrid(items) {
   `).join("")}</div>`;
 }
 
-function buildIdentity(envelope) {
+function buildIdentity(envelope: HandoffEnvelope) {
   if (!envelope?.target) {
     return "unknown";
   }
@@ -238,7 +277,7 @@ function buildIdentity(envelope) {
   return `${t.repo || "?"}#${t.pr ?? t.issue ?? "?"}`;
 }
 
-export function renderHandoffEnvelopeSection(envelope) {
+export function renderHandoffEnvelopeSection(envelope: HandoffEnvelope | null | undefined) {
   if (!envelope) {
     return `<section id="handoff-envelope-section" class="handoff-envelope-section">
       <div class="handoff-empty-state">

@@ -19,17 +19,17 @@ function signals(listSignal, snapshot) {
 
 // [facts of the list, facts of the snapshot, signal of the list, signal of the detail]
 const ROWS = [
-  ["attention", null, "attention", "unknown"],
-  ["pending", null, "pending", "unknown"],
-  ["ready", null, "ready", "unknown"],
-  ["waiting", null, "waiting", "unknown"],
-  ["closed", null, "closed", "unknown"],
+  ["attention", null, "attention", "attention"],
+  ["pending", null, "pending", "pending"],
+  ["ready", null, "ready", "ready"],
+  ["waiting", null, "waiting", "waiting"],
+  ["closed", null, "closed", "closed"],
   ["unknown", null, "unknown", "unknown"],
-  ["waiting", attention, "waiting", "attention"],
-  ["attention", gate, "attention", "gate"],
-  ["ready", waiting, "ready", "waiting"],
-  ["waiting", pending, "waiting", "pending"],
-  ["closed", done, "closed", "ready"],
+  ["waiting", attention, "attention", "attention"],
+  ["attention", gate, "gate", "gate"],
+  ["ready", waiting, "waiting", "waiting"],
+  ["waiting", pending, "pending", "pending"],
+  ["closed", done, "ready", "ready"],
   ["unknown", done, "ready", "ready"],
   ["attention", attention, "attention", "attention"],
 ];
