@@ -109,9 +109,9 @@ function pullNode(view) {
 // A check of `gh pr view --json statusCheckRollup` as GraphQL answers it.
 function contextNode(row) {
   const type = row.__typename ?? (row.context ? "StatusContext" : "CheckRun");
-  if (type === "StatusContext") return { createdAt: row.startedAt ?? null, state: "", targetUrl: null, ...row, __typename: type };
+  if (type === "StatusContext") return { context: "", createdAt: row.startedAt ?? null, state: "", targetUrl: null, ...row, __typename: type };
   return {
-    completedAt: null, conclusion: null, detailsUrl: null, startedAt: null, status: "", ...row, __typename: type,
+    completedAt: null, conclusion: null, detailsUrl: null, name: "", startedAt: null, status: "", ...row, __typename: type,
     checkSuite: { workflowRun: { workflow: { name: row.workflowName ?? "" } } },
   };
 }
@@ -160,12 +160,13 @@ function ghCommandOf(url, { query = "", variables = {} }) {
   if (/^repos\/.+\/compare\/[^/]+$/u.test(path)) return { args: ["api", decodeURIComponent(path)], answer: (stdout) => parsed(stdout) ?? {} };
   if (/^repos\/.+\/pulls\/\d+\/requested_reviewers$/u.test(path)) return { args: ["api", path], answer: (stdout) => parsed(stdout) ?? {} };
   if (/^repos\/.+\/issues\/\d+\/timeline$/u.test(path)) {
-    // The stub prints one `{login, created_at}` line for each review request. `gh` returned all pages at once.
+    // The stub prints one `{login, created_at}` line or one bare login for each review request. `gh` returned all pages at once.
     if (url.searchParams.get("page") !== "1") return { body: [] };
     return {
       args: ["api", path, "--paginate", "--jq",
         '.[] | select(.event == "review_requested") | select(.requested_reviewer.login != null) | {login: .requested_reviewer.login, created_at: .created_at}'],
-      answer: (stdout) => stdout.split("\n").map(parsed).filter(Boolean).map((row) => ({ event: "review_requested", requested_reviewer: { login: row.login }, created_at: row.created_at })),
+      answer: (stdout) => stdout.split("\n").map((line) => line.trim()).filter(Boolean).map((line) => parsed(line) ?? { login: line })
+        .map((row) => ({ event: "review_requested", requested_reviewer: { login: row.login }, created_at: row.created_at })),
     };
   }
   // The paged comment read is the one `--jq .[]` stream of `gh`, one comment on each line.
@@ -194,7 +195,8 @@ function ghCommandOf(url, { query = "", variables = {} }) {
       },
     };
   }
-  if (/^repos\/.+\/pulls\/\d+$/u.test(path)) return { args: ["api", path], answer: (stdout) => parsed(stdout) ?? {} };
+  if (/^repos\/.+\/pulls\/comments\/\d+$/u.test(path)) return { args: ["api", path], answer: (stdout) => parsed(stdout) ?? {} };
+  if (/^repos\/.+\/pulls\/\d+$/u.test(path)) return{ args: ["api", path], answer: (stdout) => parsed(stdout) ?? {} };
   const files = path.match(/^repos\/(.+)\/pulls\/(\d+)\/files$/u);
   if (files) {
     return {
@@ -229,6 +231,26 @@ function ghCommandOf(url, { query = "", variables = {} }) {
       args: ["pr", "checks", String(variables.pr), "--repo", repo, "--json", "bucket,state,name,workflow"],
       answer: (stdout) => rollup(stdout || "[]") ?? {},
       errorAnswer: rollup,
+    };
+  }
+  if (query.startsWith("query PullRequestGateFacts(")) {
+    // One `gh pr view` with the fields of the detector. A field that the stub leaves out reads as empty.
+    const fields = "number,state,isDraft,headRefOid,baseRefName,mergeable,mergeStateStatus,body,title,closingIssuesReferences,reviews,statusCheckRollup,files";
+    return {
+      args: ["pr", "view", String(variables.pr), "--repo", repo, "--json", fields],
+      answer: (stdout) => {
+        const view = parsed(stdout);
+        if (view === null || typeof view !== "object") return { data: { repository: { pullRequest: null } } };
+        const { statusCheckRollup, files, ...rest } = view;
+        const empty = Object.fromEntries(fields.split(",").map((name) => [name, null]));
+        const node = pullNode({ ...empty, closingIssuesReferences: [], reviews: [], ...rest });
+        delete node.statusCheckRollup;
+        delete node.files;
+        node.closingIssuesReferences ??= pageOf([]);
+        node.reviews ??= pageOf([]);
+        const contexts = pageOf(Array.isArray(statusCheckRollup) ? statusCheckRollup.map(contextNode) : []);
+        return { data: { repository: { pullRequest: { ...node, files: pageOf(files ?? []), commits: { nodes: [{ commit: { statusCheckRollup: { contexts } } }] } } } } };
+      },
     };
   }
   if (query.includes("statusCheckRollup")) {
@@ -358,7 +380,7 @@ function ghWriteOf(method, url, body = {}) {
     ];
     return run(args, (stdout) => ({ html_url: lastLine(stdout), number: Number(lastLine(stdout).match(/\/issues\/(\d+)/u)?.[1]), labels: labelRows(body.labels), assignees: logins(body.assignees), milestone }));
   }
-  if ((match = rest.match(/^issues\/(\d+)\/comments$/u))) return run(["issue", "comment", match[1], "--repo", repo, "--body", body.body], (stdout) => ({ html_url: lastLine(stdout) }));
+  if ((match = rest.match(/^issues\/(\d+)\/comments$/u))) return run(["issue", "comment", match[1], "--repo", repo, "--body", body.body], (stdout) => (parsed(stdout)?.html_url ? parsed(stdout) : { html_url: lastLine(stdout) }));
   if (/^issues\/comments\/\d+$/u.test(rest)) return run(["api", "-X", "PATCH", path, "-f", `body=${body.body}`], (stdout) => parsed(stdout) ?? {});
   if (/^pulls\/\d+\/reviews$/u.test(rest)) {
     return run(["api", "-X", "POST", path, "--input", "-"], (stdout) => parsed(stdout) ?? {}, `${JSON.stringify(body)}\n`);

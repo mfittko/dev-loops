@@ -170,8 +170,8 @@ export async function postIssueComment({ repo, issue, body }: { repo: string; is
   assertGithubWriteStubbedInTestMode(run, "issue comment", { env });
   const github = await open(repo, { env, client, signal });
   const outcome = await createIssueComment(github.client, { ...github.target, number: Number(issue), body });
-  const { url } = unwrapWrite(outcome, "gh issue comment failed", readFirst(`the comments of #${issue} of ${repo}`));
-  return { ok: true, repo, issue, commentUrl: url };
+  const { url, comment } = unwrapWrite(outcome, "gh issue comment failed", readFirst(`the comments of #${issue} of ${repo}`));
+  return { ok: true, repo, issue, commentUrl: url, comment };
 }
 
 /**

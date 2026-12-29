@@ -177,7 +177,7 @@ function stubPrViewGh(responses) {
     fieldLists.push(args[args.indexOf("--json") + 1]);
     return { code: 0, stdout: JSON.stringify(responses[fieldLists.length - 1]), stderr: "" };
   };
-  return { fieldLists, runChild };
+  return { fieldLists, runChild: useGhBridge(runChild) };
 }
 const FULL_FIELDS = "number,state,isDraft,headRefOid,baseRefName,mergeable,mergeStateStatus,body,title,closingIssuesReferences,reviews,statusCheckRollup,files";
 const NARROW_FIELDS = "headRefOid,mergeable,mergeStateStatus";
@@ -194,8 +194,8 @@ test("fetchPrFactsWithSettledMergeable re-polls the narrow fields to a settled v
     [[unknown, unknown, unknown, unknown, unknown], 2, [FULL_FIELDS, NARROW_FIELDS, NARROW_FIELDS], unknown],
     // A second UNKNOWN re-poll before the value settles.
     [[unknown, unknown, clean("aaa")], 3, [FULL_FIELDS, NARROW_FIELDS, NARROW_FIELDS], clean("aaa")],
-    // A narrow payload without mergeable keeps UNKNOWN.
-    [[unknown, { headRefOid: "aaa" }], 1, [FULL_FIELDS, NARROW_FIELDS], unknown],
+    // A narrow payload with a null mergeable keeps UNKNOWN.
+    [[unknown, { headRefOid: "aaa", mergeable: null, mergeStateStatus: null }], 1,[FULL_FIELDS, NARROW_FIELDS], unknown],
     // A new head on the last re-poll is marked moved and stale.
     [[{ headRefOid: "aaa", body: "old", files: [{ path: "x" }], mergeable: "UNKNOWN" }, unknown, unknown, clean("bbb")], 3,
       [FULL_FIELDS, NARROW_FIELDS, NARROW_FIELDS, NARROW_FIELDS], { headRefOid: "bbb", headMoved: true, mergeable: "UNKNOWN", mergeStateStatus: "UNKNOWN", stale: true }],
@@ -203,7 +203,9 @@ test("fetchPrFactsWithSettledMergeable re-polls the narrow fields to a settled v
     const { fieldLists, runChild } = stubPrViewGh(responses);
     const result = await fetchPrFactsWithSettledMergeable({ repo: "owner/repo", pr: 1 }, { runChild, sleep: async () => {}, maxPolls });
     assert.deepEqual(fieldLists, expectedFields, JSON.stringify(responses));
-    assert.deepEqual(result, expected, JSON.stringify(responses));
+    // A full fetch answers every field of the detector; the stale result holds only its own fields.
+    const empty = { number: null, state: null, isDraft: null, baseRefName: null, body: null, title: null, closingIssuesReferences: [], reviews: [], files: [], statusCheckRollup: [] };
+    assert.deepEqual(result, expected.stale ? expected : { ...empty, ...expected }, JSON.stringify(responses));
   }
 });
 
@@ -3688,7 +3690,7 @@ test("detect-pr-gate-coordination-state routes to pre_approval_gate when a linge
 });
 
 test("fetchCopilotEverFormallyRequested treats a copilot-x timeline request as not the sanctioned reviewer", async () => {
-  const runChild = async () => ({ code: 0, stdout: "copilot-x\n", stderr: "" });
+  const runChild = useGhBridge(async () => ({ code: 0, stdout: "copilot-x\n", stderr: "" }));
   assert.equal(await fetchCopilotEverFormallyRequested({ repo: "owner/repo", pr: 1 }, { runChild }), false);
 });
 
@@ -5755,7 +5757,7 @@ describe("pull-request coordination snapshot", () => {
   const context = { repo: "owner/repo", pr: 10, currentHeadSha: HEAD, prData: { isDraft: true }, gateEvidence: { draftGateSatisfied: false } };
   const failingRuntime = (root) => {
     const calls = [];
-    return { calls, runtime: { coordinationSnapshotRoot: root, repoRoot: root, env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild: async (cmd, args) => { calls.push(args); throw new Error("fresh fetch attempted"); } } };
+    return { calls, runtime: { coordinationSnapshotRoot: root, repoRoot: root, env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild: useGhBridge(async (cmd, args) => { calls.push(args); throw new Error("fresh fetch attempted"); }) } };
   };
   const withRoot = async (fn) => {
     const root = await mkdtemp(path.join(os.tmpdir(), "dev-loops-coordination-snapshot-"));
@@ -6636,7 +6638,7 @@ test("loop gate-coordination resolves a relative --operator-focus-file against c
     await mkdir(path.join(dir, "sub"));
     await writeFile(path.join(dir, "sub", "focus.json"), JSON.stringify({ items: [{ fingerprint: "a".repeat(16), decision: "fix it" }] }), "utf8");
     process.chdir(path.join(dir, "sub"));
-    const runChild = async () => { throw new Error("GitHub was read"); };
+    const runChild = useGhBridge(async () => { throw new Error("GitHub was read"); });
     // The file exists only under the subdirectory cwd: validation passes and the run reaches the first GitHub read.
     await assert.rejects(detectPrGateCoordinationState({ repo: "o/r", pr: 1, operatorFocusFile: "focus.json" }, { repoRoot: dir, runChild }), /GitHub was read/);
   } finally {

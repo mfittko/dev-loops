@@ -27,7 +27,9 @@ export const getRequestedReviewers = (client: GitHubClient, { owner, repo, pr }:
   get(client, "GET /repos/{owner}/{repo}/pulls/{pull_number}/requested_reviewers", { owner, repo, pull_number: pr });
 export const getIssueComment =(client: GitHubClient, { owner, repo, commentId }: RepoTarget & { commentId: number }) =>
   get(client, "GET /repos/{owner}/{repo}/issues/comments/{comment_id}", { owner, repo, comment_id: commentId });
-export const listRunJobsPage = (client: GitHubClient, target: PageTarget & { runId: number }) =>
+export const getReviewComment = (client: GitHubClient, { owner, repo, commentId }: RepoTarget & { commentId: number }) =>
+  get(client, "GET /repos/{owner}/{repo}/pulls/comments/{comment_id}", { owner, repo, comment_id: commentId });
+export const listRunJobsPage =(client: GitHubClient, target: PageTarget & { runId: number }) =>
   get(client, "GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs", paged({ ...target, runId: undefined, run_id: target.runId }));
 export const listMilestonesPage = (client: GitHubClient, target: PageTarget & { state?: string }) =>
   get(client, "GET /repos/{owner}/{repo}/milestones", paged({ ...target }));

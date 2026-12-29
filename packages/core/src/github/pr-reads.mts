@@ -7,7 +7,7 @@
 
 import { parseJsonText } from "./gh.mts";
 import { open } from "./issue-reads.mts";
-import { getPullRequest, isPrViewField, listAllIssueComments, listIssueCommentsPage, listPullRequestReviews, listReviewThreads } from "./rest-reads.mts";
+import { getPullRequest, getPullRequestGateFacts, getReviewComment, isPrViewField,listAllIssueComments, listIssueCommentsPage, listPullRequestReviews, listReviewThreads } from "./rest-reads.mts";
 import { runChild as defaultRunChild } from "./run-child.mts";
 
 /** @typedef {{ repo: string, pr: number | string }} PrTarget */
@@ -69,6 +69,18 @@ export async function viewPr(options, runtime = {}) {
 
 type Target = { repo: string; pr: number | string };
 type ReadRuntime = { env?: Record<string, string | undefined>; client?: any; signal?: AbortSignal };
+
+/** The facts of the gate detector under the field names of `gh pr view --json`, all of one head. */
+export async function readPrGateFacts({ repo, pr }: Target, runtime: ReadRuntime = {}): Promise<any> {
+  const { client, target } = await open(repo, runtime);
+  return getPullRequestGateFacts(client, { ...target, pr: Number(pr) });
+}
+
+/** One review comment by its database id, as REST answers it. */
+export async function readReviewComment({ repo, commentId }: { repo: string; commentId: number | string }, runtime: ReadRuntime = {}): Promise<any> {
+  const { client, target } = await open(repo, runtime);
+  return getReviewComment(client, { ...target, commentId: Number(commentId) });
+}
 
 /**
  * Every issue comment of a pull request, with the rows as GitHub sends them: a row without a trust field

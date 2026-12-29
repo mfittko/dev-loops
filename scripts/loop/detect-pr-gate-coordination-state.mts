@@ -5,7 +5,6 @@ import {
   buildParseError,
   formatCliError,
   isDirectCliRun,
-  parseJsonText,
   parseReviewThreads,
   resolveDraftGateRoundResetMs,
   summarizeCopilotReviews,
@@ -13,6 +12,9 @@ import {
 import { parsePositiveInteger, parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { loadDevLoopConfigStrict, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveGateConfig, resolveLightMode, resolveRefinement } from "@dev-loops/core/config";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { viewIssue } from "@dev-loops/core/github/issue-ops";
+import { readPrGateFacts, viewPr } from "@dev-loops/core/github/pr-reads";
+import { readReviewRequests } from "@dev-loops/core/github/ci-reads";
 import { extractLoneRefsIssue, extractSliceRef } from "@dev-loops/core/github/closing-ref-guard";
 import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment-trust";
 import { buildSnapshotFromPrFacts, interpretLoopState, isCopilotRoundCapReached, reopenRoundCapCycle, STATE, summarizeLoopInterpretation } from "@dev-loops/core/loop/copilot-loop-state";
@@ -301,20 +303,12 @@ export function parseGitStatusConflictFiles(text) {
   }
   return conflictFiles;
 }
-async function readPrView(fields, { repo, pr }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
-  const result = await runChild(ghCommand, ["pr", "view", String(pr), "--repo", repo, "--json", fields], env);
-  if (result.code !== 0) {
-    throw new Error(`gh command failed: ${result.stderr.trim() || `exit code ${result.code}`}`);
-  }
-  return parseJsonText(result.stdout, { label: "gh pr view" });
-}
-
-const fetchPrFacts = (target, runtime) => readPrView("number,state,isDraft,headRefOid,baseRefName,mergeable,mergeStateStatus,body,title,closingIssuesReferences,reviews,statusCheckRollup,files", target, runtime);
+const fetchPrFacts = (target, { env }) => readPrGateFacts(target, { env });
 
 // Only `mergeable` and `mergeStateStatus` change while GitHub settles, so the
 // re-polls read just those two plus `headRefOid`. A re-poll that sees a different
 // head falls back to one full fetch, so `mergeable` always belongs to the head returned.
-const fetchPrMergeable = (target, runtime) => readPrView("headRefOid,mergeable,mergeStateStatus", target, runtime);
+const fetchPrMergeable = async (target, { env }) => (await viewPr({ ...target, fields: "headRefOid,mergeable,mergeStateStatus" }, { env })).pr;
 
 // GitHub computes `mergeable` asynchronously, so a freshly-pushed head briefly
 // reads `UNKNOWN`. After the initial fetch, re-poll up to `maxPolls` more times
@@ -491,17 +485,9 @@ function currentSpecDigests(prData, issueBodies) {
   return digest ? [digest] : [];
 }
 
-async function fetchIssueBody({ repo, issue }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
-  const result = await runChild(
-    ghCommand,
-    ["issue", "view", String(issue), "--repo", repo, "--json", "body"],
-    env,
-  );
-  if (result.code !== 0) {
-    return null;
-  }
+async function fetchIssueBody({ repo, issue }, { env = process.env } = {}) {
   try {
-    const payload = parseJsonText(result.stdout, { label: "gh issue view" });
+    const { issue: payload } = await viewIssue({ repo, issue, fields: "body" }, { env });
     return typeof payload?.body === "string" ? payload.body : "";
   } catch {
     return null;
@@ -1502,19 +1488,14 @@ export function resolveRoundCapCleanFallback({ roundCapCleanEligible, evaluatorR
   return roundCapCleanEligible === true || isRoundCapReachedCleanGrant(evaluatorResult);
 }
 
-export async function fetchCopilotEverFormallyRequested({ repo, pr }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
-  const result = await runChild(
-    ghCommand,
-    ["api", `repos/${repo}/issues/${pr}/timeline`, "--paginate", "--jq",
-      '.[] | select(.event == "review_requested") | select(.requested_reviewer.login != null) | .requested_reviewer.login'],
-    env,
-  );
-  if (result.code !== 0) return false;
-  for (const line of result.stdout.trim().split("\n")) {
-    const login = line.trim();
-    if (login && isSanctionedCopilotReviewerLogin(login)) return true;
+export async function fetchCopilotEverFormallyRequested({ repo, pr }, { env = process.env } = {}) {
+  let requests;
+  try {
+    requests = await readReviewRequests({ repo, pr }, { env });
+  } catch {
+    return false;
   }
-  return false;
+  return requests.some(({ login }) => typeof login === "string" && isSanctionedCopilotReviewerLogin(login));
 }
 
 /**

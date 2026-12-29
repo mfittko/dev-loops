@@ -3,7 +3,7 @@ import { test } from "bun:test";
 import { createGitHubClient } from "@dev-loops/gh-wire";
 
 import { FAKE_GITHUB_ENV, fakeGitHubFetch, githubAnswer } from "../../../test/_github-fake.mjs";
-import { listIssueComments, listRestPrReviews, readIssueCommentRows, readReviewThreads, viewPr } from "../src/github/pr-reads.mts";
+import { listIssueComments, listRestPrReviews, readIssueCommentRows, readPrGateFacts, readReviewThreads, viewPr }from "../src/github/pr-reads.mts";
 import { fetchGithubReviewThreadsPayload } from "../../../scripts/github/capture-review-threads.mts";
 import { fetchAllReviewThreadsWithSkips } from "../../../scripts/github/list-review-threads.mts";
 import { parseReviewThreads } from "../src/github/review-threads.mts";
@@ -34,6 +34,22 @@ test("readIssueCommentRows reads the next page after a full one and keeps a row 
   fakeGlobalGitHub({ "GET /repos/o/r/issues/1/comments": (url) => (url.searchParams.get("page") === "1" ? Array.from({ length: 100 }, (_, id) => ({ id })) : [{ id: 100 }]) });
   const rows = await readIssueCommentRows(TARGET, { env: FAKE_GITHUB_ENV });
   assert.deepEqual([rows.length, rows.at(-1)], [101, { id: 100 }]);
+});
+
+test("readPrGateFacts reads all facts of one head, a second page of files and refuses a head that moved between pages", async () => {
+  const connection = (nodes, endCursor = null) => ({ pageInfo: { hasNextPage: endCursor !== null, endCursor }, nodes });
+  const facts = {
+    number: 1, state: "OPEN", isDraft: false, headRefOid: "abc", baseRefName: "main", mergeable: "MERGEABLE",
+    mergeStateStatus: "CLEAN", body: "b", title: "t", closingIssuesReferences: connection([]), reviews: connection([]),
+    files: connection([{ path: "a" }], "next"), commits: { nodes: [] },
+  };
+  const read = (secondHead) => {
+    fakeGlobalGitHub({ "POST /graphql": (_url, { variables }) => pullAnswer(variables.after === null ? facts : { headRefOid: secondHead, files: connection([{ path: "b" }]) }) });
+    return readPrGateFacts(TARGET, { env: FAKE_GITHUB_ENV });
+  };
+  const result = await read("abc");
+  assert.deepEqual([result.headRefOid, result.files.map((file) => file.path), result.statusCheckRollup, result.reviews], ["abc", ["a", "b"], [], []]);
+  await assert.rejects(read("def"), /head of pull request #1 moved during the read/u);
 });
 
 test("viewPr reads a second page of the checks in the shape of gh, and refuses a head that moved between pages", async () => {

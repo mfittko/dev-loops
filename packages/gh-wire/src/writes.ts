@@ -376,7 +376,8 @@ export const createPendingReview = (client: GitHubClient, { owner, repo, number,
 export const createIssueComment = (client: GitHubClient, { owner, repo, number, body }: RepoTarget & { number: number; body: string }) =>
   post(client, "POST /repos/{owner}/{repo}/issues/{issue_number}/comments", { owner, repo, issue_number: number, body }, (data) => {
     if (!/^https?:\/\//u.test(data?.html_url)) throw unusable("GitHub did not return a comment URL.");
-    return { url: data.html_url as string };
+    // `comment` is the stored row, so a caller can read its author without a second read.
+    return { url: data.html_url as string, comment: data as any };
   });
 
 export function updateIssueComment(client: GitHubClient, { owner, repo, commentId, body }: RepoTarget & { commentId: number | string; body: string }) {

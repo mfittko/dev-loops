@@ -71,7 +71,8 @@ export async function commentIssue(options: any, { env = process.env, run = defa
   // the ONLY sanctioned escape for a deliberate cross-reference, threaded from
   // the generic CLI writers' --allowed-refs option.
   guardCommentBodyNoIssuePrIds(body, { ref: "issue comment body", allowedRefs: options.allowedRefs, standingAuthorization: options.standingAuthorization === true });
-  return postIssueComment({ repo: options.repo, issue: options.issue, body }, { env, run, client, signal });
+  const { comment: _row, ...result } = await postIssueComment({ repo: options.repo, issue: options.issue, body }, { env, run, client, signal });
+  return result;
 }
 
 // ── list-issues ─────────────────────────────────────────────────────────

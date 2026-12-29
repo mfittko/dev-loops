@@ -22,9 +22,21 @@ export async function listCommitWorkflowRuns(client: GitHubClient, { owner, repo
   return rows.map((run) => ({ name: need(run, "name") ?? "", status: need(run, "status"), conclusion: need(run, "conclusion") ?? "" }));
 }
 
-const headQuery = (checkRun: string, context: string) => `query($owner:String!,$name:String!,$pr:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$pr){headRefOid commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{__typename ... on CheckRun{${checkRun}} ... on StatusContext{${context}}}}}}}}}}}`;
+const rollupSelection = (checkRun: string, context: string) => `commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{__typename ... on CheckRun{${checkRun}} ... on StatusContext{${context}}}}}}}}`;
+const headQuery = (checkRun: string, context: string) => `query($owner:String!,$name:String!,$pr:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$pr){headRefOid ${rollupSelection(checkRun, context)}}}}`;
 const HEAD_QUERY = headQuery("name", "context");
-const VIEW_QUERY = headQuery("name status conclusion startedAt completedAt detailsUrl checkSuite{workflowRun{workflow{name}}}", "context state targetUrl createdAt");
+const VIEW_FIELDS = ["name status conclusion startedAt completedAt detailsUrl checkSuite{workflowRun{workflow{name}}}", "context state targetUrl createdAt"] as const;
+const VIEW_QUERY = headQuery(...VIEW_FIELDS);
+/** The selection of the check rollup of a pull request node, with the fields of `rollupRow`. */
+export const ROLLUP_SELECTION = rollupSelection(...VIEW_FIELDS);
+
+/** The rollup connection of a pull request node. */
+export function rollupContexts(pull: any): any {
+  const commit = needList(need(pull, "commits"), "nodes")[0];
+  // A commit without any check or status has no rollup.
+  const rollup = commit ? need(need(commit, "commit"), "statusCheckRollup") : null;
+  return rollup ? need(rollup, "contexts") : { nodes: [], pageInfo: { hasNextPage: false } };
+}
 
 async function readRollup(client: GitHubClient, query: string, { owner, repo, pr }: RepoTarget & { pr: number }) {
   const heads: string[] = [];
@@ -32,10 +44,7 @@ async function readRollup(client: GitHubClient, query: string, { owner, repo, pr
     const data: any = await client.graphql(query, { owner, name: repo, pr, after });
     const pull = need(need(data, "repository"), "pullRequest");
     heads.push(need(pull, "headRefOid"));
-    const commit = needList(need(pull, "commits"), "nodes")[0];
-    // A commit without any check or status has no rollup.
-    const rollup = commit ? need(need(commit, "commit"), "statusCheckRollup") : null;
-    return rollup ? need(rollup, "contexts") : { nodes: [], pageInfo: { hasNextPage: false } };
+    return rollupContexts(pull);
   }, "checks");
   return { headRefOid: heads.at(-1) as string, heads, statusCheckRollup };
 }
@@ -49,7 +58,7 @@ export async function getPullRequestCheckRollup(client: GitHubClient, target: Re
 const NO_TIME = "0001-01-01T00:00:00Z";
 
 // A row of `gh pr view --json statusCheckRollup`.
-const rollupRow = (node: any) => (need(node, "__typename") === "StatusContext"
+export const rollupRow = (node: any) =>(need(node, "__typename") === "StatusContext"
   ? { __typename: "StatusContext", context: need(node, "context"), startedAt: need(node, "createdAt"), state: need(node, "state"), targetUrl: need(node, "targetUrl") ?? "" }
   : {
     __typename: node.__typename,
