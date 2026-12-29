@@ -1124,7 +1124,9 @@ for (const code of ["EACCES", "EIO", "ENOTDIR", "ELOOP"]) for (const target of [
       lstat: async (file) => { if (file === failingPath) { injected++; throw Object.assign(new Error(code), { code }); } return lstat(file); },
     }, await import("../../scripts/github/_work-order-protocol.mts"), await import("../../scripts/github/_fixer-emission-evidence.mts"),
     await import("../../scripts/github/_gate-artifact-paths.mts"), await import("../../scripts/lib/head-sha.mts"));
-    const load = runInNewContext(`${source.slice(source.indexOf("async function loadDeliveredHandoff"), source.indexOf("// Builds the { threadId"))}\nloadDeliveredHandoff`, context);
+    const typed = source.slice(source.indexOf("async function loadDeliveredHandoff"), source.indexOf("// Builds the { threadId"));
+    // The VM takes JavaScript, so the type annotations of the function are removed first.
+    const load = runInNewContext(`${new Bun.Transpiler({ loader: "ts" }).transformSync(typed)}\nloadDeliveredHandoff`, context);
     await assert.rejects(load({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan: f.planPath },
       { repoRoot: root, receiptTmpRoot: path.join(root, "tmp"), runtime: {} }), (error) => !error.code && !error.activeFixer && /result_missing/.test(error.message));
     assert.equal(injected, 1, "the authenticated missing branch must reach the lstat failure");
