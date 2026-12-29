@@ -195,6 +195,13 @@ function ghCommandOf(url, { query = "", variables = {} }) {
     };
   }
   if (/^repos\/.+\/pulls\/\d+$/u.test(path)) return { args: ["api", path], answer: (stdout) => parsed(stdout) ?? {} };
+  const files = path.match(/^repos\/(.+)\/pulls\/(\d+)\/files$/u);
+  if (files) {
+    return {
+      args: ["pr", "diff", files[2], "--repo", files[1], "--name-only"],
+      answer: (stdout) => stdout.split("\n").filter(Boolean).map((filename) => ({ filename })),
+    };
+  }
   const runs = path.match(/^repos\/(.+)\/actions\/runs$/u);
   if (runs) {
     return {
