@@ -17,8 +17,7 @@ import {
   submitPendingReview,
   updateGateReview,
 } from "./_gate-finding-surface.mts";
-import { REVIEW_LEDGER_VALUE_RE, wrapHumanReviewBody } from "./_verdict-body.mts";
-import { readReviewLedgerLine } from "./audit-review-marker-presence.mts";
+import { REVIEW_LEDGER_VALUE_RE, readReviewLedgerLine, wrapHumanReviewBody } from "./_verdict-body.mts";
 import { resolveGateArtifactTmpRoot, resolveMainWorktreeRoot } from "../loop/_repo-root-resolver.mts";
 
 /** Parsed options, a result or a ledger item: loose data that each function checks where it reads it. */

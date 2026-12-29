@@ -107,7 +107,6 @@ import {
   withReviewSubmitCommand,
 } from "./_review-gate-submit.mts";
 // The tests that import these from the poster; the slice poster-rest removes these re-exports.
-export { buildReviewSubmitCommand } from "./_review-gate-submit.mts";
 export { normalizeStructuredFindings, renderGateReviewCommentBody, renderStructuredFindings } from "./_verdict-body.mts";
 import { computeSpecDigest, extractSpecFromBody, normalizeCriterionText, stampSpecAuthorityIdentity } from "@dev-loops/core/loop/spec-authority";
 import { readSpecAuthorityIdentity } from "../lib/spec-authority-stamp.mts";

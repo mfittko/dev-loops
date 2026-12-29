@@ -69,7 +69,7 @@ import { CAP_STOP_RECOVERY, emptyClosureDeltaRecovery, resolveCapRound, resolveS
 import { isCleanCapRound, readClosedPriorRoundLogs, isBaseMergeRound } from "./_gate-rounds.mts";
 import { collectFingerprints, fingerprintFinding, listPrReviews, normalizePriorItems } from "./_gate-finding-surface.mts";
 import { resolveAuthenticatedLogin } from "./post-gate-findings.mts";
-import { readReviewLedgerLine } from "./audit-review-marker-presence.mts";
+import { readReviewLedgerLine } from "./_verdict-body.mts";
 import { assertWorktreeAtHead, captureDiffFromBase, captureMainRelativeChangedFilesSince, isBaseOnlyMergeSince, normalizeBaseRef, parseChangedFiles, reviewedWorktreeRoot, runGitCommand } from "../lib/git-delta.mts";
 import { existsSync } from "node:fs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
