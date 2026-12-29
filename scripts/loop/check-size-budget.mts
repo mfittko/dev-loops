@@ -471,8 +471,7 @@ function captureSizeBudgetDiff({ base, head = "HEAD", workingTree = false, repoR
   // scripts/lib/git-delta.mjs); this path keeps its own runGit stdio
   // and three captured views below.
   const isolation = DIFF_ISOLATION_FLAGS;
-  const runGit = (args: string[]) => execFileSync("git", [...isolation, ...args], {
-    timeout: 120_000,
+  const runGit = (args: string[]) => execFileSync("git", [...isolation, ...args], { // spawn-timeout:allow local git diff, bounded by maxBuffer; a timeout would add a refusal
     cwd: repoRoot,
     encoding: "utf8",
     maxBuffer,
