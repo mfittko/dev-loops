@@ -33,7 +33,7 @@ for (const [name, copilotContent] of [["missing", null], ["broken", "{ not json"
       await withViewerServer({ repo: "owner/repo", pr: 55, copilotInputPath, reviewerInputPath }, {}, async (base) => {
         const json = await requestOnce(`${base}/snapshot.json`);
         assert.equal(json.statusCode, 200, json.body);
-        assert.ok(JSON.parse(json.body).markers.missing.includes("live Copilot loop state (detection failed)"), json.body);
+        assert.deepEqual(JSON.parse(json.body).markers.missing, ["live Copilot loop state (detection failed)"], json.body);
         const page = await requestOnce(`${base}/`);
         assert.equal(page.statusCode, 200, page.body);
         assert.match(page.body, /live Copilot loop state \(detection failed\)/);
