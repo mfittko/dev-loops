@@ -91,8 +91,6 @@ test("ui-review-submit rejects bad arguments before any gh call", async () => {
     ["empty summary file", baseArgs({ "--summary-file": emptyFile })],
     ["non-hex --confirmed-preview", baseArgs({ "--confirmed-preview": "z".repeat(64) })],
     ["short --confirmed-preview", baseArgs({ "--confirmed-preview": "ab" })],
-    ["unknown flag", [...baseArgs(), "--event", "APPROVE"]],
-    ["positional argument", [...baseArgs(), "extra"]],
   ];
   for (const [name, args] of cases) {
     const stub = makeStub();

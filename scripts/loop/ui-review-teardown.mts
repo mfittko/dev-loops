@@ -20,7 +20,7 @@ import { parseCommandArgs, runChild, shellQuote } from "../_cli-primitives.mts";
 import { loadDevLoopConfig, resolveUiReviewRunRecipe } from "@dev-loops/core/config";
 import { teardown } from "@dev-loops/core/loop/ui-review-teardown";
 import { cleanupWorktree } from "./cleanup-worktree.mts";
-import { readResultJson } from "./_ui-review-helpers.mts";
+import { readDestructiveAck, readResultJson } from "./_ui-review-helpers.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 
@@ -77,7 +77,7 @@ const OPTIONS: Record<string, OptionSpec> = {
   "row-manifest": { type: "string" },
   // Bare flag or `=true` confirms; explicit `=false`/`=0`/`=no` must NOT
   // confirm (fail-safe — destructive steps stay gated unless truly asked).
-  confirm: { type: "boolean", read: (value: string) => !/^(false|0|no)$/iu.test(value.trim()) },
+  confirm: { type: "boolean", read: readDestructiveAck },
   "no-stop-app": { type: "boolean", inline: "ignore" },
   out: { type: "string" },
 };

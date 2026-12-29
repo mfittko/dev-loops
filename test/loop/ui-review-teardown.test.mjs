@@ -691,10 +691,12 @@ test("parseUiReviewTeardownCliArgs: requires --repo-root and --provision-result"
   assert.throws(() => parseUiReviewTeardownCliArgs(["--repo-root", "/r"]), /provision-result/);
 });
 
-test("parseUiReviewTeardownCliArgs: --confirm is fail-safe (bare confirms, =false does not)", () => {
+test("parseUiReviewTeardownCliArgs: --confirm is fail-safe (bare confirms, =false, =0 and =no do not)", () => {
   const base = ["--repo-root", "/r", "--provision-result", "/p.json"];
   assert.equal(parseUiReviewTeardownCliArgs(base).confirm, false, "default is unconfirmed");
   assert.equal(parseUiReviewTeardownCliArgs([...base, "--confirm"]).confirm, true);
-  assert.equal(parseUiReviewTeardownCliArgs([...base, "--confirm=false"]).confirm, false);
+  for (const value of ["false", "0", "no"]) {
+    assert.equal(parseUiReviewTeardownCliArgs([...base, `--confirm=${value}`]).confirm, false, value);
+  }
   assert.equal(parseUiReviewTeardownCliArgs([...base, "--no-stop-app"]).stopApp, false);
 });

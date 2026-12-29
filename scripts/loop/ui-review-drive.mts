@@ -106,6 +106,7 @@ type LightTrackReader = (args: { repo: string; pr?: number; boundary: string }) 
 interface Seams {
   importPlaywright?: () => unknown;
   launchBrowser?: (options: { repoRoot: string }) => Promise<Browser>;
+  closeTimeoutMs?: number;
   readLightTrack?: LightTrackReader;
 }
 
@@ -261,6 +262,7 @@ async function operate(options: Args, {
   // Without a profile directory the launch gives a browser, not a context.
   launchBrowser = (launchOptions) => launchWebkit({ ...launchOptions, ...(importPlaywright && { importPlaywright }) }) as Promise<Browser>,
   readLightTrack = (args) => readLightTrackGrant(args as Parameters<typeof readLightTrackGrant>[0]),
+  closeTimeoutMs = 10_000,
 }: CommandContext & Seams) {
   const stopped = (stopReason: string, extra = {}) => ({
     ok: false, stopped: true, stopReason, steps: [], captures: [], failures: [], caps: {},
@@ -305,6 +307,7 @@ async function operate(options: Args, {
   const driveSession = randomUUID();
 
   let browser;
+  let drove = false;
   try {
     browser = await launchBrowser({ repoRoot: options.repoRoot });
   } catch (err) {
@@ -341,7 +344,7 @@ async function operate(options: Args, {
         dispose: () => context.close(),
       };
     };
-    return light
+    const result = light
       ? await driveUiReviewLight(
         { light: recipe.light!, appUrl: options.appUrl, login: recipe.login, interstitials: recipe.interstitials, serverLogExceptionPattern: recipe.serverLogExceptionPattern, caps: recipe.caps, driveSession },
         // A tail per locale: each read returns only the bytes appended since its own open, so no log line is classified twice.
@@ -360,13 +363,22 @@ async function operate(options: Args, {
         },
         (await openSession(null, logTail)).seams,
       );
+    drove = true;
+    return result;
   } finally {
-    // The result is written after this function returns, so a failed close must not drop it; SHELL turns it into exit 1.
+    // The result is written after this function returns, so a failed or hung close must not drop it; SHELL turns it into exit 1.
+    // shortcut: a hung close can still keep the process alive after the output is written; add a forced exit when a caller needs the exit code.
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      await browser.close();
+      await Promise.race([browser.close(), new Promise((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(`browser close did not finish within ${closeTimeoutMs} ms`)), closeTimeoutMs);
+      })]);
     } catch (error) {
       options.closeFailed = true;
-      stderr.write(`${formatCliError(error)}\n`);
+      // A thrown drive error is printed by the runner and stays the only envelope.
+      if (drove) stderr.write(`${formatCliError(error)}\n`);
+    } finally {
+      clearTimeout(timer);
     }
   }
 }

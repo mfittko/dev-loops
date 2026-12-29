@@ -25,6 +25,7 @@ import { loadDevLoopConfig, resolveUiReviewRunRecipe } from "@dev-loops/core/con
 import { provisionAndBoot } from "@dev-loops/core/loop/ui-review-provision";
 import { isMainCheckout, isListedWorktree, parseMainWorktreePath, parseAllWorktreePaths } from "@dev-loops/core/loop/worktree-guard";
 import { ensureWorktree } from "./ensure-worktree.mts";
+import { readDestructiveAck } from "./_ui-review-helpers.mts";
 import { INSTALL_ENV_HINT, installEnv } from "./_worktree-deps.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
@@ -84,7 +85,7 @@ const OPTIONS: Record<string, OptionSpec> = {
   branch: { type: "string" },
   // Bare flag or `=true` acks; an explicit `=false`/`=0`/`=no` must NOT ack
   // (fail closed — a destructive migration stays blocked unless truly asked).
-  "ack-destructive-migration": { type: "boolean", read: (value: string) => !/^(false|0|no)$/iu.test(value.trim()) },
+  "ack-destructive-migration": { type: "boolean", read: readDestructiveAck },
   out: { type: "string" },
 };
 

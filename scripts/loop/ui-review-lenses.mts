@@ -27,16 +27,16 @@ import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type C
 /** The four lenses, in canonical (documented, stable) order. A lens result set
  * MUST carry exactly these — no more, no fewer — or the validator rejects it,
  * so a dropped lens is never silently converged as a partial review. */
-export const UI_REVIEW_LENSES = Object.freeze([
-  Object.freeze({ name: "a11y", groundedIn: "axe.json", judges: "computed accessibility facts (contrast, missing names/roles)" }),
-  Object.freeze({ name: "layout-geometry", groundedIn: "snapshot.json", judges: "layout, spacing, clipping, overlap from the a11y tree + geometry" }),
-  Object.freeze({ name: "visual", groundedIn: "screenshot.png", judges: "visual hierarchy, callouts, state-transition clarity from the pixels" }),
-  Object.freeze({ name: "interaction", groundedIn: "console.json", judges: "console errors, failed network requests, and interaction-state signals" }),
-]);
+export const UI_REVIEW_LENSES = Object.freeze({
+  a11y: Object.freeze({ groundedIn: "axe.json", judges: "computed accessibility facts (contrast, missing names/roles)" }),
+  "layout-geometry": Object.freeze({ groundedIn: "snapshot.json", judges: "layout, spacing, clipping, overlap from the a11y tree + geometry" }),
+  visual: Object.freeze({ groundedIn: "screenshot.png", judges: "visual hierarchy, callouts, state-transition clarity from the pixels" }),
+  interaction: Object.freeze({ groundedIn: "console.json", judges: "console errors, failed network requests, and interaction-state signals" }),
+});
 
 /** The lens names in canonical order. The order is the deterministic tie-break when two lenses report the
- * SAME defect at EQUAL severity. A literal, because a command calls no code on import. */
-export const UI_REVIEW_LENS_NAMES = Object.freeze(["a11y", "layout-geometry", "visual", "interaction"]);
+ * SAME defect at EQUAL severity. */
+export const UI_REVIEW_LENS_NAMES = Object.freeze(Object.keys(UI_REVIEW_LENSES));
 
 /** Severity ladder — the SAME four values the vision template allows
  * (`must-fix` from the interaction lens; `high`/`medium`/`low` from the

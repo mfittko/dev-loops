@@ -36,6 +36,9 @@ export const LOOP_INFO_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta
 /** Bound a prior-stage result read, matching the PR diff fetch's maxBuffer. */
 const MAX_RESULT_BYTES = 16 * 1024 * 1024;
 
+/** The inline value of a flag that authorizes a destructive step: `=false`, `=0` and `=no` do not authorize it. */
+export const readDestructiveAck = (value: string) => !/^(false|0|no)$/iu.test(value.trim());
+
 /** Read + parse a prior-stage result JSON, bounded. Returns null ONLY for a
  * genuinely OMITTED path (`file === undefined`); a SUPPLIED path that can't be
  * stat/read/parsed FAILS CLOSED (throws `parseError`). A supplied-but-unreadable
