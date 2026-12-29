@@ -25,7 +25,7 @@
  * flaky/forbidden lookup must never pass the gate), 2 on usage/parse error.
  *
  * No third-party/npm dependencies: this script runs in the release workflows
- * before `npm ci`, but it may import sibling repo scripts (resolve-npm-dist-tag.mjs,
+ * before `npm ci`, but it may import sibling repo scripts (scripts/lib/release-versions.mts,
  * jq-output.mjs).
  */
 import { execFileSync, type ExecFileSyncOptions } from "node:child_process";

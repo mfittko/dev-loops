@@ -2,7 +2,7 @@
  * Raw issue reads. This module imports only the GitHub transport; callers apply dev-loops policy to the result.
  */
 import { parseRepoSlug } from "./repo-slug.mts";
-import { createGitHubClient, getIssue, listIssues } from "./ci-issue-transport.mts";
+import { createGitHubClient, getIssue, listIssues, listSubIssues } from "./ci-issue-transport.mts";
 
 export const ISSUE_PARENT_QUERY = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){parent{number repository{nameWithOwner}}}}}";
 
@@ -44,6 +44,11 @@ export async function viewIssue(options, runtime = {}) {
   const fields = (options.fields ?? VIEW_ISSUE_DEFAULT_FIELDS).split(",");
   const { client, target } = await open(options.repo, runtime);
   return { ok: true, issue: await getIssue(client, { ...target, number: Number(options.issue), fields }) };
+}
+
+export async function readSubIssues(options, runtime = {}) {
+  const { client, target } = await open(options.repo, runtime);
+  return listSubIssues(client, { ...target, issue: Number(options.issue) });
 }
 
 /** The issues with `number,title,state,labels`. As many entries as the limit can mean a cut list. */

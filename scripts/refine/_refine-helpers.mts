@@ -4,8 +4,7 @@ import { readFile } from "node:fs/promises";
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
 import { parseCommandArgs, parsePositiveInteger } from "../_cli-primitives.mts";
 import { detectRepoSlug, parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { viewIssue } from "@dev-loops/core/github/issue-ops";
-import { createGitHubClient, listSubIssues } from "@dev-loops/core/github/rest-reads";
+import { open as openRepo, readSubIssues, viewIssue } from "@dev-loops/core/github/issue-ops";
 import { extractSection } from "@dev-loops/core/loop/markdown-sections";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, type OutputOptions } from "../lib/jq-output.mts";
@@ -180,7 +179,7 @@ export async function loadTreeOnline({ issue, repo, cwd = process.cwd(), env = p
   const parsed = parseRepoSlug(resolvedRepo, { errorMessage: "--repo must match <owner/name>" });
   const { owner, name } = parsed;
 
-  const client = await createGitHubClient({ env });
+  const { client } = await openRepo(resolvedRepo, { env });
   const byNumber = new Map<number, TreeIssue>();
   const edges: TreeEdge[] = [];
   const queuedNumbers = new Set([issue]);
@@ -214,7 +213,7 @@ export async function loadTreeOnline({ issue, repo, cwd = process.cwd(), env = p
       existing.parentNumber = current.parentNumber;
     }
 
-    const subIssuesPayload = await listSubIssues(client, { owner, repo: name, issue: number });
+    const subIssuesPayload = await readSubIssues({ repo: `${owner}/${name}`, issue: number }, { env, client });
 
     const currentIssue = byNumber.get(number)!;
     const children: number[] = [];

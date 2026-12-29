@@ -65,10 +65,12 @@ interface Args extends OutputOptions {
 
 const SHELL: CommandShell<Args, void> = {
   usage: `${USAGE}\n`,
-  parse: ([outDir, repoDir]) => {
-    if (outDir === "--help" || outDir === "-h") return { help: true };
+  parse: (argv) => {
+    if (argv.some((arg) => arg === "--help" || arg === "-h")) return { help: true };
+    const unknown = argv.find((arg) => arg.startsWith("-"));
+    if (unknown !== undefined) throw new Error(`Unknown argument: ${unknown}`);
+    const [outDir, repoDir] = argv;
     if (!outDir) throw new Error(USAGE);
-    if (outDir.startsWith("-")) throw new Error(`Unknown argument: ${outDir}`);
     return { outDir, repoDir };
   },
   formatArgumentError: (error) => (error as Error).message,

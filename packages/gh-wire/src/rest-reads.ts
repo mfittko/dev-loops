@@ -24,7 +24,7 @@ export const listTimelinePage = (client: GitHubClient, target: PageTarget & { is
 // GitHub allows 100 sub-issues for one parent, so one page holds them all.
 export const listSubIssues = (client: GitHubClient, { owner, repo, issue }: RepoTarget & { issue: number }) =>
   get(client, "GET /repos/{owner}/{repo}/issues/{issue_number}/sub_issues", { owner, repo, issue_number: issue, per_page: 100 });
-export const getIssueComment =(client: GitHubClient, { owner, repo, commentId }: RepoTarget & { commentId: number }) =>
+export const getIssueComment = (client: GitHubClient, { owner, repo, commentId }: RepoTarget & { commentId: number }) =>
   get(client, "GET /repos/{owner}/{repo}/issues/comments/{comment_id}", { owner, repo, comment_id: commentId });
 export const listRunJobsPage = (client: GitHubClient, target: PageTarget & { runId: number }) =>
   get(client, "GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs", paged({ ...target, runId: undefined, run_id: target.runId }));
