@@ -89,8 +89,8 @@ export function resolveCommentBody(options: { body?: string; bodyFile?: string }
 
 export async function commentIssue(options: any, { env = process.env, run = defaultRunChild, client, signal }: WriteRuntime = {}) {
   assertGithubWriteStubbedInTestMode(run, "issue comment", { env });
-  // `!`: a CLI caller passes `body` or `bodyFile`, so the resolver answers a string.
-  const body = await resolveCommentBody(options)!;
+  // cast: a CLI caller passes `body` or `bodyFile`, so the resolver answers a string.
+  const body = await resolveCommentBody(options) as string;
   // ISSUE/PR-ID GUARD (#1731): a generated comment body must never emit a raw
   // issue/PR id (fail-closed unless explicitly allowlisted). `allowedRefs` is
   // the ONLY sanctioned escape for a deliberate cross-reference, threaded from

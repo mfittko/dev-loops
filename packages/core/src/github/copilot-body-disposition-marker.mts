@@ -38,5 +38,6 @@ export function parseCopilotBodyDispositionMarker(body: unknown) {
 /** True when the bare markdown of `body` holds any `operator`-form marker (every match, not the first). */
 export function hasOperatorDispositionMarker(body: unknown) {
   if (typeof body !== "string") return false;
+  // `!` on `groups`: MARKER_RE has named groups.
   return [...bareMarkdown(body).matchAll(new RegExp(MARKER_RE.source, "g"))].some((match) => match.groups!.operator !== undefined);
 }

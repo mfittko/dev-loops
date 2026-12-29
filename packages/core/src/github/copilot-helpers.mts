@@ -584,6 +584,7 @@ function parseGateReviewCommentFields(body: unknown): IdentifiedGateFields | nul
     return null;
   }
 
+  // cast: the check above saw `gate` and `headSha`.
   return fields as IdentifiedGateFields;
 }
 

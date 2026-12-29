@@ -40,6 +40,7 @@ export function createHarnessAdapter(impl: Partial<HarnessAdapter>): Readonly<Ha
     }
   }
 
+  // cast: the frozen object holds each member of HarnessAdapter.
   return Object.freeze({
     getCwd: impl.getCwd,
     getEnv: impl.getEnv,
@@ -59,5 +60,6 @@ export function isHarnessAdapter(value: unknown): value is HarnessAdapter {
   if (!value || typeof value !== "object") {
     return false;
   }
+  // cast: each member is read as unknown; only its type of "function" counts.
   return REQUIRED_METHODS.every((method) => typeof (value as Partial<HarnessAdapter>)[method] === "function");
 }

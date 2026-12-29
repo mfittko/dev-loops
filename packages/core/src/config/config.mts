@@ -1732,6 +1732,7 @@ function unknownKeyGuidance(unknownKeys: string[], repoRoot: string) {
     if (renamed) parts.push(`${key} was renamed to ${renamed.to} in dev-loops ${renamed.release}; move the value to ${renamed.to}.`);
   }
   for (const key of unknownKeys) {
+    // cast: hasOwn proves that `key` is one of REMOVED_KEYS.
     if (Object.hasOwn(REMOVED_KEYS, key)) parts.push(`${key} was removed; delete it, because ${REMOVED_KEYS[key as keyof typeof REMOVED_KEYS]}.`);
   }
   if (rawKeys.length > 0) parts.push(`${rawKeys.join(", ")} use a removed shape. ${RAW_ANGLE_HINT}`);

@@ -49,7 +49,8 @@ export async function resolveBoardColumnNames({ statuses, columnNames, owner, se
   const otherName = statuses.some((status) => {
     if (!status) return false;
     const { logical } = resolveColumnRef(status, [status], columnNames);
-    return keys.includes(logical as string) && columnNames[logical as string] !== status;
+    // cast: a null logical name is in no list, so the second read does not run.
+    return keys.includes(logical as string) &&columnNames[logical as string] !== status;
   });
   if (!otherName) return columnNames;
   const client = await openBoard({ env });

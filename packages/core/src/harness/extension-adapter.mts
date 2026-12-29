@@ -80,6 +80,7 @@ export function createExtensionHarnessAdapter(impl: Partial<ExtensionHarnessAdap
     }
   }
 
+  // cast: the frozen object holds each member of ExtensionHarnessAdapter.
   return Object.freeze({
     exec: impl.exec,
     on: impl.on,
