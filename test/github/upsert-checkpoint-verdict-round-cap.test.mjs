@@ -619,7 +619,7 @@ test("a judge-marked failOpen act item with a judgeFix at the cap round goes to 
 
 
 test("closureFromHeadOf, shared by the poster and resolveClosureRound, refuses a blank or non-string last head with one message", async () => {
-  const { closureFromHeadOf } = await import("../../scripts/github/write-gate-context.mts");
+  const { closureFromHeadOf } = await import("../../scripts/github/_gate-round-cap.mts");
   const message = /closure round reached but the latest closed prior round's head cannot be recovered/;
   for (const headSha of ["", "  ", 7, undefined]) assert.throws(() => closureFromHeadOf([{ headSha }]), message);
   assert.throws(() => closureFromHeadOf([]), message);

@@ -19,7 +19,7 @@ import { buildDeferredFindingsComment, fingerprintFinding } from "../../scripts/
 import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
 import { hasReopenLine, rejectClosingRefRemoval, sliceLinkageIssues } from "../../scripts/loop/_slice-linkage.mts";
-import { resolveDraftRoundCap } from "../../scripts/github/write-gate-context.mts";
+import { resolveDraftRoundCap } from "../../scripts/github/_gate-round-cap.mts";
 import { dedupeActListByCluster } from "@dev-loops/core/loop/finding-cluster";
 import { shellQuote } from "../../scripts/_cli-primitives.mts";
 import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mts";
