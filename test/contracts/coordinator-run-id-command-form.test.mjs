@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mjs";
+import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mts";
 
 const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
 const COORDINATOR_DOCS = [

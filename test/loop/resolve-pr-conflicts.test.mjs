@@ -11,8 +11,8 @@ import {
   parseResolvePrConflictsCliArgs,
   resolveAdditiveChangelog,
   resolvePrConflicts,
-} from "../../scripts/loop/resolve-pr-conflicts.mjs";
-import { refreshDepsIfChanged } from "../../scripts/loop/_worktree-deps.mjs";
+} from "../../scripts/loop/resolve-pr-conflicts.mts";
+import { refreshDepsIfChanged } from "../../scripts/loop/_worktree-deps.mts";
 
 describe("parseResolvePrConflictsCliArgs", () => {
   test("rejects unknown flags (typos like --no-verfy)", () => {

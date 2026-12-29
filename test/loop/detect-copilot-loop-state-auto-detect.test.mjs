@@ -5,10 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { autoDetectSnapshot } from "../../scripts/loop/detect-copilot-loop-state.mjs";
+import { autoDetectSnapshot } from "../../scripts/loop/detect-copilot-loop-state.mts";
 import { useGhBridge } from "../_helpers.mjs";
 import { interpretLoopState } from "@dev-loops/core/loop/copilot-loop-state";
-import * as unobservableRecord from "../../scripts/loop/_unobservable-review-request-record.mjs";
+import * as unobservableRecord from "../../scripts/loop/_unobservable-review-request-record.mts";
 import {
   GH_RUNNER,
   fixturePath,

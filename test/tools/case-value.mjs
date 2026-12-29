@@ -10,7 +10,7 @@ import { parseArgs } from "node:util";
 import { ASYNC_CONTEXT_ENV_MARKERS, CLAUDE_HARNESS_MARKER } from "@dev-loops/core/loop/run-context";
 import ts from "typescript";
 
-import { scrubGitEnv } from "../../scripts/github/_patch-id.mjs";
+import { scrubGitEnv } from "../../scripts/github/_patch-id.mts";
 import { checkCoreResolutionBeforeImport, resolveBunCommand } from "../../scripts/run-bun-test.mts";
 
 const USAGE = `Usage: bun test/tools/case-value.mjs <test-file> <module> [--report] [--jobs <n>]

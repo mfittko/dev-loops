@@ -9,14 +9,14 @@ import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 
 import { commandContainsInlineInterpreter } from "@dev-loops/core/loop/bash-command-classify";
-import { analyzeTranscript, run } from "../../scripts/loop/check-retro-tooling.mjs";
+import { analyzeTranscript, run } from "../../scripts/loop/check-retro-tooling.mts";
 
 test("retro node verdict matches the shared classifier (#2943)", () => {
   for (const [cmd, bad] of [["node --input-type=module - <<EOF", true], ["node -p 1", true], ["node --require x.js - <<EOF", true], ["node scripts/x.mjs", false]]) {
     assert.equal(analyzeTranscript(cmd).violations.length > 0, bad, cmd);
     assert.equal(commandContainsInlineInterpreter(cmd), bad, cmd);
   }
-  const src = readFileSync(fileURLToPath(new URL("../../scripts/loop/check-retro-tooling.mjs", import.meta.url)), "utf8");
+  const src = readFileSync(fileURLToPath(new URL("../../scripts/loop/check-retro-tooling.mts", import.meta.url)), "utf8");
   assert.match(src, /from "@dev-loops\/core\/loop\/bash-command-classify"/);
   // The Bash-gate consumer moved to the shared module (issue 3032); the invariant is that the
   // hook's Bash-gate decisions still come from the one shared classifier, never a second copy.
@@ -181,7 +181,7 @@ test("comments and blank lines are ignored", () => {
   assert.deepEqual(violations, []);
 });
 
-const SCRIPT = fileURLToPath(new URL("../../scripts/loop/check-retro-tooling.mjs", import.meta.url));
+const SCRIPT = fileURLToPath(new URL("../../scripts/loop/check-retro-tooling.mts", import.meta.url));
 
 function runCli(args, stdinText) {
   return new Promise((resolve, reject) => {
@@ -285,7 +285,7 @@ test("wrapper and substitution forms get one verdict from hook and retro paths; 
     assert.equal(commandContainsInlineInterpreter(cmd), bad, `hook ${cmd}`);
     if (!/python/.test(cmd) && !cmd.includes("\n") && !/gh pr comment/.test(cmd)) assert.equal(analyzeTranscript(cmd).violations.length > 0, bad, `retro ${cmd}`);
   }
-  const src = readFileSync(fileURLToPath(new URL("../../scripts/loop/check-retro-tooling.mjs", import.meta.url)), "utf8");
+  const src = readFileSync(fileURLToPath(new URL("../../scripts/loop/check-retro-tooling.mts", import.meta.url)), "utf8");
   assert.match(analyzeTranscript("X=$(python3 -c x)").violations[0], /^python3\b/);
   assert.match(src, /stripLeadingWrappers, tokenizeShellCommand \} from "@dev-loops\/core\/loop\/bash-command-classify"/);
   // a separator inside a quoted argument does not start a segment (#2442 slice 2), and the hook agrees

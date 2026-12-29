@@ -6,7 +6,7 @@ import { describe, test } from "bun:test";
 
 import { buildExecutionUnitRecord } from "../src/loop/execution-record.mts";
 import { enforceReviewerUnitBound } from "../src/loop/reviewer-unit-bound.mts";
-import { buildWatchCycleExecutionRecord } from "../../../scripts/loop/run-watch-cycle.mjs";
+import { buildWatchCycleExecutionRecord } from "../../../scripts/loop/run-watch-cycle.mts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const FIXTURE = JSON.parse(

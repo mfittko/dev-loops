@@ -6,7 +6,7 @@ import path from "node:path";
 import { test } from "bun:test";
 
 import { ASYNC_CONTEXT_ENV_MARKERS } from "@dev-loops/core/loop/run-context";
-import { runCli, runOuterLoop } from "../../scripts/loop/outer-loop.mjs";
+import { runCli, runOuterLoop } from "../../scripts/loop/outer-loop.mts";
 import {
   MINIMAL_COPILOT_SNAPSHOT,
   runNode,

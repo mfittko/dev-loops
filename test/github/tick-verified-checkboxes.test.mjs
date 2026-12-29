@@ -8,7 +8,7 @@ import {
   tickVerifiedCheckboxes,
   parseTickVerifiedCliArgs,
   runCli,
-} from "../../scripts/github/tick-verified-checkboxes.mjs";
+} from "../../scripts/github/tick-verified-checkboxes.mts";
 import { captureStream, makeGhStub, useGhBridge } from "../_helpers.mjs";
 
 const stubGh = (responses) => makeGhStub(responses);

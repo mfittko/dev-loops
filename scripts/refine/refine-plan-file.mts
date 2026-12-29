@@ -12,7 +12,7 @@ import {
   PLAN_FILE_REFINE_STOP,
 } from "@dev-loops/core/loop/plan-file-refine-contract";
 import { PLAN_FILE_REFINEMENT_SECTIONS } from "@dev-loops/core/loop/plan-file-intake-contract";
-import { classifyDocsGrillFinding } from "../loop/docs-grill-contract.mjs";
+import { classifyDocsGrillFinding } from "../loop/docs-grill-contract.mts";
 import { JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
@@ -99,7 +99,7 @@ async function operate(options: Args): Promise<Failure | Success> {
   // disposition, which the contract fails closed on (docs_grill_failed).
   const rawFindings = Array.isArray(payload?.grillFindings) ? payload.grillFindings : [];
   const grillDispositions = rawFindings.map((finding: { kind?: unknown; summary?: unknown } | null | undefined) => {
-    const classified = classifyDocsGrillFinding(finding);
+    const classified = classifyDocsGrillFinding(finding!);
     return {
       kind: finding?.kind,
       summary: typeof finding?.summary === "string" ? finding.summary : "",

@@ -16,11 +16,11 @@ import { resolveGhCallLogPath } from "../../packages/core/src/github/gh-call-log
 import * as issueOps from "../../packages/core/src/github/issue-ops.mts";
 import * as issueReads from "../../packages/core/src/github/issue-reads.mts";
 import * as prReads from "../../packages/core/src/github/pr-reads.mts";
-import * as surfaceScript from "../../scripts/github/_gate-finding-surface.mjs";
-import * as captureScript from "../../scripts/github/capture-review-threads.mjs";
-import * as listScript from "../../scripts/github/list-review-threads.mjs";
-import * as postScript from "../../scripts/github/post-gate-findings.mjs";
-import * as viewPrScript from "../../scripts/github/view-pr.mjs";
+import * as surfaceScript from "../../scripts/github/_gate-finding-surface.mts";
+import * as captureScript from "../../scripts/github/capture-review-threads.mts";
+import * as listScript from "../../scripts/github/list-review-threads.mts";
+import * as postScript from "../../scripts/github/post-gate-findings.mts";
+import * as viewPrScript from "../../scripts/github/view-pr.mts";
 import * as reviewThreads from "../../packages/core/src/github/review-threads.mts";
 import { assertGhSuccess, runChild } from "../../packages/core/src/github/run-child.mts";
 import { isLiveExecutor } from "../../packages/core/src/github/test-mode-write-guard.mts";

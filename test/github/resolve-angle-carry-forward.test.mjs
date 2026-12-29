@@ -15,13 +15,13 @@ import {
   parseResolveAngleCarryForwardCliArgs,
   planOverWriterUnits,
   runGitCommand,
-} from "../../scripts/github/resolve-angle-carry-forward.mjs";
-import { resolveGateArtifactTmpRoot } from "../../scripts/loop/_repo-root-resolver.mjs";
+} from "../../scripts/github/resolve-angle-carry-forward.mts";
+import { resolveGateArtifactTmpRoot } from "../../scripts/loop/_repo-root-resolver.mts";
 import { useGhBridge } from "../_helpers.mjs";
-import { buildLogPath, checkProvenanceAngleCoverage, parseProvenanceJson } from "../../scripts/github/write-gate-findings-log.mjs";
-import { buildCarryForwardPlanPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { buildLogPath, checkProvenanceAngleCoverage, parseProvenanceJson } from "../../scripts/github/write-gate-findings-log.mts";
+import { buildCarryForwardPlanPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import { readGateContext } from "../../scripts/github/_gate-context-reader.mts";
-import { main as writeGateContextMain, readFullLabel, unionMustRerunAngles, unionRationale } from "../../scripts/github/write-gate-context.mjs";
+import { main as writeGateContextMain, readFullLabel, unionMustRerunAngles, unionRationale } from "../../scripts/github/write-gate-context.mts";
 
 // Scrub inherited global/system git config and any leaked GIT_DIR/GIT_WORK_TREE
 // so host-side commit signing, hooks, templates, or an exported repo pointer

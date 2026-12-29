@@ -1,5 +1,5 @@
 import { assert, readRepo, test } from "../imported-assets-helpers.mjs";
-import { evaluateInlineFanoutMode } from "../../scripts/github/detect-checkpoint-evidence.mjs";
+import { evaluateInlineFanoutMode } from "../../scripts/github/detect-checkpoint-evidence.mts";
 import { parseMarkdownSections } from "../../packages/core/src/loop/issue-refinement-artifact.mts";
 import { assertRuleOwned } from "./_rule-helpers.mjs";
 

@@ -61,7 +61,7 @@ test("gate-evidence workflow re-fires on review submission, review comments, and
   // producers: each must BEGIN with the marker, or the re-fire silently
   // disarms. Source-substring greps would miss a preamble line added ahead of
   // the heading.
-  const { renderGateReviewCommentBody } = await import("../../scripts/github/upsert-checkpoint-verdict.mjs");
+  const { renderGateReviewCommentBody } = await import("../../scripts/github/upsert-checkpoint-verdict.mts");
   const { renderFallbackGateReviewCommentBody } = await import("../../skills/dev-loop/scripts/post-gate-verdict-fallback.mjs");
   const sample = {
     gate: "pre_approval_gate",

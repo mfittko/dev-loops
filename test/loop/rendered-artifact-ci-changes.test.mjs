@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { classifyRenderedArtifactCiChanges, runCli } from "../../scripts/loop/rendered-artifact-ci-changes.mjs";
+import { classifyRenderedArtifactCiChanges, runCli } from "../../scripts/loop/rendered-artifact-ci-changes.mts";
 
 test("rendered artifact CI classifier scopes presentation and article sources independently", () => {
   assert.deepEqual(classifyRenderedArtifactCiChanges(["docs/presentations/state-graph-surface.html"]), {

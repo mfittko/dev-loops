@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { layoutInspectionLayer } from "../../scripts/loop/inspect-run-viewer/graph-layout.mjs";
+import { layoutInspectionLayer } from "../../scripts/loop/inspect-run-viewer/graph-layout.mts";
 import { OUTER_TRANSITIONS } from "@dev-loops/core/loop/conductor-routing";
 import { TRANSITIONS as COPILOT_TRANSITIONS } from "@dev-loops/core/loop/copilot-loop-state";
 import { REVIEWER_TRANSITIONS } from "@dev-loops/core/loop/reviewer-loop-state";

@@ -17,17 +17,17 @@ import {
   assertDescendantThreadSites,
   publishReport,
   checkLowOnlyDraftExit,
-} from "../../scripts/github/verify-fixer-disposition.mjs";
+} from "../../scripts/github/verify-fixer-disposition.mts";
 import { writeFixerDelivery } from "../_fixer-delivery.mjs";
-import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
-import { DELIVERY_WAIT_SECONDS, fixerReportPath, pullReceiptPath, pullWorkOrder, templateReceiptPath, verifyPulledResult, workOrderDigest } from "../../scripts/github/_work-order-protocol.mjs";
-import { emitFixerWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mjs";
-import { gitEnvNoDirOverrides as gitEnvNoDirOverridesBase } from "../../scripts/loop/_repo-root-resolver.mjs";
-import { operatorFocusDigestEntry } from "../../scripts/loop/_operator-focus.mjs";
-import { resolveFixerDispositionInput } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
-import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mjs";
+import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
+import { DELIVERY_WAIT_SECONDS, fixerReportPath, pullReceiptPath, pullWorkOrder, templateReceiptPath, verifyPulledResult, workOrderDigest } from "../../scripts/github/_work-order-protocol.mts";
+import { emitFixerWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mts";
+import { gitEnvNoDirOverrides as gitEnvNoDirOverridesBase } from "../../scripts/loop/_repo-root-resolver.mts";
+import { operatorFocusDigestEntry } from "../../scripts/loop/_operator-focus.mts";
+import { resolveFixerDispositionInput } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
+import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mts";
 import { readGateContext } from "../../scripts/github/_gate-context-reader.mts";
-import { main as writeGateContextMain } from "../../scripts/github/write-gate-context.mjs";
+import { main as writeGateContextMain } from "../../scripts/github/write-gate-context.mts";
 
 // Fixture git also ignores an ambient GIT_INDEX_FILE, which would redirect every add and commit.
 // The variable is removed for the whole file.
@@ -1110,12 +1110,12 @@ for (const code of ["EACCES", "EIO", "ENOTDIR", "ELOOP"]) for (const target of [
   await withRepoRoot(async (root) => {
     const f = await boundFixture(root);
     let injected = 0;
-    const source = await readFile(new URL("../../scripts/github/verify-fixer-disposition.mjs", import.meta.url), "utf8");
+    const source = await readFile(new URL("../../scripts/github/verify-fixer-disposition.mts", import.meta.url), "utf8");
     const failingPath = target === "report" ? f.plan.workOrder.outputRefs[0] : await realpath(path.dirname(f.plan.workOrder.outputRefs[0]));
     const context = Object.assign({ Buffer, JSON, path, readFile, realpath,
       lstat: async (file) => { if (file === failingPath) { injected++; throw Object.assign(new Error(code), { code }); } return lstat(file); },
-    }, await import("../../scripts/github/_work-order-protocol.mjs"), await import("../../scripts/github/_fixer-emission-evidence.mjs"),
-    await import("../../scripts/github/_gate-artifact-paths.mjs"), await import("../../scripts/lib/head-sha.mts"));
+    }, await import("../../scripts/github/_work-order-protocol.mts"), await import("../../scripts/github/_fixer-emission-evidence.mts"),
+    await import("../../scripts/github/_gate-artifact-paths.mts"), await import("../../scripts/lib/head-sha.mts"));
     const load = runInNewContext(`${source.slice(source.indexOf("async function loadDeliveredHandoff"), source.indexOf("// Builds the { threadId"))}\nloadDeliveredHandoff`, context);
     await assert.rejects(load({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan: f.planPath },
       { repoRoot: root, receiptTmpRoot: path.join(root, "tmp"), runtime: {} }), (error) => !error.code && !error.activeFixer && /result_missing/.test(error.message));
@@ -1980,7 +1980,7 @@ test("the CLI prints a thrown refusal's recovery on stderr and in the refused re
     const dispositions = [{ threadId: "PRRT_T1", fixingCommitSha: FIX_SHA, disposition: "tackled", fingerprint: "fp1", returnedSites: ["skills/docs/x.md:132"], sites: [{ site: "skills/docs/x.md:132", status: "fixed" }] }];
     const fixerPlan = await deliver(repoRoot, dispositions, { actList, gate: "draft_gate" });
     const reportPath = fixerReportPath(JSON.parse(await readFile(path.resolve(repoRoot, fixerPlan), "utf8")).workOrder.outputRefs[0]);
-    const script = path.resolve(import.meta.dirname, "../../scripts/github/verify-fixer-disposition.mjs");
+    const script = path.resolve(import.meta.dirname, "../../scripts/github/verify-fixer-disposition.mts");
     const run = await runNode(script, ["--repo", REPO, "--pr", String(PR), "--head-sha", HEAD_SHA, "--fixer-plan", fixerPlan, "--tmp-root", "tmp", "--check", "--report-path", reportPath], { cwd: repoRoot, env: runIdFreeEnv(gitEnvNoDirOverrides()) });
     assert.equal(run.code, 1, run.stderr);
     const { recovery } = JSON.parse(run.stderr);

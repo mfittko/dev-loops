@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 import { test } from "bun:test";
 import { runNode as runNodeHelper, useGhBridge, writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
 
-const scriptPath = path.resolve("scripts/github/capture-review-threads.mjs");
+const scriptPath = path.resolve("scripts/github/capture-review-threads.mts");
 const fixturePath = path.resolve("packages/core/test/fixtures/github/review-threads/mixed-threads.json");
 const { REVIEW_THREADS_QUERY } = await import(pathToFileURL(scriptPath).href);
 

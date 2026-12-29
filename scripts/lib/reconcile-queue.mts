@@ -12,8 +12,8 @@ import { main as listQueueItems } from "@dev-loops/core/projects/list-queue-item
 import { main as moveItemByRef } from "@dev-loops/core/projects/move-queue-item";
 import type { runChild } from "@dev-loops/core/cli/primitives";
 import { detectLinkedIssuePrs } from "@dev-loops/core/github/issue-ops";
-import { loadRunnerCoordinationState } from "../loop/_pr-runner-coordination.mjs";
-import { describeRunnerLiveness, resolveStaleRunnerMaxAgeMs } from "../loop/_stale-runner-detection.mjs";
+import { loadRunnerCoordinationState } from "../loop/_pr-runner-coordination.mts";
+import { describeRunnerLiveness, resolveStaleRunnerMaxAgeMs } from "../loop/_stale-runner-detection.mts";
 import { planReconcile, loadStateColumnMap, nonSuccessBoardColumn, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
 import { validateProjectsRepo, resolveBoardProject, resolveProjectItem, extractStatus, openBoard, resolveBoardColumnNames } from "@dev-loops/core/projects/projects-access";
 import { applyDevloopsBoard, readDevloopsSettings, resolveProjectSelector, parseItemRef } from "@dev-loops/core/projects/resolve-project";
@@ -65,7 +65,7 @@ const moveQueueItem = async (args: MoveRequest, options: Parameters<typeof moveI
 );
 
 async function readLiveClaim(repo: string, pr: number, cwd: string, env: NodeJS.ProcessEnv | undefined) {
-  const { state } = await loadRunnerCoordinationState({ repo, pr, cwd });
+  const { state } = await loadRunnerCoordinationState({ repo, pr, cwd } as Parameters<typeof loadRunnerCoordinationState>[0]);
   return Boolean(state?.activeRun?.runId && !describeRunnerLiveness(state, { maxAgeMs: resolveStaleRunnerMaxAgeMs({}, env) }).stale);
 }
 

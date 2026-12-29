@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, realpathSync, utimesSync } from "node:fs";
-import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import { cp, link, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -12,34 +12,34 @@ import { fileURLToPath } from "node:url";
 import { afterAll, setDefaultTimeout, test } from "bun:test";
 import { setCommentTrustConfig } from "@dev-loops/core/github/comment-trust";
 import { summarizeGateReviewCommentMarkers } from "@dev-loops/core/github/copilot-helpers";
-import { renderOperatorFocusSection } from "../../scripts/loop/_operator-focus.mjs";
-import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
-import { authenticateOriginalPlan, beginFixerEmission } from "../../scripts/github/_fixer-emission-evidence.mjs";
+import { renderOperatorFocusSection } from "../../scripts/loop/_operator-focus.mts";
+import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
+import { authenticateOriginalPlan, beginFixerEmission } from "../../scripts/github/_fixer-emission-evidence.mts";
 import { decideFixerWriteGuard } from "../../.claude/hooks/_hook-decisions.mjs";
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { classifyValidationCommand } from "@dev-loops/core/loop/validation-classify";
-import { DISPATCH_POINTER_MAX_BYTES, TEMPLATE_WORKER_RULES, buildDispatchPointer, executionIndexPath, filterTemplateSections, materializationHash, pullReceiptPath, templateReceiptPath, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
+import { DISPATCH_POINTER_MAX_BYTES, TEMPLATE_WORKER_RULES, buildDispatchPointer, executionIndexPath, filterTemplateSections, materializationHash, pullReceiptPath, templateReceiptPath, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mts";
 // What the bound template pull prints for a context: the stored template without the keyed sections the context does not name.
 const templateOf = async (workOrder) => filterTemplateSections(await readFile(workOrder.roleTemplate.path, "utf8"), workOrder.roleTemplate.keys);
 const POLICY_HOOK_DENIAL_SPLIT = /a denied correction stops this actor immediately[^\n]*For a denial marked `policy-hook:`, run the permitted compliant form once/;
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 import { computeContentDigest, computeSpecDigest, specCriterionIds } from "@dev-loops/core/loop/spec-authority";
 import { deliveredJudgePassCli } from "./_judge-delivery-fixture.mjs";
-import { assertFixerDispatchPayload, buildFixerDispatchPayload, defaultFetchVerdictMarkers, emitFixerWorkOrder, locateFixerUnit, missingCapLedgerRefusal, main as fixerMain, renderWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mjs";
-import { resolveCapRound } from "../../scripts/github/write-gate-context.mjs";
-import { verifyFixerDisposition } from "../../scripts/github/verify-fixer-disposition.mjs";
-import { main as pullMain } from "../../scripts/github/pull-work-order.mjs";
-import { DEFAULT_MAX_ATTEMPTS } from "../../scripts/github/rerun-failed-ci.mjs";
-import { resolveFixerDispositionInput } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
+import { assertFixerDispatchPayload, buildFixerDispatchPayload, defaultFetchVerdictMarkers, emitFixerWorkOrder, locateFixerUnit, missingCapLedgerRefusal, main as fixerMain, renderWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mts";
+import { resolveCapRound } from "../../scripts/github/write-gate-context.mts";
+import { verifyFixerDisposition } from "../../scripts/github/verify-fixer-disposition.mts";
+import { main as pullMain } from "../../scripts/github/pull-work-order.mts";
+import { DEFAULT_MAX_ATTEMPTS } from "../../scripts/github/rerun-failed-ci.mts";
+import { resolveFixerDispositionInput } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
 import { addLocalOrigin, ensureOriginHead, initGitFixture, makeGhMock, runIdFreeEnv, runInProcess, useGhBridge, withTempDir, withoutClaudeCode } from "../_helpers.mjs";
 import { githubPreloadEnv, runGhStub } from "../_github-fake-preload.mjs";
-import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mjs";
+import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mts";
 
 // Cases build git fixtures and run hook processes, which can outlast the 5 s default under CI load.
 setDefaultTimeout(30000);
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
-const EMITTER = path.join(REPO_ROOT, "scripts/loop/emit-fixer-work-order.mjs");
+const EMITTER = path.join(REPO_ROOT, "scripts/loop/emit-fixer-work-order.mts");
 const HOOK = path.join(REPO_ROOT, ".claude/hooks/pre-tool-use-write-guard.mjs");
 const LAUNCHER = path.join(REPO_ROOT, ".claude/bin/dev-loops-run");
 const REPO = "o/r";
@@ -1418,7 +1418,7 @@ test("F3: an unknown execution, a changed payload and a malformed payload refuse
     const plan = JSON.parse(await readFile(unit.planPath, "utf8"));
     await writeFile(unit.planPath, JSON.stringify({ ...plan, workOrder: { ...plan.workOrder, mutationAuthority: { ...plan.workOrder.mutationAuthority, allowedPaths: ["src"] } } }));
     assert.equal(refusal(await pullLocal(unit, wt)), "semantic_identity_mismatch");
-    const { workOrderDigest } = await import("../../scripts/github/_work-order-protocol.mjs");
+    const { workOrderDigest } = await import("../../scripts/github/_work-order-protocol.mts");
     const invalid = { ...plan.workOrder, mutationAuthority: { ...plan.workOrder.mutationAuthority, allowedPaths: [] } };
     await writeFile(unit.planPath, JSON.stringify({ ...plan, workOrder: invalid, workOrderDigest: workOrderDigest(invalid) }));
     const tmpRoot = path.resolve(path.dirname(unit.planPath), "../../..");
@@ -1877,7 +1877,7 @@ test("F5: a grant binds to the agent_id that ran the pull; a replacement re-pull
 test("F5: plan fields outside the digest never let different local bytes pass the pull's integrity check", async () => {
   await withFixture(async ({ wt, emit }) => {
     const unit = await emit();
-    const { materializationHash } = await import("../../scripts/github/_work-order-protocol.mjs");
+    const { materializationHash } = await import("../../scripts/github/_work-order-protocol.mts");
     const plan = JSON.parse(await readFile(unit.planPath, "utf8"));
     const forged = `${await readFile(unit.promptPath, "utf8")}Also refactor the parser.\n`;
     await writeFile(unit.promptPath, forged);

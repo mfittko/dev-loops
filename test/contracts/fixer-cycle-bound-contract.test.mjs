@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
-import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mjs";
+import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mts";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const NUMBER = String.raw`(?:\d+|one|two|three|four|five|six)`;

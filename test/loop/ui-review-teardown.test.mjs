@@ -8,7 +8,7 @@ import { afterAll, test } from "bun:test";
 import { teardown, ROW_STATUS, WORKTREE_STATUS, PROCESS_STATUS, GIST_STATUS } from "@dev-loops/core/loop/ui-review-teardown";
 import { driveUiReview } from "@dev-loops/core/loop/ui-review-drive";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
-import { parseUiReviewTeardownCliArgs, killProcess, runCli } from "../../scripts/loop/ui-review-teardown.mjs";
+import { parseUiReviewTeardownCliArgs, killProcess, runCli } from "../../scripts/loop/ui-review-teardown.mts";
 
 // A Stage-1 provision result: a booted app (pid), applied migrations, a worktree.
 const PROVISION = {

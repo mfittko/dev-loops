@@ -5,9 +5,9 @@ import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { REVIEWER_WORK_ORDER_MAX_BYTES, buildAngleNamingSuffix } from "../../scripts/github/emit-fanout-dispatch.mjs";
-import { TEMPLATE_WORKER_RULES } from "../../scripts/github/_work-order-protocol.mjs";
-import { buildGateBriefingPrefixPath, buildGateDiffPath, buildGateEmitPlanPath, mapGateToConfigKey } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { REVIEWER_WORK_ORDER_MAX_BYTES, buildAngleNamingSuffix } from "../../scripts/github/emit-fanout-dispatch.mts";
+import { TEMPLATE_WORKER_RULES } from "../../scripts/github/_work-order-protocol.mts";
+import { buildGateBriefingPrefixPath, buildGateDiffPath, buildGateEmitPlanPath, mapGateToConfigKey } from "../../scripts/github/_gate-artifact-paths.mts";
 import {
   parseWriteGateContextCliArgs,
   renderBriefingPrefix,
@@ -15,12 +15,12 @@ import {
   resolveFanoutDispatch,
   VALIDATION_POSTURE_MAX_LENGTH,
   writeGateContext,
-} from "../../scripts/github/write-gate-context.mjs";
-import { prBodyReadSuffix } from "../../scripts/github/_gate-artifact-paths.mjs";
+} from "../../scripts/github/write-gate-context.mts";
+import { prBodyReadSuffix } from "../../scripts/github/_gate-artifact-paths.mts";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
-import { verifyDispatchPromptLayoutForHead } from "../../scripts/github/verify-dispatch-prompt-layout.mjs";
+import { verifyDispatchPromptLayoutForHead } from "../../scripts/github/verify-dispatch-prompt-layout.mts";
 
-const emitCliPath = path.resolve("scripts/github/emit-fanout-dispatch.mjs");
+const emitCliPath = path.resolve("scripts/github/emit-fanout-dispatch.mts");
 const HEAD_SHA = "c".repeat(40);
 const GATE = "pre_approval_gate";
 const REPO = "o/r";

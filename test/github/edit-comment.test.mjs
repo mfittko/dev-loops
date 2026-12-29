@@ -8,7 +8,7 @@ import {
   parseEditCommentCliArgs,
   editComment,
   runCli,
-} from "../../scripts/github/edit-comment.mjs";
+} from "../../scripts/github/edit-comment.mts";
 import { captureStream, makeGhStub } from "../_helpers.mjs";
 
 const COMMENT_URL = "https://github.com/o/n/issues/7#issuecomment-123";

@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { writeGhStub } from "../_helpers.mjs";
-import { parseWaitIssueCommentArgs, runCli } from "../../scripts/github/wait-issue-comment.mjs";
+import { parseWaitIssueCommentArgs, runCli } from "../../scripts/github/wait-issue-comment.mts";
 
 const BASE = ["--repo", "o/r", "--issue", "7"];
 const comment = (id, login, association = "OWNER") => ({ id, body: `body ${id}`, user: { login, type: "User" }, author_association: association });

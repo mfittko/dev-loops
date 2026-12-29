@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterAll as after, test } from "bun:test";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { selectStudyPersonas } from "@dev-loops/core/loop/usability-report";
-import { parseUsabilityReportCliArgs, runCli, writeTesterBriefs, writeTesterReport } from "../../scripts/loop/usability-report.mjs";
+import { parseUsabilityReportCliArgs, runCli, writeTesterBriefs, writeTesterReport } from "../../scripts/loop/usability-report.mts";
 
 const dirs = [];
 after(() => dirs.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
@@ -96,7 +96,7 @@ test("a fixture run writes goal-only tester inputs and a schema-valid report", a
   assert.match(first, /Put every one into friction with a severity, and use hesitations only to list the places where you stopped to think\./u);
   assert.match(first, /friction, hesitations and worked describe the candidate build; a problem of the baseline build goes into the baseline reason/u);
   assert.match(first, /When you find no way to a goal on the baseline build, set the baseline outcome and each baseline rating of that task to fail with the reason 'found no way to this goal on the baseline'\./u);
-  for (const pattern of [/export of `([^`]+usability-driver\.mjs)`/u, /is in `([^`]+usability-study-contract\.md)`/u]) {
+  for (const pattern of [/export of `([^`]+usability-driver\.mts)`/u, /is in `([^`]+usability-study-contract\.md)`/u]) {
     const file = first.match(pattern)?.[1];
     assert.ok(file && path.isAbsolute(file) && existsSync(file), `${pattern} names an existing absolute path`);
   }

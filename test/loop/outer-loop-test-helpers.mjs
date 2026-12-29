@@ -7,7 +7,7 @@ import {
   writeJson as writeJsonHelper,
 } from "../_helpers.mjs";
 
-const scriptPath = path.resolve("scripts/loop/outer-loop.mjs");
+const scriptPath = path.resolve("scripts/loop/outer-loop.mts");
 
 export const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
 export const writeJson = writeJsonHelper;

@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { runWatchCycle as runWatchCycleAtCwd } from "../../scripts/loop/run-watch-cycle.mjs";
+import { runWatchCycle as runWatchCycleAtCwd } from "../../scripts/loop/run-watch-cycle.mts";
 import { runIdFreeEnv, withLaneRunContext } from "../_helpers.mjs";
 
 // runWatchCycle defaults `cwd` to process.cwd() and resolves the run id from the lane's

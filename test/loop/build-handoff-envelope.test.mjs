@@ -10,9 +10,9 @@ import {
   expectedWorktreeBranchRef,
   parseBuildHandoffEnvelopeCliArgs,
   selectLinkedWorktreeRoot,
-} from "../../scripts/loop/build-handoff-envelope.mjs";
+} from "../../scripts/loop/build-handoff-envelope.mts";
 
-const scriptPath = path.resolve("scripts/loop/build-handoff-envelope.mjs");
+const scriptPath = path.resolve("scripts/loop/build-handoff-envelope.mts");
 
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
 

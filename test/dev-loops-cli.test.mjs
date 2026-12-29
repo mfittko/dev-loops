@@ -9,11 +9,11 @@ import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 
 import { createCliRuntime, runCli } from "../cli/index.mjs";
-import { SUBCOMMAND_ROUTES } from "../scripts/lib/command-routes.mts";
+import { SUBCOMMAND_ROUTES, resolveScriptPath } from "../scripts/lib/command-routes.mts";
 import { compareSemver, fetchLatestPublishedVersion, isPlausibleDistTagVersion } from "../scripts/lib/semver.mts";
 import { EventEmitter } from "node:events";
 import { SETUP_GUIDANCE } from "../lib/dev-loops-core.mts";
-import { gitEnvNoDirOverrides } from "../scripts/loop/_repo-root-resolver.mjs";
+import { gitEnvNoDirOverrides } from "../scripts/loop/_repo-root-resolver.mts";
 import { runGitFixture, writeGhStub } from "./_helpers.mjs";
 import { githubPreloadEnv } from "./_github-fake-preload.mjs";
 
@@ -922,7 +922,7 @@ test("routed subcommands reject an unknown flag exactly like the direct script",
     ];
     for (const { cli, script } of cases) {
       const viaCli = spawnSync("node", ["./cli/index.mjs", ...cli], { cwd: repoRoot, encoding: "utf8" });
-      const direct = spawnSync("node", [script, ...cli.slice(2)], { cwd: repoRoot, encoding: "utf8" });
+      const direct = spawnSync("node", [resolveScriptPath(script), ...cli.slice(2)], { cwd: repoRoot, encoding: "utf8" });
       assert.notEqual(viaCli.status, 0, cli.join(" "));
       assert.equal(viaCli.status, direct.status, cli.join(" "));
       assert.equal(viaCli.stderr, direct.stderr, cli.join(" "));

@@ -12,10 +12,10 @@ import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
 import { addLocalOrigin, initGitFixture, runGitFixture, withTempDir } from "../_helpers.mjs";
-import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mjs";
+import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mts";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
-const scriptPath = path.join(repoRoot, "scripts", "loop", "resolve-human-merge-only.mjs");
+const scriptPath = path.join(repoRoot, "scripts", "loop", "resolve-human-merge-only.mts");
 
 for (const humanMergeOnly of [true, false]) {
   test(`resolve-human-merge-only prints exactly what the fixture config's resolveHumanMergeOnly resolves (humanMergeOnly: ${humanMergeOnly})`, async () => {

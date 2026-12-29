@@ -13,7 +13,7 @@ import {
   renderInlineCommentBody,
   REVIEW_DETAILS_OPEN,
   assertHumanReviewVocabulary,
-} from "../../scripts/github/_gate-finding-surface.mjs";
+} from "../../scripts/github/_gate-finding-surface.mts";
 import {
   PROBLEM_CAP,
   RECOMMENDATION_CAP,
@@ -23,12 +23,12 @@ import {
   MAX_MERGED_MEMBERS,
   mergeSameDefectFindings,
   normalizeFindingSummary,
-} from "../../scripts/github/_gate-finding-text.mjs";
-import { escapeProse, renderBoundedFindingsCommentBody } from "../../scripts/github/post-gate-findings.mjs";
-import { fetchAllReviewThreads } from "../../scripts/github/list-review-threads.mjs";
-import { MERGED_THREAD_BODY_MAX, renderStructuredFindings } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
+} from "../../scripts/github/_gate-finding-text.mts";
+import { escapeProse, renderBoundedFindingsCommentBody } from "../../scripts/github/post-gate-findings.mts";
+import { fetchAllReviewThreads } from "../../scripts/github/list-review-threads.mts";
+import { MERGED_THREAD_BODY_MAX, renderStructuredFindings } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import { readFileSync } from "node:fs";
-import { buildMeritRationale } from "../../scripts/github/close-gate-findings.mjs";
+import { buildMeritRationale } from "../../scripts/github/close-gate-findings.mts";
 import { useGhBridge } from "../_helpers.mjs";
 
 const HEAD_SHA = "0123456789abcdef0123456789abcdef01234567";
@@ -387,7 +387,7 @@ test("defectKey never changes the fingerprint or the finding marker", () => {
 
 test("normalizeFindingSummary is the one normalization fingerprintFinding and isSameDefect share", () => {
   assert.equal(normalizeFindingSummary("  Cache `lookup()` -- STALE!  "), "cache lookup stale");
-  const textSrc = readFileSync(new URL("../../scripts/github/_gate-finding-text.mjs", import.meta.url), "utf8");
+  const textSrc = readFileSync(new URL("../../scripts/github/_gate-finding-text.mts", import.meta.url), "utf8");
   const fingerprintSrc = textSrc.slice(textSrc.indexOf("export function fingerprintFinding"));
   const sameDefectSrc = textSrc.slice(textSrc.indexOf("export function isSameDefect"), textSrc.indexOf("export const MAX_MERGED_MEMBERS"));
   assert.match(fingerprintSrc, /normalizeFindingSummary\(finding\.summary\)/);
@@ -483,7 +483,7 @@ test("a merged comment's non-primary fingerprints stay suppressed through fetchA
 });
 
 test("the production upsert call passes the widened body excerpt", () => {
-  const src = readFileSync(new URL("../../scripts/github/upsert-checkpoint-verdict.mjs", import.meta.url), "utf8");
+  const src = readFileSync(new URL("../../scripts/github/upsert-checkpoint-verdict.mts", import.meta.url), "utf8");
   assert.match(src, /fetchAllReviewThreadsWithSkips\([^)]*\{ \.\.\.gh, bodyMax: MERGED_THREAD_BODY_MAX \}\)/);
   assert.ok(MERGED_THREAD_BODY_MAX > 200);
 });

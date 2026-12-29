@@ -9,8 +9,8 @@ import { afterEach, beforeEach, describe, test } from "bun:test";
 import { resetThrottleCache, ghExecFileSync } from "@dev-loops/core/github/gh-throttle";
 import { EventEmitter } from "node:events";
 import { runChild } from "../../scripts/_cli-primitives.mts";
-import { watchWorkflowRun } from "../../scripts/loop/run-watch-cycle.mjs";
-import { unresolveReviewThread } from "../../scripts/github/unresolve-review-thread.mjs";
+import { watchWorkflowRun } from "../../scripts/loop/run-watch-cycle.mts";
+import { unresolveReviewThread } from "../../scripts/github/unresolve-review-thread.mts";
 
 // Each direct `gh` call site class must take a slot: the shared next-slot file appears under the repo root.
 let root;

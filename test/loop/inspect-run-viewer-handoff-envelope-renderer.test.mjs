@@ -1,6 +1,6 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import { renderHandoffEnvelopeSection } from "../../scripts/loop/inspect-run-viewer/handoff-envelope-renderer.mjs";
+import { renderHandoffEnvelopeSection } from "../../scripts/loop/inspect-run-viewer/handoff-envelope-renderer.mts";
 
 // The visible text of one `<div data-field="...">` row's `<dd>`, tags stripped.
 function fieldValue(html, field) {

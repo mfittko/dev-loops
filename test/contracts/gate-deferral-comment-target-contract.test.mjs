@@ -66,6 +66,6 @@ test("the help texts state that a PR target posts no deferral comment", async ()
     assert.notEqual(start, -1, `${file}: ${from} must exist`);
     return text.slice(start, text.indexOf("`.trim();", start)).replace(/\s+/g, " ");
   };
-  assert.match(await usage("scripts/github/close-gate-findings.mjs", "const USAGE = `"), /A PR target posts no comment/);
-  assert.match(await usage("scripts/loop/judge-pass.mjs", "The round's defers go as"), /a PR target posts no comment/);
+  assert.match(await usage("scripts/github/close-gate-findings.mts", "const USAGE = `"), /A PR target posts no comment/);
+  assert.match(await usage("scripts/loop/judge-pass.mts", "The round's defers go as"), /a PR target posts no comment/);
 });

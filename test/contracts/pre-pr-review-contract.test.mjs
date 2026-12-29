@@ -195,7 +195,7 @@ test("every PR-creating route loads Copilot Loop Operations or the local SKILL",
   }
   // Runtime requiredReads: STRATEGY_REQUIRED_READS is not exported, so slice
   // each strategy entry from the resolver source text.
-  const resolver = readRepo("scripts/loop/resolve-dev-loop-startup.mjs");
+  const resolver = readRepo("scripts/loop/resolve-dev-loop-startup.mts");
   for (const route of ["issue_intake", "copilot_pr_followup", "external_pr_followup", "reviewer_fixer", "final_approval"]) {
     const start = resolver.indexOf(`  ${route}: [`);
     const end = start === -1 ? -1 : resolver.indexOf("],", start);

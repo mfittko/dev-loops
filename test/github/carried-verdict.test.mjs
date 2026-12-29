@@ -6,12 +6,12 @@ import path from "node:path";
 import { test } from "bun:test";
 import { useGhBridge } from "../_helpers.mjs";
 
-import { carryFromPostedVerdict, carryGateMarker, evidenceDigest, fixerEmitCarryAccepts, isCarriedHeadsRecordBody, parseCarriedHeads, renderCarriedHeadsBody } from "../../scripts/github/_carried-verdict.mjs";
-import { computeBaseMergeCarry } from "../../scripts/github/classify-base-merge-carry.mjs";
-import { fetchDraftGateEvidence } from "../../scripts/github/_gate-finding-surface.mjs";
-import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
-import { buildPreMergeGateCheck } from "../../scripts/github/detect-checkpoint-evidence.mjs";
-import { auditGateEvidence } from "../../scripts/github/audit-gate-evidence.mjs";
+import { carryFromPostedVerdict, carryGateMarker, evidenceDigest, fixerEmitCarryAccepts, isCarriedHeadsRecordBody, parseCarriedHeads, renderCarriedHeadsBody } from "../../scripts/github/_carried-verdict.mts";
+import { computeBaseMergeCarry } from "../../scripts/github/classify-base-merge-carry.mts";
+import { fetchDraftGateEvidence } from "../../scripts/github/_gate-finding-surface.mts";
+import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mts";
+import { buildPreMergeGateCheck } from "../../scripts/github/detect-checkpoint-evidence.mts";
+import { auditGateEvidence } from "../../scripts/github/audit-gate-evidence.mts";
 
 const ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", GIT_DIR: undefined, GIT_WORK_TREE: undefined };
 const REPO = "owner/repo";

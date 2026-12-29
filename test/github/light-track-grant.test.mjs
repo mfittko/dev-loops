@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 import { buildLightTrackComment, buildLightTrackQuestion, extractYesAnswer, writeApprovalRecord } from "@dev-loops/core/github/ask-merge-approval";
-import { lightTrackTargets, readLightTrack } from "../../scripts/github/_gate-light-track-grant.mjs";
+import { lightTrackTargets, readLightTrack } from "../../scripts/github/_gate-light-track-grant.mts";
 import { NO_APPROVAL_KEY_ENV } from "../_helpers.mjs";
 
 const REPO = "example/fixture";

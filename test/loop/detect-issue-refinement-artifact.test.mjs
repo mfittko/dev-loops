@@ -8,9 +8,9 @@ import { test } from "bun:test";
 import {
   parseDetectIssueRefinementArtifactCliArgs,
   detectIssueRefinementArtifactFromOptions,
-} from "../../scripts/loop/detect-issue-refinement-artifact.mjs";
+} from "../../scripts/loop/detect-issue-refinement-artifact.mts";
 
-const scriptPath = path.resolve("scripts/loop/detect-issue-refinement-artifact.mjs");
+const scriptPath = path.resolve("scripts/loop/detect-issue-refinement-artifact.mts");
 
 test("parseDetectIssueRefinementArtifactCliArgs parses --input", () => {
   const opts = parseDetectIssueRefinementArtifactCliArgs(["--input", "/tmp/x.json"]);

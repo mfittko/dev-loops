@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "bun:test";
 
 import {
   buildMainCheckoutNotOnMainDiagnostic,
+  buildPostMergeActionsCommand,
   buildWorktreeCleanupCommand,
   classifyMainCheckoutRef,
   MAIN_CHECKOUT_NOT_ON_MAIN_KIND,
@@ -304,6 +308,20 @@ test("buildWorktreeCleanupCommand: runs cleanup-worktree.mjs from the main check
   assert.ok(cmd.includes("|| true"), cmd);
   // Consumer no-op when the checkout lacks the dev-loops cleanup script.
   assert.ok(cmd.includes("if [ -f '"), cmd);
+});
+
+test("the post-merge commands run the .mts file of a main checkout that holds no .mjs script", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "main-ff-"));
+  try {
+    mkdirSync(path.join(root, "scripts/loop"), { recursive: true });
+    const builders = [["cleanup-worktree", buildWorktreeCleanupCommand], ["run-post-merge-actions", buildPostMergeActionsCommand]];
+    for (const [name, build] of builders) {
+      writeFileSync(path.join(root, `scripts/loop/${name}.mts`), "");
+      assert.ok(build(root, "1").includes(`node '${path.join(root, "scripts/loop", `${name}.mts`)}'`), build(root, "1"));
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("buildWorktreeCleanupCommand: returns empty string when no PR number", () => {

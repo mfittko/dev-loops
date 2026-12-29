@@ -48,7 +48,7 @@ import { fileURLToPath } from "node:url";
 
 import { isDirectCliRun } from "../lib/direct-run.mts";
 import { parseCliTokens } from "../_cli-primitives.mts";
-import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mjs";
+import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mts";
 import { emitResult } from "../lib/jq-output.mts";
 import { extractFullVersion } from "./assert-core-dependency-version.mts";
 import { extractChangelogSection } from "./extract-changelog-section.mts";

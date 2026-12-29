@@ -6,9 +6,9 @@ import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { afterAll, test } from "bun:test";
 import { writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
-import { parseCliArgs, buildPatternMatchers } from "../../scripts/loop/detect-internal-only-pr.mjs";
+import { parseCliArgs, buildPatternMatchers } from "../../scripts/loop/detect-internal-only-pr.mts";
 
-const scriptPath = path.join(import.meta.dirname, "..", "..", "scripts", "loop", "detect-internal-only-pr.mjs");
+const scriptPath = path.join(import.meta.dirname, "..", "..", "scripts", "loop", "detect-internal-only-pr.mts");
 
 // A runNode call without a cwd runs in an empty fixture repo, never in the checkout
 // whose own .devloops would otherwise replace the shipped default patterns.

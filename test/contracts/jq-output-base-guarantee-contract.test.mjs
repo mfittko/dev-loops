@@ -438,7 +438,7 @@ describe("sync-item-status.mjs (the originally observed gap): --jq/--silent/inva
 
 // --fields reaches the output for a read shell, a loop script and a projects script.
 test("github/view-issue.mjs: --fields number prints only the number", async () => {
-  const { runCli } = await import("../../scripts/github/view-issue.mjs");
+  const { runCli } = await import("../../scripts/github/view-issue.mts");
   const { makeJsonGhStub } = await import("../_helpers.mjs");
   const { run } = makeJsonGhStub({ number: 1354, title: "t", body: "b", state: "OPEN" });
   const out = [];

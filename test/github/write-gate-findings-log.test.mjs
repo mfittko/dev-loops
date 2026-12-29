@@ -13,19 +13,19 @@ import {
   parseWriteGateFindingsLogCliArgs,
   verifyEmitPlanProvenance,
   writeGateFindingsLog,
-} from "../../scripts/github/write-gate-findings-log.mjs";
-import { claimRetainedRound, readSealed, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
+} from "../../scripts/github/write-gate-findings-log.mts";
+import { claimRetainedRound, readSealed, writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
 import { countCompletedRounds } from "../../scripts/github/_gate-rounds.mts";
-import { resolveDraftRoundCap } from "../../scripts/github/write-gate-context.mjs";
-import { resolveDraftOpenActList } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
-import { buildGateArtifactPath, buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { resolveDraftRoundCap } from "../../scripts/github/write-gate-context.mts";
+import { resolveDraftOpenActList } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
+import { buildGateArtifactPath, buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import { existsSync } from "node:fs";
-import { findJudgeDispositionForFingerprint, fingerprintFinding, isFindingsLogName, readGateFindingsLedger, resolveGateRound } from "../../scripts/github/_gate-finding-surface.mjs";
+import { findJudgeDispositionForFingerprint, fingerprintFinding, isFindingsLogName, readGateFindingsLedger, resolveGateRound } from "../../scripts/github/_gate-finding-surface.mts";
 import { QUESTION_DEFER_REASON, toFindingsLogShape } from "@dev-loops/core/loop/gate-fanin";
 import { initGitFixture, runGitFixture, runNode as runNodeHelper, seedFaninProvenance } from "../_helpers.mjs";
 
-const writeGateFindingsLogScript = path.resolve("scripts/github/write-gate-findings-log.mjs");
-const emitFanoutDispatchScript = path.resolve("scripts/github/emit-fanout-dispatch.mjs");
+const writeGateFindingsLogScript = path.resolve("scripts/github/write-gate-findings-log.mts");
+const emitFanoutDispatchScript = path.resolve("scripts/github/emit-fanout-dispatch.mts");
 
 // #1592: several fixtures below deliberately keep pre-rename severity
 // spellings ("must-fix"/"worth-fixing-now"/"nice-to-have") as INPUT — this is
@@ -3532,8 +3532,8 @@ test("writeGateFindingsLog records the operator disposition of a resurfaces repe
 test("writeGateFindingsLog keeps resurfaces of a low-floor wrapped operator defer and drops a forged operator reason (3577)", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-resurfaces-floor-"));
   try {
-    const { fingerprintFinding } = await import("../../scripts/github/_gate-finding-surface.mjs");
-    const { buildGateArtifactPath } = await import("../../scripts/github/_gate-artifact-paths.mjs");
+    const { fingerprintFinding } = await import("../../scripts/github/_gate-finding-surface.mts");
+    const { buildGateArtifactPath } = await import("../../scripts/github/_gate-artifact-paths.mts");
     const prior = { severity: "low", angle: "correctness", summary: "guard missing", files: ["src/a.mjs"], line: 4, judgeDisposition: "act" };
     const decided = fingerprintFinding(prior);
     await writeCapPrior(tmpDir, { head: capPriorHeads[0], findings: [prior] });

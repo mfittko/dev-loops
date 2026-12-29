@@ -10,7 +10,7 @@ import { afterAll as after, test } from "bun:test";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { captureStream, initGitFixture, resolverTestEnv, runNode as runNodeHelper, useGhBridge, withTempDir,writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 import { createPiAdapter } from "@dev-loops/core/harness";
-import { runCli as runDetectorCli } from "../../scripts/loop/detect-refinement-grill-state.mjs";
+import { runCli as runDetectorCli } from "../../scripts/loop/detect-refinement-grill-state.mts";
 import { boardRunChild } from "../projects/_fixtures.mjs";
 
 import {
@@ -28,10 +28,10 @@ import {
   shouldRunStartupReconcile,
   withClaimRunContext,
   OPERATOR_BRIEFING,
-} from "../../scripts/loop/resolve-dev-loop-startup.mjs";
+} from "../../scripts/loop/resolve-dev-loop-startup.mts";
 import { buildDevLoopHandoffEnvelope, resolveWorktreePath, validateHandoffEnvelope } from "@dev-loops/core/loop/handoff-envelope";
 import { ISSUE_PARENT_QUERY, selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
-import { claimRunnerOwnership, defaultRunnerCoordinationFilePathForTarget, handoffRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mjs";
+import { claimRunnerOwnership, defaultRunnerCoordinationFilePathForTarget, handoffRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mts";
 
 // Every ok:true startup result carries the static operatorBriefing pointer.
 function assertOperatorBriefing(parsed) {
@@ -40,7 +40,7 @@ function assertOperatorBriefing(parsed) {
   assert.equal(parsed.operatorBriefing, OPERATOR_BRIEFING);
 }
 
-const scriptPath = path.resolve("scripts/loop/resolve-dev-loop-startup.mjs");
+const scriptPath = path.resolve("scripts/loop/resolve-dev-loop-startup.mts");
 
 const runNode = async (args = [], options = {}) => {
   // Keep one real process boundary for the public CLI surface. Functional
@@ -3139,7 +3139,7 @@ test("#2456: --pr on an existing draft PR routes into draft_gate instead of the 
     // the draft-start nextAction and must not be a stop (reconcile) envelope.
     const startupPath = path.join(tempDir, "startup.json");
     await writeFile(startupPath, result.stdout);
-    const envelopeResult = await runNodeHelper(path.resolve("scripts/loop/build-handoff-envelope.mjs"), ["--input", startupPath, "--repo", "mfittko/dev-loops"], {
+    const envelopeResult = await runNodeHelper(path.resolve("scripts/loop/build-handoff-envelope.mts"), ["--input", startupPath, "--repo", "mfittko/dev-loops"], {
       cwd: tempDir, env: { ...ghStub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) },
     });
     assert.equal(envelopeResult.code, 0, envelopeResult.stderr);
@@ -3220,7 +3220,7 @@ test("3105 AC49: a ready, viewer-assigned PR carries readyStart whatever its aut
       assert.equal(parsed.nextAction, parsed.readyStart.nextAction);
       const startupPath = path.join(tempDir, "startup.json");
       await writeFile(startupPath, result.stdout);
-      const order = await runNodeHelper(path.resolve("scripts/loop/emit-coordinator-work-order.mjs"), ["--input", startupPath, "--repo", "mfittko/dev-loops"], { cwd: tempDir, env });
+      const order = await runNodeHelper(path.resolve("scripts/loop/emit-coordinator-work-order.mts"), ["--input", startupPath, "--repo", "mfittko/dev-loops"], { cwd: tempDir, env });
       assert.equal(order.code, 0, order.stderr || order.stdout);
       assert.match(JSON.parse(order.stdout).workOrder.handoff.nextAction, /loop gate-coordination --repo mfittko\/dev-loops --pr 3239/);
     }, { prefix: "resolve-dev-loop-ready-start-" });
@@ -5457,7 +5457,7 @@ test("inspectNewerMergeSinceCheckpoint: names the oldest newer merge, in git rev
 // Startup eligibility and gate dispatch share one cap predicate (weighted logic LOC and non-doc files).
 test("resolveIssuelessLightweightEligibility and resolveGateDispatchMode agree on the same diffs; config-source edits fail closed", async () => {
   const { resolveGateDispatchMode } = await import("@dev-loops/core/config");
-  const { evaluateWorkingTreeSizeBudget } = await import("../../scripts/loop/check-size-budget.mjs");
+  const { evaluateWorkingTreeSizeBudget } = await import("../../scripts/loop/check-size-budget.mts");
   const cases = [
     // Small code change plus a large doc: weighted LOC stays under the cap.
     { name: "small", files: { "a.mjs": "const a = 1;\nconst b = 2;\n", "note.md": "doc\n".repeat(50) }, eligible: true, reason: "under_threshold" },

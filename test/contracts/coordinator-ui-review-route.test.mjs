@@ -4,9 +4,9 @@ import { readFileSync } from "node:fs";
 import { test } from "bun:test";
 
 import { decideAgentDispatch, decideBashGate } from "@dev-loops/core/claude/hook-decisions";
-import { filterTemplateSections } from "../../scripts/github/_work-order-protocol.mjs";
-import { roleTemplateBuilder } from "../../scripts/github/_role-template.mjs";
-import "../../scripts/github/pull-work-order.mjs"; // registers the coordinator role
+import { filterTemplateSections } from "../../scripts/github/_work-order-protocol.mts";
+import { roleTemplateBuilder } from "../../scripts/github/_role-template.mts";
+import "../../scripts/github/pull-work-order.mts"; // registers the coordinator role
 
 const read = (file) => readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
 

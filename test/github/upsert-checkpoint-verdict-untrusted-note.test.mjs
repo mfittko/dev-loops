@@ -4,8 +4,8 @@ import path from "node:path";
 import { test } from "bun:test";
 import { makeGhMock, runIdFreeEnv, useGhBridge, withTempDir } from "../_helpers.mjs";
 
-import { upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
-import { untrustedSkipNoteMarker } from "../../scripts/github/_untrusted-skip-note.mjs";
+import { upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mts";
+import { untrustedSkipNoteMarker } from "../../scripts/github/_untrusted-skip-note.mts";
 
 const HEAD = "abc1234000000000000000000000000000000000";
 const thread = (id, { isResolved = false, login = "stranger", association = "NONE" } = {}) => ({

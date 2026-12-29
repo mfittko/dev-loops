@@ -7,9 +7,9 @@ import { test } from "bun:test";
 import { runNode as runNodeHelper, useGhBridge, writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
 
 import { DEFAULT_POLL_INTERVAL_MS } from "@dev-loops/core/loop/policy-constants";
-import { buildAttemptBudget, buildPollDelayMs, formatProbeConcise, parseWatchCliArgs, runCli, watchCopilotReview } from "../../scripts/github/probe-copilot-review.mjs";
+import { buildAttemptBudget, buildPollDelayMs, formatProbeConcise, parseWatchCliArgs, runCli, watchCopilotReview } from "../../scripts/github/probe-copilot-review.mts";
 
-const scriptPath = path.resolve("scripts/github/probe-copilot-review.mjs");
+const scriptPath = path.resolve("scripts/github/probe-copilot-review.mts");
 
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
 

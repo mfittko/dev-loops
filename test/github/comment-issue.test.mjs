@@ -10,7 +10,7 @@ import {
   parseCommentIssueCliArgs,
   commentIssue,
   runCli,
-} from "../../scripts/github/comment-issue.mjs";
+} from "../../scripts/github/comment-issue.mts";
 import { detectGrillProvenance, detectSpecChangedSinceGrill } from "@dev-loops/core/loop/refinement-grill-state";
 import { captureStream, makeGhStub, useGhBridge, writeGhStub } from "../_helpers.mjs";
 import { boardRunChild } from "../projects/_fixtures.mjs";
@@ -237,7 +237,7 @@ test("comment-issue --body-file - posts the stdin body under node", async () => 
   const dir = await mkdtemp(join(tmpdir(), "comment-issue-stdin-"));
   try {
     const { env } = await writeGhStub(dir, [{ assertArgs: ["issue", "comment", "7", "--body", signed(`${MARKER}\nfrom stdin`, "*Posted by Claude Code through dev-loops*")], stdout: `${COMMENT_URL}\n` }]);
-    const script = fileURLToPath(new URL("../../scripts/github/comment-issue.mjs", import.meta.url));
+    const script = fileURLToPath(new URL("../../scripts/github/comment-issue.mts", import.meta.url));
     const res = spawnSync(Bun.which("node") ?? "node", [script, "--repo", "o/n", "--issue", "7", "--body-file", "-"], { env: { ...env, CLAUDECODE: "1" }, input: "from stdin", encoding: "utf8" });
     assert.equal(res.status, 0, res.stderr);
     assert.equal(JSON.parse(res.stdout).commentUrl, COMMENT_URL);

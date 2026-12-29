@@ -24,14 +24,14 @@ import { parseArgs } from "node:util";
 
 import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { requireTokenValue } from "../_cli-primitives.mts";
-import { resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
+import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { ensureRunId } from "@dev-loops/core/loop/run-context";
 import {
   buildDevLoopPrompt,
   buildHeadlessClaudeInvocation,
   DEFAULT_CLAUDE_BIN,
 } from "@dev-loops/core/claude/headless-entry";
-import { releaseRunClaimsOnExit } from "../loop/_pr-runner-coordination.mjs";
+import { releaseRunClaimsOnExit } from "../loop/_pr-runner-coordination.mts";
 
 const USAGE = "node scripts/claude/headless-dev-loop.mjs [--issue <n> | --pr <n>] [--prompt <text>] [--claude-bin <path>] [--dry-run]";
 
@@ -132,7 +132,7 @@ async function main(argv) {
   // this run still owns so a dead run never leaves a leaky lock. Best-effort
   // and non-fatal; the driver's exit status is never altered by a failed sweep.
   try {
-    const sweep = await releaseRunClaimsOnExit({ runId, root: repoRoot });
+    const sweep = await releaseRunClaimsOnExit({ runId, root: repoRoot } as Parameters<typeof releaseRunClaimsOnExit>[0]);
     // Surface a failed or partially-failed exit-claim sweep on
     // stderr so leaked claims stay diagnosable, while keeping the sweep
     // non-fatal — the driver's exit status is never altered by sweep failure.

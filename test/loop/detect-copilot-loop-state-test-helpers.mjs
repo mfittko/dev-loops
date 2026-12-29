@@ -9,10 +9,10 @@ import {
   runNode as runNodeHelper,
   writeJson as writeJsonHelper,
 } from "../_helpers.mjs";
-import { runCli } from "../../scripts/loop/detect-copilot-loop-state.mjs";
+import { runCli } from "../../scripts/loop/detect-copilot-loop-state.mts";
 import { formatCliError } from "../../scripts/_core-helpers.mts";
 
-const scriptPath = path.resolve("scripts/loop/detect-copilot-loop-state.mjs");
+const scriptPath = path.resolve("scripts/loop/detect-copilot-loop-state.mts");
 
 // Config-hermeticity (issue #2055): resolve the Copilot round cap from a fixture
 // repoRoot that mirrors the real .devloops with maxCopilotRounds pinned to 2,

@@ -6,7 +6,7 @@ import os from "node:os";
 import { promisify } from "node:util";
 
 import { discoverRepositoryTests, resolveBunTestParallelism, runBunTest } from "./run-bun-test.mts";
-import { gitEnvNoDirOverrides } from "./loop/_repo-root-resolver.mjs";
+import { gitEnvNoDirOverrides } from "./loop/_repo-root-resolver.mts";
 
 const TIMINGS_PATH = ".bun-test-timings.json";
 const execFileAsync = promisify(execFile);

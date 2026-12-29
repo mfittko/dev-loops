@@ -5,7 +5,7 @@ import {
   parseListIssuesCliArgs,
   listIssues,
   runCli,
-} from "../../scripts/github/list-issues.mjs";
+} from "../../scripts/github/list-issues.mts";
 import { captureStream, makeJsonGhStub as stubGh } from "../_helpers.mjs";
 
 const ISSUES = [

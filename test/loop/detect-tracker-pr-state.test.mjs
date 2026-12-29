@@ -6,9 +6,9 @@ import { spawn } from "node:child_process";
 import { test } from "bun:test";
 import { runNode as runNodeHelper } from "../_helpers.mjs";
 
-import { parseDetectTrackerPrCliArgs } from "../../scripts/loop/detect-tracker-pr-state.mjs";
+import { parseDetectTrackerPrCliArgs } from "../../scripts/loop/detect-tracker-pr-state.mts";
 
-const scriptPath = path.resolve("scripts/loop/detect-tracker-pr-state.mjs");
+const scriptPath = path.resolve("scripts/loop/detect-tracker-pr-state.mts");
 
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
 

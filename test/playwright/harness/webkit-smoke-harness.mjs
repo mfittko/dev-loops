@@ -16,7 +16,7 @@ export {
   normalizeViewportSegment,
   PLAYWRIGHT_MISSING_MESSAGE,
   WEBKIT_MISSING_MESSAGE,
-} from '../../../scripts/loop/ui-review-capture.mjs';
+} from '../../../scripts/loop/ui-review-capture.mts';
 
 export async function startFixtureServer(createServer) {
   const server = await createServer();

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "bun:test";
 
 import { HARNESS_VALUES } from "../src/loop/reviewer-unit-bound.mts";
-import { buildWatchCycleExecutionRecord } from "../../../scripts/loop/run-watch-cycle.mjs";
+import { buildWatchCycleExecutionRecord } from "../../../scripts/loop/run-watch-cycle.mts";
 
 const HEAD_SHA = "c".repeat(40);
 const HARNESSES = HARNESS_VALUES; // ["pi", "claude", "codex"]

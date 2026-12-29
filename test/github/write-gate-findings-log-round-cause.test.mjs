@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
-import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
-import { buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
+import { buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import { runGitFixture, withTempDir } from "../_helpers.mjs";
 
 const A = "a".repeat(40);

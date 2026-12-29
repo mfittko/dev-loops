@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { buildLabelArgs, createLabel, parseCreateLabelCliArgs, run } from "../../scripts/github/create-label.mjs";
+import { buildLabelArgs, createLabel, parseCreateLabelCliArgs, run } from "../../scripts/github/create-label.mts";
 
 test("buildLabelArgs includes name, repo and color", () => {
   const args = buildLabelArgs({ repo: "o/n", name: "gate:full", color: "d73a4a" });

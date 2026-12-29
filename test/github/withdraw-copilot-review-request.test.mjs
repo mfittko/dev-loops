@@ -5,11 +5,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { main, parseCliArgs, runCli } from "../../scripts/github/withdraw-copilot-review-request.mjs";
+import { main, parseCliArgs, runCli } from "../../scripts/github/withdraw-copilot-review-request.mts";
 import { interpretLoopState } from "@dev-loops/core/loop/copilot-loop-state";
 import { evaluatePrGateCoordination } from "@dev-loops/core/loop/pr-gate-coordination";
-import { readSuppressionMarker } from "../../scripts/loop/_post-convergence-review-suppression.mjs";
-import { resolvePostConvergenceReviewSuppressed } from "../../scripts/loop/_copilot-convergence-carry.mjs";
+import { readSuppressionMarker } from "../../scripts/loop/_post-convergence-review-suppression.mts";
+import { resolvePostConvergenceReviewSuppressed } from "../../scripts/loop/_copilot-convergence-carry.mts";
 import { useGhBridge } from "../_helpers.mjs";
 
 // Empty repo root: classification rules never depend on the runner cwd .devloops.

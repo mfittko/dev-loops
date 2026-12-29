@@ -21,10 +21,10 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mjs";
+import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mts";
 import { runNode as runNodeHelper, seedFaninProvenance } from "../_helpers.mjs";
 
-const writeGateFindingsLogScript = path.resolve("scripts/github/write-gate-findings-log.mjs");
+const writeGateFindingsLogScript = path.resolve("scripts/github/write-gate-findings-log.mts");
 const HEAD_SHA = "a1".repeat(20);
 const REPO = "owner/repo";
 

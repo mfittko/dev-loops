@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { runCli } from "../../scripts/github/milestone.mjs";
+import { runCli } from "../../scripts/github/milestone.mts";
 import { captureStream, makeGhStub } from "../_helpers.mjs";
 
 const MILESTONE = { number: 4, title: "v1.3.0", state: "open", due_on: "2026-12-31T00:00:00Z", description: "d", html_url: "https://github.com/o/n/milestone/4" };

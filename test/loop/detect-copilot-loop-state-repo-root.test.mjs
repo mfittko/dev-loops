@@ -7,7 +7,7 @@ import { test } from "bun:test";
 
 import { initGitFixture, runNode, runIdFreeEnv } from "../_helpers.mjs";
 
-const scriptPath = path.resolve("scripts/loop/detect-copilot-loop-state.mjs");
+const scriptPath = path.resolve("scripts/loop/detect-copilot-loop-state.mts");
 
 function git(cwd, args) {
   execFileSync("git", args, { cwd, stdio: ["ignore", "pipe", "ignore"] });

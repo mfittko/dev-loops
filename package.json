@@ -47,7 +47,7 @@
     "test:playwright:simulator-overview-article": "PW_UI_SLICE=simulator-overview-article playwright test --project=simulator-overview-article",
     "smoke:headless": "node scripts/claude/headless-info-smoke.mts",
     "test:docs": "bun scripts/docs/docs-validators.mts",
-    "test:workflows": "bun scripts/github/lint-workflows.mjs",
+    "test:workflows": "bun scripts/github/lint-workflows.mts",
     "test:pack": "bun scripts/run-bun-test.mts test/packaged-install-smoke.test.mjs",
     "schema:check": "bun scripts/generate-config-schema.mts --check",
     "assets:check": "bun scripts/claude/generate-claude-assets.mts --check",

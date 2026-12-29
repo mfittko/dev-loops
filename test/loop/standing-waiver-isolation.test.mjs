@@ -3,9 +3,9 @@ import { test } from "bun:test";
 
 import { verifyFreshHumanApproval } from "@dev-loops/core/loop/merge-approval";
 import { resolveSizeBudgetHumanApprovalRequired } from "@dev-loops/core/loop/size-budget-merge-gate";
-import { parseCopilotBodyDispositionMarker } from "../../scripts/github/_copilot-body-disposition.mjs";
+import { parseCopilotBodyDispositionMarker } from "../../scripts/github/_copilot-body-disposition.mts";
 import { resolveApprovalState } from "../../scripts/release/verify-release-approval.mts";
-import { computeAdrTripwire } from "../../scripts/loop/check-adr-tripwire.mjs";
+import { computeAdrTripwire } from "../../scripts/loop/check-adr-tripwire.mts";
 
 const HEAD = "c".repeat(40);
 const LINE = `adr-tripwire:allow standing-authorization head=${HEAD} issue=7 granted-by=owner expires=2026-12-01 paths=skills/docs/x-contract.md`;

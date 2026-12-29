@@ -60,8 +60,8 @@ import {
   ownershipNeedsViewerLogin,
 } from "@dev-loops/core/github/ownership-helpers";
 import { fetchAssignees, resolveViewerLogin } from "@dev-loops/core/github/issue-ops";
-import { editIssue } from "../github/edit-issue.mjs";
-import { editPr } from "../github/edit-pr.mjs";
+import { editIssue } from "../github/edit-issue.mts";
+import { editPr } from "../github/edit-pr.mts";
 
 // Illustrative default labels for USAGE/help + comments only; the actual query
 // columns resolve through queue.statusColumns.in_progress / .next_up at
