@@ -240,17 +240,21 @@ test.each([
   ["a failed compare", OLD_HEAD, () => exit("HTTP 502"), "unreadable"],
   ["a thrown compare", OLD_HEAD, THROWS, "unreadable"],
   ["a review on the current head", HEAD, () => files("docs/a.md"), "no"],
-])("significant change read: %s", async (_name, reviewed, answer, value) => {
+  ["no review", null, () => files("docs/a.md"), "unreadable"],
+  ["an empty head", OLD_HEAD, () => files("docs/a.md"), "unreadable", ""],
+])("significant change read: %s", async (_name, reviewed, answer, value, currentHeadSha = HEAD) => {
+  const reviews = reviewed ? [{ author: { login: COPILOT }, state: "COMMENTED", commit: { oid: reviewed }, submittedAt: "2026-01-01T00:00:00Z" }] : [];
   const actual = await readSignificantChange(
-    { repo: "o/r", pr: 5, currentHeadSha: HEAD, reviews: [{ author: { login: COPILOT }, state: "COMMENTED", commit: { oid: reviewed }, submittedAt: "2026-01-01T00:00:00Z" }] },
+    { repo: "o/r", pr: 5, currentHeadSha, reviews },
     { env: {}, runChild: async () => answer() },
   );
   assert.equal(actual.answer, value);
   if (value !== "unreadable") return;
-  // A failed read is repeated; a refused delta needs a new review.
+  // A failed read is repeated; a refused delta or a missing review needs a review request.
   const request = "scripts/github/request-copilot-review.mjs --repo o/r --pr 5";
   const failed = _name === "a failed compare" || _name === "a thrown compare";
-  assert.ok(actual.recovery.includes(failed ? `gh api repos/o/r/compare/${OLD_HEAD}...${HEAD}` : request), actual.recovery);
+  const expected = currentHeadSha === "" ? "`gh pr view 5 --repo o/r --json headRefOid`" : failed ? `gh api repos/o/r/compare/${OLD_HEAD}...${HEAD}` : request;
+  assert.ok(actual.recovery.includes(expected), actual.recovery);
   assert.equal(actual.recovery.includes("--force-rerequest-review"), _name === "a delta the carry refuses", actual.recovery);
 });
 

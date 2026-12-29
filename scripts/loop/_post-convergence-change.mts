@@ -179,9 +179,13 @@ export async function readSignificantChange(
   { repo, pr, currentHeadSha, reviews, rules }: { repo: string; pr: number; currentHeadSha: string; reviews: unknown[]; rules?: unknown },
   runtime: Parameters<typeof readCompare>[1] = {},
 ): Promise<{ answer: "yes" | "no" } | { answer: "unreadable"; recovery: string }> {
+  if (!currentHeadSha) {
+    return { answer: "unreadable", recovery: `read the head with \`gh pr view ${pr} --repo ${repo} --json headRefOid\` and re-run the command with it` };
+  }
+  const requestCommand = (flags = "") => renderCliText(`node <dev-loops-package-root>/scripts/github/request-copilot-review.mjs --repo ${repo} --pr ${pr}${flags}`, { env: runtime.env });
   const base = getLatestSubmittedCopilotReviewHeadSha(reviews);
-  if (!base || !currentHeadSha) {
-    return { answer: "unreadable", recovery: `re-run this command after the PR has a submitted Copilot review on an earlier head (\`gh pr view ${pr} --repo ${repo} --json headRefOid,reviews\`)` };
+  if (!base) {
+    return { answer: "unreadable", recovery: `request a Copilot review with \`${requestCommand()}\`, then re-run the command after Copilot submits the review` };
   }
   if (base === currentHeadSha) return { answer: "no" };
   const { path, payload } = await readCompare({ repo, base, head: currentHeadSha }, runtime);
@@ -191,7 +195,7 @@ export async function readSignificantChange(
   // The head moved since the last review, so the request may pass the round cap.
   return {
     answer,
-    recovery: `request a new Copilot review on the current head with \`${renderCliText(`node <dev-loops-package-root>/scripts/github/request-copilot-review.mjs --repo ${repo} --pr ${pr} --force-rerequest-review`, { env: runtime.env })}\`, then re-run the command`,
+    recovery: `request a new Copilot review on the current head with \`${requestCommand(" --force-rerequest-review")}\`, then re-run the command`,
   };
 }
 
