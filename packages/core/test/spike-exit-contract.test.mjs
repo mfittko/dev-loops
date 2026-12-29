@@ -7,7 +7,7 @@ import {
   SPIKE_EXIT_DISPOSITION,
 } from "../src/loop/spike-exit-contract.mts";
 import { SPIKE_INTAKE_STATE } from "../src/loop/spike-intake-contract.mts";
-import { validatePlanFile } from "../../../scripts/refine/validate-plan-file.mts";
+import { validatePlanFile } from "../../../scripts/refine/_plan-file-validator.mts";
 
 const READY = SPIKE_INTAKE_STATE.SPIKE_READY_FOR_EXIT;
 

@@ -214,11 +214,7 @@ Failure behavior:
 
 ### `scripts/refine/verify.mjs`
 
-Verify epic-tree refinement structure and contracts in one pass.
-
-Usage:
-- `dev-loops-run scripts/refine/verify.mjs --issue <number> [--repo <owner/name>] [--json]`
-- `dev-loops-run scripts/refine/verify.mjs --input <path> [--json]`
+Verify epic-tree refinement structure and contracts in one pass. `--help` lists the options.
 
 Contract:
 - runs four deterministic checkers:

@@ -413,6 +413,7 @@ export function formatCodedError(error: unknown) {
 //                  `.body` and `.issue.body` read the same value
 //   strictPaths    a --jq path that matches no field is an error (default true)
 //   exitCode       (result, options, code) -> another exit code of an emitted result
+//                  (code is 0 for a rendered text)
 // `run` is threaded through when injected (tests) and otherwise left undefined, so
 // each operation's own `runChild` default applies.
 export async function runCommandCli<O extends OutputOptions, R, S extends object = object>(
@@ -447,7 +448,7 @@ export async function runCommandCli<O extends OutputOptions, R, S extends object
   const text = render?.(result, options);
   if (text !== undefined) {
     stdout.write(text);
-    return 0;
+    return exitCode ? exitCode(result, options, 0) : 0;
   }
   const inner = jqRootKey === undefined || !isObject(result) ? undefined : result[jqRootKey];
   const jqRoot = isObject(inner) && !Array.isArray(inner) ? { ...inner, ...(result as object) } : undefined;

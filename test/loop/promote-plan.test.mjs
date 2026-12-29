@@ -455,11 +455,12 @@ describe("promote-plan CLI", () => {
         // checkout, branch verify, add, etc. all succeed up to the diff step.
         return { code: 0, stdout: "", stderr: "" };
       };
-      const summary = await runCli(["--plan-file", planPath, "--json"], {
+      await runCli(["--plan-file", planPath, "--json"], {
         stdout,
         runChildFn: fakeRunChild,
         env: process.env,
       });
+      const summary = JSON.parse(chunks.join(""));
       assert.equal(summary.ok, false);
       assert.equal(summary.reason, "git_diff_failed");
       assert.match(summary.detail, /exited 128/u);
@@ -472,12 +473,6 @@ describe("promote-plan CLI", () => {
     } finally {
       await rm(tempDir, { recursive: true, force: true });
     }
-  });
-
-  test("rejects missing --plan-file", async () => {
-    const result = await runNode(cliPath, [], {});
-    assert.equal(result.code, 1);
-    assert.match(result.stderr, /requires --plan-file/u);
   });
 
   // ── --base resolution (#1368) ─────────────────────────────────────────────

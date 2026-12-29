@@ -64,7 +64,8 @@ function converted({ code, stdout, stderr }, difference, help) {
   return {
     code,
     stdout,
-    stderr: (difference ?? stderr.replace(/"error":"Unknown flag: ((?:[^"\\]|\\.)*)"/u, (_match, flag) =>
+    // A recorded "Unknown argument" that already names its recovery stays as it is.
+    stderr: (difference ?? stderr.replace(/"error":"Unknown (?:flag|argument): ((?:[^"\\]|\\.)*)"(?!,"recovery")/u, (_match, flag) =>
       `"error":"Unknown argument: ${flag}","recovery":"Rerun without ${flag} and any value given with it; ${HELP}."`))
       .replaceAll("<help>", () => help),
   };
