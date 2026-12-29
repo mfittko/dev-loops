@@ -972,6 +972,9 @@ test("referencing CLI exits safely for no matches and malformed selectors", asyn
     [["--referencing", missing, "--timeout", "5000"], 0, new RegExp(missing)],
     [["--referencing", missing, "--reporter", "dots"], 0, new RegExp(missing)],
     [["--referencing", missing, "--dots"], 0, new RegExp(missing)],
+    [[], 1, /test file.*directory.*--referencing.*--all/],
+    [[""], 1, /test file.*directory.*--referencing.*--all/],
+    [["-t", "no such name"], 1, /test file.*directory.*--referencing.*--all/],
   ]) {
     const child = Bun.spawn([process.execPath, "scripts/run-bun-test.mjs", ...args], {
       cwd: path.resolve(import.meta.dir, "../.."), stdout: "pipe", stderr: "pipe",
