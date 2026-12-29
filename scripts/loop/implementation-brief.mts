@@ -12,7 +12,7 @@ import {
   ruleOwnerIndex,
 } from "../lib/rule-text.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
-import { DEVLOOPS_CONFIG_PATHS, GATE_CONFIG_PATH } from "./check-adr-tripwire.mts";
+import { DEVLOOPS_CONFIG_PATHS, GATE_CONFIG_PATH } from "../lib/gate-config-sources.mts";
 import { citedAdrNumbers, indexDecisionRecords, inForceAmenders, loadKnownRuleIds } from "./spec-lint.mts";
 
 const INVENTORY_CHAR_LIMIT = 2000;

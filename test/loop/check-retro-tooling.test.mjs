@@ -9,7 +9,7 @@ import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 
 import { commandContainsInlineInterpreter } from "@dev-loops/core/loop/bash-command-classify";
-import { analyzeTranscript, run } from "../../scripts/loop/check-retro-tooling.mts";
+import { analyzeTranscript, runCli as runRetro } from "../../scripts/loop/check-retro-tooling.mts";
 
 test("retro node verdict matches the shared classifier (#2943)", () => {
   for (const [cmd, bad] of [["node --input-type=module - <<EOF", true], ["node -p 1", true], ["node --require x.js - <<EOF", true], ["node scripts/x.mjs", false]]) {
@@ -225,13 +225,25 @@ test("piped stdin over 64KB matches --transcript output", async () => {
   assert.equal(JSON.parse(viaPipe.stdout).rawCallViolations.length, 6000);
 });
 
-test("stdin read error rejects naming stdin and the cause, with no output", async () => {
+// Runs the command in the process and gives its exit code.
+async function retroExit(args, io) {
+  const saved = process.exitCode;
+  try {
+    await runRetro(args, io);
+    return process.exitCode;
+  } finally {
+    process.exitCode = saved ?? 0;
+  }
+}
+
+test("a stdin read error exits 2 naming stdin and the cause, with no output", async () => {
   const stdin = new PassThrough();
   const out = [];
-  const sink = { write: (s) => out.push(s) };
-  const pending = run(["--json"], { stdout: sink, stderr: sink, stdin });
+  const err = [];
+  const pending = retroExit(["--json"], { stdout: { write: (s) => out.push(s) }, stderr: { write: (s) => err.push(s) }, stdin });
   stdin.destroy(new Error("boom"));
-  await assert.rejects(pending, /stdin.*boom/);
+  assert.equal(await pending, 2);
+  assert.match(err.join(""), /stdin.*boom/);
   assert.deepEqual(out, []);
 });
 
@@ -326,7 +338,7 @@ test("--transcript accepts several Claude Code session transcripts and extracts 
   const out = new PassThrough();
   let text = "";
   out.on("data", (chunk) => { text += chunk; });
-  const code = await run(["--transcript", a, "--transcript", b, "--json"], { stdout: out, stderr: new PassThrough() });
+  const code = await retroExit(["--transcript", a, "--transcript", b, "--json"], { stdout: out, stderr: new PassThrough() });
   assert.equal(code, 1);
   assert.deepEqual(JSON.parse(text).rawCallViolations, ["gh: gh api repos/o/r"]);
 });
