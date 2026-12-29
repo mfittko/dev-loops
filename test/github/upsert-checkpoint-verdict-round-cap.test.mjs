@@ -44,11 +44,11 @@ const finding = (severity, judgeDisposition, extra = {}) => ({
   severity, angle: "correctness", summary: `${severity} finding judged ${judgeDisposition}`, judgeDisposition, judgeRationale: "test rationale", ...extra,
 });
 
-async function writeLedger(tempDir, { overallVerdict = "findings_present", findings, name = "ledger.json", gate = "draft_gate", head = HEAD }) {
+async function writeLedger(tempDir, { overallVerdict = "findings_present", findings, name = "ledger.json", gate = "draft_gate", head = HEAD, executionMode }) {
   const ledgerPath = path.join(tempDir, name);
   const ledger = {
     repo: "owner/repo", pr: 17, gate, headSha: head,
-    verdict: "findings_present", overallVerdict, loggedAt: "2026-10-25T00:00:00.000Z", findings,
+    verdict: "findings_present", overallVerdict, loggedAt: "2026-10-25T00:00:00.000Z", findings, executionMode,
   };
   if (overallVerdict === null) delete ledger.overallVerdict;
   await writeFile(ledgerPath, JSON.stringify(ledger), "utf8");
@@ -636,7 +636,7 @@ const visibleCleanDraft = { id: 98, user: { login: "gate-bot" }, author_associat
 
 // GATE-EXEC-CAP-BRAKES: pre_approval_gate has its own cap (default 2). At the cap round a high without a judgeFix blocks;
 // a high with a judgeFix goes to the fixer. A scoped final round (count cap+1) sends every act item to the operator.
-async function postPreApprovalRound(tempDir, findings, priorHeadCount, { setup, extraArgs = [], threads = [], liveLog = false, priorAct = false, env = keylessEnv() } = {}) {
+async function postPreApprovalRound(tempDir, findings, priorHeadCount, { setup, extraArgs = [], threads = [], liveLog = false, priorAct = false, env = keylessEnv(), executionMode } = {}) {
   const root = path.join(tempDir, "pre-cap-root");
   await mkdir(path.join(root, "tmp", "gate-findings", "owner-repo", "pr-17"), { recursive: true });
   await writeFile(path.join(root, ".devloops"), "version: 1\nrefinement:\n  maxCopilotRounds: 0\ngates:\n  requireFanoutEvidence: false\n", "utf8");
@@ -649,7 +649,7 @@ async function postPreApprovalRound(tempDir, findings, priorHeadCount, { setup, 
   }
   // A decline-closed item needs this head's live round log, which the thread reply must postdate.
   if (liveLog) await writeSealed(path.join(root, "tmp", "gate-findings", "owner-repo", "pr-17", `pre_approval_gate-${head}.json`), JSON.stringify({ repo: "owner/repo", pr: 17, gate: "pre_approval_gate", headSha: head, verdict: "findings_present", loggedAt: "2026-09-23T00:00:00.000Z", findings }));
-  const ledger = await writeLedger(tempDir, { findings, overallVerdict: findings.some((f) => f.judgeDisposition === "act") ? "findings_present" : "clean", gate: "pre_approval_gate", head });
+  const ledger = await writeLedger(tempDir, { findings, overallVerdict: findings.some((f) => f.judgeDisposition === "act") ? "findings_present" : "clean", gate: "pre_approval_gate", head, executionMode });
   const args = [
     "--repo", "owner/repo", "--pr", "17", "--gate", "pre_approval_gate", "--head-sha", head, "--findings-ledger", ledger,
     "--findings-severity-counts", JSON.stringify({ high: 0, medium: 0, low: 0, question: 0, nit: 0 }), "--findings-summary", "pre cap", "--next-action", "follow the verdict", "--inline-reason", "pre cap", ...extraArgs,
@@ -799,3 +799,69 @@ for (const [name, findings, priorCount, expected] of [
     }, { prefix: "dev-loops-pre-cap-" });
   });
 }
+
+// GATE-EXEC-SOFT-CAP: an inline round runs no judge, so its unjudged finding below a blocking severity never blocks.
+const unjudged = (severity, extra = {}) => ({ severity, angle: "correctness", summary: `unjudged ${severity}`, ...extra });
+async function inlineRound(tempDir, item, priorCount, executionMode = "inline_single_agent") {
+  await seedPrior(repoRoot, [...priorHeads, "4".repeat(40)].slice(0, priorCount));
+  return post(["--findings-ledger", await writeLedger(tempDir, { findings: [item], overallVerdict: "clean", executionMode: executionMode ?? undefined })]);
+}
+
+for (const [name, item, priorCount] of [
+  ["medium at the cap round", unjudged("medium"), 3],
+  ["low at the cap round", unjudged("low"), 3],
+  ["nit at the cap round", unjudged("nit"), 3],
+  ["question at the cap round", unjudged("question"), 3],
+  ["low past the cap round", unjudged("low"), 4],
+  ["security-angle medium at the cap round", unjudged("medium", { angle: "threat-model" }), 3],
+  ["low below the cap (control)", unjudged("low"), 2],
+]) {
+  test(`an inline round with an unjudged ${name} posts clean`, async () => {
+    await withTempDir(async (tempDir) => {
+      const out = await inlineRound(tempDir, item, priorCount);
+      assert.equal(out.error, undefined);
+      assert.equal(verdictOf(out), "clean");
+      assert.doesNotMatch(out.body, /severity_disagreement/);
+    }, { prefix: "dev-loops-round-cap-inline-" });
+  });
+}
+
+for (const [name, item, executionMode] of [
+  ["an unjudged high of an inline round", unjudged("high"), "inline_single_agent"],
+  ["a fail-open finding of an inline round", unjudged("medium", { failOpen: true }), "inline_single_agent"],
+  // null leaves the field out of the ledger.
+  ["an unjudged low of a ledger without executionMode", unjudged("low"), null],
+]) {
+  test(`at the cap round ${name} still posts blocked`, async () => {
+    await withTempDir(async (tempDir) => {
+      const out = await inlineRound(tempDir, item, 3, executionMode);
+      assert.equal(out.error, undefined);
+      assert.equal(verdictOf(out), "blocked");
+      assert.match(out.body, /severity_disagreement/);
+    }, { prefix: "dev-loops-round-cap-inline-block-" });
+  });
+}
+
+test("a fan-out ledger with an unjudged finding is still refused at the cap round", async () => {
+  await withTempDir(async (tempDir) => {
+    const out = await inlineRound(tempDir, unjudged("low"), 3, "fanout_fanin");
+    assert.match(out.error ?? "", /with no judgeDisposition/);
+    assert.equal(out.body, undefined);
+  }, { prefix: "dev-loops-round-cap-fanout-unjudged-" });
+});
+
+test("pre_approval_gate cap: an inline unjudged low posts clean, and a --findings-json finding without a disposition still blocks beside it", async () => {
+  await withTempDir(async (tempDir) => {
+    const inline = { executionMode: "inline_single_agent" };
+    const alone = await postPreApprovalRound(tempDir, [unjudged("low")], 1, inline);
+    assert.equal(alone.error, undefined);
+    assert.equal(verdictOf(alone), "clean");
+    const json = path.join(tempDir, "extra.json");
+    await writeFile(json, JSON.stringify([{ severity: "low", angle: "correctness", summary: "from json" }]), "utf8");
+    const beside = await postPreApprovalRound(tempDir, [unjudged("low")], 1, { ...inline, extraArgs: ["--findings-json", json] });
+    assert.equal(beside.error, undefined);
+    assert.equal(verdictOf(beside), "blocked");
+    assert.match(beside.body, /from json \(severity_disagreement\)/);
+    assert.doesNotMatch(beside.body, /unjudged low \(severity_disagreement\)/);
+  }, { prefix: "dev-loops-pre-cap-inline-" });
+});
