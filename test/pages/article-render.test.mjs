@@ -8,7 +8,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "bun:test";
-import { RENDERED_ARTICLES, renderArticleHtml } from "../../scripts/pages/render-article.mts";
+import { RENDERED_ARTICLES } from "../../scripts/pages/pages.mts";
+import { renderArticleHtml } from "../../scripts/pages/render-article.mts";
 
 const articlesUrl = new URL("../../docs/articles/", import.meta.url);
 const shellUrl = new URL("../../scripts/pages/article-shell.html", import.meta.url);
