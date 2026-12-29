@@ -509,7 +509,7 @@ const ContextExpansionConfig = z.strictObject({
  * packed-bin scope semantics, and a crafted name could collide with a generated
  * packed identity. This literal is re-declared here (not imported from
  * `scripts/github/_dispatch-units.mjs`, which core must not depend on — see
- * test/core-runtime-boundary.test.mjs) with the owner named for the mirror; a
+ * test/contracts/import-rules.test.mjs) with the owner named for the mirror; a
  * test asserts both declarations agree on the same sample names so they cannot
  * drift. Mirrors the local re-declaration precedent in
  * packages/core/src/loop/reviewer-unit-bound.mts.

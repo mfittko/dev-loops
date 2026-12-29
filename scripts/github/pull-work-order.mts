@@ -54,9 +54,6 @@ Exit codes: 0 pulled, 1 refused (an unknown --role is a usage error with exit 1 
 const REVIEW_REF_RE = /^review:([^/\s#]+\/[^/\s#]+)#(\d+):([a-z_]+):([0-9a-f]{40}|[0-9a-f]{64}):([A-Za-z0-9-]+)$/;
 const EXECUTION_ROUND_RE = /^(r(\d+)-[0-9a-f]+)-u/;
 
-// The retirement predicate, shared with the fixer hooks (their vendored copy).
-export { findRetirementAfter };
-
 // Digests are equal across checkouts, so the search prefers a digest match whose
 // plan round is this execution's (not stale), then any digest match, then the first unit.
 async function locateReviewUnit({ ref, digest, execution, tmpRoots }) {

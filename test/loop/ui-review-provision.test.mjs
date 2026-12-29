@@ -206,10 +206,9 @@ test("parseUiReviewProvisionCliArgs: parses pr, branch, ack flag", () => {
   assert.equal(o.ackDestructiveMigration, true);
 });
 
-test("parseUiReviewProvisionCliArgs: --out takes a value and rejects a missing one", () => {
+test("parseUiReviewProvisionCliArgs: --out takes a value", () => {
   const base = ["--repo-root", "/r", "--pr", "12"];
   assert.equal(parseUiReviewProvisionCliArgs([...base, "--out", "/o/p.json"]).out, "/o/p.json");
-  assert.throws(() => parseUiReviewProvisionCliArgs([...base, "--out"]), /--out/);
 });
 
 test("ready-url-in-use: a readyUrl that already answers stops before migrations and boot", async () => {

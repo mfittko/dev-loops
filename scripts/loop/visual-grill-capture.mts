@@ -21,7 +21,7 @@ import { rm } from "node:fs/promises";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { requireTokenValue } from "../_cli-primitives.mts";
 import { loadDevLoopConfig, resolveUiReviewDriveRecipe } from "@dev-loops/core/config";
-import { authenticate, dismissInterstitials, makeRunStep } from "./ui-review-drive.mts";
+import { authenticate, dismissInterstitials, makeRunStep } from "./_ui-review-helpers.mts";
 import { launchWebkit, toStopReason } from "./ui-review-capture.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 
@@ -312,7 +312,7 @@ export async function captureDescriptorScreen(
         return { ok: false, screenshotPath: null, statePath: null, stopReason: `navigation left the app origin: ${currentUrl}` };
       }
     }
-    return { ok: true, screenshotPath: last.screenshotPath, statePath: last.statePath, stopReason: null };
+    return { ok: true, screenshotPath: last!.screenshotPath, statePath: last!.statePath, stopReason: null }; // `!`: the steps are non-empty
   } catch (err) {
     // Runner unavailable (launch threw) or a step failed => fail closed with a
     // reason, so the grill flags the visual gap unresolved. Clear the whole capture

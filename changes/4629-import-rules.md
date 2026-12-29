@@ -1,0 +1,1 @@
+- One contract test now checks the import rules of the source tree and lists each present breach (#4629)
