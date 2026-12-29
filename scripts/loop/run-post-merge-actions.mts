@@ -23,6 +23,7 @@
  */
 import { execFileSync, spawn } from "node:child_process";
 import { createGitHubClient, listPullRequestFiles } from "@dev-loops/core/github/rest-reads";
+import { detectRepoSlug, parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { requireTokenValue } from "../_cli-primitives.mts";
@@ -112,24 +113,28 @@ const PR_FILES_TIMEOUT_MS = 30_000;
 const MAX_PR_FILES = 3000;
 
 /**
- * The repository of the origin remote. An SSH host alias (no dot, or `github.com-…`) and the `GH_HOST` host
- * name one too, as they did for `gh`.
+ * The repository that `gh` would name: `GH_REPO` (`[host/]owner/name`), else the origin remote. There the
+ * `GH_HOST` host and an SSH host alias (no dot, or `github.com-…`) count, as they did for `gh`.
  */
-function originRepo(cwd: string) {
-  const url = execFileSync("git", ["remote", "get-url", "origin"], { cwd, env: gitEnvNoDirOverrides(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-  const match = /^(?:[a-z][a-z0-9+.-]*:\/\/(?:[^@/]+@)?([^/:]+)(?::\d+)?\/|(?:[^@/]+@)?([^/:]+):)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/iu.exec(url);
-  const host = (match?.[1] ?? match?.[2])?.toLowerCase();
-  if (!match || !host || !(host === (process.env.GH_HOST?.trim().toLowerCase() || "github.com") || !host.includes(".") || host.startsWith("github.com-"))) {
-    throw new Error("the origin remote names no GitHub repository");
+function targetRepo(cwd: string) {
+  const ghHost = process.env.GH_HOST?.trim().toLowerCase() || "github.com";
+  const named = process.env.GH_REPO?.trim();
+  let slug = detectRepoSlug(cwd, (host) => host === ghHost || !host.includes(".") || host.startsWith("github.com-"));
+  if (named) {
+    const parts = named.split("/");
+    // The client asks `ghHost` only, so a repository of another host stays unresolved.
+    slug = parts.length === 3 && parts[0].toLowerCase() === ghHost ? parts.slice(1).join("/") : named;
   }
-  return { owner: match[3], repo: match[4] };
+  if (!slug) throw new Error("the origin remote names no GitHub repository");
+  const { owner, name } = parseRepoSlug(slug, { errorMessage: "GH_REPO names no repository of this GitHub host" });
+  return { owner, repo: name };
 }
 
 /** The merged PR's changed file paths, bounded. A failed or cut list is unavailable, never partial. */
 async function resolveChangedPaths(cwd: string, pr: number | undefined) {
   if (pr === undefined) return { changedPaths: null, reason: "no PR number" };
   try {
-    const target = { ...originRepo(cwd), pr, perPage: 100 };
+    const target = { ...targetRepo(cwd), pr, perPage: 100 };
     const client = await createGitHubClient({ env: gitEnvNoDirOverrides(), cwd, signal: AbortSignal.timeout(PR_FILES_TIMEOUT_MS) });
     const changedPaths: string[] = [];
     for (let page = 1; ; page += 1) {

@@ -130,12 +130,14 @@ test("run-post-merge-actions CLI: re-derives the main checkout from a worktree p
   }
 });
 
-for (const [origin, status] of [
+for (const [origin, status, ghRepo = ""] of [
   ["https://github.com/o/r.git", "skipped"],
   ["git@github-work:o/r.git", "skipped"],
   // A host that is not GitHub: the list is unavailable, so the action runs unscoped.
   ["https://gitlab.example.com/o/r.git", "ok"],
-]) test(`run-post-merge-actions CLI: onlyIfChanged scoping reads the PR files of origin ${origin}`, async () => {
+  // `GH_REPO` names the repository before the origin remote, as it did for `gh`.
+  ["https://github.com/fork/r.git", "skipped", "o/r"],
+]) test(`run-post-merge-actions CLI: onlyIfChanged scoping reads the PR files of origin ${origin}${ghRepo ? ` with GH_REPO ${ghRepo}` : ""}`, async () => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pma-cli-"));
   try {
     const mainDir = await makeMainCheckout(tmp);
@@ -163,7 +165,7 @@ for (const [origin, status] of [
     const res = execFileSync("node", [scriptPath, "--repo-root", mainDir, "--pr", "7"], {
       cwd: mainDir,
       encoding: "utf8",
-      env: githubPreloadEnv(ghStub),
+      env: { ...githubPreloadEnv(ghStub), GH_REPO: ghRepo },
     });
     assert.equal(JSON.parse(res).results[0].status, status);
     assert.equal(existsSync(marker), status === "ok");
