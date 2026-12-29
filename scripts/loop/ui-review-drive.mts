@@ -81,6 +81,8 @@ interface Args extends OutputOptions {
   pr?: number;
   repo?: string;
   out?: string;
+  /** Set by `operate`, never part of the result. */
+  closeFailed?: boolean;
 }
 
 type DriveSeams = NonNullable<Parameters<typeof driveUiReview>[1]>;
@@ -359,8 +361,13 @@ async function operate(options: Args, {
         (await openSession(null, logTail)).seams,
       );
   } finally {
-    // The result is written after this function returns, so a failed close must not drop it.
-    await browser.close().catch((err: Error) =>stderr.write(`[ui-review-drive] browser close failed: ${err?.message ?? err}\n`));
+    // The result is written after this function returns, so a failed close must not drop it; SHELL turns it into exit 1.
+    try {
+      await browser.close();
+    } catch (error) {
+      options.closeFailed = true;
+      stderr.write(`${formatCliError(error)}\n`);
+    }
   }
 }
 
@@ -371,6 +378,7 @@ const SHELL: CommandShell<Args, Awaited<ReturnType<typeof operate>>, Seams> = {
   formatError: formatCliError,
   strictPaths: false,
   outFile: (options) => options.out,
+  exitCode: (_result, options, code) => (options.closeFailed ? 1 : code),
 };
 
 export async function runCli(argv: string[], io?: CommandIo & Seams) {

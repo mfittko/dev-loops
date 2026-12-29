@@ -101,7 +101,7 @@ export function driveIncompleteReason(drive: DriveSummary | null | undefined) {
   // Light profile: any cell the matrix expected but the drive did not capture makes the result unclean.
   const missing = Array.isArray(drive?.coverage?.missing) ? drive.coverage.missing : [];
   if (missing.length === 0) return null;
-  const cell = (c: Cell) =>`${c.state} ${c.viewport?.width}x${c.viewport?.height}${c.locale ? ` ${c.locale}` : ""}`;
+  const cell = (c: Cell) => `${c.state} ${c.viewport?.width}x${c.viewport?.height}${c.locale ? ` ${c.locale}` : ""}`;
   const listed = missing.slice(0, 5).map(cell).join(", ");
   return `light profile captured ${drive.coverage?.captured?.length ?? 0} of ${drive.coverage?.expected?.length ?? missing.length} expected cell(s); ${missing.length} missing (${listed}${missing.length > 5 ? ", ..." : ""})`;
 }

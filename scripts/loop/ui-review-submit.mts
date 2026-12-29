@@ -148,7 +148,7 @@ async function operate(options: Args, { env, runChild = defaultRunChild }: Comma
   const repo = normalizeRepoSlug(rawRepo, { errorMessage: "--repo must match <owner/name>" });
 
   // Every gh child, including the ones the shared helpers spawn, runs under one timeout.
-  const run: typeof defaultRunChild = (command, args, childEnv, stdin, opts) =>runChild(command, args, childEnv, stdin, { ...opts, timeoutMs: GH_TIMEOUT_MS });
+  const run: typeof defaultRunChild = (command, args, childEnv, stdin, opts) => runChild(command, args, childEnv, stdin, { ...opts, timeoutMs: GH_TIMEOUT_MS });
   const gh = { env, ghCommand: "gh", runChild: run, timeoutMs: GH_TIMEOUT_MS };
   const reviewPath = `repos/${repo}/pulls/${options.pr}/reviews/${options.reviewId}`;
   const readReview = async () => {
@@ -164,7 +164,7 @@ async function operate(options: Args, { env, runChild = defaultRunChild }: Comma
   // A pending review is visible only to its author, so check the account before any review read: another account would get a 404.
   const ownSession = "Run ui-review-submit from the session of the account that staged the review, with --author set to that login.";
   // GitHub logins are case-insensitive.
-  const sameLogin = (a: unknown) =>typeof a === "string" && a.toLowerCase() === options.author.toLowerCase();
+  const sameLogin = (a: unknown) => typeof a === "string" && a.toLowerCase() === options.author.toLowerCase();
   const login = await resolveAuthenticatedLogin(gh);
   if (!sameLogin(login)) {
     throw refuse("author_mismatch", `Authenticated login (${login}) differs from --author (${options.author}).`, ownSession, { authenticatedLogin: login });

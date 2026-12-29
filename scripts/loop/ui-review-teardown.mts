@@ -105,7 +105,7 @@ function readRowManifest(file: string | undefined): ManifestRow[] | null {
   throw parseError(`--row-manifest ${file} is malformed: expected a JSON array or { "rows": [...] }`);
 }
 
-const delay = (ms: number) =>new Promise((r) => setTimeout(r, ms));
+const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** True while `pid` is still alive. `process.kill(pid,0)` throws ESRCH when gone;
  * EPERM means it exists but we can't signal it (still "alive" for our purposes). */

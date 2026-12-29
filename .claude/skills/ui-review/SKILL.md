@@ -62,7 +62,7 @@ The dependency install stop also carries a `recovery` (read `depInstall.detail`,
 Do not start the app in the shell, because provision starts it. A shell start meets the `COPILOT-FOLLOWUP-WAIT-TOOLS` deny or the `ready-url-in-use` stop.
 
 Every stage (provision, drive, diagnose, report, teardown) accepts `--out <p>`. It writes the full result JSON
-to `<p>` (creating the parent directory, overwriting an existing file) whatever `--jq` or `--silent` do. Run a stage with
+to `<p>` (creating the parent directory, overwriting an existing file) whatever a valid `--jq` or `--silent` selects. An invalid `--jq` stops the stage before it runs, so it writes no `<p>`. Run a stage with
 `--out <file> --silent` and pass `<file>` to the next stage's result flag (`--provision-result`,
 `--drive-result`, `--diagnose-result`, `--report-result`). Every provision run, including a re-run on a reused
 worktree, writes `--out` to a path no earlier run used. Do not use a shell redirect or a wrapper script.

@@ -349,7 +349,7 @@ export function pinPrHead({ worktreePath, pr }: { worktreePath: string; pr?: num
 
 /** Fetch origin's `remoteRef` into `localRef` and check it out detached. */
 export async function pinRemoteRef({ worktreePath, remoteRef, localRef }: { worktreePath: string; remoteRef: string; localRef: string }) {
-  const git = (args: string[]) =>execFileSync("git", args, { cwd: worktreePath, encoding: "utf8", env: gitEnvNoDirOverrides(), stdio: ["ignore", "pipe", "pipe"], timeout: 300_000 });
+  const git = (args: string[]) => execFileSync("git", args, { cwd: worktreePath, encoding: "utf8", env: gitEnvNoDirOverrides(), stdio: ["ignore", "pipe", "pipe"], timeout: 300_000 });
   try {
     git(["fetch", "--quiet", "origin", `+${remoteRef}:${localRef}`]);
   } catch (err) {

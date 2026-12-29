@@ -1006,6 +1006,22 @@ test("runCli without --profile: no grant read and the result carries no coverage
   assert.equal("coverage" in result, false);
 });
 
+test("runCli: a failed browser close exits 1 with the error envelope and keeps the full result on stdout and in --out", async () => {
+  const dir = lightRepo();
+  const fake = fakeBrowser();
+  fake.browser.close = async () => { throw new Error("close boom"); };
+  const outFile = path.join(dir, "drive.json");
+  let stderr = "";
+  const { result, text, exitCode } = await driveCli(dir, ["--app-url", "http://app", "--out", outFile], {
+    launchBrowser: async () => fake.browser, stderr: { write: (s) => { stderr += s; return true; } },
+  });
+  assert.equal(exitCode, 1);
+  assert.equal(result.ok, true);
+  assert.deepEqual(Object.keys(result).filter((k) => !STOP_KEYS.includes(k)), ["screensSkipped"]);
+  assert.equal(readFileSync(outFile, "utf8"), text);
+  assert.match(stderr, /"ok":false,"error":"close boom"/);
+});
+
 test("runCli --profile light: a repo without uiReview.light stops with a stated reason", async () => {
   const dir = tempDir();
   writeFileSync(path.join(dir, ".devloops.json"), JSON.stringify({ version: 1, uiReview: { login: LOGIN } }));

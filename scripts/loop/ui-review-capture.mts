@@ -391,7 +391,7 @@ export async function captureNamedUiState({ page, testInfo, sliceId, stateName, 
     reviewHint: metadata.reviewHint ?? null,
   };
 
-  const ref = (filePath: string) =>({ fileName: path.basename(filePath), relativePath: path.basename(filePath), path: filePath });
+  const ref = (filePath: string) => ({ fileName: path.basename(filePath), relativePath: path.basename(filePath), path: filePath });
   const stateArtifact = {
     schemaVersion: 5,
     artifactType: 'named-ui-state',

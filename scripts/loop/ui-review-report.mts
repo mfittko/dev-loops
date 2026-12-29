@@ -34,7 +34,7 @@ import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, t
 
 const stageReviewerDraftScript = () => path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "github", "stage-reviewer-draft.mts");
 
-const MIME_BY_EXT: Record<string, string> ={ ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif" };
+const MIME_BY_EXT: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif" };
 
 const USAGE = `Usage:
   ui-review-report.mjs --pr <n> --diagnose-result <p> --html-output <p> [--repo <slug>] [--out <p>] [options]
