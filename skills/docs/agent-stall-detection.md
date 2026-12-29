@@ -89,6 +89,15 @@ When the parent needs to decide whether a child has stalled:
    id, last known action). The fresh child resumes from the last known action
    rather than restarting from scratch.
 4. Log the stall + recovery under `tmp/`.
+5. `no_evidence` is no stall. When the harness writes a status or session file, correct the `--status`
+   or `--session` path and run the probe again once. If the result is still `no_evidence`, or the harness
+   writes no such file, read the native status of the child. When the child completed, read its result
+   and continue with the next step. When it failed or ended without a result, dispatch a fresh-context
+   child. When it runs, do not replace it: keep waiting, and after five minutes without progress read its
+   messages and tell the operator. When no status is available, tell the operator. On Codex, follow
+   [Codex active joins](./main-agent-contract.md#codex-active-joins). On Claude Code, run the worker check
+   of `COORDINATOR-HANDBACK-ONE-REPORT` in [Main Agent Contract](./main-agent-contract.md) before you
+   replace a coordinator.
 
 If a genuine fan-out cannot produce evidence in a child-safe environment, stop
 and surface to the operator — do not auto-inline (see the gate sub-loop
