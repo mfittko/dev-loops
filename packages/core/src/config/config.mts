@@ -1755,8 +1755,8 @@ export function configLoadFailure(loadResult: { errors?: ConfigLoadError[]; chec
 }
 
 export class ConfigLoadFailedError extends Error {
-  declare code: string;
-  declare configError: ConfigLoadFailure;
+  code: string;
+  configError: ConfigLoadFailure;
 
   constructor(configError: ConfigLoadFailure) {
     super(`config_load_failed: invalid dev-loops config: ${configError.errors.join("; ")} (CONFIG-LOAD-FAIL-CLOSED)`);

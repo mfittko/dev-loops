@@ -31,7 +31,7 @@ export const RULE_REFERENCES = {
 };
 
 export class CoordinatorWorkOrderRefusal extends Error {
-  declare recovery: string | undefined;
+  recovery: string | undefined;
   constructor(message: string, recovery?: string) { super(message); this.recovery = recovery; }
 }
 
