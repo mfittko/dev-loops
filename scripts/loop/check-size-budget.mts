@@ -102,8 +102,8 @@ export { matchesGlob };
 /** One row of `gates.size.tiers`. */
 interface Tier {
   patterns?: string[];
-  softLoc?: number;
-  waiverLoc?: number;
+  softLoc?: number | null;
+  waiverLoc?: number | null;
   sliceHardLoc?: number;
 }
 
@@ -546,7 +546,7 @@ export async function evaluatePrSizeBudget({
   // The diff runs first: an unresolvable base throws here, before any config read.
   const { nameStatusOutput, diffOutput, numstatOutput } = captureSizeBudgetDiff({ base, head, repoRoot });
   const { config, errors: configErrors } = await loadBaseSizeConfig({ base, repoRoot });
-  const sizeConfig: SizeConfig = Reflect.get(config?.gates ?? {}, "size") ?? {};
+  const sizeConfig: SizeConfig = config?.gates?.size ?? {};
   return computeSizeBudget({ nameStatusOutput, diffOutput, numstatOutput, sizeConfig, configErrors, rules: resolveClassifyRules(config) });
 }
 
@@ -557,7 +557,7 @@ export async function evaluatePrSizeBudget({
  */
 export function evaluateWorkingTreeSizeBudget({ config, base, repoRoot = process.cwd() }: { config?: ConfigInput; base: string; repoRoot?: string }) {
   const { nameStatusOutput, diffOutput, numstatOutput } = captureSizeBudgetDiff({ base, workingTree: true, repoRoot });
-  return computeSizeBudget({ nameStatusOutput, diffOutput, numstatOutput, sizeConfig: Reflect.get(config?.gates ?? {}, "size") ?? {}, rules: resolveClassifyRules(config) });
+  return computeSizeBudget({ nameStatusOutput, diffOutput, numstatOutput, sizeConfig: config?.gates?.size ?? {}, rules: resolveClassifyRules(config) });
 }
 
 const OPTIONS: Record<string, OptionSpec> = { ...COMMAND_OPTIONS, base: { type: "string" }, head: { type: "string" } };

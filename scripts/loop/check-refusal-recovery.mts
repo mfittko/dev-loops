@@ -228,7 +228,12 @@ function operate({ writeBaseline }: Options): Result {
     write(missingCounts(sites));
     return { ok: true, text: "" };
   }
-  const baseline = JSON.parse(readFileSync(join(root, BASELINE), "utf8"));
+  let baseline: Record<string, number>;
+  try {
+    baseline = JSON.parse(readFileSync(join(root, BASELINE), "utf8"));
+  } catch (error) {
+    throw new Error(`${BASELINE}: ${error instanceof Error ? error.message : String(error)}`);
+  }
   const errors = checkAgainstBaseline(sites, baseline);
   if (errors.length) {
     const recovery = `Add \`recovery\` to each listed refusal site and set each listed bad baseline value in ${BASELINE} to a non-negative integer, then run scripts/loop/check-refusal-recovery.mjs again.`;
