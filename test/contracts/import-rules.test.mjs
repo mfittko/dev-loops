@@ -1,5 +1,6 @@
 // The import rules of the target structure. Each file is parsed once, and every row reads the same graph.
 // Each row holds the exact list of its present breaches: a new breach fails, and so does a listed breach that is gone.
+// A row may be removed or its count lowered, and a row is never added for a new breach.
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { isBuiltin } from "node:module";
@@ -26,7 +27,8 @@ function shippedFolders(root, entries) {
   });
 }
 
-const SOURCE_DIRS = [...shippedFolders(REPO, PKG.files), ...readdirSync(path.join(REPO, "packages")).map((name) => `packages/${name}/src`)];
+const SHIPPED_FOLDERS = shippedFolders(REPO, PKG.files);
+const SOURCE_DIRS = [...SHIPPED_FOLDERS,...readdirSync(path.join(REPO, "packages")).map((name) => `packages/${name}/src`)];
 const SOURCE_FILE = /\.(?:c|m)?[jt]sx?$/u;
 
 /** The `.mts` source of a `.mjs` name. */
@@ -47,13 +49,40 @@ function resolve(root, from, spec) {
 
 const literal = (node) => (node && ts.isStringLiteralLike(node) ? node.text : null);
 
+const isScope = (node) => ts.isSourceFile(node) || ts.isBlock(node) || ts.isModuleBlock(node) || ts.isCaseBlock(node)
+  || ts.isFunctionLike(node) || ts.isForStatement(node) || ts.isForOfStatement(node) || ts.isForInStatement(node) || ts.isCatchClause(node);
+const enclosingScope = (node) => (isScope(node.parent) ? node.parent : enclosingScope(node.parent));
+
+/** An empty literal, or a Map or Set built without elements. */
+function isEmptyCollection(node) {
+  while (node && (ts.isAsExpression(node) || ts.isSatisfiesExpression(node))) node = node.expression;
+  if (!node) return false;
+  if (ts.isArrayLiteralExpression(node)) return node.elements.length === 0;
+  if (ts.isObjectLiteralExpression(node)) return node.properties.length === 0;
+  if (!ts.isNewExpression(node) || !/^(?:Weak)?(?:Map|Set)$/u.test(node.expression.getText())) return false;
+  const [first, ...rest] = node.arguments ?? [];
+  return !first || (!rest.length && ts.isArrayLiteralExpression(first) && !first.elements.length);
+}
+
 /** Imports, re-exports, reads of environment and clock, mutable module state and git starts of one file. */
 function parse(root, file) {
   const source = ts.createSourceFile(file, readFileSync(path.join(root, file), "utf8"), ts.ScriptTarget.Latest, true);
   const line = (node) => source.getLineAndCharacterOfPosition(node.getStart()).line + 1;
   const info = { file, imports: [], reexports: [], reads: [], state: [], gitStarts: [] };
   const imported = new Map();
-  const declared = new Map();
+  // Per scope: each declared name and its initializer, or null when there is none.
+  const scopes = new Map();
+  const declare = (node, name, value) => {
+    const scope = enclosingScope(node);
+    if (!scopes.has(scope)) scopes.set(scope, new Map());
+    scopes.get(scope).set(name, value ?? null);
+  };
+  const lookup = (use) => {
+    for (let node = use.parent; node; node = node.parent) {
+      if (scopes.get(node)?.has(use.text)) return scopes.get(node).get(use.text);
+    }
+    return null;
+  };
   const add = (node, spec, typeOnly, dynamic = false) => info.imports.push({ line: line(node), spec, typeOnly, dynamic, target: resolve(root, file, spec) });
 
   for (const statement of source.statements) {
@@ -79,15 +108,14 @@ function parse(root, file) {
         const from = exported && initializer && ts.isIdentifier(initializer) && imported.get(initializer.text);
         if (from) info.reexports.push({ line: line(statement), from });
         // shortcut: an empty collection or `let` counts as mutable state; a filled constant that a function mutates does not.
-        const empty = initializer && (/^new (?:Weak)?(?:Map|Set)\b[^(]*(?:\(\))?$/u.test(initializer.getText()) || /^(?:\[\]|\{\})$/u.test(initializer.getText()));
-        if (!constant || empty) info.state.push({ line: line(statement), name: name.getText() });
+        if (!constant || isEmptyCollection(initializer))info.state.push({ line: line(statement), name: name.getText() });
       }
     }
   }
 
   const visit = (node) => {
-    if (ts.isFunctionDeclaration(node) && node.name && node.body) declared.set(node.name.text, node.body);
-    else if ((ts.isVariableDeclaration(node) || ts.isParameter(node) || ts.isBindingElement(node)) && node.initializer) declared.set(node.name.getText(), node.initializer);
+    if (ts.isFunctionDeclaration(node) && node.name && node.body) declare(node, node.name.text, node.body);
+    else if (ts.isVariableDeclaration(node) || ts.isParameter(node) || ts.isBindingElement(node)) declare(node, node.name.getText(), node.initializer);
     if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
       const spec = literal(node.arguments[0]);
       if (spec) add(node, spec, false, true);
@@ -97,10 +125,11 @@ function parse(root, file) {
     } else if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
       // The `require` of this form is no call expression.
       add(node, node.moduleReference.expression.text, node.isTypeOnly);
-    } else if (ts.isIdentifier(node) && node.text === "process" && node.parent.name !== node && node.parent.propertyName !== node) {
+    } else if (ts.isIdentifier(node) && node.text === "process" && ((node.parent.name !== node && node.parent.propertyName !== node)
+      || ts.isShorthandPropertyAssignment(node.parent) || node.parent.getText() === "globalThis.process")) {
       const read = ts.isPropertyAccessExpression(node.parent) ? node.parent : node;
       info.reads.push({ line: line(node), name: read.getText() });
-    } else if (ts.isPropertyAccessExpression(node) && /^(?:Date|performance)\.now$/u.test(node.getText())) {
+    } else if (ts.isPropertyAccessExpression(node) && /^(?:Date\.now|performance\.now|Bun\.env)$/u.test(node.getText())) {
       info.reads.push({ line: line(node), name: node.getText() });
     } else if (ts.isNewExpression(node) && node.expression.getText() === "Date" && !node.arguments?.length) {
       info.reads.push({ line: line(node), name: "new Date()" });
@@ -112,20 +141,22 @@ function parse(root, file) {
       // An argv start names "git". A shell start begins the command string of an exec, spawn or run call with it.
       const command = ts.isTemplateExpression(first) ? first.head.text : literal(first);
       const shell = /^git\s/u.test(command ?? "") && /(?:exec|spawn|run)\w*$/iu.test(node.expression.getText());
-      if (command === "git" || shell || first.getText() === "gitCommand") info.gitStarts.push(node);
+      // The options of a shell start follow the command string; those of an argv start follow the argv list.
+      if (command === "git" || shell || first.getText() === "gitCommand") info.gitStarts.push({ node, optionsFrom: shell ? 1 : 2 });
     }
     ts.forEachChild(node, visit);
   };
   visit(source);
 
   // A git start may get the shared environment through a constant, a default or a wrapper of the same file.
-  // shortcut: names are matched per file, not per scope; a second `env` in one file can hide a breach.
+  // shortcut: an environment that arrives as a parameter without a default counts as a breach.
   const expand = (node, seen) => {
     let text = node.getText();
     const walk = (child) => {
-      if (ts.isIdentifier(child) && declared.has(child.text) && !seen.has(child.text)) {
-        seen.add(child.text);
-        text += expand(declared.get(child.text), seen);
+      const value = ts.isIdentifier(child) && lookup(child);
+      if (value && !seen.has(value)) {
+        seen.add(value);
+        text += expand(value, seen);
       }
       ts.forEachChild(child, walk);
     };
@@ -136,10 +167,10 @@ function parse(root, file) {
   const envParts = (node) => (ts.isObjectLiteralExpression(node)
     ? node.properties.flatMap((p) => (ts.isSpreadAssignment(p) ? envParts(p.expression) : p.name?.getText() === "env" ? [p.initializer ?? p.name] : []))
     : [node]);
-  // The second argument is the argv list, so the environment can only follow it or come from the called wrapper.
+  // The environment comes from the options or from the called wrapper.
   info.gitStarts = info.gitStarts
-    .filter((node) => ![node.expression, ...node.arguments.slice(2).flatMap(envParts)].some((part) => expand(part, new Set()).includes("gitEnvNoDirOverrides")))
-    .map(line);
+    .filter(({ node, optionsFrom }) => ![node.expression, ...node.arguments.slice(optionsFrom).flatMap(envParts)].some((part) => expand(part, new Set()).includes("gitEnvNoDirOverrides")))
+    .map(({ node }) => line(node));
   return info;
 }
 
@@ -166,7 +197,7 @@ const forbidden = (graph, isBreach) => imports(graph).filter(isBreach).map(({ fi
 const SHIPPED = PKG.files.filter((entry) => !entry.startsWith("!")).map((entry) => entry.replace(/\/$/u, ""));
 const UNSHIPPED = PKG.files.filter((entry) => entry.startsWith("!")).map((entry) => entry.slice(1));
 const shipped = (file) => under(file, ...SHIPPED) && !under(file, ...UNSHIPPED);
-const shippedSource = (file) => under(file, ...PKG.files.filter((entry) => entry.endsWith("/")).map((entry) => entry.slice(0, -1)));
+const shippedSource = (file) => under(file, ...SHIPPED_FOLDERS);
 const OPTIONAL_PEERS = Object.entries(PKG.peerDependenciesMeta ?? {}).filter(([, meta]) => meta.optional).map(([name]) => name);
 const DECLARED = new Set(Object.keys({ ...PKG.dependencies, ...PKG.peerDependencies }));
 // A bare specifier that starts with a folder of this repository is a forgotten "./".
@@ -231,8 +262,9 @@ const RULES = {
   },
   "package-root": {
     allowed: "a file of the same package",
-    breaches: (graph) => forbidden(graph, ({ file, spec }) => /^packages\/[^/]+\/src\//u.test(file) && spec.startsWith(".")
-      && !under(path.posix.join(path.posix.dirname(file), spec), file.split("/").slice(0, 2).join("/"))),
+    breaches: (graph) => forbidden(graph, ({ file, spec }) => /^packages\/[^/]+\/src\//u.test(file) && (spec.startsWith(".")
+      ? !under(path.posix.join(path.posix.dirname(file), spec), file.split("/").slice(0, 2).join("/"))
+      : TOP_DIRS.includes(spec.split("/")[0]))),
   },
   shipped: {
     allowed: "a file that the package.json files list ships",
@@ -285,7 +317,10 @@ const RULES = {
   "re-export": {
     allowed: "an import from the module that owns the name",
     breaches: (graph) => [...graph.values()].filter(({ file }) => !file.endsWith("/index.mts") && !under(file, "packages/gh-wire"))
-      .flatMap(({ file, reexports }) => reexports.map(({ line, from }) => ({ file, line, key: `${file} -> ${from}` }))),
+      .flatMap(({ file, reexports }) => reexports
+        // Permanent: the pi-adapter rule makes this file the only door to the Pi packages.
+        .filter(({ from }) => !(file === "extension/pi-extension-adapter.ts" && from.startsWith("@earendil-works/pi-")))
+        .map(({ line, from }) => ({ file, line, key: `${file} -> ${from}` }))),
   },
 };
 
@@ -394,7 +429,8 @@ const LISTED = {
       ["scripts/github/_patch-id.mts", 4],
       "scripts/github/classify-base-merge-carry.mts",
       "scripts/loop/emit-fixer-work-order.mts",
-      ["scripts/loop/resolve-pr-conflicts.mts", 19],
+      ["scripts/loop/refresh-pr-base.mts", 7],
+      ["scripts/loop/resolve-pr-conflicts.mts", 6],
       "scripts/release/assert-gh-wire-release.mts",
       "scripts/release/build-packages.mts",
       ["scripts/release/verify-release-approval.mts", 2],
@@ -452,7 +488,6 @@ const LISTED = {
     "types-core": ["scripts/loop/_repo-root-resolver.mts -> @dev-loops/core/loop/git-env"],
     "none named": [
       "extension/index.ts -> ./sync-packaged-agents.ts",
-      "extension/pi-extension-adapter.ts -> @earendil-works/pi-coding-agent",
       "extension/post-merge-update.ts -> @dev-loops/core/loop/bash-command-classify",
       "extension/sync-packaged-agents.ts -> ../scripts/lib/pi-agent-render.mts",
       "packages/core/src/claude/hook-decisions.mjs -> ../loop/bash-gate-decisions.mjs",
@@ -580,7 +615,40 @@ test("each form of a breach is read from the graph", () =>
       'const fs = require("fs");',
       'import cp = require("node:child_process");',
       'import { type P } from "node:process";',
+      "export const home = () => globalThis.process.env.HOME;",
+      "export const host = () => ({ process });",
+      "export const user = () => Bun.env.HOME;",
+      "const typed = [] as string[];",
+      "const listed = new Map([]);",
+      "const generic = new Map<string, () => void>();",
+      'const LABELS = ["a"] as const;',
+      'const TABLE = new Map([["a", 1]]);',
     ].join("\n"),
+    "packages/core/src/a.mts": [
+      'import "./b.mts";',
+      'import "zod";',
+      'const lazy = () => import("scripts/projects/move-queue-item.mts");',
+    ].join("\n"),
+    "extension/pi-extension-adapter.ts": 'export type { ExtensionAPI } from "@earendil-works/pi-coding-agent";',
+    // A name resolves in its own scope, in both orders.
+    "scripts/scope-ok.mts": [
+      'function a() { const env = gitEnvNoDirOverrides(); execFileSync("git", ["status"], { env }); }',
+      "function b(env = process.env) { return env; }",
+    ].join("\n"),
+    "scripts/scope-default.mts": [
+      'function a(env = process.env) { execFileSync("git", ["status"], { env }); }',
+      "function b() { const env = gitEnvNoDirOverrides(); return env; }",
+    ].join("\n"),
+    "scripts/scope-param.mts": [
+      'function a({ env }) { execFileSync("git", ["status"], { env }); }',
+      "function b() { const env = gitEnvNoDirOverrides(); return env; }",
+    ].join("\n"),
+    "scripts/shell-ok.mts": [
+      'exec("git rev-parse HEAD", { env: gitEnvNoDirOverrides() });',
+      'execSync("git status", { env: gitEnvNoDirOverrides() });',
+      'execFileSync("git", ["log"], { env: gitEnvNoDirOverrides() });',
+    ].join("\n"),
+    "scripts/shell-bad.mts": 'exec("git rev-parse HEAD", { timeout: 5000 });',
     "scripts/x.mts": [
       'import { a } from "./y.mts";',
       "export { a };",
@@ -609,11 +677,18 @@ test("each form of a breach is read from the graph", () =>
       "scripts/lib/head-sha.mts reads new Date()",
       "scripts/lib/head-sha.mts reads process.env",
       "scripts/lib/head-sha.mts reads Date()",
+      "scripts/lib/head-sha.mts reads globalThis.process",
+      "scripts/lib/head-sha.mts reads process",
+      "scripts/lib/head-sha.mts reads Bun.env",
       "scripts/lib/head-sha.mts holds calls",
       "scripts/lib/head-sha.mts holds cache",
+      "scripts/lib/head-sha.mts holds typed",
+      "scripts/lib/head-sha.mts holds listed",
+      "scripts/lib/head-sha.mts holds generic",
     ]);
+    assert.deepEqual(keys("package-root"), ["packages/core/src/a.mts -> scripts/projects/move-queue-item.mts"]);
     assert.deepEqual(keys("re-export"), ["scripts/x.mts -> ./y.mts", "scripts/x.mts -> ./y.mts"]);
-    assert.deepEqual(keys("git-env"), ["scripts/x.mts", "scripts/x.mts", "scripts/x.mts"]);
+    assert.deepEqual(keys("git-env").sort(), ["scripts/scope-default.mts", "scripts/scope-param.mts", "scripts/shell-bad.mts", "scripts/x.mts", "scripts/x.mts", "scripts/x.mts"]);
     assert.deepEqual(keys("library-command"), ["one", "two", "three", "four"].map((name) => `scripts/_lib.mts -> scripts/${name}.mts`));
   }));
 
