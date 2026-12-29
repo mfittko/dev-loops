@@ -82,6 +82,13 @@ const PR_READS_IMPORTERS = ["view-pr", "capture-review-threads", "list-review-th
 const RAW_THREAD_NAMES = ["fetchGithubReviewThreadsPayload", "REVIEW_THREADS_QUERY", "LIST_REVIEW_THREADS_QUERY", "readReviewThreads"];
 const THREAD_FILTERS = ["parseReviewThreads", "parseUnresolvedThreadBodies", "isTrustedGraphqlComment"];
 
+// The diagnose command reads the PR diff, which holds no comment text. It may import these two names and no other.
+const DIFF_READ_NAMES = ["createGitHubClient", "getPullRequestDiff"];
+const isDiffReadImport = (file, node) => commandName(file) === commandName("scripts/loop/ui-review-diagnose.mjs")
+  && ts.isImportDeclaration(node) && !node.importClause?.name
+  && !!node.importClause?.namedBindings && ts.isNamedImports(node.importClause.namedBindings)
+  && node.importClause.namedBindings.elements.every((e) => DIFF_READ_NAMES.includes((e.propertyName ?? e.name).text));
+
 function rawReadViolations(file, source) {
   if (commandName(file) === commandName("packages/core/src/github/pr-reads.mts")) return [];
   const used = new Set();
@@ -89,7 +96,7 @@ function rawReadViolations(file, source) {
   let importsRestReads = false;
   const visit = (node) => {
     if (ts.isStringLiteralLike(node) && /\/pr-reads(\.m[jt]s)?$/.test(node.text)) importsPrReads = true;
-    if (ts.isStringLiteralLike(node) && /\/rest-reads(\.m[jt]s)?$/.test(node.text)) importsRestReads = true;
+    if (ts.isStringLiteralLike(node) && /\/rest-reads(\.m[jt]s)?$/.test(node.text) && !isDiffReadImport(file, node.parent)) importsRestReads = true;
     // An imported filter is no use of it, so filter names count only outside import and export clauses.
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
       for (const name of node.getText().match(/\w+/g)) if (RAW_THREAD_NAMES.includes(name)) used.add(name);
@@ -129,6 +136,12 @@ test("source text that breaks a raw-read rule is reported", () => {
     'import { listIssueCommentsPage } from "@dev-loops/core/github/rest-reads";',
     'const load = () => import("../../packages/core/src/github/rest-reads.mts");',
   ]) assert.equal(rawReadViolations(file, source).length, 1, source);
+  const diagnose = "scripts/loop/ui-review-diagnose.mts";
+  const from = 'from "@dev-loops/core/github/rest-reads";';
+  assert.deepEqual(rawReadViolations(diagnose, `import { createGitHubClient, getPullRequestDiff } ${from}`), []);
+  for (const clause of ["{ listIssueCommentsPage }", "{ listIssueCommentsPage as getPullRequestDiff }", "* as reads"]) {
+    assert.equal(rawReadViolations(diagnose, `import ${clause} ${from}`).length, 1, clause);
+  }
   assert.deepEqual(rawReadViolations("scripts/github/gh-read.mjs", 'import { listIssueCommentsPage } from "@dev-loops/core/github/rest-reads";'), []);
   assert.deepEqual(rawReadViolations(file, 'import { REVIEW_THREADS_QUERY } from "y"; parseReviewThreads(REVIEW_THREADS_QUERY);'), []);
 });
