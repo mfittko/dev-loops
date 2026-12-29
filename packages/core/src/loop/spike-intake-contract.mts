@@ -38,7 +38,7 @@ export const SPIKE_INTAKE_STATE = Object.freeze({
  * @param {boolean} facts.hasRecommendation  whether a non-empty Recommendation section is present (the exit-marker that flips in-progress → ready-for-exit)
  * @returns {{ state: string }} one of SPIKE_INTAKE_STATE values
  */
-export function evaluateSpikeIntakeState({ baseSectionsValid, hasRecommendation } = {}) {
+export function evaluateSpikeIntakeState({ baseSectionsValid, hasRecommendation }: { baseSectionsValid?: boolean; hasRecommendation?: boolean } = {}) {
   // A malformed spike artifact (missing/empty base sections) is unusable intake
   // input; fail closed instead of guessing an exit.
   if (baseSectionsValid !== true) {

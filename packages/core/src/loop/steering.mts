@@ -69,7 +69,7 @@ const VALID_APPLY_MODES = new Set(["immediate", "next_safe_point"]);
  * @param {string} loopState - a copilot loop STATE value
  * @returns {"immediate"|"next_point"|"terminal"}
  */
-export function classifySafePoint(loopState) {
+export function classifySafePoint(loopState: string): string {
   return copilotStateRow(loopState)?.safePoint ?? SAFE_POINT_CATEGORY.TERMINAL;
 }
 
@@ -77,8 +77,38 @@ export function classifySafePoint(loopState) {
 // Schema normalization
 // ---------------------------------------------------------------------------
 
+interface SteeringEvent {
+  eventId: string;
+  runId: string;
+  kind: string;
+  directive: string;
+  submittedAt: string;
+  seq: number;
+  applyMode: string;
+}
+
+interface SteeringResultEntry {
+  eventId: string;
+  seq: number;
+  result: string;
+  reason: string | null;
+  acknowledgedAt: string;
+}
+
+interface SteeringState {
+  runId: string;
+  schemaVersion: number;
+  target: { repo: string; pr: number } | null;
+  events: SteeringEvent[];
+  effectiveStack: SteeringEvent[];
+  queuedEvents: SteeringEvent[];
+  resultHistory: SteeringResultEntry[];
+  latestResult: SteeringResultEntry | null;
+  nextSeq: number;
+}
+
 /** A positive finite number floored to an integer, or null. */
-function positiveIntOrNull(value) {
+function positiveIntOrNull(value: unknown) {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : null;
 }
 
@@ -98,7 +128,7 @@ function positiveIntOrNull(value) {
  * @returns {object} normalized event
  * @throws {Error} if required fields are missing or invalid
  */
-export function normalizeSteeringEvent(raw) {
+export function normalizeSteeringEvent(raw: any): SteeringEvent {
   if (!raw || typeof raw !== "object") {
     throw new Error("Steering event must be a non-null object");
   }
@@ -135,7 +165,7 @@ export function normalizeSteeringEvent(raw) {
   return { eventId, runId, kind, directive, submittedAt, seq, applyMode };
 }
 
-function normalizeSteeringTarget(raw) {
+function normalizeSteeringTarget(raw: any): { repo: string; pr: number } | null {
   if (raw === null || raw === undefined) {
     return null;
   }
@@ -155,7 +185,7 @@ function normalizeSteeringTarget(raw) {
   return { repo, pr };
 }
 
-function normalizeResultEntry(raw, fieldName) {
+function normalizeResultEntry(raw: any, fieldName: string): SteeringResultEntry {
   if (!raw || typeof raw !== "object") {
     throw new Error(`${fieldName} entry must be an object`);
   }
@@ -191,7 +221,7 @@ function normalizeResultEntry(raw, fieldName) {
   return { eventId, seq, result, reason, acknowledgedAt };
 }
 
-function normalizeEventList(rawList, fieldName) {
+function normalizeEventList(rawList: unknown, fieldName: string) {
   if (!Array.isArray(rawList)) {
     return [];
   }
@@ -205,7 +235,7 @@ function normalizeEventList(rawList, fieldName) {
   });
 }
 
-function normalizeResultList(rawList, fieldName) {
+function normalizeResultList(rawList: unknown, fieldName: string) {
   if (!Array.isArray(rawList)) {
     return [];
   }
@@ -229,7 +259,7 @@ function normalizeResultList(rawList, fieldName) {
  * @returns {object} normalized steering state
  * @throws {Error} if required fields are missing
  */
-export function normalizeSteeringState(raw) {
+export function normalizeSteeringState(raw: any): SteeringState {
   if (!raw || typeof raw !== "object") {
     throw new Error("Steering state must be a non-null object");
   }
@@ -283,7 +313,7 @@ export function normalizeSteeringState(raw) {
  * @param {{repo:string,pr:number}|null} [target]
  * @returns {object}
  */
-export function createSteeringState(runId, target = null) {
+export function createSteeringState(runId: string, target: { repo: string; pr: number } | null = null): SteeringState {
   if (typeof runId !== "string" || runId.trim().length === 0) {
     throw new Error("createSteeringState requires a non-empty runId");
   }
@@ -316,7 +346,7 @@ export function createSteeringState(runId, target = null) {
  * @param {object[]} queuedEvents - current queued steering events
  * @returns {string|null} conflict reason string, or null if no conflict
  */
-function detectConflict(event, effectiveStack, queuedEvents = []) {
+function detectConflict(event: SteeringEvent, effectiveStack: SteeringEvent[], queuedEvents: SteeringEvent[] = []) {
   if (event.kind !== STEERING_KIND.HARD_CONSTRAINT) {
     return null;
   }
@@ -334,7 +364,7 @@ function detectConflict(event, effectiveStack, queuedEvents = []) {
   return null;
 }
 
-function hasStopAtNextSafeGate(events) {
+function hasStopAtNextSafeGate(events: SteeringEvent[]) {
   return events.some((event) => event.kind === STEERING_KIND.STOP_AT_NEXT_SAFE_GATE);
 }
 
@@ -353,12 +383,12 @@ function hasStopAtNextSafeGate(events) {
  * @param {string} loopState - current copilot loop state (a STATE constant value)
  * @returns {{ steeringState: object, result: object }}
  */
-export function submitSteering(event, steeringState, loopState) {
+export function submitSteering(event: SteeringEvent, steeringState: SteeringState, loopState: string): { steeringState: SteeringState; result: SteeringResultEntry } {
   const acknowledgedAt = new Date().toISOString();
 
   // One acknowledgement for every branch. `record: false` (out-of-order seq)
   // leaves the event log and nextSeq untouched; `extra` adds queue/stack changes.
-  const reply = (result, reason, { record = true, ...extra } = {}) => {
+  const reply = (result: string, reason: string | null, { record = true, ...extra }: Partial<SteeringState> & { record?: boolean } = {}) => {
     const ackResult = { eventId: event.eventId, seq: event.seq, result, reason, acknowledgedAt };
     return {
       steeringState: {
@@ -453,7 +483,7 @@ export function submitSteering(event, steeringState, loopState) {
  * @param {string} loopState - current loop state after the transition
  * @returns {{ steeringState: object, promoted: object[] }}
  */
-export function promoteQueuedSteering(steeringState, loopState) {
+export function promoteQueuedSteering(steeringState: SteeringState, loopState: string): { steeringState: SteeringState; promoted: SteeringEvent[] } {
   if (steeringState.queuedEvents.length === 0) {
     return { steeringState, promoted: [] };
   }
@@ -497,11 +527,11 @@ export function promoteQueuedSteering(steeringState, loopState) {
  * @param {object} steeringState
  * @returns {{ hardConstraints: string[], preferences: string[], clarifications: string[], stopAtNextSafeGate: boolean, unknownConstraints: object[] }}
  */
-export function getEffectiveConstraints(steeringState) {
-  const hardConstraints = [];
-  const preferences = [];
-  const clarifications = [];
-  const unknownConstraints = [];
+export function getEffectiveConstraints(steeringState: SteeringState) {
+  const hardConstraints: string[] = [];
+  const preferences: string[] = [];
+  const clarifications: string[] = [];
+  const unknownConstraints: { kind: string; directive: string; seq: number }[] = [];
   let stopAtNextSafeGate = false;
 
   for (const event of steeringState.effectiveStack) {
@@ -558,7 +588,7 @@ export function getEffectiveConstraints(steeringState) {
  *   `resolveRefinement(config)` so the base interpretation honors gates.preApproval.requireCi:false.
  * @returns {{ state: string, allowedTransitions: string[], nextAction: string, steeringApplied: boolean, pendingStopAtNextSafeGate: boolean, terminalStopAtNextSafeGate: boolean, effectiveConstraints: object }}
  */
-export function resolveEffectiveLoopState(snapshot, steeringState, refinementConfig) {
+export function resolveEffectiveLoopState(snapshot: unknown, steeringState: SteeringState, refinementConfig?: Parameters<typeof interpretLoopState>[1]) {
   const base = interpretLoopState(snapshot, refinementConfig);
   const constraints = getEffectiveConstraints(steeringState);
   const category = classifySafePoint(base.state);
@@ -602,7 +632,7 @@ export function resolveEffectiveLoopState(snapshot, steeringState, refinementCon
  * @param {object} steeringState
  * @returns {object}
  */
-export function getSteeringStatus(steeringState) {
+export function getSteeringStatus(steeringState: SteeringState) {
   const effectiveConstraints = getEffectiveConstraints(steeringState);
   return {
     runId: steeringState.runId,

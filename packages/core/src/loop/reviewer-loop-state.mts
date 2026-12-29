@@ -117,23 +117,24 @@ const VALID_LOCAL_MERGE_STATUSES = new Set(["none", "ready", "failed"]);
 const VALID_DRAFT_NOTIFICATION_STATUSES = new Set(["none", "notified"]);
 const VALID_SUBMISSION_STATUSES = new Set(["none", "submitted", "failed"]);
 
-function normalizePositiveInt(value) {
+function normalizePositiveInt(value: unknown) {
   return typeof value === "number" && Number.isFinite(value) && value > 0
     ? Math.floor(value)
     : null;
 }
 
-function normalizeStatus(value, allowed, fallback) {
-  return allowed.has(value) ? value : fallback;
+function normalizeStatus(value: unknown, allowed: Set<string>, fallback: string): string {
+  // `has` is the check for the casts.
+  return allowed.has(value as string) ? value as string : fallback;
 }
 
-function normalizeReviewerLogin(value) {
+function normalizeReviewerLogin(value: unknown) {
   return typeof value === "string" && value.trim().length > 0
     ? value.trim().toLowerCase()
     : null;
 }
 
-function normalizeSubmittedReviewState(value) {
+function normalizeSubmittedReviewState(value: unknown) {
   if (typeof value !== "string") {
     return null;
   }
@@ -148,7 +149,7 @@ function normalizeSubmittedReviewState(value) {
  * @param {object} raw
  * @returns {object}
  */
-export function normalizeReviewerSnapshot(raw) {
+export function normalizeReviewerSnapshot(raw: any) {
   if (!raw || typeof raw !== "object") {
     throw new Error("Snapshot must be a non-null object");
   }
@@ -197,7 +198,7 @@ export function normalizeReviewerSnapshot(raw) {
  * @param {object} snapshot
  * @returns {{state: string, allowedTransitions: string[], nextAction: string}}
  */
-export function interpretReviewerLoopState(snapshot) {
+export function interpretReviewerLoopState(snapshot: unknown) {
   const s = normalizeReviewerSnapshot(snapshot);
 
   const draftIsStale = s.draftReviewPosted
@@ -264,7 +265,7 @@ export function interpretReviewerLoopState(snapshot) {
  * @param {unknown} value
  * @returns {"critical"|"high"|"medium"|"low"|"note"}
  */
-function normalizeFindingSeverity(value) {
+function normalizeFindingSeverity(value: unknown): string {
   // Unknown severities are treated as medium so merge synthesis stays conservative.
   // Valid severities: critical, high, medium, low, note.
   // (non-empty findings remain reviewable and can still produce COMMENT/REQUEST_CHANGES).
@@ -275,21 +276,21 @@ function normalizeFindingSeverity(value) {
   return "medium";
 }
 
-export function buildDraftReviewPayload(mergedResult = {}) {
+export function buildDraftReviewPayload(mergedResult: any = {}) {
   const headSha = trimmedOrNull(mergedResult.headSha);
   const verdict = normalizeDraftVerdict(mergedResult.verdict);
   const inlineComments = Array.isArray(mergedResult.inlineComments) ? mergedResult.inlineComments : [];
   const summaryFindings = Array.isArray(mergedResult.summaryFindings) ? mergedResult.summaryFindings : [];
 
   const comments = inlineComments
-    .filter((finding) => finding && typeof finding === "object")
-    .map((finding) => ({
+    .filter((finding: unknown) => finding && typeof finding === "object")
+    .map((finding: any) => ({
       path: trimmedOrNull(finding.path),
       line: typeof finding.line === "number" && finding.line > 0 ? Math.floor(finding.line) : null,
       body: typeof finding.message === "string" ? finding.message.trim() : "",
       side: "RIGHT",
     }))
-    .filter((comment) => comment.path && comment.line && comment.body.length > 0);
+    .filter((comment: { path: string | null; line: number | null; body: string }) => comment.path && comment.line && comment.body.length > 0);
 
   return {
     commit_id: headSha,
@@ -307,13 +308,14 @@ export function buildDraftReviewPayload(mergedResult = {}) {
   };
 }
 
-function normalizeDraftVerdict(value) {
-  return ["APPROVE", "COMMENT", "REQUEST_CHANGES"].includes(value) ? value : "COMMENT";
+function normalizeDraftVerdict(value: unknown): string {
+  // `includes` is the check for the casts.
+  return ["APPROVE", "COMMENT", "REQUEST_CHANGES"].includes(value as string) ? value as string : "COMMENT";
 }
 
 export const DRAFT_VERDICT_PREFIX = "Reviewer-loop draft verdict:";
 
-function buildDraftReviewBody({ verdict, summaryFindings, totalFindings, runsMerged }) {
+function buildDraftReviewBody({ verdict, summaryFindings, totalFindings, runsMerged }: { verdict: string; summaryFindings: any[]; totalFindings: number; runsMerged: number }) {
   const lines = [
     `${DRAFT_VERDICT_PREFIX} ${verdict}`,
     `Total findings: ${totalFindings}`,

@@ -37,7 +37,7 @@ export const SCHEMA_VERSION = 1;
 /** The workflow family this module inspects. */
 export const ACTIVE_STATE_FAMILY = "copilot-pr-outer-loop";
 
-export function deriveRunIdForInspectionTarget({ pr }) {
+export function deriveRunIdForInspectionTarget({ pr }: { pr: number }) {
   return `pr-${pr}`;
 }
 
@@ -74,6 +74,12 @@ export const TRUST = Object.freeze({
   UNAVAILABLE: "unavailable",
 });
 
+interface InspectionMarkers {
+  missing: string[];
+  stale: string[];
+  conflicts: string[];
+}
+
 // ---------------------------------------------------------------------------
 // Status-class mapping
 // ---------------------------------------------------------------------------
@@ -92,7 +98,7 @@ export const TRUST = Object.freeze({
  * @param {string | undefined} outerAction
  * @returns {string} one of STATUS_CLASS values
  */
-export function mapOuterActionToStatusClass(outerAction) {
+export function mapOuterActionToStatusClass(outerAction: string | undefined) {
   switch (outerAction) {
     case "continue_wait":
       return STATUS_CLASS.WAITING;
@@ -108,7 +114,7 @@ export function mapOuterActionToStatusClass(outerAction) {
   }
 }
 
-function buildReviewerScope(snapshotLike) {
+function buildReviewerScope(snapshotLike: any) {
   if (snapshotLike?.reviewerScope === "single_reviewer") {
     return {
       mode: "single_reviewer",
@@ -128,6 +134,12 @@ function evaluateLiveSteeringAvailability({
   markers,
   statusClass,
   copilotCurrentState,
+}: {
+  sourceMode: string;
+  trust: string;
+  markers: InspectionMarkers;
+  statusClass: string;
+  copilotCurrentState: unknown;
 }) {
   if (sourceMode !== SOURCE_MODE.LIVE_DETECTOR_BACKED) {
     return { status: "unavailable", reason: "live_steering_unavailable_source_mode" };
@@ -244,10 +256,31 @@ export function composeRunInspectionSnapshot({
     source: "github_pr_timeline",
     reason: "unavailable",
   },
+}: {
+  target: { repo: string; pr: number };
+  inspectedAt: string;
+  outerState?: string;
+  outerAllowedTransitions?: string[];
+  outerAction?: string;
+  outerReason?: string;
+  // Detector and checkpoint payloads are parsed JSON.
+  copilotEvidence: any;
+  reviewerEvidence: any;
+  existingCheckpoint: any;
+  checkpointEvidencePath?: string | null;
+  liveAvailability: { copilot: string; reviewer: string };
+  evidenceSourceKinds?: { copilot?: string; reviewer?: string };
+  explicitTargetMissing?: boolean;
+  steeringLocatorPath?: string | null;
+  steeringEvidence?: any;
+  steeringLoadFailed?: boolean;
+  steeringUnavailableReason?: string | null;
+  steeringReadback?: object | null;
+  loopIterations?: any;
 }) {
   const { repo, pr } = target;
   const runId = deriveRunIdForInspectionTarget(target);
-  const markers = { missing: [], stale: [], conflicts: [] };
+  const markers: InspectionMarkers = { missing: [], stale: [], conflicts: [] };
 
   const copilotLiveOk = liveAvailability.copilot === "ok";
   const reviewerLiveOk = liveAvailability.reviewer === "ok";
@@ -259,8 +292,8 @@ export function composeRunInspectionSnapshot({
   const bothSourceKindsLive = copilotSourceKind === "live" && reviewerSourceKind === "live";
   const inputSnapshotMode = bothLiveOk && !bothSourceKindsLive;
 
-  const evidenceAuthoritative = [];
-  const evidenceCheckpoint = [];
+  const evidenceAuthoritative: string[] = [];
+  const evidenceCheckpoint: string[] = [];
 
   // -------------------------------------------------------------------------
   // Determine source mode and trust
@@ -369,7 +402,8 @@ export function composeRunInspectionSnapshot({
   // Top-level outer fields are only surfaced when the caller derived them from
   // a complete current evidence set. Checkpoint-backed or mixed fallback remains
   // available only as advisory drill-down evidence in this chunk.
-  const effectiveOuterState = isKnownOuterState(outerState) ? outerState : undefined;
+  // An undefined state is not a known state, so the cast is safe.
+  const effectiveOuterState = isKnownOuterState(outerState as string) ? outerState : undefined;
   const effectiveOuterAllowedTransitions = effectiveOuterState !== undefined && Array.isArray(outerAllowedTransitions)
     ? [...outerAllowedTransitions]
     : undefined;
@@ -442,7 +476,7 @@ export function composeRunInspectionSnapshot({
   // Build layers (best-effort drill-down)
   // -------------------------------------------------------------------------
 
-  const layers = {};
+  const layers: { copilot?: { currentState: string; [key: string]: unknown }; reviewer?: object; steering?: object } = {};
 
   if (copilotLiveOk && copilotEvidence !== null) {
     const copilotSummary = summarizeLoopInterpretation(copilotEvidence.interpretation);
@@ -532,8 +566,8 @@ export function composeRunInspectionSnapshot({
   // Lifecycle phase resolution (best-effort from available PR facts)
   // -------------------------------------------------------------------------
 
-  let lifecyclePhase = null;
-  let lifecycleAllowedTransitions = null;
+  let lifecyclePhase: string | null = null;
+  let lifecycleAllowedTransitions: string[] | null = null;
 
   // Fail closed: dev-loop evidence is exactly two local facts, an outer-loop
   // checkpoint or a loaded steering state. Gate artifacts, gate ledgers and

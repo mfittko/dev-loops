@@ -62,7 +62,7 @@ const ADVANCING_TRANSITION_STATUSES = new Set(["changed", "completed"]);
 const WAITING_TRANSITION_STATUSES = new Set(["timeout", "idle", "pending"]);
 
 /** Throw a TypeError unless `obj` carries a valid target, head and waitKind. */
-function assertIdentityFields(obj, label) {
+function assertIdentityFields(obj: any, label: string) {
   if (!isNonEmptyString(obj.target)) {
     throw new TypeError(`${label}.target must be a non-empty string`);
   }
@@ -80,7 +80,7 @@ function assertIdentityFields(obj, label) {
  * @param {{target:string, head:string, waitKind:string}} boundary
  * @returns {{target:string, head:string, waitKind:string}}
  */
-function validateBoundary(boundary) {
+function validateBoundary(boundary: any): { target: string; head: string; waitKind: string } {
   if (!boundary || typeof boundary !== "object") {
     throw new TypeError("resolveWatchOwnership requires boundary to be an object");
   }
@@ -94,7 +94,7 @@ function validateBoundary(boundary) {
  * @param {unknown} owner
  * @returns {{runId:string, target:string, head:string, waitKind:string, updatedAt:string}|null}
  */
-function validateOwner(owner) {
+function validateOwner(owner: any) {
   if (owner === null || owner === undefined) return null;
   if (typeof owner !== "object") {
     throw new TypeError("evidence.owner must be null or an object");
@@ -122,7 +122,7 @@ function validateOwner(owner) {
  * @param {unknown} transition
  * @returns {{target:string, head:string, waitKind:string, status:string}|null}
  */
-function validateTransition(transition) {
+function validateTransition(transition: any) {
   if (transition === null || transition === undefined) return null;
   if (typeof transition !== "object") {
     throw new TypeError("evidence.transition must be null or an object");
@@ -140,7 +140,7 @@ function validateTransition(transition) {
 }
 
 /** @param {string} a @param {string} b @returns {boolean} case-insensitive, trimmed equality. */
-function sameNormalized(a, b) {
+function sameNormalized(a: string, b: string) {
   return a.trim().toLowerCase() === b.trim().toLowerCase();
 }
 
@@ -162,12 +162,18 @@ function sameNormalized(a, b) {
  * @param {number} options.staleAfterMs positive integer.
  * @returns {object} a frozen verdict; see module header for shapes.
  */
-export function resolveWatchOwnership({ boundary, evidence, now, staleAfterMs } = {}) {
+export function resolveWatchOwnership({ boundary, evidence, now, staleAfterMs }: {
+  boundary?: unknown;
+  evidence?: { owner?: unknown; transition?: unknown } | null;
+  now?: number;
+  staleAfterMs?: number;
+} = {}) {
   const normalizedBoundary = validateBoundary(boundary);
-  if (!Number.isInteger(now) || now < 0) {
+  // `Number.isInteger` is the number check for `now!` and `staleAfterMs!`.
+  if (!Number.isInteger(now) || now! < 0) {
     throw new TypeError("resolveWatchOwnership requires now to be a non-negative integer");
   }
-  if (!Number.isInteger(staleAfterMs) || staleAfterMs <= 0) {
+  if (!Number.isInteger(staleAfterMs) || staleAfterMs! <= 0) {
     throw new TypeError("resolveWatchOwnership requires staleAfterMs to be a positive integer");
   }
   if (!evidence || typeof evidence !== "object") {
@@ -176,7 +182,7 @@ export function resolveWatchOwnership({ boundary, evidence, now, staleAfterMs } 
   const owner = validateOwner(evidence.owner);
   const transition = validateTransition(evidence.transition);
 
-  const blocked = (reason) => deepFreeze({
+  const blocked = (reason: string) => deepFreeze({
     ok: false,
     verdict: "blocked",
     reason,
@@ -199,7 +205,8 @@ export function resolveWatchOwnership({ boundary, evidence, now, staleAfterMs } 
   if (owner.waitKind !== normalizedBoundary.waitKind) {
     return blocked("owner_wait_kind_mismatch");
   }
-  if (now - Date.parse(owner.updatedAt) > staleAfterMs) {
+  // The checks at the top of this function require both numbers.
+  if (now! - Date.parse(owner.updatedAt) > staleAfterMs!) {
     return blocked("owner_lease_stale");
   }
 
@@ -255,7 +262,7 @@ export function resolveWatchOwnership({ boundary, evidence, now, staleAfterMs } 
  * @param {{kind:string}} operation
  * @returns {never}
  */
-export function assertNoOverlappingObserver(operation) {
+export function assertNoOverlappingObserver(operation: { kind: string } | null | undefined): never {
   if (!operation || typeof operation !== "object" || !isNonEmptyString(operation.kind)) {
     throw new TypeError("assertNoOverlappingObserver requires operation.kind to be a non-empty string");
   }

@@ -85,7 +85,7 @@ export const ASYNC_START_STATUS = Object.freeze({
  * @returns {string} The effective mode (`"allowed"` when a recognized mode is
  *   relaxed under Claude; otherwise `configuredMode` verbatim).
  */
-export function resolveEffectiveAsyncStartMode(configuredMode, env = process.env) {
+export function resolveEffectiveAsyncStartMode(configuredMode: string, env: Record<string, string | undefined> = process.env): string {
   // Only relax a recognized mode. An unrecognized configuredMode must pass through
   // verbatim so validateAsyncStartContext still rejects it (surfacing the config
   // error) rather than having the Claude relaxation silently mask a typo'd value.
@@ -119,6 +119,11 @@ export function validateAsyncStartContext({
   isSnapshotMode = false,
   asyncStartMode = ASYNC_START_MODE.REQUIRED,
   nativeCodexContext = null,
+}: {
+  env?: Record<string, string | undefined>;
+  isSnapshotMode?: boolean;
+  asyncStartMode?: string;
+  nativeCodexContext?: { status?: string; threadId?: string; reason?: string } | null;
 } = {}) {
   // Snapshot/test mode implicitly skips — no real async ownership needed
   if (isSnapshotMode) {
@@ -228,7 +233,7 @@ export function validateAsyncStartContext({
  * @param {{ status: string, reason: string }} validationResult
  * @returns {{ ok: false, error: string, asyncStartContract: string }}
  */
-export function buildAsyncStartRejection(validationResult) {
+export function buildAsyncStartRejection(validationResult: { status: string; reason: string }) {
   return {
     ok: false,
     error: validationResult.reason,

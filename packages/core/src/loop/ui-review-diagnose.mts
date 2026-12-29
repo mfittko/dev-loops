@@ -20,13 +20,20 @@
 
 import { parseDiffLines } from "../security/secret-scan.mts";
 import { MUST_FIX } from "./ui-review-drive.mts";
+import type { DriveFailure } from "./ui-review-drive.mts";
 
 const RIGHT = "RIGHT";
 
 /** Severity ordering for the ranked findings list. Unknown severities sort last
  * but before nothing — a finding is never dropped for an unrecognized severity. */
 const SEVERITY_RANK = Object.freeze({ [MUST_FIX]: 0, note: 1 });
-const severityRank = (s) => (s in SEVERITY_RANK ? SEVERITY_RANK[s] : 2);
+// The `in` check covers the cast.
+const severityRank = (s: string) => (s in SEVERITY_RANK ? SEVERITY_RANK[s as keyof typeof SEVERITY_RANK] : 2);
+
+interface Frame {
+  file: string;
+  line: number;
+}
 
 /** Frames whose file matches a vendor/framework/runtime marker are NOT in-repo:
  * the diagnosis anchors the change's own code, not a dependency's internals. The
@@ -35,7 +42,7 @@ const severityRank = (s) => (s in SEVERITY_RANK ? SEVERITY_RANK[s] : 2);
 const VENDOR_FRAME = /node_modules|[/\\]gems[/\\]|[/\\]vendor[/\\]|\bwebpack:\/\/|^node:|[/\\]ruby[/\\]|[/\\]dist-packages[/\\]/u;
 
 /** Default in-repo predicate: a non-empty file path that is not a vendor frame. */
-export function isInRepoFrame(file) {
+export function isInRepoFrame(file: unknown): boolean {
   return typeof file === "string" && file.length > 0 && !VENDOR_FRAME.test(file);
 }
 
@@ -59,7 +66,7 @@ export function parseException(text = "") {
  * three shapes the drive feed can carry: Python `File "path", line N`, JS
  * `at ... (file:line:col)`, then a generic `path.ext:line` (Ruby, and JS frames
  * without an `at` prefix). */
-function extractFrameFromLine(line) {
+function extractFrameFromLine(line: string): Frame | null {
   let m = line.match(/File "([^"]+)", line (\d+)/u);
   if (m) return { file: m[1], line: Number(m[2]) };
   // The file capture excludes only whitespace/parens (not `:`) and is lazy, so a
@@ -74,7 +81,7 @@ function extractFrameFromLine(line) {
 
 /** Extract all frames from multi-line stack/traceback text, preserving order. */
 export function extractFrames(text = "") {
-  const frames = [];
+  const frames: Frame[] = [];
   for (const line of String(text).split("\n")) {
     const frame = extractFrameFromLine(line);
     if (frame) frames.push(frame);
@@ -87,7 +94,7 @@ export function extractFrames(text = "") {
  * a frame that happens to be in the diff — anchoring a lower frame would point at
  * a caller, not the failing line. A deeper frame that is in-repo but not in the
  * diff is handled downstream as non-anchorable, never by guessing past the top. */
-export function topInRepoFrame(frames) {
+export function topInRepoFrame(frames: Frame[]): Frame | null {
   return frames.find((f) => isInRepoFrame(f.file)) ?? null;
 }
 
@@ -107,7 +114,7 @@ export function topInRepoFrame(frames) {
  */
 export function parseDiffAnchors(diffOutput = "") {
   const text = String(diffOutput);
-  const map = new Map();
+  const map = new Map<string, Set<number>>();
   // The RIGHT-side `diff --git` path registers binary, mode-only and deletion-only files too.
   for (const m of text.matchAll(/^diff --git a\/.+ b\/(.+)$/gmu)) {
     if (!map.has(m[1])) map.set(m[1], new Set());
@@ -115,7 +122,8 @@ export function parseDiffAnchors(diffOutput = "") {
   for (const { file, line, added } of parseDiffLines(text)) {
     if (!added || file === null || line === 0) continue;
     if (!map.has(file)) map.set(file, new Set());
-    map.get(file).add(line);
+    // The line above sets the entry.
+    map.get(file)!.add(line);
   }
   return map;
 }
@@ -124,7 +132,7 @@ export function parseDiffAnchors(diffOutput = "") {
  * scheme+authority (`http://host/assets/x.js` -> `/assets/x.js`) and any
  * query/hash, then fold Windows `\` separators to `/`, so an absolute, served,
  * or Windows-style path can be suffix-matched to a (forward-slash) diff path. */
-function normalizeFrameFile(file) {
+function normalizeFrameFile(file: string) {
   let s = String(file);
   const scheme = s.match(/^[a-z][a-z0-9+.\-]*:\/\/[^/]*(\/.*)$/iu);
   if (scheme) s = scheme[1];
@@ -135,7 +143,7 @@ function normalizeFrameFile(file) {
  * code, served paths). Match a frame file to a diff path by exact match or path
  * suffix. Return every match so an ambiguous mapping (more than one changed file
  * is a suffix of the frame path) is flagged rather than guessed. */
-function matchDiffPaths(frameFile, anchorPaths) {
+function matchDiffPaths(frameFile: string, anchorPaths: string[]) {
   const nf = normalizeFrameFile(frameFile);
   return anchorPaths.filter((p) => nf === p || nf.endsWith(`/${p}`));
 }
@@ -148,7 +156,7 @@ function matchDiffPaths(frameFile, anchorPaths) {
  * @param {Map<string,Set<number>>} anchorsByPath
  * @param {object|null} evidence - the reproduced-evidence reference to attach.
  */
-function diagnoseOne(failure, anchorsByPath, evidence) {
+function diagnoseOne(failure: DriveFailure, anchorsByPath: Map<string, Set<number>>, evidence: object | null) {
   // page-error carries `stack`; server-log-exception carries `context`; the
   // wire-level failures (error/request) carry neither -> no source location.
   const sourceText =
@@ -156,7 +164,17 @@ function diagnoseOne(failure, anchorsByPath, evidence) {
     failure.kind === "server-log-exception" ? failure.context :
     "";
   const exception = parseException(sourceText || failure.message || "");
-  const finding = {
+  const finding: {
+    severity: string | null;
+    kind: string;
+    message: string | null;
+    exception: ReturnType<typeof parseException>;
+    source: Frame | null;
+    anchor: { path: string; line: number; side: string } | null;
+    anchorable: boolean;
+    nonAnchorableReason: string | null;
+    evidence: object | null;
+  } = {
     severity: failure.severity ?? null,
     kind: failure.kind,
     message: failure.message ?? null,
@@ -185,7 +203,8 @@ function diagnoseOne(failure, anchorsByPath, evidence) {
     return finding;
   }
   const path = matches[0];
-  if (!anchorsByPath.get(path).has(frame.line)) {
+  // `path` is a key of the map.
+  if (!anchorsByPath.get(path)!.has(frame.line)) {
     finding.nonAnchorableReason = "source line is not on an added diff line";
     return finding;
   }
@@ -200,9 +219,10 @@ function diagnoseOne(failure, anchorsByPath, evidence) {
  * these), then kind, then source file, then source line. Every key is a total
  * order over the data so the result is stable for a given input set.
  */
-export function rankFindings(findings) {
-  const key = (f) => [
-    severityRank(f.severity),
+export function rankFindings<T extends { severity?: string | null; anchorable?: boolean; kind?: string | null; source?: { file?: string; line?: number } | null }>(findings: T[]): T[] {
+  const key = (f: T) => [
+    // A missing severity ranks as `severityRank` ranks an unknown one.
+    severityRank(f.severity as string),
     f.anchorable ? 0 : 1,
     f.kind ?? "",
     f.source?.file ?? "",
@@ -230,7 +250,11 @@ export function rankFindings(findings) {
  * @param {string} [input.diffOutput] - the PR's unified diff.
  * @returns {{ok:boolean, findings:object[], states:{flow:string|null,step:string|null,screenshotPath:string,snapshotSkipReason?:string}[], counts:{total:number,anchorable:number,nonAnchorable:number}}}
  */
-export function diagnoseFailures({ failures = [], captures = [], diffOutput = "" } = {}) {
+export function diagnoseFailures({ failures = [], captures = [], diffOutput = "" }: {
+  failures?: DriveFailure[];
+  captures?: { flow?: string | null; step?: string | null; screenshotPath?: string | null; statePath?: string | null; snapshotSkipReason?: string }[];
+  diffOutput?: string;
+} = {}) {
   const anchorsByPath = parseDiffAnchors(diffOutput);
   // ponytail: one reproduced-evidence reference per finding — the drive's final
   // captured state (the last screenshot/state pair). Per-step attribution would
