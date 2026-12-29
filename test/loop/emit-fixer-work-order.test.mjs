@@ -67,7 +67,7 @@ const verdictReviews = (postedHead, gates) => gates.map((gate, id) => ({
 // A fetchVerdictMarkers seam fed by the real marker parser.
 const verdictPostedAt = (postedHead, gates = ["draft_gate", "pre_approval_gate"]) => async ({ headSha }) => summarizeGateReviewCommentMarkers(verdictReviews(postedHead, gates), { headSha });
 // A gh stub for the emitter CLI: PR view, an empty comment stream and a review stream carrying the posted verdicts.
-const ghStubScript = (head) => `#!/bin/sh\ncase "$*" in\n*/reviews*) printf '%s\\n' '${JSON.stringify([verdictReviews(head, ["draft_gate", "pre_approval_gate"])])}';;\n*/comments*) echo '[[]]';;\n*) printf '%s\\n' '${JSON.stringify({ headRefName: "issue-1", headRefOid: head })}';;\nesac\n`;
+const ghStubScript = (head) => `#!/bin/sh\ncase "$*" in\n*/reviews*) printf '%s\\n' '${JSON.stringify([verdictReviews(head, ["draft_gate", "pre_approval_gate"])])}';;\n*/comments*) echo '[[]]';;\n*) printf '%s\\n' '${JSON.stringify({ headRefName: "issue-1", headRefOid: head, baseRefName: "main", labels: [] })}';;\nesac\n`;
 
 const AGENT = "agent-a";
 const pullLine = (identity) => /`([^`]+)`/.exec(buildDispatchPointer(identity))[1];
@@ -1061,7 +1061,7 @@ const copilotReviewFor = (head, over = {}) => reviewFor(head, { node_id: "PRR_C1
   user: { login: "copilot-pull-request-reviewer", type: "Bot" }, author_association: "NONE", ...over });
 const compareAs = (status) => async () => ({ code: 0, stdout: JSON.stringify({ status }), stderr: "" });
 const emitReview = (emit, reviews, over = {}) => emit({ actListFile: undefined, gate: undefined, reviewId: reviews[0].node_id, phase: "full",
-  fetchReview: async () => reviews, runChild: compareAs("ahead"), ...over });
+  fetchReview: async () => reviews, ...over, runChild: useGhBridge(over.runChild ?? compareAs("ahead")) });
 
 test("AC1/AC2/AC5: --review-id emits a review-body work order whose snapshot, digest and dispatch pointer are pinned", async () => {
   await withFixture(async ({ root, head, emit }) => {
@@ -1980,7 +1980,9 @@ for (const check of [false, true]) for (const form of ["unchanged", "empty", "al
         { id: "UNRELATED", isResolved: false, comments: { nodes: [{ id: "c2", databaseId: 2, body: "unrelated", authorAssociation: "OWNER", author: { login: "bot", __typename: "User" } }] } },
       ];
       const { runChild, calls } = makeGhMock([
-        { assertArgs: ["pr", "view"], stdout: JSON.stringify({ headRefOid: head }) },
+        // The live checks and the base branch are two reads.
+        { assertArgs: ["pr", "view"], stdout: JSON.stringify({ headRefOid: head, statusCheckRollup: [] }) },
+        { assertArgs: ["pr", "view"], stdout: JSON.stringify({ headRefOid: head, baseRefName: "main" }) },
         { assertArgs: ["api", "graphql"], stdout: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { nodes } } } } }) },
         ...ciEntries(head),
         { assertArgs: ["api", `repos/${REPO}/compare/${head}...${head}`], stdout: '{"status":"identical"}' },
@@ -1989,7 +1991,7 @@ for (const check of [false, true]) for (const form of ["unchanged", "empty", "al
       if (form === "unchanged") {
         const result = await verify();
         assert.equal(result.complete, true, "canonical key order and unrelated live threads preserve narrow source membership");
-        assert.equal(calls.length, 5);
+        assert.equal(calls.length, 6);
       } else {
         await assert.rejects(verify(), /threads.*sourceDigest/);
         assert.equal(calls.length, 0, "tampered sources refuse before any GitHub action");

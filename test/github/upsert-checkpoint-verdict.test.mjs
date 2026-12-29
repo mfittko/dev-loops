@@ -5411,7 +5411,7 @@ test("upsert-checkpoint-verdict stale takeover refuses when the claim changes af
       env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "run-B" }),
       repoRoot: tempDir,
       detectStale,
-      runChild: async () => { throw new Error("stop after the stale preamble"); },
+      runChild: useGhBridge(async () => { throw new Error("stop after the stale preamble"); }),
     }).catch(() => {});
     assert.equal(observedStatus, "stale_runner", "the stale preamble ran against a stale claim");
     const persisted = JSON.parse(await readFile(claim.filePath, "utf8"));

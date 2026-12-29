@@ -12,45 +12,49 @@ import { promisify } from "node:util";
 import { parseArgs } from "node:util";
 import "@dev-loops/core/config/gh-settings";
 import { isDirectCliRun } from "../_core-helpers.mts";
-import { ghAsync } from "@dev-loops/core/github/gh-call-log";
+import { readArtifactZip, readArtifacts, readPrHeadSha } from "@dev-loops/core/github/ci-reads";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { parseHeadDeclaredKeys } from "./head-declared-keys-schema.mts";
 
 const execFileAsync = promisify(execFile);
 const MAX_ZIP_BYTES = 1024 * 1024;
+// One deadline for all GitHub requests of a fetch.
+const FETCH_DEADLINE_MS = 60_000;
+
+type Artifact = { id: number; name?: string; expired?: boolean; created_at?: string; workflow_run?: { head_sha?: string } };
+type Exec = (file: string, args: string[]) => Promise<Buffer>;
 
 /** Newest non-expired artifact named exactly `head-declared-keys-<sha>` produced by a run at that head, else null. */
-export function selectHeadKeysArtifact(artifacts, headSha) {
+export function selectHeadKeysArtifact(artifacts: unknown, headSha: string): Artifact | null {
   const name = `head-declared-keys-${headSha}`;
-  const matches = (Array.isArray(artifacts) ? artifacts : []).filter(
+  const matches = (Array.isArray(artifacts) ? artifacts as Artifact[] : []).filter(
     (a) => a?.name === name && a.expired !== true && a.workflow_run?.head_sha === headSha,
   );
   // Newest created_at first (non-finite last), ties broken on numeric id descending.
-  const time = (a) => { const t = Date.parse(a.created_at); return Number.isFinite(t) ? t : -Infinity; };
+  const time = (a: Artifact) => { const t = Date.parse(a.created_at as string); return Number.isFinite(t) ? t : -Infinity; };
   matches.sort((a, b) => (time(b) === time(a) ? 0 : time(b) > time(a) ? 1 : -1) || Number(b.id) - Number(a.id));
   return matches[0] ?? null;
 }
 
-const defaultExec = async (file, args) => (await (file === "gh" ? ghAsync : (a, b) => execFileAsync(file, a, b))(args, { encoding: "buffer", maxBuffer: MAX_ZIP_BYTES })).stdout;
+const defaultExec: Exec = async (file, args) => (await execFileAsync(file, args, { encoding: "buffer", maxBuffer: MAX_ZIP_BYTES })).stdout;
 
-/** Resolve the validated declared-key list; any problem yields []. `exec(file, args)` returns stdout as a Buffer. */
-export async function fetchHeadDeclaredKeys({ repo, pr, headSha, exec = defaultExec }) {
+/** Resolve the validated declared-key list; any problem yields []. `exec(file, args)` runs `unzip` and returns stdout as a Buffer. */
+export async function fetchHeadDeclaredKeys({ repo, pr, headSha, exec = defaultExec }: { repo: string; pr: number | string; headSha: string; exec?: Exec }): Promise<string[]> {
   let dir;
   try {
-    // Validate before interpolating into gh api paths; any mismatch yields the empty set.
+    // Validate before the values reach a request path; any mismatch yields the empty set.
     const { owner, name } = parseRepoSlug(repo);
     const slug = `${owner}/${name}`;
     if (slug !== repo || !/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(slug)) return [];
     if (!/^[1-9]\d*$/.test(String(pr)) || !/^[0-9a-f]{40}$/.test(String(headSha))) return [];
-    const gh = async (apiPath) => exec("gh", ["api", apiPath]);
-    const current = JSON.parse((await gh(`repos/${slug}/pulls/${pr}`)).toString("utf8"));
-    if (current?.head?.sha !== headSha) return [];
-    const list = JSON.parse((await gh(`repos/${slug}/actions/artifacts?name=head-declared-keys-${headSha}&per_page=100`)).toString("utf8"));
-    const artifact = selectHeadKeysArtifact(list?.artifacts, headSha);
+    const runtime = { signal: AbortSignal.timeout(FETCH_DEADLINE_MS) };
+    if (await readPrHeadSha({ repo: slug, pr }, runtime) !== headSha) return [];
+    const artifacts = await readArtifacts({ repo: slug, name: `head-declared-keys-${headSha}` }, runtime);
+    const artifact = selectHeadKeysArtifact(artifacts, headSha);
     if (!artifact || !Number.isInteger(artifact.id)) return [];
     dir = await mkdtemp(path.join(os.tmpdir(), "head-declared-keys-"));
     const zip = path.join(dir, "artifact.zip");
-    await writeFile(zip, await gh(`repos/${slug}/actions/artifacts/${artifact.id}/zip`));
+    await writeFile(zip, await readArtifactZip({ repo: slug, artifactId: artifact.id, maxBytes: MAX_ZIP_BYTES }, runtime));
     const text = (await exec("unzip", ["-p", zip, "head-declared-keys.json"])).toString("utf8");
     return parseHeadDeclaredKeys(text);
   } catch {
@@ -72,7 +76,7 @@ if (isDirectCliRun(import.meta.url)) {
     strict: false,
   });
   const declaredKeys = values.repo && values.pr && values["head-sha"]
-    ? await fetchHeadDeclaredKeys({ repo: values.repo, pr: values.pr, headSha: values["head-sha"] })
+    ? await fetchHeadDeclaredKeys({ repo: values.repo as string, pr: values.pr as string, headSha: values["head-sha"] as string })
     : [];
   console.log(JSON.stringify({ declaredKeys }));
 }

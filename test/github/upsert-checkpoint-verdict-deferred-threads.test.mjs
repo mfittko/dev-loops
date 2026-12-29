@@ -294,7 +294,7 @@ async function runE2eCleanPostClose({ unjudgedLedger = false, reject = false, in
     let verdictPosted = false;
     const prJson = JSON.stringify({ number: PR, state: "OPEN", isDraft: true, headRefOid: HEAD, body: DEFAULT_TEST_PR_BODY, closingIssuesReferences: [], reviews: [], statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }] }) + "\n";
     // The post's own gh reads are answered here; every other call (threads, replies, resolves) goes to the stateful close stub.
-    const runChild = async (cmd, args = [], env, stdin = "") => {
+    const runChild = useGhBridge(async (cmd, args = [], env, stdin = "") => {
       const a = args.join(" ");
       if (cmd === "git") return { code: 0, stdout: "", stderr: "" };
       if (a.includes(`pulls/${PR}/reviews`) && a.includes("-X POST")) {
@@ -309,7 +309,7 @@ async function runE2eCleanPostClose({ unjudgedLedger = false, reject = false, in
       if (a.includes("--json") && a.includes("files") && !a.includes("statusCheckRollup")) return { code: 0, stdout: "src/db.mjs\n", stderr: "" };
       if (a.includes("--json") && a.includes("statusCheckRollup")) return { code: 0, stdout: prJson, stderr: "" };
       return closeChild(cmd, args, env, stdin);
-    };
+    });
     const args = [
       "--repo", REPO, "--pr", String(PR), "--gate", "draft_gate", "--head-sha", HEAD,
       "--findings-summary", "e2e close", "--findings-ledger", ledger,

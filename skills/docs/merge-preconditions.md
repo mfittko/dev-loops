@@ -237,7 +237,7 @@ practice:
     `scripts/github/reconcile-gate-evidence-status.mjs --repo <o/r> --pr <n>`. It reads the
     evidence the way the check does (`detect-checkpoint-evidence --skip-fanout-ledger-check`)
     and, only when the evidence is satisfied but the status is stuck non-green, re-fires
-    the run that posted the stale status (`gh run rerun <id>`, id parsed from the status
+    the run that posted the stale status (a workflow re-run through the REST API, id parsed from the status
     `target_url`). It never posts a status itself and re-fires nothing when the evidence is
     not satisfied. `merge-pr` waits for an in-flight run itself (`gate_evidence_run`), so a
     run that is merely still running needs no reconcile; call `merge-pr` again.

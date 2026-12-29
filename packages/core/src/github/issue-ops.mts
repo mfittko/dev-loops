@@ -32,7 +32,7 @@ interface LinkedPrCandidate {
 }
 
 export { open as openRepo, viewIssue, readSubIssues, VIEW_ISSUE_DEFAULT_FIELDS, ISSUE_PARENT_QUERY, buildIssueParentGhArgs } from "./issue-reads.mts";
-export { createIssue, editIssue, assertWritableBody, NO_OVERRIDE_BODY_REMEDY, updateIssueComment } from "./issue-writes.mts";
+export { createIssue, editIssue, assertWritableBody, NO_OVERRIDE_BODY_REMEDY, postIssueComment, updateIssueComment } from "./issue-writes.mts";
 
 /**
  * Core `gh issue` operations, extracted from the thin CLI wrappers under
@@ -96,7 +96,8 @@ export async function commentIssue(options: any, { env = process.env, run = defa
   // the ONLY sanctioned escape for a deliberate cross-reference, threaded from
   // the generic CLI writers' --allowed-refs option.
   guardCommentBodyNoIssuePrIds(body, { ref: "issue comment body", allowedRefs: options.allowedRefs, standingAuthorization: options.standingAuthorization === true });
-  return postIssueComment({ repo: options.repo, issue: options.issue, body }, { env, run, client, signal });
+  const { comment: _row, ...result } = await postIssueComment({ repo: options.repo, issue: options.issue, body }, { env, run, client, signal });
+  return result;
 }
 
 // ── list-issues ─────────────────────────────────────────────────────────
