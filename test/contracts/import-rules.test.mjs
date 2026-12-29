@@ -336,18 +336,7 @@ const RULES = {
 // The present breaches of each rule, under the slice that removes them. A row is the key of a breach, or
 // `[key, count]` for a key with several sites. "none named": no issue of the epic names a slice for the row.
 const LISTED = {
-  "scripts-lib": {
-    "types-core": [
-      "scripts/lib/anchor-base-ref.mts -> scripts/loop/_repo-root-resolver.mts",
-      "scripts/lib/changelog-completeness.mts -> scripts/docs/_doc-git-client.mts",
-      "scripts/lib/changelog-completeness.mts -> scripts/loop/_repo-root-resolver.mts",
-      "scripts/lib/git-delta.mts -> scripts/loop/_repo-root-resolver.mts",
-      "scripts/lib/reconcile-queue.mts -> scripts/loop/_pr-runner-coordination.mts",
-      "scripts/lib/reconcile-queue.mts -> scripts/loop/_stale-runner-detection.mts",
-      "scripts/lib/report-shell.mts -> scripts/_cli-primitives.mts",
-      "scripts/lib/timeout-flag.mts -> scripts/loop/_repo-root-resolver.mts",
-    ],
-  },
+  "scripts-lib": {},
   "library-command": {
     "surface-markers": [
       "scripts/github/_gate-finding-surface.mts -> scripts/github/post-gate-findings.mts",
@@ -496,7 +485,6 @@ const LISTED = {
       "scripts/loop/resolve-dev-loop-startup.mts -> ./_retrospective-checkpoint.mts",
     ],
     "size-decision": ["scripts/loop/check-size-budget.mts -> @dev-loops/core/analysis/diff-analyzer"],
-    "types-core": ["scripts/loop/_repo-root-resolver.mts -> @dev-loops/core/loop/git-env"],
     "none named": [
       "extension/index.ts -> ./sync-packaged-agents.ts",
       "extension/post-merge-update.ts -> @dev-loops/core/loop/bash-command-classify",
@@ -518,7 +506,7 @@ const LISTED = {
       "packages/core/src/projects/queue-board-access.mts -> ../github/board-transport.mts",
       "packages/core/src/projects/queue-board-access.mts -> ./board-access.mts",
       ["packages/core/src/projects/resolve-project.mts -> ./board-access.mts", 2],
-      "scripts/docs/validate-decision-records.mts -> ./_doc-git-client.mts",
+      "scripts/docs/validate-decision-records.mts -> ../lib/_doc-git-client.mts",
       "scripts/github/_copilot-body-disposition.mts -> @dev-loops/core/github/copilot-body-disposition-marker",
       "scripts/github/_work-order-protocol.mts -> @dev-loops/core/loop/review-dispatch-plan",
       "scripts/github/_work-order-protocol.mts -> @dev-loops/core/loop/work-order-digest",
@@ -528,6 +516,8 @@ const LISTED = {
       "scripts/github/reply-resolve-review-thread.mts -> ./_review-thread-mutations.mts",
       "scripts/github/resolve-angle-carry-forward.mts -> ../lib/git-delta.mts",
       "scripts/github/write-gate-findings-log.mts -> ./_gate-artifact-paths.mts",
+      "scripts/lib/repo-root.mts -> @dev-loops/core/loop/git-env",
+      "scripts/loop/_repo-root-resolver.mts -> ../lib/repo-root.mts",
       "scripts/loop/inspect-run-viewer.mts -> ./inspect-run-viewer/cli.mts",
       "scripts/loop/inspect-run-viewer.mts -> ./inspect-run-viewer/listener.mts",
       "scripts/loop/inspect-run-viewer.mts -> ./inspect-run-viewer/rendering.mts",
