@@ -29,7 +29,8 @@ import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { shellQuote } from "@dev-loops/core/cli/primitives";
 import { ghJson } from "@dev-loops/core/github/gh";
 import { isTrustedAssociation } from "@dev-loops/core/github/comment-trust";
-import { ConfigLoadFailedError, FANOUT_PROVENANCE_MIN_REVIEWERS, GATE_FULL_LABEL, assertConfigLoaded, configLoadFailure, isSizeOutcomeT1Clean, loadDevLoopConfig, loadDevLoopConfigStrict, stripConfigKeyPaths, resolveFanoutGroups, resolveGateAngleContract, resolveGateConfig, resolveGateDispatchMode, resolveLightMode, resolveRejectForeignAngles, resolveRequireFanoutEvidence, resolveRequireFanoutProvenance, findAngleEntry, resolveGateAngleScope, resolveReviewerRole } from "@dev-loops/core/config";
+import { ConfigLoadFailedError, FANOUT_PROVENANCE_MIN_REVIEWERS, assertConfigLoaded, configLoadFailure, loadDevLoopConfig, loadDevLoopConfigStrict, stripConfigKeyPaths, resolveGateConfig, resolveRejectForeignAngles, resolveRequireFanoutEvidence, resolveRequireFanoutProvenance, findAngleEntry, resolveGateAngleScope, resolveReviewerRole } from "@dev-loops/core/config";
+import { GATE_FULL_LABEL, isSizeOutcomeT1Clean, resolveFanoutGroups, resolveGateAngleContract, resolveGateDispatchMode, resolveLightMode } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { FANOUT_UNAVAILABLE_MESSAGE, JUDGE_DISPOSITIONS, VALID_SEVERITIES, baseAngleName, checkFanoutAngleCoverage, countFreshDispatchUnits, fanoutReviewerPairingError, freshAngleNames, ledgerAngleNames, listOpenActItems, normalizeSeverity, provenanceConsistencyError, resolveGateAngleCatalogKey } from "@dev-loops/core/loop/gate-fanin";
 import { detectMergeBaseChangedFiles, detectVersionOnlyManifests } from "../loop/detect-change-scope.mts";
 import { evaluatePrSizeBudget } from "../loop/check-size-budget.mts";
@@ -1162,7 +1163,7 @@ async function loadPolicyConfig(repoRoot, baseRefName) {
  */
 // isSizeOutcomeT1Clean: the ONE shared T1-clean predicate for the
 // GATE-EXEC-PROPORTIONALITY size-outcome floor now lives in
-// packages/core/src/config/config.mts (imported above) so this merge gate and
+// packages/core/src/loop/gate-dispatch-policy.mts (imported above) so this merge gate and
 // resolveGateDispatchMode never drift onto two independently-maintained floor
 // implementations. Re-exported here for import-path back-compat.
 export { isSizeOutcomeT1Clean };

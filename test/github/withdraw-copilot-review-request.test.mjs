@@ -439,7 +439,7 @@ describe("withdraw-copilot-review-request", () => {
       await assert.rejects(
         () => main({ repo: "o/n", pr: 10 }, { env: {}, runChild, delayImpl }),
         (error) => {
-          assert.equal(error.message, "gh command failed: rate limited (attempt 3, final)");
+          assert.equal(error.message, "rate limited (attempt 3, final)");
           return true;
         },
       );
@@ -568,18 +568,18 @@ describe("withdraw-copilot-review-request", () => {
     // The inverse of the post-verify lie: if the tool never saw the PR, the
     // operator must not be told the deadlock is absent.
     it("raises when gh exits non-zero rather than reporting not-requested", async () => {
-      const runChild = async () => ({ code: 1, stdout: "", stderr: "HTTP 403: rate limit exceeded" });
+      const runChild = useGhBridge(async () => ({ code: 1, stdout: "", stderr: "HTTP 403: rate limit exceeded" }));
       await assert.rejects(
         () => main({ repo: "o/n", pr: 10 }, { env: {}, runChild }),
-        /gh command failed/,
+        /HTTP 403: rate limit exceeded/,
       );
     });
 
     it("raises when gh returns something that is not JSON", async () => {
-      const runChild = async () => ({ code: 0, stdout: "<html>502 Bad Gateway</html>", stderr: "" });
+      const runChild = useGhBridge(async () => ({ code: 0, stdout: "<html>502 Bad Gateway</html>", stderr: "" }));
       await assert.rejects(
         () => main({ repo: "o/n", pr: 10 }, { env: {}, runChild }),
-        /Invalid JSON from gh/,
+        /no users array/,
       );
     });
   });
@@ -626,7 +626,7 @@ describe("withdraw-copilot-review-request", () => {
       const prevExitCode = process.exitCode;
       const stdout = collectingStream();
       const stderr = collectingStream();
-      await runCli(["--repo", "o/n", "--pr", "10"], { stdout, stderr, env: {}, runChild: async () => ({ code: 0, stdout: "{}", stderr: "" }) });
+      await runCli(["--repo", "o/n", "--pr", "10"], { stdout, stderr, env: {}, runChild: useGhBridge(async () => ({ code: 0, stdout: "{}", stderr: "" })) });
       assert.equal(process.exitCode, 1);
       const error = JSON.parse(stderr.text());
       assert.match(error.error, /no users array/);

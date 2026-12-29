@@ -432,7 +432,7 @@ export async function runCli(
       .filter((entry) => entry.disposition === "fixed")
       .map((entry) => entry.body),
     { repo: options.repo, pr: options.pr },
-    { env, ghCommand },
+    { env },
   );
   const results = [];
   const partialBase = {

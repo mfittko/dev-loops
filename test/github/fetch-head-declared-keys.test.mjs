@@ -6,23 +6,44 @@ import { stripConfigKeyPaths } from "@dev-loops/core/config";
 import { fetchHeadDeclaredKeys, selectHeadKeysArtifact } from "../../scripts/github/fetch-head-declared-keys.mts";
 import { parseHeadDeclaredKeys } from "../../scripts/github/head-declared-keys-schema.mts";
 import { parseDetectCheckpointEvidenceCliArgs } from "../../scripts/github/detect-checkpoint-evidence.mts";
+import { fakeGitHubFetch } from "../_github-fake.mjs";
 
 const SHA = "a".repeat(40);
 const OTHER = "b".repeat(40);
 const art = (over = {}) => ({ id: 7, name: `head-declared-keys-${SHA}`, expired: false, created_at: "2026-11-02T00:00:00Z", workflow_run: { head_sha: SHA }, ...over });
 
-// Fake exec: gh api <path> / unzip -p. `zipText` is what the artifact contains.
-function fakeExec({ prHead = SHA, artifacts = [art()], zipText = '{"declaredKeys":["a.b"]}' } = {}) {
-  return async (file, args) => {
-    if (file === "unzip") return Buffer.from(zipText);
-    const p = args[1];
-    if (/\/pulls\/\d+$/.test(p)) return Buffer.from(JSON.stringify({ head: { sha: prHead } }));
-    if (p.includes("/actions/artifacts?")) return Buffer.from(JSON.stringify({ artifacts }));
-    if (p.endsWith("/zip")) return Buffer.from("zip-bytes");
-    throw new Error(`unexpected ${file} ${args.join(" ")}`);
+// Fake unzip. `zipText` is what the artifact contains.
+const fakeExec = (zipText = '{"declaredKeys":["a.b"]}') => async (file) => {
+  assert.equal(file, "unzip");
+  return Buffer.from(zipText);
+};
+
+const SIGNED = "https://blob.example/signed";
+
+// Runs the fetch against the fake GitHub. The artifact zip answers with a redirect to a signed address.
+async function fetchKeys({ repo = "o/r", prHead = SHA, artifacts = [art()], zipText, exec = fakeExec(zipText), routes = {} } = {}) {
+  const fake = fakeGitHubFetch({
+    "POST /graphql": { data: { repository: { pullRequest: { headRefOid: prHead } } } },
+    [`GET /repos/${repo}/actions/artifacts`]: { artifacts, total_count: artifacts.length },
+    [`GET /repos/${repo}/actions/artifacts/7/zip`]: new Response(null, { status: 302, headers: { location: SIGNED, "content-type": "text/html;charset=utf-8" } }),
+    "GET /signed": new Response("zip-bytes"),
+    ...routes,
+  });
+  const sent = [];
+  const fetch = (url, options) => {
+    sent.push({ url: String(url), options });
+    return fake.fetch(url, options);
   };
+  fetch[Symbol.for("dev-loops.fake-github")] = true;
+  const previous = globalThis.fetch;
+  globalThis.fetch = fetch;
+  try {
+    return { keys: await fetchHeadDeclaredKeys({ repo, pr: 1, headSha: SHA, exec }), requests: fake.requests, sent };
+  } finally {
+    globalThis.fetch = previous;
+  }
 }
-const run = (opts) => fetchHeadDeclaredKeys({ repo: "o/r", pr: 1, headSha: SHA, exec: fakeExec(opts) });
+const run = async (opts) => (await fetchKeys(opts)).keys;
 
 test("a valid artifact yields its keys", async () => {
   assert.deepEqual(await run(), ["a.b"]);
@@ -50,7 +71,21 @@ test("selectHeadKeysArtifact ranks a missing created_at last and breaks ties on 
   assert.equal(selectHeadKeysArtifact([art({ id: 5 }), art({ id: 9 })], SHA).id, 9);
 });
 
-test("malformed --repo, --pr or --head-sha yield the empty set without calling gh", async () => {
+test("the signed download address is read without the token, and an artifact above 1 MiB yields the empty set", async () => {
+  const { keys, sent } = await fetchKeys();
+  assert.deepEqual(keys, ["a.b"]);
+  const signed = sent.find(({ url }) => url === SIGNED);
+  assert.equal(signed.options.headers, undefined);
+  let unzipped = false;
+  const large = await fetchKeys({
+    routes: { "GET /signed": new Response(new Uint8Array(1024 * 1024 + 1)) },
+    exec: async () => { unzipped = true; return Buffer.from('{"declaredKeys":["a.b"]}'); },
+  });
+  assert.deepEqual(large.keys, []);
+  assert.equal(unzipped, false);
+});
+
+test("malformed --repo, --pr or --head-sha yield the empty set without a request", async () => {
   const exec = async () => { throw new Error("must not be called"); };
   const call = (over) => fetchHeadDeclaredKeys({ repo: "o/r", pr: 1, headSha: SHA, exec, ...over });
   for (const repo of ["mfittko", "../x/y", ""]) assert.deepEqual(await call({ repo }), [], repo);
@@ -58,13 +93,11 @@ test("malformed --repo, --pr or --head-sha yield the empty set without calling g
   for (const headSha of ["a86e10f", SHA.toUpperCase(), ""]) assert.deepEqual(await call({ headSha }), [], headSha);
 });
 
-test("gh api paths are built from the validated slug; query, fragment, encoded and padded repos yield the empty set", async () => {
+test("request paths are built from the validated slug; query, fragment, encoded and padded repos yield the empty set", async () => {
   for (const repo of ["mfittko/dev-loops", "o/r", "o.r/a_b-c"]) {
-    const paths = [];
-    const exec = fakeExec();
-    const keys = await fetchHeadDeclaredKeys({ repo, pr: 1, headSha: SHA, exec: async (f, a) => { if (f === "gh") paths.push(a[1]); return exec(f, a); } });
+    const { keys, requests } = await fetchKeys({ repo });
     assert.deepEqual(keys, ["a.b"], repo);
-    assert.ok(paths.every((p) => p.startsWith(`repos/${repo}/`)), repo);
+    assert.ok(requests.filter((request) => request.startsWith("GET /repos/")).every((request) => request.startsWith(`GET /repos/${repo}/`)), repo);
   }
   const never = async () => { throw new Error("must not be called"); };
   for (const repo of ["o/r?x=1", " o/r", "o/r#x", "o/r%2F"]) {
@@ -72,15 +105,9 @@ test("gh api paths are built from the validated slug; query, fragment, encoded a
   }
 });
 
-test("an exec error on the zip download or on unzip yields the empty set", async () => {
-  const base = fakeExec();
-  const throwing = (match) => async (file, args) => {
-    if (match(file, args)) throw new Error("exec failed");
-    return base(file, args);
-  };
-  const call = (exec) => fetchHeadDeclaredKeys({ repo: "o/r", pr: 1, headSha: SHA, exec });
-  assert.deepEqual(await call(throwing((f, a) => f === "gh" && a[1].endsWith("/zip"))), []);
-  assert.deepEqual(await call(throwing((f) => f === "unzip")), []);
+test("an error on the zip download or on unzip yields the empty set", async () => {
+  assert.deepEqual(await run({ routes: { "GET /signed": new Response("gone", { status: 404 }) } }), []);
+  assert.deepEqual(await run({ exec: async () => { throw new Error("exec failed"); } }), []);
 });
 
 test("a malformed artifact yields the empty set", async () => {

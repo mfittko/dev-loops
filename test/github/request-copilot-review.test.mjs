@@ -831,7 +831,7 @@ test("request-copilot-review propagates the final attempt's error when every bou
   await assert.rejects(
     () => runInProcess(["--repo", "owner/repo", "--pr", "17"], entries, { delayImpl }),
     (error) => {
-      assert.equal(error.message, "gh command failed: rate limited (attempt 3, final)");
+      assert.equal(error.message, "rate limited (attempt 3, final)");
       assert.deepEqual(error.calls.map((call) => asGraphqlMarker(call.args)), [
         REQUESTED_REVIEWERS_ARGS, PR_VIEW_ARGS,
         REQUEST_COPILOT_ARGS,
@@ -1387,7 +1387,8 @@ test("request-copilot-review wraps invalid gh JSON deterministically", async () 
   assert.equal(result.stdout, "");
   assert.deepEqual(JSON.parse(result.stderr), {
     ok: false,
-    error: "Invalid JSON from gh requested reviewers",
+    error: "gh requested reviewers payload has no users array",
+    recovery: "re-run this command after `gh api repos/owner/repo/pulls/17/requested_reviewers` returns a `users` array",
   });
 });
 
@@ -2124,7 +2125,7 @@ test("the draft-gate round reset sees a clean verdict that lives only in the rev
 // The carried-convergence predicate reads the live thread list only after the
 // delta carries; a carried convergence needs zero unresolved threads.
 const NO_THREADS_ENTRY = { assertArgs: ["api", "graphql"], stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}\n' };
-const NO_BASE_REF_ENTRY = { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "baseRefName", "--jq", ".baseRefName"], stdout: "" };
+const NO_BASE_REF_ENTRY = { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "baseRefName"], stdout: "" };
 
 // AC2 (#1326): at the round cap, a post-convergence head bump whose delta since the
 // last Copilot-reviewed head is a PROVABLE pure doc/prose bump must NOT force a fresh
@@ -2192,7 +2193,7 @@ describe("operator-authorized post-convergence suppression marker (#1441)", () =
           assertArgs: ["api", "repos/owner/repo/compare/oldsha...newsha"],
           stdout: JSON.stringify({ status: "ahead", files: [{ filename: "src/foo.mjs", status: "modified" }] }) + "\n",
         },
-        { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "baseRefName", "--jq", ".baseRefName"], stdout: "main\n" },
+        { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "baseRefName"], stdout: "main\n" },
         {
           // The PR's own diff touches only a doc: the code file came in with the base move.
           assertArgs: ["api", "repos/owner/repo/compare/main...newsha"],
@@ -2261,7 +2262,7 @@ describe("operator-authorized post-convergence suppression marker (#1441)", () =
         },
         // The marker re-verification uses the shared delta basis, so it also
         // runs the base-relative reduction: still a PR-own code file.
-        { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "baseRefName", "--jq", ".baseRefName"], stdout: "main\n" },
+        { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "baseRefName"], stdout: "main\n" },
         {
           assertArgs: ["api", "repos/owner/repo/compare/main...newsha"],
           stdout: JSON.stringify({ status: "ahead", files: [{ filename: "src/foo.mjs", status: "modified" }] }) + "\n",

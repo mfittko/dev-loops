@@ -19,7 +19,8 @@ import { JUDGE_DISPOSITIONS as _JUDGE_DISPOSITIONS_ARRAY } from "@dev-loops/core
 import { REVIEWER_UNIT_MAX_ANGLES, resolveReviewerUnitBound } from "@dev-loops/core/loop/reviewer-unit-bound";
 const JUDGE_DISPOSITIONS = new Set(_JUDGE_DISPOSITIONS_ARRAY);
 import { resolveOperationAnglePool } from "@dev-loops/core/loop/review-operation";
-import { loadDevLoopConfigStrict, resolveFanoutGroups, resolveGateConfig, resolveGateAngleContract, resolveRejectForeignAngles } from "@dev-loops/core/config";
+import { loadDevLoopConfigStrict, resolveGateConfig, resolveRejectForeignAngles } from "@dev-loops/core/config";
+import { resolveFanoutGroups, resolveGateAngleContract } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { capClosedFor } from "@dev-loops/core/loop/gate-fanin";
 import { readGateContext, readReviewedBodySha256 } from "./_gate-context-reader.mts";
 import { isInRoundRewrite, listPriorActItems } from "./_gate-rounds.mts";

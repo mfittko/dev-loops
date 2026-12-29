@@ -27,7 +27,8 @@ import { parseArgs } from "node:util";
 
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
-import { fetchPrHeadRefOid, normalizeFullHeadSha } from "../lib/head-sha.mts";
+import { readPrHeadSha } from "@dev-loops/core/github/ci-reads";
+import { normalizeFullHeadSha } from "../lib/head-sha.mts";
 import { listPrReviews, readGateFindingsLedger } from "./_gate-finding-surface.mts";
 import { flattenPaginatedSlurp } from "./post-gate-findings.mts";
 import { parseReviewHeaderMarker } from "./_finding-markers.mts";
@@ -156,7 +157,7 @@ function findLatestReviewGateMarker(reviews, headSha) {
 
 export async function auditReviewMarkerPresence(options, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
   const { repo, pr } = options;
-  const currentHeadSha = options.headSha ?? (await fetchPrHeadRefOid({ repo, pr }, { env, ghCommand, runChild }));
+  const currentHeadSha = options.headSha ?? (await readPrHeadSha({ repo, pr }, { env }));
   const reviews = await listPrReviews({ repo, pr }, { env, ghCommand, runChild });
   const warnings = [];
 

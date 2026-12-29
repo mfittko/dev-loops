@@ -268,7 +268,7 @@ export async function autoDetectSnapshot({ repo, pr, draftGateResetAtMs, checkpo
   const fallbackCiStatus = fallbackDerivation.status;
   const copilotReviewRequestStatus = await resolveCopilotReviewRequestStatus(
     { repo, pr, reviewSummary },
-    { env, ghCommand, runChild },
+    { env, runChild },
   );
   let unresolvedThreadCount = 0;
   let actionableThreadCount = 0;

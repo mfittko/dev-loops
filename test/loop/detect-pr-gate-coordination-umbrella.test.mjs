@@ -8,6 +8,8 @@ import {
   resolveLinkedIssuesFromPr,
   loadRefinementArtifact,
 } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
+import { runGhStub } from "../_github-fake-preload.mjs";
+import { useGhBridge } from "../_helpers.mjs";
 
 // Matrix body that detectIssueRefinementArtifact recognises as refined.
 // #1951: the refinement floor is the authoritative AC→DoD mapping matrix.
@@ -52,7 +54,9 @@ process.stdout.write(JSON.stringify({ body: map[issue] }) + "\\n");
 `;
   await writeFile(ghPath, script, "utf8");
   await chmod(ghPath, 0o755);
-  return { ghCommand: ghPath, env: { ...process.env, GH_BODIES_PATH: mapPath } };
+  const env = { ...process.env, GH_BODIES_PATH: mapPath };
+  useGhBridge(runGhStub(ghPath, env));
+  return { env };
 }
 
 test("resolveLinkedIssuesFromPr: closingIssuesReferences with 3 entries returns all in order", () => {
