@@ -575,7 +575,7 @@ describe("withdraw-copilot-review-request", () => {
       // standing between a mistyped dry run and a live state change.
       assert.throws(
         () => parseCliArgs(["--repo", "o/n", "--pr", "10", "--dry-runn"]),
-        /Unknown flag/,
+        /Unknown argument: --dry-runn/,
       );
     });
 

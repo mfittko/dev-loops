@@ -1,16 +1,14 @@
 #!/usr/bin/env node
-import { parseArgs } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import {
-  buildParseError,
   containsBareCopilotSummon,
-  formatCliError,
   isDirectCliRun,
   parseReviewThreads,
   resolveCopilotReviewPresence,
   summarizeCopilotReviews,
 } from "../_core-helpers.mts";
-import { assertGhSuccess, parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { assertGhSuccess, parsePrNumber, runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { parseCommandArgs, type OptionSpec } from "@dev-loops/core/cli/primitives";
 import { ghJson } from "@dev-loops/core/github/gh";
 import { resolveFixerDispositionInput } from "../loop/detect-pr-gate-coordination-state.mts";
 import { fetchGithubReviewThreadsPayload } from "./capture-review-threads.mts";
@@ -19,12 +17,12 @@ import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { buildSnapshotFromPrFacts, interpretLoopState } from "@dev-loops/core/loop/copilot-loop-state";
 import { loadDevLoopConfigStrict, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveRefinement } from "@dev-loops/core/config";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 import { COPILOT_REVIEWER_BOT_LOGIN, fetchCopilotRequested, readCopilotReviewObservable, resolveCopilotReviewRequestStatus, withdrawCopilotRequest } from "../loop/_copilot-review-request-status.mts";
 import { REQUEST_NOT_OBSERVABLE_THRESHOLD, recordUnobservableRequest } from "../loop/_unobservable-review-request-record.mts";
 import { getLastCopilotReviewHeadSha, resolveCarriedConvergence, resolvePostConvergenceReviewSuppressed } from "../loop/_copilot-convergence-carry.mts";
 import { resolveCurrentHeadBodyFeedback } from "./_copilot-body-disposition.mts";
-import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
+import { TRUST_SHELL } from "./_comment-trust-config.mts";
 const BLOCKED_BY_COPILOT_COMMENT_STATUS = "blocked_by_copilot_comment";
 const SUPPRESSED_SAME_HEAD_CLEAN_STATUS = "suppressed_same_head_clean";
 const ROUND_CAP_REACHED_STATUS = "round_cap_reached";
@@ -133,59 +131,20 @@ Exit codes:
   1  Argument error, gh failure, or (--silent) any non-"requested" status
   2  Invalid --jq filter
   3  Comment trust config refused (stderr JSON with a state field)`.trim();
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => Object.assign(new Error(message), { usage: USAGE });
+const OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  "force-rerequest-review": { type: "boolean", inline: "ignore" },
+  lightweight: { type: "boolean", inline: "ignore" },
+  repo: { type: "string" },
+  pr: { type: "string" },
+};
+
 export function parseRequestCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      "force-rerequest-review": { type: "boolean" },
-      lightweight: { type: "boolean" },
-      repo: { type: "string" },
-      pr: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  const options = {
-    help: false,
-    repo: undefined,
-    pr: undefined,
-    forceRerequestReview: false,
-    lightweight: false,
-  };
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "force-rerequest-review") {
-      options.forceRerequestReview = true;
-      continue;
-    }
-    if (token.name === "lightweight") {
-      options.lightweight = true;
-      continue;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePrNumber(requireTokenValue(token, parseError), parseError);
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+  const args = parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null });
+  const options = { help: false, forceRerequestReview: false, lightweight: false, ...args, repo: args.repo?.trim(), pr: undefined };
+  if (args.pr !== undefined) options.pr = parsePrNumber(args.pr, parseError);
+  if (options.help) return options;
   if (options.repo === undefined || options.pr === undefined) {
     throw parseError("Requesting Copilot review requires both --repo <owner/name> and --pr <number>");
   }
@@ -853,45 +812,20 @@ async function performRequest(
     ...requestResult,
   });
 }
-export async function runCli(
-  argv = process.argv.slice(2),
-  {
-    stdout = process.stdout,
-    stderr = process.stderr,
-    env = process.env,
-    ghCommand = "gh",
-    runChild = defaultRunChild,
-    delayImpl = delay,
-    repoRoot = process.cwd(),
-    setExitCode = (code) => { process.exitCode = code; },
-  } = {},
-) {
-  const options = parseRequestCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
-  const preflightError = preflightJqFilter(options.jq, { stderr }) ?? preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr });
-  if (preflightError !== undefined) {
-    setExitCode(preflightError);
-    return;
-  }
-  const result = await performCopilotReviewRequest(options, {
-    env,
-    ghCommand,
-    runChild,
-    delayImpl,
-    repoRoot,
-  });
+const SHELL = {
+  ...TRUST_SHELL,
+  usage: `${USAGE}\n`,
+  parse: parseRequestCliArgs,
+  operate: (options, { env, ghCommand, runChild, delayImpl, repoRoot }) =>
+    performCopilotReviewRequest(options, { env, ghCommand, runChild, delayImpl, repoRoot }),
+  strictPaths: false,
   // --silent exit-code contract (see USAGE "Status contract" above): 0 only
   // for status "requested", never derived from `ok`.
-  const silentOk = options.silent ? result.status === "requested" : undefined;
-  setExitCode(emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, ok: silentOk }));
+  exitCode: (result, options, code) => (options.silent && options.jq === undefined ? (result.status === "requested" ? 0 : 1) : code),
+};
+
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
-if (isDirectCliRun(import.meta.url)) {
-  loadCommentTrustConfigOrExit(undefined, () => parseRequestCliArgs(process.argv.slice(2)).help);
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
-}
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

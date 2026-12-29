@@ -3,6 +3,7 @@
 import { TrustConfig } from "@dev-loops/core/config";
 import { setCommentTrustConfig } from "@dev-loops/core/github/comment-trust";
 import { readDefaultBranchConfig } from "../loop/standing-authorization.mts";
+import { formatCliError } from "../lib/format-cli-error.mts";
 
 /** Exit code of a refused load. 0, 1 and 2 are the entry scripts' own, and 3 is free in every loading script: callers still key on the stderr `state` field. */
 export const TRUST_CONFIG_REFUSED_EXIT = 3;
@@ -39,6 +40,15 @@ export function writeCommentTrustRefusal(error, stderr) {
   stderr.write(`${JSON.stringify({ ok: false, error: error.message, state: error.state })}\n`);
   return TRUST_CONFIG_REFUSED_EXIT;
 }
+
+/** The runCommandCli values of a command that reads comments: the trust load, and its refusal as the error line and exit code. */
+export const TRUST_SHELL = {
+  loadTrust: () => loadCommentTrustConfig(),
+  formatError: (error: unknown) => (error instanceof CommentTrustConfigError
+    ? JSON.stringify({ ok: false, error: error.message, state: error.state })
+    : formatCliError(error)),
+  errorExit: (error: unknown) => (error instanceof CommentTrustConfigError ? TRUST_CONFIG_REFUSED_EXIT : 1),
+};
 
 /**
  * For an entry script's direct-run block. A refused load prints one `{ ok: false, error, state }` JSON line on stderr and exits

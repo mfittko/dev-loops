@@ -57,8 +57,9 @@
 // (`suppressed_post_convergence`) rather than inventing a parallel mechanism. Any further push
 // invalidates the marker (new head no longer matches).
 import { setTimeout as delay } from "node:timers/promises";
-import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { isDirectCliRun } from "../_core-helpers.mts";
+import { parsePrNumber, runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { parseCommandArgs, type OptionSpec } from "@dev-loops/core/cli/primitives";
 // SUBMITTED_REVIEW_STATES is shared with the loop-state reader on purpose:
 // whitelisting (not `!== "PENDING"`) fails a missing, null, lowercase or
 // newly-invented state closed, and one copy cannot drift from the gate's.
@@ -68,13 +69,12 @@ import { parseReviewThreads } from "@dev-loops/core/github/review-threads";
 import { fetchGithubReviewThreadsPayload } from "./capture-review-threads.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { ghJson } from "@dev-loops/core/github/gh";
-import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 import { loadDevLoopConfigStrict, resolveClassifyRules } from "@dev-loops/core/config";
 import { classifyDeltaSinceLastReview, getLastCopilotReviewHeadSha } from "../loop/_copilot-convergence-carry.mts";
 import { writeSuppressionMarker } from "../loop/_post-convergence-review-suppression.mts";
 import { fetchCopilotRequested, withdrawCopilotRequest } from "../loop/_copilot-review-request-status.mts";
-import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
+import { TRUST_SHELL } from "./_comment-trust-config.mts";
 
 const USAGE = `Usage: withdraw-copilot-review-request.mjs --repo <owner/name> --pr <number> [--reason <text>]
 
@@ -134,50 +134,19 @@ Exit codes:
   3 — Comment trust config refused (stderr JSON with a state field)
 `.trim();
 
+const OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  repo: { type: "string" },
+  pr: { type: "string" },
+  reason: { type: "string" },
+  "dry-run": { type: "boolean", inline: "ignore" },
+};
+
 function parseCliArgs(argv) {
   const parseError = (message) => Object.assign(new Error(message), { usage: USAGE });
-  const args = { dryRun: false };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      repo: { type: "string" },
-      pr: { type: "string" },
-      reason: { type: "string" },
-      "dry-run": { type: "boolean" },
-      help: { type: "boolean", short: "h" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-
-  for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unexpected argument: ${token.value}`);
-    if (token.kind !== "option") continue;
-    switch (token.name) {
-      case "help":
-        args.help = true;
-        break;
-      case "dry-run":
-        args.dryRun = true;
-        break;
-      case "repo":
-        args.repo = requireTokenValue(token, parseError);
-        break;
-      case "pr":
-        args.pr = parsePrNumber(requireTokenValue(token, parseError), parseError);
-        break;
-      case "reason":
-        args.reason = requireTokenValue(token, parseError);
-        break;
-      default: {
-        if (matchJqOutputToken(token, args, (t) => requireTokenValue(t, parseError))) break;
-        throw parseError(`Unknown flag: ${token.rawName}`);
-      }
-    }
-  }
+  const args = { dryRun: false, ...parseCommandArgs(argv, OPTIONS, parseError) };
   if (!args.help) {
+    if (args.pr !== undefined) args.pr = parsePrNumber(args.pr, parseError);
     if (!args.repo) throw parseError("--repo is required");
     if (args.pr === undefined) throw parseError("--pr is required");
     try {
@@ -352,39 +321,18 @@ async function main(args, { env = process.env, runChild = defaultRunChild, check
   };
 }
 
-async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, env = process.env, runChild } = {}) {
-  let args;
-  try {
-    args = parseCliArgs(argv);
-  } catch (err) {
-    stderr.write(`${formatCliError(err)}\n`);
-    process.exitCode = 1;
-    return;
-  }
-  if (args.help) {
-    stdout.write(`${USAGE}\n`);
-    process.exitCode = 0;
-    return;
-  }
-  const outputError = preflightFieldsSpec(args.fields, { jq: args.jq, silent: args.silent, stderr }) ?? preflightJqFilter(args.jq, { stderr });
-  if (outputError !== undefined) {
-    process.exitCode = outputError;
-    return;
-  }
-  let result;
-  try {
-    result = await main(args, { env, runChild });
-  } catch (err) {
-    stderr.write(`${formatCliError(err)}\n`);
-    process.exitCode = 1;
-    return;
-  }
-  process.exitCode = emitResult(result, { jq: args.jq, silent: args.silent, fields: args.fields, stdout, stderr });
+const SHELL = {
+  ...TRUST_SHELL,
+  usage: `${USAGE}\n`,
+  parse: parseCliArgs,
+  operate: (args, { env, runChild }) => main(args, { env, runChild }),
+  strictPaths: false,
+};
+
+async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  loadCommentTrustConfigOrExit(undefined, () => parseCliArgs(process.argv.slice(2)).help);
-  runCli(process.argv.slice(2));
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
 
 export { main, parseCliArgs, runCli };

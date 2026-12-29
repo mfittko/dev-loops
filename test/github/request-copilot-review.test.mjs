@@ -43,21 +43,17 @@ async function runNode(args = [], options = {}) {
   const stderr = captureStream();
   const env = options.env ?? process.env;
   const { runChild } = makeGhMock(env[GH_ENTRIES] ?? [], { repeatLastOnOverflow: true });
-  let code = 0;
-  try {
-    await runCli(args, {
-      stdout,
-      stderr,
-      env,
-      runChild: withReviewRequestDefaults(env[GH_ENTRIES] ?? [], runChild),
-      delayImpl: unexpectedDelay,
-      repoRoot: options.cwd ?? capFixtureRepoRoot,
-      setExitCode: (value) => { code = value; },
-    });
-  } catch (error) {
-    stderr.write(`${formatCliError(error)}\n`);
-    code = 1;
-  }
+  const exitCode = process.exitCode;
+  await runCli(args, {
+    stdout,
+    stderr,
+    env,
+    runChild: withReviewRequestDefaults(env[GH_ENTRIES] ?? [], runChild),
+    delayImpl: unexpectedDelay,
+    repoRoot: options.cwd ?? capFixtureRepoRoot,
+  });
+  const code = process.exitCode;
+  process.exitCode = exitCode ?? 0;
   return { code, stdout: stdout.get(), stderr: stderr.get() };
 }
 
