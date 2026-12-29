@@ -31,6 +31,7 @@ test("parseCommandArgs with COMMAND_OPTIONS refuses a wrong form of an option", 
     [["--help=x"], /^Unknown argument: --help=x$/],
     [["stray"], /^Unexpected argument: stray$/],
     [["--repo", "-x"], /^Missing value for --repo$/],
+    [["--repo", ""], /^Missing value for --repo$/],
     [["--constructor=x"], /^Unknown argument: --constructor$/],
   ]) assert.throws(() => parseCommandArgs(argv, options, null), { message }, argv.join(" "));
   // `queue remove` reads `--help=<value>` as help.
