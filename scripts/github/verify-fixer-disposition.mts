@@ -467,7 +467,7 @@ function buildLiveThreads(parsed: Json) {
 // ADR 0330: X to H holding only a proven base-only merge leaves a thread site unchanged; the check runs at most once per call.
 export async function assertDescendantThreadSites({ repo, pr, candidateHead, headSha, handoff, parsed, repoRoot, baseRef, baseOnlyMergeCarries = fixerEmitCarryAccepts }: Json, { env, runChild }: Json) {
   const gitEnv = { ...gitEnvNoDirOverrides(env), GIT_DIFF_OPTS: undefined };
-  const quietGit = (...args: string[]) => runChild("git", ["-C", repoRoot, "--literal-pathspecs", ...args], gitEnv).catch(() => ({ code: 1, stdout: "" }));
+  const quietGit = (...args: string[]) => runChild("git", ["-C", repoRoot, "--literal-pathspecs", ...args], gitEnv, undefined, { timeoutMs: 60_000 }).catch(() => ({ code: 1, stdout: "" }));
   let carry: Promise<boolean> | null = null;
   const carried = () => carry ??= (async () => {
     if (!baseRef || candidateHead === headSha) return false;
