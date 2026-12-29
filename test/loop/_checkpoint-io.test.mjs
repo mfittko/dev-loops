@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "bun:test";
 import { writeJson } from "../_helpers.mjs";
 
-import { readExistingCheckpoint } from "../../scripts/loop/_checkpoint-io.mjs";
+import { readExistingCheckpoint } from "../../scripts/loop/_checkpoint-io.mts";
 
 // ---------------------------------------------------------------------------
 // Helpers

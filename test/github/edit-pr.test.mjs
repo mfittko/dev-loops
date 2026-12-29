@@ -6,9 +6,9 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { parseEditPrCliArgs, editPr as editPrRaw, runCli } from "../../scripts/github/edit-pr.mjs";
+import { parseEditPrCliArgs, editPr as editPrRaw, runCli } from "../../scripts/github/edit-pr.mts";
 import { checklistLineScopes } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { tickVerifiedCheckboxes } from "../../scripts/github/tick-verified-checkboxes.mjs";
+import { tickVerifiedCheckboxes } from "../../scripts/github/tick-verified-checkboxes.mts";
 import { BRIDGE_IMPORT, captureStream, makeGhStub } from "../_helpers.mjs";
 
 // A body edit reads the PR's current body (waiver-line baseline) through
@@ -194,7 +194,7 @@ test("editPr: --body-file - reads stdin and passes it inline as --body (never re
   // would make gh re-read an already-drained stdin and clear the PR body. So the
   // resolved stdin content must be passed inline via --body. Exercised in a child
   // process because resolveBody reads the real fd 0 (stdin).
-  const modUrl = new URL("../../scripts/github/edit-pr.mjs", import.meta.url).href;
+  const modUrl = new URL("../../scripts/github/edit-pr.mts", import.meta.url).href;
   const dir = mkdtempSync(join(tmpdir(), "edit-pr-stdin-"));
   const driver = join(dir, "driver.mjs");
   writeFileSync(
@@ -510,7 +510,7 @@ test("editPr: --allow-cross-issue=false still enforces the mismatch guard (the d
 test("editPr: --enforce-grill with --body-file - forwards stdin inline (no fd 0 double-read), not --body-file -", () => {
   // Under --enforce-grill the grill check reads std IN first; the fix forwards
   // the resolved text inline so the gh call never re-reads the exhausted fd 0.
-  const modUrl = new URL("../../scripts/github/edit-pr.mjs", import.meta.url).href;
+  const modUrl = new URL("../../scripts/github/edit-pr.mts", import.meta.url).href;
   const dir = mkdtempSync(join(tmpdir(), "edit-pr-grill-stdin-"));
   const driver = join(dir, "driver.mjs");
   writeFileSync(
@@ -722,7 +722,7 @@ test("runCli: a Closes body renders the matrix rows and the Merge conditions lin
 });
 
 test("runCli: --body-file - reads stdin once and writes the rendered body", () => {
-  const modUrl = new URL("../../scripts/github/edit-pr.mjs", import.meta.url).href;
+  const modUrl = new URL("../../scripts/github/edit-pr.mts", import.meta.url).href;
   const driver = join(mkdtempSync(join(tmpdir(), "edit-pr-render-stdin-")), "driver.mjs");
   writeFileSync(
     driver,

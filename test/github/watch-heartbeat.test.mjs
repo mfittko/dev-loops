@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { waitWithHeartbeat, WATCH_HEARTBEAT_MS } from "../../scripts/github/_watch-heartbeat.mjs";
+import { waitWithHeartbeat, WATCH_HEARTBEAT_MS } from "../../scripts/github/_watch-heartbeat.mts";
 
 // Capture stderr watch_heartbeat lines emitted by the shared helper without
 // real sleeping: delayImpl is a no-op that advances the injected clock.

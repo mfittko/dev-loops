@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import { isDirectCliRun } from "@dev-loops/core/cli/helpers";
-import { gitEnvNoDirOverrides } from "./loop/_repo-root-resolver.mjs";
+import { gitEnvNoDirOverrides } from "./loop/_repo-root-resolver.mts";
 
 // Pinned to the latest published release at the time this slice was opened.
 export const REPO_WIKI_NPM_PACKAGE = "@mfittko/repo-wiki";

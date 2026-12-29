@@ -5,7 +5,7 @@ import {
   restFetchPrView,
   restGetJson,
   restGetPaginatedJson,
-} from "../../scripts/github/_gh-rest-fallback.mjs";
+} from "../../scripts/github/_gh-rest-fallback.mts";
 
 function jsonResponse(body, { ok = true, status = 200, headers = {} } = {}) {
   return {

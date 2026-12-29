@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { renderInspectRunViewerHtml } from "../../scripts/loop/inspect-run-viewer.mjs";
-import { renderInboxShellScript } from "../../scripts/loop/inspect-run-viewer/inbox.mjs";
-import { renderCurrentStateBanner } from "../../scripts/loop/inspect-run-viewer/status.mjs";
+import { renderInspectRunViewerHtml } from "../../scripts/loop/inspect-run-viewer.mts";
+import { renderInboxShellScript } from "../../scripts/loop/inspect-run-viewer/inbox.mts";
+import { renderCurrentStateBanner } from "../../scripts/loop/inspect-run-viewer/status.mts";
 import { makeSnapshot } from "./inspect-run-viewer-test-helpers.mjs";
 test("renderInspectRunViewerHtml emits the round-metrics fragment URL as a JS string, not HTML-escaped", () => {
   const html = renderInspectRunViewerHtml({

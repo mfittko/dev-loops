@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
-const SCRIPT = fileURLToPath(new URL("../../scripts/loop/path-exists.mjs", import.meta.url));
+const SCRIPT = fileURLToPath(new URL("../../scripts/loop/path-exists.mts", import.meta.url));
 const probe = (...args) => spawnSync(process.execPath, [SCRIPT, ...args], { encoding: "utf8", timeout: 30_000 });
 
 test("an existing path exits 0 and a missing path exits 1, and neither writes to the directory", () => {

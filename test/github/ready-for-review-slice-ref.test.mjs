@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { makeGhMock, trustGhEntries, withTempDir } from "../_helpers.mjs";
-import { readyForReview } from "../../scripts/github/ready-for-review.mjs";
+import { readyForReview } from "../../scripts/github/ready-for-review.mts";
 
 const pass = (extra = {}) => ({ ok: true, outcome: "pass", reasons: [], findings: [], triggers: [], adrFiles: [], waiver: { requested: false, valid: false, reason: null }, ...extra });
 

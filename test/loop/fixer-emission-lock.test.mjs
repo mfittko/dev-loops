@@ -6,7 +6,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { beginFixerEmission } from "../../scripts/github/_fixer-emission-evidence.mjs";
+import { beginFixerEmission } from "../../scripts/github/_fixer-emission-evidence.mts";
 import { withTempDir } from "../_helpers.mjs";
 
 const ID = "f1790000000000-0000abcd";

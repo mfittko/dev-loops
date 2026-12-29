@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterEach, test } from "bun:test";
 
 import { isTrustedCommentAuthor, setCommentTrustConfig } from "@dev-loops/core/github/comment-trust";
-import { CommentTrustConfigError, loadCommentTrustConfig, loadCommentTrustConfigOrExit } from "../../scripts/github/_comment-trust-config.mjs";
+import { CommentTrustConfigError, loadCommentTrustConfig, loadCommentTrustConfigOrExit } from "../../scripts/github/_comment-trust-config.mts";
 import { initGitFixture, runGitFixture } from "../_helpers.mjs";
 
 afterEach(() => setCommentTrustConfig());
@@ -126,7 +126,7 @@ test("an entry script with an invalid default-branch trust block prints one JSON
   const { dir, git } = repoWithDefaultBranch("version: 1\ntrust:\n  reviewers:\n    - 'bad login'\n");
   try {
     git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
-    const script = new URL("../../scripts/github/list-review-threads.mjs", import.meta.url).pathname;
+    const script = new URL("../../scripts/github/list-review-threads.mts", import.meta.url).pathname;
     const help = spawnSync(process.execPath, [script, "--help"], { cwd: dir, encoding: "utf8" });
     assert.equal(help.status, 0);
     assert.match(help.stdout, /3 {2}Comment trust config refused/);
@@ -159,14 +159,14 @@ test("a help token that is an option value does not skip the trust load, while a
   const { dir, git } = repoWithDefaultBranch("version: 1\ntrust:\n  reviewers:\n    - 'bad login'\n");
   try {
     git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
-    const script = new URL("../../scripts/github/capture-review-threads.mjs", import.meta.url).pathname;
+    const script = new URL("../../scripts/github/capture-review-threads.mts", import.meta.url).pathname;
     const run = (...args) => spawnSync(process.execPath, [script, ...args], { cwd: dir, encoding: "utf8" });
     assert.equal(run("--repo", "o/r", "--pr", "1", "--output", "-h").status, 3);
     assert.equal(run("--repo", "o/r", "--pr", "1", "--output", "--help").status, 3);
     assert.equal(run("--repo", "o/r", "-h").status, 0);
     assert.equal(run("--repo", "o/r", "--help").status, 0);
     assert.equal(run("--repo=o/r", "--help").status, 0);
-    const listScript = new URL("../../scripts/github/list-review-threads.mjs", import.meta.url).pathname;
+    const listScript = new URL("../../scripts/github/list-review-threads.mts", import.meta.url).pathname;
     assert.equal(spawnSync(process.execPath, [listScript, "--unresolved-only", "--help"], { cwd: dir, encoding: "utf8" }).status, 0);
   } finally {
     rmSync(dir, { recursive: true, force: true });

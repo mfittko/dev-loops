@@ -12,8 +12,8 @@ import {
   auditPiSession,
   formatMarkdownSummary,
 } from "../../scripts/lib/audit-pi-session.mts";
-import { runAuditCli } from "../../scripts/loop/audit-pi-session.mjs";
-import { DISPATCH_POINTER_MAX_BYTES, buildDispatchPointer } from "../../scripts/github/_work-order-protocol.mjs";
+import { runAuditCli } from "../../scripts/loop/audit-pi-session.mts";
+import { DISPATCH_POINTER_MAX_BYTES, buildDispatchPointer } from "../../scripts/github/_work-order-protocol.mts";
 
 // Every temp dir is removed once the suite ends, also when a test fails or skips its own cleanup.
 const tempDirs = [];

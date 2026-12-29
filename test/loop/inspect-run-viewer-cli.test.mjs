@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { parseInspectRunViewerCliArgs, USAGE } from "../../scripts/loop/inspect-run-viewer/cli.mjs";
+import { parseInspectRunViewerCliArgs, USAGE } from "../../scripts/loop/inspect-run-viewer/cli.mts";
 
 test("inspect-run-viewer --help prints no empty line, no stray pass-through line and no lone parenthesis", () => {
   assert.equal(parseInspectRunViewerCliArgs(["--help"]).help, true);

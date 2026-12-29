@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 
 import { resolveRunId } from "@dev-loops/core/loop/run-context";
-import { watchCiStatus } from "../../scripts/github/probe-ci-status.mjs";
+import { watchCiStatus } from "../../scripts/github/probe-ci-status.mts";
 import { runIdFreeEnv, useGhBridge, withLaneRunContext } from "../_helpers.mjs";
 
 function prView(headSha, checkNames = []) {

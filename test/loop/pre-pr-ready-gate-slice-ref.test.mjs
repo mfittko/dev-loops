@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { onTestFinished, test } from "bun:test";
 import { initSizeBudgetFixtureRepo, makeGhMock, trustGhEntries, runIdFreeEnv } from "../_helpers.mjs";
-import { prePrReadyGate } from "../../scripts/loop/pre-pr-ready-gate.mjs";
+import { prePrReadyGate } from "../../scripts/loop/pre-pr-ready-gate.mts";
 
 const CONFORMANT = [
   "Refs #900 [slice: m1]", "", "## Objective", "Ship.", "", "## In scope", "- x", "",

@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { buildParseError } from "../_core-helpers.mts";
 import { parseCommandArgs, runChild } from "../_cli-primitives.mts";
 import { validatePlanFile } from "./_plan-file-validator.mts";
-import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mjs";
+import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mts";
 import { ACTION_SHELL, REFINE_OPTIONS, extractSection, isDirectCliRun, type RefineOptions } from "./_refine-helpers.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { PLAN_FILE_REFINEMENT_SECTIONS } from "@dev-loops/core/loop/plan-file-intake-contract";
@@ -256,7 +256,7 @@ async function operate(options: Args, { runChildFn = runChild, env: callerEnv }:
   const prCreate = await runChildFn(
     process.execPath,
     [
-      fileURLToPath(new URL("../github/create-pr.mjs", import.meta.url)),
+      fileURLToPath(new URL("../github/create-pr.mts", import.meta.url)),
       "--base", effectiveBase!,
       "--head", branch,
       "--title", `Promote plan: ${planDocRelPath}`,

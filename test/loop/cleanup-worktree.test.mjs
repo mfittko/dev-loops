@@ -9,7 +9,7 @@ import { initGitFixture } from "../_helpers.mjs";
 import {
   cleanupWorktree,
   parseCleanupWorktreeCliArgs,
-} from "../../scripts/loop/cleanup-worktree.mjs";
+} from "../../scripts/loop/cleanup-worktree.mts";
 
 // A git stub that logs its args to a file and exits with `exitCode`. With
 // `failSubcommand`, that subcommand fails and every other call runs real git.
@@ -563,7 +563,7 @@ test("deleteMergedBranch: a missing branch or merged head SHA deletes nothing", 
 }));
 
 test("cleanup CLI: --branch with --head-sha removes the worktree and keeps the branch", () => mergedRepo(({ main, wt, merged }) => {
-  const script = path.resolve(import.meta.dirname, "../../scripts/loop/cleanup-worktree.mjs");
+  const script = path.resolve(import.meta.dirname, "../../scripts/loop/cleanup-worktree.mts");
   const out = JSON.parse(execFileSync("node", [script, "--repo-root", main, "--branch", "issue-7", "--head-sha", merged], { encoding: "utf8" }));
   assert.equal(out.removed, wt);
   assert.equal("branch" in out, false);

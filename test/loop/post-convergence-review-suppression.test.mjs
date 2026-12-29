@@ -9,7 +9,7 @@ import {
   buildSuppressionMarkerPath,
   readSuppressionMarker,
   writeSuppressionMarker,
-} from "../../scripts/loop/_post-convergence-review-suppression.mjs";
+} from "../../scripts/loop/_post-convergence-review-suppression.mts";
 import { initGitFixture } from "../_helpers.mjs";
 
 // #1441 follow-up: the default (non-injected) marker path used to be plain

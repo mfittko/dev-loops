@@ -509,7 +509,7 @@ export async function executeDevLoopsCommand({ input, surface = 'extension', run
       };
     }
     case 'gates': {
-      const { run } = await import('../scripts/loop/print-gates.mjs');
+      const { run } = await import('../scripts/loop/print-gates.mts');
       await run({ repoRoot: runtime.getRepoRoot ? await runtime.getRepoRoot() : process.cwd(), stdout });
       return { kind: 'gates' };
     }

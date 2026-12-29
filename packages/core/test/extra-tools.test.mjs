@@ -9,7 +9,8 @@ import { describe, test } from "bun:test";
 import { DevLoopConfigSchema, FileConfigSchema, resolveExtraToolsGuidance, resolveRoleExtraTools, resolveRoleModel } from "../src/config/config.mts";
 import { buildAgentOverrides, buildClaudeLaunch, buildHeadlessClaudeInvocation, detectSessionMcpServers } from "../src/claude/headless-entry.mts";
 import { decideAgentDispatch } from "../src/claude/hook-decisions.mjs";
-import { buildDispatchPointer } from "../../../scripts/github/_work-order-protocol.mjs";
+import { buildDispatchPointer } from "../../../scripts/github/_work-order-protocol.mts";
+import { resolveScriptPath } from "../../../scripts/lib/command-routes.mts";
 
 const repoRoot = path.resolve(fileURLToPath(new URL("../../../", import.meta.url)));
 const withTools = (extraTools) => ({ version: 1, extraTools });
@@ -255,7 +256,7 @@ test("detection ignores array-shaped mcpServers and normalizes the project root"
 
 describe("launcher and headless entry scripts", () => {
   const node = Bun.which("node") ?? "node";
-  const run = (script, args, cwd = repoRoot) => spawnSync(node, [path.join(repoRoot, script), ...args], { cwd, encoding: "utf8" });
+  const run = (script, args, cwd = repoRoot) => spawnSync(node, [resolveScriptPath(script, repoRoot), ...args], { cwd, encoding: "utf8" });
 
   test("--help prints the launcher usage and does not spawn claude", () => {
     const res = run("scripts/loop/claude-launch.mjs", ["--help"]);

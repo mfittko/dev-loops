@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { observeHeadCiSignals } from "../../scripts/github/observe-head-ci.mjs";
+import { observeHeadCiSignals } from "../../scripts/github/observe-head-ci.mts";
 import { useGhBridge } from "../_helpers.mjs";
 
 // Dispatch the two parallel `gh api` reads by endpoint. Each entry is a

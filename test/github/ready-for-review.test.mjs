@@ -22,12 +22,12 @@ function passingCommentDiscipline() {
   return { ok: true, outcome: "pass", findings: [], reasons: [] };
 }
 
-import { COMMENT_DISCIPLINE_RECOVERY, PR_BODY_SPEC_RECOVERY, describeUnresolvedGateThreadReasons, fetchCiStatus, normalizeCheckBucket, parseReadyForReviewCliArgs, readyForReview } from "../../scripts/github/ready-for-review.mjs";
+import { COMMENT_DISCIPLINE_RECOVERY, PR_BODY_SPEC_RECOVERY, describeUnresolvedGateThreadReasons, fetchCiStatus, normalizeCheckBucket, parseReadyForReviewCliArgs, readyForReview } from "../../scripts/github/ready-for-review.mts";
 import { formatCliError } from "../../scripts/_core-helpers.mts";
-import { verifyPolicyChangeApproval as realVerifyPolicyChangeApproval } from "../../scripts/github/_policy-change-approval.mjs";
-import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
+import { verifyPolicyChangeApproval as realVerifyPolicyChangeApproval } from "../../scripts/github/_policy-change-approval.mts";
+import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 
-const scriptPath = path.resolve("scripts/github/ready-for-review.mjs");
+const scriptPath = path.resolve("scripts/github/ready-for-review.mts");
 const GH_RUNNER = Symbol("ready-for-review-gh-runner");
 const ghCallsByRoot = new Map();
 
@@ -536,7 +536,7 @@ test("marking ready with a board configured makes no board call and returns no b
 // #1585: ready-for-review backstop — 0 unresolved gate-authored threads
 // ---------------------------------------------------------------------------
 
-import { buildFindingMarker } from "../../scripts/github/_gate-finding-surface.mjs";
+import { buildFindingMarker } from "../../scripts/github/_gate-finding-surface.mts";
 
 function reviewThreadsResponse(nodes) {
   return `${JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes } } } } })}\n`;

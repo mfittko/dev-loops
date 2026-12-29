@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs } from "../_cli-primitives.mts";
-import { escapeHtml } from "../loop/inspect-run-viewer/shared.mjs";
+import { escapeHtml } from "../loop/inspect-run-viewer/shared.mts";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:

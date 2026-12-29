@@ -4,9 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { buildSourceTemplate } from "../../scripts/github/_role-template.mjs";
-import { buildAdjacentBundle } from "../../scripts/github/build-adjacent-bundle.mjs";
-import { renderBriefingEvidence, renderBriefingPrefix, renderScopedBriefingVariant } from "../../scripts/github/write-gate-context.mjs";
+import { buildSourceTemplate } from "../../scripts/github/_role-template.mts";
+import { buildAdjacentBundle } from "../../scripts/github/build-adjacent-bundle.mts";
+import { renderBriefingEvidence, renderBriefingPrefix, renderScopedBriefingVariant } from "../../scripts/github/write-gate-context.mts";
 import { GATE_ANGLE_SCOPES } from "@dev-loops/core/config";
 
 const SHARED = [

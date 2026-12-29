@@ -5,10 +5,10 @@ import { readFile, realpath, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
-import { validateResolutionMessage } from "../../scripts/github/_review-thread-mutations.mjs";
-import { pullWorkOrder } from "../../scripts/github/_work-order-protocol.mjs";
-import { emitThreadJudgeWorkOrder, main as emitMain } from "../../scripts/loop/emit-judge-work-order.mjs";
-import { applyThreadJudge, main as applyMain } from "../../scripts/loop/apply-thread-judge.mjs";
+import { validateResolutionMessage } from "../../scripts/github/_review-thread-mutations.mts";
+import { pullWorkOrder } from "../../scripts/github/_work-order-protocol.mts";
+import { emitThreadJudgeWorkOrder, main as emitMain } from "../../scripts/loop/emit-judge-work-order.mts";
+import { applyThreadJudge, main as applyMain } from "../../scripts/loop/apply-thread-judge.mts";
 import { withTempDir } from "../_helpers.mjs";
 import { seedJudgeSources, writeVerdictAfterPull } from "./_judge-delivery-fixture.mjs";
 
@@ -124,7 +124,7 @@ test("the pull serves a thread-mode work order and refuses one without its reads
     const plan = await emitThreadJudgeWorkOrder(await seed(root));
     const context = await pull(root, plan);
     assert.equal(context.workOrderText, await readFile(plan.promptPath, "utf8"));
-    const { WORK_ORDER_ROLES } = await import("../../scripts/github/_work-order-protocol.mjs");
+    const { WORK_ORDER_ROLES } = await import("../../scripts/github/_work-order-protocol.mts");
     const { validate } = WORK_ORDER_ROLES.get("judge");
     assert.equal(validate(plan.workOrder), null);
     for (const kind of ["threads", "spec", "spec-identity"]) {

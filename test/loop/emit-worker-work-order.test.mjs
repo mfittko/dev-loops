@@ -5,17 +5,17 @@ import path from "node:path";
 import { mock, test } from "bun:test";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { addLocalOrigin, initGitFixture, runGitFixture, runNode, withTempDir, writeGhStub } from "../_helpers.mjs";
-import { materializationHash, pullReceiptPath, pullWorkOrder, templateReceiptPath, WORK_ORDER_ROLES } from "../../scripts/github/_work-order-protocol.mjs";
+import { materializationHash, pullReceiptPath, pullWorkOrder, templateReceiptPath, WORK_ORDER_ROLES } from "../../scripts/github/_work-order-protocol.mts";
 import { captureDiffFromBase } from "../../scripts/lib/git-delta.mts";
-import { readSizeOutcome, resolveHeadAngles } from "../../scripts/github/write-gate-context.mjs";
-import { buildImplementationBrief } from "../../scripts/loop/implementation-brief.mjs";
-import { resolveImplementationAngles } from "../../scripts/loop/_self-check-items.mjs";
-import { lintSpec } from "../../scripts/loop/spec-lint.mjs";
-import "../../scripts/loop/emit-worker-work-order.mjs";
+import { readSizeOutcome, resolveHeadAngles } from "../../scripts/github/write-gate-context.mts";
+import { buildImplementationBrief } from "../../scripts/loop/implementation-brief.mts";
+import { resolveImplementationAngles } from "../../scripts/loop/_self-check-items.mts";
+import { lintSpec } from "../../scripts/loop/spec-lint.mts";
+import "../../scripts/loop/emit-worker-work-order.mts";
 
-const emitter = path.resolve("scripts/loop/emit-worker-work-order.mjs");
-const puller = path.resolve("scripts/github/pull-work-order.mjs");
-const verifier = path.resolve("scripts/loop/verify-worker-handback.mjs");
+const emitter = path.resolve("scripts/loop/emit-worker-work-order.mts");
+const puller = path.resolve("scripts/github/pull-work-order.mts");
+const verifier = path.resolve("scripts/loop/verify-worker-handback.mts");
 const spec = "\n## Objective\n\nPreserve the complete scope.\n\n## In scope\n\nWorker dispatch.\n\n## Acceptance criteria\n\n- [ ] Return the scope.\n\n## Definition of done\n\n- [ ] Targeted checks pass.\n\n## Non-goals\n\n- Scope edits.\n\n";
 
 test("refiner help excludes implementation-only --paths and the parser rejects it", async () => {
@@ -301,7 +301,7 @@ test("first issue-less worker pins the draft body from its pulled coordinator co
   await withTempDir(async (cwd) => {
     initGitFixture(cwd);
     const body = spec.trim();
-    const start = await runNode(path.resolve("scripts/loop/emit-coordinator-work-order.mjs"),
+    const start = await runNode(path.resolve("scripts/loop/emit-coordinator-work-order.mts"),
       ["--entry", "fresh", "--repo", "o/r", "--harness", "codex", "--lightweight", "--lightweight-text", body], { cwd });
     assert.equal(start.code, 0, start.stderr);
     const { executionIdentity } = JSON.parse(start.stdout);
@@ -400,7 +400,7 @@ test("the context pull uses the stored projection even if the brief builder thro
     assert.equal(emitted.code, 0, emitted.stderr || emitted.stdout);
     const { executionIdentity } = JSON.parse(emitted.stdout);
     const original = buildImplementationBrief;
-    mock.module("../../scripts/loop/implementation-brief.mjs", () => ({
+    mock.module("../../scripts/loop/implementation-brief.mts", () => ({
       buildImplementationBrief() { throw new Error("the pull must never rebuild the brief"); },
     }));
     try {
@@ -408,7 +408,7 @@ test("the context pull uses the stored projection even if the brief builder thro
       const { workOrderText } = await pullWorkOrder({ execution: executionIdentity, cwd, tmpRoots: [tmp], receiptTmpRoot: tmp });
       assert.match(workOrderText, /"brief": \{/);
     } finally {
-      mock.module("../../scripts/loop/implementation-brief.mjs", () => ({ buildImplementationBrief: original }));
+      mock.module("../../scripts/loop/implementation-brief.mts", () => ({ buildImplementationBrief: original }));
     }
   });
 });

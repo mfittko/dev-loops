@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { detectScope, detectVersionOnlyManifests } from "../../scripts/loop/detect-change-scope.mjs";
+import { detectScope, detectVersionOnlyManifests } from "../../scripts/loop/detect-change-scope.mts";
 
 // GATE-EXEC-PROPORTIONALITY: detectScope feeds the gate coordinator's light-mode size
 // cap (resolve-gate-dispatch.mjs) and MUST diff the `cwd` repo regardless of

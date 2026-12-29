@@ -4,13 +4,13 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { closeGateFindings } from "../../scripts/github/close-gate-findings.mjs";
-import { readyForReview } from "../../scripts/github/ready-for-review.mjs";
-import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
-import { buildGateEmitPlanPath, buildPreApprovalVerificationPath } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { readSealed, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
+import { closeGateFindings } from "../../scripts/github/close-gate-findings.mts";
+import { readyForReview } from "../../scripts/github/ready-for-review.mts";
+import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
+import { buildGateEmitPlanPath, buildPreApprovalVerificationPath } from "../../scripts/github/_gate-artifact-paths.mts";
+import { readSealed, writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
 import { prBodySha256 } from "../../scripts/github/_gate-context-reader.mts";
-import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
+import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import { runIdFreeEnv, useGhBridge } from "../_helpers.mjs";
 
 // #2381 AC row 4: "A shared fixture drives close-gate-findings and

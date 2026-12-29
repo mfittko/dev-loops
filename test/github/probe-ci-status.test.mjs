@@ -6,9 +6,9 @@ import { test } from "bun:test";
 import { runNode as runNodeHelper, useGhBridge } from "../_helpers.mjs";
 import { runGhStub } from "../_github-fake-preload.mjs";
 
-import { parseCiWatchCliArgs, runCli, watchCiStatus, watchCommitCiStatus } from "../../scripts/github/probe-ci-status.mjs";
+import { parseCiWatchCliArgs, runCli, watchCiStatus, watchCommitCiStatus } from "../../scripts/github/probe-ci-status.mts";
 
-const scriptPath = path.resolve("scripts/github/probe-ci-status.mjs");
+const scriptPath = path.resolve("scripts/github/probe-ci-status.mts");
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
 const RUN_CHILD = Symbol("probe-ci-status-run-child");
 

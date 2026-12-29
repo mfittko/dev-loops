@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mjs";
+import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mts";
 import {
   buildAdjacentBundle,
   classifyStripReason,
@@ -13,7 +13,7 @@ import {
   listRepoFiles,
   resolveRelativeImport,
   resolveSafeRepoPath,
-} from "../../scripts/github/build-adjacent-bundle.mjs";
+} from "../../scripts/github/build-adjacent-bundle.mts";
 
 async function writeFiles(root, files) {
   for (const [rel, content] of Object.entries(files)) {

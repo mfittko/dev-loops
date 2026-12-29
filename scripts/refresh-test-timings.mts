@@ -6,7 +6,7 @@ import os from "node:os";
 import { promisify } from "node:util";
 
 import { discoverRepositoryTests, resolveBunTestParallelism, runBunTest } from "./run-bun-test.mts";
-import { gitEnvNoDirOverrides } from "./loop/_repo-root-resolver.mjs";
+import { gitEnvNoDirOverrides } from "./loop/_repo-root-resolver.mts";
 
 // The Bun member this file uses; the strict check loads the Node types only.
 declare const Bun: { version: string };

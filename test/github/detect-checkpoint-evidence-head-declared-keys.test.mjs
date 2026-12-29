@@ -8,8 +8,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 import { loadDevLoopConfig, stripConfigKeyPaths } from "@dev-loops/core/config";
-import { bindHeadDeclaredKeys, buildFanoutEnforcement, parseHeadDeclaredKeys } from "../../scripts/github/detect-checkpoint-evidence.mjs";
-import { reportHeadDeclaredKeys } from "../../scripts/github/report-head-declared-keys.mjs";
+import { bindHeadDeclaredKeys, buildFanoutEnforcement, parseHeadDeclaredKeys } from "../../scripts/github/detect-checkpoint-evidence.mts";
+import { reportHeadDeclaredKeys } from "../../scripts/github/report-head-declared-keys.mts";
 
 const BASE = "version: 1\ngates:\n  requireFanoutEvidence: true\n";
 
@@ -151,7 +151,7 @@ test("report-head-declared-keys imports config.mts when the head holds only that
     await writeFile(path.join(dir, ".devloops"), "version: 1\n", "utf8");
     await writeFile(path.join(config, "config.mts"), "export async function loadDevLoopConfig(): Promise<{ errors: unknown[] }> { return { errors: [] }; }\n", "utf8");
     // Plain node, as the CI job runs it.
-    const script = path.join(REPO_ROOT, "scripts/github/report-head-declared-keys.mjs");
+    const script = path.join(REPO_ROOT, "scripts/github/report-head-declared-keys.mts");
     const report = () => JSON.parse(execFileSync("node", [script, "--head-root", dir], { encoding: "utf8" }));
     assert.deepEqual(report(), { declaredKeys: ["version"] });
     // With both files the .mjs one still answers.

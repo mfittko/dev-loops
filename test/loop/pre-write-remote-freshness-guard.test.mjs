@@ -6,9 +6,9 @@ import { spawn } from "node:child_process";
 import { test } from "bun:test";
 import { runGitFixture, runNode as runNodeHelper, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 
-import { checkBaseFreshness, parseRemoteFreshnessGuardCliArgs, runCli, staleBaseReason } from "../../scripts/loop/pre-write-remote-freshness-guard.mjs";
+import { checkBaseFreshness, parseRemoteFreshnessGuardCliArgs, runCli, staleBaseReason } from "../../scripts/loop/pre-write-remote-freshness-guard.mts";
 
-const scriptPath = path.resolve("scripts/loop/pre-write-remote-freshness-guard.mjs");
+const scriptPath = path.resolve("scripts/loop/pre-write-remote-freshness-guard.mts");
 
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
 

@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { main } from "../../scripts/loop/check-operator-focus.mjs";
+import { main } from "../../scripts/loop/check-operator-focus.mts";
 
 // Every refusal goes to stdout; stderr stays empty.
 async function run(argv) {

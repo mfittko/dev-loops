@@ -4,8 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 import { DEFAULT_TEST_PR_BODY, runIdFreeEnv, useGhBridge } from "../_helpers.mjs";
-import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
-import { parseUpsertCheckpointVerdictCliArgs, renderGateReviewCommentBody, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
+import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
+import { parseUpsertCheckpointVerdictCliArgs, renderGateReviewCommentBody, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 
 // Issue 3868: a same-head clean repost is the close-only step for open defer, reject, evidence-only and pr_body gate threads.
 const REPO = "owner/repo";

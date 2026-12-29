@@ -2,7 +2,7 @@ import { test } from "bun:test";
 import assert from "node:assert/strict";
 
 import { mergePr } from "../../scripts/github/merge-pr.mjs";
-import { editPr } from "../../scripts/github/edit-pr.mjs";
+import { editPr } from "../../scripts/github/edit-pr.mts";
 import {
   closePullRequest,
   convertPullRequestToDraft,

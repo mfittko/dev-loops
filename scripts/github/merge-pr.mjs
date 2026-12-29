@@ -2,7 +2,7 @@
 import { parseArgs } from "node:util";
 import { exec, execFile, execFileSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
-import { defaultComputePatchId } from "./_patch-id.mjs";
+import { defaultComputePatchId } from "./_patch-id.mts";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,10 +13,10 @@ import { ghJson as defaultGhJson } from "@dev-loops/core/github/gh";
 import { loadDevLoopConfig, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveEffectiveMergeAuthorizedFromLoad, resolveHumanMergeOnly, resolveWorkflowConfig } from "@dev-loops/core/config";
 import { countUnresolvedHumanChangesRequested } from "@dev-loops/core/loop/size-budget-merge-gate";
 import { readFile } from "node:fs/promises";
-import { resolveLedgerCheckouts, resolveMainWorktreeRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
-import { buildGateArtifactPath } from "./_gate-artifact-paths.mjs";
+import { resolveLedgerCheckouts, resolveMainWorktreeRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
+import { buildGateArtifactPath } from "./_gate-artifact-paths.mts";
 import { deriveLoopCiStatusFromRollup, resolveNamedContextState, LOOP_DERIVED_CI_CHECK_NAME } from "@dev-loops/core/loop/copilot-ci-status";
-import { cleanupWorktree } from "../loop/cleanup-worktree.mjs";
+import { cleanupWorktree } from "../loop/cleanup-worktree.mts";
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { syncMainCheckout, MAIN_CHECKOUT_FF_MERGE_TIMEOUT_MS, POST_MERGE_ACTIONS_TIMEOUT_MS } from "@dev-loops/core/loop/main-checkout-ff";
 import {
@@ -33,33 +33,33 @@ import {
 } from "@dev-loops/core/loop/merge-approval";
 import { consumeMergeOwnerGrant, filterAskApprovalComments } from "@dev-loops/core/github/ask-merge-approval";
 import { isClaudeHarness, NATIVE_PI_SESSION_MARKER, resolveNativeCodexContext } from "@dev-loops/core/loop/run-context";
-import { buildDecisionHandoff } from "./_signed-decision-handoff.mjs";
+import { buildDecisionHandoff } from "./_signed-decision-handoff.mts";
 import { summarizeCopilotReviews, resolveDraftGateRoundResetMs } from "@dev-loops/core/github/copilot-helpers";
-import { isCopilotReviewObservableViaGraphql } from "./request-copilot-review.mjs";
-import { getLastCopilotReview, getLastCopilotReviewHeadSha, fetchDeltaChangedFiles, resolveCarriedConvergence } from "../loop/_copilot-convergence-carry.mjs";
-import { resolveCurrentHeadBodyFeedback } from "./_copilot-body-disposition.mjs";
-import { detectPostConvergenceSignificantChange } from "../loop/_post-convergence-change.mjs";
-import { detectInternalOnly } from "../loop/detect-internal-only-pr.mjs";
-import { readRequestNotObservable } from "../loop/_unobservable-review-request-record.mjs";
+import { isCopilotReviewObservableViaGraphql } from "./request-copilot-review.mts";
+import { getLastCopilotReview, getLastCopilotReviewHeadSha, fetchDeltaChangedFiles, resolveCarriedConvergence } from "../loop/_copilot-convergence-carry.mts";
+import { resolveCurrentHeadBodyFeedback } from "./_copilot-body-disposition.mts";
+import { detectPostConvergenceSignificantChange } from "../loop/_post-convergence-change.mts";
+import { detectInternalOnly } from "../loop/detect-internal-only-pr.mts";
+import { readRequestNotObservable } from "../loop/_unobservable-review-request-record.mts";
 import { assertGithubWriteStubbedInTestMode } from "@dev-loops/core/github/test-mode-write-guard";
-import { flattenPaginatedSlurp } from "./post-gate-findings.mjs";
-import { readHeadDevloopsSource } from "./detect-checkpoint-evidence.mjs";
-import { detectStableRelease } from "./_merge-stable-release.mjs";
-import { resolvePendingRetrospectives as defaultResolvePendingRetrospectives } from "../loop/resolve-dev-loop-startup.mjs";
+import { flattenPaginatedSlurp } from "./post-gate-findings.mts";
+import { readHeadDevloopsSource } from "./detect-checkpoint-evidence.mts";
+import { detectStableRelease } from "./_merge-stable-release.mts";
+import { resolvePendingRetrospectives as defaultResolvePendingRetrospectives } from "../loop/resolve-dev-loop-startup.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
-import { evaluateAdrTripwire as defaultEvaluateAdrTripwire } from "../loop/check-adr-tripwire.mjs";
-import { defaultFetchOrigin } from "../loop/standing-authorization.mjs";
-import { hasSpikePrMarker, spikePrRefusal } from "./_spike-pr-marker.mjs";
-import { resolveOperatorPathRefusal } from "./_operator-path-commits.mjs";
+import { evaluateAdrTripwire as defaultEvaluateAdrTripwire } from "../loop/check-adr-tripwire.mts";
+import { defaultFetchOrigin } from "../loop/standing-authorization.mts";
+import { hasSpikePrMarker, spikePrRefusal } from "./_spike-pr-marker.mts";
+import { resolveOperatorPathRefusal } from "./_operator-path-commits.mts";
 import { scanDiffText } from "@dev-loops/core/security/secret-scan";
-import { fetchHeadDeclaredKeys as unboundedFetchHeadDeclaredKeys } from "./fetch-head-declared-keys.mjs";
+import { fetchHeadDeclaredKeys as unboundedFetchHeadDeclaredKeys } from "./fetch-head-declared-keys.mts";
 import { ghAsync } from "@dev-loops/core/github/gh-call-log";
 import { promisify } from "node:util";
-import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
-import { DEFERRED_SUMMARY_MARKER, LISTED_FINGERPRINT_RE, isDeferralCommentFromPr, resolveTrustedEvidencePredicate } from "./_gate-finding-surface.mjs";
+import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
+import { DEFERRED_SUMMARY_MARKER, LISTED_FINGERPRINT_RE, isDeferralCommentFromPr, resolveTrustedEvidencePredicate } from "./_gate-finding-surface.mts";
 import { commentIssue as coreCommentIssue, keepSameRepoClosingRefs } from "@dev-loops/core/github/issue-ops";
-import { closingRefs, prBodyReopensIssue } from "../loop/_slice-linkage.mjs";
-import { readOperatorFocusFile, rejectedFingerprints } from "../loop/_operator-focus.mjs";
+import { closingRefs, prBodyReopensIssue } from "../loop/_slice-linkage.mts";
+import { readOperatorFocusFile, rejectedFingerprints } from "../loop/_operator-focus.mts";
 import { LOGICAL_COLUMN, loadStateColumnMap, syncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
 
 const VALID_METHODS = new Set(["squash", "merge", "rebase"]);
@@ -377,7 +377,7 @@ export function parseMergePrCliArgs(argv) {
 // CLI and read its verdict. It is the single source of truth for draft_gate /
 // current-head pre_approval_gate verdicts, unresolved threads, the runner lock,
 // and fan-out provenance — reused wholesale (non-goal: do not re-derive the set).
-const DETECT_EVIDENCE_PATH = fileURLToPath(new URL("./detect-checkpoint-evidence.mjs", import.meta.url));
+const DETECT_EVIDENCE_PATH = fileURLToPath(new URL("./detect-checkpoint-evidence.mts", import.meta.url));
 export function buildDetectEvidenceArgv({ repo, pr, baseRefName, readOnly, patchId, headDeclaredKeys, headDeclaredKeysSha, operatorFocusFile }) {
   // ADR 0234: head-declared keys are untrusted data; the detector binds them to the head SHA and only widens what the trusted schema tolerates.
   const keys = Array.isArray(headDeclaredKeys) && headDeclaredKeys.length > 0 && headDeclaredKeysSha
@@ -647,7 +647,7 @@ function resolveBaseNotIntegratedRefusal({ baseRefName, headSha, repoRoot, isAnc
   }
 }
 
-const POST_MERGE_ACTIONS_PATH = fileURLToPath(new URL("../loop/run-post-merge-actions.mjs", import.meta.url));
+const POST_MERGE_ACTIONS_PATH = fileURLToPath(new URL("../loop/run-post-merge-actions.mts", import.meta.url));
 const SELF_PATH = fileURLToPath(import.meta.url);
 
 // Every post-merge git call targets the main checkout the origin check validated.

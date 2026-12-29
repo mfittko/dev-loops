@@ -7,9 +7,9 @@ import path from "node:path";
 import { test } from "bun:test";
 
 import { initGitFixture, runNode as runNodeHelper } from "../_helpers.mjs";
-import { buildRetrospectiveCheckpointPayload, resolveCheckpointRepoRoot } from "../../scripts/loop/checkpoint-contract.mjs";
+import { buildRetrospectiveCheckpointPayload, resolveCheckpointRepoRoot } from "../../scripts/loop/checkpoint-contract.mts";
 
-const scriptPath = path.resolve("scripts/loop/checkpoint-contract.mjs");
+const scriptPath = path.resolve("scripts/loop/checkpoint-contract.mts");
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
 
 // A well-formed, valid full-40-hex commit oid fixture — every test below that

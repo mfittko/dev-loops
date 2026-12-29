@@ -269,11 +269,13 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
       assert.deepEqual(loaded.commands, ["dev-loops"], tree);
       assert.deepEqual(loaded.events, ["agent_end", "session_shutdown", "session_start", "tool_call", "tool_result", "user_bash"], tree);
       // Of the run viewer, the extension loads the lifecycle manager and its leaves, never the server.
+      // A git install runs the source; the packed install holds the built names.
+      const ext = tree === gitTree ? "mts" : "mjs";
       assert.deepEqual(loaded.modules.filter((file) => file.includes("inspect-run") || file.startsWith("cli/")), [
-        "scripts/loop/inspect-run-viewer/constants.mjs",
-        "scripts/loop/inspect-run-viewer/listener.mjs",
-        "scripts/loop/inspect-run-viewer/managed-instance.mjs",
-      ], `${tree}: ${loaded.modules.join(" ")}`);
+        `scripts/loop/inspect-run-viewer/constants.${ext}`,
+        `scripts/loop/inspect-run-viewer/listener.${ext}`,
+        `scripts/loop/inspect-run-viewer/managed-instance.${ext}`,
+      ], `${tree}:${loaded.modules.join(" ")}`);
       assert.match(execFileSync("bash", ["-c", `${loaded.gate} --help`], { cwd: jitiDir, env, timeout: 60_000 }).toString(), /pre-pr-ready-gate/, tree);
     }
 
@@ -383,7 +385,7 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
     mkdirSync(pointerRepo);
     const pointerEnv = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_"))), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", PATH: barePath };
     execFileSync("git", ["init", "--quiet"], { cwd: pointerRepo, env: pointerEnv });
-    const emitted = JSON.parse(execFileSync("node", [path.join(installedPkg, "scripts/loop/emit-coordinator-work-order.mjs"), "--entry", "fresh", "--harness", "pi", "--repo", "o/r", "--issue", "5"], { cwd: pointerRepo, env: pointerEnv }).toString());
+    const emitted = JSON.parse(execFileSync("node", [path.join(installedPkg, `scripts/loop/emit-coordinator-work-order.mjs`), "--entry", "fresh", "--harness", "pi", "--repo", "o/r", "--issue", "5"], { cwd: pointerRepo, env: pointerEnv }).toString());
     const [, pointer] = /^Run `(dev-loops-run [^`]+)`/.exec(emitted.dispatchPrompt);
 
     // Load the installed extension, then run the pointer in a child shell that inherits only its PATH.

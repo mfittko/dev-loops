@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { main } from "../../scripts/github/emit-reviewer-blocked.mjs";
+import { main } from "../../scripts/github/emit-reviewer-blocked.mts";
 import { consolidateFanin } from "@dev-loops/core/loop/gate-fanin";
 
 const HEAD_SHA = "c".repeat(40);

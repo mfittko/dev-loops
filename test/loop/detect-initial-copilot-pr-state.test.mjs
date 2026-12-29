@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "bun:test";
 import { runNode as runNodeHelper, writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
 
-const scriptPath = path.resolve("scripts/loop/detect-initial-copilot-pr-state.mjs");
+const scriptPath = path.resolve("scripts/loop/detect-initial-copilot-pr-state.mts");
 
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
 

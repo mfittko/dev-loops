@@ -1,6 +1,6 @@
 import { expect } from "@playwright/test";
 
-import { createInspectRunViewerServer } from "../../../scripts/loop/inspect-run-viewer.mjs";
+import { createInspectRunViewerServer } from "../../../scripts/loop/inspect-run-viewer.mts";
 import { captureNamedUiState, startFixtureServer } from "./webkit-smoke-harness.mjs";
 import { makeInspectionSnapshot } from "../fixtures/inspect-run-viewer-fixture.mjs";
 

@@ -5,7 +5,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { workOrderDigest } from "@dev-loops/core/loop/work-order-digest";
-import { OperatorFocusRefusal, bindOperatorFocusItems, closedFingerprints, deferredFingerprints, normalizeOperatorFocus, operatorFocusDigestEntry, readOperatorFocusFile, rejectedFingerprints, renderOperatorFocusSection } from "../../scripts/loop/_operator-focus.mjs";
+import { OperatorFocusRefusal, bindOperatorFocusItems, closedFingerprints, deferredFingerprints, normalizeOperatorFocus, operatorFocusDigestEntry, readOperatorFocusFile, rejectedFingerprints, renderOperatorFocusSection } from "../../scripts/loop/_operator-focus.mts";
 
 test("3652: deferredFingerprints closes only an exact defer decision on fingerprint items", () => {
   const items = [

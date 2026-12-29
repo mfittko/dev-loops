@@ -4,10 +4,10 @@ import { test } from "bun:test";
 import path from "node:path";
 
 import { UNTRUSTED_CONVERSATION_COMMENT_REMEDY } from "@dev-loops/core/github/comment-trust";
-import { detectRecentHumanComments } from "../../scripts/loop/copilot-pr-handoff.mjs";
+import { detectRecentHumanComments } from "../../scripts/loop/copilot-pr-handoff.mts";
 import { runIdFreeEnv, runNode, withTempDir, writeGhStub } from "../_helpers.mjs";
 
-const scriptPath = path.resolve("scripts/loop/copilot-pr-handoff.mjs");
+const scriptPath = path.resolve("scripts/loop/copilot-pr-handoff.mts");
 const OPEN_PR = JSON.stringify({ isDraft: false, state: "OPEN", number: 17, reviews: [], statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }] });
 const EMPTY_THREADS = JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { nodes: [] } } } } });
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { OUT_OF_BAND_WRITE, readSealed, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
+import { OUT_OF_BAND_WRITE, readSealed, writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
 
 describe("gate artifact seal", () => {
   it("round-trips a sanctioned write", async () => {
@@ -62,7 +62,7 @@ describe("gate artifact seal concurrency and shared reader", () => {
     expect(texts).toContain(await readSealed(f));
   });
   it("resolveFindingsInput refuses valid-JSON and malformed-JSON tampering with the typed reason", async () => {
-    const { resolveFindingsInput } = await import("../../scripts/github/_findings-input.mjs");
+    const { resolveFindingsInput } = await import("../../scripts/github/_findings-input.mts");
     const f = await tmp();
     await writeSealed(f, "[]\n");
     const deps = { parseError: (m) => new Error(m), validate: (v) => v };

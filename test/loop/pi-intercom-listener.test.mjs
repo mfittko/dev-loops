@@ -8,9 +8,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, test } from "bun:test";
-import { SENDER_LINE, loadIntercom, runListener, startListener } from "../../scripts/loop/pi-intercom-listener.mjs";
+import { SENDER_LINE, loadIntercom, runListener, startListener } from "../../scripts/loop/pi-intercom-listener.mts";
 
-const SCRIPT = fileURLToPath(new URL("../../scripts/loop/pi-intercom-listener.mjs", import.meta.url));
+const SCRIPT = fileURLToPath(new URL("../../scripts/loop/pi-intercom-listener.mts", import.meta.url));
 const dirs = [];
 const temp = () => { const dir = mkdtempSync(join(tmpdir(), "intercom-")); dirs.push(dir); return dir; };
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });

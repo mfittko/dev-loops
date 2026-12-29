@@ -2,10 +2,10 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { BLOCKED_BY_OPERATOR_STEPS } from "@dev-loops/core/loop/gate-fanin";
-import { decideFixerRoundAuthority } from "../../scripts/loop/_fixer-round-authority.mjs";
-import { Refusal } from "../../scripts/loop/_fixer-admission.mjs";
-import { WorkOrderRefusal } from "../../scripts/github/_work-order-protocol.mjs";
-import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
+import { decideFixerRoundAuthority } from "../../scripts/loop/_fixer-round-authority.mts";
+import { Refusal } from "../../scripts/loop/_fixer-admission.mts";
+import { WorkOrderRefusal } from "../../scripts/github/_work-order-protocol.mts";
+import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
 
 const HEAD = "a".repeat(40);
 const ORIGIN = "d".repeat(40);

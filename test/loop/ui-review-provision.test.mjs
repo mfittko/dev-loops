@@ -6,8 +6,8 @@ import path from "node:path";
 
 import { provisionAndBoot } from "@dev-loops/core/loop/ui-review-provision";
 import { loadDevLoopConfig, resolveUiReviewRunRecipe, DEFAULT_DESTRUCTIVE_MIGRATION_PATTERN } from "@dev-loops/core/config";
-import { parseUiReviewProvisionCliArgs, ensureOwnNodeModules, inspectMigrations, assertNotPrimary, ensureWorktreeNoInstall, detectLockfile, detectDepDelta, installDeps, bootApp, tailLines, pinPrHead } from "../../scripts/loop/ui-review-provision.mjs";
-import { INSTALL_ENV_HINT, installEnv } from "../../scripts/loop/_worktree-deps.mjs";
+import { parseUiReviewProvisionCliArgs, ensureOwnNodeModules, inspectMigrations, assertNotPrimary, ensureWorktreeNoInstall, detectLockfile, detectDepDelta, installDeps, bootApp, tailLines, pinPrHead } from "../../scripts/loop/ui-review-provision.mts";
+import { INSTALL_ENV_HINT, installEnv } from "../../scripts/loop/_worktree-deps.mts";
 import { parseMainWorktreePath } from "@dev-loops/core/loop/worktree-guard";
 import { initGitFixture, runGitFixture } from "../_helpers.mjs";
 

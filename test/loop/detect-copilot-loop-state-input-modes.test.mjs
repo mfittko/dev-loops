@@ -6,7 +6,7 @@ import { test } from "bun:test";
 
 import {
   autoDetectSnapshot,
-} from "../../scripts/loop/detect-copilot-loop-state.mjs";
+} from "../../scripts/loop/detect-copilot-loop-state.mts";
 import {
   GH_RUNNER,
   runNode,

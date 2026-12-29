@@ -21,5 +21,5 @@ test("the documented emit-judge-work-order invocations carry --round", async () 
     const text = await readFile(`${repoRoot}${file}`, "utf8");
     assert.match(text, /--round <n>/, file);
   }
-  assert.match(await readFile(`${repoRoot}scripts/loop/emit-judge-work-order.mjs`, "utf8"), /\[--round <n>\] \[--tmp-root/);
+  assert.match(await readFile(`${repoRoot}scripts/loop/emit-judge-work-order.mts`, "utf8"), /\[--round <n>\] \[--tmp-root/);
 });

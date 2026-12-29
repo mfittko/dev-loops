@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
-import { TEMPLATE_WORKER_RULES } from "../../scripts/github/_work-order-protocol.mjs";
+import { TEMPLATE_WORKER_RULES } from "../../scripts/github/_work-order-protocol.mts";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const read = (rel) => readFile(`${repoRoot}${rel}`, "utf8");

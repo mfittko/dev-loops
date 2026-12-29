@@ -8,7 +8,7 @@ import { evaluateConductorRouting } from "@dev-loops/core/loop/conductor-routing
 import { interpretReviewerLoopState } from "@dev-loops/core/loop/reviewer-loop-state";
 import { runNode as runNodeHelper, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 
-const scriptPath = path.resolve("scripts/loop/detect-reviewer-loop-state.mjs");
+const scriptPath = path.resolve("scripts/loop/detect-reviewer-loop-state.mts");
 
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
 

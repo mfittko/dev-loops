@@ -6,9 +6,9 @@ import { spawn } from "node:child_process";
 import { test } from "bun:test";
 import { runNode as runNodeHelper } from "../_helpers.mjs";
 
-import { parseBranchGuardCliArgs, runCli } from "../../scripts/loop/pre-commit-branch-guard.mjs";
+import { parseBranchGuardCliArgs, runCli } from "../../scripts/loop/pre-commit-branch-guard.mts";
 
-const scriptPath = path.resolve("scripts/loop/pre-commit-branch-guard.mjs");
+const scriptPath = path.resolve("scripts/loop/pre-commit-branch-guard.mts");
 
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
 

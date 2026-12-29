@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { initGitFixture, runGitFixture } from "../_helpers.mjs";
+import { resolveScriptPath } from "../../scripts/lib/command-routes.mts";
 import { afterAll, beforeAll, describe, test } from "bun:test";
 
 // Scripts that keep a listed default on a config load error because the default
@@ -19,7 +20,7 @@ beforeAll(() => {
 afterAll(() => rmSync(fixture, { recursive: true, force: true }));
 
 const run = (script, args = []) =>
-  spawnSync("node", [path.resolve(script), ...args], { cwd: fixture, encoding: "utf8" });
+  spawnSync("node", [resolveScriptPath(script), ...args], { cwd: fixture, encoding: "utf8" });
 
 describe("a config load error keeps the listed default", () => {
   test("resolve-human-merge-only prints true", () => {

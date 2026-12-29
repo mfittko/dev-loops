@@ -7,8 +7,8 @@ import { runCli } from "../../scripts/projects/reconcile-queue.mts";
 import { main, gatherLiveFacts } from "../../scripts/lib/reconcile-queue.mts";
 import { boardRunChild, itemNodeResponse } from "./_fixtures.mjs";
 import { useGhBridge } from "../_helpers.mjs";
-import { claimRunnerOwnership, defaultRunnerCoordinationFilePathForTarget, loadRunnerCoordinationState, recordExitSignalForRunner, releaseRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mjs";
-import { describeRunnerLiveness, resolveStaleRunnerMaxAgeMs } from "../../scripts/loop/_stale-runner-detection.mjs";
+import { claimRunnerOwnership, defaultRunnerCoordinationFilePathForTarget, loadRunnerCoordinationState, recordExitSignalForRunner, releaseRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mts";
+import { describeRunnerLiveness, resolveStaleRunnerMaxAgeMs } from "../../scripts/loop/_stale-runner-detection.mts";
 
 // Facts consumed by planReconcile. An open linked PR with no live claim.
 const READY_LINKED_PR = { itemKind: "issue", issueState: "OPEN", prState: "OPEN", liveClaim: false };

@@ -9,9 +9,9 @@ import { runNode as runNodeHelper, writeGhStub as writeGhStubHelper, writeJson a
 import {
   parseGitHubIssueUrl,
   parseResolveTrackerLocalSpecCliArgs,
-} from "../../scripts/github/resolve-tracker-local-spec.mjs";
+} from "../../scripts/github/resolve-tracker-local-spec.mts";
 
-const scriptPath = path.resolve("scripts/github/resolve-tracker-local-spec.mjs");
+const scriptPath = path.resolve("scripts/github/resolve-tracker-local-spec.mts");
 
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
 

@@ -10,14 +10,14 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, test } from "bun:test";
 import { summarizeGateReviewCommentMarkers } from "@dev-loops/core/github/copilot-helpers";
-import { buildGateContextPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath, repoSlugFor } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { emitFixerWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mjs";
+import { buildGateContextPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath, repoSlugFor } from "../../scripts/github/_gate-artifact-paths.mts";
+import { emitFixerWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mts";
 import { addLocalOrigin, runGitFixture, runIdFreeEnv } from "../_helpers.mjs";
 import { githubPreloadEnv } from "../_github-fake-preload.mjs";
 
 const CHILD = path.resolve("test/loop/_interrupt-child.mjs");
-const COORDINATION = path.resolve("scripts/loop/detect-pr-gate-coordination-state.mjs");
-const CONSOLIDATE = path.resolve("scripts/loop/consolidate-fanin.mjs");
+const COORDINATION = path.resolve("scripts/loop/detect-pr-gate-coordination-state.mts");
+const CONSOLIDATE = path.resolve("scripts/loop/consolidate-fanin.mts");
 const GATE_HEAD = "abcdef0123456789abcdef0123456789abcdef01"; // the head _interrupt-child.mjs writes its gate artifacts under
 const GATE_KEY = { repo: "owner/repo", pr: 266, gate: "draft_gate", headSha: GATE_HEAD };
 const EMITTER_STEPS = { round: ["context", "sentinel", "artifact-tmp", "artifact", "fanin"], fixer: ["lock", "plan-tmp", "plan", "release"] };

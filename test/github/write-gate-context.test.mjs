@@ -11,15 +11,15 @@ import { findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement"
 
 import { GATE_ANGLE_SCOPES, loadDevLoopConfig, loadDevLoopConfigStrict, resolveGateAngles, resolveGateAnglesDynamic, resolveReviewerRole } from "@dev-loops/core/config";
 import { composeReviewerPromptText, DIFF_PART_MAX_BYTES, DIFF_PART_MAX_LINES } from "@dev-loops/core/loop/review-dispatch-plan";
-import { isWithinDirectory } from "../../scripts/github/verify-fresh-review-context.mjs";
+import { isWithinDirectory } from "../../scripts/github/verify-fresh-review-context.mts";
 import { buildGrantQuestion, ASK_APPROVAL_KEY_RECOVERY } from "@dev-loops/core/github/ask-merge-approval";
 import { initGitFixture, makeGhMock, makeRoundGrantEnv, runGitFixture, trustGhEntries, useGhBridge } from "../_helpers.mjs";
-import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
-import { buildPreApprovalVerificationPath } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { checkBaseFreshness } from "../../scripts/loop/pre-write-remote-freshness-guard.mjs";
+import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mts";
+import { buildPreApprovalVerificationPath } from "../../scripts/github/_gate-artifact-paths.mts";
+import { checkBaseFreshness } from "../../scripts/loop/pre-write-remote-freshness-guard.mts";
 
 import { assertWorktreeAtHead, captureDiffFromBase, reviewedWorktreeRoot } from "../../scripts/lib/git-delta.mts";
-import { buildGateBriefingEvidencePath, buildGateBriefingPrefixPath, buildGateBriefingScopePath, buildGateBriefingVolatilePath, buildGateContextPath, buildGateDiffPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateRequestPlanPath, buildGateReviewsDir, buildValidationResultsPath, mapGateToConfigKey } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { buildGateBriefingEvidencePath, buildGateBriefingPrefixPath, buildGateBriefingScopePath, buildGateBriefingVolatilePath, buildGateContextPath, buildGateDiffPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateRequestPlanPath, buildGateReviewsDir, buildValidationResultsPath, mapGateToConfigKey } from "../../scripts/github/_gate-artifact-paths.mts";
 import { PR_BODY_ABSENT_SENTINEL, dropBodyReadingCarriedAngles, prBodySha256, readCompletedAnglesForHead, readGateContext, readsPrBody, renderPrBodyRead, renderRequiredReadLine } from "../../scripts/github/_gate-context-reader.mts";
 import {
   BRIEFING_PREFIX_INLINE_DIFF_CAP_BYTES,
@@ -50,17 +50,17 @@ import {
   resolveReviewFollowUp,
   resolveReviewGateAngles,
   writeGateContext,
-} from "../../scripts/github/write-gate-context.mjs";
+} from "../../scripts/github/write-gate-context.mts";
 import { actFingerprintSet, capRoundActList, countCapRounds, countCompletedRounds, effectiveRounds, isInRoundRewrite, listPriorActItems, readClosedPriorRoundLogs } from "../../scripts/github/_gate-rounds.mts";
-import { buildSourceTemplate } from "../../scripts/github/_role-template.mjs";
+import { buildSourceTemplate } from "../../scripts/github/_role-template.mts";
 import { parseChangedFiles } from "../../scripts/lib/git-delta.mts";
-import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mjs";
-import { resolveBodyOnlyRetire, writePrGateCoordinationSnapshot } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
-import { retireGateRound } from "../../scripts/github/retire-gate-round.mjs";
-import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
+import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mts";
+import { resolveBodyOnlyRetire, writePrGateCoordinationSnapshot } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
+import { retireGateRound } from "../../scripts/github/retire-gate-round.mts";
+import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
 import { workOrderDigest } from "../../packages/core/src/loop/work-order-digest.mjs";
-import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
-import { dispatchUnitScope, expandDispatchUnits, packedUnitName } from "../../scripts/github/_dispatch-units.mjs";
+import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
+import { dispatchUnitScope, expandDispatchUnits, packedUnitName } from "../../scripts/github/_dispatch-units.mts";
 import { specDigestFromBody } from "@dev-loops/core/loop/spec-authority";
 import { RECORDED_BODY, specBody } from "../fixtures/stale-spec-digest-bodies.mjs";
 
@@ -75,8 +75,8 @@ const SKIP_UNDER_ROOT = typeof process.getuid === "function" && process.getuid()
 // ("must-fix"/"worth-fixing-now"/"nice-to-have") as generic example diff text
 // or backward-compat INPUT — not
 // stale fixture drift; do not mass-rewrite them to the canonical spelling.
-const contextGuardPath = path.resolve("scripts/github/verify-fresh-review-context.mjs");
-const briefingCheckerPath = path.resolve("scripts/github/verify-briefing-prefixes.mjs");
+const contextGuardPath = path.resolve("scripts/github/verify-fresh-review-context.mts");
+const briefingCheckerPath = path.resolve("scripts/github/verify-briefing-prefixes.mts");
 
 function git(cwd, args) {
   return execFileSync("git", args, { cwd, encoding: "utf8" });
@@ -4911,7 +4911,7 @@ test("writeGateContext REFUSES on a broken live-sentinel scan (fail-closed: cann
         assert.match(err.message, /cannot rule out an in-flight fan-out/);
         assert.match(err.message, /existing \(recorded\) prefix hash is [0-9a-f]{64}; the attempted rebuild would write hash [0-9a-f]{64}/);
         assert.match(err.message, /make tmp\/ listable again/);
-        assert.match(err.message, /retire-gate-round\.mjs --gate draft_gate/);
+        assert.match(err.message, /retire-gate-round\.mts --gate draft_gate/);
         return true;
       },
     );
@@ -4968,7 +4968,7 @@ test("writeGateContext keeps the unreadable-existing-prefix (readError) case ADV
     await chmod(path.resolve(repoRoot, prefixPath), 0o222);
     const result = await writeGateContext(parseWriteGateContextCliArgs([...baseArgs, "--issue-body", "Corrected body."]), { repoRoot });
     assert.match(result.warning, /Could not read the existing briefing prefix/, "the unreadable-prefix case surfaces an advisory warning");
-    assert.match(result.warning, /retire-gate-round\.mjs --gate draft_gate/);
+    assert.match(result.warning, /retire-gate-round\.mts --gate draft_gate/);
     assert.equal(result.ok, true, "the rebuild proceeds (advisory, not a refusal) — bytes cannot be proven to differ");
     // Restore and confirm the new bytes landed (the advisory did not block the write).
     await chmod(path.resolve(repoRoot, prefixPath), 0o644);
@@ -7780,7 +7780,7 @@ test("issue 2885: write-gate-context records baseFreshness on a current base and
 });
 
 test("seamFirstRoundFor: pre_approval is a seam-first round only when no draft_gate round ran threat-model at the head", async () => {
-  const { seamFirstRoundFor } = await import("../../scripts/github/write-gate-context.mjs");
+  const { seamFirstRoundFor } = await import("../../scripts/github/write-gate-context.mts");
   const root = await mkdtemp(path.join(os.tmpdir(), "seam-first-"));
   try {
     const id = { repo: "o/r", pr: 7, headSha: "a".repeat(40), tmpRoot: "tmp" };
@@ -9119,7 +9119,7 @@ test("issue 4716: three PR-body fixes at one head", async () => {
     const emit = () => {
       const ciFile = path.join(repoRoot, "ci.json");
       writeFileSync(ciFile, JSON.stringify({ ok: true, status: "success", settled: true, ciStatus: "success", headSha: BODY_RERUN_SHA }));
-      const child = spawnSync("node", [path.resolve("scripts/github/emit-fanout-dispatch.mjs"), "--repo", "owner/repo", "--pr", "90", "--gate", gate, "--head-sha", BODY_RERUN_SHA, "--pending", "--ci-file", ciFile], { cwd: repoRoot, encoding: "utf8" });
+      const child = spawnSync("node", [path.resolve("scripts/github/emit-fanout-dispatch.mts"), "--repo", "owner/repo", "--pr", "90", "--gate", gate, "--head-sha", BODY_RERUN_SHA, "--pending", "--ci-file", ciFile], { cwd: repoRoot, encoding: "utf8" });
       assert.equal(child.status, 0, child.stderr);
       assert.equal(JSON.parse(child.stdout).units.length, 3);
     };
@@ -9369,7 +9369,8 @@ test("issue 4716: the refusals name a working exit",{ skip: SKIP_UNDER_ROOT }, a
     const refusal = await rebuild("Edited").catch((err) => err);
     assert.match(refusal.recovery, /^wait for the running reviewers/);
     const command = refusal.recovery.match(/operator: run `dev-loops-run (scripts\/github\/retire-gate-round\.mjs[^`]*)`/)[1];
-    execFileSync("sh", ["-c", `node ${path.resolve(".")}/${command}`], { cwd: repoRoot, stdio: "pipe" });
+    // The launcher resolves the command name to the `.mts` source; this direct run does the same.
+    execFileSync("sh", ["-c", `node ${path.resolve(".")}/${command.replace("retire-gate-round.mjs", "retire-gate-round.mts")}`], { cwd: repoRoot, stdio: "pipe" });
     assertAllPending(await rebuild("Edited"));
   });
   await withSpecRoot(gate, async ({ repoRoot, rebuild, first }) => {

@@ -19,7 +19,7 @@ import { runChild as _runChild, parseCommandArgs } from "../_cli-primitives.mts"
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, formatCodedError, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { main as listQueueItems } from "@dev-loops/core/projects/list-queue-items";
-import { fetchIssueBody, repoLinkedDocResolver } from "../loop/detect-issue-refinement-artifact.mjs";
+import { fetchIssueBody, repoLinkedDocResolver } from "../loop/detect-issue-refinement-artifact.mts";
 import { applyDevloopsBoard } from "./_resolve-project.mts";
 import { nonSuccessBoardColumn } from "@dev-loops/core/loop/queue-board-sync";
 import { classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";

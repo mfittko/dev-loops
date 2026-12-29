@@ -19,7 +19,7 @@ import path from "node:path";
 
 import { transformAgent, transformSkill, transformCommand, stripPiOnlyBlocks, rewriteCliInvocation, splitFrontmatter, isSkillExcludedFromClaude } from "@dev-loops/core/claude/asset-generation";
 import { isDirectCliRun } from "../lib/direct-run.mts";
-import { toolchainRootMismatch } from "../loop/_repo-root-resolver.mjs";
+import { toolchainRootMismatch } from "../loop/_repo-root-resolver.mts";
 
 /**
  * Collect the generated assets as { target, content } pairs (target is repo-relative).

@@ -16,9 +16,9 @@ const PURE = {
     "@dev-loops/core/github/operator-owned-lines",
     "@dev-loops/core/loop/gate-fanin",
     "../lib/head-sha.mts",
-    "./_gate-finding-text.mjs",
+    "./_gate-finding-text.mts",
   ],
-  "scripts/github/_gate-finding-text.mjs": [
+  "scripts/github/_gate-finding-text.mts": [
     "node:crypto",
     "@dev-loops/core/github/comment-id-guard",
     "@dev-loops/core/github/operator-owned-lines",

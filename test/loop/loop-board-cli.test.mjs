@@ -4,12 +4,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
-import { resolveRepoCoordinationRoot } from "../../scripts/loop/_pr-runner-coordination.mjs";
-import { writePrGateCoordinationSnapshot } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
-import { runCli } from "../../scripts/loop/loop-board.mjs";
+import { resolveRepoCoordinationRoot } from "../../scripts/loop/_pr-runner-coordination.mts";
+import { writePrGateCoordinationSnapshot } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
+import { runCli } from "../../scripts/loop/loop-board.mts";
 import { runNode, withTempDir, writeGhStub } from "../_helpers.mjs";
 
-const scriptPath = fileURLToPath(new URL("../../scripts/loop/loop-board.mjs", import.meta.url));
+const scriptPath = fileURLToPath(new URL("../../scripts/loop/loop-board.mts", import.meta.url));
 const sink = () => {
   const chunks = [];
   return { write: (chunk) => { chunks.push(String(chunk)); return true; }, text: () => chunks.join("") };

@@ -4,8 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 import { initSizeBudgetFixtureRepo, runGitFixture } from "../_helpers.mjs";
-import { evaluateEarlySurface } from "../../scripts/loop/early-surface-checks.mjs";
-import { buildGateCoordinationEvaluatorInput } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
+import { evaluateEarlySurface } from "../../scripts/loop/early-surface-checks.mts";
+import { buildGateCoordinationEvaluatorInput } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
 import { evaluatePrGateCoordination } from "@dev-loops/core/loop/pr-gate-coordination";
 
 const git = (cwd, ...args) => runGitFixture(cwd, args);

@@ -3,10 +3,10 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { spawnSyncTrusted as spawnSync } from "../_helpers.mjs";
-import { claimRunnerOwnership, handoffRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mjs";
-import { ROUTINE_BOUNDARY_CAP, ROUTINE_NEXT_ACTIONS, validateCoordinatorHandback } from "../../scripts/loop/_coordinator-handback.mjs";
-import { runCli as handbackCli } from "../../scripts/loop/validate-coordinator-handback.mjs";
-import { renderCoordinatorWorkOrder, runCli as emitCli } from "../../scripts/loop/emit-coordinator-work-order.mjs";
+import { claimRunnerOwnership, handoffRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mts";
+import { ROUTINE_BOUNDARY_CAP, ROUTINE_NEXT_ACTIONS, validateCoordinatorHandback } from "../../scripts/loop/_coordinator-handback.mts";
+import { runCli as handbackCli } from "../../scripts/loop/validate-coordinator-handback.mts";
+import { renderCoordinatorWorkOrder, runCli as emitCli } from "../../scripts/loop/emit-coordinator-work-order.mts";
 import { assert, readRepo, test } from "../imported-assets-helpers.mjs";
 
 const sink = () => ({ text: "", write(chunk) { this.text += String(chunk); return true; } });
@@ -239,7 +239,7 @@ test("issue 3414 ac:3 judge-pass --out and the ci_red recovery name the same act
 });
 
 test("issue 3414 the emitter refusal JSON for a bad CI source carries a recovery key", () => {
-  const result = spawnSync("node", [path.resolve("scripts/loop/emit-fixer-work-order.mjs"), "--harness", "claude", "--repo", "o/r", "--pr", "7", "--head-sha", HEAD, "--phase", "full", "--ci-file", "ci.json", "--threads-file", "threads.json"], { encoding: "utf8" });
+  const result = spawnSync("node", [path.resolve("scripts/loop/emit-fixer-work-order.mts"), "--harness", "claude", "--repo", "o/r", "--pr", "7", "--head-sha", HEAD, "--phase", "full", "--ci-file", "ci.json", "--threads-file", "threads.json"], { encoding: "utf8" });
   const out = JSON.parse(result.stdout);
   assert.equal(out.refusal, "ambiguous_source");
   assert.match(out.recovery, /--ci-file <wait-pr-checks JSON> --act-list-file/);
