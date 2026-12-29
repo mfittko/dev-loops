@@ -7593,7 +7593,7 @@ test("upsert-checkpoint-verdict --findings-ledger posts ONE review: inline locat
     // The body-filed finding still stamps its own invisible marker (#1942) —
     // load-bearing for cross-round suppression/deferral, never rendered as
     // visible text.
-    assert.match(postedPayload.body, /^<!-- dev-loops:finding [0-9a-f]{16} severity=medium angle=coverage round=1 -->$/m);
+    assert.match(postedPayload.body, /^<!-- dev-loops:finding [0-9a-f]{16} severity=medium angle=coverage round=1 --><!-- dev-loops:judge act -->$/m);
     // The gate-scoped round marker rides on the same body.
     assert.match(postedPayload.body, /^<!-- dev-loops:gate-findings-review draft_gate [0-9a-f]{40} round=1 -->$/m);
   }, { prefix: "dev-loops-upsert-single-surface-" });
@@ -7822,8 +7822,8 @@ test("upsert-checkpoint-verdict --findings-ledger: the body shows act and blocki
       assert.ok(details.split("\n").includes(header), header);
     }
     // The act finding never carries a deferral stamp; a deferred one keeps it.
-    assert.match(body, /^<!-- dev-loops:finding [0-9a-f]{16} severity=low angle=naming round=1 -->$/m);
-    assert.match(body, /^<!-- dev-loops:finding [0-9a-f]{16} severity=medium angle=coverage round=1 disposition=deferred -->$/m);
+    assert.match(body, /^<!-- dev-loops:finding [0-9a-f]{16} severity=low angle=naming round=1 --><!-- dev-loops:judge act -->$/m);
+    assert.match(body, /^<!-- dev-loops:finding [0-9a-f]{16} severity=medium angle=coverage round=1 disposition=deferred --><!-- dev-loops:judge defer -->$/m);
     assert.match(body, /\*\*Next action:\*\* stay draft and fix/);
   }, { prefix: "dev-loops-upsert-disposition-split-" });
 });
@@ -14217,7 +14217,7 @@ test("human mode: the visible part lists every finding without an inline comment
     for (const line of visible.split("\n").filter((l) => l.startsWith("- "))) assert.match(line, /^- (?:🔴|🟠|🟡|⚪|🔵) \*\*(?:High \(blocking\)|Medium|Low|Nit|Question):\*\* \S/);
     assert.doesNotMatch(visible, /name is odd|<details>/);
     const block = body.slice(body.indexOf(HUMAN_BLOCK_OPEN));
-    assert.match(block, /\*\*Rejected \(1\)\*\*\n<!-- dev-loops:finding [0-9a-f]{16} severity=medium angle=scope round=1 -->\n- `src\/db\.mjs:2` \*\*medium\*\* \(`scope`\): The name is odd\./);
+    assert.match(block, /\*\*Rejected \(1\)\*\*\n<!-- dev-loops:finding [0-9a-f]{16} severity=medium angle=scope round=1 --><!-- dev-loops:judge reject -->\n- `src\/db\.mjs:2` \*\*medium\*\* \(`scope`\): The name is odd\./);
   }, { prefix: "dev-loops-upsert-human-lists-b-" });
 });
 

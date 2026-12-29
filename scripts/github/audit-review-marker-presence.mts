@@ -30,6 +30,7 @@ import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from ".
 import { fetchPrHeadRefOid, normalizeFullHeadSha } from "../lib/head-sha.mts";
 import { listPrReviews, readGateFindingsLedger } from "./_gate-finding-surface.mts";
 import { flattenPaginatedSlurp } from "./post-gate-findings.mts";
+import { parseReviewHeaderMarker } from "./_finding-markers.mts";
 import { ghJson as runGhJson } from "@dev-loops/core/github/gh";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 import { hasLocatableShape } from "@dev-loops/core/loop/gate-fanin";
@@ -67,18 +68,17 @@ Exit codes:
 ${JQ_OUTPUT_USAGE}
 `.trim();
 
-// Scoped to gate "review" ONLY — deliberately narrower than
-// _gate-finding-surface.mjs's own REVIEW_HEADER_RE (draft_gate/
-// pre_approval_gate only), so this check can never be mistaken for, or
-// mistakenly widen, that gate's own round bookkeeping.
-export const REVIEW_GATE_MARKER_RE = /^<!--\s*dev-loops:gate-findings-review\s+review\s+([0-9a-f]{7,64})\s+round=(\d+)\s*-->/m;
+// Scoped to gate "review" ONLY — deliberately narrower than the default gates of
+// parseReviewHeaderMarker (draft_gate/pre_approval_gate), so this check can never be
+// mistaken for, or mistakenly widen, those gates' own round bookkeeping.
+const REVIEW_ONLY = ["review"];
 
 const REVIEW_LEDGER_LINE_RE = /^\r?\n<!-- dev-loops:review-ledger ([0-9T:.+\-Z]+) -->(?:\r?\n|$)/;
 
 // The ledger line counts only directly after the header marker, so quoted finding text cannot forge it.
 export function readReviewLedgerLine(body) {
-  const header = REVIEW_GATE_MARKER_RE.exec(body);
-  return { marker: header?.[1], ledger: header ? REVIEW_LEDGER_LINE_RE.exec(body.slice(header.index + header[0].length))?.[1] : undefined };
+  const header = parseReviewHeaderMarker(body, REVIEW_ONLY);
+  return { marker: header?.headSha, ledger: header ? REVIEW_LEDGER_LINE_RE.exec(body.slice(header.end))?.[1] : undefined };
 }
 
 function parseError(message) {
@@ -142,11 +142,11 @@ function findLatestReviewGateMarker(reviews, headSha) {
   let best = null;
   for (const r of reviews) {
     if (typeof r.body !== "string") continue;
-    const match = r.body.match(REVIEW_GATE_MARKER_RE);
-    if (!match) continue;
-    const markerHeadSha = match[1];
+    const header = parseReviewHeaderMarker(r.body, REVIEW_ONLY);
+    if (!header) continue;
+    const markerHeadSha = header.headSha;
     if (!headSha.startsWith(markerHeadSha) && !markerHeadSha.startsWith(headSha)) continue;
-    const round = Number(match[2]);
+    const round = header.round;
     if (!best || round > best.round) {
       best = { reviewId: r.id, round };
     }

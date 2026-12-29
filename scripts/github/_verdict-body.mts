@@ -217,7 +217,7 @@ export function buildNonLocatableFindingMarker(finding: Loose, { round, issue }:
   // true) so a later reader (the folded-filing pass, close-gate-findings.mjs)
   // can decide fileability without re-reading the ephemeral ledger. Backward
   // compatible: omitted when false/absent, exactly like renderInlineCommentBody.
-  return buildFindingMarker({ fp, severity, angle: finding.angle, round, operatorVisible: finding.operatorVisible === true, disposition, issue });
+  return buildFindingMarker({ fp, severity, angle: finding.angle, round, operatorVisible: finding.operatorVisible === true, disposition, issue, judge: finding.judgeDisposition });
 }
 
 const FOLD_GROUPS = ["Deferred", "Rejected", "Not judged"];

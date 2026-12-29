@@ -37,7 +37,7 @@ import { BALANCED_CODE_SPAN_RE, buildFindingMarker, fingerprintFinding, isDeferr
 import { REVIEW_DETAILS_OPEN, buildNonLocatableFindingMarker, buildReviewHeaderMarker, renderVerdictDetailsBlock, unwrapReviewDetails } from "./_verdict-body.mts";
 // Re-exported from the two pure modules for the importers of this surface.
 export { buildFindingMarker, buildNonLocatableFindingMarker, buildReviewHeaderMarker, fingerprintFinding, isDeferredAtRound, renderFindingLine, renderVerdictDetailsBlock, unwrapReviewDetails, REVIEW_DETAILS_OPEN };
-import { DEFERRED_SUMMARY_MARKER, LISTED_FINGERPRINT_RE, buildDeferredFindingsComment, collectFingerprints, collectSuppressedFingerprints, filterTrustedRoundInputs, isDeferralCommentFromPr, isDeferredGateThread, parseFindingMarker, resolveTrustedEvidencePredicate } from "./_finding-markers.mts";
+import { DEFERRED_SUMMARY_MARKER, LISTED_FINGERPRINT_RE, buildDeferredFindingsComment, collectFingerprints, collectSuppressedFingerprints, filterTrustedRoundInputs, isDeferralCommentFromPr, isDeferredGateThread, parseFindingMarker, parseReviewHeaderMarker, resolveTrustedEvidencePredicate, reviewHeaderMarkers, unreadableFindingMarkers } from "./_finding-markers.mts";
 import { renderInlineCommentBody } from "./_finding-rendering.mts";
 export { renderInlineCommentBody };
 // The poster, the context writer and the merge command read these through this module.
@@ -111,10 +111,6 @@ export function isBelowInlineFloor(severity, floor) {
   return si > fi;
 }
 
-// Line-start anchored (see FINDING_MARKER_RE, _finding-markers.mts): the review header (buildReviewHeaderMarker, _verdict-body.mts)
-// is always on its own line, never quoted mid-line.
-const REVIEW_HEADER_RE = /^<!--\s*dev-loops:gate-findings-review\s+(draft_gate|pre_approval_gate)\s+([0-9a-f]{7,64})\s+round=(\d+)\s*-->/m;
-
 /**
  * GATE-EXEC-THREAD-DISPOSITION: the fingerprints the coordinator closed with a decline reply for the round logged at `since` (ms).
  * One reply posted after the round's ledger was logged binds the thread to that round: an earlier round's close replies predate it.
@@ -124,8 +120,9 @@ const REVIEW_HEADER_RE = /^<!--\s*dev-loops:gate-findings-review\s+(draft_gate|p
 export function declineClosedFingerprints(resolvedGateThreads, since, actFps) {
   const closed = new Set();
   if (!Number.isFinite(since)) return closed;
-  for (const { fps, repliedAt } of resolvedGateThreads ?? []) {
-    if (repliedAt.some((t) => t > since) && fps.every((fp) => actFps.has(fp))) fps.forEach((fp) => closed.add(fp));
+  for (const { fps, unreadable = [] as unknown[], repliedAt } of resolvedGateThreads ?? []) {
+    // A fingerprint of an unreadable marker never counts as closed.
+    if (repliedAt.some((t) => t > since) && fps.every((fp) => actFps.has(fp))) fps.filter((fp: unknown) => !unreadable.includes(fp)).forEach((fp) => closed.add(fp));
   }
   return closed;
 }
@@ -675,7 +672,11 @@ export function countUnresolvedGateAuthoredThreadsBySeverity(threads, login) {
     if (thread.isResolved) continue;
     if (loginKnown && thread.author !== login) continue;
     const marker = parseFindingMarker(thread.body);
-    if (!marker) continue;
+    if (!marker) {
+      // An unreadable marker never counts as closed: the thread stays unresolved, and the close pass names it.
+      if (unreadableFindingMarkers(thread.body).length > 0) other += 1;
+      continue;
+    }
     if (marker.severity === "question") question += 1;
     else if (marker.severity === "nit") nit += 1;
     else other += 1;
@@ -1137,10 +1138,9 @@ export function collectVerdictHeadShas(comments, gate, headShas) {
 export function crossCheckRoundFromReviewBodies(bodies, gate) {
   let max = 0;
   for (const body of bodies) {
-    if (typeof body !== "string") continue;
-    const header = body.match(REVIEW_HEADER_RE);
-    if (!header || header[1] !== gate) continue;
-    max = Math.max(max, Number(header[3]));
+    const header = parseReviewHeaderMarker(body);
+    if (!header || header.gate !== gate) continue;
+    max = Math.max(max, header.round);
   }
   return max;
 }
@@ -1364,8 +1364,8 @@ export async function isStaleJudgeActFingerprint({ repo, pr, gate, headSha, tmpR
 
 export async function priorPreApprovalCodeAct({ headSha, fp, angle, severity, malformed, review, round, ...lookup }) {
   if (!angle || severity === "question" || malformed) return null;
-  const headers = review?.body?.match(new RegExp(REVIEW_HEADER_RE.source, "gm"));
-  if (!review?.id || headers?.length !== 1 || ![headers[0], `### Gate review: \`pre_approval_gate\`\n${headers[0]}`]
+  const headers = reviewHeaderMarkers(review?.body).map((header) => header.text);
+  if (!review?.id || headers.length !== 1 || ![headers[0], `### Gate review: \`pre_approval_gate\`\n${headers[0]}`]
     .some((prefix) => review.body.startsWith(prefix))) return null;
   const prior = await findJudgeDispositionForFingerprint({ ...lookup, gate: "pre_approval_gate", headSha, fp, angle });
   const priorHead = normalizeFullHeadSha(prior?.headSha);

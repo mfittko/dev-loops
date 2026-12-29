@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto";
 import { neutralizeBareIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import { wrapOperatorOwnedPhrases } from "@dev-loops/core/github/operator-owned-lines";
-import { normalizeSeverity, resolveFindingFile, severityRank } from "@dev-loops/core/loop/gate-fanin";
+import { JUDGE_DISPOSITIONS, normalizeSeverity, resolveFindingFile, severityRank } from "@dev-loops/core/loop/gate-fanin";
 
 // Per-field caps in characters. The problem cap is the summary bound. The
 // recommendation has its own bound. The durable ledger keeps the full text.
@@ -403,7 +403,8 @@ const VALID_MARKER_DISPOSITIONS = new Set(["deferred"]);
 // infers visibility from a finding's own text. It is a marker annotation only:
 // it never sets a disposition, and a deferral is filed only when the judge
 // disposed `defer`.
-export function buildFindingMarker({ fp, severity, angle, round, operatorVisible, disposition, issue }) {
+// `judge` is the judge disposition of the finding (FINDING_MARKER_RE, _finding-markers.mts, reads it).
+export function buildFindingMarker({ fp, severity, angle, round, operatorVisible, disposition, issue, judge }: Record<string, any>) {
   if (operatorVisible !== undefined && typeof operatorVisible !== "boolean") {
     throw new Error(`buildFindingMarker: operatorVisible must be a boolean (or omitted), got ${JSON.stringify(operatorVisible)}`);
   }
@@ -416,7 +417,7 @@ export function buildFindingMarker({ fp, severity, angle, round, operatorVisible
   const operatorVisibleField = operatorVisible === true ? " ov=1" : "";
   const dispositionField = disposition ? ` disposition=${slugForMarker(disposition)}` : "";
   const issueField = issue !== undefined ? ` issue=${issue}` : "";
-  return `<!-- dev-loops:finding ${fp} severity=${slugForMarker(severity)} angle=${slugForMarker(angle)} round=${round}${operatorVisibleField}${dispositionField}${issueField} -->`;
+  return `<!-- dev-loops:finding ${fp} severity=${slugForMarker(severity)} angle=${slugForMarker(angle)} round=${round}${operatorVisibleField}${dispositionField}${issueField} -->${JUDGE_DISPOSITIONS.includes(judge) ? `<!-- dev-loops:judge ${judge} -->` : ""}`;
 }
 
 // 16-hex sha256 over path + normalized summary. Line is deliberately excluded

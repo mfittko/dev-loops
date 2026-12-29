@@ -23,7 +23,9 @@ type CommentNode = { author?: { login?: string | null } | null; body?: string; c
 // marker as an example) must never be honored as a real marker. Every marker
 // this module renders is always the first character of its own line, so this
 // anchor costs nothing against genuine markers.
-export const FINDING_MARKER_RE = /^<!--\s*dev-loops:finding\s+([0-9a-f]{16})\s+severity=([a-z0-9._-]+)\s+angle=([a-z0-9._-]+)\s+round=(\d+)(?:\s+ov=(1))?(?:\s+disposition=(deferred))?(?:\s+issue=(\d+))?\s*-->/m;
+// The judge disposition is a second comment on the same line, so a reader of the earlier form still parses the marker. It sits in a
+// lookahead: a match ends with the marker's own `-->`, which the deferral stamp rewrites.
+export const FINDING_MARKER_RE = /^<!--\s*dev-loops:finding\s+([0-9a-f]{16})\s+severity=([a-z0-9._-]+)\s+angle=([a-z0-9._-]+)\s+round=(\d+)(?:\s+ov=(1))?(?:\s+disposition=(deferred))?(?:\s+issue=(\d+))?\s*-->(?=(?:<!-- dev-loops:judge ([a-z]+) -->)?)/m;
 const FINDING_MARKER_FP_ONLY_RE = /^<!--\s*dev-loops:finding\s+([0-9a-f]{16})\b/gm;
 
 export function parseFindingMarker(text: unknown) {
@@ -37,7 +39,25 @@ export function parseFindingMarker(text: unknown) {
     operatorVisible: match[5] === "1",
     disposition: match[6] ?? null,
     issue: match[7] ? Number(match[7]) : null,
+    // Absent on a comment of an earlier version; its reader then takes the disposition from the rendered text.
+    ...(match[8] ? { judge: match[8] } : {}),
   };
+}
+
+/** The finding markers of a text that cannot be read, with the fingerprint each still shows. */
+export function unreadableFindingMarkers(text: unknown) {
+  if (typeof text !== "string") return [];
+  const readable = new Set<number>();
+  for (const match of text.matchAll(new RegExp(FINDING_MARKER_RE.source, "gm"))) {
+    if (Number.isSafeInteger(Number(match[4])) && Number(match[4]) >= 1) readable.add(match.index);
+  }
+  const unreadable: Array<{ fp: string | null; angle: string | null; malformed: true }> = [];
+  for (const match of text.matchAll(/^<!--\s*dev-loops:finding\b(?:[ \t]+([0-9a-f]{1,16})\b)?/gm)) {
+    if (readable.has(match.index)) continue;
+    const angle = /^\s+severity=[a-z0-9._-]+\s+angle=([a-z0-9._-]+)\b/.exec(text.slice(match.index + match[0].length))?.[1] ?? null;
+    unreadable.push({ fp: match[1] ?? null, angle, malformed: true });
+  }
+  return unreadable;
 }
 
 export function collectFingerprints(text: unknown, set: { add(fp: string): unknown }) {
@@ -49,27 +69,19 @@ export function collectFingerprints(text: unknown, set: { add(fp: string): unkno
 
 export function fixedActThreadMembers(body: string, marker: { fp: string; angle: string; severity: string }) {
   const members = new Map<string, { fp: string; angle: string; severity: string; malformed?: undefined }>([[`${marker.fp}:${marker.angle}`, { fp: marker.fp, angle: marker.angle, severity: marker.severity }]]);
-  const validOffsets = new Set<number>();
   for (const match of body.matchAll(new RegExp(FINDING_MARKER_RE.source, "gm"))) {
     const [, fp, severity, angle, round] = match;
     if (!Number.isSafeInteger(Number(round)) || Number(round) < 1) continue;
-    validOffsets.add(match.index);
     const key = `${fp}:${angle}`;
     if (!members.has(key)) members.set(key, { fp: fp!, angle: angle!, severity: normalizeSeverity(severity) as string });
   }
-  const malformed: Array<{ fp: string | null; angle: string | null; malformed: true }> = [];
-  for (const match of body.matchAll(/^<!--\s*dev-loops:finding\b(?:[ \t]+([0-9a-f]{1,16})\b)?/gm)) {
-    if (validOffsets.has(match.index)) continue;
-    const angle = /^\s+severity=[a-z0-9._-]+\s+angle=([a-z0-9._-]+)\b/.exec(body.slice(match.index + match[0].length))?.[1] ?? null;
-    malformed.push({ fp: match[1] ?? null, angle, malformed: true });
-  }
-  return [...members.values(), ...malformed];
+  return [...members.values(), ...unreadableFindingMarkers(body)];
 }
 
 /** A gate thread is deferred only when its body carries a finding marker and every marker fingerprint on it is in deferredFps. */
 export function isDeferredGateThread(body: string, deferredFps: { has(fp: unknown): boolean }) {
   const marker = parseFindingMarker(body);
-  if (!marker) return false;
+  if (!marker || unreadableFindingMarkers(body).length > 0) return false;
   const fps = new Set([marker.fp]);
   collectFingerprints(body, fps);
   return [...fps].every((fp) => deferredFps.has(fp));
@@ -89,7 +101,8 @@ export function resolvedGateThreadsOf(threadsPayload: unknown, login: string | n
     if (!marker) return [];
     const fps = new Set([marker.fp]);
     collectFingerprints(root!.body, fps);
-    return [{ fps: [...fps], repliedAt: replies.filter((r) => r?.author?.login === login).map((r) => Date.parse(r?.createdAt!)).filter(Number.isFinite) }];
+    const unreadable = unreadableFindingMarkers(root!.body).map((m) => m.fp);
+    return [{ fps: [...fps], ...(unreadable.length > 0 ? { unreadable } : {}), repliedAt: replies.filter((r) => r?.author?.login === login).map((r) => Date.parse(r?.createdAt!)).filter(Number.isFinite) }];
   });
 }
 
@@ -110,6 +123,23 @@ export function collectSuppressedFingerprints({ reviews, threads, login }: { rev
   }
   return suppressed;
 }
+
+// ---------------------------------------------------------------------------
+// Review header marker
+// ---------------------------------------------------------------------------
+
+/**
+ * The header markers of a review body that name one of `gates`. Only a marker at a line start counts: the review header
+ * (buildReviewHeaderMarker) is always on its own line, never quoted mid-line.
+ */
+export function reviewHeaderMarkers(body: unknown, gates: readonly string[] = ["draft_gate", "pre_approval_gate"]) {
+  if (typeof body !== "string") return [];
+  return [...body.matchAll(/^<!--\s*dev-loops:gate-findings-review\s+(draft_gate|pre_approval_gate|review)\s+([0-9a-f]{7,64})\s+round=(\d+)\s*-->/gm)]
+    .filter((match) => gates.includes(match[1]!))
+    .map((match) => ({ text: match[0], gate: match[1]!, headSha: match[2]!, round: Number(match[3]), end: match.index + match[0].length }));
+}
+
+export const parseReviewHeaderMarker = (body: unknown, gates?: readonly string[]) => reviewHeaderMarkers(body, gates)[0] ?? null;
 
 // ---------------------------------------------------------------------------
 // Deferral marker

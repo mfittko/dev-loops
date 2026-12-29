@@ -47,7 +47,7 @@ import { workOrderDigest } from "../github/_work-order-protocol.mts";
 import { checkLowOnlyDraftExit, loadDeliveredHandoff, verifyFixerDisposition } from "../github/verify-fixer-disposition.mts";
 import { fetchGithubReviewThreadsPayload } from "../github/capture-review-threads.mts";
 import { countUnresolvedGateAuthoredThreadsFromRawNodes, declineClosedFingerprints, fingerprintFinding, isStaleJudgeActFingerprint, priorPreApprovalCodeAct } from "../github/_gate-finding-surface.mts";
-import { collectFingerprints, fixedActThreadMembers, isDeferredGateThread, parseFindingMarker, resolvedGateThreadsOf } from "../github/_finding-markers.mts";
+import { collectFingerprints, fixedActThreadMembers, isDeferredGateThread, parseFindingMarker, resolvedGateThreadsOf, unreadableFindingMarkers } from "../github/_finding-markers.mts";
 import { resolveAuthenticatedLogin } from "../github/post-gate-findings.mts";
 import { detectPostConvergenceSignificantChange } from "./_post-convergence-change.mts";
 import { detectCheckpointEvidence } from "../github/detect-checkpoint-evidence.mts";
@@ -1123,7 +1123,7 @@ export async function onlyStaleGateRoundThreadsOpen({ threadsPayload, repo, pr, 
     for (const node of open) {
       const body = typeof node.comments.nodes[0].body === "string" ? node.comments.nodes[0].body : "";
       const marker = parseFindingMarker(body);
-      if (!marker || marker.severity === "question") return false;
+      if (!marker || marker.severity === "question" || unreadableFindingMarkers(body).length > 0) return false;
       const fps = new Set([marker.fp]);
       collectFingerprints(body, fps);
       for (const fp of fps) {

@@ -1,18 +1,23 @@
-// The present answer of each marker reader for an old, a malformed and a contradicting marker.
+// The answer of each marker reader for an old, a new, a malformed and a contradicting marker.
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
 import { isGateMachineArtifactBody } from "@dev-loops/core/github/copilot-helpers";
 import {
   commentDeferredFindings,
+  countUnresolvedGateAuthoredThreads,
   crossCheckRoundFromReviewBodies,
+  declineClosedFingerprints,
 } from "../../scripts/github/_gate-finding-surface.mts";
 import {
   buildDeferredFindingsComment,
   collectFingerprints,
   fixedActThreadMembers,
   isDeferralCommentFromPr,
+  isDeferredGateThread,
   parseFindingMarker,
+  resolvedGateThreadsOf,
+  unreadableFindingMarkers,
 } from "../../scripts/github/_finding-markers.mts";
 import { parseGateReviewHeadAndGate } from "../../scripts/github/_minimize-superseded-verdicts.mts";
 import { readReviewLedgerLine } from "../../scripts/github/audit-review-marker-presence.mts";
@@ -24,6 +29,54 @@ const finding = (fp, rest) => `<!-- dev-loops:finding ${fp} ${rest} -->`;
 
 // parse: parseFindingMarker. collect: collectFingerprints (dedupe and coverage).
 // members: fixedActThreadMembers, which its callers reach only when parse answers.
+// open: the unresolved gate thread count. An unreadable marker never counts as closed or deferred.
+test.each([
+  ["old", finding(A, "severity=high angle=dry round=1"), { judge: undefined, unreadable: [], open: 1, deferred: true }],
+  ["new: judge field", `${finding(A, "severity=high angle=dry round=1")}<!-- dev-loops:judge act -->`, { judge: "act", unreadable: [], open: 1, deferred: true }],
+  ["malformed: no round", finding(A, "severity=high angle=dry"), { judge: undefined, unreadable: [A], open: 1, deferred: false }],
+  ["malformed beside a good one", `${finding(A, "severity=high angle=dry round=1")}\n${finding(B, "severity=high angle=dry")}`,
+    { judge: undefined, unreadable: [B], open: 1, deferred: false }],
+])("finding marker state, %s", (_row, body, expected) => {
+  assert.deepEqual({
+    judge: parseFindingMarker(body)?.judge,
+    unreadable: unreadableFindingMarkers(body).map((m) => m.fp),
+    open: countUnresolvedGateAuthoredThreads([{ author: "gate", body, isResolved: false }], "gate"),
+    deferred: isDeferredGateThread(body, new Set([A, B])),
+  }, expected);
+});
+
+test("a fingerprint of an unreadable marker is never decline-closed", () => {
+  const body = `${finding(A, "severity=high angle=dry round=1")}\n${finding(B, "severity=high angle=dry")}`;
+  const node = { isResolved: true, comments: { nodes: [
+    { author: { login: "gate" }, body },
+    { author: { login: "gate" }, body: "declined", createdAt: "2026-01-02T00:00:00Z" },
+  ] } };
+  assert.deepEqual([...declineClosedFingerprints(resolvedGateThreadsOf([node], "gate"), 0, new Set([A, B]))], [A]);
+});
+
+test("a second run after a deferral post that then failed posts no second comment", async () => {
+  const posted = [];
+  const run = async (_cmd, args) => ({
+    code: 0,
+    stderr: "",
+    stdout: args[0] === "pr"
+      ? JSON.stringify({ closingIssuesReferences: [], body: "Refs #77 [slice: s1]" })
+      : JSON.stringify(trustCommentFixtures([posted.map((body) => ({ body }))])),
+  });
+  useGhBridge(run);
+  const entries = [{ fingerprint: A, severity: "low", angle: "dry", summary: "x" }];
+  const post = (fail) => commentDeferredFindings({ repo: "o/r", pr: 42, entries }, {
+    run,
+    commentIssue: async ({ body }) => {
+      posted.push(body);
+      if (fail) throw new Error("crash after the write");
+    },
+  });
+  await assert.rejects(post(true), /crash after the write/);
+  await post(false);
+  assert.deepEqual(posted, [buildDeferredFindingsComment({ repo: "o/r", pr: 42, entries })]);
+});
+
 test.each([
   ["old", finding(A, "severity=high angle=dry round=1"),
     { parse: `${A} high r1 - -`, collect: [A], members: [`${A} high`] }],
@@ -62,6 +115,8 @@ test.each([
   ["malformed: short sha", header("draft_gate abc round=2"),
     { round: [0, 0], minimize: null, artifact: true, audit: undefined }],
   ["malformed: not at the line start", `quote ${header("draft_gate abcdef1 round=2")}`,
+    { round: [0, 0], minimize: null, artifact: false, audit: undefined }],
+  ["mid-line marker under the visible verdict header", `### Gate review: \`draft_gate\`\n**Reviewed head SHA:** \`abcdef1\`\nquote ${header("pre_approval_gate 1234567 round=2")}`,
     { round: [0, 0], minimize: "draft_gate abcdef1", artifact: false, audit: undefined }],
   ["contradicting", `${header("draft_gate abcdef1 round=2")}\n${header("pre_approval_gate 1234567 round=5")}`,
     { round: [2, 0], minimize: "draft_gate abcdef1", artifact: true, audit: undefined }],

@@ -24,7 +24,7 @@ import {
   readGateFindingsLedger,
   resolveGateRound,
 } from "./_gate-finding-surface.mts";
-import { FINDING_MARKER_RE, collectFingerprints, filterTrustedRoundInputs, fixedActThreadMembers, parseFindingMarker } from "./_finding-markers.mts";
+import { FINDING_MARKER_RE, collectFingerprints, filterTrustedRoundInputs, fixedActThreadMembers, parseFindingMarker, unreadableFindingMarkers } from "./_finding-markers.mts";
 import { extractFindingSummary, parseRenderedJudgeDisposition } from "./_finding-rendering.mts";
 import { assertReplyTargetFromSnapshot, replyAndMaybeResolve, validateReplyTarget } from "./_review-thread-mutations.mts";
 import { resolveThread } from "@dev-loops/core/github/pr-writes";
@@ -569,7 +569,8 @@ async function resolveJudgeRejection({ fp, threadBody, findings, repo, pr, gate,
   if (prior) return prior;
   // The rendered suffix ends the line that carries the reviewer's untrusted summary, so it never authorizes a defer (ledger evidence only).
   if (!allowRendered) return null;
-  const rendered = parseRenderedJudgeDisposition(threadBody);
+  // The marker carries the disposition; a comment of an earlier version holds it only in its rendered text.
+  const rendered = parseFindingMarker(threadBody)?.judge ?? parseRenderedJudgeDisposition(threadBody);
   return rendered ? { disposition: rendered, rationale: null, reason: null } : null;
 }
 
@@ -1223,7 +1224,18 @@ export async function closeGateFindings(options, { env = process.env, ghCommand 
   // so their fileable subset joins the thread pass's batched deferral comment
   // on a linked spec issue target only. A PR target, including the
   // unvalidated-config fallback (no tracker named), posts no comment.
-  const { threads, snapshot } = await fetchThreadsWithFullBodies({ repo, pr }, gh);
+  const { threads: allThreads, snapshot } = await fetchThreadsWithFullBodies({ repo, pr }, gh);
+  // A marker that cannot be read never counts as a closed finding, so no pass replies to or resolves its thread.
+  const unreadableFailures: Array<Record<string, any>> = [];
+  const threads = allThreads.filter((thread) => {
+    const unreadable = thread.isResolved || thread.author !== login ? [] : unreadableFindingMarkers(thread.body);
+    if (unreadable.length === 0) return true;
+    unreadableFailures.push({
+      commentId: thread.commentId, threadId: thread.threadId, severity: null, angle: unreadable[0].angle,
+      error: `review comment ${thread.commentId} holds a finding marker that cannot be read (fingerprint ${unreadable.map((m) => m.fp ?? "unknown").join(", ")}), so its finding does not count as closed. Recovery: correct that marker line in the comment on GitHub, then run \`close-gate-findings.mjs --ledger ${options.ledgerPath}\` again.`,
+    });
+    return false;
+  });
   const foldedEntries = selectFoldedFileableEntries({ findings, floor: inlineSeverityFloor });
   const trackerProvider = errors.length > 0 ? null : resolveTrackerProvider(config);
   const { deferredResolved, foldedFiled, followUpIssueNumber, closingRelationship, dispositionFailures } = await runDispositionPass(
@@ -1274,8 +1286,8 @@ export async function closeGateFindings(options, { env = process.env, ghCommand 
     { repo, pr, gate, headSha, round, threads, snapshot, login, findings, records, closed: operatorClosed, repoRoot, allowedRefs: options.allowedRefs ?? [] },
     gh,
   );
-  const unresolvedGateThreadCount = countUnresolvedGateAuthoredThreads(threads, login) - deferredResolved - rejectClosed - evidenceOnlyClosed - prBodyActClosed - fixedActClosed - convergedActClosed;
-  const combinedDispositionFailures = [...(dispositionFailures ?? []), ...(rejectCloseFailures ?? []), ...evidenceOnlyFailures, ...prBodyActFailures, ...fixedActFailures, ...convergedFailures];
+  const unresolvedGateThreadCount = countUnresolvedGateAuthoredThreads(allThreads, login) -deferredResolved - rejectClosed - evidenceOnlyClosed - prBodyActClosed - fixedActClosed - convergedActClosed;
+  const combinedDispositionFailures = [...unreadableFailures, ...(dispositionFailures ?? []),...(rejectCloseFailures ?? []), ...evidenceOnlyFailures, ...prBodyActFailures, ...fixedActFailures, ...convergedFailures];
 
   const result = { ok: true, repo, pr, gate, headSha, round, deferredResolved, rejectClosed, evidenceOnlyClosed, prBodyActClosed, fixedActClosed, unresolvedGateThreadCount, foldedFiled };
   if (convergedActClosed > 0) result.convergedActClosed = convergedActClosed;

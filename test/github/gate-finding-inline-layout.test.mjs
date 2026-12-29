@@ -97,7 +97,8 @@ test("golden: the two-angle defectKey-merged fixture renders one merged comment 
   assert.equal(merged.length, 1);
   const body = renderInlineCommentBody(merged[0], { round: 2 });
   assert.ok(!body.includes("AC-late-scale"), "the defectKey is never rendered");
-  const marker = (finding) => `<!-- dev-loops:finding ${fingerprintFinding(finding)} severity=medium angle=${finding.angle} round=2 -->`;
+  // The one new part of the posted text: the judge disposition field behind each marker.
+  const marker = (finding) => `<!-- dev-loops:finding ${fingerprintFinding(finding)} severity=medium angle=${finding.angle} round=2 --><!-- dev-loops:judge act -->`;
   assert.equal(body, [marker(holistic), marker(noOp), ...AFTER_LINES].join("\n"));
   // The primary block keeps the single-finding bound; the further member's
   // Problem and Fix lines sit under their own field caps.

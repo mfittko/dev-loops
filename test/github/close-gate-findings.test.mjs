@@ -390,6 +390,20 @@ test("closeGateFindings posts no review and no comment of its own: a round with 
   ));
 });
 
+test("closeGateFindings leaves a thread with an unreadable finding marker open and names the comment and the next command", async () => {
+  const body = "<!-- dev-loops:finding aaaaaaaaaaaaaaaa severity=low angle=dry -->\n**Problem:** x";
+  await withLedgerFile(makeLedger(), (ledgerPath) => withGhStub(
+    // The read calls only: a reply or a resolve would overflow the stub.
+    roundEntries({ issueComments: [{ id: 1, body: verdictBody("pre_approval_gate") }], threads: [threadNode({ id: "t1", commentId: 501, body })] }),
+    async ({ env, ghCommand, runChild, repoRoot }) => {
+      const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
+      assert.equal(result.unresolvedGateThreadCount, 1);
+      assert.deepEqual(result.dispositionFailures.map((f) => f.commentId), [501]);
+      assert.match(result.dispositionFailures[0].error, /review comment 501 .*fingerprint aaaaaaaaaaaaaaaa.*close-gate-findings\.mjs --ledger /);
+    },
+  ));
+});
+
 // ---------------------------------------------------------------------------
 // Round source (A): distinct reviewed heads across both verdict surfaces
 // ---------------------------------------------------------------------------
@@ -2625,7 +2639,8 @@ test("draft verification plans both member angles and closes only after fresh co
       }
       const result = await closeGateFindings(parseCloseGateFindingsCliArgs(args), runtime);
       assert.equal(result.fixedActClosed, closeBoth ? 2 : closeSeparate ? 1 : 0, mode);
-      const count = mode === "duplicate" ? 4 : mode === "lost-marker" ? 1 : 2;
+      // An unreadable marker (lost-marker) never counts as closed.
+      const count = mode === "duplicate" ? 4 : 2;
       assert.equal(result.unresolvedGateThreadCount, mode === "resolved" ? 0 : count - result.fixedActClosed, mode);
       if (mode === "duplicate") assert.deepEqual(receipt.threads.map(({ id }) => id), ["THREAD_D", "THREAD_E"]);
       if (mode.startsWith("lost-")) {
@@ -2830,7 +2845,7 @@ test("the fixed-act close leaves a merged thread open for a malformed checklist 
     await fixedActCase({ threads: [threadNode({ id: "THREAD_D", commentId: 6004, body })] }, {
       closes: false, assert(result) {
         closesWith(0).assert(result);
-        assert.deepEqual(result.dispositionFailures ?? [], []);
+        assert.deepEqual(result.dispositionFailures.map((failure) => failure.commentId), [6004]);
       },
     });
   }

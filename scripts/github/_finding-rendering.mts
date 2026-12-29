@@ -183,6 +183,7 @@ export function renderInlineCommentBody(finding: Loose, { round, humanLead = fal
       angle: member.angle,
       round,
       operatorVisible: member.operatorVisible === true,
+      judge: member.judgeDisposition,
     } as Parameters<typeof buildFindingMarker>[0]));
   }
   const angles = [...new Set(members.map((member) => neutralizeHeaderSeparator(escapeProse(member.angle))))].join(", ");
