@@ -26,7 +26,7 @@ import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 import { computeContentDigest, computeSpecDigest, specCriterionIds } from "@dev-loops/core/loop/spec-authority";
 import { deliveredJudgePassCli } from "./_judge-delivery-fixture.mjs";
 import { assertFixerDispatchPayload, buildFixerDispatchPayload, defaultFetchVerdictMarkers, emitFixerWorkOrder, locateFixerUnit, missingCapLedgerRefusal, main as fixerMain, renderWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mts";
-import { resolveCapRound } from "../../scripts/github/write-gate-context.mts";
+import { resolveCapRound } from "../../scripts/github/_gate-round-cap.mts";
 import { verifyFixerDisposition } from "../../scripts/github/verify-fixer-disposition.mts";
 import { main as pullMain } from "../../scripts/github/pull-work-order.mts";
 import { DEFAULT_MAX_ATTEMPTS } from "../../scripts/github/rerun-failed-ci.mts";

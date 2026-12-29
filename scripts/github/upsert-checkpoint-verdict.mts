@@ -107,7 +107,7 @@ import { readReviewLedgerLine } from "./audit-review-marker-presence.mts";
 import { cliError, renderCliText } from "@dev-loops/core/loop/cli-command";
 import { ROUND_CAP_ONCE_RULE, isFocusFileSpent } from "@dev-loops/core/loop/review-round-cap";
 import { countCapRounds, latestActFingerprints, readClosedPriorRoundLogs } from "./_gate-rounds.mts";
-import { readOperatorRoundGrant, refusesPastScopedRound, roundCapRecovery } from "./write-gate-context.mts";
+import { readOperatorRoundGrant, refusesPastScopedRound, roundCapRecovery } from "./_gate-round-cap.mts";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
 import { spawnSync } from "node:child_process";
 import { shellQuote } from "@dev-loops/core/cli/primitives";
@@ -3071,9 +3071,12 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     const capOptions = { repo: options.repo, pr: options.pr, gate: options.gate, headSha: canonicalHeadSha, tmpRoot: ledgerTmpRoot(options.findingsLedger) };
     const capBase = coordinationContext?.prData?.baseRefName;
     const capRound = cap > 0 ? await countCapRounds(capOptions, { repoRoot, prBase: capBase }) : 0;
+    // An inline round runs no judge, so its unjudged minor finding is no missing disposition (GATE-EXEC-SOFT-CAP).
+    const inlineMinor = new Set(preloadedFindingsLedger.executionMode !== "inline_single_agent" ? [] : (preloadedFindingsLedger.findings ?? []).filter((f) =>
+      f.judgeDisposition === undefined && f.failOpen !== true && ["medium", "low", "nit", "question"].includes(normalizeSeverity(f.severity) as string)));
     const gateBlockers = [
       ...collectPreApprovalGateBlockers(options.gate, coordinationContext?.refinementArtifact),
-      ...(isPastRoundCap(capRound, cap) ? pastCapBlockers([...roundFindings.filter((f) => !isOpenActItem(f)), ...guardedRoundActs], { round: capRound, cap }) : []),
+      ...(isPastRoundCap(capRound, cap) ? pastCapBlockers([...roundFindings.filter((f) => !isOpenActItem(f) && !inlineMinor.has(f)), ...guardedRoundActs], { round: capRound, cap }) : []),
     ];
     const composedVerdict = composeCheckpointVerdict({ reviewVerdict: ledgerVerdict, blockers: gateBlockers });
     if (options.verdict === undefined) {

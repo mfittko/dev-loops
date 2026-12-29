@@ -8,6 +8,8 @@ Amends the medium `defer` and medium `reject` cap-round blocker clauses of [ADR 
 
 Amended by [ADR 3793](./3793-one-round-ceiling-replaces-the-cap-clear-machinery.md): the "high without `judgeFix`" blocker lapses, and past the cap round only a `high` from a security angle blocks.
 
+Amended by [ADR 4754](./4754-unjudged-minor-inline-finding-never-blocks.md): an unjudged finding of an `inline_single_agent` round below a blocking severity never blocks, except a `high` or a fail-open finding.
+
 ## Context
 
 `pastCapBlockers` composes a `blocked` verdict for almost any act item past the cap: a resurfaced medium, a low, an act item without a `judgeFix`, a medium `defer` without a follow-up issue. The PR then waits for a human on findings the fixer and the pre-push delta review can settle. The cap is meant as a backstop for non-convergence, not as a stop on every residual finding.

@@ -38,7 +38,7 @@ import {
 import { buildLogPath } from "../github/write-gate-findings-log.mts";
 import { fixerEmitCarryAccepts } from "../github/_carried-verdict.mts";
 import { capRoundActList, countCapRounds, isBaseMergeRound, isBodyOnlyRerun, latestActFingerprints, readClosedPriorRoundLogs } from "../github/_gate-rounds.mts";
-import { operatorClearsCapStop, readOperatorRoundGrant, refusesPastScopedRound } from "../github/write-gate-context.mts";
+import { operatorClearsCapStop, readOperatorRoundGrant, refusesPastScopedRound } from "../github/_gate-round-cap.mts";
 import { prBodySha256 } from "../github/_gate-context-reader.mts";
 import { closedFingerprints, readOperatorFocusFile } from "./_operator-focus.mts";
 import { isFixerActItem, isPastRoundCap, listOpenActItems, normalizeSeverity, pastCapBlockers } from "@dev-loops/core/loop/gate-fanin";

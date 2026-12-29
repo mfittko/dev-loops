@@ -52,13 +52,39 @@ export interface CarryRuntime {
   repoRoot?: string;
 }
 
-// The changed-file PATHS of one compare answer. Returns null on ANY
-// uncertainty so the caller re-opens the round: a non-linear advance
-// (status !== "ahead"), any rename/copy entry (a destination-path
-// classification could misread a code file moved to a doc path as pure-doc),
-// a possibly-truncated 300-file page, a missing files array, or any entry
-// without a filename (an unnamed entry cannot be classified).
-function comparedPaths(payload: any): string[] | null {
+// The compare read that merge-pr replays through its `runChild`, so it keeps the `gh` call. It serves
+// fetchDeltaChangedFiles and the significant change. A failed call, a non-zero exit and output that is
+// no JSON give `payload: null`; a thrown call is also returned in `thrown`.
+export async function readCompare(
+  { repo, base, head }: DeltaTarget,
+  { env = process.env, ghCommand = "gh", runChild = defaultRunChild }: CarryRuntime = {},
+): Promise<{ path: string; payload: ComparePayload | null; thrown?: unknown }> {
+  const path = `repos/${repo}/compare/${base}...${head}`;
+  let result;
+  try {
+    result = await runChild(ghCommand, ["api", path], env, undefined, { timeoutMs: 60_000 });
+  } catch (thrown) {
+    return { path, payload: null, thrown };
+  }
+  if (result?.code !== 0) return { path, payload: null };
+  try {
+    return { path, payload: JSON.parse(result.stdout) };
+  } catch {
+    return { path, payload: null };
+  }
+}
+
+export interface ComparePayload {
+  status?: string;
+  files?: Array<{ filename?: string; status?: string; changes?: number; additions?: number; deletions?: number; patch?: string }>;
+}
+
+// The carry decision on a compare answer: the changed-file paths, or null on ANY uncertainty so the
+// caller re-opens the round: no payload, a non-linear advance (status !== "ahead"), any rename/copy
+// entry (a destination-path classification could misread a code file moved to a doc path as pure-doc),
+// a possibly-truncated 300-file page, a missing files array, or any entry without a filename (an
+// unnamed entry cannot be classified).
+export function decideDeltaFiles(payload: ComparePayload | null): string[] | null {
   if (payload?.status !== "ahead") {
     return null;
   }
@@ -85,21 +111,15 @@ export async function readDeltaChangedFiles({ repo, base, head }: DeltaTarget, {
   // A caller that counts its GitHub reads hangs `countCalls` on its `runChild`.
   (runChild as any)?.countCalls?.(1);
   try {
-    return comparedPaths(await compareCommits({ repo, base, head }, { env }));
+    return decideDeltaFiles(await compareCommits({ repo, base, head }, { env }));
   } catch {
     return null;
   }
 }
 
-// The same rules over the output of a compare command that the caller ran
-// through `runChild`. merge-pr replays a captured answer through it.
-export async function fetchDeltaChangedFiles({ repo, base, head }: DeltaTarget, { env = process.env, ghCommand = "gh", runChild = defaultRunChild }: CarryRuntime = {}) {
-  try {
-    const result = await runChild(ghCommand, ["api", `repos/${repo}/compare/${base}...${head}`], env, undefined, { timeoutMs: 60_000 });
-    return result?.code === 0 ? comparedPaths(JSON.parse(result.stdout)) : null;
-  } catch {
-    return null;
-  }
+// The same rules over the answer of readCompare. merge-pr replays a captured answer through it.
+export async function fetchDeltaChangedFiles(target: DeltaTarget, runtime: CarryRuntime = {}) {
+  return decideDeltaFiles((await readCompare(target, runtime)).payload);
 }
 
 // The PR's base branch name, for the base-relative convergence reduction.

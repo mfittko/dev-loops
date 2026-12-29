@@ -28,7 +28,7 @@ import { GATE_NAMES, LIFECYCLE_GATES } from "../github/_gate-names.mts";
 import { readGateFindingsLedger } from "../github/_gate-finding-surface.mts";
 import { renderRequiredReadLine } from "../github/_gate-context-reader.mts";
 import { countCapRounds, isBaseMergeRound, readClosedPriorRoundLogs } from "../github/_gate-rounds.mts";
-import { closureFromHeadOf, resolveCapRound, resolveDraftRoundCap } from "../github/write-gate-context.mts";
+import { closureFromHeadOf, resolveCapRound, resolveDraftRoundCap } from "../github/_gate-round-cap.mts";
 import { isBaseOnlyMergeSince } from "../lib/git-delta.mts";
 import { fixerEmitCarryAccepts } from "../github/_carried-verdict.mts";
 import { assertTmpRootOutsideLinkedWorktree, gitEnvNoDirOverrides, listWorktreeEntries, resolveGateArtifactTmpRoot, resolveRepoRoot } from "./_repo-root-resolver.mts";

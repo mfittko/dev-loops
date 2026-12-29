@@ -20,10 +20,112 @@
 import "@dev-loops/core/config/gh-settings";
 import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment-trust";
 import { readRequestedReviewers, readReviewRequests } from "@dev-loops/core/github/ci-reads";
+import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { runChild as defaultRunChild } from "../_cli-primitives.mts";
 
 interface PrTarget { repo: string; pr: number | string }
 // A caller that counts its GitHub reads hangs `countCalls` on its `runChild`.
 interface ReadRuntime { env?: NodeJS.ProcessEnv; runChild?: any }
+
+// GraphQL verification surface: the two REST reads go blind once a request
+// transitions into an in-progress review (GET requested_reviewers empties out;
+// `gh pr view --json reviews` never returns another actor's PENDING review).
+// GraphQL's reviewRequests/review nodes (any state, incl. PENDING) DO observe
+// both. VERIFICATION only, never a mutation path.
+const COPILOT_REVIEW_GRAPHQL_QUERY = [
+  "query($owner: String!, $name: String!, $pr: Int!) {",
+  "  repository(owner: $owner, name: $name) {",
+  "    pullRequest(number: $pr) {",
+  "      reviewRequests(first: 20) {",
+  "        nodes {",
+  "          requestedReviewer {",
+  "            __typename",
+  "            ... on Bot { login }",
+  "            ... on User { login }",
+  "          }",
+  "        }",
+  "      }",
+  "      reviews(last: 20) {",
+  "        nodes {",
+  "          state",
+  "          author { login }",
+  "          commit { oid }",
+  "        }",
+  "      }",
+  "    }",
+  "  }",
+  "}",
+].join("\n");
+
+interface ObservableTarget {
+  repo: string;
+  pr: number;
+  headSha?: string | null;
+}
+
+export interface GhRuntime {
+  env?: NodeJS.ProcessEnv;
+  ghCommand?: string;
+  runChild?: (command: string, args: string[], env: NodeJS.ProcessEnv) => Promise<{ code: number | null; stdout: string }>;
+}
+
+interface GraphqlReviewNodes {
+  reviewRequests?: { nodes?: Array<{ requestedReviewer?: { login?: string } | null } | null> };
+  reviews?: { nodes?: Array<{ author?: { login?: string } | null; commit?: { oid?: string } | null } | null> };
+}
+
+// merge-pr reads the answer through its `runChild`, so this read keeps the `gh` call.
+// Whether a Copilot review request, or a Copilot review in any state on `headSha`, is observable.
+// "unreadable" (a failed or unusable read, or no head to match a review against) is never "no";
+// `recovery` names the read to run.
+export async function readCopilotReviewObservable(
+  { repo, pr, headSha = null }: ObservableTarget,
+  { env = process.env, ghCommand = "gh", runChild = defaultRunChild }: GhRuntime = {},
+): Promise<{ answer: "yes" | "no" } | { answer: "unreadable"; recovery: string }> {
+  const unreadable = {
+    answer: "unreadable" as const,
+    recovery: `re-run this command after \`gh pr view ${pr} --repo ${repo} --json reviewRequests,reviews\` answers`,
+  };
+  try {
+    const { owner, name } = parseRepoSlug(repo);
+    const result = await runChild(
+      ghCommand,
+      [
+        "api",
+        "graphql",
+        "--field",
+        `owner=${owner}`,
+        "--field",
+        `name=${name}`,
+        "--field",
+        `pr=${pr}`,
+        "--field",
+        `query=${COPILOT_REVIEW_GRAPHQL_QUERY}`,
+      ],
+      env,
+    );
+    if (result.code !== 0) return unreadable;
+    const pullRequest: GraphqlReviewNodes | undefined = JSON.parse(result.stdout)?.data?.repository?.pullRequest;
+    const requestNodes = pullRequest?.reviewRequests?.nodes;
+    const reviewNodes = pullRequest?.reviews?.nodes;
+    if (Array.isArray(requestNodes) && requestNodes.some((node) => isSanctionedCopilotReviewerLogin(node?.requestedReviewer?.login))) {
+      return { answer: "yes" };
+    }
+    // Only current-head reviews count: a stale review on an old head does not cover the current
+    // round.
+    if (headSha && Array.isArray(reviewNodes)
+      && reviewNodes.some((node) => isSanctionedCopilotReviewerLogin(node?.author?.login) && node?.commit?.oid === headSha)) {
+      return { answer: "yes" };
+    }
+    if (!Array.isArray(requestNodes) || !Array.isArray(reviewNodes)) return unreadable;
+    if (!headSha) {
+      return { answer: "unreadable", recovery: `read the head with \`gh pr view ${pr} --repo ${repo} --json headRefOid\` and re-run this command with it` };
+    }
+    return { answer: "no" };
+  } catch {
+    return unreadable;
+  }
+}
 
 // Whether Copilot is currently listed in the PR's `requested_reviewers`.
 export async function fetchCopilotRequested({ repo, pr }: PrTarget, { env = process.env, runChild }: ReadRuntime = {}) {
