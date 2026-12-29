@@ -11,7 +11,7 @@ export const ISSUE_PARENT_QUERY = "query($owner:String!,$name:String!,$number:In
  * No `--jq`: gh prints empty output for a null parent, which is not JSON.
  * The one caller runs synchronously, so this read stays on `gh`.
  */
-export function buildIssueParentGhArgs({ repo, number }) {
+export function buildIssueParentGhArgs({ repo, number }: { repo: string; number: number | string }) {
   const { owner, name } = parseRepoSlug(repo);
   return [
     "api", "graphql",
@@ -41,12 +41,8 @@ export const counted = (repo: string, runtime: Runtime) => {
   return open(repo, runtime);
 };
 
-/**
- * `signal` is a deadline for the whole read.
- *
- * @returns {Promise<{ ok: true, issue: any }>}
- */
-export async function viewIssue(options, runtime = {}) {
+/** `signal` is a deadline for the whole read. */
+export async function viewIssue(options: { repo: string; issue: number | string; fields?: string }, runtime: Runtime = {}): Promise<{ ok: true; issue: any }> {
   const fields = (options.fields ?? VIEW_ISSUE_DEFAULT_FIELDS).split(",");
   const { client, target } = await open(options.repo, runtime);
   return { ok: true, issue: await getIssue(client, { ...target, number: Number(options.issue), fields }) };
@@ -58,7 +54,7 @@ export async function readSubIssues(options: { repo: string; issue: number }, ru
 }
 
 /** The issues with `number,title,state,labels`. As many entries as the limit can mean a cut list. */
-export async function readIssueList(options, runtime = {}) {
+export async function readIssueList(options: { repo: string; state?: "open" | "closed" | "all"; limit?: number; labels?: string[] }, runtime: Runtime = {}) {
   const { client, target } = await open(options.repo, runtime);
   return listIssues(client, {
     ...target,

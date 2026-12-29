@@ -119,7 +119,7 @@ async function run(argv) {
   assertWritableBody(rawBody, `--body-file ${bodyFile}`, false, NO_OVERRIDE_BODY_REMEDY);
   validateResolutionMessage(rawBody);
   if (disposition === "fixed") {
-    await assertFixedReplyShas([rawBody], { repo: repoSlug, pr }, { env: process.env, ghCommand: "gh" });
+    await assertFixedReplyShas([rawBody], { repo: repoSlug, pr }, { env: process.env });
   }
 
   const result = await replyAndMaybeResolve(

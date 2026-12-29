@@ -1,10 +1,12 @@
-// Node-loadable Pi agent render: no TypeScript syntax, so provisioning runs under plain Node
-// from an installed package. extension/sync-packaged-agents.ts re-exports these.
+// Node-loadable Pi agent render: the published package ships this file as built `.mjs`, so provisioning
+// runs under plain Node from an installed package. extension/sync-packaged-agents.ts re-exports these.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const PACKAGED_AGENTS_ROOT = new URL("../../agents/", import.meta.url);
+
+type ResolveModel = (name: string) => string | null | undefined;
 
 /**
  * The project-local agents directory, relative to the session's project root.
@@ -47,10 +49,11 @@ export const TOOL_NAME_MAP_PI = Object.freeze({
 });
 
 /** Map a list of harness-neutral tool names to deduped Pi builtin names (first-seen order). */
-export function mapAgentToolsForPi(tools) {
-  const out = [];
+export function mapAgentToolsForPi(tools?: readonly unknown[] | null): string[] {
+  const out: string[] = [];
   for (const tool of tools ?? []) {
-    const mapped = TOOL_NAME_MAP_PI[String(tool).trim()];
+    // cast: an unknown tool name reads as undefined, which the flat() below drops.
+    const mapped = TOOL_NAME_MAP_PI[String(tool).trim() as keyof typeof TOOL_NAME_MAP_PI];
     for (const name of [mapped ?? []].flat()) {
       if (!out.includes(name)) out.push(name);
     }
@@ -59,7 +62,7 @@ export function mapAgentToolsForPi(tools) {
 }
 
 /** Parse a comma- or whitespace-separated `tools:` value into a name list. */
-export function parseToolList(value) {
+export function parseToolList(value: string): string[] {
   return value
     .split(/[\s,]+/)
     .map((v) => v.trim())
@@ -79,7 +82,7 @@ export const TOOLS_LINE_RE = /^tools:[ \t]*(.*)$/m;
  * no `tools:` line is returned unchanged (defensive — all canonical agents have
  * both).
  */
-export function renderPiAgent(raw, resolveModel) {
+export function renderPiAgent(raw: string, resolveModel?: ResolveModel): string {
   const match = raw.match(FRONTMATTER_RE);
   if (!match) {
     return raw;
@@ -118,7 +121,7 @@ export function renderPiAgent(raw, resolveModel) {
  * project-local `.pi/agents/` sync (#1606) so both targets get identical Pi-valid
  * rewrites from the same neutral source.
  */
-export function writeSyncedAgents(sourceRoot, destDir, resolveModel) {
+export function writeSyncedAgents(sourceRoot: string, destDir: string, resolveModel?: ResolveModel): void {
   fs.mkdirSync(destDir, { recursive: true });
   for (const entry of fs.readdirSync(sourceRoot, { withFileTypes: true })) {
     if (!entry.isFile() || !entry.name.endsWith(".agent.md")) {
@@ -148,7 +151,7 @@ export function writeSyncedAgents(sourceRoot, destDir, resolveModel) {
  * project `.pi/agents` entry resolve from the global `~/.agents/` (already
  * Pi-valid after `syncPackagedAgents`) and stay unaffected.
  */
-export function syncProjectAgentsDir(projectRoot, sourceRoot, resolveModel) {
+export function syncProjectAgentsDir(projectRoot: string, sourceRoot: string, resolveModel?: ResolveModel): void {
   const projectAgentsDir = path.join(projectRoot, PROJECT_AGENTS_SUBPATH);
   let stat;
   try {
@@ -188,10 +191,10 @@ export function syncProjectAgentsDir(projectRoot, sourceRoot, resolveModel) {
  * worktree provisioning calls this so every checkout gets the set.
  */
 export function renderProjectAgents(
-  projectRoot,
-  sourceRoot = fileURLToPath(PACKAGED_AGENTS_ROOT),
-  resolveModel,
-) {
+  projectRoot: string,
+  sourceRoot: string = fileURLToPath(PACKAGED_AGENTS_ROOT),
+  resolveModel?: ResolveModel,
+): void {
   const dir = path.join(projectRoot, PROJECT_AGENTS_SUBPATH);
   if (fs.lstatSync(dir, { throwIfNoEntry: false })) {
     syncProjectAgentsDir(projectRoot, sourceRoot, resolveModel);

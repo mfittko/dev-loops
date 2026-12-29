@@ -53,7 +53,9 @@ import { findOperatorOwnedLineRefusal } from "./operator-owned-lines.mts";
 // auto-link candidate.
 const ISSUE_PR_ID_RE = /#(\d{1,9})/g;
 
-function isNumericCharacterReference(body, match) {
+type AllowedRefs = Iterable<number | string> | string;
+
+function isNumericCharacterReference(body: string, match: RegExpExecArray) {
   // The digit bound mirrors cmark-gfm's 8-digit entity parser: a 9-digit
   // ampersand-wrapped run is NOT decoded by the renderer, so it renders
   // literally and must not be excluded as a spent entity.
@@ -71,8 +73,8 @@ function isNumericCharacterReference(body, match) {
 // double-encoded form's output is never re-read as a fresh entity.
 const DECODABLE_ENTITY_RE = /&(?:#(?:\d{1,8}|x[0-9a-f]{1,8})|num);/gi;
 
-function decodeRenderedText(body) {
-  return body.replace(DECODABLE_ENTITY_RE, (entity) => {
+function decodeRenderedText(body: string) {
+  return body.replace(DECODABLE_ENTITY_RE, (entity: string) => {
     const inner = entity.slice(1, -1).toLowerCase();
     if (inner === "num") return "#";
     const code = inner[1] === "x" ? Number.parseInt(inner.slice(2), 16) : Number.parseInt(inner.slice(1), 10);
@@ -87,7 +89,7 @@ function decodeRenderedText(body) {
   });
 }
 
-function collectBareIds(text, found, { excludeEntities }) {
+function collectBareIds(text: string, found: Set<string>, { excludeEntities }: { excludeEntities: boolean }) {
   for (const m of text.matchAll(ISSUE_PR_ID_RE)) {
     if (excludeEntities && isNumericCharacterReference(text, m)) continue;
     found.add(m[1]);
@@ -104,9 +106,9 @@ function collectBareIds(text, found, { excludeEntities }) {
  * encoded hash plus digits must refuse, not hide). Returns [] for non-string
  * input (and for a body with no `#<digits>`).
  */
-export function extractIssuePrIds(body) {
+export function extractIssuePrIds(body: unknown) {
   if (typeof body !== "string" || body.length === 0) return [];
-  const found = new Set();
+  const found = new Set<string>();
   collectBareIds(body, found, { excludeEntities: true });
   const decoded = decodeRenderedText(body);
   if (decoded !== body) collectBareIds(decoded, found, { excludeEntities: false });
@@ -146,7 +148,7 @@ const BARE_ISSUE_PR_ID_RE = /#+(?=\d)/g;
  * the fail-closed backstop for it. Returns non-string input unchanged (stringly
  * callers coerce first).
  */
-export function neutralizeBareIssuePrIds(value) {
+export function neutralizeBareIssuePrIds<T>(value: T): T | string {
   if (typeof value !== "string") return value;
   return value.replace(BARE_ISSUE_PR_ID_RE, "");
 }
@@ -159,7 +161,7 @@ export function neutralizeBareIssuePrIds(value) {
 // caller meant to allow. Mirrors parseAllowedRefsCsv's comma-split (trim,
 // drop empties) — deliberately without its numeric validation, since this is
 // a permissive low-level guard, not the CLI arg parser.
-function normalizeAllowedRefs(allowedRefs) {
+function normalizeAllowedRefs(allowedRefs: AllowedRefs | null | undefined) {
   if (allowedRefs == null) return [];
   if (typeof allowedRefs === "string") {
     return allowedRefs.split(",").map((s) => s.trim()).filter((s) => s.length > 0);
@@ -172,19 +174,15 @@ function normalizeAllowedRefs(allowedRefs) {
  * issue/PR id (or every id it contains is explicitly allowlisted). Throws
  * otherwise, refusing to emit the body.
  *
- * @param {string} body - the generated comment body to guard.
- * @param {object} [opts]
- * @param {string} [opts.ref] - human label for the guarded surface (error context).
- * @param {Iterable<number|string>|string} [opts.allowedRefs] - explicit
- *   allowlist of deliberate cross-reference ids permitted to appear in the
- *   body. A plain string is treated as a comma-separated list (like a CLI
- *   `--allowed-refs` value), never character-split.
- * @param {boolean} [opts.standingAuthorization] - clears only the operator-owned
- *   registry entries that accept it (the Copilot `operator` marker).
- *   `allowedRefs` never clears an operator-owned line.
- * @returns {string} the (unchanged, since no stripping) body.
+ * `ref` is the human label for the guarded surface (error context).
+ * `allowedRefs` is the explicit allowlist of deliberate cross-reference ids
+ * permitted to appear in the body. A plain string is treated as a
+ * comma-separated list (like a CLI `--allowed-refs` value), never
+ * character-split. `standingAuthorization` clears only the operator-owned
+ * registry entries that accept it (the Copilot `operator` marker);
+ * `allowedRefs` never clears an operator-owned line.
  */
-export function guardCommentBodyNoIssuePrIds(body, { ref = "generated comment body", allowedRefs = [], standingAuthorization = false } = {}) {
+export function guardCommentBodyNoIssuePrIds<T>(body: T, { ref = "generated comment body", allowedRefs = [], standingAuthorization = false }: { ref?: string; allowedRefs?: AllowedRefs | null; standingAuthorization?: boolean } = {}): T {
   if (typeof body !== "string") return body;
   // OPERATOR-OWNED-LINE: no sanctioned writer posts an operator-owned line.
   const operatorRefusal = findOperatorOwnedLineRefusal(body, { standingAuthorization });
