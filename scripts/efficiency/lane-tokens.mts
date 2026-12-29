@@ -2,10 +2,12 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { parseArgs } from "node:util";
+import { parseCommandArgs } from "../_cli-primitives.mts";
 import { canonicalRepositoryRoot, piSessionDirectoryPrefix } from "../lib/audit-pi-session.mts";
 import { isDirectCliRun } from "../lib/direct-run.mts";
 import { auditEfficiency } from "../lib/efficiency-audit.mts";
+import { formatCliError } from "../lib/format-cli-error.mts";
+import { COMMAND_OPTIONS, runCommandCli } from "../lib/jq-output.mts";
 
 const USAGE = "Usage: lane-tokens.mjs (--start | --pr <n>)\n"
   + "Prints one line about PR lane tokens from the Claude Code and Pi subagent transcripts of the main checkout.\n"
@@ -51,22 +53,35 @@ async function prLine(pr) {
   return `Lane PR ${pr} so far: ${millions(rows.reduce((sum, row) => sum + row.tokens, 0))} tokens${lowerBound}${dollars}`;
 }
 
-async function main() {
-  let values;
-  try {
-    ({ values } = parseArgs({ options: { start: { type: "boolean" }, pr: { type: "string" }, help: { type: "boolean", short: "h" } } }));
-    if (!values.help) {
-      if (Boolean(values.start) === (values.pr !== undefined)) throw new TypeError("give exactly one of --start and --pr <n>");
-      if (values.pr !== undefined && !/^[1-9]\d*$/.test(values.pr)) throw new TypeError("--pr must be a positive integer");
-    }
-  } catch (error) {
-    if (!(error instanceof TypeError)) throw error;
-    process.stderr.write(`${error.message}\n${USAGE}\n`);
-    process.exitCode = 1;
-    return;
-  }
-  const text = values.help ? USAGE : values.start ? await startLine() : await prLine(values.pr);
-  process.stdout.write(`${text}\n`);
+const ruleError = (message) => Object.assign(new Error(message), { isRule: true });
+
+const OPTIONS = {
+  help: COMMAND_OPTIONS.help,
+  start: { type: "boolean", inline: "refuse" },
+  pr: { type: "string" },
+};
+
+const usageError = (error) => `${error.message}\n${USAGE}`;
+
+async function operate({ start, pr }) {
+  if (Boolean(start) === (pr !== undefined)) throw ruleError("give exactly one of --start and --pr <n>");
+  if (pr !== undefined && !/^[1-9]\d*$/.test(pr)) throw ruleError("--pr must be a positive integer");
+  return { line: start ? await startLine() : await prLine(pr) };
 }
 
-if (isDirectCliRun(import.meta.url)) await main();
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: (argv) => parseCommandArgs(argv, OPTIONS, null),
+  operate,
+  render: ({ line }) => `${line}\n`,
+  formatArgumentError: usageError,
+  formatError: (error) => (error.isRule ? usageError(error) : formatCliError(error)),
+};
+
+async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
+}
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

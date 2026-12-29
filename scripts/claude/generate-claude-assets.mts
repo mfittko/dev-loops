@@ -14,12 +14,14 @@
  *   --help, -h           Print usage and exit 0 without writing anything.
  */
 import fs from "node:fs";
-import { parseArgs } from "node:util";
 import path from "node:path";
 
 import { transformAgent, transformSkill, transformCommand, stripPiOnlyBlocks, rewriteCliInvocation, splitFrontmatter, isSkillExcludedFromClaude } from "@dev-loops/core/claude/asset-generation";
 import { isDirectCliRun } from "../lib/direct-run.mts";
 import { HOOK_BUNDLE } from "../lib/claude-hook-bundle.mts";
+import { parseCommandArgs } from "../_cli-primitives.mts";
+import { formatCliError } from "../lib/format-cli-error.mts";
+import { COMMAND_OPTIONS, runCommandCli } from "../lib/jq-output.mts";
 import { toolchainRootMismatch } from "../loop/_repo-root-resolver.mjs";
 
 /**
@@ -230,61 +232,54 @@ export function checkAssets(assets, { repoRoot = process.cwd() } = {}) {
   return drifted;
 }
 
-const USAGE = "Usage: node scripts/claude/generate-claude-assets.mjs [--check] [--repo-root <path>] [--help]\n";
+const USAGE = "Usage: node scripts/claude/generate-claude-assets.mjs [--check] [--repo-root <path>] [--help]";
 
-function main(argv) {
-  let values;
-  try {
-    ({ values } = parseArgs({
-      args: argv,
-      strict: true,
-      options: { check: { type: "boolean" }, "repo-root": { type: "string" }, help: { type: "boolean", short: "h" } },
-    }));
-  } catch (error) {
-    const missingValue = error?.code === "ERR_PARSE_ARGS_INVALID_OPTION_VALUE" && /repo-root/.test(error.message);
-    const message = missingValue ? "--repo-root requires a path value" : error.message;
-    process.stderr.write(JSON.stringify({ ok: false, error: message }) + "\n" + USAGE);
-    process.exit(1);
-  }
-  if (values.help) {
-    process.stdout.write(USAGE);
-    return;
-  }
-  const check = values.check === true;
+const OPTIONS = {
+  help: COMMAND_OPTIONS.help,
+  check: { type: "boolean", inline: "refuse" },
+  "repo-root": { type: "string" },
+};
+
+function operate({ check, repoRoot: value }) {
   let repoRoot = process.cwd();
-  if (values["repo-root"] !== undefined) {
-    const value = values["repo-root"];
-    if (value.length === 0) {
-      process.stderr.write(JSON.stringify({ ok: false, error: "--repo-root requires a path value" }) + "\n");
-      process.exit(1);
-    }
+  if (value !== undefined) {
     repoRoot = value;
     const mismatch = toolchainRootMismatch(path.resolve(value), "scripts/claude/generate-claude-assets.mjs");
-    if (mismatch) {
-      process.stderr.write(JSON.stringify({ ok: false, error: mismatch }) + "\n");
-      process.exit(1);
-    }
+    if (mismatch) throw new Error(mismatch);
   }
 
   const assets = collectGeneratedAssets({ repoRoot });
+  if (!check) return { ok: true, written: writeAssets(assets, { repoRoot }) };
 
-  if (check) {
-    const drifted = checkAssets(assets, { repoRoot });
-    if (drifted.length > 0) {
-      process.stderr.write(
-        JSON.stringify({ ok: false, error: "generated .claude assets are out of date", drifted }, null, 2) + "\n",
-      );
-      process.stderr.write("Run `node scripts/claude/generate-claude-assets.mts` and commit the result.\n");
-      process.exit(1);
-    }
-    process.stdout.write(JSON.stringify({ ok: true, checked: assets.length }) + "\n");
-    return;
+  const drifted = checkAssets(assets, { repoRoot });
+  if (drifted.length > 0) {
+    const report = `${JSON.stringify({ ok: false, error: "generated .claude assets are out of date", drifted }, null, 2)}\nRun \`node scripts/claude/generate-claude-assets.mts\` and commit the result.`;
+    throw Object.assign(new Error(report), { isDrift: true });
   }
-
-  const written = writeAssets(assets, { repoRoot });
-  process.stdout.write(JSON.stringify({ ok: true, written }, null, 2) + "\n");
+  return { ok: true, checked: assets.length };
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  main(process.argv.slice(2));
+function argumentError(error) {
+  const line = error.message === "Missing value for --repo-root"
+    ? JSON.stringify({ ok: false, error: "--repo-root requires a path value" })
+    : formatCliError(error);
+  return `${line}\n${USAGE}`;
 }
+
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: (argv) => parseCommandArgs(argv, OPTIONS, null),
+  operate,
+  // The write report is indented; the check report is one line.
+  render: (result) => (result.written ? `${JSON.stringify(result, null, 2)}\n` : undefined),
+  formatArgumentError: argumentError,
+  formatError: (error) => (error.isDrift ? error.message : formatCliError(error)),
+};
+
+async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
+}
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

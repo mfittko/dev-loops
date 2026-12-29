@@ -18,107 +18,76 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
+
+import { parseCliTokens } from "../_cli-primitives.mts";
+import { isDirectCliRun } from "../lib/direct-run.mts";
+import { formatCliError } from "../lib/format-cli-error.mts";
+import { runCommandCli } from "../lib/jq-output.mts";
+
+const OPTIONS = {
+  "loop-info": { type: "boolean", inline: "refuse" },
+  issue: { type: "string" },
+  pr: { type: "string" },
+};
 
 function parseCliArgs(argv) {
-  const opts = { loopInfo: false };
-  const requireValue = (name, token) => {
-    const v = token.value;
-    if (typeof v !== "string" || v.length === 0 || v.startsWith("--")) {
-      throw new Error(`${name} requires a value`);
-    }
-    return v;
-  };
-
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      "loop-info": { type: "boolean" },
-      issue: { type: "string" },
-      pr: { type: "string" },
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw new Error(`unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    switch (token.name) {
-      case "loop-info":
-        if (token.value !== undefined) {
-          throw new Error(`unknown argument: ${token.rawName}=${token.value}`);
-        }
-        opts.loopInfo = true;
-        break;
-      case "issue":
-        opts.issue = requireValue("--issue", token);
-        break;
-      case "pr":
-        opts.pr = requireValue("--pr", token);
-        break;
-      default:
-        throw new Error(`unknown argument: ${token.rawName}`);
-    }
-  }
-
+  // No `--help`: the command has none and refuses it.
+  const { values } = parseCliTokens(argv, OPTIONS);
+  const opts = { loopInfo: values.has("loop-info"), issue: values.get("issue"), pr: values.get("pr") };
   if (opts.issue != null && opts.pr != null) {
     throw new Error("--issue and --pr are mutually exclusive");
   }
   return opts;
 }
 
-function runCli(cliEntry, repoRoot, args) {
+const smokeFailure = (message, { status, stderr }) => Object.assign(new Error(message), { smoke: { status, stderr } });
+
+function runDevLoops(cliEntry, repoRoot, args) {
   return spawnSync(process.execPath, [cliEntry, ...args], { cwd: repoRoot, encoding: "utf8" });
 }
 
-function main(argv) {
-  let opts;
-  try {
-    opts = parseCliArgs(argv);
-  } catch (error) {
-    process.stderr.write(JSON.stringify({ ok: false, error: error.message }) + "\n");
-    return 1;
-  }
+function operate(opts) {
   const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
   const cliEntry = path.join(repoRoot, "cli", "index.mjs");
 
   // Offline, secret-free read-only info path — the CI/Docker smoke.
-  const statusRes = runCli(cliEntry, repoRoot, ["status"]);
-  if (statusRes.status !== 0) {
-    process.stderr.write(
-      JSON.stringify({ ok: false, error: "headless `dev-loops status` smoke failed", status: statusRes.status, stderr: statusRes.stderr }) + "\n",
-    );
-    return statusRes.status ?? 1;
-  }
-  process.stdout.write(statusRes.stdout);
+  const statusRes = runDevLoops(cliEntry, repoRoot, ["status"]);
+  if (statusRes.status !== 0) throw smokeFailure("headless `dev-loops status` smoke failed", statusRes);
+  let text = statusRes.stdout;
 
   // Opt-in GitHub-backed info path (needs read access; not run by the hermetic CI smoke).
   if (opts.loopInfo) {
     if (opts.issue == null && opts.pr == null) {
-      process.stderr.write(
-        JSON.stringify({ ok: false, error: "--loop-info requires an explicit --issue <n> or --pr <n> target" }) + "\n",
-      );
-      return 1;
+      throw new Error("--loop-info requires an explicit --issue <n> or --pr <n> target");
     }
     const target = opts.pr ? ["--pr", String(opts.pr)] : ["--issue", String(opts.issue)];
-    const infoRes = runCli(cliEntry, repoRoot, ["loop", "info", ...target]);
-    if (infoRes.status !== 0) {
-      process.stderr.write(
-        JSON.stringify({ ok: false, error: "headless `dev-loops loop info` smoke failed (needs GitHub read access)", status: infoRes.status, stderr: infoRes.stderr }) + "\n",
-      );
-      return infoRes.status ?? 1;
-    }
-    process.stdout.write(infoRes.stdout);
+    const infoRes = runDevLoops(cliEntry, repoRoot, ["loop", "info", ...target]);
+    if (infoRes.status !== 0) throw smokeFailure("headless `dev-loops loop info` smoke failed (needs GitHub read access)", infoRes);
+    text += infoRes.stdout;
   }
 
-  process.stdout.write(JSON.stringify({ ok: true, smoke: "headless-info", loopInfo: opts.loopInfo }) + "\n");
-  return 0;
+  return { text: `${text}${JSON.stringify({ ok: true, smoke: "headless-info", loopInfo: opts.loopInfo })}\n` };
 }
 
-process.exit(main(process.argv.slice(2)));
+function argumentError(error) {
+  const flag = /^Missing value for (--\S+)$/.exec(error.message)?.[1];
+  return flag ? JSON.stringify({ ok: false, error: `${flag} requires a value` }) : formatCliError(error);
+}
+
+const SHELL = {
+  usage: "",
+  parse: parseCliArgs,
+  operate,
+  render: ({ text }) => text,
+  formatArgumentError: argumentError,
+  formatError: (error) => (error.smoke ? JSON.stringify({ ok: false, error: error.message, ...error.smoke }) : formatCliError(error)),
+  errorExit: (error) => error.smoke?.status ?? 1,
+};
+
+async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
+}
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

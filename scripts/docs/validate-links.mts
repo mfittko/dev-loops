@@ -2,10 +2,10 @@
 import { lstat, readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
 
 import { isDirectCliRun } from "../_core-helpers.mts";
-import { requireTokenValue } from "../_cli-primitives.mts";
+import { parseCommandArgs } from "../_cli-primitives.mts";
+import { COMMAND_OPTIONS, runCommandCli } from "../lib/jq-output.mts";
 
 const DEFAULT_SCAN_PATHS = Object.freeze([
   "README.md",
@@ -53,42 +53,11 @@ function resolveDefaultRepoRoot() {
   return fileURLToPath(new URL("../../", import.meta.url));
 }
 
-function parseError(message) {
-  return Object.assign(new Error(message), { usage: USAGE });
-}
+const OPTIONS = { help: COMMAND_OPTIONS.help, root: { type: "string" } };
 
-export function parseValidateLinksCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: { help: { type: "boolean", short: "h" }, root: { type: "string" } },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  const options = {
-    help: false,
-    repoRoot: resolveDefaultRepoRoot(),
-  };
-
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "root") {
-      options.repoRoot = path.resolve(requireTokenValue(token));
-      continue;
-    }
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
-
-  return options;
+function parseCliArgs(argv) {
+  const { help, root } = parseCommandArgs(argv, OPTIONS, null);
+  return { help, repoRoot: root ? path.resolve(root) : resolveDefaultRepoRoot() };
 }
 
 function toPosixPath(value) {
@@ -577,47 +546,41 @@ export function formatBrokenLinkReport(brokenLinks) {
   return lines.join("\n");
 }
 
-/** Run the validator, write the CLI report (`err` for a broken-link report) and return the exit code. */
-export async function run({ root = resolveDefaultRepoRoot(), out = process.stdout, err = process.stderr } = {}) {
+const okLine = (result) => `Markdown links OK (${result.scannedFiles.length} files, ${result.checkedLinkCount} links checked).\n`;
+
+/** Run the validator, write the report (`err` for a broken-link report) and return the exit code. */
+export async function run({ root = resolveDefaultRepoRoot(), out, err = out }) {
   const result = await validateMarkdownLinks({ repoRoot: root });
   if (result.ok) {
-    out.write(`Markdown links OK (${result.scannedFiles.length} files, ${result.checkedLinkCount} links checked).\n`);
+    out.write(okLine(result));
     return 0;
   }
   err.write(`${formatBrokenLinkReport(result.brokenLinks)}\n`);
   return 1;
 }
 
-async function main() {
-  try {
-    const options = parseValidateLinksCliArgs(process.argv.slice(2));
+// This command's error output is plain text, not the JSON envelope.
+const failure = (error) => `Markdown link validation failed: ${error instanceof Error ? error.message : String(error)}`;
 
-    if (options.help) {
-      process.stdout.write(`${USAGE}\n`);
-      process.exitCode = 0;
-      return;
-    }
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: parseCliArgs,
+  operate: async ({ repoRoot }) => {
+    const result = await validateMarkdownLinks({ repoRoot });
+    if (!result.ok) throw Object.assign(new Error(formatBrokenLinkReport(result.brokenLinks)), { brokenLinks: true });
+    return result;
+  },
+  render: okLine,
+  argumentExit: 2,
+  formatArgumentError: (error) => (/^(?:Unknown|Unexpected) argument/.test(error.message) ? `${error.message}\n\n${USAGE}` : failure(error)),
+  formatError: (error) => (error.brokenLinks ? error.message : failure(error)),
+  errorExit: (error) => (error.brokenLinks ? 1 : 2),
+};
 
-    process.exitCode = await run({ root: options.repoRoot });
-  } catch (error) {
-    // Deliberately out of formatCliError's scope: this tool's error output is
-    // human-readable TEXT (a message + the full usage body), not the JSON
-    // { ok, error, hint } envelope — AC5's short-error contract targets
-    // JSON-emitting gate CLIs specifically, and forcing this into JSON would
-    // break its plain-text consumers for no token saving (nothing here parses
-    // stderr as JSON).
-    if (error instanceof Error && "usage" in error && typeof error.usage === "string") {
-      process.stderr.write(`${error.message}\n\n${error.usage}\n`);
-      process.exitCode = 2;
-      return;
-    }
-
-    const message = error instanceof Error ? error.message : String(error);
-    process.stderr.write(`Markdown link validation failed: ${message}\n`);
-    process.exitCode = 2;
-  }
+async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  await main();
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

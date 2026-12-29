@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-import { parseArgs } from "node:util";
+import { parseCommandArgs } from "../_cli-primitives.mts";
 import { isDirectCliRun } from "../lib/direct-run.mts";
 import { ArgError, auditEfficiency } from "../lib/efficiency-audit.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mts";
+import { formatCliError } from "../lib/format-cli-error.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 
 const USAGE = "Usage: audit.mjs --root <dir> --from <iso> --to <iso>\n"
   + "Offline token, tool-call, denial and cost totals per role and per PR over the subagent transcripts whose first record is in [from, to).\n"
@@ -12,27 +13,29 @@ const USAGE = "Usage: audit.mjs --root <dir> --from <iso> --to <iso>\n"
   + "Output (stdout, JSON): { ok, roles: [{ role, agents, tokens, toolCalls, denials, cost }], prs: [{ pr: \"<n>\" | \"unattributed\", agents, tokens, toolCalls, denials, cost }] }\n\n"
   + JQ_OUTPUT_USAGE;
 
-async function main() {
-  try {
-    let values;
-    try {
-      ({ values } = parseArgs({
-        options: { root: { type: "string" }, from: { type: "string" }, to: { type: "string" }, help: { type: "boolean", short: "h" }, ...JQ_OUTPUT_PARSE_OPTIONS },
-      }));
-    } catch (error) {
-      if (error instanceof TypeError) throw new ArgError(error.message);
-      throw error;
-    }
-    if (values.help) {
-      process.stdout.write(`${USAGE}\n`);
-      return;
-    }
-    process.exitCode = emitResult(await auditEfficiency(values), { jq: values.jq, silent: values.silent, fields: values.fields });
-  } catch (error) {
-    if (!(error instanceof ArgError)) throw error;
-    process.stderr.write(`${error.message}\n${USAGE}\n`);
-    process.exitCode = 1;
-  }
+const OPTIONS = {
+  ...COMMAND_OPTIONS,
+  silent: { type: "boolean", short: "s", inline: "refuse" },
+  root: { type: "string" },
+  from: { type: "string" },
+  to: { type: "string" },
+};
+
+const usageError = (error) => `${error.message}\n${USAGE}`;
+
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: (argv) => parseCommandArgs(argv, OPTIONS, null),
+  operate: (options) => auditEfficiency(options),
+  formatArgumentError: usageError,
+  formatError: (error) => (error instanceof ArgError ? usageError(error) : formatCliError(error)),
+  strictPaths: false,
+};
+
+async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
-if (isDirectCliRun(import.meta.url)) await main();
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };
