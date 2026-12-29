@@ -19,6 +19,7 @@ import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment
 import { buildSnapshotFromPrFacts, interpretLoopState, isCopilotRoundCapReached, reopenRoundCapCycle, STATE, summarizeLoopInterpretation } from "@dev-loops/core/loop/copilot-loop-state";
 import { evaluateEarlySurface } from "./early-surface-checks.mts";
 import { evaluatePrSizeBudget } from "./check-size-budget.mts";
+import { evaluateAdrTripwire } from "./check-adr-tripwire.mts";
 import { forecastWlocs } from "./spec-lint.mts";
 import { checkBaseFreshness } from "./pre-write-remote-freshness-guard.mts";
 import { applyFormalRequestGuard, applyStaleBase, buildAdrTripwireField, buildSizeBudgetField, evaluatePrGateCoordination, isRoundCapReachedCleanGrant, PR_CHECKPOINT, PR_CHECKPOINT_ACTION, PRE_APPROVAL_BOUNDARIES, REFINEMENT_ARTIFACT_SPEC_SOURCE } from "@dev-loops/core/loop/pr-gate-coordination";
@@ -1895,6 +1896,8 @@ export async function detectPrGateCoordinationState(options, baseRuntime = {}) {
         head: context.currentHeadSha,
         prBody: typeof context.prData?.body === "string" ? context.prData.body : "",
         repoRoot,
+        evaluateAdrTripwireFn: evaluateAdrTripwire,
+        evaluatePrSizeBudgetFn: evaluatePrSizeBudget,
       });
   // Probe the next review independently of the posted round, including a fresh head after a fixer push.
   const isDraft = context.prData?.isDraft;

@@ -9,7 +9,7 @@
 import { execFileSync } from "node:child_process";
 import { parse as parseYaml } from "yaml";
 
-import { DEVLOOPS_CONFIG_PATHS } from "./check-adr-tripwire.mts";
+import { DEVLOOPS_CONFIG_PATHS } from "../lib/gate-config-sources.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
 
 function defaultGit(args, { repoRoot }) {
