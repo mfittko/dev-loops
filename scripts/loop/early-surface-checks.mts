@@ -1,6 +1,4 @@
 import { buildAdrTripwireField, buildSizeBudgetField } from "@dev-loops/core/loop/pr-gate-coordination";
-import { evaluateAdrTripwire } from "./check-adr-tripwire.mts";
-import { evaluatePrSizeBudget } from "./check-size-budget.mts";
 
 /**
  * ADR-TRIPWIRE-EARLY-SURFACE: evaluate the ADR tripwire and the size budget
@@ -13,8 +11,8 @@ export async function evaluateEarlySurface({
   head,
   prBody = "",
   repoRoot = process.cwd(),
-  evaluateAdrTripwireFn = evaluateAdrTripwire,
-  evaluatePrSizeBudgetFn = evaluatePrSizeBudget,
+  evaluateAdrTripwireFn,
+  evaluatePrSizeBudgetFn,
 } = {}) {
   const base = `origin/${baseRefName}`;
   const settle = async (fn) => { try { return await fn(); } catch { return null; } };
