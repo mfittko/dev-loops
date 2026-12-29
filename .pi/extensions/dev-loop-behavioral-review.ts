@@ -93,7 +93,7 @@ function isDevLoopCompletion(content: unknown): boolean {
  * Resolve the checkpoint file's REPO ROOT — the main git checkout — from any
  * cwd inside the repo's worktree family. `.pi/dev-loop-retrospective-checkpoint.json`
  * lives ONCE per repo, not once per worktree, and `scripts/loop/checkpoint-contract.mjs`
- * / `scripts/loop/resolve-dev-loop-startup.mjs` both resolve the exact same
+ * / `scripts/loop/_retrospective-checkpoint.mts` both resolve the exact same
  * root — this is a vendored copy of that same `git worktree list` first-line
  * parse (the extension bundle runs in a separate runtime from those Node
  * scripts, so the logic is duplicated here rather than imported, matching

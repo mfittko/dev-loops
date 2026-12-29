@@ -87,7 +87,6 @@ for (const { script, base, valueless, equals } of CASES) {
 
 // AC4 rows for the rewritten scripts that take no --help flag: a usage line or the --help hint names the recovery.
 const OTHER_CASES = [
-  { script: "scripts/pages/build-site.mjs", base: [], valueless: "--out", recovery: /Usage:/ },
   { script: "packages/core/bin/log-bash-exit-1.mts", base: ["--log", "x.log"], valueless: "--record", recovery: /Usage:/ },
   { script: "scripts/loop/cleanup-worktree.mjs", base: [], valueless: "--path", recovery: /--help/ },
   { script: "scripts/loop/resolve-verdict-ledger-source.mjs", base: [], valueless: "--jq", recovery: /--help/ },

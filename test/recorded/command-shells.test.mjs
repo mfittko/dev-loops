@@ -74,6 +74,13 @@ const DIFFERENCES = {
   "scripts/loop/check-retro-tooling.mjs --transcript": missing("--transcript"),
   "scripts/loop/check-retro-tooling.mjs --jq": missing("--jq"),
   "scripts/loop/check-retro-tooling.mjs --fields": missing("--fields"),
+  "scripts/release/assert-gh-wire-release.mjs --no-such-option": "Unknown argument: --no-such-option\n<help>\n",
+  "scripts/release/assert-core-dependency-version.mjs --help": "::error::Unknown argument: --help\n",
+  "scripts/release/assert-core-dependency-version.mjs --no-such-option": "::error::Unknown argument: --no-such-option\n",
+  "scripts/release/extract-changelog-section.mjs --no-such-option": "error: Unknown argument: --no-such-option\n\n<help>\n",
+  "scripts/release/verify-release-approval.mjs --no-such-option": unknown("--no-such-option", HELP, { usage: "<help>" }),
+  "scripts/release/verify-release-approval.mjs --silent=false": unknown("--silent=false", HELP, { usage: "<help>" }),
+  "scripts/release/verify-release-approval.mjs --fields": unknown("--fields", HELP, { usage: "<help>" }),
 };
 
 // The exit codes that differ from the record: the validators ignored a wrong option and now refuse it.
@@ -92,6 +99,8 @@ function converted({ code, stdout, stderr }, difference, help) {
     // A recorded "Unknown argument" that already names its recovery stays as it is.
     stderr: (changed.stderr ?? stderr.replace(/"error":"Unknown (?:flag|argument): ((?:[^"\\]|\\.)*)"(?!,"recovery")/u, (_match, flag) =>
       `"error":"Unknown argument: ${flag}","recovery":"Rerun without ${flag} and any value given with it; ${HELP}."`))
+      // A help text inside a JSON error line is one JSON string.
+      .replaceAll('"<help>"', () => JSON.stringify(help))
       .replaceAll("<help>", () => help),
   };
 }
