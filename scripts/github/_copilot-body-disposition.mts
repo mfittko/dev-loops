@@ -26,7 +26,6 @@ import {
   COPILOT_DISPOSITION,
   isCopilotErrorReview,
 } from "@dev-loops/core/github/copilot-helpers";
-// @ts-expect-error -- a plain .mjs module without types
 import { buildCopilotDispositionQuestion } from "@dev-loops/core/github/ask-merge-approval";
 import { bareMarkdown, parseCopilotBodyDispositionMarker } from "@dev-loops/core/github/copilot-body-disposition-marker";
 import { isSanctionedCopilotReviewerLogin, isTrustedRestComment } from "@dev-loops/core/github/comment-trust";
