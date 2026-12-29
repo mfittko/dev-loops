@@ -33,34 +33,11 @@ import { readFile } from "node:fs/promises";
 
 // Shared node:-builtins-only predicate: import-safe in release.yml (no `npm ci`).
 import { isDirectCliRun } from "../lib/direct-run.mts";
+import { parseBunLock } from "../lib/release-bun-lock.mts";
+import { extractFullVersion } from "../lib/release-versions.mts";
 
 const CORE_DEP = "@dev-loops/core";
 const CORE_WORKSPACE_KEY = "packages/core";
-
-/**
- * Extract the full version token (`major.minor.patch[-prerelease]`) from a
- * semver version or npm range. Anchored at the start of the spec: only leading
- * range operators (^, ~, >=, <, =) and whitespace plus a `v`/`V` shorthand may
- * precede the version, so a spec that merely CONTAINS a version substring
- * (e.g. `workspace:^1.0.0-rc.7`, `file:core-1.0.0-rc.7.tgz`) fails closed
- * instead of false-passing. Takes the first
- * version token in a compound range; build metadata (`+build`) is dropped
- * because it does not affect version precedence.
- * @param {string} spec
- * @returns {string} e.g. "1.0.0-rc.7"
- */
-export function extractFullVersion(spec) {
-  const match = String(spec).match(
-    /^[\s^~>=<]*[vV]?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?/,
-  );
-  if (!match) {
-    throw new Error(`cannot parse a full version from "${spec}"`);
-  }
-  const [, major, minor, patch, prerelease] = match;
-  return prerelease === undefined
-    ? `${major}.${minor}.${patch}`
-    : `${major}.${minor}.${patch}-${prerelease}`;
-}
 
 /**
  * Assert the `@dev-loops/core` dependency range is in lockstep (same full
@@ -139,24 +116,6 @@ export function assertBunLockInLockstep({ releaseVersion, lockfile } = {}) {
       `${CORE_DEP} dependency spec`,
     ],
   };
-}
-
-/** Parse Bun's text lockfile (JSONC with trailing commas) without dependencies. */
-export function parseBunLock(raw) {
-  return JSON.parse(String(raw).replace(/"(?:\\.|[^"\\])*"|,\s*([}\]])/gu, (match, close) => close ?? match));
-}
-
-/** Names of the root workspace's dependencies, devDependencies and optionalDependencies in a parsed bun.lock. */
-export function rootWorkspaceDependencyNames(lock) {
-  const root = lock?.workspaces?.[""] ?? {};
-  return new Set([root.dependencies, root.devDependencies, root.optionalDependencies].flatMap((d) => Object.keys(d ?? {})));
-}
-
-/** Whether a lockfile package entry is installable on this host, given its optional `os`/`cpu` gates. */
-export function isInstallableOnHost(pkg) {
-  if (pkg.os && !pkg.os.includes(process.platform)) return false;
-  if (pkg.cpu && !pkg.cpu.includes(process.arch)) return false;
-  return true;
 }
 
 /**

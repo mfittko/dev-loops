@@ -7,7 +7,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { isDirectCliRun } from "../lib/direct-run.mts";
-import { resolveNpmDistTag } from "./resolve-npm-dist-tag.mts";
+import { resolveNpmDistTag } from "../lib/release-versions.mts";
 
 const USAGE = `Usage: assert-gh-wire-release.mjs --tag <gh-wire-v<version>>
 Passes when the tag version equals packages/gh-wire/package.json and HEAD is on an

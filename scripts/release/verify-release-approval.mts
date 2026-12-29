@@ -33,7 +33,7 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mts";
-import { resolveNpmDistTag } from "./resolve-npm-dist-tag.mts";
+import { resolveNpmDistTag } from "../lib/release-versions.mts";
 import { isDirectCliRun } from "../lib/direct-run.mts";
 
 const USAGE = `Usage: verify-release-approval.mjs --version <semver> --repo <owner/name> [--package gh-wire] [--operator <login>] [--release-commit-date <iso>] [--jq <filter>] [--silent]

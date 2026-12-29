@@ -23,7 +23,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { bumpVersion, inspectSurfaces, run, stampChangelog, writeClaudePluginPin, writeManifestSurfaces } from "../../scripts/release/bump-version.mts";
-import { extractChangelogSection } from "../../scripts/release/extract-changelog-section.mts";
+import { extractChangelogSection } from "../../scripts/lib/release-changelog.mts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const CORE_DEP = "@dev-loops/core";

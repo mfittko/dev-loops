@@ -5,11 +5,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
+import { parseBunLock } from "../../scripts/lib/release-bun-lock.mts";
+import { extractFullVersion } from "../../scripts/lib/release-versions.mts";
 import {
   assertCoreDependencyInLockstep,
   assertBunLockInLockstep,
-  extractFullVersion,
-  parseBunLock,
 } from "../../scripts/release/assert-core-dependency-version.mts";
 
 const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));

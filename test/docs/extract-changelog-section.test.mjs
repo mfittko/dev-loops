@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { extractChangelogSection } from "../../scripts/release/extract-changelog-section.mts";
+import { extractChangelogSection } from "../../scripts/lib/release-changelog.mts";
 
 const scriptPath = path.resolve("scripts/release/extract-changelog-section.mts");
 

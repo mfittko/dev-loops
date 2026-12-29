@@ -50,9 +50,9 @@ import { isDirectCliRun } from "../lib/direct-run.mts";
 import { parseCliTokens } from "../_cli-primitives.mts";
 import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mts";
 import { emitResult } from "../lib/jq-output.mts";
-import { extractFullVersion } from "./assert-core-dependency-version.mts";
-import { extractChangelogSection } from "./extract-changelog-section.mts";
-import { FRAGMENTS_DIR, FRAGMENT_SECTIONS, UNRELEASED_HEADING_RE, assembleFragments, groupUnreleasedLines, readFragments, versionHeadingRe } from "./assemble-changelog-fragments.mts";
+import { extractFullVersion } from "../lib/release-versions.mts";
+import { FRAGMENTS_DIR, FRAGMENT_SECTIONS, UNRELEASED_HEADING_RE, extractChangelogSection, groupUnreleasedLines, versionHeadingRe } from "../lib/release-changelog.mts";
+import { assembleFragments, readFragments } from "./assemble-changelog-fragments.mts";
 
 const CORE_DEP = "@dev-loops/core";
 // A bare full semver token, optionally with a prerelease suffix. Build metadata

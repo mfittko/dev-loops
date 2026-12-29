@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 
 // Shared node:-builtins-only predicate: import-safe in release.yml (no `npm ci`).
 import { isDirectCliRun } from "../lib/direct-run.mts";
-import { versionHeadingRe } from "./assemble-changelog-fragments.mts";
+import { extractChangelogSection } from "../lib/release-changelog.mts";
 
 const USAGE = `Usage: extract-changelog-section.mjs --version <v> [--changelog <path>]
 
@@ -10,48 +10,6 @@ Prints the CHANGELOG.md section for <version> (the block from "## <version>"
 up to the next "## " heading). Exits 1 if no such section exists or the section
 is empty, so a release is never created for an undocumented version. Exits 2 on
 usage/argument errors (missing --version, missing flag value, unreadable file).`;
-
-/**
- * Extract the changelog block for a single version.
- *
- * Matches a heading line of the form "## <version>" optionally followed by
- * " - <date>" (or any trailing text), and returns everything up to but not
- * including the next "## " heading. Returns null when no matching section
- * exists (fail closed — caller must not synthesize notes).
- *
- * @param {string} changelog - Full CHANGELOG.md contents.
- * @param {string} version - Version without a leading "v" (e.g. "0.5.0").
- * @returns {string|null} Trimmed section body (without the heading), or null.
- */
-export function extractChangelogSection(changelog, version) {
-  const lines = changelog.split("\n");
-  // A heading is "## " followed by the exact version token, then either end of
-  // line or a non-version-character (space / "-"). This avoids "0.5.0" matching
-  // "0.5.0-rc1" or "0.5.01".
-  const headingRe = versionHeadingRe(version);
-
-  let start = -1;
-  for (let i = 0; i < lines.length; i += 1) {
-    if (headingRe.test(lines[i])) {
-      start = i;
-      break;
-    }
-  }
-
-  if (start === -1) {
-    return null;
-  }
-
-  const body = [];
-  for (let i = start + 1; i < lines.length; i += 1) {
-    if (/^##\s/.test(lines[i])) {
-      break;
-    }
-    body.push(lines[i]);
-  }
-
-  return body.join("\n").trim();
-}
 
 export async function main(argv = process.argv.slice(2)) {
   if (argv.includes("--help") || argv.includes("-h")) {
