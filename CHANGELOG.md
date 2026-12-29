@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.4.0-pre.6
+
+### Fixed
+
+- Codex can start a gate round: the gate coordinator task name has no hyphen (#4744)
+- `pr create` and the freshness guard print the recovery when the Codex sandbox denies a fetch (#4744)
+- The freshness guard names a branch that origin does not have and prints a recovery (#4744)
+
 ## 1.4.0-pre.5
 
 ### Fixed

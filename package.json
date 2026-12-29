@@ -97,7 +97,7 @@
   },
   "dependencies": {
     "@dagrejs/dagre": "1.1.8",
-    "@dev-loops/core": "^1.4.0-pre.5",
+    "@dev-loops/core": "^1.4.0-pre.6",
     "yaml": "^2.9.0",
     "zod": "^4.6.6"
   },
@@ -109,7 +109,7 @@
     "url": "https://github.com/mfittko/dev-loops/issues"
   },
   "homepage": "https://github.com/mfittko/dev-loops#readme",
-  "version": "1.4.0-pre.5",
+  "version": "1.4.0-pre.6",
   "files": [
     "cli/",
     "lib/",
