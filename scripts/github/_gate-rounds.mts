@@ -16,13 +16,13 @@ import { runGitCommand } from "../lib/git-delta.mts";
 
 type RoundIdentity = { roundId?: unknown; judgeExecution?: unknown; completed?: unknown };
 /** The round being asked about; `headSha` may be abbreviated. */
-type RoundQuery = { repo: string; pr: number | string; gate: string; headSha: string; tmpRoot?: string; roundIdentity?: RoundIdentity; prBody?: string | null };
-/** The fields this module reads of a ledger finding; the core helpers read more. */
-type Finding = { clusterId?: unknown; judgeDisposition?: unknown; judgeTitle?: unknown; summary?: unknown; angle?: unknown; severity?: unknown; judgeRationale?: unknown; line?: unknown; remedyKind?: unknown };
-/** The fields this module reads of a closed round's ledger; the file holds more. */
-type RoundLog = { headSha: string; loggedAt?: unknown; roundCause?: unknown; prBodySha256?: unknown; roundIdentity?: RoundIdentity; findings?: Finding[] };
+export type RoundQuery = { repo: string; pr: number | string; gate: string; headSha: string; tmpRoot?: string; roundIdentity?: RoundIdentity; prBody?: string | null };
+/** The fields this module and the cap rule read of a ledger finding; the core helpers read more. */
+type Finding = { clusterId?: unknown; judgeDisposition?: unknown; judgeTitle?: unknown; summary?: unknown; angle?: unknown; severity?: unknown; judgeRationale?: unknown; line?: unknown; remedyKind?: unknown; file?: unknown; files?: unknown; capClosed?: unknown };
+/** The fields this module and the cap rule read of a closed round's ledger; the file holds more. */
+export type RoundLog = { headSha: string; verdict?: unknown; loggedAt?: unknown; roundCause?: unknown; prBodySha256?: unknown; roundIdentity?: RoundIdentity; findings?: Finding[] };
 type ReadOptions = { repoRoot: string; onUnreadable?: (name: string) => void; onOutOfBand?: (name: string) => void; includeRetainedCurrentHead?: boolean; includeLiveCurrentHead?: boolean; withPaths?: boolean };
-type Counting = { repoRoot: string; includeLiveCurrentHead?: boolean };
+export type Counting = { repoRoot: string; includeLiveCurrentHead?: boolean };
 
 /**
  * The shared finished-round predicate. The writer stamps `roundIdentity: { roundId, judgeExecution, completed }` on each ledger (the emit-plan round id and the judge execution identity, `null` when absent; `completed: true` on a finished round).
@@ -53,7 +53,7 @@ export function isInRoundRewrite(log: Pick<RoundLog, "roundIdentity" | "findings
  *
  * A retained same-head round (`<gate>-<sha>.round-<n>.json`, kept when a head is
  * re-written) is a closed round at any other head. At the current head it is read only
- * with `includeRetainedCurrentHead` (the round count and resolveCapRound in write-gate-context.mjs), so the disposition and act-item
+ * with `includeRetainedCurrentHead` (the round count and resolveCapRound in _gate-round-cap.mts), so the disposition and act-item
  * readers keep their pre-retention view of the current head.
  * `includeLiveCurrentHead` reads the live current-head ledger (`<gate>-<sha>.json`) only when the shared finished-round
  * predicate holds, so it counts exactly when the writer will retain it.
