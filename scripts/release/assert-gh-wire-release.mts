@@ -47,7 +47,9 @@ interface Args extends OutputOptions {
 // A hand parser: the release workflows run this file before any install.
 function parseArgs(argv: string[]): Args {
   if (argv.includes("--help") || argv.includes("-h")) return { help: true };
-  if (argv.length !== 2 || argv[0] !== "--tag" || !argv[1]) throw new Error(USAGE);
+  const unknown = argv[0] === "--tag" ? argv[2] : argv[0];
+  if (unknown !== undefined) throw new Error(`Unknown argument: ${unknown}\n${USAGE}`);
+  if (!argv[1]) throw new Error(USAGE);
   return { tag: argv[1] };
 }
 
@@ -55,7 +57,7 @@ const SHELL: CommandShell<Args, string> = {
   usage: `${USAGE}\n`,
   parse: parseArgs,
   argumentExit: 2,
-  formatArgumentError: () => USAGE,
+  formatArgumentError: (error) => (error as Error).message,
   operate: ({ tag }) => assertRelease(tag!),
   formatError: (error) => `::error::${(error as Error).message}`,
   render: (line) => `${line}\n`,
