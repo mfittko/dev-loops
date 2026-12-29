@@ -2,7 +2,8 @@
 import { loadCommentTrustConfig, TRUST_REFUSAL } from "../github/_comment-trust-config.mts";
 import { mkdir, writeFile } from "node:fs/promises";
 import { parseCommandArgs, parsePrNumber, runChild } from "../_cli-primitives.mts";
-import { buildParseError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
+import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
+import { viewPr } from "@dev-loops/core/github/pr-reads";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import {
   buildCheckpointFilePath,
@@ -158,17 +159,10 @@ async function checkGitStatus({ env = process.env, gitCommand = "git" } = {}) {
     : null;
   return { isDirty, isDetached, branchName, headSha };
 }
-async function fetchPrHeadIdentity({ repo, pr }: { repo: string; pr: number }, { env = process.env, ghCommand = "gh" }: { env?: NodeJS.ProcessEnv; ghCommand?: string } = {}) {
-  const result = await runChild(
-    ghCommand,
-    ["pr", "view", String(pr), "--repo", repo, "--json", "headRefName,headRefOid"],
-    env,
-  );
-  if (result.code !== 0) {
-    const detail = result.stderr.trim() || result.stdout.trim() || `exit code ${result.code}`;
-    throw new Error(`Failed to read PR head identity: ${detail}`);
-  }
-  const payload = parseJsonText(result.stdout);
+async function fetchPrHeadIdentity({ repo, pr }: { repo: string; pr: number }, env: NodeJS.ProcessEnv) {
+  const { pr: payload } = await viewPr({ repo, pr, fields: "headRefName,headRefOid" }, { env }).catch((error: unknown) => {
+    throw new Error(`Failed to read PR head identity: ${error instanceof Error ? error.message : String(error)}`);
+  });
   const branchName = typeof payload.headRefName === "string" && payload.headRefName.trim().length > 0
     ? payload.headRefName.trim()
     : null;
@@ -265,7 +259,7 @@ export async function runOuterLoop(options: Options, { env = process.env, ghComm
   let outerReason = conductorRouting.stopReason;
   let branchIdentity = null;
   if (outerReason === null && sourceMode === "local" && requiresPrLocalIdentityGate(outerAction)) {
-    const prHeadIdentity = await fetchPrHeadIdentity({ repo: normalizedRepo, pr }, { env, ghCommand });
+    const prHeadIdentity = await fetchPrHeadIdentity({ repo: normalizedRepo, pr }, env);
     conductorRouting = enrichHandoffWithPrHeadIdentity(conductorRouting, prHeadIdentity);
     branchIdentity = evaluatePrLocalIdentity({
       localBranch: gitStatus.branchName,

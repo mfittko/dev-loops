@@ -2,12 +2,15 @@ import assert from "node:assert/strict";
 import { access, mkdir, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { test } from "bun:test";
+import { afterEach, test } from "bun:test";
 
 import { resolveRepoCoordinationRoot } from "../../scripts/loop/_pr-runner-coordination.mts";
 import { writePrGateCoordinationSnapshot } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
 import { runCli } from "../../scripts/loop/loop-board.mts";
+import { installGhBridge, removeGhBridge } from "../_github-fake.mjs";
 import { runNode, withTempDir, writeGhStub } from "../_helpers.mjs";
+
+afterEach(removeGhBridge);
 
 const scriptPath = fileURLToPath(new URL("../../scripts/loop/loop-board.mts", import.meta.url));
 const sink = () => {
@@ -31,6 +34,7 @@ test("reads the coordination files, degrades a refused unit, exits 0 and runs th
     const stdout = sink();
     let runtime;
     process.exitCode = 0;
+    installGhBridge(openPrs(1, 2, 3));
     await runCli(["--repo", "o/r", "--json"], {
       stdout,
       cwd: dir,
@@ -42,7 +46,6 @@ test("reads the coordination files, degrades a refused unit, exits 0 and runs th
       },
       laneInfo: async () => null,
       countRounds: async () => 3,
-      runChild: openPrs(1, 2, 3),
     });
     assert.equal(process.exitCode, 0);
     const out = JSON.parse(stdout.text());
@@ -65,7 +68,8 @@ test("a coordination file that loads no state gives an error row", async () => {
     await writeState(dir, 1, "null");
     await symlink(path.join(dir, "gone"), path.join(dir, ".pi", "runner-coordination", "o", "r", "pr-2.json"));
     const stdout = sink();
-    await runCli(["--repo", "o/r"], { stdout, cwd: dir, env: {}, laneInfo: async () => null, runChild: openPrs(1, 2) });
+    installGhBridge(openPrs(1, 2));
+    await runCli(["--repo", "o/r"], { stdout, cwd: dir, env: {}, laneInfo: async () => null });
     const out = JSON.parse(stdout.text());
     assert.deepEqual(out.units.map((u) => [u.pr, /holds no state/.test(u.error)]), [[1, true], [2, true]]);
   });
@@ -74,25 +78,30 @@ test("a coordination file that loads no state gives an error row", async () => {
 test("an absent coordination directory gives an empty board", async () => {
   await withTempDir(async (dir) => {
     const stdout = sink();
-    await runCli(["--repo", "o/r"], { stdout, cwd: dir, env: {}, runChild: openPrs() });
+    installGhBridge(openPrs());
+    await runCli(["--repo", "o/r"], { stdout, cwd: dir, env: {} });
     const out = JSON.parse(stdout.text());
     assert.deepEqual([out.ok, out.units, out.operatorActions], [true, [], []]);
   });
 });
 
-test("lists the open PRs with one bounded gh call", async () => {
+test("lists the open PRs with one bounded read", async () => {
   await withTempDir(async (dir) => {
     const calls = [];
-    await runCli(["--repo", "o/r"], {
-      stdout: sink(),
-      cwd: dir,
-      env: {},
-      runChild: async (command, args, _env, _stdin, options) => {
-        calls.push({ command, args, timeoutMs: options.timeoutMs });
-        return openPrs()();
-      },
+    const signals = [];
+    installGhBridge(async (command, args) => {
+      calls.push(args);
+      return openPrs()();
     });
-    assert.deepEqual(calls, [{ command: "gh", args: ["pr", "list", "--repo", "o/r", "--state", "open", "--limit", "1000", "--json", "number"], timeoutMs: 60_000 }]);
+    const bridged = globalThis.fetch;
+    // The copy keeps the mark of the bridge, which the client reads.
+    globalThis.fetch = Object.assign((address, init) => {
+      signals.push(init.signal instanceof AbortSignal);
+      return bridged(address, init);
+    }, bridged);
+    await runCli(["--repo", "o/r"], { stdout: sink(), cwd: dir, env: {} });
+    assert.deepEqual(calls, [["pr", "list", "--repo", "o/r", "--state", "open", "--limit", "100", "--json", "number"]]);
+    assert.deepEqual(signals, [true]);
   });
 });
 
@@ -103,7 +112,7 @@ test("a failed open PR list prints a JSON error on stderr and exits 1", async ()
     assert.equal(result.code, 1, result.stderr);
     const error = JSON.parse(result.stderr.trim().split("\n").at(-1));
     assert.equal(error.ok, false);
-    assert.match(error.error, /gh pr list failed: gh: offline/);
+    assert.match(error.error, /Listing the open PRs failed: .*gh: offline/);
     assert.equal(result.stdout, "");
   });
 });
