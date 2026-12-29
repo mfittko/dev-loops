@@ -182,7 +182,7 @@ interface ListOptions {
   env?: NodeJS.ProcessEnv;
   ghCommand?: string;
 }
-type SnapshotOptions = Omit<InspectRunOptions, "repo" | "pr"> & { refresh?: boolean; ghCommand?: string };
+type SnapshotOptions = Omit<InspectRunOptions, "repo" | "pr"> & { refresh?: boolean };
 type SignalSets = { attention: Set<string>; pending: Set<string>; ready: Set<string> };
 function buildPrSearchArgs({
   repoSlug,
@@ -288,7 +288,6 @@ function snapshotCacheKey(target: ViewerTarget, options: SnapshotOptions) {
     options.steeringStateFile ?? null,
     options.copilotInputPath ?? null,
     options.reviewerInputPath ?? null,
-    options.ghCommand ?? null,
     options.includeLoopIterations !== false,
   ]);
 }
