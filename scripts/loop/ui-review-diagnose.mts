@@ -11,47 +11,14 @@
  * Thin adapter: the diff fetch and the loop-info read are the only IO. All
  * parsing/mapping/ranking decisions live in core.
  */
-import { execFileSync } from "node:child_process";
 import { ghSync } from "@dev-loops/core/github/gh-call-log";
-import { readFileSync, statSync } from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { loadLoopInfo, readResultJson } from "./_ui-review-helpers.mts";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs, parsePositiveInteger } from "../_cli-primitives.mts";
 import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { diagnoseFailures } from "@dev-loops/core/loop/ui-review-diagnose";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
-
-/** The `loop info` script is a same-dir sibling (both live in scripts/loop/). */
-export const LOOP_INFO_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "info.mts");
-
-/** Bound a prior-stage result read, matching the PR diff fetch's maxBuffer. */
-const MAX_RESULT_BYTES = 16 * 1024 * 1024;
-
-/** Read + parse a prior-stage result JSON, bounded. Returns null ONLY for a
- * genuinely OMITTED path (`file === undefined`); a SUPPLIED path that can't be
- * stat/read/parsed FAILS CLOSED (throws `parseError`). A supplied-but-unreadable
- * path silently nulled would let a stage proceed on an incomplete ledger. */
-export function readResultJson(file: string | undefined, parseError: (message: string) => Error) {
-  if (file === undefined) return null;
-  let size;
-  try {
-    size = statSync(file).size;
-  } catch (err) {
-    throw parseError(`cannot read ${file}: ${((err as Error).message ?? err).toString()}`);
-  }
-  if (size > MAX_RESULT_BYTES) throw parseError(`${file} is too large (${size} bytes > ${MAX_RESULT_BYTES} cap)`);
-  return JSON.parse(readFileSync(file, "utf8"));
-}
-
-/** Reuse PR state from `loop info --pr --json` rather than re-fetching ad hoc. */
-export function loadLoopInfo(pr: number, repo: string, cwd: string) {
-  const raw = execFileSync(process.execPath, [LOOP_INFO_SCRIPT, "--pr", String(pr), "--repo", repo, "--json"], {
-    cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
-  });
-  return JSON.parse(raw);
-}
 
 const USAGE = `Usage:
   ui-review-diagnose.mjs --pr <number> --drive-result <path> [--repo <slug>] [--out <p>]

@@ -20,7 +20,7 @@ import { parseCommandArgs, runChild, shellQuote } from "../_cli-primitives.mts";
 import { loadDevLoopConfig, resolveUiReviewRunRecipe } from "@dev-loops/core/config";
 import { teardown } from "@dev-loops/core/loop/ui-review-teardown";
 import { cleanupWorktree } from "./cleanup-worktree.mts";
-import { readResultJson } from "./ui-review-diagnose.mts";
+import { readResultJson } from "./_ui-review-helpers.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 

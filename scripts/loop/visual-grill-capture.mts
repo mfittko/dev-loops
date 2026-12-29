@@ -21,7 +21,7 @@ import { rm } from "node:fs/promises";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { requireTokenValue } from "../_cli-primitives.mts";
 import { loadDevLoopConfig, resolveUiReviewDriveRecipe } from "@dev-loops/core/config";
-import { authenticate, dismissInterstitials, makeRunStep } from "./ui-review-drive.mts";
+import { authenticate, dismissInterstitials, makeRunStep } from "./_ui-review-helpers.mts";
 import { launchWebkit, toStopReason } from "./ui-review-capture.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 

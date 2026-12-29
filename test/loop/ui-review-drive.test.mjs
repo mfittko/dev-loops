@@ -21,12 +21,10 @@ import { resolveUiReviewDriveRecipe, DEFAULT_SERVER_LOG_EXCEPTION_PATTERN } from
 import {
   parseUiReviewDriveCliArgs,
   attachPageListeners,
-  makeRunStep,
   openServerLogTail,
-  toPerStateConsolePayload,
   runCli,
-  authenticate,
 } from "../../scripts/loop/ui-review-drive.mts";
+import { authenticate, makeRunStep, toPerStateConsolePayload } from "../../scripts/loop/_ui-review-helpers.mts";
 import { PLAYWRIGHT_MISSING_MESSAGE, WEBKIT_MISSING_MESSAGE } from "../../scripts/loop/ui-review-capture.mts";
 import { runInProcess } from "../_helpers.mjs";
 

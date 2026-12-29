@@ -20,7 +20,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { booleanFlagValue, parseCommandArgs, parsePositiveInteger, runChild, shellQuote } from "../_cli-primitives.mts";
-import { loadLoopInfo, readResultJson } from "./ui-review-diagnose.mts";
+import { loadLoopInfo, readResultJson } from "./_ui-review-helpers.mts";
 import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
 import {
   buildArtifactHtml,
