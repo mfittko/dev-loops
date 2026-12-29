@@ -16,11 +16,9 @@
 import { parseArgs } from "node:util";
 import path from "node:path";
 
-import {
-  findLatestSession as findLatestAuditSession,
-  auditPiSession,
-  formatMarkdownSummary,
-} from "../lib/audit-pi-session.mts";
+import { auditPiSession } from "../lib/audit-pi-session.mts";
+import { findLatestSession as findLatestAuditSession } from "../lib/session-reader.mts";
+import { formatMarkdownSummary } from "../lib/session-report.mts";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import {
   JQ_OUTPUT_PARSE_OPTIONS,
