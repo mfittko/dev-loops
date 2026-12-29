@@ -8,9 +8,9 @@ import { classifyFile, compileClassifyRules } from "@dev-loops/core/analysis/dif
 import {
   loadDevLoopConfig,
   resolveClassifyRules,
-  resolveGateAnglesDynamic,
-  resolveGateTier,
 } from "@dev-loops/core/config";
+import { resolveGateAnglesDynamic } from "@dev-loops/core/loop/gate-angle-selection";
+import { resolveGateTier } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { resolveAngleCarryForward, resolveConvergenceCarryForward } from "@dev-loops/core/loop/gate-carry-forward";
 
 import { computeSizeBudget } from "../../scripts/loop/check-size-budget.mts";

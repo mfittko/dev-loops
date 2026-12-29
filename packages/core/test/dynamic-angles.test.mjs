@@ -5,7 +5,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { loadDevLoopConfigStrict, resolveFanoutGroups } from "../src/config/config.mts";
+import { loadDevLoopConfigStrict } from "../src/config/config.mts";
+import { resolveFanoutGroups } from "../src/loop/gate-dispatch-policy.mts";
 import { ALWAYS_INCLUDE, ChangeCategory, resolveDynamicAngles } from "../src/analysis/change-classifier.mts";
 
 const DRAFT_ANGLES = [

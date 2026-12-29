@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { loadDevLoopConfig, resolveGateAngleContract } from "@dev-loops/core/config";
+import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { resolveGateAngleContract } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { deriveGateConfig } from "@dev-loops/core/loop/handoff-envelope";
 
 // ---------------------------------------------------------------------------
