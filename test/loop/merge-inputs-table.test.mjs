@@ -234,11 +234,12 @@ test.each([
   ["no review on an earlier head", HEAD, () => files("docs/a.md"), "unreadable"],
 ])("significant change read: %s", async (_name, reviewed, answer, value) => {
   const actual = await readSignificantChange(
-    { repo: "o/r", currentHeadSha: HEAD, reviews: [review(reviewed, "", 1)] },
+    { repo: "o/r", currentHeadSha: HEAD, reviews: [{ author: { login: COPILOT }, state: "COMMENTED", commit: { oid: reviewed }, submittedAt: "2026-01-01T00:00:00Z" }] },
     { env: {}, runChild: async () => answer() },
   );
   assert.equal(actual.answer, value);
-  assert.equal(typeof actual.recovery, value === "unreadable" ? "string" : "undefined");
+  // The recovery names the compare read, or the review read when there is nothing to compare.
+  if (value === "unreadable") assert.ok(actual.recovery.includes(reviewed === HEAD ? "`gh pr view --json reviews`" : `compare/${OLD_HEAD}...${HEAD}`), actual.recovery);
 });
 
 // Recorded from the unchanged commands.
