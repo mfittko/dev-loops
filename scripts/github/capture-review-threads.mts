@@ -14,6 +14,7 @@ import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from ".
 import { readReviewThreads, REVIEW_THREADS_QUERY } from "@dev-loops/core/github/pr-reads";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
+import { MAX_REVIEW_THREAD_PAGES } from "./_review-threads-read.mts";
 export { REVIEW_THREADS_QUERY };
 const HELP = `Usage: capture-review-threads.mjs [--input <path> | --repo <owner/name> --pr <number>] [--unresolved --bodies] [--output <path>]
 Capture review threads from a GitHub PR or from a local JSON snapshot.
@@ -131,11 +132,6 @@ export function parseCaptureCliArgs(argv) {
   }
   return options;
 }
-// Bounds the pagination walk (10k threads at 100/page). A payload cycling
-// cursors or inventing fresh ones forever must fail closed, not loop or grow
-// the accumulator without ceiling.
-const MAX_REVIEW_THREAD_PAGES = 100;
-
 // A session without the `gh` program reads with GH_TOKEN or GITHUB_TOKEN. A failed,
 // cut or refused read is an error.
 //

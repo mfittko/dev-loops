@@ -1,7 +1,7 @@
 // The read-only inspection of one run. `inspect-run`, `steer-loop` and the viewer call it.
 import { readFile } from "node:fs/promises";
-import { parseJsonText, parseReviewThreads } from "../_core-helpers.mts";
-import { fetchGithubReviewThreadsPayload } from "../github/capture-review-threads.mts";
+import { parseJsonText } from "../_core-helpers.mts";
+import { readParsedReviewThreads } from "../github/_review-threads-read.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { ghJson as runGhJson } from "@dev-loops/core/github/gh";
 import { readExistingCheckpoint } from "./_checkpoint-io.mts";
@@ -74,7 +74,7 @@ function normalizeCommitsPayload(payload: unknown) {
   }));
 }
 async function fetchCopilotLoopIterations({ repo, pr, snapshot }: { repo: string; pr: number; snapshot: any }, { env, ghCommand }: GhOptions) {
-  const [prViewPayload, timelinePayload, reviewsPayload, reviewCommentsPayload, commitsPayload, reviewThreadsPayload] = await Promise.all([
+  const [prViewPayload, timelinePayload, reviewsPayload, reviewCommentsPayload, commitsPayload, reviewThreads] = await Promise.all([
     runGhJson(["pr", "view", String(pr), "--repo", repo, "--json", "headRefOid"], { env, ghCommand }),
     runGhJson(
       ["api", "-H", "Accept: application/vnd.github+json", `repos/${repo}/issues/${pr}/timeline?per_page=100`],
@@ -83,15 +83,14 @@ async function fetchCopilotLoopIterations({ repo, pr, snapshot }: { repo: string
     runGhJson(["api", `repos/${repo}/pulls/${pr}/reviews?per_page=100`], { env, ghCommand }),
     runGhJson(["api", `repos/${repo}/pulls/${pr}/comments?per_page=100`], { env, ghCommand }),
     runGhJson(["api", `repos/${repo}/pulls/${pr}/commits?per_page=100`], { env, ghCommand }),
-    fetchGithubReviewThreadsPayload({ repo, pr }, { env, ghCommand }),
+    readParsedReviewThreads({ repo, pr }, { env, ghCommand }),
   ]);
-  const reviewThreads = parseReviewThreads(reviewThreadsPayload);
   const degradedReasons: string[] = [];
   if (Array.isArray(timelinePayload) && timelinePayload.length >= 100) degradedReasons.push("timeline_page_cap");
   if (Array.isArray(reviewsPayload) && reviewsPayload.length >= 100) degradedReasons.push("reviews_page_cap");
   if (Array.isArray(reviewCommentsPayload) && reviewCommentsPayload.length >= 100) degradedReasons.push("review_comments_page_cap");
   if (Array.isArray(commitsPayload) && commitsPayload.length >= 100) degradedReasons.push("commits_page_cap");
-  // Review threads carry no page-cap reason: fetchGithubReviewThreadsPayload
+  // Review threads carry no page-cap reason: readParsedReviewThreads
   // paginates the full connection, so the source is always complete.
   return summarizeCopilotLoopIterations({
     reviewRequestEvents: normalizeTimelineReviewRequestEvents(timelinePayload),

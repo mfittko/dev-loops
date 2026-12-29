@@ -179,7 +179,7 @@ function activeReviewerRow(state: string): StateRow {
 const REVIEWER_ROWS: Rows<typeof REVIEWER_STATE> = {
   waiting_for_review_request: {
     label: "Waiting for a review request",
-    summary: "Nobody has requested a review from this reviewer.",
+    summary: "No review request is active for this pull request.",
     nextAction: "Refresh after a review request arrives.",
     signal: null,
   },
@@ -365,6 +365,8 @@ export function summarizeCurrentPrStatus(snapshot: ViewerSnapshot | null | undef
       nextAction: "Read the stop reason, trust markers, and layer summaries before proceeding.",
     };
   }
+  // A named Copilot state says more than the outer wait or handoff text below.
+  if (copilot && copilotState !== "blocked_needs_user_decision") return statusText(copilot);
   if (outerState === OUTER_STATE.CONTINUE_CURRENT_WAIT || outerAction === "continue_wait") {
     return statusText(OUTER_ROWS.continue_current_wait);
   }
@@ -375,7 +377,7 @@ export function summarizeCurrentPrStatus(snapshot: ViewerSnapshot | null | undef
     return statusText(OUTER_ROWS.handoff_to_reviewer_loop);
   }
 
-  const late = copilot ?? reviewer;
+  const late = copilot ?? (copilotState === "not present" ? reviewer : undefined);
   if (late) return statusText(late);
 
   const fallbackState = copilotState === "not present" ? (outerState === "unknown" ? outerAction : outerState) : copilotState;

@@ -28,6 +28,7 @@ const ROWS = [
   ["waiting", attention, "attention", "attention"],
   ["attention", gate, "gate", "gate"],
   ["ready", waiting, "waiting", "waiting"],
+  ["closed", waiting, "waiting", "waiting"],
   ["waiting", pending, "pending", "pending"],
   ["closed", done, "ready", "ready"],
   ["unknown", done, "ready", "ready"],

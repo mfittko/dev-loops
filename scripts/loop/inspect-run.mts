@@ -57,9 +57,6 @@ Exit codes:
   1  Argument error or unexpected runtime failure
   2  Invalid --jq filter
   3  Comment trust config refused (stderr JSON with a state field)`.trim();
-// `steer-loop` and the inspection tests import the run functions from the command.
-export { inspectRun };
-export { inspectRunLoopIterations } from "./_inspect-run.mts";
 const parseError = buildParseError(USAGE);
 export function parseInspectRunCliArgs(argv: string[]) {
   const options: {

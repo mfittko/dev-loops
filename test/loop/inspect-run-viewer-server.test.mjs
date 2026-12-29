@@ -287,13 +287,18 @@ test("createInspectRunViewerServer coalesces concurrent handoff fragment request
       await resolverGate;
       return { bundleKind: "unresolved" };
     },
-  }, async (base) => {
+  }, async (base, server) => {
     const url = `${base}/handoff-envelope.html?repo=owner%2Frepo&pr=55`;
+    // Both requests must reach the warm path while the resolver still hangs, or
+    // the 5-minute cache alone would satisfy the assertion. The server's own
+    // handler runs up to that path before this later listener fires.
+    let arrived = 0;
+    const bothArrived = new Promise((resolve) => {
+      server.on("request", () => { if (++arrived === 2) resolve(); });
+    });
     const first = requestOnce(url);
     const second = requestOnce(url);
-    // Both requests must reach the warm path while the resolver still hangs, or
-    // the 5-minute cache alone would satisfy the assertion.
-    await new Promise((resolve) => { setTimeout(resolve, 100); });
+    await bothArrived;
     releaseResolver();
     const responses = await Promise.all([first, second]);
     assert.deepEqual(responses.map((response) => response.statusCode), [200, 200]);

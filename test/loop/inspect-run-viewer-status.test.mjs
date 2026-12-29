@@ -25,7 +25,11 @@ test("summarizeCurrentPrStatus surfaces re_review_needed as a re-review headline
 });
 
 test("summarizeCurrentPrStatus names a state that had the general text", () => {
-  const snapshot = { layers: { copilot: { currentState: "pr_draft" } } };
+  const snapshot = {
+    outerState: "handoff_to_copilot_loop",
+    outerAction: "reenter_copilot_loop",
+    layers: { copilot: { currentState: "pr_draft" } },
+  };
   assert.equal(summarizeCurrentPrStatus(snapshot).label, "Draft pull request");
 });
 
