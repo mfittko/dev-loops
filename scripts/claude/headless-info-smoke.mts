@@ -23,6 +23,7 @@ import { parseCliTokens } from "../_cli-primitives.mts";
 import { isDirectCliRun } from "../lib/direct-run.mts";
 import { formatCliError } from "../lib/format-cli-error.mts";
 import { runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import { REPORT_SHELL, type Report } from "../lib/report-shell.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 
 const OPTIONS: Record<string, OptionSpec> = {
@@ -47,13 +48,8 @@ function parseCliArgs(argv: string[]): Args {
   return opts;
 }
 
-interface Smoke {
-  status: number | null;
-  stderr: string;
-}
-
-const smokeFailure = (message: string, { status, stderr }: Smoke) => Object.assign(new Error(message), { smoke: { status, stderr } });
-const smokeOf = (error: unknown) => (error instanceof Error ? (error as Error & { smoke?: Smoke }).smoke : undefined);
+const failedStep = (error: string, { status, stderr }: { status: number | null; stderr: string }): Report =>
+  ({ code: status ?? 1, text: `${JSON.stringify({ ok: false, error, status, stderr })}\n` });
 
 function runDevLoops(cliEntry: string, repoRoot: string, args: string[]) {
   return spawnSync(process.execPath, [cliEntry, ...args], { cwd: repoRoot, encoding: "utf8" });
@@ -65,7 +61,7 @@ function operate(opts: Args) {
 
   // Offline, secret-free read-only info path — the CI/Docker smoke.
   const statusRes = runDevLoops(cliEntry, repoRoot, ["status"]);
-  if (statusRes.status !== 0) throw smokeFailure("headless `dev-loops status` smoke failed", statusRes);
+  if (statusRes.status !== 0) return failedStep("headless `dev-loops status` smoke failed", statusRes);
   let text = statusRes.stdout;
 
   // Opt-in GitHub-backed info path (needs read access; not run by the hermetic CI smoke).
@@ -75,11 +71,11 @@ function operate(opts: Args) {
     }
     const target = opts.pr ? ["--pr", String(opts.pr)] : ["--issue", String(opts.issue)];
     const infoRes = runDevLoops(cliEntry, repoRoot, ["loop", "info", ...target]);
-    if (infoRes.status !== 0) throw smokeFailure("headless `dev-loops loop info` smoke failed (needs GitHub read access)", infoRes);
+    if (infoRes.status !== 0) return failedStep("headless `dev-loops loop info` smoke failed (needs GitHub read access)", infoRes);
     text += infoRes.stdout;
   }
 
-  return { text: `${text}${JSON.stringify({ ok: true, smoke: "headless-info", loopInfo: opts.loopInfo })}\n` };
+  return { code: 0, text: `${text}${JSON.stringify({ ok: true, smoke: "headless-info", loopInfo: opts.loopInfo })}\n` };
 }
 
 function argumentError(error: unknown) {
@@ -88,15 +84,14 @@ function argumentError(error: unknown) {
   return flag ? JSON.stringify({ ok: false, error: `${flag} requires a value` }) : formatCliError(error);
 }
 
-const SHELL: CommandShell<Args, ReturnType<typeof operate>> = {
+const SHELL: CommandShell<Args, Report> = {
+  ...REPORT_SHELL,
   usage: "",
   parse: parseCliArgs,
   operate,
-  render: ({ text }) => text,
+  outputToStderr: ({ code }) => code !== 0,
   formatArgumentError: argumentError,
-  // smokeOf returns a value only for an Error, so the cast holds.
-  formatError: (error) => (smokeOf(error) ? JSON.stringify({ ok: false, error: (error as Error).message, ...smokeOf(error) }) : formatCliError(error)),
-  errorExit: (error) => smokeOf(error)?.status ?? 1,
+  formatError: formatCliError,
 };
 
 async function runCli(argv: string[], io?: CommandIo) {

@@ -488,5 +488,15 @@ flowchart LR
   askMerge --> ownerGrant
   ownerGrant --> askMerge
   ownerGrant --> classify
+  decisions --> classify
+  gateDec --> digest
+  io --> gateDec
+  approvalGuard --> gateDec
+  askAnswers --> gateDec
+  writeGuard --> gateDec
+  bashGate --> gateDec
+  bashGate --> wtGuard
+  bashGate --> askMerge
+  stopGuard --> wtGuard
 ```
 

@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs } from "../_cli-primitives.mts";
 import { COMMAND_OPTIONS, runCommandCli, type CommandIo, type CommandShell, type OutputOptions, type Sink } from "../lib/jq-output.mts";
+import { collectReport, REPORT_SHELL, type Report } from "../lib/report-shell.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 
 interface Candidate {
@@ -567,13 +568,11 @@ export function formatBrokenLinkReport(brokenLinks: readonly BrokenLink[]) {
   return lines.join("\n");
 }
 
-const okLine = (result: { scannedFiles: string[]; checkedLinkCount: number }) => `Markdown links OK (${result.scannedFiles.length} files, ${result.checkedLinkCount} links checked).\n`;
-
 /** Run the validator, write the report and return the exit code. */
 export async function run({ root = resolveDefaultRepoRoot(), out }: { root?: string; out: Sink }) {
   const result = await validateMarkdownLinks({ repoRoot: root });
   if (result.ok) {
-    out.write(okLine(result));
+    out.write(`Markdown links OK (${result.scannedFiles.length} files, ${result.checkedLinkCount} links checked).\n`);
     return 0;
   }
   out.write(`${formatBrokenLinkReport(result.brokenLinks)}\n`);
@@ -583,13 +582,12 @@ export async function run({ root = resolveDefaultRepoRoot(), out }: { root?: str
 // This command's error output is plain text, not the JSON envelope.
 const failure = (error: unknown) => `Markdown link validation failed: ${error instanceof Error ? error.message : String(error)}`;
 
-const SHELL: CommandShell<Args, Awaited<ReturnType<typeof validateMarkdownLinks>>> = {
+const SHELL: CommandShell<Args, Report> = {
+  ...REPORT_SHELL,
   usage: `${USAGE}\n`,
   parse: parseCliArgs,
-  operate: ({ repoRoot }) => validateMarkdownLinks({ repoRoot }),
-  render: (result) => (result.ok ? okLine(result) : `${formatBrokenLinkReport(result.brokenLinks)}\n`),
-  outputToStderr: (result) => !result.ok,
-  exitCode: ({ ok }) => (ok ? 0 : 1),
+  operate: ({ repoRoot }) => collectReport((out) => run({ root: repoRoot, out })),
+  outputToStderr: ({ code }) => code !== 0,
   argumentExit: 2,
   // The parser throws only Error.
   formatArgumentError: (error) => (/^(?:Unknown|Unexpected) argument/.test((error as Error).message) ? `${(error as Error).message}\n\n${USAGE}` : failure(error)),
