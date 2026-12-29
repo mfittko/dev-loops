@@ -5,8 +5,8 @@ import { join, relative, win32 } from 'node:path';
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 
-import { assertSafeOutputRelationship, assertUniquePublishTargets, buildSite, injectNav, resolveRepoUrl, ARTICLES, DECKS, LANDING, NAV_LINKS, STATE_ATLAS, SIMULATOR_MODELS } from '../../scripts/pages/build-site.mts';
-import { PAGES } from '../../scripts/pages/pages.mts';
+import { assertSafeOutputRelationship, assertUniquePublishTargets, buildSite, injectNav, resolveRepoUrl, STATE_ATLAS, SIMULATOR_MODELS } from '../../scripts/pages/build-site.mts';
+import { ARTICLES, DECKS, LANDING, NAV_LINKS, PAGES }from '../../scripts/pages/pages.mts';
 
 // A deck publishes under its outFile when set (the deep-dive article and deck
 // share the source basename), else its source file name.

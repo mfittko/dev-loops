@@ -68,7 +68,7 @@ const SHELL: CommandShell<Args, void> = {
   parse: (argv) => {
     if (argv.some((arg) => arg === "--help" || arg === "-h")) return { help: true };
     const unknown = argv.find((arg) => arg.startsWith("-"));
-    if (unknown !== undefined) throw new Error(`Unknown argument: ${unknown}`);
+    if (unknown !== undefined) throw new Error(`Unknown argument: ${unknown}\n${USAGE}`);
     const [outDir, repoDir] = argv;
     if (!outDir) throw new Error(USAGE);
     return { outDir, repoDir };

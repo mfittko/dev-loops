@@ -63,7 +63,7 @@ const DIFFERENCES = {
   "scripts/security/scan-staged-diff.mjs --no-such-option": unknown("--no-such-option", HELP, { hint: "run with --help for usage" }),
   "scripts/release/assert-core-dependency-version.mjs --help": "::error::Unknown argument: --help\n",
   "scripts/release/assert-core-dependency-version.mjs --no-such-option": "::error::Unknown argument: --no-such-option\n",
-  "scripts/release/extract-changelog-section.mjs --no-such-option": "Unknown argument: --no-such-option\n",
+  "scripts/release/extract-changelog-section.mjs --no-such-option": "error: Unknown argument: --no-such-option\n\n<help>\n",
   "scripts/release/verify-release-approval.mjs --no-such-option": unknown("--no-such-option", HELP, { usage: "<help>" }),
   "scripts/release/verify-release-approval.mjs --silent=false": unknown("--silent=false", HELP, { usage: "<help>" }),
   "scripts/release/verify-release-approval.mjs --fields": unknown("--fields", HELP, { usage: "<help>" }),

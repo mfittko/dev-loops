@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
 import { parseCommandArgs, parsePositiveInteger } from "../_cli-primitives.mts";
 import { detectRepoSlug, parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { open as openRepo, readSubIssues, viewIssue } from "@dev-loops/core/github/issue-ops";
+import { openRepo, readSubIssues, viewIssue } from "@dev-loops/core/github/issue-ops";
 import { extractSection } from "@dev-loops/core/loop/markdown-sections";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, type OutputOptions } from "../lib/jq-output.mts";

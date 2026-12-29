@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { RENDERED_ARTICLES, runCli as renderArticles } from "../../scripts/pages/render-article.mts";
+import { RENDERED_ARTICLES } from "../../scripts/pages/pages.mts";
+import { runCli as renderArticles } from "../../scripts/pages/render-article.mts";
 import { runCli as buildPackages } from "../../scripts/release/build-packages.mts";
 import { captureStream } from "../_helpers.mjs";
 
@@ -46,6 +47,7 @@ test("render-article and build-packages answer --help and refuse an unknown opti
       assert.equal(result.code, 1, argv.join(" "));
       assert.equal(result.stdout, "", argv.join(" "));
       assert.match(result.stderr, /Unknown (argument|option)/, argv.join(" "));
+      if (runCli === buildPackages) assert.match(result.stderr, /\nusage: /i, argv.join(" "));
     }
     assert.equal(existsSync(out), false);
     assert.deepEqual(twins(), before);

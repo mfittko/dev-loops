@@ -52,8 +52,6 @@ import { COMMAND_OPTIONS, runCommandCli, type CommandIo, type CommandShell, type
 import { collectReport, type Report } from "../lib/report-shell.mts";
 import { RENDERED_ARTICLES } from "./pages.mts";
 
-export { RENDERED_ARTICLES };
-
 const USAGE = `Usage: node scripts/pages/render-article.mjs [--check]
 Without --check the HTML twins are written. With --check the exit code is 1 when a twin is stale.
 `;

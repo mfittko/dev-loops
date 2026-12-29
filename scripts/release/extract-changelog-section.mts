@@ -25,7 +25,7 @@ function parseArgs(argv: string[]): Args {
   const options: Args = { changelogPath: "CHANGELOG.md" };
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i]!;
-    if (flag !== "--version" && flag !== "--changelog") throw new Error(`Unknown argument: ${flag}`);
+    if (flag !== "--version" && flag !== "--changelog") throw usageError(`Unknown argument: ${flag}`);
     const value = argv[++i];
     if (value === undefined) throw usageError(`${flag} requires a value`);
     if (flag === "--version") options.version = value;
