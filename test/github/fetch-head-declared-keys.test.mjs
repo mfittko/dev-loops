@@ -25,7 +25,7 @@ async function fetchKeys({ repo = "o/r", prHead = SHA, artifacts = [art()], zipT
   const fake = fakeGitHubFetch({
     "POST /graphql": { data: { repository: { pullRequest: { headRefOid: prHead } } } },
     [`GET /repos/${repo}/actions/artifacts`]: { artifacts, total_count: artifacts.length },
-    [`GET /repos/${repo}/actions/artifacts/7/zip`]: new Response(null, { status: 302, headers: { location: SIGNED } }),
+    [`GET /repos/${repo}/actions/artifacts/7/zip`]: new Response(null, { status: 302, headers: { location: SIGNED, "content-type": "text/html;charset=utf-8" } }),
     "GET /signed": new Response("zip-bytes"),
     ...routes,
   });

@@ -2060,7 +2060,7 @@ test("a hanging head-declared-keys child is killed at the timeout and the fetch 
   const { fetch } = fakeGitHubFetch({
     "POST /graphql": { data: { repository: { pullRequest: { headRefOid: HEAD } } } },
     "GET /repos/o/r/actions/artifacts": { artifacts: [artifact], total_count: 1 },
-    "GET /repos/o/r/actions/artifacts/7/zip": new Response(null, { status: 302, headers: { location: "https://blob.example/signed" } }),
+    "GET /repos/o/r/actions/artifacts/7/zip": new Response(null, { status: 302, headers: { location: "https://blob.example/signed", "content-type": "text/html;charset=utf-8" } }),
     "GET /signed": new Response("zip-bytes"),
   });
   fetch[Symbol.for("dev-loops.fake-github")] = true;

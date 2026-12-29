@@ -7,7 +7,7 @@
 
 import { parseJsonText } from "./gh.mts";
 import { open } from "./issue-reads.mts";
-import { getPullRequest, getPullRequestGateFacts, getReviewComment, isPrViewField,listAllIssueComments, listIssueCommentsPage, listPullRequestReviews, listReviewThreads } from "./rest-reads.mts";
+import { getPullRequest, getPullRequestGateFacts, getReviewComment, isPrViewField,listAllIssueComments, listIssueCommentRows, listPullRequestReviews, listReviewThreads } from "./rest-reads.mts";
 import { runChild as defaultRunChild } from "./run-child.mts";
 
 /** @typedef {{ repo: string, pr: number | string }} PrTarget */
@@ -88,13 +88,7 @@ export async function readReviewComment({ repo, commentId }: { repo: string; com
  */
 export async function readIssueCommentRows({ repo, pr }: { repo: string; pr: number | string }, runtime: { env?: Record<string, string | undefined> } = {}): Promise<any[]> {
   const { client, target } = await open(repo, runtime);
-  const rows: any[] = [];
-  for (let page = 1; ; page += 1) {
-    const batch = await listIssueCommentsPage(client, { ...target, issue: Number(pr), page, perPage: 100 });
-    if (!Array.isArray(batch)) throw new Error("The answer of GitHub is not a list. Run the command again.");
-    rows.push(...batch);
-    if (batch.length < 100) return rows;
-  }
+  return listIssueCommentRows(client, { ...target, issue: Number(pr) });
 }
 
 /** Snapshot read: the first 100 comments per thread; `comments.pageInfo.hasNextPage` marks a cut. */

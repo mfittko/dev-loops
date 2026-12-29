@@ -46,7 +46,7 @@ export {
   withSecondaryLimitBackoff,
 } from "./gh.ts";
 export { gitEnvNoDirOverrides } from "./git-env.ts";
-export { listAllIssueComments, listPullRequestReviews, listReviewThreads, readThreadPages, type ThreadConnection } from "./reads.ts";
+export { listAllIssueComments, listIssueCommentRows, listTimelineEvents, listPullRequestReviews, listReviewThreads, readThreadPages, type ThreadConnection } from "./reads.ts";
 export {
   getPullRequestCheckRollup,
   getPullRequestChecks,

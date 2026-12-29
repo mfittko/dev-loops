@@ -119,7 +119,7 @@ const MAX_PR_FILES = 3000;
 function targetRepo(cwd: string) {
   const ghHost = process.env.GH_HOST?.trim().toLowerCase() || "github.com";
   const named = process.env.GH_REPO?.trim();
-  let slug = detectRepoSlug(cwd, (host) => host === ghHost || !host.includes(".") || host.startsWith("github.com-"));
+  let slug = detectRepoSlug(cwd, (host) => host === ghHost || !host.includes(".") || host.startsWith("github.com-") || (ghHost === "github.com" && host === "ssh.github.com"));
   if (named) {
     const parts = named.split("/");
     // The client asks `ghHost` only, so a repository of another host stays unresolved.

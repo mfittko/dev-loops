@@ -133,6 +133,8 @@ test("run-post-merge-actions CLI: re-derives the main checkout from a worktree p
 for (const [origin, status, ghRepo = ""] of [
   ["https://github.com/o/r.git", "skipped"],
   ["git@github-work:o/r.git", "skipped"],
+  // The SSH-over-443 host of github.com.
+  ["ssh://git@ssh.github.com:443/o/r.git", "skipped"],
   // A host that is not GitHub: the list is unavailable, so the action runs unscoped.
   ["https://gitlab.example.com/o/r.git", "ok"],
   // `GH_REPO` names the repository before the origin remote, as it did for `gh`.

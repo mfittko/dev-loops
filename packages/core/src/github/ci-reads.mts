@@ -4,7 +4,7 @@
  */
 import {
   getCommitComparison, getPullRequest, getPullRequestCheckRollup, getPullRequestHeadSha, getRequestedReviewers,
-  listCommitCheckRuns, listCommitCheckSuites, listCommitStatuses, listCommitWorkflowRuns, listTimelinePage,
+  listCommitCheckRuns, listCommitCheckSuites, listCommitStatuses, listCommitWorkflowRuns, listTimelineEvents,
   downloadArtifactZip, getPullRequestChecks, listRepositoryArtifacts,
 } from "./ci-issue-transport.mts";
 import { isRateLimitError } from "./gh.mts";
@@ -120,15 +120,10 @@ export async function readRequestedReviewers({ repo, pr }: Target, runtime: Read
 /** Every review request of the timeline of a pull request: who was asked and when. */
 export async function readReviewRequests({ repo, pr }: Target, runtime: ReadRuntime = {}): Promise<{ login: unknown; createdAt: string }[]> {
   const { client, target } = await open(repo, runtime);
-  const requests: { login: unknown; createdAt: string }[] = [];
-  for (let page = 1; ; page += 1) {
-    const events = await listTimelinePage(client, { ...target, issue: Number(pr), page, perPage: 100 });
-    if (!Array.isArray(events)) throw new Error("The answer of GitHub is not a list. Run the command again.");
-    for (const event of events) {
-      if (event?.event === "review_requested") requests.push({ login: event.requested_reviewer?.login, createdAt: event.created_at });
-    }
-    if (events.length < 100) return requests;
-  }
+  const events = await listTimelineEvents(client, { ...target, issue: Number(pr) });
+  return events
+    .filter((event: any) => event?.event === "review_requested")
+    .map((event: any) => ({ login: event.requested_reviewer?.login, createdAt: event.created_at }));
 }
 
 /** The GitHub Actions workflow runs of one commit. 100 entries can mean a cut list. */
