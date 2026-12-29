@@ -84,7 +84,7 @@ export function parseResolveValidationArgs(argv) {
 // after the timeout: ci-only resolves typed incomplete; local reads once more, then omits `currentHeadCi`.
 export async function defaultReadCi({ repo, pr }, { read = viewPr, timeoutMs = 10_000 } = {}) {
   let timer;
-  const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`reading the PR CI status timed out after ${timeoutMs}ms`)), timeoutMs); });
+  const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`reading the PR CI status timed out after ${timeoutMs}ms`)), timeoutMs); });
   try {
     const { pr: view } = await Promise.race([read({ repo, pr, fields: "headRefOid,statusCheckRollup" }, { signal: AbortSignal.timeout(timeoutMs) }), timeout]);
     return { headSha: view.headRefOid, rollup: view.statusCheckRollup };

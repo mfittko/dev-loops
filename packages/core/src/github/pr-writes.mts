@@ -23,12 +23,12 @@ import {
 // process.stdout, unbuffered) so the PR URL can be parsed once gh exits, without
 // changing what a caller/terminal sees. When captureStdout is false, stdout is
 // inherited unchanged.
-export function spawnCreatePr(ghArgs, { ghCommand = "gh", env = process.env } = {}, { captureStdout = false } = {}) {
+export function spawnCreatePr(ghArgs: string[], { ghCommand = "gh", env = process.env }: { ghCommand?: string; env?: NodeJS.ProcessEnv } = {}, { captureStdout = false } = {}) {
   // Spawn-based helper: no in-process `run` seam, so pass undefined (treated as
   // the live executor). In test mode this fails closed unless gh is stubbed at
   // the process boundary (writeGhStub sets DEV_LOOPS_GH_STUB).
   assertGithubWriteStubbedInTestMode(undefined, "pr create", { env });
-  return (ghCommand === "gh" ? takeGhSlot({ env }) : Promise.resolve()).then(() => new Promise((resolve, reject) => {
+  return (ghCommand === "gh" ? takeGhSlot({ env }) : Promise.resolve()).then(() => new Promise<{ code: number; stdout: string; stderr: string }>((resolve, reject) => {
     // `gh pr create` never reads stdin (body comes from --body/--body-file), so
     // the captured path ignores it rather than inheriting: inheriting a
     // never-closing stdin (e.g. an in-process test runner) would hang any child
@@ -39,16 +39,17 @@ export function spawnCreatePr(ghArgs, { ghCommand = "gh", env = process.env } = 
     });
     let stdout = "";
     let stderr = "";
-    child.stderr.setEncoding("utf8");
+    // `!` on the streams: each of them is a "pipe" in `stdio` above.
+    child.stderr!.setEncoding("utf8");
     if (captureStdout) {
-      child.stdout.setEncoding("utf8");
-      child.stdout.on("data", (chunk) => {
+      child.stdout!.setEncoding("utf8");
+      child.stdout!.on("data", (chunk) => {
         stdout += chunk;
         process.stdout.write(chunk);
       });
     }
     // Tee stderr: the caller still sees it unchanged, and the returned copy lets the caller spot the GraphQL error.
-    child.stderr.on("data", (chunk) => {
+    child.stderr!.on("data", (chunk) => {
       stderr += chunk;
       process.stderr.write(chunk);
     });

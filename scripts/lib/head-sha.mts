@@ -18,7 +18,7 @@ export const FULL_HEAD_SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
  * Normalize a full head SHA. Returns the lowercased 40- or 64-hex SHA, or null
  * if the value is not a full-length hex SHA (a short prefix returns null).
  */
-export function normalizeFullHeadSha(value) {
+export function normalizeFullHeadSha(value: unknown): string | null {
   const normalized = String(value).trim().toLowerCase();
   return FULL_HEAD_SHA_RE.test(normalized) ? normalized : null;
 }
@@ -36,7 +36,7 @@ export const FULL_HEAD_SHA_ERROR =
  * avoids hand-rolled copies drifting on case-normalization / error handling.
  * Returns the lowercased full oid.
  */
-export async function fetchPrHeadRefOid({ repo, pr }, { env = process.env, ghCommand = "gh", runChild }) {
+export async function fetchPrHeadRefOid({ repo, pr }: { repo: string; pr: string | number }, { env = process.env, ghCommand = "gh", runChild }: { env?: NodeJS.ProcessEnv; ghCommand?: string; runChild?: (command: string, args: string[], env: NodeJS.ProcessEnv) => Promise<{ code: number | null; stdout: string; stderr: string }> }): Promise<string> {
   if (typeof runChild !== "function") {
     throw new Error("fetchPrHeadRefOid requires a runChild dispatch");
   }
@@ -47,7 +47,7 @@ export async function fetchPrHeadRefOid({ repo, pr }, { env = process.env, ghCom
   let payload;
   try {
     payload = JSON.parse(res.stdout.trim());
-  } catch (e) {
+  } catch (e: any) {
     throw new Error(`Invalid JSON from gh pr view: ${e.message}`);
   }
   const head = typeof payload?.headRefOid === "string" && payload.headRefOid.trim().length > 0

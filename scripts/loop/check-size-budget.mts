@@ -41,7 +41,7 @@ import { anchorBaseRef, isBranchName, normalizeBaseBranch } from "../lib/anchor-
 import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mts";
 
 import { analyzeDiff, classifyFile, decodeGitDiffPathToken, matchesGlob, RUNTIME_PIN_BASENAMES } from "@dev-loops/core/analysis/diff-analyzer";
-import { loadDevLoopConfig, resolveClassifyRules } from "@dev-loops/core/config";
+import { loadDevLoopConfig, resolveClassifyRules, type ConfigInput } from "@dev-loops/core/config";
 
 import { HOOK_BUNDLE_TARGETS } from "../claude/generate-claude-assets.mts";
 import { isCommentLine } from "../lib/comment-line.mts";
@@ -508,7 +508,7 @@ async function loadBaseSizeConfig({ base, repoRoot }: { base: string; repoRoot: 
   const errors: { message: string; layer?: string; unknownKeysOnly?: boolean }[] = [];
   const layer = (baseName: string) => {
     const source = readHeadDevloopsSource(repoRoot, ref, baseName);
-    if (source.ok) return { raw: source.raw, path: source.path };
+    if (source.ok) return { raw: source.raw ?? null, path: source.path };
     errors.push({ message: `${baseName} could not be read` });
     return { raw: null };
   };
@@ -556,7 +556,7 @@ export async function evaluatePrSizeBudget({
  * uncommitted), from an already-loaded config. Used by lightweight startup
  * eligibility; evaluatePrSizeBudget stays the three-dot PR reader.
  */
-export function evaluateWorkingTreeSizeBudget({ config, base, repoRoot = process.cwd() }: { config?: { gates?: object; classify?: unknown } | null; base: string; repoRoot?: string }) {
+export function evaluateWorkingTreeSizeBudget({ config, base, repoRoot = process.cwd() }: { config?: ConfigInput; base: string; repoRoot?: string }) {
   const { nameStatusOutput, diffOutput, numstatOutput } = captureSizeBudgetDiff({ base, workingTree: true, repoRoot });
   return computeSizeBudget({ nameStatusOutput, diffOutput, numstatOutput, sizeConfig: Reflect.get(config?.gates ?? {}, "size") ?? {}, rules: resolveClassifyRules(config) });
 }
