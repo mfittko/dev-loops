@@ -15,7 +15,7 @@ import type { WriteRuntime } from "./issue-writes.mts";
 import { runChild as defaultRunChild } from "./run-child.mts";
 import { assertGithubWriteStubbedInTestMode } from "./test-mode-write-guard.mts";
 import {
-  convertPullRequestToDraft as sendDraft, editPullRequest as sendEdit, markPullRequestReady as sendReady, replyToReviewComment,
+  convertPullRequestToDraft as sendDraft, createPendingReview, editPullRequest as sendEdit, markPullRequestReady as sendReady, replyToReviewComment,
   rerunWorkflowRun as sendRerun, resolveReviewThread, setPullRequestState, unwrapWrite,
 } from "./write-transport.mts";
 
@@ -68,8 +68,9 @@ async function openPr(op: string, { repo, pr }: PrTarget, { env = process.env, r
   return { client: github.client, target: { ...github.target, number: Number(pr) } };
 }
 
-// A read of the operation that fails before the write keeps the sentence of the write.
-const named = (label: string) => (error: Error): never => {
+// A read of the operation that fails before the write keeps the sentence of the write. The error keeps its
+// `code` and `recovery`.
+export const named = (label: string) => (error: Error): never => {
   error.message = `${label}: ${error.message}`;
   throw error;
 };
@@ -122,6 +123,13 @@ export async function postReply({ repo, pr, commentId, body }: PrTarget & { comm
   const outcome = await replyToReviewComment(client, { ...target, commentId: Number(commentId), body });
   const { id, url } = unwrapWrite(outcome, "gh command failed", `Read the review threads of PR #${pr} of ${repo} before a retry: the reply may have landed.`);
   return { replyId: id, replyUrl: url };
+}
+
+/** A pending draft review. The caller has checked every text. The answer of GitHub is returned unchanged. */
+export async function stagePendingReview({ repo, pr, review }: PrTarget & { review: { commit_id: string; body: string; comments: object[] } }, runtime: WriteRuntime = {}): Promise<any> {
+  const { client, target } = await openPr("pending review", { repo, pr }, runtime);
+  const outcome = await createPendingReview(client, { ...target, ...review });
+  return unwrapWrite(outcome, "gh command failed", `Read the reviews of PR #${pr} of ${repo} before a retry: the pending review may have landed.`);
 }
 
 export async function resolveThread(threadId: string, { env = process.env, runChild = defaultRunChild, client, signal }: WriteRuntime = {}) {

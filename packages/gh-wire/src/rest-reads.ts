@@ -21,11 +21,17 @@ export const listIssueCommentsPage = (client: GitHubClient, target: PageTarget &
   get(client, "GET /repos/{owner}/{repo}/issues/{issue_number}/comments", paged({ ...target, issue: undefined, issue_number: target.issue }));
 export const listTimelinePage = (client: GitHubClient, target: PageTarget & { issue: number }) =>
   get(client, "GET /repos/{owner}/{repo}/issues/{issue_number}/timeline", paged({ ...target, issue: undefined, issue_number: target.issue }));
+export const getCommitComparison = (client: GitHubClient, { owner, repo, base, head }: RepoTarget & { base: string; head: string }) =>
+  get(client, "GET /repos/{owner}/{repo}/compare/{basehead}", { owner, repo, basehead: `${base}...${head}` });
+export const getRequestedReviewers = (client: GitHubClient, { owner, repo, pr }: RepoTarget & { pr: number }) =>
+  get(client, "GET /repos/{owner}/{repo}/pulls/{pull_number}/requested_reviewers", { owner, repo, pull_number: pr });
 // GitHub allows 100 sub-issues for one parent, so one page holds them all.
 export const listSubIssues = (client: GitHubClient, { owner, repo, issue }: RepoTarget & { issue: number }) =>
   get(client, "GET /repos/{owner}/{repo}/issues/{issue_number}/sub_issues", { owner, repo, issue_number: issue, per_page: 100 });
 export const getIssueComment = (client: GitHubClient, { owner, repo, commentId }: RepoTarget & { commentId: number }) =>
   get(client, "GET /repos/{owner}/{repo}/issues/comments/{comment_id}", { owner, repo, comment_id: commentId });
+export const getReviewComment = (client: GitHubClient, { owner, repo, commentId }: RepoTarget & { commentId: number }) =>
+  get(client, "GET /repos/{owner}/{repo}/pulls/comments/{comment_id}", { owner, repo, comment_id: commentId });
 export const listRunJobsPage = (client: GitHubClient, target: PageTarget & { runId: number }) =>
   get(client, "GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs", paged({ ...target, runId: undefined, run_id: target.runId }));
 export const listMilestonesPage = (client: GitHubClient, target: PageTarget & { state?: string }) =>
@@ -246,4 +252,33 @@ export async function getWorkflowRun(client: GitHubClient, { owner, repo, runId 
     allRows(client, "GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs", { owner, repo, run_id: runId }, "jobs"),
   ]);
   return { ...runFields(run, workflows), jobs: jobs.map(jobFields), startedAt: need(run, "run_started_at") };
+}
+
+/** The workflow artifacts of the repository with exactly this name. */
+export const listRepositoryArtifacts = (client: GitHubClient, { owner, repo, name }: RepoTarget & { name: string }) =>
+  allRows(client, "GET /repos/{owner}/{repo}/actions/artifacts", { owner, repo, name }, "artifacts");
+
+/**
+ * The zip of one artifact, at most `maxBytes`. GitHub answers with a signed URL on another host. The client
+ * reads that URL with its own request: it carries no token and no other header.
+ */
+export async function downloadArtifactZip(
+  client: GitHubClient,
+  { owner, repo, artifactId, maxBytes, signal }: RepoTarget & { artifactId: number; maxBytes: number; signal?: AbortSignal },
+): Promise<Buffer> {
+  const answer = await client.request("GET /repos/{owner}/{repo}/actions/artifacts/{artifact_id}/{archive_format}", {
+    owner, repo, artifact_id: artifactId, archive_format: "zip", request: { redirect: "manual" },
+  });
+  const location = answer.headers.location;
+  if (!location || new URL(location).protocol !== "https:") throw new Error("GitHub gave no https download address for the artifact.");
+  const response = await globalThis.fetch(location, { method: "GET", redirect: "error", signal });
+  if (!response.ok || !response.body) throw new Error(`The artifact download failed with status ${response.status}.`);
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+    size += chunk.byteLength;
+    if (size > maxBytes) throw new Error(`The artifact is larger than ${maxBytes} bytes.`);
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
 }

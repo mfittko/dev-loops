@@ -11,6 +11,7 @@ import { NATIVE_PI_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
 import { detectStableRelease } from "../../scripts/github/_merge-stable-release.mts";
 import { readHeadDevloopsSource } from "../../scripts/github/detect-checkpoint-evidence.mts";
 import { captureStream, useGhBridge } from "../_helpers.mjs";
+import { fakeGitHubFetch } from "../_github-fake.mjs";
 import { ghJson as defaultGhJson } from "@dev-loops/core/github/gh";
 import { scanDiffText } from "@dev-loops/core/security/secret-scan";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
@@ -2055,8 +2056,24 @@ test("mergePr passes the head-declared keys fetched for the current head to the 
 
 test("a hanging head-declared-keys child is killed at the timeout and the fetch yields no keys", async () => {
   await assert.rejects(() => boundedHeadKeysExec("sleep", ["5"], 50));
-  const keys = await fetchHeadDeclaredKeys({ repo: "o/r", pr: 1, headSha: HEAD, exec: (file, args) => boundedHeadKeysExec("sleep", ["5"], 50) });
-  assert.deepEqual(keys, []);
+  const artifact = { id: 7, name: `head-declared-keys-${HEAD}`, workflow_run: { head_sha: HEAD } };
+  const { fetch } = fakeGitHubFetch({
+    "POST /graphql": { data: { repository: { pullRequest: { headRefOid: HEAD } } } },
+    "GET /repos/o/r/actions/artifacts": { artifacts: [artifact], total_count: 1 },
+    "GET /repos/o/r/actions/artifacts/7/zip": new Response(null, { status: 302, headers: { location: "https://blob.example/signed", "content-type": "text/html;charset=utf-8" } }),
+    "GET /signed": new Response("zip-bytes"),
+  });
+  fetch[Symbol.for("dev-loops.fake-github")] = true;
+  const previous = globalThis.fetch;
+  globalThis.fetch = fetch;
+  let unzips = 0;
+  try {
+    const keys = await fetchHeadDeclaredKeys({ repo: "o/r", pr: 1, headSha: HEAD, exec: () => { unzips += 1; return boundedHeadKeysExec("sleep", ["5"], 50); } });
+    assert.deepEqual(keys, []);
+    assert.equal(unzips, 1);
+  } finally {
+    globalThis.fetch = previous;
+  }
 });
 
 test("an empty fetched key set keeps the config_load_failed gate_evidence failure and names its recovery", async () => {

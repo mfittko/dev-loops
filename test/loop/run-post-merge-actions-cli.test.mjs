@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, rm, writeFile, chmod, realpath } from "node:fs/promises";
+import { mkdtemp, rm, writeFile, chmod, realpath } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { githubPreloadEnv } from "../_github-fake-preload.mjs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -128,7 +130,16 @@ test("run-post-merge-actions CLI: re-derives the main checkout from a worktree p
   }
 });
 
-test("run-post-merge-actions CLI: onlyIfChanged scoping via gh pr diff --name-only", async () => {
+for (const [origin, status, ghRepo = ""] of [
+  ["https://github.com/o/r.git", "skipped"],
+  ["git@github-work:o/r.git", "skipped"],
+  // The SSH-over-443 host of github.com.
+  ["ssh://git@ssh.github.com:443/o/r.git", "skipped"],
+  // A host that is not GitHub: the list is unavailable, so the action runs unscoped.
+  ["https://gitlab.example.com/o/r.git", "ok"],
+  // `GH_REPO` names the repository before the origin remote, as it did for `gh`.
+  ["https://github.com/fork/r.git", "skipped", "o/r"],
+]) test(`run-post-merge-actions CLI: onlyIfChanged scoping reads the PR files of origin ${origin}${ghRepo ? ` with GH_REPO ${ghRepo}` : ""}`, async () => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pma-cli-"));
   try {
     const mainDir = await makeMainCheckout(tmp);
@@ -140,30 +151,26 @@ test("run-post-merge-actions CLI: onlyIfChanged scoping via gh pr diff --name-on
         "postMerge:",
         "  actions:",
         "    - name: scoped",
-        `      run: node -e "require('fs').writeFileSync(${JSON.stringify(marker)}, 'ran')"`,
+        `      run: touch '${marker}'`,
         "      onlyIfChanged:",
         "        - src/",
       ].join("\n"),
     );
 
-    // A `gh` stub on PATH answering `pr diff <n> --name-only` with a changed-file list
-    // that does NOT match the onlyIfChanged pattern.
-    const binDir = path.join(tmp, "bin");
-    await mkdir(binDir, { recursive: true });
-    const ghStub = path.join(binDir, "gh");
-    await writeFile(ghStub, "#!/usr/bin/env sh\necho README.md\necho docs/guide.md\n");
+    git(mainDir, ["remote", "set-url", "origin", origin]);
+
+    // The fake GitHub answers the file list with files that do NOT match the onlyIfChanged pattern.
+    const ghStub = path.join(tmp, "gh");
+    await writeFile(ghStub, '#!/usr/bin/env sh\n[ "$*" = "pr diff 7 --repo o/r --name-only" ] || exit 1\necho README.md\necho docs/guide.md\n');
     await chmod(ghStub, 0o755);
 
     const res = execFileSync("node", [scriptPath, "--repo-root", mainDir, "--pr", "7"], {
       cwd: mainDir,
       encoding: "utf8",
-      env: { ...process.env, PATH: `${binDir}:${process.env.PATH}` },
+      env: { ...githubPreloadEnv(ghStub), GH_REPO: ghRepo },
     });
-    const parsed = JSON.parse(res);
-    assert.equal(parsed.results[0].status, "skipped");
-    await assert.rejects(async () => {
-      await import("node:fs/promises").then((fs) => fs.access(marker));
-    });
+    assert.equal(JSON.parse(res).results[0].status, status);
+    assert.equal(existsSync(marker), status === "ok");
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }

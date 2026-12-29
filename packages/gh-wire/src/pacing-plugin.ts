@@ -89,10 +89,12 @@ export function pacing(octokit: Octokit, options: OctokitOptions): void {
     // read and leaves a write `unknown`; `request` alone keeps the token out of the error.
     // A GraphQL answer has an error list with an entry, or no `errors` and a `data` object.
     // A null entry would make `@octokit/graphql` throw a TypeError.
-    const { data, headers } = response;
-    const unusable = sent.url.endsWith("/graphql")
+    const { data, headers, status } = response;
+    // A redirect that the caller reads itself: GitHub answers the artifact zip with 302 and `text/html`.
+    const redirect = status >= 300 && status < 400 && Boolean(headers.location);
+    const unusable = !redirect && (sent.url.endsWith("/graphql")
       ? (data?.errors == null ? typeof data?.data !== "object" || data.data === null : !errorsOf(data)?.length || data.errors.includes(null))
-      : /^text\/html\b/iu.test(headers["content-type"] ?? "") || (sent.request?.retries === 0 && typeof data === "string" && data !== "");
+      : /^text\/html\b/iu.test(headers["content-type"] ?? "") || (sent.request?.retries === 0 && typeof data === "string" && data !== ""));
     if (unusable) {
       stopSlowRepeat();
       throw Object.assign(new Error("The answer is not an answer of GitHub."), { status: 500, request: { request: sent.request } });
