@@ -416,6 +416,14 @@ test("closeGateFindings leaves a thread with an unreadable finding marker open a
       assert.match(result.dispositionFailures[0].error, /write-gate-findings-log\.mjs --judge-verdict <path>` and pass its output path as `--ledger`, then run `close-gate-findings\.mjs/);
     },
   ));
+  // Equal unjudged findings in memory and in the file (an inline round): no judge verdict exists to write.
+  await withLedgerFile(makeLedger({ findings: [unjudged] }), (ledgerPath) => withGhStub(
+    roundEntries({ issueComments: [{ id: 1, body: verdictBody("pre_approval_gate") }], threads: [threadNode({ id: "t1", commentId: 501, body })] }),
+    async (gh) => {
+      const result = await closeGateFindings({ ledgerPath, findings: [unjudged], tmpRoot: path.join(gh.repoRoot, "tmp") }, gh);
+      assert.doesNotMatch(result.dispositionFailures[0].error, /write-gate-findings-log/);
+    },
+  ));
 });
 
 test.each([

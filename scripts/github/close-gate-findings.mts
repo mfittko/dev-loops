@@ -1249,7 +1249,7 @@ export async function closeGateFindings(options, { env = process.env, ghCommand 
   // The rerun must decide with the same inputs as this pass.
   const rerun = `--ledger ${options.ledgerPath}${options.operatorFocusFile !== undefined ? ` --operator-focus-file ${options.operatorFocusFile}` : ""}${options.tmpRoot ? ` --tmp-root ${options.tmpRoot}` : ""}${options.allowedRefs?.length ? ` --allowed-refs ${options.allowedRefs.join(",")}` : ""}`;
   // The command reads the file, so dispositions that only options.findings holds must be written to it first.
-  const beforeRerun = options.findings !== undefined && ledger.findings.some((finding) => !finding.judgeDisposition)
+  const beforeRerun = options.findings?.some((finding, index) => finding.judgeDisposition && !ledger.findings[index]?.judgeDisposition)
     ? "write the findings log again with `write-gate-findings-log.mjs --judge-verdict <path>` and pass its output path as `--ledger`, "
     : "";
   const threads = allThreads.filter((thread) => {
