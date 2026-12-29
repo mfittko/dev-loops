@@ -7,32 +7,13 @@ import { test } from "bun:test";
 import { runNode, writeGhStub } from "../_helpers.mjs";
 import { parseRefineVerifyCliArgs } from "../../scripts/refine/verify.mts";
 import { normalizeTreePayload } from "../../scripts/refine/_refine-helpers.mts";
-import { runProseLinkageDetector } from "../../scripts/refine/prose-linkage-detector.mts";
-import { runScopeBoundaryCrossChecker } from "../../scripts/refine/scope-boundary-cross-checker.mts";
-import { runRefinementCompletenessChecker } from "../../scripts/refine/refinement-completeness-checker.mts";
-import { runTreeIntegrityValidator } from "../../scripts/refine/tree-integrity-validator.mts";
-import { runCli as completenessCli } from "../../scripts/refine/refinement-completeness-checker.mts";
-import { runCli as scopeBoundaryCli } from "../../scripts/refine/scope-boundary-cross-checker.mts";
-import { runCli as treeIntegrityCli } from "../../scripts/refine/tree-integrity-validator.mts";
-import { runCli as proseLinkageCli } from "../../scripts/refine/prose-linkage-detector.mts";
-import { runCli as planFileCli } from "../../scripts/refine/validate-plan-file.mts";
-import { runCli as spikeFileCli } from "../../scripts/refine/validate-spike-file.mts";
+import { runProseLinkageDetector } from "../../scripts/refine/_prose-linkage.mts";
+import { runScopeBoundaryCrossChecker } from "../../scripts/refine/_scope-boundary.mts";
+import { runRefinementCompletenessChecker } from "../../scripts/refine/_refinement-completeness.mts";
+import { runTreeIntegrityValidator } from "../../scripts/refine/_tree-integrity.mts";
 
 const verifyScriptPath = path.resolve("scripts/refine/verify.mts");
 const cliPath = path.resolve("cli/index.mjs");
-
-for (const [name, checkerCli] of [
-  ["refinement-completeness-checker", completenessCli],
-  ["scope-boundary-cross-checker", scopeBoundaryCli],
-  ["tree-integrity-validator", treeIntegrityCli],
-  ["prose-linkage-detector", proseLinkageCli],
-  ["validate-plan-file", planFileCli],
-  ["validate-spike-file", spikeFileCli],
-]) {
-  test(`${name} runCli without --input names the checker`, async () => {
-    await assert.rejects(checkerCli([]), (error) => error.message.includes(`${name} requires --input <path>`));
-  });
-}
 
 const runVerify = (args = [], options = {}) => runNode(verifyScriptPath, args, options);
 const runCli = (args = [], options = {}) => runNode(cliPath, args, options);

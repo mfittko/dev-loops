@@ -39,7 +39,8 @@ function converted({ code, stdout, stderr }) {
   return {
     code,
     stdout,
-    stderr: stderr.replace(/"error":"Unknown flag: ((?:[^"\\]|\\.)*)"/u, (_match, flag) =>
+    // A recorded "Unknown argument" that already names its recovery stays as it is.
+    stderr: stderr.replace(/"error":"Unknown (?:flag|argument): ((?:[^"\\]|\\.)*)"(?!,"recovery")/u, (_match, flag) =>
       `"error":"Unknown argument: ${flag}","recovery":"Rerun without ${flag} and any value given with it; run the script with --help to list the accepted flags."`),
   };
 }

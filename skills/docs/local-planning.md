@@ -39,7 +39,7 @@ The grill and the refiner MAY write one `- forecast: slice=<id> wloc=<n> [files=
 
 ### Validator
 
-`scripts/refine/validate-plan-file.mjs` checks a plan file against the base sections above. It exports a pure function `validatePlanFile(markdownText)` that returns `{ checker: "validate-plan-file", ok, errors }`, where each absent or empty-body base section contributes one entry with a distinct `missing_*` code. `ok` is `true` when every base section is present with a non-empty body.
+`scripts/refine/validate-plan-file.mjs` checks a plan file against the base sections above. The module `scripts/refine/_plan-file-validator.mts` exports a pure function `validatePlanFile(markdownText)` that returns `{ checker: "validate-plan-file", ok, errors }`, where each absent or empty-body base section contributes one entry with a distinct `missing_*` code. `ok` is `true` when every base section is present with a non-empty body.
 
 The thin CLI accepts `--input <path>`, `--json`, and `--help`. The validation verdict is reported in the JSON payload; the process exits non-zero for argument or path errors (house style — see the [Validation Policy](validation-policy.md)).
 
@@ -55,7 +55,7 @@ The operator sequence for one plan file, in the order the shipped helper scripts
 
 | Stage | Helper script | Pure logic |
 |---|---|---|
-| Validate | `scripts/refine/validate-plan-file.mjs` | `validatePlanFile` (in the helper script; not a `@dev-loops/core` export) |
+| Validate | `scripts/refine/validate-plan-file.mjs` | `validatePlanFile` (in `scripts/refine/_plan-file-validator.mts`; not a `@dev-loops/core` export) |
 | Start | `scripts/loop/resolve-dev-loop-startup.mjs --plan-file <path>` | `evaluatePlanFileIntakeState` (`@dev-loops/core/loop/plan-file-intake-contract`) |
 | Refine | `scripts/refine/refine-plan-file.mjs` | `refinePlanFileInPlace` (`@dev-loops/core/loop/plan-file-refine-contract`) |
 | Promote | `scripts/refine/promote-plan.mjs` | `evaluatePromoteEligibility` / `buildPromotionPrBody` (`@dev-loops/core/loop/plan-file-promote-contract`) |
