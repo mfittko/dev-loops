@@ -92,10 +92,8 @@ const SKILLS_DOCS_EXEMPT_RE = /^(skills\/docs|\x2eclaude\/skills\/docs)\//;
  * Whether a file path is on the prose surface. skills/docs/** (and
  * .claude/skills/docs/**) is exempt across all rules, including the README
  * basename rule.
- * @param {string} filePath
- * @returns {boolean}
  */
-export function isProsePath(filePath) {
+export function isProsePath(filePath: unknown) {
   // Exported trust-boundary guard: fail closed (false) on a non-string/empty
   // argument rather than crashing.
   if (typeof filePath !== "string" || filePath.length === 0) return false;
@@ -109,26 +107,24 @@ export function isProsePath(filePath) {
   return false;
 }
 
-/**
- * @typedef {object} T0Result
- * @property {string[]} files — flat file paths
- * @property {boolean} renameOnly — true when all entries are renames (no adds/deletes/modifies)
- * @property {boolean} allDocs — true when all files are under docs/ or have a docs extension (.md/.markdown)
- */
+export interface T0Result {
+  /** Flat file paths. */
+  files: string[];
+  /** True when all entries are renames (no adds/deletes/modifies). */
+  renameOnly: boolean;
+  /** True when all files are under docs/ or have a docs extension (.md/.markdown). */
+  allDocs: boolean;
+  /** True when a content-carrying row is on the prose surface. */
+  prosePresent: boolean;
+}
 
 /**
  * Parse `git diff --name-status` output into a T0 analysis. Line format:
  * `<status>\t<path>` or `<status>\t<old>\t<new>`.
- * @param {string} nameStatusOutput
- * @returns {T0Result}
  */
 
-/**
- * Normalize path separators to forward slashes (Windows backslash paths).
- * @param {string} filePath
- * @returns {string}
- */
-function normalizeSep(filePath) {
+/** Normalize path separators to forward slashes (Windows backslash paths). */
+function normalizeSep(filePath: string) {
   return filePath.replaceAll("\\", "/");
 }
 
@@ -136,20 +132,18 @@ function normalizeSep(filePath) {
 // Git path text: the decoder that the readers of the gate diff use
 // ---------------------------------------------------------------------------
 
-const C_ESCAPES = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, "\\": 92 };
+const C_ESCAPES: Record<string, number> = {a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, "\\": 92 };
 
 /**
  * Decode a path token from git output. Git quotes a path (`"..."`) that holds a
  * `"`, a `\`, a control character or, under `core.quotePath`, a non-ASCII byte,
  * and C-escapes the content. Whitespace is part of a name: only the one TAB that
  * git appends to a `---`/`+++` path is removed.
- * @param {string} raw
- * @returns {string}
  */
-export function decodeGitDiffPathToken(raw) {
+export function decodeGitDiffPathToken(raw: unknown): string {
   const token = typeof raw === "string" ? raw.replace(/\t$/, "") : "";
   if (token.length < 2 || !token.startsWith('"') || !token.endsWith('"')) return token;
-  const parts = [];
+  const parts: Buffer[] = [];
   for (const [text, octal, escape] of token.slice(1, -1).matchAll(/\\([0-7]{3})|\\([abtnvfr"\\])|[^\\]+|\\/g)) {
     if (octal) parts.push(Buffer.from([parseInt(octal, 8)]));
     else if (escape) parts.push(Buffer.from([C_ESCAPES[escape]]));
@@ -159,16 +153,15 @@ export function decodeGitDiffPathToken(raw) {
 }
 
 /** A `diff --git`/`---`/`+++` token without its one-letter prefix (`a/`, `b/`, mnemonic). */
-const headerTokenPath = (token) => decodeGitDiffPathToken(token).replace(/^[abciow]\//, "");
+const headerTokenPath = (token: string) => decodeGitDiffPathToken(token).replace(/^[abciow]\//, "");
 
 /**
  * The old and new path of one diff file block, read from its header lines (before
  * the first `@@`). `rename`/`copy` lines and `---`/`+++` override the
  * `diff --git` line, which is ambiguous for unquoted paths with spaces.
- * @param {string[]} blockLines — starts with the `diff --git ` line
- * @returns {{ oldPath: string|null, newPath: string|null }}
+ * `blockLines` starts with the `diff --git ` line.
  */
-export function diffBlockPaths(blockLines) {
+export function diffBlockPaths(blockLines: string[]): { oldPath: string | null; newPath: string | null } {
   const header = blockLines[0] ?? "";
   // The `s` flag: an unquoted U+2028 in a name is no line end to git.
   const same = /^diff --git a\/(.*) b\/\1$/s.exec(header);
@@ -197,13 +190,13 @@ export function diffBlockPaths(blockLines) {
 // case-sensitive. Compiled patterns are cached.
 // ---------------------------------------------------------------------------
 
-function escapeGlobLiteral(ch) {
+function escapeGlobLiteral(ch: string) {
   return /[.*+?^${}()|[\]\\]/.test(ch) ? `\\${ch}` : ch;
 }
 
-const globPatternCache = new Map();
+const globPatternCache = new Map<string, RegExp>();
 
-function globToRegExp(pattern) {
+function globToRegExp(pattern: string) {
   const normalizedPattern = normalizeSep(pattern);
   const cached = globPatternCache.get(normalizedPattern);
   if (cached) return cached;
@@ -229,7 +222,7 @@ function globToRegExp(pattern) {
   return compiled;
 }
 
-export function matchesGlob(filePath, pattern) {
+export function matchesGlob(filePath: unknown, pattern: unknown) {
   if (typeof filePath !== "string" || typeof pattern !== "string" || pattern.length === 0) return false;
   return globToRegExp(pattern).test(filePath);
 }
@@ -246,29 +239,31 @@ const DEV_LOOP_CONFIG_SOURCE_RE = /(^|\/)(\.devloops(\.(ya?ml|json))?|\.pi\/dev-
 /**
  * Whether a path is a dev-loop config source. Separators are normalized so
  * Windows paths match.
- * @param {string} filePath
- * @returns {boolean}
  */
-export function isDevLoopConfigSourcePath(filePath) {
+export function isDevLoopConfigSourcePath(filePath: unknown) {
   if (typeof filePath !== "string") return false;
   return DEV_LOOP_CONFIG_SOURCE_RE.test(filePath.trim().replace(/\\/g, "/"));
 }
 
-/**
- * @typedef {object} ClassifyRules
- * @property {ReadonlyMap<string, string>} extensions — lowercase `.ext` to kind
- * @property {ReadonlyArray<{ pattern: string, kind: string }>} paths — in listed order
- */
+interface PathRule {
+  pattern: string;
+  kind: string;
+}
+
+export interface ClassifyRules {
+  /** Lowercase `.ext` to kind. */
+  extensions: ReadonlyMap<string, string>;
+  /** In listed order. */
+  paths: ReadonlyArray<PathRule>;
+}
 
 /**
  * Compile validated `classify` config into a rule set for {@link classifyFile}.
  * Pure. Returns null when the config carries no rules.
- * @param {{ extensions?: Record<string, string[]>, paths?: Array<{ pattern: string, kind: string }> }|null|undefined} classifyConfig
- * @returns {ClassifyRules|null}
  */
-export function compileClassifyRules(classifyConfig) {
+export function compileClassifyRules(classifyConfig: { extensions?: Record<string, string[] | undefined>; paths?: PathRule[] } | null | undefined): ClassifyRules | null {
   if (!classifyConfig || typeof classifyConfig !== "object") return null;
-  const extensions = new Map();
+  const extensions = new Map<string, string>();
   for (const [kind, list] of Object.entries(classifyConfig.extensions ?? {})) {
     for (const ext of list ?? []) extensions.set(String(ext).toLowerCase(), kind);
   }
@@ -277,10 +272,10 @@ export function compileClassifyRules(classifyConfig) {
   return Object.freeze({ extensions, paths: Object.freeze(paths) });
 }
 
-export function analyzeT0(nameStatusOutput, rules) {
+export function analyzeT0(nameStatusOutput: string, rules?: ClassifyRules | null): T0Result {
   // No trim of the output: the last row's name can end in whitespace.
   const lines = nameStatusOutput.split("\n").map((line) => line.replace(/\r$/, "")).filter(Boolean);
-  const files = [];
+  const files: string[] = [];
   let renameCount = 0;
   // Prose arming is scoped to content-carrying rows: a pure deletion (`D`) has
   // no prose content to strip, so it must not arm deslop. Added/modified/
@@ -323,22 +318,17 @@ export function analyzeT0(nameStatusOutput, rules) {
 }
 
 /**
- * @typedef {"code" | "docs" | "config" | "test" | "ci" | "asset" | "unknown"} FileCategory
- */
-
-/**
- * Classify a single file path into a high-level category.
+ * Classify a single file path into a high-level category: "code", "docs",
+ * "config", "test", "ci", "asset" or "unknown".
  *
- * @param {string} filePath
- * @param {ClassifyRules|null} [rules] — repository rules: first matching `paths`
- *   entry, then `extensions`, then the built-in tables. `.github/` paths and
- *   dev-loop config sources ignore the rules. A backslash is part of the name.
- * @returns {FileCategory}
+ * `rules` are the repository rules: first matching `paths` entry, then
+ * `extensions`, then the built-in tables. `.github/` paths and dev-loop config
+ * sources ignore the rules. A backslash is part of the name.
  */
-export function classifyFile(filePath, rules) {
+export function classifyFile(filePath: string, rules?: ClassifyRules | null): string {
   // Whitespace at the end of a name does not change its file kind.
   const fp = filePath.trimEnd();
-  const base = fp.split("/").pop();
+  const base = fp.split("/").pop()!; // `!`: `split` returns at least one entry
   // Extension excludes a leading-dot dotfile (`.nvmrc` → "", not ".nvmrc"), so
   // runtime-version dotfiles never match an extension table and fall through to
   // "unknown".
@@ -409,19 +399,15 @@ export function classifyFile(filePath, rules) {
 // T1: Hunk-level analysis
 // ---------------------------------------------------------------------------
 
-/**
- * @typedef {object} T1Result
- * @property {string[]} changeCategories — detected change categories
- * @property {number} hunkCount
- * @property {{ added: number, deleted: number }} lineStats
- */
+export interface T1Result {
+  /** Detected change categories. */
+  changeCategories: string[];
+  hunkCount: number;
+  lineStats: { added: number; deleted: number };
+}
 
-/**
- * Whether a diff line's content (prefix stripped) is a comment or blank line.
- * @param {string} content
- * @returns {boolean}
- */
-function isNonLogicLine(content) {
+/** Whether a diff line's content (prefix stripped) is a comment or blank line. */
+function isNonLogicLine(content: string) {
   if (content === "") return true;
   if (content.startsWith("//") || content.startsWith("/*") || content.startsWith("*")) return true;
   // import/export/require lines are NOT non-logic — they change dependencies
@@ -455,12 +441,8 @@ const SECURITY_SEAM_PATTERNS = [
   /\bsetInputFiles\s*\(/,
 ];
 
-/**
- * Whether a changed diff line (prefix stripped) touches a security-sensitive seam.
- * @param {string} content
- * @returns {boolean}
- */
-function isSecuritySensitiveSeamLine(content) {
+/** Whether a changed diff line (prefix stripped) touches a security-sensitive seam. */
+function isSecuritySensitiveSeamLine(content: string) {
   return SECURITY_SEAM_PATTERNS.some((re) => re.test(content));
 }
 
@@ -471,10 +453,8 @@ function isSecuritySensitiveSeamLine(content) {
  * triggers; (2) !isNonLogicLine, so a comment naming a primitive never triggers.
  * Runs independently of the T0/T1 path so it also covers a pure-code diff, the
  * most concentrated seam case.
- * @param {string} diffOutput
- * @returns {boolean}
  */
-export function diffHasSecuritySeam(diffOutput, rules) {
+export function diffHasSecuritySeam(diffOutput: string | null | undefined, rules?: ClassifyRules | null) {
   if (!diffOutput) return false;
   let inHunk = false;
   // Only CODE files can carry an executable seam: a YAML/markdown/JSON line
@@ -519,16 +499,14 @@ export function diffHasSecuritySeam(diffOutput, rules) {
  * - RENAME_ONLY: all renames, no content changes
  * - LOGIC_CHANGE: any non-trivial code change
  *
- * @param {string} diffOutput — raw unified diff output
- * @param {T0Result} t0 — T0 result for context
- * @returns {T1Result}
+ * `diffOutput` is raw unified diff output; `t0` is the T0 result for context.
  */
-export function analyzeT1(diffOutput, t0, rules) {
+export function analyzeT1(diffOutput: string, t0: T0Result, rules?: ClassifyRules | null): T1Result {
   const lines = diffOutput.split("\n");
   let hunkCount = 0;
   let added = 0;
   let deleted = 0;
-  const categories = new Set();
+  const categories = new Set<string>();
 
   let inHunk = false;
   let hasLogicChange = false;
@@ -589,27 +567,24 @@ export function analyzeT1(diffOutput, t0, rules) {
 // Combined analysis
 // ---------------------------------------------------------------------------
 
-/**
- * @typedef {object} DiffAnalysis
- * @property {T0Result} t0
- * @property {T1Result | null} t1
- * @property {boolean} ambiguous — true when heuristics cannot confidently classify
- * @property {boolean} fullDiffMissing — true when a mixed diff needed hunk-level
- *   analysis but the full-diff capture was absent/empty (see analyzeDiff)
- */
+export interface DiffAnalysis {
+  t0: T0Result;
+  t1: T1Result;
+  /** True when heuristics cannot confidently classify. */
+  ambiguous: boolean;
+  /** True when a mixed diff needed hunk-level analysis but the full-diff capture was absent/empty (see analyzeDiff). */
+  fullDiffMissing: boolean;
+}
 
 /**
  * Categories derivable from T0 file classification alone (no hunk content).
  * Shared by analyzeT1 (which adds hunk-derived LOGIC_CHANGE/COMMENT_ONLY on top)
  * and inferCategoriesFromT0 (the no-T1 path). All checks are length-guarded so an
  * empty file list yields no category.
- *
- * @param {T0Result} t0
- * @returns {string[]}
  */
-function t0FileCategories(t0, rules) {
+function t0FileCategories(t0: T0Result, rules?: ClassifyRules | null): string[] {
   if (t0.files.length === 0) return [];
-  const categories = [];
+  const categories: string[] = [];
   if (t0.renameOnly) categories.push("RENAME_ONLY");
   if (t0.allDocs) categories.push("DOCS_ONLY");
   if (t0.prosePresent) categories.push("PROSE_PRESENT");
@@ -624,11 +599,9 @@ function t0FileCategories(t0, rules) {
  * the hunk-level path to union a mixed diff's peripheral lenses on top of
  * LOGIC_CHANGE. Presence (not exclusivity) is the correct trigger for a mixed
  * diff. Renames are handled by the exclusive path, so excluded here.
- * @param {T0Result} t0
- * @returns {string[]}
  */
-function t0PresentSurfaceCategories(t0, rules) {
-  const categories = [];
+function t0PresentSurfaceCategories(t0: T0Result, rules?: ClassifyRules | null) {
+  const categories: string[] = [];
   const cats = new Set(t0.files.map((f) => classifyFile(f, rules)));
   if (cats.has("docs")) categories.push("DOCS_ONLY");
   if (t0.prosePresent) categories.push("PROSE_PRESENT");
@@ -642,11 +615,8 @@ function t0PresentSurfaceCategories(t0, rules) {
  * Infer change categories from T0 analysis when T1 (hunk-level) is not run.
  * Reuses the shared T0 file-category derivation, then adds the pure-code
  * LOGIC_CHANGE inference that the hunk-level path would otherwise supply.
- *
- * @param {T0Result} t0
- * @returns {string[]}
  */
-function inferCategoriesFromT0(t0, rules) {
+function inferCategoriesFromT0(t0: T0Result, rules?: ClassifyRules | null) {
   const categories = t0FileCategories(t0, rules);
   // Pure code-only change (all files classify as code, not a rename) is a
   // LOGIC_CHANGE. Without this an all-code diff yields no category and loses
@@ -663,13 +633,10 @@ function inferCategoriesFromT0(t0, rules) {
  * T0 always runs. T1 runs when T0 doesn't produce a clear single-category result.
  * When T1 is not run (unambiguous diff), categories are inferred from T0 so
  * dynamic angle resolution can still narrow the angle list.
- *
- * @param {{ nameStatusOutput: string, diffOutput?: string }} input
- * @returns {DiffAnalysis}
  */
-export function analyzeDiff({ nameStatusOutput, diffOutput, rules }) {
+export function analyzeDiff({ nameStatusOutput, diffOutput, rules }: { nameStatusOutput: string; diffOutput?: string; rules?: ClassifyRules | null }): DiffAnalysis {
   const t0 = analyzeT0(nameStatusOutput, rules);
-  let t1 = null;
+  let t1: T1Result | null = null;
 
   // T0 is unambiguous when: renameOnly, allDocs, or single clear category
   const t0Ambiguous = !t0.renameOnly && !t0.allDocs && t0.files.length > 1 &&

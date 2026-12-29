@@ -1,21 +1,30 @@
 #!/usr/bin/env bun
 
 import { spawn, spawnSync } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { closeSync, createReadStream, realpathSync } from "node:fs";
+import type { ReadStream } from "node:fs";
 import { mkdir, mkdtemp, open, readFile, rm, stat } from "node:fs/promises";
+import type { FileHandle } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+type CoreResolution = { ok: boolean; code?: string; message?: string };
+
+// The Bun members this file uses; the strict check loads the Node types only.
+declare const Bun: { Glob: new (pattern: string) => { scan(options: { cwd: string; onlyFiles: boolean }): AsyncIterable<string> } };
+declare global { interface ArrayConstructor { fromAsync<T>(items: AsyncIterable<T>): Promise<T[]> } }
 
 // Pre-import core resolution guard (the only implementation). In a worktree without node_modules,
 // `@dev-loops/core` and `@dev-loops/gh-wire` resolve to the main checkout's
 // copy or fail with ERR_MODULE_NOT_FOUND before the guard could run, so this script must check using
 // only node builtins before its first `@dev-loops/core` import.
-export function checkCoreResolutionBeforeImport(root) {
-  const real = (p) => { try { return realpathSync(p); } catch { return null; } };
+export function checkCoreResolutionBeforeImport(root: string): CoreResolution {
+  const real = (p: string): string | null => { try { return realpathSync(p); } catch { return null; } };
   const fix = "Run `bun install --frozen-lockfile` inside the worktree.";
-  const check = (name, from = root) => {
+  const check = (name: string, from = root): CoreResolution => {
     const own = real(path.join(root, "packages", name));
     if (own === null) return { ok: true };
     for (let dir = path.resolve(from); ; dir = path.dirname(dir)) {
@@ -33,9 +42,10 @@ export function checkCoreResolutionBeforeImport(root) {
 }
 
 // import.meta.main exists from Node 24.2.0; on Node 24.0 and 24.1 it is undefined, so compare paths instead of failing open.
-export function isEntryScript(main, argv1 = process.argv[1], url = import.meta.url) {
+export function isEntryScript(main: boolean | undefined, argv1: string | undefined = process.argv[1], url: string = import.meta.url): boolean {
   if (main !== undefined) return main;
-  try { return Boolean(argv1) && realpathSync(argv1) === realpathSync(fileURLToPath(url)); } catch { return false; }
+  // `!`: Boolean(argv1) is true here, so argv1 is a string.
+  try { return Boolean(argv1) && realpathSync(argv1!) === realpathSync(fileURLToPath(url)); } catch { return false; }
 }
 
 const DEFAULT_ROOT = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -70,7 +80,7 @@ export const ALL_TEST_PATTERNS = Object.freeze([
   "skills/dev-loop/scripts/*.test.mjs",
 ]);
 
-export function resolveBunTestParallelism(env = process.env) {
+export function resolveBunTestParallelism(env: NodeJS.ProcessEnv = process.env): number {
   const raw = env.BUN_TEST_PARALLELISM;
   if (raw === undefined || raw === "") return 8;
   const value = Number(raw);
@@ -91,12 +101,12 @@ export function resolveBunTestParallelism(env = process.env) {
 // timings-informed per-file limits), change resolveBunTestTimeoutMs and its guard test.
 export const PER_TEST_TIMEOUT_BASE_MS = 5000;
 
-export function resolveBunTestTimeoutMs(env = process.env) {
+export function resolveBunTestTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
   return PER_TEST_TIMEOUT_BASE_MS * resolveBunTestParallelism(env);
 }
 
-export function buildBunTestArgs(args, env = process.env) {
-  const callerArgs = [];
+export function buildBunTestArgs(args: string[], env: NodeJS.ProcessEnv = process.env): string[] {
+  const callerArgs: string[] = [];
   // Coalesce every dots-reporter spelling (literal --dots, --reporter=dots,
   // --reporter dots) to a single canonical --dots, so mixing spellings can't
   // emit a duplicate flag (#2013 AC: duplicate caller flags must not produce
@@ -138,11 +148,11 @@ export function buildBunTestArgs(args, env = process.env) {
   return ["test", ...reporting, ...PATH_IGNORE_FLAGS, `--parallel=${resolveBunTestParallelism(env)}`, `--timeout=${resolveBunTestTimeoutMs(env)}`, "--no-isolate", ...callerArgs];
 }
 
-function hasDotsReporter(args) {
+function hasDotsReporter(args: string[]) {
   return args.some((arg, index) => arg === DOTS_FLAG || arg === "--reporter=dots" || (arg === "--reporter" && args[index + 1] === "dots"));
 }
 
-export async function discoverRepositoryTests(repoRoot = DEFAULT_ROOT) {
+export async function discoverRepositoryTests(repoRoot: string = DEFAULT_ROOT): Promise<string[]> {
   const files = (await Promise.all(ALL_TEST_PATTERNS.map((pattern) =>
     Array.fromAsync(new Bun.Glob(pattern).scan({ cwd: repoRoot, onlyFiles: true }))))).flat().sort();
   const duplicate = files.find((file, index) => index > 0 && file === files[index - 1]);
@@ -150,7 +160,7 @@ export async function discoverRepositoryTests(repoRoot = DEFAULT_ROOT) {
   return files;
 }
 
-export async function resolveBunTestFiles(args, { repoRoot = DEFAULT_ROOT, discover = () => discoverRepositoryTests(repoRoot) } = {}) {
+export async function resolveBunTestFiles(args: string[], { repoRoot = DEFAULT_ROOT, discover = () => discoverRepositoryTests(repoRoot) }: { repoRoot?: string; discover?: () => Promise<string[]> } = {}): Promise<string[]> {
   if (args.some((arg) => arg.startsWith("--referencing="))) throw new Error("--referencing requires a separate path value (use `--referencing <path>`)");
   const index = args.indexOf("--referencing");
   if (index !== -1) {
@@ -170,7 +180,7 @@ export async function resolveBunTestFiles(args, { repoRoot = DEFAULT_ROOT, disco
     }
     // Many tests still name a `.mts` source by its `.mjs` name.
     const needles = [reference, reference.replace(/\.mts$/, ".mjs")];
-    const matches = [];
+    const matches: string[] = [];
     for (const file of await discover()) {
       const text = await readFile(path.join(repoRoot, file), "utf8");
       if (needles.some((needle) => text.includes(needle))) matches.push(file);
@@ -182,10 +192,12 @@ export async function resolveBunTestFiles(args, { repoRoot = DEFAULT_ROOT, disco
   return [...args.filter((arg) => arg !== "--all"), ...await discover()];
 }
 
-export function childResult(child) {
+interface ChildResult { code: number; error?: Error; signal?: NodeJS.Signals; abnormalTermination?: boolean }
+
+export function childResult(child: ChildProcess): Promise<ChildResult> {
   return new Promise((resolve) => {
     let settled = false;
-    const finish = (result) => {
+    const finish = (result: ChildResult) => {
       if (settled) return;
       settled = true;
       resolve(result);
@@ -197,7 +209,7 @@ export function childResult(child) {
   });
 }
 
-export function parseBunSummary(output) {
+export function parseBunSummary(output: string): string | null {
   const plain = output.replaceAll(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").trimEnd();
   const lines = plain.split("\n");
   const ranPattern = /^Ran (\d+) tests? across (\d+) files?\. \[([^\]]+)\]$/;
@@ -205,7 +217,7 @@ export function parseBunSummary(output) {
   const ran = lines.at(-1)?.trim().match(ranPattern);
   if (!ran) return null;
 
-  const counts = new Map();
+  const counts = new Map<string, number>();
   let index = lines.length - 2;
   for (; index >= 0; index -= 1) {
     const match = lines[index].trim().match(/^(\d+) (pass|skip|fail|filtered out|expect\(\) calls)$/);
@@ -223,7 +235,7 @@ export function parseBunSummary(output) {
   return `bun test: ${counts.get("pass")} pass, ${counts.get("skip") ?? 0} skip, ${counts.get("fail")} fail across ${files} ${files === 1 ? "file" : "files"} (${ran[3]})\n`;
 }
 
-async function* boundedLines(input) {
+async function* boundedLines(input: ReadStream): AsyncGenerator<string> {
   input.setEncoding("utf8");
   let line = "";
   let truncated = false;
@@ -251,9 +263,15 @@ export function createTestProgress({
   now = Date.now,
   setIntervalImpl = setInterval,
   clearIntervalImpl = clearInterval,
+}: {
+  stream?: { isTTY?: boolean; write(chunk: string): unknown };
+  dots?: boolean;
+  now?: () => number;
+  setIntervalImpl?: typeof setInterval;
+  clearIntervalImpl?: typeof clearInterval;
 } = {}) {
-  let timer;
-  let startedAt;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let startedAt: number;
   let frame = 0;
   let renderedTTY = false;
   const elapsed = () => Math.max(0, Math.floor((now() - startedAt) / 1_000));
@@ -291,11 +309,18 @@ export async function createOutputCapture({
   openRestoreFile = (file) => open(file, "w"),
   statFile = stat,
   removeDirectory = (directory) => rm(directory, { recursive: true, force: true }),
+}: {
+  closeHandle?: (value: FileHandle) => Promise<unknown>;
+  closeReplayHandle?: (value: FileHandle) => Promise<unknown>;
+  closeFileDescriptor?: (descriptor: number) => void;
+  openRestoreFile?: (file: string) => Promise<FileHandle>;
+  statFile?: (file: string) => Promise<unknown>;
+  removeDirectory?: (directory: string) => Promise<unknown>;
 } = {}) {
   const directory = await mkdtemp(path.join(tmpdir(), "dev-loops-bun-test-"));
   const file = path.join(directory, "output.log");
-  let handle;
-  let replayHandle;
+  let handle: FileHandle | undefined;
+  let replayHandle: FileHandle | undefined;
   let restorationPending = false;
   try {
     handle = await open(file, "w+");
@@ -312,16 +337,16 @@ export async function createOutputCapture({
   const replayStream = () => createReadStream(file, replayHandle
     ? { fd: replayHandle.fd, autoClose: false, start: 0, highWaterMark: 64 * 1024 }
     : { highWaterMark: 64 * 1024 });
-  const write = async (stream, chunk) => {
+  const write = async (stream: NodeJS.WritableStream, chunk: string | Buffer) => {
     if (stream.write(chunk) === false) await once(stream, "drain");
   };
-  const restoreReplay = async ({ force = false } = {}) => {
+  const restoreReplay = async ({ force = false }: { force?: boolean } = {}) => {
     if (!replayHandle) return;
     if (!force) {
       try {
         await statFile(file);
         return;
-      } catch (error) {
+      } catch (error: any) {
         if (error.code !== "ENOENT") {
           if (error.code === "ENOTDIR") restorationPending = true;
           throw error;
@@ -367,22 +392,23 @@ export async function createOutputCapture({
         await reader.close();
       }
     },
-    async replay(stream) {
-      for await (const chunk of replayStream()) await write(stream, chunk);
+    async replay(stream: NodeJS.WritableStream) {
+      // cast: the stream has no encoding, so each chunk is a Buffer.
+      for await (const chunk of replayStream()) await write(stream, chunk as Buffer);
     },
-    async writeFailureDigest(stream) {
+    async writeFailureDigest(stream: NodeJS.WritableStream) {
       const headerPattern = /^(?:.*\/)?[^:\n]+\.test\.(?:mjs|js|ts|tsx|jsx):\s*$/;
-      let header = null;
-      let current = [];
+      let header: string | null = null;
+      let current: string[] = [];
       let currentBytes = 0;
-      let previous = [];
+      let previous: string[] = [];
       let paragraphHasStack = false;
       let emitting = false;
       let found = 0;
-      let wroteHeader;
+      let wroteHeader: string | null | undefined;
       let emittedBytes = 0;
       let failureTruncated = false;
-      const writeFailureLine = async (line) => {
+      const writeFailureLine = async (line: string) => {
         if (failureTruncated) return;
         const chunk = `${line}\n`;
         const remaining = DIGEST_FAILURE_BYTES - emittedBytes;
@@ -394,11 +420,12 @@ export async function createOutputCapture({
         await write(stream, `${TRUNCATED_FAILURE}\n`);
         failureTruncated = true;
       };
-      const remember = (line) => {
+      const remember = (line: string) => {
         current.push(line);
         currentBytes += Buffer.byteLength(line) + 1;
         while (currentBytes > DIGEST_CONTEXT_BYTES && current.length > 1) {
-          currentBytes -= Buffer.byteLength(current.shift()) + 1;
+          // `!`: the length check above proves that shift() returns a line.
+          currentBytes -= Buffer.byteLength(current.shift()!) + 1;
         }
       };
       const beginFailure = async () => {
@@ -478,7 +505,7 @@ export async function createOutputCapture({
       if (summary) await write(stream, summary);
     },
     async retain() {
-      const errors = [];
+      const errors: unknown[] = [];
       if (replayHandle) {
         const current = replayHandle;
         try {
@@ -497,7 +524,7 @@ export async function createOutputCapture({
       try { await finish(); }
       catch (error) { finishError = error; }
       if (!replayHandle) replayHandle = await open(file, "r");
-      let removalError;
+      let removalError: unknown;
       try { await removeDirectory(directory); }
       catch (error) { removalError = error; }
       if (removalError) {
@@ -517,7 +544,7 @@ export async function createOutputCapture({
             closeFileDescriptor(descriptor);
             replayHandle = undefined;
           }
-          catch (fallbackError) {
+          catch (fallbackError: any) {
             if (fallbackError.code === "EBADF") replayHandle = undefined;
             else {
               restorationPending = true;
@@ -533,8 +560,10 @@ export async function createOutputCapture({
   };
 }
 
-async function finalizeCaptureOutcome(capture, { failed, stderr }) {
-  let finalError;
+type OutputCapture = Awaited<ReturnType<typeof createOutputCapture>>;
+
+async function finalizeCaptureOutcome(capture: OutputCapture, { failed, stderr }: { failed: boolean; stderr: NodeJS.WritableStream }) {
+  let finalError: any; // a caught error
   if (!failed) {
     try {
       await capture.cleanup();
@@ -546,7 +575,7 @@ async function finalizeCaptureOutcome(capture, { failed, stderr }) {
   try {
     if (capture.writeFailureDigest) await capture.writeFailureDigest(stderr);
     else await capture.replay(stderr);
-  } catch (digestError) {
+  } catch (digestError: any) {
     finalError = finalError
       ? new AggregateError([finalError, digestError], `Bun test failure finalization failed: ${digestError.message}`)
       : digestError;
@@ -557,7 +586,7 @@ async function finalizeCaptureOutcome(capture, { failed, stderr }) {
   }
   if (capture.retain) {
     try { await capture.retain(); }
-    catch (retainError) {
+    catch (retainError: any) {
       finalError = finalError
         ? new AggregateError([finalError, retainError], `Bun test capture retention failed: ${retainError.message}`)
         : retainError;
@@ -567,15 +596,24 @@ async function finalizeCaptureOutcome(capture, { failed, stderr }) {
 }
 
 // Under a non-Bun host (the dev-loops-run launcher runs Node) process.execPath is Node, which cannot run `test`.
-export function resolveBunCommand(env = process.env, runtime = process.versions) {
+export function resolveBunCommand(env: NodeJS.ProcessEnv = process.env, runtime: Record<string, string | undefined> = process.versions): string {
   return env.BUN_BIN || (runtime.bun ? process.execPath : "bun");
 }
 
-export async function runBunTest(args, {
+export async function runBunTest(args: string[], {
   env = process.env, command = resolveBunCommand(env), spawnImpl = spawn,
   stdout = process.stdout, stderr = process.stderr, captureFactory = createOutputCapture,
   progressFactory = createTestProgress, repoRoot = DEFAULT_ROOT,
-} = {}) {
+}: {
+  env?: NodeJS.ProcessEnv;
+  command?: string;
+  spawnImpl?: typeof spawn;
+  stdout?: NodeJS.WritableStream;
+  stderr?: NodeJS.WritableStream & { isTTY?: boolean };
+  captureFactory?: typeof createOutputCapture;
+  progressFactory?: typeof createTestProgress;
+  repoRoot?: string;
+} = {}): Promise<number | undefined> {
   const core = checkCoreResolutionBeforeImport(repoRoot);
   if (!core.ok) throw Object.assign(new Error(core.message), { code: core.code });
   const files = await resolveBunTestFiles(args, { repoRoot });
@@ -583,13 +621,13 @@ export async function runBunTest(args, {
     stdout.write(`No tests reference ${args[args.indexOf("--referencing") + 1]}\n`);
     return 0;
   }
-  let capture;
+  let capture: OutputCapture | undefined;
   let captureFinished = false;
-  let result;
-  let returnCode;
-  let terminationMessage;
-  let operationError;
-  let summary;
+  let result: ChildResult | undefined;
+  let returnCode: number | undefined;
+  let terminationMessage: string | undefined;
+  let operationError: unknown;
+  let summary: string | null | undefined;
   const progress = progressFactory({ stream: stderr, dots: hasDotsReporter(args) });
   progress.start();
   try {
@@ -636,9 +674,10 @@ export async function runBunTest(args, {
     returnCode = result.code;
   } else if (result && captureFinished && !operationError) {
     try {
-        summary = parseBunSummary(await capture.readTail());
+        // `!`: captureFinished is true only after a capture exists.
+        summary = parseBunSummary(await capture!.readTail());
         if (!summary) {
-          const tail = (await capture.readTail()).trimEnd().split("\n").slice(-20).join("\n");
+          const tail = (await capture!.readTail()).trimEnd().split("\n").slice(-20).join("\n");
           throw new Error(`Could not parse Bun test summary from captured output. Last 20 lines:\n${tail}`);
         }
         const failedCount = Number(summary.match(/, (\d+) fail across/)?.[1] ?? 0);
@@ -672,5 +711,5 @@ if (isEntryScript(import.meta.main)) {
     process.exit(r.status ?? 1);
   }
   try { process.exitCode = await runBunTest(process.argv.slice(2)); }
-  catch (error) { process.stderr.write(`${error?.message ?? error}\n`); process.exitCode = 1; }
+  catch (error: any) { process.stderr.write(`${error?.message ?? error}\n`); process.exitCode = 1; }
 }

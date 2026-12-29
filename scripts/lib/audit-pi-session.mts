@@ -3,11 +3,59 @@ import path from "node:path";
 import os from "node:os";
 import readline from "node:readline";
 
-function toNonNegativeFiniteNumber(value) {
+type Count = number | null;
+interface Usage { input: Count; output: Count; cacheRead: Count; cacheWrite: Count; reasoning: Count; totalTokens: Count; cost: Count }
+// Values that come from a transcript record are parsed JSON.
+interface ToolCall { id: any; name: string; cwd: string | null }
+interface Turn {
+  timestamp: any;
+  model: any;
+  agent: any;
+  segmentId: number;
+  promptTokens: Count;
+  harness: "claude" | "pi";
+  toolCalls: ToolCall[];
+  usage: Usage;
+  dispatches?: { id: any; bytes: number }[];
+  outputFinal?: boolean;
+  outputEstimated?: boolean;
+  contentChars?: number;
+  dedupeKey?: string | null;
+}
+interface ClaudeTurn extends Turn { dispatches: { id: any; bytes: number }[]; outputFinal: boolean; contentChars: number }
+interface ParsedTranscript {
+  turns: Turn[];
+  sessionInfo: any;
+  agent: any;
+  isForkSnapshot: boolean;
+  inheritedTurnCount: number;
+  unresolvedForkBoundary: boolean;
+  malformedLineCount: number;
+  deniedToolUseIds: Set<string>;
+  harness: string | null;
+  detectedOtherHarnesses: string[];
+}
+interface SessionCandidate { path: string | null; mtime: number }
+interface UsageAggregate { turns: number; values: Record<string, number>; reported: Record<string, number>; missing: Record<string, number> }
+interface RoleUsage { calls: number; byTool: Record<string, number>; denied: Count; bySessionCwd: Record<"main" | "worktree" | "other", number> }
+
+interface ModelUsage {
+  turns: number;
+  input: Count;
+  output: Count;
+  cacheRead: Count;
+  cacheWrite: Count;
+  totalTokens: Count;
+  cost: Count;
+  cacheHitRatio: Count;
+  availability: ReturnType<typeof sessionAvailability>;
+}
+
+function toNonNegativeFiniteNumber(value: unknown): Count {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 }
 
-function isUsageBearing(turn) {
+function isUsageBearing(turn: Turn) {
   const { usage } = turn;
   return [usage.input, usage.output, usage.cacheRead, usage.cacheWrite, usage.totalTokens, usage.cost]
     .some((value) => typeof value === "number" && value > 0);
@@ -16,10 +64,8 @@ function isUsageBearing(turn) {
 /**
  * Detect which harness produced a usage envelope from its field-naming shape:
  * Claude Code uses snake_case (`input_tokens`, ...); Pi uses camelCase (`input`, ...).
- * @param {object} usage
- * @returns {"claude" | "pi" | null}
  */
-function detectHarnessFromUsageShape(usage) {
+function detectHarnessFromUsageShape(usage: unknown): "claude" | "pi" | null {
   if (!usage || typeof usage !== "object") return null;
   if (
     "input_tokens" in usage ||
@@ -44,12 +90,10 @@ const OUTPUT_SNIFF_BYTES = 64 * 1024;
  * (a string `type`, or an object `message`); otherwise later plain-text lines would be
  * miscounted as malformed. Reads only a bounded prefix so a large non-transcript file
  * isn't read in full just to reject it.
- * @param {string} filePath
- * @returns {boolean}
  */
-function looksLikeTranscriptOutputFile(filePath) {
-  let prefix;
-  let prefixIsFull;
+function looksLikeTranscriptOutputFile(filePath: string): boolean {
+  let prefix: string;
+  let prefixIsFull: boolean;
   try {
     const fd = fs.openSync(filePath, "r");
     try {
@@ -68,7 +112,7 @@ function looksLikeTranscriptOutputFile(filePath) {
   }
 
   const rawLines = prefix.split("\n");
-  let firstLine;
+  let firstLine: string | undefined;
   let firstLineTruncated = false;
   for (let i = 0; i < rawLines.length; i += 1) {
     const trimmed = rawLines[i].trim();
@@ -93,7 +137,7 @@ function looksLikeTranscriptOutputFile(filePath) {
   }
 }
 
-function findRepositoryRoot(startPath) {
+function findRepositoryRoot(startPath: string): string {
   let current = path.resolve(startPath);
   while (true) {
     if (fs.existsSync(path.join(current, ".git"))) return current;
@@ -103,22 +147,22 @@ function findRepositoryRoot(startPath) {
   }
 }
 
-export function canonicalRepositoryRoot(repositoryCwd) {
+export function canonicalRepositoryRoot(repositoryCwd: string): string {
   const repositoryRoot = findRepositoryRoot(repositoryCwd);
   const worktreeMarker = `${path.sep}tmp${path.sep}worktrees${path.sep}`;
   const markerIndex = repositoryRoot.indexOf(worktreeMarker);
   return markerIndex === -1 ? repositoryRoot : repositoryRoot.slice(0, markerIndex);
 }
 
-export function piSessionDirectoryPrefix(repositoryRoot) {
+export function piSessionDirectoryPrefix(repositoryRoot: string): string {
   return `--${repositoryRoot.replace(/^[/\\]+/, "").split(path.sep).join("-")}--`;
 }
 
-function latestTranscriptMtime(directoryPath) {
-  let latestMtime = null;
+function latestTranscriptMtime(directoryPath: string): number | null {
+  let latestMtime: number | null = null;
 
-  function walk(currentPath) {
-    let entries;
+  function walk(currentPath: string) {
+    let entries: fs.Dirent[];
     try {
       entries = fs.readdirSync(currentPath, { withFileTypes: true });
     } catch {
@@ -145,12 +189,12 @@ function latestTranscriptMtime(directoryPath) {
   return latestMtime;
 }
 
-const NO_SESSION = { path: null, mtime: -Infinity };
+const NO_SESSION: SessionCandidate = { path: null, mtime: -Infinity };
 
-function newestPiSession(sessionsBaseDir, repositoryCwd) {
+function newestPiSession(sessionsBaseDir: string, repositoryCwd: string): SessionCandidate {
   const repositoryPrefix = piSessionDirectoryPrefix(canonicalRepositoryRoot(repositoryCwd));
   const worktreePrefix = `${repositoryPrefix.slice(0, -2)}-tmp-worktrees-`;
-  let entries;
+  let entries: fs.Dirent[];
   try {
     entries = fs.readdirSync(sessionsBaseDir, { withFileTypes: true });
   } catch {
@@ -167,12 +211,12 @@ function newestPiSession(sessionsBaseDir, repositoryCwd) {
 }
 
 // Among all matching dirs, find the session whose transcript was most recently modified.
-function newestSessionIn(matchingDirs) {
-  let latestPath = null;
+function newestSessionIn(matchingDirs: string[]): SessionCandidate {
+  let latestPath: string | null = null;
   let latestMtime = -Infinity;
 
   for (const dir of matchingDirs) {
-    let dirEntries;
+    let dirEntries: fs.Dirent[];
     try {
       dirEntries = fs.readdirSync(dir, { withFileTypes: true });
     } catch {
@@ -181,8 +225,8 @@ function newestSessionIn(matchingDirs) {
     for (const entry of dirEntries) {
       if (entry.name === "subagent-artifacts") continue;
       const fullPath = path.join(dir, entry.name);
-      let candidatePath = null;
-      let candidateMtime = null;
+      let candidatePath: string | null = null;
+      let candidateMtime: number | null = null;
 
       if (entry.isFile() && entry.name.endsWith(".jsonl")) {
         try {
@@ -216,15 +260,14 @@ function newestSessionIn(matchingDirs) {
 /**
  * Find the most recently modified session for this repository across Pi sessions and
  * Claude Code project transcripts (`<claudeProjectsDir>/<repo-slug>`, worktree slugs included).
- * @returns {string | null}
  */
 export function findLatestSession(
-  sessionsBaseDir = path.join(os.homedir(), ".pi", "agent", "sessions"),
-  repositoryCwd = process.cwd(),
-  claudeProjectsDir = path.join(os.homedir(), ".claude", "projects"),
-) {
+  sessionsBaseDir: string = path.join(os.homedir(), ".pi", "agent", "sessions"),
+  repositoryCwd: string = process.cwd(),
+  claudeProjectsDir: string = path.join(os.homedir(), ".claude", "projects"),
+): string | null {
   const slug = canonicalRepositoryRoot(repositoryCwd).replace(/[^a-zA-Z0-9]/g, "-");
-  let claudeDirs = [];
+  let claudeDirs: string[] = [];
   try {
     claudeDirs = fs.readdirSync(claudeProjectsDir, { withFileTypes: true })
       .filter((entry) => entry.isDirectory() && (entry.name === slug || entry.name.startsWith(`${slug}-tmp-worktrees-`)))
@@ -240,10 +283,8 @@ export function findLatestSession(
 /**
  * Collect all canonical session.jsonl files under the target path,
  * preferring true session.jsonl over mirrored/duplicated subagent-artifacts.
- * @param {string} targetPath
- * @returns {{ files: string[] }}
  */
-export function collectTranscriptFilesWithMetadata(targetPath) {
+export function collectTranscriptFilesWithMetadata(targetPath: string): { files: string[] } {
   if (!fs.existsSync(targetPath)) {
     throw new Error(`Path does not exist: ${targetPath}`);
   }
@@ -263,7 +304,7 @@ export function collectTranscriptFilesWithMetadata(targetPath) {
     return { files: [targetPath] };
   }
 
-  const files = [];
+  const files: string[] = [];
 
   // Check if targetPath has a sibling or matching .jsonl (e.g. coordinator session alongside session subfolder)
   const matchingJsonl = `${targetPath}.jsonl`;
@@ -271,8 +312,8 @@ export function collectTranscriptFilesWithMetadata(targetPath) {
     files.push(matchingJsonl);
   }
 
-  function walk(current) {
-    let entries;
+  function walk(current: string) {
+    let entries: fs.Dirent[];
     try {
       entries = fs.readdirSync(current, { withFileTypes: true });
     } catch {
@@ -295,7 +336,7 @@ export function collectTranscriptFilesWithMetadata(targetPath) {
       // Claude Code task directories hold `.output` symlinks to `agent-<id>.jsonl`
       // transcripts. Dirent.isFile() is false for a symlink, so follow it via stat.
       if (e.isSymbolicLink() && (e.name.endsWith(".jsonl") || e.name.endsWith(".output"))) {
-        let targetStat;
+        let targetStat: fs.Stats;
         try {
           targetStat = fs.statSync(full);
         } catch {
@@ -327,9 +368,9 @@ export function collectTranscriptFilesWithMetadata(targetPath) {
   // first so the survivor doesn't depend on filesystem-dependent readdir order, and
   // prefer the canonical (non-symlink) path among duplicates so the choice is stable
   // regardless of naming.
-  const seenRealPaths = new Map();
+  const seenRealPaths = new Map<string, { file: string; isCanonical: boolean }>();
   for (const file of [...withoutArtifacts].sort()) {
-    let realPath;
+    let realPath: string;
     try {
       realPath = fs.realpathSync(file);
     } catch {
@@ -348,31 +389,28 @@ export function collectTranscriptFilesWithMetadata(targetPath) {
   return { files: dedupedByRealPath.sort() };
 }
 
-function extractToolCalls(msg, blockType, cwd) {
+function extractToolCalls(msg: any, blockType: string, cwd: unknown): ToolCall[] {
   return (Array.isArray(msg.content) ? msg.content : [])
-    .filter((block) => block?.type === blockType && typeof block.name === "string")
-    .map((block) => ({ id: block.id ?? null, name: block.name, cwd: typeof cwd === "string" ? cwd : null }));
+    .filter((block: any) => block?.type === blockType && typeof block.name === "string")
+    .map((block: any) => ({ id: block.id ?? null, name: block.name, cwd: typeof cwd === "string" ? cwd : null }));
 }
 
 const MCP_TOOL_NAME = /^mcp__(.+?)__(.+)$/;
 
 /**
  * Class a call cwd against the main checkout root: worktree, main or other.
- * @param {string | null} cwd
- * @param {string} root
- * @returns {"main" | "worktree" | "other"}
  */
-function classifyCwd(cwd, root) {
+function classifyCwd(cwd: string | null, root: string): "main" | "worktree" | "other" {
   if (typeof cwd !== "string") return "other";
   if (cwd.startsWith(`${root}${path.sep}tmp${path.sep}worktrees${path.sep}`)) return "worktree";
   return cwd === root || cwd.startsWith(`${root}${path.sep}`) ? "main" : "other";
 }
 
-function incrementCount(map, key) {
+function incrementCount(map: Record<string, number>, key: string) {
   map[key] = (map[key] ?? 0) + 1;
 }
 
-function claudeContentChars(msg) {
+function claudeContentChars(msg: any): number {
   let chars = 0;
   for (const block of Array.isArray(msg.content) ? msg.content : []) {
     if (block?.type === "text") chars += String(block.text ?? "").length;
@@ -382,18 +420,19 @@ function claudeContentChars(msg) {
   return chars;
 }
 
-function setTurnOutput(turn, output) {
+function setTurnOutput(turn: Turn, output: number) {
   const u = turn.usage;
   u.output = output;
   // Recompute from components so a null-output snapshot merges to the same total in either order.
-  u.totalTokens = [u.input, u.cacheRead, u.cacheWrite].every((v) => v !== null) ? u.input + output + u.cacheRead + u.cacheWrite : null;
+  // `!`: every() above the sum proves that the three parts are numbers.
+  u.totalTokens = [u.input, u.cacheRead, u.cacheWrite].every((v) => v !== null) ? u.input! + output + u.cacheRead! + u.cacheWrite! : null;
 }
 
 /**
  * Merge two records sharing one message.id (`prev` appeared first). A final record wins over
  * snapshots in any order. Snapshots alone keep the largest snapshot output and sum content chars.
  */
-function mergeClaudeRecords(prev, next) {
+function mergeClaudeRecords(prev: ClaudeTurn, next: ClaudeTurn): ClaudeTurn {
   const base = prev.outputFinal && !next.outputFinal ? prev : next;
   const other = base === prev ? next : prev;
   // One record per content block: keep every record's dispatches and tool calls, in file order.
@@ -407,11 +446,12 @@ function mergeClaudeRecords(prev, next) {
 }
 
 /** Snapshot-only Claude messages: output is at least 1 token per 4 content characters. */
-function estimateSnapshotOutputs(turns) {
+function estimateSnapshotOutputs(turns: Turn[]) {
   for (const turn of turns) {
     if (turn.harness !== "claude" || turn.outputFinal || turn.promptTokens === null) continue;
     turn.outputEstimated = true;
-    setTurnOutput(turn, Math.max(turn.usage.output ?? 0, Math.ceil(turn.contentChars / 4)));
+    // `!`: each Claude turn comes from buildClaudeTurn, which sets contentChars.
+    setTurnOutput(turn, Math.max(turn.usage.output ?? 0, Math.ceil(turn.contentChars! / 4)));
   }
 }
 
@@ -419,18 +459,18 @@ function estimateSnapshotOutputs(turns) {
  * Build a turn from a Claude Code assistant usage envelope
  * (`input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`).
  * Prompt size includes cache-creation tokens, per the issue's stated Claude definition.
- * @returns {object}
  */
-function buildClaudeTurn(data, msg, usage, currentAgent, segmentId) {
+function buildClaudeTurn(data: any, msg: any, usage: any, currentAgent: any, segmentId: number): ClaudeTurn {
   const input = toNonNegativeFiniteNumber(usage.input_tokens);
   const output = toNonNegativeFiniteNumber(usage.output_tokens);
   const cacheRead = toNonNegativeFiniteNumber(usage.cache_read_input_tokens);
   const cacheWrite = toNonNegativeFiniteNumber(usage.cache_creation_input_tokens);
+  // `!`: in both sums, every() proves that the parts are numbers.
   const componentTotal = [input, output, cacheRead, cacheWrite].every((value) => value !== null)
-    ? input + output + cacheRead + cacheWrite
+    ? input! + output! + cacheRead! + cacheWrite!
     : null;
   const promptTokens = [input, cacheRead, cacheWrite].every((value) => value !== null)
-    ? input + cacheRead + cacheWrite
+    ? input! + cacheRead! + cacheWrite!
     : null;
   const messageId = typeof msg.id === "string" ? msg.id : null;
   const requestId = typeof data.requestId === "string" ? data.requestId : null;
@@ -443,8 +483,8 @@ function buildClaudeTurn(data, msg, usage, currentAgent, segmentId) {
     // Coordinator output bytes per reviewer dispatch (ADR 0106): the prompt of each
     // Agent/Task tool_use whose subagent_type is review (bare or plugin-prefixed).
     dispatches: (Array.isArray(msg.content) ? msg.content : [])
-      .filter((block) => block?.type === "tool_use" && /^(Agent|Task)$/.test(block.name) && /(^|:)review$/.test(String(block.input?.subagent_type ?? "")))
-      .map((block) => ({ id: block.id, bytes: Buffer.byteLength(String(block.input?.prompt ?? "")) })),
+      .filter((block: any) => block?.type === "tool_use" && /^(Agent|Task)$/.test(block.name) && /(^|:)review$/.test(String(block.input?.subagent_type ?? "")))
+      .map((block: any) => ({ id: block.id, bytes: Buffer.byteLength(String(block.input?.prompt ?? "")) })),
     usage: {
       input,
       output,
@@ -465,7 +505,7 @@ function buildClaudeTurn(data, msg, usage, currentAgent, segmentId) {
   };
 }
 
-function resolveClaudeTranscriptRealPath(filePath) {
+function resolveClaudeTranscriptRealPath(filePath: string): string {
   try {
     return fs.realpathSync(filePath);
   } catch {
@@ -473,7 +513,7 @@ function resolveClaudeTranscriptRealPath(filePath) {
   }
 }
 
-function resolveClaudeMetaSidecarPath(resolvedPath) {
+function resolveClaudeMetaSidecarPath(resolvedPath: string): string {
   const base = path.basename(resolvedPath).replace(/\.(jsonl|output)$/, "");
   return path.join(path.dirname(resolvedPath), `${base}.meta.json`);
 }
@@ -485,10 +525,8 @@ function resolveClaudeMetaSidecarPath(resolvedPath) {
  * just wasn't persisted), so it defaults to role "subagent" rather than falling through
  * to deriveSessionRole's generic "coordinator" bucket, which is reserved for
  * main-session Claude transcripts (`<uuid>.jsonl`).
- * @param {string} filePath
- * @returns {{ role: string | null, sessionName: string | null }}
  */
-function readClaudeMetaSidecar(filePath) {
+function readClaudeMetaSidecar(filePath: string): { role: string | null; sessionName: string | null } {
   const resolvedPath = resolveClaudeTranscriptRealPath(filePath);
   const metaPath = resolveClaudeMetaSidecarPath(resolvedPath);
   const isAgentTranscript = /^agent-.+\.jsonl$/.test(path.basename(resolvedPath));
@@ -507,11 +545,9 @@ function readClaudeMetaSidecar(filePath) {
 /**
  * Parse assistant usage entries from a single jsonl file. Auto-detects Pi vs Claude Code
  * harness per record from the usage envelope's field-naming shape unless `harness` overrides it.
- * @param {string} filePath
- * @param {{ harness?: "auto" | "pi" | "claude" }} [options]
- * @returns {Promise<{ turns: any[], sessionInfo: any, agent: string | null, isForkSnapshot: boolean, inheritedTurnCount: number, unresolvedForkBoundary: boolean, malformedLineCount: number, harness: "pi" | "claude" | "mixed" | null, detectedOtherHarnesses: string[] }>}
+ * `harness` is "auto", "pi" or "claude".
  */
-export async function parseTranscriptFile(filePath, { harness = "auto" } = {}) {
+export async function parseTranscriptFile(filePath: string, { harness = "auto" }: { harness?: string } = {}): Promise<ParsedTranscript> {
   const stat = fs.statSync(filePath);
   if (stat.size === 0) {
     return {
@@ -528,28 +564,28 @@ export async function parseTranscriptFile(filePath, { harness = "auto" } = {}) {
     };
   }
 
-  let turns = [];
-  let sessionInfo = null;
-  let currentAgent = null;
+  let turns: Turn[] = [];
+  let sessionInfo: any = null;
+  let currentAgent: any = null;
   let segmentId = 0;
   let isForkSnapshot = false;
   let sessionHeaderSeen = false;
-  let forkCreatedAt = null;
+  let forkCreatedAt: number | null = null;
   let forkBoundarySeen = false;
   let inheritedTurnCount = 0;
   let malformedLineCount = 0;
-  let sessionCwd = null;
-  const deniedToolUseIds = new Set();
+  let sessionCwd: string | null = null;
+  const deniedToolUseIds = new Set<string>();
   // Claude Code logs one record per content block; consecutive or interleaved records
   // sharing one message.id are one API call. Track each id's turn by index (in first-
   // appearance order) so a later record for the same id overwrites in place instead of
   // being appended, which would double-count interleaved ids (A, B, A).
-  let claudeTurnIndexById = new Map();
+  let claudeTurnIndexById = new Map<string, number>();
   // Per-file record shapes seen (finding: report "mixed" when a file contains both).
-  const fileHarnessesSeen = new Set();
+  const fileHarnessesSeen = new Set<string>();
   // Record shapes seen that don't match a forced (non-"auto") --harness, so a zero-turn
   // result can hint at the shape that was actually present.
-  const detectedOtherHarnesses = new Set();
+  const detectedOtherHarnesses = new Set<string>();
 
   const rl = readline.createInterface({
     input: fs.createReadStream(filePath, { encoding: "utf8" }),
@@ -629,8 +665,9 @@ export async function parseTranscriptFile(filePath, { harness = "auto" } = {}) {
             if (messageId === null) {
               turns.push(claudeTurn);
             } else if (claudeTurnIndexById.has(messageId)) {
-              const index = claudeTurnIndexById.get(messageId);
-              turns[index] = mergeClaudeRecords(turns[index], claudeTurn);
+              const index = claudeTurnIndexById.get(messageId)!; // `!`: has() is true.
+              // cast: the map holds the positions of Claude turns only.
+              turns[index] = mergeClaudeRecords(turns[index] as ClaudeTurn, claudeTurn);
             } else {
               claudeTurnIndexById.set(messageId, turns.length);
               turns.push(claudeTurn);
@@ -641,8 +678,9 @@ export async function parseTranscriptFile(filePath, { harness = "auto" } = {}) {
             const cacheRead = toNonNegativeFiniteNumber(usage.cacheRead);
             const cacheWrite = toNonNegativeFiniteNumber(usage.cacheWrite);
             const explicitTotal = toNonNegativeFiniteNumber(usage.totalTokens);
+            // `!`: every() proves that the parts are numbers.
             const componentTotal = [input, output, cacheRead, cacheWrite].every((value) => value !== null)
-              ? input + output + cacheRead + cacheWrite
+              ? input! + output! + cacheRead! + cacheWrite!
               : null;
             const promptTokens = input !== null && cacheRead !== null ? input + cacheRead : null;
             turns.push({
@@ -692,11 +730,8 @@ export async function parseTranscriptFile(filePath, { harness = "auto" } = {}) {
 
 /**
  * Derive session role / category from file path, sessionInfo, and turns
- * @param {string} filePath
- * @param {object} parsed
- * @returns {string}
  */
-export function deriveSessionRole(filePath, parsed) {
+export function deriveSessionRole(filePath: string, parsed: { sessionInfo?: any; agent?: any }): string {
   if (parsed.sessionInfo?.name) {
     const name = parsed.sessionInfo.name;
     const match = name.match(/subagent-([a-zA-Z0-9_-]+)-[0-9a-f]{8}-/);
@@ -721,9 +756,9 @@ export function deriveSessionRole(filePath, parsed) {
   return "coordinator";
 }
 
-const AGGREGATE_DIMENSIONS = ["input", "output", "cacheRead", "cacheWrite", "totalTokens", "cost"];
+const AGGREGATE_DIMENSIONS = ["input", "output", "cacheRead", "cacheWrite", "totalTokens", "cost"] as const;
 
-function createUsageAggregate() {
+function createUsageAggregate(): UsageAggregate {
   return {
     turns: 0,
     values: Object.fromEntries(AGGREGATE_DIMENSIONS.map((dimension) => [dimension, 0])),
@@ -732,7 +767,7 @@ function createUsageAggregate() {
   };
 }
 
-function addUsageToAggregate(aggregate, usage) {
+function addUsageToAggregate(aggregate: UsageAggregate, usage: Usage) {
   aggregate.turns += 1;
   for (const dimension of AGGREGATE_DIMENSIONS) {
     const value = usage[dimension];
@@ -745,16 +780,16 @@ function addUsageToAggregate(aggregate, usage) {
   }
 }
 
-function aggregateValue(aggregate, dimension) {
+function aggregateValue(aggregate: UsageAggregate, dimension: string): Count {
   return aggregate.reported[dimension] > 0 ? aggregate.values[dimension] : null;
 }
 
-function aggregateAvailability(aggregate, dimension) {
+function aggregateAvailability(aggregate: UsageAggregate, dimension: string): string {
   if (aggregate.reported[dimension] === 0) return "unavailable";
   return aggregate.missing[dimension] > 0 ? "partial" : "complete";
 }
 
-function aggregateCacheHitRatio(aggregate) {
+function aggregateCacheHitRatio(aggregate: UsageAggregate): Count {
   const input = aggregateValue(aggregate, "input");
   const cacheRead = aggregateValue(aggregate, "cacheRead");
   const cacheWrite = aggregateValue(aggregate, "cacheWrite") ?? 0;
@@ -762,18 +797,18 @@ function aggregateCacheHitRatio(aggregate) {
   return Number((cacheRead / (input + cacheRead + cacheWrite)).toFixed(4));
 }
 
-function aggregateCacheHitRatioAvailability(aggregate) {
+function aggregateCacheHitRatioAvailability(aggregate: UsageAggregate): string {
   if (aggregateCacheHitRatio(aggregate) === null) return "unavailable";
   return ["input", "cacheRead", "cacheWrite"].some(
     (dimension) => aggregateAvailability(aggregate, dimension) !== "complete",
   ) ? "partial" : "complete";
 }
 
-function roundCost(value) {
+function roundCost(value: Count): Count {
   return value === null ? null : Number(value.toFixed(4));
 }
 
-function sessionAvailability(aggregate) {
+function sessionAvailability(aggregate: UsageAggregate) {
   return {
     inputTokens: aggregateAvailability(aggregate, "input"),
     outputTokens: aggregateAvailability(aggregate, "output"),
@@ -785,8 +820,8 @@ function sessionAvailability(aggregate) {
   };
 }
 
-function splitTurnsByAgentSegment(turns) {
-  const groups = [];
+function splitTurnsByAgentSegment(turns: Turn[]) {
+  const groups: { segmentId: number; agent: any; turns: Turn[] }[] = [];
   for (const turn of turns) {
     const previous = groups.at(-1);
     if (!previous || previous.segmentId !== turn.segmentId || previous.agent !== turn.agent) {
@@ -801,25 +836,23 @@ function splitTurnsByAgentSegment(turns) {
 /**
  * Audit an entire Pi or Claude Code session directory or file. Harness is auto-detected
  * per record from the usage envelope's field-naming shape unless `harness` overrides it.
- * @param {string} targetPath
- * @param {{ harness?: "auto" | "pi" | "claude" }} [options]
- * @returns {Promise<object>}
+ * `harness` is "auto", "pi" or "claude".
  */
-export async function auditPiSession(targetPath, { harness = "auto" } = {}) {
+export async function auditPiSession(targetPath: string, { harness = "auto" }: { harness?: string } = {}) {
   const { files } = collectTranscriptFilesWithMetadata(targetPath);
   if (files.length === 0) {
     throw new Error(`No .jsonl transcripts found in ${targetPath} (nor any .output transcripts)`);
   }
 
   const sessions = [];
-  const mcpUsageByRole = Object.create(null);
+  const mcpUsageByRole: Record<string, RoleUsage> = Object.create(null);
   const mainRoot = canonicalRepositoryRoot(process.cwd());
-  const modelAggregates = Object.create(null);
+  const modelAggregates: Record<string, UsageAggregate> = Object.create(null);
   const overallAggregate = createUsageAggregate();
-  const harnessesSeen = new Set();
-  const detectedOtherHarnesses = new Set();
+  const harnessesSeen = new Set<string>();
+  const detectedOtherHarnesses = new Set<string>();
 
-  const parsedByFile = new Map();
+  const parsedByFile = new Map<string, ParsedTranscript>();
   for (const file of files) {
     parsedByFile.set(file, await parseTranscriptFile(file, { harness }));
   }
@@ -831,7 +864,7 @@ export async function auditPiSession(targetPath, { harness = "auto" } = {}) {
   // instead (path as tie-breaker), so a resumed file that happens to sort first doesn't
   // steal the original session's replayed turns. Pi turns never set dedupeKey, so this
   // only affects Claude attribution; the emitted session order stays path-sorted.
-  function firstUsageTurnTimestamp(parsed) {
+  function firstUsageTurnTimestamp(parsed: ParsedTranscript): number | null {
     for (const turn of parsed.turns) {
       if (!isUsageBearing(turn)) continue;
       const parsedTimestamp = typeof turn.timestamp === "string" ? Date.parse(turn.timestamp) : NaN;
@@ -840,8 +873,9 @@ export async function auditPiSession(targetPath, { harness = "auto" } = {}) {
     return null;
   }
   const dedupeOrder = [...files].sort((a, b) => {
-    const timestampA = firstUsageTurnTimestamp(parsedByFile.get(a));
-    const timestampB = firstUsageTurnTimestamp(parsedByFile.get(b));
+    // `!`: the loop above stores an entry for each file, here and below.
+    const timestampA = firstUsageTurnTimestamp(parsedByFile.get(a)!);
+    const timestampB = firstUsageTurnTimestamp(parsedByFile.get(b)!);
     if (timestampA !== null && timestampB !== null && timestampA !== timestampB) {
       return timestampA - timestampB;
     }
@@ -849,9 +883,9 @@ export async function auditPiSession(targetPath, { harness = "auto" } = {}) {
     if (timestampA === null && timestampB !== null) return 1;
     return a < b ? -1 : a > b ? 1 : 0;
   });
-  const winningFileForDedupeKey = new Map();
+  const winningFileForDedupeKey = new Map<string, string>();
   for (const file of dedupeOrder) {
-    for (const turn of parsedByFile.get(file).turns) {
+    for (const turn of parsedByFile.get(file)!.turns) {
       if (turn.dedupeKey && !winningFileForDedupeKey.has(turn.dedupeKey)) {
         winningFileForDedupeKey.set(turn.dedupeKey, file);
       }
@@ -866,7 +900,7 @@ export async function auditPiSession(targetPath, { harness = "auto" } = {}) {
   let estimatedOutputMessages = 0;
 
   for (const file of files) {
-    const parsed = parsedByFile.get(file);
+    const parsed = parsedByFile.get(file)!;
     if (parsed.harness) harnessesSeen.add(parsed.harness);
     for (const other of parsed.detectedOtherHarnesses) detectedOtherHarnesses.add(other);
     const claudeMeta = parsed.harness === "claude" ? readClaudeMetaSidecar(file) : null;
@@ -905,17 +939,18 @@ export async function auditPiSession(targetPath, { harness = "auto" } = {}) {
       const lastTurn = promptTurns.at(-1) ?? null;
       const initialPromptTokens = firstTurn ? firstTurn.promptTokens : null;
       const finalPromptTokens = lastTurn ? lastTurn.promptTokens : null;
+      // `!`: with a first prompt turn there is also a last one.
       const promptGrowthFactor = initialPromptTokens !== null && initialPromptTokens >= 1
-        ? Number((finalPromptTokens / initialPromptTokens).toFixed(2))
+        ? Number((finalPromptTokens! / initialPromptTokens).toFixed(2))
         : null;
 
-      const dispatchBytes = new Map(group.turns.flatMap((turn) => (turn.dispatches ?? []).map((d) => [d.id, d.bytes])));
+      const dispatchBytes = new Map(group.turns.flatMap((turn) => (turn.dispatches ?? []).map((d): [unknown, number] => [d.id, d.bytes])));
       const dispatchTotal = [...dispatchBytes.values()].reduce((sum, bytes) => sum + bytes, 0);
       const role = claudeMeta?.role ?? deriveSessionRole(file, {
         sessionInfo: group.agent ? { name: group.agent } : null,
         agent: group.agent,
       });
-      const toolCalls = { calls: 0, byTool: {}, denied: null };
+      const toolCalls: { calls: number; byTool: Record<string, number>; denied: Count } = { calls: 0, byTool: {}, denied: null };
       const roleUsage = (mcpUsageByRole[role] ??= { calls: 0, byTool: {}, denied: null, bySessionCwd: { main: 0, worktree: 0, other: 0 } });
       for (const turn of group.turns) {
         const isClaude = turn.harness === "claude";
@@ -925,11 +960,11 @@ export async function auditPiSession(targetPath, { harness = "auto" } = {}) {
           const denied = isClaude && call.id !== null && parsed.deniedToolUseIds.has(call.id);
           toolCalls.calls += 1;
           incrementCount(toolCalls.byTool, call.name);
-          if (denied) toolCalls.denied += 1;
+          if (denied) toolCalls.denied! += 1; // `!`: a Claude turn set both `denied` counts to a number above.
           if (!MCP_TOOL_NAME.test(call.name)) continue;
           roleUsage.calls += 1;
           incrementCount(roleUsage.byTool, call.name);
-          if (denied) roleUsage.denied += 1;
+          if (denied) roleUsage.denied! += 1;
           roleUsage.bySessionCwd[classifyCwd(call.cwd, mainRoot)] += 1;
         }
       }
@@ -971,7 +1006,7 @@ export async function auditPiSession(targetPath, { harness = "auto" } = {}) {
     throw new Error(`No assistant turns with token usage found in ${targetPath}${hint}`);
   }
 
-  const modelAggregation = Object.create(null);
+  const modelAggregation: Record<string, ModelUsage> = Object.create(null);
   for (const [model, aggregate] of Object.entries(modelAggregates)) {
     modelAggregation[model] = {
       turns: aggregate.turns,
@@ -1021,31 +1056,29 @@ export async function auditPiSession(targetPath, { harness = "auto" } = {}) {
 
 /**
  * Format audit result as a Markdown summary table.
- * @param {object} auditResult
- * @returns {string}
  */
-function markPartial(value, availability) {
+function markPartial(value: string, availability?: string): string {
   return availability === "partial" ? `${value} (partial)` : value;
 }
 
-function formatTokenCount(value, availability) {
+function formatTokenCount(value: number | null | undefined, availability?: string): string {
   const formatted = value === null || value === undefined
     ? "n/a"
     : String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
   return markPartial(formatted, availability);
 }
 
-function formatRatio(value, availability) {
+function formatRatio(value: number | null | undefined, availability?: string): string {
   const formatted = value === null || value === undefined ? "n/a" : `${(value * 100).toFixed(1)}%`;
   return markPartial(formatted, availability);
 }
 
-function formatCost(value, availability) {
+function formatCost(value: number | null | undefined, availability?: string): string {
   const formatted = value === null || value === undefined ? "n/a" : `$${value.toFixed(4)}`;
   return markPartial(formatted, availability);
 }
 
-function escapeMarkdown(value) {
+function escapeMarkdown(value: unknown): string {
   return String(value)
     .replace(/&/g, "&amp;")
     .replace(/[\u0000-\u0009\u000B\u000C\u000E-\u001F\u007F]/g, (character) => `&#${character.charCodeAt(0)};`)
@@ -1061,7 +1094,7 @@ function escapeMarkdown(value) {
     .replace(/\r\n?|\n/g, "<br>");
 }
 
-export function formatMarkdownSummary(auditResult) {
+export function formatMarkdownSummary(auditResult: Awaited<ReturnType<typeof auditPiSession>>): string {
   const {
     summary,
     byModel,

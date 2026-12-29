@@ -9,7 +9,7 @@ import { isDirectCliRun } from "../_core-helpers.mts";
 import { main as changelogMain } from "../lib/changelog-completeness.mts";
 import { runCommandCli, type CommandIo, type CommandShell, type OutputOptions, type Sink } from "../lib/jq-output.mts";
 import { REPORT_SHELL, type Report } from "../lib/report-shell.mts";
-import type { createGitClient } from "./_doc-git-client.mts";
+import type { createGitClient } from "../lib/_doc-git-client.mts";
 import { run as decisionRecordsRun } from "./validate-decision-records.mts";
 import { run as commandCatalogRun } from "./generate-command-catalog.mts";
 import { run as linksRun } from "./validate-links.mts";

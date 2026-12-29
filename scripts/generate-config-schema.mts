@@ -34,15 +34,15 @@ const SCHEMA_PATH = path.join(
  * zod emits the JS safe-integer range as explicit numeric bounds on every
  * `.int()` field. Those bounds are a JS runtime artifact, not a config
  * constraint an author needs to see — drop exactly them and nothing else.
- * @param {unknown} node
  */
-function stripSafeIntegerBounds(node) {
+function stripSafeIntegerBounds(node: unknown): void {
   if (Array.isArray(node)) {
     for (const item of node) stripSafeIntegerBounds(item);
     return;
   }
   if (node === null || typeof node !== "object") return;
-  const obj = /** @type {Record<string, unknown>} */ (node);
+  // cast: the checks above leave a non-null object that is no array.
+  const obj = (node) as Record<string, unknown>;
   if (obj.maximum === Number.MAX_SAFE_INTEGER) delete obj.maximum;
   if (obj.minimum === -Number.MAX_SAFE_INTEGER) delete obj.minimum;
   for (const value of Object.values(obj)) stripSafeIntegerBounds(value);
@@ -55,10 +55,10 @@ function stripSafeIntegerBounds(node) {
  * rejecting exactly the bare-string form the zod loader (and every shipped
  * `.devloops`/extension-defaults.yaml angles list) actually accepts. Patch each
  * gate's `angles[]` item schema to accept EITHER form.
- * @param {Record<string, unknown>} schema
  */
-function restoreBareStringAngleSugar(schema) {
-  const gates = /** @type {any} */ (schema)?.properties?.gates?.properties;
+function restoreBareStringAngleSugar(schema: Record<string, unknown>): void {
+  // cast: a JSON schema document; each step of the path is optional.
+  const gates = (schema as any)?.properties?.gates?.properties;
   if (!gates) return;
   for (const gate of ["draft", "preApproval", "spike"]) {
     const anglesProp = gates[gate]?.properties?.angles;
@@ -69,13 +69,14 @@ function restoreBareStringAngleSugar(schema) {
 
 /**
  * Build the JSON schema document from the zod file-level validator.
- * @returns {Record<string, unknown>}
  */
-export function generateConfigJsonSchema() {
+export function generateConfigJsonSchema(): Record<string, unknown> {
   const generated = z.toJSONSchema(FileConfigSchema, {
     target: "draft-2020-12",
     io: "input",
-    reused: "defs",
+    // Cast: zod does not know "defs" and writes the shared parts inline, as for "inline".
+    // Issue #4757 holds this defect. comment-discipline:allow
+    reused: "defs" as "inline",
   });
   stripSafeIntegerBounds(generated);
   restoreBareStringAngleSugar(generated);
@@ -96,8 +97,7 @@ export function generateConfigJsonSchema() {
   };
 }
 
-/** @returns {string} */
-export function renderConfigJsonSchema() {
+export function renderConfigJsonSchema(): string {
   return `${JSON.stringify(generateConfigJsonSchema(), null, 2)}\n`;
 }
 
@@ -119,10 +119,10 @@ async function main() {
   const relative = path.relative(process.cwd(), SCHEMA_PATH);
 
   if (args.includes("--check")) {
-    let existing = null;
+    let existing: string | null = null;
     try {
       existing = await readFile(SCHEMA_PATH, "utf8");
-    } catch (err) {
+    } catch (err: any) {
       if (err?.code !== "ENOENT") throw err;
     }
     if (existing !== rendered) {
