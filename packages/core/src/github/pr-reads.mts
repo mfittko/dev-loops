@@ -7,7 +7,10 @@
 
 import { parseJsonText } from "./gh.mts";
 import { open } from "./issue-reads.mts";
-import { getPullRequest, isPrViewField, listAllIssueComments, listPullRequestReviews, listReviewThreads } from "./rest-reads.mts";
+import {
+  getCommitComparison, getPullRequest, getRequestedReviewers, isPrViewField, listAllIssueComments, listIssueCommentsPage,
+  listPullRequestReviews, listReviewThreads, listTimelinePage,
+} from "./rest-reads.mts";
 import { runChild as defaultRunChild } from "./run-child.mts";
 
 /** @typedef {{ repo: string, pr: number | string }} PrTarget */
@@ -65,6 +68,79 @@ export async function viewPr(options, runtime = {}) {
     throw new Error("gh pr view did not return a JSON object");
   }
   return { ok: true, pr };
+}
+
+/**
+ * The lowercased head commit of a pull request. An answer without one is an error.
+ *
+ * @param {PrTarget} options
+ * @param {import("./issue-reads.mts").Runtime} [runtime]
+ */
+export async function readPrHeadSha({ repo, pr }, runtime = {}) {
+  const { pr: view } = await viewPr({ repo, pr, fields: "headRefOid" }, runtime);
+  const head = typeof view.headRefOid === "string" ? view.headRefOid.trim().toLowerCase() : "";
+  if (!head) throw new Error(`The read of pull request #${pr} returned no headRefOid`);
+  return head;
+}
+
+/**
+ * The answer of the compare API for `base...head`.
+ *
+ * @param {{ repo: string, base: string, head: string }} options
+ * @param {import("./issue-reads.mts").Runtime} [runtime]
+ * @returns {Promise<any>}
+ */
+export async function compareCommits({ repo, base, head }, runtime = {}) {
+  const { client, target } = await open(repo, runtime);
+  return getCommitComparison(client, { ...target, base, head });
+}
+
+/**
+ * The requested reviewers of a pull request, as REST answers them.
+ *
+ * @param {PrTarget} options
+ * @param {import("./issue-reads.mts").Runtime} [runtime]
+ * @returns {Promise<any>}
+ */
+export async function readRequestedReviewers({ repo, pr }, runtime = {}) {
+  const { client, target } = await open(repo, runtime);
+  return getRequestedReviewers(client, { ...target, pr: Number(pr) });
+}
+
+/** @param {(page: number) => Promise<unknown>} read */
+async function allPages(read) {
+  const rows = [];
+  for (let page = 1; ; page += 1) {
+    const batch = await read(page);
+    if (!Array.isArray(batch)) throw new Error("The answer of GitHub is not a list. Run the command again.");
+    rows.push(...batch);
+    if (batch.length < 100) return rows;
+  }
+}
+
+/**
+ * Every issue comment of a pull request, with the rows as GitHub sends them: a row without a trust field
+ * is kept, so the trust filter of the caller reads it as untrusted.
+ *
+ * @param {PrTarget} options
+ * @param {import("./issue-reads.mts").Runtime} [runtime]
+ * @returns {Promise<any[]>}
+ */
+export async function readIssueCommentRows({ repo, pr }, runtime = {}) {
+  const { client, target } = await open(repo, runtime);
+  return allPages((page) => listIssueCommentsPage(client, { ...target, issue: Number(pr), page, perPage: 100 }));
+}
+
+/**
+ * Every timeline event of a pull request.
+ *
+ * @param {PrTarget} options
+ * @param {import("./issue-reads.mts").Runtime} [runtime]
+ * @returns {Promise<any[]>}
+ */
+export async function readTimeline({ repo, pr }, runtime = {}) {
+  const { client, target } = await open(repo, runtime);
+  return allPages((page) => listTimelinePage(client, { ...target, issue: Number(pr), page, perPage: 100 }));
 }
 
 /** Snapshot read: the first 100 comments per thread; `comments.pageInfo.hasNextPage` marks a cut. */

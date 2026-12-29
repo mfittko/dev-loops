@@ -104,6 +104,8 @@ export {
 export { createGitHubClient, type GitHubClient, type GitHubClientOptions } from "./client.ts";
 export {
   getBranchProtection,
+  getCommitComparison,
+  getRequestedReviewers,
   getIssueComment,
   getPullRequestDiff,
   getRateLimit,

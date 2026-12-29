@@ -1,6 +1,6 @@
 import { runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { postReply, resolveThread } from "@dev-loops/core/github/pr-writes";
-import { fetchPrHeadRefOid } from "../lib/head-sha.mts";
+import { readPrHeadSha } from "@dev-loops/core/github/pr-reads";
 import { isCopilotLogin, parseReviewThreads, sanitizeCopilotSummonTokens } from "../_core-helpers.mts";
 import { fetchGithubReviewThreadsPayload } from "./capture-review-threads.mts";
 import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mts";
@@ -46,11 +46,11 @@ export function assertReplyDisposition(value, label = "--disposition") {
 export async function assertFixedReplyShas(
   bodies,
   { repo, pr },
-  { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {},
+  { env = process.env, runChild = defaultRunChild } = {},
 ) {
   if (bodies.length === 0) return;
   const gitEnv = { ...gitEnvNoDirOverrides(env), GIT_INDEX_FILE: undefined };
-  const head = await fetchPrHeadRefOid({ repo, pr }, { env, ghCommand, runChild })
+  const head = await readPrHeadSha({ repo, pr }, { env })
     .catch(() => { throw new Error(`Cannot read the head commit of ${repo}#${pr} to check the fixed reply SHA`); });
   for (const body of bodies) {
     const fullShas = body.match(FULL_SHA_PATTERN) ?? [];

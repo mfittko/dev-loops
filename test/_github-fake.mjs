@@ -157,6 +157,28 @@ function ghCommandOf(url, { query = "", variables = {} }) {
       },
     };
   }
+  if (/^repos\/.+\/compare\/[^/]+$/u.test(path)) return { args: ["api", decodeURIComponent(path)], answer: (stdout) => parsed(stdout) ?? {} };
+  if (/^repos\/.+\/pulls\/\d+\/requested_reviewers$/u.test(path)) return { args: ["api", path], answer: (stdout) => parsed(stdout) ?? {} };
+  if (/^repos\/.+\/issues\/\d+\/timeline$/u.test(path)) {
+    // The stub prints one `{login, created_at}` line for each review request. `gh` returned all pages at once.
+    if (url.searchParams.get("page") !== "1") return { body: [] };
+    return {
+      args: ["api", path, "--paginate", "--jq",
+        '.[] | select(.event == "review_requested") | select(.requested_reviewer.login != null) | {login: .requested_reviewer.login, created_at: .created_at}'],
+      answer: (stdout) => stdout.split("\n").map(parsed).filter(Boolean).map((row) => ({ event: "review_requested", requested_reviewer: { login: row.login }, created_at: row.created_at })),
+    };
+  }
+  // The paged comment read is the one `--jq .[]` stream of `gh`, one comment on each line.
+  if (/^repos\/.+\/issues\/\d+\/comments$/u.test(path) && url.searchParams.has("page")) {
+    if (url.searchParams.get("page") !== "1") return { body: [] };
+    return {
+      args: ["api", path, "--paginate", "--jq", ".[]"],
+      answer: (stdout) => {
+        const rows = stdout.split("\n").filter((line) => line.trim()).map(parsed);
+        return rows.includes(undefined) ? githubAnswer({ message: "fake GitHub: a comment line of the gh stub is not JSON" }, 422) : rows;
+      },
+    };
+  }
   if (/^repos\/.+\/(?:issues\/\d+\/comments|pulls\/\d+\/reviews)$/u.test(path)) {
     return {
       args: ["api", "--paginate", "--slurp", `${path}?per_page=100`],
@@ -217,7 +239,8 @@ function ghCommandOf(url, { query = "", variables = {} }) {
     return {
       args: ["pr", "view", String(variables.pr), "--repo", repo, "--json", selectedFields(selection)],
       answer: (stdout) => {
-        const view = parsed(stdout);
+        // A stub of a `--jq .baseRefName` read prints the bare name.
+        const view = parsed(stdout) ?? (selectedFields(selection) === "baseRefName" && stdout.trim() ? { baseRefName: stdout.trim() } : undefined);
         const found = view !== null && typeof view === "object" && !Array.isArray(view);
         return { data: { repository: { pullRequest: found ? pullNode(view) : null } } };
       },
