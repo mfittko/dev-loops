@@ -44,13 +44,13 @@ test("createInspectionViewerAdapter keeps normalized target authoritative over o
 
   await adapter.loadSnapshot(
     { repo: "owner/repo", pr: "55" },
-    { repo: "other/repo", pr: 99, reviewerLogin: "reviewer" },
+    { repo: "other/repo", pr: 99, steeringStateFile: "steering.json" },
   );
 
   assert.deepEqual(inspectRunCall, {
     repo: "owner/repo",
     pr: 55,
-    reviewerLogin: "reviewer",
+    steeringStateFile: "steering.json",
   });
 });
 
@@ -464,7 +464,7 @@ test("createInspectionViewerAdapter lists assigned open PRs for the current user
     "--order",
     "desc",
     "--updated",
-    ">=2026-05-14",
+    ">=2026-05-18",
     "--limit",
     "25",
     "--json",

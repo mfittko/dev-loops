@@ -1,13 +1,11 @@
-import { OUTER_STATE } from "@dev-loops/core/loop/conductor-routing";
-
+import { deriveInboxSignal, summarizeCurrentPrMode, summarizeCurrentPrStatus } from "./run-state.mts";
 import {
   escapeHtml,
   formatStateToken,
-  humanizeStateToken,
-  titleCaseWords,
 } from "./shared.mts";
+import type { CopilotLayer, InboxSignal, LoopIterations, ReviewerLayer, ViewerSnapshot, ViewerTarget } from "./shared.mts";
 
-const SNAPSHOT_BADGE_VARIANTS = {
+const SNAPSHOT_BADGE_VARIANTS: Record<string, string> = {
   authoritative: "success",
   conflicting: "danger",
   degraded: "warning",
@@ -15,7 +13,7 @@ const SNAPSHOT_BADGE_VARIANTS = {
   unavailable: "muted",
 };
 
-const INBOX_SIGNAL_BADGE_VARIANTS = {
+const INBOX_SIGNAL_BADGE_VARIANTS: Record<InboxSignal, string> = {
   attention: "danger",
   pending: "warning",
   gate: "info",
@@ -25,15 +23,21 @@ const INBOX_SIGNAL_BADGE_VARIANTS = {
   waiting: "info",
 };
 
-function renderBadge(label, variant = "muted") {
+function renderBadge(label: string, variant = "muted") {
   return `<span class="handoff-badge handoff-badge-${escapeHtml(variant)}">${escapeHtml(label)}</span>`;
 }
 
-function renderCodeValue(value, fallback = "not present") {
+function renderCodeValue(value: unknown, fallback = "not present") {
   return `<code>${escapeHtml(formatStateToken(value, fallback))}</code>`;
 }
 
-function renderCard({ kicker, title, body, className = "", dataField = null }) {
+function renderCard({ kicker, title, body, className = "", dataField = null }: {
+  kicker: string;
+  title: string;
+  body: string;
+  className?: string;
+  dataField?: string | null;
+}) {
   return `<article class="handoff-card viewer-card${className ? ` ${escapeHtml(className)}` : ""}"${dataField ? ` data-field="${escapeHtml(dataField)}"` : ""}>
     ${kicker ? `<p class="handoff-card-kicker">${escapeHtml(kicker)}</p>` : ""}
     ${title ? `<h3>${escapeHtml(title)}</h3>` : ""}
@@ -45,7 +49,7 @@ function renderCardEmptyState() {
   return '<p class="handoff-empty-copy">not present / unavailable</p>';
 }
 
-function renderKeyValueRows(entries, { compact = false } = {}) {
+function renderKeyValueRows(entries: string[][], { compact = false } = {}) {
   if (!Array.isArray(entries) || entries.length === 0) {
     return renderCardEmptyState();
   }
@@ -55,7 +59,7 @@ function renderKeyValueRows(entries, { compact = false } = {}) {
   </dl>`;
 }
 
-function renderStatGrid(stats, { columns = "" } = {}) {
+function renderStatGrid(stats: { label: string; value: string }[], { columns = "" } = {}) {
   const normalizedStats = Array.isArray(stats) ? stats.filter(Boolean) : [];
   if (normalizedStats.length === 0) {
     return renderCardEmptyState();
@@ -66,7 +70,7 @@ function renderStatGrid(stats, { columns = "" } = {}) {
   </div>`;
 }
 
-function renderCardList(items, { emptyText = "none" } = {}) {
+function renderCardList(items: unknown[] | undefined, { emptyText = "none" } = {}) {
   if (!Array.isArray(items)) {
     return `<p class="handoff-empty-copy">not present / unavailable</p>`;
   }
@@ -77,23 +81,22 @@ function renderCardList(items, { emptyText = "none" } = {}) {
   return `<ul class="viewer-card-list">${items.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>`;
 }
 
-function renderCardListBlock(title, items, options = {}) {
+function renderCardListBlock(title: string, items: unknown[] | undefined) {
   return `<div class="viewer-card-list-block">
     <h4>${escapeHtml(title)}</h4>
-    ${renderCardList(items, options)}
+    ${renderCardList(items)}
   </div>`;
 }
 
-function renderCurrentStateBadge(stateLabel) {
+function renderCurrentStateBadge(stateLabel: string) {
   return renderBadge(stateLabel, SNAPSHOT_BADGE_VARIANTS[stateLabel] ?? "muted");
 }
 
-function renderInboxSignalBadge(snapshot) {
-  const signal = deriveInboxSignalFromSnapshot(snapshot);
-  return renderBadge(signal.replaceAll("_", " "), INBOX_SIGNAL_BADGE_VARIANTS[signal] ?? "muted");
+function renderInboxSignalBadge(signal: InboxSignal) {
+  return renderBadge(signal.replaceAll("_", " "), INBOX_SIGNAL_BADGE_VARIANTS[signal]);
 }
 
-function renderBooleanBadge(value, { positive = false } = {}) {
+function renderBooleanBadge(value: boolean | undefined, { positive = false } = {}) {
   if (value === true) {
     return renderBadge("true", positive ? "success" : "danger");
   }
@@ -103,7 +106,7 @@ function renderBooleanBadge(value, { positive = false } = {}) {
   return renderBadge("not present", "muted");
 }
 
-function buildCopilotLoopIterationEntries(snapshot) {
+function buildCopilotLoopIterationEntries(snapshot: ViewerSnapshot | null) {
   const loopIterations = snapshot?.loopIterations;
   if (loopIterations === null || loopIterations === undefined) {
     return null;
@@ -141,7 +144,7 @@ function buildCopilotLoopIterationEntries(snapshot) {
 
 // `deferred_by_caller` means the page rendered without the loop-iteration
 // fan-out and the client fills this block in from the round-metrics fragment.
-export function renderLoopIterationMetrics(loopIterations) {
+export function renderLoopIterationMetrics(loopIterations: LoopIterations | null | undefined) {
   if (loopIterations?.available === false && loopIterations?.reason === "deferred_by_caller") {
     return `<p class="viewer-deferred-metrics" data-round-metrics-status>Loading round metrics…</p>`;
   }
@@ -158,7 +161,7 @@ export function renderLoopIterationMetrics(loopIterations) {
   ], { columns: "viewer-stat-grid-3" });
 }
 
-export function renderOverviewSection(snapshot) {
+export function renderOverviewSection(snapshot: ViewerSnapshot | null) {
   const summary = summarizeCurrentPrStatus(snapshot);
   const loopIterations = snapshot?.loopIterations;
 
@@ -174,7 +177,7 @@ export function renderOverviewSection(snapshot) {
   ], { columns: "viewer-stat-grid-2" })}`;
 
   const metricsBody = `<div class="handoff-next-action viewer-next-action">
-    <p><strong>${escapeHtml(summary.headline)}.</strong> ${escapeHtml(summary.nextAction)}</p>
+    <p><strong>${escapeHtml(summary.label)}.</strong> ${escapeHtml(summary.nextAction)}</p>
   </div>
   <div data-round-metrics-slot>
   ${renderLoopIterationMetrics(loopIterations)}
@@ -193,7 +196,7 @@ export function renderOverviewSection(snapshot) {
   </section>`;
 }
 
-export function renderOuterLoopSummarySection(snapshot) {
+export function renderOuterLoopSummarySection(snapshot: ViewerSnapshot | null) {
   if (snapshot === null || snapshot === undefined) {
     return renderCard({ kicker: "Layers", title: "Outer-loop", body: renderCardEmptyState(), className: "handoff-card-tight", dataField: "outer-loop-summary" });
   }
@@ -221,8 +224,7 @@ export function renderOuterLoopSummarySection(snapshot) {
   });
 }
 
-export function renderCopilotLayerSection(layer, snapshot = null) {
-  
+export function renderCopilotLayerSection(layer: CopilotLayer | null | undefined, snapshot: ViewerSnapshot | null = null) {
   const loopIterationEntries = buildCopilotLoopIterationEntries(snapshot);
 
   if (layer === null || layer === undefined) {
@@ -259,7 +261,7 @@ export function renderCopilotLayerSection(layer, snapshot = null) {
 }
 
 
-export function renderReviewerLayerSection(layer) {
+export function renderReviewerLayerSection(layer: ReviewerLayer | null | undefined) {
   if (layer === null || layer === undefined) {
     return renderCard({ kicker: "Layers", title: "Reviewer", body: renderCardEmptyState(), className: "handoff-card-tight", dataField: "reviewer-layer" });
   }
@@ -280,7 +282,7 @@ export function renderReviewerLayerSection(layer) {
   });
 }
 
-export function renderSteeringSummarySection(layer) {
+export function renderSteeringSummarySection(layer: { status?: string | null; reason?: string | null } | null | undefined) {
   if (layer === null || layer === undefined) {
     return renderCard({ kicker: "Layers", title: "Steering", body: renderCardEmptyState(), className: "handoff-card-tight", dataField: "steering-summary" });
   }
@@ -297,7 +299,7 @@ export function renderSteeringSummarySection(layer) {
   });
 }
 
-function renderReviewerVerdict(snapshot) {
+function renderReviewerVerdict(snapshot: ViewerSnapshot | null) {
   if (!snapshot) {
     return "not present";
   }
@@ -309,268 +311,21 @@ function renderReviewerVerdict(snapshot) {
   return formatStateToken(snapshot.layers?.reviewer?.submittedReviewState);
 }
 
-export function summarizeCurrentPrStatus(snapshot) {
-  if (!snapshot) {
-    return {
-      headline: "Snapshot unavailable",
-      detail: "Unable to determine the current PR state yet.",
-      nextAction: "Reload the snapshot or open /snapshot.json for the raw error payload.",
-    };
-  }
-
-  const copilotState = formatStateToken(snapshot.layers?.copilot?.currentState);
-  const reviewerState = formatStateToken(snapshot.layers?.reviewer?.currentState);
-  const statusClass = formatStateToken(snapshot.statusClass, "unknown");
-  const outerState = formatStateToken(snapshot.outerState, "unknown");
-  const outerAction = formatStateToken(snapshot.outerAction, "unknown");
-  const sameHeadCleanConverged = snapshot.layers?.copilot?.sameHeadCleanConverged === true;
-  const copilotLoopDisposition = formatStateToken(snapshot.layers?.copilot?.loopDisposition);
-  const copilotTerminal = snapshot.layers?.copilot?.terminal === true;
-  const reviewerApprovedOnCurrentHead = snapshot.layers?.reviewer?.approvedOnCurrentHead === true;
-
-  if (outerState === OUTER_STATE.NEEDS_RECONCILE) {
-    return {
-      headline: "Needs reconcile",
-      detail: "The authoritative outer state is needs_reconcile, which means the current inputs are ambiguous, conflicting, or insufficient.",
-      nextAction: "Reconcile the conflicting state before trusting the current routing result.",
-    };
-  }
-
-  if (outerState === OUTER_STATE.STAY_WITH_CURRENT_LIVE_OWNER) {
-    return {
-      headline: "Live owner already active",
-      detail: "The authoritative outer state is stay_with_current_live_owner, so the loop should not issue a new handoff yet.",
-      nextAction: "Wait for the live owner to progress the run, then refresh the inspection.",
-    };
-  }
-
-  if (outerState === OUTER_STATE.STOP_NEEDS_HUMAN) {
-    return {
-      headline: "Needs attention",
-      detail: "The authoritative outer state is stop_needs_human, so automated progress should stop until a human resolves the blocking condition.",
-      nextAction: "Read the stop reason, trust markers, and layer summaries before proceeding.",
-    };
-  }
-
-  if (outerState === OUTER_STATE.DONE_TERMINAL) {
-    return {
-      headline: "PR complete",
-      detail: "The current inspection says this PR is in a terminal done state.",
-      nextAction: "Confirm merge/readiness context or inspect the raw snapshot for terminal evidence.",
-    };
-  }
-
-  if (copilotState === "round_cap_clean_fallback") {
-    return {
-      headline: "Round cap reached",
-      detail: "Copilot review rounds are exhausted for this clean PR head, so the loop should move to pre_approval_gate instead of requesting another Copilot review.",
-      nextAction: "Run or confirm the current-head pre_approval_gate rather than re-requesting Copilot review.",
-    };
-  }
-
-  if (copilotState === "round_cap_reached") {
-    return {
-      headline: "Round cap reached",
-      detail: "Copilot review rounds are exhausted for this PR head while unresolved feedback or CI problems still block convergence, so no further Copilot re-requests are possible.",
-      nextAction: "Resolve the remaining feedback or CI blockers without requesting another Copilot review.",
-    };
-  }
-
-  if (statusClass === "done" || outerAction === "done" || copilotState === "done") {
-    return {
-      headline: "PR complete",
-      detail: "The current inspection says this PR is in a terminal done state.",
-      nextAction: "Confirm merge/readiness context or inspect the raw snapshot for terminal evidence.",
-    };
-  }
-
-  if (copilotState === "unresolved_feedback_present") {
-    return {
-      headline: "Needs author fixes",
-      detail: "Copilot has unresolved feedback on the current PR head.",
-      nextAction: "Address the feedback, then reply to and resolve each addressed thread.",
-    };
-  }
-
-  if (copilotState === "already_fixed_needs_reply_resolve") {
-    return {
-      headline: "Fixes applied; threads still need resolution",
-      detail: "Local fixes appear applied, but GitHub review threads still need reply/resolve follow-up.",
-      nextAction: "Reply to and resolve the addressed review threads before requesting another Copilot pass.",
-    };
-  }
-
-  if (copilotState === "waiting_for_copilot_review") {
-    return {
-      headline: "Waiting for Copilot review",
-      detail: "Copilot review has been requested and the PR is waiting for new review activity.",
-      nextAction: "Wait for Copilot review or refresh the snapshot after review activity lands.",
-    };
-  }
-
-  if (copilotState === "ready_to_rerequest_review" && reviewerApprovedOnCurrentHead && (sameHeadCleanConverged || copilotLoopDisposition === "clean_converged" || copilotTerminal)) {
-    return {
-      headline: "Clean reviews present; gate evidence still required",
-      detail: "The current head has both a clean submitted Copilot review and an approved human review, but approval or merge suggestions still require explicit current-head pre_approval_gate evidence.",
-      nextAction: "Confirm or rerun the current-head pre_approval_gate before any approval or merge recommendation.",
-    };
-  }
-
-  if (copilotState === "ready_to_rerequest_review" && (sameHeadCleanConverged || copilotLoopDisposition === "clean_converged" || copilotTerminal)) {
-    return {
-      headline: "Copilot pass complete; gate evidence still required",
-      detail: "The current head already has a clean submitted Copilot review with no unresolved feedback, but that alone is not enough for an approval or merge suggestion.",
-      nextAction: "Confirm or rerun the current-head pre_approval_gate before any approval or merge recommendation, or wait for a meaningful remediation event before requesting another Copilot pass.",
-    };
-  }
-
-  if (copilotState === "ready_to_rerequest_review") {
-    return {
-      headline: "Ready to re-request Copilot review",
-      detail: "The current head looks clean enough for another Copilot pass or final confirmation.",
-      nextAction: "Re-request Copilot review only after the smallest honest local validation is green, or confirm the PR is done.",
-    };
-  }
-
-  if (reviewerState === "waiting_for_author_followup") {
-    return {
-      headline: "Waiting for author follow-up",
-      detail: "Reviewer work is done for this round and the PR is waiting on author-side changes.",
-      nextAction: "Wait for author commits or refresh after follow-up lands.",
-    };
-  }
-
-  if (reviewerState === "re_review_needed") {
-    return {
-      headline: "Re-review needed",
-      detail: "The latest submitted review predates the current head commit.",
-      nextAction: "Request a fresh review on the current head.",
-    };
-  }
-
-  if (reviewerState === "waiting_for_re_request") {
-    return {
-      headline: "Waiting for reviewer re-request",
-      detail: "Reviewer work is paused until a new explicit review request arrives.",
-      nextAction: "Wait for a reviewer re-request after follow-up commits.",
-    };
-  }
-
-  if (reviewerState === "review_requested" || reviewerState === "determine_review_plan" || reviewerState === "reviews_running" || reviewerState === "merge_results" || reviewerState === "draft_review_ready" || reviewerState === "draft_review_posted" || reviewerState === "waiting_for_user_submit" || reviewerState === "submitted_review" || reviewerState === "review_invalidated") {
-    return {
-      headline: "Reviewer loop active",
-      detail: `Reviewer lane is currently at ${humanizeStateToken(reviewerState)}.`,
-      nextAction: "Follow the reviewer lane details below and refresh after the next review event.",
-    };
-  }
-
-  if (copilotState === "waiting_for_ci") {
-    return {
-      headline: "Waiting for CI",
-      detail: "The current head has progressed past review but is still waiting on CI readiness.",
-      nextAction: "Wait for CI to complete or become available.",
-    };
-  }
-
-  if (outerState === "unknown" && snapshot.needsAttention) {
-    return {
-      headline: "Needs attention",
-      detail: "The current snapshot is not authoritative enough to collapse to one trusted outer state.",
-      nextAction: "Check trust markers and layer summaries before acting on this snapshot.",
-    };
-  }
-
-  if (outerAction === "stop" || statusClass === "blocked") {
-    return {
-      headline: "Needs attention",
-      detail: "The inspection found a blocked or stop-like state, but the authoritative outer state was not specific enough to classify it more narrowly here.",
-      nextAction: "Read the stop reason, trust markers, and layer summaries before proceeding.",
-    };
-  }
-
-  if (outerState === OUTER_STATE.CONTINUE_CURRENT_WAIT || outerAction === "continue_wait") {
-    return {
-      headline: "Waiting for follow-up",
-      detail: "The authoritative outer state is continue_current_wait, so the loop should remain in its durable wait path for now.",
-      nextAction: "Refresh after new review, CI, or author activity lands.",
-    };
-  }
-
-  if (outerState === OUTER_STATE.HANDOFF_TO_COPILOT_LOOP || outerAction === "reenter_copilot_loop") {
-    return {
-      headline: "Copilot loop needs action",
-      detail: "The authoritative outer state is handoff_to_copilot_loop, so the next meaningful work is in the Copilot lane.",
-      nextAction: "Inspect the Copilot state and act on the requested follow-up.",
-    };
-  }
-
-  if (outerState === OUTER_STATE.HANDOFF_TO_REVIEWER_LOOP || outerAction === "reenter_reviewer_loop") {
-    return {
-      headline: "Reviewer loop needs action",
-      detail: "The authoritative outer state is handoff_to_reviewer_loop, so the next meaningful work is in the reviewer lane.",
-      nextAction: "Inspect the reviewer state and act on the requested follow-up.",
-    };
-  }
-
-  return {
-    headline: titleCaseWords(humanizeStateToken(copilotState === "not present" ? (outerState === "unknown" ? outerAction : outerState) : copilotState)),
-    detail: "The viewer could not collapse this to a narrower plain-English status than the current exported loop states.",
-    nextAction: "Use the current-state banner fields plus the graph and summaries below.",
-  };
-}
-
-function buildPullRequestHref(target) {
+function buildPullRequestHref(target: ViewerTarget) {
   if (!target?.repo || target?.pr === null || target?.pr === undefined) {
     return null;
   }
   return `https://github.com/${encodeURIComponent(target.repo).replaceAll("%2F", "/")}/pull/${encodeURIComponent(String(target.pr))}`;
 }
 
-function summarizeCurrentPrMode(snapshot) {
-  if (!snapshot) {
-    return null;
-  }
-
-  const copilotState = formatStateToken(snapshot.layers?.copilot?.currentState);
-  const reviewerState = formatStateToken(snapshot.layers?.reviewer?.currentState);
-  const outerState = formatStateToken(snapshot.outerState, "unknown");
-  const outerAction = formatStateToken(snapshot.outerAction, "unknown");
-
-  if (deriveInboxSignalFromSnapshot(snapshot) === "ready") {
-    return { emoji: "✅", label: "Approved" };
-  }
-
-  if (copilotState === "waiting_for_copilot_review"
-    || copilotState === "waiting_for_ci"
-    || reviewerState === "waiting_for_author_followup"
-    || reviewerState === "waiting_for_re_request"
-    || reviewerState === "re_review_needed"
-    || outerState === OUTER_STATE.CONTINUE_CURRENT_WAIT
-    || outerState === OUTER_STATE.STAY_WITH_CURRENT_LIVE_OWNER
-    || outerAction === "continue_wait") {
-    return { emoji: "⏳", label: "Waiting state" };
-  }
-
-  if (outerState === OUTER_STATE.HANDOFF_TO_COPILOT_LOOP
-    || outerState === OUTER_STATE.HANDOFF_TO_REVIEWER_LOOP
-    || outerAction === "reenter_copilot_loop"
-    || outerAction === "reenter_reviewer_loop"
-    || reviewerState === "review_requested"
-    || reviewerState === "determine_review_plan"
-    || reviewerState === "reviews_running"
-    || reviewerState === "merge_results"
-    || reviewerState === "draft_review_ready"
-    || reviewerState === "draft_review_posted"
-    || reviewerState === "waiting_for_user_submit"
-    || reviewerState === "submitted_review"
-    || reviewerState === "review_invalidated") {
-    return { emoji: "🔁", label: "Active loop" };
-  }
-
-  return null;
-}
-
-export function renderCurrentStateBanner(snapshot, target, stateLabel, selectedTitle = null) {
+export function renderCurrentStateBanner(
+  snapshot: ViewerSnapshot | null,
+  target: ViewerTarget,
+  stateLabel: string,
+  selectedTitle: string | null = null,
+  // The signal of the list row of this PR, when the list holds it.
+  listSignal: string | null = null,
+) {
   const summary = summarizeCurrentPrStatus(snapshot);
   const pullRequestHref = buildPullRequestHref(target);
   const mode = summarizeCurrentPrMode(snapshot);
@@ -607,11 +362,11 @@ export function renderCurrentStateBanner(snapshot, target, stateLabel, selectedT
       ${metaLine ? `<p class="current-pr-state-meta">${metaLine}</p>` : ""}
       <div class="viewer-badge-row current-pr-state-badge-row">
         ${renderCurrentStateBadge(stateLabel)}
-        ${renderInboxSignalBadge(snapshot)}
+        ${renderInboxSignalBadge(deriveInboxSignal(snapshot, listSignal))}
         ${mode ? renderBadge(mode.label, "info") : ""}
       </div>
-      <p class="current-pr-state-summary-headline"><strong>${escapeHtml(summary.headline)}</strong></p>
-      <p class="current-pr-state-detail">${escapeHtml(summary.detail)}</p>
+      <p class="current-pr-state-summary-headline"><strong>${escapeHtml(summary.label)}</strong></p>
+      <p class="current-pr-state-detail">${escapeHtml(summary.summary)}</p>
     </div>
     <div class="current-pr-state-controls" data-auto-reload-controls>
       <label class="current-pr-state-auto-reload-label" for="current-pr-state-auto-reload">
@@ -696,60 +451,4 @@ export function renderCurrentStateBanner(snapshot, target, stateLabel, selectedT
       window.addEventListener("beforeunload", clearAutoReloadTimer);
     })();
   </script>`;
-}
-
-export function deriveInboxSignalFromSnapshot(snapshot) {
-  if (!snapshot) {
-    return "unknown";
-  }
-
-  const outerState = formatStateToken(snapshot.outerState, "unknown");
-  const outerAction = formatStateToken(snapshot.outerAction, "unknown");
-  const statusClass = formatStateToken(snapshot.statusClass, "unknown");
-  const copilotState = formatStateToken(snapshot.layers?.copilot?.currentState);
-  const sameHeadCleanConverged = snapshot.layers?.copilot?.sameHeadCleanConverged === true;
-  const copilotLoopDisposition = formatStateToken(snapshot.layers?.copilot?.loopDisposition);
-  const reviewerState = formatStateToken(snapshot.layers?.reviewer?.currentState);
-
-  if (snapshot.needsAttention === true
-    || outerState === OUTER_STATE.NEEDS_RECONCILE
-    || outerState === OUTER_STATE.STOP_NEEDS_HUMAN
-    || outerAction === "stop"
-    || statusClass === "blocked"
-    || copilotState === "unresolved_feedback_present"
-    || copilotState === "already_fixed_needs_reply_resolve") {
-    return "attention";
-  }
-
-  if (sameHeadCleanConverged || copilotLoopDisposition === "clean_converged") {
-    return "gate";
-  }
-
-  if (copilotState === "waiting_for_copilot_review"
-    || reviewerState === "waiting_for_author_followup"
-    || reviewerState === "waiting_for_re_request"
-    || reviewerState === "re_review_needed") {
-    return "waiting";
-  }
-
-  if (outerState === OUTER_STATE.HANDOFF_TO_COPILOT_LOOP
-    || outerState === OUTER_STATE.HANDOFF_TO_REVIEWER_LOOP
-    || outerAction === "reenter_copilot_loop"
-    || outerAction === "reenter_reviewer_loop") {
-    return "attention";
-  }
-
-  if (copilotState === "waiting_for_ci") {
-    return "pending";
-  }
-
-  if (outerState === OUTER_STATE.DONE_TERMINAL || statusClass === "done") {
-    return "ready";
-  }
-
-  if (snapshot.sourceMode === "unavailable") {
-    return "unknown";
-  }
-
-  return "waiting";
 }

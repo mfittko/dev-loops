@@ -10,11 +10,11 @@ const execFile = promisify(execFileCallback);
 export const DEFAULT_HOST = "127.0.0.1";
 export const DEFAULT_PORT = 4311;
 
-export function parseInspectRunViewerCliError(message) {
+export function parseInspectRunViewerCliError(message: string): Error & { usage: string; cause?: unknown } {
   return Object.assign(new Error(message), { usage: USAGE });
 }
 
-export function normalizeCliRepoOption(rawRepo) {
+export function normalizeCliRepoOption(rawRepo: unknown) {
   const repo = typeof rawRepo === "string" ? rawRepo.trim() : "";
   if (repo.length === 0) {
     throw parseInspectRunViewerCliError("target.repo is required");
@@ -27,12 +27,12 @@ export function normalizeCliRepoOption(rawRepo) {
   return repo;
 }
 
-export function formatInspectRunViewerUrl(host, port) {
+export function formatInspectRunViewerUrl(host: string, port: number) {
   const formattedHost = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
   return new URL(`http://${formattedHost}:${port}`).toString().replace(/\/$/, "");
 }
 
-function isLsofNoListenerResult(error) {
+function isLsofNoListenerResult(error: any) {
   if (!error || error.code !== 1) {
     return false;
   }
@@ -41,12 +41,12 @@ function isLsofNoListenerResult(error) {
   return stderr.length === 0;
 }
 
-export function isMissingLsofError(error) {
+export function isMissingLsofError(error: any) {
   return error?.code === "ENOENT"
     && (error?.path === "lsof" || /(^|\b)lsof(\b|$)/i.test(String(error?.message ?? "")));
 }
 
-export async function listListeningPidsForPort(port, { execFileImpl = execFile } = {}) {
+export async function listListeningPidsForPort(port: number, { execFileImpl = execFile as (file: string, args: string[]) => Promise<{ stdout: string }> } = {}) {
   try {
     const { stdout } = await execFileImpl("lsof", [`-tiTCP:${port}`, "-sTCP:LISTEN"]);
     return stdout
