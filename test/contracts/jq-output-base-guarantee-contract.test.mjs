@@ -9,7 +9,7 @@
 //      command (a direct-run guard + a JSON.stringify usage) and assert each
 //      discovered file routes its output through the shared jq-output module —
 //      directly, or transitively through scripts/refine/_refine-helpers.mjs's
-//      shared writeCheckerOutput/parseCheckerCliArgs (used by the six refine
+//      shared CHECKER_SHELL/parseCheckerCliArgs (used by the six refine
 //      checker scripts). A file that is neither wired nor in the reasoned
 //      EXCLUDED allowlist below fails the test — the omission is loud, not
 //      silent. This is what would have caught the original gap
@@ -197,7 +197,7 @@ test("_refine-helpers.mjs (the refine checkers' shared output wrapper) itself ro
   assert.match(
     helperSource,
     JQ_OUTPUT_REFERENCE_RE,
-    "_refine-helpers.mjs must import the shared jq-output module so every checker built on writeCheckerOutput inherits --jq/--silent",
+    "_refine-helpers.mjs must import the shared jq-output module so every checker built on CHECKER_SHELL inherits --jq/--silent",
   );
 });
 
@@ -553,7 +553,6 @@ const HELP_DOCUMENTS_JQ_FLAGS_SCRIPTS = [
   "loop/detect-tracker-pr-state.mjs",
   "loop/cleanup-worktree.mjs",
   "loop/inspect-run-viewer-ci-changes.mjs",
-  "refine/validate-plan-file.mjs",
   "github/close-gate-findings.mjs",
 ];
 

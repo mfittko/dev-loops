@@ -1,19 +1,19 @@
 #!/usr/bin/env node
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { parseArgs } from "node:util";
 
-import { buildParseError, formatCliError, parseJsonText } from "../_core-helpers.mts";
-import { requireTokenValue } from "../_cli-primitives.mts";
-import { validatePlanFile } from "./validate-plan-file.mts";
-import { extractSection, isDirectCliRun } from "./_refine-helpers.mts";
+import { buildParseError, parseJsonText } from "../_core-helpers.mts";
+import { parseCommandArgs } from "../_cli-primitives.mts";
+import { validatePlanFile } from "./_plan-file-validator.mts";
+import { ACTION_SHELL, REFINE_OPTIONS, extractSection, isDirectCliRun, type RefineOptions } from "./_refine-helpers.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import {
   refinePlanFileInPlace,
   PLAN_FILE_REFINE_STOP,
 } from "@dev-loops/core/loop/plan-file-refine-contract";
 import { PLAN_FILE_REFINEMENT_SECTIONS } from "@dev-loops/core/loop/plan-file-intake-contract";
 import { classifyDocsGrillFinding } from "../loop/docs-grill-contract.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
   refine-plan-file.mjs --plan-file <path> --payload <path> [--json]
@@ -48,47 +48,18 @@ Exit codes:
   1  Argument error, or fail-closed refine/grill/ambiguous state (no write)
   2  Invalid --jq filter`.trim();
 
-const parseError = buildParseError(USAGE);
+const OPTIONS: Record<string, OptionSpec> = { ...REFINE_OPTIONS, "plan-file": { type: "string" }, payload: { type: "string" } };
 
-export function parseRefinePlanFileCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      "plan-file": { type: "string" },
-      payload: { type: "string" },
-      json: { type: "boolean" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  const options = { help: false, planFile: undefined, payload: undefined, json: false };
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") continue;
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "plan-file") {
-      options.planFile = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (token.name === "payload") {
-      options.payload = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (token.name === "json") {
-      options.json = true;
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+/** `planFile` and `payload` are set unless `help` is. */
+interface Args extends RefineOptions {
+  planFile: string;
+  payload: string;
+}
+
+function parseRefinePlanFileCliArgs(argv: string[]): Args {
+  const parseError = buildParseError(USAGE);
+  const options = parseCommandArgs<Args>(argv, OPTIONS, parseError, { positionalLabel: null });
+  if (options.help) return options;
   if (typeof options.planFile !== "string" || options.planFile.trim().length === 0) {
     throw parseError("refine-plan-file requires --plan-file <path>");
   }
@@ -98,13 +69,23 @@ export function parseRefinePlanFileCliArgs(argv) {
   return options;
 }
 
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout } = {}) {
-  const options = parseRefinePlanFileCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return { ok: true, help: true };
-  }
+interface Failure {
+  ok: false;
+  reason?: string;
+  planFileIntakeState: string | null;
+}
 
+// The core contract types these as optional; a successful refinement always has them.
+interface Success {
+  ok: true;
+  planFile: string;
+  planFileIntakeState?: string;
+  stop?: { kind: string };
+  grillDispositions?: unknown[];
+  sizeEstimate?: { logicLoc?: number | null; tier?: string };
+}
+
+async function operate(options: Args): Promise<Failure | Success> {
   const planPath = path.resolve(options.planFile);
   const markdownText = await readFile(planPath, "utf8");
   const payload = parseJsonText(await readFile(path.resolve(options.payload), "utf8"));
@@ -117,8 +98,8 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   // dispositions to the pure core contract; an invalid finding yields a null
   // disposition, which the contract fails closed on (docs_grill_failed).
   const rawFindings = Array.isArray(payload?.grillFindings) ? payload.grillFindings : [];
-  const grillDispositions = rawFindings.map((finding) => {
-    const classified = classifyDocsGrillFinding(finding);
+  const grillDispositions = rawFindings.map((finding: { kind?: unknown; summary?: unknown } | null | undefined) => {
+    const classified = classifyDocsGrillFinding(finding!);
     return {
       kind: finding?.kind,
       summary: typeof finding?.summary === "string" ? finding.summary : "",
@@ -137,20 +118,13 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
 
   if (!result.ok) {
     // Fail closed: surface the reason, do not write, do not advance, do not promote.
-    if (options.json) {
-      const failurePayload = { ok: false, reason: result.reason, planFileIntakeState: result.planFileIntakeState ?? null };
-      process.exitCode = emitResult(failurePayload, { jq: options.jq, silent: options.silent, fields: options.fields, stdout });
-    } else {
-      stdout.write(`refine-plan-file: FAIL (${result.reason}${result.reason.endsWith("_size_estimate_loc") || result.reason.endsWith("_size_estimate_tier") ? "; PLAN-SIZE-BAND" : ""})\n`);
-      process.exitCode = 1;
-    }
-    return result;
+    return { ok: false, reason: result.reason, planFileIntakeState: result.planFileIntakeState ?? null };
   }
 
   // Write the refined plan back in place — the single canonical artifact.
-  await writeFile(planPath, result.refinedMarkdown, "utf8");
+  await writeFile(planPath, result.refinedMarkdown!, "utf8");
 
-  const summary = {
+  return {
     ok: true,
     planFile: planPath,
     planFileIntakeState: result.planFileIntakeState,
@@ -158,26 +132,34 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     grillDispositions: result.grillDispositions,
     sizeEstimate: result.sizeEstimate,
   };
-  if (options.json) {
-    process.exitCode = emitResult(summary, { jq: options.jq, silent: options.silent, fields: options.fields, stdout });
-  } else {
-    stdout.write(
-      [
-        "refine-plan-file: PASS",
-        `  plan: ${planPath}`,
-        `  state: ${result.planFileIntakeState}`,
-        `  stop: ${result.stop.kind} (${PLAN_FILE_REFINE_STOP.LOCAL_HUMAN_REVIEW === result.stop.kind ? "stop for local human review; no tracker artifact created" : result.stop.kind})`,
-        `  grill findings recorded: ${result.grillDispositions.length}`,
-        `  size estimate: ${result.sizeEstimate.logicLoc ?? "unknown"} logic LOC (tier: ${result.sizeEstimate.tier})`,
-      ].join("\n") + "\n",
-    );
-  }
-  return summary;
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
+function renderText(result: Failure | Success, options: Args) {
+  if (options.json) return undefined;
+  if (!result.ok) {
+    return `refine-plan-file: FAIL (${result.reason}${result.reason!.endsWith("_size_estimate_loc") || result.reason!.endsWith("_size_estimate_tier") ? "; PLAN-SIZE-BAND" : ""})\n`;
+  }
+  const { stop, grillDispositions, sizeEstimate } = result as Required<Success>;
+  return [
+    "refine-plan-file: PASS",
+    `  plan: ${result.planFile}`,
+    `  state: ${result.planFileIntakeState}`,
+    `  stop: ${stop.kind} (${PLAN_FILE_REFINE_STOP.LOCAL_HUMAN_REVIEW === stop.kind ? "stop for local human review; no tracker artifact created" : stop.kind})`,
+    `  grill findings recorded: ${grillDispositions.length}`,
+    `  size estimate: ${sizeEstimate.logicLoc ?? "unknown"} logic LOC (tier: ${sizeEstimate.tier})`,
+  ].join("\n") + "\n";
 }
+
+const SHELL: CommandShell<Args, Failure | Success> = {
+  ...ACTION_SHELL,
+  usage: `${USAGE}\n`,
+  parse: parseRefinePlanFileCliArgs,
+  operate,
+  render: renderText,
+};
+
+export async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
+}
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

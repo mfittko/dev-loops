@@ -134,8 +134,8 @@ function readOptionValue(value: string, rawName: string, spec: OptionSpec, parse
  * The parser of a command that runs on runCommandCli: the values as one object with camel-case keys
  * (`older-than` becomes `olderThan`), positionals in `_positional` when the command allows them.
  */
-export function parseCommandArgs<T>(argv: readonly string[], options: Record<string, OptionSpec>, parseError: ParseError, { allowPositionals = false } = {}): T {
-  const { values, positionals } = parseCliTokens(argv, options, parseError, { allowPositionals, flagPattern: /^-/u, help: true, positionalLabel: "Unexpected argument" });
+export function parseCommandArgs<T>(argv: readonly string[], options: Record<string, OptionSpec>, parseError: ParseError, { allowPositionals = false, positionalLabel = "Unexpected argument" as string | null } = {}): T {
+  const { values, positionals } = parseCliTokens(argv, options, parseError, { allowPositionals, flagPattern: /^-/u, help: true, positionalLabel });
   const args: Record<string, unknown> = Object.fromEntries([...values].map(([name, value]) => [name.replace(/-(\w)/gu, (_match: string, letter: string) => letter.toUpperCase()), value]));
   if (allowPositionals) args._positional = positionals;
   // The caller declares the shape that its option table gives.

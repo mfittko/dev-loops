@@ -15,8 +15,8 @@ import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helper
 import { parsePositiveInteger, runChild } from "../_cli-primitives.mts";
 import { editIssue } from "../github/edit-issue.mts";
 import { JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mts";
-import { main as scaffoldSpikeFile } from "../refine/scaffold-spike-file.mts";
-import { validateSpikeExplorationSections, validateSpikeFile } from "../refine/validate-spike-file.mts";
+import { scaffoldSpikeFile } from "../refine/_spike-scaffold.mts";
+import { validateSpikeExplorationSections, validateSpikeFile } from "../refine/_spike-file-validator.mts";
 import { resolveLinkedIssuesFromPr } from "./detect-pr-gate-coordination-state.mts";
 import { camelCase, parseSubcommandArgs, readJson, writeAtomic } from "./usability-report.mts";
 
