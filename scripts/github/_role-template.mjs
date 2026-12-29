@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { findAngleEntry, resolveReviewerRole } from "@dev-loops/core/config";
 import { WORKER_CONTEXT_ROLES } from "@dev-loops/core/claude/hook-decisions";
 import { extractSection } from "@dev-loops/core/loop/markdown-sections";
-import { extractRuleDefinitions } from "../docs/validate-rule-ownership.mts";
+import { extractRuleDefinitions } from "../lib/rule-text.mts";
 import { TOOLCHAIN_ROOT } from "../loop/_repo-root-resolver.mjs";
 import { CONTRACT_PINS, GATE_DOCS } from "../loop/gate-runbook.mjs";
 import { SPEC_LINT_FINDING_KINDS } from "../loop/spec-lint.mjs";

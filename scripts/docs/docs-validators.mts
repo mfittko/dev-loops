@@ -6,7 +6,7 @@
 import { fileURLToPath } from "node:url";
 
 import { isDirectCliRun } from "../_core-helpers.mts";
-import { main as changelogMain } from "./validate-changelog-completeness.mts";
+import { main as changelogMain } from "../lib/changelog-completeness.mts";
 import { run as decisionRecordsRun } from "./validate-decision-records.mts";
 import { run as commandCatalogRun } from "./generate-command-catalog.mts";
 import { run as linksRun } from "./validate-links.mts";

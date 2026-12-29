@@ -5,7 +5,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { canonicalRepositoryRoot, piSessionDirectoryPrefix } from "../lib/audit-pi-session.mts";
 import { isDirectCliRun } from "../lib/direct-run.mts";
-import { auditEfficiency } from "./audit.mts";
+import { auditEfficiency } from "../lib/efficiency-audit.mts";
 
 const USAGE = "Usage: lane-tokens.mjs (--start | --pr <n>)\n"
   + "Prints one line about PR lane tokens from the Claude Code and Pi subagent transcripts of the main checkout.\n"

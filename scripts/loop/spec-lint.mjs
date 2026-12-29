@@ -23,8 +23,8 @@ import {
   RULE_ID_CITATION_RE,
   RULE_ID_SHAPE_RE,
   normalizeRuleEntry,
-} from "../docs/validate-rule-ownership.mts";
-import { firstMeaningfulLine, isAcceptedOrSuperseded, splitStatus } from "../docs/validate-decision-records.mts";
+} from "../lib/rule-text.mts";
+import { firstMeaningfulLine, isAcceptedOrSuperseded, splitStatus } from "../lib/decision-record-status.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mts";
 import { isConfigSource } from "./check-adr-tripwire.mjs";
 import { fetchIssueBody } from "./detect-issue-refinement-artifact.mjs";
