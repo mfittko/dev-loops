@@ -282,7 +282,7 @@ function gateDecisions(raw: string) {
 }
 
 // The first existing family file.
-const effectiveFamilyName = (contents: Contents) =>DEVLOOPS_CONFIG_PATHS.find((name) => contents[name] != null);
+const effectiveFamilyName = (contents: Contents) => DEVLOOPS_CONFIG_PATHS.find((name) => contents[name] != null);
 
 // Anything but a list of non-empty strings reads as []; the config schema refuses it at the gates.
 function triggerGlobs(contents: Contents): string[] {

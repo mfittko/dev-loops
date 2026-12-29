@@ -72,7 +72,7 @@ function regexEnd(src: string, i: number) {
 export function stripLiterals(src: string) {
   let out = "";
   const blank = (a: number, b: number) => { out += src.slice(a, b).replace(/[^\n]/g, " "); };
-  const stack: number[] = [];// brace depth of the code context that a template expression interrupted
+  const stack: number[] = []; //brace depth of the code context that a template expression interrupted
   let depth = 0;
   let last = ""; // last significant code char; "v" after a literal (value, so `/` divides)
   let word = "";
@@ -223,7 +223,7 @@ interface Result {
 function operate({ writeBaseline }: Options): Result {
   const root = repoRoot();
   const sites = scanRefusals(root);
-  const write = (counts: Record<string, number>) =>writeFileSync(join(root, BASELINE), `${JSON.stringify(counts, null, 2)}\n`);
+  const write = (counts: Record<string, number>) => writeFileSync(join(root, BASELINE), `${JSON.stringify(counts, null, 2)}\n`);
   if (writeBaseline) {
     write(missingCounts(sites));
     return { ok: true, text: "" };
@@ -231,7 +231,7 @@ function operate({ writeBaseline }: Options): Result {
   const baseline = JSON.parse(readFileSync(join(root, BASELINE), "utf8"));
   const errors = checkAgainstBaseline(sites, baseline);
   if (errors.length) {
-    const recovery = "Add `recovery` to each listed refusal site, then run scripts/loop/check-refusal-recovery.mjs again.";
+    const recovery = `Add \`recovery\` to each listed refusal site and set each listed bad baseline value in ${BASELINE} to a non-negative integer, then run scripts/loop/check-refusal-recovery.mjs again.`;
     return { ok: false, recovery, text: `RECOVERY-COMMAND-REQUIRED violations:\n${errors.join("\n")}\n${recovery}\n` };
   }
   const counts = missingCounts(sites);

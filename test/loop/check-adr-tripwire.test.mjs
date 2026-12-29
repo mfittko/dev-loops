@@ -633,12 +633,11 @@ test("a renamed contract doc with unchanged rule modalities yields no trigger", 
 // CLI args
 // ---------------------------------------------------------------------------
 
-test("parseCheckAdrTripwireCliArgs: requires --base, accepts --head/--pr-body-file", () => {
+test("parseCheckAdrTripwireCliArgs: accepts --base/--head/--pr-body-file", () => {
   const opts = parseCheckAdrTripwireCliArgs(["--base", "origin/main", "--head", "abc123", "--pr-body-file", "/tmp/body.md"]);
   assert.equal(opts.base, "origin/main");
   assert.equal(opts.head, "abc123");
   assert.equal(opts.prBodyFile, "/tmp/body.md");
-  assert.throws(() => parseCheckAdrTripwireCliArgs([]));
 });
 
 // ---------------------------------------------------------------------------

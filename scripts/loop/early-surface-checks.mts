@@ -14,6 +14,10 @@ export async function evaluateEarlySurface({
   evaluateAdrTripwireFn,
   evaluatePrSizeBudgetFn,
 } = {}) {
+  // Without this, settle() would report a missing evaluator as an `unknown` outcome.
+  if (typeof evaluateAdrTripwireFn !== "function" || typeof evaluatePrSizeBudgetFn !== "function") {
+    throw new TypeError("evaluateEarlySurface requires evaluateAdrTripwireFn and evaluatePrSizeBudgetFn");
+  }
   const base = `origin/${baseRefName}`;
   const settle = async (fn) => { try { return await fn(); } catch { return null; } };
   const [adr, size] = await Promise.all([

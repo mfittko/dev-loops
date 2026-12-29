@@ -90,7 +90,7 @@ export function computeSpawnTimeout({ diffOutput = "", readHead }: { diffOutput?
 export async function evaluateSpawnTimeout({ base = "", head = "HEAD", repoRoot = process.cwd(), env = process.env }: { base?: string; head?: string; repoRoot?: string; env?: NodeJS.ProcessEnv } = {}) {
   assertPlausibleRef(base, "--base");
   assertPlausibleRef(head, "--head");
-  const git = (args: string[]) =>execFileSync("git", [...DIFF_ISOLATION_FLAGS, ...args], {
+  const git = (args: string[]) => execFileSync("git", [...DIFF_ISOLATION_FLAGS, ...args], {
     cwd: repoRoot, env: gitEnvNoDirOverrides(env), maxBuffer: 64 * 1024 * 1024, timeout: GIT_TIMEOUT_MS, stdio: ["ignore", "pipe", "pipe"],
   }).toString();
   const diffOutput = git(["diff", "--no-ext-diff", "--unified=0", "--inter-hunk-context=0", "--no-color", `${base}...${head}`]);
@@ -131,7 +131,7 @@ export function parseCheckSpawnTimeoutCliArgs(argv: readonly string[]) {
 const SHELL: CommandShell<Options, Payload, Seams> = {
   usage: `${USAGE}\n`,
   parse: parseCheckSpawnTimeoutCliArgs,
-  operate: ({ base, head }, { env, repoRoot = process.cwd() }) =>evaluateSpawnTimeout({ base, head, repoRoot, env }),
+  operate: ({ base, head }, { env, repoRoot = process.cwd() }) => evaluateSpawnTimeout({ base, head, repoRoot, env }),
   argumentExit: 2,
   errorExit: () => 2,
   formatError: (error) => formatCliError(error, { usage: USAGE }),

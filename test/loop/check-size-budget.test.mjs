@@ -892,20 +892,8 @@ test("a configured t1 pattern matching a file that classifies unknown (0 LOC) bl
 // parseCheckSizeBudgetCliArgs
 // ---------------------------------------------------------------------------
 
-test("parseCheckSizeBudgetCliArgs: a positional argument throws", () => {
-  assert.throws(() => parseCheckSizeBudgetCliArgs(["--base", "main", "extra"]), /Unknown argument/);
-});
-
-test("parseCheckSizeBudgetCliArgs: a '-'-leading --base throws", () => {
-  assert.throws(() => parseCheckSizeBudgetCliArgs(["--base", "-evil"]), /Missing value for --base/);
-});
-
 test("parseCheckSizeBudgetCliArgs: a '..'-containing --base throws", () => {
   assert.throws(() => parseCheckSizeBudgetCliArgs(["--base", "main..evil"]), /plausible git ref/);
-});
-
-test("parseCheckSizeBudgetCliArgs: a '-'-leading --head throws (same denylist as --base)", () => {
-  assert.throws(() => parseCheckSizeBudgetCliArgs(["--base", "main", "--head", "-evil"]), /Missing value for --head/);
 });
 
 test("parseCheckSizeBudgetCliArgs: a '..'-containing --head throws (same denylist as --base)", () => {

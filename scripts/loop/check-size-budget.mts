@@ -503,7 +503,7 @@ function captureSizeBudgetDiff({ base, head = "HEAD", workingTree = false, repoR
  * does not hold adds no layer; an unreadable or invalid one is an error, with no
  * disk fallback.
  */
-export async function loadBaseSizeConfig({ base, repoRoot }: { base: string; repoRoot: string }) {
+async function loadBaseSizeConfig({ base, repoRoot }: { base: string; repoRoot: string }) {
   const ref = anchorBaseRef(base, { repoRoot });
   const errors: { message: string; layer?: string; unknownKeysOnly?: boolean }[] = [];
   const layer = (baseName: string) => {

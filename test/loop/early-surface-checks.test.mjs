@@ -58,6 +58,12 @@ test("a decision-shaped change pushed after PR creation is reported as a tripwir
   }
 });
 
+test("a missing evaluator is a TypeError, not an unknown outcome", async () => {
+  for (const input of [{ evaluateAdrTripwireFn }, { evaluatePrSizeBudgetFn }]) {
+    await assert.rejects(evaluateWith({ baseRefName: "main", head: "HEAD", ...input }), TypeError);
+  }
+});
+
 test("an unresolvable base yields unknown outcomes naming git fetch origin", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-early-surface-unknown-"));
   try {

@@ -274,7 +274,7 @@ function dataHeredocs(seg: Segment, alone: boolean): Heredoc[] {
   const [head, sub] = seg.words.map((w) => w.value);
   const host = ((head === "cat" || head === "tee") && alone) || (head === "git" && sub === "commit" && !seg.words.some((w) => /^(?:-c|--config)|alias\./i.test(w.value)));
   if (!host || seg.pipedOut || seg.words.some((w) => /^[A-Za-z_]\w*=/.test(w.raw) || /[<>]\(/.test(w.raw) || /[<>]\(/.test(w.value))) return [];
-  const isData = (h: Heredoc) =>h.closed && (h.quoted || !/\$\(|`|\$\{[\s|]/.test(h.body.replace(/\\\n/g, "")));
+  const isData = (h: Heredoc) => h.closed && (h.quoted || !/\$\(|`|\$\{[\s|]/.test(h.body.replace(/\\\n/g, "")));
   const subs = seg.words.flatMap((w) => w.subs);
   if (subs.length === 0) return seg.heredocs.filter(isData);
   // `git commit -m "$(cat <<'EOF' ... EOF)"`: one substitution holding one bare, substitution-free cat segment is data, as in the shared rule

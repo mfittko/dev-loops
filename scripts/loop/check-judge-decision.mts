@@ -22,12 +22,10 @@ ${JQ_OUTPUT_USAGE}`;
 
 const USAGE_HINT = "this checker validates the spec-authority-verdict.json outputRef, not judge-verdict.json; usage: check-judge-decision.mjs --file <spec-authority-verdict.json>";
 
-// An option without its value counts as absent, so a call without a file prints the usage.
+// A --file without its value counts as absent, so a call without a file prints the usage.
 const OPTIONS: Record<string, OptionSpec> = {
   ...COMMAND_OPTIONS,
   file: { type: "string", blank: "omit" },
-  jq: { type: "string", blank: "omit" },
-  fields: { type: "string", blank: "omit" },
 };
 
 interface Options extends OutputOptions {

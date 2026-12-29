@@ -21,6 +21,14 @@ test("issue 3093 AC2: no --file prints usage naming spec-authority-verdict.json"
   assert.match(out, /Usage: check-judge-decision\.mjs --file <spec-authority-verdict\.json>/);
 });
 
+test("an empty --jq or --fields filter is refused", async () => {
+  for (const flag of ["--jq", "--fields"]) {
+    const { exitCode, out } = await check(["--file", "none.json", flag, ""]);
+    assert.equal(exitCode, 1);
+    assert.match(out, new RegExp(`Missing value for ${flag}`));
+  }
+});
+
 test("issue 3093 AC2: a missing path and a judge-verdict.json name the expected file", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "check-judge-decision-"));
   try {
