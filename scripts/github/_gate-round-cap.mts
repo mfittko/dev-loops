@@ -7,10 +7,15 @@ import { FOCUS_FILE_SPENT_TEXT, OPERATOR_FOCUS_COMMANDS, ROUND_CAP_ONCE_RULE, de
 import { readRoundGrant } from "@dev-loops/core/github/ask-merge-approval";
 import { mapGateToConfigKey } from "./_gate-artifact-paths.mts";
 import { fingerprintFinding } from "./_gate-finding-text.mts";
-import { actFingerprintSet, completedRoundState, countCapRounds, countCompletedRounds, isBodyOnlyRerun, latestActFingerprints, listPriorActItems, readClosedPriorRoundLogs, readRoundBase } from "./_gate-rounds.mts";
+import { actFingerprintSet, completedRoundState, countCapRounds, countCompletedRounds, isBodyOnlyRerun, latestActFingerprints, listPriorActItems, readClosedPriorRoundLogs, readRoundBase, type Counting, type RoundLog, type RoundQuery } from "./_gate-rounds.mts";
 import { readOperatorFocusFile } from "../loop/_operator-focus.mts";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { runGitCommand } from "../lib/git-delta.mts";
+
+type FocusFileOption = { operatorFocusFile?: string };
+type CapQuery = RoundQuery & FocusFileOption;
+type GrantQuery = Pick<RoundQuery, "repo" | "pr" | "gate" | "headSha">;
+type Grant = { granted: boolean; keyProblem: string | null; facts: GrantQuery & { round: number } };
 
 /**
  * Round-cap state of the round being posted (GATE-EXEC-ROUND-CAP). This resolves the draft_gate cap only, so any
@@ -18,7 +23,7 @@ import { runGitCommand } from "../lib/git-delta.mts";
  * The round is a {@link countCapRounds} count, so a base-merge-forced round never counts. The PR base is `prBase`, else the base the head's gate-context artifact (under `contextTmpRoot`) recorded; with neither it refuses when a merge commit lies between the latest round and this head or the merge probe fails (an unknown head, a shallow clone, a timeout); `prBase: null` keeps the raw count.
  * @returns {Promise<{ pastCap: boolean, round: number, cap: number, lowFixCapped: boolean }>}
  */
-export async function resolveDraftRoundCap(options, { repoRoot, includeLiveCurrentHead = false, prBase, contextTmpRoot }) {
+export async function resolveDraftRoundCap(options: RoundQuery, { repoRoot, includeLiveCurrentHead = false, prBase, contextTmpRoot }: Counting & { prBase?: string | null; contextTmpRoot?: string }) {
   // GATE-EXEC-LOW-ROUND-FLOOR: a low defer floors at reject from round 2 on; pastCap only stops that floor and rejects an all-nit act. The pre_approval_gate round count is countCapRounds, not this resolver.
   if (options.gate !== "draft_gate") return { pastCap: false, round: 0, cap: 0, lowFixCapped: options.gate === "pre_approval_gate" };
   const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) });
@@ -30,10 +35,12 @@ export async function resolveDraftRoundCap(options, { repoRoot, includeLiveCurre
     const { count, fromHead: from } = await completedRoundState(options, { repoRoot, includeLiveCurrentHead });
     round = count;
     const head = String(options.headSha).trim().toLowerCase();
-    const unresolved = (why) => new Error(`round_cap_base_unresolved: no gate-context artifact under --context-tmp-root, the ledger tmp root or the checkout tmp records the PR base, so a base-merge-forced round cannot be told from a real one${why}; pass --context-tmp-root (the tmp root that holds this head's gate-context artifact) (GATE-EXEC-ROUND-CAP).`);
+    const unresolved = (why: string) =>new Error(`round_cap_base_unresolved: no gate-context artifact under --context-tmp-root, the ledger tmp root or the checkout tmp records the PR base, so a base-merge-forced round cannot be told from a real one${why}; pass --context-tmp-root (the tmp root that holds this head's gate-context artifact) (GATE-EXEC-ROUND-CAP).`);
     if (from && from !== head) {
       // Only exit 0 with empty stdout rules a merge out; a nonzero exit, a spawn error or a timeout (an unknown head, a shallow clone) is unresolved.
-      const merges = await runGitCommand(["rev-list", "--merges", "--max-count=1", `${from}..${head}`], { repoRoot, timeout: 30_000 }).catch((error) => ({ code: null, stderr: String(error?.message ?? error) }));
+      // git-delta declares no `repoRoot` option type, so the call states the shape it uses.
+      const git = runGitCommand as (args: string[], options: { repoRoot: string; timeout: number }) => Promise<{ code: number | null; stdout: string; stderr: string }>;
+      const merges = await git(["rev-list", "--merges", "--max-count=1", `${from}..${head}`], { repoRoot, timeout: 30_000 }).catch((error) => ({ code: null, stdout: "", stderr: String(error?.message ?? error) }));
       if (merges.code !== 0) throw unresolved(` (the merge probe ${from}..${head} failed: ${String(merges.stderr ?? "").trim() || `exit ${merges.code}`}; fetch the missing commit)`);
       if (merges.stdout.trim().length > 0) throw unresolved("");
     }
@@ -48,7 +55,7 @@ export async function resolveDraftRoundCap(options, { repoRoot, includeLiveCurre
 export const CAP_STOP_RECOVERY ="stop: report_blocked with blockedOn operator_decision; the operator raises gates.<draft|preApproval>.maxReviewRounds (0 disables the ceiling) or retires the PR route (GATE-EXEC-CAP-BRAKES)";
 
 /** The one closure-round fromHead derivation: the head of the latest closed ledger; throws when it is not a non-blank string. */
-export function closureFromHeadOf(closed) {
+export function closureFromHeadOf(closed: readonly { headSha?: unknown }[]) {
   const last = closed.at(-1)?.headSha;
   if (typeof last !== "string" || last.trim().length === 0) {
     throw Object.assign(new Error("closure round reached but the latest closed prior round's head cannot be recovered (no closed round of this gate at another head is readable)"), {
@@ -63,7 +70,7 @@ export function closureFromHeadOf(closed) {
  * The one past-cap closure round (GATE-EXEC-ROUND-CAP, GATE-EXEC-CAP-BRAKES): a round of `options.gate` whose cap-round count is cap+1 or cap+2.
  * Returns null for any other round; otherwise the head of the latest closed prior round (the fix delta starts there) and the prior act items to verify.
  */
-export async function resolveClosureRound(options, { repoRoot, cap, round }) {
+export async function resolveClosureRound(options: RoundQuery, { repoRoot, cap, round }: { repoRoot: string; cap: number; round?: number }) {
   if (!(cap > 0)) return null;
   const count = round ?? await countCapRounds(options, { repoRoot });
   if (decideCapRound({ round: count, cap }).action !== "scoped_final_round") return null;
@@ -74,12 +81,13 @@ export async function resolveClosureRound(options, { repoRoot, cap, round }) {
 }
 
 // The direct emitter command covers a merged head with no ledger of its own, where gate coordination can name no fixer step.
-export const emptyClosureDeltaRecovery = ({ repo, pr, gate, headSha, closureRound }) =>
+export const emptyClosureDeltaRecovery = ({ repo, pr, gate, headSha, closureRound }: GrantQuery & { closureRound: { fromHead: string } }) =>
   `rerun loop gate-coordination --repo ${repo} --pr ${pr} to route the act items of ${closureRound.fromHead} to the fixer; if it names no fixer step, run dev-loops-run scripts/loop/emit-fixer-work-order.mjs --harness <claude|pi|codex> --phase full --repo ${repo} --pr ${pr} --gate ${gate} --head-sha ${headSha} --act-list-file <judge-pass --out of the ${closureRound.fromHead} round>; or operator: close them with --operator-focus-file <path> (GATE-EXEC-CAP-BRAKES)`;
 
 /** Whether the direct operator focus file (`options.operatorFocusFile`) holds an operator focus decision for each act fingerprint `last` of the latest closed round. An issued fixer plan decides nothing. */
-export async function operatorDecidedLatestRound(options, { repoRoot, last }) {
-  const decided = new Set(((await readOperatorFocusFile(options.operatorFocusFile ? path.resolve(repoRoot, options.operatorFocusFile) : undefined))?.items ?? []).filter((item) => item.decision !== undefined).map((item) => item.fingerprint));
+export async function operatorDecidedLatestRound(options: FocusFileOption, { repoRoot, last }: { repoRoot: string; last: string[] }) {
+  const focus = await readOperatorFocusFile(options.operatorFocusFile ? path.resolve(repoRoot, options.operatorFocusFile) : undefined) as { items?: { decision?: unknown; fingerprint?: string }[] } | null | undefined;
+  const decided = new Set((focus?.items ?? []).filter((item) => item.decision !== undefined).map((item) => item.fingerprint));
   return last.length > 0 && last.every((fp) => decided.has(fp));
 }
 
@@ -87,20 +95,19 @@ export async function operatorDecidedLatestRound(options, { repoRoot, last }) {
  * GATE-EXEC-CAP-BRAKES: the one operator-clear predicate of the cap stops. Whether the direct operator focus file covers every act fingerprint of the latest of the closed `logs`.
  * The decision names the round's own act items by fingerprint; nothing else is read, so a rerun at the same head gives the same answer.
  */
-export const operatorClearsCapStop = (options, { repoRoot, logs }) => operatorDecidedLatestRound(options, { repoRoot, last: actFingerprintSet(logs.at(-1)) });
+export const operatorClearsCapStop = (options: FocusFileOption, { repoRoot, logs }: { repoRoot: string; logs: RoundLog[] }) =>operatorDecidedLatestRound(options, { repoRoot, last: actFingerprintSet(logs.at(-1)!) });
 
 /**
  * The grant facts of `round` (a countCapRounds value) of the gate and head in `options`, and whether the operator granted that round.
  * A grant binds repo, PR, gate, round and head, so a rerun at the same head reads it again and the next round or head does not.
- * @returns {{ granted: boolean, keyProblem: string|null, facts: object }}
  */
-export function readOperatorRoundGrant(options, { round, env = process.env }) {
+export function readOperatorRoundGrant(options: GrantQuery, { round, env = process.env }: { round: number; env?: NodeJS.ProcessEnv }): Grant {
   const facts = { gate: options.gate, round, repo: options.repo, pr: options.pr, headSha: String(options.headSha).trim().toLowerCase() };
   return { ...readRoundGrant(facts, env), facts };
 }
 
 /** The `recovery` of a `round_cap_reached` refusal past the ceiling: the open act fingerprints of the latest closed round, the commands that take the operator focus file, and (with `grant`) the grant question filled with every fact. */
-export function roundCapRecovery(fingerprints, focusFileSpent = false, grant = null) {
+export function roundCapRecovery(fingerprints: string[], focusFileSpent = false, grant: Grant | null = null) {
   const stop = "stop: report_blocked with blockedOn operator_decision (round_cap_reached)";
   const items = `the open act fingerprints of the latest closed round are ${fingerprints.join(", ") || "none recorded"}`;
   const focusFileCleared = !focusFileSpent && fingerprints.length > 0;
@@ -112,12 +119,13 @@ export function roundCapRecovery(fingerprints, focusFileSpent = false, grant = n
 }
 
 /** Appends the grant and keyless exits of `grant` to the recovery of an unrecoverable closure head, next to the config key. */
-function addGrantExit(error, grant) {
-  if (error?.closureHeadUnrecoverable) error.recovery = `${error.recovery} ${describeGrantExit({ ...grant.facts, keyProblem: grant.keyProblem })}`;
+function addGrantExit(error: unknown, grant: Grant) {
+  const stop = error as { closureHeadUnrecoverable?: boolean; recovery?: string } | undefined;
+  if (stop?.closureHeadUnrecoverable) stop.recovery = `${stop.recovery} ${describeGrantExit({ ...grant.facts, keyProblem: grant.keyProblem })}`;
   return error;
 }
 
-function closureFromHeadOrGrantExit(closed, grant) {
+function closureFromHeadOrGrantExit(closed: RoundLog[], grant: Grant) {
   try {
     return closureFromHeadOf(closed);
   } catch (error) {
@@ -130,7 +138,7 @@ function closureFromHeadOrGrantExit(closed, grant) {
  * operator focus file holds a decision for each fingerprint of a nonempty act list. `grant` is the ungranted grant read of this round.
  * Returns the scoped round input `{ fromHead, priorActItems }`, or null.
  */
-async function resolveOperatorClearedRound(options, { repoRoot, includeLiveCurrentHead = false, grant }) {
+async function resolveOperatorClearedRound(options: CapQuery, { repoRoot, includeLiveCurrentHead = false, grant }: Counting & { grant: Grant }) {
   const last = await latestActFingerprints(options, { repoRoot, includeLiveCurrentHead });
   if (!(await operatorDecidedLatestRound(options, { repoRoot, last }))) return null;
   // The latest completed review authorizes the rebuild. The delta still starts at the preceding distinct head.
@@ -142,7 +150,7 @@ async function resolveOperatorClearedRound(options, { repoRoot, includeLiveCurre
  * Whether `round` of a gate with cap `cap` is past the ceiling (cap+2) and not cleared by the operator (GATE-EXEC-CAP-BRAKES): the shared refusal
  * of the draft_gate poster and detector, so the scoped rounds cap+1 and cap+2 are never refused. A clear opens round cap+3 only. `round` is a {@link countCapRounds} count.
  */
-export async function refusesPastScopedRound(options, { repoRoot, cap, round, includeLiveCurrentHead = false, bodySha256 = null, env = process.env }) {
+export async function refusesPastScopedRound(options: CapQuery, { repoRoot, cap, round, includeLiveCurrentHead = false, bodySha256 = null, env = process.env }: Counting & { cap: number; round: number; bodySha256?: string | null; env?: NodeJS.ProcessEnv }) {
   // A poster passes the digest the rerun read: the retained round it superseded makes the post a body-only rerun, which is no cap round (GATE-EXEC-BODY-ONLY-RERUN).
   const bodyOnlyRerun = await isBodyOnlyRerun(options, { repoRoot, bodySha256, includeLiveCurrentHead });
   const decision = decideCapRound({ round, cap, bodyOnlyRerun });
@@ -156,7 +164,7 @@ export async function refusesPastScopedRound(options, { repoRoot, cap, round, in
  * The scoped final round of a draft_gate or pre_approval_gate (GATE-EXEC-CAP-BRAKES): the one cap decision of the context writer.
  * Returns `{ fromHead, priorActItems }` for the scoped round, null for a full round, and throws the policy reason (with a `recovery` stop route) when the round goes to the operator.
  */
-export async function resolveScopedFinalRound(options, { repoRoot, prBase, config, env = process.env }) {
+export async function resolveScopedFinalRound(options: CapQuery, { repoRoot, prBase, config, env = process.env }: { repoRoot: string; prBase?: string | null; config: Parameters<typeof resolveGateConfig>[0]; env?: NodeJS.ProcessEnv }) {
   const cap = resolveGateConfig(config, mapGateToConfigKey(options.gate)).maxReviewRounds;
   if (!(cap > 0)) return null;
   const round = await countCapRounds(options, { repoRoot, prBase, includeLiveCurrentHead: true });
@@ -179,7 +187,7 @@ export async function resolveScopedFinalRound(options, { repoRoot, prBase, confi
   try {
     return await resolveClosureRound(options, { repoRoot, cap, round });
   } catch (error) {
-    if (!error?.closureHeadUnrecoverable) throw error;
+    if (!(error as { closureHeadUnrecoverable?: boolean } | undefined)?.closureHeadUnrecoverable) throw error;
     // Round cap+1 or cap+2 whose closure head cannot be recovered: a grant of this round runs it in full, else the refusal names the grant question next to the config key.
     const grant = readOperatorRoundGrant(options, { round, env });
     if (grant.granted) return null;
@@ -195,7 +203,7 @@ export async function resolveScopedFinalRound(options, { repoRoot, prBase, confi
  * The candidate set is the closed prior rounds plus the retained rounds of the current head. A finished live ledger at the current head counts and can be the cap round
  * (a PR-body-only edit leaves the head unchanged), the same count the coordination detector uses (`includeLiveCurrentHead`).
  */
-export async function resolveCapRound(options, { repoRoot, onFailClosed = () => {} }) {
+export async function resolveCapRound(options: Omit<RoundQuery, "gate">, { repoRoot, onFailClosed = () => {} }: { repoRoot: string; onFailClosed?: () => void }) {
   const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) });
   const cap = resolveGateConfig(config, "draft").maxReviewRounds ?? 0;
   const draft = { ...options, gate: "draft_gate" };
