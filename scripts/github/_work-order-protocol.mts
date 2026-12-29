@@ -35,6 +35,7 @@ export const TEMPLATE_WORKER_RULES = `## Worker rules
 - Never run \`git stash\` (\`WORKTREE-NO-STASH\`).
 - Never wait with \`sleep\`, a poll loop or a backgrounded probe. Use the bounded foreground probe, or a harness background command awaited through its exit notification (\`COPILOT-FOLLOWUP-WAIT-TOOLS\`).
 - Run dev-loops scripts as \`dev-loops-run --repo-root <checkout> <path>\` with no \`cd\` prefix (\`WORKTREE-SCRIPT-LAUNCHER-CWD\`). Run a script of any other repository through its package script or test runner. A command that this work order spells out runs exactly as written. The contracts live under \`skills/docs/\` of the \`roleTemplate.toolchainRoot\` of your execution context, or the \`toolchainRoot:\` line of a template lookup (\`<toolchainRoot>\`). Never search for them with \`find /\`.
+- When your role runs tests, a test name filter holds no \`gh\` word: use another part of the test name, or run the whole test file.
 - On a denial whose text ends with a \`policy-hook:\` line, run the named compliant form once, only when your role permits that action. On any other denial, stop and report the denial verbatim. The stop applies to an optional check as well (\`OPS-POLICY-HOOK-DENIAL-RECOVERABLE\`).`;
 
 // Under the 600 s DEV-LOOP-PROBE-TIMEOUT-CEILING; wait-pr-checks caps each call at WAIT_CAP_MS and returns `pending` (issue 3099).
@@ -131,7 +132,8 @@ export function buildDispatchPayload({ role, harness, prompt, cwd = process.cwd(
   if (typeof executionIdentity !== "string" || !new RegExp(`^${prefix}\\d+-[0-9a-f]{8}$`).test(executionIdentity)) {
     throw new WorkOrderRefusal("invalid_execution_identity", `Codex ${role} execution identity must match ${prefix}<digits>-<8 lowercase hex>`, false, "operator: re-run the emitter for this unit and dispatch the execution identity it prints");
   }
-  return { task_name: `${role}_${executionIdentity.replaceAll("-", "_")}`, message: prompt, fork_turns: "none" };
+  // Codex refuses a hyphen in a task name.
+  return { task_name: `${role}_${executionIdentity}`.replaceAll("-", "_"), message: prompt, fork_turns: "none" };
 }
 
 /** Refuse a dispatch payload that is not exactly the adapter payload for the unit's pointer (same keys, same values). */
