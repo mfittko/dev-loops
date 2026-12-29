@@ -51,7 +51,7 @@ import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
 
 // A work-order read binds its bytes by a bare or `sha256:`-prefixed hex digest; compare the bare hex.
-const bytesMatchReadSha256 = (bytes: Buffer, sha256: unknown) => createHash("sha256").update(bytes).digest("hex") === String(sha256 ?? "").replace(/^sha256:/, "");
+const bytesMatchReadSha256 = (bytes, sha256) => createHash("sha256").update(bytes).digest("hex") === String(sha256 ?? "").replace(/^sha256:/, "");
 
 const USAGE = `Usage: verify-fixer-disposition.mjs --repo <owner/name> --pr <number> --head-sha <sha> --fixer-plan <path> [--tmp-root <path>]
 Enforce GATE-EXEC-FIXER-DISPOSITION-BOUNDARY: verify every review thread a fixer
@@ -148,19 +148,15 @@ Exit codes:
   2  Invalid --jq filter
   3  Comment trust config refused (stderr JSON with a state field)`.trim();
 
-function parseError(message: string) {
+function parseError(message) {
   return Object.assign(new Error(message), { usage: USAGE });
 }
 
-// Work orders, plans, handoffs and GitHub answers are parsed JSON; each field is checked where it is read.
+// Options and GitHub answers are parsed JSON; each field is checked where it is read.
 type Json = any;
 type Runtime = { env?: NodeJS.ProcessEnv; ghCommand?: string; runChild?: typeof defaultRunChild; repoRoot?: string };
-export interface VerifyOptions {
-  help?: boolean; check?: boolean; repo?: string; pr?: number; headSha?: string; fixerPlan?: string; tmpRoot?: string; reportPath?: string;
-  jq?: string; silent?: boolean; fields?: string;
-}
 
-export function parseVerifyFixerDispositionCliArgs(argv: string[]) {
+export function parseVerifyFixerDispositionCliArgs(argv) {
   const { tokens } = parseArgs({
     args: [...argv],
     options: {
@@ -178,7 +174,7 @@ export function parseVerifyFixerDispositionCliArgs(argv: string[]) {
     strict: false,
     tokens: true,
   });
-  const options: VerifyOptions = {
+  const options = {
     help: false,
     check: false,
     repo: undefined,
@@ -237,7 +233,7 @@ export function parseVerifyFixerDispositionCliArgs(argv: string[]) {
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
     throw parseError(`Unknown argument: ${token.rawName}`);
   }
-  const missing = (["repo", "pr", "headSha", "fixerPlan"] as const).filter((k) => options[k] === undefined);
+  const missing = ["repo", "pr", "headSha", "fixerPlan"].filter((k) => options[k] === undefined);
   if (options.reportPath !== undefined && !options.check) throw parseError(REPORT_PATH_NEEDS_CHECK_ERROR);
   if (missing.length > 0) {
     throw parseError(`Missing required arguments: ${missing.join(", ")}`);
@@ -253,13 +249,13 @@ export function parseVerifyFixerDispositionCliArgs(argv: string[]) {
 // ADR 0106 delivery evidence: the handoff counts only for the intended full-phase
 // fixer invocation, with a matching pull receipt, written at or after that pull,
 // and naming the observed head. Throws a clear error otherwise; nothing is written.
-async function loadDeliveredHandoff(options: Json, { repoRoot, receiptTmpRoot, runtime }: { repoRoot: string; receiptTmpRoot: string; runtime?: Runtime }) {
+async function loadDeliveredHandoff(options, { repoRoot, receiptTmpRoot, runtime }) {
   const planPath = path.resolve(repoRoot, options.fixerPlan);
-  let plan: Json;
-  let planBytes: Buffer;
+  let plan;
+  let planBytes;
   try {
     planBytes = await readFile(planPath);
-    plan = JSON.parse(String(planBytes));
+    plan = JSON.parse(planBytes);
   } catch (error) {
     throw new Error(`Cannot read --fixer-plan "${options.fixerPlan}": ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -274,9 +270,9 @@ async function loadDeliveredHandoff(options: Json, { repoRoot, receiptTmpRoot, r
   const complete = order.operation === "complete";
   if (complete) {
     const reads = Array.isArray(order.requiredReads) ? order.requiredReads : [];
-    const ofKind = (kind: string) => reads.filter((read: Json) => read?.kind === kind);
-    const required = (kind: string) => ofKind(kind).length === 1 && ofKind(kind)[0].required === true;
-    const digest = (key: string) =>/^[a-f0-9]{64}$/.test(order.authority?.[key] ?? "");
+    const ofKind = (kind) => reads.filter((read) => read?.kind === kind);
+    const required = (kind) => ofKind(kind).length === 1 && ofKind(kind)[0].required === true;
+    const digest = (key) => /^[a-f0-9]{64}$/.test(order.authority?.[key] ?? "");
     if (!Array.isArray(order.mutationAuthority?.allowedPaths) || order.mutationAuthority.allowedPaths.length
       || typeof order.mutationAuthority.branch !== "string" || !order.mutationAuthority.branch.trim()
       || !Array.isArray(order.outputRefs) || order.outputRefs.length !== 1
@@ -294,18 +290,18 @@ async function loadDeliveredHandoff(options: Json, { repoRoot, receiptTmpRoot, r
   if (!receipt.ok && !receipt.receipt) throw new Error(`fixer pull receipt for ${plan.workOrderRef} failed verification: ${receipt.reason}; dispatch a fresh fixer execution`);
   // The plan location is caller-supplied: bind it to the plan the pull read, so a copied plan never names its own handoff.
   const receiptPlanPath = receipt.receipt?.subject?.planPath;
-  const real = (p: string) => realpath(p).catch(() => path.resolve(p));
+  const real = (p) => realpath(p).catch(() => path.resolve(p));
   if (typeof receiptPlanPath !== "string" || await real(planPath) !== await real(receiptPlanPath)) {
     throw new Error(`--fixer-plan "${options.fixerPlan}" is not the plan the fixer pull read (${receiptPlanPath}); pass the emitted plan`);
   }
   const outputRef = String(order.outputRefs?.[0] ?? "");
-  const sameDir = async (a: string, b: string) => (await realpath(a).catch(() => a)) === (await realpath(b).catch(() => b));
+  const sameDir = async (a, b) => (await realpath(a).catch(() => a)) === (await realpath(b).catch(() => b));
   if (path.relative(path.dirname(path.dirname(outputRef)), outputRef) !== path.relative(path.dirname(planPath), handoffPath)
     || !(await sameDir(path.dirname(path.dirname(outputRef)), path.dirname(planPath)))) {
     throw new Error(`--fixer-plan "${options.fixerPlan}" outputRef ${order.outputRefs?.[0]} is not the emitted handoff path ${handoffPath}; the plan was edited after emission, re-emit it`);
   }
   // Optional subject evidence never strengthens ordinary legacy delivery admission.
-  const bindActiveFixer = async (outputMissing: boolean) => {
+  const bindActiveFixer = async (outputMissing) => {
     try {
       const canonical = path.join(await realpath(receiptTmpRoot), "gate-fixer", repoSlugFor(options.repo), `pr-${options.pr}`, "fixer-emit-plan.json");
       if (await realpath(planPath) !== canonical) return;
@@ -348,13 +344,13 @@ async function loadDeliveredHandoff(options: Json, { repoRoot, receiptTmpRoot, r
   // Keep every existing report authority at X; only live observation and delivery run at H.
   options = { ...options, headSha: raw.headSha };
   if (order.headSha !== options.headSha) {
-    let contained: Json = await isCommitContainedByHead({ repo: options.repo, commitSha: order.headSha, headSha: options.headSha }, runtime);
+    let contained = await isCommitContainedByHead({ repo: options.repo, commitSha: order.headSha, headSha: options.headSha }, runtime);
     // A descendant re-entry (issue 2787 C14) emits a complete order at the live head L, ahead of the candidate C: the order head L must stay contained by the observed live head, so a PR reset to C refuses.
     if (!contained.contained && complete) contained = observedHead === order.headSha ? { contained: true } : await isCommitContainedByHead({ repo: options.repo, commitSha: order.headSha, headSha: observedHead }, runtime);
     if (!contained.contained) throw new Error(`the work order head ${order.headSha} is not contained by the observed head ${options.headSha}: ${contained.reason}`);
   }
-  const threadsRead = (order.requiredReads ?? []).find((read: Json) => read?.kind === "threads");
-  let source: Json;
+  const threadsRead = (order.requiredReads ?? []).find((read) => read?.kind === "threads");
+  let source;
   if (threadsRead) {
     const bytes = await readFile(threadsRead.path);
     if (!bytesMatchReadSha256(bytes, threadsRead.sha256)) {
@@ -364,27 +360,27 @@ async function loadDeliveredHandoff(options: Json, { repoRoot, receiptTmpRoot, r
     if (sha256Hex(source).slice(7) !== order.authority?.sourceDigest) {
       throw new Error(`the work order's threads ${threadsRead.path} differ from the canonical authority.sourceDigest the work order binds`);
     }
-    if (!Array.isArray(source?.threads) || source.threads.some((thread: Json) => typeof thread?.threadId !== "string" || !thread.threadId)) {
+    if (!Array.isArray(source?.threads) || source.threads.some((thread) => typeof thread?.threadId !== "string" || !thread.threadId)) {
       throw new Error(`the work order's threads ${threadsRead.path} have invalid thread IDs`);
     }
   }
   const handoff = normalizeFixerDispositionHandoff(raw, { ruleIds: loadKnownRuleIds() });
   if (threadsRead) {
     const disposed = new Set(handoff.dispositions.map((entry) => entry.threadId));
-    const missing = source.threads.filter((thread: Json) => !disposed.has(thread.threadId));
+    const missing = source.threads.filter((thread) => !disposed.has(thread.threadId));
     // A gate-fix `threads` order writes no dispositions; the coordinator replies to its threads.
-    if (order.source !== "threads" && missing.length) throw new Error(`the handoff has no disposition entry for source thread(s) ${missing.map((thread: Json) => thread.threadId).join(", ")}`);
+    if (order.source !== "threads" && missing.length) throw new Error(`the handoff has no disposition entry for source thread(s) ${missing.map((thread) => thread.threadId).join(", ")}`);
     if (complete) {
-      const pinned = new Set(source.threads.map((thread: Json) => thread.threadId));
+      const pinned = new Set(source.threads.map((thread) => thread.threadId));
       const extra = [...disposed].filter((id) => !pinned.has(id));
       if (extra.length) throw new Error(`complete handoff includes non-source thread(s) ${extra.join(", ")}`);
     }
   }
   // A review-body order pins one review: the handoff needs its entry, and the live body must still be the pinned one.
-  let reviewId: Json = null;
-  let reviewBodySha256: Json = null;
-  let reviewCommitId: Json = null;
-  const reviewRead = (order.requiredReads ?? []).find((read: Json) => read?.kind === "review-body");
+  let reviewId = null;
+  let reviewBodySha256 = null;
+  let reviewCommitId = null;
+  const reviewRead = (order.requiredReads ?? []).find((read) => read?.kind === "review-body");
   if (reviewRead) {
     const bytes = await readFile(reviewRead.path);
     const snapshot = JSON.parse(bytes.toString("utf8"));
@@ -409,8 +405,8 @@ async function loadDeliveredHandoff(options: Json, { repoRoot, receiptTmpRoot, r
   }
   if (!reviewRead && handoff.dispositions.some((entry) => entry.reviewId)) throw new Error("the handoff carries a reviewId entry but the work order pins no review body; remove the entry or re-emit the work order with --review-id");
   // GATE-EXEC-REMEDIATION-SITE-QUERY: the verifier checks the site coverage records a handoff carries.
-  const actRead = (order.requiredReads ?? []).find((read: Json) => read?.kind === "act-list");
-  let actList: Json = null;
+  const actRead = (order.requiredReads ?? []).find((read) => read?.kind === "act-list");
+  let actList = null;
   if (actRead) {
     try {
       const actBytes = await readFile(actRead.path);
@@ -419,7 +415,7 @@ async function loadDeliveredHandoff(options: Json, { repoRoot, receiptTmpRoot, r
       }
       actList = JSON.parse(actBytes.toString("utf8"));
     } catch (error) {
-      if (/differs from the sha256/.test((error as Error).message)) throw error;
+      if (/differs from the sha256/.test(error.message)) throw error;
       throw new Error(`Cannot read the work order's act list ${actRead.path}`);
     }
     if (order.authority?.sourceDigest && sha256Hex(actList).slice(7) !== order.authority.sourceDigest) {
@@ -428,7 +424,7 @@ async function loadDeliveredHandoff(options: Json, { repoRoot, receiptTmpRoot, r
     const dispositionCoverage = handoff.dispositions.filter((entry) => entry.fingerprint && (entry.sites || entry.returnedSites || entry.noSitesReason));
     const coverage = [...(handoff.siteCoverage ?? []), ...dispositionCoverage];
     // A PR-body item is not an act item here (ADR 0271), so its records are not checked; the next gate round verifies the body.
-    const gaps = siteCoverageGaps(actList.map((item: Json, i: number) => ({ ...item, ref: item.ref ?? `act-${i + 1}` })).filter((_: Json, i: number) => !isDeltaBodyItem(actList[i])), coverage);
+    const gaps = siteCoverageGaps(actList.map((item, i) => ({ ...item, ref: item.ref ?? `act-${i + 1}` })).filter((_, i) => !isDeltaBodyItem(actList[i])), coverage);
     // The fix commit stands and this act-list check is advisory (ADR 0155); the next gate round judges the stated surfaces.
     const recovery = `the pushed fix commit stands and this act-list check is advisory (ADR 0155); do not re-dispatch this fixer order, run ${renderCliText(`node <dev-loops-package-root>/cli/index.mjs loop gate-coordination --repo ${options.repo} --pr ${options.pr}`)} to route the next ${order.gate ?? "gate"} round at the pushed head`;
     if (gaps.length > 0) throw Object.assign(new Error(`GATE-EXEC-REMEDIATION-SITE-QUERY: the disposition handoff leaves site coverage incomplete: ${gaps.join("; ")}; recovery: ${recovery}`), { recovery });
@@ -438,7 +434,7 @@ async function loadDeliveredHandoff(options: Json, { repoRoot, receiptTmpRoot, r
     order,
     actList,
     // The handoff normalizer drops `declined`: the fingerprints or thread ids the fixer declined.
-    declined: (Array.isArray(raw.declined) ? raw.declined : []).map((item: Json) => item?.id),
+    declined: (Array.isArray(raw.declined) ? raw.declined : []).map((item) => item?.id),
     // The normalizer drops `ciState` too: a green handoff has none.
     ciState: raw.ciState,
     orderHeadSha: order.headSha,
@@ -455,11 +451,11 @@ async function loadDeliveredHandoff(options: Json, { repoRoot, receiptTmpRoot, r
 
 // Builds the { threadId -> replyBodies[] } / isResolved liveThreads shape
 // evaluateFixerDisposition needs from one captureParsedReviewThreads() snapshot.
-function buildLiveThreads(parsed: Json) {
-  return parsed.threads.map((thread: Json) => ({
+function buildLiveThreads(parsed) {
+  return parsed.threads.map((thread) => ({
     threadId: thread.id,
     isResolved: thread.isResolved,
-    replyBodies: parsed.comments.filter((comment: Json) => comment.threadId === thread.id).map((comment: Json) => comment.body),
+    replyBodies: parsed.comments.filter((comment) => comment.threadId === thread.id).map((comment) => comment.body),
   }));
 }
 
@@ -467,8 +463,8 @@ function buildLiveThreads(parsed: Json) {
 // ADR 0330: X to H holding only a proven base-only merge leaves a thread site unchanged; the check runs at most once per call.
 export async function assertDescendantThreadSites({ repo, pr, candidateHead, headSha, handoff, parsed, repoRoot, baseRef, baseOnlyMergeCarries = fixerEmitCarryAccepts }: Json, { env, runChild }: Json) {
   const gitEnv = { ...gitEnvNoDirOverrides(env), GIT_DIFF_OPTS: undefined };
-  const quietGit = (...args: string[]) => runChild("git", ["-C", repoRoot, "--literal-pathspecs", ...args], gitEnv, undefined, { timeoutMs: 60_000 }).catch(() => ({ code: 1, stdout: "" }));
-  let carry: Promise<boolean> | null = null;
+  const quietGit = (...args) => runChild("git", ["-C", repoRoot, "--literal-pathspecs", ...args], gitEnv, undefined, { timeoutMs: 60_000 }).catch(() => ({ code: 1, stdout: "" }));
+  let carry = null;
   const carried = () => carry ??= (async () => {
     if (!baseRef || candidateHead === headSha) return false;
     try {
@@ -480,25 +476,25 @@ export async function assertDescendantThreadSites({ repo, pr, candidateHead, hea
       return own.code === 0 && own.stdout.trim() === "0";
     } catch { return false; }
   })();
-  for (const entry of handoff.dispositions.filter((entry: Json) => entry.threadId && FIXER_COMMIT_CLAIM_KINDS.includes(entry.disposition))) {
-    const refuse: (reason: string, changed?: boolean) => never = (reason, changed = false) => { throw new Error(`thread_site_${changed ? "changed" : "unverifiable"}: ${entry.threadId} (${candidateHead} -> ${headSha}): ${reason}; on a ready PR run pre_approval_gate with this open thread in --known-findings; on a draft PR run the next draft_gate round with this thread in --known-findings`); };
-    const git = async (...args: string[]) => {
+  for (const entry of handoff.dispositions.filter((entry) => entry.threadId && FIXER_COMMIT_CLAIM_KINDS.includes(entry.disposition))) {
+    const refuse = (reason, changed = false) => { throw new Error(`thread_site_${changed ? "changed" : "unverifiable"}: ${entry.threadId} (${candidateHead} -> ${headSha}): ${reason}; on a ready PR run pre_approval_gate with this open thread in --known-findings; on a draft PR run the next draft_gate round with this thread in --known-findings`); };
+    const git = async (...args) => {
       const result = await runChild("git", ["-C", repoRoot, "--literal-pathspecs", ...args], gitEnv).catch(() => refuse("history unavailable"));
       if (result.code !== 0) refuse("history unavailable");
       return result.stdout.trim();
     };
-    const root = parsed.comments.filter((comment: Json) => comment.threadId === entry.threadId)
-      .sort((a: Json, b: Json) => Number(a.databaseId) - Number(b.databaseId))[0];
+    const root = parsed.comments.filter((comment) => comment.threadId === entry.threadId)
+      .sort((a, b) => Number(a.databaseId) - Number(b.databaseId))[0];
     if (!root || !/^\d+$/.test(String(root.databaseId))) refuse("root identity unavailable");
     const site = await readReviewComment({ repo, commentId: root.databaseId }, { env, runChild }).catch(() => refuse("historical root unreadable"));
-    if (!site || String(site.id) !== String(root.databaseId) || site.node_id !== root.id || site.in_reply_to_id
+    if (!site ||String(site.id) !== String(root.databaseId) || site.node_id !== root.id || site.in_reply_to_id
       || site.pull_request_url !== `https://api.github.com/repos/${repo}/pulls/${pr}`) refuse("historical root identity mismatch");
     let start = site.original_start_line ?? site.original_line, end = site.original_line;
     if (site.side !== "RIGHT" || site.original_start_line != null && site.start_side !== "RIGHT"
       || !Number.isSafeInteger(start) || start < 1 || !Number.isSafeInteger(end) || end < start
       || !normalizeFullHeadSha(site.original_commit_id) || typeof site.path !== "string" || !site.path
       || path.isAbsolute(site.path) || site.path.split("/").includes("..")) refuse("unsupported historical coordinates");
-    const walk = async (from: string, to: string, rejectOverlap: boolean) => {
+    const walk = async (from, to, rejectOverlap) => {
       if (from === to) return;
       await git("merge-base", "--is-ancestor", from, to);
       const commits = (await git("rev-list", "--reverse", "--ancestry-path", `${from}..${to}`)).split("\n").filter(Boolean);
@@ -535,7 +531,7 @@ export async function assertDescendantThreadSites({ repo, pr, candidateHead, hea
 const REPORT_PATH_NEEDS_CHECK_ERROR = "--report-path is valid only with --check; pass --check, or drop --report-path";
 
 // Final-on-write join report (ADR 0223): published once per successful step-6 run, last and atomically, so a file at reportPath is always final.
-export async function publishReport(reportPath: string, report: unknown) {
+export async function publishReport(reportPath, report) {
   const temporary = `${reportPath}.tmp-${process.pid}-${randomUUID()}`;
   await mkdir(path.dirname(reportPath), { recursive: true });
   try {
@@ -550,7 +546,7 @@ export async function publishReport(reportPath: string, report: unknown) {
   }
 }
 
-export async function verifyFixerDisposition(options: Json, deps: Runtime = {}) {
+export async function verifyFixerDisposition(options, deps = {}) {
   if (options.reportPath === undefined) return verifyFixerDispositionCore(options, deps);
   if (!options.check) throw new Error(REPORT_PATH_NEEDS_CHECK_ERROR);
   const planPath = path.resolve(deps.repoRoot ?? process.cwd(), options.fixerPlan);
@@ -558,7 +554,7 @@ export async function verifyFixerDisposition(options: Json, deps: Runtime = {}) 
   if (typeof outputRef !== "string" || outputRef === "") throw new Error(`--report-path needs the emitted fixer plan ${planPath} to be readable JSON with a string workOrder.outputRefs[0]; pass --fixer-plan <the emitted fixer plan> and --report-path <outputRef>.report`);
   if (!path.isAbsolute(options.reportPath)) throw new Error("--report-path must be an absolute path; pass <outputRef>.report from the emitted fixer plan (joinRef)");
   // Compare through the real parent directory so a symlinked alias (macOS /tmp vs /private/tmp) cannot name a protected file.
-  const canonical = (file: string) => path.join(realpathNearestExisting(path.dirname(file)), path.basename(file));
+  const canonical = (file) => path.join(realpathNearestExisting(path.dirname(file)), path.basename(file));
   const protectedFiles = [planPath, ...(typeof outputRef === "string" ? [outputRef] : [])];
   if (protectedFiles.some((file) => canonical(file) === canonical(options.reportPath))) {
     throw new Error(`--report-path ${options.reportPath} equals the fixer plan or its outputRef; pass ${typeof outputRef === "string" ? fixerReportPath(outputRef) : "<outputRef>.report"} (the emitted joinRef)`);
@@ -566,7 +562,7 @@ export async function verifyFixerDisposition(options: Json, deps: Runtime = {}) 
   let result;
   try {
     result = await verifyFixerDispositionCore(options, deps);
-  } catch (error: Json) {
+  } catch (error) {
     // The original refusal always propagates; a failed publish must not replace it. A ci_pending refusal publishes nothing: the rerun after CI settles publishes the one final report.
     if (!error?.ciPending) await publishReport(options.reportPath, { ok: false, outcome: "refused", error: error instanceof Error ? error.message : String(error), recovery: typeof error?.recovery === "string" ? error.recovery : undefined }).catch(() => {});
     throw error;
@@ -593,7 +589,7 @@ async function verifyFixerDispositionCore(
   const baseRef = typeof livePayload?.baseRefName === "string" && livePayload.baseRefName ? `origin/${livePayload.baseRefName}` : undefined;
   // Same PR-visible filter as wait-pr-checks (probe-ci-status.mjs): runs outside the rollup never block step 5.
   const prVisibleCheckNames = (Array.isArray(livePayload?.statusCheckRollup) ? livePayload.statusCheckRollup : [])
-    .map((entry: Json) => entry?.name || entry?.context).filter((name: Json) => typeof name === "string" && name.length > 0);
+    .map((entry) => entry?.name || entry?.context).filter((name) => typeof name === "string" && name.length > 0);
   if (liveHead !== options.headSha) {
     throw new Error(`--head-sha ${options.headSha} is not the live PR head ${liveHead ?? `(unreadable: ${liveError})`}; refresh the PR state before verifying`);
   }
@@ -610,25 +606,24 @@ async function verifyFixerDispositionCore(
     await assertDescendantThreadSites({ ...options, baseRef, candidateHead: handoff.headSha, handoff, parsed: initialSnapshot, repoRoot }, runtime);
     // Catch movement during the historical proof before checkpoints or GitHub writes.
     const current = await viewPr({ repo: options.repo, pr: options.pr, fields: "headRefOid" }, { env, runChild }).catch(() => null);
-    if (current?.pr.headRefOid !== options.headSha) throw new Error("live head changed during thread-site proof; refresh and run a full gate round");
+    if (current?.pr.headRefOid !== options.headSha)throw new Error("live head changed during thread-site proof; refresh and run a full gate round");
   }
   if (source) {
     // A used-up limit leaves the checks unreadable, so it refuses ci_unknown and keeps its code and reset time.
-    const observeCi = (headSha: string) => observeHeadCiSignals({ repo: options.repo, headSha, prVisibleCheckNames }, runtime).catch((error) => {
+    const observeCi = (headSha) => observeHeadCiSignals({ repo: options.repo, headSha, prVisibleCheckNames }, runtime).catch((error) => {
       if (error?.code !== "RATE_LIMITED") throw error;
       throw Object.assign(new Error(`ci_unknown: GitHub rate limit exceeded, reset time ${error.resetAt ?? "not reported"}; checks at ${headSha} are unreadable; resolve no thread, hand back ci_unknown`), { code: error.code, resetAt: error.resetAt });
     });
     // A red head resolves nothing: the fixer hands back ci_failed with these check names.
     const ci = await observeCi(options.headSha);
-    const failed = [...(ci.checkRuns.visibleSignal?.failureDetails ?? []), ...ci.statuses.statusFailures.map((s: Json) => s.name)];
+    const failed = [...(ci.checkRuns.visibleSignal?.failureDetails ?? []), ...ci.statuses.statusFailures.map((s) => s.name)];
     if (failed.length > 0) throw new Error(`ci_failed: checks are red at ${options.headSha} (${failed.join(", ")}); resolve no thread, hand back ci_failed with these check names`);
     // Fail closed: only an observed, settled-green head may resolve threads.
     const state = !ci.checkRuns.ok || !ci.statuses.ok ? "unreadable"
       : normalizeHeadScopedCiContract({
-        // A readable check-run list, which `ok` shows, always has a signal.
-        checkRunsStatus: ci.checkRuns.visibleSignal!.status,
+        checkRunsStatus: ci.checkRuns.visibleSignal.status,
         commitStatus: ci.statuses.commitStatus,
-        checkRunsUnsupportedCompleted: ci.checkRuns.visibleSignal!.unsupportedCompleted,
+        checkRunsUnsupportedCompleted: ci.checkRuns.visibleSignal.unsupportedCompleted,
       }).overallStatus;
     const emptyHead = state === "none" && ci.checkRuns.nonLoopDerivedCount === 0 && ci.statuses.nonLoopDerivedCount === 0;
     // A pushed head can look check-less before its checks register: the order head shows whether the PR runs CI at all.
@@ -636,11 +631,11 @@ async function verifyFixerDispositionCore(
     if (emptyHead && orderHeadSha !== options.headSha) {
       const orderCi = await observeCi(orderHeadSha);
       orderCiUnreadable = !orderCi.checkRuns.ok || !orderCi.statuses.ok;
-      orderHeadRunsCi = !orderCiUnreadable && (orderCi.checkRuns.nonLoopDerivedCount! > 0 || orderCi.statuses.nonLoopDerivedCount! > 0);
+      orderHeadRunsCi = !orderCiUnreadable && (orderCi.checkRuns.nonLoopDerivedCount > 0 || orderCi.statuses.nonLoopDerivedCount > 0);
     }
     // A head with no check runs and no statuses besides the loop-derived gate-evidence is settled unless the repository declares ci.headsNeverCheckless; anything else must be green.
     const checkless = emptyHead && !orderHeadRunsCi && !orderCiUnreadable
-      && prVisibleCheckNames.every((name: string) => LOOP_DERIVED_CI_CHECK_NAMES.includes(name));
+      && prVisibleCheckNames.every((name) => LOOP_DERIVED_CI_CHECK_NAMES.includes(name));
     // Strict load, as probe-ci-status does: a broken `.devloops` refuses instead of settling a false green.
     const neverCheckless = state !== "success" && checkless
       && (await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) })).config.ci?.headsNeverCheckless === true;
@@ -648,7 +643,7 @@ async function verifyFixerDispositionCore(
       const code = orderHeadRunsCi || state === "pending" || neverCheckless ? "ci_pending" : "ci_unknown";
       const shown = code === "ci_pending" ? "pending" : state;
       const recovery = code === "ci_pending"
-        ? `run ${scriptCommand(new URL("./wait-pr-checks.mts", import.meta.url).href)} --repo ${options.repo} --pr ${options.pr} --timeout ${DELIVERY_WAIT_SECONDS} --no-claim (re-issue it while it prints pending), then rerun this verifier command unchanged; a ci_pending refusal publishes no report`
+        ? `run ${scriptCommand(new URL("./wait-pr-checks.mts", import.meta.url))} --repo ${options.repo} --pr ${options.pr} --timeout ${DELIVERY_WAIT_SECONDS} --no-claim (re-issue it while it prints pending), then rerun this verifier command unchanged; a ci_pending refusal publishes no report`
         : "";
       const orderRead = orderCiUnreadable ? ` (the CI of order head ${orderHeadSha} could not be read)` : "";
       throw Object.assign(new Error(`${code}: checks at ${options.headSha} are ${shown}${orderRead}, not settled green; resolve no thread, hand back ${code}${recovery && `; recovery: ${recovery}`}`), code === "ci_pending" ? { ciPending: true, recovery } : {});
@@ -667,7 +662,7 @@ async function verifyFixerDispositionCore(
   const containment = await buildContainmentMap(tackledShas, { repo: options.repo, headSha: options.headSha }, runtime);
 
   // A review-body fix must be strictly after the reviewed commit; an unknown or non-ancestor review commit fails closed.
-  const fixAfterReview: Record<string, boolean> = {};
+  const fixAfterReview = {};
   for (const sha of new Set(handoff.dispositions.filter((entry) => entry.reviewId && entry.disposition === FIXER_DISPOSITION_KIND.TACKLED).map((entry) => entry.fixingCommitSha))) {
     fixAfterReview[sha] = typeof reviewCommitId === "string" && (await isCommitContainedByHead({ repo: options.repo, commitSha: reviewCommitId.toLowerCase(), headSha: sha, requireAhead: true }, runtime)).contained;
   }
@@ -688,7 +683,7 @@ async function verifyFixerDispositionCore(
   // actually actionable via reply/resolve; commit_not_contained and
   // missing_from_handoff never trigger a mutation (Non-goals: a SHA alone, or
   // a claim with no ledger entry, is never evidence).
-  const entryFor = (threadId: string) => handoff.dispositions.find((candidate) => candidate.threadId === threadId);
+  const entryFor = (threadId) => handoff.dispositions.find((candidate) => candidate.threadId === threadId);
   const actionable = evaluation.incomplete.filter((entry) => entry.threadId && (
     entry.failedStep === FIXER_DISPOSITION_FAILED_STEP.REPLY_MISSING
     || entry.failedStep === FIXER_DISPOSITION_FAILED_STEP.NOT_RESOLVED
@@ -714,16 +709,16 @@ async function verifyFixerDispositionCore(
           // Ordering: containment already verified above; post the one
           // evidenced reply and, on an open thread, resolve in the same call
           // (resolveThread asserts isResolved before returning).
-          const resolve = !initialSnapshot.threads.find((thread) => thread.id === entry.threadId)!.isResolved;
+          const resolve = !initialSnapshot.threads.find((thread) => thread.id === entry.threadId).isResolved;
           await replyAndMaybeResolve(
             {
               repo: options.repo,
               pr: options.pr,
               commentId,
               threadId: entry.threadId,
-              body: composeFixerReplyBody(entryFor(entry.threadId!)!),
+              body: composeFixerReplyBody(entryFor(entry.threadId)),
               resolve,
-              validatedSnapshot: initialSnapshot as Json,
+              validatedSnapshot: initialSnapshot,
             },
             runtime,
           );
@@ -733,7 +728,7 @@ async function verifyFixerDispositionCore(
           // after a reply-succeeded/resolve-failed partial run) — resolve only,
           // never post a second reply. resolveThread needs only threadId, so a
           // missing/filtered commentId must never block this path.
-          await resolveThread(entry.threadId!, runtime);
+          await resolveThread(entry.threadId, runtime);
           actions.push({ threadId: entry.threadId, ok: true, step: "resolved" });
         }
       } catch (error) {
@@ -750,11 +745,11 @@ async function verifyFixerDispositionCore(
   const postedBy = new Map();
   const unreplied = evaluation.incomplete.filter((entry) => entry.reviewId === reviewId && entry.failedStep === FIXER_DISPOSITION_FAILED_STEP.REPLY_MISSING);
   if (!options.check && unreplied.length > 0) {
-    const untrustedMarker = (id: Json, expectedCommit: Json, author: string) => ({ reviewId: id, expectedCommit, failedStep: FIXER_DISPOSITION_FAILED_STEP.MARKER_AUTHOR_UNTRUSTED, error: `the marker comment by ${author} for review ${id} is not by a trusted author (OWNER, MEMBER or COLLABORATOR); post the marker as an OWNER, MEMBER or COLLABORATOR identity and run the verifier under that identity; re-running under this identity changes nothing` });
+    const untrustedMarker = (id, expectedCommit, author) => ({ reviewId: id, expectedCommit, failedStep: FIXER_DISPOSITION_FAILED_STEP.MARKER_AUTHOR_UNTRUSTED, error: `the marker comment by ${author} for review ${id} is not by a trusted author (OWNER, MEMBER or COLLABORATOR); post the marker as an OWNER, MEMBER or COLLABORATOR identity and run the verifier under that identity; re-running under this identity changes nothing` });
     const existing = await readReviewBodyMarkers([reviewId], options, runtime);
     for (const { reviewId: id, expectedCommit } of unreplied) {
       // A marker for this review and commit that is live but not trusted never counts: post no second one.
-      const matches = existing.filter((marker) => marker.reviewId === id && marker.fixSha === expectedCommit!.toLowerCase());
+      const matches = existing.filter((marker) => marker.reviewId === id && marker.fixSha === expectedCommit.toLowerCase());
       // Only this verifier's own untrusted marker blocks the post, wherever it sits in the comment order; a foreign untrusted marker must not lock out a trusted verifier. An unreadable login fails closed: no post.
       const ownLogin = matches.some((marker) => !marker.trusted) ? await resolveAuthenticatedLogin(runtime).catch(() => null) : null;
       const prior = matches.find((marker) => marker.trusted || ownLogin === null || (marker.author ?? "").toLowerCase() === ownLogin.toLowerCase());
@@ -810,12 +805,12 @@ async function verifyFixerDispositionCore(
 }
 
 // A review-body failure names the review and carries its own remedy.
-function markerFailureReason(failures: Json[]) {
-  return failures.map((failure) =>`review ${failure.reviewId}: ${failure.failedStep}: ${failure.error}`).join("; ");
+function markerFailureReason(failures) {
+  return failures.map((failure) => `review ${failure.reviewId}: ${failure.failedStep}: ${failure.error}`).join("; ");
 }
 
 async function main() {
-  let options: VerifyOptions;
+  let options;
   try {
     options = parseVerifyFixerDispositionCliArgs(process.argv.slice(2));
   } catch (error) {
@@ -851,10 +846,10 @@ export { loadDeliveredHandoff };
  * The delivered fix of the act-list draft_gate fixer order of head `reviewedHeadSha`: a handoff at a commit other than that head and contained in
  * `fixedHeadSha`. Returns the fingerprints its act list `covered` and the ids the fixer `declined`; throws when no delivered fix exists.
  */
-export async function loadDraftFixDelivery({ repo, pr, reviewedHeadSha, fixedHeadSha }: Json, { repoRoot, runtime = {} }: Json) {
+export async function loadDraftFixDelivery({ repo, pr, reviewedHeadSha, fixedHeadSha }, { repoRoot, runtime = {} }) {
   const tmpRoot = resolveGateArtifactTmpRoot(repoRoot);
   const fixerPlan = path.join(tmpRoot, "gate-fixer", repoSlugFor(repo), `pr-${pr}`, "fixer-emit-plan.json");
-  const lower = (sha: unknown) => String(sha ?? "").trim().toLowerCase();
+  const lower = (sha) => String(sha ?? "").trim().toLowerCase();
   const { handoff, order, actList, declined, ciState } = await loadDeliveredHandoff({ repo, pr, headSha: fixedHeadSha, fixerPlan }, { repoRoot, receiptTmpRoot: tmpRoot, runtime });
   if (ciState !== undefined) throw new Error("the handoff is pending, so the fixer did not show green CI");
   // A completion order re-enters at a later head: its root heads name the head the act list was emitted for.
@@ -865,9 +860,9 @@ export async function loadDraftFixDelivery({ repo, pr, reviewedHeadSha, fixedHea
   if (fixed === lower(reviewedHeadSha)) throw new Error("the handoff names the reviewed head, so no fix was pushed");
   if (fixed !== lower(fixedHeadSha)) {
     const relation = await isCommitContainedByHead({ repo, commitSha: fixed, headSha: fixedHeadSha }, runtime);
-    if (!relation.contained) throw new Error(relation.reason!);
+    if (!relation.contained) throw new Error(relation.reason);
   }
-  return { covered: new Set((actList ?? []).flatMap((item: Json) =>[item.fingerprint, ...(item.clusterFingerprints ?? [])])), declined: new Set(declined) };
+  return { covered: new Set((actList ?? []).flatMap((item) => [item.fingerprint, ...(item.clusterFingerprints ?? [])])), declined: new Set(declined) };
 }
 
 /**
@@ -875,12 +870,12 @@ export async function loadDraftFixDelivery({ repo, pr, reviewedHeadSha, fixedHea
  * `findings` is the judged ledger of the reviewed head (`specDigest` its spec identity), `actItems` its accepted findings. `bodyRead` locates the
  * reviewed PR-body read. Returns `{ ok: true }`, with `unchangedBodyShas` when a PR-body item is accepted, or `{ ok: false, refusal, reason }`.
  */
-export async function checkLowOnlyDraftExit({ repo, pr, reviewedHeadSha, fixedHeadSha, findings, actItems, specDigest }: Json, { repoRoot, runtime = {}, bodyRead = {}, focusFlag = "" }: Json) {
-  const no = (refusal: string, reason: string) => ({ ok: false, refusal, reason, recovery: `run \`loop gate-coordination --repo ${repo} --pr ${pr}${focusFlag}\` and run the next draft_gate round it names` });
-  const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+export async function checkLowOnlyDraftExit({ repo, pr, reviewedHeadSha, fixedHeadSha, findings, actItems, specDigest }, { repoRoot, runtime = {}, bodyRead = {}, focusFlag = "" }) {
+  const no = (refusal, reason) => ({ ok: false, refusal, reason, recovery: `run \`loop gate-coordination --repo ${repo} --pr ${pr}${focusFlag}\` and run the next draft_gate round it names` });
+  const message = (error) => (error instanceof Error ? error.message : String(error));
   if (actItems.length === 0) return no("no_accepted_finding", "the round holds no accepted finding");
   if (!isFullyJudged(findings)) return no("unjudged_round", "the round's ledger is not fully judged");
-  if (findings.some((f: Json) => f.pendingHumanDecision)) return no("pending_human_decision", "a human decision is pending on the round");
+  if (findings.some((f) => f.pendingHumanDecision)) return no("pending_human_decision", "a human decision is pending on the round");
   const round = { repo, pr, gate: "draft_gate", headSha: reviewedHeadSha };
   try {
     for (const tmpRoot of new Set([undefined, ledgerTmpRoot(bodyRead.findingsLedger)])) {
@@ -889,11 +884,11 @@ export async function checkLowOnlyDraftExit({ repo, pr, reviewedHeadSha, fixedHe
   } catch (error) {
     return no("pending_human_decision", message(error));
   }
-  const above = actItems.find((item: Json) => !isLowOnlyActItem(item));
+  const above = actItems.find((item) => !isLowOnlyActItem(item));
   if (above) return no("above_low", `accepted finding ${JSON.stringify(above.summary)} is not low or nit`);
   try {
     const { covered } = await loadDraftFixDelivery({ repo, pr, reviewedHeadSha, fixedHeadSha }, { repoRoot, runtime });
-    const missed = actItems.find((item: Json) => !isDeltaBodyItem(item) && !covered.has(fingerprintFinding(item)));
+    const missed = actItems.find((item) => !isDeltaBodyItem(item) && !covered.has(fingerprintFinding(item)));
     if (missed) throw new Error(`the fixer's act list does not cover accepted finding ${JSON.stringify(missed.summary)}`);
   } catch (error) {
     return no("no_delivered_fix", message(error));
@@ -909,6 +904,6 @@ export async function checkLowOnlyDraftExit({ repo, pr, reviewedHeadSha, fixedHe
 }
 
 if (isDirectCliRun(import.meta.url)) {
-  loadCommentTrustConfigOrExit(undefined, () => parseVerifyFixerDispositionCliArgs(process.argv.slice(2)).help === true);
+  loadCommentTrustConfigOrExit(undefined, () => parseVerifyFixerDispositionCliArgs(process.argv.slice(2)).help);
   await main();
 }

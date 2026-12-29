@@ -114,8 +114,8 @@ const PR_FILES_TIMEOUT_MS = 90_000;
 const MAX_PR_FILES = 3000;
 
 /**
- * The repository that `gh` would name: `GH_REPO` (`[host/]owner/name`), else the origin remote. There the
- * `GH_HOST` host and an SSH host alias (no dot, or `github.com-…`) count, as they did for `gh`.
+ * The repository of the merged PR: `GH_REPO` (`[host/]owner/name`), else the origin remote. No other remote
+ * counts. On the origin remote, the `GH_HOST` host and an SSH host alias (no dot, or `github.com-…`) count.
  */
 function targetRepo(cwd: string) {
   const ghHost = process.env.GH_HOST?.trim().toLowerCase() || "github.com";

@@ -3178,7 +3178,7 @@ test("detect-pr-gate-coordination-state does NOT reset round count when draft_ga
 });
 
 // UI e2e auto-scoping detect helpers (#976).
-test("extractChangedFiles reads paths from gh pr view --json files", () => {
+test("extractChangedFiles reads paths from the files of the pull request read", () => {
   assert.deepEqual(
     extractChangedFiles({ files: [{ path: "docs/presentations/x.html" }, { path: "README.md" }, {}] }),
     ["docs/presentations/x.html", "README.md"],

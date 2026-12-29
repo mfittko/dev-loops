@@ -195,11 +195,11 @@ Exit codes:
   2  Invalid --jq filter
   3  Comment trust config refused (stderr JSON with a state field)`.trim();
 const parseError = buildParseError(USAGE);
-// PR facts, ledgers, plans and GitHub answers are parsed JSON; each field is checked where it is read.
+// The target and the GitHub answers are parsed JSON; each field is checked where it is read.
 type Json = any;
 
-export function parseDetectPrGateCoordinationCliArgs(argv: string[]) {
-  const options: Json = {
+export function parseDetectPrGateCoordinationCliArgs(argv) {
+  const options = {
     help: false,
     repo: undefined,
     pr: undefined,
@@ -283,14 +283,14 @@ export function parseDetectPrGateCoordinationCliArgs(argv: string[]) {
   }
   return options;
 }
-export function parseGitStatusConflictFiles(text: unknown) {
+export function parseGitStatusConflictFiles(text) {
   if (typeof text !== "string" || text.length === 0) {
     return [];
   }
   const records = text.includes("\0")
     ? text.split("\0")
     : text.split(/\r?\n/);
-  const conflictFiles: string[] = [];
+  const conflictFiles = [];
   for (const rawRecord of records) {
     if (rawRecord.length < 4) {
       continue;
@@ -351,11 +351,11 @@ export async function fetchPrFactsWithSettledMergeable(
 }
 // Changed-file paths from the `files` of the pull request read. Feeds the path-triggered
 // UI e2e scoping precondition in the evaluator.
-export function extractChangedFiles(prData: Json) {
+export function extractChangedFiles(prData) {
   const files = Array.isArray(prData?.files) ? prData.files : [];
   return files
-    .map((entry: Json) => (typeof entry?.path === "string" ? entry.path : null))
-    .filter((p: unknown) => typeof p === "string" && p.length > 0);
+    .map((entry) => (typeof entry?.path === "string" ? entry.path : null))
+    .filter((p) => typeof p === "string" && p.length > 0);
 }
 
 // Whether the shared UI e2e suite passed for this head, read deterministically
@@ -363,12 +363,12 @@ export function extractChangedFiles(prData: Json) {
 // SUCCESS. Returns null when no UI e2e check is present in the rollup (unknown
 // → the evaluator fails closed), false if any present UI e2e check is not a
 // success, true if all present ones succeeded.
-export function deriveUiE2ePassed(prData: Json, checkNames = UI_E2E_CHECK_NAMES) {
+export function deriveUiE2ePassed(prData, checkNames = UI_E2E_CHECK_NAMES) {
   const rollup = Array.isArray(prData?.statusCheckRollup) ? prData.statusCheckRollup : [];
   const wanted = new Set(checkNames);
-  const present = rollup.filter((entry: Json) => wanted.has(entry?.name) || wanted.has(entry?.context));
+  const present = rollup.filter((entry) => wanted.has(entry?.name) || wanted.has(entry?.context));
   if (present.length === 0) return null;
-  return present.every((entry: Json) => {
+  return present.every((entry) => {
     const conclusion = String(entry?.conclusion ?? "").toUpperCase();
     const state = String(entry?.state ?? "").toUpperCase();
     // SKIPPED = "not applicable to this run" (e.g. viewer-smoke when no viewer files changed) — not a failure.
@@ -380,7 +380,7 @@ export function deriveUiE2ePassed(prData: Json, checkNames = UI_E2E_CHECK_NAMES)
 // the --designer-review-evidence read seam. Returns null when the path is absent
 // (nothing recorded -> the evaluator fails closed); throws on an unreadable or
 // malformed file rather than silently treating it as absent.
-export async function loadRecordedDesignerEvidence(evidencePath: unknown) {
+export async function loadRecordedDesignerEvidence(evidencePath) {
   if (!evidencePath || typeof evidencePath !== "string" || evidencePath.length === 0) {
     return null;
   }
@@ -401,7 +401,7 @@ export async function loadRecordedDesignerEvidence(evidencePath: unknown) {
 // Total changed lines across a PR's changed files (additions + deletions),
 // as a raw-diff line total, independent of the weighted size-budget LOC that
 // resolveGateDispatchMode caps on. Returns 0 when no line data is available.
-export function countPrChangedLines(prData: Json) {
+export function countPrChangedLines(prData) {
   const files = Array.isArray(prData?.files) ? prData.files : [];
   let total = 0;
   for (const f of files) {
@@ -425,7 +425,7 @@ export function deriveUiDesignerReviewExempt({
   changedFiles = [],
   changedLines,
   config = {},
-}: Json = {}) {
+} = {}) {
   if (lightweight || spike) return true;
   const threshold = resolveLightMode(config);
   if (!threshold) return false;
@@ -441,9 +441,9 @@ export function deriveUiDesignerReviewExempt({
 // Umbrella PRs legitimately close multiple issues, so the refinement guard
 // resolves against every one of them, not just a unique single ref. Falls back to
 // the Closes/Fixes/Resolves body keywords, then to a `Refs #N [slice: <id>]` line.
-export function resolveLinkedIssuesFromPr(prData: Json): number[] {
+export function resolveLinkedIssuesFromPr(prData) {
   if (!prData || typeof prData !== "object") return [];
-  const dedupe = (nums: number[]) => {
+  const dedupe = (nums) => {
     const seen = new Set();
     const out = [];
     for (const n of nums) {
@@ -455,7 +455,7 @@ export function resolveLinkedIssuesFromPr(prData: Json): number[] {
     return out;
   };
   const closing = Array.isArray(prData.closingIssuesReferences) ? prData.closingIssuesReferences : [];
-  const closingNumbers = dedupe(closing.map((entry: Json) => Number(entry?.number)));
+  const closingNumbers = dedupe(closing.map((entry) => Number(entry?.number)));
   if (closingNumbers.length > 0) {
     return closingNumbers;
   }
@@ -466,18 +466,18 @@ export function resolveLinkedIssuesFromPr(prData: Json): number[] {
   const loneRefsIssue = extractLoneRefsIssue(body);
   if (loneRefsIssue !== null) return dedupe([loneRefsIssue]);
   const matches = body.match(/(?:closes|fixes|resolves)\s+#(\d+)/gi) || [];
-  const closingFromBody = dedupe(matches.map((m: string) => Number((/(\d+)/.exec(m) || [])[1])));
+  const closingFromBody = dedupe(matches.map((m) => Number((/(\d+)/.exec(m) || [])[1])));
   if (closingFromBody.length > 0) return closingFromBody;
   return slice?.keyword === "Refs" ? dedupe([slice.issue]) : [];
 }
 
 // The digest the spec source has now: the single linked issue body when it holds a formal spec, else the PR description (its copy of the issue rows goes stale). Empty when the issue was not read or several are linked, so a pending human decision stays open.
-function currentSpecDigests(prData: Json, issueBodies: Map<number, string>) {
+function currentSpecDigests(prData, issueBodies) {
   const linked = resolveLinkedIssuesFromPr(prData);
   if (linked.length > 1 || linked.some((n) => !issueBodies.has(n))) return [];
-  const digestOf = (body: string | undefined, options?: { prDescription: boolean }) => {
+  const digestOf = (body, options) => {
     try {
-      return specDigestFromBody(body ?? "", options as Json);
+      return specDigestFromBody(body ?? "", options);
     } catch {
       return null;
     }
@@ -508,7 +508,7 @@ async function fetchIssueBody({ repo, issue }: Json, { env = process.env } = {})
 // `specSource` here (linked_issue|pr_body|plan_file) is a distinct enum from
 // handoff-envelope.mts's CANONICAL_SPEC_SOURCE (phase_doc|pr_body): same field
 // name, different object, different value space — never conflate the two.
-async function resolveNoIssueRefinementArtifact(body: string, expectedIssue: number | null) {
+async function resolveNoIssueRefinementArtifact(body, expectedIssue) {
   const { detectIssueRefinementArtifact, validatePrBodySpec } = await import("@dev-loops/core/loop/issue-refinement-artifact");
   const planDocMatch = PLAN_FILE_PROMOTION_DOC_PATH_PATTERN.exec(body);
   if (planDocMatch) {
@@ -602,14 +602,14 @@ async function resolveNoIssueRefinementArtifact(body: string, expectedIssue: num
 // The ready-PR path reuses the SAME evaluated results to surface the
 // spec-of-record's AC data (acItems/uncheckedAcItems) for the pre_approval_gate
 // unticked-AC check without re-deriving it.
-async function evaluateLinkedIssueArtifacts(linkedIssues: number[], { repo, env, issueBodies }: Json) {
+async function evaluateLinkedIssueArtifacts(linkedIssues, { repo, env, issueBodies }) {
   const { detectIssueRefinementArtifact } = await import("@dev-loops/core/loop/issue-refinement-artifact");
   // Anchor linked refinement doc resolution to the repo root, never the
   // ambient cwd — cwd is untrusted in this script (children run with
   // cwd: repoRoot) and a subdirectory invocation would false-block refined
   // issues whose tmp/refinement/*.md docs resolve only from the root.
   const docAnchor = resolveRepoRoot(process.cwd());
-  const evaluated: Json[] = [];
+  const evaluated = [];
   for (const issue of linkedIssues) {
     const body = await fetchIssueBody({ repo, issue }, { env });
     if (body === null) {
@@ -638,11 +638,11 @@ async function evaluateLinkedIssueArtifacts(linkedIssues: number[], { repo, env,
   // A failed body fetch leaves the forecast unread only when that issue could be the forecast source: one listed before the first issue with ACs, or any failed issue when none has ACs. With no forecast, that is a read error and never a missing forecast line.
   const sourceIndex = firstPresent ? evaluated.indexOf(firstPresent) : evaluated.length;
   const failedIssues = evaluated.filter((e, i) => e.artifact === null && i < sourceIndex).map((e) => `#${e.issue}`);
-  const forecastReadFor = (forecastWloc: Json) => (forecastWloc > 0 || failedIssues.length === 0 ? {} : { forecastReadError: `the body of linked issue ${failedIssues.join(", ")} could not be fetched` });
+  const forecastReadFor = (forecastWloc) => (forecastWloc > 0 || failedIssues.length === 0 ? {} : { forecastReadError: `the body of linked issue ${failedIssues.join(", ")} could not be fetched` });
   return { evaluated, refinedIssues, firstPresent, firstFetched, allFailed, forecastReadFor };
 }
 
-export async function loadRefinementArtifact({ repo, prData, prDraft, prClosed, prMerged, expectedIssue = null, issueBodies }: Json, { env = process.env }: Json = {}): Promise<Json> {
+export async function loadRefinementArtifact({ repo, prData, prDraft, prClosed, prMerged, expectedIssue = null, issueBodies }, { env = process.env } = {}) {
   const linkedIssues = resolveLinkedIssuesFromPr(prData);
   if (linkedIssues.length === 0) {
     if (prDraft || (!prClosed && !prMerged)) {
@@ -724,7 +724,7 @@ export async function loadRefinementArtifact({ repo, prData, prDraft, prClosed, 
       .map((e) => e.artifact);
     // Dedupe by text (an AC repeating across sibling issues is the same AC) so an
     // umbrella PR with two issues sharing an AC wording does not double-count.
-    const dedupe = (arr: unknown[]) => [...new Set(arr)];
+    const dedupe = (arr) => [...new Set(arr)];
     const unionUnchecked = dedupe(fetchedArtifacts.flatMap((x) => x.uncheckedAcItems ?? []));
     const unionAc = dedupe(fetchedArtifacts.flatMap((x) => x.acItems ?? []));
     const unionDod = dedupe(fetchedArtifacts.flatMap((x) => x.dodItems ?? []));
@@ -861,21 +861,21 @@ async function fetchLocalConflictFiles({ env = process.env, gitCommand = "git", 
 // verify-fixer-disposition never completed (a failed run writes none): report it incomplete as not_verified.
 // Scans every execution's handoff, not the latest plan: a later emission overwrites the plan but not the handoff.
 // Only absence (ENOENT) means "no handoff"; any other read or parse failure is reported incomplete like unreadable_checkpoint.
-async function resolveUnverifiedFixerHandoff({ repo, pr, currentHeadSha, tmpRoot }: Json) {
+async function resolveUnverifiedFixerHandoff({ repo, pr, currentHeadSha, tmpRoot }) {
   const prDir = path.join(tmpRoot, "gate-fixer", repoSlugFor(repo), `pr-${pr}`);
-  const unreadable = (error: unknown) => ({
+  const unreadable = (error) => ({
     complete: false,
     incomplete: [{ threadId: "unknown", expectedCommit: null, failedStep: `unreadable_handoff: ${error instanceof Error ? error.message : String(error)}` }],
   });
   let executions;
   try {
     executions = (await readdir(prDir)).filter((name) => /^f\d+-[0-9a-f]{8}$/.test(name));
-  } catch (error: Json) {
+  } catch (error) {
     return error?.code === "ENOENT" ? null : unreadable(error);
   }
-  const incomplete: Json[] = [];
+  const incomplete = [];
   // One match rule for both branches: trimmed, case-insensitive, full head or a hex prefix of at least 7 chars.
-  const matchesLiveHead = (stated: unknown) => {
+  const matchesLiveHead = (stated) => {
     if (typeof stated !== "string") return false;
     const head = stated.trim().toLowerCase();
     const live = currentHeadSha.toLowerCase();
@@ -887,7 +887,7 @@ async function resolveUnverifiedFixerHandoff({ repo, pr, currentHeadSha, tmpRoot
     try {
       raw = await readFile(path.join(prDir, execution, "fixer-disposition.json"), "utf8");
       handoff = JSON.parse(raw);
-    } catch (error: Json) {
+    } catch (error) {
       if (error?.code === "ENOENT") continue;
       // A malformed handoff for another head must not block this one: read the head first.
       const stated = typeof raw === "string" ? /"headSha"\s*:\s*"([^"]*)/.exec(raw)?.[1] : undefined;
@@ -909,10 +909,10 @@ async function resolveUnverifiedFixerHandoff({ repo, pr, currentHeadSha, tmpRoot
 // ADR 0155: an incomplete disposition is advisory. It keeps its `incomplete` detail and adds a warning,
 // with no next action and no forbidden actions, so gate coordination and Copilot requests proceed.
 // The one fixer-disposition input: detect-pr-gate-coordination-state and request-copilot-review both read it here.
-export async function resolveFixerDispositionInput(args: Json, runtime: Json = {}): Promise<Json> {
+export async function resolveFixerDispositionInput(args, runtime = {}) {
   const result = await readFixerDispositionEvidence(args, runtime);
   if (!result || result.complete) return result;
-  const detail = result.incomplete.map((entry: Json) =>`${entry.reviewId ? `review ${entry.reviewId}` : `thread ${entry.threadId}`}: ${entry.failedStep}`).join("; ");
+  const detail = result.incomplete.map((entry) => `${entry.reviewId ? `review ${entry.reviewId}` : `thread ${entry.threadId}`}: ${entry.failedStep}`).join("; ");
   return {
     ...result,
     warning: `GATE-EXEC-FIXER-DISPOSITION-BOUNDARY (advisory): the fixer disposition for head ${args.currentHeadSha} is incomplete (${detail}). verify-fixer-disposition.mjs is optional; the merge gates are unchanged.`,
@@ -921,19 +921,19 @@ export async function resolveFixerDispositionInput(args: Json, runtime: Json = {
   };
 }
 
-async function readFixerDispositionEvidence({ repo, pr, currentHeadSha, parsedThreads }: Json, runtime: Json = {}): Promise<Json> {
+async function readFixerDispositionEvidence({ repo, pr, currentHeadSha, parsedThreads }, runtime = {}) {
   const repoRoot = runtime.repoRoot ?? resolveRepoRoot(process.cwd());
   // Same main-anchored default verify-fixer-disposition.mjs writes under.
   const tmpRoot = resolveGateArtifactTmpRoot(repoRoot);
   // The canonical active plan can veto a checkpoint; success still needs the existing boundary below.
   const planPath = path.join(tmpRoot, "gate-fixer", repoSlugFor(repo), `pr-${pr}`, "fixer-emit-plan.json");
-  let planBytes: Buffer | undefined;
+  let planBytes;
   try {
-    let plan: Json;
+    let plan;
     try {
       planBytes = await readFile(planPath);
-      plan = JSON.parse(String(planBytes));
-    } catch (error: Json) {
+      plan = JSON.parse(planBytes);
+    } catch (error) {
       if (error?.code !== "ENOENT") throw error;
     }
     if (plan !== undefined) {
@@ -970,23 +970,23 @@ async function readFixerDispositionEvidence({ repo, pr, currentHeadSha, parsedTh
               if (!relation.contained) throw new Error("ancestor checkpoint requires an ahead live head; run a full gate round");
               const threads = typeof parsedThreads === "function" ? await parsedThreads() : parsedThreads;
               const containment = await buildContainmentMap(handoff.dispositions.filter((entry) => FIXER_COMMIT_CLAIM_KINDS.includes(entry.disposition)).map((entry) => entry.fixingCommitSha), { repo, headSha: currentHeadSha }, runtime);
-              const liveThreads = threads.threads.map((thread: Json) => ({ threadId: thread.id, isResolved: thread.isResolved, replyBodies: threads.comments.filter((comment: Json) => comment.threadId === thread.id).map((comment: Json) => comment.body) }));
+              const liveThreads = threads.threads.map((thread) => ({ threadId: thread.id, isResolved: thread.isResolved, replyBodies: threads.comments.filter((comment) => comment.threadId === thread.id).map((comment) => comment.body) }));
               const evaluation = evaluateFixerDisposition({ handoff, liveThreads, containment, liveReviews: await readHandoffReviewMarkers(handoff, { repo, pr }, runtime) });
-              if (!(await readFile(planPath)).equals(planBytes!)) throw new Error("active fixer plan changed during carry verification");
+              if (!(await readFile(planPath)).equals(planBytes)) throw new Error("active fixer plan changed during carry verification");
               return { complete: evaluation.ok, incomplete: evaluation.incomplete, ...(evaluation.ok ? { carriedFromHead: head } : {}) };
             }
           }
           const checked = await verifyFixerDisposition({ repo, pr, headSha: currentHeadSha, fixerPlan: planPath, check: true }, { ...runtime, repoRoot });
           if (!checked.complete) {
-            const unchanged = (await readFile(planPath)).equals(planBytes!);
+            const unchanged = (await readFile(planPath)).equals(planBytes);
             return { complete: false, incomplete: checked.incomplete,
               ...(unchanged && checked.activeFixer ? { activeFixer: checked.activeFixer } : {}) };
           }
         }
       }
     }
-  } catch (error: Json) {
-    const unchanged = planBytes && await readFile(planPath).then((bytes) => bytes.equals(planBytes!), () => false);
+  } catch (error) {
+    const unchanged = planBytes && await readFile(planPath).then((bytes) => bytes.equals(planBytes), () => false);
     return { complete: false, incomplete: [{ threadId: "unknown", expectedCommit: null, failedStep: `unverified_active_fixer: ${error instanceof Error ? error.message : String(error)}` }],
       ...(unchanged && error?.code === "FIXER_RESULT_MISSING" && error.activeFixer ? { activeFixer: error.activeFixer } : {}) };
   }
@@ -1004,7 +1004,7 @@ async function readFixerDispositionEvidence({ repo, pr, currentHeadSha, parsedTh
     try {
       raw = await readFile(candidate, "utf8");
       break;
-    } catch (error: Json) {
+    } catch (error) {
       // A genuine absence (no checkpoint was ever written) is the only case
       // that behaves exactly as before — a PR with no checkpoint is unaffected
       // by this boundary. Any OTHER read error (EACCES, EIO, transient FS
@@ -1052,10 +1052,10 @@ async function readFixerDispositionEvidence({ repo, pr, currentHeadSha, parsedTh
       incomplete: [{ threadId: "unknown", expectedCommit: null, failedStep: `unverified_threads: ${error instanceof Error ? error.message : String(error)}` }],
     };
   }
-  const liveThreads = threads.threads.map((thread: Json) => ({
+  const liveThreads = threads.threads.map((thread) => ({
     threadId: thread.id,
     isResolved: thread.isResolved,
-    replyBodies: threads.comments.filter((comment: Json) => comment.threadId === thread.id).map((comment: Json) => comment.body),
+    replyBodies: threads.comments.filter((comment) => comment.threadId === thread.id).map((comment) => comment.body),
   }));
   let liveReviews;
   try {
@@ -1071,14 +1071,14 @@ async function readFixerDispositionEvidence({ repo, pr, currentHeadSha, parsedTh
 }
 
 // The trusted marker commits for every review-body entry of the handoff; no review-body entry means no read.
-const readHandoffReviewMarkers = (handoff: Json, ctx: Json, runtime: Json) => readReviewMarkerCommits(handoff.dispositions.filter((entry: Json) => entry.reviewId).map((entry: Json) => entry.reviewId), ctx, runtime);
+const readHandoffReviewMarkers = (handoff, ctx, runtime) => readReviewMarkerCommits(handoff.dispositions.filter((entry) => entry.reviewId).map((entry) => entry.reviewId), ctx, runtime);
 
 // Gate-authored unresolved thread count (ADR 0088) from a raw thread payload; an unreadable payload or login fails closed (-1).
 // The login resolves once for every payload given; one count per payload comes back.
 // A loadPrGateCoordinationContext run sets runtime.loginOnce, so its three readers share one `gh api user` call; any other caller resolves per call.
-const loginOf = (runtime: Json) => (runtime.loginOnce ? runtime.loginOnce() : resolveAuthenticatedLogin(runtime));
+const loginOf = (runtime) => (runtime.loginOnce ? runtime.loginOnce() : resolveAuthenticatedLogin(runtime));
 
-async function countUnresolvedGateThreadsOf(payloads: Json[], runtime: Json) {
+async function countUnresolvedGateThreadsOf(payloads, runtime) {
   try {
     if (payloads.every((payload) => countUnresolvedGateAuthoredThreadsFromRawNodes(payload) === 0)) return payloads.map(() => 0);
     const login = await loginOf(runtime);
@@ -1087,18 +1087,18 @@ async function countUnresolvedGateThreadsOf(payloads: Json[], runtime: Json) {
     return payloads.map(() => -1);
   }
 }
-const countUnresolvedGateThreads = async (threadsPayload: Json, runtime: Json) => (await countUnresolvedGateThreadsOf([threadsPayload], runtime))[0];
+const countUnresolvedGateThreads = async (threadsPayload, runtime) => (await countUnresolvedGateThreadsOf([threadsPayload], runtime))[0];
 
 // GATE-EXEC-THREAD-DISPOSITION: true when at least one gate-authored thread is open and every one is a judge-act code thread whose
 // recording round ran at a head other than the current head with a PR commit after it (a base merge alone does not count), read from
 // the ledgers of the gate whose round the route runs (the same ledgers that round's fixed-act close reads). A question, an ambiguous ledger, a failed read or a pre_approval_gate
 // clean or findings-present verdict already posted at the current head (a blocked verdict does not count) fails closed to false, which keeps the fixer route. A round whose ledger exists
 // but whose verdict is not yet posted does not block the route, so the poster can enter the gate.
-export async function onlyStaleGateRoundThreadsOpen({ threadsPayload, repo, pr, currentHeadSha, preApprovalGate, runtime }: Json) {
+export async function onlyStaleGateRoundThreadsOpen({ threadsPayload, repo, pr, currentHeadSha, preApprovalGate, runtime }) {
   const gate = "pre_approval_gate";
   try {
     const login = await loginOf(runtime);
-    const open = threadsPayload.filter((node: Json) => !node?.isResolved && node?.comments?.nodes?.[0]?.author?.login === login);
+    const open = threadsPayload.filter((node) => !node?.isResolved && node?.comments?.nodes?.[0]?.author?.login === login);
     if (open.length === 0) return false;
     const repoRoot = runtime.repoRoot ?? resolveRepoRoot(process.cwd());
     const tmpRoot = resolveGateArtifactTmpRoot(repoRoot);
@@ -1122,7 +1122,7 @@ export async function onlyStaleGateRoundThreadsOpen({ threadsPayload, repo, pr, 
   }
 }
 
-async function hasPriorPreApprovalCodeActThreads({ threadsPayload, repo, pr, currentHeadSha, runtime }: Json) {
+async function hasPriorPreApprovalCodeActThreads({ threadsPayload, repo, pr, currentHeadSha, runtime }) {
   const login = await loginOf(runtime);
   const repoRoot = runtime.repoRoot ?? resolveRepoRoot(process.cwd());
   const lookup = { repo, pr, repoRoot, tmpRoot: resolveGateArtifactTmpRoot(repoRoot), headSha: currentHeadSha };
@@ -1132,14 +1132,14 @@ async function hasPriorPreApprovalCodeActThreads({ threadsPayload, repo, pr, cur
     const marker = parseFindingMarker(root.body);
     if (!marker || marker.severity === "question" || marker.disposition === "deferred") continue;
     for (const member of fixedActThreadMembers(root.body, marker)) {
-      if (await priorPreApprovalCodeAct({ ...lookup, ...member, review: root.pullRequestReview, round: marker.round } as Json)) return true;
+      if (await priorPreApprovalCodeAct({ ...lookup, ...member, review: root.pullRequestReview, round: marker.round })) return true;
     }
   }
   return false;
 }
 
 /** One live thread read: the generic and the gate-authored unresolved counts. */
-export async function fetchLiveThreadCounts(options: Json, runtime: Json = {}) {
+export async function fetchLiveThreadCounts(options, runtime = {}) {
   const threadsPayload = await fetchGithubReviewThreadsPayload(options, runtime);
   return {
     unresolvedThreadCount: parseReviewThreads(threadsPayload).summary.unresolvedThreads,
@@ -1147,9 +1147,9 @@ export async function fetchLiveThreadCounts(options: Json, runtime: Json = {}) {
   };
 }
 
-export async function loadPrGateCoordinationContext(options: Json, baseRuntime: Json = {}) {
-  let loginPromise: Promise<Json> | undefined;
-  const runtime: Json = { ...baseRuntime, loginOnce: () => (loginPromise ??= resolveAuthenticatedLogin(baseRuntime)) };
+export async function loadPrGateCoordinationContext(options, baseRuntime = {}) {
+  let loginPromise;
+  const runtime = { ...baseRuntime, loginOnce: () => (loginPromise ??= resolveAuthenticatedLogin(baseRuntime)) };
   const prData =await fetchPrFactsWithSettledMergeable(options, runtime);
   // A cap-edge result carries only the new head: no state or files, so the toolchain guard below would silently pass. Fail closed; the next run re-fetches.
   if (prData?.stale) throw new Error(`PR head moved while mergeable was still UNKNOWN (new head ${prData.headRefOid}); rerun to re-fetch`);
@@ -1293,7 +1293,7 @@ export async function loadPrGateCoordinationContext(options: Json, baseRuntime: 
     copilotPriorHeadBodyFeedbackUnresolved: bodyFeedback.copilotPriorHeadBodyFeedbackUnresolved && !bodyRoutedToJudge,
     copilotRequestNotObservable: await readRequestNotObservable(
       { repo: options.repo, pr: options.pr, headSha: currentHeadSha, baseRef: typeof prData.baseRefName === "string" && prData.baseRefName.trim() ? `origin/${prData.baseRefName.trim()}` : null, repoRoot: runtime.repoRoot ?? resolveRepoRoot(process.cwd()) },
-      { checkpointDir: runtime.checkpointDir, ...(runtime.baseOnlyMerge ? { baseOnlyMerge: runtime.baseOnlyMerge } : {}) } as Json,
+      { checkpointDir: runtime.checkpointDir, ...(runtime.baseOnlyMerge ? { baseOnlyMerge: runtime.baseOnlyMerge } : {}) },
     ),
   });
   if (snapshot.unresolvedThreadCount > 0
@@ -1365,7 +1365,7 @@ export async function loadPrGateCoordinationContext(options: Json, baseRuntime: 
   // body-feedback resolver above already read; share the result if gh call
   // volume matters.
   const markerCarry = await resolvePostConvergenceReviewSuppressed(suppressionFacts, runtime);
-  const carried: Json = markerCarry.carried ? markerCarry : await resolveCarriedConvergence(suppressionFacts, runtime);
+  const carried = markerCarry.carried ? markerCarry : await resolveCarriedConvergence(suppressionFacts, runtime);
   const carriedConvergence = carried.carried
     ? {
         source: carried.source,
@@ -1426,15 +1426,15 @@ export async function loadPrGateCoordinationContext(options: Json, baseRuntime: 
 /** A snapshot older than this is refetched; one gate round finishes well inside it. */
 export const PR_GATE_COORDINATION_SNAPSHOT_MAX_AGE_MS = 10 * 60 * 1000;
 
-const coordinationSnapshotPath = (options: Json, runtime: Json) => {
+const coordinationSnapshotPath = (options, runtime) => {
   const root = runtime.coordinationSnapshotRoot ?? resolveGateArtifactTmpRoot(runtime.repoRoot ?? resolveRepoRoot(process.cwd()));
   return path.join(root, "gate-coordination", repoSlugFor(options.repo), `pr-${options.pr}`, "context-snapshot.json");
 };
 
-const deletionStampPath = (file: string) => `${file}.deleted`;
+const deletionStampPath = (file) => `${file}.deleted`;
 
 /** Persists the loaded context sealed; `nowMs` is the fetch time and must be captured before the load. A write failure never fails the caller. */
-export async function writePrGateCoordinationSnapshot(options: Json, runtime: Json, context: Json, nowMs = Date.now()) {
+export async function writePrGateCoordinationSnapshot(options, runtime, context, nowMs = Date.now()) {
   // A read-only context lacks unrecorded carries and local conflict files, so no writer may reuse it.
   if (runtime.readOnly) return;
   try {
@@ -1449,7 +1449,7 @@ export async function writePrGateCoordinationSnapshot(options: Json, runtime: Js
   } catch { /* best effort */ }
 }
 
-export async function deletePrGateCoordinationSnapshot(options: Json, runtime: Json = {}) {
+export async function deletePrGateCoordinationSnapshot(options, runtime = {}) {
   try {
     const file = coordinationSnapshotPath(options, runtime);
     await mkdir(path.dirname(file), { recursive: true });
@@ -1462,7 +1462,7 @@ export async function deletePrGateCoordinationSnapshot(options: Json, runtime: J
 /**
  * Returns `{ context, reused }`: the persisted context when it matches repo, PR, lightweight (unless `matchLightweight` is false), the exact full expected head and the age bound; otherwise a fresh load. Only the pre-flight writes snapshots.
  */
-export async function loadPrGateCoordinationContextReusingSnapshot(options: Json, runtime: Json = {}, { expectedHeadSha, matchLightweight = true, nowMs = Date.now() }: Json = {}) {
+export async function loadPrGateCoordinationContextReusingSnapshot(options, runtime = {}, { expectedHeadSha, matchLightweight = true, nowMs = Date.now() } = {}) {
   if (typeof expectedHeadSha === "string" && /^([0-9a-f]{40}|[0-9a-f]{64})$/i.test(expectedHeadSha)) {
     try {
       // A seal mismatch (out-of-band edit) throws and falls to the fresh load.
@@ -1485,7 +1485,7 @@ export async function loadPrGateCoordinationContextReusingSnapshot(options: Json
 // predicate the core-side applyUnsettledCopilotReviewEntryGuard mirror uses).
 // Exported so a test can exercise this exact composition instead of
 // re-implementing it.
-export function resolveRoundCapCleanFallback({ roundCapCleanEligible, evaluatorResult }: Json) {
+export function resolveRoundCapCleanFallback({ roundCapCleanEligible, evaluatorResult }) {
   return roundCapCleanEligible === true || isRoundCapReachedCleanGrant(evaluatorResult);
 }
 
@@ -1504,11 +1504,11 @@ export async function fetchCopilotEverFormallyRequested({ repo, pr }: Json, { en
  * The detector and the clean verdict poster both read this set, so they agree on which act items are closed.
  * `logs` are the gate's round logs; the one at the current head fixes the round time the decline reply must follow.
  */
-export function declineClosedActFps(context: Json, logs: Json[], items: Json[]) {
+export function declineClosedActFps(context, logs, items) {
   if (!context?.resolvedGateThreads?.length) return new Set();
   const head = String(context.currentHeadSha ?? "").trim().toLowerCase();
-  const log = logs.find((entry: Json) => String(entry.headSha).trim().toLowerCase() === head);
-  return declineClosedFingerprints(context.resolvedGateThreads, Date.parse(log?.loggedAt), new Set(items.map((f: Json) => fingerprintFinding(f))));
+  const log = logs.find((entry) => String(entry.headSha).trim().toLowerCase() === head);
+  return declineClosedFingerprints(context.resolvedGateThreads, Date.parse(log?.loggedAt), new Set(items.map((f) => fingerprintFinding(f))));
 }
 
 /**
@@ -1523,7 +1523,7 @@ export function declineClosedActFps(context: Json, logs: Json[], items: Json[]) 
  * `blockers` are the GATE-EXEC-SOFT-CAP blockers (those past the round cap, plus the blocked items of a body-only list at any round; below the cap every other act item goes to the fixer), or the `pending_human_decision` blockers above.
  * A hand-edited sealed ledger throws OUT_OF_BAND_WRITE.
  */
-export async function resolveDraftOpenActList(context: Json, { repoRoot, cap, operatorCleared = false, deferred = new Set(), gate = "draft_gate", baseMergeRound = isBaseMergeRound, baseOnlyMerge =({ fromHead, head, mainRef, repoRoot: root }: Json) => fixerEmitCarryAccepts({ originHead: fromHead, headSha: head, baseRef: mainRef, repoRoot: root }) }: Json): Promise<Json> {
+export async function resolveDraftOpenActList(context, { repoRoot, cap, operatorCleared = false, deferred = new Set(), gate = "draft_gate", baseMergeRound = isBaseMergeRound, baseOnlyMerge =({ fromHead, head, mainRef, repoRoot: root }) => fixerEmitCarryAccepts({ originHead: fromHead, headSha: head, baseRef: mainRef, repoRoot: root }) }) {
   const head = String(context.currentHeadSha ?? "").trim().toLowerCase();
   if (!/^[0-9a-f]{40,64}$/.test(head)) return null;
   const options = { repo: context.repo, pr: context.pr, gate, headSha: head };
@@ -1540,20 +1540,20 @@ export async function resolveDraftOpenActList(context: Json, { repoRoot, cap, op
   // Past the cap the fixer runs only on an operator clear, so an operator clear keeps the focus file on the clean post as well.
   const operatorClosed = operatorCleared || allOpen.some((f) => deferred.size > 0 && deferred.has(fingerprintFinding(f)));
   // A pending human decision never reaches the fixer, and it keeps an emptied list off the clean post.
-  const notDeferred = (items: Json[]) => items.filter((f) => isFixerActItem(f) && (closedFps.size === 0 || !closedFps.has(fingerprintFinding(f))));
+  const notDeferred = (items) => items.filter((f) => isFixerActItem(f) && (closedFps.size === 0 || !closedFps.has(fingerprintFinding(f))));
   const allDeferred = allOpen.length > 0 && allOpen.every(isFixerActItem);
   let open = notDeferred(allOpen);
   // Focus decisions cover open acts only. Evidence disagreements still block the fixer.
-  const routingBlockers = (round: number) => pastCapBlockers(log!.findings, { round, cap })
+  const routingBlockers = (round) => pastCapBlockers(log.findings, { round, cap })
     .filter((blocker) => !operatorCleared || blocker.reason === "severity_disagreement");
   const baseRefName = typeof context.prData?.baseRefName === "string" ? context.prData.baseRefName.trim() : "";
   // The poster refuses a clean post while a human decision is pending, so that list is the operator's.
   // Null past the ceiling, and once another spec digest shows the operator answered: the route then yields to the next gate round.
-  const pendingDecision = (ledger: Json, ledgerHead: string, round: number, openActCount: number) => {
+  const pendingDecision = (ledger, ledgerHead, round, openActCount) => {
     const pinned = ledger.specAuthority?.specDigest;
     const answered = Boolean(pinned) && context.currentSpecDigests?.length > 0 && !context.currentSpecDigests.includes(pinned);
     if (answered || decideCapRound({ round, cap }).reason === "round_cap_reached") return null;
-    const blockers = listOpenActItems(ledger.findings).filter((f: Json) => f.pendingHumanDecision).map((f: Json) => ({ kind: "human_decision", reason: "pending_human_decision", item: `[${normalizeSeverity(f.severity)}] ${String(f.summary ?? "").trim()} (${HUMAN_DECISION_RECOVERY})` }));
+    const blockers = listOpenActItems(ledger.findings).filter((f) => f.pendingHumanDecision).map((f) => ({ kind: "human_decision", reason: "pending_human_decision", item: `[${normalizeSeverity(f.severity)}] ${String(f.summary ?? "").trim()} (${HUMAN_DECISION_RECOVERY})` }));
     return { headSha: ledgerHead, ...(ledgerHead !== head ? { carriedToHead: head } : {}), openActCount, blockers };
   };
   const pendingCount = allOpen.filter((f) => f.pendingHumanDecision).length;
@@ -1563,8 +1563,8 @@ export async function resolveDraftOpenActList(context: Json, { repoRoot, cap, op
     if (open.length === 0) return allDeferred ? { headSha: head, openActCount: 0, deferredAll: true, ...(operatorClosed ? { operatorClosed: true } : {}), blockers: [] } : null;
     const round = await countCapRounds(options, { repoRoot, prBase: baseRefName, includeLiveCurrentHead: true }) - 1;
     const blockers = isPastRoundCap(round, cap) ? routingBlockers(round) : [];
-    const severities = open.flatMap((f: Json) => Array.isArray(f.clusterSeverities) && f.clusterSeverities.length ? f.clusterSeverities : [f.severity]);
-    if (!blockers.length && (open.every(isDeltaBodyItem) || severities.every((s: Json) => normalizeSeverity(s) === "nit"))) return null;
+    const severities = open.flatMap((f) => Array.isArray(f.clusterSeverities) && f.clusterSeverities.length ? f.clusterSeverities : [f.severity]);
+    if (!blockers.length && (open.every(isDeltaBodyItem) || severities.every((s) => normalizeSeverity(s) === "nit"))) return null;
     return { headSha: head, openActCount: open.length, blockers, ...(operatorCleared ? { operatorCleared: true } : {}) };
   }
   let ledgerHead = head;
@@ -1590,8 +1590,8 @@ export async function resolveDraftOpenActList(context: Json, { repoRoot, cap, op
   // The emitter refuses an all-PR-body act list (delta_body_only_act_set): its only exit is the ADR 0271 body-only converged post at every round up to the cap (ADR 0332); past the ceiling (cap+2) the earlier routing holds.
   const pastCeiling = decideCapRound({ round, cap }).reason === "round_cap_reached";
   // A body-only list beside a pending decision is never `bodyOnly`.
-  if (open.every(isDeltaBodyItem) && listOpenActItems(log!.findings).some((f: Json) => f.pendingHumanDecision)) return pendingDecision(log, ledgerHead, round, open.length);
-  if (open.every(isDeltaBodyItem)) return !pastCeiling ? { headSha: ledgerHead, ...(ledgerHead !== head ? { carriedToHead: head } : {}), openActCount: open.length, blockers: [...pastCapBlockers(log!.findings, { round, cap }), ...open.filter(isBlockedActItem).map((f: Json) => ({ kind: "round_cap_reached", reason: f.resurfaces ? "resurfaced" : "new_act", item: `[${normalizeSeverity(f.severity)}] ${String(f.summary ?? "").trim()} (blocked_item)` }))], bodyOnly: true } : null;
+  if (open.every(isDeltaBodyItem) && listOpenActItems(log.findings).some((f) => f.pendingHumanDecision)) return pendingDecision(log, ledgerHead, round, open.length);
+  if (open.every(isDeltaBodyItem)) return !pastCeiling ? { headSha: ledgerHead, ...(ledgerHead !== head ? { carriedToHead: head } : {}), openActCount: open.length, blockers: [...pastCapBlockers(log.findings, { round, cap }), ...open.filter(isBlockedActItem).map((f) => ({ kind: "round_cap_reached", reason: f.resurfaces ? "resurfaced" : "new_act", item: `[${normalizeSeverity(f.severity)}] ${String(f.summary ?? "").trim()} (blocked_item)` }))], bodyOnly: true } : null;
   const pastCap = cap > 0 && round > cap;
   // A carried list (a base-only merge of the reviewed head) is body-only or nothing, except an operator-decided list past the cap (issue 3691).
   if (ledgerHead !== head && !(pastCap && operatorCleared)) return null;
@@ -1600,9 +1600,9 @@ export async function resolveDraftOpenActList(context: Json, { repoRoot, cap, op
   // Past the ceiling (cap+2) the act list belongs to the operator: this route offers the fixer only once an operator decision cleared the stop. Rounds cap+1 and cap+2 route like the rounds below the cap.
   if (pastCeiling) return null;
   // The emitter refuses a nit-only act list outside draft round 1 (low_floor), so that list keeps the earlier routing.
-  const severities = open.flatMap((f: Json) => (Array.isArray(f.clusterSeverities) && f.clusterSeverities.length > 0 ? f.clusterSeverities : [f.severity]));
-  if (round !== 1 && severities.every((s: Json) => normalizeSeverity(s) === "nit")) return null;
-  return { headSha: head, openActCount: open.length, blockers: isPastRoundCap(round, cap) ? pastCapBlockers(log!.findings, { round, cap }) : [] };
+  const severities = open.flatMap((f) => (Array.isArray(f.clusterSeverities) && f.clusterSeverities.length > 0 ? f.clusterSeverities : [f.severity]));
+  if (round !== 1 && severities.every((s) => normalizeSeverity(s) === "nit")) return null;
+  return { headSha: head, openActCount: open.length, blockers: isPastRoundCap(round, cap) ? pastCapBlockers(log.findings, { round, cap }) : [] };
 }
 
 /**
@@ -1610,7 +1610,7 @@ export async function resolveDraftOpenActList(context: Json, { repoRoot, cap, op
  * findings_present, holds only low and nit accepted findings whose fix was delivered (checkLowOnlyDraftExit). Returns `{ headSha: A, fixedHeadSha: F }` or null.
  * An unreadable ledger is null, so the draft round runs as before.
  */
-export async function resolveLowOnlyDraftExit(context: Json, { repoRoot, deferred = new Set(), runtime = {} }: Json) {
+export async function resolveLowOnlyDraftExit(context, { repoRoot, deferred = new Set(), runtime = {} }) {
   const head = String(context.currentHeadSha ?? "").trim().toLowerCase();
   const posted = context.gateEvidence?.draftGate;
   if (context.prData?.isDraft !== true || !/^[0-9a-f]{40,64}$/.test(head) || posted?.verdict !== "findings_present" || posted.converged) return null;
@@ -1622,7 +1622,7 @@ export async function resolveLowOnlyDraftExit(context: Json, { repoRoot, deferre
   // Accepted: not deferred or rejected by the operator and not declined by the coordinator.
   const closed = new Set([...deferred, ...declineClosedActFps({ ...context, currentHeadSha: reviewed }, [last], open)]);
   const actItems = closed.size === 0 ? open : open.filter((f) => !closed.has(fingerprintFinding(f)));
-  const exit = await checkLowOnlyDraftExit({ repo: context.repo, pr: context.pr, reviewedHeadSha: reviewed, fixedHeadSha: head, findings: last.findings, actItems, specDigest: (last as Json).specAuthority?.specDigest }, { repoRoot, runtime });
+  const exit = await checkLowOnlyDraftExit({ repo: context.repo, pr: context.pr, reviewedHeadSha: reviewed, fixedHeadSha: head, findings: last.findings, actItems, specDigest: last.specAuthority?.specDigest }, { repoRoot, runtime });
   return exit.ok ? { headSha: reviewed, fixedHeadSha: head, ...(deferred.size > 0 ? { operatorFocus: true } : {}) } : null;
 }
 
@@ -1631,7 +1631,7 @@ export async function resolveLowOnlyDraftExit(context: Json, { repoRoot, deferre
  * that read an older PR body than the live one. That round retires automatically and the body-only rerun follows, so the gate round is the next action
  * (GATE-EXEC-ROUND-RETIREMENT, GATE-EXEC-BODY-ONLY-RERUN). Any read failure is false: the earlier routing stays.
  */
-export async function resolveBodyOnlyRetire(context: Json, { repoRoot, config = null }: Json) {
+export async function resolveBodyOnlyRetire(context, { repoRoot, config = null }) {
   const head = String(context.currentHeadSha ?? "").trim().toLowerCase();
   if (!/^[0-9a-f]{40,64}$/.test(head) || typeof context.prData?.body !== "string") return false;
   const gate = context.prData.isDraft === true ? "draft_gate" : "pre_approval_gate";
@@ -1645,7 +1645,7 @@ export async function resolveBodyOnlyRetire(context: Json, { repoRoot, config = 
  * It also carries the growth numbers: `forecastWloc` of the linked issue now (null with no linked issue or forecast line) and `wholeLogicLoc` of the head.
  * It adds `operatorCleared: true` when an operator focus decision covers every act fingerprint of that round (see operatorClearsCapStop), which routes past the stop.
  */
-export async function resolveCapBrakes(context: Json, { repoRoot, config, operatorFocusFile, evaluateSize = evaluatePrSizeBudget, refreshBase }: Json): Promise<Json> {
+export async function resolveCapBrakes(context, { repoRoot, config, operatorFocusFile, evaluateSize = evaluatePrSizeBudget, refreshBase }) {
   const head = String(context.currentHeadSha ?? "").trim().toLowerCase();
   if (!/^[0-9a-f]{40,64}$/.test(head)) return null;
   const gate = context.prData?.isDraft === true ? "draft_gate" : "pre_approval_gate";
@@ -1669,7 +1669,7 @@ export async function resolveCapBrakes(context: Json, { repoRoot, config, operat
       const refreshed = await refreshBase(context.prData?.baseRefName, head);
       if (!refreshed.ok && ["base_fetch_failed", "base_not_origin_branch"].includes(refreshed.error)) throw new Error(`${refreshed.error}: ${refreshed.message ?? "origin/<base> was not refreshed"}${refreshed.recovery ? `; recovery: ${refreshed.recovery}` : ""}`);
       growth = { wholeLogicLoc: (await evaluateSize({ base: `origin/${context.prData?.baseRefName}`, head, repoRoot })).wholeLogicLoc };
-    } catch (error: Json) { growthReadError = error?.message ?? String(error); }
+    } catch (error) { growthReadError = error?.message ?? String(error); }
   }
   // countCapRounds counts the round being posted, so the posted round is one less at a head with its own ledger; a merges-only head is that same round (a base-merge-forced round never counts, as in the poster and the emitter).
   const round = await countCapRounds({ repo: context.repo, pr: context.pr, gate, headSha: head }, { repoRoot, prBase: context.prData?.baseRefName, includeLiveCurrentHead: true }) - (lastHead === head ? 1 : 0);
@@ -1693,7 +1693,7 @@ export async function resolveCapBrakes(context: Json, { repoRoot, config, operat
 }
 
 // The evaluator input fields that the detector and the checkpoint poster share; each adds its own after it.
-export function buildSharedEvaluatorInput({ context, maxCopilotRounds, draftGateConfig, preApprovalGateConfig }: Json) {
+export function buildSharedEvaluatorInput({ context, maxCopilotRounds, draftGateConfig, preApprovalGateConfig }) {
   return {
     repo: context.repo,
     pr: context.pr,
@@ -1760,7 +1760,7 @@ export function buildGateCoordinationEvaluatorInput({
   lowOnlyExit = null,
   operatorFocus = false,
   capBrakes = null,
-}: Json) {
+}) {
   return {
     ...buildSharedEvaluatorInput({ context, maxCopilotRounds, draftGateConfig, preApprovalGateConfig }),
     prTitle: context.prData?.title,
@@ -1788,7 +1788,7 @@ export function buildGateCoordinationEvaluatorInput({
     hasPriorPreApprovalCodeActThreads: context.hasPriorPreApprovalCodeActThreads === true,
     // GATE-EXEC-LIGHT-ESCALATION: the inline verdicts that the merge check refuses for the gate:full label, from the same facts it reads.
     gateFullInvalidated: context.gateEvidence.fanoutEnforcement?.hasFullLabel === true
-      ? context.gateEvidence.fanoutEnforcement.gates.filter((gate: Json) => gate.executionMode === "inline_single_agent").map((gate: Json) => gate.name)
+      ? context.gateEvidence.fanoutEnforcement.gates.filter((gate) => gate.executionMode === "inline_single_agent").map((gate) => gate.name)
       : [],
     postConvergenceSignificantChange,
     draftRoundRefused,
@@ -1805,7 +1805,7 @@ export function buildGateCoordinationEvaluatorInput({
   };
 }
 
-export async function detectPrGateCoordinationState(options: Json, baseRuntime: Json = {}) {
+export async function detectPrGateCoordinationState(options, baseRuntime = {}) {
   const runtime = options.readOnly ? { ...baseRuntime, readOnly: true } : baseRuntime;
   const repoRoot = runtime.repoRoot ?? resolveRepoRoot(process.cwd());
   // The config loads first: a config load error refuses before any gh read.
@@ -1882,7 +1882,7 @@ export async function detectPrGateCoordinationState(options: Json, baseRuntime: 
   const gate = isDraft ? "draft_gate" : "pre_approval_gate";
   const review = { repo: context.repo, pr: context.pr, gate, headSha: context.currentHeadSha, operatorFocusFile };
   const cap = (isDraft ? draftGateConfig : preApprovalGateConfig).maxReviewRounds ?? 0;
-  let capBrakesError: Json = null;
+  let capBrakesError = null;
   const round = typeof isDraft === "boolean" && cap > 0
     ? await countCapRounds(review, { repoRoot, prBase: prBaseRefName, includeLiveCurrentHead: true }).catch((error) => {
         if (error?.code === OUT_OF_BAND_WRITE) throw error;
@@ -1901,7 +1901,7 @@ export async function detectPrGateCoordinationState(options: Json, baseRuntime: 
     return [];
   }) : [];
   const checkFreshness = runtime.checkBaseFreshness ?? checkBaseFreshness;
-  const refreshBase = (base: string, head: string) => checkFreshness({ base, head, cwd: repoRoot, env: runtime.env ?? process.env, trusted: true }).catch(() => ({ ok: false, error: "base_fetch_failed", recovery: "retry the detector; fix the network or git remote access if the fetch keeps failing" }));
+  const refreshBase = (base, head) => checkFreshness({ base, head, cwd: repoRoot, env: runtime.env ?? process.env, trusted: true }).catch(() => ({ ok: false, error: "base_fetch_failed", recovery: "retry the detector; fix the network or git remote access if the fetch keeps failing" }));
   const capBrakes = await resolveCapBrakes(context, { repoRoot, config, operatorFocusFile, evaluateSize: runtime.evaluateSize, refreshBase }).catch((error) => { if (error?.code === OUT_OF_BAND_WRITE) throw error; capBrakesError = error; return null; });
   const draftOpenActList = typeof isDraft === "boolean"
     ? await resolveDraftOpenActList(context, { repoRoot, cap, operatorCleared: capBrakes?.operatorCleared === true, deferred, gate }).catch((error) => { if (error?.code === OUT_OF_BAND_WRITE) throw error; return null; })
@@ -2021,8 +2021,7 @@ export async function detectPrGateCoordinationState(options: Json, baseRuntime: 
   result.copilotBodyJudgeFinding = context.copilotBodyJudgeFinding ?? null;
   result.copilotBodyJudgeFile = context.copilotBodyJudgeFile ?? null;
   result.copilotBodyJudgeFileError = context.copilotBodyJudgeFileError ?? null;
-  // The load above guards the toolchain, so it is set.
-  result.toolchain = { root: toolchain!.root, headSha: toolchain!.headSha, selfHosting: toolchain!.selfHosting };
+  result.toolchain = { root: toolchain.root, headSha: toolchain.headSha, selfHosting: toolchain.selfHosting };
   // The evaluator names CLI calls in the package-root form; render them for the active harness.
   const renderEnv = runtime.env ?? process.env;
   for (const holder of [result, result.agentRemedy] as (Record<string, any> | undefined)[]) {
@@ -2033,8 +2032,8 @@ export async function detectPrGateCoordinationState(options: Json, baseRuntime: 
   }
   return result;
 }
-export async function main(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, ...runtime }: Json = {}) {
-  let options: Json;
+export async function main(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, ...runtime } = {}) {
+  let options;
   try {
     options = parseDetectPrGateCoordinationCliArgs(argv);
   } catch (error) {
