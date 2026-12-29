@@ -37,7 +37,8 @@ import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } f
 import { SLICE_LINKAGE_SENTENCE, sliceLinkageIssues } from "./_slice-linkage.mts";
 import { isThreadsCapture } from "./_fixer-admission.mts";
 import { OperatorFocusRefusal, deferredFingerprints, operatorFocusDigestEntry, readOperatorFocusFile, rejectedFingerprints, renderOperatorFocusSection } from "./_operator-focus.mts";
-import { isFindingsLogName, parseFindingMarker, resolveGateRound } from "../github/_gate-finding-surface.mts";
+import { isFindingsLogName, resolveGateRound } from "../github/_gate-finding-surface.mts";
+import { parseFindingMarker } from "../github/_finding-markers.mts";
 import { RULE_ID_CITATION_RE, ruleOwnerIndex } from "../lib/rule-text.mts";
 import { loadKnownRuleIds } from "../lib/known-rule-ids.mts";
 import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mts";

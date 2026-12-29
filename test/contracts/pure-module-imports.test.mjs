@@ -24,6 +24,12 @@ const PURE = {
     "@dev-loops/core/github/operator-owned-lines",
     "@dev-loops/core/loop/gate-fanin",
   ],
+  "scripts/github/_finding-rendering.mts": [
+    "@dev-loops/core/github/copilot-helpers",
+    "@dev-loops/core/github/operator-owned-lines",
+    "@dev-loops/core/loop/gate-fanin",
+    "./_gate-finding-text.mts",
+  ],
   "scripts/lib/head-sha.mts": [],
   "packages/core/src/loop/finding.mts": [],
 };

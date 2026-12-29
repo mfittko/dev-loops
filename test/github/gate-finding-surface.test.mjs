@@ -20,7 +20,6 @@ import {
   discardPendingReview,
   submitPendingReview,
   fetchDraftGateEvidence,
-  buildDeferredFindingsComment,
   commentDeferredFindings,
   resolveDeferralCommentTarget,
   filterTrustedRoundInputs,
@@ -32,7 +31,6 @@ import {
   isLocatableFinding,
   listPrReviews,
   normalizePrReviewsPayload,
-  parseFindingMarker,
   readGateFindingsLedger,
   renderVerdictDetailsBlock,
   isVisibleFinding,
@@ -850,9 +848,10 @@ import {
   countUnresolvedGateAuthoredThreadsBySeverity,
   countUnresolvedGateAuthoredThreadsFromRawNodes,
   findJudgeDispositionForFingerprint,
-  parseRenderedJudgeDisposition,
   renderFindingLine,
 } from "../../scripts/github/_gate-finding-surface.mts";
+import { buildDeferredFindingsComment, parseFindingMarker } from "../../scripts/github/_finding-markers.mts";
+import { parseRenderedJudgeDisposition } from "../../scripts/github/_finding-rendering.mts";
 
 const GATE_LOGIN = "gate-bot";
 

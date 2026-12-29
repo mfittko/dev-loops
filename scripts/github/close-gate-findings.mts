@@ -10,26 +10,22 @@ import { ghJson as runGhJson } from "@dev-loops/core/github/gh";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { normalizeFullHeadSha } from "../lib/head-sha.mts";
 import {
-  FINDING_MARKER_RE,
   countUnresolvedGateAuthoredThreads,
-  collectFingerprints,
   commentDeferredFindings,
   fetchThreadsWithFullBodies,
   findJudgeDispositionForFingerprint,
   fingerprintFinding,
   isBelowInlineFloor,
   isDeferredAtRound,
-  filterTrustedRoundInputs,
-  fixedActThreadMembers,
   isFileableDeferral,
   isStaleJudgeActFingerprint,
   listPrReviews,
-  parseFindingMarker,
-  parseRenderedJudgeDisposition,
   priorPreApprovalCodeAct,
   readGateFindingsLedger,
   resolveGateRound,
 } from "./_gate-finding-surface.mts";
+import { FINDING_MARKER_RE, collectFingerprints, filterTrustedRoundInputs, fixedActThreadMembers, parseFindingMarker } from "./_finding-markers.mts";
+import { extractFindingSummary, parseRenderedJudgeDisposition } from "./_finding-rendering.mts";
 import { assertReplyTargetFromSnapshot, replyAndMaybeResolve, validateReplyTarget } from "./_review-thread-mutations.mts";
 import { resolveThread } from "@dev-loops/core/github/pr-writes";
 import { resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mts";
@@ -223,22 +219,6 @@ function dispositionMessage({ fp, severity, angle, round, repo, pr, issueNumber,
   return `${GATE_DEFERRED_REPLY_PREFIX}round ${round}, fingerprint ${fp}, severity ${severity}, angle ${angle}): ${meritRationale} the judge deferred this finding as outside this PR's scope; ${issueNumber === pr ? `recorded in this thread's marker (issue=${pr}).` : `recorded in the deferral comment on https://github.com/${repo}/issues/${issueNumber}.`}`;
 }
 
-
-// A severity/round rule only selects an eligible disposition boundary, not a
-// per-finding reason to close, so every resolve-without-fix reply must record
-// the rendered finding summary rather than a bare severity label (GATE-EXEC-THREAD-DISPOSITION).
-function extractFindingSummary(body) {
-  // The fixed inline layout carries the summary on its `**Problem:**` line, the human layout on its bold lead line;
-  // a body posted before that layout keeps the single-line form.
-  const match = typeof body === "string"
-    ? (body.match(/^\*\*Problem:\*\*\s+(.+)$/mu) ?? body.match(/^\S+ \*\*(?:High \(blocking\)|Medium|Low|Nit|Question):\*\*[ \t]+(.+)$/mu) ?? body.match(/^\*\*[^*\n]+\*\*\s+\(`[^`\n]+`\):\s+(.+)$/mu) ?? body.match(/^(?:\*\*)?(?:blocking|suggestion|nit|question):(?:\*\*)?\s+(.+)$/mu))
-    : null;
-  const summary = match?.[1]?.replace(/\s+— judge:.*$/u, "").trim();
-  if (!summary) {
-    throw new Error("GATE-EXEC-THREAD-DISPOSITION violation: selected finding has no parseable finding summary; refuse severity-only closure");
-  }
-  return summary;
-}
 
 // A judge rationale as one reply sentence: prose-escaped, bare issue/PR ids neutralized, trailing periods and spaces stripped.
 const rationaleProse = (text) => escapeProse(neutralizeBareIssuePrIds(text)).replace(/[.\s]+$/u, "");

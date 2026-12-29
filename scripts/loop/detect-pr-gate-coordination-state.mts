@@ -46,7 +46,8 @@ import { buildContainmentMap, isCommitContainedByHead } from "../github/_commit-
 import { workOrderDigest } from "../github/_work-order-protocol.mts";
 import { checkLowOnlyDraftExit, loadDeliveredHandoff, verifyFixerDisposition } from "../github/verify-fixer-disposition.mts";
 import { fetchGithubReviewThreadsPayload } from "../github/capture-review-threads.mts";
-import { collectFingerprints, isDeferredGateThread, countUnresolvedGateAuthoredThreadsFromRawNodes, declineClosedFingerprints, fingerprintFinding, fixedActThreadMembers, isStaleJudgeActFingerprint, parseFindingMarker, priorPreApprovalCodeAct, resolvedGateThreadsOf } from "../github/_gate-finding-surface.mts";
+import { countUnresolvedGateAuthoredThreadsFromRawNodes, declineClosedFingerprints, fingerprintFinding, isStaleJudgeActFingerprint, priorPreApprovalCodeAct } from "../github/_gate-finding-surface.mts";
+import { collectFingerprints, fixedActThreadMembers, isDeferredGateThread, parseFindingMarker, resolvedGateThreadsOf } from "../github/_finding-markers.mts";
 import { resolveAuthenticatedLogin } from "../github/post-gate-findings.mts";
 import { detectPostConvergenceSignificantChange } from "./_post-convergence-change.mts";
 import { detectCheckpointEvidence } from "../github/detect-checkpoint-evidence.mts";

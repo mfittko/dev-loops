@@ -4,14 +4,16 @@ import { test } from "bun:test";
 
 import { isGateMachineArtifactBody } from "@dev-loops/core/github/copilot-helpers";
 import {
-  buildDeferredFindingsComment,
-  collectFingerprints,
   commentDeferredFindings,
   crossCheckRoundFromReviewBodies,
+} from "../../scripts/github/_gate-finding-surface.mts";
+import {
+  buildDeferredFindingsComment,
+  collectFingerprints,
   fixedActThreadMembers,
   isDeferralCommentFromPr,
   parseFindingMarker,
-} from "../../scripts/github/_gate-finding-surface.mts";
+} from "../../scripts/github/_finding-markers.mts";
 import { parseGateReviewHeadAndGate } from "../../scripts/github/_minimize-superseded-verdicts.mts";
 import { readReviewLedgerLine } from "../../scripts/github/audit-review-marker-presence.mts";
 import { trustCommentFixtures, useGhBridge } from "../_helpers.mjs";
