@@ -926,9 +926,10 @@ test("#2381: countUnresolvedGateAuthoredThreadsBySeverity splits question from e
   const question = thread({ body: `${buildFindingMarker({ fp: "e".repeat(16), severity: "question", angle: "scope", round: 1 })}\n**question** (\`scope\`): why?` });
   const high = thread({ body: `${buildFindingMarker({ fp: "f".repeat(16), severity: "must-fix", angle: "sec", round: 1 })}\n**must-fix** (\`sec\`): x` });
   const resolvedQuestion = thread({ body: `${buildFindingMarker({ fp: "1".repeat(16), severity: "question", angle: "scope", round: 1 })}\n**question** (\`scope\`): resolved already`, isResolved: true });
-  const threads = [question, high, resolvedQuestion];
+  const damaged = { ...thread({ body: "<!-- dev-loops:finding aaaaaaaaaaaaaaaa severity=low angle=dry -->" }), commentId: 501 };
+  const threads = [question, high, resolvedQuestion, damaged];
   const breakdown = countUnresolvedGateAuthoredThreadsBySeverity(threads, GATE_LOGIN);
-  assert.deepEqual(breakdown, { total: 2, question: 1, nit: 0, other: 1 });
+  assert.deepEqual(breakdown, { total: 3, question: 1, nit: 0, other: 1, unreadable: [501] });
   assert.equal(breakdown.total, countUnresolvedGateAuthoredThreads(threads, GATE_LOGIN));
 });
 
@@ -939,9 +940,11 @@ test("#2381: countUnresolvedGateAuthoredThreadsBySeverity splits question from e
 test("#2381: countUnresolvedGateAuthoredThreadsBySeverity splits nit into its own bucket, separate from question and other defect severities", () => {
   const nit = thread({ body: `${buildFindingMarker({ fp: "9".repeat(16), severity: "nit", angle: "style", round: 1 })}\n**nit** (\`style\`): x` });
   const low = thread({ body: `${buildFindingMarker({ fp: "8".repeat(16), severity: "nice-to-have", angle: "naming", round: 1 })}\n**nice-to-have** (\`naming\`): y` });
-  const threads = [nit, low];
+  // A readable marker beside a damaged one: the thread counts once, as unreadable.
+  const mixed = { ...thread({ body: `${buildFindingMarker({ fp: "7".repeat(16), severity: "nit", angle: "style", round: 1 })}\n<!-- dev-loops:finding aaaaaaaaaaaaaaaa severity=low angle=dry -->` }), commentId: 502 };
+  const threads = [nit, low, mixed];
   const breakdown = countUnresolvedGateAuthoredThreadsBySeverity(threads, GATE_LOGIN);
-  assert.deepEqual(breakdown, { total: 2, question: 0, nit: 1, other: 1 });
+  assert.deepEqual(breakdown, { total: 3, question: 0, nit: 1, other: 1, unreadable: [502] });
   assert.equal(breakdown.total, countUnresolvedGateAuthoredThreads(threads, GATE_LOGIN));
 });
 

@@ -21,7 +21,7 @@ import { parseReviewHeaderMarker } from "./_finding-markers.mts";
 // The round-bearing marker `renderGateReviewCommentBody` embeds, and the visible
 // header a bare (round-less) verdict post carries. Either identifies a gate
 // verdict review and its reviewed head.
-const HEADER_GATE_RE = /###\s*Gate review:\s*`(draft_gate|pre_approval_gate)`/;
+const HEADER_GATE_RE = /^###\s*Gate review:\s*`(draft_gate|pre_approval_gate)`/m;
 const HEADER_HEAD_RE = /\*\*Reviewed head SHA:\*\*\s*`([0-9a-f]{7,64})`/;
 
 // A cap so a pathological round history cannot fan out into an unbounded

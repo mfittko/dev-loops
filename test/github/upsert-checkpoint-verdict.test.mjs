@@ -653,7 +653,7 @@ test("summarizeCheckpointVerdictText does not treat markdown headings as shell c
 // Producer hardening: a free-text findings summary that itself quotes one of
 // this repo's own machine-artifact marker literals (column 0 of a line) must
 // not let the rendered verdict comment get mistaken for that artifact by the
-// shared summarizers (packages/core/src/github/copilot-helpers.mts) — which
+// shared summarizers (packages/core/src/github/gate-verdict-comment.mts) — which
 // would silently erase the gate's own evidence for the current head.
 test("a --findings-summary quoting the gate-findings-review marker literal is entity-encoded and the rendered comment still survives the shared-summarizer filter", () => {
   const options = parseUpsertCheckpointVerdictCliArgs([

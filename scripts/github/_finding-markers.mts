@@ -66,6 +66,10 @@ export function unreadableFindingMarkers(text: unknown) {
   return unreadable;
 }
 
+// A gate thread whose marker cannot be read is not external: the thread judge must not close it.
+// Only a body that starts with the marker is a gate comment; a partial marker quoted further down is external text.
+export const startsUnreadable = (body: string) => /^\s*<!--\s*dev-loops:finding\b/.test(body) && unreadableFindingMarkers(body).length > 0;
+
 export function collectFingerprints(text: unknown, set: { add(fp: string): unknown }) {
   if (typeof text !== "string") return;
   for (const match of text.matchAll(FINDING_MARKER_FP_ONLY_RE)) {

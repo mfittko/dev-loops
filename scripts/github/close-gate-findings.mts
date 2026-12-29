@@ -741,12 +741,12 @@ const VERIFICATION_RECOVERY = {
 };
 
 // The failure entry of an open gate thread that holds an unreadable finding marker, else null. `rerun` is the command of this pass.
-function unreadableFailure(thread: { isResolved?: boolean; author?: string | null; body?: unknown; commentId?: unknown; threadId?: string }, login: string, rerun: string) {
+function unreadableFailure(thread: { isResolved?: boolean; author?: string | null; body?: unknown; commentId?: unknown; threadId?: string }, login: string, rerun: string, beforeRerun = "") {
   const unreadable = thread.isResolved || thread.author !== login ? [] : unreadableFindingMarkers(thread.body);
   if (unreadable.length === 0) return null;
   return {
     commentId: thread.commentId, threadId: thread.threadId, severity: null, angle: unreadable[0].angle,
-    error: `review comment ${thread.commentId} holds a finding marker that cannot be read (fingerprint ${unreadable.map((m) => m.fp ?? "unknown").join(", ")}), so its finding does not count as closed. Recovery: correct that marker line in the comment on GitHub, then run \`close-gate-findings.mjs ${rerun}\` again.`,
+    error: `review comment ${thread.commentId} holds a finding marker that cannot be read (fingerprint ${unreadable.map((m) => m.fp ?? "unknown").join(", ")}), so its finding does not count as closed. Recovery: correct that marker line in the comment on GitHub, ${beforeRerun}then run \`close-gate-findings.mjs ${rerun}\` again.`,
   };
 }
 
@@ -1248,8 +1248,12 @@ export async function closeGateFindings(options, { env = process.env, ghCommand 
   const unreadableFailures: Array<Record<string, any>> = [];
   // The rerun must decide with the same inputs as this pass.
   const rerun = `--ledger ${options.ledgerPath}${options.operatorFocusFile !== undefined ? ` --operator-focus-file ${options.operatorFocusFile}` : ""}${options.tmpRoot ? ` --tmp-root ${options.tmpRoot}` : ""}${options.allowedRefs?.length ? ` --allowed-refs ${options.allowedRefs.join(",")}` : ""}`;
+  // The command reads the file, so dispositions that only options.findings holds must be written to it first.
+  const beforeRerun = options.findings !== undefined && ledger.findings.some((finding) => !finding.judgeDisposition)
+    ? "write the findings log again with `write-gate-findings-log.mjs --judge-verdict <path>` and pass its output path as `--ledger`, "
+    : "";
   const threads = allThreads.filter((thread) => {
-    const failure = unreadableFailure(thread, login, rerun);
+    const failure = unreadableFailure(thread, login, rerun, beforeRerun);
     if (!failure) return true;
     unreadableFailures.push(failure);
     return false;

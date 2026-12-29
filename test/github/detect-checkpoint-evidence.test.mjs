@@ -172,7 +172,7 @@ test("summarizeGateReviewComments keeps the newest valid comment for each gate",
 // #1808 AC3: a `review` verdict is a THIRD, non-evidence gate — it must never
 // satisfy draft_gate or pre_approval_gate evidence. `review` IS a recognized
 // gate header (RECOGNIZED_GATE_NAMES in packages/core/src/github/
-// copilot-helpers.mts) — recognized, not absent — and parseGateReviewCommentFields
+// gate-verdict-comment.mts) — recognized, not absent — and parseGateReviewCommentFields
 // explicitly short-circuits to null the instant its header identifies the
 // gate as `review`, before the lenient draft_gate/pre_approval_gate
 // token-scan fallback ever runs. Absence would have left the fallback free
@@ -4610,7 +4610,7 @@ test("detect-checkpoint-evidence: a genuine verdict comment whose findings summa
   // summary is not entity-encoded, and can legitimately quote the marker text
   // (e.g. describing this very mechanism) without the marker being the first
   // character of its own line. Round-2 negative case for the merge-point
-  // filter (packages/core/src/github/copilot-helpers.mts).
+  // filter (packages/core/src/github/gate-verdict-comment.mts).
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-detect-quoted-marker-"));
   try {
     await writeFile(path.join(tempDir, ".devloops"), "version: 1\ngates:\n  requireFanoutEvidence: false\n", "utf8");

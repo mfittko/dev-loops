@@ -647,7 +647,8 @@ export function countUnresolvedGateAuthoredThreads(threads, login) {
 /**
  * Same predicate as countUnresolvedGateAuthoredThreads, split by severity
  * bucket ("question", "nit", and every other (defect: high/medium/low)
- * gate-authored severity) so a refusal surface (ready-for-review.mjs) can
+ * gate-authored severity; the comment IDs of threads with an unreadable marker go
+ * in `unreadable`) so a refusal surface (ready-for-review.mjs) can
  * name a remedy specific to each reported blocking reason, instead of one
  * generic instruction that cannot clear every case: a judge-rejected
  * question is closed by a close-gate-findings rerun, not by fixer triage
@@ -668,20 +669,22 @@ export function countUnresolvedGateAuthoredThreadsBySeverity(threads, login) {
   let question = 0;
   let nit = 0;
   let other = 0;
+  const unreadable = [];
   for (const thread of threads) {
     if (thread.isResolved) continue;
     if (loginKnown && thread.author !== login) continue;
-    const marker = parseFindingMarker(thread.body);
-    if (!marker) {
-      // An unreadable marker never counts as closed: the thread stays unresolved, and the close pass names it.
-      if (unreadableFindingMarkers(thread.body).length > 0) other += 1;
+    // An unreadable marker never counts as closed, and no close pass selects its thread, so it gets its own list and remedy.
+    if (unreadableFindingMarkers(thread.body).length > 0) {
+      unreadable.push(thread.commentId);
       continue;
     }
+    const marker = parseFindingMarker(thread.body);
+    if (!marker) continue;
     if (marker.severity === "question") question += 1;
     else if (marker.severity === "nit") nit += 1;
     else other += 1;
   }
-  return { total: question + nit + other, question, nit, other };
+  return { total: question + nit + other + unreadable.length, question, nit, other, unreadable };
 }
 
 /**
@@ -796,7 +799,7 @@ export async function fetchDraftGateEvidence({ repo, pr, headSha }, gh) {
   // name a remedy specific to each reported blocking reason; it stays the
   // all-zero default on a fail-closed (-1) read, same as the count.
   let unresolvedGateThreadCount;
-  let unresolvedGateThreadBreakdown = { total: 0, question: 0, nit: 0, other: 0 };
+  let unresolvedGateThreadBreakdown = { total: 0, question: 0, nit: 0, other: 0, unreadable: [] };
   try {
     const state = await fetchUnresolvedGateThreadState({ repo, pr }, gh);
     unresolvedGateThreadCount = state.count;

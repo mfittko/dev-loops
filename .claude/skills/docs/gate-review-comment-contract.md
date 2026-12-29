@@ -182,7 +182,7 @@ claim keys, and each tool's upsert MUST NOT ever claim the other's comment.
 The verdict is claimed through its parsed verdict fields (gate name plus reviewed head); the
 findings comment through its own `dev-loops:gate-findings gate=` marker. The claim seam enforces
 this: the marker summarizer treats a body carrying a known machine-artifact marker token (owned by
-the artifact filter in `copilot-helpers.mts`, delimiter-anchored so no suffixed `<token>-<x>`
+the artifact filter in `gate-verdict-comment.mts`, delimiter-anchored so no suffixed `<token>-<x>`
 variant matches) as a non-candidate UNLESS it also carries the producer-owned verdict body
 heading. Within its OWN claim key each tool keys identity as it needs (the findings comment's
 marker is deliberately gate-only).

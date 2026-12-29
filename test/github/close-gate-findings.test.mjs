@@ -404,6 +404,16 @@ test("closeGateFindings leaves a thread with an unreadable finding marker open a
       assert.deepEqual(result.dispositionFailures.map((f) => f.commentId), [501]);
       assert.match(result.dispositionFailures[0].error, /review comment 501 .*fingerprint aaaaaaaaaaaaaaaa/);
       assert.ok(result.dispositionFailures[0].error.includes(`close-gate-findings.mjs --ledger ${ledgerPath} --operator-focus-file ${operatorFocusFile} --tmp-root ${tmpRoot} --allowed-refs 12,34\``));
+      assert.doesNotMatch(result.dispositionFailures[0].error, /write-gate-findings-log/);
+    },
+  ));
+  // Dispositions passed in memory over a file without them: the rerun reads the file, so the recovery writes it first.
+  const unjudged = { fingerprint: "bbbbbbbbbbbbbbbb", severity: "low", angle: "dry", summary: "x" };
+  await withLedgerFile(makeLedger({ findings: [unjudged] }), (ledgerPath) => withGhStub(
+    roundEntries({ issueComments: [{ id: 1, body: verdictBody("pre_approval_gate") }], threads: [threadNode({ id: "t1", commentId: 501, body })] }),
+    async (gh) => {
+      const result = await closeGateFindings({ ledgerPath, findings: [{ ...unjudged, judgeDisposition: "reject" }], tmpRoot: path.join(gh.repoRoot, "tmp") }, gh);
+      assert.match(result.dispositionFailures[0].error, /write-gate-findings-log\.mjs --judge-verdict <path>` and pass its output path as `--ledger`, then run `close-gate-findings\.mjs/);
     },
   ));
 });

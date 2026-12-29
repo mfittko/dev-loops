@@ -122,6 +122,8 @@ test.each([
     { round: [0, 0], minimize: null, artifact: false, audit: undefined }],
   ["mid-line marker under the visible verdict header", `### Gate review: \`draft_gate\`\n**Reviewed head SHA:** \`abcdef1\`\nquote ${header("pre_approval_gate 1234567 round=2")}`,
     { round: [0, 0], minimize: "draft_gate abcdef1", artifact: false, audit: undefined }],
+  ["quoted visible verdict", "> ### Gate review: `draft_gate`\n> **Reviewed head SHA:** `abcdef1`",
+    { round: [0, 0], minimize: null, artifact: false, audit: undefined }],
   ["contradicting", `${header("draft_gate abcdef1 round=2")}\n${header("pre_approval_gate 1234567 round=5")}`,
     { round: [2, 0], minimize: "draft_gate abcdef1", artifact: true, audit: undefined }],
 ])("review header marker, %s", (_row, body, expected) => {

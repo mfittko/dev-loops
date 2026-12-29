@@ -846,7 +846,7 @@ function renderExecutionModeLine(executionMode: unknown, inlineReason: unknown):
 // — a caller that never ran the size-budget check keeps the exact body shape
 // it has always had). Each field is its own line, matching the existing
 // one-field-per-line convention, so parseGateReviewCommentFields's per-line
-// label matching (copilot-helpers.mts) round-trips them. The parser still reads
+// label matching (gate-verdict-comment.mts) round-trips them. The parser still reads
 // a `**Size-budget waiver:**` line on an old verdict; this renderer never writes one.
 //
 // All-or-nothing: `sizeOutcome` alone is not enough. A caller that leaves

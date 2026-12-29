@@ -676,7 +676,8 @@ test("#2381: the refusal text for a question thread names the answer-reply/rejec
 });
 
 test("describeUnresolvedGateThreadReasons: names all three remedies when all buckets are non-zero, and falls back on an all-zero breakdown", () => {
-  const all = describeUnresolvedGateThreadReasons({ question: 1, nit: 4, other: 2 }, 7);
+  const all = describeUnresolvedGateThreadReasons({ question: 1, nit: 4, other: 2, unreadable: [501, 502] }, 9);
+  assert.match(all, /2 thread\(s\) with a finding marker that cannot be read \(review comment 501, 502\): correct that marker line in the comment on GitHub, then the close that the same-head clean gate verdict post/);
   assert.match(all, /1 question thread\(s\)/);
   assert.match(all, /4 open nit thread\(s\): the close that the same-head clean gate verdict post runs through the dev-loop gate route closes it once the judge has rejected or deferred it/);
   assert.doesNotMatch(all, /close-gate-findings/i);
