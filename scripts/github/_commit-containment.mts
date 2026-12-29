@@ -1,4 +1,5 @@
-import { runChild as defaultRunChild } from "../_cli-primitives.mts";
+import "@dev-loops/core/config/gh-settings";
+import { compareCommits } from "@dev-loops/core/github/ci-reads";
 
 // GATE-EXEC-FIXER-DISPOSITION-BOUNDARY containment primitive: is a fixing
 // commit provably part of the observed PR head's history? A SHA alone is
@@ -6,9 +7,8 @@ import { runChild as defaultRunChild } from "../_cli-primitives.mts";
 // containment verification as evidence") — only this injected fact may
 // authorize the reply/resolve steps in fixer-disposition.mts's evaluator.
 //
-// One `gh api repos/{repo}/compare/{commitSha}...{headSha}` call, reusing the
-// same compare-status pattern as _copilot-convergence-carry.mjs's
-// fetchDeltaChangedFiles. GitHub's compare status describes HEAD relative to
+// One compare read `{commitSha}...{headSha}`, reusing the same compare-status
+// pattern as _copilot-convergence-carry.mjs. GitHub's compare status describes HEAD relative to
 // BASE (base=commitSha, head=headSha here):
 //   - "identical": commitSha === headSha (trivially contained)
 //   - "ahead": headSha has additional commits beyond commitSha, i.e. commitSha
@@ -16,35 +16,21 @@ import { runChild as defaultRunChild } from "../_cli-primitives.mts";
 //   - "behind": headSha is an ancestor of commitSha instead (the alleged
 //     fixing commit is not yet reachable from the observed head) — NOT contained
 //   - "diverged": neither is an ancestor of the other — NOT contained
-// Fails closed (not-contained, retryable) on any API error, non-zero exit, or
-// unparseable/unexpected payload — an uncertain answer must never read as
-// contained.
+// Fails closed (not-contained, retryable) on any API error or unexpected
+// payload — an uncertain answer must never read as contained.
 export async function isCommitContainedByHead(
-  { repo, commitSha, headSha, requireAhead = false },
-  { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {},
+  { repo, commitSha, headSha, requireAhead = false }: { repo: string; commitSha: string; headSha: string; requireAhead?: boolean },
+  { env = process.env, runChild }: { env?: NodeJS.ProcessEnv; runChild?: any } = {},
 ) {
-  let result;
+  let payload: any;
   try {
-    result = await runChild(ghCommand, ["api", `repos/${repo}/compare/${commitSha}...${headSha}`], env);
+    payload = await compareCommits({ repo, base: commitSha, head: headSha }, { env, runChild });
   } catch (error) {
     return {
       contained: false,
-      reason: `gh compare failed: ${error instanceof Error ? error.message : String(error)}`,
+      reason: `compare read failed: ${error instanceof Error ? error.message : String(error)}`,
       retryable: true,
     };
-  }
-  if (result.code !== 0) {
-    return {
-      contained: false,
-      reason: `gh compare exited ${result.code}: ${(result.stderr || "").trim() || "<no stderr>"}`,
-      retryable: true,
-    };
-  }
-  let payload;
-  try {
-    payload = JSON.parse(result.stdout);
-  } catch {
-    return { contained: false, reason: "gh compare returned unparseable JSON", retryable: true };
   }
   const status = payload?.status;
   if (status === "ahead" || status === "identical" && !requireAhead) {
@@ -64,8 +50,8 @@ export async function isCommitContainedByHead(
  * Build a { commitSha: contained } map for a list of unique commit SHAs
  * against one observed PR head. One compare call per unique SHA.
  */
-export async function buildContainmentMap(commitShas, { repo, headSha }, runtime = {}) {
-  const containment = {};
+export async function buildContainmentMap(commitShas: Iterable<string>, { repo, headSha }: { repo: string; headSha: string }, runtime: { env?: NodeJS.ProcessEnv } = {}) {
+  const containment: Record<string, boolean> = {};
   for (const commitSha of new Set(commitShas)) {
     const result = await isCommitContainedByHead({ repo, commitSha, headSha }, runtime);
     containment[commitSha] = result.contained;

@@ -472,6 +472,14 @@ test("a redirect on the same origin is followed, and a write is not turned into 
   assert.deepEqual(requests.map(({ method, url }) => `${method} ${url}`), ["GET /old", "GET /new", "POST /old"]);
 });
 
+test("a 302 text/html answer to another origin with a manual redirect comes back, and the other server gets no request", async () => {
+  const other = await serve(() => ({ body: {} }));
+  const location = `${other.baseUrl}/signed`;
+  const { requests, baseUrl } = await serve(() => ({ status: 302, raw: "", headers: { location, "content-type": "text/html;charset=utf-8" } }));
+  const answer = await (await client({ baseUrl })).request("GET /zip", { request: { redirect: "manual" } });
+  assert.deepEqual([answer.status, answer.headers.location, requests.length, other.requests.length], [302, location, 1, 0]);
+});
+
 test("a read that timed out or failed slowly is not repeated", async () => {
   const now = Date.now;
   let sent = 0;

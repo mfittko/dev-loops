@@ -25,7 +25,8 @@ import { formatCliError, isDirectCliRun, summarizeGateReviewCommentMarkers, summ
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { carryFromPostedVerdict } from "./_carried-verdict.mts";
 import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
-import { fetchPrHeadRefOid, normalizeFullHeadSha } from "../lib/head-sha.mts";
+import { readPrHeadSha } from "@dev-loops/core/github/ci-reads";
+import { normalizeFullHeadSha } from "../lib/head-sha.mts";
 import { fetchGateEvidenceComments } from "./_gate-finding-surface.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
@@ -126,7 +127,7 @@ function normalizeVerdict(summary) {
 
 export async function auditGateEvidence(options, { env = process.env, ghCommand = "gh", runChild = defaultRunChild, repoRoot = resolveRepoRoot(process.cwd()) } = {}) {
   const { repo, pr } = options;
-  const currentHeadSha = options.headSha ?? (await fetchPrHeadRefOid({ repo, pr }, { env, ghCommand, runChild }));
+  const currentHeadSha = options.headSha ?? (await readPrHeadSha({ repo, pr }, { env }));
   // Report which surfaces were actually read so `surfaces` never claims a
   // review read that silently failed (fail-open degradation would otherwise
   // reproduce the false-missing this audit exists to prevent).

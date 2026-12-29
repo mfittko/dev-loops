@@ -6,7 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 import { classifyFile } from "@dev-loops/core/analysis/diff-analyzer";
-import { loadDevLoopConfigStrict, resolveFanoutGroups, resolveGateAngleContract } from "@dev-loops/core/config";
+import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
+import { resolveFanoutGroups, resolveGateAngleContract } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { orderAnglesByCatalog } from "@dev-loops/core/loop/gate-fanin";
 
 import {

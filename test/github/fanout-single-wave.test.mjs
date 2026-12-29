@@ -20,11 +20,13 @@ import { buildGateContextPath, mapGateToConfigKey } from "../../scripts/github/_
 import { parseWriteGateContextCliArgs, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mts";
 import {
   loadDevLoopConfig,
+  RESERVED_PACKED_FANOUT_GROUP_NAME_RE,
+} from "@dev-loops/core/config";
+import {
   resolveFanoutEffectiveConcurrency,
   resolveFanoutGroups,
   resolveGateAngleContract,
-  RESERVED_PACKED_FANOUT_GROUP_NAME_RE,
-} from "@dev-loops/core/config";
+} from "@dev-loops/core/loop/gate-dispatch-policy";
 import { angleReviewSurface } from "@dev-loops/core/loop/gate-carry-forward";
 import { fanoutReviewerPairingError, scheduleFanoutWaves } from "@dev-loops/core/loop/gate-fanin";
 import { REVIEWER_UNIT_MAX_ANGLES } from "@dev-loops/core/loop/reviewer-unit-bound";

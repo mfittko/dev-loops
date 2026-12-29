@@ -1,6 +1,6 @@
 // The writes of the package. A write takes text and applies no caller policy.
 export {
-  convertPullRequestToDraft, createIssue, createIssueComment, editIssue, editPullRequest, markPullRequestReady,
-  replyToReviewComment, rerunWorkflowRun, resolveReviewThread, setIssueState, setPullRequestState, unwrapWrite,
-  updateIssueComment,
+  convertPullRequestToDraft, createIssue, createIssueComment, createPendingReview, editIssue, editPullRequest,
+  markPullRequestReady, replyToReviewComment, rerunWorkflowRun, resolveReviewThread, setIssueState, setPullRequestState,
+  unwrapWrite, updateIssueComment,
 } from "@dev-loops/gh-wire";

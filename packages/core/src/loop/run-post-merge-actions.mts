@@ -43,7 +43,7 @@ function matchesOnlyIfChanged(patterns: string[], changedPaths: string[]) {
 /**
  * Decide whether `action` runs. Returns a skip-reason string, or `null` to run
  * it. `changedPaths === null` means the changed-file list could not be
- * resolved (no PR number, `gh pr diff` failure): AC5 requires an
+ * resolved (no PR number, failed read of the files): AC5 requires an
  * `onlyIfChanged` action to still run in that case (never silently skipped),
  * so the bypass is a run, not a skip.
  */
@@ -107,7 +107,7 @@ async function pollVerify(exec: Exec, verifyCommand: string, cwd: string, verify
  * @param {string[]|null} input.changedPaths - Changed file paths of the merged
  *   PR, or `null` when unresolved (AC5 bypass).
  * @param {string} [input.changedPathsUnavailableReason] - Why `changedPaths` is
- *   `null` (e.g. "no PR number", "gh pr diff failed: ..."), surfaced in the
+ *   `null` (e.g. "no PR number", a failed read of the files), surfaced in the
  *   bypass warning so the AC5 "states why scoping was bypassed" reads clearly.
  * @param {string} input.cwd - Absolute path to the main checkout.
  * @param {object} seams

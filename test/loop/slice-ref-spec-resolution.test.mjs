@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
+import { useGhBridge } from "../_helpers.mjs";
 import { extractSliceRef } from "@dev-loops/core/github/closing-ref-guard";
 import { loadRefinementArtifact, resolveLinkedIssuesFromPr } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
 
@@ -7,9 +8,10 @@ const ISSUE_BODY = "## Acceptance criteria\n\n- [ ] First AC\n\n## AC / DoD matr
 
 const runChild = async () => ({ code: 0, stdout: `${JSON.stringify({ body: ISSUE_BODY })}\n`, stderr: "" });
 
+// The bridge is installed for each call: the preload removes it after each test.
 const load = (body) => loadRefinementArtifact(
   { repo: "owner/repo", prData: { number: 5, closingIssuesReferences: [], body }, prDraft: true, prClosed: false, prMerged: false },
-  { runChild },
+  { runChild: useGhBridge(runChild) },
 );
 
 test("Refs plus slice line resolves the linked issue as spec authority", async () => {

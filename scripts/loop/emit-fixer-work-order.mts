@@ -6,14 +6,15 @@
  * reader and receipt stay in _work-order-protocol.mjs.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { ghSync } from "@dev-loops/core/github/gh-call-log";
+import { readPrBranchFacts } from "@dev-loops/core/github/ci-reads";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
 import { readFile, rename } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
-import { GATE_FULL_LABEL, loadDevLoopConfig, resolveGateConfig, resolveRoleModel } from "@dev-loops/core/config";
+import { loadDevLoopConfig, resolveGateConfig, resolveRoleModel } from "@dev-loops/core/config";
+import { GATE_FULL_LABEL } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement";
 import { REVIEW_NODE_ID_PATTERN, isDeltaBodyItem } from "@dev-loops/core/loop/fixer-disposition";
 import { formatCliError, isDirectCliRun, readJsonIfExists as readJson } from "../_core-helpers.mts";
@@ -34,8 +35,7 @@ import { fixerEmitCarryAccepts } from "../github/_carried-verdict.mts";
 import { assertTmpRootOutsideLinkedWorktree, gitEnvNoDirOverrides, listWorktreeEntries, resolveGateArtifactTmpRoot, resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { authenticateOriginalPlan, beginFixerEmission } from "../github/_fixer-emission-evidence.mts";
 import { flattenPaginatedSlurp } from "../github/post-gate-findings.mts";
-import { ghJson as runGhJson } from "@dev-loops/core/github/gh";
-import { listRestPrReviews, normalizePrReviewsPayload, prReviewsApiArgs, resolveTrustedEvidencePredicate } from "../github/_gate-finding-surface.mts";
+import { listRestPrReviews, normalizePrReviewsPayload, resolveTrustedEvidencePredicate } from "../github/_gate-finding-surface.mts";
 import { summarizeGateReviewCommentMarkers } from "@dev-loops/core/github/copilot-helpers";
 import { isSanctionedCopilotReviewerLogin, isTrustedAssociation, isTrustedRestComment } from "@dev-loops/core/github/comment-trust";
 import { shellQuote } from "../_cli-primitives.mts";
@@ -59,7 +59,7 @@ its handoff is { headSha } (with the declined array when an act-list order decli
 When every failed check is a smoke job (viewer-smoke, deck-smoke, article-smoke; the verify aggregator is ignored, a lone failed verify also takes the live read, because wait-pr-checks omits a cancelled job-timeout smoke job from failedChecks), the emitter reads the head CI run from GitHub (the not-green newest run across workflows; an ambiguous lookup emits the fixer order): it refuses and names scripts/github/rerun-failed-ci.mjs when every failed job timed out; it refuses and names scripts/github/rerun-failed-ci.mjs (which waits boundedly for the run) when the head CI run is not completed; at the third attempt or on a failed GitHub read it emits the fixer order.
 --completion-only (--phase full, one --act-list-file, --threads-file or --ci-file source; no --operator-focus-file, the plan pins it; with --ci-file no --act-list-file or --gate, the plan pins the rider) re-enters the incomplete full plan on disk for delivery only: a --ci-file is the plan's original, unchanged CI file, whose headSha stays at the plan head (not --head-sha once the fix is pushed). It applies when the plan was pulled and its report is missing or predates the pull, and the local committed HEAD is the plan head or a descendant of it on a clean tree, and it emits an operation: complete order with empty allowedPaths that pushes that HEAD if the PR head is behind it, waits for CI and writes the handoff. Drift of the plan, its receipt, the source bytes, the branch or the tree refuses and writes nothing. A re-emission at the same head supersedes the earlier plan. --completion-only over an unpulled completion order refuses and names pulling its workOrderRef.
 The fixer commits, pushes, waits for CI and writes { headSha } (a gate fix order adds the declined array when it declines an item; a step 3 ci_pending of an act-list, threads or ci-failure order writes it with "ciState": "pending"), and the next gate round judges the fix at the pushed head, except on the low-only draft exit of GATE-EXEC-NO-DEAD-END. The mutation authority is
-the PR's own head branch (gh pr view headRefName) and the whole repository (allowedPaths is always ["."]). A PR head other than --head-sha refuses.
+the PR's own head branch (the headRefName of the pull request read) and the whole repository (allowedPaths is always ["."]). A PR head other than --head-sha refuses.
 An --act-list-file source without --ci-file also refuses with verdict_not_posted until the --gate verdict review for --head-sha is posted on the PR (GATE-EXEC-POST-BEFORE-FIX; post it with dev-loops gate upsert-verdict --findings-ledger).
 An --act-list-file of only PR-body items refuses with delta_body_only_act_set (no fixer commit applies; edit the PR body and post the body-only converged verdict). The coordinator owns the PR-body items of a mixed act list.
 A fingerprint shared by an open PR-body item and an open fixer item refuses with mixed_act_fingerprint_ownership, including when --act-list-file accompanies --ci-file.
@@ -114,15 +114,15 @@ async function readSource(kind, filePath, capture, recovery) {
   return { read: { kind, path: filePath, sha256: sha256(bytes), bytes: bytes.length, required: true, before: "edit" }, parsed };
 }
 
-async function defaultFetchPr({ repo, pr }) {
-  const out = ghSync(["pr", "view", String(pr), "--repo", repo, "--json", "headRefName,headRefOid,baseRefName,labels"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-  return JSON.parse(out);
-}
+// GitHub answers are parsed JSON; each field is checked where it is read.
+type Json = any;
+
+const defaultFetchPr = ({ repo, pr }: Json): Promise<Json> => readPrBranchFacts({ repo, pr });
 
 // The posted verdict markers at `headSha`, keyed by gate: submitted reviews only (GATE-EXEC-POST-BEFORE-FIX); the head filter is summarizeGateReviewCommentMarkers's own.
-export async function defaultFetchVerdictMarkers({ repo, pr, headSha, runtime, readReviews }) {
+export async function defaultFetchVerdictMarkers({ repo, pr, headSha, runtime, readReviews }: Json) {
   // `readReviews` is the emitter's once-per-run reviews read (issue 3460 AC3); flattening an already flat list is a no-op.
-  const raw = flattenPaginatedSlurp(readReviews ? await readReviews() : await runGhJson(prReviewsApiArgs(repo, pr), runtime));
+  const raw = flattenPaginatedSlurp(readReviews ? await readReviews() : await listRestPrReviews({ repo, pr }, runtime));
   // A forged marker from an untrusted account must not block the fixer (GATE-REVIEW-COMMENT-TRUST); the trust inputs live on the raw review, not the normalized one.
   const isTrusted = await resolveTrustedEvidencePredicate(raw, runtime);
   return summarizeGateReviewCommentMarkers(normalizePrReviewsPayload(raw.filter(isTrusted)), { headSha });
