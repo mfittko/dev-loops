@@ -98,7 +98,8 @@ export function dedupeRepoSlugOptions(options: Iterable<unknown>): string[] {
 // remotes. The URI form (scheme://[user@]host[:port]/path) is checked before
 // the scp form (host:path), because the scp regex also matches URIs like
 // https://... — checking scp first would misparse the host out of the scheme.
-export function parseGitHubRemoteSlug(url: string): string | null {
+// A caller that also takes another host, such as an SSH alias, names it with `isGitHubHost`.
+export function parseGitHubRemoteSlug(url: string, isGitHubHost: (host: string) => boolean = (name) => name === "github.com"): string | null {
   let host, path;
   const uri = url.match(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/(?:[^@/]+@)?([^/:]+)(?::\d+)?\/(.+)$/);
   const scp = url.match(/^(?:[^@/]+@)?([^/:]+):(.+)$/);
@@ -111,7 +112,7 @@ export function parseGitHubRemoteSlug(url: string): string | null {
   } else {
     return null;
   }
-  if (host.toLowerCase() !== "github.com") return null;
+  if (!isGitHubHost(host.toLowerCase())) return null;
   const seg = path.match(/([^/]+)\/([^/]+?)(?:\.git)?\/?$/);
   if (!seg) return null;
   if (!isSafeRepoSegment(seg[1]) || !isSafeRepoSegment(seg[2])) return null;
@@ -124,7 +125,7 @@ export function parseGitHubRemoteSlug(url: string): string | null {
  * (no origin remote, not a git repo, non-github.com host, or unparseable URL).
  * Does NOT throw — callers should add their own context-specific error messages.
  */
-export function detectRepoSlug(cwd?: string): string | null {
+export function detectRepoSlug(cwd?: string, isGitHubHost?: (host: string) => boolean): string | null {
   try {
     const url = execFileSync("git", ["remote", "get-url", "origin"], {
       cwd,
@@ -132,7 +133,7 @@ export function detectRepoSlug(cwd?: string): string | null {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
     }).trim();
-    return parseGitHubRemoteSlug(url);
+    return parseGitHubRemoteSlug(url, isGitHubHost);
   } catch {
     return null;
   }
