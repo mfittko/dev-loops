@@ -3,7 +3,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { closeSync, createReadStream, realpathSync } from "node:fs";
+import { closeSync, createReadStream, existsSync, realpathSync } from "node:fs";
 import type { ReadStream } from "node:fs";
 import { mkdir, mkdtemp, open, readFile, rm, stat } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
@@ -187,7 +187,14 @@ export async function resolveBunTestFiles(args: string[], { repoRoot = DEFAULT_R
     }
     return matches.length ? [...args.slice(0, index), ...args.slice(index + 2), ...matches] : [];
   }
-  if (!args.includes("--all")) return args;
+  if (!args.includes("--all")) {
+    // Without a named test, Bun runs every test it finds.
+    // shortcut: an option value that is also an existing path, such as `-t test`, counts as a named test.
+    if (!args.some((arg) => arg !== "" && !arg.startsWith("-") && (arg.includes(".test.") || existsSync(path.resolve(repoRoot, arg))))) {
+      throw new Error("No test is named, so no test runs. Name a test file or a directory, or use `--referencing <path>` or `--all`.");
+    }
+    return args;
+  }
   if (args.filter((arg) => arg === "--all").length > 1) throw new Error("--all may be supplied only once");
   return [...args.filter((arg) => arg !== "--all"), ...await discover()];
 }
