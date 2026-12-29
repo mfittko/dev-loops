@@ -4,11 +4,14 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 import { initSizeBudgetFixtureRepo, runGitFixture } from "../_helpers.mjs";
-import { evaluateEarlySurface } from "../../scripts/loop/early-surface-checks.mts";
+import { evaluateEarlySurface as evaluateWith } from "../../scripts/loop/early-surface-checks.mts";
+import { evaluateAdrTripwire as evaluateAdrTripwireFn } from "../../scripts/loop/check-adr-tripwire.mts";
+import { evaluatePrSizeBudget as evaluatePrSizeBudgetFn } from "../../scripts/loop/check-size-budget.mts";
 import { buildGateCoordinationEvaluatorInput } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
 import { evaluatePrGateCoordination } from "@dev-loops/core/loop/pr-gate-coordination";
 
 const git = (cwd, ...args) => runGitFixture(cwd, args);
+const evaluateEarlySurface = (input) => evaluateWith({ ...input, evaluateAdrTripwireFn, evaluatePrSizeBudgetFn });
 
 test("a decision-shaped change pushed after PR creation is reported as a tripwire block before any ready flip", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-early-surface-"));
@@ -52,6 +55,12 @@ test("a decision-shaped change pushed after PR creation is reported as a tripwir
     assert.equal(result.nextAction, "resolve_adr_tripwire");
   } finally {
     await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("a missing evaluator is a TypeError, not an unknown outcome", async () => {
+  for (const input of [{ evaluateAdrTripwireFn }, { evaluatePrSizeBudgetFn }]) {
+    await assert.rejects(evaluateWith({ baseRefName: "main", head: "HEAD", ...input }), TypeError);
   }
 });
 

@@ -126,7 +126,7 @@ const ORPHAN_ALLOWLIST = new Map([
 const PREDICATE_ORPHANS = new Map([
   [
     "scripts/loop/check-retro-tooling.mjs",
-    { export: "analyzeTranscript", disposition: "standalone — transcript analyzer called by run() in scripts/loop/check-retro-tooling.mjs" },
+    { export: "analyzeTranscript", disposition: "standalone — transcript analyzer called by operate() in scripts/loop/check-retro-tooling.mjs" },
   ],
 ]);
 
