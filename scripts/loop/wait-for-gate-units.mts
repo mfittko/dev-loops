@@ -10,8 +10,8 @@
  *
  * The count unit is the dispatch unit (one entry of the emit plan's `units`).
  * A review unit is done when its pull receipt verifies and every covered angle
- * has a post-pull result that this execution stamped (unitDelivery, which consolidate-fanin.mjs also calls). The
- * judge unit is done when every one of its outputRefs verifies with role `judge`.
+ * has a post-pull result that this execution stamped; a `blocked` result counts without a stamp
+ * (unitDelivery, which consolidate-fanin.mjs also calls). The judge unit is done when every one of its outputRefs verifies with role `judge`.
  */
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";

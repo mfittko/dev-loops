@@ -571,7 +571,7 @@ async function verifyUnitDeliveryReceipts(plan, resultAngles, receiptTmpRoot, { 
       throw new Error(`GATE-EXEC-FANOUT-DISPATCH-EMIT: emit-plan unit ${JSON.stringify(unit?.scope)} carries no compact work-order reference; re-emit the round with emit-fanout-dispatch.mjs (fail-closed)`);
     }
     const angles = unit.angles ?? [];
-    const { receipt, states } = await unitDelivery({ receiptTmpRoot, role: "review", ...unit, results: angles.map((angle) => ({ path: resultAngles.get(angle)?.[0], artifact: artifactByAngle.get(angle) })) });
+    const { receipt, states } = await unitDelivery({ ...unit, receiptTmpRoot, role: "review", results: angles.map((angle) => ({ path: resultAngles.get(angle)?.[0], artifact: artifactByAngle.get(angle) })) });
     if (!receipt.ok) {
       throw new Error(`GATE-EXEC-FANOUT-DISPATCH-EMIT: incomplete delivery evidence for unit ${unit.scope}: ${receipt.reason} (expected a pull receipt for execution ${unit.executionIdentity}, digest ${unit.workOrderDigest}) under ${receiptTmpRoot}; re-dispatch the unit with its compact reference (fail-closed)`);
     }

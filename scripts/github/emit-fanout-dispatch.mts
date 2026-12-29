@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mts";
 import { gateScopePrefix, LIFECYCLE_GATES, normalizeGate } from "./_gate-names.mts";
 import { HEAD_SHA_RE, VALID_SCOPE_RE, dispatchPromptLayoutRecordPath } from "./record-dispatch-prompt-layout.mts";
-import { REVIEWER_WORK_ORDER_MAX_BYTES, WorkOrderRefusal,materializationHash, publishExecution, renderTemplatePullRead, unitDelivery, workOrderDigest } from "./_work-order-protocol.mts";
+import { REVIEWER_WORK_ORDER_MAX_BYTES, WorkOrderRefusal, materializationHash, publishExecution, renderTemplatePullRead, unitDelivery, workOrderDigest } from "./_work-order-protocol.mts";
 import { assertContextReads, assertPinnedKeys, pinRoleTemplate } from "./_role-template.mts";
 import { buildCarryForwardPlanPath, buildGateContextPath, buildGateEmitPlanPath, buildGateReviewsDir, mapGateToConfigKey } from "./_gate-artifact-paths.mts";
 import { readCompletedAnglesForHead, readsPrBody, renderRequiredReadLine } from "./_gate-context-reader.mts";
@@ -541,7 +541,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   // The success-only WRITE at the end of main is unchanged — this removes,
   // it does not pre-persist anything.
   // A --pending emission replaces the keyed plan with the pending units only. The prior plan is read first so
-  // units that completed in an earlier wave of this round can stay in the persisted plan (see mergedUnits below).
+  // units that completed in an earlier wave of this round can stay in the persisted plan (see mergePriorUnits).
   // The rm below destroys the plan, so the latest persisted plan bytes live in a sidecar the rm leaves alone, refreshed after
   // every successful emission: a refused run followed by a --pending run finds the latest prior units. fan-in never reads the sidecar.
   const priorPlanSidecar = `${buildGateEmitPlanPath({ repo, pr, gate, headSha, tmpRoot })}.prior`;
@@ -769,7 +769,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
       const query = { receiptTmpRoot, role: "review", workOrderRef: entry.workOrderRef!, workOrderDigest: entry.workOrderDigest!, executionIdentity: entry.executionIdentity! };
       const refs = entry.workOrder?.outputRefs ?? entry.outputRefs;
       const entryAngles: string[] = normalizeUnitAngles(entry);
-      // An empty string is malformed too: a receipt path cannot be built from it.
+      // An empty string is malformed too. An empty executionIdentity cannot even build a receipt path.
       if (![query.workOrderRef, query.workOrderDigest, query.executionIdentity].every((value) => typeof value === "string" && value !== "")
         || !Array.isArray(refs) || refs.length !== entryAngles.length) return [];
       // An artifact another execution stamped is no delivery: fan-in refuses it, so the unit must stay pending for the replacement pass.

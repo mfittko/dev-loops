@@ -397,7 +397,7 @@ export type UnitDeliveryQuery = { receiptTmpRoot: string; role: string; workOrde
 export async function unitDelivery({ results, ...query }: UnitDeliveryQuery & { results: { path: string | undefined; artifact?: unknown }[] }) {
   const receipt = await verifyPullReceipt(query);
   const states = await Promise.all(results.map(async ({ path: resultPath, artifact }) => {
-    if (!receipt.ok || resultPath === undefined || !(await verifyPulledResult({ resultPath, ...query })).ok) return "missing";
+    if (!receipt.ok || resultPath === undefined || !(await verifyPulledResult({ ...query, resultPath })).ok) return "missing";
     if (query.role !== "review") return "delivered";
     const parsed = artifact ?? await readFile(resultPath, "utf8").then(JSON.parse).catch(() => null);
     return carriesExecutionStamp(parsed, query.executionIdentity) ? "delivered" : "foreign";
