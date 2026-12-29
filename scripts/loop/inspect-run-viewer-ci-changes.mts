@@ -23,6 +23,8 @@ export const INSPECT_RUN_VIEWER_RELEVANT_EXACT_PATHS = Object.freeze([
   // The viewer smoke job also runs the UI review drive spec.
   "test/playwright/ui-review-drive.spec.mjs",
   "scripts/loop/ui-review-drive.m*s",
+  // The step runner that both specs drive.
+  "scripts/loop/_ui-review-helpers.m*s",
   "packages/core/src/loop/ui-review-drive.m*s",
   // So does the usability driver spec.
   "test/playwright/usability-driver.spec.mjs",

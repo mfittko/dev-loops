@@ -10,7 +10,7 @@ import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { resolveUiReviewDriveRecipe } from "@dev-loops/core/config/ui-review-recipes";
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { captureNamedUiState, defaultRunAxe, launchWebkit, normalizeViewportSegment } from "./ui-review-capture.mts";
-import { authenticate } from "./ui-review-drive.mts";
+import { authenticate } from "./_ui-review-helpers.mts";
 
 const PREFLIGHT_PATH = "/__dev-loops-storage-preflight";
 const PREFLIGHT_BYTES = 5 * 1024 * 1024;

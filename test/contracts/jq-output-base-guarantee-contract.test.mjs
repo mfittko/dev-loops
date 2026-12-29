@@ -505,7 +505,7 @@ const MUTATION_WRAPPERS = [
   // this row needs no --judge-plan flag or findings/verdict-file fixtures.
   ["loop/judge-pass.mjs", () => ["--repo", "o/n", "--pr", "1", "--gate", "review", "--head-sha", "a".repeat(40), "--findings-file", "findings.json", "--judge-verdict", "verdict.json"]],
   ["loop/resolve-dev-loop-startup.mjs", () => ["--issue", "1"]],
-  // ui-review-submit.mjs's main() runs preflightFieldsSpec/preflightJqFilter before the only
+  // runCommandCli runs preflightFieldsSpec/preflightJqFilter before ui-review-submit.mjs's only
   // readFileSync of --summary-file, so no summary.md fixture is needed here.
   ["loop/ui-review-submit.mjs", (dir) => ["--pr", "1", "--head", "a".repeat(40), "--review-id", "1", "--author", "octocat", "--repo", "o/n", "--summary-file", path.join(dir, "summary.md")]],
 ];
