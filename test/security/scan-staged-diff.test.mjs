@@ -37,12 +37,12 @@ async function initRepo() {
 }
 
 // runCli sets process.exitCode, so each call restores the value of the test process.
-async function runInProcess(io) {
+async function runInProcess(io, args = []) {
   const output = { stdout: "", stderr: "" };
   const sink = (stream) => ({ write: (text) => { output[stream] += text; } });
   const previous = process.exitCode;
   try {
-    await runCli([], { stdout: sink("stdout"), stderr: sink("stderr"), env: BASE_GIT_ENV, ...io });
+    await runCli(args, { stdout: sink("stdout"), stderr: sink("stderr"), env: BASE_GIT_ENV, ...io });
     return { code: process.exitCode, ...output };
   } finally {
     process.exitCode = previous ?? 0;
@@ -81,6 +81,17 @@ test("runCli (spawned): a staged literal credential exits 1 with file/line/rule 
     assert.equal(parsed.hits[0].ruleId, "@secretlint/secretlint-rule-github");
     assert.ok(!result.stdout.includes(credentialValue), "stdout must never contain the matched value");
     assert.ok(!result.stderr.includes(credentialValue), "stderr must never contain the matched value");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("runCli: a hit exits non-zero with --silent and a --jq filter that is truthy", async () => {
+  const dir = await initRepo();
+  try {
+    const scanDiff = () => ({ ok: false, findings: [{ file: "a", line: 1, ruleId: "r" }] });
+    const { code } = await runInProcess({ cwd: dir, scanDiff }, ["--silent", "--jq", ".hits"]);
+    assert.equal(code, 1);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

@@ -415,7 +415,7 @@ classDiagram
 
 Type: `flowchart`
 
-The seven Claude Code hook entry files, the event that triggers each one, and the local modules each imports. The insight: every hook entry reaches core policy only through `_`-prefixed sibling files, and 8 of those are generated copies of core modules (the `HOOK_BUNDLE` list). `_hook-io.mjs` and `_fixer-grants.mjs` are hand-authored. The count 8 comes from reading the `HOOK_BUNDLE` array in `scripts/lib/hook-bundle.mjs` (8 `source` entries). The edges come from `grep -oE "from \"\./_[a-z-]+\.mjs\""` per hook file. Derived from `.claude/hooks/hooks.json`, `.claude/hooks/*.mjs` and `scripts/claude/generate-claude-assets.mjs`.
+The seven Claude Code hook entry files, the event that triggers each one, and the local modules each imports. The insight: every hook entry reaches core policy only through `_`-prefixed sibling files, and 8 of those are generated copies of core modules (the `HOOK_BUNDLE` list). `_hook-io.mjs` and `_fixer-grants.mjs` are hand-authored. The count 8 comes from reading the `HOOK_BUNDLE` table in `generate-claude-assets.mjs` (8 `source` entries). The edges come from `grep -oE "from \"\./_[a-z-]+\.mjs\""` per hook file. Derived from `.claude/hooks/hooks.json`, `.claude/hooks/*.mjs` and `scripts/claude/generate-claude-assets.mjs`.
 
 ```mermaid
 flowchart LR

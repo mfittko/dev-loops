@@ -173,6 +173,7 @@ export async function auditEfficiency({ root, from, to }: { root?: string; from?
     add(prs, pr ?? "unattributed", totals);
   }
 
+  // TypeScript widens a computed key to string; the cast restores the key name.
   const rows = <K extends string>(map: Map<string, AuditTotals>, name: K) => [...map].map(([key, row]) => ({ [name]: key, ...row }) as AuditTotals & Record<K, string>).sort((a, b) => b.tokens - a.tokens);
   return { ok: true, roles: rows(roles, "role"), prs: rows(prs, "pr") };
 }

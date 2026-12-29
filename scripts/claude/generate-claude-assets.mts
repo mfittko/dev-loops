@@ -20,15 +20,14 @@ import { transformAgent, transformSkill, transformCommand, stripPiOnlyBlocks, re
 import { isDirectCliRun } from "../lib/direct-run.mts";
 import { parseCommandArgs } from "../_cli-primitives.mts";
 import { formatCliError } from "../lib/format-cli-error.mts";
-import { HOOK_BUNDLE, HOOK_BUNDLE_TARGETS } from "../lib/hook-bundle.mts";
 import { COMMAND_OPTIONS, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import { toolchainRootMismatch } from "../loop/_repo-root-resolver.mjs";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 
 export interface Asset {
   target: string;
   content: string;
 }
-import { toolchainRootMismatch } from "../loop/_repo-root-resolver.mjs";
 
 /** Collect the generated assets as { target, content } pairs (target is repo-relative). */
 export function collectGeneratedAssets({ repoRoot = process.cwd() } = {}) {
@@ -121,7 +120,56 @@ export function collectGeneratedAssets({ repoRoot = process.cwd() } = {}) {
   return assets;
 }
 
-export { HOOK_BUNDLE_TARGETS };
+/**
+ * The core modules vendored into `.claude/hooks/` for the self-contained hook bundle, keyed by
+ * target. `rewrites` rewrites cross-module import specifiers to the sibling vendored copies; node:
+ * builtins are left untouched.
+ */
+const HOOK_BUNDLE: Record<string, { source: string; rewrites: [string, string][] }> = {
+  ".claude/hooks/_bash-command-classify.mjs": { source: "packages/core/src/loop/bash-command-classify.mjs", rewrites: [] },
+  // The harness-neutral Bash-gate deny rules, vendored so the Claude PreToolUse hook reaches them
+  // without `@dev-loops/core` (unresolvable from the plugin cache).
+  ".claude/hooks/_bash-gate-decisions.mjs": {
+    source: "packages/core/src/loop/bash-gate-decisions.mjs",
+    rewrites: [["\"./bash-command-classify.mjs\"", "\"./_bash-command-classify.mjs\""], ["\"./work-order-digest.mjs\"", "\"./_work-order-digest.mjs\""]],
+  },
+  ".claude/hooks/_run-context.mjs": { source: "packages/core/src/loop/run-context.mjs", rewrites: [["\"./harness-detect.mjs\"", "\"./_harness-detect.mjs\""]] },
+  ".claude/hooks/_harness-detect.mjs": { source: "packages/core/src/loop/harness-detect.mjs", rewrites: [] },
+  ".claude/hooks/_hook-decisions.mjs": {
+    source: "packages/core/src/claude/hook-decisions.mjs",
+    rewrites: [
+      ['"../loop/bash-command-classify.mjs"', '"./_bash-command-classify.mjs"'],
+      ['"../loop/run-context.mjs"', '"./_run-context.mjs"'],
+      ['"../loop/bash-gate-decisions.mjs"', '"./_bash-gate-decisions.mjs"'],
+      ['"../loop/worktree-guard.mjs"', '"./_worktree-guard.mjs"'],
+      ['"../loop/work-order-digest.mjs"', '"./_work-order-digest.mjs"'],
+    ],
+  },
+  ".claude/hooks/_worktree-guard.mjs": { source: "packages/core/src/loop/worktree-guard.mjs", rewrites: [] },
+  // Fixer grant loader binds each plan to its workOrderDigest (ADR 0106).
+  ".claude/hooks/_work-order-digest.mjs": { source: "packages/core/src/loop/work-order-digest.mjs", rewrites: [] },
+  // One retirement predicate for the pull and the fixer hooks (ADR 0107).
+  ".claude/hooks/_gate-round-retirement.mjs": { source: "packages/core/src/loop/gate-round-retirement.mjs", rewrites: [] },
+  // Ask-dialog merge approval record and its path guard (ADR 0315).
+  ".claude/hooks/_ask-merge-approval.mjs": {
+    source: "packages/core/src/github/ask-merge-approval.mjs",
+    rewrites: [
+      ['"./ask-question-texts.mjs"', '"./_ask-question-texts.mjs"'],
+      ['"./merge-owner-grant.mjs"', '"./_merge-owner-grant.mjs"'],
+    ],
+  },
+  ".claude/hooks/_ask-question-texts.mjs": { source: "packages/core/src/github/ask-question-texts.mjs", rewrites: [] },
+  ".claude/hooks/_merge-owner-grant.mjs": {
+    source: "packages/core/src/github/merge-owner-grant.mjs",
+    rewrites: [
+      ['"../loop/bash-command-classify.mjs"', '"./_bash-command-classify.mjs"'],
+      ['"./ask-merge-approval.mjs"', '"./_ask-merge-approval.mjs"'],
+    ],
+  },
+};
+
+/** Generated hook-mirror paths; the size budget counts their `packages/core` sources instead. */
+export const HOOK_BUNDLE_TARGETS = Object.freeze(Object.keys(HOOK_BUNDLE));
 
 /** Marker that identifies a generated hook-bundle module (a JS comment, distinct from the
  * markdown `<!-- GENERATED -->` banner used by generated skills/agents/docs). Used both to
@@ -131,7 +179,7 @@ const HOOK_BUNDLE_BANNER_PREFIX = "// GENERATED from ";
 /** Collect the vendored self-contained hook bundle modules. */
 function collectHookBundle(repoRoot: string) {
   const out: Asset[] = [];
-  for (const { source, target, rewrites } of HOOK_BUNDLE) {
+  for (const [target, { source, rewrites }] of Object.entries(HOOK_BUNDLE)) {
     const abs = path.join(repoRoot, source);
     if (!fs.existsSync(abs)) continue; // no-op when core sources are absent (e.g. consumer tree)
     let body = fs.readFileSync(abs, "utf8");
@@ -275,7 +323,8 @@ function operate({ check, repoRoot: value }: Args): Report {
 }
 
 function argumentError(error: unknown) {
-  const line = (error as Error).message ==="Missing value for --repo-root"
+  // The parser throws only Error.
+  const line = (error as Error).message === "Missing value for --repo-root"
     ? JSON.stringify({ ok: false, error: "--repo-root requires a path value" })
     : formatCliError(error);
   return `${line}\n${USAGE}`;

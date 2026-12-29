@@ -567,7 +567,7 @@ export function formatBrokenLinkReport(brokenLinks: readonly BrokenLink[]) {
   return lines.join("\n");
 }
 
-const okLine = (result: { scannedFiles: string[]; checkedLinkCount: number }) =>`Markdown links OK (${result.scannedFiles.length} files, ${result.checkedLinkCount} links checked).\n`;
+const okLine = (result: { scannedFiles: string[]; checkedLinkCount: number }) => `Markdown links OK (${result.scannedFiles.length} files, ${result.checkedLinkCount} links checked).\n`;
 
 /** Run the validator, write the report (`err` for a broken-link report) and return the exit code. */
 export async function run({ root = resolveDefaultRepoRoot(), out, err = out }: { root?: string; out: Sink; err?: Sink }) {
@@ -594,6 +594,7 @@ const SHELL: CommandShell<Args, Awaited<ReturnType<typeof validateMarkdownLinks>
   },
   render: okLine,
   argumentExit: 2,
+  // The parser throws only Error.
   formatArgumentError: (error) => (/^(?:Unknown|Unexpected) argument/.test((error as Error).message) ? `${(error as Error).message}\n\n${USAGE}` : failure(error)),
   formatError: (error) => (isBrokenLinks(error) ? error.message : failure(error)),
   errorExit: (error) => (isBrokenLinks(error) ? 1 : 2),

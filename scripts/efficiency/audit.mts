@@ -28,6 +28,7 @@ const OPTIONS: Record<string, OptionSpec> = {
   to: { type: "string" },
 };
 
+// The parser and the audit argument check throw only Error.
 const usageError = (error: unknown) => `${(error as Error).message}\n${USAGE}`;
 
 const SHELL: CommandShell<Args, Awaited<ReturnType<typeof auditEfficiency>>> = {

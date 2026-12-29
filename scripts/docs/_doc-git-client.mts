@@ -33,7 +33,7 @@ export function createGitClient(root: string, exec: Exec = promisify(execFile)) 
      * (the changelog classifyFile seam); otherwise names are newline-split.
      * `dir` scopes the diff to a subtree (the decision-records path).
      */
-    async diffNameOnly(a: string, b: string,{ dir = null, nulDelimited = false }: { dir?: string | null; nulDelimited?: boolean } = {}) {
+    async diffNameOnly(a: string, b: string, { dir = null, nulDelimited = false }: { dir?: string | null; nulDelimited?: boolean } = {}) {
       const args = ["diff", "--no-renames", "--name-only"];
       if (nulDelimited) args.push("-z");
       args.push(a, b);
@@ -43,7 +43,7 @@ export function createGitClient(root: string, exec: Exec = promisify(execFile)) 
         ? stdout.split("\0").filter(Boolean)
         : stdout.split(/\r?\n/).filter(Boolean);
     },
-    async diffAddedFiles(a: string, b: string,{ nulDelimited = false } = {}) {
+    async diffAddedFiles(a: string, b: string, { nulDelimited = false } = {}) {
       // Only genuinely-NEW paths. Rename detection is ON (--find-renames), so a
       // `git mv changes/old.md changes/new.md` is classified R (rename), NOT A,
       // and excluded by --diff-filter=A. Without it (--no-renames), the rename's

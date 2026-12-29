@@ -256,6 +256,7 @@ export async function main({ root, base: explicitBase, env = process.env, log = 
     try {
       headInputs = await git.assertHeadInputs();
     } catch (error) {
+      // The git client throws only Error.
       throw new Error(`base ${base}: ${(error as Error).message}`, { cause: error });
     }
   }

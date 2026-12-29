@@ -56,8 +56,6 @@ async function prLine(pr: string) {
   return `Lane PR ${pr} so far: ${millions(rows.reduce((sum, row) => sum + row.tokens, 0))} tokens${lowerBound}${dollars}`;
 }
 
-const ruleError = (message: string) => Object.assign(new Error(message), { isRule: true });
-
 interface Args extends OutputOptions {
   start?: boolean;
   pr?: string;
@@ -69,21 +67,29 @@ const OPTIONS: Record<string, OptionSpec> = {
   pr: { type: "string" },
 };
 
+// The parser and the option rules throw only Error.
 const usageError = (error: unknown) => `${(error as Error).message}\n${USAGE}`;
 
+function parse(argv: string[]) {
+  const options = parseCommandArgs<Args>(argv, OPTIONS, null);
+  if (options.help) return options;
+  const { start, pr } = options;
+  if (Boolean(start) === (pr !== undefined)) throw new Error("give exactly one of --start and --pr <n>");
+  if (pr !== undefined && !/^[1-9]\d*$/.test(pr)) throw new Error("--pr must be a positive integer");
+  return options;
+}
+
 async function operate({ start, pr }: Args) {
-  if (Boolean(start) === (pr !== undefined)) throw ruleError("give exactly one of --start and --pr <n>");
-  if (pr !== undefined && !/^[1-9]\d*$/.test(pr)) throw ruleError("--pr must be a positive integer");
   return { line: start ? await startLine() : await prLine(pr!) };
 }
 
 const SHELL: CommandShell<Args, Awaited<ReturnType<typeof operate>>> = {
   usage: `${USAGE}\n`,
-  parse: (argv) => parseCommandArgs<Args>(argv, OPTIONS, null),
+  parse,
   operate,
   render: ({ line }) => `${line}\n`,
   formatArgumentError: usageError,
-  formatError: (error) => (error instanceof Error && "isRule" in error ? usageError(error) : formatCliError(error)),
+  formatError: formatCliError,
 };
 
 async function runCli(argv: string[], io?: CommandIo) {

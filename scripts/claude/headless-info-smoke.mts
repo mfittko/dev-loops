@@ -83,6 +83,7 @@ function operate(opts: Args) {
 }
 
 function argumentError(error: unknown) {
+  // The parser throws only Error.
   const flag = /^Missing value for (--\S+)$/.exec((error as Error).message)?.[1];
   return flag ? JSON.stringify({ ok: false, error: `${flag} requires a value` }) : formatCliError(error);
 }
@@ -93,6 +94,7 @@ const SHELL: CommandShell<Args, ReturnType<typeof operate>> = {
   operate,
   render: ({ text }) => text,
   formatArgumentError: argumentError,
+  // smokeOf returns a value only for an Error, so the cast holds.
   formatError: (error) => (smokeOf(error) ? JSON.stringify({ ok: false, error: (error as Error).message, ...smokeOf(error) }) : formatCliError(error)),
   errorExit: (error) => smokeOf(error)?.status ?? 1,
 };

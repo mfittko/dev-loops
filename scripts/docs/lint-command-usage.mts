@@ -79,7 +79,7 @@ function checkScript({ root, rel, ghStub, ghLog, optionLog, timeoutMs }: { root:
   writeFileSync(optionLog, "");
   const before = gitStatus(root);
   // `node`, as the router starts it: under Bun the preload records nothing.
-  const result = spawnSync("node", [`--import=${new URL(PRELOAD, import.meta.url).href}`,path.join(root, rel), "--help"], {
+  const result = spawnSync("node", [`--import=${new URL(PRELOAD, import.meta.url).href}`, path.join(root, rel), "--help"], {
     cwd: root,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
