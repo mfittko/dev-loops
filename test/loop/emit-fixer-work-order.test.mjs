@@ -1980,7 +1980,9 @@ for (const check of [false, true]) for (const form of ["unchanged", "empty", "al
         { id: "UNRELATED", isResolved: false, comments: { nodes: [{ id: "c2", databaseId: 2, body: "unrelated", authorAssociation: "OWNER", author: { login: "bot", __typename: "User" } }] } },
       ];
       const { runChild, calls } = makeGhMock([
-        { assertArgs: ["pr", "view"], stdout: JSON.stringify({ headRefOid: head }) },
+        // The live checks and the base branch are two reads.
+        { assertArgs: ["pr", "view"], stdout: JSON.stringify({ headRefOid: head, statusCheckRollup: [] }) },
+        { assertArgs: ["pr", "view"], stdout: JSON.stringify({ headRefOid: head, baseRefName: "main" }) },
         { assertArgs: ["api", "graphql"], stdout: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { nodes } } } } }) },
         ...ciEntries(head),
         { assertArgs: ["api", `repos/${REPO}/compare/${head}...${head}`], stdout: '{"status":"identical"}' },
@@ -1989,7 +1991,7 @@ for (const check of [false, true]) for (const form of ["unchanged", "empty", "al
       if (form === "unchanged") {
         const result = await verify();
         assert.equal(result.complete, true, "canonical key order and unrelated live threads preserve narrow source membership");
-        assert.equal(calls.length, 5);
+        assert.equal(calls.length, 6);
       } else {
         await assert.rejects(verify(), /threads.*sourceDigest/);
         assert.equal(calls.length, 0, "tampered sources refuse before any GitHub action");

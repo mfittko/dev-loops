@@ -16,6 +16,8 @@ import { resolveAuthenticatedLogin } from "./post-gate-findings.mts";
 import { assertTmpRootOutsideLinkedWorktree, gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { captureParsedReviewThreads, replyAndMaybeResolve } from "./_review-thread-mutations.mts";
 import { resolveThread } from "@dev-loops/core/github/pr-writes";
+import { postIssueComment } from "@dev-loops/core/github/issue-ops";
+import { readReviewComment, viewPr } from "@dev-loops/core/github/pr-reads";
 import { planBatchReplyTargets } from "./reply-resolve-review-threads.mts";
 import { buildContainmentMap, isCommitContainedByHead } from "./_commit-containment.mts";
 import { DELIVERY_WAIT_SECONDS, fixerReportPath, verifyPulledResult, workOrderDigest } from "./_work-order-protocol.mts";
@@ -480,10 +482,8 @@ export async function assertDescendantThreadSites({ repo, pr, candidateHead, hea
     const root = parsed.comments.filter((comment) => comment.threadId === entry.threadId)
       .sort((a, b) => Number(a.databaseId) - Number(b.databaseId))[0];
     if (!root || !/^\d+$/.test(String(root.databaseId))) refuse("root identity unavailable");
-    const response = await runChild(ghCommand, ["api", `repos/${repo}/pulls/comments/${root.databaseId}`], env).catch(() => refuse("historical root unreadable"));
-    let site;
-    try { site = JSON.parse(response.stdout); } catch { refuse("historical root unreadable"); }
-    if (response.code !== 0 || !site || String(site.id) !== String(root.databaseId) || site.node_id !== root.id || site.in_reply_to_id
+    const site = await readReviewComment({ repo, commentId: root.databaseId }, { env }).catch(() => refuse("historical root unreadable"));
+    if (!site ||String(site.id) !== String(root.databaseId) || site.node_id !== root.id || site.in_reply_to_id
       || site.pull_request_url !== `https://api.github.com/repos/${repo}/pulls/${pr}`) refuse("historical root identity mismatch");
     let start = site.original_start_line ?? site.original_line, end = site.original_line;
     if (site.side !== "RIGHT" || site.original_start_line != null && site.start_side !== "RIGHT"
@@ -578,15 +578,16 @@ async function verifyFixerDispositionCore(
   const runtime = { env, ghCommand, runChild };
   const { handoff, orderHeadSha, operatorFocus, operatorFocusDigest, reviewId, reviewBodySha256, reviewCommitId, source, delivery, bindActiveFixer } = await loadDeliveredHandoff(options, { repoRoot, receiptTmpRoot: path.resolve(repoRoot, tmpRoot), runtime });
   // The observed head must be the live PR head, never a caller claim.
-  const live = await runChild(ghCommand, ["pr", "view", String(options.pr), "--repo", options.repo, "--json", "headRefOid,statusCheckRollup,baseRefName"], env);
-  const livePayload = live.code === 0 ? (() => { try { return JSON.parse(live.stdout); } catch { return null; } })() : null;
+  let liveError = "";
+  const livePayload = await viewPr({ repo: options.repo, pr: options.pr, fields: "headRefOid,statusCheckRollup,baseRefName" }, { env })
+    .then((read) => read.pr, (error) => { liveError = error.message; return null; });
   const liveHead = livePayload?.headRefOid ?? null;
   const baseRef = typeof livePayload?.baseRefName === "string" && livePayload.baseRefName ? `origin/${livePayload.baseRefName}` : undefined;
   // Same PR-visible filter as wait-pr-checks (probe-ci-status.mjs): runs outside the rollup never block step 5.
   const prVisibleCheckNames = (Array.isArray(livePayload?.statusCheckRollup) ? livePayload.statusCheckRollup : [])
     .map((entry) => entry?.name || entry?.context).filter((name) => typeof name === "string" && name.length > 0);
   if (liveHead !== options.headSha) {
-    throw new Error(`--head-sha ${options.headSha} is not the live PR head ${liveHead ?? `(unreadable: ${(live.stderr || "").trim()})`}; refresh the PR state before verifying`);
+    throw new Error(`--head-sha ${options.headSha} is not the live PR head ${liveHead ?? `(unreadable: ${liveError})`}; refresh the PR state before verifying`);
   }
   // A refused handoff writes no checkpoint: capture and assert before the write.
   const initialSnapshot = await captureParsedReviewThreads({ repo: options.repo, pr: options.pr }, runtime);
@@ -600,8 +601,8 @@ async function verifyFixerDispositionCore(
     if (!contained.contained) throw new Error(`candidate is not contained by the observed head: ${contained.reason}; run a full gate round`);
     await assertDescendantThreadSites({ ...options, baseRef, candidateHead: handoff.headSha, handoff, parsed: initialSnapshot, repoRoot }, runtime);
     // Catch movement during the historical proof before checkpoints or GitHub writes.
-    const current = await runChild(ghCommand, ["pr", "view", String(options.pr), "--repo", options.repo, "--json", "headRefOid"], env);
-    if (current.code !== 0 || JSON.parse(current.stdout).headRefOid !== options.headSha) throw new Error("live head changed during thread-site proof; refresh and run a full gate round");
+    const current = await viewPr({ repo: options.repo, pr: options.pr, fields: "headRefOid" }, { env }).catch(() => null);
+    if (current?.pr.headRefOid !== options.headSha) throw new Error("live head changed during thread-site proof; refresh and run a full gate round");
   }
   if (source) {
     // A used-up limit leaves the checks unreadable, so it refuses ci_unknown and keeps its code and reset time.
@@ -759,12 +760,9 @@ async function verifyFixerDispositionCore(
           throw new Error(`review ${id} ${liveReview ? "changed after the work order pinned its body" : "is gone from the PR"}; re-emit the work order: dev-loops-run scripts/loop/emit-fixer-work-order.mjs --review-id ${id} (with the original --repo, --pr, --head-sha, --phase and --harness)`);
         }
         const body = `<!-- dev-loops:review-body-disposition review=${id} fix=${expectedCommit} -->\nAddressed review ${id} in commit ${expectedCommit}.`;
-        const posted = await runChild(ghCommand, ["api", `repos/${options.repo}/issues/${options.pr}/comments`, "-f", `body=${body}`], env);
-        if (posted.code !== 0) throw new Error(posted.stderr.trim() || `exit code ${posted.code}`);
         // The trust decision reads the POST response, not a comment list that can lag behind the write.
-        let comment = null;
-        try { comment = JSON.parse(posted.stdout); } catch { /* the post response is unreadable: not trusted */ }
-        postedBy.set(id, { login: comment?.user?.login || "the posting identity", trusted: comment !== null && isTrustedDispositionAuthor(comment) });
+        const { comment } = await postIssueComment({ repo: options.repo, issue: options.pr, body }, { env, run: runChild });
+        postedBy.set(id, { login: comment?.user?.login || "the posting identity", trusted: isTrustedDispositionAuthor(comment) });
         actions.push({ reviewId: id, ok: true, step: "marker_comment_posted" });
       } catch (error) {
         actions.push({ reviewId: id, ok: false, error: error instanceof Error ? error.message : String(error) });

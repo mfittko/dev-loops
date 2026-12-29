@@ -133,11 +133,11 @@ for (const change of ["miss", "metadata-text", "mode", "offset", "offset-touch",
     if (change === "missing") comment.original_line = null;
     if (change === "foreign") comment.node_id = "foreign";
     if (change === "unknown") comment.original_commit_id = "d".repeat(40);
-    const deps = { env: runIdFreeEnv(), ghCommand: "gh", runChild: async (cmd, args) => {
+    const deps = { env: runIdFreeEnv(), ghCommand: "gh", runChild: useGhBridge(async (cmd, args) => {
       if (cmd === "gh") return { code: 0, stdout: JSON.stringify(comment), stderr: "" };
       const result = spawnSync(cmd, args, { cwd: root, env: gitEnvNoDirOverrides(), encoding: "utf8" });
       return { code: result.status, stdout: result.stdout, stderr: result.stderr };
-    } };
+    }) };
     const proof = () => assertDescendantThreadSites({ repo: REPO, pr: PR, candidateHead: candidate, headSha: head,
       handoff: { dispositions: [{ threadId: "t", disposition: "tackled" }] },
       parsed: { comments: [{ threadId: "t", id: "root", databaseId: "1" }] }, repoRoot: root }, deps);
@@ -169,11 +169,11 @@ for (const scenario of ["carried", "rejected", "touch-revert", "site-differs", "
     const head = git("rev-parse", "HEAD");
     const comment = { id: 1, node_id: "root", pull_request_url: `https://api.github.com/repos/${REPO}/pulls/${PR}`, path: "site.txt", original_commit_id: origin,
       original_start_line: 2, original_line: 3, side: "RIGHT", start_side: "RIGHT" };
-    const deps = { env: runIdFreeEnv(), ghCommand: "gh", runChild: async (cmd, args) => {
+    const deps = { env: runIdFreeEnv(), ghCommand: "gh", runChild: useGhBridge(async (cmd, args) => {
       if (cmd === "gh") return { code: 0, stdout: JSON.stringify(comment), stderr: "" };
       const result = spawnSync(cmd, args, { cwd: root, env: gitEnvNoDirOverrides(), encoding: "utf8" });
       return { code: result.status, stdout: result.stdout, stderr: result.stderr };
-    } };
+    }) };
     const proof = () => assertDescendantThreadSites({ repo: REPO, pr: PR, candidateHead: candidate, headSha: head, baseRef: scenario === "unresolvable-base-ref" ? "refs/heads/missing" : "base-line",
       baseOnlyMergeCarries: async () => { if (scenario === "throws") throw new Error("predicate failed"); return scenario !== "rejected"; },
       handoff: { dispositions: [{ threadId: "t", disposition: "tackled" }] },
@@ -215,12 +215,16 @@ async function withRepoRoot(fn) {
 }
 
 function liveHeadEntry(headRefOid = HEAD_SHA, statusCheckRollup = []) {
-  return { assertArgs: ["pr", "view", String(PR), "--json", "headRefOid,statusCheckRollup,baseRefName"], stdout: `${JSON.stringify({ headRefOid, statusCheckRollup, baseRefName: "main" })}\n` };
+  // The checks are one read and the base branch another, which names the head again.
+  return [
+    { assertArgs: ["pr", "view", String(PR), "--json", "headRefOid,statusCheckRollup"], stdout: `${JSON.stringify({ headRefOid, statusCheckRollup })}\n` },
+    { assertArgs: ["pr", "view", String(PR), "--json", "baseRefName,headRefOid"], stdout: `${JSON.stringify({ headRefOid, baseRefName: "main" })}\n` },
+  ];
 }
 
 // Prepends the live-head read the verifier makes before any checkpoint write.
 function runtime(entries, repoRoot, { live = true } = {}) {
-  const { runChild, calls } = makeGhMock(live ? [liveHeadEntry(), ...entries] : entries);
+  const { runChild, calls } = makeGhMock((live ? [liveHeadEntry(), ...entries] : entries).flat());
   return { deps: { env: runIdFreeEnv(), ghCommand: "gh", runChild, repoRoot }, calls };
 }
 const ghCount = (calls) => calls.filter((call) => call.command !== "git").length;
@@ -314,9 +318,10 @@ const reviewsEntry = (reviews = [{ node_id: "PRR_R1", body: REVIEW_BODY }]) => c
 const markerLine = (association = "OWNER") => JSON.stringify({ id: 5, user: { login: "op", type: "User" }, author_association: association,
   body: `<!-- dev-loops:review-body-disposition review=PRR_R1 fix=${FIX_SHA} -->\nAddressed review PRR_R1 in commit ${FIX_SHA}.` });
 const commentsEntry = (stdout = "") => claim({ assertArgs: [`repos/${REPO}/issues/${PR}/comments`, "--paginate"], stdout });
-const markerPostEntry = claim({ assertArgs: [`repos/${REPO}/issues/${PR}/comments`, "-f"], assertArgContains: [`body=<!-- dev-loops:review-body-disposition review=PRR_R1 fix=${FIX_SHA} -->`], stdout: "{}" });
-const reviewBodyEntries = (...comments) => [reviewsEntry(), claim(liveHeadEntry()), claim(threadsCallEntry([])), ...ciEntries(HEAD_SHA).map(claim), claim(compareEntry(FIX_SHA, "ahead")), claim(compareEntry(HEAD_SHA, "ahead", FIX_SHA)), ...comments];
-const posts = (calls) => calls.filter((call) => call.args.includes("-f"));
+const markerPostEntry = claim({ assertArgs: ["issue", "comment", String(PR)], assertArgContains: [`<!-- dev-loops:review-body-disposition review=PRR_R1 fix=${FIX_SHA} -->`], stdout: JSON.stringify({ html_url: "https://example.com/c" }) });
+const reviewBodyEntries = (...comments) => [reviewsEntry(), ...liveHeadEntry().map(claim),claim(threadsCallEntry([])), ...ciEntries(HEAD_SHA).map(claim), claim(compareEntry(FIX_SHA, "ahead")), claim(compareEntry(HEAD_SHA, "ahead", FIX_SHA)), ...comments];
+const posts = (calls) => calls.filter((call) => call.args[0] === "issue" && call.args[1] === "comment");
+const posted = (comment) => claim({ ...markerPostEntry, stdout: JSON.stringify({ html_url: "https://example.com/c", ...comment }) });
 
 test("review-body: the verifier posts one marker comment citing the fixing commit, and re-entry posts nothing", async () => {
   for (const reentry of [false, true]) await withRepoRoot(async (repoRoot) => {
@@ -352,7 +357,7 @@ test("review-body: a marker by an untrusted author, and --check without a marker
 test("review-body: a foreign untrusted marker does not block the trusted verifier's own post", async () => {
   await withRepoRoot(async (repoRoot) => {
     const fixerPlan = await deliver(repoRoot, REVIEW_HANDOFF, { review: REVIEW });
-    const postedAs = claim({ ...markerPostEntry, stdout: JSON.stringify({ user: { login: "op" }, author_association: "OWNER" }) });
+    const postedAs = posted({ user: { login: "op" }, author_association: "OWNER" });
     const userAs = claim({ assertArgs: ["api", "user"], stdout: `${JSON.stringify({ login: "op" })}\n` });
     const foreign = JSON.stringify({ id: 4, user: { login: "mallory", type: "User" }, author_association: "CONTRIBUTOR", body: `<!-- dev-loops:review-body-disposition review=PRR_R1 fix=${FIX_SHA} -->` });
     const { deps, calls } = runtime(reviewBodyEntries(commentsEntry(foreign), commentsEntry(foreign), userAs, reviewsEntry(), postedAs, commentsEntry(foreign + "\n" + markerLine("OWNER"))), repoRoot, { live: false });
@@ -455,7 +460,7 @@ test("review-body: a body edited after the load check is not marked addressed", 
 test("review-body: a posted marker that the trusted-author filter ignores fails with the author and the remedy", async () => {
   await withRepoRoot(async (repoRoot) => {
     const fixerPlan = await deliver(repoRoot, REVIEW_HANDOFF, { review: REVIEW });
-    const postedAs = claim({ ...markerPostEntry, stdout: JSON.stringify({ user: { login: "some-bot" } }) });
+    const postedAs = posted({ user: { login: "some-bot" } });
     const { deps } = runtime(reviewBodyEntries(commentsEntry(), commentsEntry(), reviewsEntry(), postedAs, commentsEntry(markerLine("CONTRIBUTOR"))), repoRoot, { live: false });
     const result = await verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan }, deps);
     assert.equal(result.ok, false);
@@ -479,7 +484,7 @@ test("review-body: an untrusted marker that is already live is never posted agai
 test("review-body: a trusted post that the immediate re-read misses is a re-run residual, not an untrusted author", async () => {
   await withRepoRoot(async (repoRoot) => {
     const fixerPlan = await deliver(repoRoot, REVIEW_HANDOFF, { review: REVIEW });
-    const postedAs = claim({ ...markerPostEntry, stdout: JSON.stringify({ user: { login: "op", type: "User" }, author_association: "OWNER" }) });
+    const postedAs = posted({ user: { login: "op", type: "User" }, author_association: "OWNER" });
     const { deps } = runtime(reviewBodyEntries(commentsEntry(), commentsEntry(), reviewsEntry(), postedAs, commentsEntry()), repoRoot, { live: false });
     const result = await verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan }, deps);
     assert.equal(result.ok, false);
@@ -799,10 +804,11 @@ for (const scenario of ["miss", "miss-diff-opts", "miss-inter-hunk", "touch", "t
     const nodes = [{ id: ids[0], isResolved: false, comments: { nodes: [{ id: "root0", databaseId: 1, body: "open", authorAssociation: "OWNER", author: { login: "bot" } }] } }];
     if (scenario === "missing-report") await rm(output);
     if (scenario === "forged-source") await writeFile(f.plan.workOrder.requiredReads[0].path, "[]");
-    let resolved = false, reads = 0; const posts = [];
+    let resolved = false; const posts = [];
     const deps = { env: runIdFreeEnv(scenario.endsWith("diff-opts") ? { GIT_DIFF_OPTS: "-u100" } : {}), ghCommand: "gh", repoRoot: root, runChild: useGhBridge(async (cmd, args, env, stdin) => {
       if (cmd === "git") { const r = spawnSync(cmd, args, { cwd: root, env, encoding: "utf8" }); return { code: r.status, stdout: r.stdout, stderr: r.stderr }; }
-      if (args[0] === "pr") return { code: 0, stdout: JSON.stringify({ headRefOid: scenario === "head-race" && reads++ ? candidate : head, statusCheckRollup: ["red", "pending"].includes(scenario) ? [{ name: "unit" }] : [], baseRefName: scenario === "base-merge" ? "base-line" : "main" }) };
+      // The head moves before the second head read, which names the head alone.
+      if (args[0] === "pr") return { code: 0, stdout: JSON.stringify({ headRefOid: scenario === "head-race" && args.at(-1) === "headRefOid" ? candidate : head,statusCheckRollup: ["red", "pending"].includes(scenario) ? [{ name: "unit" }] : [], baseRefName: scenario === "base-merge" ? "base-line" : "main" }) };
       if (args[1] === "user") return { code: 0, stdout: JSON.stringify({ login: "gate" }) };
       if (args[1]?.includes("/compare/")) return { code: 0, stdout: JSON.stringify({ status: ["behind", "diverged"].includes(scenario) && args[1].endsWith(`${candidate}...${head}`) ? scenario : "ahead" }) };
       if (args[1]?.includes("/pulls/comments/")) {
@@ -1330,7 +1336,7 @@ test("records a checkpoint, replies+resolves a tackled thread with missing evide
     assert.deepEqual(result.incomplete, []);
     assert.equal(result.actions.length, 1);
     assert.equal(result.actions[0].step, "replied_and_resolved");
-    assert.equal(calls.length, 6);
+    assert.equal(calls.length, 7);
 
     const checkpointRaw = await readFile(path.join(repoRoot, result.checkpointPath), "utf8");
     const checkpoint = JSON.parse(checkpointRaw);
@@ -1363,8 +1369,8 @@ test("a thread resolved before the reply gets the evidenced reply and no resolve
     const bodies = calls.filter((call) => call.args.includes("POST")).map((call) => JSON.parse(call.stdinText).body);
     assert.equal(bodies.length, 1);
     assert.match(bodies[0], new RegExp(FIX_SHA));
-    // Live head + threads + compare + reply POST + re-read: no resolve mutation.
-    assert.equal(calls.length, 5);
+    // Two live reads + threads + compare + reply POST + re-read: no resolve mutation.
+    assert.equal(calls.length, 6);
   });
 });
 
@@ -1390,8 +1396,8 @@ for (const check of [false, true]) for (const isResolved of [false, true]) test(
     assert.equal(result.incomplete.length, 1);
     assert.equal(result.incomplete[0].failedStep, "commit_not_contained");
     assert.equal(result.actions.length, 0);
-    // Exactly the 3 read-only calls (live head + threads capture + compare) — no reply/resolve/re-read.
-    assert.equal(calls.length, 3);
+    // Exactly the 4 read-only calls (two live reads + threads capture + compare) — no reply/resolve/re-read.
+    assert.equal(calls.length, 4);
     assert.ok(result.forbiddenActions.includes("request_copilot_review"));
     assert.ok(result.forbiddenActions.includes("rerequest_copilot_review"));
   });
@@ -1484,7 +1490,7 @@ test("resolve mutation reports isResolved:true but the live re-read still shows 
     assert.equal(result.actions[0].ok, true);
     // ... but the CLI re-fetched live rather than trusting that claim, so
     // overall completion still reflects the true unresolved state.
-    assert.equal(calls.length, 6);
+    assert.equal(calls.length, 7);
   });
 });
 
@@ -1509,8 +1515,8 @@ test("deferred/foreign/newly-arrived threads are never replied to or resolved", 
 
     const result = await verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan, tmpRoot: "tmp" }, deps);
     assert.equal(result.complete, true);
-    // Only the read-only calls (live head + threads capture + one compare) — T2/T3 never touched.
-    assert.equal(calls.length, 3);
+    // Only the read-only calls (two live reads + threads capture + one compare) — T2/T3 never touched.
+    assert.equal(calls.length, 4);
   });
 });
 
@@ -1621,7 +1627,7 @@ test("check mode refuses a tackled thread absent live and THREAD ignores unrelat
     mock = runtime([threadsCallEntry([actThread("PRRT_UNRELATED", [gateComment("c1", 101)])])], repoRoot);
     const narrow = await verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan, check: true }, mock.deps);
     assert.equal(narrow.complete, true);
-    assert.equal(mock.calls.length, 2, "only live head and threads, no ACT/login/history reads");
+    assert.equal(mock.calls.length, 3, "only the live reads and threads, no ACT/login/history reads");
   });
 });
 
@@ -1815,7 +1821,7 @@ for (const failure of [null, "query"]) test(`empty ACT membership still authenti
     const verify = () => verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan, check: true }, deps);
     if (failure) await assert.rejects(verify(), /query refused/);
     else assert.equal((await verify()).complete, true);
-    assert.equal(calls.length, 2);
+    assert.equal(calls.length, 3);
     assert.deepEqual(await checkpointFiles(repoRoot), []);
     assert.equal(hasPost(calls), false);
   });
