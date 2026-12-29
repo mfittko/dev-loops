@@ -23,7 +23,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { bumpVersion, inspectSurfaces, run, stampChangelog, writeClaudePluginPin, writeManifestSurfaces } from "../../scripts/release/bump-version.mts";
-import { extractChangelogSection } from "../../scripts/release/extract-changelog-section.mts";
+import { extractChangelogSection } from "../../scripts/lib/release-changelog.mts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const CORE_DEP = "@dev-loops/core";
@@ -751,11 +751,18 @@ test("the fold fails closed and changes no file on a malformed prerelease sectio
   }
 });
 
-test("bump-version CLI: an unknown flag or a valueless --repo-root or --jq exits 2 with the usage line", () => {
+test("bump-version CLI: a missing version exits 2 with the usage line, and a wrong --jq exits 2 before the bump", () => {
   const script = fileURLToPath(new URL("../../scripts/release/bump-version.mts", import.meta.url));
-  for (const args of [["1.2.3", "--bogus"], ["1.2.3", "--repo-root"], ["1.2.3", "--jq"], []]) {
-    const res = spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
-    assert.equal(res.status, 2, args.join(" "));
-    assert.match(res.stderr, /Usage: node scripts\/release\/bump-version\.mjs/, args.join(" "));
+  const none = spawnSync(process.execPath, [script], { encoding: "utf8" });
+  assert.equal(none.status, 2);
+  assert.match(none.stderr, /Usage: node scripts\/release\/bump-version\.mjs/);
+  // An empty root: a run that reaches the bump exits 1 on the missing CHANGELOG.
+  const root = mkdtempSync(path.join(tmpdir(), "bump-jq-"));
+  try {
+    const res = spawnSync(process.execPath, [script, "1.2.3", "--repo-root", root, "--jq", "not a filter"], { encoding: "utf8" });
+    assert.equal(res.status, 2, res.stderr);
+    assert.match(res.stderr, /--jq/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

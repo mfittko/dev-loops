@@ -341,7 +341,7 @@ async function operate(options: Args, {
     };
     return light
       ? await driveUiReviewLight(
-        { light: recipe.light, appUrl: options.appUrl, login: recipe.login, interstitials: recipe.interstitials, serverLogExceptionPattern: recipe.serverLogExceptionPattern, caps: recipe.caps, driveSession },
+        { light: recipe.light!, appUrl: options.appUrl, login: recipe.login, interstitials: recipe.interstitials, serverLogExceptionPattern: recipe.serverLogExceptionPattern, caps: recipe.caps, driveSession },
         // A tail per locale: each read returns only the bytes appended since its own open, so no log line is classified twice.
         { openSession: (locale) => openSession(locale, openServerLogTail(serverLogPath, { log })), log },
       )

@@ -124,7 +124,7 @@ export function assertDispatchAdapter(role, harness) {
 }
 
 /** The harness payload for one dispatch pointer. `unit` names the PR in the Claude description, which the agent row hook reads. */
-export function buildDispatchPayload({ role, harness, prompt, cwd = process.cwd(), executionIdentity, model = null, unit = null }) {
+export function buildDispatchPayload({ role, harness, prompt, cwd = process.cwd(), executionIdentity, model = null as string | null, unit = null }) { // cast: the default alone types `model` as `null`.
   const agent = assertDispatchAdapter(role, harness);
   if (harness === "claude") return { subagent_type: claudeAgentType(agent, cwd), description: `${role} ${unit ?? "work order"}`, prompt, ...(model ? { model } : {}) };
   if (harness === "pi") return { agent, task: prompt, ...(model ? { model } : {}) };
@@ -381,10 +381,26 @@ export async function verifyPulledResult({ resultPath, ...receiptQuery }) {
   return pulledMs !== null && writtenMs >= pulledMs ? check : { ok: false, reason: "result_predates_pull", receipt: check.receipt };
 }
 
-/** True when a reviewer angle artifact belongs to `executionIdentity`: it carries that stamp, or it is a `blocked` result (no stamp is required there). */
-export const carriesExecutionStamp = (artifact, executionIdentity) =>
-  String(artifact?.verdict ?? "").trim() === "blocked" || (typeof artifact?.executionIdentity === "string" && artifact.executionIdentity === executionIdentity);
+// A reviewer angle artifact belongs to `executionIdentity` when it carries that stamp, or it is a `blocked` result (no stamp is required there).
+const carriesExecutionStamp = (artifact: unknown, executionIdentity: string): boolean => {
+  const result = artifact as { verdict?: unknown; executionIdentity?: unknown } | null | undefined;
+  return String(result?.verdict ?? "").trim() === "blocked" || (typeof result?.executionIdentity === "string" && result.executionIdentity === executionIdentity);
+};
 
-/** {@link carriesExecutionStamp} over an artifact file; an unreadable or non-JSON file carries no stamp. */
-export const resultCarriesExecutionStamp = async (resultPath, executionIdentity) =>
-  carriesExecutionStamp(await readFile(resultPath, "utf8").then(JSON.parse).catch(() => null), executionIdentity);
+export type UnitDeliveryQuery = { receiptTmpRoot: string; role: string; workOrderRef: string; workOrderDigest: string; executionIdentity: string };
+
+/**
+ * Is this unit delivered: the pull receipt, and one state per result. "missing": no result after the pull, or no valid receipt.
+ * "foreign": a review result that this execution did not stamp. A caller that already parsed a result passes it as `artifact`,
+ * so the stamp is judged on those bytes; otherwise the file is read, and an unreadable or non-JSON file carries no stamp.
+ */
+export async function unitDelivery({ results, ...query }: UnitDeliveryQuery & { results: { path: string | undefined; artifact?: unknown }[] }) {
+  const receipt = await verifyPullReceipt(query);
+  const states = await Promise.all(results.map(async ({ path: resultPath, artifact }) => {
+    if (!receipt.ok || resultPath === undefined || !(await verifyPulledResult({ ...query, resultPath })).ok) return "missing";
+    if (query.role !== "review") return "delivered";
+    const parsed = artifact ?? await readFile(resultPath, "utf8").then(JSON.parse).catch(() => null);
+    return carriesExecutionStamp(parsed, query.executionIdentity) ? "delivered" : "foreign";
+  }));
+  return { receipt, states };
+}

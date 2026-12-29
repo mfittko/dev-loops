@@ -262,7 +262,8 @@ async function dropRows({ rows }: { rows: ManifestRow[] }, { deleteCommand, cwd,
 
 /** Resolve the project's row-teardown recipe from the (worktree) config. */
 async function resolveRowTeardown(repoRoot: string | null) {
-  const { config } = await loadDevLoopConfig({ repoRoot });
+  // cast: a null root stays as before; dropRows refuses a null cwd.
+  const { config } = await loadDevLoopConfig({ repoRoot: repoRoot as string });
   return resolveUiReviewRunRecipe(config)?.rowTeardown ?? null;
 }
 

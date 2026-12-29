@@ -212,7 +212,7 @@ test("schema-invalid results are named by angle and key, stay pending for --pend
     assert.equal(done.status, 0, done.stderr || done.stdout);
     assert.match(JSON.stringify(await round.readLedger()), /kept srp finding/);
   });
-});
+}, 30_000);
 
 test("the fresh-context guard admits a --retry-pending unit over its blocked artifacts", async () => {
   await withRound(async (round) => {

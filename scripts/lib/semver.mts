@@ -4,7 +4,7 @@ import https from "node:https";
 
 // Split off build metadata (ignored for precedence per SemVer) and the
 // prerelease suffix, e.g. "1.0.0-rc.3+abc" -> { core: "1.0.0", prerelease: "rc.3" }.
-function splitVersion(version) {
+function splitVersion(version: unknown): { core: string; prerelease: string | null } {
   const withoutBuild = String(version).split("+")[0];
   const dashIndex = withoutBuild.indexOf("-");
   return dashIndex === -1
@@ -12,7 +12,7 @@ function splitVersion(version) {
     : { core: withoutBuild.slice(0, dashIndex), prerelease: withoutBuild.slice(dashIndex + 1) };
 }
 
-function compareCoreVersions(a, b) {
+function compareCoreVersions(a: string, b: string): number {
   const numsA = a.split(".").map(Number);
   const numsB = b.split(".").map(Number);
   for (let i = 0; i < 3; i++) {
@@ -25,7 +25,7 @@ function compareCoreVersions(a, b) {
 // SemVer prerelease precedence: compare dot-separated identifiers left to
 // right; numeric identifiers compare numerically, a shorter identifier list
 // is lower, numeric identifiers are always lower than alphanumeric ones.
-function comparePrereleaseIdentifiers(a, b) {
+function comparePrereleaseIdentifiers(a: string, b: string): number {
   const idsA = a.split(".");
   const idsB = b.split(".");
   const len = Math.max(idsA.length, idsB.length);
@@ -48,7 +48,7 @@ function comparePrereleaseIdentifiers(a, b) {
 }
 
 // -1/0/1 per SemVer 2.0.0 precedence rules (build metadata ignored).
-export function compareSemver(a, b) {
+export function compareSemver(a: unknown, b: unknown): number {
   const va = splitVersion(a);
   const vb = splitVersion(b);
   const coreDiff = compareCoreVersions(va.core, vb.core);
@@ -68,7 +68,7 @@ export function compareSemver(a, b) {
 // absurdly long strings, and non-numeric cores — the class of value that
 // otherwise coerces to 0.0.0 in compareCoreVersions (`Number("x") || 0`) or
 // gets echoed verbatim into doctor's output.
-export function isPlausibleDistTagVersion(v) {
+export function isPlausibleDistTagVersion(v: unknown): v is string {
   if (typeof v !== "string" || v.length === 0 || v.length > 64) return false;
   if (!/^\d+\.\d+\.\d+$/.test(splitVersion(v).core)) return false;
   return /^[0-9A-Za-z.+-]+$/.test(v);
@@ -82,11 +82,11 @@ const REGISTRY_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 // degrades the freshness check instead of ever crashing `doctor`.
 // `getImpl` is an injectable https.get seam so tests can drive the
 // status/size-cap/deadline/dist-tag paths without network.
-export function fetchLatestPublishedVersion(packageName, { timeoutMs = REGISTRY_TIMEOUT_MS, getImpl = https.get } = {}) {
+export function fetchLatestPublishedVersion(packageName: string, { timeoutMs = REGISTRY_TIMEOUT_MS, getImpl = https.get }: { timeoutMs?: number; getImpl?: typeof https.get } = {}): Promise<string | null> {
   return new Promise((resolve) => {
     let settled = false;
-    let deadline;
-    const settle = (value) => {
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    const settle = (value: string | null) => {
       if (settled) return;
       settled = true;
       clearTimeout(deadline);

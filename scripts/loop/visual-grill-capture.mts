@@ -312,7 +312,7 @@ export async function captureDescriptorScreen(
         return { ok: false, screenshotPath: null, statePath: null, stopReason: `navigation left the app origin: ${currentUrl}` };
       }
     }
-    return { ok: true, screenshotPath: last.screenshotPath, statePath: last.statePath, stopReason: null };
+    return { ok: true, screenshotPath: last!.screenshotPath, statePath: last!.statePath, stopReason: null }; // `!`: the steps are non-empty
   } catch (err) {
     // Runner unavailable (launch threw) or a step failed => fail closed with a
     // reason, so the grill flags the visual gap unresolved. Clear the whole capture

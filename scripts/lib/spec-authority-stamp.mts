@@ -12,11 +12,9 @@ import { stampSpecAuthorityIdentity } from "@dev-loops/core/loop/spec-authority"
  * Read + parse an optional `--spec-authority <path>` JSON identity artifact.
  * Returns `undefined` when `specAuthorityPath` is undefined (flag absent —
  * caller stays a no-op). Fail-closed on malformed JSON.
- * @param {string|undefined} specAuthorityPath
- * @param {(message: string) => Error} parseErr — the caller's own parseError
- * @returns {Promise<object|undefined>}
+ * `parseErr` is the caller's own parseError.
  */
-export async function readSpecAuthorityIdentity(specAuthorityPath, parseErr) {
+export async function readSpecAuthorityIdentity(specAuthorityPath: string | undefined, parseErr: (message: string) => Error): Promise<any> {
   if (specAuthorityPath === undefined) return undefined;
   let raw;
   try {
@@ -35,11 +33,8 @@ export async function readSpecAuthorityIdentity(specAuthorityPath, parseErr) {
  * Stamp a record with the optional spec-authority identity. A pure no-op
  * (returns `record` unchanged) when `identity` is `undefined`. Fail-closed via
  * {@link stampSpecAuthorityIdentity} on a malformed identity.
- * @param {object} record
- * @param {object|undefined} identity
- * @returns {object}
  */
-export function stampOptionalSpecAuthority(record, identity) {
+export function stampOptionalSpecAuthority<T>(record: T, identity: Parameters<typeof stampSpecAuthorityIdentity>[1]) {
   if (identity === undefined) return record;
   return stampSpecAuthorityIdentity(record, identity);
 }

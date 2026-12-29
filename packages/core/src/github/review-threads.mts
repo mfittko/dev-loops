@@ -6,7 +6,17 @@ import { parseJsonText } from "./gh.mts";
 
 export { parseJsonText };
 
-function normalizeId(value, fallback) {
+type Signal = "high" | "mid" | "low";
+
+/** The fields that a CLI error can add to `Error`. */
+interface CliError extends Error {
+  code?: string;
+  configError?: unknown;
+  recovery?: unknown;
+  usage?: unknown;
+}
+
+function normalizeId<F extends string | null>(value: unknown, fallback: F): string | F {
   if (typeof value === "string" && value.trim().length > 0) {
     return value.trim();
   }
@@ -18,7 +28,7 @@ function normalizeId(value, fallback) {
   return fallback;
 }
 
-function normalizeBody(value) {
+function normalizeBody(value: unknown) {
   if (typeof value !== "string") {
     return "";
   }
@@ -26,7 +36,7 @@ function normalizeBody(value) {
   return value.trim();
 }
 
-function normalizeAuthor(author) {
+function normalizeAuthor(author: any) {
   if (!author || typeof author !== "object") {
     return {
       login: "",
@@ -49,7 +59,7 @@ function normalizeAuthor(author) {
   };
 }
 
-function extractRawComments(thread) {
+function extractRawComments(thread: any): any[] {
   if (Array.isArray(thread?.comments)) {
     return thread.comments;
   }
@@ -61,7 +71,7 @@ function extractRawComments(thread) {
   return [];
 }
 
-function extractRawThreads(payload) {
+function extractRawThreads(payload: any): any[] {
   if (Array.isArray(payload)) {
     return payload;
   }
@@ -83,11 +93,11 @@ function extractRawThreads(payload) {
   throw new Error("Could not find review threads in payload");
 }
 
-function compareIds(left, right) {
+function compareIds(left: string, right: string) {
   return left.localeCompare(right, undefined, { numeric: true });
 }
 
-function normalizeComment(comment, threadId, index, { isResolved = false } = {}) {
+function normalizeComment(comment: any, threadId: string, index: number, { isResolved = false } = {}) {
   const author = normalizeAuthor(comment?.author);
   const body = normalizeBody(comment?.body ?? comment?.bodyText ?? comment?.bodyHTML ?? "");
   const databaseId = comment?.databaseId === null || comment?.databaseId === undefined
@@ -108,9 +118,9 @@ function normalizeComment(comment, threadId, index, { isResolved = false } = {})
   };
 }
 
-export function parseReviewThreads(payload) {
+export function parseReviewThreads(payload: any) {
   const rawThreads = extractRawThreads(payload);
-  const comments = [];
+  const comments: ReturnType<typeof normalizeComment>[] = [];
   const threads = rawThreads.map((thread, threadIndex) => {
     const threadId = normalizeId(thread?.id ?? thread?.databaseId, `thread-${threadIndex + 1}`);
     const isResolved = Boolean(thread?.isResolved);
@@ -205,10 +215,8 @@ export function parseReviewThreads(payload) {
  * counts trusted threads only, and `summary.skippedUntrustedThreads` counts the unresolved threads with
  * no trusted comment, which `skippedUntrusted` lists with logins and the remedy, never text.
  * (`parseReviewThreads` additionally returns per-thread `untrusted`/`untrustedAuthors` and per-comment `trusted`.)
- *
- * @returns {{ summary: object, skippedUntrusted: Array<{ threadId: string, authors: string[], remedy: string }>, threads: Array<{ threadId: string, path: string|null, line: number|null, isOutdated: boolean, bodies: string[] }> }}
  */
-export function parseUnresolvedThreadBodies(payload) {
+export function parseUnresolvedThreadBodies(payload: any) {
   const rawThreads = extractRawThreads(payload);
   const { summary, skippedUntrusted, threads: parsedThreads } = parseReviewThreads(payload);
   const incompleteIds = new Set(parsedThreads.filter((thread) => thread.trustIncomplete).map((thread) => thread.id));
@@ -258,11 +266,8 @@ const MID_SIGNAL_PATTERNS = [
 /**
  * Classify a single comment by signal level using heuristic keyword matching.
  * No AI or API confidence data is used.
- *
- * @param {{ body?: string|null }} comment
- * @returns {"high"|"mid"|"low"}
  */
-export function classifyCommentSignal(comment) {
+export function classifyCommentSignal(comment: { body?: string | null } | null | undefined): Signal {
   const body = (typeof comment?.body === "string" ? comment.body : "").trim();
   if (body.length === 0) return "low";
 
@@ -277,13 +282,10 @@ export function classifyCommentSignal(comment) {
 
 /**
  * Classify a review thread by its highest comment signal level.
- *
- * @param {{ comments: Array<{ body?: string|null }> }} thread
- * @returns {"high"|"mid"|"low"}
  */
-export function classifyThreadSignal(thread) {
+export function classifyThreadSignal(thread: { comments?: Array<{ body?: string | null }> } | null | undefined): Signal {
   const comments = Array.isArray(thread?.comments) ? thread.comments : [];
-  let maxSignal = "low";
+  let maxSignal: Signal = "low";
   for (const comment of comments) {
     const signal = classifyCommentSignal(comment);
     if (signal === "high") return "high";
@@ -300,11 +302,10 @@ export function classifyThreadSignal(thread) {
  * (including human replies in Copilot threads, which may clarify severity).
  * Returns null if no Copilot-authored threads exist.
  *
- * @param {{ threads: Array<object>, comments: Array<object> }} parsedResult — output of parseReviewThreads()
- * @param {(login: string) => boolean} isCopilotLoginFn — predicate for Copilot authors
- * @returns {"high"|"mid"|"low"|null}
+ * `parsedResult` is the output of `parseReviewThreads()`, often read back from
+ * JSON; `isCopilotLoginFn` is the predicate for Copilot authors.
  */
-export function classifyReviewThreadsSignal(parsedResult, isCopilotLoginFn) {
+export function classifyReviewThreadsSignal(parsedResult: any, isCopilotLoginFn: (login: string) => boolean): Signal | null {
   const threads = Array.isArray(parsedResult?.threads) ? parsedResult.threads : [];
   const flatComments = Array.isArray(parsedResult?.comments) ? parsedResult.comments : [];
   if (flatComments.length === 0) return null;
@@ -317,11 +318,11 @@ export function classifyReviewThreadsSignal(parsedResult, isCopilotLoginFn) {
     commentsByThread.get(tid).push(comment);
   }
 
-  let maxSignal = null;
+  let maxSignal: Signal | null = null;
   for (const thread of threads) {
     const threadComments = commentsByThread.get(thread.id) ?? [];
     const hasCopilotComment = threadComments.some(
-      (c) => typeof c?.author?.login === "string" && isCopilotLoginFn(c.author.login),
+      (c: any) => typeof c?.author?.login === "string" && isCopilotLoginFn(c.author.login),
     );
     if (!hasCopilotComment) continue;
     const signal = classifyThreadSignal({ comments: threadComments });
@@ -334,7 +335,7 @@ export function classifyReviewThreadsSignal(parsedResult, isCopilotLoginFn) {
 }
 
 
-export function parseCliArgs(argv) {
+export function parseCliArgs(argv: string[]) {
   const { values } = parseCliTokens(argv, {
     input: { type: "string" },
   });
@@ -344,7 +345,7 @@ export function parseCliArgs(argv) {
   };
 }
 
-export async function readInput({ inputPath, stdin = process.stdin } = {}) {
+export async function readInput({ inputPath, stdin = process.stdin }: { inputPath?: string; stdin?: NodeJS.ReadableStream } = {}) {
   if (inputPath) {
     return readFile(inputPath, "utf8");
   }
@@ -374,8 +375,8 @@ export async function readInput({ inputPath, stdin = process.stdin } = {}) {
 // carries the same "usage exists, go look" signal at a fraction of the size;
 // --help itself is unaffected (it prints the full USAGE text directly, never
 // through this function).
-export function formatCliError(error, { usage } = {}) {
-  const payload = { ok: false, error: error instanceof Error ? error.message : String(error) };
+export function formatCliError(error: CliError | string | null | undefined, { usage }: { usage?: string } = {}) {
+  const payload: { ok: boolean; error: string; code?: string; configError?: unknown; recovery?: unknown; hint?: string } = { ok: false, error: error instanceof Error ? error.message : String(error) };
   if (error instanceof Error && error.code === "config_load_failed") {
     payload.code = error.code;
     payload.configError = error.configError;

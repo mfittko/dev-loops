@@ -2,6 +2,10 @@ export { createTrackerAdapter } from "./adapter.mts";
 export { createGithubTrackerAdapter } from "./github-adapter.mts";
 
 import { createGithubTrackerAdapter } from "./github-adapter.mts";
+import type { TrackerAdapter } from "./adapter.mts";
+import type { ConfigInput } from "../config/config.mts";
+
+type TrackerProviders = Readonly<Record<string, (deps: { env?: NodeJS.ProcessEnv; ghCommand?: string }) => TrackerAdapter>>;
 
 /** Built-in provider registry — GitHub is the only baked-in provider in v1
  * (issue #1408); an external provider registers here post-1.0 (or a consumer
@@ -27,12 +31,11 @@ const BUILTIN_PROVIDERS = Object.freeze({
  * silently falling back to GitHub. `config?.tracker?.plugin` is reserved for
  * a consumer's own module-loading resolver in front of this — not
  * implemented in this pass (non-goal, #1408).
- *
- * @param {import("../config/config.mts").DevLoopConfig|null|undefined} config
- * @param {{ env?: NodeJS.ProcessEnv, ghCommand?: string, providers?: Record<string, Function> }} [deps]
- * @returns {import("./adapter.mts").TrackerAdapter}
  */
-export function resolveTrackerAdapter(config, { env, ghCommand, providers = BUILTIN_PROVIDERS } = {}) {
+export function resolveTrackerAdapter(
+  config: ConfigInput,
+  { env, ghCommand, providers = BUILTIN_PROVIDERS }: { env?: NodeJS.ProcessEnv; ghCommand?: string; providers?: TrackerProviders } = {}
+): TrackerAdapter {
   const provider = config?.tracker?.provider?.trim() || "github";
   const factory = providers[provider];
   if (typeof factory !== "function") {

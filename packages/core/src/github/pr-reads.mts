@@ -7,24 +7,23 @@
 
 import { parseJsonText } from "./gh.mts";
 import { open } from "./issue-reads.mts";
+import type { Runtime as ReadRuntime } from "./issue-reads.mts";
 import { getPullRequest, isPrViewField, listAllIssueComments, listPullRequestReviews, listReviewThreads } from "./rest-reads.mts";
 import { runChild as defaultRunChild } from "./run-child.mts";
 
-/** @typedef {{ repo: string, pr: number | string }} PrTarget */
-/** @typedef {import("./issue-reads.mts").Runtime & { ghCommand?: string, runChild?: typeof defaultRunChild }} Runtime */
+interface PrTarget {
+  repo: string;
+  pr: number | string;
+}
+type Runtime = ReadRuntime & { ghCommand?: string; runChild?: typeof defaultRunChild };
 
 /**
  * Settles as `promise` does, or rejects when `signal` aborts first. The work behind `promise` is not
  * cancelled: a shared login read or a retry delay ends on its own time limit.
- *
- * @template T
- * @param {Promise<T>} promise
- * @param {AbortSignal} [signal]
- * @returns {Promise<T>}
  */
-function untilAborted(promise, signal) {
+function untilAborted<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return promise;
-  return new Promise((resolve, reject) => {
+  return new Promise<T>((resolve, reject) => {
     const abort = () => reject(signal.reason);
     if (signal.aborted) abort();
     else signal.addEventListener("abort", abort, { once: true });
@@ -37,16 +36,17 @@ function untilAborted(promise, signal) {
  *
  * gh-wire has no reader for the fields outside its tables (files, commits and others): `gh` answers a list
  * that names one, through `run`. `run` and `ghCommand` serve that read only, and it takes no `signal`.
- *
- * @param {{ repo: string, pr: number | string, fields?: string, ghFields?: string }} options
- * @param {import("./issue-reads.mts").Runtime & { ghCommand?: string, run?: typeof defaultRunChild }} [runtime]
  */
-export async function viewPr(options, runtime = {}) {
-  const fields = /** @type {string} */ (options.ghFields ?? options.fields).split(",");
+export async function viewPr(
+  options: PrTarget & { fields?: string; ghFields?: string },
+  runtime: ReadRuntime & { ghCommand?: string; run?: typeof defaultRunChild } = {}
+): Promise<{ ok: true; pr: any }> {
+  // `!`: each caller passes `fields` or `ghFields`; a call with neither throws here.
+  const fields = (options.ghFields ?? options.fields)!.split(",");
   if (fields.every(isPrViewField)) {
     const read = async () => {
       const { client, target } = await open(options.repo, runtime);
-      return { ok: /** @type {const} */ (true), pr: await getPullRequest(client, { ...target, pr: Number(options.pr), fields }) };
+      return { ok: (true) as const, pr: await getPullRequest(client, { ...target, pr: Number(options.pr), fields }) };
     };
     return untilAborted(read(), runtime.signal);
   }
@@ -157,12 +157,10 @@ export const LIST_REVIEW_THREADS_QUERY = [
  * One read of this module. A caller that counts its GitHub calls hangs `countCalls` on its `runChild`;
  * the reads start no child. shortcut: a read with several pages counts once; count in the client's hook when
  * a budget needs each request.
- *
- * @param {string} repo
- * @param {Runtime} runtime
  */
-const counted = (repo, runtime) => {
-  /** @type {any} */ (runtime.runChild)?.countCalls?.(1);
+const counted = (repo: string, runtime: Runtime) => {
+  // cast: a counting caller sets `countCalls` on its function; `?.` covers the others
+  (runtime.runChild as any)?.countCalls?.(1);
   return open(repo, runtime);
 };
 
@@ -170,38 +168,25 @@ const counted = (repo, runtime) => {
  * The raw thread nodes of all pages. Each node keeps `comments.pageInfo`.
  * Throws on a failed page, on a page without `nodes`, on a missing field, on a
  * missing or repeated cursor and past `maxPages` (`readThreadPages`).
- *
- * @param {PrTarget} target
- * @param {Runtime & { query: string, maxPages: number }} options
  */
-export async function readReviewThreads({ repo, pr }, { query, maxPages, ...runtime }) {
+export async function readReviewThreads({ repo, pr }: PrTarget, { query, maxPages, ...runtime }: Runtime & { query: string; maxPages: number }) {
   const { client, target } = await counted(repo, runtime);
   return listReviewThreads(client, { ...target, pr: Number(pr), query, maxPages });
 }
 
-/**
- * The PR's raw REST issue comments.
- *
- * @param {PrTarget} target
- * @param {Runtime} [runtime]
- */
-export async function listIssueComments({ repo, pr }, runtime = {}) {
+/** The PR's raw REST issue comments. */
+export async function listIssueComments({ repo, pr }: PrTarget, runtime: Runtime = {}) {
   const { client, target } = await counted(repo, runtime);
   return listAllIssueComments(client, { ...target, issue: Number(pr) });
 }
 
 // The reviews path and `gh` arguments for the scripts that still read reviews with a direct `gh` call
 // (the path is exported separately for a REST fallback URL). `listRestPrReviews` uses the route of gh-wire.
-export const prReviewsApiPath = (/** @type {string} */ repo, /** @type {number | string} */ pr) => `repos/${repo}/pulls/${pr}/reviews?per_page=100`;
-export const prReviewsApiArgs = (/** @type {string} */ repo, /** @type {number | string} */ pr) => ["api", "--paginate", "--slurp", prReviewsApiPath(repo, pr)];
+export const prReviewsApiPath = (repo: string, pr: number | string) => `repos/${repo}/pulls/${pr}/reviews?per_page=100`;
+export const prReviewsApiArgs = (repo: string, pr: number | string) => ["api", "--paginate", "--slurp", prReviewsApiPath(repo, pr)];
 
-/**
- * The PR's raw REST reviews (node_id, user, author_association, commit_id, body kept), for readers that pin one review.
- *
- * @param {PrTarget} target
- * @param {Runtime} [runtime]
- */
-export async function listRestPrReviews({ repo, pr }, runtime = {}) {
+/** The PR's raw REST reviews (node_id, user, author_association, commit_id, body kept), for readers that pin one review. */
+export async function listRestPrReviews({ repo, pr }: PrTarget, runtime: Runtime = {}) {
   const { client, target } = await counted(repo, runtime);
   return listPullRequestReviews(client, { ...target, pr: Number(pr) });
 }

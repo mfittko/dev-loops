@@ -23,26 +23,9 @@ import { fileURLToPath } from "node:url";
 import { detectRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
 import { shellQuote } from "../_cli-primitives.mts";
 import { parseAllWorktreePaths, parseMainWorktreePath, realpathNearestExisting, resolveContainingWorktreeRoot } from "@dev-loops/core/loop/worktree-guard";
-import { gitEnvNoDirOverrides } from "@dev-loops/core/loop/git-env";
+import { gitEnvNoDirOverrides, resolveRepoRoot } from "../lib/repo-root.mts";
 
-export { gitEnvNoDirOverrides };
-
-export function resolveRepoRoot(cwd, { gitCommand = "git" } = {}) {
-  // A checkout root is already authoritative and needs no `git rev-parse`.
-  // `.devloops` also identifies the synthetic repo roots used by hermetic
-  // callers/tests, where spawning Git can only fail and adds avoidable fan-out.
-  if (existsSync(path.join(cwd, ".git")) || existsSync(path.join(cwd, ".devloops"))) {
-    return cwd;
-  }
-  try {
-    return execFileSync(gitCommand, ["rev-parse", "--show-toplevel"], {
-      cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: gitEnvNoDirOverrides(),
-    }).trim() || cwd;
-  } catch {
-    // git failed or cwd is not inside a git repo (or git is unavailable) -> fall back to cwd.
-    return cwd;
-  }
-}
+export { gitEnvNoDirOverrides, resolveRepoRoot };
 
 /**
  * Resolve the PRIMARY (main) git worktree root for `cwd`, independent of which
