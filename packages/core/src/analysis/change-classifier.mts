@@ -97,7 +97,7 @@ interface DynamicAngleResult {
   skippedAngles: string[];
   /** Why each angle was skipped. */
   reasons: Record<string, string>;
-  /** Catalog angles added (additive mode only, see #1048). */
+  /** Catalog angles added from `anglePool`; empty unless additive mode is on. */
   addedAngles: string[];
   /** Why each added angle was added. */
   addedReasons: Record<string, string>;
