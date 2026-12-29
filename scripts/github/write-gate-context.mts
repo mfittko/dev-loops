@@ -8,7 +8,7 @@
  * builder, a writer, a reader for round-trip use, and the CLI entrypoint (`main`).
  *
  * Angle resolution is NOT re-implemented here. The single source of truth is
- * `resolveGateAnglesDynamic(config, gate, { diff })` from @dev-loops/core/config:
+ * `resolveGateAnglesDynamic(config, gate, { diff })` from @dev-loops/core/loop/gate-angle-selection:
  * it honors the mandatory-angle floor and keeps the static pool when dynamic
  * resolution is disabled or no diff exists. This module only maps that
  * resolver's output (see `rationaleFromResolver`).
@@ -27,7 +27,9 @@ import { parseArgs } from "node:util";
 import { readSealed } from "./_gate-artifact-seal.mts";
 import { closedFingerprints, readOperatorFocusFile } from "../loop/_operator-focus.mts";
 
-import { GATE_ANGLE_SCOPES, GATE_FULL_LABEL, findAngleEntry, loadDevLoopConfigStrict, resolveClassifyRules, resolveFanoutGroups, resolveFanoutMaxConcurrent, resolveFanoutSequential, resolveFanoutEffectiveConcurrency, resolveFanoutSizeTier, resolveGateAngleContract, resolveGateAngleScope, resolveGateAnglesDynamic, resolveMaxAnglesPerGroup, resolveReviewerRole, resolveRoleModel } from "@dev-loops/core/config";
+import { GATE_ANGLE_SCOPES, findAngleEntry, loadDevLoopConfigStrict, resolveClassifyRules, resolveGateAngleScope, resolveReviewerRole, resolveRoleModel } from "@dev-loops/core/config";
+import { resolveGateAnglesDynamic } from "@dev-loops/core/loop/gate-angle-selection";
+import { GATE_FULL_LABEL, resolveFanoutGroups, resolveFanoutMaxConcurrent, resolveFanoutSequential, resolveFanoutEffectiveConcurrency, resolveFanoutSizeTier, resolveGateAngleContract, resolveMaxAnglesPerGroup } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { evaluatePrSizeBudget } from "../loop/check-size-budget.mts";
 import { angleReviewSurface } from "@dev-loops/core/loop/gate-carry-forward";
 import { baseAngleName, listOpenActItems, orderAnglesByCatalog, pastCapBlockers, resolveFindingFile, resolveGateAngleCatalogKey, reviewerBudgetPreflight, scheduleFanoutWaves } from "@dev-loops/core/loop/gate-fanin";
