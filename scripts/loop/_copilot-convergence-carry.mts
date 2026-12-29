@@ -108,10 +108,8 @@ export function decideDeltaFiles(payload: ComparePayload | null): string[] | nul
 // The delta between two heads from one compare read; null when the read fails
 // or its answer is uncertain.
 export async function readDeltaChangedFiles({ repo, base, head }: DeltaTarget, { env = process.env, runChild }: CarryRuntime = {}) {
-  // A caller that counts its GitHub reads hangs `countCalls` on its `runChild`.
-  (runChild as any)?.countCalls?.(1);
   try {
-    return decideDeltaFiles(await compareCommits({ repo, base, head }, { env }));
+    return decideDeltaFiles(await compareCommits({ repo, base, head }, { env, runChild }));
   } catch {
     return null;
   }
@@ -126,9 +124,8 @@ export async function fetchDeltaChangedFiles(target: DeltaTarget, runtime: Carry
 // Returns "" on any failure: the caller then skips the reduction and keeps
 // the raw delta, so a non-doc delta still re-opens the round.
 export async function fetchPrBaseRefName({ repo, pr }: PrTarget, { env = process.env, runChild }: CarryRuntime = {}): Promise<string> {
-  (runChild as any)?.countCalls?.(1);
   try {
-    return await readPrBaseRefName({ repo, pr }, { env });
+    return await readPrBaseRefName({ repo, pr }, { env, runChild });
   } catch {
     return "";
   }

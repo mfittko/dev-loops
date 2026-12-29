@@ -45,11 +45,7 @@ type Review = any;
 interface PrTarget { repo: string; pr: number | string }
 export interface DispositionRuntime { env?: NodeJS.ProcessEnv; cwd?: string; repoRoot?: string; ledgerCheckouts?: string[]; runChild?: any }
 
-// A caller that counts its GitHub reads hangs `countCalls` on its `runChild`.
-const readComments = (target: PrTarget, { env = process.env, runChild }: DispositionRuntime) => {
-  runChild?.countCalls?.(1);
-  return readIssueCommentRows(target, { env });
-};
+const readComments = (target: PrTarget, { env = process.env, runChild }: DispositionRuntime) => readIssueCommentRows(target, { env, runChild });
 
 // Synthetic angle name of the judge finding built from a Copilot review body (not a gate angle).
 export const COPILOT_BODY_ANGLE = "copilot-body";
@@ -338,7 +334,7 @@ export async function resolveCurrentHeadBodyFeedback(
       runtime,
     );
     const effective = reviewSummary.effectiveCopilotReviews ?? [];
-    let currentReviews: Review[] = effective.filter((r: Review) =>currentReviewId != null && String(r?.id) === String(currentReviewId));
+    let currentReviews: Review[] = effective.filter((r: Review) => currentReviewId != null && String(r?.id) === String(currentReviewId));
     if (currentReviews.length === 0) {
       // A null bodyFindingReviewId means tied current-head reviews: forward the signaling bodies tied at the latest submittedAt.
       const signaling: Review[] = effective.filter((r: Review) => r?.state !== "PENDING" && (r?.commit?.oid ?? r?.commit_id) === headSha
@@ -425,7 +421,7 @@ export async function withPinnedCopilotBodyCluster(findings: any[], order: any):
   });
   if (createHash("sha256").update(bytes).digest("hex") !== pinned.sha256) throw new Error(`GATE-EXEC-COPILOT-BODY-TO-JUDGE: ${pinned.path} changed since the judge work order pinned it; re-emit the judge work order`);
   const body = JSON.parse(bytes.toString("utf8"));
-  return [...findings, ...body.findings.map((finding: any) =>({ angle: body.angle, ...finding, clusterId: order.copilotBodyClusterId }))];
+  return [...findings, ...body.findings.map((finding: any) => ({ angle: body.angle, ...finding, clusterId: order.copilotBodyClusterId }))];
 }
 
 /**
@@ -438,7 +434,7 @@ export async function withPinnedJudgeClusters(findings: any[], order: any): Prom
   const ids = order?.secondModelClusterIds;
   if (!ids) return withBody;
   const pinned = order.requiredReads?.find((read: any) => read?.kind === "second-model");
-  const refuse = (why: string) =>new Error(`ADR 4177: ${why}; re-emit the judge work order with emit-judge-work-order.mjs`);
+  const refuse = (why: string) => new Error(`ADR 4177: ${why}; re-emit the judge work order with emit-judge-work-order.mjs`);
   if (!pinned) throw refuse("the judge work order names secondModelClusterIds but pins no second-model read");
   if (withBody.length !== ids[0]) throw refuse(`the findings input gives ${withBody.length} findings before the second-model clusters but the work order pinned them at ${ids[0]}`);
   const bytes = await readFile(pinned.path).catch((error) => {
@@ -457,7 +453,7 @@ export async function withPinnedJudgeClusters(findings: any[], order: any): Prom
  */
 export function severityBeforePromotion(input: any, judgeVerdict: any, fallback: string) {
   if (input?.reportedSeverity === undefined) return input?.severity ?? fallback;
-  return normalizeSeverity(judgeVerdict.dispositions.find((d: any) =>d?.index === input.clusterId)?.severity);
+  return normalizeSeverity(judgeVerdict.dispositions.find((d: any) => d?.index === input.clusterId)?.severity);
 }
 
 /**
@@ -466,7 +462,7 @@ export function severityBeforePromotion(input: any, judgeVerdict: any, fallback:
  * Shared by judge-pass and the findings-log writer so the two ledgers of one round carry one verdict.
  */
 export function raiseVerdictForActedCopilotBlock(verdict: string, actedCopilotSeverities: string[], blockingSeverities: readonly string[]) {
-  return verdict === "clean" && actedCopilotSeverities.some((severity) =>blockingSeverities.includes(severity)) ? "findings_present" : verdict;
+  return verdict === "clean" && actedCopilotSeverities.some((severity) => blockingSeverities.includes(severity)) ? "findings_present" : verdict;
 }
 
 /**
@@ -474,7 +470,7 @@ export function raiseVerdictForActedCopilotBlock(verdict: string, actedCopilotSe
  * body or a second-model finding (both keep their relevance disposition). A work order with neither leaves the verdict unchanged.
  */
 export function withoutCopilotBodyDecision(verdict: any, order: any) {
-  const appended = [...(order?.requiredReads?.some((read: any) =>read?.kind === "copilot-body-feedback") ? [order.copilotBodyClusterId] : []), ...(order?.secondModelClusterIds ?? [])];
+  const appended = [...(order?.requiredReads?.some((read: any) => read?.kind === "copilot-body-feedback") ? [order.copilotBodyClusterId] : []), ...(order?.secondModelClusterIds ?? [])];
   if (appended.length === 0 || !Array.isArray(verdict?.decisions)) return verdict;
-  return { ...verdict, decisions: verdict.decisions.filter((d: any) =>!appended.includes(d?.index)) };
+  return { ...verdict, decisions: verdict.decisions.filter((d: any) => !appended.includes(d?.index)) };
 }

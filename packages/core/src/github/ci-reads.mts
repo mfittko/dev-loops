@@ -8,7 +8,7 @@ import {
   downloadArtifactZip, getPullRequestChecks, listRepositoryArtifacts,
 } from "./ci-issue-transport.mts";
 import { isRateLimitError } from "./gh.mts";
-import { open } from "./issue-reads.mts";
+import { counted, open } from "./issue-reads.mts";
 
 export { createGitHubClient, listPullRequestFiles } from "./ci-issue-transport.mts";
 
@@ -37,25 +37,25 @@ export async function readHeadCi({ repo, headSha }, runtime = {}) {
 
 /** Every commit status of one head SHA. A failed read is thrown. */
 export async function readHeadStatuses({ repo, headSha }: { repo: string; headSha: string }, runtime: ReadRuntime = {}): Promise<any[]> {
-  const { client, target } = await open(repo, runtime);
+  const { client, target } = await counted(repo, runtime);
   return listCommitStatuses(client, { ...target, ref: headSha });
 }
 
 /** The checks of a pull request head with their `gh pr checks` buckets. */
 export async function readPrChecks({ repo, pr }: Target, runtime: ReadRuntime = {}) {
-  const { client, target } = await open(repo, runtime);
+  const { client, target } = await counted(repo, runtime);
   return getPullRequestChecks(client, { ...target, pr: Number(pr) });
 }
 
 /** The workflow artifacts of a repository with exactly this name. */
 export async function readArtifacts({ repo, name }: { repo: string; name: string }, runtime: ReadRuntime = {}): Promise<any[]> {
-  const { client, target } = await open(repo, runtime);
+  const { client, target } = await counted(repo, runtime);
   return listRepositoryArtifacts(client, { ...target, name });
 }
 
 /** The zip of one artifact, at most `maxBytes`. The signed download address is read without the token. */
 export async function readArtifactZip({ repo, artifactId, maxBytes }: { repo: string; artifactId: number; maxBytes: number }, runtime: ReadRuntime = {}): Promise<Buffer> {
-  const { client, target } = await open(repo, runtime);
+  const { client, target } = await counted(repo, runtime);
   return downloadArtifactZip(client, { ...target, artifactId, maxBytes, signal: runtime.signal });
 }
 
@@ -89,10 +89,10 @@ export async function readPrHead({ repo, pr }, runtime = {}) {
 }
 
 type Target = { repo: string; pr: number | string };
-type ReadRuntime = { env?: Record<string, string | undefined>; client?: any; signal?: AbortSignal };
+type ReadRuntime = { env?: Record<string, string | undefined>; client?: any; signal?: AbortSignal; runChild?: any };
 
 async function readPrField({ repo, pr }: Target, field: string, runtime: ReadRuntime): Promise<string> {
-  const { client, target } = await open(repo, runtime);
+  const { client, target } = await counted(repo, runtime);
   const value = (await getPullRequest(client, { ...target, pr: Number(pr), fields: [field] }))[field];
   return typeof value === "string" ? value.trim() : "";
 }
@@ -106,7 +106,7 @@ export async function readPrHeadSha(pull: Target, runtime: ReadRuntime = {}): Pr
 
 /** The head, base and labels of a pull request under the field names of `gh pr view --json`. */
 export async function readPrBranchFacts({ repo, pr }: Target, runtime: ReadRuntime = {}): Promise<any> {
-  const { client, target } = await open(repo, runtime);
+  const { client, target } = await counted(repo, runtime);
   return getPullRequest(client, { ...target, pr: Number(pr), fields: ["headRefName", "headRefOid", "baseRefName", "labels"] });
 }
 
@@ -115,19 +115,19 @@ export const readPrBaseRefName = (pull: Target, runtime: ReadRuntime = {}) => re
 
 /** The answer of the compare API for `base...head`. */
 export async function compareCommits({ repo, base, head }: { repo: string; base: string; head: string }, runtime: ReadRuntime = {}): Promise<any> {
-  const { client, target } = await open(repo, runtime);
+  const { client, target } = await counted(repo, runtime);
   return getCommitComparison(client, { ...target, base, head });
 }
 
 /** The requested reviewers of a pull request, as REST answers them. */
 export async function readRequestedReviewers({ repo, pr }: Target, runtime: ReadRuntime = {}): Promise<any> {
-  const { client, target } = await open(repo, runtime);
+  const { client, target } = await counted(repo, runtime);
   return getRequestedReviewers(client, { ...target, pr: Number(pr) });
 }
 
 /** Every review request of the timeline of a pull request: who was asked and when. */
 export async function readReviewRequests({ repo, pr }: Target, runtime: ReadRuntime = {}): Promise<{ login: unknown; createdAt: string }[]> {
-  const { client, target } = await open(repo, runtime);
+  const { client, target } = await counted(repo, runtime);
   const events = await listTimelineEvents(client, { ...target, issue: Number(pr) });
   return events
     .filter((event: any) => event?.event === "review_requested")

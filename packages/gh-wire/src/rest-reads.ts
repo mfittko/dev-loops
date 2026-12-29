@@ -32,7 +32,7 @@ export const getIssueComment = (client: GitHubClient, { owner, repo, commentId }
   get(client, "GET /repos/{owner}/{repo}/issues/comments/{comment_id}", { owner, repo, comment_id: commentId });
 export const getReviewComment = (client: GitHubClient, { owner, repo, commentId }: RepoTarget & { commentId: number }) =>
   get(client, "GET /repos/{owner}/{repo}/pulls/comments/{comment_id}", { owner, repo, comment_id: commentId });
-export const listRunJobsPage =(client: GitHubClient, target: PageTarget & { runId: number }) =>
+export const listRunJobsPage = (client: GitHubClient, target: PageTarget & { runId: number }) =>
   get(client, "GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs", paged({ ...target, runId: undefined, run_id: target.runId }));
 export const listMilestonesPage = (client: GitHubClient, target: PageTarget & { state?: string }) =>
   get(client, "GET /repos/{owner}/{repo}/milestones", paged({ ...target }));
@@ -264,14 +264,14 @@ export const listRepositoryArtifacts = (client: GitHubClient, { owner, repo, nam
  */
 export async function downloadArtifactZip(
   client: GitHubClient,
-  { owner, repo, artifactId, maxBytes, signal, fetch = globalThis.fetch }: RepoTarget & { artifactId: number; maxBytes: number; signal?: AbortSignal; fetch?: (url: string, options?: any) => Promise<Response> },
+  { owner, repo, artifactId, maxBytes, signal }: RepoTarget & { artifactId: number; maxBytes: number; signal?: AbortSignal },
 ): Promise<Buffer> {
   const answer = await client.request("GET /repos/{owner}/{repo}/actions/artifacts/{artifact_id}/{archive_format}", {
     owner, repo, artifact_id: artifactId, archive_format: "zip", request: { redirect: "manual" },
   });
   const location = answer.headers.location;
   if (!location || new URL(location).protocol !== "https:") throw new Error("GitHub gave no https download address for the artifact.");
-  const response = await fetch(location, { method: "GET", redirect: "error", signal });
+  const response = await globalThis.fetch(location, { method: "GET", redirect: "error", signal });
   if (!response.ok || !response.body) throw new Error(`The artifact download failed with status ${response.status}.`);
   const chunks: Uint8Array[] = [];
   let size = 0;

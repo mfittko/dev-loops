@@ -808,7 +808,7 @@ for (const scenario of ["miss", "miss-diff-opts", "miss-inter-hunk", "touch", "t
     const deps = { env: runIdFreeEnv(scenario.endsWith("diff-opts") ? { GIT_DIFF_OPTS: "-u100" } : {}), ghCommand: "gh", repoRoot: root, runChild: useGhBridge(async (cmd, args, env, stdin) => {
       if (cmd === "git") { const r = spawnSync(cmd, args, { cwd: root, env, encoding: "utf8" }); return { code: r.status, stdout: r.stdout, stderr: r.stderr }; }
       // The head moves before the second head read, which names the head alone.
-      if (args[0] === "pr") return { code: 0, stdout: JSON.stringify({ headRefOid: scenario === "head-race" && args.at(-1) === "headRefOid" ? candidate : head,statusCheckRollup: ["red", "pending"].includes(scenario) ? [{ name: "unit" }] : [], baseRefName: scenario === "base-merge" ? "base-line" : "main" }) };
+      if (args[0] === "pr") return { code: 0, stdout: JSON.stringify({ headRefOid: scenario === "head-race" && args.at(-1) === "headRefOid" ? candidate : head, statusCheckRollup: ["red", "pending"].includes(scenario) ? [{ name: "unit" }] : [], baseRefName: scenario === "base-merge" ? "base-line" : "main" }) };
       if (args[1] === "user") return { code: 0, stdout: JSON.stringify({ login: "gate" }) };
       if (args[1]?.includes("/compare/")) return { code: 0, stdout: JSON.stringify({ status: ["behind", "diverged"].includes(scenario) && args[1].endsWith(`${candidate}...${head}`) ? scenario : "ahead" }) };
       if (args[1]?.includes("/pulls/comments/")) {
@@ -845,8 +845,12 @@ for (const scenario of ["miss", "miss-diff-opts", "miss-inter-hunk", "touch", "t
       assert.deepEqual(JSON.parse(bytes).map((thread) => thread.threadId), ids);
     }
     else {
+      // The watch cycle counts the GitHub reads through `countCalls`, the two PR reads and the comment read included.
+      let counted = 0;
+      deps.runChild.countCalls = (n) => { counted += n; };
       const result = await verifyFixerDisposition(options, deps);
       assert.equal(result.complete, true, JSON.stringify(result));
+      if (scenario === "miss") assert.equal(counted, 11);
       assert.ok(posts.length); assert.ok(posts.every((body) => body.includes(candidate)));
       const count = posts.length;
       assert.equal((await verifyFixerDisposition({ ...options, check: true }, deps)).complete, true);

@@ -110,8 +110,6 @@ test("each rejected write has a typed reason", async () => {
     [422, { message: "Validation Failed", errors: [{ code: "already_exists" }] }, "already exists"],
     [403, { message: "Resource not accessible" }, "blocked by policy"],
     [405, { message: "Merge is blocked" }, "blocked by policy"],
-    // Another merge moved the base between the check and this write.
-    [405, { message: "Base branch was modified. Review and try the merge again." }, "conflict"],
     [409, { message: "Head branch was modified" }, "conflict"],
     [422, { message: "Validation Failed" }, "invalid"],
   ]) {

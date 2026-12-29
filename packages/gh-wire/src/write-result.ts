@@ -23,11 +23,7 @@ export type WriteOutcome<T> =
 const REFUSAL_TYPES: Record<string, RejectReason> = { NOT_FOUND: "not found", FORBIDDEN: "blocked by policy", UNPROCESSABLE: "invalid", INSUFFICIENT_SCOPES: "blocked by policy" };
 const STATUS_REASONS: Record<number, RejectReason> = { 401: "blocked by policy", 403: "blocked by policy", 404: "not found", 405: "blocked by policy", 409: "conflict", 451: "blocked by policy" };
 
-const reasonOf = (reason: RejectReason, message: string): RejectReason => {
-  if (reason === "invalid" && /already[ _]exists/iu.test(message)) return "already exists";
-  // A merge race answers 405, as a protection rule does: only the race passes on a new try.
-  return reason === "blocked by policy" && /base branch was modified/iu.test(message) ? "conflict" : reason;
-};
+const reasonOf = (reason: RejectReason, message: string): RejectReason => (reason === "invalid" && /already[ _]exists/iu.test(message) ? "already exists" : reason);
 
 /** Whether the `data` of a GraphQL answer shows that a mutation field ran. */
 export const holdsValue = (data: object | null | undefined) => Object.values(data ?? {}).some((value) => value !== null);

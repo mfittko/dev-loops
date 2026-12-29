@@ -67,8 +67,9 @@ async function openPr(op: string, { repo, pr }: PrTarget, { env = process.env, r
   return { client: github.client, target: { ...github.target, number: Number(pr) } };
 }
 
-// A read of the operation that fails before the write keeps the sentence of the write.
-const named = (label: string) => (error: Error): never => {
+// A read of the operation that fails before the write keeps the sentence of the write. The error keeps its
+// `code` and `recovery`.
+export const named = (label: string) => (error: Error): never => {
   error.message = `${label}: ${error.message}`;
   throw error;
 };
@@ -130,7 +131,7 @@ export async function stagePendingReview({ repo, pr, review }: PrTarget & { revi
   return unwrapWrite(outcome, "gh command failed", `Read the reviews of PR #${pr} of ${repo} before a retry: the pending review may have landed.`);
 }
 
-export async function resolveThread(threadId: string,{ env = process.env, runChild = defaultRunChild, client, signal }: WriteRuntime = {}) {
+export async function resolveThread(threadId: string, { env = process.env, runChild = defaultRunChild, client, signal }: WriteRuntime = {}) {
   assertGithubWriteStubbedInTestMode(runChild, "review thread resolve", { env });
   // A thread id names its repository, so this write needs no repository target.
   const outcome = await resolveReviewThread(client ?? await createGitHubClient({ env, signal }), { threadId });

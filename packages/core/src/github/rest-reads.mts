@@ -4,4 +4,4 @@ export {
   listPullRequestCommits, listPullRequestFiles, listPullRequests, listRulesetsPage, listRunJobsPage, listTimelinePage,
   listWorkflowRuns, searchIssues, listAllIssueComments, listIssueCommentRows, listPullRequestReviews, listReviewThreads,
   getPullRequest, getPullRequestGateFacts, getReviewComment, isPrViewField,
-}from "@dev-loops/gh-wire";
+} from "@dev-loops/gh-wire";

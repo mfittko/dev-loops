@@ -75,6 +75,18 @@ test("reconcile: a re-fire whose answer is an error of the server is sent once a
   assert.deepEqual(github.reruns(), [RERUN_ROUTE]);
 });
 
+test("reconcile: a failed status read keeps the code and the recovery of the client error", async () => {
+  const usedUp = new Response(JSON.stringify({ message: "API rate limit exceeded" }), { status: 403, headers: { "content-type": "application/json", "x-ratelimit-remaining": "0" } });
+  const github = await fakeGitHub({ statusState: "failure", routes: { [STATUS_ROUTE]: usedUp } });
+  await assert.rejects(
+    reconcileGateEvidenceStatus(
+      { repo: "mfittko/dev-loops", pr: 1934 },
+      { client: github.client, runChild: noChild, detectEvidence: detectStub("satisfied") },
+    ),
+    (error) => error.code === "RATE_LIMITED" && /again after/.test(error.recovery) && error.message.startsWith(`Failed to read commit status for ${HEAD}: `),
+  );
+});
+
 test("reconcile: fail-closed — never re-fires when the verdict is genuinely missing (AC #3)", async () => {
   const { result, reruns } = await reconcile("failure", "not_established");
 

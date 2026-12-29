@@ -306,12 +306,12 @@ export function parseGitStatusConflictFiles(text: unknown) {
   }
   return conflictFiles;
 }
-const fetchPrFacts = (target: Json, { env }: Json) =>readPrGateFacts(target, { env });
+const fetchPrFacts = (target: Json, { env }: Json) => readPrGateFacts(target, { env });
 
 // Only `mergeable` and `mergeStateStatus` change while GitHub settles, so the
 // re-polls read just those two plus `headRefOid`. A re-poll that sees a different
 // head falls back to one full fetch, so `mergeable` always belongs to the head returned.
-const fetchPrMergeable = async (target: Json, { env }: Json) =>(await viewPr({ ...target, fields: "headRefOid,mergeable,mergeStateStatus" }, { env })).pr;
+const fetchPrMergeable = async (target: Json, { env }: Json) => (await viewPr({ ...target, fields: "headRefOid,mergeable,mergeStateStatus" }, { env })).pr;
 
 // GitHub computes `mergeable` asynchronously, so a freshly-pushed head briefly
 // reads `UNKNOWN`. After the initial fetch, re-poll up to `maxPolls` more times
@@ -349,7 +349,7 @@ export async function fetchPrFactsWithSettledMergeable(
   }
   return prData;
 }
-// Changed-file paths from `gh pr view --json files`. Feeds the path-triggered
+// Changed-file paths from the `files` of the pull request read. Feeds the path-triggered
 // UI e2e scoping precondition in the evaluator.
 export function extractChangedFiles(prData: Json) {
   const files = Array.isArray(prData?.files) ? prData.files : [];
@@ -455,7 +455,7 @@ export function resolveLinkedIssuesFromPr(prData: Json): number[] {
     return out;
   };
   const closing = Array.isArray(prData.closingIssuesReferences) ? prData.closingIssuesReferences : [];
-  const closingNumbers = dedupe(closing.map((entry: Json) =>Number(entry?.number)));
+  const closingNumbers = dedupe(closing.map((entry: Json) => Number(entry?.number)));
   if (closingNumbers.length > 0) {
     return closingNumbers;
   }
@@ -466,7 +466,7 @@ export function resolveLinkedIssuesFromPr(prData: Json): number[] {
   const loneRefsIssue = extractLoneRefsIssue(body);
   if (loneRefsIssue !== null) return dedupe([loneRefsIssue]);
   const matches = body.match(/(?:closes|fixes|resolves)\s+#(\d+)/gi) || [];
-  const closingFromBody = dedupe(matches.map((m: string) =>Number((/(\d+)/.exec(m) || [])[1])));
+  const closingFromBody = dedupe(matches.map((m: string) => Number((/(\d+)/.exec(m) || [])[1])));
   if (closingFromBody.length > 0) return closingFromBody;
   return slice?.keyword === "Refs" ? dedupe([slice.issue]) : [];
 }
@@ -638,7 +638,7 @@ async function evaluateLinkedIssueArtifacts(linkedIssues: number[], { repo, env,
   // A failed body fetch leaves the forecast unread only when that issue could be the forecast source: one listed before the first issue with ACs, or any failed issue when none has ACs. With no forecast, that is a read error and never a missing forecast line.
   const sourceIndex = firstPresent ? evaluated.indexOf(firstPresent) : evaluated.length;
   const failedIssues = evaluated.filter((e, i) => e.artifact === null && i < sourceIndex).map((e) => `#${e.issue}`);
-  const forecastReadFor = (forecastWloc: Json) =>(forecastWloc > 0 || failedIssues.length === 0 ? {} : { forecastReadError: `the body of linked issue ${failedIssues.join(", ")} could not be fetched` });
+  const forecastReadFor = (forecastWloc: Json) => (forecastWloc > 0 || failedIssues.length === 0 ? {} : { forecastReadError: `the body of linked issue ${failedIssues.join(", ")} could not be fetched` });
   return { evaluated, refinedIssues, firstPresent, firstFetched, allFailed, forecastReadFor };
 }
 
@@ -1087,7 +1087,7 @@ async function countUnresolvedGateThreadsOf(payloads: Json[], runtime: Json) {
     return payloads.map(() => -1);
   }
 }
-const countUnresolvedGateThreads = async (threadsPayload: Json, runtime: Json) =>(await countUnresolvedGateThreadsOf([threadsPayload], runtime))[0];
+const countUnresolvedGateThreads = async (threadsPayload: Json, runtime: Json) => (await countUnresolvedGateThreadsOf([threadsPayload], runtime))[0];
 
 // GATE-EXEC-THREAD-DISPOSITION: true when at least one gate-authored thread is open and every one is a judge-act code thread whose
 // recording round ran at a head other than the current head with a PR commit after it (a base merge alone does not count), read from
@@ -1149,7 +1149,7 @@ export async function fetchLiveThreadCounts(options: Json, runtime: Json = {}) {
 
 export async function loadPrGateCoordinationContext(options: Json, baseRuntime: Json = {}) {
   let loginPromise: Promise<Json> | undefined;
-  const runtime: Json ={ ...baseRuntime, loginOnce: () => (loginPromise ??= resolveAuthenticatedLogin(baseRuntime)) };
+  const runtime: Json = { ...baseRuntime, loginOnce: () => (loginPromise ??= resolveAuthenticatedLogin(baseRuntime)) };
   const prData =await fetchPrFactsWithSettledMergeable(options, runtime);
   // A cap-edge result carries only the new head: no state or files, so the toolchain guard below would silently pass. Fail closed; the next run re-fetches.
   if (prData?.stale) throw new Error(`PR head moved while mergeable was still UNKNOWN (new head ${prData.headRefOid}); rerun to re-fetch`);
@@ -1540,7 +1540,7 @@ export async function resolveDraftOpenActList(context: Json, { repoRoot, cap, op
   // Past the cap the fixer runs only on an operator clear, so an operator clear keeps the focus file on the clean post as well.
   const operatorClosed = operatorCleared || allOpen.some((f) => deferred.size > 0 && deferred.has(fingerprintFinding(f)));
   // A pending human decision never reaches the fixer, and it keeps an emptied list off the clean post.
-  const notDeferred = (items: Json[]) => items.filter((f) =>isFixerActItem(f) && (closedFps.size === 0 || !closedFps.has(fingerprintFinding(f))));
+  const notDeferred = (items: Json[]) => items.filter((f) => isFixerActItem(f) && (closedFps.size === 0 || !closedFps.has(fingerprintFinding(f))));
   const allDeferred = allOpen.length > 0 && allOpen.every(isFixerActItem);
   let open = notDeferred(allOpen);
   // Focus decisions cover open acts only. Evidence disagreements still block the fixer.
@@ -1553,7 +1553,7 @@ export async function resolveDraftOpenActList(context: Json, { repoRoot, cap, op
     const pinned = ledger.specAuthority?.specDigest;
     const answered = Boolean(pinned) && context.currentSpecDigests?.length > 0 && !context.currentSpecDigests.includes(pinned);
     if (answered || decideCapRound({ round, cap }).reason === "round_cap_reached") return null;
-    const blockers = listOpenActItems(ledger.findings).filter((f: Json) => f.pendingHumanDecision).map((f: Json) =>({ kind: "human_decision", reason: "pending_human_decision", item: `[${normalizeSeverity(f.severity)}] ${String(f.summary ?? "").trim()} (${HUMAN_DECISION_RECOVERY})` }));
+    const blockers = listOpenActItems(ledger.findings).filter((f: Json) => f.pendingHumanDecision).map((f: Json) => ({ kind: "human_decision", reason: "pending_human_decision", item: `[${normalizeSeverity(f.severity)}] ${String(f.summary ?? "").trim()} (${HUMAN_DECISION_RECOVERY})` }));
     return { headSha: ledgerHead, ...(ledgerHead !== head ? { carriedToHead: head } : {}), openActCount, blockers };
   };
   const pendingCount = allOpen.filter((f) => f.pendingHumanDecision).length;
@@ -1564,7 +1564,7 @@ export async function resolveDraftOpenActList(context: Json, { repoRoot, cap, op
     const round = await countCapRounds(options, { repoRoot, prBase: baseRefName, includeLiveCurrentHead: true }) - 1;
     const blockers = isPastRoundCap(round, cap) ? routingBlockers(round) : [];
     const severities = open.flatMap((f: Json) => Array.isArray(f.clusterSeverities) && f.clusterSeverities.length ? f.clusterSeverities : [f.severity]);
-    if (!blockers.length && (open.every(isDeltaBodyItem) || severities.every((s: Json) =>normalizeSeverity(s) === "nit"))) return null;
+    if (!blockers.length && (open.every(isDeltaBodyItem) || severities.every((s: Json) => normalizeSeverity(s) === "nit"))) return null;
     return { headSha: head, openActCount: open.length, blockers, ...(operatorCleared ? { operatorCleared: true } : {}) };
   }
   let ledgerHead = head;
@@ -1591,7 +1591,7 @@ export async function resolveDraftOpenActList(context: Json, { repoRoot, cap, op
   const pastCeiling = decideCapRound({ round, cap }).reason === "round_cap_reached";
   // A body-only list beside a pending decision is never `bodyOnly`.
   if (open.every(isDeltaBodyItem) && listOpenActItems(log!.findings).some((f: Json) => f.pendingHumanDecision)) return pendingDecision(log, ledgerHead, round, open.length);
-  if (open.every(isDeltaBodyItem)) return !pastCeiling ? { headSha: ledgerHead, ...(ledgerHead !== head ? { carriedToHead: head } : {}), openActCount: open.length, blockers: [...pastCapBlockers(log!.findings, { round, cap }), ...open.filter(isBlockedActItem).map((f: Json) =>({ kind: "round_cap_reached", reason: f.resurfaces ? "resurfaced" : "new_act", item: `[${normalizeSeverity(f.severity)}] ${String(f.summary ?? "").trim()} (blocked_item)` }))], bodyOnly: true } : null;
+  if (open.every(isDeltaBodyItem)) return !pastCeiling ? { headSha: ledgerHead, ...(ledgerHead !== head ? { carriedToHead: head } : {}), openActCount: open.length, blockers: [...pastCapBlockers(log!.findings, { round, cap }), ...open.filter(isBlockedActItem).map((f: Json) => ({ kind: "round_cap_reached", reason: f.resurfaces ? "resurfaced" : "new_act", item: `[${normalizeSeverity(f.severity)}] ${String(f.summary ?? "").trim()} (blocked_item)` }))], bodyOnly: true } : null;
   const pastCap = cap > 0 && round > cap;
   // A carried list (a base-only merge of the reviewed head) is body-only or nothing, except an operator-decided list past the cap (issue 3691).
   if (ledgerHead !== head && !(pastCap && operatorCleared)) return null;
@@ -1602,7 +1602,7 @@ export async function resolveDraftOpenActList(context: Json, { repoRoot, cap, op
   // The emitter refuses a nit-only act list outside draft round 1 (low_floor), so that list keeps the earlier routing.
   const severities = open.flatMap((f: Json) => (Array.isArray(f.clusterSeverities) && f.clusterSeverities.length > 0 ? f.clusterSeverities : [f.severity]));
   if (round !== 1 && severities.every((s: Json) => normalizeSeverity(s) === "nit")) return null;
-  return { headSha: head, openActCount: open.length, blockers: isPastRoundCap(round, cap) ? pastCapBlockers(log!.findings,{ round, cap }) : [] };
+  return { headSha: head, openActCount: open.length, blockers: isPastRoundCap(round, cap) ? pastCapBlockers(log!.findings, { round, cap }) : [] };
 }
 
 /**
@@ -1901,7 +1901,7 @@ export async function detectPrGateCoordinationState(options: Json, baseRuntime: 
     return [];
   }) : [];
   const checkFreshness = runtime.checkBaseFreshness ?? checkBaseFreshness;
-  const refreshBase = (base: string, head: string) =>checkFreshness({ base, head, cwd: repoRoot, env: runtime.env ?? process.env, trusted: true }).catch(() => ({ ok: false, error: "base_fetch_failed", recovery: "retry the detector; fix the network or git remote access if the fetch keeps failing" }));
+  const refreshBase = (base: string, head: string) => checkFreshness({ base, head, cwd: repoRoot, env: runtime.env ?? process.env, trusted: true }).catch(() => ({ ok: false, error: "base_fetch_failed", recovery: "retry the detector; fix the network or git remote access if the fetch keeps failing" }));
   const capBrakes = await resolveCapBrakes(context, { repoRoot, config, operatorFocusFile, evaluateSize: runtime.evaluateSize, refreshBase }).catch((error) => { if (error?.code === OUT_OF_BAND_WRITE) throw error; capBrakesError = error; return null; });
   const draftOpenActList = typeof isDraft === "boolean"
     ? await resolveDraftOpenActList(context, { repoRoot, cap, operatorCleared: capBrakes?.operatorCleared === true, deferred, gate }).catch((error) => { if (error?.code === OUT_OF_BAND_WRITE) throw error; return null; })

@@ -129,8 +129,7 @@ export async function readCopilotReviewObservable(
 
 // Whether Copilot is currently listed in the PR's `requested_reviewers`.
 export async function fetchCopilotRequested({ repo, pr }: PrTarget, { env = process.env, runChild }: ReadRuntime = {}) {
-  runChild?.countCalls?.(1);
-  const payload = await readRequestedReviewers({ repo, pr }, { env });
+  const payload = await readRequestedReviewers({ repo, pr }, { env, runChild });
   const users = payload?.users;
   if (!Array.isArray(users)) {
     throw Object.assign(new Error("gh requested reviewers payload has no users array"), {
@@ -145,10 +144,9 @@ export async function fetchCopilotRequested({ repo, pr }: PrTarget, { env = proc
 // reconciliation to decide whether a lingering `requested_reviewers` entry is
 // stale (predates the latest same-head submitted review) or genuinely active.
 export async function fetchLatestCopilotReviewRequestAt({ repo, pr }: PrTarget, { env = process.env, runChild }: ReadRuntime = {}): Promise<string | null> {
-  runChild?.countCalls?.(1);
   let requests: Awaited<ReturnType<typeof readReviewRequests>>;
   try {
-    requests = await readReviewRequests({ repo, pr }, { env });
+    requests = await readReviewRequests({ repo, pr }, { env, runChild });
   } catch {
     return null;
   }

@@ -6,8 +6,8 @@
  */
 
 import { parseJsonText } from "./gh.mts";
-import { open } from "./issue-reads.mts";
-import { getPullRequest, getPullRequestGateFacts, getReviewComment, isPrViewField,listAllIssueComments, listIssueCommentRows, listPullRequestReviews, listReviewThreads } from "./rest-reads.mts";
+import { counted } from "./issue-reads.mts";
+import { getPullRequest, getPullRequestGateFacts, getReviewComment, isPrViewField, listAllIssueComments, listIssueCommentRows, listPullRequestReviews, listReviewThreads } from "./rest-reads.mts";
 import { runChild as defaultRunChild } from "./run-child.mts";
 
 /** @typedef {{ repo: string, pr: number | string }} PrTarget */
@@ -45,7 +45,7 @@ export async function viewPr(options, runtime = {}) {
   const fields = /** @type {string} */ (options.ghFields ?? options.fields).split(",");
   if (fields.every(isPrViewField)) {
     const read = async () => {
-      const { client, target } = await open(options.repo, runtime);
+      const { client, target } = await counted(options.repo, runtime);
       return { ok: /** @type {const} */ (true), pr: await getPullRequest(client, { ...target, pr: Number(options.pr), fields }) };
     };
     return untilAborted(read(), runtime.signal);
@@ -68,17 +68,17 @@ export async function viewPr(options, runtime = {}) {
 }
 
 type Target = { repo: string; pr: number | string };
-type ReadRuntime = { env?: Record<string, string | undefined>; client?: any; signal?: AbortSignal };
+type ReadRuntime = { env?: Record<string, string | undefined>; client?: any; signal?: AbortSignal; runChild?: any };
 
 /** The facts of the gate detector under the field names of `gh pr view --json`, all of one head. */
 export async function readPrGateFacts({ repo, pr }: Target, runtime: ReadRuntime = {}): Promise<any> {
-  const { client, target } = await open(repo, runtime);
+  const { client, target } = await counted(repo, runtime);
   return getPullRequestGateFacts(client, { ...target, pr: Number(pr) });
 }
 
 /** One review comment by its database id, as REST answers it. */
 export async function readReviewComment({ repo, commentId }: { repo: string; commentId: number | string }, runtime: ReadRuntime = {}): Promise<any> {
-  const { client, target } = await open(repo, runtime);
+  const { client, target } = await counted(repo, runtime);
   return getReviewComment(client, { ...target, commentId: Number(commentId) });
 }
 
@@ -86,8 +86,8 @@ export async function readReviewComment({ repo, commentId }: { repo: string; com
  * Every issue comment of a pull request, with the rows as GitHub sends them: a row without a trust field
  * is kept, so the trust filter of the caller reads it as untrusted.
  */
-export async function readIssueCommentRows({ repo, pr }: { repo: string; pr: number | string }, runtime: { env?: Record<string, string | undefined> } = {}): Promise<any[]> {
-  const { client, target } = await open(repo, runtime);
+export async function readIssueCommentRows({ repo, pr }: { repo: string; pr: number | string }, runtime: ReadRuntime = {}): Promise<any[]> {
+  const { client, target } = await counted(repo, runtime);
   return listIssueCommentRows(client, { ...target, issue: Number(pr) });
 }
 
@@ -176,19 +176,6 @@ export const LIST_REVIEW_THREADS_QUERY = [
   "  }",
   "}",
 ].join("\n");
-
-/**
- * One read of this module. A caller that counts its GitHub calls hangs `countCalls` on its `runChild`;
- * the reads start no child. shortcut: a read with several pages counts once; count in the client's hook when
- * a budget needs each request.
- *
- * @param {string} repo
- * @param {Runtime} runtime
- */
-const counted = (repo, runtime) => {
-  /** @type {any} */ (runtime.runChild)?.countCalls?.(1);
-  return open(repo, runtime);
-};
 
 /**
  * The raw thread nodes of all pages. Each node keeps `comments.pageInfo`.

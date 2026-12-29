@@ -16,7 +16,7 @@
  * --skip-fanout-ledger-check`) and the `gate-evidence` commit status on the
  * current head. When the evidence is genuinely satisfied but the status is
  * stuck non-green, it re-fires the concrete run that posted the stale status
- * (`gh run rerun <id>`) — the rerun re-evaluates LIVE evidence, which is now
+ * (a workflow re-run through the REST API) — the rerun re-evaluates LIVE evidence, which is now
  * satisfied, so the status flips to `success`. When the evidence is NOT
  * satisfied, it does nothing: a head that truly lacks a clean current-head
  * verdict keeps failing closed (issue #1935 AC #3).
@@ -32,7 +32,7 @@ import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mts";
 import { readHeadStatuses, readPrBaseRefName } from "@dev-loops/core/github/ci-reads";
-import { rerunWorkflowRun } from "@dev-loops/core/github/pr-writes";
+import { named, rerunWorkflowRun } from "@dev-loops/core/github/pr-writes";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import {
   GATE_EVIDENCE_STATUS_CONTEXT,
@@ -192,9 +192,7 @@ async function defaultDetectEvidence({ repo, pr }: { repo: string; pr: number },
  * status is posted for the head.
  */
 async function readGateEvidenceStatus({ repo, headSha }: { repo: string; headSha: string }, runtime: Runtime) {
-  const statuses = await readHeadStatuses({ repo, headSha }, api(runtime)).catch((error: Error) => {
-    throw new Error(`Failed to read commit status for ${headSha}: ${error.message}`, { cause: error });
-  });
+  const statuses = await readHeadStatuses({ repo, headSha }, api(runtime)).catch(named(`Failed to read commit status for ${headSha}`));
   // The gate-evidence workflow re-posts the same context per head; the API
   // lists the most recent first, so the first match is authoritative.
   const entry = statuses.find((s: any) => s?.context === GATE_EVIDENCE_STATUS_CONTEXT) ?? null;

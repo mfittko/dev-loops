@@ -22,11 +22,9 @@ export async function isCommitContainedByHead(
   { repo, commitSha, headSha, requireAhead = false }: { repo: string; commitSha: string; headSha: string; requireAhead?: boolean },
   { env = process.env, runChild }: { env?: NodeJS.ProcessEnv; runChild?: any } = {},
 ) {
-  // A caller that counts its GitHub reads hangs `countCalls` on its `runChild`.
-  runChild?.countCalls?.(1);
   let payload: any;
   try {
-    payload = await compareCommits({ repo, base: commitSha, head: headSha }, { env });
+    payload = await compareCommits({ repo, base: commitSha, head: headSha }, { env, runChild });
   } catch (error) {
     return {
       contained: false,

@@ -108,7 +108,8 @@ function resolveMainCheckout(repoRoot: string) {
   }
 }
 
-const PR_FILES_TIMEOUT_MS = 30_000;
+// Holds the one repeat after a secondary rate limit, which first waits 30 s.
+const PR_FILES_TIMEOUT_MS = 90_000;
 // GitHub lists no more files of a pull request.
 const MAX_PR_FILES = 3000;
 

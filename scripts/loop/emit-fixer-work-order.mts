@@ -58,7 +58,7 @@ its handoff is { headSha } (with the declined array when an act-list order decli
 When every failed check is a smoke job (viewer-smoke, deck-smoke, article-smoke; the verify aggregator is ignored, a lone failed verify also takes the live read, because wait-pr-checks omits a cancelled job-timeout smoke job from failedChecks), the emitter reads the head CI run from GitHub (the not-green newest run across workflows; an ambiguous lookup emits the fixer order): it refuses and names scripts/github/rerun-failed-ci.mjs when every failed job timed out; it refuses and names scripts/github/rerun-failed-ci.mjs (which waits boundedly for the run) when the head CI run is not completed; at the third attempt or on a failed GitHub read it emits the fixer order.
 --completion-only (--phase full, one --act-list-file, --threads-file or --ci-file source; no --operator-focus-file, the plan pins it; with --ci-file no --act-list-file or --gate, the plan pins the rider) re-enters the incomplete full plan on disk for delivery only: a --ci-file is the plan's original, unchanged CI file, whose headSha stays at the plan head (not --head-sha once the fix is pushed). It applies when the plan was pulled and its report is missing or predates the pull, and the local committed HEAD is the plan head or a descendant of it on a clean tree, and it emits an operation: complete order with empty allowedPaths that pushes that HEAD if the PR head is behind it, waits for CI and writes the handoff. Drift of the plan, its receipt, the source bytes, the branch or the tree refuses and writes nothing. A re-emission at the same head supersedes the earlier plan. --completion-only over an unpulled completion order refuses and names pulling its workOrderRef.
 The fixer commits, pushes, waits for CI and writes { headSha } (a gate fix order adds the declined array when it declines an item; a step 3 ci_pending of an act-list, threads or ci-failure order writes it with "ciState": "pending"), and the next gate round judges the fix at the pushed head, except on the low-only draft exit of GATE-EXEC-NO-DEAD-END. The mutation authority is
-the PR's own head branch (gh pr view headRefName) and the whole repository (allowedPaths is always ["."]). A PR head other than --head-sha refuses.
+the PR's own head branch (the headRefName of the pull request read) and the whole repository (allowedPaths is always ["."]). A PR head other than --head-sha refuses.
 An --act-list-file source without --ci-file also refuses with verdict_not_posted until the --gate verdict review for --head-sha is posted on the PR (GATE-EXEC-POST-BEFORE-FIX; post it with dev-loops gate upsert-verdict --findings-ledger).
 An --act-list-file of only PR-body items refuses with delta_body_only_act_set (no fixer commit applies; edit the PR body and post the body-only converged verdict). The coordinator owns the PR-body items of a mixed act list.
 A fingerprint shared by an open PR-body item and an open fixer item refuses with mixed_act_fingerprint_ownership, including when --act-list-file accompanies --ci-file.
@@ -128,7 +128,7 @@ export async function defaultFetchVerdictMarkers({ repo, pr, headSha, runtime, r
 }
 
 /** The PR's REST reviews (with node_id, user, author_association, commit_id). Injectable as `fetchReview`. */
-const defaultFetchReview = ({ repo, pr, runtime }: Json) =>listRestPrReviews({ repo, pr }, runtime);
+const defaultFetchReview = ({ repo, pr, runtime }: Json) => listRestPrReviews({ repo, pr }, runtime);
 
 /**
  * The review-body source: the one review `reviewId` (a node id), checked for state, body, author trust and head binding.
@@ -187,7 +187,7 @@ ${JSON.stringify(workOrder, null, 2)}
 `;
 }
 
-const gitIn = (cwd: string, ...args: string[]) =>execFileSync("git", args, { cwd, encoding: "utf8", env: gitEnvNoDirOverrides(), timeout: 10000, maxBuffer: 1024 * 1024 }).trim();
+const gitIn = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", env: gitEnvNoDirOverrides(), timeout: 10000, maxBuffer: 1024 * 1024 }).trim();
 
 // The mutation worktree is the one checkout of the PR branch, on `head`, with a clean tree.
 function assertBranchHeadClean(cwd: string, branch: string, head: string) {
@@ -224,7 +224,7 @@ async function emitCompletionOnly({ capture, planPath, originalBytes, dir, tmpRo
   assertBranchHeadClean(cwd, prState.headRefName, candidate); // First, so a wrong cwd refuses with the worktree refusal and never names another checkout's HEAD.
   if (![prior.headSha, candidate].includes(headSha)) refuse(`PR head ${headSha} is neither the plan head ${prior.headSha} nor the local HEAD ${candidate}; run a full gate round`);
   const receiptTmpRoot = resolveGateArtifactTmpRoot(cwd);
-  const read = async (file: string) => { const bytes =await capture.read(file); if (!bytes) throw Object.assign(new Error(`missing ${file}`), { code: "ENOENT" }); return bytes; };
+  const read = async (file: string) => { const bytes = await capture.read(file); if (!bytes) throw Object.assign(new Error(`missing ${file}`), { code: "ENOENT" }); return bytes; };
   const baselines = [prior.headSha];
   // A second re-entry completes the same root execution as the first, so the root identity propagates.
   const root = original.workOrder?.completesExecution ?? { executionIdentity: original.executionIdentity, heads: baselines };
@@ -253,7 +253,7 @@ async function emitCompletionOnly({ capture, planPath, originalBytes, dir, tmpRo
   try { gitIn(cwd, "merge-base", "--is-ancestor", prior.headSha, candidate); } catch { refuse(`the local HEAD ${candidate} is not a descendant of the plan head ${prior.headSha}; run a full gate round`); }
   const roleTemplate = await pinRoleTemplate({ role: "fixer", tmpRoot, keys: ["mode:completion-only", ...harnessKeys(harness)], config } as Json);
   const workOrder = { ...prior, roleTemplate, operation: "complete", completesExecution: root, headSha, candidateHead: candidate, executionRules: { contract: fileURLToPath(new URL("agents/fixer.agent.md", PACKAGE_ROOT)), phase: prior.phase },mutationAuthority: { ...prior.mutationAuthority, allowedPaths: [] }, outputRefs: [path.join(dir, executionIdentity, "fixer-disposition.json")],
-    requiredReads: prior.requiredReads.map((read: Json) =>({ ...read, before: "push" })), suggestedReads: [], planPath, prBodyFingerprints: undefined,
+    requiredReads: prior.requiredReads.map((read: Json) => ({ ...read, before: "push" })), suggestedReads: [], planPath, prBodyFingerprints: undefined,
     contracts: await Promise.all(FIXER_CONTRACTS.map(async (rel) => ({ path: rel, digest: sha256(await readFile(new URL(rel, PACKAGE_ROOT))) }))) };
   delete workOrder.angleSelection;
   const invalid = completeAdmissionError(workOrder);
@@ -394,7 +394,7 @@ async function emitPlan({
   // verdict is posted there and every PR blob is unchanged at the PR head (nothing recorded). Any failure returns null (fail closed).
   const verdictPosted = (m: Json) => Boolean(m?.[gate]?.visible && m[gate].contractComplete === true);
   let carryMemo: Promise<Json> | undefined;
-  const ledgerPath = (head: string) =>path.resolve(resolveRepoRoot(cwd), buildLogPath({ repo, pr, gate, headSha: head, tmpRoot: tmpRoot || resolveGateArtifactTmpRoot(resolveRepoRoot(cwd)) }));
+  const ledgerPath = (head: string) => path.resolve(resolveRepoRoot(cwd), buildLogPath({ repo, pr, gate, headSha: head, tmpRoot: tmpRoot || resolveGateArtifactTmpRoot(resolveRepoRoot(cwd)) }));
   // A head with a ledger of its own (live, blocked, unreadable or retained) ran a round whose verdict is not the origin's: the seam carries nothing across it.
   const currentHeadLedgerExists = () => {
     const liveLedger = ledgerPath(headSha), retainedPrefix = `${path.basename(liveLedger, ".json")}.round-`;
@@ -439,16 +439,16 @@ async function emitPlan({
   const operatorFocusRaw = await readOperatorFocusFile(operatorFocusFile ? abs(operatorFocusFile) : undefined);
   const fixerIo = {
     ledgerPath, ledgerFileExists: existsSync, carryOriginHead, baseMergeCapHead,
-    readVerdictMarkers: (head: string) =>fetchVerdictMarkers({ repo, pr, headSha: head, gate, runtime: { env, ghCommand, runChild } }),
+    readVerdictMarkers: (head: string) => fetchVerdictMarkers({ repo, pr, headSha: head, gate, runtime: { env, ghCommand, runChild } }),
     readBaseRefName: async () => (await memoFetchBase())?.baseRefName,
     maxReviewRounds: () => resolveGateConfig(config, mapGateToConfigKey(gate)).maxReviewRounds,
     rawLedgerExists: (head: string) => existsSync(path.resolve(resolveRepoRoot(cwd), buildLogPath({ repo, pr, gate, headSha: head, tmpRoot }))),
-    countCapRounds: async ({ head, readPrBase }: Json) =>countCapRounds({ repo, pr, gate, headSha: head, tmpRoot }, { repoRoot: resolveRepoRoot(cwd), prBase: readPrBase ? await readPrBase() : undefined }),
+    countCapRounds: async ({ head, readPrBase }: Json) => countCapRounds({ repo, pr, gate, headSha: head, tmpRoot }, { repoRoot: resolveRepoRoot(cwd), prBase: readPrBase ? await readPrBase() : undefined }),
     resolveDraftRoundCap: async ({ head, prBase, readPrBase }: Json) => resolveDraftRoundCap({ repo, pr, gate, headSha: head, tmpRoot }, { repoRoot: resolveRepoRoot(cwd), prBase: readPrBase ? await readPrBase() : prBase } as Json),
-    readClosedPriorRoundLogs: ({ onUnreadable }: Json) =>readClosedPriorRoundLogs({ repo, pr, gate, headSha, tmpRoot }, { repoRoot: resolveRepoRoot(cwd), ...(onUnreadable ? { onUnreadable } : {}) }),
-    isBaseOnlyMergeSince: ({ fromHead, baseRefName }: Json) =>isBaseOnlyMergeSince({ fromHead, head: headSha, mainRef: `origin/${baseRefName}`, repoRoot: cwd }),
-    missingCapLedgerRefusal: async (probeHead: string) =>await missingCapLedgerRefusal({ repo, pr, gate, headSha, tmpRoot, repoRoot: resolveRepoRoot(cwd), probeVerdict: () => fetchVerdictMarkers({ repo, pr, headSha: probeHead, gate, runtime: { env, ghCommand, runChild } }) }),
-    readFindingsLedger: (ledgerFile: string, errorFactory: Json) =>readGateFindingsLedger(ledgerFile, { errorFactory }),
+    readClosedPriorRoundLogs: ({ onUnreadable }: Json) => readClosedPriorRoundLogs({ repo, pr, gate, headSha, tmpRoot }, { repoRoot: resolveRepoRoot(cwd), ...(onUnreadable ? { onUnreadable } : {}) }),
+    isBaseOnlyMergeSince: ({ fromHead, baseRefName }: Json) => isBaseOnlyMergeSince({ fromHead, head: headSha, mainRef: `origin/${baseRefName}`, repoRoot: cwd }),
+    missingCapLedgerRefusal: async (probeHead: string) => await missingCapLedgerRefusal({ repo, pr, gate, headSha, tmpRoot, repoRoot: resolveRepoRoot(cwd), probeVerdict: () => fetchVerdictMarkers({ repo, pr, headSha: probeHead, gate, runtime: { env, ghCommand, runChild } }) }),
+    readFindingsLedger: (ledgerFile: string, errorFactory: Json) => readGateFindingsLedger(ledgerFile, { errorFactory }),
     // Every lifecycle round log of the PR; a pending thread stays open across heads and gates.
     readRoundLogs: async () => (await Promise.all(LIFECYCLE_GATES.map((g) => readClosedPriorRoundLogs({ repo, pr, gate: g, headSha, tmpRoot }, { repoRoot: resolveRepoRoot(cwd), includeRetainedCurrentHead: true, includeLiveCurrentHead: true })))).flat(),
     // An extended or filtered source is its own pinned copy: the required read names it.
@@ -518,7 +518,7 @@ async function emitPlan({
     phase,
     source: source.read.kind,
     gate: actListFile || ciActFile ? gate : undefined,
-    ...(ciFile ? { failedChecks: source.parsed.failedChecks.slice(0, 50).map((check: Json) =>check.name.slice(0, 200)), ...(source.parsed.failedChecks.length > 50 ? { failedChecksOmitted: source.parsed.failedChecks.length - 50 } : {}) } : {}),
+    ...(ciFile ? { failedChecks: source.parsed.failedChecks.slice(0, 50).map((check: Json) => check.name.slice(0, 200)), ...(source.parsed.failedChecks.length > 50 ? { failedChecksOmitted: source.parsed.failedChecks.length - 50 } : {}) } : {}),
     ...(operatorFocus ? { operatorFocus, ...operatorFocusDigestEntry(operatorFocus) } : {}),
     configSha256: sha256(JSON.stringify(config ?? {})),
     authority: { sourceDigest: jsonContentDigest(source.parsed), ...(reviewId ? { reviewId } : {}) },
@@ -582,7 +582,7 @@ function completeAdmissionError(order: Json) {
     || typeof order.executionRules?.contract !== "string") return "complete requires branch, single output and execution rules";
   // A ci-failure order with `gate` carries its act-list rider as a second read.
   const forbidden = ({ "act-list": ["threads"], threads: ["act-list"], "ci-failure": order.gate ? ["threads"] : ["threads", "act-list"] } as Record<string, string[]>)[order.source];
-  if (!forbidden || !required(order.source) || forbidden.some((kind) =>ofKind(kind).length)
+  if (!forbidden || !required(order.source) || forbidden.some((kind) => ofKind(kind).length)
     || (order.source === "ci-failure" && order.gate && !required("act-list")) || !digest("sourceDigest")) return "complete requires exactly one authenticated ACT, THREAD or CI source";
   if (!/^[0-9a-f]{40}$/.test(order.candidateHead ?? "")) return "complete requires the authenticated candidateHead";
   return null;
@@ -598,7 +598,7 @@ export function fixerPlanPath(ref: string, tmpRoot: string) {
 }
 
 // One plan read: only an absent file is absent; invalid JSON is an integrity refusal, any other I/O error rethrows.
-const readPlanFile = (planPath: string): Promise<Json> =>readJson(planPath).catch((err) => {
+const readPlanFile = (planPath: string): Promise<Json> => readJson(planPath).catch((err) => {
   if (!(err instanceof SyntaxError)) throw err;
   throw new WorkOrderRefusal("local_materialization_integrity_failure", `fixer emit plan ${planPath} is not valid JSON; re-emit the fixer work order, never hand-repair the plan`);
 });
@@ -637,7 +637,7 @@ export async function locateFixerUnit({ ref, cwd, tmpRoots }: Json) {
   }
   if (order.operation === "complete") {
     try {
-      const read = order.requiredReads.find((entry: Json) =>entry.kind === order.source), bytes = bytesByRead.get(read);
+      const read = order.requiredReads.find((entry: Json) => entry.kind === order.source), bytes = bytesByRead.get(read);
       if (!bytes || sha256(bytes) !== read.sha256 || bytes.length !== read.bytes
         || jsonContentDigest(JSON.parse(bytes)) !== order.authority.sourceDigest) return { stale: `complete ${order.source} differs from its semantic or exact-byte authority` };
     } catch { return { stale: "complete source is unreadable or invalid JSON" }; }

@@ -15,6 +15,7 @@ import { upsertCheckpointVerdict } from "./upsert-checkpoint-verdict.mts";
 // caused (#1455).
 import { convertPrToDraft, markPrReady } from "./_draft-transition.mts";
 import { readPrChecks } from "@dev-loops/core/github/ci-reads";
+import { named } from "@dev-loops/core/github/pr-writes";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 import { cliError } from "@dev-loops/core/loop/cli-command";
 const USAGE = `Usage: reconcile-draft-gate.mjs --repo <owner/name> --pr <number>
@@ -125,9 +126,7 @@ function summarizeBlockingChecks(blockingChecks: PullRequestCheck[]) {
 const API_DEADLINE_MS = 60_000;
 
 async function checkCiStatus({ repo, pr, headSha }: { repo: string; pr: number; headSha: string }, { env }: { env: NodeJS.ProcessEnv }) {
-  const checks = await readPrChecks({ repo, pr }, { env, signal: AbortSignal.timeout(API_DEADLINE_MS) }).catch((error: Error) => {
-    throw new Error(`Failed to check PR #${pr} CI status: ${error.message}`, { cause: error });
-  });
+  const checks = await readPrChecks({ repo, pr }, { env, signal: AbortSignal.timeout(API_DEADLINE_MS) }).catch(named(`Failed to check PR #${pr} CI status`));
   if (checks.length === 0) {
     return { status: "none", blockingSummary: `No CI/check runs were reported for PR #${pr} head ${headSha.slice(0, 7)}.` };
   }

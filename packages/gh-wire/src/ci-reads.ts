@@ -58,7 +58,7 @@ export async function getPullRequestCheckRollup(client: GitHubClient, target: Re
 const NO_TIME = "0001-01-01T00:00:00Z";
 
 // A row of `gh pr view --json statusCheckRollup`.
-export const rollupRow = (node: any) =>(need(node, "__typename") === "StatusContext"
+export const rollupRow = (node: any) => (need(node, "__typename") === "StatusContext"
   ? { __typename: "StatusContext", context: need(node, "context"), startedAt: need(node, "createdAt"), state: need(node, "state"), targetUrl: need(node, "targetUrl") ?? "" }
   : {
     __typename: node.__typename,
