@@ -54,14 +54,37 @@
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { isDeepStrictEqual, parseArgs } from "node:util";
+import { isDeepStrictEqual } from "node:util";
 import { parse as parseYaml } from "yaml";
 import { decodeGitDiffPathToken, matchesGlob } from "@dev-loops/core/analysis/diff-analyzer";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { assertPlausibleRef, requireTokenValue } from "../_cli-primitives.mts";
+import { assertPlausibleRef, parseCommandArgs } from "../_cli-primitives.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { DEVLOOPS_CONFIG_PATHS, GATE_CONFIG_PATH, isConfigSource, piDefaultsPaths, PROPORTIONALITY_PATHS } from "../lib/gate-config-sources.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+
+/** One name-status row; `origPath` is the old side of a rename. */
+interface ChangedFile {
+  status: string;
+  path: string;
+  origPath: string | null;
+}
+
+interface Trigger {
+  type: string;
+  path: string | null;
+  fields?: string[];
+  glob?: string;
+  globs?: string[];
+  ruleId?: string;
+  from?: string;
+  to?: string;
+}
+
+/** Path to file content at one ref. */
+type Contents = Record<string, string>;
 
 const USAGE = `Usage: check-adr-tripwire.mjs --base <ref> [--head <ref>] [--pr-body-file <path>]
 
@@ -113,27 +136,13 @@ Output (stdout, JSON):
 
 ${JQ_OUTPUT_USAGE}`;
 
-const parseError = buildParseError(USAGE);
-
 // ---------------------------------------------------------------------------
 // Path matchers
 // ---------------------------------------------------------------------------
 
 export const ADR_PATH_RE = /^docs\/decisions\/\d{4}-[a-z0-9-]+\.md$/u;
-export const GATE_CONFIG_PATH = "packages/core/src/config/extension-defaults.yaml";
-// The repo-root devloops config-source family — every filename
-// loadDevLoopConfig (packages/core/src/config/config.mts) itself probes, in
-// its own probe order: the bare `.devloops` and its `.yaml`/`.yml`/`.json`
-// variants. A proportionality-field change landing in ANY one of these is
-// exactly as decision-shaped as a change to the bare filename — scanning only
-// the bare name would let a repo bypass the ADR requirement by simply
-// authoring `.devloops.yaml` instead.
-export const DEVLOOPS_CONFIG_PATHS = Object.freeze([".devloops", ".devloops.yaml", ".devloops.yml", ".devloops.json"]);
-const touchesFamily = (f) => DEVLOOPS_CONFIG_PATHS.includes(f.path) || DEVLOOPS_CONFIG_PATHS.includes(f.origPath);
-const piDefaultsPaths = [".pi/dev-loop/defaults.yaml", ".pi/dev-loop/defaults.yml", ".pi/dev-loop/defaults.json"];
-const touchesPiDefaults = (file) => piDefaultsPaths.includes(file.origPath) || piDefaultsPaths.includes(file.path);
-const PROPORTIONALITY_PATHS = new Set([...DEVLOOPS_CONFIG_PATHS, ...piDefaultsPaths]);
-export const isConfigSource = (name) => name === GATE_CONFIG_PATH || PROPORTIONALITY_PATHS.has(name);
+const touchesFamily = (f: ChangedFile) => DEVLOOPS_CONFIG_PATHS.includes(f.path) || DEVLOOPS_CONFIG_PATHS.includes(f.origPath ?? "");
+const touchesPiDefaults = (file: ChangedFile) => piDefaultsPaths.includes(file.origPath ?? "") || piDefaultsPaths.includes(file.path);
 // Back-compat alias for the single canonical (bare) filename — still the
 // path recorded on a matched trigger/scan entry.
 export const DEVLOOPS_CONFIG_PATH = DEVLOOPS_CONFIG_PATHS[0];
@@ -153,16 +162,16 @@ const WAIVER_RE = /^\s*adr-tripwire:allow[ \t]+(\S.*?)\s*$/u;
 const STANDING_REASON_RE = /^standing-authorization(?:\s|$)/u;
 
 /** True when the path is a markdown doc under skills/docs (rule-marker scan surface). */
-function isSkillsDocsMarkdown(p) {
+function isSkillsDocsMarkdown(p: string) {
   return p.startsWith("skills/docs/") && p.endsWith(".md");
 }
 
 /** Deep-get a dotted field path from a parsed object; undefined when any segment is absent or the value isn't traversable. */
-function getFieldPath(obj, segments) {
+function getFieldPath(obj: unknown, segments: readonly string[]) {
   let cur = obj;
   for (const seg of segments) {
     if (cur == null || typeof cur !== "object") return undefined;
-    cur = cur[seg];
+    cur = Reflect.get(cur, seg);
   }
   return cur;
 }
@@ -173,8 +182,8 @@ function getFieldPath(obj, segments) {
  * by value regardless of object key order. Absent fields read as `null`
  * (distinct from `undefined`, which JSON/stable comparisons could drop).
  */
-function extractProportionalityFields(parsed) {
-  const out = {};
+function extractProportionalityFields(parsed: unknown) {
+  const out: Record<string, unknown> = {};
   for (const segments of DEVLOOPS_PROPORTIONALITY_FIELD_PATHS) {
     out[segments.join(".")] = getFieldPath(parsed, segments) ?? null;
   }
@@ -191,7 +200,7 @@ const RULE_MARKER_RE = /<!--\s*rule:\s*([A-Z][A-Z0-9-]*)\s*-->/gu;
 const RULE_MARKER_LINE_RE = /<!--\s*rule:\s*[A-Z][A-Z0-9-]*\s*-->/u;
 const MODALITY_RE = /\b(MUST NOT|SHALL NOT|SHOULD NOT|MAY NOT|MUST|SHALL|SHOULD|MAY)\b/u;
 
-function modalityFamily(keyword) {
+function modalityFamily(keyword: string) {
   if (keyword === "MUST" || keyword === "SHALL" || keyword === "MUST NOT" || keyword === "SHALL NOT") return "must";
   if (keyword === "SHOULD" || keyword === "SHOULD NOT") return "should";
   return "may"; // MAY / MAY NOT
@@ -206,8 +215,8 @@ function modalityFamily(keyword) {
  * sentence beneath. Lexical and judgment-free by design; the tripwire's
  * waiver absorbs over-triggers.
  */
-export function extractRuleModalities(content) {
-  const modalities = new Map();
+export function extractRuleModalities(content: unknown) {
+  const modalities = new Map<string, string | null>();
   if (typeof content !== "string" || content.length === 0) return modalities;
   const lines = content.split("\n");
   for (let i = 0; i < lines.length; i += 1) {
@@ -235,9 +244,9 @@ export function extractRuleModalities(content) {
 // Diff name-status parsing (handles rename rows: R<score>\told\tnew)
 // ---------------------------------------------------------------------------
 
-export function parseNameStatus(output) {
+export function parseNameStatus(output: unknown): ChangedFile[] {
   if (typeof output !== "string" || output.length === 0) return [];
-  const files = [];
+  const files: ChangedFile[] = [];
   for (const line of output.split("\n")) {
     if (line.trim() === "") continue;
     const parts = line.split("\t");
@@ -255,11 +264,11 @@ export function parseNameStatus(output) {
 // Pure computation
 // ---------------------------------------------------------------------------
 
-function gateDecisions(raw) {
+function gateDecisions(raw: string) {
   const config = parseYaml(raw);
   if (!config?.gates || typeof config.gates !== "object" || Array.isArray(config.gates)) return config;
   // Copy the path so YAML aliases outside gates retain every key.
-  const gates = { ...config.gates };
+  const gates: Record<string, { angles?: unknown } | null | undefined> = { ...config.gates };
   for (const [key, gate] of Object.entries(gates)) {
     if (!Array.isArray(gate?.angles)) continue;
     const angles = gate.angles.map((angle) => {
@@ -273,12 +282,12 @@ function gateDecisions(raw) {
 }
 
 // The first existing family file.
-const effectiveFamilyName = (contents) => DEVLOOPS_CONFIG_PATHS.find((name) => contents[name] != null);
+const effectiveFamilyName = (contents: Contents) => DEVLOOPS_CONFIG_PATHS.find((name) => contents[name] != null);
 
 // Anything but a list of non-empty strings reads as []; the config schema refuses it at the gates.
-function triggerGlobs(contents) {
+function triggerGlobs(contents: Contents): string[] {
   try {
-    const list = parseYaml(contents[effectiveFamilyName(contents)] ?? "")?.decisions?.triggerPaths;
+    const list = parseYaml(contents[effectiveFamilyName(contents) ?? ""] ?? "")?.decisions?.triggerPaths;
     return Array.isArray(list) && list.every((g) => typeof g === "string" && g.trim()) ? list.map((g) => g.trim()) : [];
   } catch {
     return [];
@@ -300,9 +309,9 @@ export function computeAdrTripwire({
   baseContents = {},
   headContents = {},
   prBody = "",
-} = {}) {
+}: { nameStatusOutput?: string; baseContents?: Contents; headContents?: Contents; prBody?: string } = {}) {
   const files = parseNameStatus(nameStatusOutput);
-  const triggers = [];
+  const triggers: Trigger[] = [];
 
   for (const file of files) {
     if (file.path === GATE_CONFIG_PATH || file.origPath === GATE_CONFIG_PATH) {
@@ -319,12 +328,12 @@ export function computeAdrTripwire({
   // GATE-EXEC-PROPORTIONALITY fields differ between base and head — added,
   // modified, or removed (an absent side reads as "no fields set", `{}`, not
   // a parse failure; only genuinely unparsable YAML fails closed).
-  const configChanges = files.flatMap((file) => {
-    const from = PROPORTIONALITY_PATHS.has(file.origPath);
+  const configChanges = files.flatMap((file): { origPath?: string | null; path: string }[] => {
+    const from = PROPORTIONALITY_PATHS.has(file.origPath ?? "");
     const to = PROPORTIONALITY_PATHS.has(file.path);
     // A move between layers can activate a shadowed cap even for an R100 rename.
-    if (from && to && DEVLOOPS_CONFIG_PATHS.includes(file.origPath) !== DEVLOOPS_CONFIG_PATHS.includes(file.path)) {
-      return [{ path: file.origPath }, { path: file.path }];
+    if (from && to && DEVLOOPS_CONFIG_PATHS.includes(file.origPath ?? "") !== DEVLOOPS_CONFIG_PATHS.includes(file.path)) {
+      return [{ path: file.origPath ?? "" }, { path: file.path }];
     }
     return from || to ? [file] : [];
   });
@@ -337,7 +346,7 @@ export function computeAdrTripwire({
     }
   }
   for (const file of configChanges) {
-    const baseRaw = (PROPORTIONALITY_PATHS.has(file.origPath) ? baseContents[file.origPath] : undefined) ?? baseContents[file.path] ?? null;
+    const baseRaw = (PROPORTIONALITY_PATHS.has(file.origPath ?? "") ? baseContents[file.origPath ?? ""] : undefined) ?? baseContents[file.path] ?? null;
     const headRaw = PROPORTIONALITY_PATHS.has(file.path) ? (headContents[file.path] ?? null) : null;
     let baseParsed = {};
     let headParsed = {};
@@ -368,7 +377,7 @@ export function computeAdrTripwire({
     // family file, so compare the effective block at base and at head (a
     // deleted shadowing file can expose a shadowed record). Any change is
     // decision-shaped and satisfied only by a decision record.
-    const effectiveBlock = (contents) => {
+    const effectiveBlock = (contents: Contents) => {
       const name = effectiveFamilyName(contents);
       if (name === undefined) return "null";
       try { return JSON.stringify(parseYaml(contents[name])?.standingAuthorizations ?? null); } catch { return `unparseable:${contents[name]}`; }
@@ -404,7 +413,7 @@ export function computeAdrTripwire({
     const head = headContents[file.path] ?? null;
     const baseModal = base != null ? extractRuleModalities(base) : null;
     const headModal = head != null ? extractRuleModalities(head) : null;
-    const ruleCount = (m) => (m ? [...m.keys()].length : 0);
+    const ruleCount = (m: Map<string, string | null> | null) => (m ?[...m.keys()].length : 0);
     if (baseModal == null && headModal == null) {
       triggers.push({ type: "unresolvable-rule-scan", path: file.path });
       continue;
@@ -448,7 +457,7 @@ export function computeAdrTripwire({
   // the durable evidence a reviewer reads; without it the marker is
   // decorative. Deliberate strictness, documented here.
   const WAIVER_BARE_RE = /^\s*adr-tripwire:allow\s*$/u;
-  let waiver = { requested: false, valid: false, reason: null };
+  let waiver: { requested: boolean; valid: boolean; reason: string | null; standing?: boolean } = { requested: false, valid: false, reason: null };
   if (typeof prBody === "string" && prBody.length > 0) {
     for (const line of prBody.split("\n")) {
       const bare = WAIVER_BARE_RE.test(line);
@@ -485,10 +494,10 @@ export function computeAdrTripwire({
     if (t.type === "rule-modality-reversal") return `${t.path}: rule ${t.ruleId} modality reversed ${t.from}→${t.to}`;
     if (t.type === "gate-config") return `${t.path}: shared gate config touched`;
     if (t.type === "unresolvable-rule-scan") return `${t.path}: rule-bearing doc changed but base+head content not both readable (fail-closed)`;
-    if (t.type === "devloops-proportionality") return `${t.path}: GATE-EXEC-PROPORTIONALITY field(s) changed (${t.fields.join(", ")})`;
+    if (t.type === "devloops-proportionality") return `${t.path}: GATE-EXEC-PROPORTIONALITY field(s) changed (${t.fields?.join(", ")})`;
     if (t.type === "unresolvable-devloops-scan") return `${t.path}: changed but base+head content not both parsable as YAML (fail-closed)`;
     if (t.type === "adr-trigger-path") return `${t.path}: matches decisions.triggerPaths glob ${t.glob}`;
-    if (t.type === "adr-trigger-paths-removed") return `${t.path}: decisions.triggerPaths glob(s) removed (${t.globs.join(", ")})`;
+    if (t.type === "adr-trigger-paths-removed") return `${t.path}: decisions.triggerPaths glob(s) removed (${t.globs?.join(", ")})`;
     return `${t.path}: decision-shaped surface touched`;
   });
   if (waiver.standing) {
@@ -502,7 +511,7 @@ export function computeAdrTripwire({
 // Git-side wrapper (mirrors evaluatePrSizeBudget)
 // ---------------------------------------------------------------------------
 
-function runGit(args, { repoRoot, env }) {
+function runGit(args: string[], { repoRoot, env }: { repoRoot: string; env: NodeJS.ProcessEnv }) {
   // stdio ignore on the child's stderr: an expected `git show <ref>:<path>`
   // miss (path absent at that ref) must not leak git's fatal text onto our
   // caller's stderr — both enforcement paths emit JSON there.
@@ -519,12 +528,12 @@ function runGit(args, { repoRoot, env }) {
  * `decisions.triggerPaths`.
  */
 export async function evaluateAdrTripwire({
-  base,
+  base = "",
   head = "HEAD",
   prBody = "",
   repoRoot = process.cwd(),
   env = process.env,
-} = {}) {
+}: { base?: string; head?: string; prBody?: string; repoRoot?: string; env?: NodeJS.ProcessEnv } = {}) {
   assertPlausibleRef(base, "--base");
   assertPlausibleRef(head, "--head");
   const gitEnv = gitEnvNoDirOverrides(env);
@@ -533,8 +542,8 @@ export async function evaluateAdrTripwire({
   // Read base contents at the merge base so they match the three-dot diff above.
   let baseRef = base;
   try { baseRef = runGit(["merge-base", base, head], { repoRoot, env: gitEnv }).trim() || base; } catch { /* keep base tip */ }
-  const baseContents = {};
-  const headContents = {};
+  const baseContents: Contents = {};
+  const headContents: Contents = {};
   for (const file of files) {
     const isScannedSurface = isSkillsDocsMarkdown(file.path) || (file.origPath && isSkillsDocsMarkdown(file.origPath))
       || isConfigSource(file.path) || isConfigSource(file.origPath);
@@ -547,7 +556,8 @@ export async function evaluateAdrTripwire({
     try { headContents[file.path] = runGit(["show", `${head}:${file.path}`], { repoRoot, env: gitEnv }); } catch { /* absent at head */ }
   }
   // Effective-file comparisons also need unchanged siblings.
-  for (const [matches, paths] of [[touchesFamily, DEVLOOPS_CONFIG_PATHS], [touchesPiDefaults, piDefaultsPaths]]) {
+  const layers: [(file: ChangedFile) => boolean, readonly string[]][] = [[touchesFamily, DEVLOOPS_CONFIG_PATHS], [touchesPiDefaults, piDefaultsPaths]];
+  for (const [matches, paths] of layers) {
     if (!files.some(matches)) continue;
     for (const name of paths) {
       if (baseContents[name] === undefined) {
@@ -572,55 +582,50 @@ export async function evaluateAdrTripwire({
 // CLI
 // ---------------------------------------------------------------------------
 
-export function parseCheckAdrTripwireCliArgs(argv) {
-  const options = { help: false, base: undefined, head: "HEAD", prBodyFile: undefined };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      base: { type: "string" },
-      head: { type: "string" },
-      "pr-body-file": { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
-    if (token.kind !== "option") continue;
-    if (token.name === "help") { options.help = true; return options; }
-    if (token.name === "base") { options.base = requireTokenValue(token, parseError); continue; }
-    if (token.name === "head") { options.head = requireTokenValue(token, parseError); continue; }
-    if (token.name === "pr-body-file") { options.prBodyFile = requireTokenValue(token, parseError); continue; }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
-  if (!options.base) throw parseError("check-adr-tripwire requires --base <ref>");
+const OPTIONS: Record<string, OptionSpec> = { ...COMMAND_OPTIONS, base: { type: "string" }, head: { type: "string" }, "pr-body-file": { type: "string" } };
+
+interface Options extends OutputOptions {
+  base?: string;
+  head?: string;
+  prBodyFile?: string;
+}
+
+interface Seams {
+  repoRoot?: string;
+}
+
+type Payload = ReturnType<typeof computeAdrTripwire> & { error?: string };
+
+export function parseCheckAdrTripwireCliArgs(argv: readonly string[]) {
+  const parseError = buildParseError(USAGE);
+  const options: Options = { base: undefined, head: "HEAD", prBodyFile: undefined, help: false, ...parseCommandArgs<Options>(argv, OPTIONS, parseError, { positionalLabel: null }) };
+  if (!options.help && !options.base) throw parseError("check-adr-tripwire requires --base <ref>");
   return options;
 }
 
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, repoRoot = process.cwd(), env = process.env } = {}) {
-  const options = parseCheckAdrTripwireCliArgs(argv);
-  if (options.help) { stdout.write(`${USAGE}\n`); return { ok: true, help: true }; }
-  let prBody = "";
-  if (options.prBodyFile) {
-    prBody = readFileSync(options.prBodyFile, "utf8");
-  }
-  const result = await evaluateAdrTripwire({ base: options.base, head: options.head, prBody, repoRoot, env });
-  const payload = { ...result, ok: result.outcome === "pass" };
+async function operate({ base, head, prBodyFile }: Options, { env, repoRoot = process.cwd() }: CommandContext & Seams) {
+  const prBody = prBodyFile ? readFileSync(prBodyFile, "utf8") : "";
+  const result = await evaluateAdrTripwire({ base, head, prBody, repoRoot, env });
+  const payload: Payload = { ...result, ok: result.outcome === "pass" };
   if (result.outcome !== "pass") payload.error = "adr_tripwire_block";
-  process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
   return payload;
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    // Exit 2 for ALL errors reaching this catch: buildParseError usage errors
-    // and unexpected throws alike (check-size-budget's CLI contract). A block
-    // never throws — it exits 1 from emitResult inside runCli.
-    process.stderr.write(`${formatCliError(error, { usage: USAGE })}\n`);
-    process.exitCode = 2;
-  });
+// Exit 2 for usage errors and unexpected throws alike; a block is a result and exits 1.
+const SHELL: CommandShell<Options, Payload, Seams> = {
+  usage: `${USAGE}\n`,
+  parse: parseCheckAdrTripwireCliArgs,
+  operate,
+  argumentExit: 2,
+  errorExit: () => 2,
+  formatError: (error) => formatCliError(error, { usage: USAGE }),
+  strictPaths: false,
+};
+
+async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

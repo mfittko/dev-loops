@@ -5,9 +5,9 @@
   "scripts/github/create-pr.mjs": "most calls stop at the pre-PR review record check, and past that check the command calls gh to create the PR",
   "scripts/loop/claude-launch.mjs": "passes a wrong option on to claude and starts it",
   "scripts/pages/build-state-atlas.mjs": "library, no command line entry",
-  "scripts/pages/render-article.mjs": "--help and a wrong option write the articles",
+  "scripts/pages/render-article.mjs": "on the record base, --help and a wrong option wrote the articles",
   "scripts/release/assemble-changelog-fragments.mjs": "library, no command line entry",
-  "scripts/release/build-packages.mjs": "--help builds the packages"
+  "scripts/release/build-packages.mjs": "on the record base, --help built the packages"
  },
  "libraries": [
   "scripts/github/build-adjacent-bundle.mjs",

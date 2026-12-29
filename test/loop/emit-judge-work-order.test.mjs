@@ -980,7 +980,7 @@ test("issue 3093 AC1: the work order names the checker command, the outputRef it
 });
 
 test("issue 3093 AC3: the rendered outputSchemas examples are valid verdicts for the checker", async () => {
-  const { main: check } = await import("../../scripts/loop/check-judge-decision.mts");
+  const { runCli: check } = await import("../../scripts/loop/check-judge-decision.mts");
   await withDir(async (root) => {
     const plan = await emitJudgeWorkOrder(await seed(root));
     const { examples } = renderedJson(await readFile(plan.promptPath, "utf8")).outputSchemas["spec-authority-verdict.json"];
