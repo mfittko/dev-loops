@@ -300,14 +300,7 @@ For new GitHub mutation helpers in this repo, do not stop at fixture-only confid
 
 ### `scripts/github/probe-copilot-review.mjs`
 
-Watch for fresh Copilot-authored review activity on a PR.
-
-Required:
-- `--repo <owner/name>`
-- `--pr <number>`
-
-Optional:
-- `--timeout <seconds>` (non-negative number, fractions allowed; default `1800`, i.e. 30 minutes)
+Watch for fresh Copilot-authored review activity on a PR. `--help` lists the options.
 
 Contract:
 - captures a baseline snapshot, then performs a bounded number of follow-up polls

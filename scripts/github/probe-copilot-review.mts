@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 import { setTimeout as delay } from "node:timers/promises";
-import { buildParseError, formatCliError, isDirectCliRun, parseJsonText, parseReviewThreads } from "../_core-helpers.mts";
-import { parseArgs } from "node:util";
-import { assertGhSuccess, parsePositiveInteger, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { isDirectCliRun, parseJsonText, parseReviewThreads } from "../_core-helpers.mts";
+import { assertGhSuccess, parsePositiveInteger, runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { parseCliTokens, type OptionSpec } from "@dev-loops/core/cli/primitives";
 import { fetchGithubReviewThreadsPayload } from "./capture-review-threads.mts";
 import { WAIT_CAP_MS, capWait, pendingFields, resolveTimeoutMs, scriptCommand } from "../lib/timeout-flag.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 import { isSanctionedCopilotReviewerLogin, isTrustedGraphqlComment } from "@dev-loops/core/github/comment-trust";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import {
@@ -15,13 +15,10 @@ import {
 import { ensureAsyncRunnerOwnership } from "../loop/_pr-runner-coordination.mts";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { waitWithHeartbeat } from "./_watch-heartbeat.mts";
-import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
+import { TRUST_SHELL } from "./_comment-trust-config.mts";
 import { summarizeCopilotReviews } from "@dev-loops/core/github/copilot-helpers";
 import { resolveCopilotReviewRequestStatus } from "../loop/_copilot-review-request-status.mts";
 
-const REMOVED_FLAGS = new Set([
-  "--poll-interval-ms",
-]);
 const USAGE = `Usage: probe-copilot-review.mjs --repo <owner/name> --pr <number> [--timeout <seconds>]
 Poll for fresh Copilot review activity on a GitHub pull request.
 Required:
@@ -71,7 +68,7 @@ Exit codes:
   0  Success
   1  Argument error or gh failure
   3  Comment trust config refused (stderr JSON with a state field)`.trim();
-const COPILOT_ACTIVITY_QUERY = [
+const COPILOT_ACTIVITY_QUERY_LINES = [
   "query($owner: String!, $name: String!, $pr: Int!) {",
   "  repository(owner: $owner, name: $name) {",
   "    pullRequest(number: $pr) {",
@@ -102,90 +99,55 @@ const COPILOT_ACTIVITY_QUERY = [
   "    }",
   "  }",
   "}",
-].join("\n");
-const parseError = buildParseError(USAGE);
+];
+const COPILOT_ACTIVITY_QUERY = COPILOT_ACTIVITY_QUERY_LINES.join("\n");
 const BASELINE_KINDS = ["reviewThreadComments", "reviews", "issueComments"];
-function rejectRemovedFlag(token) {
-  throw parseError(
-    `${token} has been removed. The poll interval is a centralized policy constant. Omit the flag.`,
-  );
-}
+const OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  repo: { type: "string" },
+  pr: { type: "string" },
+  timeout: { type: "string" },
+  concise: { type: "boolean", inline: "ignore" },
+  summary: { type: "boolean", inline: "ignore" },
+  "baseline-ids": { type: "string" },
+};
 export function parseWatchCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      pr: { type: "string" },
-      timeout: { type: "string" },
-      concise: { type: "boolean" },
-      summary: { type: "boolean" },
-      "baseline-ids": { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
+  const badBaseline = `--baseline-ids must be a JSON object of id arrays (${BASELINE_KINDS.join(", ")})`;
+  // A --baseline-ids without its value gets the same text as a malformed one.
+  const parseError = (message) => Object.assign(new Error(message === "Missing value for --baseline-ids" ? badBaseline : message), { usage: USAGE });
+  // A removed flag has its own text; a --help before it still wins.
+  if (argv.find((arg) => /^(?:--help|-h|--poll-interval-ms(?:=.*)?)$/su.test(arg))?.startsWith("--poll")) {
+    throw parseError("--poll-interval-ms has been removed. The poll interval is a centralized policy constant. Omit the flag.");
+  }
+  // parseCliTokens keeps the `^--` value check, so `--timeout -1` still reaches the timeout refusal.
+  const { values } = parseCliTokens(argv, OPTIONS, parseError, { help: true });
   const options = {
-    help: false,
-    repo: undefined,
+    help: values.get("help") === true,
+    repo: values.get("repo")?.trim(),
     pr: undefined,
     pollIntervalMs: DEFAULT_POLL_INTERVAL_MS,
     timeoutMs: COPILOT_REVIEW_WAIT_TIMEOUT_MS,
-    concise: false,
-    jq: undefined,
-    silent: false,
+    concise: values.has("concise") || values.has("summary"),
+    jq: values.get("jq"),
+    silent: values.has("silent"),
+    fields: values.get("fields"),
   };
-  const rawTimeout = {};
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
+  if (options.help) return options;
+  if (values.has("pr")) options.pr = parsePositiveInteger(values.get("pr"), "--pr", parseError);
+  if (values.has("baseline-ids")) {
+    // Internal: a re-issued capped wait carries the first call's baseline activity ids.
+    try {
+      const ids = JSON.parse(values.get("baseline-ids"));
+      options.baseline = Object.fromEntries(BASELINE_KINDS.map((kind) => [kind, ids[kind].map((id) => {
+        if (typeof id !== "string" || id === "") throw new TypeError("baseline id must be a non-empty string");
+        return { id };
+      })]));
+    } catch {
+      throw parseError(badBaseline);
     }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (REMOVED_FLAGS.has(token.rawName)) {
-      rejectRemovedFlag(token.rawName);
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePositiveInteger(requireTokenValue(token, parseError), "--pr", parseError);
-      continue;
-    }
-    if (token.name === "timeout") {
-      rawTimeout.timeout = requireTokenValue(token, parseError);
-      continue;
-    }
-    if (token.name === "concise" || token.name === "summary") {
-      options.concise = true;
-      continue;
-    }
-    if (token.name === "baseline-ids") {
-      // Internal: a re-issued capped wait carries the first call's baseline activity ids.
-      try {
-        const ids = JSON.parse(requireTokenValue(token, parseError));
-        options.baseline = Object.fromEntries(BASELINE_KINDS.map((kind) => [kind, ids[kind].map((id) => {
-          if (typeof id !== "string" || id === "") throw new TypeError("baseline id must be a non-empty string");
-          return { id };
-        })]));
-      } catch {
-        throw parseError(`--baseline-ids must be a JSON object of id arrays (${BASELINE_KINDS.join(", ")})`);
-      }
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
   }
   try {
-    options.timeoutMs = resolveTimeoutMs(rawTimeout) ?? options.timeoutMs;
+    options.timeoutMs = resolveTimeoutMs({ timeout: values.get("timeout") }) ?? options.timeoutMs;
   } catch (error) {
     throw parseError(error instanceof Error ? error.message : String(error));
   }
@@ -443,43 +405,24 @@ export function formatProbeConcise(result) {
   }
   return lines.join("\n");
 }
-export async function runCli(
-  argv = process.argv.slice(2),
-  {
-    stdout = process.stdout,
-    env = process.env,
-    ghCommand = "gh",
-    ...watchDeps
-  } = {},
-) {
-  const requested = parseWatchCliArgs(argv);
-  if (requested.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
+async function main({ argv, ...requested }, context) {
   // GATE-EXEC-BOUNDED-WAIT-CAP: one call waits at most the cap; a longer request returns a pending result.
   const { timeoutMs, remainingMs } = capWait(requested.timeoutMs);
-  const options = { ...requested, timeoutMs };
   let baseline;
-  let result = await watchCopilotReview(options, { env, ghCommand, ...watchDeps, onBaseline: (b) => { baseline = b; } });
-  if (result.status === "timeout" && remainingMs > 0) {
-    const ids = Object.fromEntries(BASELINE_KINDS.map((kind) => [kind, baseline[kind].map((item) => item.id)]));
-    result = { ...result, ...pendingFields({ remainingMs, command: scriptCommand(import.meta.url), argv, carry: { "--baseline-ids": JSON.stringify(ids) } }) };
-  }
-  if (options.concise && options.jq === undefined && !options.silent) {
-    stdout.write(`${formatProbeConcise(result)}\n`);
-    return result.ok === false ? 1 : 0;
-  }
-  return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout });
+  const result = await watchCopilotReview({ ...requested, timeoutMs }, { ...context, onBaseline: (b) => { baseline = b; } });
+  if (result.status !== "timeout" || remainingMs === 0) return result;
+  const ids = Object.fromEntries(BASELINE_KINDS.map((kind) => [kind, baseline[kind].map((item) => item.id)]));
+  return { ...result, ...pendingFields({ remainingMs, command: scriptCommand(import.meta.url), argv, carry: { "--baseline-ids": JSON.stringify(ids) } }) };
 }
-if (isDirectCliRun(import.meta.url)) {
-  loadCommentTrustConfigOrExit(undefined, () => parseWatchCliArgs(process.argv.slice(2)).help);
-  runCli().then((code) => {
-    if (typeof code === "number") {
-      process.exitCode = code;
-    }
-  }).catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
+const SHELL = {
+  ...TRUST_SHELL,
+  usage: `${USAGE}\n`,
+  parse: (argv) => ({ ...parseWatchCliArgs(argv), argv }),
+  operate: main,
+  render: (result, options) => (options.concise && options.jq === undefined && !options.silent ? `${formatProbeConcise(result)}\n` : undefined),
+  strictPaths: false,
+};
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
