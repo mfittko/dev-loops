@@ -3,7 +3,6 @@ import { existsSync } from "node:fs";
 import { createServer } from "node:http";
 import { promisify } from "node:util";
 import { readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
 
 import {
   DEFAULT_INBOX_MODE,
@@ -22,7 +21,6 @@ import { renderHandoffEnvelopeSection } from "./handoff-envelope-renderer.mts";
 import { renderLoopIterationMetrics } from "./status.mts";
 import { escapeHtml } from "./shared.mts";
 import {
-  deriveInboxSignal,
   normalizeInboxSignal,
   renderInspectRunViewerHtml,
   renderTargetKey,
@@ -35,11 +33,11 @@ import {
   readRateLimitResetMs,
 } from "../_inspect-run-viewer-adapter.mts";
 import type { InboxEntry } from "../_inspect-run-viewer-adapter.mts";
+import { createSnapshotLoader, runResolverForTarget } from "./snapshot-loader.mts";
+import type { ExecFileImpl } from "./snapshot-loader.mts";
 import type { HandoffEnvelope } from "./handoff-envelope-renderer.mts";
-import type { InboxSignal, LoopIterations, ViewerSnapshot, ViewerTarget } from "./shared.mts";
-import { dedupeRepoSlugOptions, detectRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
-import { buildDevLoopHandoffEnvelope } from "@dev-loops/core/loop/handoff-envelope";
-import { runContextEnv } from "@dev-loops/core/loop/run-context";
+import type { LoopIterations, ViewerSnapshot, ViewerTarget } from "./shared.mts";
+import { dedupeRepoSlugOptions, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
 
 const execFile = promisify(execFileCallback);
@@ -139,43 +137,6 @@ function requireSnapshotForJson(snapshot: ViewerSnapshot | null | undefined) {
   return snapshot;
 }
 
-
-type ExecFileImpl = (file: string, args: string[], options: { cwd?: string; timeout?: number; env?: NodeJS.ProcessEnv }) => Promise<{ stdout: string; stderr?: string }>;
-
-export async function runResolverForTarget(target: ViewerTarget, { repoRoot = process.cwd(), timeoutMs = 30000, detectRepoSlugImpl = detectRepoSlug, execFileImpl = execFile as ExecFileImpl }: { repoRoot?: string; timeoutMs?: number; detectRepoSlugImpl?: (repoRoot: string) => string | null | undefined; execFileImpl?: ExecFileImpl } = {}) {
-  if (typeof target.repo !== "string" || target.repo.trim().length === 0) {
-    throw new Error("Cannot resolve handoff envelope: target repo is required");
-  }
-  // The resolver runs against the checkout at repoRoot, so a target in another repo has no envelope here.
-  const checkoutSlug = detectRepoSlugImpl(repoRoot);
-  if (!checkoutSlug || !repoSlugEquals(target.repo, checkoutSlug)) {
-    return null;
-  }
-  // `--no-reconcile`: the viewer is read-only, and the resolver's post-emit board
-  // self-heal is a write path whose gh fan-out dominated this call's wall time.
-  const args = [fileURLToPath(new URL("../resolve-dev-loop-startup.mts", import.meta.url)), "--pr", String(target.pr), "--no-reconcile"];
-  // Read-only envelope preview: never claims and must render PRs the operator
-  // does not own, so the ownership gate is bypassed like every inspection path.
-  const env = { ...process.env, ...runContextEnv("viewer-operator-tool"), DEVLOOPS_OWNERSHIP_BYPASS: "1" };
-  let stdout;
-  let stderr;
-  try {
-    ({ stdout, stderr } = await execFileImpl("node", args, { cwd: repoRoot, timeout: timeoutMs, env }));
-  } catch (err: any) {
-    // A closed or merged PR has no coordinator envelope: startup refuses it with a typed pr_not_open reason.
-    let reason;
-    // The refusal JSON is the last non-empty stderr line; a runtime warning line may precede it.
-    try { reason = JSON.parse(String(err?.stderr ?? "").trim().split("\n").pop()!).reason; } catch { /* untyped failure */ }
-    if (reason === "pr_not_open") return null;
-    throw err;
-  }
-  try {
-    return JSON.parse(stdout);
-  } catch (_err) {
-    const preview = (stdout || stderr || "").trim().slice(0, 300);
-    throw new Error("Invalid resolver JSON output: " + preview);
-  }
-}
 
 function malformedTarget(message: string, cause?: unknown) {
   return Object.assign(new Error(message, cause === undefined ? undefined : { cause }), { code: "MALFORMED_TARGET" });
@@ -419,86 +380,9 @@ export function createInspectRunViewerServer(options: ViewerServerOptions, deps:
   const adapterOptions = makeAdapterOptions(options);
   const supportsAssignedInbox = options.copilotInputPath === undefined && options.reviewerInputPath === undefined;
   const jsonErrorTarget = fallbackTarget ?? { repo: fixedRepo, pr: null };
-  const cachedInboxSignals = new Map<string, InboxSignal>();
-  const CACHED_INBOX_SIGNALS_MAX = 200;
-  // The handoff envelope needs a full resolver spawn (tens of seconds), so the
-  // page render never waits on it: it renders whatever is already cached, and
-  // the resolve happens only when the operator opens the handoff tab and the
-  // client fetches `/handoff-envelope.html`. `/handoff-envelope.json` still
-  // resolves synchronously for callers that want the envelope itself.
-  const handoffEnvelopeCache = new Map<string, { cachedAt: number; envelope: HandoffEnvelope | null }>();
-  const HANDOFF_ENVELOPE_CACHE_TTL_MS = 5 * 60 * 1000;
+  const loader = createSnapshotLoader({ adapter, runResolverForTargetImpl, loadDevLoopConfigImpl, logErrorImpl });
   const RATE_LIMIT_PROBE_TTL_MS = 60 * 1000;
   let rateLimitResetProbe: { promise: Promise<number | null>; expiresAt: number } | null = null;
-  function setCachedInboxSignal(key: string, value: InboxSignal) {
-    if (cachedInboxSignals.size >= CACHED_INBOX_SIGNALS_MAX) {
-      cachedInboxSignals.delete(cachedInboxSignals.keys().next().value!);
-    }
-    cachedInboxSignals.set(key, value);
-  }
-
-  // Returns the ENTRY, not the envelope: a target whose envelope legitimately
-  // resolves to null must still count as a hit, or the 5-minute cache never
-  // suppresses anything and every handoff-tab open re-spawns the resolver.
-  function readCachedHandoffEnvelope(target: ViewerTarget) {
-    const entry = handoffEnvelopeCache.get(renderTargetKey(target));
-    if (!entry || (Date.now() - entry.cachedAt) > HANDOFF_ENVELOPE_CACHE_TTL_MS) {
-      return null;
-    }
-    return entry;
-  }
-
-  function writeCachedHandoffEnvelope(target: ViewerTarget, envelope: HandoffEnvelope | null) {
-    handoffEnvelopeCache.set(renderTargetKey(target), { cachedAt: Date.now(), envelope });
-  }
-
-  // One in-flight warm per target: repeated renders never stack resolver spawns.
-  const handoffEnvelopeWarming = new Map<string, Promise<HandoffEnvelope | null>>();
-  function warmHandoffEnvelope(target: ViewerTarget) {
-    const key = renderTargetKey(target);
-    const inFlight = handoffEnvelopeWarming.get(key);
-    if (inFlight) {
-      return inFlight;
-    }
-    const warming = (async () => {
-      // The handoff tab shows a status line while this runs, so it gets a
-      // generous timeout instead of the request-path one it used to time out
-      // against.
-      const resolverResult = await runResolverForTargetImpl(target, { repoRoot: process.cwd(), timeoutMs: 120000 });
-      if (!resolverResult || resolverResult.bundleKind !== "resolved") {
-        return null;
-      }
-      const { config: devLoopConfig, errors: configErrors } = await loadDevLoopConfigImpl({ repoRoot: process.cwd() });
-      if (configErrors && configErrors.length > 0) {
-        return null;
-      }
-      return buildDevLoopHandoffEnvelope(
-        resolverResult,
-        devLoopConfig,
-        {},
-        { repoSlug: target.repo },
-      );
-    })()
-      .then((built) => {
-        const envelope = built as HandoffEnvelope | null;
-        writeCachedHandoffEnvelope(target, envelope);
-        return envelope;
-      })
-      .catch((error) => {
-        logErrorImpl(Object.assign(new Error("handoff envelope resolution failed"), { cause: error }));
-        return null;
-      })
-      .finally(() => {
-        handoffEnvelopeWarming.delete(key);
-      });
-    handoffEnvelopeWarming.set(key, warming);
-    return warming;
-  }
-
-  async function resolveHandoffEnvelopeForFragment(target: ViewerTarget) {
-    const cached = readCachedHandoffEnvelope(target);
-    return cached ? cached.envelope : warmHandoffEnvelope(target);
-  }
 
   const HTML_HEADERS = { "content-type": "text/html; charset=utf-8" };
   async function respondWithFragment(requestPath: string, target: ViewerTarget | null, response: Response) {
@@ -523,7 +407,7 @@ export function createInspectRunViewerServer(options: ViewerServerOptions, deps:
         : async () => null;
       const body = roundMetrics
         ? renderLoopIterationMetrics(await loadLoopIterations(target, adapterOptions) ?? null)
-        : renderHandoffEnvelopeSection(await resolveHandoffEnvelopeForFragment(target));
+        : renderHandoffEnvelopeSection(await loader.resolveHandoffEnvelope(target));
       writeText(response, 200, body, HTML_HEADERS);
     } catch (error) {
       logErrorImpl(error);
@@ -723,7 +607,7 @@ export function createInspectRunViewerServer(options: ViewerServerOptions, deps:
           return;
         }
         try {
-          const envelope = await resolveHandoffEnvelopeForFragment(requestTarget);
+          const envelope = await loader.resolveHandoffEnvelope(requestTarget);
           if (envelope === null) {
             writeJson(response, 400, { ok: false, target: requestTarget, error: { message: "Handoff envelope unavailable for this target." } });
             return;
@@ -741,8 +625,7 @@ export function createInspectRunViewerServer(options: ViewerServerOptions, deps:
           return;
         }
         try {
-          const snapshot = requireSnapshotForJson(await adapter.loadSnapshot(requestTarget, selectedTargetOptions));
-          setCachedInboxSignal(renderTargetKey(requestTarget), deriveInboxSignal(snapshot));
+          const snapshot = requireSnapshotForJson(await loader.loadSnapshot(requestTarget, selectedTargetOptions));
           writeJson(response, 200, snapshot);
         } catch (error) {
           writeJson(response, 500, jsonErrorPayload(requestTarget, error));
@@ -759,21 +642,18 @@ export function createInspectRunViewerServer(options: ViewerServerOptions, deps:
         try {
           // Page render skips the loop-iteration fan-out (6 of ~20 gh calls);
           // the client pulls it from /round-metrics.html after first paint.
-          snapshot = await adapter.loadSnapshot(requestTarget, { ...selectedTargetOptions, includeLoopIterations: false });
-          if (snapshot !== null && snapshot !== undefined) {
-            setCachedInboxSignal(renderTargetKey(requestTarget), deriveInboxSignal(snapshot));
-          }
+          snapshot = await loader.loadSnapshot(requestTarget, { ...selectedTargetOptions, includeLoopIterations: false });
         } catch (caught) {
           error = caught instanceof Error ? caught : new Error(String(caught));
         }
         // Served lazily to the handoff tab via /handoff-envelope.html, so the
         // page render never waits on a resolver spawn.
-        handoffEnvelope = readCachedHandoffEnvelope(requestTarget)?.envelope ?? null;
+        handoffEnvelope = loader.peekHandoffEnvelope(requestTarget);
       }
 
       // The list row and the detail banner share this rule; the selected PR can be on another page.
       const listSignal = (entry: InboxEntry) =>
-        normalizeInboxSignal(cachedInboxSignals.get(renderTargetKey(entry.target)), normalizeInboxSignal(entry.signal));
+        normalizeInboxSignal(loader.readCachedInboxSignal(entry.target), normalizeInboxSignal(entry.signal));
       const selectedEntry = requestTarget === null
         ? undefined
         : dedupeInboxEntries(assignedEntries).find((entry) => renderTargetKey(entry.target) === renderTargetKey(requestTarget));
