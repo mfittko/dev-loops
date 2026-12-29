@@ -420,7 +420,7 @@ export async function emitThreadJudgeWorkOrder({ repo, pr, headSha, threadsFile,
   const focusFile = await readOperatorFocusFile(operatorFocusFile ? abs(operatorFocusFile) : undefined);
   // A gate thread whose marker cannot be read is not external: the thread judge must not close it.
   // Only a body that starts with the marker is a gate comment; a partial marker quoted further down is external text.
-  const startsUnreadable = (body) => /^\s*<!--\s*dev-loops:finding\b/.test(body) && unreadableFindingMarkers(body).length > 0;
+  const startsUnreadable = (body: string) => /^\s*<!--\s*dev-loops:finding\b/.test(body) && unreadableFindingMarkers(body).length > 0;
   const threads = parsed.threads.filter((thread) => !parseFindingMarker(thread.bodies[0]) && !startsUnreadable(thread.bodies[0]))
     .map(({ threadId, path: file, line, bodies }, index) => ({ index, threadId, path: file, line, bodies }));
   if (threads.length === 0) return { judgeSkipped: true };
