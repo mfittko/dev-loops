@@ -12,7 +12,8 @@ import { DISPATCH_POINTER_MAX_BYTES, WORK_ORDER_ROLES, WorkOrderRefusal, buildDi
 import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mts";
 import { seedJudgeSources } from "../loop/_judge-delivery-fixture.mjs";
 import { ensureOriginHead, ensureTrustConfigCheckout, withTempDir, writeGhStub } from "../_helpers.mjs";
-import { findRetirementAfter, main as pullMain, pullDelegationTarget, shouldRetryFixerPullLocally } from "../../scripts/github/pull-work-order.mts";
+import { findRetirementAfter } from "../../packages/core/src/loop/gate-round-retirement.mjs";
+import { main as pullMain, pullDelegationTarget, shouldRetryFixerPullLocally } from "../../scripts/github/pull-work-order.mts";
 import { shellQuote } from "../../scripts/lib/checkout-delegation-refusal.mts";
 import { resolveScriptPath } from "../../scripts/lib/command-routes.mts";
 import { buildGateEmitPlanPath } from "../../scripts/github/_gate-artifact-paths.mts";
