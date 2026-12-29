@@ -271,7 +271,7 @@ export function openServerLogTail(logPath, { maxBytes = SERVER_LOG_TAIL_MAX_BYTE
 /** Drive the dev-login recipe in the browser and confirm the session by waiting
  * for `successSelector`. Fail closed: any timeout/throw => {ok:false} with a
  * stated reason, so the core STOPS rather than driving an unauthenticated app. */
-export async function authenticate({ page, login, interstitials = [] as { selector: string }[], timeoutMs = 15000 }) {
+export async function authenticate({ page, login, interstitials = [] as { selector: string }[], timeoutMs = 15000 }) { // cast: the default alone types `interstitials` as `never[]`.
   try {
     await page.goto(login.loginUrl, { waitUntil: "domcontentloaded" });
     // A config-declared interstitial (cookie consent) can overlay the login

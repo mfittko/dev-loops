@@ -13,7 +13,7 @@ export function resolveRepoRoot(cwd: string, { gitCommand = "git" }: { gitComman
     return cwd;
   }
   try {
-    return execFileSync(gitCommand, ["rev-parse", "--show-toplevel"], {
+    return execFileSync(gitCommand, ["rev-parse", "--show-toplevel"], { // spawn-timeout:allow local rev-parse, no network or prompt
       cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: gitEnvNoDirOverrides(),
     }).trim() || cwd;
   } catch {

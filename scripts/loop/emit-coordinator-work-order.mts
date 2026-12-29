@@ -76,7 +76,7 @@ ${JSON.stringify(workOrder, null, 2)}
 `;
 }
 
-export function buildCoordinatorDispatchPayload({ harness, dispatchPrompt, cwd, executionIdentity, nativeOverrides = {}, model = null as string | null, pr = null }) {
+export function buildCoordinatorDispatchPayload({ harness, dispatchPrompt, cwd, executionIdentity, nativeOverrides = {}, model = null as string | null, pr = null }) { // cast: the default alone types `model` as `null`.
   const payload = buildDispatchPayload({ role: "coordinator", harness, prompt: dispatchPrompt, cwd, executionIdentity, model, unit: pr ? `PR ${pr}` : null });
   return harness === "codex" ? { ...payload, ...nativeOverrides } : payload;
 }

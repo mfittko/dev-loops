@@ -123,7 +123,7 @@ export function runGitCommand(args: string[], { repoRoot, env = gitEnvNoDirOverr
  * omit a file that differs between the two but happens to equal their
  * merge-base under a non-fast-forward advance).
  */
-export async function captureChangedFilesBetween({ base, head = "HEAD", repoRoot, runGit = runGitCommand }: { base: string; head?: string; repoRoot?: string; runGit?: RunGit }): Promise<{ changedFiles: string[]; hasRename: boolean }> {
+export async function captureChangedFilesBetween({ base, head = "HEAD", repoRoot, runGit = runGitCommand }: { base: string; head?: string; repoRoot: string; runGit?: RunGit }): Promise<{ changedFiles: string[]; hasRename: boolean }> {
   // The ref-shape guard of this module's normalizeBaseRef: reject a leading "-" (flag-injection shape) and
   // ".." (ambiguous with this function's own "<base>..<head>" construction)
   // before either ref reaches `git diff`, so a malformed ref fails closed here
@@ -177,7 +177,7 @@ export async function captureChangedFilesBetween({ base, head = "HEAD", repoRoot
  *
  * `base` is the prior reviewed head (head A); `mainRef` is the already-reviewed baseline ref.
  */
-export async function captureMainRelativeChangedFilesSince({ base, mainRef = "origin/main", head = "HEAD", repoRoot, runGit = runGitCommand }: { base: string; mainRef?: string; head?: string; repoRoot?: string; runGit?: RunGit }): Promise<{ changedFiles: string[]; incrementalFiles: string[]; hasRename: boolean; renameSources?: string[]; reduced: boolean }> {
+export async function captureMainRelativeChangedFilesSince({ base, mainRef = "origin/main", head = "HEAD", repoRoot, runGit = runGitCommand }: { base: string; mainRef?: string; head?: string; repoRoot: string; runGit?: RunGit }): Promise<{ changedFiles: string[]; incrementalFiles: string[]; hasRename: boolean; renameSources?: string[]; reduced: boolean }> {
   const normalizedBase = normalizeBaseRef(base);
   const normalizedHead = normalizeBaseRef(head);
   const normalizedMain = normalizeBaseRef(mainRef);
@@ -327,7 +327,7 @@ export const DIFF_ISOLATION_FLAGS = [
   "-c", "core.autocrlf=false",
   "-c", "core.quotePath=false",
 ];
-export function captureDiffFromBase(base: string, { repoRoot, maxBuffer = 64 * 1024 * 1024, paths = [], twoDot = false, head = "HEAD" }: { repoRoot?: string; maxBuffer?: number; paths?: string[]; twoDot?: boolean; head?: string }): { nameStatusOutput: string; diffOutput: string } {
+export function captureDiffFromBase(base: string, { repoRoot, maxBuffer = 64 * 1024 * 1024, paths = [], twoDot = false, head = "HEAD" }: { repoRoot: string; maxBuffer?: number; paths?: string[]; twoDot?: boolean; head?: string }): { nameStatusOutput: string; diffOutput: string } {
   const pathspec = paths.length > 0 ? ["--", ...paths] : []; // closure round (ADR 0197): only the PR-own files
   const range = twoDot ? [base, head] : [`${base}...${head}`]; // a merged-base tree is no commit, so it diffs two-dot
   const isolation = paths.length > 0 ? ["--literal-pathspecs", ...DIFF_ISOLATION_FLAGS] : DIFF_ISOLATION_FLAGS;
@@ -377,7 +377,7 @@ export function captureDiffFromBase(base: string, { repoRoot, maxBuffer = 64 * 1
  *
  * `headSha` is the declared --head-sha (already normalized lowercase).
  */
-export function assertWorktreeAtHead(headSha: unknown, { repoRoot }: { repoRoot?: string }): void {
+export function assertWorktreeAtHead(headSha: unknown, { repoRoot }: { repoRoot: string }): void {
   // reviewedWorktreeRoot (below) is the non-throwing sibling used by the briefing evidence.
   // Fail-closed self-guard: the abbreviation prefix-match below (declared must be a
   // prefix of the full-length HEAD) FALSE-ACCEPTS an
@@ -421,7 +421,7 @@ export function assertWorktreeAtHead(headSha: unknown, { repoRoot }: { repoRoot?
  * Absolute git toplevel of `repoRoot` when its HEAD is the reviewed head, else null.
  * The briefing evidence names a worktree only when verified, never a bare cwd.
  */
-export function reviewedWorktreeRoot(headSha: unknown, { repoRoot }: { repoRoot?: string }): string | null {
+export function reviewedWorktreeRoot(headSha: unknown, { repoRoot }: { repoRoot: string }): string | null {
   try {
     const git = (...args: string[]) => execFileSync("git", args, { cwd: repoRoot, encoding: "utf8", env: gitEnvNoDirOverrides(), stdio: ["ignore", "pipe", "ignore"] }).trim(); // spawn-timeout:allow local rev-parse, no network or prompt
     const declared = String(headSha).trim().toLowerCase();
@@ -439,7 +439,7 @@ export function reviewedWorktreeRoot(headSha: unknown, { repoRoot }: { repoRoot?
  * `mainRef` tip, so a later base advance cannot misclassify the merge; an unresolved `mainRef` is never base-only. A PR-own file at
  * `fromHead` (`merge-base(fromHead, mergedBase)..fromHead`) that equals the merged base at `head` was discarded by the merge, so it is never base-only, unless the head holds that file byte-identical to `fromHead` (main landed the same change), which is carried.
  */
-export async function isBaseOnlyMergeSince({ fromHead, head, mainRef, repoRoot, runGit = runGitCommand }: { fromHead: string; head: string; mainRef: string; repoRoot?: string; runGit?: RunGit }): Promise<boolean> {
+export async function isBaseOnlyMergeSince({ fromHead, head, mainRef, repoRoot, runGit = runGitCommand }: { fromHead: string; head: string; mainRef: string; repoRoot: string; runGit?: RunGit }): Promise<boolean> {
   const ancestor = await runGit(["merge-base", "--is-ancestor", fromHead, head], { repoRoot });
   if (ancestor.code !== 0) return false;
   const mb = await runGit(["merge-base", head, mainRef], { repoRoot });

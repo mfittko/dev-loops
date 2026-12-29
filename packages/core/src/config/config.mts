@@ -1133,7 +1133,7 @@ const FileGatesConfig = z.strictObject({
 export type DevLoopConfig = z.infer<typeof DevLoopConfigSchema>;
 
 /** The config that a resolver reads; each resolver falls back without one. */
-type ConfigInput = Partial<DevLoopConfig> | null | undefined;
+export type ConfigInput = Partial<DevLoopConfig> | null | undefined;
 
 interface DynamicOptions {
   diff?: { nameStatusOutput: string; diffOutput?: string } | null;

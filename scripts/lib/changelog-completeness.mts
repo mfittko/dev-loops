@@ -142,7 +142,7 @@ export function validateChangelogCompleteness({
 }: ChangeInput & { baseChangelog: string; headChangelog: string; addedFiles?: string[] }) {
   const trigger = notableTrigger({ commitSubjects, files, rules, prTitle });
   const notable = trigger !== null;
-  if (!notable) return { notable, addedItems: [] as string[], addedFragment: false, errors: [] as string[] };
+  if (!notable) return { notable, addedItems: [] as string[], addedFragment: false, errors: [] as string[] }; // cast: a bare `[]` does not name the item type.
 
   const addedPaths = Array.isArray(addedFiles)
     ? addedFiles

@@ -3,7 +3,7 @@ export { createGithubTrackerAdapter } from "./github-adapter.mts";
 
 import { createGithubTrackerAdapter } from "./github-adapter.mts";
 import type { TrackerAdapter } from "./adapter.mts";
-import type { DevLoopConfig } from "../config/config.mts";
+import type { ConfigInput } from "../config/config.mts";
 
 type TrackerProviders = Readonly<Record<string, (deps: { env?: NodeJS.ProcessEnv; ghCommand?: string }) => TrackerAdapter>>;
 
@@ -33,7 +33,7 @@ const BUILTIN_PROVIDERS = Object.freeze({
  * implemented in this pass (non-goal, #1408).
  */
 export function resolveTrackerAdapter(
-  config: DevLoopConfig | null | undefined,
+  config: ConfigInput,
   { env, ghCommand, providers = BUILTIN_PROVIDERS }: { env?: NodeJS.ProcessEnv; ghCommand?: string; providers?: TrackerProviders } = {}
 ): TrackerAdapter {
   const provider = config?.tracker?.provider?.trim() || "github";
