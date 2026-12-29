@@ -1172,18 +1172,34 @@ test("consolidateGateFanin fails closed on a missing, wrong-execution, wrong-uni
   }
 });
 
+test("consolidateGateFanin ignores a plan unit's own role, receiptTmpRoot and resultPath fields", async () => {
+  const plan = matchingEmitPlan();
+  Object.assign(plan.units[0], { role: "judge", receiptTmpRoot: "/nonexistent", resultPath: "/nonexistent" });
+  await withFindingsDir({ "coverage.json": { angle: "coverage", verdict: "clean", findings: [], headSha: EMIT_HEAD, executionIdentity: "r1-ab-u0" } }, (dir) => withTempDir(async (planDir) => {
+    const planPath = await writeEmitPlan(planDir, plan);
+    await writeEmitPlanReceipt(planDir);
+    await writeEmitPlanLayoutRecord(planDir);
+    const result = await consolidateGateFanin({ findingsDir: await intoReviewsDir(dir, planDir), emitPlan: planPath, gate: "review", headSha: EMIT_HEAD, tmpRoot: planDir, receiptTmpRoot: planDir });
+    assert.equal(result.ok, true);
+  }));
+});
+
 // A7 (ADR 2482): a context receipt alone does not complete a unit; fan-in also needs a template receipt of the pinned digest.
 test("consolidateGateFanin fails closed on a missing or mismatched template receipt", async () => {
   const unit = matchingEmitPlan().units[0];
-  for (const [mutate, reason] of [
+  for (const [mutate, reason, unitFields] of [
     [(planDir) => rm(templateReceiptPath(planDir, unit.workOrderRef, unit.executionIdentity)), /template_receipt_missing/],
     [async (planDir) => {
       const file = templateReceiptPath(planDir, unit.workOrderRef, unit.executionIdentity);
       await writeJson(file, { ...JSON.parse(await readFile(file, "utf8")), templateDigest: "sha256:other-template" });
     }, /template_receipt_mismatch/],
+    // A plan unit field never turns the check off.
+    [(planDir) => rm(templateReceiptPath(planDir, unit.workOrderRef, unit.executionIdentity)), /template_receipt_missing/, { requireTemplate: false }],
   ]) {
     await withFindingsDir({ "coverage.json": { angle: "coverage", verdict: "clean", findings: [], headSha: EMIT_HEAD } }, (dir) => withTempDir(async (planDir) => {
-      const planPath = await writeEmitPlan(planDir, matchingEmitPlan());
+      const plan = matchingEmitPlan();
+      Object.assign(plan.units[0], unitFields);
+      const planPath = await writeEmitPlan(planDir, plan);
       await writeEmitPlanReceipt(planDir, unit);
       await mutate(planDir);
       await assert.rejects(
