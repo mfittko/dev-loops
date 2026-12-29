@@ -5,13 +5,30 @@
 import {
   getCommitComparison, getPullRequest, getPullRequestCheckRollup, getPullRequestHeadSha, getRequestedReviewers,
   listCommitCheckRuns, listCommitCheckSuites, listCommitStatuses, listCommitWorkflowRuns, listTimelineEvents,
-  downloadArtifactZip, getPullRequestChecks, listRepositoryArtifacts,
+  downloadArtifactZip, getPullRequestChecks, listRepositoryArtifacts, createGitHubClient, listPullRequestFiles,
 } from "./ci-issue-transport.mts";
 import { isRateLimitError } from "./gh.mts";
 import { counted, open } from "./issue-reads.mts";
 import type { Runtime } from "./issue-reads.mts";
 
-export { createGitHubClient, listPullRequestFiles } from "./ci-issue-transport.mts";
+// GitHub lists no more files of a pull request.
+const MAX_PR_FILES = 3000;
+
+/** The changed file paths of a pull request. A list at the limit of GitHub is an error, never a partial list. */
+export async function readPrFilePaths(
+  { owner, repo, pr }: { owner: string; repo: string; pr: number },
+  { env, cwd, signal }: { env: Record<string, string | undefined>; cwd: string; signal: AbortSignal },
+): Promise<string[]> {
+  const client = await createGitHubClient({ env, cwd, signal });
+  const paths: string[] = [];
+  for (let page = 1; ; page += 1) {
+    const files = await listPullRequestFiles(client, { owner, repo, pr, perPage: 100, page });
+    if (!Array.isArray(files)) throw new Error("the answer of GitHub is not a file list");
+    paths.push(...files.map((file: { filename: string }) => file.filename));
+    if (paths.length >= MAX_PR_FILES) throw new Error(`GitHub lists at most ${MAX_PR_FILES} files of a pull request`);
+    if (files.length < 100) return paths;
+  }
+}
 
 // null when GitHub did not give a usable answer: an HTTP or network failure, or a page without the list. An error
 // with a `code` (rate limit, refusal, pacing) is thrown.
