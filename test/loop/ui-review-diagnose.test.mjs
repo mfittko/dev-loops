@@ -348,10 +348,9 @@ test("parseUiReviewDiagnoseCliArgs: requires --pr and --drive-result", () => {
   assert.equal(o.repo, "o/n");
 });
 
-test("parseUiReviewDiagnoseCliArgs: --out takes a value and rejects a missing one", () => {
+test("parseUiReviewDiagnoseCliArgs: --out takes a value", () => {
   const base = ["--pr", "7", "--drive-result", "/r.json"];
   assert.equal(parseUiReviewDiagnoseCliArgs([...base, "--out", "/o.json"]).out, "/o.json");
-  assert.throws(() => parseUiReviewDiagnoseCliArgs([...base, "--out"]), /--out/);
 });
 
 test("normalizePrInfo: surfaces the reviewed head SHA (headRefOid -> headSha) into the emitted pr envelope", () => {

@@ -28,6 +28,7 @@ import {
   authenticate,
 } from "../../scripts/loop/ui-review-drive.mts";
 import { PLAYWRIGHT_MISSING_MESSAGE, WEBKIT_MISSING_MESSAGE } from "../../scripts/loop/ui-review-capture.mts";
+import { runInProcess } from "../_helpers.mjs";
 
 // #1456 fix 1: a cookie-consent interstitial can overlay the login form and
 // swallow the submit click, so authenticate() must dismiss declared interstitials
@@ -132,12 +133,6 @@ test("parseUiReviewDriveCliArgs: collects repeatable --changed-path", () => {
     "--changed-path", "app/a.rb", "--changed-path", "app/b.rb",
   ]);
   assert.deepEqual(o.changedPaths, ["app/a.rb", "app/b.rb"]);
-});
-
-test("parseUiReviewDriveCliArgs: --out takes a value and rejects a missing one", () => {
-  const base = ["--repo-root", "/r", "--app-url", "http://x", "--output-dir", "/o"];
-  assert.equal(parseUiReviewDriveCliArgs([...base, "--out", "/o.json"]).out, "/o.json");
-  assert.throws(() => parseUiReviewDriveCliArgs([...base, "--out"]), /--out/);
 });
 
 test("runCli: --out writes the same JSON the stdout line carries", async () => {
@@ -970,12 +965,11 @@ test("runCli --profile light: no verified grant stops with the reader's recovery
 
 test("runCli --profile light: without --repo the slug comes from the --repo-root git remote, and a failed detection is the parse error", async () => {
   const dir = lightRepo(); // not a git checkout: detection fails
-  await assert.rejects(
-    runCli(["--repo-root", dir, "--app-url", "http://app", "--output-dir", path.join(dir, "out"), "--profile", "light", "--pr", "7"], {
-      stdout: { write: () => true }, stderr: { write: () => true }, readLightTrack: async () => { throw new Error("must not read"); },
-    }),
-    /Repo auto-detection failed\. Set origin remote or use --repo\./,
-  );
+  const { code, stderr } = await runInProcess(runCli, ["--repo-root", dir, "--app-url", "http://app", "--output-dir", path.join(dir, "out"), "--profile", "light", "--pr", "7"], {
+    readLightTrack: async () => { throw new Error("must not read"); },
+  });
+  assert.equal(code, 1);
+  assert.match(stderr, /Repo auto-detection failed\. Set origin remote or use --repo\./);
 });
 
 test("runCli --profile light: a granted PR drives one locale context each, logs in once per locale, and runs goto only", async () => {

@@ -18,9 +18,8 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { booleanFlagValue, requireTokenValue, parsePositiveInteger, runChild, shellQuote } from "../_cli-primitives.mts";
+import { booleanFlagValue, parseCommandArgs, parsePositiveInteger, runChild, shellQuote } from "../_cli-primitives.mts";
 import { loadLoopInfo, readResultJson } from "./ui-review-diagnose.mts";
 import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
 import {
@@ -30,10 +29,9 @@ import {
   severityToEvent,
   ARTIFACT_MAX_SCREENSHOT_BYTES,
 } from "@dev-loops/core/loop/ui-review-report";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-export const STAGE_REVIEWER_DRAFT_SCRIPT = path.join(HERE, "..", "github", "stage-reviewer-draft.mts");
+const stageReviewerDraftScript = () => path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "github", "stage-reviewer-draft.mts");
 
 const MIME_BY_EXT = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif" };
 
@@ -61,48 +59,29 @@ Output (stdout, JSON):
 
 ${JQ_OUTPUT_USAGE}`.trim();
 
-const parseError = buildParseError(USAGE);
+const parseError = (message) => buildParseError(USAGE)(message);
+
+const OPTIONS = {
+  ...COMMAND_OPTIONS,
+  pr: { type: "string" },
+  "diagnose-result": { type: "string" },
+  "html-output": { type: "string" },
+  repo: { type: "string" },
+  "review-file": { type: "string" },
+  "submit-authorized": { type: "boolean", read: booleanFlagValue },
+  "hosted-url": { type: "string" },
+  "dry-run": { type: "boolean", read: booleanFlagValue },
+  out: { type: "string" },
+};
 
 export function parseUiReviewReportCliArgs(argv) {
   const options = {
     help: false, pr: undefined, diagnoseResult: undefined, htmlOutput: undefined,
     repo: undefined, reviewFile: undefined, submitAuthorized: false, hostedUrl: undefined, dryRun: false,
+    ...parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null }),
   };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      pr: { type: "string" },
-      "diagnose-result": { type: "string" },
-      "html-output": { type: "string" },
-      repo: { type: "string" },
-      "review-file": { type: "string" },
-      "submit-authorized": { type: "boolean" },
-      "hosted-url": { type: "string" },
-      "dry-run": { type: "boolean" },
-      out: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
-    if (token.kind !== "option") continue;
-    if (token.name === "help") { options.help = true; return options; }
-    if (token.name === "pr") { options.pr = parsePositiveInteger(requireTokenValue(token, parseError), "--pr", parseError); continue; }
-    if (token.name === "diagnose-result") { options.diagnoseResult = requireTokenValue(token, parseError, { flagPattern: /^-/u }); continue; }
-    if (token.name === "html-output") { options.htmlOutput = requireTokenValue(token, parseError, { flagPattern: /^-/u }); continue; }
-    if (token.name === "repo") { options.repo = requireTokenValue(token, parseError); continue; }
-    if (token.name === "review-file") { options.reviewFile = requireTokenValue(token, parseError, { flagPattern: /^-/u }); continue; }
-    if (token.name === "submit-authorized") { options.submitAuthorized = booleanFlagValue(token.value); continue; }
-    if (token.name === "hosted-url") { options.hostedUrl = requireTokenValue(token, parseError); continue; }
-    if (token.name === "dry-run") { options.dryRun = booleanFlagValue(token.value); continue; }
-    if (token.name === "out") { options.out = requireTokenValue(token, parseError); continue; }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+  if (options.help) return options;
+  if (options.pr !== undefined) options.pr = parsePositiveInteger(options.pr, "--pr", parseError);
   if (options.pr === undefined) throw parseError("Missing required --pr");
   if (!options.diagnoseResult) throw parseError("Missing required --diagnose-result");
   if (!options.htmlOutput) throw parseError("Missing required --html-output");
@@ -171,7 +150,7 @@ function loadScreenshotFile(p, caps, label) {
 /** Post the head-pinned PENDING review via the shared poster and return its
  * parsed result. The poster asserts state === PENDING and pins to commit_id. */
 function postPendingReview({ repo, pr, reviewFile, cwd }) {
-  const raw = execFileSync(process.execPath, [STAGE_REVIEWER_DRAFT_SCRIPT, "--repo", repo, "--pr", String(pr), "--review-file", reviewFile], {
+  const raw = execFileSync(process.execPath, [stageReviewerDraftScript(), "--repo", repo, "--pr", String(pr), "--review-file", reviewFile], {
     cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
   });
   const parsed = JSON.parse(raw);
@@ -202,13 +181,7 @@ export async function publishGist({ htmlPath, pr, run = runChild, ghCommand = "g
   return { url, id, rawUrl: `${url}/raw` };
 }
 
-export async function runCli(
-  argv = process.argv.slice(2),
-  { stdout = process.stdout, stderr = process.stderr, env = process.env, run = runChild, loadLiveHead = loadLiveHeadSha, postReview = postPendingReview } = {},
-) {
-  const options = parseUiReviewReportCliArgs(argv);
-  if (options.help) { stdout.write(`${USAGE}\n`); return; }
-
+async function operate(options, { stderr, env, run = runChild, loadLiveHead = loadLiveHeadSha, postReview = postPendingReview }) {
   const cwd = process.cwd();
   const rawRepo = options.repo || detectRepoSlug(cwd);
   if (!rawRepo) throw parseError("Repo auto-detection failed. Set origin remote or use --repo.");
@@ -318,12 +291,20 @@ export async function runCli(
   if (error !== null) {
     stderr.write(`[ui-review-report] staging failed: ${error.replace(/\s*[\r\n]+\s*/gu, " ")} ${result.recovery}\n`);
   }
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, ok: result.ok, out: options.out });
+  return result;
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: parseUiReviewReportCliArgs,
+  operate,
+  formatError: formatCliError,
+  strictPaths: false,
+  outFile: (options) => options.out,
+};
+
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

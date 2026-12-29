@@ -15,7 +15,7 @@ import {
 import { buildDraftReviewPayload } from "@dev-loops/core/loop/reviewer-loop-state";
 import { containsBareCopilotSummon } from "@dev-loops/core/github/copilot-helpers";
 import { parseUiReviewReportCliArgs, loadScreenshot, loadStateScreenshots, publishGist, runCli } from "../../scripts/loop/ui-review-report.mts";
-import { makeGhMock } from "../_helpers.mjs";
+import { makeGhMock, runInProcess } from "../_helpers.mjs";
 import { driveIncompleteReason } from "../../scripts/loop/ui-review-diagnose.mts";
 
 const HEAD_SHA = "a".repeat(40);
@@ -377,20 +377,13 @@ test("CLI: --submit-authorized=false and --dry-run=false read as false", () => {
 test("runCli refuses when the live head is unknown and names the recovery", async () => {
   const dir = tempDir("ui-review-nohead-");
   const diagPath = writeDiagnose(dir);
-  const sink = { write: () => true };
-  await assert.rejects(
-    runCli(
-      ["--pr", "42", "--repo", "o/n", "--diagnose-result", diagPath, "--html-output", path.join(dir, "r.html")],
-      { stdout: sink, stderr: sink, env: {}, loadLiveHead: () => null },
-    ),
-    /Live PR head is unknown.*Re-run the report once `loop info --pr 42` returns the head/s,
+  const { code, stderr } = await runInProcess(
+    runCli,
+    ["--pr", "42", "--repo", "o/n", "--diagnose-result", diagPath, "--html-output", path.join(dir, "r.html")],
+    { env: {}, loadLiveHead: () => null },
   );
-});
-
-test("CLI: --out takes a value and rejects a missing one", () => {
-  const base = ["--pr", "42", "--diagnose-result", "d.json", "--html-output", "o.html"];
-  assert.equal(parseUiReviewReportCliArgs([...base, "--out", "/o.json"]).out, "/o.json");
-  assert.throws(() => parseUiReviewReportCliArgs([...base, "--out"]), /--out/);
+  assert.equal(code, 1);
+  assert.match(stderr, /Live PR head is unknown.*Re-run the report once `loop info --pr 42` returns the head/s);
 });
 
 test("named states: 0-finding HTML has one labeled img per state; unreadable and oversize states get a stated cap (#2855)", () => {

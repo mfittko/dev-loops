@@ -11,16 +11,15 @@
  */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { requireTokenValue, parsePositiveInteger, runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { parseCommandArgs, parsePositiveInteger, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { ghJson } from "@dev-loops/core/github/gh";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import { flattenPaginatedSlurp, resolveAuthenticatedLogin } from "../github/post-gate-findings.mts";
 import { submitPendingReview } from "../github/_gate-finding-surface.mts";
 import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 
 const GH_TIMEOUT_MS = 60_000;
 const HEAD_RE = /^[0-9a-f]{40}$/u;
@@ -52,55 +51,28 @@ Refusal (stderr, JSON, exit 1):
 
 ${JQ_OUTPUT_USAGE}`.trim();
 
-const parseError = buildParseError(USAGE);
+const parseError = (message) => buildParseError(USAGE)(message);
+
+const OPTIONS = {
+  ...COMMAND_OPTIONS,
+  pr: { type: "string" },
+  head: { type: "string" },
+  "review-id": { type: "string" },
+  author: { type: "string" },
+  "summary-file": { type: "string" },
+  repo: { type: "string" },
+  "confirmed-preview": { type: "string" },
+  out: { type: "string" },
+};
 
 export function parseUiReviewSubmitCliArgs(argv) {
-  const options = { help: false };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      pr: { type: "string" },
-      head: { type: "string" },
-      "review-id": { type: "string" },
-      author: { type: "string" },
-      "summary-file": { type: "string" },
-      repo: { type: "string" },
-      "confirmed-preview": { type: "string" },
-      out: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
-    if (token.kind !== "option") continue;
-    if (token.name === "help") { options.help = true; return options; }
-    if (token.name === "pr") { options.pr = parsePositiveInteger(requireTokenValue(token, parseError), "--pr", parseError); continue; }
-    if (token.name === "review-id") { options.reviewId = parsePositiveInteger(requireTokenValue(token, parseError), "--review-id", parseError); continue; }
-    if (token.name === "head") {
-      options.head = requireTokenValue(token, parseError);
-      if (!HEAD_RE.test(options.head)) throw parseError("--head must be a 40-character lowercase hex SHA");
-      continue;
-    }
-    if (token.name === "author") {
-      options.author = requireTokenValue(token, parseError);
-      if (!AUTHOR_RE.test(options.author)) throw parseError("--author must be a GitHub login");
-      continue;
-    }
-    if (token.name === "confirmed-preview") {
-      options.confirmedPreview = requireTokenValue(token, parseError);
-      if (!SHA256_RE.test(options.confirmedPreview)) throw parseError("--confirmed-preview must be a 64-character lowercase hex SHA-256");
-      continue;
-    }
-    if (token.name === "summary-file") { options.summaryFile = requireTokenValue(token, parseError, { flagPattern: /^-/u }); continue; }
-    if (token.name === "repo") { options.repo = requireTokenValue(token, parseError); continue; }
-    if (token.name === "out") { options.out = requireTokenValue(token, parseError); continue; }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+  const options = { help: false, ...parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null }) };
+  if (options.help) return options;
+  if (options.pr !== undefined) options.pr = parsePositiveInteger(options.pr, "--pr", parseError);
+  if (options.reviewId !== undefined) options.reviewId = parsePositiveInteger(options.reviewId, "--review-id", parseError);
+  if (options.head !== undefined && !HEAD_RE.test(options.head)) throw parseError("--head must be a 40-character lowercase hex SHA");
+  if (options.author !== undefined && !AUTHOR_RE.test(options.author)) throw parseError("--author must be a GitHub login");
+  if (options.confirmedPreview !== undefined && !SHA256_RE.test(options.confirmedPreview)) throw parseError("--confirmed-preview must be a 64-character lowercase hex SHA-256");
   for (const [key, flag] of [["pr", "--pr"], ["head", "--head"], ["reviewId", "--review-id"], ["author", "--author"], ["summaryFile", "--summary-file"]]) {
     if (options[key] === undefined) throw parseError(`Missing required ${flag}`);
   }
@@ -129,18 +101,7 @@ export function composeBody(summary, reviewBody) {
 export const previewHash = ({ reviewId, head, body }) =>
   createHash("sha256").update(`COMMENT\n${reviewId}\n${head}\n${body}`).digest("hex");
 
-export async function runCli(
-  argv = process.argv.slice(2),
-  { stdout = process.stdout, stderr = process.stderr, env = process.env, runChild = defaultRunChild } = {},
-) {
-  const options = parseUiReviewSubmitCliArgs(argv);
-  if (options.help) { stdout.write(`${USAGE}\n`); return; }
-  const outputError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr }) ?? preflightJqFilter(options.jq, { stderr });
-  if (outputError !== undefined) {
-    process.exitCode = outputError;
-    return;
-  }
-
+async function operate(options, { env, runChild = defaultRunChild }) {
   let summary;
   try {
     summary = readFileSync(options.summaryFile, "utf8");
@@ -240,13 +201,21 @@ export async function runCli(
     }
     result = { ...base, action: "submitted", verified: observed };
   }
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, ok: result.ok, out: options.out });
+  return result;
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  loadCommentTrustConfigOrExit(undefined, () => parseUiReviewSubmitCliArgs(process.argv.slice(2)).help);
-  runCli().catch((error) => {
-    process.stderr.write(`${renderError(error)}\n`);
-    process.exitCode = 1;
-  });
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: parseUiReviewSubmitCliArgs,
+  operate,
+  loadTrust: (_options, { loadTrustConfig = () => loadCommentTrustConfigOrExit() }) => loadTrustConfig(),
+  formatError: renderError,
+  strictPaths: false,
+  outFile: (options) => options.out,
+};
+
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

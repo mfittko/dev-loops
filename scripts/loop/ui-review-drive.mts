@@ -25,15 +25,14 @@ import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { open } from "node:fs/promises";
 import path from "node:path";
-import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { requireTokenValue, parsePositiveInteger } from "../_cli-primitives.mts";
+import { parseCommandArgs, parsePositiveInteger } from "../_cli-primitives.mts";
 import { loadDevLoopConfig, resolveUiReviewDriveRecipe } from "@dev-loops/core/config";
 import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { readLightTrack as readLightTrackGrant } from "../github/_gate-light-track-grant.mts";
 import { driveUiReview, driveUiReviewLight, MUST_FIX, isAbortedRequestFailure, isErrorResponseStatus, PAGE_ERROR_STACK_MAX_CHARS, DRIVE_SESSION_HEADER } from "@dev-loops/core/loop/ui-review-drive";
 import { buildNamedUiStateArtifactPaths, captureNamedUiState, launchWebkit, toStopReason } from "./ui-review-capture.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
   ui-review-drive.mjs --repo-root <p> --app-url <url> --output-dir <p> [--changed-path <p> ...] [--out <p>]
@@ -67,58 +66,25 @@ Output (stdout, JSON):
 
 ${JQ_OUTPUT_USAGE}`.trim();
 
-const parseError = buildParseError(USAGE);
+const parseError = (message) => buildParseError(USAGE)(message);
+
+const OPTIONS = {
+  ...COMMAND_OPTIONS,
+  "repo-root": { type: "string" },
+  "app-url": { type: "string" },
+  "output-dir": { type: "string" },
+  "changed-path": { type: "string", multiple: true },
+  out: { type: "string" },
+  profile: { type: "string" },
+  pr: { type: "string" },
+  repo: { type: "string" },
+};
 
 export function parseUiReviewDriveCliArgs(argv) {
-  const options = { help: false, repoRoot: undefined, appUrl: undefined, outputDir: undefined, changedPaths: [], profile: undefined, pr: undefined, repo: undefined };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      "repo-root": { type: "string" },
-      "app-url": { type: "string" },
-      "output-dir": { type: "string" },
-      "changed-path": { type: "string", multiple: true },
-      out: { type: "string" },
-      profile: { type: "string" },
-      pr: { type: "string" },
-      repo: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
-    if (token.kind !== "option") continue;
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo-root") {
-      options.repoRoot = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (token.name === "app-url") {
-      options.appUrl = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (token.name === "output-dir") {
-      options.outputDir = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (token.name === "changed-path") {
-      options.changedPaths.push(requireTokenValue(token, parseError, { flagPattern: /^-/u }));
-      continue;
-    }
-    if (token.name === "out") { options.out = requireTokenValue(token, parseError); continue; }
-    if (token.name === "profile") { options.profile = requireTokenValue(token, parseError, { flagPattern: /^-/u }); continue; }
-    if (token.name === "pr") { options.pr = parsePositiveInteger(requireTokenValue(token, parseError, { flagPattern: /^-/u }), "--pr", parseError); continue; }
-    if (token.name === "repo") { options.repo = requireTokenValue(token, parseError, { flagPattern: /^-/u }); continue; }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+  const { changedPath = [], ...parsed } = parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null });
+  const options = { help: false, repoRoot: undefined, appUrl: undefined, outputDir: undefined, changedPaths: changedPath, profile: undefined, pr: undefined, repo: undefined, ...parsed };
+  if (options.help) return options;
+  if (options.pr !== undefined) options.pr = parsePositiveInteger(options.pr, "--pr", parseError);
   if (!options.repoRoot) throw parseError("Missing required --repo-root");
   if (!options.appUrl) throw parseError("Missing required --app-url");
   if (!options.outputDir) throw parseError("Missing required --output-dir");
@@ -386,26 +352,16 @@ export function makeRunStep({ page, outputDir, sliceCapturedEvents, repoRoot, lo
   };
 }
 
-export async function runCli(argv = process.argv.slice(2), {
-  stdout = process.stdout,
-  stderr = process.stderr,
+async function operate(options, {
+  stderr,
   importPlaywright,
   launchBrowser = (launchOptions) => launchWebkit({ ...launchOptions, ...(importPlaywright && { importPlaywright }) }),
   readLightTrack = readLightTrackGrant,
-} = {}) {
-  const options = parseUiReviewDriveCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
-
-  const stopped = (stopReason, extra = {}) => {
-    const result = {
-      ok: false, stopped: true, stopReason, steps: [], captures: [], failures: [], caps: {},
-      appUrl: options.appUrl ?? null, driveSession: null, rowManifest: [], logs: [], ...extra,
-    };
-    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, out: options.out });
-  };
+}) {
+  const stopped = (stopReason, extra = {}) => ({
+    ok: false, stopped: true, stopReason, steps: [], captures: [], failures: [], caps: {},
+    appUrl: options.appUrl ?? null, driveSession: null, rowManifest: [], logs: [], ...extra,
+  });
 
   const light = options.profile === "light";
   if (light) {
@@ -416,8 +372,7 @@ export async function runCli(argv = process.argv.slice(2), {
     const grant = await readLightTrack({ repo, pr: options.pr, boundary: "dispatch" });
     if (!grant.granted) {
       // No `failures` entry: a missing grant is no defect in the PR (see the unavailable-runner stop below).
-      stopped(`no verified light-track grant for PR #${options.pr} in ${repo}; run the drive without --profile for the full flow walk`, { recovery: grant.recovery ?? "operator" });
-      return;
+      return stopped(`no verified light-track grant for PR #${options.pr} in ${repo}; run the drive without --profile for the full flow walk`, { recovery: grant.recovery ?? "operator" });
     }
   }
 
@@ -425,18 +380,16 @@ export async function runCli(argv = process.argv.slice(2), {
   const recipe = resolveUiReviewDriveRecipe(config);
   if (!recipe) {
     // Fail closed: no dev-login recipe => cannot authenticate => drive nothing.
-    stopped("no drive recipe: the branch declares no uiReview.login recipe (cannot authenticate)", {
+    return stopped("no drive recipe: the branch declares no uiReview.login recipe (cannot authenticate)", {
       failures: [{ kind: "drive-recipe-missing", severity: MUST_FIX, message: "declare uiReview.login (loginUrl + submitSelector + successSelector) in .devloops" }],
     });
-    return;
   }
 
   if (light && !recipe.light) {
-    stopped("no light recipe: the branch declares no uiReview.light matrix (states + viewports)", {
+    return stopped("no light recipe: the branch declares no uiReview.light matrix (states + viewports)", {
       failures: [{ kind: "drive-recipe-missing", severity: MUST_FIX, message: "declare uiReview.light (states + viewports, optional locales) in .devloops" }],
       recovery: "operator",
     });
-    return;
   }
 
   const serverLogPath = recipe.serverLogPath ? path.resolve(options.repoRoot, recipe.serverLogPath) : null;
@@ -459,8 +412,7 @@ export async function runCli(argv = process.argv.slice(2), {
     // The EMPTY `failures` is what makes this contribute nothing downstream —
     // `stopped` alone is not that signal, since the missing-recipe stop above is
     // also `stopped: true` and its must-fix is only surfaced by threading it on.
-    stopped(toStopReason(err));
-    return;
+    return stopped(toStopReason(err));
   }
   try {
     const log = (msg) => stderr.write(`[ui-review-drive] ${msg}\n`);
@@ -485,7 +437,7 @@ export async function runCli(argv = process.argv.slice(2), {
         dispose: () => context.close(),
       };
     };
-    const result = light
+    return light
       ? await driveUiReviewLight(
         { light: recipe.light, appUrl: options.appUrl, login: recipe.login, interstitials: recipe.interstitials, serverLogExceptionPattern: recipe.serverLogExceptionPattern, caps: recipe.caps, driveSession },
         // A tail per locale: each read returns only the bytes appended since its own open, so no log line is classified twice.
@@ -504,15 +456,23 @@ export async function runCli(argv = process.argv.slice(2), {
         },
         (await openSession(null, logTail)).seams,
       );
-    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, out: options.out });
   } finally {
-    await browser.close();
+    // The result is written after this function returns, so a failed close must not drop it.
+    await browser.close().catch((err) => stderr.write(`[ui-review-drive] browser close failed: ${err?.message ?? err}\n`));
   }
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: parseUiReviewDriveCliArgs,
+  operate,
+  formatError: formatCliError,
+  strictPaths: false,
+  outFile: (options) => options.out,
+};
+
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

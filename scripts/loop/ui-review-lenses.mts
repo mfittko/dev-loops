@@ -19,10 +19,9 @@
  * harness-agnostic while model orchestration lives in the route.
  */
 import { readFileSync } from "node:fs";
-import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { requireTokenValue } from "../_cli-primitives.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { parseCommandArgs } from "../_cli-primitives.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 
 /** The four lenses, in canonical (documented, stable) order. A lens result set
  * MUST carry exactly these — no more, no fewer — or the validator rejects it,
@@ -34,12 +33,9 @@ export const UI_REVIEW_LENSES = Object.freeze([
   Object.freeze({ name: "interaction", groundedIn: "console.json", judges: "console errors, failed network requests, and interaction-state signals" }),
 ]);
 
-export const UI_REVIEW_LENS_NAMES = Object.freeze(UI_REVIEW_LENSES.map((lens) => lens.name));
-
-/** Canonical lens index — the deterministic tie-break when two lenses report the
- * SAME defect at EQUAL severity: the earlier lens supplies the representative's
- * descriptive fields, so the merge result is independent of input lens order. */
-const LENS_ORDER = new Map(UI_REVIEW_LENS_NAMES.map((name, index) => [name, index]));
+/** The lens names in canonical order. The order is the deterministic tie-break when two lenses report the
+ * SAME defect at EQUAL severity. A literal, because a command calls no code on import. */
+export const UI_REVIEW_LENS_NAMES = Object.freeze(["a11y", "layout-geometry", "visual", "interaction"]);
 
 /** Severity ladder — the SAME four values the vision template allows
  * (`must-fix` from the interaction lens; `high`/`medium`/`low` from the
@@ -227,7 +223,7 @@ function isMustFixFinding(finding) {
 function pickRepresentative(incoming, existing) {
   const bySeverity = SEVERITY_RANK[incoming.severity] - SEVERITY_RANK[existing.severity];
   if (bySeverity !== 0) return bySeverity < 0 ? incoming : existing;
-  return LENS_ORDER.get(incoming._srcLens) < LENS_ORDER.get(existing._srcLens) ? incoming : existing;
+  return UI_REVIEW_LENS_NAMES.indexOf(incoming._srcLens) < UI_REVIEW_LENS_NAMES.indexOf(existing._srcLens) ? incoming : existing;
 }
 
 /**
@@ -433,25 +429,16 @@ Exit codes: 0 on success; 1 on a usage error, an unreadable or non-object --inpu
 
 ${JQ_OUTPUT_USAGE}`;
 
-export function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr } = {}) {
+const OPTIONS = { ...COMMAND_OPTIONS, input: { type: "string" } };
+
+function parseConvergeCliArgs(argv) {
   const parseError = buildParseError(CONVERGE_USAGE);
-  const options = {};
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: { input: { type: "string" }, help: { type: "boolean", short: "h" }, ...JQ_OUTPUT_PARSE_OPTIONS },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
-    if (token.kind !== "option") continue;
-    if (token.name === "help") { stdout.write(`${CONVERGE_USAGE}\n`); return 0; }
-    if (token.name === "input") { options.input = requireTokenValue(token, parseError, { flagPattern: /^-/u }); continue; }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
-  if (!options.input) throw parseError("Missing required --input");
+  const options = parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null });
+  if (!options.help && !options.input) throw parseError("Missing required --input");
+  return options;
+}
+
+function operate(options) {
   let input;
   try {
     input = JSON.parse(readFileSync(options.input, "utf8"));
@@ -462,15 +449,19 @@ export function runCli(argv = process.argv.slice(2), { stdout = process.stdout, 
     throw new Error(`--input ${options.input} must hold a JSON object`);
   }
   const { findings, ...convergeOptions } = input;
-  const result = convergeUiReviewRouteFindings(findings, convergeOptions);
-  return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
+  return convergeUiReviewRouteFindings(findings, convergeOptions);
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  try {
-    process.exitCode = runCli();
-  } catch (error) {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  }
+const SHELL = {
+  usage: `${CONVERGE_USAGE}\n`,
+  parse: parseConvergeCliArgs,
+  operate,
+  formatError: formatCliError,
+  strictPaths: false,
+};
+
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

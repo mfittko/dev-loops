@@ -16,12 +16,11 @@ import { ghSync } from "@dev-loops/core/github/gh-call-log";
 import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { requireTokenValue, parsePositiveInteger } from "../_cli-primitives.mts";
+import { parseCommandArgs, parsePositiveInteger } from "../_cli-primitives.mts";
 import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { diagnoseFailures } from "@dev-loops/core/loop/ui-review-diagnose";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 
 /** The `loop info` script is a same-dir sibling (both live in scripts/loop/). */
 export const LOOP_INFO_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "info.mts");
@@ -75,47 +74,14 @@ Output (stdout, JSON):
 
 ${JQ_OUTPUT_USAGE}`.trim();
 
-const parseError = buildParseError(USAGE);
+const parseError = (message) => buildParseError(USAGE)(message);
+
+const OPTIONS = { ...COMMAND_OPTIONS, pr: { type: "string" }, "drive-result": { type: "string" }, repo: { type: "string" }, out: { type: "string" } };
 
 export function parseUiReviewDiagnoseCliArgs(argv) {
-  const options = { help: false, pr: undefined, driveResult: undefined, repo: undefined };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      pr: { type: "string" },
-      "drive-result": { type: "string" },
-      repo: { type: "string" },
-      out: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
-    if (token.kind !== "option") continue;
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePositiveInteger(requireTokenValue(token, parseError), "--pr", parseError);
-      continue;
-    }
-    if (token.name === "drive-result") {
-      options.driveResult = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError);
-      continue;
-    }
-    if (token.name === "out") { options.out = requireTokenValue(token, parseError); continue; }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+  const options = { help: false, pr: undefined, driveResult: undefined, repo: undefined, ...parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null }) };
+  if (options.help) return options;
+  if (options.pr !== undefined) options.pr = parsePositiveInteger(options.pr, "--pr", parseError);
   if (options.pr === undefined) throw parseError("Missing required --pr");
   if (!options.driveResult) throw parseError("Missing required --drive-result");
   return options;
@@ -160,13 +126,7 @@ function loadPrDiff(pr, repo, cwd) {
   });
 }
 
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr } = {}) {
-  const options = parseUiReviewDiagnoseCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
-
+async function operate(options) {
   const cwd = process.cwd();
   const rawRepo = options.repo || detectRepoSlug(cwd);
   if (!rawRepo) throw parseError("Repo auto-detection failed. Set origin remote or use --repo.");
@@ -184,13 +144,20 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
 
   // ok reflects a clean review: no findings and a drive that ran.
   const driveIncomplete = driveIncompleteReason(drive);
-  const result = { ok: counts.total === 0 && driveIncomplete === null, pr, findings, counts, states, driveIncomplete };
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, ok: result.ok, out: options.out });
+  return { ok: counts.total === 0 && driveIncomplete === null, pr, findings, counts, states, driveIncomplete };
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: parseUiReviewDiagnoseCliArgs,
+  operate,
+  formatError: formatCliError,
+  strictPaths: false,
+  outFile: (options) => options.out,
+};
+
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

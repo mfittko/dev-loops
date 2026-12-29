@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { runNode } from "../_helpers.mjs";
 import { composeBody, previewHash, renderError, runCli } from "../../scripts/loop/ui-review-submit.mts";
+import { runInProcess } from "../_helpers.mjs";
 
 const HEAD = "a".repeat(40);
 const REPO = "o/r";
@@ -59,11 +60,9 @@ function makeStub({ review = pending(), afterReview, live = HEAD, login = "me", 
 }
 
 const run = async (args, stub) => {
-  let out = "";
-  const stdout = { write: (s) => { out += s; } };
-  await runCli(args, { stdout, stderr: { write() {} }, env: {}, runChild: stub.runChild });
-  process.exitCode = 0;
-  return JSON.parse(out);
+  const { code, stdout, stderr } = await runInProcess(runCli, args, { env: {}, runChild: stub.runChild, loadTrustConfig: () => ({}) });
+  if (code !== 0) throw Object.assign(new Error(), JSON.parse(stderr), { message: JSON.parse(stderr).error });
+  return JSON.parse(stdout);
 };
 
 const NO_REFUSAL = new Error("expected a refusal");

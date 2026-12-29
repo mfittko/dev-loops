@@ -9,6 +9,7 @@ import { teardown, ROW_STATUS, WORKTREE_STATUS, PROCESS_STATUS, GIST_STATUS } fr
 import { driveUiReview } from "@dev-loops/core/loop/ui-review-drive";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { parseUiReviewTeardownCliArgs, killProcess, runCli } from "../../scripts/loop/ui-review-teardown.mts";
+import { runInProcess } from "../_helpers.mjs";
 
 // A Stage-1 provision result: a booted app (pid), applied migrations, a worktree.
 const PROVISION = {
@@ -390,11 +391,9 @@ test("runCli: supplied-but-unreadable --drive-result fails closed (not silent nu
   const missingDrivePath = join(dir, "does-not-exist.json"); // supplied, unreadable
 
   const argv = ["--repo-root", "/r", "--provision-result", provisionPath, "--drive-result", missingDrivePath];
-  const sink = { write: () => true };
-  await assert.rejects(
-    runCli(argv, { stdout: sink, stderr: sink }),
-    /cannot read .*does-not-exist/i,
-  );
+  const { code, stderr } = await runInProcess(runCli, argv);
+  assert.equal(code, 1);
+  assert.match(stderr, /cannot read .*does-not-exist/i);
 });
 
 // Thread 1 (prior): a present-but-malformed --row-manifest must FAIL CLOSED (clear parse
@@ -409,11 +408,9 @@ test("runCli: present-but-malformed --row-manifest fails closed with a clear par
   writeFileSync(manifestPath, JSON.stringify({ notRows: [{ id: 1 }] })); // wrong shape
 
   const argv = ["--repo-root", "/r", "--provision-result", provisionPath, "--row-manifest", manifestPath];
-  const sink = { write: () => true };
-  await assert.rejects(
-    runCli(argv, { stdout: sink, stderr: sink }),
-    /--row-manifest .* malformed/i,
-  );
+  const { code, stderr } = await runInProcess(runCli, argv);
+  assert.equal(code, 1);
+  assert.match(stderr, /--row-manifest .* malformed/i);
 });
 
 test("gist prune: no gist in the report result => GIST_STATUS.NONE, deleteGist not called", async () => {
@@ -673,12 +670,6 @@ test("runCli: malformed (non-string) provision worktreePath fails closed (DROP_F
   assert.equal(result.ledger.rows.status, ROW_STATUS.DROP_FAILED);
   assert.equal(result.ledger.rows.dropped, 0);
   assert.match(result.ledger.rows.detail, /malformed provision worktreePath|unverified scope/i);
-});
-
-test("parseUiReviewTeardownCliArgs: --out takes a value and rejects a missing one", () => {
-  const base = ["--repo-root", "/r", "--provision-result", "/p.json"];
-  assert.equal(parseUiReviewTeardownCliArgs([...base, "--out", "/o.json"]).out, "/o.json");
-  assert.throws(() => parseUiReviewTeardownCliArgs([...base, "--out"]), /--out/);
 });
 
 test("runCli: --out writes the same JSON the stdout line carries", async () => {

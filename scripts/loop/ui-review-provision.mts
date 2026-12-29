@@ -18,16 +18,16 @@ import http from "node:http";
 import https from "node:https";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { parseArgs, stripVTControlCharacters } from "node:util";
+import { stripVTControlCharacters } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { requireTokenValue } from "../_cli-primitives.mts";
+import { parseCommandArgs } from "../_cli-primitives.mts";
 import { loadDevLoopConfig, resolveUiReviewRunRecipe } from "@dev-loops/core/config";
 import { provisionAndBoot } from "@dev-loops/core/loop/ui-review-provision";
 import { isMainCheckout, isListedWorktree, parseMainWorktreePath, parseAllWorktreePaths } from "@dev-loops/core/loop/worktree-guard";
 import { ensureWorktree } from "./ensure-worktree.mts";
 import { INSTALL_ENV_HINT, installEnv } from "./_worktree-deps.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
   ui-review-provision.mjs --repo-root <p> --pr <n> [--branch <name>] [--ack-destructive-migration] [--out <p>]
@@ -52,7 +52,7 @@ Output (stdout, JSON):
 
 ${JQ_OUTPUT_USAGE}`.trim();
 
-const parseError = buildParseError(USAGE);
+const parseError = (message) => buildParseError(USAGE)(message);
 
 function parsePositiveInt(value, flag) {
   const n = Number(value);
@@ -60,52 +60,21 @@ function parsePositiveInt(value, flag) {
   return n;
 }
 
+const OPTIONS = {
+  ...COMMAND_OPTIONS,
+  "repo-root": { type: "string" },
+  pr: { type: "string" },
+  branch: { type: "string" },
+  // Bare flag or `=true` acks; an explicit `=false`/`=0`/`=no` must NOT ack
+  // (fail closed — a destructive migration stays blocked unless truly asked).
+  "ack-destructive-migration": { type: "boolean", read: (value) => !/^(false|0|no)$/iu.test(value.trim()) },
+  out: { type: "string" },
+};
+
 export function parseUiReviewProvisionCliArgs(argv) {
-  const options = { help: false, repoRoot: undefined, pr: undefined, branch: undefined, ackDestructiveMigration: false };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      "repo-root": { type: "string" },
-      pr: { type: "string" },
-      branch: { type: "string" },
-      "ack-destructive-migration": { type: "boolean" },
-      out: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
-    if (token.kind !== "option") continue;
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo-root") {
-      options.repoRoot = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePositiveInt(requireTokenValue(token, parseError, { flagPattern: /^-/u }), "--pr");
-      continue;
-    }
-    if (token.name === "branch") {
-      options.branch = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (token.name === "ack-destructive-migration") {
-      // Bare flag or `=true` acks; an explicit `=false`/`=0`/`=no` must NOT ack
-      // (fail closed — a destructive migration stays blocked unless truly asked).
-      options.ackDestructiveMigration = token.value === undefined || !/^(false|0|no)$/iu.test(token.value.trim());
-      continue;
-    }
-    if (token.name === "out") { options.out = requireTokenValue(token, parseError); continue; }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+  const options = { help: false, repoRoot: undefined, pr: undefined, branch: undefined, ackDestructiveMigration: false, ...parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null }) };
+  if (options.help) return options;
+  if (options.pr !== undefined) options.pr = parsePositiveInt(options.pr, "--pr");
   if (!options.repoRoot) throw parseError("Missing required --repo-root");
   if (options.pr === undefined) throw parseError("Missing required --pr");
   return options;
@@ -381,13 +350,8 @@ export async function pinRemoteRef({ worktreePath, remoteRef, localRef }) {
 export const ensureWorktreeNoInstall = (a, ensure = ensureWorktree) =>
   ensure(a, { installDeps: () => ({ ran: false, ok: true }) }).then((r) => ({ path: r.path, created: r.created, reused: r.reused }));
 
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr } = {}) {
-  const options = parseUiReviewProvisionCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
-  const result = await provisionAndBoot(
+function operate(options, { stderr }) {
+  return provisionAndBoot(
     {
       repoRoot: options.repoRoot,
       pr: options.pr,
@@ -408,12 +372,19 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       log: (msg) => stderr.write(`[ui-review-provision] ${msg}\n`),
     },
   );
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, out: options.out });
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: parseUiReviewProvisionCliArgs,
+  operate,
+  formatError: formatCliError,
+  strictPaths: false,
+  outFile: (options) => options.out,
+};
+
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

@@ -627,6 +627,20 @@ export function ensureTrustConfigCheckout(cwd, scriptPath) {
   if (git("branch", "--show-current").stdout.trim()) addLocalOrigin(cwd);
 }
 
+/** Run a command on the runner in the process and return its exit code, stdout and stderr. */
+export async function runInProcess(runCli, argv, io = {}) {
+  const output = { stdout: "", stderr: "" };
+  const sink = (stream) => ({ write: (chunk) => { output[stream] += chunk; return true; } });
+  const exitCode = process.exitCode;
+  process.exitCode = 0;
+  try {
+    await runCli(argv, { ...io, stdout: sink("stdout"), stderr: sink("stderr") });
+    return { code: process.exitCode, ...output };
+  } finally {
+    process.exitCode = exitCode ?? 0;
+  }
+}
+
 export function runNode(scriptPath, args = [], options = {}) {
   ensureTrustConfigCheckout(options.cwd ?? process.cwd(), scriptPath);
   return new Promise((resolve, reject) => {

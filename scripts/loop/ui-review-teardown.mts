@@ -15,14 +15,13 @@
  * (packages/core/src/loop/ui-review-teardown.mts), reading the prior-stage
  * result JSON from disk.
  */
-import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { requireTokenValue, runChild, shellQuote } from "../_cli-primitives.mts";
+import { parseCommandArgs, runChild, shellQuote } from "../_cli-primitives.mts";
 import { loadDevLoopConfig, resolveUiReviewRunRecipe } from "@dev-loops/core/config";
 import { teardown } from "@dev-loops/core/loop/ui-review-teardown";
 import { cleanupWorktree } from "./cleanup-worktree.mts";
 import { readResultJson } from "./ui-review-diagnose.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
   ui-review-teardown.mjs --repo-root <p> --provision-result <p> [--drive-result <p>] [--report-result <p>] [--row-manifest <p>] [--confirm] [--no-stop-app] [--out <p>]
@@ -47,51 +46,29 @@ Output (stdout, JSON):
 
 ${JQ_OUTPUT_USAGE}`.trim();
 
-const parseError = buildParseError(USAGE);
+const parseError = (message) => buildParseError(USAGE)(message);
+
+const OPTIONS = {
+  ...COMMAND_OPTIONS,
+  "repo-root": { type: "string" },
+  "provision-result": { type: "string" },
+  "drive-result": { type: "string" },
+  "report-result": { type: "string" },
+  "row-manifest": { type: "string" },
+  // Bare flag or `=true` confirms; explicit `=false`/`=0`/`=no` must NOT
+  // confirm (fail-safe — destructive steps stay gated unless truly asked).
+  confirm: { type: "boolean", read: (value) => !/^(false|0|no)$/iu.test(value.trim()) },
+  "no-stop-app": { type: "boolean", inline: "ignore" },
+  out: { type: "string" },
+};
 
 export function parseUiReviewTeardownCliArgs(argv) {
+  const { noStopApp, ...parsed } = parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null });
   const options = {
     help: false, repoRoot: undefined, provisionResult: undefined, driveResult: undefined,
-    reportResult: undefined, rowManifest: undefined, confirm: false, stopApp: true,
+    reportResult: undefined, rowManifest: undefined, confirm: false, stopApp: !noStopApp, ...parsed,
   };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      "repo-root": { type: "string" },
-      "provision-result": { type: "string" },
-      "drive-result": { type: "string" },
-      "report-result": { type: "string" },
-      "row-manifest": { type: "string" },
-      confirm: { type: "boolean" },
-      "no-stop-app": { type: "boolean" },
-      out: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
-    if (token.kind !== "option") continue;
-    if (token.name === "help") { options.help = true; return options; }
-    if (token.name === "repo-root") { options.repoRoot = requireTokenValue(token, parseError, { flagPattern: /^-/u }); continue; }
-    if (token.name === "provision-result") { options.provisionResult = requireTokenValue(token, parseError, { flagPattern: /^-/u }); continue; }
-    if (token.name === "drive-result") { options.driveResult = requireTokenValue(token, parseError, { flagPattern: /^-/u }); continue; }
-    if (token.name === "report-result") { options.reportResult = requireTokenValue(token, parseError, { flagPattern: /^-/u }); continue; }
-    if (token.name === "row-manifest") { options.rowManifest = requireTokenValue(token, parseError, { flagPattern: /^-/u }); continue; }
-    if (token.name === "confirm") {
-      // Bare flag or `=true` confirms; explicit `=false`/`=0`/`=no` must NOT
-      // confirm (fail-safe — destructive steps stay gated unless truly asked).
-      options.confirm = token.value === undefined || !/^(false|0|no)$/iu.test(token.value.trim());
-      continue;
-    }
-    if (token.name === "no-stop-app") { options.stopApp = false; continue; }
-    if (token.name === "out") { options.out = requireTokenValue(token, parseError); continue; }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+  if (options.help) return options;
   if (!options.repoRoot) throw parseError("Missing required --repo-root");
   if (!options.provisionResult) throw parseError("Missing required --provision-result");
   return options;
@@ -270,10 +247,7 @@ async function resolveRowTeardown(repoRoot) {
   return resolveUiReviewRunRecipe(config)?.rowTeardown ?? null;
 }
 
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, run = runChild } = {}) {
-  const options = parseUiReviewTeardownCliArgs(argv);
-  if (options.help) { stdout.write(`${USAGE}\n`); return; }
-
+async function operate(options, { stderr, run = runChild }) {
   const provisionResult = readResultJson(options.provisionResult, parseError);
   const driveResult = readResultJson(options.driveResult, parseError);
   const reportResult = readResultJson(options.reportResult, parseError);
@@ -295,7 +269,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     ? await resolveRowTeardown(dropCwd).catch(() => null)
     : null;
 
-  const result = await teardown(
+  return teardown(
     {
       provisionResult,
       driveResult,
@@ -317,12 +291,19 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       log: (msg) => stderr.write(`[ui-review-teardown] ${msg}\n`),
     },
   );
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, ok: result.ok, out: options.out });
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: parseUiReviewTeardownCliArgs,
+  operate,
+  formatError: formatCliError,
+  strictPaths: false,
+  outFile: (options) => options.out,
+};
+
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
