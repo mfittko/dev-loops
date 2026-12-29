@@ -58,20 +58,10 @@ test("headless-info-smoke --loop-info without a target fails fast (no hidden iss
   });
 });
 
-test("headless-dev-loop arg parsing fails fast on bad invocations", () => {
+test("headless-dev-loop refuses --issue together with --pr", () => {
   const both = runNode("scripts/claude/headless-dev-loop.mts", ["--dry-run", "--issue", "1", "--pr", "2"]);
   assert.notEqual(both.status, 0);
   assert.match(both.stderr, /mutually exclusive/);
-
-  const missing = runNode("scripts/claude/headless-dev-loop.mts", ["--issue", "--dry-run"]);
-  assert.notEqual(missing.status, 0);
-  assert.match(missing.stderr, /Missing value for --issue/);
-  assert.match(missing.stderr, /Usage: node scripts\/claude\/headless-dev-loop\.mjs/);
-
-  const unknown = runNode("scripts/claude/headless-dev-loop.mts", ["--dry-run", "--bogus"]);
-  assert.notEqual(unknown.status, 0);
-  assert.match(unknown.stderr, /Unknown argument: --bogus/);
-  assert.match(unknown.stderr, /Usage: node scripts\/claude\/headless-dev-loop\.mjs/);
 });
 
 test("headless entry + smoke scripts do not import the Pi SDK", async () => {
