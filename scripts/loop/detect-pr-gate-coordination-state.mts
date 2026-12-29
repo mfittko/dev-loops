@@ -1107,7 +1107,8 @@ const countUnresolvedGateThreads = async (threadsPayload, runtime) => (await cou
 // recording round ran at a head other than the current head with a PR commit after it (a base merge alone does not count), read from
 // the ledgers of the gate whose round the route runs (the same ledgers that round's fixed-act close reads). A question, an ambiguous ledger, a failed read or a pre_approval_gate
 // clean or findings-present verdict already posted at the current head (a blocked verdict does not count) fails closed to false, which keeps the fixer route. A round whose ledger exists
-// but whose verdict is not yet posted does not block the route, so the poster can enter the gate.
+// but whose verdict is not yet posted does not block the route, so the poster can enter the gate. A thread with an unreadable
+// finding marker does not block it either.
 export async function onlyStaleGateRoundThreadsOpen({ threadsPayload, repo, pr, currentHeadSha, preApprovalGate, runtime }) {
   const gate = "pre_approval_gate";
   try {
@@ -1122,8 +1123,10 @@ export async function onlyStaleGateRoundThreadsOpen({ threadsPayload, repo, pr, 
     if (preApprovalGate?.visible && closesRound && posted && (head.startsWith(posted) || posted.startsWith(head))) return false;
     for (const node of open) {
       const body = typeof node.comments.nodes[0].body === "string" ? node.comments.nodes[0].body : "";
+      // No fixer can close a thread with an unreadable marker, so it must not hold the round: the clean post names the comment.
+      if (unreadableFindingMarkers(body).length > 0) continue;
       const marker = parseFindingMarker(body);
-      if (!marker || marker.severity === "question" || unreadableFindingMarkers(body).length > 0) return false;
+      if (!marker || marker.severity === "question") return false;
       const fps = new Set([marker.fp]);
       collectFingerprints(body, fps);
       for (const fp of fps) {

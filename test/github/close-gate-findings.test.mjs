@@ -404,6 +404,20 @@ test("closeGateFindings leaves a thread with an unreadable finding marker open a
   ));
 });
 
+test("--verify-pre-approval names a thread with only an unreadable finding marker", async () => {
+  const thread = threadNode({ id: "t1", commentId: 501, body: "<!-- dev-loops:finding aaaaaaaaaaaaaaaa severity=low angle=dry -->\n**Problem:** x" });
+  const stateEntry = { assertArgs: ["pr", "view", String(PR), "--repo", REPO, "--json", "headRefOid,isDraft,state,body"], stdout: JSON.stringify({ headRefOid: HEAD_SHA, isDraft: true, state: "OPEN", body: "Reviewed PR" }) };
+  await withGhStub(
+    [stateEntry, userEntry(), threadsEntry([thread]), threadsEntry([thread])],
+    async ({ env, ghCommand, runChild, repoRoot }) => {
+      const args = ["--verify-pre-approval", "--repo", REPO, "--pr", String(PR), "--head-sha", HEAD_SHA, "--tmp-root", path.join(repoRoot, "tmp")];
+      const result = await closeGateFindings(parseCloseGateFindingsCliArgs(args), { env, ghCommand, runChild, repoRoot });
+      assert.deepEqual(result.dispositionFailures.map((f) => f.commentId), [501]);
+      assert.match(result.dispositionFailures[0].error, /review comment 501 .*close-gate-findings\.mjs --verify-pre-approval --repo /);
+    },
+  );
+});
+
 // ---------------------------------------------------------------------------
 // Round source (A): distinct reviewed heads across both verdict surfaces
 // ---------------------------------------------------------------------------
@@ -1126,31 +1140,36 @@ test("an answered question the judge did NOT reject (act) stays open (only a jud
 // ledger file exists (a fresh worktree/clone) — the pass falls back to the
 // ` — judge: reject` suffix already rendered on the thread's own posted
 // comment, with a generic (non-ledger) rationale in the closing reply.
-test("a judge-rejected question with NO ledger match anywhere is still reject-closed via the rendered suffix (tier 3)", async () => {
-  const questionBody = `${buildFindingMarker({ fp: "d381d381d381d381", severity: "question", angle: "scope", round: 1 })}\n**question** (\`scope\`): why this approach? — judge: reject`;
-  const thread = threadNode({
-    id: "THREAD_Q_RENDERED",
-    commentId: 6274,
-    body: questionBody,
-    replies: [{ body: "Answered: see the PR description.", author: "operator" }],
-  });
-  await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [] }), (ledgerPath) => withGhStub(
-    [
-      ...roundEntries({ threads: [thread] }),
-      {
-        assertArgs: ["api", "-X", "POST", `repos/${REPO}/pulls/${PR}/comments/6274/replies`, "--input", "-"],
-        assertStdinIncludes: ["no rationale text is recorded"],
-        stdout: `${JSON.stringify({ id: 7274, html_url: `https://github.com/${REPO}/pull/${PR}#discussion_r7274` })}\n`,
+// The bodies are literals, so the earlier layout stays covered when the builder changes.
+for (const [layout, questionBody] of [
+  ["an earlier commit's comment", "<!-- dev-loops:finding d381d381d381d381 severity=question angle=scope round=1 -->\n**question** (`scope`): why this approach? — judge: reject"],
+  ["the judge marker alone", "<!-- dev-loops:finding d381d381d381d381 severity=question angle=scope round=1 --><!-- dev-loops:judge reject -->\n**question** (`scope`): why this approach?"],
+]) {
+  test(`a judge-rejected question with NO ledger match anywhere is still reject-closed from ${layout} (tier 3)`, async () => {
+    const thread = threadNode({
+      id: "THREAD_Q_RENDERED",
+      commentId: 6274,
+      body: questionBody,
+      replies: [{ body: "Answered: see the PR description.", author: "operator" }],
+    });
+    await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [] }), (ledgerPath) => withGhStub(
+      [
+        ...roundEntries({ threads: [thread] }),
+        {
+          assertArgs: ["api", "-X", "POST", `repos/${REPO}/pulls/${PR}/comments/6274/replies`, "--input", "-"],
+          assertStdinIncludes: ["no rationale text is recorded"],
+          stdout: `${JSON.stringify({ id: 7274, html_url: `https://github.com/${REPO}/pull/${PR}#discussion_r7274` })}\n`,
+        },
+        resolveThreadEntry("THREAD_Q_RENDERED"),
+      ],
+      async ({ env, ghCommand, runChild, repoRoot }) => {
+        const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
+        assert.equal(result.rejectClosed, 1);
+        assert.equal(result.unresolvedGateThreadCount, 0);
       },
-      resolveThreadEntry("THREAD_Q_RENDERED"),
-    ],
-    async ({ env, ghCommand, runChild, repoRoot }) => {
-      const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
-      assert.equal(result.rejectClosed, 1);
-      assert.equal(result.unresolvedGateThreadCount, 0);
-    },
-  ));
-});
+    ));
+  });
+}
 
 // Tier 2: absent from the current ledger, but a PRIOR round's local
 // findings-log ledger file (same repo/pr/gate) still carries the finding's

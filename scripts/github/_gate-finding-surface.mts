@@ -1374,17 +1374,6 @@ export async function priorPreApprovalCodeAct({ headSha, fp, angle, severity, ma
     ? { headSha: priorHead, findings: prior.findings } : null;
 }
 
-// Tier 3 (last-resort) of the reject-close judge-disposition lookup: parses
-// the ` — judge: <disposition>` suffix renderFindingLine stamps onto a
-// finding's OWN posted comment at render time. That suffix is a snapshot of
-// whatever the ledger recorded when the comment was FIRST posted, and the
-// comment body is never edited afterward (only replies are added), so it
-// survives every later round and a fresh worktree/clone with no local ledger
-// history — at the cost of the rationale text, which is never rendered here,
-// only the disposition token.
-//
-// The suffix is parsed by parseRenderedJudgeDisposition (_finding-rendering.mts).
-
 /**
  * Resolve this gate round's number as the MAXIMUM of three
  * worktree-independent-first sources:

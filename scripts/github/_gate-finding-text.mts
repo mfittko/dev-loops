@@ -384,7 +384,7 @@ export function isDeferredAtRound(judgeDisposition) {
 // `disposition` is optional: pass "deferred" only when the finding is disposed
 // as deferred at render time (a body-filed finding, which never gets its own
 // resolvable thread, must be stamped up front). FINDING_MARKER_RE
-// (_gate-finding-surface.mjs) only accepts the literal `deferred` here, so throw at the one place the
+// (_finding-markers.mjs) only accepts the literal `deferred` here, so throw at the one place the
 // marker is built rather than let a producer and reader disagree.
 const VALID_MARKER_DISPOSITIONS = new Set(["deferred"]);
 

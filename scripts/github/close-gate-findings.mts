@@ -144,7 +144,7 @@ Output (stdout, JSON):
     "unresolvedGateThreadCount": <gate-authored threads still unresolved after the defer, reject-close, evidence-only, PR-body act, fixed-act and converged closes; the gate-close assertion (fetchDraftGateEvidence / ready-for-review) refuses ready-for-review while non-zero (#1585); folded findings (#2263) never create a thread, so they never enter this count>,
     "foldedFiled": <#2263: folded (below gates.<gate>.inlineSeverityFloor) non-nit findings the judge disposed defer, newly listed in the deferral comment this pass, from the ledger directly (they carry no thread of their own); on a PR target no comment is posted and it counts the folded entries recorded in the verdict body's Details block under any group (Deferred, Rejected or Not judged; only a Deferred-group marker carries issue=<pr>); a nit is never filed>,
     "followUpIssueNumber"?: <the deferral target number (the linked spec issue the comment goes to, or the PR itself, which gets no comment); present when the round had a fileable thread target OR a fileable folded finding>,
-    "dispositionFailures"?: [ { "commentId": ..., "threadId": "...", "severity": "...", "angle": "...", "error": "..." } ] <present only when a target's reply could not be built/posted, or a PR-body act candidate's recorded or live PR body digest could not be read (body_read_unrecorded, body_read_failed), or git could not read the commit range after the act head (the error names the fetch recovery); that thread stays unresolved rather than deadlocking the batch (#1882)> }
+    "dispositionFailures"?: [ { "commentId": ..., "threadId": "...", "severity": "...", "angle": "...", "error": "..." } ] <present only when a gate thread holds a finding marker that cannot be read (severity null; --verify-pre-approval reports it here too), a target's reply could not be built/posted, or a PR-body act candidate's recorded or live PR body digest could not be read (body_read_unrecorded, body_read_failed), or git could not read the commit range after the act head (the error names the fetch recovery); that thread stays unresolved rather than deadlocking the batch (#1882)> }
 
 ${JQ_OUTPUT_USAGE}
 Exit codes:
@@ -736,6 +736,16 @@ const VERIFICATION_RECOVERY = {
   thread_changed: "Plan a new verification round for the current review threads.",
 };
 
+// The failure entry of an open gate thread that holds an unreadable finding marker, else null. `rerun` is the command of this pass.
+function unreadableFailure(thread: { isResolved?: boolean; author?: string | null; body?: unknown; commentId?: unknown; threadId?: string }, login: string, rerun: string) {
+  const unreadable = thread.isResolved || thread.author !== login ? [] : unreadableFindingMarkers(thread.body);
+  if (unreadable.length === 0) return null;
+  return {
+    commentId: thread.commentId, threadId: thread.threadId, severity: null, angle: unreadable[0].angle,
+    error: `review comment ${thread.commentId} holds a finding marker that cannot be read (fingerprint ${unreadable.map((m) => m.fp ?? "unknown").join(", ")}), so its finding does not count as closed. Recovery: correct that marker line in the comment on GitHub, then run \`close-gate-findings.mjs ${rerun}\` again.`,
+  };
+}
+
 async function readVerificationEvidence(target, ledger, repoRoot) {
   const error = "Run a fresh verification round with write-gate-context --verify-pre-approval and supply its current review ledger.";
   const receiptPath = path.resolve(repoRoot, buildPreApprovalVerificationPath(target));
@@ -807,6 +817,8 @@ async function verifyPreApprovalActs(options, gh, repoRoot) {
   const angles = new Set();
   const plannedThreads = [];
   const unverified = [];
+  const unreadableFailures = [];
+  const rerun = `--verify-pre-approval --repo ${repo} --pr ${pr} --head-sha ${headSha}${ledger ? ` --ledger ${ledgerPath}` : ""}`;
   const selectors = new Map();
   const record = (threadId, { fp, angle }, reason) => {
     unverified.push({ threadId, fingerprint: fp, angle, reason, recovery: VERIFICATION_RECOVERY[reason] });
@@ -824,7 +836,11 @@ async function verifyPreApprovalActs(options, gh, repoRoot) {
       for (const member of saved.members) record(thread.threadId, member, "thread_changed");
       continue;
     }
-    if (!current.length) continue;
+    if (!current.length) {
+      const failure = unreadableFailure(thread, login, rerun);
+      if (failure) unreadableFailures.push(failure);
+      continue;
+    }
     const members = [];
     const recurring = new Set();
     for (const member of current) {
@@ -910,10 +926,11 @@ async function verifyPreApprovalActs(options, gh, repoRoot) {
     if (unverified.some((item) => item.threadId === threadId)) continue;
     for (const member of selectors.get(threadId)) record(threadId, member, "close_failed");
   }
+  const failures = [...unreadableFailures, ...dispositionFailures];
   return {
     ok: true, repo, pr, headSha, angles: [...angles].sort(),
     fixedActClosed: closed, unresolvedGateThreadCount: countUnresolvedGateAuthoredThreads(threads, login) - closed,
-    unverified, ...(dispositionFailures.length > 0 ? { dispositionFailures } : {}),
+    unverified, ...(failures.length > 0 ? { dispositionFailures: failures } : {}),
   };
 }
 
@@ -1228,12 +1245,9 @@ export async function closeGateFindings(options, { env = process.env, ghCommand 
   // A marker that cannot be read never counts as a closed finding, so no pass replies to or resolves its thread.
   const unreadableFailures: Array<Record<string, any>> = [];
   const threads = allThreads.filter((thread) => {
-    const unreadable = thread.isResolved || thread.author !== login ? [] : unreadableFindingMarkers(thread.body);
-    if (unreadable.length === 0) return true;
-    unreadableFailures.push({
-      commentId: thread.commentId, threadId: thread.threadId, severity: null, angle: unreadable[0].angle,
-      error: `review comment ${thread.commentId} holds a finding marker that cannot be read (fingerprint ${unreadable.map((m) => m.fp ?? "unknown").join(", ")}), so its finding does not count as closed. Recovery: correct that marker line in the comment on GitHub, then run \`close-gate-findings.mjs --ledger ${options.ledgerPath}\` again.`,
-    });
+    const failure = unreadableFailure(thread, login, `--ledger ${options.ledgerPath}`);
+    if (!failure) return true;
+    unreadableFailures.push(failure);
     return false;
   });
   const foldedEntries = selectFoldedFileableEntries({ findings, floor: inlineSeverityFloor });
@@ -1286,8 +1300,8 @@ export async function closeGateFindings(options, { env = process.env, ghCommand 
     { repo, pr, gate, headSha, round, threads, snapshot, login, findings, records, closed: operatorClosed, repoRoot, allowedRefs: options.allowedRefs ?? [] },
     gh,
   );
-  const unresolvedGateThreadCount = countUnresolvedGateAuthoredThreads(allThreads, login) -deferredResolved - rejectClosed - evidenceOnlyClosed - prBodyActClosed - fixedActClosed - convergedActClosed;
-  const combinedDispositionFailures = [...unreadableFailures, ...(dispositionFailures ?? []),...(rejectCloseFailures ?? []), ...evidenceOnlyFailures, ...prBodyActFailures, ...fixedActFailures, ...convergedFailures];
+  const unresolvedGateThreadCount = countUnresolvedGateAuthoredThreads(allThreads, login) - deferredResolved - rejectClosed - evidenceOnlyClosed - prBodyActClosed - fixedActClosed - convergedActClosed;
+  const combinedDispositionFailures = [...unreadableFailures, ...(dispositionFailures ?? []), ...(rejectCloseFailures ?? []), ...evidenceOnlyFailures, ...prBodyActFailures, ...fixedActFailures, ...convergedFailures];
 
   const result = { ok: true, repo, pr, gate, headSha, round, deferredResolved, rejectClosed, evidenceOnlyClosed, prBodyActClosed, fixedActClosed, unresolvedGateThreadCount, foldedFiled };
   if (convergedActClosed > 0) result.convergedActClosed = convergedActClosed;

@@ -38,7 +38,7 @@ import { SLICE_LINKAGE_SENTENCE, sliceLinkageIssues } from "./_slice-linkage.mts
 import { isThreadsCapture } from "./_fixer-admission.mts";
 import { OperatorFocusRefusal, deferredFingerprints, operatorFocusDigestEntry, readOperatorFocusFile, rejectedFingerprints, renderOperatorFocusSection } from "./_operator-focus.mts";
 import { isFindingsLogName, resolveGateRound } from "../github/_gate-finding-surface.mts";
-import { parseFindingMarker } from "../github/_finding-markers.mts";
+import { parseFindingMarker, unreadableFindingMarkers } from "../github/_finding-markers.mts";
 import { RULE_ID_CITATION_RE, ruleOwnerIndex } from "../lib/rule-text.mts";
 import { loadKnownRuleIds } from "../lib/known-rule-ids.mts";
 import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mts";
@@ -418,7 +418,8 @@ export async function emitThreadJudgeWorkOrder({ repo, pr, headSha, threadsFile,
   }
   // Read before the skip check so a bad --operator-focus-file refuses on both branches.
   const focusFile = await readOperatorFocusFile(operatorFocusFile ? abs(operatorFocusFile) : undefined);
-  const threads = parsed.threads.filter((thread) => !parseFindingMarker(thread.bodies[0]))
+  // A gate thread whose marker cannot be read is not external: the thread judge must not close it.
+  const threads = parsed.threads.filter((thread) => !parseFindingMarker(thread.bodies[0]) && unreadableFindingMarkers(thread.bodies[0]).length === 0)
     .map(({ threadId, path: file, line, bodies }, index) => ({ index, threadId, path: file, line, bodies }));
   if (threads.length === 0) return { judgeSkipped: true };
   const { spec, identitySource, identity, specDigest } = await readSpecSources({ specFile: abs(specFile), identityFile: abs(identityFile), headSha });

@@ -6757,6 +6757,12 @@ describe("onlyStaleGateRoundThreadsOpen", () => {
   it("is false when the open thread is not authored by the gate login", async () => {
     assert.equal(await staleCase([ACT_AT_A], { threads: [threadNode({ author: "someone-else" })] }), false);
   });
+
+  it("is true when the only open thread has an unreadable finding marker, so the round runs and names it", async () => {
+    const unreadable = threadNode();
+    unreadable.comments.nodes[0].body = unreadable.comments.nodes[0].body.replace(" round=1", "");
+    assert.equal(await staleCase([ACT_AT_A], { threads: [unreadable] }), true);
+  });
 });
 
 test("renderCliText renders the launcher but keeps a quoted --title value byte-identical", () => {
