@@ -325,9 +325,12 @@ test('build-site: a page renamed in the page table reaches its output and every 
     const { files } = await buildSite({ outDir: out, pages });
     assert.ok(files.includes('flow.html') && !files.includes('finding-the-flow.html'));
     await stat(join(out, 'flow.html'));
-    const index = await readFile(join(out, 'index.html'), 'utf8');
-    assert.ok(index.includes('<a href="flow.html">Flow</a>'));
-    assert.ok(!index.includes('href="finding-the-flow.html"'));
+    // One page per injectNav call: landing, article, state atlas.
+    for (const name of ['index.html', 'dev-loops-deep-dive.html', 'state-atlas.html']) {
+      const html = await readFile(join(out, name), 'utf8');
+      assert.ok(html.includes('<a href="flow.html">Flow</a>'), name);
+      assert.ok(!html.includes('href="finding-the-flow.html"'), name);
+    }
   } finally {
     await rm(out, { recursive: true, force: true });
   }

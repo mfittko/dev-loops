@@ -15,9 +15,6 @@ export interface Page {
   lastNavLabel?: string;
   /** Simulator pages get their own nav styling. */
   simulator?: boolean;
-  title?: string;
-  subtitle?: string;
-  description?: string;
 }
 
 export const PAGES: readonly Page[] = [
@@ -29,39 +26,10 @@ export const PAGES: readonly Page[] = [
   { kind: "article", file: "simulator-overview.html", simulator: true, lastNavLabel: "Simulator" },
   // The deep-dive article and deck share a source basename under different docs/ dirs, so the
   // deck publishes under a distinct name to avoid clobbering the article in site/.
-  {
-    kind: "deck",
-    file: "introducing-dev-loops.html",
-    title: "Introducing dev-loops",
-    subtitle: "A coordination runtime for AI-assisted development",
-    description: "The concept, the data behind it, and how to run the loop on your own project.",
-    navLabel: "Intro (deck)",
-  },
-  {
-    kind: "deck",
-    file: "dev-loops-deep-dive.html",
-    outFile: "dev-loops-deep-dive-deck.html",
-    title: "dev-loops: A Deep Dive",
-    subtitle: "Coordination delay and the waiting between actions",
-    description: "How explicit handoffs on a state graph and measuring the wait between actions cut delivery delay.",
-    navLabel: "Deep dive (deck)",
-  },
-  {
-    kind: "deck",
-    file: "state-graph-surface.html",
-    title: "The State Graph Is the Surface",
-    subtitle: "Authoritative state, bounded loops, and human authority",
-    description: "How dev-loops turns lifecycle state and evidence into one governed control surface.",
-    navLabel: "State graph (deck)",
-  },
-  {
-    kind: "deck",
-    file: "finding-the-flow.html",
-    title: "Finding the flow",
-    subtitle: "Loops, graphs, and more reliable AI agents",
-    description: "Enforced workflows, recovery, human decisions and cost tradeoffs, with dev-loops as a worked example.",
-    navLabel: "Finding the flow (deck)",
-  },
+  { kind: "deck", file: "introducing-dev-loops.html", navLabel: "Intro (deck)" },
+  { kind: "deck", file: "dev-loops-deep-dive.html", outFile: "dev-loops-deep-dive-deck.html", navLabel: "Deep dive (deck)" },
+  { kind: "deck", file: "state-graph-surface.html", navLabel: "State graph (deck)" },
+  { kind: "deck", file: "finding-the-flow.html", navLabel: "Finding the flow (deck)" },
   { kind: "source", file: "how-dev-loops-decided-itself.html", md: "how-dev-loops-decided-itself.md" },
 ];
 
