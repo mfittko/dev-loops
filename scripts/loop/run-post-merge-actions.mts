@@ -24,14 +24,14 @@
 import { execFileSync, spawn } from "node:child_process";
 import { readPrFilePaths } from "@dev-loops/core/github/ci-reads";
 import { detectRepoSlug, parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { requireTokenValue } from "../_cli-primitives.mts";
+import { parseCommandArgs } from "../_cli-primitives.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
 import { loadDevLoopConfig, resolvePostMergeActions } from "@dev-loops/core/config";
 import { runPostMergeActions } from "@dev-loops/core/loop/run-post-merge-actions";
 import { parseMainWorktreePath } from "@dev-loops/core/loop/worktree-guard";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
   run-post-merge-actions.mjs --repo-root <p> [--pr <n>]
@@ -53,9 +53,11 @@ Exit code: non-zero when any action failed; zero when all ran or were skipped cl
 
 ${JQ_OUTPUT_USAGE}`.trim();
 
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => buildParseError(USAGE)(message);
 
 type Options = { help: boolean; repoRoot?: string; pr?: number; jq?: string; silent?: boolean; fields?: string };
+
+const OPTIONS: Record<string, OptionSpec> = { ...COMMAND_OPTIONS, "repo-root": { type: "string" }, pr: { type: "string" } };
 
 function parsePositiveInt(value: string, flag: string) {
   const n = Number(value);
@@ -64,37 +66,8 @@ function parsePositiveInt(value: string, flag: string) {
 }
 
 export function parseRunPostMergeActionsCliArgs(argv: string[]) {
-  const options: Options = { help: false };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      "repo-root": { type: "string" },
-      pr: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
-    if (token.kind !== "option") continue;
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo-root") {
-      options.repoRoot = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePositiveInt(requireTokenValue(token, parseError, { flagPattern: /^-/u }), "--pr");
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+  const { pr, ...parsed } = parseCommandArgs<Omit<Options, "pr"> & { pr?: string }>(argv, OPTIONS, parseError, { positionalLabel: null });
+  const options: Options = { ...parsed, help: parsed.help ?? false, ...(pr === undefined ? {} : { pr: parsePositiveInt(pr, "--pr") }) };
   if (options.help) return options;
   if (!options.repoRoot) throw parseError("Missing required --repo-root");
   return options;
@@ -168,18 +141,7 @@ function exec(command: string, { cwd, timeoutMs }: { cwd: string; timeoutMs: num
   });
 }
 
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr } = {}) {
-  const options = parseRunPostMergeActionsCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
-  const outputError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr }) ?? preflightJqFilter(options.jq, { stderr });
-  if (outputError !== undefined) {
-    process.exitCode = outputError;
-    return;
-  }
-
+async function operate(options: Options, { stderr }: CommandContext) {
   const mainCheckout = resolveMainCheckout(options.repoRoot as string);
   const { config } = await loadDevLoopConfig({ repoRoot: mainCheckout });
   const actions = resolvePostMergeActions(config);
@@ -187,19 +149,26 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   // No postMerge.actions declared: stay completely silent (no stdout, exit 0) so a
   // repo without this family produces zero observable output from the harness hooks
   // that shell out to this script (AC: zero new commands/log lines when unconfigured).
-  if (actions.length === 0) return;
+  if (actions.length === 0) return null;
 
   const { changedPaths, reason } = await resolveChangedPaths(mainCheckout, options.pr);
-  const result = await runPostMergeActions(
+  return runPostMergeActions(
     { actions, changedPaths, changedPathsUnavailableReason: reason ?? "unknown reason", cwd: mainCheckout },
     { exec, log: (msg) => stderr.write(`[run-post-merge-actions] ${msg}\n`) },
   );
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
+const SHELL: CommandShell<Options, Awaited<ReturnType<typeof operate>>> = {
+  usage: `${USAGE}\n`,
+  parse: parseRunPostMergeActionsCliArgs,
+  operate,
+  render: (result) => (result === null ? "" : undefined),
+  formatError: formatCliError,
+  strictPaths: false,
+};
+
+export async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

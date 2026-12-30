@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { appendFile, readFile } from "node:fs/promises";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mts";
-import { parseArgs } from "node:util";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import { parseCommandArgs } from "../_cli-primitives.mts";
 import { matchesGlob } from "@dev-loops/core/analysis/diff-analyzer";
 export const INSPECT_RUN_VIEWER_RELEVANT_EXACT_PATHS = Object.freeze([
   ".github/workflows/ci.yml",
@@ -49,7 +49,7 @@ Exit codes:
   1   Error
   2   Invalid --jq filter
 `;
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => buildParseError(USAGE)(message);
 export function normalizeInspectRunViewerPath(filePath: unknown) {
   return String(filePath ?? "")
     .trim()
@@ -70,36 +70,30 @@ export function classifyInspectRunViewerCiChanges(changedPaths: string[] = []) {
     relevantPaths,
   };
 }
-export async function runCli(
-  argv = process.argv.slice(2),
-  { env = process.env, stdout = process.stdout, stderr = process.stderr } = {},
-) {
-  const { values, positionals } = parseArgs({
-    args: [...argv],
-    options: { help: { type: "boolean", short: "h" }, ...JQ_OUTPUT_PARSE_OPTIONS },
-    allowPositionals: true,
-    strict: false,
-  });
-  if (values.help) {
-    stdout.write(HELP);
-    return;
-  }
-  if (positionals.length !== 1) {
+interface Options extends OutputOptions {
+  _positional: string[];
+}
+
+function parse(argv: string[]) {
+  const options = parseCommandArgs<Options>(argv, COMMAND_OPTIONS, parseError, { allowPositionals: true });
+  if (!options.help && options._positional.length !== 1) {
     throw parseError("inspect-run-viewer-ci-changes requires exactly one changed-files path argument");
   }
-  const rawPaths = await readFile(positionals[0], "utf8");
+  return options;
+}
+
+async function operate({ _positional: [file] }: Options, { env }: CommandContext) {
+  const rawPaths = await readFile(file, "utf8");
   const result = classifyInspectRunViewerCiChanges(rawPaths.split(/\r?\n/u));
   if (env.GITHUB_OUTPUT) {
     await appendFile(env.GITHUB_OUTPUT, `inspect_run_viewer=${result.shouldRun}\n`, "utf8");
   }
-  // `strict: false` widens each value type; the declared option types hold for the known flags.
-  const { jq, silent, fields } = values as { jq?: string; silent?: boolean; fields?: string };
-  process.exitCode = emitResult({ ok: true, ...result }, { jq, silent, fields, stdout, stderr });
-  return result;
+  return { ok: true, ...result };
 }
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
+
+const SHELL: CommandShell<Options, object> = { usage: HELP, parse, operate, formatError: formatCliError, strictPaths: false };
+
+export async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

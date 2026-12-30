@@ -22,8 +22,9 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { FileConfigSchema } from "@dev-loops/core/config";
 import { isDirectCliRun } from "./_core-helpers.mts";
+import { runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "./lib/jq-output.mts";
 
-const SCHEMA_PATH = path.join(
+const schemaPath = () => path.join(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
   "schemas",
@@ -103,42 +104,54 @@ export function renderConfigJsonSchema(): string {
 
 const USAGE = "Usage: node scripts/generate-config-schema.mjs [--check] [--help]";
 
-async function main() {
-  const args = process.argv.slice(2);
-  if (args.includes("--help")) {
-    console.log(USAGE);
-    return;
-  }
+interface Options extends OutputOptions {
+  check?: boolean;
+}
+
+function parse(args: string[]): Options {
+  if (args.includes("--help")) return { help: true };
   // A mistyped flag must not fall through to the rewrite path.
   const unknown = args.find((arg) => arg !== "--check");
-  if (unknown !== undefined) {
-    console.error(`Unknown argument: ${unknown}\n${USAGE}`);
-    process.exit(1);
-  }
-  const rendered = renderConfigJsonSchema();
-  const relative = path.relative(process.cwd(), SCHEMA_PATH);
+  if (unknown !== undefined) throw new Error(`Unknown argument: ${unknown}\n${USAGE}`);
+  return { check: args.includes("--check") };
+}
 
-  if (args.includes("--check")) {
+/** Returns the status line; a stale file throws. */
+async function operate({ check }: Options) {
+  const target = schemaPath();
+  const rendered = renderConfigJsonSchema();
+  const relative = path.relative(process.cwd(), target);
+
+  if (check) {
     let existing: string | null = null;
     try {
-      existing = await readFile(SCHEMA_PATH, "utf8");
+      existing = await readFile(target, "utf8");
     } catch (err: any) {
       if (err?.code !== "ENOENT") throw err;
     }
     if (existing !== rendered) {
-      console.error(
-        `${relative} is stale — regenerate with \`node scripts/generate-config-schema.mts\``
-      );
-      process.exit(1);
+      throw new Error(`${relative} is stale — regenerate with \`node scripts/generate-config-schema.mts\``);
     }
-    console.log(`${relative} is up to date`);
-    return;
+    return `${relative} is up to date`;
   }
 
-  await writeFile(SCHEMA_PATH, rendered, "utf8");
-  console.log(`wrote ${relative}`);
+  await writeFile(target, rendered, "utf8");
+  return `wrote ${relative}`;
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  await main();
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+const SHELL: CommandShell<Options, string> = {
+  usage: `${USAGE}\n`,
+  parse,
+  operate,
+  formatArgumentError: message,
+  formatError: message,
+  render: (line) => `${line}\n`,
+};
+
+export async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
