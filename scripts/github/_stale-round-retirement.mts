@@ -153,7 +153,7 @@ export async function retireGateRound({ gate, headSha, reason, findingsDir = nul
     findingsDirPresent = true;
   }
 
-  // #1626: when no --findings-dir is named and the caller did not opt out
+  // When no --findings-dir is named and the caller did not opt out
   // with --no-findings-artifacts, refuse if the canonical per-angle findings
   // directory for this gate+head exists — its artifacts would stay LIVE at
   // this head and pass the consolidate-fanin --head-sha stamp guard into the

@@ -9,7 +9,7 @@ import { test } from "bun:test";
 import { resolveScriptPath } from "../../scripts/lib/command-routes.mts";
 import { isRuntimeSourceFile, collectRuntimeCitations } from "../../scripts/docs/validate-rule-ownership.mts";
 import { listHelpScripts } from "../../scripts/docs/lint-command-usage.mts";
-import { resolveRelativeImport } from "../../scripts/github/build-adjacent-bundle.mts";
+import { resolveRelativeImport } from "../../scripts/lib/import-scan.mts";
 import { scanRefusals } from "../../scripts/loop/check-refusal-recovery.mts";
 import { buildImplementationBrief } from "../../scripts/loop/implementation-brief.mts";
 import { classifyValidationCommand, resolveTargetedValidation, readValidationPaths } from "@dev-loops/core/loop/validation-classify";
