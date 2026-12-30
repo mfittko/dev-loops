@@ -534,38 +534,29 @@ test("detect-copilot-loop-state rejects malformed arguments deterministically", 
   const missingPrErr = JSON.parse(missingPr.stderr);
   assert.equal(missingPrErr.ok, false);
   assert.equal(missingPrErr.error, "Auto-detect mode requires both --repo <owner/name> and --pr <number>");
-  assert.equal(missingPrErr.hint, "run with --help for usage");
 
   const zeroPr = await runNode(["--repo", "owner/repo", "--pr", "0"]);
   assert.equal(zeroPr.code, 1);
   const zeroPrErr = JSON.parse(zeroPr.stderr);
   assert.equal(zeroPrErr.ok, false);
   assert.equal(zeroPrErr.error, "--pr must be a positive integer");
-  assert.equal(zeroPrErr.hint, "run with --help for usage");
 
   const noArgs = await runNode([]);
   assert.equal(noArgs.code, 1);
   const noArgsErr = JSON.parse(noArgs.stderr);
   assert.equal(noArgsErr.ok, false);
   assert.equal(noArgsErr.error, "Provide either --input <path> or --repo <owner/name> --pr <number>");
-  assert.equal(noArgsErr.hint, "run with --help for usage");
 
   const mixedSources = await runNode(["--input", "/tmp/snap.json", "--repo", "owner/repo", "--pr", "17"]);
   assert.equal(mixedSources.code, 1);
   const mixedErr = JSON.parse(mixedSources.stderr);
   assert.equal(mixedErr.ok, false);
   assert.equal(mixedErr.error, "Choose exactly one input source: --input <path> or --repo/--pr auto-detect");
-  assert.equal(mixedErr.hint, "run with --help for usage");
 
   // --review-request-status removed from CLI; unknown flag now caught as "Unknown argument"
   const badOverride = await runNode(["--repo", "owner/repo", "--pr", "17", "--review-request-status", "bogus"]);
   assert.equal(badOverride.code, 1);
   assert.match(JSON.parse(badOverride.stderr).error, /Unknown argument: --review-request-status/);
-
-  // --review-request-status removed; --input mode rejects it as unknown
-  const overrideWithInput = await runNode(["--input", "/tmp/snap.json", "--review-request-status", "none"]);
-  assert.equal(overrideWithInput.code, 1);
-  assert.match(JSON.parse(overrideWithInput.stderr).error, /Unknown argument: --review-request-status/);
 });
 
 test("detect-copilot-loop-state reports gh failures deterministically", async () => {

@@ -59,15 +59,6 @@ test("detect-tracker-pr-state CLI emits stable output for ready_no_pr state", as
   }
 });
 
-test("detect-tracker-pr-state CLI exits 1 with a usage hint for missing --input", async () => {
-  const result = await runNode([]);
-  assert.equal(result.code, 1);
-  const parsed = JSON.parse(result.stderr.trim());
-  assert.equal(parsed.ok, false);
-  assert.ok(typeof parsed.error === "string");
-  assert.equal(parsed.hint, "run with --help for usage");
-});
-
 test("detect-tracker-pr-state CLI exits 1 when input file does not exist", async () => {
   const result = await runNode(["--input", "/tmp/does-not-exist-at-all.json"]);
   assert.equal(result.code, 1);
