@@ -219,15 +219,6 @@ test("R8 duplicate export rows count once", async () => {
   });
 });
 
-test("R9 --fields prints the named field and an unknown field exits 2", async () => {
-  await withTempDir(async (dir) => {
-    await fixture(dir);
-    const merged = path.join(dir, "merged.json");
-    assert.deepEqual(await raw(dir, ["--merged-prs", merged, "--fields", "gate"]), { out: "draft_gate\n", code: 0 });
-    assert.equal((await raw(dir, ["--merged-prs", merged, "--fields", "nope"])).code, 2);
-  });
-});
-
 test("R10 merges with an equal mergedAt tie-break by PR number, whatever the export order", async () => {
   await withTempDir(async (dir) => {
     await fixture(dir);

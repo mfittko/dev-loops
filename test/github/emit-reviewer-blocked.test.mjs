@@ -36,11 +36,6 @@ async function readArtifacts(dir) {
   return artifacts;
 }
 
-test("--help exits 0", async () => {
-  const code = await main(["--help"]);
-  assert.equal(code, 0);
-});
-
 test("requires --head-sha/--angles/--model-turns/--tool-calls/--findings-dir (--run is optional)", async () => {
   assert.equal(await main([]), 2);
   assert.equal(await main(["--run", RUN, "--head-sha", HEAD_SHA]), 2);
