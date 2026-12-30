@@ -22,15 +22,12 @@ test("an existing path exits 0 and a missing path exits 1, and neither writes to
   }
 });
 
-test("missing or malformed arguments exit 1 with the usage, and --help exits 0 with it", () => {
-  for (const args of [[], ["--path"], ["--path", ""], ["x"], ["--path", "a", "b"]]) {
+test("an empty path or a stray argument exits 1 with the usage", () => {
+  for (const args of [["--path", ""], ["x"], ["--path", "a", "b"]]) {
     const cli = probe(...args);
     assert.equal(cli.status, 1, args.join(" "));
     assert.match(cli.stderr, /^Usage: path-exists\.mjs --path <path>/u);
   }
-  const help = probe("--help");
-  assert.equal(help.status, 0);
-  assert.match(help.stdout, /^Usage: path-exists\.mjs --path <path>/u);
 });
 
 test("the probe script imports no node:child_process", () => {

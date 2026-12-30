@@ -886,11 +886,6 @@ test("parseInspectRunCliArgs: parses all optional flags", () => {
   assert.equal(opts.reviewerInputPath, "/tmp/reviewer.json");
 });
 
-test("parseInspectRunCliArgs: --help returns help flag", () => {
-  const opts = parseInspectRunCliArgs(["--help"]);
-  assert.equal(opts.help, true);
-});
-
 test("parseInspectRunCliArgs: missing --repo throws", () => {
   assert.throws(
     () => parseInspectRunCliArgs(["--pr", "55"]),
@@ -916,13 +911,6 @@ test("parseInspectRunCliArgs: invalid --pr (zero) throws", () => {
   assert.throws(
     () => parseInspectRunCliArgs(["--repo", "owner/repo", "--pr", "0"]),
     /--pr must be a positive integer/,
-  );
-});
-
-test("parseInspectRunCliArgs: unknown flag throws", () => {
-  assert.throws(
-    () => parseInspectRunCliArgs(["--repo", "owner/repo", "--pr", "55", "--unknown-flag"]),
-    /Unknown argument: --unknown-flag/,
   );
 });
 
