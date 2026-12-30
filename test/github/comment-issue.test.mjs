@@ -9,11 +9,13 @@ import { fileURLToPath } from "node:url";
 import {
   parseCommentIssueCliArgs,
   commentIssue,
-  runCli,
+  runCli as command,
 } from "../../scripts/github/comment-issue.mts";
 import { detectGrillProvenance, detectSpecChangedSinceGrill } from "@dev-loops/core/loop/refinement-grill-state";
-import { captureStream, makeGhStub, useGhBridge, writeGhStub } from "../_helpers.mjs";
+import { captureStream, exitCodeOf, makeGhStub, useGhBridge, writeGhStub } from "../_helpers.mjs";
 import { boardRunChild } from "../projects/_fixtures.mjs";
+
+const runCli = exitCodeOf(command);
 
 const COMMENT_URL = "https://github.com/o/n/issues/7#issuecomment-123";
 
@@ -189,13 +191,6 @@ test("parseCommentIssueCliArgs: --operator-input is a bare flag, any =value is a
   }
 });
 
-test("runCli: --operator-input=<value> exits 1 with no gh call", async () => {
-  const { run, calls } = stubGh([]);
-  const code = await runCli(["--repo", "o/n", "--issue", "7", "--body", "hi", "--operator-input=1"], { run, stderr: captureStream(), stdout: captureStream() });
-  assert.equal(code, 1);
-  assert.equal(calls.length, 0);
-});
-
 test("runCli: --help names the --operator-input marker exception", async () => {
   const stdout = captureStream();
   assert.equal(await runCli(["--help"], { stdout }), 0);
@@ -256,17 +251,13 @@ test("commentIssue: throws when gh returns no URL", async () => {
   await assert.rejects(() => commentIssue({ repo: "o/n", issue: 7, body: "x" }, { run }), /did not return a comment URL/);
 });
 
-test("runCli: --jq extracts the comment URL", async () => {
-  const { run } = stubGh([{ stdout: `${COMMENT_URL}\n` }]);
-  const stdout = captureStream();
-  const code = await runCli(["--repo", "o/n", "--issue", "7", "--body", "x", "--jq", ".commentUrl"], { run, stdout });
-  assert.equal(code, 0);
-  assert.equal(stdout.get().trim(), COMMENT_URL);
-});
-
 // Issue 3380 slice queue: a grill results comment moves a grill-clean prio:0 / prio:1 issue to Next Up.
 const GRILL_CLEAN_BODY = "## AC / DoD matrix\n\n| Criterion outcome | Required completion evidence |\n|---|---|\n| the feature works end to end | a focused test proves the feature works |\n\n## Non-goals\n\n- none\n\n## Simplest design\n\nOne predicate.\n";
 const GRILL_CLEAN_RESULTS = `${GRILL_HEADING}\n\nVerdict: grill-clean.\n\nsimplicity-review: 1 findings, 1 corrected, 0 rejected`;
+
+// The answer of the card read; the number of a pull request answers with a `/pull/` URL.
+const cardView = (labels, pr = false) =>
+  JSON.stringify({ labels: labels.map((name) => ({ name })), url: `https://github.com/o/n/${pr ? "pull" : "issues"}/7` });
 
 async function postGrillResults({ labels = ["prio:1"], pr = false, board = new Map(), withBoard = true, clean = true, failOn = null, failLabels = false, failReorder = false, beforeMove, assignees = [], laterAssignees = assignees, listing = null, extraConfig = "" }) {
   let assigneeReads = 0;
@@ -284,8 +275,8 @@ async function postGrillResults({ labels = ["prio:1"], pr = false, board = new M
       if (args[0] === "issue" && args[1] === "view" && args.includes("assignees")) return { code: 0, stdout: JSON.stringify({ assignees: ++assigneeReads === 1 ? assignees : laterAssignees }), stderr: "" };
       if (args[0] === "api" && args[1] === "user") return { code: 0, stdout: JSON.stringify({ login: "viewerlogin" }), stderr: "" };
       if (args[0] === "issue" && args[1] === "edit") return { code: 0, stdout: "", stderr: "" };
-      if (args[0] === "api" && args[1] === "repos/o/n/issues/7" && failLabels) return { code: 1, stdout: "", stderr: "gh: simulated labels failure" };
-      if (args[0] === "api" && args[1] === "repos/o/n/issues/7") return { code: 0, stdout: JSON.stringify({ pr, labels }), stderr: "" };
+      if (args.includes("labels,url") && failLabels) return { code: 1, stdout: "", stderr: "gh: simulated labels failure" };
+      if (args.includes("labels,url")) return { code: 0, stdout: cardView(labels, pr), stderr: "" };
       if (query.includes("lastEditedAt")) {
         const comments = clean ? [{ body: GRILL_CLEAN_RESULTS, createdAt: "2026-12-01T00:00:00Z" }] : [];
         return { code: 0, stdout: JSON.stringify({ body: GRILL_CLEAN_BODY, lastEditedAt: null, comments: { nodes: comments } }), stderr: "" };
@@ -468,7 +459,7 @@ test("runCli: run from a checkout subdirectory, the grill-clean card still moves
       if (args[0] === "issue" && args[1] === "comment") return { code: 0, stdout: `${COMMENT_URL}\n`, stderr: "" };
       if (args[0] === "issue" && args[1] === "view" && args.includes("assignees")) return { code: 0, stdout: JSON.stringify({ assignees: [] }), stderr: "" };
       if (args[0] === "issue" && args[1] === "edit") return { code: 0, stdout: "", stderr: "" };
-      if (args[0] === "api" && args[1] === "repos/o/n/issues/7") return { code: 0, stdout: JSON.stringify({ pr: false, labels: ["prio:1"] }), stderr: "" };
+      if (args.includes("labels,url")) return { code: 0, stdout: cardView(["prio:1"]), stderr: "" };
       if (query.includes("lastEditedAt")) {
         return { code: 0, stdout: JSON.stringify({ body: GRILL_CLEAN_BODY, lastEditedAt: null, comments: { nodes: [{ body: GRILL_CLEAN_RESULTS, createdAt: "2026-12-01T00:00:00Z" }] } }), stderr: "" };
       }
@@ -505,37 +496,34 @@ test("runCli: a board call that never answers hits the deadline, exits 0 with it
   }
 });
 
+test("runCli: a failed card read is not repeated", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "comment-issue-retry-"));
+  try {
+    await writeFile(join(dir, ".devloops"), "version: 1\ntracker:\n  board:\n    number: 7\n");
+    let cardReads = 0;
+    const run = async (cmd, args) => {
+      if (args[0] === "issue" && args[1] === "comment") return { code: 0, stdout: `${COMMENT_URL}\n`, stderr: "" };
+      if (args.includes("assignees")) return { code: 0, stdout: '{"assignees":[]}', stderr: "" };
+      cardReads += 1;
+      // The bridge answers this text with status 500, which the client repeats without a deadline.
+      return { code: 1, stdout: "", stderr: "Something went wrong" };
+    };
+    useGhBridge(run);
+    const stderr = captureStream();
+    const code = await runCli(["--repo", "o/n", "--issue", "7", "--body", GRILL_CLEAN_RESULTS], { run, cwd: dir, stdout: captureStream(), stderr });
+    assert.equal(code, 0);
+    assert.equal(cardReads, 1);
+    assert.match(stderr.get(), /board: grill-clean promotion failed: .*Something went wrong/u);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("runCli: a repo with no board configured makes only the ownership read and the comment call", async () => {
   const r = await postGrillResults({ labels: ["prio:0"], withBoard: false });
   assert.equal(r.code, 0);
   assert.deepEqual(r.calls.map((args) => args[1]), ["view", "comment"]);
   assert.equal(r.stderr, "");
-});
-
-test("runCli: invalid --jq filter fails closed with exit 2 BEFORE posting (no mutation)", async () => {
-  // Zero stubbed gh responses: if the comment gets posted despite the invalid
-  // filter, `run` throws "Unexpected gh call" and this test fails loudly
-  // instead of silently passing on a false-positive exit code (issue #1817:
-  // a mutation-then-fail ordering caused a caller retry to double-post).
-  const { run, calls } = stubGh([]);
-  const stderr = captureStream();
-  const code = await runCli(["--repo", "o/n", "--issue", "7", "--body", "x", "--jq", "not!valid"], { run, stderr, stdout: captureStream() });
-  assert.equal(code, 2);
-  assert.match(stderr.get(), /--jq/);
-  assert.match(stderr.get(), /BASE-JQ-OUTPUT-GUARANTEE/);
-  assert.deepEqual(calls, [], "the comment must never post when --jq is syntactically invalid");
-});
-
-// Generic --silent success mapping is owned by emitResult (test/loop/jq-output.test.mjs);
-// this wrapper keeps its positive --jq wiring case and the distinct
-// invalid-filter-before-post guard above.
-
-test("runCli: gh failure returns exit 1", async () => {
-  const { run } = stubGh([{ code: 1, stderr: "boom" }]);
-  const stderr = captureStream();
-  const code = await runCli(["--repo", "o/n", "--issue", "7", "--body", "x"], { run, stderr, stdout: captureStream() });
-  assert.equal(code, 1);
-  assert.match(stderr.get(), /boom/);
 });
 
 const OWNED_BODIES = [

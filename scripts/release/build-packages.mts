@@ -22,7 +22,8 @@ function buildPackages(out: string, repo: string) {
     // The `files` entries without their globs, plus what npm always packs; npm pack applies the globs again.
     const tops = [...entries.map((entry) => entry.replace(/\/?\*.*$|\/$/, "")), "package.json", "README.md", "LICENSE"];
     const files = tracked.filter((file) => file.startsWith(dir!)).map((file) => file.slice(dir!.length))
-      .filter((file) => tops.some((top) => file === top || file.startsWith(`${top}/`)));
+      // A `.d.mts` declaration types a `.mjs` file for this repo only: it has no build output, and npm packs none.
+      .filter((file) => tops.some((top) => file === top || file.startsWith(`${top}/`)) && !file.endsWith(".d.mts"));
     return { dir: dir!, from, files, target: path.join(out, name!) };
   });
 
