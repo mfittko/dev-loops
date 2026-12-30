@@ -8,7 +8,7 @@ import { repoSlugFor } from "./_gate-artifact-paths.mts";
 import { WorkOrderRefusal, executionIndexPath, materializationHash, registerWorkOrderRole, renderTemplatePullRead } from "./_work-order-protocol.mts";
 
 // ref = coordinator:<owner/repo>#<unit key>:<entry>:<12 hex of the digest>; executionIdentity = c<emit ms>-<8 hex>.
-// The unit key is the issue or PR number, ux-<n> for a --ux-refine start, or spike-|plan-|light- and 16 hex of the sha256 of the start (see unitKey).
+// The unit key is the issue or PR number, ux-<n> for a --ux-refine start, or spike-|plan-|light- and 16 hex of the sha256 of the start (see unitKey in scripts/loop/emit-coordinator-work-order.mts).
 const COORDINATOR_REF_RE = /^coordinator:([^/\s#]+\/[^/\s#]+)#(\d+|ux-\d+|(?:spike|plan|light)-[0-9a-f]{16}):(queue|direct|fresh):([0-9a-f]{12})$/;
 const TOOLCHAIN_ROOT = realpathSync(fileURLToPath(new URL("../../", import.meta.url)));
 

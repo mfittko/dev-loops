@@ -20,7 +20,7 @@ const EXTERNAL = [thread("T_human", "Please rename this."), thread("T_copilot", 
 const capture = (threads = [...EXTERNAL, thread("T_gate", `${MARKER}\nA gate finding.`)]) => ({ ok: true, source: { type: "github", repo: REPO, pr: 7 }, summary: {}, skippedUntrusted: [], threads });
 
 const applyMain = (argv, io) => runForCode(applyCli, argv, io);
-const withDir = (fn) =>withTempDir(async (dir) => fn(await realpath(dir)), { prefix: "dev-loops-thread-judge-" });
+const withDir = (fn) => withTempDir(async (dir) => fn(await realpath(dir)), { prefix: "dev-loops-thread-judge-" });
 
 async function seed(root, { threads, focus } = {}) {
   const base = await seedJudgeSources(root, { headSha: HEAD });

@@ -43,7 +43,7 @@ const emitIn = async (root, args = ARGS, { run, ...runtime } = {}) => {
   // The PR read answers from the case's `gh` stub.
   if (run) useGhBridge(run);
   let stdout = "";
-  const code = await runForCode(runCli, args,{ cwd: root, stdout: { write: (text) => { stdout += text; } }, stderr: { write: () => {} }, ...runtime });
+  const code = await runForCode(runCli, args, { cwd: root, stdout: { write: (text) => { stdout += text; } }, stderr: { write: () => {} }, ...runtime });
   return { code, body: JSON.parse(stdout.split("\n")[0]) };
 };
 

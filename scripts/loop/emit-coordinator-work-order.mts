@@ -19,7 +19,7 @@ import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { WorkOrderRefusal, assertDispatchAdapter, buildDispatchPayload, materializationHash, publishExecution } from "../github/_work-order-protocol.mts";
-import { currentPath,orderPath, renderCoordinatorWorkOrder, unitDir } from "../github/_coordinator-work-order.mts";
+import { currentPath, orderPath, renderCoordinatorWorkOrder, unitDir } from "../github/_coordinator-work-order.mts";
 import { assertContextReads, pinRoleTemplate } from "../github/_role-template.mts";
 import { repoSlugFor } from "../github/_gate-artifact-paths.mts";
 import { assertTmpRootOutsideLinkedWorktree, gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "./_repo-root-resolver.mts";
@@ -54,7 +54,7 @@ const HELP_RECOVERY = "run `dev-loops-run scripts/loop/emit-coordinator-work-ord
 // The emitting toolchain is the one that holds this command. A function, so that nothing runs on import.
 const toolchainRoot = () => realpathSync(fileURLToPath(new URL("../../", import.meta.url)));
 
-type Startup ={ uxRefine?: boolean; lightweightKey?: string; spike?: string; planFile?: string };
+type Startup = { uxRefine?: boolean; lightweightKey?: string; spike?: string; planFile?: string };
 
 /** The unit key of a work order: its issue or PR number, or, for a start with neither, `startup.lightweightKey` or a hash of the spike path or the plan-file path (never a number, always filesystem-safe). */
 function unitKey({ target, startup = {} }: { target: { issue?: number; pr?: number }; startup?: Startup }) {
@@ -188,7 +188,7 @@ async function emitOrder(options: Options, { cwd = process.cwd(), stderr }: Comm
     const absolute = (p: string | undefined) => (p === undefined || p.trim() === "" ? p : path.resolve(cwd, p)); // a blank path stays blank: the builder refuses it
     const asCount = (text: string | undefined) => (text === undefined ? undefined : /^[1-9]\d*$/.test(text) ? Number(text) : Number.NaN);
     // casts: the check above requires --input for a non-fresh entry.
-    const envelope = fresh ? null :await buildHandoffEnvelopeCli({ inputPath: values.input as string, repo: values.repo as string | undefined });
+    const envelope = fresh ? null : await buildHandoffEnvelopeCli({ inputPath: values.input as string, repo: values.repo as string | undefined });
     const bootstrap = values.harness === "codex" ? codexBootstrap(cwd) : undefined;
     const built = fresh
       ? buildFreshCoordinatorWorkOrder({ repo: values.repo, issue: asCount(values.issue), pr: asCount(values.pr), startup: Object.fromEntries([
