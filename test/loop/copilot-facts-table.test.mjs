@@ -110,11 +110,14 @@ async function observe(name, row) {
 
 const HIGH_THREAD = [{ ...thread("**Severity: high** this corrupts data"), isResolved: true }];
 const FAILED_RUN = [{ name: "test", status: "completed", conclusion: "failure", app: { slug: "github-actions" } }];
+const PASSED_RUN = [{ name: "test", status: "completed", conclusion: "success", app: { slug: "github-actions" } }];
+const HIGH_SIGNAL = { lowSignal: true, reviews: [review(OLD_HEAD, 1), review(OLD_HEAD, 2), review(HEAD, 4)], threads: HIGH_THREAD };
 const ROWS = {
   readable: {},
   unreadable: { unreadable: true },
   refused: { repo: "not-a-slug" },
-  "high signal in the last round": { lowSignal: true, reviews: [review(OLD_HEAD, 1), review(OLD_HEAD, 2), review(HEAD, 4)], threads: HIGH_THREAD },
+  "high signal in the last round": HIGH_SIGNAL,
+  "high signal in the last round, passing second CI read": { ...HIGH_SIGNAL, checkRuns: PASSED_RUN },
   "failed run that the rollup does not show": { checkRuns: FAILED_RUN },
   "internal-only files": { files: ["scripts/a.mjs"], reviews: [] },
   "draft gate passed again after a review": { draftGateHead: OLD_HEAD, cap: 2, reviews: [review(OLD_HEAD, 1), review(OLD_HEAD, 2), review(OLD_HEAD, 4)] },
@@ -126,6 +129,8 @@ const THREADS_UNREADABLE = [1, "Could not determine review-thread state: HTTP 50
 const APPROVAL = [0, ["run_pre_approval_gate", "pre_approval_gate_needed", "ready_to_rerequest_review"], []];
 const SUPPRESSED = [0, ["suppressed_post_convergence", null], []];
 const REQUESTED = [0, ["requested", null], POST];
+// The fake lists no check run, so the second CI read gives "none" where the rollup shows success.
+const WAITS_FOR_CI = [0, ["wait_for_ci", "post_draft_external_review", "waiting_for_ci"], []];
 
 // The rows after `refused` are the cases where one command read a fact that another did not.
 const EXPECTED = {
@@ -133,7 +138,7 @@ const EXPECTED = {
     "loop-state": [0, ["waiting_for_ci", "none", null, 1], []],
     handoff: [0, ["stop", "waiting_for_ci", "none", null, 1, null], []],
     request: SUPPRESSED,
-    detector: APPROVAL,
+    detector: WAITS_FOR_CI,
   },
   unreadable: {
     "loop-state": THREADS_UNREADABLE,
@@ -145,6 +150,12 @@ const EXPECTED = {
   "high signal in the last round": {
     "loop-state": [0, ["waiting_for_ci", "none", "high", 3], []],
     handoff: [0, ["stop", "waiting_for_ci", "none", "high", 3, null], []],
+    request: REQUESTED,
+    detector: WAITS_FOR_CI,
+  },
+  "high signal in the last round, passing second CI read": {
+    "loop-state": [0, ["ready_to_rerequest_review", "success", "high", 3], []],
+    handoff: [0, ["stop", "ready_to_rerequest_review", "success", "high", 3, null], []],
     request: [0, ["suppressed_same_head_clean", null], []],
     detector: [0, ["request_copilot_review", "post_draft_external_review", "ready_to_rerequest_review"], []],
   },
@@ -152,7 +163,7 @@ const EXPECTED = {
     "loop-state": [0, ["blocked_needs_user_decision", "failure", null, 1], []],
     handoff: [0, ["stop", "blocked_needs_user_decision", "failure", null, 1, null], []],
     request: SUPPRESSED,
-    detector: APPROVAL,
+    detector: [0, ["report_blocked", "blocked", "blocked_needs_user_decision"], []],
   },
   "internal-only files": {
     "loop-state": [0, ["pr_ready_no_feedback", "success", null, 0], []],
@@ -164,7 +175,7 @@ const EXPECTED = {
     "loop-state": [0, ["round_cap_reached", "none", null, 3], []],
     handoff: [0, ["stop", "round_cap_reached", "none", null, 3, null], []],
     request: SUPPRESSED,
-    detector: APPROVAL,
+    detector: WAITS_FOR_CI,
   },
 };
 

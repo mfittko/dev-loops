@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
 import { afterAll as after, beforeAll as before, test } from "bun:test";
 import { evaluatePrSizeBudget as realEvaluatePrSizeBudget } from "../../scripts/loop/check-size-budget.mts";
 import { readyForReview } from "../../scripts/github/ready-for-review.mts";
-import { DEFAULT_TEST_PR_BODY, initGitFixture, initSizeBudgetFixtureRepo, repeatedLinesContent, makeGhMock as makeGhMockRaw, runGitFixture, runIdFreeEnv, runMain, runNode as runNodeHelper, trustCommentFixtures, trustGhEntries, useGhBridge, withTempDir, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
+import { answerCurrentHeadCi, DEFAULT_TEST_PR_BODY,initGitFixture, initSizeBudgetFixtureRepo, repeatedLinesContent, makeGhMock as makeGhMockRaw, runGitFixture, runIdFreeEnv, runMain, runNode as runNodeHelper, trustCommentFixtures, trustGhEntries, useGhBridge, withTempDir, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 
 import {
   assertGateValidationArtifact,
@@ -62,7 +62,8 @@ async function capOff(dir) {
 }
 const upsertCheckpointVerdict = async (options, deps = {}) => {
   await capOff(deps.repoRoot);
-  return upsertWithCap(options, deps);
+  // The second CI read of a head whose Copilot review sits on an earlier head.
+  return upsertWithCap(options, deps.runChild ? { ...deps, runChild: useGhBridge(answerCurrentHeadCi(deps.runChild, [])) } : deps);
 };
 // #1592: several fixtures below deliberately keep pre-rename severity
 // spellings ("must-fix"/"worth-fixing-now"/"nice-to-have") as INPUT — this is
@@ -147,7 +148,8 @@ const augmentInlineReason = (args) => {
 // Trusts in place so entries a test pushes after creating the mock stay visible.
 const makeGhMock = (entries, options) => {
   entries.splice(0, entries.length, ...trustGhEntries(entries));
-  return makeGhMockRaw(entries, options);
+  const mock = makeGhMockRaw(entries, options);
+  return { ...mock, runChild: useGhBridge(answerCurrentHeadCi(mock.runChild, entries)) };
 };
 
 // Marker key: the local writeGhStub returns an env carrying its gh `entries` so

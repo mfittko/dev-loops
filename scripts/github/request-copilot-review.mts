@@ -254,7 +254,7 @@ async function interpretCurrentHead(options: PrTarget, runtime: Runtime, priorRe
   ));
   const { facts } = await readCopilotFacts(
     { repo: options.repo, pr: options.pr, prData, parsedThreads, copilotRequested: requested },
-    { signal: true },
+    { signal: true, currentHeadCi: true },
     runtime,
   );
   return interpretLoopState(buildSnapshotFromPrFacts(facts), refinementConfig);

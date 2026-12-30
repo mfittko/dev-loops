@@ -247,6 +247,18 @@ export async function withoutClaudeCode(fn) {
 // repeatLastOnOverflow, returns exit code 97). Only `git` among non-gh commands
 // resolves to a hermetic empty success — shadowing the incidental read-only metadata
 // reads — while every other non-git/non-gh command throws loudly.
+/** Answers the second CI read of a head green, outside the call order, unless an entry declares a check run. */
+export function answerCurrentHeadCi(runChild, entries) {
+  if (entries.some((entry) => (entry.assertArgs ?? []).some((arg) => arg.includes("check-runs")))) return runChild;
+  return async (cmd, args = [], ...rest) => {
+    const read = args.find((arg) => /\/commits\/[^/]+\/(check-runs|status)\?per_page=100$/.test(arg));
+    if (cmd !== "gh" || !read) return runChild(cmd, args, ...rest);
+    // A run without a name passes the filter for PR-visible check names, whatever the rollup lists.
+    const body = read.includes("check-runs") ? { check_runs: [{ status: "completed", conclusion: "success" }] } : { statuses: [] };
+    return { code: 0, stdout: JSON.stringify([body]), stderr: "" };
+  };
+}
+
 export function makeGhMock(entries = [], {
   command = "gh",
   repeatLastOnOverflow = false,
