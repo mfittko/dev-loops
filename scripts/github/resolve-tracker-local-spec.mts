@@ -41,7 +41,7 @@ Error output (stderr, JSON):
     { "ok": false, "error": "..." }
 ${JQ_OUTPUT_USAGE}`.trim();
 const parseError = (message: string) => Object.assign(new Error(message), { usage: USAGE });
-export function parseGitHubIssueUrl(value) {
+export function parseGitHubIssueUrl(value: string) {
   let parsedUrl;
   try {
     parsedUrl = new URL(value);
@@ -102,7 +102,7 @@ export function parseResolveTrackerLocalSpecCliArgs(argv: readonly string[]): Re
   }
   return options;
 }
-function readIssuePayload(issue) {
+function readIssuePayload(issue: Partial<Record<"id" | "title" | "body" | "url" | "state", unknown>> | null | undefined) {
   if (!issue || typeof issue !== "object") {
     throw new Error("Invalid tracker issue payload: expected object");
   }
@@ -111,7 +111,7 @@ function readIssuePayload(issue) {
   const body = issue.body;
   const url = issue.url;
   const state = issue.state;
-  if (!Number.isInteger(number) || number <= 0) {
+  if (typeof number !== "number" || !Number.isInteger(number) || number <= 0) {
     throw new Error("Invalid tracker issue payload: missing positive issue number");
   }
   if (typeof title !== "string") {
@@ -135,8 +135,8 @@ function readIssuePayload(issue) {
   };
 }
 export async function resolveTrackerLocalSpec(
-  { repo, issue },
-  { env = process.env, ghCommand = "gh", tracker = resolveTrackerAdapter({}, { env, ghCommand }) } = {},
+  { repo, issue }: { repo: string; issue: number },
+  { env = process.env, ghCommand = "gh", tracker = resolveTrackerAdapter({}, { env, ghCommand }) }: { env?: NodeJS.ProcessEnv; ghCommand?: string; tracker?: ReturnType<typeof resolveTrackerAdapter> } = {},
 ) {
   const { owner, name } = parseRepoSlug(repo);
   const canonicalRepo = `${owner}/${name}`;
@@ -163,7 +163,8 @@ async function resolveFromConfig(options: ResolveOptions, { env, ghCommand }: Co
   const { config, errors } = await loadDevLoopConfig({ repoRoot: process.cwd() });
   const tracker = resolveTrackerAdapter(errors.length === 0 ? config : {}, { env, ghCommand });
   return resolveTrackerLocalSpec(
-    { repo: options.repo, issue: options.issue },
+    // `!`: the parser requires --repo and --issue, or the issue URL that gives both.
+    { repo: options.repo!, issue: options.issue! },
     { env, ghCommand, tracker },
   );
 }

@@ -32,7 +32,14 @@ interface CreateIssueOptions extends OutputOptions {
 interface Seams {
   cwd?: string;
   detectOriginSlug?: typeof detectRepoSlug;
-  loadAllowlist?: () => unknown;
+  loadAllowlist?: () => Promise<readonly string[]>;
+  run?: typeof runChild;
+}
+
+type NewIssue = Pick<CreateIssueOptions, "repo" | "title" | "body" | "bodyFile" | "milestone" | "labels" | "assignees">;
+interface IssueTitle {
+  number: number;
+  title: string;
 }
 
 const USAGE = `Usage: create-issue.mjs --repo <owner/name> --title <t> (--body <b> | --body-file <path>) [--milestone <m>] [--label <l>...] [--assignee <u>...]
@@ -135,19 +142,19 @@ export function parseCreateIssueCliArgs(argv: readonly string[]): CreateIssueOpt
   return options;
 }
 
-export async function createIssue(options, { env = process.env, ghCommand = "gh", run = runChild, cwd = process.cwd(), loadAllowlist = () => loadLabelAllowlist({ repoRoot: resolveRepoRoot(cwd) }) } = {}) {
+export async function createIssue(options: NewIssue, { env = process.env, ghCommand = "gh", run = runChild, cwd = process.cwd(), loadAllowlist = () => loadLabelAllowlist({ repoRoot: resolveRepoRoot(cwd) }) }: Seams & { env?: NodeJS.ProcessEnv; ghCommand?: string } = {}) {
   // Refuse a label outside workflow.labelAllowlist before any gh call (docs/decisions/3796-label-allowlist.md).
   if ((options.labels ?? []).length > 0) assertLabelsAllowed(options.labels, await loadAllowlist());
   return coreCreateIssue(options, { env, ghCommand, run });
 }
 
-function titleTokens(title) {
+function titleTokens(title: string) {
   const subject = title.toLowerCase().trim().replace(/^[a-z]+(?:\([^)]*\))?!?:/, "");
   return new Set(subject.split(/[^a-z0-9]+/).filter((token) => token.length >= 4 && /[a-z]/.test(token)));
 }
 
 // Open issues whose title tokens overlap the new title (Jaccard >= 0.5), best first.
-function duplicateCandidates(title, issues) {
+function duplicateCandidates(title: string, issues: IssueTitle[]) {
   const wanted = titleTokens(title);
   return issues
     .map((issue) => {
@@ -167,17 +174,20 @@ async function createAndReport(options: CreateIssueOptions, { env, ghCommand, ru
 
   const issueNumber = Number.isInteger(result.issueNumber) ? result.issueNumber : null;
   // Advisory and fail-open: the issue already exists, so nothing here may fail the run.
-  let duplicateCheck;
+  let duplicateCheck: { ok: boolean; candidates?: IssueTitle[]; reason?: string; recovery?: string };
+  // `!`: the parser requires --repo and --title.
+  const repo = options.repo!;
   try {
     // Bounded so a hanging list call cannot delay the result of an issue that already exists.
     const signal = AbortSignal.timeout(15_000);
-    const { issues } = await listIssues({ repo: options.repo, state: "open", limit: 500 }, { env, signal }).catch((error) => {
+    const { issues } = await listIssues({ repo, state: "open", limit: 500 }, { env, signal }).catch((error) => {
       throw signal.aborted ? new Error("issue list timed out after 15s") : error;
     });
-    const others = issues.filter((issue) => issue.number !== issueNumber);
-    duplicateCheck = { ok: true, candidates: duplicateCandidates(options.title, others) };
-    if (duplicateCheck.candidates.length > 0) {
-      const list = duplicateCheck.candidates.map((c) => `#${c.number} ${JSON.stringify(c.title)}`).join(", ");
+    const others = (issues as IssueTitle[]).filter((issue) => issue.number !== issueNumber);
+    const candidates = duplicateCandidates(options.title!, others);
+    duplicateCheck = { ok: true, candidates };
+    if (candidates.length > 0) {
+      const list = candidates.map((c) =>`#${c.number} ${JSON.stringify(c.title)}`).join(", ");
       stderr.write(`[create-issue] Possible duplicate of ${list}. Review them; when one with a lower number covers the same problem, close the new issue with edit-issue.mjs --state closed --reason not_planned and comment the link.\n`);
     }
   } catch (error) {
@@ -194,15 +204,16 @@ async function createAndReport(options: CreateIssueOptions, { env, ghCommand, ru
   // The board belongs to the current checkout's repository: an issue created in
   // another repository must not land on it.
   const originSlug = detectOriginSlug(cwd);
-  const board = originSlug !== null && !repoSlugEquals(originSlug, options.repo)
+  const board = originSlug !== null && !repoSlugEquals(originSlug, repo)
     ? { enqueued: false, reason: "cross-repo" }
     : await enqueueBoardItem({
-      repo: options.repo,
+      repo,
       itemNumber: issueNumber,
       column: "Backlog",
       cwd,
       env,
       runChild: run,
+      signal: undefined,
     });
   if (!board.enqueued) {
     stderr.write(`[create-issue] Board note: issue not enqueued (${board.reason}).\n`);

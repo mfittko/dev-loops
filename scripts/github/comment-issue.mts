@@ -8,6 +8,7 @@ import { createPiAdapter } from "@dev-loops/core/harness";
 import { labelToLevel, resolvePriorities } from "@dev-loops/core/config";
 import { readDevloopsSettings } from "@dev-loops/core/projects/resolve-project";
 import { resolveColumnRef } from "@dev-loops/core/projects/board-columns";
+// @ts-expect-error TS7016: the core module is plain JavaScript without declarations.
 import { resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { fetchSpecChangeFacts, interpretRefinementGrillState, GRILL_STATE } from "@dev-loops/core/loop/refinement-grill-state";
 import { buildGrillFactsSnapshot } from "@dev-loops/core/loop/issue-refinement-artifact";
@@ -40,6 +41,18 @@ interface CommentIssueOptions extends OutputOptions {
 interface Seams {
   cwd?: string;
   boardBudgetMs?: number;
+  run?: typeof runChild;
+}
+
+type CommentRequest = Partial<Pick<CommentIssueOptions, "repo" | "issue" | "body" | "bodyFile" | "allowedRefs" | "standingAuthorization" | "operatorInput">>;
+
+// The fields of an `enqueueBoardItem` answer that the grill promotion reads.
+interface BoardEnqueue {
+  enqueued: boolean;
+  reason?: string;
+  placement?: { ok: boolean; reason?: string };
+  alreadyPresent?: boolean;
+  status?: string;
 }
 
 const USAGE = `Usage: comment-issue.mjs --repo <owner/name> --issue <number> (--body <text> | --body-file <path>)
@@ -144,19 +157,19 @@ const GRILL_RESULTS_HEADING = "## 🔬 Grill / refinement results";
 // A comment posted here is loop-owned, so the grill detector must not read it as a spec change.
 // The marker goes first unless the first non-empty line already marks the comment.
 // Relayed operator input is the exception: it stays unmarked so that the detector counts it.
-export const firstLine = (body) => body.split(/\r?\n/).find((line) => line.trim().length > 0)?.trim() ?? "";
+export const firstLine = (body: string) => body.split(/\r?\n/).find((line) => line.trim().length > 0)?.trim() ?? "";
 
-export const isAlreadyMarked = (body) => {
+export const isAlreadyMarked = (body: string) => {
   const first = firstLine(body);
   return first.startsWith("<!-- dev-loops:") || first === GRILL_RESULTS_HEADING;
 };
 
-function withLoopCommentMarker(body) {
+function withLoopCommentMarker(body: string) {
   return isAlreadyMarked(body) ? body : `${LOOP_COMMENT_MARKER}\n${body}`;
 }
 
 // Attribution text for a reader. `resolveRuntimeHarness` defaults to `pi`, so Pi needs its own evidence.
-function attributionLine(env) {
+function attributionLine(env: NodeJS.ProcessEnv) {
   const harness = resolveRuntimeHarness(env);
   const name = harness === "claude" ? "Claude Code"
     : harness === "codex" ? "Codex"
@@ -167,9 +180,10 @@ function attributionLine(env) {
 // Post the comment via `gh issue comment`, then read its URL back from
 // `gh issue comment` output. `gh issue comment` prints the new comment URL on
 // success — capture it so callers don't need a follow-up read.
-export async function commentIssue(options, { env = process.env, ghCommand = "gh", run = runChild } = {}) {
+export async function commentIssue(options: CommentRequest, { env = process.env, ghCommand = "gh", run = runChild }: { env?: NodeJS.ProcessEnv; ghCommand?: string; run?: typeof runChild } = {}) {
   // Resolve once here so the check sees the same text that is posted (stdin reads once).
-  const resolved = await resolveCommentBody(options);
+  // `!`: the parser refuses a call without --body or --body-file.
+  const resolved = (await resolveCommentBody(options))!;
   if (options.operatorInput && isAlreadyMarked(resolved)) {
     throw new Error("--operator-input refused: the first non-empty line is a dev-loops marker or the grill results heading, so the comment would stay uncounted. Remove that line and rerun.");
   }
@@ -183,21 +197,21 @@ const GRILL_BOARD_BUDGET_MS = 20000;
 // Best-effort board step after a grill results comment: a grill-clean issue of level P0 or P1
 // moves to Next Up (added when missing) and lands by its priority label. A card in In Progress, Done
 // or On hold (`queue.statusColumns.on_hold`) stays. Returns the failure text, or null when it succeeded or had nothing to do.
-async function promoteGrillClean({ repo, issue, cwd: callerCwd, env, run: rawRun, budgetMs }) {
+async function promoteGrillClean({ repo, issue, cwd: callerCwd, env, run: rawRun, budgetMs }: { repo: string; issue: number; cwd: string; env: NodeJS.ProcessEnv; run: typeof runChild; budgetMs: number }): Promise<string | null | undefined> {
   // Board config lives at the repo root, whatever subdirectory the command runs from.
   const cwd = resolveRepoRoot(callerCwd);
   if (!loadBoardConfig(cwd).enabled) return null;
   // One deadline for the whole step: every gh child gets the time left, none starts after it
   // (the same bound claimLaneOnBoard sets in resolve-dev-loop-startup.mjs).
   const deadline = Date.now() + budgetMs;
-  const run = (command, args, childEnv, stdinText, opts) => {
+  const run: typeof runChild = (command, args, childEnv, stdinText, opts) => {
     if (Date.now() >= deadline) throw new Error(`board deadline of ${budgetMs} ms passed`);
     // The gh backoff sleep would outlast the deadline, so refuse every retry.
     const sleep = () => Promise.reject(new Error(`gh rate limit or transport failure: the backoff retry would end after the board deadline of ${budgetMs} ms`));
     return rawRun(command, args, childEnv, stdinText, { ...opts, sleep, timeoutMs: Math.max(1, deadline - Date.now()) });
   };
   let timer;
-  const expired = new Promise((resolve) => { timer = setTimeout(() => resolve(`no answer within ${budgetMs} ms`), budgetMs); });
+  const expired = new Promise<string>((resolve) => { timer = setTimeout(() => resolve(`no answer within ${budgetMs} ms`), budgetMs); });
   // The same deadline for the board requests, which run without a child.
   const signal = AbortSignal.timeout(budgetMs);
   try {
@@ -207,14 +221,14 @@ async function promoteGrillClean({ repo, issue, cwd: callerCwd, env, run: rawRun
   }
 }
 
-async function promoteGrillCleanSteps({ repo, issue, cwd, env, run, signal }) {
+async function promoteGrillCleanSteps({ repo, issue, cwd, env, run, signal }: { repo: string; issue: number; cwd: string; env: NodeJS.ProcessEnv; run: typeof runChild; signal: AbortSignal }) {
   try {
     const read = await run("gh", ["api", `repos/${repo}/issues/${issue}`, "--jq", "{pr: (.pull_request != null), labels: [.labels[].name]}"], env);
     if (read.code !== 0) throw new Error(read.stderr?.trim() || `gh exit code ${read.code}`);
     const { pr, labels } = JSON.parse(read.stdout);
     if (pr) return null;
     const priorities = resolvePriorities(readDevloopsSettings(cwd).priorities);
-    if (!labels.some((label) => ["P0", "P1"].includes(labelToLevel(label, priorities)))) return null;
+    if (!labels.some((label: string) => ["P0", "P1"].includes(labelToLevel(label, priorities) ?? ""))) return null;
     const facts = await fetchSpecChangeFacts({ repo, number: issue, env, runChild: run });
     const grill = interpretRefinementGrillState(buildGrillFactsSnapshot({
       body: facts.body,
@@ -226,13 +240,14 @@ async function promoteGrillCleanSteps({ repo, issue, cwd, env, run, signal }) {
     if (grill.state !== GRILL_STATE.GRILL_CLEAN) return null;
     const { columnNames } = loadStateColumnMap(cwd);
     const nextUp = columnNames[LOGICAL_COLUMN.NEXT_UP];
-    const board = await enqueueBoardItem({ repo, itemNumber: issue, column: nextUp, cwd, env, runChild: run, signal });
+    const board: BoardEnqueue = await enqueueBoardItem({ repo, itemNumber: issue, column: nextUp, cwd, env, runChild: run, signal });
     if (!board.enqueued) return board.reason;
     // QUEUE-NEXT-UP-PRIORITY-ORDER: the add and the move place the card by its priority label.
     if (board.placement?.ok === false) return board.placement.reason;
     if (board.alreadyPresent && board.status !== nextUp) {
       // An active card stays, also under an old or default name of its column: the move resolves those.
-      const { logical } = resolveColumnRef(board.status, [], columnNames);
+      // `!`: a present card reports its Status.
+      const { logical } = resolveColumnRef(board.status!, [], columnNames);
       if (logical === LOGICAL_COLUMN.IN_PROGRESS || logical === LOGICAL_COLUMN.DONE || board.status === (columnNames.on_hold ?? "On hold")) return null;
       const moved = await syncBoardStatus(repo, cwd, issue, nextUp, env, { runChild: run, log: () => {}, cwd, expectedColumn: board.status, signal });
       if (moved.skipped) return moved.reason;
@@ -245,15 +260,18 @@ async function promoteGrillCleanSteps({ repo, issue, cwd, env, run, signal }) {
 }
 
 async function postAndPromote(options: CommentIssueOptions, { env, ghCommand, run = runChild, stderr, cwd = process.cwd(), boardBudgetMs = GRILL_BOARD_BUDGET_MS }: CommandContext & Seams) {
-  const body = await resolveCommentBody(options);
+  // `!`: the parser requires the body source, --repo and --issue.
+  const body = (await resolveCommentBody(options))!;
+  const repo = options.repo!;
+  const issue = options.issue!;
   // A grill results comment is a spec write. --operator-input with this heading is refused by commentIssue without a gh call.
   if (!options.operatorInput && firstLine(body) === GRILL_RESULTS_HEADING) {
-    await assertIssuePromotable({ issueNumber: options.issue, repo: options.repo, env, runChild: (_gh, args) => run(ghCommand, args, env) });
+    await assertIssuePromotable({ issueNumber: issue, repo, env, runChild: (_gh: string, args: string[]) => run(ghCommand, args, env) });
   }
   const result = await commentIssue({ ...options, body, bodyFile: undefined }, { env, ghCommand, run });
   if (firstLine(body) === GRILL_RESULTS_HEADING) {
-    const failure = await promoteGrillClean({ repo: options.repo, issue: options.issue, cwd, env, run, budgetMs: boardBudgetMs });
-    if (failure !== null) stderr.write(`board: grill-clean promotion failed: ${failure.replace(/\s+/gu, " ")}\n`);
+    const failure = await promoteGrillClean({ repo, issue, cwd, env, run, budgetMs: boardBudgetMs });
+    if (failure !== null) stderr.write(`board: grill-clean promotion failed: ${failure?.replace(/\s+/gu, " ")}\n`);
   }
   return result;
 }

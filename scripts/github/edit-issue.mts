@@ -41,8 +41,11 @@ interface EditIssueOptions extends OutputOptions {
 }
 
 interface Seams {
-  loadAllowlist?: () => unknown;
+  loadAllowlist?: () => Promise<readonly string[]>;
+  run?: typeof runChild;
 }
+
+type EditRequest = Partial<Omit<EditIssueOptions, "help" | "jq" | "silent" | "fields">>;
 
 const USAGE = `Usage: edit-issue.mjs --repo <owner/name> --issue <number> [--title <t>] [--body <b> | --body-file <path>] [--add-assignee <u>] [--remove-assignee <u>] [--add-label <l>] [--remove-label <l>] [--milestone <m>] [--state <open|closed>] [--reason <completed|not_planned>]
 Edit issue title/body/assignees/labels/milestone/state. Thin wrapper over \`gh issue edit\`
@@ -219,15 +222,15 @@ export function parseEditIssueCliArgs(argv: readonly string[]): EditIssueOptions
 
 const loadCwdAllowlist = () => loadLabelAllowlist({ repoRoot: resolveRepoRoot(process.cwd()) });
 
-export async function editIssue(options, { env = process.env, ghCommand = "gh", run = runChild, loadAllowlist = loadCwdAllowlist } = {}) {
+export async function editIssue(options: EditRequest, { env = process.env, ghCommand = "gh", run = runChild, loadAllowlist = loadCwdAllowlist }: Seams & { env?: NodeJS.ProcessEnv; ghCommand?: string } = {}) {
   // Refuse a label outside workflow.labelAllowlist before any gh call (docs/decisions/3796-label-allowlist.md).
-  if ((options.addLabels ?? []).length > 0) assertLabelsAllowed(options.addLabels, await loadAllowlist());
+  if ((options.addLabels ?? []).length > 0) assertLabelsAllowed(options.addLabels!, await loadAllowlist());
   // Never rewrite the body, labels or state of another human's issue; assignee-only edits stay open for claims.
   if (
     options.body !== undefined || options.bodyFile !== undefined || options.state !== undefined ||
     (options.addLabels ?? []).length > 0 || (options.removeLabels ?? []).length > 0
   ) {
-    await assertIssuePromotable({ issueNumber: options.issue, repo: options.repo, env, runChild: (_gh, args) => run(ghCommand, args, env) });
+    await assertIssuePromotable({ issueNumber: options.issue!, repo: options.repo!, env, runChild: (_gh: string, args: string[]) => run(ghCommand, args, env) });
   }
   // ADR-TRIPWIRE-STANDING-WAIVER: a PR is also an issue, so `gh issue edit` can
   // rewrite a PR body. A body write may not add, change or remove an
@@ -239,7 +242,7 @@ export async function editIssue(options, { env = process.env, ghCommand = "gh", 
     const body = await resolveBodyOrFile({ body: options.body, bodyFile: options.bodyFile, allowStdin: true, allowEmptyBody: options.allowEmptyBody });
     let baseline;
     try {
-      const view = await run(ghCommand, ["issue", "view", String(options.issue), "--repo", options.repo, "--json", "body"], env);
+      const view = await run(ghCommand, ["issue", "view", String(options.issue), "--repo", options.repo!, "--json", "body"], env);
       if (view && view.code === 0) baseline = JSON.parse(view.stdout).body;
     } catch {
       baseline = undefined;
@@ -260,7 +263,7 @@ export async function editIssue(options, { env = process.env, ghCommand = "gh", 
     if (options.bodyFile !== undefined) {
       snapshotDir = await mkdtemp(join(tmpdir(), "edit-issue-"));
       const snapshot = join(snapshotDir, "body.md");
-      await writeFile(snapshot, body, { mode: 0o600 });
+      await writeFile(snapshot, body!, { mode: 0o600 });
       options = { ...options, bodyFile: snapshot };
     }
   }

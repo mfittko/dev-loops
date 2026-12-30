@@ -16,7 +16,20 @@ interface SubIssueOptions extends OutputOptions {
   expected?: number[];
   ordered?: boolean;
 }
-type ParsedSubIssues = Partial<Omit<SubIssueOptions, "issue" | "child" | "order" | "expected">> & { issue?: string; child?: string; order?: string; expected?: string };
+interface VerifyRequest {
+  repo: string;
+  issue: number;
+  expected: number[];
+  ordered?: boolean;
+}
+interface SubIssue {
+  id: number;
+  number: number;
+  title: string;
+  state: "open" | "closed";
+}
+type GhIo = { env?: NodeJS.ProcessEnv; ghCommand?: string };
+type ParsedSubIssues =Partial<Omit<SubIssueOptions, "issue" | "child" | "order" | "expected">> & { issue?: string; child?: string; order?: string; expected?: string };
 const USAGE = `Usage: manage-sub-issues.mjs <command> --repo <owner/name> --issue <number> [options]
 Deterministic helper for reading, linking, ordering, and verifying GitHub sub-issue trees.
 Commands:
@@ -54,7 +67,7 @@ Error output (stderr, JSON):
     { "ok": false, "error": "..." }
 ${JQ_OUTPUT_USAGE}`.trim();
 const parseError = (message: string) => Object.assign(new Error(message), { usage: USAGE });
-function parseIssueList(value) {
+function parseIssueList(value: string) {
   if (typeof value !== "string" || value.trim().length === 0) {
     throw parseError("Issue list must be a non-empty comma-separated list of positive integers");
   }
@@ -72,7 +85,7 @@ function parseIssueList(value) {
   }
   return numbers;
 }
-const VALID_COMMANDS = ["list", "add", "reorder", "verify"];
+const VALID_COMMANDS: readonly SubIssueCommand[] = ["list", "add", "reorder", "verify"];
 const OPTIONS: Record<string, OptionSpec> = {
   ...COMMAND_OPTIONS,
   repo: { type: "string" },
@@ -87,9 +100,10 @@ export function parseManageSubIssuesCliArgs(argv: readonly string[]): SubIssueOp
   if (args.length === 0 || args[0] === "--help" || args[0] === "-h") {
     return { help: true };
   }
-  const command = args.shift();
-  if (!VALID_COMMANDS.includes(command)) {
-    throw parseError(`Unknown command: ${command}. Valid commands: ${VALID_COMMANDS.join(", ")}`);
+  const word = args.shift();
+  const command = VALID_COMMANDS.find((known) => known === word);
+  if (command === undefined) {
+    throw parseError(`Unknown command: ${word}. Valid commands: ${VALID_COMMANDS.join(", ")}`);
   }
   const { repo, issue, child, order, expected, ...rest } = parseCommandArgs<ParsedSubIssues>(args, OPTIONS, parseError, { flagPattern: /^--/u, positionalLabel: null });
   const options: SubIssueOptions = { command, repo: undefined, issue: undefined, child: undefined, order: undefined, expected: undefined, ordered: false, ...rest, help: rest.help ?? false };
@@ -314,7 +328,7 @@ export async function runReorder({ repo, issue, order }, { env = process.env, gh
     order,
   };
 }
-export function computeVerifyResult({ repo, issue, expected, ordered, subIssues }) {
+export function computeVerifyResult({ repo, issue, expected, ordered, subIssues }: VerifyRequest & { subIssues: { number: number }[] }) {
   const actualNumbers = subIssues.map((si) => si.number);
   const expectedCounts = new Map();
   const actualCounts = new Map();
@@ -380,18 +394,20 @@ export function computeVerifyResult({ repo, issue, expected, ordered, subIssues 
   };
 }
 export async function runVerify(
-  { repo, issue, expected, ordered },
-  { env = process.env, ghCommand = "gh" } = {},
+  { repo, issue, expected, ordered }: VerifyRequest,
+  { env = process.env, ghCommand = "gh" }: GhIo = {},
 ) {
   const { owner, name } = parseRepoSlug(repo);
   const subIssues = await listSubIssues(owner, name, issue, { env, ghCommand });
   return computeVerifyResult({ repo, issue, expected, ordered, subIssues });
 }
 function runSubIssueCommand({ command, repo, issue, child, order, expected, ordered }: SubIssueOptions, { env, ghCommand }: CommandContext) {
-  if (command === "list") return runList({ repo, issue }, { env, ghCommand });
-  if (command === "add") return runAdd({ repo, issue, child }, { env, ghCommand });
-  if (command === "reorder") return runReorder({ repo, issue, order }, { env, ghCommand });
-  return runVerify({ repo, issue, expected, ordered }, { env, ghCommand });
+  // `!`: the parser requires --repo, --issue and the option of each command.
+  const target = { repo: repo!, issue: issue! };
+  if (command === "list") return runList(target, { env, ghCommand });
+  if (command === "add") return runAdd({ ...target, child: child! }, { env, ghCommand });
+  if (command === "reorder") return runReorder({ ...target, order: order! }, { env, ghCommand });
+  return runVerify({ ...target, expected: expected!, ordered }, { env, ghCommand });
 }
 const SHELL: CommandShell<SubIssueOptions, unknown> = {
   usage: `${USAGE}\n`,

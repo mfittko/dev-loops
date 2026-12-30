@@ -58,7 +58,7 @@ const OPTIONS: Record<string, OptionSpec> = {
 
 const DEFAULT_RECOVERY = "Rerun the same milestone.mjs command once. On a repeat failure, hand the gh error to the operator.";
 
-const refusal = (reason, message, recovery) => Object.assign(new Error(message), { reason, recovery });
+const refusal = (reason: string, message: string, recovery: string) => Object.assign(new Error(message), { reason, recovery });
 
 interface ParsedMilestone extends Omit<Partial<MilestoneOptions>, "milestone"> {
   milestone?: string;
@@ -78,7 +78,7 @@ export function parseMilestoneCliArgs(argv: readonly string[]): MilestoneOptions
   if (extra !== undefined) throw unknownArgumentError(extra, parseError, { help: true });
   options.repo = repo?.trim();
   if (milestone !== undefined) options.milestone = parsePositiveInteger(milestone, "--milestone", parseError);
-  const fail = (message, recovery) => Object.assign(parseError(message), { recovery });
+  const fail = (message: string, recovery: string) => Object.assign(parseError(message), { recovery });
   if (options.action === undefined || options.repo === undefined) {
     throw fail("A milestone command needs an action (create|edit) and --repo <owner/name>", "Rerun with create|edit and --repo <owner/name>.");
   }
@@ -105,7 +105,7 @@ export function parseMilestoneCliArgs(argv: readonly string[]): MilestoneOptions
   return options;
 }
 
-export async function milestone(options, { env = process.env, ghCommand = "gh", run = runChild } = {}) {
+export async function milestone(options: MilestoneOptions, { env = process.env, ghCommand = "gh", run = runChild }: { env?: NodeJS.ProcessEnv; ghCommand?: string; run?: typeof runChild } = {}) {
   assertGithubWriteStubbedInTestMode(run, `milestone ${options.action}`, { env });
   const creating = options.action === "create";
   const fields = { title: options.title, due_on: options.dueOn === undefined ? undefined : `${options.dueOn}T00:00:00Z`, description: options.description, state: options.state };
@@ -128,7 +128,7 @@ export async function milestone(options, { env = process.env, ghCommand = "gh", 
   };
 }
 
-const SHELL: CommandShell<MilestoneOptions, unknown> = {
+const SHELL: CommandShell<MilestoneOptions, unknown, { run?: typeof runChild }> = {
   usage: `${USAGE}\n`,
   parse: parseMilestoneCliArgs,
   operate: (options, { env, ghCommand, run }) => milestone(options, { env, ghCommand, run }),
@@ -139,7 +139,7 @@ const SHELL: CommandShell<MilestoneOptions, unknown> = {
   strictPaths: false,
 };
 
-export async function runCli(argv: string[], io?: CommandIo) {
+export async function runCli(argv: string[], io?: CommandIo & { run?: typeof runChild }) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

@@ -125,13 +125,13 @@ function parseCliArgs(argv: readonly string[]): AddOptions {
 // ── Main logic ──────────────────────────────────────────────────────────
 
 // `signal` bounds the board requests of the caller; `runChild` serves the issue reads and the claim.
-async function main(args, { env = process.env, runChild, cwd = process.cwd(), signal }: any = {}) {
+async function main(args: AddOptions, { env = process.env, runChild, cwd = process.cwd(), signal }: any = {}) {
   const child = runChild ?? _runChild;
   const repo = validateProjectsRepo(args.repo);
   const [owner, repoName] = repo.split("/");
   const selector = resolveProjectSelector(args);
   const itemNumber = args.item;
-  if (!Number.isInteger(itemNumber) || itemNumber < 1) {
+  if (itemNumber === undefined || !Number.isInteger(itemNumber) || itemNumber < 1) {
     throw Object.assign(new Error("--item is required and must be a positive integer"), { code: "INVALID_ITEM" });
   }
   if (args.column != null && args.status != null && args.column.trim() !== args.status.trim()) {
@@ -187,11 +187,12 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd(), si
       itemRef: { kind: "number", value: itemNumber },
       client,
     });
-  } catch (err) {
+  } catch (caught) {
+    const err = caught as { code?: string; errors?: { type?: string }[] } | undefined;
     // ITEM_NOT_FOUND, or a GRAPHQL_ERROR made only of FORBIDDEN errors (other
     // boards the token cannot read), means "not present". Any other GraphQL error
     // is unverified: rethrow, since the add below would move a present item.
-    const onlyForbidden = err?.code === "GRAPHQL_ERROR" && err.errors?.length > 0 && err.errors.every((e) => e?.type === "FORBIDDEN");
+    const onlyForbidden = err?.code === "GRAPHQL_ERROR" && (err.errors?.length ?? 0) > 0 && err.errors!.every((e) => e?.type === "FORBIDDEN");
     if (err?.code !== "ITEM_NOT_FOUND" && !onlyForbidden) throw err;
   }
 
@@ -253,7 +254,9 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd(), si
     const decision = await admitToNextUp({ issueNumber, repo, env, runChild: child, repoRoot: cwd, auto: !!args.auto });
     if (decision.action === "divert") {
       const parkedColumn = nonSuccessBoardColumn(cwd);
-      const parkedRef = resolveColumnRef(parkedColumn, statusField.options.map((o) => o.name), columnNames);
+      // `!`: `resolveStatusColumn` answers only a field with options.
+      const options: { id: string; name: string }[] = statusField.options!;
+      const parkedRef = resolveColumnRef(parkedColumn, options.map((o) => o.name), columnNames);
       if (parkedRef.logical === "next_up") {
         // A non-success park column equal to the pickup column would divert the
         // un-refined item straight back into Next Up, defeating the gate. Fail
@@ -263,9 +266,9 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd(), si
           { code: "INVALID_STATUS" },
         );
       }
-      const parkedOption = statusField.options.find((o) => o.name === parkedRef.name);
+      const parkedOption = options.find((o) => o.name === parkedRef.name);
       if (!parkedOption) {
-        const available = statusField.options.map((o) => o.name).join(", ");
+        const available = options.map((o) => o.name).join(", ");
         throw Object.assign(
           new Error(`Park column "${parkedColumn}" (queue.nonSuccessStatus) not found in Status field. Available: ${available}`),
           { code: "COLUMN_NOT_FOUND" },
