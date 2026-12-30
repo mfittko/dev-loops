@@ -6,6 +6,7 @@ import path from "node:path";
 import { afterEach, test } from "bun:test";
 import { startController } from "../../scripts/controller/store.mts";
 import { startCoordinatorRun } from "../../scripts/controller/coordinator-run.mts";
+import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mts";
 import { runCli as emitWorkOrder } from "../../scripts/loop/emit-coordinator-work-order.mts";
 import { runCli as checkHandback } from "../../scripts/loop/validate-coordinator-handback.mts";
 
@@ -42,7 +43,7 @@ afterEach(async () => {
 function checkout() {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), "coordinator-run-")));
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
-  const git = (...args) => execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { encoding: "utf8" }).trim();
+  const git = (...args) => execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { encoding: "utf8", env: gitEnvNoDirOverrides() }).trim();
   git("init", "-q");
   mkdirSync(path.join(root, "bin"));
   writeFileSync(path.join(root, "bin/harness.cjs"), HARNESS, { mode: 0o755 });
@@ -160,6 +161,17 @@ test("a run that waits also blocks its pull request after a drop of the claim", 
   store.endRun("i", "crashed");
   assert.equal(begin(PR11, "c", second, 9).error, "unconfirmed_run");
   assert.equal(begin(PR11, "c", second).ok, true);
+
+  // The other direction: the run of a pull request blocks its linked issue, but no second pull request of that issue.
+  const [third, fourth] = ["third", "fourth"].map((name) => path.join(root, name));
+  mkdirSync(third);
+  mkdirSync(fourth);
+  const ISSUE20 = { repo: "o/r", issue: 20 };
+  assert.equal(begin({ repo: "o/r", pr: 21 }, "d", third, 20).ok, true);
+  assert.equal(begin(ISSUE20, "e", fourth).error, "run_active");
+  store.endRun("d", "crashed");
+  assert.equal(begin(ISSUE20, "e", fourth).error, "unconfirmed_run");
+  assert.equal(begin({ repo: "o/r", pr: 22 }, "f", fourth, 20).ok, true);
 });
 
 test("a crashed issue run blocks a pull request in its worktree, and only the issue target resumes it", async () => {

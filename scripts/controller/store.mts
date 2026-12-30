@@ -19,7 +19,7 @@ const SCHEMA = `
     kind TEXT NOT NULL, active_run TEXT, previous_run TEXT, UNIQUE (repo, issue), UNIQUE (repo, pr));
   CREATE TABLE runs (run_id TEXT PRIMARY KEY, repo TEXT NOT NULL, issue INTEGER, pr INTEGER,
     worktree TEXT NOT NULL, start_commit TEXT NOT NULL, clean INTEGER NOT NULL, pgid INTEGER,
-    started_at TEXT NOT NULL, ended_at TEXT,
+    started_at TEXT NOT NULL, ended_at TEXT, linked_issue INTEGER,
     result TEXT CHECK (result IN ('handback', 'crashed', 'stopped', 'interrupted', 'unstarted')), confirmed_at TEXT);
   CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   INSERT INTO meta VALUES ('runs_confirmed', '0');
@@ -34,7 +34,7 @@ type Row = { id: number; issue: number | null; pr: number | null; claim: Claim }
 type Lock = "IMMEDIATE" | "DEFERRED";
 
 export type RunResult = "handback" | "crashed" | "stopped" | "interrupted" | "unstarted";
-/** `linkedIssue` is the issue that a pull request target belongs to, or null. */
+/** `linkedIssue` is the issue that a pull request target belongs to, or null. The run keeps it. */
 export type RunStart = { runId: string; worktree: string; linkedIssue: number | null; startCommit: string; clean: boolean; resumes?: string };
 type RunRow = { run_id: string; repo: string; issue: number | null; pr: number | null; worktree: string; start_commit: string; clean: number; ended_at: string | null; result: RunResult | null };
 /** A run that waits for the confirmation of the operator. */
@@ -201,8 +201,8 @@ export function openClaimStore(cwd: string = process.cwd()) {
     /**
      * The controller claims the target and records a new run, or refuses while an earlier run of the target or of the
      * worktree has no end or waits for its confirmation. The worktree counts because an issue run has no pull request
-     * before its hand-back; `linkedIssue` covers its run in another worktree. `resumes` names the run of this target
-     * that the operator confirms. Only a start that records the new run confirms it, in one transaction, so one
+     * before its hand-back; `linkedIssue` covers its run in another worktree, and the stored `linked_issue` covers the
+     * reverse for a target with no known pull request. `resumes` names the run of this target that the operator confirms. Only a start that records the new run confirms it, in one transaction, so one
      * confirmation starts at most one run.
      */
     beginRun: (target: Target, { runId, worktree, linkedIssue, startCommit, clean, resumes }: RunStart): Result & { resumed?: PendingRun } => {
@@ -217,16 +217,17 @@ export function openClaimStore(cwd: string = process.cwd()) {
           if (!run) return refusedRun("nothing_to_confirm", `Run ${resumes} of this target does not wait for a confirmation.`, "operator: run `status` to see the run that waits.");
           resumed = pending(run);
         }
-        const blocker = db.prepare(`SELECT ${RUN_COLUMNS} FROM runs WHERE ((repo = ? AND (issue IN (?, ?) OR pr = ?)) OR worktree = ?) AND (ended_at IS NULL OR ${UNCONFIRMED}) AND run_id IS NOT ? ORDER BY started_at, run_id LIMIT 1`)
-          .get(request.target.repo, issue, linkedIssue, pr, dir, resumes ?? null) as RunRow | undefined;
+        const blocker = db.prepare(`SELECT ${RUN_COLUMNS} FROM runs WHERE ((repo = ? AND (issue IN (?, ?) OR pr = ? OR linked_issue = ?)) OR worktree = ?) AND (ended_at IS NULL OR ${UNCONFIRMED}) AND run_id IS NOT ? ORDER BY started_at, run_id LIMIT 1`)
+          // NULL matches no `linked_issue`, so two pull requests of one issue still run at the same time.
+          .get(request.target.repo, issue, linkedIssue, pr, pr === null ? issue : null, dir, resumes ?? null) as RunRow | undefined;
         if (blocker?.ended_at === null) return refusedRun("run_active", `Run ${blocker.run_id} of ${targetLabel(blocker)} still runs in worktree ${blocker.worktree}.`, `operator: wait for run ${blocker.run_id} or stop it.`);
         if (blocker) return refusedRun("unconfirmed_run", pending(blocker).message, pending(blocker).recovery);
         const decision = controllerClaimRule(row?.claim ?? null, request);
         if (decision.next) {
           save(db, request.target, row, decision.next);
           if (resumes !== undefined) db.prepare("UPDATE runs SET confirmed_at = ? WHERE run_id = ?").run(request.now, resumes);
-          db.prepare("INSERT INTO runs (run_id, repo, issue, pr, worktree, start_commit, clean, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-            .run(request.runId, request.target.repo, issue, pr, dir, startCommit, clean ? 1 : 0, request.now);
+          db.prepare("INSERT INTO runs (run_id, repo, issue, pr, linked_issue, worktree, start_commit, clean, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+            .run(request.runId, request.target.repo, issue, pr, linkedIssue, dir, startCommit, clean ? 1 : 0, request.now);
         }
         return decision;
       });
