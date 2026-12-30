@@ -63,7 +63,7 @@ Optional:
 Output (stdout, JSON):
   { "ok": true, "acknowledgement": { ... }, "result": { ... }, "steeringState": { ... } }
 Error output (stderr, JSON):
-  { "ok": false, "error": "...", "usage": "..." }
+  { "ok": false, "error": "...", "hint": "..." }
 
 ${JQ_OUTPUT_USAGE}`.trim();
 const STATUS_USAGE = `Usage:
@@ -79,7 +79,7 @@ Optional:
 Output (stdout, JSON):
   { "ok": true, "status": { ... } }
 Error output (stderr, JSON):
-  { "ok": false, "error": "...", "usage": "..." }
+  { "ok": false, "error": "...", "hint": "..." }
 
 ${JQ_OUTPUT_USAGE}`.trim();
 const PROMOTE_USAGE = `Usage:
@@ -99,7 +99,7 @@ Optional:
 Output (stdout, JSON):
   { "ok": true, "promotedCount": <n>, "promoted": [ ... ], "steeringState": { ... } }
 Error output (stderr, JSON):
-  { "ok": false, "error": "...", "usage": "..." }
+  { "ok": false, "error": "...", "hint": "..." }
 
 ${JQ_OUTPUT_USAGE}`.trim();
 const TOP_USAGE = `Usage:
@@ -232,25 +232,23 @@ export function parseSubmitCliArgs(argv: string[]): SubmitArgs {
     options.loopStateExplicit = true;
   }
   if (raw.applyMode !== undefined) options.applyMode = readOneOf(raw.applyMode, VALID_APPLY_MODES, "--apply-mode", SUBMIT_USAGE);
-  if (!options.help) {
-    if ((options.repo === undefined) !== (options.pr === undefined)) {
-      throw usageError("--repo and --pr must be provided together", SUBMIT_USAGE);
-    }
-    if (!options.runId && options.repo === undefined) {
-      throw usageError("--run-id is required, or both --repo and --pr must be provided together", SUBMIT_USAGE);
-    }
-    if (options.repo !== undefined && options.loopStateExplicit) {
-      throw usageError("--loop-state is low-level/testing mode only; omit it when using --repo/--pr operator mode", SUBMIT_USAGE);
-    }
-    if (!options.kind) {
-      throw usageError("--kind is required", SUBMIT_USAGE);
-    }
-    if (!options.directive || options.directive.length === 0) {
-      throw usageError("--directive is required and must be non-empty", SUBMIT_USAGE);
-    }
-    if (options.seq === undefined) {
-      throw usageError("--seq is required", SUBMIT_USAGE);
-    }
+  if ((options.repo === undefined) !== (options.pr === undefined)) {
+    throw usageError("--repo and --pr must be provided together", SUBMIT_USAGE);
+  }
+  if (!options.runId && options.repo === undefined) {
+    throw usageError("--run-id is required, or both --repo and --pr must be provided together", SUBMIT_USAGE);
+  }
+  if (options.repo !== undefined && options.loopStateExplicit) {
+    throw usageError("--loop-state is low-level/testing mode only; omit it when using --repo/--pr operator mode", SUBMIT_USAGE);
+  }
+  if (!options.kind) {
+    throw usageError("--kind is required", SUBMIT_USAGE);
+  }
+  if (!options.directive || options.directive.length === 0) {
+    throw usageError("--directive is required and must be non-empty", SUBMIT_USAGE);
+  }
+  if (options.seq === undefined) {
+    throw usageError("--seq is required", SUBMIT_USAGE);
   }
   return options;
 }
@@ -258,16 +256,14 @@ export function parseStatusCliArgs(argv: string[]): TargetArgs {
   const raw = parseRawArgs(argv, TARGET_OPTIONS, STATUS_USAGE);
   if (raw.help) return { help: true };
   const options = readTarget(raw, STATUS_USAGE);
-  if (!options.help) {
-    if ((options.repo === undefined) !== (options.pr === undefined)) {
-      throw usageError("--repo and --pr must be provided together", STATUS_USAGE);
-    }
-    if (options.runId && options.repo !== undefined) {
-      throw usageError("Choose exactly one target mode: either --run-id or --repo/--pr", STATUS_USAGE);
-    }
-    if (!options.runId && options.repo === undefined) {
-      throw usageError("--run-id is required, or both --repo and --pr must be provided together", STATUS_USAGE);
-    }
+  if ((options.repo === undefined) !== (options.pr === undefined)) {
+    throw usageError("--repo and --pr must be provided together", STATUS_USAGE);
+  }
+  if (options.runId && options.repo !== undefined) {
+    throw usageError("Choose exactly one target mode: either --run-id or --repo/--pr", STATUS_USAGE);
+  }
+  if (!options.runId && options.repo === undefined) {
+    throw usageError("--run-id is required, or both --repo and --pr must be provided together", STATUS_USAGE);
   }
   return options;
 }
@@ -276,19 +272,17 @@ export function parsePromoteCliArgs(argv: string[]): PromoteArgs {
   if (raw.help) return { help: true };
   const options: PromoteArgs = readTarget(raw, PROMOTE_USAGE);
   if (raw.loopState !== undefined) options.loopState = readOneOf(raw.loopState, VALID_LOOP_STATES, "--loop-state", PROMOTE_USAGE);
-  if (!options.help) {
-    if ((options.repo === undefined) !== (options.pr === undefined)) {
-      throw usageError("--repo and --pr must be provided together", PROMOTE_USAGE);
-    }
-    if (options.runId && options.repo !== undefined) {
-      throw usageError("Choose exactly one target mode: either --run-id or --repo/--pr", PROMOTE_USAGE);
-    }
-    if (!options.runId && options.repo === undefined) {
-      throw usageError("--run-id is required, or both --repo and --pr must be provided together", PROMOTE_USAGE);
-    }
-    if (options.loopState === undefined) {
-      throw usageError("--loop-state is required", PROMOTE_USAGE);
-    }
+  if ((options.repo === undefined) !== (options.pr === undefined)) {
+    throw usageError("--repo and --pr must be provided together", PROMOTE_USAGE);
+  }
+  if (options.runId && options.repo !== undefined) {
+    throw usageError("Choose exactly one target mode: either --run-id or --repo/--pr", PROMOTE_USAGE);
+  }
+  if (!options.runId && options.repo === undefined) {
+    throw usageError("--run-id is required, or both --repo and --pr must be provided together", PROMOTE_USAGE);
+  }
+  if (options.loopState === undefined) {
+    throw usageError("--loop-state is required", PROMOTE_USAGE);
   }
   return options;
 }

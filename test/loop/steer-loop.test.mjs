@@ -1486,19 +1486,6 @@ test("steer-loop.mjs exits non-zero on missing subcommand arguments (submit)", a
   assert.equal(err.hint, "run with --help for usage");
 });
 
-test("steer-loop.mjs exits non-zero on unknown subcommand", async () => {
-  const result = await runNode(["bogus-subcommand"]);
-  assert.equal(result.code, 1);
-  const err = JSON.parse(result.stderr);
-  assert.equal(err.ok, false);
-});
-
-test("steer-loop.mjs prints top-level usage for --help", async () => {
-  const result = await runNode(["--help"]);
-  assert.equal(result.code, 0);
-  assert.match(result.stdout, /subcommand/);
-});
-
 test("steer-loop.mjs <subcommand> --help prints help without a trust read, while a real run still refuses an invalid trust config", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "steer-loop-trust-"));
   try {

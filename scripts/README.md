@@ -884,7 +884,7 @@ Local WebKit/Playwright smoke path:
 
 Mid-flight operator steering CLI for active dev loops.
 
-Run `steer-loop.mjs <subcommand> --help` for the subcommands, options and output shapes.
+Run `steer-loop.mjs --help` for the subcommands and `steer-loop.mjs <subcommand> --help` for the options and output shapes.
 
 Contract:
 - persists steering state to a JSON file (default: `.pi/steering/<owner>/<repo>/pr-<n>.json` for operator-facing `--repo/--pr` mode; `.pi/steering/<run-id>.json` for low-level `--run-id` mode)

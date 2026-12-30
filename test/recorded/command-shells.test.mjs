@@ -135,6 +135,10 @@ const DIFFERENCES = {
       "the file list of the PR. Absent scoping bypasses\n                     onlyIfChanged actions (they run unscoped) with a warning.\n                     The repository is GH_REPO, else the origin remote. In a\n                     fork checkout, set GH_REPO to the base repository.\n",
     ),
   },
+  // The record holds a `usage` field of the error line that the command does not print.
+  ...Object.fromEntries(["submit", "status", "promote"].map((sub) => [`scripts/loop/steer-loop.mjs ${sub} --help`, {
+    stdout: JSON.parse(text).commands["scripts/loop/steer-loop.mjs"][`${sub} --help`].stdout.replace('"error": "...", "usage": "..."', '"error": "...", "hint": "..."'),
+  }])),
 };
 
 // The help texts that differ from the record. The probe refuses a wrong output filter before it polls, so it lists exit 2.
