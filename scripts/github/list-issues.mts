@@ -4,9 +4,9 @@ import "../_cli-primitives.mts"; // loads config/gh-settings for the gh throttle
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { parseCommandArgs } from "@dev-loops/core/cli/primitives";
 import { listIssues as coreListIssues } from "@dev-loops/core/github/issue-ops";
-import { COMMAND_OPTIONS, JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 
-const STATES = new Set(["open", "closed", "all"]);
+const STATES = ["open", "closed", "all"] as const;
 
 const USAGE = `Usage: list-issues.mjs --repo <owner/name> [--state <open|closed|all>] [--label <l>] [--limit <n>]
 List/filter repository issues, as \`gh issue list\` does — use this instead
@@ -30,19 +30,23 @@ Exit codes:
   0  Success
   1  Argument error or GitHub failure
   2  Invalid --jq filter, or a --jq path that matches no field`.trim();
-const parseError = (message) => buildParseError(USAGE)(message);
+const parseError = (message: string) => buildParseError(USAGE)(message);
 
-export function parseListIssuesCliArgs(argv) {
-  const args = parseCommandArgs(argv, {
+type ListOptions = OutputOptions & Parameters<typeof coreListIssues>[0] & { labels: string[] };
+
+type ListArgs = OutputOptions & { repo?: string; state?: string; label?: string[]; limit?: string };
+
+export function parseListIssuesCliArgs(argv: string[]): ListOptions {
+  const args = parseCommandArgs<ListArgs>(argv, {
     ...COMMAND_OPTIONS,
     repo: { type: "string" },
     state: { type: "string" },
     label: { type: "string", multiple: true },
     limit: { type: "string" },
   }, parseError, { flagPattern: /^--/u, positionalLabel: null });
-  const options = {
+  const options: ListOptions = {
     help: args.help === true,
-    repo: args.repo?.trim(),
+    repo: "",
     state: "open",
     labels: [],
     limit: 30,
@@ -51,11 +55,14 @@ export function parseListIssuesCliArgs(argv) {
     fields: args.fields,
   };
   if (options.help) return options;
+  const repo = args.repo?.trim();
   if (args.state !== undefined) {
-    options.state = args.state.trim().toLowerCase();
-    if (!STATES.has(options.state)) {
+    const raw = args.state.trim().toLowerCase();
+    const state = STATES.find((known) => known === raw);
+    if (state === undefined) {
       throw parseError("--state must be one of: open, closed, all");
     }
+    options.state = state;
   }
   for (const value of args.label ?? []) {
     // `gh issue list --label` takes a comma-separated list.
@@ -71,24 +78,24 @@ export function parseListIssuesCliArgs(argv) {
       throw parseError(`--limit must be a positive integer, got "${args.limit}"`);
     }
   }
-  if (options.repo === undefined) {
+  if (repo === undefined) {
     throw parseError("Listing issues requires --repo <owner/name>");
   }
   try {
-    parseRepoSlug(options.repo);
+    parseRepoSlug(repo);
   } catch (error) {
     throw parseError(error instanceof Error ? error.message : String(error));
   }
-  return options;
+  return { ...options, repo };
 }
 
-export async function listIssues(options, runtime = {}) {
+export async function listIssues(options: Parameters<typeof coreListIssues>[0], runtime: Parameters<typeof coreListIssues>[1] = {}) {
   return coreListIssues(options, runtime);
 }
 
-const SHELL = { parse: parseListIssuesCliArgs, operate: listIssues, usage: `${USAGE}\n` };
+const SHELL: CommandShell<ListOptions, Awaited<ReturnType<typeof listIssues>>> = { parse: parseListIssuesCliArgs, operate: listIssues, usage: `${USAGE}\n` };
 
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

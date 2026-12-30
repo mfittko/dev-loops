@@ -6,7 +6,7 @@ import { parsePositiveInteger, parseAllowedRefsCsv, resolveBodyOrFile, runChild 
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { parseCommandArgs } from "@dev-loops/core/cli/primitives";
 import { LOOP_COMMENT_MARKER, firstLine, isAlreadyMarked } from "./comment-issue.mts";
-import { COMMAND_OPTIONS, JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 
 const USAGE = `Usage: edit-comment.mjs --repo <owner/name> --comment-id <number> (--body <text> | --body-file <path>)
 Update an existing issue or PR comment's body by comment id. Thin wrapper over
@@ -44,13 +44,27 @@ Exit codes:
   0  Success
   1  Argument error or gh failure
   2  Invalid --jq filter`.trim();
-const parseError = (message) => buildParseError(USAGE)(message);
+const parseError = (message: string) => buildParseError(USAGE)(message);
 
 // The accepted forms of a set flag: bare, `true` and `1`.
-const isTrue = (value) => /^(?:true|1)$/iu.test(value.trim());
+const isTrue = (value: string) => /^(?:true|1)$/iu.test(value.trim());
 
-export function parseEditCommentCliArgs(argv) {
-  const args = parseCommandArgs(argv, {
+interface EditTarget {
+  repo: string;
+  commentId: number;
+  body?: string;
+  bodyFile?: string;
+  allowedRefs?: string[];
+  standingAuthorization?: boolean;
+  allowEmptyBody?: boolean;
+}
+
+type EditOptions = OutputOptions & EditTarget & { allowedRefs: string[]; standingAuthorization: boolean; allowEmptyBody: boolean };
+
+type EditArgs = OutputOptions & { repo?: string; commentId?: string; body?: string; bodyFile?: string; allowedRefs?: string; standingAuthorization?: boolean; allowEmptyBody?: boolean };
+
+export function parseEditCommentCliArgs(argv: string[]): EditOptions {
+  const args = parseCommandArgs<EditArgs>(argv, {
     ...COMMAND_OPTIONS,
     repo: { type: "string" },
     "comment-id": { type: "string" },
@@ -60,10 +74,10 @@ export function parseEditCommentCliArgs(argv) {
     "standing-authorization": { type: "boolean", read: isTrue },
     "allow-empty-body": { type: "boolean", read: isTrue },
   }, parseError, { flagPattern: /^--/u, positionalLabel: null });
-  const options = {
+  const options: EditOptions = {
     help: args.help === true,
-    repo: args.repo?.trim(),
-    commentId: undefined,
+    repo: "",
+    commentId: 0,
     body: args.body,
     bodyFile: args.bodyFile?.trim(),
     allowedRefs: [],
@@ -74,12 +88,13 @@ export function parseEditCommentCliArgs(argv) {
     fields: args.fields,
   };
   if (options.help) return options;
-  if (args.commentId !== undefined) options.commentId = parsePositiveInteger(args.commentId, "--comment-id", parseError);
+  const repo = args.repo?.trim();
+  const commentId = args.commentId === undefined ? undefined : parsePositiveInteger(args.commentId, "--comment-id", parseError);
   if (options.bodyFile === "") {
     throw parseError("--body-file must be a non-empty path");
   }
   if (args.allowedRefs !== undefined) options.allowedRefs = parseAllowedRefsCsv(args.allowedRefs, "--allowed-refs", parseError);
-  if (options.repo === undefined || options.commentId === undefined) {
+  if (repo === undefined || commentId === undefined) {
     throw parseError("Editing a comment requires both --repo <owner/name> and --comment-id <number>");
   }
   if (options.body === undefined && options.bodyFile === undefined) {
@@ -89,25 +104,26 @@ export function parseEditCommentCliArgs(argv) {
     throw parseError("--body and --body-file are mutually exclusive; pass only one");
   }
   try {
-    parseRepoSlug(options.repo);
+    parseRepoSlug(repo);
   } catch (error) {
     throw parseError(error instanceof Error ? error.message : String(error));
   }
-  return options;
+  return { ...options, repo, commentId };
 }
 
-async function resolveBody(options) {
-  if (options.bodyFile === undefined && options.body.trim().length === 0) {
+async function resolveBody(options: EditTarget) {
+  if (options.bodyFile === undefined && options.body?.trim().length === 0) {
     throw new Error("--body must not be empty");
   }
   // allowStdin: `--body-file -` reads stdin (fd 0), mirroring edit-issue.mjs.
-  return resolveBodyOrFile({ body: options.body, bodyFile: options.bodyFile, allowStdin: true, allowEmptyBody: options.allowEmptyBody });
+  // `!`: the parser requires --body or --body-file, so the body is a string.
+  return (await resolveBodyOrFile({ body: options.body, bodyFile: options.bodyFile, allowStdin: true, allowEmptyBody: options.allowEmptyBody }))!;
 }
 
 // Update the comment via `gh api -X PATCH .../issues/comments/{id}`. Issue
 // comments and PR issue-comments both live under /issues/comments/{id}, so this
 // single call covers editing either kind without needing to know which one it is.
-export async function editComment(options, { env = process.env, ghCommand = "gh", run = runChild } = {}) {
+export async function editComment(options: EditTarget, { env = process.env, ghCommand = "gh", run = runChild }: Seams & { env?: NodeJS.ProcessEnv; ghCommand?: string } = {}) {
   const body = await resolveBody(options);
   // ISSUE/PR-ID GUARD (#1731): a modified comment body must never carry a raw
   // issue/PR id (fail-closed unless explicitly allowlisted), mirroring
@@ -125,23 +141,25 @@ export async function editComment(options, { env = process.env, ghCommand = "gh"
   if (typeof currentBody !== "string") {
     throw new Error(`gh api GET issues/comments did not return a comment body (got: ${current.stdout.trim() || "<empty>"})`);
   }
-  const keepMarker = firstLine(currentBody) === LOOP_COMMENT_MARKER
-    // `!`: the parser requires --body or --body-file.
-    && !isAlreadyMarked(body!);
+  const keepMarker = firstLine(currentBody) === LOOP_COMMENT_MARKER && !isAlreadyMarked(body);
   return updateIssueComment(
     { repo: options.repo, commentId: options.commentId, body: keepMarker ? `${LOOP_COMMENT_MARKER}\n${body}` : body },
     { env, ghCommand, run },
   );
 }
 
-const SHELL = {
+interface Seams {
+  run?: typeof runChild;
+}
+
+const SHELL: CommandShell<EditOptions, Awaited<ReturnType<typeof editComment>>, Seams> = {
   usage: `${USAGE}\n`,
   parse: parseEditCommentCliArgs,
   operate: (options, { env, ghCommand, run }) => editComment(options, { env, ghCommand, run }),
   strictPaths: false,
 };
 
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
