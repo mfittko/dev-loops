@@ -5,7 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, test } from "bun:test";
 
-import { collectCopilotClasses, collectFindingClasses, main } from "../../scripts/loop/gate-finding-classes.mts";
+import { collectCopilotClasses, collectFindingClasses, runCli } from "../../scripts/loop/gate-finding-classes.mts";
+import { runForCode } from "../_helpers.mjs";
+
+const main = (argv, io) => runForCode(runCli, argv, io);
 
 const dirs = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });

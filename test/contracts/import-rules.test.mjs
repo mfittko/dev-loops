@@ -379,7 +379,6 @@ const LISTED = {
   "library-command": {
     "ctx-angles": ["scripts/loop/_self-check-items.mts -> scripts/github/write-gate-context.mts"],
     "detector-split": ["scripts/github/_draft-transition.mts -> scripts/loop/detect-pr-gate-coordination-state.mts"],
-    "types-dispatch": ["scripts/github/_stale-round-retirement.mts -> scripts/github/verify-fresh-review-context.mts"],
   },
   "context-writer": {
     "ctx-angles": [

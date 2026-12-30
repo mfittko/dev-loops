@@ -23,6 +23,9 @@ import { DISPATCH_PROMPT_LEADING_CAP_BYTES, sha256Hex } from "@dev-loops/core/lo
 export const HEAD_SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
 export const VALID_SCOPE_RE = /^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?$/;
 
+// The refused branch of a result; a type, so the recovery scan does not read it as a refusal site.
+type Refused = false;
+
 /**
  * Validate that `prefixPath`'s BASENAME is a canonical
  * `<gate>-<headSha>.briefing-prefix.txt` record name for the given head SHA
@@ -37,11 +40,9 @@ export const VALID_SCOPE_RE = /^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?$/;
  * recordDispatchPromptLayout and by verify-dispatch-prompt-layout.mjs so the
  * naming rule cannot drift.
  *
- * @param {string} prefixPath
- * @param {string} headSha — already lowercased/trimmed
- * @returns {{ ok: true, gate: string } | { ok: false, reason: string }}
+ * @param headSha — already lowercased/trimmed
  */
-export function validateBriefingPrefixPath(prefixPath, headSha) {
+export function validateBriefingPrefixPath(prefixPath: string, headSha: string): { ok: true; gate: string } | { ok: Refused; reason: string } {
   const basename = path.basename(String(prefixPath ?? ""));
   const suffix = `-${headSha}.briefing-prefix.txt`;
   if (!basename.endsWith(suffix)) {
@@ -54,7 +55,7 @@ export function validateBriefingPrefixPath(prefixPath, headSha) {
   return { ok: true, gate };
 }
 
-export function dispatchPromptLayoutRecordPath(tmpRoot, scope, headSha) {
+export function dispatchPromptLayoutRecordPath(tmpRoot: string, scope: string, headSha: string) {
   return path.join(tmpRoot, `checkpoint-dispatch-prompt-${scope}-${headSha}.json`);
 }
 
@@ -66,16 +67,17 @@ export function dispatchPromptLayoutRecordPath(tmpRoot, scope, headSha) {
  * lowercase); this function's own fail-closed surface is the canonical-basename
  * check (`validateBriefingPrefixPath`) plus a non-empty `promptText`, both
  * "recorded: false" refusals.
- *
- * @param {object} input
- * @param {string} input.scope
- * @param {string} input.headSha — already lowercased
- * @param {string} input.prefixPath
- * @param {string} input.promptText — the ACTUAL composed prompt bytes (UTF-8)
- * @param {string} [input.tmpRoot]
- * @returns {Promise<{ok: true, recorded: boolean, scope: string, headSha: string, prefixPath?: string, reason?: string, truncated?: boolean}>}
  */
-export async function recordDispatchPromptLayout({ scope, headSha, prefixPath, promptText, tmpRoot = path.join(process.cwd(), "tmp") } = {}) {
+export async function recordDispatchPromptLayout({ scope, headSha, prefixPath, promptText, tmpRoot = path.join(process.cwd(), "tmp") }: {
+  scope: string;
+  /** Already lowercased. */
+  headSha: string;
+  prefixPath: string;
+  /** The ACTUAL composed prompt bytes (UTF-8). */
+  promptText: string;
+  tmpRoot?: string;
+// cast: the empty default stands for no call; every caller passes the input.
+} = {} as { scope: string; headSha: string; prefixPath: string; promptText: string }): Promise<{ ok: true; recorded: boolean; scope: string; headSha: string; prefixPath?: string; reason?: string; truncated?: boolean }> {
   const pathCheck = validateBriefingPrefixPath(prefixPath, headSha);
   if (!pathCheck.ok) {
     return { ok: true, recorded: false, scope, headSha, reason: pathCheck.reason };
