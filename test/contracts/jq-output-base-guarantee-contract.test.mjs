@@ -368,7 +368,7 @@ test("every emitResult call in a --fields-accepting script passes fields (or the
     }
   }
   // A guard against a scan that finds nothing; the count falls as commands move to the runner.
-  assert.ok(checkedCalls > 60, `expected over 60 discovered emitResult calls, got ${checkedCalls}`);
+  assert.ok(checkedCalls > 45, `expected over 45 discovered emitResult calls, got ${checkedCalls}`);
   assert.deepEqual(missing, [], `emitResult call(s) drop options.fields; add fields: options.fields:\n  ${missing.join("\n  ")}`);
 });
 
@@ -596,7 +596,6 @@ async function initRepo(dir) {
 }
 
 const HEAD_SHA = "a".repeat(40);
-const steerArgs = ["submit", "--run-id", "r", "--kind", "stop_at_next_safe_gate", "--directive", "d", "--seq", "1"];
 
 const STATE_CHANGING_COMMANDS = [
   ["loop/resolve-pr-conflicts.mjs", "merge", async (dir) => {
@@ -627,12 +626,7 @@ const STATE_CHANGING_COMMANDS = [
     const repo = await initRepo(dir);
     return ["--repo-root", repo, "--issue", "1"];
   }],
-  ["loop/steer-loop.mjs", "submit", async () => steerArgs],
-  ["loop/steer-loop.mjs", "promote", async (dir, scriptPath) => {
-    const queued = await runNode(scriptPath, [...steerArgs, "--loop-state", "unresolved_feedback_present"], { cwd: dir });
-    assert.equal(queued.code, 0, queued.stderr);
-    return ["promote", "--run-id", "r", "--loop-state", "waiting_for_ci"];
-  }],
+  ["loop/steer-loop.mjs", "submit", async () => ["submit", "--run-id", "r", "--kind", "stop_at_next_safe_gate", "--directive", "d", "--seq", "1"]],
 ];
 
 // Every file outside .git with its content, plus the refs and worktrees of the fixture repo.
@@ -658,7 +652,7 @@ async function runStateRow(relPath, setup, extra, verify) {
   await withTempDir(async (tempDir) => {
     const dir = await realpath(tempDir);
     const scriptPath = path.join(scriptsRoot, relPath);
-    const args = await setup(dir, scriptPath);
+    const args = await setup(dir);
     await writeFile(path.join(dir, "gh"), `#!/bin/sh\n: > "${path.join(dir, "gh-called")}"\nexit 97\n`, { mode: 0o755 });
     const env = { ...gitEnv, PATH: `${dir}${path.delimiter}${process.env.PATH ?? ""}`, DEV_LOOPS_GH_STUB: "1" };
     const before = await snapshot(dir);

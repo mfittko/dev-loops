@@ -125,6 +125,9 @@ const DIFFERENCES = {
   "scripts/loop/rendered-artifact-ci-changes.mjs --no-such-option": unknown("--no-such-option", HELP, { hint: USAGE_HINT }),
   "scripts/loop/rendered-artifact-ci-changes.mjs --jq": hinted("Missing value for --jq"),
   "scripts/loop/rendered-artifact-ci-changes.mjs --fields": hinted("Missing value for --fields"),
+  // The two model commands took the unknown-option text of the parser of Node; they now name the shared one.
+  "scripts/loop/ask-second-refiner.mjs --no-such-option": unknown("--no-such-option"),
+  "scripts/loop/run-second-model-review.mjs --no-such-option": unknown("--no-such-option"),
   "scripts/loop/pi-intercom-listener.mjs --no-such-option": { stdout: unknown("--no-such-option") },
   // These two keep the strict parser and its texts; only the unknown option has the shared text.
   "scripts/loop/spec-lint.mjs --no-such-option": unknown("--no-such-option", HELP, { hint: USAGE_HINT }),
@@ -144,6 +147,10 @@ const DIFFERENCES = {
       "the file list of the PR. Absent scoping bypasses\n                     onlyIfChanged actions (they run unscoped) with a warning.\n                     The repository is GH_REPO, else the origin remote. In a\n                     fork checkout, set GH_REPO to the base repository.\n",
     ),
   },
+  // The record holds a `usage` field of the error line that the command does not print.
+  ...Object.fromEntries(["submit", "status", "promote"].map((sub) => [`scripts/loop/steer-loop.mjs ${sub} --help`, {
+    stdout: JSON.parse(text).commands["scripts/loop/steer-loop.mjs"][`${sub} --help`].stdout.replace('"error": "...", "usage": "..."', '"error": "...", "recovery"?: "...", "hint"?: "..."'),
+  }])),
   // These help texts named a `usage` key that an argument error does not print.
   // manage-sub-issues also names the `recovery` key of a failed write.
   ...Object.fromEntries([
