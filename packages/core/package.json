@@ -33,6 +33,7 @@
     "./github/gh-call-log": "./src/github/gh-call-log.mts",
     "./github/gh-throttle": "./src/github/gh-throttle.mts",
     "./github/issue-ops": "./src/github/issue-ops.mts",
+    "./github/issue-reads": "./src/github/issue-reads.mts",
     "./github/ownership-helpers": "./src/github/ownership-helpers.mts",
     "./github/pr-reads": "./src/github/pr-reads.mts",
     "./github/pr-writes": "./src/github/pr-writes.mts",

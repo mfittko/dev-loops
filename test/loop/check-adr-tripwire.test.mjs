@@ -12,10 +12,9 @@ import {
   computeAdrTripwire,
   extractRuleModalities,
   evaluateAdrTripwire,
-  runCli,
-  parseCheckAdrTripwireCliArgs,
   parseNameStatus,
-} from "../../scripts/loop/check-adr-tripwire.mts";
+} from "../../scripts/loop/_adr-tripwire.mts";
+import { runCli, parseCheckAdrTripwireCliArgs } from "../../scripts/loop/check-adr-tripwire.mts";
 import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mts";
 
 // Fixture git ignores ambient repo-redirecting variables (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE).

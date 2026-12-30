@@ -1,6 +1,7 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
-import { mergePr } from "../../scripts/github/merge-pr.mjs";
+import { mergePr } from "../../scripts/github/merge-pr.mts";
+import { useMergeFake } from "../_helpers.mjs";
 import { buildPreMergeGateCheck } from "../../scripts/github/detect-checkpoint-evidence.mts";
 
 // Merge refuses a current-head pre_approval_gate ledger whose judge act list
@@ -35,18 +36,19 @@ function makeRuntime(detectEvidence) {
     baseRefName: "main",
     url: "https://github.com/mfittko/dev-loops/pull/5",
     statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }],
+    headRefName: "", baseRefOid: HEAD, isDraft: false, state: "OPEN", body: "", closingIssuesReferences: [],
   };
-  return {
+  const built = {
     calls,
     runtime: {
-      env: { GH_TOKEN: "t" },
+      env: { GH_TOKEN: "t", DEV_LOOPS_GH_STUB: "1" },
       ghJson: async (args) => {
         if (args[0] === "run" && args[1] === "list") return [];
         if (args.join(" ").includes("/pulls/") || args.join(" ").includes("/issues/")) return [];
         if (args.includes("mergeCommit,state")) return { mergeCommit: { oid: MERGE_COMMIT }, state: "MERGED" };
         return view;
       },
-      runChild: async (cmd, args, env) => { calls.runChild.push({ cmd, args, env }); return { stdout: "", stderr: "", code: 0 }; },
+      runChild: async (cmd, args, env) => { calls.runChild.push({ cmd, args, env }); return { stdout: args[1] === "merge" ? JSON.stringify({ sha: MERGE_COMMIT }) : "", stderr: "", code: 0 }; },
       detectEvidence,
       fetchHeadDeclaredKeys: async () => [],
       // Copilot gate disabled (maxCopilotRounds 0): a head without a current-head
@@ -64,6 +66,8 @@ function makeRuntime(detectEvidence) {
       postMergeSteps: { fastForward: async () => null, worktreeCleanup: async () => null, actions: async () => null },
     },
   };
+  useMergeFake(built.runtime);
+  return built;
 }
 
 const OPTIONS = { repo: "mfittko/dev-loops", pr: 5, humanApprovedBy: "mfittko", method: "squash", stableRelease: false, standingAuthorization: true };
@@ -85,5 +89,5 @@ test("merge passes gate_evidence once the act list is empty", async () => {
   assert.equal(result.ok, true);
   assert.equal(result.merged, true);
   assert.equal(result.copilotDisposition, "copilot_gate_disabled");
-  assert.deepEqual(calls.runChild.map((c) => c.args.slice(0, 2).join(" ")), ["pr merge", "pr comment"]);
+  assert.deepEqual(calls.runChild.map((c) => c.args.slice(0, 2).join(" ")), ["pr merge", "issue comment"]);
 });

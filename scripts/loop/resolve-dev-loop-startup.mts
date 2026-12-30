@@ -5,8 +5,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveAuthoritativeStartupResumeBundle } from "@dev-loops/core/loop/public-dev-loop-routing";
 import { GH_CALL_TIMEOUT_MS, ghJson, inspectNewerMergeSinceCheckpoint, resolvePendingRetrospectives } from "./_retrospective-checkpoint.mts";
-// merge-pr and the tests read these two from here until the merge command imports the library.
-export { inspectNewerMergeSinceCheckpoint, resolvePendingRetrospectives } from "./_retrospective-checkpoint.mts";
 import { WORKTREE_LIST_FAILED, WORKTREE_REFUSALS } from "./_worktree-refusals.mts";
 import { ensureLaneRunContext, refreshRunContextHeartbeat, resolveNativeCodexContext, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { resolveWorktreePath } from "@dev-loops/core/loop/handoff-envelope";

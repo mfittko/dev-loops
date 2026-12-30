@@ -42,8 +42,8 @@ import {
   deriveEvidenceState,
   coerceUnresolvedThreadCount,
   EVIDENCE_STATE,
-  readHeadDevloopsSource,
 } from "../../scripts/github/detect-checkpoint-evidence.mts";
+import { readHeadDevloopsSource } from "../../scripts/github/_devloops-source.mts";
 import { isSizeOutcomeT1Clean } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { evaluatePrGateCoordination } from "@dev-loops/core/loop/pr-gate-coordination";
 import { STATE, DISPOSITION } from "@dev-loops/core/loop/copilot-loop-state";

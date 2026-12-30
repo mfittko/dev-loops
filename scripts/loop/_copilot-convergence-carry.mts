@@ -53,14 +53,20 @@ export interface CarryRuntime {
   repoRoot?: string;
 }
 
-// The compare read that merge-pr replays through its `runChild`, so it keeps the `gh` call. It serves
-// fetchDeltaChangedFiles and the significant change. A failed call, a non-zero exit and output that is
-// no JSON give `payload: null`; a thrown call is also returned in `thrown`.
+// The compare read of the significant change. Without a caller runner it is the typed read. A failed call,
+// a non-zero exit and output that is no JSON give `payload: null`; a thrown call is also returned in `thrown`.
 export async function readCompare(
   { repo, base, head }: DeltaTarget,
-  { env = process.env, ghCommand = "gh", runChild = defaultRunChild }: CarryRuntime = {},
+  { env = process.env, ghCommand = "gh", runChild }: CarryRuntime = {},
 ): Promise<{ path: string; payload: ComparePayload | null; thrown?: unknown }> {
   const path = `repos/${repo}/compare/${base}...${head}`;
+  if (!runChild) {
+    try {
+      return { path, payload: await compareCommits({ repo, base, head }, { env, signal: AbortSignal.timeout(60_000) }) };
+    } catch (thrown) {
+      return { path, payload: null, thrown };
+    }
+  }
   let result;
   try {
     result = await runChild(ghCommand, ["api", path], env, undefined, { timeoutMs: 60_000 });
@@ -114,11 +120,6 @@ export async function readDeltaChangedFiles({ repo, base, head }: DeltaTarget, {
   } catch {
     return null;
   }
-}
-
-// The same rules over the answer of readCompare. merge-pr replays a captured answer through it.
-export async function fetchDeltaChangedFiles(target: DeltaTarget, runtime: CarryRuntime = {}) {
-  return decideDeltaFiles((await readCompare(target, runtime)).payload);
 }
 
 // The PR's base branch name, for the base-relative convergence reduction.
@@ -221,7 +222,7 @@ export function hasCurrentHeadCopilotReview(prData: any, currentHeadSha: string)
 // PR reviews, as every checkpoint consumer does). An unreadable comment stream
 // or PR-review stream returns null (fail closed; finishCarry refuses with
 // copilot_reviews_unreadable).
-async function isCopilotGatePassed({ repo, pr }: PrTarget, { env = process.env, ghCommand = "gh", runChild = defaultRunChild }: CarryRuntime = {}) {
+async function isCopilotGatePassed({ repo, pr }: PrTarget, { env = process.env, ghCommand, runChild }: CarryRuntime = {}) {
   try {
     // With reportSurfaces, the read returns the surfaces it read next to the comments.
     const { comments, surfaces } = await fetchGateEvidenceComments({ repo, pr }, { env, ghCommand, runChild, reportSurfaces: true }) as { comments: any[]; surfaces: string[] };

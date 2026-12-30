@@ -290,7 +290,7 @@ test("a reviewer Grep for merge-pr, a Glob for merge-pr files and a Read of the 
   try {
     assert.equal(run("Grep", { pattern: "merge-pr", path: home }), "");
     assert.equal(run("Glob", { pattern: "**/merge-pr*", path: home }), "");
-    assert.equal(run("Read", { file_path: path.join(root, "scripts/github/merge-pr.mjs") }), "");
+    assert.equal(run("Read", { file_path: path.join(root, "scripts/github/merge-pr.mts") }), "");
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }

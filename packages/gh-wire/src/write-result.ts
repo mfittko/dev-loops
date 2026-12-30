@@ -51,7 +51,9 @@ export async function sendWrite<T>(send: (request: { retries: 0 }) => Promise<T>
     if (typeof error.status !== "number") throw error;
     if (error.status >= 500 || error.status === 408) return unknown;
     // REST names a duplicate in `errors`, which Octokit appends to the message.
-    return { result: "rejected", reason: reasonOf(STATUS_REASONS[error.status] ?? "invalid", error.message), error };
+    // A merge answers 405 for a protection rule and also when another merge moved the base branch during the call.
+    const moved = error.status === 405 && /base branch was modified/iu.test(error.message);
+    return { result: "rejected", reason: moved ? "conflict" : reasonOf(STATUS_REASONS[error.status] ?? "invalid", error.message), error };
   }
 }
 
