@@ -69,7 +69,8 @@ import {
 import { LOGICAL_COLUMN, loadBoardConfig, loadStateColumnMap, syncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
 import { enqueueBoardItem } from "../github/create-pr.mts";
 import { main as reconcileQueue } from "./_reconcile-queue.mts";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 
 // detect-linked-issue-pr.mjs is a BUNDLED helper (package.json `files` ships
 // scripts/), so it must resolve from this module's own installed location, not
@@ -77,7 +78,95 @@ import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-outpu
 // resolving there threw "Cannot find module" and disabled linkage resolution.
 // Matches the module-relative sibling pattern (ui-review-diagnose.mjs).
 const SPEC_CHANGE_READ_FAILED_REASON = "spec_change_read_failed";
-const regrillCommand = (issue) => `\`/dev-loops:loop-grill ${issue} --auto\` (or \`/loop-grill ${issue} --auto\` in the dev-loops repo itself)`;
+type Env = NodeJS.ProcessEnv;
+type Config = Awaited<ReturnType<typeof loadDevLoopConfig>>["config"];
+type StrategyKey = keyof typeof STRATEGY_OWNERSHIP_GATE;
+
+/** The parsed options. */
+interface Args extends OutputOptions {
+  inputPath?: string;
+  issue?: number;
+  pr?: number;
+  planFile?: string;
+  spike?: string;
+  lightweight?: boolean;
+  base?: string;
+  lightweightKey?: string;
+  uiReview?: boolean;
+  uxRefine?: boolean;
+  review?: boolean;
+  claim?: boolean;
+  repo?: string;
+  reconcile?: boolean;
+}
+
+/** The repository and issue of a read; the printed recoveries name them. */
+interface IssueRead { repo: string; issue: number; repoRoot: string; env: Env }
+
+/** The target of a canonical state. */
+interface TargetLike { kind?: unknown; issue?: number | null; pr?: number | null; linkedPr?: unknown; branch?: unknown; phase?: unknown; parentIssue?: number }
+
+/** The facts of a routed bundle that this command reads. */
+interface BundleLike {
+  canonicalState?: { target?: TargetLike | null; ownership?: unknown; nextActor?: unknown; status?: unknown; authorization?: unknown } | null;
+  activeArtifact?: TargetLike | null;
+  artifactState?: unknown;
+  issueLinkageResolution?: unknown;
+  loopState?: unknown;
+  routeKind?: unknown;
+  selectedGate?: unknown;
+  executionMode?: unknown;
+  waitSemantics?: unknown;
+  selectedStrategy?: string | null;
+  pendingRetrospectives?: unknown;
+  nextAction?: unknown;
+  configError?: unknown;
+  [key: string]: unknown;
+}
+
+/** The canonical state that one of the input builders makes, or the --input file. */
+interface StartupInput {
+  currentState?: { target?: TargetLike | null; [key: string]: unknown };
+  issueLinkageResolution?: string;
+  issueBaseBranch?: string;
+  canonicalSpecSource?: string;
+  planFileExempt?: boolean;
+  draftStart?: { nextAction: string } | null;
+  readyStart?: { nextAction: string } | null;
+  [key: string]: unknown;
+}
+
+/** The result that the command prints. */
+interface StartupResult {
+  ok: boolean;
+  bundleKind?: unknown;
+  selectedStrategy?: string;
+  bundle?: BundleLike;
+  nextAction?: unknown;
+  runContext?: { runId?: unknown };
+  warnings?: unknown;
+  [key: string]: unknown;
+}
+
+/** The fields that a failed child or a typed refusal adds to its error. */
+interface Failure {
+  message?: string;
+  stderr?: unknown;
+  status?: number;
+  code?: string;
+  path?: string;
+  reason?: string;
+  detail?: unknown;
+}
+
+interface Seams {
+  adapter?: ReturnType<typeof createPiAdapter>;
+  runChild?: typeof liveRunChild;
+  /** Set by the operation for the board self-heal after the output. */
+  selfHeal?: { root: string; adapter: ReturnType<typeof createPiAdapter>; runChild?: typeof liveRunChild };
+}
+
+const regrillCommand = (issue: unknown) => `\`/dev-loops:loop-grill ${issue} --auto\` (or \`/loop-grill ${issue} --auto\` in the dev-loops repo itself)`;
 const detectLinkedIssuePrScript = () => path.join(
   path.dirname(fileURLToPath(import.meta.url)),
   "../github/detect-linked-issue-pr.mts",
@@ -185,7 +274,7 @@ const STARTUP_RECONCILE_BUDGET_MS = 20000;
 const STARTUP_BUDGET_EXPIRED = Object.freeze({ startupBudget: "expired" });
 // Resolves with the work's value, or STARTUP_BUDGET_EXPIRED when the budget runs out first. The
 // timer is unref'd so it never keeps the event loop alive on its own.
-const raceStartupBudget = (work) => Promise.race([
+const raceStartupBudget = <T,>(work: Promise<T>) => Promise.race([
   work,
   new Promise((resolve) => { const t = setTimeout(() => resolve(STARTUP_BUDGET_EXPIRED), STARTUP_RECONCILE_BUDGET_MS); t.unref?.(); }),
 ]);
@@ -194,7 +283,7 @@ const raceStartupBudget = (work) => Promise.race([
 // runs only for a target-resolving invocation, and never for the read-only
 // review and ux_refine routes or a caller that passed --no-reconcile (the inspect viewer's
 // handoff-envelope preview).
-export function shouldRunStartupReconcile(options) {
+export function shouldRunStartupReconcile(options: Partial<Args>) {
   return options.review !== true
     && options.uxRefine !== true
     && options.reconcile !== false
@@ -291,12 +380,12 @@ export const STRATEGY_OWNERSHIP_GATE = {
   review: false,
   wait_watch: false,
 };
-export function ownershipGateAppliesToStrategy(strategyKey) {
-  return STRATEGY_OWNERSHIP_GATE[strategyKey] ?? true;
+export function ownershipGateAppliesToStrategy(strategyKey: string) {
+  return STRATEGY_OWNERSHIP_GATE[strategyKey as StrategyKey] ?? true;
 }
-const parseError = (message) => buildParseError(USAGE)(message);
-const flag = { type: "boolean", inline: "ignore" };
-const OPTIONS = {
+const parseError = (message: string) => buildParseError(USAGE)(message);
+const flag: OptionSpec = { type: "boolean", inline: "ignore" };
+const OPTIONS: Record<string, OptionSpec> = {
   ...COMMAND_OPTIONS,
   input: { type: "string" },
   issue: { type: "string" },
@@ -317,9 +406,9 @@ const OPTIONS = {
   // keeps the process alive long after the bundle is on stdout.
   "no-reconcile": flag,
 };
-export function parseResolveDevLoopStartupCliArgs(argv) {
-  const { input, noReconcile, ...args } = parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null, flagPattern: /^--/u });
-  const options = {
+export function parseResolveDevLoopStartupCliArgs(argv: string[]): Args {
+  const { input, noReconcile, issue, pr, ...args } = parseCommandArgs<Omit<Args, "issue" | "pr"> & { input?: string; noReconcile?: boolean; issue?: string; pr?: string }>(argv, OPTIONS, parseError, { positionalLabel: null, flagPattern: /^--/u });
+  const options: Args = {
     help: false,
     inputPath: input,
     issue: undefined,
@@ -335,8 +424,8 @@ export function parseResolveDevLoopStartupCliArgs(argv) {
     ...args,
   };
   if (options.help) return options;
-  if (options.issue !== undefined) options.issue = parsePositiveInteger(options.issue, "--issue", parseError);
-  if (options.pr !== undefined) options.pr = parsePositiveInteger(options.pr, "--pr", parseError);
+  if (issue !== undefined) options.issue = parsePositiveInteger(issue, "--issue", parseError);
+  if (pr !== undefined) options.pr = parsePositiveInteger(pr, "--pr", parseError);
   if (options.base?.startsWith("-")) throw parseError("--base <branch> must not start with '-'.");
   if (options.lightweightKey !== undefined && !/^light-[0-9a-f]{16}$/.test(options.lightweightKey)) {
     throw parseError("--lightweight-key must have the form light-<16 lowercase hex>: pass startup.lightweightKey from the work order, or omit --lightweight-key.");
@@ -397,11 +486,11 @@ export function parseResolveDevLoopStartupCliArgs(argv) {
   return options;
 }
 // A typed startup refusal: the message starts with the reason token.
-function startupRefusal(reason, message, detail, recovery) {
+function startupRefusal(reason: string, message: string, detail: object | undefined, recovery: string) {
   return Object.assign(new Error(`${reason}: ${message}`), { reason, detail, recovery });
 }
 // The branch the issue body names on a `Base branch:` line, or null without one. The value reaches a printed shell command.
-function issueBodyBaseBranch(body, { repo, issue, repoRoot, env }) {
+function issueBodyBaseBranch(body: string, { repo, issue, repoRoot, env }: IssueRead) {
   const lines = stripFencedCode(body).match(/^Base branch:.*$/gm) ?? [];
   if (lines.length === 0) return null;
   const values = lines.map((line) => /^Base branch:[ \t]*`([^`]*)`/.exec(line)?.[1] ?? line);
@@ -414,7 +503,7 @@ function issueBodyBaseBranch(body, { repo, issue, repoRoot, env }) {
     { values }, recovery);
 }
 // A usability study writes `Design spike: <path>` into an issue body. The line holds implementation until it is removed.
-function refuseOpenDesignSpike(body, { repo, issue, repoRoot, env }) {
+function refuseOpenDesignSpike(body: string | undefined, { repo, issue, repoRoot, env }: IssueRead) {
   const [file] = designSpikeFiles(body);
   if (file === undefined) return;
   // exit-spike has no CLI route, so the recovery names the script itself.
@@ -428,26 +517,26 @@ function refuseOpenDesignSpike(body, { repo, issue, repoRoot, env }) {
     { spike: file }, recovery);
 }
 // The issue body for the design spike check. A failed read throws; only the offline phase-docs start catches it, warns and starts.
-function readIssueBody({ repo, issue, repoRoot, env }) {
+function readIssueBody({ repo, issue, repoRoot, env }: IssueRead) {
   return ghJson(["issue", "view", String(issue), "--repo", repo, "--json", "body"], repoRoot, env).body;
 }
 // Printed recoveries name dev-loops-run only under Claude; other harnesses get the registered dev-loops bin.
-function cliLauncher(root, env) {
+function cliLauncher(root: string, env: Env) {
   return resolveRuntimeHarness(env) === "claude" ? `dev-loops-run --repo-root ${root} cli/index.mjs` : "dev-loops";
 }
 // Adds the same-repository sub-issue parent to a target that binds an issue. Informational only: no authority.
-function attachParentIssue(target, repo, repoRoot, env) {
-  const parentIssue = parseIssueParent(ghJson(buildIssueParentGhArgs({ repo, number: target.issue }), repoRoot, env), repo);
+function attachParentIssue(target: TargetLike, repo: string, repoRoot: string, env: Env) {
+  const parentIssue = parseIssueParent(ghJson(buildIssueParentGhArgs({ repo, number: target.issue! }), repoRoot, env), repo);
   if (parentIssue !== null) target.parentIssue = parentIssue;
 }
-function mapGhState(ghState) {
+function mapGhState(ghState: unknown) {
   const s = String(ghState).toUpperCase();
   if (s === "OPEN") return "open";
   if (s === "CLOSED") return "closed";
   if (s === "MERGED") return "merged";
   throw new Error(`Unknown GitHub state: "${ghState}"`);
 }
-function buildNeedsReconcileStartupResult(bundle, nextAction, pendingRetrospectives) {
+function buildNeedsReconcileStartupResult(bundle: BundleLike, nextAction: string, pendingRetrospectives?: unknown) {
   const reconciliationBundle = {
     ...bundle,
     bundleKind: "needs_reconcile",
@@ -473,8 +562,8 @@ function buildNeedsReconcileStartupResult(bundle, nextAction, pendingRetrospecti
 // linked-issue check) may need it. `gh api user` failing means we cannot
 // verify OR claim ownership at all, so it fails closed with its own distinct
 // reason rather than falling back to a default.
-let viewerLoginCache = null;
-function resolveViewerLogin(cwd, env) {
+let viewerLoginCache: string | null = null;
+function resolveViewerLogin(cwd: string, env: Env): string {
   if (viewerLoginCache !== null) return viewerLoginCache;
   let login;
   try {
@@ -495,7 +584,8 @@ function resolveViewerLogin(cwd, env) {
 // Classify assignees against the viewer, resolving the viewer login only when
 // a non-copilot assignee is present (keeps the copilot flow and the genuinely
 // empty-assignees case immune to viewer-login resolution failures).
-function resolveOwnershipState(assignees, cwd, env) {
+type Assignees = Parameters<typeof classifyOwnership>[0];
+function resolveOwnershipState(assignees: Assignees, cwd: string, env: Env) {
   const viewerLogin = ownershipNeedsViewerLogin(assignees) ? resolveViewerLogin(cwd, env) : null;
   return classifyOwnership(assignees, viewerLogin);
 }
@@ -504,7 +594,7 @@ function resolveOwnershipState(assignees, cwd, env) {
 // names the foreign assignee(s); unassigned names the exact claim command so
 // the caller can self-heal (claim, then re-run) instead of guessing, or, with
 // the in-process --claim (open targets only), claims once and proceeds.
-function enforceOwnershipGate(ownership, { describeArtifact, claimCommand, claimArgs, claim, claimRequested = false, cwd, env, reviewRouteHint = "" }) {
+function enforceOwnershipGate(ownership: ReturnType<typeof classifyOwnership>, { describeArtifact, claimCommand, claimArgs, claim, claimRequested = false, cwd, env, reviewRouteHint = "" }: { describeArtifact: string; claimCommand: string; claimArgs: string[]; claim: boolean; claimRequested?: boolean; cwd: string; env: Env; reviewRouteHint?: string }) {
   if (ownership.state === OWNERSHIP_STATE.ASSIGNED_TO_OTHER) {
     throw new Error(
       `${describeArtifact} is assigned to ${ownership.foreignLogins.join(", ")}, not the current viewer; fail closed — do not start. Have the owner unassign it, or pick a different item.${reviewRouteHint}`,
@@ -536,10 +626,10 @@ function enforceOwnershipGate(ownership, { describeArtifact, claimCommand, claim
 // starting or claiming anything) opt out of the ownership gate with this var —
 // it must NEVER be set on a sanctioned start/continue path.
 const OWNERSHIP_GATE_BYPASS_VAR = "DEVLOOPS_OWNERSHIP_BYPASS";
-function ownershipGateBypassed(env) {
+function ownershipGateBypassed(env: Env) {
   return (env?.[OWNERSHIP_GATE_BYPASS_VAR] ?? "").trim() === "1";
 }
-function resolveTargetPreference(cwd) {
+function resolveTargetPreference(cwd: string) {
   const devloopsCandidates = [
     path.join(cwd, ".devloops"),
     path.join(cwd, ".devloops.yaml"),
@@ -582,7 +672,7 @@ function resolveTargetPreference(cwd) {
   }
   return "prefer_local";
 }
-function normalizeConfigInputSource(value) {
+function normalizeConfigInputSource(value: unknown) {
   if (value === "phase-docs") return "phase-docs";
   if (value === "tracker") return "tracker";
   return "tracker";
@@ -595,7 +685,7 @@ function normalizeConfigInputSource(value) {
  * exists. Ready-for-review and the Copilot request stay forbidden until a clean
  * current-head `draft_gate` verdict exists.
  */
-export function buildDraftStart({ repo, pr }) {
+export function buildDraftStart({ repo, pr }: { repo: string; pr: number }) {
   const preflight = `dev-loops loop gate-coordination --repo ${repo} --pr ${pr}`;
   return {
     reviewGate: "draft_gate",
@@ -604,7 +694,7 @@ export function buildDraftStart({ repo, pr }) {
   };
 }
 /** Ready-start route marker for an open, ready PR the viewer owns: the gate-coordination pre-flight selects the next gate step. */
-export function buildReadyStart({ repo, pr }) {
+export function buildReadyStart({ repo, pr }: { repo: string; pr: number }) {
   const preflight = `dev-loops loop gate-coordination --repo ${repo} --pr ${pr}`;
   return {
     reviewGate: "pre_approval_gate",
@@ -612,7 +702,23 @@ export function buildReadyStart({ repo, pr }) {
     nextAction: `PR #${pr} is an open, ready PR owned by this loop: a valid start target. Run the ready-start pre-flight \`${preflight}\` and follow its nextAction.`,
   };
 }
-export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, inputSource, uiReview = false, uxRefine = false, review = false, claim = false, expectedIssue, env = process.env }) {
+/** The call selects an issue or a PR. */
+interface AutoInput {
+  issue?: number;
+  pr?: number;
+  cwd: string;
+  targetPreference?: string;
+  inputSource?: unknown;
+  uiReview?: boolean;
+  uxRefine?: boolean;
+  review?: boolean;
+  claim?: boolean;
+  expectedIssue?: number;
+  env?: Env;
+}
+export function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targetPreference, inputSource, uiReview = false, uxRefine = false, review = false, claim = false, expectedIssue, env = process.env }: AutoInput): StartupInput {
+  // `!`: the PR path runs only without an issue, and then the call selects a PR.
+  const pr = selectedPr!;
   // The viewer-login memo exists to dedupe gh calls WITHIN one resolution
   // (PR + linked-issue checks); reset it per invocation so a long-lived
   // process (or test) never reuses a stale login across resolutions.
@@ -641,7 +747,7 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
       try {
         body = readIssueBody({ repo, issue, repoRoot, env });
       } catch (error) {
-        spikeWarnings.push(`designSpike: issue #${issue} could not be read, so no open design spike was checked: ${error?.message ?? error}`);
+        spikeWarnings.push(`designSpike: issue #${issue} could not be read, so no open design spike was checked: ${(error as Failure | null)?.message ?? error}`);
       }
       refuseOpenDesignSpike(body, { repo, issue, repoRoot, env });
       return {
@@ -722,7 +828,7 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
       } catch (error) {
         issueReadiness = "needs_clarification";
         issueReadinessReason = SPEC_CHANGE_READ_FAILED_REASON;
-        warnings.push(`issueReadiness: using default "${issueReadiness}" — spec-change read failed: ${error?.message ?? error}`);
+        warnings.push(`issueReadiness: using default "${issueReadiness}" — spec-change read failed: ${(error as Failure | null)?.message ?? error}`);
       }
     }
     // Refuses before any claim write. A failed spec-change read leaves the body empty and stops the start above.
@@ -826,11 +932,20 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
     return result;
   }
   let artifactState;
-  let prAssignees = [];
+  let prAssignees: Assignees = [];
   let linkedIssueNumbers = [];
   let prDraft = false;
   let prRead = false;
-  let prJson;
+  // `!`: an unread PR refuses below; only --ui-review reads on without it, as before.
+  let prJson!: {
+    author?: { login?: string };
+    state?: unknown;
+    mergedAt?: unknown;
+    assignees?: Assignees;
+    closingIssuesReferences?: { number?: number }[];
+    body?: string;
+    isDraft?: boolean;
+  };
   try {
     // Closing references to another repository never bind a target or feed the ownership guard.
     prJson = keepSameRepoClosingRefs(ghJson(
@@ -999,7 +1114,7 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
  *
  * @returns {object} startup input with a `planFileIntakeState` field threaded onto output
  */
-export function buildPlanFileInput({ planFilePath }) {
+export function buildPlanFileInput({ planFilePath }: { planFilePath: string }) {
   const resolvedPath = path.resolve(planFilePath);
   let markdownText;
   try {
@@ -1060,7 +1175,7 @@ export function buildPlanFileInput({ planFilePath }) {
  *
  * @returns {object} startup input with a `spikeIntakeState` field threaded onto output
  */
-export function buildSpikeInput({ spikeFilePath }) {
+export function buildSpikeInput({ spikeFilePath }: { spikeFilePath: string }) {
   const resolvedPath = path.resolve(spikeFilePath);
   let markdownText;
   try {
@@ -1112,24 +1227,26 @@ const OVER_THRESHOLD_RECOVERY = "On a branch stacked on another local branch, re
  * Matches the exact ref name (for-each-ref), never a revision expression such as `feature~1` or `main^{tree}`.
  * Returns `{ ref }` or `{ refusal }` (invalid_base, also when git itself fails, so the error names `--base`).
  */
-function resolveBaseBranchRef(cwd, base) {
-  const git = (args) => execFileSync("git", args, { cwd, env: gitEnvNoDirOverrides(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: GH_CALL_TIMEOUT_MS }).trim();
+interface Refusal { eligible: boolean; reason?: string; detail?: string; scope?: ReturnType<typeof detectScope>; threshold?: ReturnType<typeof resolveLightMode>; wholeLogicLoc?: number; fileCount?: number }
+function resolveBaseBranchRef(cwd: string, base: string): { ref?: string; refusal?: Refusal } {
+  const git = (args: string[]) =>execFileSync("git", args, { cwd, env: gitEnvNoDirOverrides(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: GH_CALL_TIMEOUT_MS }).trim();
   const invalid = { refusal: { eligible: false, reason: "invalid_base", detail: `--base ${base} is not an existing branch other than the current branch` } };
   try {
     const refs = git(["for-each-ref", "--format=%(refname)", `refs/heads/${base}`, `refs/remotes/${base}`]).split("\n");
     const ref = [`refs/heads/${base}`, `refs/remotes/${base}`].find((candidate) => refs.includes(candidate));
     if (!ref) return invalid;
     let currentRef = "";
-    try { currentRef = git(["symbolic-ref", "-q", "HEAD"]); } catch (error) { if (error.status !== 1) throw error; /* detached HEAD */ }
+    try { currentRef = git(["symbolic-ref", "-q", "HEAD"]); } catch (error) { if ((error as Failure).status !== 1) throw error; /* detached HEAD */ }
     if (ref === currentRef) return invalid;
     return { ref };
   } catch (error) {
-    if (error.status === 1) return invalid;
-    return { refusal: { eligible: false, reason: "invalid_base", detail: `--base ${base} could not be checked (${String(error.stderr || error.message).trim()})` } };
+    const failure = error as Failure;
+    if (failure.status === 1) return invalid;
+    return { refusal: { eligible: false, reason: "invalid_base", detail: `--base ${base} could not be checked (${String(failure.stderr || failure.message).trim()})` } };
   }
 }
 
-function resolveIssuelessMergeBase(cwd, candidates) {
+function resolveIssuelessMergeBase(cwd: string, candidates: readonly string[]) {
   for (const ref of candidates) {
     try {
       return execFileSync("git", ["merge-base", ref, "HEAD"], {
@@ -1147,7 +1264,7 @@ function resolveIssuelessMergeBase(cwd, candidates) {
 
 /** Non-empty trimmed `workflow.baseBranch`, or `null` when unset/malformed —
  * mirrors resolveBaseBranch's own "config wins" validity check. */
-function configuredBaseBranch(config) {
+function configuredBaseBranch(config: Config | undefined) {
   const raw = config?.workflow?.baseBranch;
   if (typeof raw !== "string" || raw.trim().length === 0) return null;
   // Reduce to a bare branch name (same as resolveBaseBranch) so the later
@@ -1177,7 +1294,7 @@ function configuredBaseBranch(config) {
  * process.cwd() is never relied on implicitly.
  * The optional `detectChangedFiles` and `evaluateSize` seams default to the real readers; tests inject failures.
  */
-export function resolveIssuelessLightweightEligibility(config, cwd, { detectChangedFiles = detectWorkingTreeChangedFiles, evaluateSize = evaluateWorkingTreeSizeBudget, base } = {}) {
+export function resolveIssuelessLightweightEligibility(config: Config, cwd: string, { detectChangedFiles = detectWorkingTreeChangedFiles, evaluateSize = evaluateWorkingTreeSizeBudget, base }: { detectChangedFiles?: typeof detectWorkingTreeChangedFiles; evaluateSize?: typeof evaluateWorkingTreeSizeBudget; base?: string } = {}): Refusal {
   const threshold = resolveLightMode(config);
   if (!threshold) {
     return { eligible: false, reason: "light_mode_disabled" };
@@ -1226,7 +1343,7 @@ export function resolveIssuelessLightweightEligibility(config, cwd, { detectChan
       reason: "over_threshold",
       scope,
       threshold,
-      wholeLogicLoc: cap.locValid ? sizeOutcome.wholeLogicLoc : undefined,
+      wholeLogicLoc: cap.locValid ? sizeOutcome!.wholeLogicLoc : undefined,
       fileCount: Array.isArray(changedFiles) ? countLightModeFiles(config, changedFiles) : undefined,
     };
   }
@@ -1235,7 +1352,7 @@ export function resolveIssuelessLightweightEligibility(config, cwd, { detectChan
     return { eligible: false, reason: "config_source_touch", threshold };
   }
   // Any non-"pass" outcome is ineligible: "block" and a size-unavailable "escalate" (e.g. substantial unclassified source reads 0 LOC) mean the size cannot be measured safely (ADR 0212): fail closed.
-  if (!cap.locValid || sizeOutcome.outcome !== "pass" || !Array.isArray(changedFiles)) {
+  if (!cap.locValid || sizeOutcome!.outcome !== "pass" || !Array.isArray(changedFiles)) {
     return { eligible: false, reason: "size_outcome_unavailable", threshold };
   }
   return { eligible: true, scope, threshold };
@@ -1254,7 +1371,7 @@ export function resolveIssuelessLightweightEligibility(config, cwd, { detectChan
  * worktree-isolation guard like the plan-file/spike paths: there is no issue
  * number to key a worktree on.
  */
-export function buildLightweightIssuelessInput({ config, cwd, base, key }) {
+export function buildLightweightIssuelessInput({ config, cwd, base, key }: { config: Config; cwd: string; base?: string; key?: string }) {
   // localImplementation.issueless sanctions issue-less PR-first at ANY
   // change scope — for consumers whose spec of record lives in an external
   // tracker and who cannot mint a GitHub issue for big work. Review depth is
@@ -1263,7 +1380,8 @@ export function buildLightweightIssuelessInput({ config, cwd, base, key }) {
   // An explicit --base is validated even when issueless sanctions any scope.
   const issueless = resolveIssuelessEnabled(config);
   if (!issueless || base !== undefined) {
-    const eligibility = issueless ? (resolveBaseBranchRef(cwd, base).refusal ?? { eligible: true }) : resolveIssuelessLightweightEligibility(config, cwd, { base });
+    // `!`: an issueless call gets here only with --base.
+    const eligibility: Refusal = issueless ? (resolveBaseBranchRef(cwd, base!).refusal ?? { eligible: true }) : resolveIssuelessLightweightEligibility(config, cwd, { base });
     if (!eligibility.eligible) {
       if (eligibility.reason === "light_mode_disabled") {
         throw new Error("--lightweight without --issue (issue-less PR-first) requires localImplementation.lightMode.enabled in .devloops; enable light mode, set localImplementation.issueless for any-scope issue-less PR-first, or provide --issue <n>.");
@@ -1282,7 +1400,7 @@ export function buildLightweightIssuelessInput({ config, cwd, base, key }) {
       }
       throw startupRefusal(
         "over_threshold",
-        `--lightweight without --issue (issue-less PR-first) requires the change to stay within the light-mode threshold (maxFiles=${eligibility.threshold.maxFiles} non-doc files, maxLines=${eligibility.threshold.maxLines} weighted logic lines); this change is ${eligibility.fileCount ?? "unknown"} non-doc files and ${eligibility.wholeLogicLoc ?? "unknown"} weighted logic lines. Set localImplementation.issueless for any-scope issue-less PR-first, or provide --issue <n>.`,
+        `--lightweight without --issue (issue-less PR-first) requires the change to stay within the light-mode threshold (maxFiles=${eligibility.threshold!.maxFiles} non-doc files, maxLines=${eligibility.threshold!.maxLines}weighted logic lines); this change is ${eligibility.fileCount ?? "unknown"} non-doc files and ${eligibility.wholeLogicLoc ?? "unknown"} weighted logic lines. Set localImplementation.issueless for any-scope issue-less PR-first, or provide --issue <n>.`,
         undefined,
         OVER_THRESHOLD_RECOVERY,
       );
@@ -1309,16 +1427,16 @@ export function buildLightweightIssuelessInput({ config, cwd, base, key }) {
   };
 }
 // Routing keeps only the target's identity fields; re-attach the informational parent for the envelope.
-function withParentIssue(bundle, parentIssue) {
-  if (!Number.isInteger(parentIssue) || parentIssue < 1) return bundle;
-  const add = (target) => (target ? { ...target, parentIssue } : target);
+function withParentIssue<B extends BundleLike>(bundle: B, parentIssue: number | undefined): B {
+  if (parentIssue === undefined || !Number.isInteger(parentIssue) || parentIssue < 1) return bundle;
+  const add = (target: TargetLike | null | undefined) =>(target ? { ...target, parentIssue } : target);
   return {
     ...bundle,
     ...(bundle.activeArtifact ? { activeArtifact: add(bundle.activeArtifact) } : {}),
     ...(bundle.canonicalState ? { canonicalState: { ...bundle.canonicalState, target: add(bundle.canonicalState.target) } } : {}),
   };
 }
-export function summarizeCanonicalState(bundle) {
+export function summarizeCanonicalState(bundle: BundleLike) {
   return {
     target: bundle.canonicalState?.target ?? null,
     ownership: bundle.canonicalState?.ownership ?? null,
@@ -1333,15 +1451,15 @@ export function summarizeCanonicalState(bundle) {
     executionMode: bundle.executionMode ?? null,
     waitSemantics: bundle.waitSemantics ?? null,
     requiresAsyncDispatch: bundle.selectedStrategy !== null
-      ? (STRATEGY_ASYNC_DISPATCH[bundle.selectedStrategy] ?? false)
+      ? (STRATEGY_ASYNC_DISPATCH[bundle.selectedStrategy as StrategyKey] ?? false)
       : false,
   };
 }
-const worktreeBypassed = (env) => (env.DEVLOOPS_WORKTREE_BYPASS ?? "").trim() === "1";
+const worktreeBypassed = (env: Env) =>(env.DEVLOOPS_WORKTREE_BYPASS ?? "").trim() === "1";
 // Returns the worktree-isolation refusal text, or null when the checkout is admitted.
-function worktreeIsolationRefusal({ cwd, env, issue: rawIssue, baseFlag }) {
+function worktreeIsolationRefusal({ cwd, env, issue: rawIssue, baseFlag }: { cwd: string; env: Env; issue: unknown; baseFlag: string }) {
   // --input is untrusted: only a positive integer names a worktree path.
-  const issue = Number.isInteger(rawIssue) && rawIssue > 0 ? rawIssue : null;
+  const issue = Number.isInteger(rawIssue) && (rawIssue as number) > 0 ? (rawIssue as number) : null;
   let worktreeOutput;
   try {
     worktreeOutput = execFileSync("git", ["worktree", "list"], { // spawn-timeout:allow moved call, same behavior as before; a timeout would add a refusal path
@@ -1366,14 +1484,24 @@ function worktreeIsolationRefusal({ cwd, env, issue: rawIssue, baseFlag }) {
   const launcher = cliLauncher(root, env);
   const ensure = `${launcher} loop ensure-worktree --repo-root ${root} --issue ${issue ?? "<n>"}${baseFlag}`;
   const worktreePath = issue && mainPath ? resolveWorktreePath({ repoRoot: mainPath, kind: "issue", number: issue }) : "tmp/worktrees/dev-loops/<kind>-<n>";
-  return {
+  const texts: Record<string, string> = {
     main_checkout: `Local implementation requires worktree isolation. Current directory is the main git checkout (${mainPath}). Run \`${ensure}\` to create+provision the worktree at ${worktreePath}, then re-run from there.`,
     outside_not_isolated: `Local implementation requires worktree isolation. Current directory is outside tmp/worktrees/ and its node_modules/@dev-loops/core does not resolve to its own packages/core. Run \`${ensure}\` to create+provision a worktree at ${worktreePath}, then re-run from there.`,
     fake_worktree: `Local implementation requires worktree isolation. Current directory is under tmp/worktrees/ but is not listed as a git worktree by \`git worktree list\`. Create a proper worktree with \`${ensure}\` and re-run.`,
     core_escapes: `Local implementation requires worktree isolation. node_modules/@dev-loops/core in this worktree resolves OUTSIDE its own packages/core (WORKTREE-DEPS-ISOLATED / WORKTREE-CREATE-PROVISION), so it would test the main checkout's core instead of this branch's. Re-provision the worktree with \`${ensure}\` and re-run from there.`,
-  }[decision.detail] ?? `Local implementation requires worktree isolation (${decision.detail}). Run \`${ensure}\` and re-run from there.`;
+  };
+  return texts[decision.detail] ?? `Local implementation requires worktree isolation (${decision.detail}). Run \`${ensure}\` and re-run from there.`;
 }
-export function buildResolveDevLoopStartupResult(input, {
+interface BuildOptions {
+  adapter?: ReturnType<typeof createPiAdapter>;
+  env?: Env;
+  cwd?: string;
+  asyncStartMode?: string;
+  config?: Config;
+  claim?: boolean;
+  resolveHasNewerMerge?: typeof inspectNewerMergeSinceCheckpoint;
+}
+export function buildResolveDevLoopStartupResult(input: StartupInput | null | undefined, {
   adapter = createPiAdapter(),
   env,
   cwd,
@@ -1381,7 +1509,7 @@ export function buildResolveDevLoopStartupResult(input, {
   config,
   claim = false,
   resolveHasNewerMerge = inspectNewerMergeSinceCheckpoint,
-} = {}) {
+}: BuildOptions = {}): StartupResult {
   const effectiveEnv = env ?? adapter.getEnv();
   const effectiveCwd = cwd ?? adapter.getCwd();
   // A configured workflow.baseBranch is surfaced in the worktree nextAction
@@ -1402,8 +1530,8 @@ export function buildResolveDevLoopStartupResult(input, {
   // result; `planFileExempt` waives the worktree-isolation guard because a
   // pre-promotion plan has no issue to key a worktree on.
   const { planFileExempt = false, planFileIntakeState = null, spikeIntakeState = null, canonicalSpecSource = null, draftStart = null, readyStart = null, issueReadinessReason = null, grillState = null, issueBaseBranch: _issueBaseBranch, ...routingInput } = input;
-  const withGrillState = (result) => (grillState ? { ...result, grillState } : result);
-  input = routingInput;
+  const withGrillState = (result: StartupResult) => (grillState ? { ...result, grillState } : result);
+  input = routingInput as StartupInput;
   // Retrospective checkpoint gate (RETRO-ENFORCEMENT-CONFIG-GATED). The
   // durable checkpoint file, when present, is always honored. Cycle scoping
   // (a stale `complete`/`skipped` must not satisfy every later cycle
@@ -1432,7 +1560,7 @@ export function buildResolveDevLoopStartupResult(input, {
     resolveHasNewerMerge,
   });
   if (checkpointState !== undefined) {
-    input = { ...input, retrospectiveCheckpointState: checkpointState };
+    input = { ...input, retrospectiveCheckpointState: checkpointState } as StartupInput;
   }
   const bundle = withParentIssue(resolveAuthoritativeStartupResumeBundle(input), input.currentState?.target?.parentIssue);
   // GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL: a failed spec-change read stops every
@@ -1476,7 +1604,7 @@ export function buildResolveDevLoopStartupResult(input, {
     );
   }
   const requiresAsyncDispatch = bundle.selectedStrategy !== null
-    ? (STRATEGY_ASYNC_DISPATCH[bundle.selectedStrategy] ?? false)
+    ? (STRATEGY_ASYNC_DISPATCH[bundle.selectedStrategy as StrategyKey] ?? false)
     : false;
   if (requiresAsyncDispatch) {
     // The configured async-start mode is relaxed to "allowed" under the Claude
@@ -1503,7 +1631,7 @@ export function buildResolveDevLoopStartupResult(input, {
     ok: true,
     bundleKind: bundle.bundleKind,
     selectedStrategy: strategyKey,
-    requiredReads: STRATEGY_REQUIRED_READS[strategyKey],
+    requiredReads: STRATEGY_REQUIRED_READS[strategyKey as StrategyKey],
     operatorBriefing: OPERATOR_BRIEFING,
     nextAction: routedBundle.nextAction,
     canonicalStateSummary: summarizeCanonicalState(routedBundle),
@@ -1523,20 +1651,21 @@ export function buildResolveDevLoopStartupResult(input, {
  * linked worktree no file can be written, so the claim refuses with the command that creates the
  * lane worktree, instead of leaving later writers on `skipped_no_async_run_id`.
  */
-export function withClaimRunContext(result, { claim, env, cwd, repoRoot = cwd, issue, pr, baseBranch }) {
+export function withClaimRunContext(result: StartupResult, { claim, env, cwd, repoRoot = cwd, issue, pr, baseBranch }: { claim?: boolean; env: Env; cwd: string; repoRoot?: string; issue?: number; pr?: number; baseBranch?: string }): StartupResult {
   // A needs_reconcile stop or a no-strategy route is not a started lane: keep its own nextAction and write no file.
   if (!claim || result?.ok !== true || result.bundleKind === "needs_reconcile" || result.selectedStrategy === "none") return result;
   let runContext;
   try {
     runContext = ensureLaneRunContext({ env, cwd });
   } catch (error) {
-    if (error?.code !== "RUN_CONTEXT_SYMLINK") throw error;
-    return buildNeedsReconcileStartupResult(result.bundle ?? {}, `\`loop startup --claim\` refused: ${error.message}. Remove the symlink at ${error.path} (\`rm ${shellWord(error.path)}\`), then re-run \`loop startup --claim\`.`, result.bundle?.pendingRetrospectives);
+    const failure = error as Failure;
+    if (failure?.code !== "RUN_CONTEXT_SYMLINK") throw error;
+    return buildNeedsReconcileStartupResult(result.bundle ?? {}, `\`loop startup --claim\` refused: ${failure.message}. Remove the symlink at ${failure.path} (\`rm ${shellWord(failure.path!)}\`), then re-run \`loop startup --claim\`.`, result.bundle?.pendingRetrospectives);
   }
   if (runContext !== null) return { ...result, runContext };
   if (resolveRuntimeHarness(env) === "codex") return result;
   const [flag, kind, n] = issue !== undefined ? ["--issue", "issue", issue] : ["--pr", "pr", pr];
-  const worktree = resolveWorktreePath({ repoRoot, kind, number: n });
+  const worktree = resolveWorktreePath({ repoRoot, kind: kind as string, number: n as number });
   const root = shellWord(repoRoot);
   const nextAction = `\`loop startup --claim\` must run from the lane's linked worktree: ${cwd} is not one, so no run-context file can be written and later gate writers would return skipped_no_async_run_id. If \`git worktree list\` already shows the lane's branch (for a PR, its head branch) in a worktree under tmp/worktrees/dev-loops/, re-run \`loop startup ${flag} ${n} --claim\` from that worktree. Otherwise run \`dev-loops-run --repo-root ${root} cli/index.mjs loop ensure-worktree --repo-root ${root} ${flag} ${n}${baseBranch ? ` --base origin/${baseBranch}` : ""}\` to create or reuse the worktree at ${worktree}, then re-run \`loop startup ${flag} ${n} --claim\` from there.`;
   return buildNeedsReconcileStartupResult(result.bundle ?? {}, nextAction, result.bundle?.pendingRetrospectives);
@@ -1545,15 +1674,17 @@ export function withClaimRunContext(result, { claim, env, cwd, repoRoot = cwd, i
  * `--pr --claim` also takes the PR runner claim for the lane run id (a handoff may have released
  * it). A foreign owner stops startup with `active_run_exists`; startup never takes over.
  */
-async function withPrRunnerClaim(result, { pr, repo, cwd }) {
+async function withPrRunnerClaim(result: StartupResult, { pr, repo, cwd }: { pr?: number; repo: string | null; cwd: string }): Promise<StartupResult> {
   const runId = result?.runContext?.runId;
   if (pr === undefined || typeof runId !== "string") return result;
-  const claim = await claimRunnerOwnership({ repo, pr, runId, cwd });
+  // A variable, not a literal: the untyped runner-coordination module types only its defaulted keys.
+  const request = { repo, pr, runId, cwd };
+  const claim = await claimRunnerOwnership(request);
   if (claim.ok) return { ...result, runnerClaim: { status: claim.status, runId } };
   if (claim.error !== RUNNER_OWNERSHIP_ERROR.ACTIVE_RUN_EXISTS) throw new Error(claim.message);
   return { ...buildNeedsReconcileStartupResult(result.bundle ?? {}, claim.message, result.bundle?.pendingRetrospectives), reason: claim.error };
 }
-function resolveBoardRoot(cwd) {
+function resolveBoardRoot(cwd: string) {
   try {
     return execFileSync("git", ["rev-parse", "--show-toplevel"], {
       cwd, env: gitEnvNoDirOverrides(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
@@ -1570,13 +1701,13 @@ function resolveBoardRoot(cwd) {
 // a gh call that waits for a gh-throttle slot can start after the deadline; it then runs for at
 // most the time that was left when it was called. The cut-off write is idempotent and the next
 // `loop startup` of the lane repeats the claim, so no record of a missed write is kept.
-async function claimLaneOnBoard({ item, repo, root, env, runChild }) {
+async function claimLaneOnBoard({ item, repo, root, env, runChild }: { item: number; repo: string; root: string; env: Env; runChild?: typeof liveRunChild }) {
   let failure = null;
   try {
     const column = loadStateColumnMap(root).columnNames[LOGICAL_COLUMN.IN_PROGRESS];
     assertGithubWriteStubbedInTestMode(runChild, "startup board claim", { env });
     const deadline = Date.now() + STARTUP_RECONCILE_BUDGET_MS;
-    const boundedRunChild = (command, args, childEnv, stdinText, opts) => {
+    const boundedRunChild: typeof liveRunChild = (command, args, childEnv, stdinText, opts) => {
       if (Date.now() >= deadline) throw new Error(`board claim deadline of ${STARTUP_RECONCILE_BUDGET_MS} ms passed`);
       // The gh backoff sleeps 30 s before a retry, which is the whole startup budget: refuse every retry so none starts after the deadline.
       const sleep = () => Promise.reject(new Error(`gh rate limit or transport failure: the backoff retry would end after the board claim deadline of ${STARTUP_RECONCILE_BUDGET_MS} ms`));
@@ -1587,7 +1718,7 @@ async function claimLaneOnBoard({ item, repo, root, env, runChild }) {
     const board = await enqueueBoardItem({ repo, itemNumber: item, column, cwd: root, env, runChild: boundedRunChild, signal });
     if (!board.enqueued) {
       failure = board.reason;
-    } else if (board.alreadyPresent && board.status !== column) {
+    } else if ("alreadyPresent" in board && board.alreadyPresent && board.status !== column) {
       const moved = await syncBoardStatus(repo, root, item, column, env, { runChild: boundedRunChild, log: () => {}, cwd: root, signal });
       if (moved.skipped) failure = moved.reason;
     }
@@ -1596,17 +1727,19 @@ async function claimLaneOnBoard({ item, repo, root, env, runChild }) {
   }
   return failure;
 }
-function withIssueLaneCommits(result, { issue, cwd, config, env, baseBranch }) {
+function withIssueLaneCommits(result: StartupResult, { issue, cwd, config, env, baseBranch }: { issue: number; cwd: string; config: Config; env: Env; baseBranch?: string }): StartupResult {
   if (resolveRuntimeHarness(env) !== "codex") return result;
   const gitEnv = gitEnvNoDirOverrides(env);
   const timeout = 10_000;
   try {
-    const [main, ...linked] = listWorktreeEntries(cwd, { env: gitEnv, timeout });
-    const lanePath = resolveWorktreePath({ repoRoot: main.path, kind: "issue", number: issue });
+    const listOptions = { env: gitEnv, timeout };
+    const [main, ...linked] = listWorktreeEntries(cwd, listOptions);
+    // `!`: each listed worktree has a path.
+    const lanePath = resolveWorktreePath({ repoRoot: main.path!, kind: "issue", number: issue });
     const lane = linked.find((entry) => entry.path === lanePath);
     // Git can still list a removed worktree until pruning. Verify its live linked checkout.
-    if (!lane?.branch || !lstatSync(path.join(lane.path, ".git"), { throwIfNoEntry: false })?.isFile()) return result;
-    const gitOpts = { cwd: lane.path, env: gitEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] };
+    if (!lane?.branch || !lstatSync(path.join(lane.path!, ".git"),{ throwIfNoEntry: false })?.isFile()) return result;
+    const gitOpts = { cwd: lane.path, env: gitEnv, encoding: "utf8" as const, stdio: ["ignore", "pipe", "pipe"] as ("ignore" | "pipe")[] };
     // The branch can advance after discovery. Compare and report the live checkout's HEAD.
     const [root, common, head, branchRef] = execFileSync("git", ["rev-parse", "--show-toplevel", "--path-format=absolute", "--git-common-dir", "HEAD", "--symbolic-full-name", "HEAD"], { ...gitOpts, timeout }).trim().split("\n");
     if (root !== lane.path || branchRef !== lane.branch) return result;
@@ -1620,11 +1753,11 @@ function withIssueLaneCommits(result, { issue, cwd, config, env, baseBranch }) {
     return { ...result, laneCommits: { branch, head }, nextAction, bundle: { ...result.bundle, nextAction } };
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
-    return { ...result, warnings: [...(result.warnings ?? []), `laneCommits: Git read failed: ${detail.trim()}`] };
+    return { ...result, warnings: [...((result.warnings as string[] | undefined) ?? []), `laneCommits: Git read failed: ${detail.trim()}`] };
   }
 }
 
-async function operate(options, context) {
+async function operate(options: Args, context: CommandContext & Seams): Promise<StartupResult> {
   const { adapter = createPiAdapter(), runChild } = context;
   const sessionCwd = adapter.getCwd();
   // Resolve repo root via the adapter so the CLI stays harness-agnostic.
@@ -1713,7 +1846,7 @@ async function operate(options, context) {
   }
   try { refreshRunContextHeartbeat({ env: adapter.getEnv(), cwd: sessionCwd }); } catch { /* best-effort lane heartbeat (#1963) */ }
   let result = withClaimRunContext(buildResolveDevLoopStartupResult(input, {
-    asyncStartMode,
+    asyncStartMode: asyncStartMode as string,
     adapter,
     config: devLoopConfig,
     claim: options.claim,
@@ -1728,12 +1861,12 @@ async function operate(options, context) {
   // Board claim of a started lane (ADR 0042 scope: a review route, a grill or worktree stop, a
   // no-strategy route, an ownership-exempt strategy and the read-only bypass start no lane).
   const boardRoot = shouldRunStartupReconcile(options) ? resolveBoardRoot(sessionCwd) : null;
-  const startedStrategy = result.bundleKind !== "needs_reconcile" && result.selectedStrategy !== "none" && ownershipGateAppliesToStrategy(result.selectedStrategy);
+  const startedStrategy = result.bundleKind !== "needs_reconcile" && result.selectedStrategy !== "none" && ownershipGateAppliesToStrategy(result.selectedStrategy!);
   const boardEnabled = boardRoot !== null && loadBoardConfig(boardRoot).enabled === true;
   if (boardEnabled && startedStrategy && !ownershipGateBypassed(adapter.getEnv())) {
     const target = input?.currentState?.target;
     const item = target?.issue ?? target?.pr;
-    let failure = await raceStartupBudget(claimLaneOnBoard({ item, repo: detectRepoSlug(repoRoot), root: boardRoot, env: adapter.getEnv(), runChild }));
+    let failure = await raceStartupBudget(claimLaneOnBoard({ item: item!, repo: detectRepoSlug(repoRoot)!, root: boardRoot, env: adapter.getEnv(), runChild }));
     if (failure === STARTUP_BUDGET_EXPIRED) failure = `no answer within ${STARTUP_RECONCILE_BUDGET_MS} ms`;
     // One line: collapse the whitespace of a multi-line gh error.
     if (failure !== null) context.stderr.write(`loop startup: board claim for item ${item} failed: ${String(failure ?? "").replace(/\s+/g, " ").trim() || "unknown error"}\n`);
@@ -1746,7 +1879,7 @@ async function operate(options, context) {
 // Progress or Next Up. Gated on a configured board so it never shells out to
 // gh in the no-.devloops unit tests; never writes stdout, never changes exit
 // code, never throws. Skips --input/--plan-file/--spike modes.
-async function selfHealBoard({ selfHeal }) {
+async function selfHealBoard({ selfHeal }: CommandContext & Seams) {
   if (!selfHeal) return;
   const { root, adapter, runChild } = selfHeal;
   try {
@@ -1755,7 +1888,7 @@ async function selfHealBoard({ selfHeal }) {
     await raceStartupBudget(reconcileQueue({ repo: detectRepoSlug(root) }, { env: adapter.getEnv(), cwd: root, skipTerminalColumn: true, runChild }));
   } catch { /* best-effort */ }
 }
-const SHELL = {
+const SHELL: CommandShell<Args, StartupResult, Seams> = {
   usage: `${USAGE}\n`,
   parse: parseResolveDevLoopStartupCliArgs,
   strictPaths: false,
@@ -1767,12 +1900,13 @@ const SHELL = {
   // A typed startup refusal also carries its reason and detail.
   formatError(error) {
     const text = formatCliError(error);
-    return error?.reason ? JSON.stringify({ ...JSON.parse(text), reason: error.reason, detail: error.detail }) : text;
+    const failure = error as Failure | null | undefined;
+    return failure?.reason ? JSON.stringify({ ...JSON.parse(text), reason: failure.reason, detail: failure.detail }) : text;
   },
 };
 // The process ends on its own: the board claim kills its gh children at the claim deadline,
 // so none outlives the claim. The reconcile after the bundle leaves its gh children unbounded.
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
