@@ -731,12 +731,51 @@ test("followUp: every fingerprint rejected posts no release-issue comment and no
   assert.equal(posted(runs).length + linked(runs).length, 0);
 }));
 
-for (const step of ["fastForward", "worktreeCleanup", "deferralFollowUp", "board", "actions"]) {
+const laterContext = (repo, extra = {}) => ({
+  mainCheckout: repo.mainCheckout, cwd: process.cwd(), repo: OPTIONS.repo, pr: OPTIONS.pr, branch: BRANCH, headSha: git(repo.worktree, ["rev-parse", "HEAD"]),
+  closingIssues: [], env: process.env, cleanupWorktree, ...extra,
+});
+const STUB_ENV = { ...process.env, GH_TOKEN: "t", DEV_LOOPS_GH_STUB: "1" };
+
+test("a second run of the later steps after a failed deferralFollowUp link comment posts the findings once", withRepo({}, async (repo) => {
+  // An untrusted copy of the source line on the release issue must not count as posted.
+  const copy = { body: `<!-- dev-loops:deferral-follow-up -->\nDeferred gate findings from ${PR_URL}, which closed https://github.com/${REPO}/issues/41:`, created_at: "2026-12-02T00:00:00Z", author_association: "NONE", user: { login: "stranger", type: "User" } };
+  const onRelease = [copy];
+  const h = followUp();
+  const { ghJson, runChild } = h.context;
+  h.context.ghJson = async (args) => (args.some((a) => String(a).endsWith("/issues/800/comments?per_page=100")) ? onRelease : ghJson(args));
+  let failLink = true;
+  h.context.runChild = async (cmd, args) => {
+    const result = await runChild(cmd, args);
+    if (args[2] === "800") onRelease.push({ body: arg(args, "--body"), html_url: RELEASE_URL, created_at: "2026-12-02T00:00:00Z", author_association: "OWNER", user: { login: "mfittko", type: "User" } });
+    return args[2] === "41" && failLink ? { code: 1, stdout: "", stderr: "link failed" } : result;
+  };
+  useMergeFake(h.context);
+  const context = laterContext(repo, { closingIssues: [41], env: STUB_ENV });
+  const first = await runPostMergeSteps(context, { board: async () => ({ ok: true }) });
+  assert.equal(first.deferralFollowUp.ok, false);
+  failLink = false;
+  const second = await runPostMergeSteps(context, { board: async () => ({ ok: true }) });
+  assert.deepEqual([second.deferralFollowUp.ok, second.deferralFollowUp.comment], [true, RELEASE_URL]);
+  assert.equal(posted(h.runs).length, 1, "one release-issue comment");
+  assert.equal(linked(h.runs).length, 2, "the failed link comment and the one that landed");
+}));
+
+test("a second run of the later steps after a failed board move moves the card", withRepo({}, async (repo) => {
+  const board = new Map([[7, "In Progress"]]);
+  const context = laterContext(repo, { env: STUB_ENV });
+  useMergeFake(withBoard(repo, {}, { board, failOn: "updateProjectV2ItemFieldValue" }));
+  const first = await runPostMergeSteps(context);
+  assert.equal(first.board.results[0].skipped, true);
+  assert.equal(board.get(7), "In Progress");
+  useMergeFake(withBoard(repo, {}, { board }));
+  await runPostMergeSteps(context);
+  assert.equal(board.get(7), "Done");
+}));
+
+for (const step of ["fastForward", "worktreeCleanup", "actions"]) {
   test(`a second run of the later steps after a failed ${step} step completes them`, withRepo({ actions: [{ name: "touch-marker", run: `touch ${MARKER}` }] }, async (repo) => {
-    const context = {
-      mainCheckout: repo.mainCheckout, cwd: process.cwd(), repo: OPTIONS.repo, pr: OPTIONS.pr, branch: BRANCH, headSha: git(repo.worktree, ["rev-parse", "HEAD"]),
-      closingIssues: [], env: process.env, cleanupWorktree,
-    };
+    const context = laterContext(repo);
     const first = await runPostMergeSteps(context, { [step]: async () => { throw new Error("step failed"); } });
     assert.match(first[step].reason, /step failed/);
     const second = await runPostMergeSteps(context);

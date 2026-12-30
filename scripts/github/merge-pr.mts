@@ -275,7 +275,9 @@ Merge classes:
 Output (stdout, JSON): { ok, merged, mergeCommit, approvedBy, mergeClass, approvalVia, approvalMatch, approveMergeLine, method, repo, pr, headSha, copilotConvergenceState, copilotDisposition, copilotCarriedConvergence, copilotBodyDisposition, droppedActItems, postMerge, ciRequirement }
   A refused merge prints the stderr refusal JSON with merged:false. A refused merge write names a recovery
   there when it is known (a new run after a moved head or base, or after a 405 whose second merge state
-  read fails). merged:null means the answer of the merge
+  read fails; the reconcile command after a 405 whose second read is BLOCKED while the gate-evidence status
+  is not green and the workflow exists; on a rate limit, the recovery of the error, else a new run after
+  the limit resets). merged:null means the answer of the merge
   write was lost and the read of the PR did not show the merge; the recovery is to read the PR state and,
   when it is MERGED, to run the later steps by hand.
   A real run reads the merge state again directly before the write and refuses with no write unless it is
@@ -1092,7 +1094,13 @@ export async function mergePr(options: MergePrOptions, runtime: MergePrRuntime =
 
   // All preconditions satisfied — perform the merge. NEVER a tag or publish.
   // The write carries the head every precondition was checked against, so a push in between merges nothing.
-  const outcome = await mergePullRequest({ repo: options.repo, pr: options.pr, method: options.method, sha: currentHeadSha }, { env });
+  const outcome = await mergePullRequest({ repo: options.repo, pr: options.pr, method: options.method, sha: currentHeadSha }, { env }).catch((error) => {
+    // A rate limit refuses the write itself, so nothing merged.
+    if (error?.code !== "RATE_LIMITED") throw error;
+    const recovery: string = error.recovery ?? "run merge-pr again after the rate limit resets";
+    // An error with its own recovery already names it in the message.
+    throw mergeRefusal(`the merge of PR #${options.pr} was refused: ${withRecovery({ reason: error.message, recovery: error.recovery ? undefined : recovery })}`, { ...headFields(), recovery });
+  });
   if (outcome.result === "rejected") {
     let recovery;
     // GitHub answers a protection rule with 405; 401, 403 and 451 are no statement about a required check.

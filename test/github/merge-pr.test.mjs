@@ -1411,6 +1411,12 @@ test("a refused merge write throws instead of reporting a false success", async 
   assert.match(threw.message, /the merge of PR #5 was refused/);
   assert.equal(threw.mergePrFailure.merged, false);
   assert.equal(threw.mergePrFailure.failures, undefined, "a merge-execution failure is not a precondition failure");
+
+  runtime.runChild = async () => ({ stdout: "", stderr: "gh: API rate limit exceeded for user ID 1. (HTTP 403)", code: 1 });
+  const limited = await mergePr(baseOptions(), runtime).catch((error) => error);
+  assert.match(limited.message, /the merge of PR #5 was refused: GitHub rate limit exceeded/);
+  assert.equal(limited.mergePrFailure?.merged, false);
+  assert.ok(limited.mergePrFailure?.recovery, "a rate-limited merge write names a recovery");
 });
 
 test("a 405 answer of the merge is refused: a moved base names a new run, a protection rule names none while gate-evidence is green", async () => {

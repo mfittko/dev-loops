@@ -101,11 +101,12 @@ const FOLLOW_UP_MARKER = "<!-- dev-loops:deferral-follow-up -->";
 // Issue N is the closing issue holding a trusted deferral comment from this PR. The bullets are the trusted deferral bullets on N posted after the newest trusted link comment, deduplicated by fingerprint.
 // The release issue is the one open issue (not a PR) in N's milestone titled exactly `Release <milestone title>`.
 // The link comment on N is the replacement record: it ends the bullet window, so a reopened issue that closes again records no duplicate. A failure after the release-issue comment keeps it and names it in the recovery.
+// A second run reuses a trusted release-issue comment that holds the same source line and is newer than the last link comment, and posts only the link comment.
 // ADR 4242: `rejected` holds the fingerprints the operator rejected in the focus file passed to merge-pr; their bullets are not recorded.
 // ADR 4137: a trusted `deferral-resolved` comment on the closing issue names deferred findings that a later change fixed; their bullets are not recorded.
 const DEFERRAL_RESOLVED_MARKER = "<!-- dev-loops:deferral-resolved -->";
 
-interface IssueComment { body: string; created_at?: string }
+interface IssueComment { body: string; created_at?: string; html_url?: string }
 
 export async function runDeferralFollowUp(
   { repo, pr, closingIssues, env, rejected = new Set() }: Pick<PostMergeContext, "repo" | "pr" | "closingIssues" | "env" | "rejected">,
@@ -116,6 +117,7 @@ export async function runDeferralFollowUp(
   let releaseIssue: number | null = null;
   let comment: string | null = null;
   let issue: number | null = null;
+  let cutoff = 0;
   try {
     const bullets: string[] = [];
     for (const candidate of closingIssues) {
@@ -124,7 +126,7 @@ export async function runDeferralFollowUp(
       const trusted: IssueComment[] = comments.filter((entry) => isTrusted(entry) && typeof entry?.body === "string");
       if (!trusted.some((entry) => isDeferralCommentFromPr(entry.body, { repo, pr }))) continue;
       issue = candidate;
-      const cutoff = Math.max(0, ...trusted.filter((entry) => entry.body.startsWith(FOLLOW_UP_LINK_MARKER)).map((entry) => Date.parse(entry.created_at ?? "") || 0));
+      cutoff = Math.max(0, ...trusted.filter((entry) => entry.body.startsWith(FOLLOW_UP_LINK_MARKER)).map((entry) => Date.parse(entry.created_at ?? "") || 0));
       const windowed = trusted.filter((c) => (Date.parse(c.created_at ?? "") || 0) > cutoff);
       const resolved = new Set(windowed.filter((c) => c.body.startsWith(DEFERRAL_RESOLVED_MARKER)).flatMap((c) => [...c.body.matchAll(LISTED_FINGERPRINT_RE)].map((m) => m[1])));
       const seen = new Set<string>();
@@ -158,7 +160,13 @@ export async function runDeferralFollowUp(
     releaseIssue = release;
     const prUrl = `https://github.com/${repo}/pull/${pr}`;
     const issueUrl = `https://github.com/${repo}/issues/${issue}`;
-    ({ commentUrl: comment } = await commentIssue({ repo, issue: release, body: [FOLLOW_UP_MARKER, `Deferred gate findings from ${prUrl}, which closed ${issueUrl}:`, "", ...bullets].join("\n") }, { env }));
+    const source = `Deferred gate findings from ${prUrl}, which closed ${issueUrl}:`;
+    const onRelease = await listIssueComments({ repo, pr: release }, { env }) as any[];
+    const isTrustedOnRelease = await resolveTrustedEvidencePredicate(onRelease, { env });
+    const landed: IssueComment | undefined = onRelease.find((entry) => isTrustedOnRelease(entry) && entry?.body?.startsWith(FOLLOW_UP_MARKER)
+      && entry.body.split(/\r?\n/).includes(source) && Date.parse(entry.created_at ?? "") > cutoff);
+    comment = landed?.html_url
+      ?? (await commentIssue({ repo, issue: release, body: [FOLLOW_UP_MARKER, source, "", ...bullets].join("\n") }, { env })).commentUrl;
     await commentIssue({ repo, issue, body: `${FOLLOW_UP_LINK_MARKER}\nDeferred gate findings recorded on ${comment} when ${prUrl} closed this issue.` }, { env });
     return { ok: true, releaseIssue, comment, reason: null, recovery: null };
   } catch (error) {

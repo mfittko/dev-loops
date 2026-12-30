@@ -404,8 +404,8 @@ function ghWriteOf(method, url, body = {}) {
   const labelRows = (names = []) => names.map((name) => ({ name }));
   const milestone = body.milestone ? { number: body.milestone } : null;
   if ((match = rest.match(/^pulls\/(\d+)\/merge$/u)) && method === "PUT") {
-    // A refused merge is a 405, a moved head a 409, and a lost answer a 500.
-    const failStatus = (message) => (/head branch was modified/iu.test(message) ? 409 : /connection reset/iu.test(message) ? 500 : 405);
+    // A refused merge is a 405, a moved head a 409, a used-up rate limit a 403, and a lost answer a 500.
+    const failStatus = (message) => (/head branch was modified/iu.test(message) ? 409 : /API rate limit exceeded/u.test(message) ? 403 : /connection reset/iu.test(message) ? 500 : 405);
     return { ...run(["pr", "merge", match[1], "--repo", repo, `--${body.merge_method}`, "--match-head-commit", body.sha], (stdout) => parsed(stdout) ?? {}), failStatus };
   }
   if (rest === "issues") {
