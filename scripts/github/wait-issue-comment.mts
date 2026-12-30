@@ -1,14 +1,13 @@
 #!/usr/bin/env node
 import { setTimeout as delay } from "node:timers/promises";
-import { parseArgs } from "node:util";
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { parseIssueNumber, parsePositiveInteger, requireTokenValue } from "../_cli-primitives.mts";
+import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { parseCliTokens, parseIssueNumber, parsePositiveInteger } from "@dev-loops/core/cli/primitives";
 import { ghJson } from "@dev-loops/core/github/gh";
 import { isTrustedRestComment } from "@dev-loops/core/github/comment-trust";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { DEFAULT_POLL_INTERVAL_MS } from "@dev-loops/core/loop/policy-constants";
 import { WAIT_CAP_MS, capWait, pendingFields, resolveTimeoutMs, scriptCommand } from "../lib/timeout-flag.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
 
 const USAGE = `Usage: wait-issue-comment.mjs --repo <owner/name> --issue <number> --timeout <seconds> [--last-read-id <id>] [--own-ids <id,id>]
@@ -32,42 +31,28 @@ Exit codes:
   0  Success
   1  Argument error or gh failure
   3  Comment trust config refused (stderr JSON with a state field)`;
-const parseError = buildParseError(USAGE);
+const parseError = (message) => Object.assign(new Error(message), { usage: USAGE });
 
 export function parseWaitIssueCommentArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      issue: { type: "string" },
-      timeout: { type: "string" },
-      "last-read-id": { type: "string" },
-      "own-ids": { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  const options = { help: false, repo: undefined, issue: undefined, timeoutMs: undefined, lastReadId: 0, ownIds: new Set(), jq: undefined, silent: false };
-  const value = (token) => requireTokenValue(token, parseError).trim();
-  for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
-    if (token.kind !== "option") continue;
-    if (token.name === "help") return { ...options, help: true };
-    if (token.name === "repo") options.repo = value(token);
-    else if (token.name === "issue") options.issue = parseIssueNumber(value(token), parseError);
-    else if (token.name === "last-read-id") options.lastReadId = parsePositiveInteger(value(token), "--last-read-id", parseError);
-    else if (token.name === "own-ids") options.ownIds = new Set(value(token).split(",").map((id) => parsePositiveInteger(id.trim(), "--own-ids", parseError)));
-    else if (token.name === "timeout") {
-      try {
-        options.timeoutMs = resolveTimeoutMs({ timeout: value(token) });
-      } catch (error) {
-        throw parseError(error.message);
-      }
-    } else if (!matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) {
-      throw parseError(`Unknown argument: ${token.rawName}`);
+  const { values } = parseCliTokens(argv, {
+    ...COMMAND_OPTIONS,
+    repo: { type: "string" },
+    issue: { type: "string" },
+    timeout: { type: "string" },
+    "last-read-id": { type: "string" },
+    "own-ids": { type: "string" },
+  }, parseError, { help: true });
+  const value = (name) => values.get(name)?.trim();
+  const options = { help: values.get("help") === true, argv, repo: value("repo"), issue: undefined, timeoutMs: undefined, lastReadId: 0, ownIds: new Set(), jq: values.get("jq"), silent: values.get("silent") === true, fields: values.get("fields") };
+  if (options.help) return options;
+  if (values.has("issue")) options.issue = parseIssueNumber(value("issue"), parseError);
+  if (values.has("last-read-id")) options.lastReadId = parsePositiveInteger(value("last-read-id"), "--last-read-id", parseError);
+  if (values.has("own-ids")) options.ownIds = new Set(value("own-ids").split(",").map((id) => parsePositiveInteger(id.trim(), "--own-ids", parseError)));
+  if (values.has("timeout")) {
+    try {
+      options.timeoutMs = resolveTimeoutMs({ timeout: value("timeout") });
+    } catch (error) {
+      throw parseError(error.message);
     }
   }
   if (options.repo === undefined || options.issue === undefined || options.timeoutMs === undefined) {
@@ -92,12 +77,7 @@ async function readNewComments({ repo, issue, lastReadId, ownIds }, { env, runCh
   };
 }
 
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, env = process.env, runChildImpl, delayImpl = delay, now = Date.now } = {}) {
-  const options = parseWaitIssueCommentArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return 0;
-  }
+async function operate(options, { env, runChildImpl, delayImpl = delay, now = Date.now }) {
   const { timeoutMs, remainingMs: cappedMs } = capWait(options.timeoutMs);
   const start = now();
   const deadline = start + timeoutMs;
@@ -115,17 +95,21 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   }
   const status = read.comments.length > 0 ? "changed" : "timeout";
   const remainingMs = cappedMs > 0 ? options.timeoutMs - (now() - start) : 0;
-  const pending = status === "timeout" && remainingMs > 0 ? pendingFields({ remainingMs, command: scriptCommand(import.meta.url), argv }) : {};
-  const result = { ok: true, status, repo: options.repo, issue: options.issue, ...read, ...pending };
-  return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout });
+  const pending = status === "timeout" && remainingMs > 0 ? pendingFields({ remainingMs, command: scriptCommand(import.meta.url), argv: options.argv }) : {};
+  return { ok: true, status, repo: options.repo, issue: options.issue, ...read, ...pending };
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  loadCommentTrustConfigOrExit(undefined, () => parseWaitIssueCommentArgs(process.argv.slice(2)).help);
-  runCli().then((code) => {
-    process.exitCode = code;
-  }).catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: parseWaitIssueCommentArgs,
+  operate,
+  loadTrust: (_options, { loadTrustConfig = () => loadCommentTrustConfigOrExit(undefined) }) => loadTrustConfig(),
+  formatError: formatCliError,
+  strictPaths: false,
+};
+
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

@@ -41,6 +41,14 @@ const unknown = (flag, next = HELP, extra = {}) =>
 const missing = (flag) => `Missing value for ${flag}\n<help>\n`;
 const focusMissing = (flag) => `${JSON.stringify({ ok: false, error: `Missing value for ${flag}`, recovery: "run with --help for the usage" })}\n`;
 
+// The thread commands replace the text of the strict node:util parser, and every parser error names the usage.
+const HINT = { hint: "run with --help for usage" };
+const strictThreadDifferences = (command, options) => Object.fromEntries([
+  [`${command} --no-such-option`, unknown("--no-such-option", HELP, HINT)],
+  [`${command} --silent=false`, unknown("--silent=false", HELP, HINT)],
+  ...options.map((option) => [`${command} --${option}`, `${JSON.stringify({ ok: false, error: `Missing value for --${option}`, ...HINT })}\n`]),
+]);
+
 // The listed differences of the recorded stderr, next to the `Unknown flag` text: the shared parser and the one
 // unknown-option text.
 const HEADLESS_HINT = "Usage: node scripts/claude/headless-dev-loop.mjs [--issue <n> | --pr <n>] [--prompt <text>] [--claude-bin <path>] [--dry-run]";
@@ -77,7 +85,9 @@ const DIFFERENCES = {
   "scripts/loop/check-retro-tooling.mjs --transcript": missing("--transcript"),
   "scripts/loop/check-retro-tooling.mjs --jq": missing("--jq"),
   "scripts/loop/check-retro-tooling.mjs --fields": missing("--fields"),
-  "scripts/release/assert-gh-wire-release.mjs --no-such-option": "Unknown argument: --no-such-option\n<help>\n",
+  ...strictThreadDifferences("scripts/github/reply-resolve-review-thread.mjs", ["repo", "pr", "comment-id", "thread-id", "body-file", "disposition", "allowed-refs", "jq", "fields"]),
+  ...strictThreadDifferences("scripts/github/unresolve-review-thread.mjs", ["repo", "pr", "thread-id", "jq", "fields"]),
+  "scripts/release/assert-gh-wire-release.mjs --no-such-option":"Unknown argument: --no-such-option\n<help>\n",
   "scripts/release/assert-core-dependency-version.mjs --help": "::error::Unknown argument: --help\n",
   "scripts/release/assert-core-dependency-version.mjs --no-such-option": "::error::Unknown argument: --no-such-option\n",
   "scripts/release/extract-changelog-section.mjs --no-such-option": "error: Unknown argument: --no-such-option\n\n<help>\n",

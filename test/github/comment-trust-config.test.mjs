@@ -162,7 +162,8 @@ test("a help token that is an option value does not skip the trust load, while a
     const script = new URL("../../scripts/github/capture-review-threads.mts", import.meta.url).pathname;
     const run = (...args) => spawnSync(process.execPath, [script, ...args], { cwd: dir, encoding: "utf8" });
     assert.equal(run("--repo", "o/r", "--pr", "1", "--output", "-h").status, 3);
-    assert.equal(run("--repo", "o/r", "--pr", "1", "--output", "--help").status, 3);
+    // A value that looks like a flag is an argument error, which the runner reports before any trust read.
+    assert.equal(run("--repo", "o/r", "--pr", "1", "--output", "--help").status, 1);
     assert.equal(run("--repo", "o/r", "-h").status, 0);
     assert.equal(run("--repo", "o/r", "--help").status, 0);
     assert.equal(run("--repo=o/r", "--help").status, 0);

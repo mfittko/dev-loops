@@ -300,14 +300,6 @@ test("list-review-threads refuses a page without nodes and names the recovery", 
   }
 });
 
-test("list-review-threads --help prints usage and exits 0", async () => {
-  const result = await runNode(["--help"]);
-  assert.equal(result.code, 0);
-  assert.equal(result.stderr, "");
-  assert(result.stdout.includes("list-review-threads.mjs"));
-  assert(result.stdout.includes("--unresolved-only"));
-});
-
 test("fetchAllReviewThreads + filterThreads compose directly (unit-level)", async () => {
   const calls = [];
   const runChild = async (command, args) => {

@@ -9,10 +9,9 @@ import {
   parseUnresolvedThreadBodies,
   readInput,
 } from "../_core-helpers.mts";
-import { parseArgs } from "node:util";
-import { parsePrNumber, requireTokenValue } from "../_cli-primitives.mts";
+import { parseCliTokens, parsePrNumber } from "@dev-loops/core/cli/primitives";
 import { REVIEW_THREADS_QUERY } from "@dev-loops/core/github/pr-reads";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
 import { fetchGithubReviewThreadsPayload } from "./_review-threads-read.mts";
 export { fetchGithubReviewThreadsPayload, REVIEW_THREADS_QUERY };
@@ -54,71 +53,37 @@ Exit codes:
   2   Invalid --jq filter
   3   Comment trust config refused (stderr JSON with a state field)
 `;
+const bareFlag = (flag) => ({
+  type: "boolean" as const,
+  read: (value) => {
+    throw new Error(`${flag} is a bare flag and takes no value (got "${value}")`);
+  },
+});
+
 export function parseCaptureCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      input: { type: "string" },
-      output: { type: "string" },
-      repo: { type: "string" },
-      pr: { type: "string" },
-      unresolved: { type: "boolean" },
-      bodies: { type: "boolean" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
+  const { values } = parseCliTokens(argv, {
+    ...COMMAND_OPTIONS,
+    input: { type: "string" },
+    output: { type: "string" },
+    repo: { type: "string" },
+    pr: { type: "string" },
+    unresolved: bareFlag("--unresolved"),
+    bodies: bareFlag("--bodies"),
+  }, null, { help: true });
   const options = {
-    inputPath: undefined,
-    outputPath: undefined,
-    repo: undefined,
+    help: values.get("help") === true,
+    inputPath: values.get("input"),
+    outputPath: values.get("output"),
+    repo: values.get("repo"),
     pr: undefined,
-    unresolved: false,
-    bodies: false,
-    help: false,
-    jq: undefined,
-    silent: false,
+    unresolved: values.has("unresolved"),
+    bodies: values.has("bodies"),
+    jq: values.get("jq"),
+    silent: values.get("silent") === true,
+    fields: values.get("fields"),
   };
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw new Error(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "input") {
-      options.inputPath = requireTokenValue(token);
-      continue;
-    }
-    if (token.name === "output") {
-      options.outputPath = requireTokenValue(token);
-      continue;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token);
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePrNumber(requireTokenValue(token));
-      continue;
-    }
-    if (token.name === "unresolved" || token.name === "bodies") {
-      if (token.value !== undefined) {
-        throw new Error(`${token.rawName} is a bare flag and takes no value (got "${token.value}")`);
-      }
-      options[token.name] = true;
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t))) continue;
-    throw new Error(`Unknown argument: ${token.rawName}`);
-  }
+  if (options.help) return options;
+  if (values.has("pr")) options.pr = parsePrNumber(values.get("pr"));
   if (options.unresolved !== options.bodies) {
     throw new Error("--unresolved and --bodies are only valid together (the working-set view has one shape)");
   }
@@ -144,20 +109,7 @@ async function writeOutputFile(outputPath, payload) {
   await mkdir(path.dirname(outputPath), { recursive: true });
   await writeFile(outputPath, `${JSON.stringify(payload)}\n`, "utf8");
 }
-export async function runCli(
-  argv = process.argv.slice(2),
-  {
-    stdin = process.stdin,
-    stdout = process.stdout,
-    env = process.env,
-    ghCommand = "gh",
-  } = {},
-) {
-  const options = parseCaptureCliArgs(argv);
-  if (options.help) {
-    stdout.write(HELP);
-    return;
-  }
+async function operate(options, { env, ghCommand, stdin = process.stdin }) {
   const parse = options.unresolved ? parseUnresolvedThreadBodies : parseReviewThreads;
   let source;
   let parsed;
@@ -185,16 +137,17 @@ export async function runCli(
   if (options.outputPath) {
     await writeOutputFile(options.outputPath, payload);
   }
-  return emitResult(payload, { jq: options.jq, silent: options.silent, fields: options.fields, stdout });
+  return payload;
 }
-if (isDirectCliRun(import.meta.url)) {
-  loadCommentTrustConfigOrExit(undefined, () => parseCaptureCliArgs(process.argv.slice(2)).help);
-  runCli().then((code) => {
-    if (typeof code === "number") {
-      process.exitCode = code;
-    }
-  }).catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
+const SHELL = {
+  usage: HELP,
+  parse: parseCaptureCliArgs,
+  operate,
+  loadTrust: () => loadCommentTrustConfigOrExit(undefined),
+  formatError: formatCliError,
+  strictPaths: false,
+};
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

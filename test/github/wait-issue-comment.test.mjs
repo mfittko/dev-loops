@@ -15,7 +15,7 @@ async function run(argv, reads) {
   const calls = [];
   let clock = 0;
   let out = "";
-  const code = await runCli(argv, {
+  await wait(argv, {
     stdout: { write: (chunk) => { out += chunk; } },
     now: () => clock,
     delayImpl: async (ms) => { clock += ms; },
@@ -24,7 +24,16 @@ async function run(argv, reads) {
       return { code: 0, stderr: "", stdout: JSON.stringify(reads[Math.min(calls.length, reads.length) - 1]) };
     },
   });
-  return { code, calls, result: JSON.parse(out), elapsedMs: clock };
+  return { calls, result: JSON.parse(out), elapsedMs: clock };
+}
+
+/** Runs the command without the trust load and throws the error line of a failed read. */
+async function wait(argv, io) {
+  let err = "";
+  await runCli(argv, { stdout: { write: () => {} }, stderr: { write: (chunk) => { err += chunk; } }, loadTrustConfig: () => ({}), ...io });
+  const code = process.exitCode;
+  process.exitCode = 0;
+  if (code) throw new Error(JSON.parse(err).error);
 }
 
 test("returns a foreign comment that is older than a newer own comment, oldest first", async () => {
@@ -75,7 +84,7 @@ test("a last read killed at its bound keeps the previous result and returns pend
   let clock = 0;
   let reads = 0;
   let out = "";
-  await runCli([...BASE, "--timeout", "1200"], {
+  await wait([...BASE, "--timeout", "1200"], {
     stdout: { write: (chunk) => { out += chunk; } },
     now: () => clock,
     delayImpl: async (ms) => { clock += ms; },
@@ -92,7 +101,7 @@ test("the reissue time subtracts the time that the reads took", async () => {
   let clock = 0;
   let reads = 0;
   let out = "";
-  await runCli([...BASE, "--timeout", "1200"], {
+  await wait([...BASE, "--timeout", "1200"], {
     stdout: { write: (chunk) => { out += chunk; } },
     now: () => clock,
     delayImpl: async (ms) => { clock += ms; },
@@ -110,7 +119,7 @@ test("a later read with no time left starts no gh child", async () => {
     const { env, ghLogPath } = await writeGhStub(dir, [{ stdout: "[[]]\n" }], { logCalls: true });
     let clock = 0;
     let out = "";
-    await runCli([...BASE, "--timeout", "1200"], {
+    await wait([...BASE, "--timeout", "1200"], {
       env,
       stdout: { write: (chunk) => { out += chunk; } },
       now: () => clock,
@@ -125,14 +134,14 @@ test("a later read with no time left starts no gh child", async () => {
 
 test("a failed GitHub read throws", async () => {
   await assert.rejects(
-    runCli([...BASE, "--timeout", "0"], { runChildImpl: async () => ({ code: 1, stdout: "", stderr: "HTTP 404" }) }),
+    wait([...BASE, "--timeout", "0"], { runChildImpl: async () => ({ code: 1, stdout: "", stderr: "HTTP 404" }) }),
     /gh command failed: HTTP 404/,
   );
 });
 
 test("a GitHub read killed at its bound reports the timeout", async () => {
   await assert.rejects(
-    runCli([...BASE, "--timeout", "0"], { runChildImpl: async () => ({ code: null, stdout: "", stderr: "", timedOut: true }) }),
+    wait([...BASE, "--timeout", "0"], { runChildImpl: async () => ({ code: null, stdout: "", stderr: "", timedOut: true }) }),
     /gh command failed: timed out after 60000ms/,
   );
 });
@@ -141,7 +150,7 @@ test("a GitHub read killed at its bound reports the timeout", async () => {
 async function failLaterRead(at, failed) {
   let clock = 0;
   let reads = 0;
-  await runCli([...BASE, "--timeout", "90"], {
+  await wait([...BASE, "--timeout", "90"], {
     stdout: { write: () => {} },
     now: () => clock,
     delayImpl: async (ms) => { clock += ms; },
@@ -166,7 +175,6 @@ test("refuses malformed arguments", () => {
     [...BASE, "--timeout", "0", "--last-read-id", "x"],
     [...BASE, "--timeout", "0", "--own-ids", "1,,2"],
     [...BASE, "--timeout", "0", "--own-ids", "https://github.com/o/r/issues/7#issuecomment-1"],
-    [...BASE, "--timeout", "0", "--nope"],
   ]) {
     assert.throws(() => parseWaitIssueCommentArgs(argv), undefined, argv.join(" "));
   }

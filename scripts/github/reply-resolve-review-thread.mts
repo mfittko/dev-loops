@@ -1,9 +1,8 @@
 #!/usr/bin/env node
 import { readFile } from "node:fs/promises";
 import process from "node:process";
-import { parseArgs } from "node:util";
 import { isDirectCliRun } from "@dev-loops/core/cli/helpers";
-import { parsePositiveInteger, parseAllowedRefsCsv } from "@dev-loops/core/cli/primitives";
+import { parseCliTokens, parsePositiveInteger, parseAllowedRefsCsv } from "@dev-loops/core/cli/primitives";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { NO_OVERRIDE_BODY_REMEDY, assertWritableBody } from "@dev-loops/core/github/issue-ops";
 import {
@@ -12,7 +11,7 @@ import {
   replyAndMaybeResolve,
   validateResolutionMessage,
 } from "./_review-thread-mutations.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 import { formatCliError } from "../_core-helpers.mts";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
 
@@ -43,27 +42,18 @@ function parseError(message) {
 }
 
 function parseCliArgs(argv) {
-  let values;
-  try {
-    ({ values } = parseArgs({
-      args: argv,
-      options: {
-        repo: { type: "string" },
-        pr: { type: "string" },
-        "comment-id": { type: "string" },
-        "thread-id": { type: "string" },
-        "body-file": { type: "string" },
-        disposition: { type: "string" },
-        "allowed-refs": { type: "string" },
-        help: { type: "boolean", short: "h" },
-        ...JQ_OUTPUT_PARSE_OPTIONS,
-      },
-      strict: true,
-      allowPositionals: false,
-    }));
-  } catch (err) {
-    throw parseError(err instanceof Error ? err.message : String(err));
-  }
+  const parsed = parseCliTokens(argv, {
+    ...COMMAND_OPTIONS,
+    silent: { ...COMMAND_OPTIONS.silent, inline: "refuse" },
+    repo: { type: "string" },
+    pr: { type: "string" },
+    "comment-id": { type: "string" },
+    "thread-id": { type: "string" },
+    "body-file": { type: "string" },
+    disposition: { type: "string" },
+    "allowed-refs": { type: "string" },
+  }, parseError, { help: true });
+  const values = Object.fromEntries(parsed.values);
 
   if (values.help) {
     return { help: true };
@@ -97,49 +87,38 @@ function parseCliArgs(argv) {
   };
 }
 
-async function run(argv) {
-  const parsed = parseCliArgs(argv);
-  if (parsed.help) {
-    process.stdout.write(`${USAGE}\n`);
-    return 0;
-  }
-
-  // Reject a syntactically invalid --jq BEFORE the mutation below, so a
-  // malformed filter can never reply/resolve the thread then fail
-  // (BASE-JQ-OUTPUT-GUARANTEE would otherwise catch it after the fact ->
-  // ok:false on a call that already succeeded -> a caller retry double-applies).
-  const jqSyntaxError = preflightJqFilter(parsed.jq, { stderr: process.stderr });
-  if (jqSyntaxError !== undefined) return jqSyntaxError;
-  const fieldsError = preflightFieldsSpec(parsed.fields, { jq: parsed.jq, silent: parsed.silent });
-  if (fieldsError !== undefined) return fieldsError;
-
+async function operate(parsed, { env, ghCommand }) {
   const { repo: repoSlug, pr, commentId, threadId, bodyFile, allowedRefs, disposition } = parsed;
   const rawBody = await readFile(bodyFile, "utf8");
   if (rawBody.trim().length === 0) throw new Error("--body-file must contain non-empty text");
   assertWritableBody(rawBody, `--body-file ${bodyFile}`, false, NO_OVERRIDE_BODY_REMEDY);
   validateResolutionMessage(rawBody);
   if (disposition === "fixed") {
-    await assertFixedReplyShas([rawBody], { repo: repoSlug, pr }, { env: process.env });
+    await assertFixedReplyShas([rawBody], { repo: repoSlug, pr }, { env });
   }
 
   const result = await replyAndMaybeResolve(
     { repo: repoSlug, pr, commentId, threadId, body: rawBody, resolve: true, allowedRefs },
-    { env: process.env, ghCommand: "gh" },
+    { env, ghCommand },
   );
 
-  return emitResult({
+  return {
     ok: true, repo: repoSlug, pr, commentId, threadId,
     replyId: result.replyId, replyUrl: result.replyUrl, resolved: true,
-  }, { jq: parsed.jq, silent: parsed.silent, fields: parsed.fields });
+  };
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  loadCommentTrustConfigOrExit(undefined, () => parseCliArgs(process.argv.slice(2)).help);
-  run(process.argv.slice(2)).then(
-    (code) => { process.exitCode = typeof code === "number" ? code : 0; },
-    (error) => {
-      process.stderr.write(`${formatCliError(error)}\n`);
-      process.exitCode = 1;
-    },
-  );
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: parseCliArgs,
+  operate,
+  loadTrust: () => loadCommentTrustConfigOrExit(undefined),
+  formatError: formatCliError,
+  strictPaths: false,
+};
+
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

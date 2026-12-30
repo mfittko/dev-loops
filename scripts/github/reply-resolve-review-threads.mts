@@ -1,11 +1,7 @@
 #!/usr/bin/env node
-import { parseArgs } from "node:util";
 import { readFile } from "node:fs/promises";
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import {
-  parsePrNumber,
-  requireTokenValue,
-} from "../_cli-primitives.mts";
+import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { parseCliTokens, parsePrNumber } from "@dev-loops/core/cli/primitives";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import {
   authorMatchesFilter,
@@ -16,7 +12,7 @@ import {
   replyAndMaybeResolve,
   validateResolutionMessage,
 } from "./_review-thread-mutations.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
 const USAGE = `Usage: reply-resolve-review-threads.mjs --repo <owner/name> --pr <number> [--author <login>] (((--message <text> | stdin) --disposition <fixed|deferred|rejected>) | --message-map <path>) [--resolve]
 Reply to all matching unresolved review threads on one PR and optionally resolve them.
@@ -57,84 +53,38 @@ Exit codes:
   1  Argument error or gh/runtime failure
   2  Invalid --jq filter
   3  Comment trust config refused (stderr JSON with a state field)`.trim();
-const parseError = buildParseError(USAGE);
+const parseError = (message) => Object.assign(new Error(message), { usage: USAGE });
 export function parseReplyResolveThreadsCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      pr: { type: "string" },
-      author: { type: "string" },
-      message: { type: "string" },
-      "message-map": { type: "string" },
-      disposition: { type: "string" },
-      resolve: { type: "boolean" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
+  const { values } = parseCliTokens(argv, {
+    ...COMMAND_OPTIONS,
+    repo: { type: "string" },
+    pr: { type: "string" },
+    author: { type: "string" },
+    message: { type: "string" },
+    "message-map": { type: "string" },
+    disposition: { type: "string" },
+    resolve: { type: "boolean", inline: "ignore" },
+  }, parseError, { help: true });
   const options = {
-    help: false,
-    repo: undefined,
+    help: values.get("help") === true,
+    repo: values.get("repo")?.trim(),
     pr: undefined,
-    author: "all",
-    message: undefined,
-    messageMap: undefined,
-    disposition: undefined,
-    resolve: false,
+    author: values.get("author")?.trim() ?? "all",
+    message: values.get("message"),
+    messageMap: values.get("message-map")?.trim(),
+    disposition: values.get("disposition")?.trim(),
+    resolve: values.has("resolve"),
+    jq: values.get("jq"),
+    silent: values.get("silent") === true,
+    fields: values.get("fields"),
   };
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePrNumber(requireTokenValue(token, parseError), parseError);
-      continue;
-    }
-    if (token.name === "author") {
-      options.author = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "message") {
-      options.message = requireTokenValue(token, parseError);
-      continue;
-    }
-    if (token.name === "message-map") {
-      const messageMap = requireTokenValue(token, parseError).trim();
-      if (messageMap.length === 0) {
-        throw parseError("--message-map requires a non-empty path");
-      }
-      options.messageMap = messageMap;
-      continue;
-    }
-    if (token.name === "disposition") {
-      const value = requireTokenValue(token, parseError).trim();
-      if (!REPLY_DISPOSITIONS.includes(value)) {
-        throw parseError(`--disposition must be one of ${REPLY_DISPOSITIONS.join("|")}`);
-      }
-      options.disposition = value;
-      continue;
-    }
-    if (token.name === "resolve") {
-      options.resolve = true;
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
+  if (options.help) return options;
+  if (values.has("pr")) options.pr = parsePrNumber(values.get("pr"), parseError);
+  if (options.messageMap === "") {
+    throw parseError("--message-map requires a non-empty path");
+  }
+  if (options.disposition !== undefined && !REPLY_DISPOSITIONS.includes(options.disposition)) {
+    throw parseError(`--disposition must be one of ${REPLY_DISPOSITIONS.join("|")}`);
   }
   if (options.repo === undefined || options.pr === undefined) {
     throw parseError("Replying and resolving review threads requires both --repo <owner/name> and --pr <number>");
@@ -376,27 +326,7 @@ function attachPartialProgress(error, partialProgress) {
   wrapped.partialProgress = partialProgress;
   return wrapped;
 }
-export async function runCli(
-  argv = process.argv.slice(2),
-  {
-    stdin = process.stdin,
-    stdout = process.stdout,
-    stderr = process.stderr,
-    env = process.env,
-    ghCommand = "gh",
-  } = {},
-) {
-  const options = parseReplyResolveThreadsCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
-  // Reject a bad --jq or --fields before any reply or resolve mutation, so a late output error cannot trigger a duplicate retry.
-  const outputError = preflightJqFilter(options.jq, { stderr }) ?? preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr });
-  if (outputError !== undefined) {
-    process.exitCode = outputError;
-    return;
-  }
+async function operate(options, { env, ghCommand, stdin = process.stdin }) {
   const messageMap = options.messageMap === undefined ? null : await loadMessageMap(options.messageMap);
   const message = await resolveMessageInput(options, { stdin });
   if (typeof message === "string") {
@@ -489,15 +419,18 @@ export async function runCli(
     }
     throw attachPartialProgress(error, buildPartialProgress({ ...partialBase, results }));
   }
-  process.exitCode = emitResult(
-    { ok: true, ...buildPartialProgress({ ...partialBase, results }) },
-    { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr },
-  );
+  return { ok: true, ...buildPartialProgress({ ...partialBase, results }) };
 }
-if (isDirectCliRun(import.meta.url)) {
-  loadCommentTrustConfigOrExit(undefined, () => parseReplyResolveThreadsCliArgs(process.argv.slice(2)).help);
-  runCli().catch((error) => {
-    process.stderr.write(`${JSON.stringify(toCliFailurePayload(error))}\n`);
-    process.exitCode = 1;
-  });
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: parseReplyResolveThreadsCliArgs,
+  operate,
+  loadTrust: () => loadCommentTrustConfigOrExit(undefined),
+  formatArgumentError: (error) => JSON.stringify(toCliFailurePayload(error)),
+  formatError: (error) => JSON.stringify(toCliFailurePayload(error)),
+  strictPaths: false,
+};
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
