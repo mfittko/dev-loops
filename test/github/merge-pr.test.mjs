@@ -130,6 +130,8 @@ function makeRuntime({
         if (args[0] === "pr" && args[1] === "view" && args.includes("files")) {
           return prFilesCode ? { stdout: "", stderr: "files read failed", code: prFilesCode } : { stdout: prFiles.join("\n"), stderr: "", code: 0 };
         }
+        // The merge write: an answer without a merge commit leaves the merge open, as a queued merge does.
+        if (args[0] === "pr" && args[1] === "merge") return { stdout: JSON.stringify(postMergeState === "MERGED" ? { sha: MERGE_COMMIT } : {}), stderr: "", code: 0 };
         return { stdout: "", stderr: "", code: 0 };
       },
       detectEvidence: async () => ({ ...evidence, currentHeadSha: evidenceHead }),
@@ -751,8 +753,6 @@ test("fully-satisfied standing-authorized drain merge succeeds, stamps the appro
   // exactly one lifecycle mutation, and it is the base merge — never a tag/publish.
   assert.equal(calls.runChild.length, 1);
   assert.deepEqual(calls.runChild[0].args, ["pr", "merge", "5", "--repo", "mfittko/dev-loops", "--squash", "--match-head-commit", HEAD]);
-  // env is passed positionally (a real GH_TOKEN reaches the child), not as { env }.
-  assert.deepEqual(calls.runChild[0].env, TEST_ENV);
   assert.ok(!calls.runChild.some((c) => c.args.join(" ").match(/release|publish|tag/)));
 });
 
@@ -1399,8 +1399,40 @@ test("a non-zero or signal-killed `gh pr merge` throws instead of reporting a fa
     let threw = null;
     try { await mergePr(baseOptions(), runtime); } catch (e) { threw = e; }
     assert.ok(threw, `a failed merge (code ${code}) must throw`);
-    assert.match(threw.message, /gh pr merge did not succeed/);
-    assert.ok(!threw.mergePrFailure, "a merge-execution failure is not a precondition failure");
+    assert.match(threw.message, /the merge of PR #5 was refused/);
+    assert.equal(threw.mergePrFailure.merged, false);
+    assert.equal(threw.mergePrFailure.failures, undefined, "a merge-execution failure is not a precondition failure");
+  }
+});
+
+test("a 405 answer of the merge is refused: a moved base names a new run, a protection rule names none while gate-evidence is green", async () => {
+  for (const [stderr, recovery] of [
+    ["Base branch was modified. Review and try the merge again.", "run merge-pr again; it reads the head and the gates again"],
+    ["Head branch was modified. Review and try the merge again.", "run merge-pr again; it reads the head and the gates again"],
+    ["Pull Request is not mergeable", undefined],
+  ]) {
+    const { runtime, calls } = makeRuntime({ prView: { statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }, { state: "SUCCESS", context: "gate-evidence" }] } });
+    const answered = runtime.runChild;
+    runtime.runChild = async (cmd, args, env) => (args[1] === "merge" ? { stdout: "", stderr, code: 1 } : answered(cmd, args, env));
+    const threw = await mergePr(baseOptions(), runtime).catch((error) => error);
+    assert.deepEqual([threw.mergePrFailure?.merged, threw.mergePrFailure?.recovery], [false, recovery], stderr);
+    assert.deepEqual(calls.postMerge, []);
+  }
+});
+
+test("a lost answer of the merge is confirmed by the read of the pull request, and unknown without it", async () => {
+  for (const [pull, merged] of [[{ merged: true, merge_commit_sha: MERGE_COMMIT, head: { sha: HEAD } }, true], [{}, null]]) {
+    const { runtime, calls } = makeRuntime();
+    const answered = runtime.runChild;
+    runtime.runChild = async (cmd, args, env) => {
+      if (args[1] === "merge") return { stdout: "", stderr: "connection reset by peer", code: 1 };
+      if (args[1] === "repos/mfittko/dev-loops/pulls/5") return { stdout: JSON.stringify(pull), stderr: "", code: 0 };
+      return answered(cmd, args, env);
+    };
+    const result = await mergePr(baseOptions(), runtime).catch((error) => error.mergePrFailure);
+    assert.equal(result.merged, merged);
+    assert.equal(calls.postMerge.length > 0, merged === true);
+    if (merged === null) assert.match(result.recovery, /read the state of PR #5/);
   }
 });
 

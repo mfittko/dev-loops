@@ -90,9 +90,9 @@ function makeRuntime(repo, { prView = {}, mergeCode = 0, postMergeState = "MERGE
       if (args.includes("mergeCommit,state")) return { mergeCommit: { oid: MERGE_COMMIT }, state: postMergeState };
       return view;
     },
-    runChild: async (cmd, args) => (args[0] === "pr" && args[1] === "merge"
-      ? { stdout: "", stderr: mergeCode ? "merge blocked" : "", code: mergeCode }
-      : { stdout: "", stderr: "", code: 0 }),
+    runChild: useGhBridge(async (cmd, args) => (args[0] === "pr" && args[1] === "merge"
+      ? { stdout: JSON.stringify(postMergeState === "MERGED" ? { sha: MERGE_COMMIT } : {}), stderr: mergeCode ? "merge blocked" : "", code: mergeCode }
+      : { stdout: "", stderr: "", code: 0 })),
     detectEvidence: async () => ({ ok: true, sizeOutcome: "pass", touchesT1: false, failures: [], currentHeadSha: head }),
     fetchHeadDeclaredKeys: async () => [],
     fetchPrHead: () => {},
@@ -167,8 +167,8 @@ test("AC3: a repo with no declared actions produces an empty result and no error
 
 const NOT_MERGED_CASES = [
   { name: "refused merge (precondition failure)", overrides: { prView: { mergeable: "CONFLICTING" } }, error: /Merge preconditions not satisfied/ },
-  { name: "failed gh pr merge", overrides: { mergeCode: 1 }, error: /gh pr merge did not succeed/ },
-  { name: "non-MERGED postcondition", overrides: { postMergeState: "OPEN" }, error: /not MERGED/ },
+  { name: "refused merge write", overrides: { mergeCode: 1 }, error: /the merge of PR #7 was refused/ },
+  { name: "merge answer without a merge commit", overrides: { postMergeState: "OPEN" }, error: /the merge of PR #7 is unknown/ },
 ];
 
 for (const { name, overrides, error } of NOT_MERGED_CASES) {
@@ -367,7 +367,9 @@ function withBoard(repo, runtime, { board, failOn = null, log = [], done = "Done
   const columns = done === "Done" ? "" : `queue:\n  statusColumns:\n    done: ${done}\n`;
   writeFileSync(path.join(repo.mainCheckout, ".devloops"), `version: 1\ntracker:\n  board:\n    number: 7\n${columns}`);
   const boardChild = boardRunChild({ board, log, failOn, repo: OPTIONS.repo, done });
-  useGhBridge(answer ?? boardChild);
+  useGhBridge((cmd, args, ...rest) => (args[0] === "pr" && args[1] === "merge"
+    ? { code: 0, stdout: JSON.stringify({ sha: MERGE_COMMIT }), stderr: "" }
+    : (answer ?? boardChild)(cmd, args, ...rest)));
   return runtime;
 }
 

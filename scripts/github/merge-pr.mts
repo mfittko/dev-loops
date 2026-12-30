@@ -52,6 +52,7 @@ import { resolveOperatorPathRefusal } from "./_operator-path-commits.mts";
 import { scanDiffText } from "@dev-loops/core/security/secret-scan";
 import { fetchHeadDeclaredKeys as unboundedFetchHeadDeclaredKeys } from "./fetch-head-declared-keys.mts";
 import { ghAsync } from "@dev-loops/core/github/gh-call-log";
+import { mergePullRequest } from "@dev-loops/core/github/pr-writes";
 import { promisify } from "node:util";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
 import { isDeferralCommentFromPr, resolveTrustedEvidencePredicate } from "./_finding-markers.mts";
@@ -259,6 +260,9 @@ Merge classes:
              current head.
 
 Output (stdout, JSON): { ok, merged, mergeCommit, approvedBy, mergeClass, approvalVia, approvalMatch, approveMergeLine, method, repo, pr, headSha, copilotConvergenceState, copilotDisposition, copilotCarriedConvergence, copilotBodyDisposition, droppedActItems, postMerge, ciRequirement }
+  A refused merge prints the stderr refusal JSON with merged:false. A refused merge write names a recovery
+  there when it is known (a new run after a moved head or base). merged:null means the answer of the merge
+  write was lost and the read of the PR did not show the merge; the recovery is to read the PR state.
   ciRequirement: "waived_by_config" when a local validation artifact satisfied ci_green; else absent
   droppedActItems: [{ fingerprint, decision }] for each open act item that the --operator-focus-file rejected at the
   act-list check, on the merge and --check results; [] without the flag, without an act list, or when the
@@ -1247,63 +1251,28 @@ export async function mergePr(options, runtime = {}) {
   }
 
   // All preconditions satisfied — perform the merge. NEVER a tag or publish.
-  // runChild resolves for ANY exit code (it only rejects on a spawn error), so a
-  // `gh pr merge` that exits non-zero (a branch-protection block, a precondition
-  // that shifted between check and merge, a transient conflict) must be caught
-  // explicitly — otherwise the wrapper would report ok/exit-0 for a merge that
-  // never happened.
-  // `--match-head-commit <sha>` pins the mutation to the exact head every
-  // precondition was checked against: a push between the reads and this command
-  // makes `gh pr merge` fail closed instead of merging an unchecked newer head.
-  // `env` is runChild's THIRD POSITIONAL arg (not an options object) — passing
-  // `{ env }` would replace the child env with `{ env: ... }`, stripping
-  // GH_TOKEN/PATH so `gh` could not run.
-  const mergeRun = await runChild(
-    ghCommand,
-    ["pr", "merge", String(options.pr), "--repo", options.repo, `--${options.method}`, "--match-head-commit", currentHeadSha],
-    env,
-  );
-  // Anything but an explicit code 0 fails closed: a non-zero exit AND a
-  // signal-kill (runChild resolves `{ code: null }`) both mean the merge did
-  // not cleanly succeed, so neither may report ok/exit-0.
-  if (!mergeRun || mergeRun.code !== 0) {
-    const rawStderr = (mergeRun?.stderr || "").trim() || "no stderr";
-    // The observed real-world path (docs/decisions/0076): every real
-    // precondition (including
-    // `ciGreen`, which already EXCLUDES `gate-evidence` — see
-    // resolveCiGreenFromRollup) passed, so `gh pr merge` is the first place a
-    // stale/non-success `gate-evidence` REQUIRED context surfaces, and GitHub's
-    // own stderr for that block is the generic "base branch policy prohibits
-    // the merge" — it never names the actual required check. Name it here.
-    //
-    // Only attach the note when `rawStderr` actually LOOKS LIKE a
-    // branch-protection/base-branch-policy block (AC3 real-cause
-    // requirement): a signal-kill
-    // (`code: null`), a `--match-head-commit` head-race, or a transient
-    // gh/API error would otherwise get this misleading "needs a COMPLETED
-    // Gate-evidence run" note even though the real failure is unrelated.
-    const looksLikeBranchPolicyBlock = /base branch policy|protected branch|required status check/i.test(rawStderr);
+  // The write carries the head every precondition was checked against, so a push in between merges nothing.
+  const outcome = await mergePullRequest({ repo: options.repo, pr: options.pr, method: options.method, sha: currentHeadSha }, { env, runChild });
+  if (outcome.result === "unknown") {
+    // `merged: null`: GitHub may have merged, and the read after the lost answer did not show it.
+    const recovery = `read the state of PR #${options.pr}; when it is not MERGED, run merge-pr again`;
+    throw mergeRefusal(`the merge of PR #${options.pr} is unknown: ${outcome.error.message}; ${recovery}`, { ...headFields(), merged: null, recovery });
+  }
+  if (outcome.result === "rejected") {
+    // A required `gate-evidence` context surfaces first here, and GitHub's text for the block never names it (ADR 0076).
     const gateEvidenceState = resolveNamedContextState(prView?.statusCheckRollup, LOOP_DERIVED_CI_CHECK_NAME);
-    const gateEvidenceNote = looksLikeBranchPolicyBlock && gateEvidenceState !== "success"
-      ? ` The required \`${LOOP_DERIVED_CI_CHECK_NAME}\` context is ${gateEvidenceState} at head ${currentHeadSha}; this required check needs a COMPLETED Gate-evidence run. Recovery: run \`dev-loops-run --repo-root <checkout> scripts/github/reconcile-gate-evidence-status.mjs --repo ${options.repo} --pr ${options.pr}\` (it re-runs the Gate-evidence run when the evidence is satisfied; when it reports no-run-to-refire, start a new run with a gate-verdict event for the head, the lost-run recovery in skills/docs/merge-preconditions.md; when it reports evidence-not-satisfied-fail-closed, run merge-pr with --check and fix the other failures it lists), then call merge-pr again (see ADR 0043 / the reporter split in ADR 0076).`
-      : "";
-    throw new Error(`gh pr merge did not succeed (code ${mergeRun?.code ?? "null"}): ${rawStderr}${gateEvidenceNote}`);
+    let recovery;
+    if (outcome.reason === "conflict") recovery = "run merge-pr again; it reads the head and the gates again";
+    else if (outcome.reason === "blocked by policy" && gateEvidenceState !== "success") {
+      recovery = `the required \`${LOOP_DERIVED_CI_CHECK_NAME}\` context is ${gateEvidenceState} at head ${currentHeadSha}; this required check needs a COMPLETED Gate-evidence run, so run \`dev-loops-run --repo-root <checkout> scripts/github/reconcile-gate-evidence-status.mjs --repo ${options.repo} --pr ${options.pr}\` (it re-runs the Gate-evidence run when the evidence is satisfied; when it reports no-run-to-refire, start a new run with a gate-verdict event for the head, the lost-run recovery in skills/docs/merge-preconditions.md; when it reports evidence-not-satisfied-fail-closed, run merge-pr with --check and fix the other failures it lists), then call merge-pr again (see ADR 0043 / the reporter split in ADR 0076)`;
+    }
+    throw mergeRefusal(`the merge of PR #${options.pr} was refused: ${withRecovery({ reason: outcome.error.message, recovery })}`, { ...headFields(), ...(recovery ? { recovery } : {}) });
   }
-  const merged = await ghJson(
-    ["pr", "view", String(options.pr), "--repo", options.repo, "--json", "mergeCommit,state"],
-    { env, ghCommand, runChild },
-  );
-  // Postcondition: a `gh pr merge` that exits 0 but whose state is not MERGED
-  // (e.g. auto-merge queued, or a race) is NOT a completed merge — never report
-  // it as a success.
-  if (String(merged?.state ?? "").toUpperCase() !== "MERGED") {
-    throw new Error(`gh pr merge exited 0 but PR #${options.pr} is not MERGED (state=${merged?.state ?? "unknown"}); refusing to report a false success`);
-  }
+  // A merge write answers `confirmed` here: it has no "already satisfied" or "partial" outcome.
+  const mergeCommit = outcome.result === "confirmed" ? outcome.data.sha : null;
 
-  // Only a confirmed MERGED postcondition reaches the post-merge steps. Record
-  // the merge on stderr first: the actions step can outlast a caller's tool
-  // timeout, and a killed process must still leave the merge visible.
-  const mergeCommit = typeof merged?.mergeCommit?.oid === "string" ? merged.mergeCommit.oid : null;
+  // Only a confirmed merge reaches the post-merge steps. Record the merge on stderr first: the actions
+  // step can outlast a caller's tool timeout, and a killed process must still leave the merge visible.
   stderr.write(`merge-pr: merged ${options.repo}#${options.pr} (merge commit ${mergeCommit ?? "unknown"}); running post-merge steps\n`);
   // Merge record on the PR: fail-soft, never changes ok, merged or the exit code.
   try {

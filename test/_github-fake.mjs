@@ -373,6 +373,11 @@ function ghWriteOf(method, url, body = {}) {
   const logins = (names = []) => names.map((login) => ({ login }));
   const labelRows = (names = []) => names.map((name) => ({ name }));
   const milestone = body.milestone ? { number: body.milestone } : null;
+  if ((match = rest.match(/^pulls\/(\d+)\/merge$/u)) && method === "PUT") {
+    // A refused merge is a 405, a moved head a 409, and a lost answer a 500.
+    const failStatus = (message) => (/head branch was modified/iu.test(message) ? 409 : /connection reset/iu.test(message) ? 500 : 405);
+    return { ...run(["pr", "merge", match[1], "--repo", repo, `--${body.merge_method}`, "--match-head-commit", body.sha], (stdout) => parsed(stdout) ?? { sha: body.sha }), failStatus };
+  }
   if (rest === "issues") {
     const args = [
       "issue", "create", "--repo", repo, "--title", body.title, "--body", body.body,
@@ -438,7 +443,7 @@ export function installGhBridge(runChild) {
       const message = result.stderr?.trim() || `exit code ${result.code}`;
       // 422 is a status the client neither repeats nor waits for; a used-up limit on a commit check read is a 403.
       // "Something went wrong" is the answer of GitHub that leaves a write open.
-      const status = url.pathname.includes("/commits/") && message.includes("API rate limit exceeded") ? 403 : message.includes("Something went wrong") ? 500 : 422;
+      const status = command?.failStatus?.(message) ?? (url.pathname.includes("/commits/") && message.includes("API rate limit exceeded") ? 403 : message.includes("Something went wrong") ? 500 : 422);
       const errorBody = result.code === 0 ? undefined : command?.errorAnswer?.(result.stdout);
       const body = result.code === 0 ? command.answer(result.stdout) : undefined;
       answer = body instanceof Response ? body : result.code === 0 ? githubAnswer(body) : errorBody ? githubAnswer(errorBody) : githubAnswer({ message }, status);
