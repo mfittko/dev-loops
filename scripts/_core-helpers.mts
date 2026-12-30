@@ -21,17 +21,11 @@ export {
   containsBareCopilotSummon,
   extractReviewCommitSha,
   isCopilotLogin,
-  isGateMachineArtifactBody,
   normalizeTimestamp,
-  normalizeVerdictSurface,
-  parseGateReviewCommentBody,
-  parseGateReviewCommentMarkerBody,
   resolveDraftGateRoundResetMs,
   resolveCopilotReviewPresence,
   sanitizeCopilotSummonTokens,
   summarizeCopilotReviews,
-  summarizeGateReviewCommentMarkers,
-  summarizeGateReviewComments,
 } from "@dev-loops/core/github/copilot-helpers";
 
 export {

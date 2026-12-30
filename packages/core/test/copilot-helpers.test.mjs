@@ -11,17 +11,19 @@ import {
   COPILOT_DISPOSITION,
   extractReviewCommitSha,
   isCopilotLogin,
-  isGateMachineArtifactBody,
   normalizeTimestamp,
-  parseGateReviewCommentBody,
-  parseGateReviewCommentMarkerBody,
   resolveCopilotReviewPresence,
   resolveDraftGateRoundResetMs,
   sanitizeCopilotSummonTokens,
   summarizeCopilotReviews,
+} from "../src/github/copilot-helpers.mts";
+import {
+  isGateMachineArtifactBody,
+  parseGateReviewCommentBody,
+  parseGateReviewCommentMarkerBody,
   summarizeGateReviewCommentMarkers,
   summarizeGateReviewComments,
-} from "../src/github/copilot-helpers.mts";
+} from "../src/github/gate-verdict-comment.mts";
 
 test("a shorter fence line inside a longer fenced block does not close it", () => {
   assert.equal(containsBareCopilotSummon("````md\n```\n@copilot\n````"), false);

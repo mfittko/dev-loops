@@ -6,9 +6,12 @@ import { createHash } from "node:crypto";
 import { resolveReviewerUnitBound } from "@dev-loops/core/loop/reviewer-unit-bound";
 import { gateScopePrefix } from "./_gate-names.mts";
 
+/** One resolved reviewer unit; `group` is set after expansion. */
+export interface DispatchUnit { name: string; angles: string[]; group?: string | null }
+
 /** The set of configured fanout group names (non-empty strings only). */
-export function configuredFanoutGroupNames(config) {
-  return new Set((config?.gates?.fanout?.groups ?? []).map((g) => g?.name).filter((n) => typeof n === "string" && n.length > 0));
+export function configuredFanoutGroupNames(config: any) {
+  return new Set<string>((config?.gates?.fanout?.groups ?? []).map((g: any) => g?.name).filter((n: unknown) => typeof n === "string" && n.length > 0));
 }
 
 /**
@@ -18,7 +21,7 @@ export function configuredFanoutGroupNames(config) {
  * @param {string} value
  * @returns {string}
  */
-export function sanitizeScopeSegment(value) {
+export function sanitizeScopeSegment(value: unknown) {
   return String(value)
     .replace(/[^a-zA-Z0-9]+/g, "-")
     .replace(/^-+/, "")
@@ -48,7 +51,7 @@ export function sanitizeScopeSegment(value) {
  * @param {string} name a resolved unit's name (may carry the `group:` marker)
  * @returns {string}
  */
-export function unitScopeSegment(name) {
+export function unitScopeSegment(name: string | null | undefined) {
   const rawName = name ?? "";
   const stripped = rawName.startsWith("group:") ? rawName.slice("group:".length) : rawName;
   const sanitizedStripped = sanitizeScopeSegment(stripped);
@@ -73,7 +76,7 @@ export function unitScopeSegment(name) {
  * @param {Set<string>} configuredGroupNames configured gates.fanout.groups names
  * @returns {string}
  */
-export function splitSubUnitName(baseName, n, configuredGroupNames) {
+export function splitSubUnitName(baseName: string, n: number, configuredGroupNames: Iterable<string>) {
   const configuredSegments = new Set(Array.from(configuredGroupNames, (name) => unitScopeSegment(name)));
   let candidate = `${baseName}-part${n}`;
   let bump = 0;
@@ -92,7 +95,7 @@ export function splitSubUnitName(baseName, n, configuredGroupNames) {
  * @param {{ angles?: unknown }} unit
  * @returns {string[]}
  */
-export function normalizeUnitAngles(unit) {
+export function normalizeUnitAngles(unit: { angles?: unknown } | null | undefined): string[] {
   return Array.isArray(unit?.angles) ? unit.angles.filter((a) => typeof a === "string" && a.trim().length > 0).map((a) => a.trim()) : [];
 }
 
@@ -120,7 +123,7 @@ export function normalizeUnitAngles(unit) {
  * @param {number} [unitBound] the round's recorded unit bound; absent means 5
  * @returns {{ name: string, angles: string[], group: string|null }[]}
  */
-export function expandDispatchUnits(units, configuredGroupNames, unitBound) {
+export function expandDispatchUnits(units: DispatchUnit[] | null | undefined, configuredGroupNames: Iterable<string>, unitBound?: number): DispatchUnit[] {
   const bound = resolveReviewerUnitBound(unitBound);
   const unitList = Array.isArray(units) ? units : [];
   // Disambiguate a split sub-unit's name against every configured group name
@@ -131,8 +134,8 @@ export function expandDispatchUnits(units, configuredGroupNames, unitBound) {
   for (const unit of unitList) {
     if (typeof unit?.name === "string" && unit.name.length > 0) collisionNames.add(unit.name);
   }
-  const hasGroup = (u) => typeof u?.group === "string" && u.group.trim().length > 0;
-  const out = [];
+  const hasGroup = (u: DispatchUnit) => typeof u?.group === "string" && u.group.trim().length > 0;
+  const out: DispatchUnit[] = [];
   for (const unit of unitList) {
     const angles = normalizeUnitAngles(unit);
     if (angles.length > 1) {
@@ -163,16 +166,16 @@ export function expandDispatchUnits(units, configuredGroupNames, unitBound) {
   return out;
 }
 
-const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+const byName = (a: { name: string }, b: { name: string }) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 
 const PACKED_UNIT_PREFIX = "packed:sha256:";
 const PACKED_UNIT_NAME_RE = /^packed:sha256:[0-9a-f]{64}$/;
 
-export function isPackedUnitName(name) {
+export function isPackedUnitName(name: unknown) {
   return typeof name === "string" && PACKED_UNIT_NAME_RE.test(name);
 }
 
-export function packedUnitName(memberNames) {
+export function packedUnitName(memberNames: Iterable<string>) {
   const canonicalMembers = JSON.stringify([...memberNames].sort());
   return `${PACKED_UNIT_PREFIX}${createHash("sha256").update(canonicalMembers, "utf8").digest("hex")}`;
 }
@@ -192,12 +195,12 @@ export function packedUnitName(memberNames) {
  * @param {number} [unitBound] the round's recorded unit bound; absent means 5
  * @returns {{ name: string, angles: string[] }[]|null}
  */
-export function packDispatchUnits(baseUnits, maxUnits, unitBound) {
+export function packDispatchUnits(baseUnits: DispatchUnit[], maxUnits: number, unitBound?: number) {
   const bound = resolveReviewerUnitBound(unitBound);
   const order = baseUnits
     .map((unit) => ({ name: unit.name, angles: normalizeUnitAngles(unit) }))
     .sort((a, b) => b.angles.length - a.angles.length || byName(a, b));
-  const bins = [];
+  const bins: { members: DispatchUnit[]; size: number }[] = [];
   for (const unit of order) {
     if (unit.angles.length > bound) return null;
     const bin = bins.find((candidate) => candidate.size + unit.angles.length <= bound);
@@ -234,7 +237,7 @@ export function packDispatchUnits(baseUnits, maxUnits, unitBound) {
  * @param {{ name: string, angles: string[] }} unit
  * @returns {string}
  */
-export function dispatchUnitScope(gate, unit) {
+export function dispatchUnitScope(gate: string, unit: { name?: string; angles?: unknown } | null | undefined) {
   const prefix = gateScopePrefix(gate);
   const angles = Array.isArray(unit?.angles) ? unit.angles : [];
   if (angles.length === 1 && !isPackedUnitName(unit?.name)) return `${prefix}${sanitizeScopeSegment(angles[0])}`;

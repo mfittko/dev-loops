@@ -1,0 +1,1 @@
+- The remaining `loop` utility commands run on the command runner: a wrong `--jq` or `--fields` exits 2 before the operation, and a refused option names its recovery (#4622)

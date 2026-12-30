@@ -65,7 +65,7 @@ const VALID_SIZE_OUTCOMES = new Set(["pass", "escalate", "block"]);
  *
  * `touchesT1` is unprefixed here, but the persisted verdict field a caller
  * would source it from is size-namespaced (`sizeTouchesT1` in
- * copilot-helpers.mts's detect-checkpoint-evidence output) — a caller wiring
+ * gate-verdict-comment.mts's parsed verdict fields) — a caller wiring
  * that evidence in MUST remap the field name, not spread it as-is.
  *
  * @param {{

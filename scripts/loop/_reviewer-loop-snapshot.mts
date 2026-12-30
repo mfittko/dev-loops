@@ -2,7 +2,8 @@
 import { readFile } from "node:fs/promises";
 import { runChild } from "../_cli-primitives.mts";
 import { parseJsonText } from "../_core-helpers.mts";
-import { matchGateReviewCommentHeader, SUBMITTED_REVIEW_STATES } from "@dev-loops/core/github/copilot-helpers";
+import { SUBMITTED_REVIEW_STATES } from "@dev-loops/core/github/copilot-helpers";
+import { matchGateReviewCommentHeader } from "@dev-loops/core/github/gate-verdict-comment";
 import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment-trust";
 import { flattenPaginatedSlurp, ghJson as runGhJson } from "@dev-loops/core/github/gh";
 import { normalizeReviewerSnapshot } from "@dev-loops/core/loop/reviewer-loop-state";

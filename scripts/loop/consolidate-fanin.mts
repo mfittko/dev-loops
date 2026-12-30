@@ -54,7 +54,7 @@ import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToke
 import { GATE_NAMES, LIFECYCLE_GATES, gateScopePrefix } from "../github/_gate-names.mts";
 import { buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath } from "../github/_gate-artifact-paths.mts";
 import { readGateContext } from "../github/_gate-context-reader.mts";
-import { fingerprintFinding } from "../github/_gate-finding-surface.mts";
+import { fingerprintFinding } from "../github/_gate-finding-text.mts";
 import { verifiedItemsMismatchError } from "../github/_verified-items-refusal.mts";
 import { buildFullEmissionRecovery } from "../github/_stale-round-retirement.mts";
 import { findUnknownVerifiedItems } from "@dev-loops/core/loop/issue-refinement-artifact";

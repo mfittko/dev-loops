@@ -305,7 +305,7 @@ export function normalizeSeverityCounts(counts: Record<string, number>) {
  * A finding is LOCATABLE-SHAPED when it names a real file (via
  * {@link resolveFindingFile}) and a positive-integer `line`. NECESSARY but not
  * SUFFICIENT for a thread-locatable finding: `isLocatableFinding`
- * (scripts/github/_gate-finding-surface.mjs) additionally requires the file:line
+ * (scripts/github/_review-writes.mjs) additionally requires the file:line
  * to fall inside the reviewed diff, which only that caller can check.
  * @param {{ file?: unknown, files?: unknown, line?: unknown }} finding
  * @returns {boolean}

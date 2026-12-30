@@ -25,14 +25,14 @@ import { spawn } from "node:child_process";
 import { test } from "bun:test";
 import { NO_APPROVAL_KEY_ENV, runIdFreeEnv, runNode as runNodeHelper, seedFaninProvenance, trustCommentFixtures, trustGhEntries, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 
+import { parseReviewThreads } from "../../scripts/_core-helpers.mts";
 import {
   isGateMachineArtifactBody,
   parseGateReviewCommentMarkerBody,
   parseGateReviewCommentBody,
-  parseReviewThreads,
   summarizeGateReviewCommentMarkers,
   summarizeGateReviewComments,
-} from "../../scripts/_core-helpers.mts";
+} from "@dev-loops/core/github/gate-verdict-comment";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import {
   parseDetectCheckpointEvidenceCliArgs,
@@ -172,7 +172,7 @@ test("summarizeGateReviewComments keeps the newest valid comment for each gate",
 // #1808 AC3: a `review` verdict is a THIRD, non-evidence gate — it must never
 // satisfy draft_gate or pre_approval_gate evidence. `review` IS a recognized
 // gate header (RECOGNIZED_GATE_NAMES in packages/core/src/github/
-// copilot-helpers.mts) — recognized, not absent — and parseGateReviewCommentFields
+// gate-verdict-comment.mts) — recognized, not absent — and parseGateReviewCommentFields
 // explicitly short-circuits to null the instant its header identifies the
 // gate as `review`, before the lenient draft_gate/pre_approval_gate
 // token-scan fallback ever runs. Absence would have left the fallback free
@@ -4501,7 +4501,7 @@ test("detect-checkpoint-evidence: a reviews-read failure blocks an escalated siz
 // exactly why the dev-loops-internal evidence guard must stay unaffected by
 // the review's `state`/`event`: the guard is the authoritative `review`
 // header recognized by parseGateReviewCommentFields
-// (@dev-loops/core/github/copilot-helpers), which reads only the comment
+// (@dev-loops/core/github/gate-verdict-comment), which reads only the comment
 // BODY, never the review's submitted GitHub event/state. This test proves
 // that holds end to end through the real detect-checkpoint-evidence CLI, on
 // a review payload shaped exactly like GitHub's response to a submitted
@@ -4521,7 +4521,7 @@ test("detect-checkpoint-evidence: a `review`-gate verdict submitted as an APPROV
       }),
       // Shape of GitHub's response to a SUBMITTED review (state !== "PENDING",
       // a non-empty submitted_at) — exactly what isSubmittedReview
-      // (_gate-finding-surface.mjs) requires before a review enters the
+      // (_round-ledger.mjs) requires before a review enters the
       // evidence-scan comment stream at all, so this fixture is a genuine
       // proof the guard holds even once the review clears that filter.
       state: "APPROVED",
@@ -4610,7 +4610,7 @@ test("detect-checkpoint-evidence: a genuine verdict comment whose findings summa
   // summary is not entity-encoded, and can legitimately quote the marker text
   // (e.g. describing this very mechanism) without the marker being the first
   // character of its own line. Round-2 negative case for the merge-point
-  // filter (packages/core/src/github/copilot-helpers.mts).
+  // filter (packages/core/src/github/gate-verdict-comment.mts).
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-detect-quoted-marker-"));
   try {
     await writeFile(path.join(tempDir, ".devloops"), "version: 1\ngates:\n  requireFanoutEvidence: false\n", "utf8");

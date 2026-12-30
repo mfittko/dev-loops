@@ -33,7 +33,8 @@ import {
   stampSpecAuthorityIdentity,
   validateSpecAuthorityVerdict,
 } from "@dev-loops/core/loop/spec-authority";
-import { commentDeferredFindings, fingerprintFinding } from "../github/_gate-finding-surface.mts";
+import { commentDeferredFindings } from "../github/_review-writes.mts";
+import { fingerprintFinding } from "../github/_gate-finding-text.mts";
 import { resolveDraftRoundCap } from "../github/_gate-round-cap.mts";
 import { GATE_NAMES } from "../github/_gate-names.mts";
 import { buildGateEmitPlanPath, buildHumanDecisionPath } from "../github/_gate-artifact-paths.mts";
