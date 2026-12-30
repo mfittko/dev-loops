@@ -31,6 +31,7 @@ import { readPrHeadSha } from "@dev-loops/core/github/ci-reads";
 import { normalizeFullHeadSha } from "../lib/head-sha.mts";
 import { listPrReviews, readGateFindingsLedger } from "./_gate-finding-surface.mts";
 import { flattenPaginatedSlurp } from "./post-gate-findings.mts";
+import { REVIEW_GATE_MARKER_RE } from "./_verdict-body.mts";
 import { ghJson as runGhJson } from "@dev-loops/core/github/gh";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 import { hasLocatableShape } from "@dev-loops/core/loop/gate-fanin";
@@ -67,20 +68,6 @@ Exit codes:
 
 ${JQ_OUTPUT_USAGE}
 `.trim();
-
-// Scoped to gate "review" ONLY — deliberately narrower than
-// _gate-finding-surface.mjs's own REVIEW_HEADER_RE (draft_gate/
-// pre_approval_gate only), so this check can never be mistaken for, or
-// mistakenly widen, that gate's own round bookkeeping.
-export const REVIEW_GATE_MARKER_RE = /^<!--\s*dev-loops:gate-findings-review\s+review\s+([0-9a-f]{7,64})\s+round=(\d+)\s*-->/m;
-
-const REVIEW_LEDGER_LINE_RE = /^\r?\n<!-- dev-loops:review-ledger ([0-9T:.+\-Z]+) -->(?:\r?\n|$)/;
-
-// The ledger line counts only directly after the header marker, so quoted finding text cannot forge it.
-export function readReviewLedgerLine(body) {
-  const header = REVIEW_GATE_MARKER_RE.exec(body);
-  return { marker: header?.[1], ledger: header ? REVIEW_LEDGER_LINE_RE.exec(body.slice(header.index + header[0].length))?.[1] : undefined };
-}
 
 function parseError(message) {
   return Object.assign(new Error(message), { usage: USAGE });
