@@ -38,8 +38,10 @@ export function loadCommentTrustConfig(options: Parameters<typeof readDefaultBra
   return parsed.data;
 }
 
+const refusalLine = (error: { message: string; state?: string }) => JSON.stringify({ ok: false, error: error.message, state: error.state });
+
 export function writeCommentTrustRefusal(error: { message: string; state?: string }, stderr: { write(text: string): unknown }) {
-  stderr.write(`${JSON.stringify({ ok: false, error: error.message, state: error.state })}\n`);
+  stderr.write(`${refusalLine(error)}\n`);
   return TRUST_CONFIG_REFUSED_EXIT;
 }
 
@@ -48,9 +50,7 @@ export function writeCommentTrustRefusal(error: { message: string; state?: strin
  * Every other failed operation keeps the formatCliError line and exit 1.
  */
 export const TRUST_REFUSAL = {
-  formatError: (error: unknown) => (error instanceof CommentTrustConfigError
-    ? JSON.stringify({ ok: false, error: error.message, state: error.state })
-    : formatCliError(error)),
+  formatError: (error: unknown) => (error instanceof CommentTrustConfigError ? refusalLine(error) : formatCliError(error)),
   errorExit: (error: unknown) => (error instanceof CommentTrustConfigError ? TRUST_CONFIG_REFUSED_EXIT : 1),
 };
 
