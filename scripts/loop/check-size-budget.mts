@@ -41,7 +41,7 @@ import { anchorBaseRef, isBranchName, normalizeBaseBranch } from "../lib/anchor-
 import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mts";
 
 import { analyzeDiff, classifyFile, decodeGitDiffPathToken, matchesGlob, RUNTIME_PIN_BASENAMES } from "@dev-loops/core/analysis/diff-analyzer";
-import { loadDevLoopConfig, resolveClassifyRules, type ConfigInput } from "@dev-loops/core/config";
+import { loadDevLoopConfig, resolveClassifyRules, SIZE_DEFAULTS, type ConfigInput } from "@dev-loops/core/config";
 
 import { HOOK_BUNDLE_TARGETS } from "../claude/generate-claude-assets.mts";
 import { isCommentLine } from "../lib/comment-line.mts";
@@ -250,10 +250,6 @@ export function countCommentChangedLinesByFile(diffOutput: unknown, removedCount
 // Pure computation
 // ---------------------------------------------------------------------------
 
-const DEFAULT_TEST_DISCOUNT = 0.25;
-const DEFAULT_DELETION_DISCOUNT = 0.25;
-const DEFAULT_ABSOLUTE_HARD_LOC = 2000;
-const DEFAULT_TIER_DEFAULTS = Object.freeze({ softLoc: 400, waiverLoc: 1500 });
 // Fail-closed threshold for the "substantially unclassified" case: the
 // shared classifier only recognizes JS/TS as `code` (see diff-analyzer.mts),
 // so a non-JS-source PR (e.g. Ruby) classifies every file `unknown` and would
@@ -284,11 +280,11 @@ export function computeSizeBudget({
   configErrors = [],
   rules = null,
 }: SizeInput = {}) {
-  const testDiscount = typeof sizeConfig?.testDiscount === "number" ? sizeConfig.testDiscount : DEFAULT_TEST_DISCOUNT;
-  const deletionDiscount = typeof sizeConfig?.deletionDiscount === "number" ? sizeConfig.deletionDiscount : DEFAULT_DELETION_DISCOUNT;
-  const absoluteHardLoc = typeof sizeConfig?.absoluteHardLoc === "number" ? sizeConfig.absoluteHardLoc : DEFAULT_ABSOLUTE_HARD_LOC;
+  const testDiscount = typeof sizeConfig?.testDiscount === "number" ? sizeConfig.testDiscount : SIZE_DEFAULTS.testDiscount;
+  const deletionDiscount = typeof sizeConfig?.deletionDiscount === "number" ? sizeConfig.deletionDiscount : SIZE_DEFAULTS.deletionDiscount;
+  const absoluteHardLoc = typeof sizeConfig?.absoluteHardLoc === "number" ? sizeConfig.absoluteHardLoc : SIZE_DEFAULTS.absoluteHardLoc;
   const tiers = sizeConfig?.tiers ?? {};
-  const defaultTier: Tier = { ...DEFAULT_TIER_DEFAULTS, ...(tiers.default ?? {}) };
+  const defaultTier: Tier = { ...SIZE_DEFAULTS.tier, ...(tiers.default ?? {}) };
   const t1Tier = tiers.t1 ?? null;
   const t3Tier = tiers.t3 ?? null;
 

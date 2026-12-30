@@ -27,6 +27,7 @@ import { lstat, open, readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 
 import { decodeGitDiffPathToken } from "@dev-loops/core/analysis/diff-analyzer";
+import { CONTEXT_EXPANSION_DEFAULTS } from "@dev-loops/core/config";
 import { runGitCommand } from "../lib/git-delta.mts";
 import { relativeSpecifiers, resolveRelativeImport, SOURCE_EXTENSIONS } from "../lib/import-scan.mts";
 
@@ -250,9 +251,6 @@ async function readGuardedFile(repoRoot: string, relPath: string) {
     if (handle) await handle.close().catch(() => {});
   }
 }
-
-/** Default per-round caps for the adaptive context expansion (gates.contextExpansion). */
-export const DEFAULT_EXPANSION_CAPS = { maxFiles: 6, maxBytes: 98304 };
 
 // ponytail: line-regex scan, not a parser. Ceiling: top-level function and
 // arrow-const declarations only; a function ends at the next column-0 line that
@@ -540,7 +538,7 @@ async function findReferences({ changed, diffText, repoRoot, held, runGit }: { c
  * @returns {Promise<object>} rejects when `git grep` fails
  */
 export async function buildAdjacentBundle({ changedFiles, repoRoot = process.cwd(), diffText = "", expansion = {}, runGit = runGitCommand }: { changedFiles?: unknown; repoRoot?: string; diffText?: string; expansion?: Partial<Caps> | null; runGit?: typeof runGitCommand }) {
-  const caps = { maxFiles: expansion?.maxFiles ?? DEFAULT_EXPANSION_CAPS.maxFiles, maxBytes: expansion?.maxBytes ?? DEFAULT_EXPANSION_CAPS.maxBytes };
+  const caps = { maxFiles: expansion?.maxFiles ?? CONTEXT_EXPANSION_DEFAULTS.maxFiles, maxBytes: expansion?.maxBytes ?? CONTEXT_EXPANSION_DEFAULTS.maxBytes };
   // A backslash is part of a git file name, never a separator.
   const changed = Array.from(
     new Set((Array.isArray(changedFiles) ? changedFiles : []).map(String).filter((f) => f.length > 0)),

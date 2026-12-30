@@ -1,7 +1,7 @@
 /**
  * Role routing: the reviewer persona, model and execution settings of a role or gate angle.
  */
-import { findAngleEntry } from "./config.mts";
+import { findAngleEntry, resolveHarnessSettings } from "./config.mts";
 import type { ConfigInput, ConfigLoadError } from "./config.mts";
 import { trimmedOrNull } from "../loop/normalize.mts";
 
@@ -82,11 +82,8 @@ function resolveTierMapping(config: ConfigInput, tierAlias: string | undefined, 
   if (!tierAlias || tierAlias === "inherit") return null;
   // cast: a custom alias reads no built-in mapping
   const builtinMapping = BUILTIN_TIERS[tierAlias as keyof typeof BUILTIN_TIERS];
-  const configMapping = config?.models?.tiers?.[tierAlias];
-  if (!builtinMapping && !configMapping) return null;
-  const mapping = { ...builtinMapping, ...configMapping };
-  const model = mapping[harness];
-  return trimmedOrNull(model);
+  const configured = resolveHarnessSettings(config, harness).tiers[tierAlias];
+  return trimmedOrNull(configured && "model" in configured ? configured.model : builtinMapping?.[harness]);
 }
 
 // The gate rendering of an angle's `developer-checklist`: the developer brief renders the same entry (issue 3396 ac:4).
@@ -170,17 +167,15 @@ export function resolveRoleModel(config: ConfigInput, { role, harness, kind, gat
     // A concrete angle model is a harness-specific string (e.g. a gpt-* id on Pi), so Claude honors only the angle's tier.
     if (harness === "pi" && typeof entry?.model === "string" && entry.model.length > 0) return entry.model;
     // Claude only: the repo-level review override (models.roles.review / models.roleTiers.review) is the angle default.
-    const reviewConcrete = harness === "claude" ? config?.models?.roles?.review : undefined;
-    if (entry?.tier === undefined && typeof reviewConcrete === "string" && reviewConcrete.trim().length > 0) return reviewConcrete.trim();
+    const reviewConcrete = harness === "claude" ? resolveHarnessSettings(config, harness).roles.review?.model : undefined;
+    if (entry?.tier === undefined && reviewConcrete) return reviewConcrete;
     const tierAlias = entry?.tier ?? (harness === "claude" ? config?.models?.roleTiers?.review : undefined) ?? BUILTIN_ROLE_TIERS.review;
     return resolveTierMapping(config, tierAlias, harness);
   }
 
   // Concrete per-role override wins outright over any tier (role-keyed only).
-  const concrete = config?.models?.roles?.[role];
-  if (typeof concrete === "string" && concrete.trim().length > 0) {
-    return concrete.trim();
-  }
+  const concrete = resolveHarnessSettings(config, harness).roles[role]?.model;
+  if (concrete) return concrete;
 
   // 2. Resolve a tier alias for this role.
   const roleTiers: Record<string, string | undefined> = { ...BUILTIN_ROLE_TIERS, ...(config?.models?.roleTiers ?? {}) };
@@ -199,11 +194,8 @@ export function resolveRoleModel(config: ConfigInput, { role, harness, kind, gat
  * unset (caller falls back to its own default).
  */
 export function resolveConductorModel(config: ConfigInput): string | null {
-  const raw = config?.models?.conductor;
-  if (typeof raw === "string" && raw.trim().length > 0) {
-    return raw.trim();
-  }
-  return null;
+  // claude and pi share the one conductor string.
+  return resolveHarnessSettings(config, "claude").conductor?.model ?? null;
 }
 
 interface ExecutionTarget {
@@ -218,16 +210,16 @@ type DispatchLoad = { config: ConfigInput; errors?: ConfigLoadError[] };
 /** Codex selects only its conductor object; legacy concrete model policy stays isolated. */
 export function resolveConductorSettings(config: ConfigInput, { harness }: { harness?: string } = {}) {
   if (harness !== "codex") throw new Error(`Conductor execution settings require harness codex; got ${JSON.stringify(harness)}`);
-  const settings = config?.models?.harnesses?.codex?.conductor;
+  const settings = resolveHarnessSettings(config, harness).conductor;
   return { model: settings?.model ?? null, reasoningEffort: settings?.reasoningEffort ?? null };
 }
 
 /** Select one Codex role object, never borrowing omitted fields from its tier. */
 export function resolveRoleSettings(config: ConfigInput, { role, harness }: ExecutionTarget = {}) {
   if (harness !== "codex" || typeof role !== "string" || !role.trim()) throw new Error("Role execution settings require a nonempty role and harness codex");
-  const codex = config?.models?.harnesses?.codex;
+  const codex = resolveHarnessSettings(config, harness);
   const tier = config?.models?.roleTiers?.[role] ?? BUILTIN_ROLE_TIERS[role as BuiltinRole]; // cast: another role reads no built-in tier
-  const settings = codex?.roles?.[role] ?? (tier !== "inherit" ? codex?.tiers?.[tier] : null);
+  const settings = codex.roles[role] ?? (tier !== "inherit" ? codex.tiers[tier] : null);
   return { model: settings?.model ?? null, reasoningEffort: settings?.reasoningEffort ?? null };
 }
 
