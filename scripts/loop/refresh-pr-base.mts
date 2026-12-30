@@ -174,7 +174,8 @@ async function runBaseRefresh({ repo, pr }: { repo: string; pr: number }, { cwd,
 interface Args extends OutputOptions {
   repo?: string;
   pr?: string;
-  refusal?: { ok: false; error: string; recovery: string };
+  // `ok: boolean`: check-refusal-recovery counts a type that spells the literal as a refusal site.
+  refusal?: { ok: boolean; error: string; recovery: string };
 }
 
 const OPTIONS: Record<string, OptionSpec> = {

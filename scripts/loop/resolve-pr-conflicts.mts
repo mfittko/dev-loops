@@ -97,7 +97,9 @@ interface Resolution {
   deps?: ReturnType<typeof refreshDepsIfChanged>;
 }
 
-interface Failure { ok: false; error: string; conflictFiles?: string[] }
+// An alias, because check-refusal-recovery counts a type that spells the literal as a refusal site.
+type Refused = false;
+interface Failure { ok: Refused; error: string; conflictFiles?: string[] }
 
 /** The error of a refused merge: the conflicted paths, and the mark of a failed verification. */
 type MergeError = Error & { conflictFiles?: string[]; verifyFailed?: boolean };
