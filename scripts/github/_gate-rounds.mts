@@ -2,6 +2,7 @@
 // The writer imports this module; this module never imports the writer.
 import { readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
+import type { ConfigInput } from "@dev-loops/core/config";
 import { listOpenActItems, isFixerActItem, resolveFindingFile } from "@dev-loops/core/loop/gate-fanin";
 import { clusterFindings, clustersFromStampedIds, dedupeActListByCluster } from "@dev-loops/core/loop/finding-cluster";
 import { OUT_OF_BAND_WRITE, readSealed } from "./_gate-artifact-seal.mts";
@@ -217,7 +218,7 @@ export async function latestActFingerprints(options: RoundQuery, { repoRoot, inc
  * Whether the head's latest ledger (live, or retained once the automatic retirement moved it) is a round of PR-body act items that read a PR body other than `bodySha256` (default: `options.prBody`'s digest; GATE-EXEC-BODY-ONLY-RERUN).
  * With a `config` (issue 3667) it also requires a body-reading angle in the head's gate context `resolvedAngles`, read from the writer's checkout tmp or the ledger tmp root; a missing or unreadable context, or a non-array `resolvedAngles`, gives false.
  */
-export async function isBodyOnlyRerun(options: RoundQuery, { repoRoot, bodySha256 = prBodySha256(options.prBody), includeLiveCurrentHead = true, config = null }: Counting & { bodySha256?: string | null; config?: unknown }): Promise<boolean> {
+export async function isBodyOnlyRerun(options: RoundQuery, { repoRoot, bodySha256 = prBodySha256(options.prBody), includeLiveCurrentHead = true, config = null }: Counting & { bodySha256?: string | null; config?: ConfigInput }): Promise<boolean> {
   if (typeof bodySha256 !== "string") return false;
   const head = String(options.headSha).trim().toLowerCase();
   const closed = await readClosedPriorRoundLogs(options, { repoRoot, includeRetainedCurrentHead: true, includeLiveCurrentHead });
