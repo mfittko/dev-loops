@@ -13,8 +13,7 @@ import path from "node:path";
 import { isCleanDraftVerdict } from "@dev-loops/core/loop/pr-gate-coordination";
 import { DRAFT_VERDICT_PREFIX } from "@dev-loops/core/loop/reviewer-loop-state";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { matchGateReviewCommentHeader } from "@dev-loops/core/github/copilot-helpers";
-import { isTrustedRestComment } from "@dev-loops/core/github/comment-trust";
+import { matchGateReviewCommentHeader, summarizeGateReviewCommentMarkers, summarizeGateReviewComments } from "@dev-loops/core/github/gate-verdict-comment";
 import { commentIssue as coreCommentIssue, keepSameRepoClosingRefs, selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
 import { detectClosingKeyword } from "@dev-loops/core/github/closing-ref-guard";
 import { closingRefs, prBodyReopensIssue, releaseClosingRefs } from "../loop/_slice-linkage.mts";
@@ -24,29 +23,27 @@ import { assertGhSuccess, runChild as defaultRunChild } from "../_cli-primitives
 import {
   parseJsonText,
   resolveDraftGateRoundResetMs,
-  sanitizeCopilotSummonTokens,
   summarizeCopilotReviews,
-  summarizeGateReviewCommentMarkers,
-  summarizeGateReviewComments,
 } from "../_core-helpers.mts";
 import { runGitCommand } from "../lib/git-delta.mts";
 import { normalizeFullHeadSha } from "../lib/head-sha.mts";
 import { loadKnownRuleIds } from "../lib/known-rule-ids.mts";
-import { flattenPaginatedSlurp, listIssueComments, resolveAuthenticatedLogin } from "./post-gate-findings.mts";
+import { flattenPaginatedSlurp, listIssueComments } from "./post-gate-findings.mts";
+import { resolveAuthenticatedLogin } from "./_viewer-login.mts";
 import { ghJson } from "@dev-loops/core/github/gh";
 import { listRestPrReviews, prReviewsApiArgs, prReviewsApiPath } from "@dev-loops/core/github/pr-reads";
-import { BALANCED_CODE_SPAN_RE, PROBLEM_CAP, RECOMMENDATION_CAP, renderEvidenceOnlyLabel, sanitizeInline,buildFindingMarker, cutAtSentence, escapeProse, fingerprintFinding, humanLeadLabel, humanSentence, isDeferredAtRound, normalizeFindingSummary, renderFindingLine, renderJudgeDetail, sanitizeCodeSpan, stripHumanLead } from "./_gate-finding-text.mts";
+import { BALANCED_CODE_SPAN_RE, buildFindingMarker, fingerprintFinding, isDeferredAtRound, renderFindingLine } from "./_gate-finding-text.mts";
 import { REVIEW_DETAILS_OPEN, buildNonLocatableFindingMarker, buildReviewHeaderMarker, renderVerdictDetailsBlock, unwrapReviewDetails } from "./_verdict-body.mts";
 // Re-exported from the two pure modules for the importers of this surface.
 export { buildFindingMarker, buildNonLocatableFindingMarker, buildReviewHeaderMarker, fingerprintFinding, isDeferredAtRound, renderFindingLine, renderVerdictDetailsBlock, unwrapReviewDetails, REVIEW_DETAILS_OPEN };
+import { DEFERRED_SUMMARY_MARKER, LISTED_FINGERPRINT_RE, buildDeferredFindingsComment, isDeferralCommentFromPr, parseFindingMarker, parseReviewHeaderMarker, resolveTrustedEvidencePredicate, reviewHeaderMarkers, unreadableFindingMarkers } from "./_finding-markers.mts";
 import { resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { carryFromPostedVerdict } from "./_carried-verdict.mts";
 import { buildLogPath } from "./_gate-artifact-paths.mts";
 import { OUT_OF_BAND_WRITE, readSealed } from "./_gate-artifact-seal.mts";
 import { BODY_EXCERPT_MAX_CHARS, fetchAllReviewThreads } from "./list-review-threads.mts";
 import { captureParsedReviewThreads } from "./_review-thread-mutations.mts";
-import { guardCommentBodyNoIssuePrIds, neutralizeBareIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
-import { wrapOperatorOwnedPhrases } from "@dev-loops/core/github/operator-owned-lines";
+import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import { GATE_NAMES, GATE_VERDICTS } from "./_gate-names.mts";
 
 // The one predicate for "counts as a submitted review with content": every
@@ -109,85 +106,6 @@ export function isBelowInlineFloor(severity, floor) {
   return si > fi;
 }
 
-// Anchored to the START of a line (multiline `m`): a marker quoted mid-line
-// inside a finding's own free text (e.g. a recommendation that pastes a prior
-// marker as an example) must never be honored as a real marker. Every marker
-// this module renders is always the first character of its own line, so this
-// anchor costs nothing against genuine markers.
-export const FINDING_MARKER_RE = /^<!--\s*dev-loops:finding\s+([0-9a-f]{16})\s+severity=([a-z0-9._-]+)\s+angle=([a-z0-9._-]+)\s+round=(\d+)(?:\s+ov=(1))?(?:\s+disposition=(deferred))?(?:\s+issue=(\d+))?\s*-->/m;
-const FINDING_MARKER_FP_ONLY_RE = /^<!--\s*dev-loops:finding\s+([0-9a-f]{16})\b/gm;
-
-export function parseFindingMarker(text) {
-  const match = typeof text === "string" ? text.match(FINDING_MARKER_RE) : null;
-  if (!match) return null;
-  return {
-    fp: match[1],
-    severity: normalizeSeverity(match[2]),
-    angle: match[3],
-    round: Number(match[4]),
-    operatorVisible: match[5] === "1",
-    disposition: match[6] ?? null,
-    issue: match[7] ? Number(match[7]) : null,
-  };
-}
-
-// Line-start anchored (see FINDING_MARKER_RE): the review header (buildReviewHeaderMarker, _verdict-body.mts)
-// is always on its own line, never quoted mid-line.
-const REVIEW_HEADER_RE = /^<!--\s*dev-loops:gate-findings-review\s+(draft_gate|pre_approval_gate)\s+([0-9a-f]{7,64})\s+round=(\d+)\s*-->/m;
-
-export function collectFingerprints(text, set) {
-  if (typeof text !== "string") return;
-  for (const match of text.matchAll(FINDING_MARKER_FP_ONLY_RE)) {
-    set.add(match[1]);
-  }
-}
-
-export function fixedActThreadMembers(body, marker) {
-  const members = new Map([[`${marker.fp}:${marker.angle}`, { fp: marker.fp, angle: marker.angle, severity: marker.severity }]]);
-  const validOffsets = new Set();
-  for (const match of body.matchAll(new RegExp(FINDING_MARKER_RE.source, "gm"))) {
-    const [, fp, severity, angle, round] = match;
-    if (!Number.isSafeInteger(Number(round)) || Number(round) < 1) continue;
-    validOffsets.add(match.index);
-    const key = `${fp}:${angle}`;
-    if (!members.has(key)) members.set(key, { fp, angle, severity: normalizeSeverity(severity) });
-  }
-  const malformed = [];
-  for (const match of body.matchAll(/^<!--\s*dev-loops:finding\b(?:[ \t]+([0-9a-f]{1,16})\b)?/gm)) {
-    if (validOffsets.has(match.index)) continue;
-    const angle = /^\s+severity=[a-z0-9._-]+\s+angle=([a-z0-9._-]+)\b/.exec(body.slice(match.index + match[0].length))?.[1] ?? null;
-    malformed.push({ fp: match[1] ?? null, angle, malformed: true });
-  }
-  return [...members.values(), ...malformed];
-}
-
-/** A gate thread is deferred only when its body carries a finding marker and every marker fingerprint on it is in deferredFps. */
-export function isDeferredGateThread(body, deferredFps) {
-  const marker = parseFindingMarker(body);
-  if (!marker) return false;
-  const fps = new Set([marker.fp]);
-  collectFingerprints(body, fps);
-  return [...fps].every((fp) => deferredFps.has(fp));
-}
-
-/**
- * The resolved gate-authored threads of a raw review-threads payload, kept slim for the decline-closed set:
- * { fps, repliedAt } per thread whose root comment author is the authenticated gate login and whose root carries a finding marker.
- * `repliedAt` holds the creation time (ms) of each later comment authored by that login; a reply by another login closes nothing. A missing login yields none (GATE-REVIEW-COMMENT-TRUST).
- */
-export function resolvedGateThreadsOf(threadsPayload, login) {
-  if (!login || !Array.isArray(threadsPayload)) return [];
-  return threadsPayload.flatMap((node) => {
-    const [root, ...replies] = node?.comments?.nodes ?? [];
-    if (!node?.isResolved || root?.author?.login !== login) return [];
-    const marker = parseFindingMarker(root.body);
-    if (!marker) return [];
-    const fps = new Set([marker.fp]);
-    collectFingerprints(root.body, fps);
-    return [{ fps: [...fps], repliedAt: replies.filter((r) => r?.author?.login === login).map((r) => Date.parse(r?.createdAt)).filter(Number.isFinite) }];
-  });
-}
-
 /**
  * GATE-EXEC-THREAD-DISPOSITION: the fingerprints the coordinator closed with a decline reply for the round logged at `since` (ms).
  * One reply posted after the round's ledger was logged binds the thread to that round: an earlier round's close replies predate it.
@@ -197,8 +115,9 @@ export function resolvedGateThreadsOf(threadsPayload, login) {
 export function declineClosedFingerprints(resolvedGateThreads, since, actFps) {
   const closed = new Set();
   if (!Number.isFinite(since)) return closed;
-  for (const { fps, repliedAt } of resolvedGateThreads ?? []) {
-    if (repliedAt.some((t) => t > since) && fps.every((fp) => actFps.has(fp))) fps.forEach((fp) => closed.add(fp));
+  for (const { fps, unreadable = [] as unknown[], repliedAt } of resolvedGateThreads ?? []) {
+    // A fingerprint of an unreadable marker never counts as closed.
+    if (repliedAt.some((t) => t > since) && fps.every((fp) => actFps.has(fp))) fps.filter((fp: unknown) => !unreadable.includes(fp)).forEach((fp) => closed.add(fp));
   }
   return closed;
 }
@@ -213,57 +132,6 @@ export function declineClosedFingerprints(resolvedGateThreads, since, actFps) {
 // target posts no comment (with no closing reference, a lone `Refs #N [slice: <id>]` line names issue N): a folded deferral is recorded by its Details marker, one without a thread by its visible body entry, a stamped
 // thread by its thread marker (issue=<pr>) plus resolving reply. No tool creates an
 // issue here.
-
-// A finding's summary/angle is untrusted free text. The comment body is
-// guarded by commentIssue's guardCommentBodyNoIssuePrIds and renders through
-// formatDeferredFindingEntry, which strips a literal leading `#` off a bare
-// digit token rather than entity-encoding it: entity-encoding still decodes
-// back to a bare `#` immediately followed by digits under the guard's own
-// decode-aware scan, but stripping the `#` means no decode path can ever
-// reassemble one, and it makes GitHub's own auto-linker a non-issue too
-// (auto-link syntax requires the leading `#`).
-//
-// ponytail: this strips only a literal `#` before digits, not the guard's
-// full HTML-entity decode surface (e.g. `&num;123`). That input is
-// unreachable from reviewer-authored finding prose; if it ever occurs the
-// guard still fail-closes the defer pass rather than leaking silently.
-//
-// Runs on the RAW summary/angle text, before sanitizeInline/sanitizeCodeSpan
-// (which emit their own numeric character references that a bare-id strip
-// would corrupt) — see neutralizeBareIssuePrIds in
-// @dev-loops/core/github/comment-id-guard, the shared implementation this
-// and the fan-in consolidation seam both use.
-
-function formatDeferredFindingEntry({ fingerprint, severity, angle, summary, refUrl }) {
-  const detail = typeof summary === "string" && summary.trim().length > 0
-    ? escapeProse(neutralizeBareIssuePrIds(summary.trim()))
-    : (typeof refUrl === "string" && refUrl.trim().length > 0
-      ? neutralizeBareIssuePrIds(refUrl.trim())
-      : "(no summary recorded)");
-  const safeAngle = sanitizeCodeSpan(neutralizeBareIssuePrIds(angle));
-  return `- \`${sanitizeCodeSpan(fingerprint)}\` **${sanitizeInline(normalizeSeverity(severity))}** (\`${safeAngle}\`): ${detail}`;
-}
-
-export const DEFERRED_SUMMARY_MARKER = "<!-- dev-loops:deferred-summary -->";
-
-// The one definition of the second line: the builder writes it and isDeferralCommentFromPr matches it.
-const deferralSourceLine = (repo, pr) => `Gate findings deferred from https://github.com/${repo}/pull/${pr} (recorded as a comment; no issue is created for a deferred finding):`;
-
-export function buildDeferredFindingsComment({ repo, pr, entries }) {
-  // The body can land on the PR conversation, so neutralize @copilot / /copilot like the sibling PR-surface renderers.
-  return sanitizeCopilotSummonTokens([
-    // Machine marker: isGateMachineArtifactBody excludes this comment from PR-comment scans.
-    DEFERRED_SUMMARY_MARKER,
-    deferralSourceLine(repo, pr),
-    "",
-    ...entries.map(formatDeferredFindingEntry),
-  ].join("\n"));
-}
-
-// True for a deferral comment body that names `pr` as its source (the first line is the marker, the second names the PR).
-export const isDeferralCommentFromPr = (body, { repo, pr }) => typeof body === "string"
-  && body.startsWith(DEFERRED_SUMMARY_MARKER)
-  && body.split(/\r?\n/)[1]?.toLowerCase() === deferralSourceLine(repo, pr).toLowerCase();
 
 /**
  * Resolve the comment target for a round's deferred findings. The target is
@@ -347,17 +215,6 @@ async function releaseDeferralClosingRef({ repo, pr, issue }, { env, ghCommand, 
   };
 }
 
-// A listed fingerprint always renders as the LEADING token of a list bullet —
-// `- \`<16hex>\` **<severity>** ...` (formatDeferredFindingEntry). Anchor to
-// that exact line-start bullet shape (multiline `m`), never a bare
-// backtick-wrapped 16-hex anywhere in the prose: a commit short-hash or an
-// unrelated code span that happened to be exactly 16 lowercase-hex chars would
-// otherwise be misread as an already-listed fingerprint and silently drop a
-// deferred finding. Tightening the match can at worst list a duplicate
-// (harmless dup entry), never drop one.
-// Group 1 is the fingerprint; the whole match is the bullet line (merge-pr copies it into the release-issue comment, ADR 4122, ADR 4362).
-export const LISTED_FINGERPRINT_RE = /^- `([0-9a-f]{16})`.*$/gm;
-
 // The listed fingerprints plus whether a trusted deferral comment on the target names `pr` as its source
 // (merge-pr's closing-ref refusal reads that source line, never another PR's comment).
 async function fetchDeferralRecord(
@@ -429,236 +286,6 @@ export async function commentDeferredFindings(
   }
   result.closingRelationship = await releaseDeferralClosingRef({ repo, pr, issue: target }, { env, ghCommand, run });
   return result;
-}
-
-// ---------------------------------------------------------------------------
-// Rendering (finding lines, inline comments, body-filed blocks)
-// ---------------------------------------------------------------------------
-
-function hasRecommendation(finding) {
-  return typeof finding.recommendation === "string" && finding.recommendation.trim().length > 0;
-}
-
-// The inline header's own field separator is ` · judge: ` (U+00B7 MIDDLE DOT).
-// A reviewer-supplied `angle` is untrusted free text at the same trust
-// boundary as the summary, and escapeProse leaves both the middle dot and the
-// literal `judge:` intact, so an angle ending in ` · judge: reject` would
-// render a header parseRenderedJudgeDisposition reads as a genuine
-// disposition — close-gate-findings tier 3 would then reject-close an
-// answered question with no recorded disposition (ADR 0088's non-goal). The
-// middle dot is the separator's structural character, so every spelling of it
-// in a rendered angle is replaced by a token the renderer shows as plain text.
-// Entity spellings must be replaced too, never left encoded: escapeProse does
-// not escape `&`, so an entity spelling would survive to the rendered header
-// and decode back to the separator outside a code span. The raw comment body
-// is what the parser reads, so one substitution closes the parse side and the
-// rendered side together. An angle carrying no middle dot (every configured
-// angle name) renders byte-identically to before.
-const HEADER_SEPARATOR_TOKEN = "[middot]";
-// Decimal, hex and named spellings of U+00B7. A numeric reference may omit its
-// trailing semicolon (the HTML legacy rule), so a numeric match additionally
-// requires the next character not to continue the number.
-const MIDDLE_DOT_ENTITY_RE = /&(?:#0*183(?!\d);?|#x0*b7(?![\da-f]);?|middot;)/giu;
-
-function neutralizeHeaderSeparator(angle) {
-  return angle.replace(MIDDLE_DOT_ENTITY_RE, HEADER_SEPARATOR_TOKEN).replace(/\u00b7/g, HEADER_SEPARATOR_TOKEN);
-}
-
-// Code-like content: multi-line text, a shell prompt, or braces. A bare `;` or
-// `()` is common in prose that names a call, so neither counts.
-const LINE_BREAK_RE = /\r\n|[\r\n\u2028\u2029]/;
-function isCodeLike(text) {
-  return LINE_BREAK_RE.test(text.trim()) || /^\s*[$>]\s/.test(text) || /[{}]/.test(text);
-}
-
-// The details block shares one budget well under GITHUB_COMMENT_MAX_CHARS
-// (65536): one oversized inline body would make GitHub reject the whole
-// round's review. A field above its share is cut and marked.
-const DETAILS_TOTAL_MAX_CHARS = 30000;
-const DETAILS_FIELD_MAX_CHARS = 8000;
-// Applied to the text as rendered (already escaped or entity-encoded), so the
-// budget bounds the output length. fenceCode's encoding is idempotent.
-// Prose keeps raw `<` inside code spans, so a slice must never end inside one:
-// an unclosed span would render its content as HTML. A span still open at the
-// slice end is dropped whole.
-function dropOpenCodeSpan(text) {
-  let open = null;
-  for (const run of text.matchAll(/`+/g)) {
-    if (open === null) open = { start: run.index, length: run[0].length };
-    else if (run[0].length === open.length) open = null;
-  }
-  return open === null ? text : text.slice(0, open.start).trimEnd();
-}
-
-function boundDetailsText(text, fieldCount, { prose = false } = {}) {
-  const max = Math.min(DETAILS_FIELD_MAX_CHARS, Math.floor(DETAILS_TOTAL_MAX_CHARS / fieldCount));
-  if (text.length <= max) return text;
-  const head = text.slice(0, max);
-  return `${prose ? dropOpenCodeSpan(head) : head} [cut]`;
-}
-
-// Entity-encodes comment delimiters so untrusted text cannot forge a marker.
-function encodeCommentDelimiters(text) {
-  return text.replaceAll("<!--", "&lt;!--").replaceAll("-->", "--&gt;");
-}
-
-// Fence longer than any backtick run in the untrusted content, so the content
-// cannot close the block. Every line is indented so no content line starts at
-// column 0, where line-anchored marker and field regexes read. Lines split on
-// every line terminator the m-flag `^` honors, and comment delimiters are
-// entity-encoded so a forged marker cannot start inside the block.
-function fenceCode(text) {
-  const longestRun = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
-  const fence = "`".repeat(Math.max(3, longestRun + 1));
-  return [`  ${fence}`, ...text.trim().split(LINE_BREAK_RE).map((line) => `  ${encodeCommentDelimiters(line)}`), `  ${fence}`];
-}
-
-// A fix sentence, or null when the cap leaves only the ellipsis (an oversized fenced block collapses to one code span with no cut point).
-const humanFixSentence = (text) => {
-  const sentence = humanSentence(text, RECOMMENDATION_CAP);
-  return sentence === "…" ? null : sentence;
-};
-
-// A recommendation that is exactly one fenced code block replaces the anchored line: its content as a suggestion block, else null.
-function parseSuggestionBlock(recommendation) {
-  const match = /^(([`~])\2{2,})[^\n]*\n([\s\S]*?)\n?\1\2*[ \t]*$/.exec(String(recommendation).trim());
-  if (!match || match[3].trim() === "" || match[3].split(LINE_BREAK_RE).some((line) => line.trimStart().startsWith(match[1]))) return null;
-  const code = match[3];
-  // One inline body must stay under GitHub's comment limit, so an oversized block falls back to the capped plain sentence.
-  if (code.length > DETAILS_FIELD_MAX_CHARS) return null;
-  // The author commits this text as written: encoding or wrapping would change it, and a column-0 line must not read as a judge header.
-  if (wrapOperatorOwnedPhrases(encodeCommentDelimiters(code)) !== code || code.split(LINE_BREAK_RE).some((line) => parseRenderedJudgeDisposition(line) !== null)) return null;
-  const fence = "`".repeat(Math.max(3, ...(code.match(/`+/g) ?? []).map((run) => run.length + 1)));
-  return [`${fence}suggestion`, ...code.split(LINE_BREAK_RE), fence];
-}
-
-// The visible text of a human-mode inline comment: problem and failing case, then the suggested fix. Nothing collapses.
-function renderHumanInlineText(finding, members, severity, judgeWording) {
-  const suggestion = hasRecommendation(finding) && Number.isInteger(finding.line) ? parseSuggestionBlock(finding.recommendation) : null;
-  const failingCase = typeof finding.failingCase === "string" && finding.failingCase.trim().length > 0 ? finding.failingCase : null;
-  // A failing case is a fenced block only when it holds a line break; a one-line case stays a sentence.
-  const codeLike = failingCase !== null && LINE_BREAK_RE.test(failingCase.trim());
-  // The judge's wording replaces the reviewer's problem and fix; it is one text for the whole cluster, so no further member adds a sentence.
-  const useJudge = judgeWording && [finding.judgeDetail, finding.judgeFix].every((text) => typeof text === "string" && text.trim().length > 0);
-  const problems = [humanSentence(useJudge ? finding.judgeDetail : stripHumanLead(finding.summary), PROBLEM_CAP)];
-  if (failingCase !== null && !codeLike) problems.push(humanSentence(failingCase, PROBLEM_CAP));
-  const fixSource = useJudge ? finding.judgeFix : finding.recommendation;
-  const fixes = (useJudge || hasRecommendation(finding)) && suggestion === null ? [humanFixSentence(fixSource)] : [];
-  // A defectKey merge can join different summaries: each further member adds its own problem and fix.
-  const renderedSummaries = new Set([normalizeFindingSummary(finding.summary)]);
-  for (const member of useJudge ? [] : members) {
-    const normalized = normalizeFindingSummary(member.summary);
-    if (renderedSummaries.has(normalized)) continue;
-    renderedSummaries.add(normalized);
-    problems.push(humanSentence(stripHumanLead(member.summary), PROBLEM_CAP));
-    if (hasRecommendation(member)) fixes.push(humanFixSentence(member.recommendation));
-  }
-  for (let i = fixes.length - 1; i >= 0; i -= 1) if (fixes[i] === null) fixes.splice(i, 1);
-  // An unknown severity keeps the Problem label so the escaped summary never starts at column 0.
-  const lines = [`${humanLeadLabel(severity) ?? "**Problem:**"} ${problems.join(" ")}`];
-  if (codeLike) lines.push("", ...fenceCode(boundDetailsText(wrapOperatorOwnedPhrases(encodeCommentDelimiters(failingCase)), 1)));
-  if (fixes.length > 0 || suggestion !== null) {
-    lines.push("", `**Suggested fix:**${fixes.length > 0 ? ` ${fixes.join(" ")}` : ""}`, ...(suggestion ?? []));
-  }
-  return lines;
-}
-
-// humanLead: the human-mode layout. The header line moves into a hidden comment block; the visible text is a bold severity lead, the problem and failing case, a blank line and the suggested fix.
-// judgeWording (human layout): the poster sets it when the comment is the only inline comment of its judged cluster, so the judge's problem and fix replace the reviewer's text.
-export function renderInlineCommentBody(finding, { round, humanLead = false, judgeWording = false }) {
-  // Normalized ONCE and reused for both the marker and the header: a legacy-spelled severity must never
-  // render its retired spelling here while its own marker parses back as the
-  // canonical one.
-  const severity = /** @type {string} */ (normalizeSeverity(finding.severity));
-  // A merged comment (see mergeSameDefectFindings) carries one marker per
-  // member so every member's fingerprint stays suppressible; the primary's
-  // marker is first, which is the one FINDING_MARKER_RE and the thread
-  // reconciliation read. `ov=1` rides each member's own explicit
-  // operator-visibility signal. Members of a keyless merge share one
-  // fingerprint, so the primary's own member entry is skipped by its
-  // fingerprint, severity and angle, never by fingerprint alone.
-  const members = Array.isArray(finding.mergedFindings) ? finding.mergedFindings : [finding];
-  const markers = [];
-  const primaryKey = `${fingerprintFinding(finding)}|${finding.severity}|${finding.angle}`;
-  let primarySkipped = false;
-  for (const member of members === finding.mergedFindings ? [finding, ...members] : [finding]) {
-    const fp = fingerprintFinding(member);
-    if (member !== finding && !primarySkipped && `${fp}|${member.severity}|${member.angle}` === primaryKey) {
-      primarySkipped = true;
-      continue;
-    }
-    markers.push(buildFindingMarker({
-      fp,
-      severity: member === finding ? severity : normalizeSeverity(member.severity),
-      angle: member.angle,
-      round,
-      operatorVisible: member.operatorVisible === true,
-    }));
-  }
-  const angles = [...new Set(members.map((member) => neutralizeHeaderSeparator(escapeProse(member.angle))))].join(", ");
-  const judge = typeof finding.judgeDisposition === "string" && finding.judgeDisposition.trim().length > 0
-    ? ` · judge: ${sanitizeInline(finding.judgeDisposition)}${renderJudgeDetail(finding)}${renderEvidenceOnlyLabel(finding)}`
-    : "";
-  const header = `**${sanitizeInline(severity)}** · ${angles}${judge}`;
-  // The hidden header block keeps the agent-facing data, so the human layout needs no collapsed block.
-  if (humanLead) {
-    return sanitizeCopilotSummonTokens([...markers, "<!--", encodeCommentDelimiters(header).replaceAll(">", "&gt;"), "-->", ...renderHumanInlineText(finding, members, severity, judgeWording)].join("\n"));
-  }
-  const lines = [...markers, header];
-  // File and line references render as inline code right under the header.
-  // The line ref belongs to the first file, the anchor the comment sits on.
-  const refFiles = Array.isArray(finding.files) && finding.files.length > 0
-    ? finding.files
-    : typeof finding.file === "string" && finding.file.length > 0 ? [finding.file] : [];
-  const lineRef = Number.isInteger(finding.line) ? `:${finding.line}` : "";
-  lines.push(...(refFiles.length > 0 ? [refFiles.map((f, i) => `\`${sanitizeCodeSpan(f)}${i === 0 ? lineRef : ""}\``).join(", ")] : []));
-  // The visible part is condensed: one short Problem and one short Fix. A cut
-  // field keeps its capped text visible and only the remainder goes under
-  // Details; the failing case lives wholly under Details. Nothing visible repeats.
-  const hiddenFields = [];
-  const remainderOf = (full, visible) => {
-    const shown = visible.endsWith("…") ? visible.slice(0, -1) : visible;
-    return String(full).trim().slice(shown.length).trim();
-  };
-  const capped = (text, cap, label) => {
-    const result = cutAtSentence(text, cap);
-    if (result.cut) hiddenFields.push({ label: `${label} (continued)`, text: remainderOf(text, result.text) });
-    return escapeProse(result.text);
-  };
-  const fixText = (text, label) => capped(String(text).replace(/\s+/g, " "), RECOMMENDATION_CAP, label);
-  lines.push(`**Problem:** ${capped(finding.summary, PROBLEM_CAP, "Problem")}`);
-  if (hasRecommendation(finding)) {
-    lines.push(`**Fix:** ${fixText(finding.recommendation, "Fix")}`);
-  }
-  if (typeof finding.failingCase === "string" && finding.failingCase.trim().length > 0) {
-    hiddenFields.push({ label: "Failing case", text: finding.failingCase, code: isCodeLike(finding.failingCase) });
-  }
-  // A defectKey merge can join different summaries: each further distinct
-  // member adds its own Problem and Fix line, labelled with its angle. An
-  // identical-summary merge adds nothing here.
-  const renderedSummaries = new Set([normalizeFindingSummary(finding.summary)]);
-  for (const member of members) {
-    const normalized = normalizeFindingSummary(member.summary);
-    if (renderedSummaries.has(normalized)) continue;
-    renderedSummaries.add(normalized);
-    const angle = neutralizeHeaderSeparator(escapeProse(member.angle));
-    lines.push(`**Problem (${angle}):** ${capped(member.summary, PROBLEM_CAP, `Problem (${angle})`)}`);
-    if (hasRecommendation(member)) {
-      lines.push(`**Fix (${angle}):** ${fixText(member.recommendation, `Fix (${angle})`)}`);
-    }
-  }
-  if (hiddenFields.length > 0) {
-    lines.push("<details><summary>Details</summary>", "");
-    for (const field of hiddenFields) {
-      const rendered = field.code ? wrapOperatorOwnedPhrases(encodeCommentDelimiters(field.text)) : escapeProse(field.text);
-      const text = boundDetailsText(rendered, hiddenFields.length, { prose: !field.code });
-      // Prose stays on the label line so untrusted text never starts at column 0
-      // (it could otherwise forge the header parseRenderedJudgeDisposition reads).
-      lines.push(...(field.code ? [`**${field.label}:**`, ...fenceCode(text)] : [`**${field.label}:** ${text}`]), "");
-    }
-    lines.push("</details>");
-  }
-  return sanitizeCopilotSummonTokens(lines.join("\n"));
 }
 
 // Every content line after the marker is blockquoted: load-bearing. The
@@ -929,43 +556,6 @@ export async function listPrReviews({ repo, pr }, { env, ghCommand, runChild }) 
 }
 
 /**
- * Keep only the reviews/comments that may feed resolveGateRound (ADR 0248): a
- * trusted-association author (Copilot allowed) or the already-resolved viewer
- * login. Callers hold that login, so this adds no gh call.
- */
-export function filterTrustedRoundInputs(items, viewerLogin) {
-  return (items ?? []).filter((c) => isTrustedRestComment(c, { allowCopilot: true }) || (Boolean(viewerLogin) && c?.user?.login === viewerLogin));
-}
-
-/**
- * The one trust predicate for raw REST comments/reviews that feed gate evidence
- * (ADR 0248): trusted by association (maintainer or Copilot) or authored by the
- * authenticated viewer (the gate poster's own identity, which may be a bot).
- * The viewer lookup runs only when an untrusted candidate exists; a failed
- * lookup trusts by association only. With `runtime.requireViewer`, a failed
- * lookup throws a `viewer_lookup_failed` refusal instead, for a caller that
- * treats a missing verdict as permission to write.
- */
-export async function resolveTrustedEvidencePredicate(candidates, runtime) {
-  const trustedByAssociation = (c) => isTrustedRestComment(c, { allowCopilot: true });
-  let viewerLogin = null;
-  if (candidates.some((c) => !trustedByAssociation(c))) {
-    try {
-      viewerLogin = await resolveAuthenticatedLogin(runtime);
-    } catch (cause) {
-      if (runtime.requireViewer === true) {
-        const error = new Error(`Viewer lookup failed (${cause.message}), so gate evidence posted by the viewer cannot be seen. Refusing to continue.`, { cause });
-        error.code = "viewer_lookup_failed";
-        error.recovery = "make `gh api user` return the login that posts gate verdicts (check it with `gh auth status`; an installation token such as GITHUB_TOKEN cannot read it), then rerun the command";
-        throw error;
-      }
-      viewerLogin = null;
-    }
-  }
-  return (c) => trustedByAssociation(c) || (viewerLogin !== null && c?.user?.login === viewerLogin);
-}
-
-/**
  * Read every comment-shaped body a gate verdict can live on: the issue-comment
  * stream (verdicts posted by earlier versions) plus the PR review stream (the
  * round's single visible surface today). The reviews read is FAIL-OPEN (a
@@ -1021,8 +611,8 @@ export async function resolveDraftGateAdjustedRoundCount({ repo, pr, currentHead
 
 /**
  * Count unresolved GATE-AUTHORED review threads — threads whose first comment
- * was authored by the gate's own login (`login`) and carries a parseable
- * `dev-loops:finding` marker (any severity). This is the gate-close predicate
+ * was authored by the gate's own login (`login`) and carries a
+ * `dev-loops:finding` marker, readable or not (any severity). This is the gate-close predicate
  * (GATE-EXEC-FINDING-THREADS) fetchDraftGateEvidence wires in: a clean verdict alone no longer
  * satisfies the gate — every gate-authored thread must be resolved
  * (closed by the disposition pass: defer, reject, fixed-act, evidence-only or PR-body act) first.
@@ -1052,7 +642,8 @@ export function countUnresolvedGateAuthoredThreads(threads, login) {
 /**
  * Same predicate as countUnresolvedGateAuthoredThreads, split by severity
  * bucket ("question", "nit", and every other (defect: high/medium/low)
- * gate-authored severity) so a refusal surface (ready-for-review.mjs) can
+ * gate-authored severity; the comment IDs of threads with an unreadable marker go
+ * in `unreadable`) so a refusal surface (ready-for-review.mjs) can
  * name a remedy specific to each reported blocking reason, instead of one
  * generic instruction that cannot clear every case: a judge-rejected
  * question is closed by a close-gate-findings rerun, not by fixer triage
@@ -1073,16 +664,22 @@ export function countUnresolvedGateAuthoredThreadsBySeverity(threads, login) {
   let question = 0;
   let nit = 0;
   let other = 0;
+  const unreadable = [];
   for (const thread of threads) {
     if (thread.isResolved) continue;
     if (loginKnown && thread.author !== login) continue;
+    // An unreadable marker never counts as closed, and no close pass selects its thread, so it gets its own list and remedy.
+    if (unreadableFindingMarkers(thread.body).length > 0) {
+      unreadable.push(thread.commentId);
+      continue;
+    }
     const marker = parseFindingMarker(thread.body);
     if (!marker) continue;
     if (marker.severity === "question") question += 1;
     else if (marker.severity === "nit") nit += 1;
     else other += 1;
   }
-  return { total: question + nit + other, question, nit, other };
+  return { total: question + nit + other + unreadable.length, question, nit, other, unreadable };
 }
 
 /**
@@ -1136,7 +733,8 @@ export function countUnresolvedGateAuthoredThreadsFromRawNodes(rawNodes, login =
  */
 async function fetchUnresolvedGateThreadState({ repo, pr }, gh) {
   const login = await resolveAuthenticatedLogin(gh);
-  const threads = await fetchAllReviewThreads({ repo, pr }, gh);
+  // Full bodies: a listing excerpt can cut a marker of a merged comment, which would then read as unreadable.
+  const threads = await fetchAllReviewThreads({ repo, pr }, { ...gh, bodyMax: Infinity });
   return {
     count: countUnresolvedGateAuthoredThreads(threads, login),
     breakdown: countUnresolvedGateAuthoredThreadsBySeverity(threads, login),
@@ -1197,7 +795,7 @@ export async function fetchDraftGateEvidence({ repo, pr, headSha }, gh) {
   // name a remedy specific to each reported blocking reason; it stays the
   // all-zero default on a fail-closed (-1) read, same as the count.
   let unresolvedGateThreadCount;
-  let unresolvedGateThreadBreakdown = { total: 0, question: 0, nit: 0, other: 0 };
+  let unresolvedGateThreadBreakdown = { total: 0, question: 0, nit: 0, other: 0, unreadable: [] as unknown[] };
   try {
     const state = await fetchUnresolvedGateThreadState({ repo, pr }, gh);
     unresolvedGateThreadCount = state.count;
@@ -1539,10 +1137,9 @@ export function collectVerdictHeadShas(comments, gate, headShas) {
 export function crossCheckRoundFromReviewBodies(bodies, gate) {
   let max = 0;
   for (const body of bodies) {
-    if (typeof body !== "string") continue;
-    const header = body.match(REVIEW_HEADER_RE);
-    if (!header || header[1] !== gate) continue;
-    max = Math.max(max, Number(header[3]));
+    const header = parseReviewHeaderMarker(body);
+    if (!header || header.gate !== gate) continue;
+    max = Math.max(max, header.round);
   }
   return max;
 }
@@ -1766,50 +1363,14 @@ export async function isStaleJudgeActFingerprint({ repo, pr, gate, headSha, tmpR
 
 export async function priorPreApprovalCodeAct({ headSha, fp, angle, severity, malformed, review, round, ...lookup }) {
   if (!angle || severity === "question" || malformed) return null;
-  const headers = review?.body?.match(new RegExp(REVIEW_HEADER_RE.source, "gm"));
-  if (!review?.id || headers?.length !== 1 || ![headers[0], `### Gate review: \`pre_approval_gate\`\n${headers[0]}`]
+  const headers = reviewHeaderMarkers(review?.body).map((header) => header.text);
+  if (!review?.id || headers.length !== 1 || ![headers[0], `### Gate review: \`pre_approval_gate\`\n${headers[0]}`]
     .some((prefix) => review.body.startsWith(prefix))) return null;
   const prior = await findJudgeDispositionForFingerprint({ ...lookup, gate: "pre_approval_gate", headSha, fp, angle });
   const priorHead = normalizeFullHeadSha(prior?.headSha);
   return prior?.disposition === "act" && !prior.remedyKind && priorHead && priorHead !== headSha
     && headers[0] === buildReviewHeaderMarker({ gate: "pre_approval_gate", headSha: priorHead, round })
     ? { headSha: priorHead, findings: prior.findings } : null;
-}
-
-// Tier 3 (last-resort) of the reject-close judge-disposition lookup: parses
-// the ` — judge: <disposition>` suffix renderFindingLine stamps onto a
-// finding's OWN posted comment at render time. That suffix is a snapshot of
-// whatever the ledger recorded when the comment was FIRST posted, and the
-// comment body is never edited afterward (only replies are added), so it
-// survives every later round and a fresh worktree/clone with no local ledger
-// history — at the cost of the rationale text, which is never rendered here,
-// only the disposition token.
-//
-// The suffix shape is matched EXACTLY as renderFindingLine emits it — a
-// single space, then a literal EM DASH, then a single space, "judge:", a
-// single space, the disposition token, then end-of-line (a suffix with
-// renderJudgeDetail's ` (follow-up N)` or ` - <reason>` never matches). renderFindingLine also neutralizes `judge:` in the
-// reviewer summary, so the last ` — judge: <word>` on a line is always the
-// genuine suffix. A looser `\s*` on either side would also
-// match an unrelated (e.g. LLM-authored) summary that merely CONTAINS the
-// same words with different spacing — this is a best-effort narrowing, not a
-// full fix: a summary whose text happens to end with this BYTE-IDENTICAL
-// shape (single spaces, no trailing content) is still indistinguishable from
-// the genuine suffix by string shape alone; closing that gap fully would
-// need a render-time change (e.g. a distinguishing token) in
-// renderFindingLine itself, out of scope here.
-const RENDERED_JUDGE_DISPOSITION_RE = /^\*\*[a-z][a-z0-9_-]*\*\*\s+\(`[^`\n]+`\):.* — judge: ([a-z][a-z0-9_-]*)$/mu;
-// A detail-bearing legacy line (` (follow-up N)` or ` - <reason>`) is never disposition evidence: an already-posted, unjudged summary can end in the same bytes. The inline header is unambiguous (its angles neutralize the separator), so it keeps the detail tail.
-// Header of the fixed inline layout (legacy bodies keep the suffix form above): `**<severity>** · <angles> · judge: <disposition>[ (follow-up N)][ - <reason>][ <evidence-only label>]`.
-// The optional label is the exact text of renderEvidenceOnlyLabel and always ends the line.
-// The severity token is lowercase, so a `**Problem:**` line never matches.
-const RENDERED_HEADER_JUDGE_DISPOSITION_RE = /^\*\*[a-z][a-z0-9_-]*\*\* · [^\n]* · judge: ([a-z][a-z0-9_-]*)(?: \(follow-up \d+\))?(?: - [^\n]*)?(?: \(evidence only, no file change; its criterion stays unproven until the evidence lands\))?$/mu;
-
-export function parseRenderedJudgeDisposition(body) {
-  const match = typeof body === "string"
-    ? (body.match(RENDERED_HEADER_JUDGE_DISPOSITION_RE) ?? body.match(RENDERED_JUDGE_DISPOSITION_RE))
-    : null;
-  return match ? match[1].toLowerCase() : null;
 }
 
 /**
@@ -1904,22 +1465,4 @@ export async function fetchThreadsWithFullBodies({ repo, pr }, gh) {
     return thread;
   });
   return { threads: threadsWithFullBodies, snapshot };
-}
-
-/**
- * Fold every OWN-AUTHORED review body and review thread's finding fingerprints
- * into a suppression set. A foreign review or thread quoting (or forging) a
- * marker that happens to fingerprint-match a real finding must never silently
- * suppress it from being re-raised.
- */
-export function collectSuppressedFingerprints({ reviews, threads, login }) {
-  const suppressed = new Set();
-  for (const review of reviews ?? []) {
-    if (review.author === login) collectFingerprints(review.body, suppressed);
-  }
-  for (const thread of threads ?? []) {
-    // A pending draft is deleted before the new review lands, so its markers must not suppress.
-    if (thread.author === login && thread.pendingDraft !== true) collectFingerprints(thread.body, suppressed);
-  }
-  return suppressed;
 }

@@ -98,7 +98,7 @@ export function resolveGateArtifactTmpRoot(cwd: string, { gitCommand = "git" } =
  * on a detached or bare entry). The first entry is the main checkout, or the
  * bare repo when the main is bare. Throws on a git failure.
  */
-export function listWorktreeEntries(cwd: string, { gitCommand = "git", timeout, env = gitEnvNoDirOverrides(), killSignal, maxBuffer }: { gitCommand?: string; timeout?: number; env?: NodeJS.ProcessEnv; killSignal?: NodeJS.Signals; maxBuffer?: number } = {}) {
+export function listWorktreeEntries(cwd: string, { gitCommand = "git", timeout, env = gitEnvNoDirOverrides(), killSignal, maxBuffer }: { gitCommand?: string; timeout?: number; env?: NodeJS.ProcessEnv; killSignal?: NodeJS.Signals | number; maxBuffer?: number } = {}) {
   const listing = execFileSync(gitCommand, ["worktree", "list", "--porcelain"], {
     cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env, timeout, killSignal, maxBuffer,
   });

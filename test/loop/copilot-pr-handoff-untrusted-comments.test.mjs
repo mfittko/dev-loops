@@ -5,6 +5,7 @@ import path from "node:path";
 
 import { UNTRUSTED_CONVERSATION_COMMENT_REMEDY } from "@dev-loops/core/github/comment-trust";
 import { detectRecentHumanComments } from "../../scripts/loop/copilot-pr-handoff.mts";
+import { FAKE_GITHUB_ENV, installGhBridge, removeGhBridge } from "../_github-fake.mjs";
 import { runIdFreeEnv, runNode, withTempDir, writeGhStub } from "../_helpers.mjs";
 
 const scriptPath = path.resolve("scripts/loop/copilot-pr-handoff.mts");
@@ -15,8 +16,8 @@ const bot = { id: 1, body: "bot", user: { login: "copilot-pull-request-reviewer[
 const comment = (id, login, association, body) => ({ id, body, user: { login, type: "User" }, author_association: association, created_at: "2026-06-07T10:00:00Z" });
 
 async function detect(comments) {
-  const runChild = async () => ({ code: 0, stdout: comments.map((c) => JSON.stringify(c)).join("\n") + "\n", stderr: "" });
-  return detectRecentHumanComments({ repo: "acme/widgets", pr: 17 }, { env: {}, runChild });
+  installGhBridge(async () => ({ code: 0, stdout: JSON.stringify([comments]), stderr: "" }));
+  return detectRecentHumanComments({ repo: "acme/widgets", pr: 17 }, { env: FAKE_GITHUB_ENV }).finally(removeGhBridge);
 }
 
 test("an untrusted comment neither pauses nor leaks a preview, and its login is reported", async () => {
@@ -47,7 +48,7 @@ async function runHandoffCli(comments) {
       { assertArgs: ["pr", "view", "17", "--repo", "owner/repo"], stdout: `${OPEN_PR}\n` },
       { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[{"login":"Copilot"}],"teams":[]}\n' },
       { assertArgs: ["api", "graphql"], stdout: `${EMPTY_THREADS}\n` },
-      { assertArgs: ["api", "repos/owner/repo/issues/17/comments", "--paginate", "--jq", ".[]"], stdout: `${comments.map((c) => JSON.stringify(c)).join("\n")}\n` },
+      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: `${JSON.stringify([comments])}\n` },
     ]);
     const result = await runNode(scriptPath, ["--repo", "owner/repo", "--pr", "17"], { cwd: tempDir, env: runIdFreeEnv({ ...env, DEVLOOPS_RUN_ID: "run-test-untrusted" }) });
     assert.equal(result.code, 0, result.stderr);

@@ -620,13 +620,18 @@ function nitThreadNode({ commentId = 9003, fp = "7".repeat(16) } = {}) {
 test("#2381: the refusal text for an open nit thread names the close-gate-findings unconditional-resolve remedy, distinct from the defect and question remedies", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ready-2381-nit-reason-"));
   try {
+    // A merged comment whose second marker line crosses the 200 characters of a listing excerpt.
+    const thread = nitThreadNode();
+    const comment = thread.comments.nodes[0];
+    const second = buildFindingMarker({ fp: "8".repeat(16), severity: "nit", angle: "style", round: 1 });
+    comment.body = `${comment.body.padEnd(150, ".")}\n${second}`;
     const { env } = await writeGhStub(tempDir, [
       { stdout: JSON.stringify({ data: { repository: { pullRequest: { id: "PR_abc123", isDraft: true, headRefOid: "abc123def456", state: "OPEN", mergeStateStatus: "CLEAN" } } } }) },
       { stdout: JSON.stringify([{ name: "test", state: "success", bucket: "pass" }]) },
       { stdout: JSON.stringify([{ body: "Gate review: draft_gate\nReviewed head SHA: abc123def456\nVerdict: clean\nFindings summary: no issues found\nNext action: mark ready for review", id: 101, html_url: "x", created_at: "2026-06-05T00:00:00Z", updated_at: "2026-06-05T00:00:00Z" }]) },
       { stdout: "[]" },
       { assertArgs: ["api", "user"], stdout: `${JSON.stringify({ login: "pi-local-run" })}\n` },
-      { assertArgs: ["api", "graphql"], assertArgContains: ["reviewThreads"], stdout: reviewThreadsResponse([nitThreadNode()]) },
+      { assertArgs: ["api", "graphql"], assertArgContains: ["reviewThreads"], stdout: reviewThreadsResponse([thread]) },
     ]);
 
     const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
@@ -636,6 +641,7 @@ test("#2381: the refusal text for an open nit thread names the close-gate-findin
     assert.match(result.stderr, /a fixed act nit closes through the fixed-act close at the next clean gate verdict post after a new PR commit/);
     assert.doesNotMatch(result.stderr, /open defect thread\(s\)/i);
     assert.doesNotMatch(result.stderr, /question thread\(s\)/i);
+    assert.doesNotMatch(result.stderr, /unreadable/i);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -676,7 +682,8 @@ test("#2381: the refusal text for a question thread names the answer-reply/rejec
 });
 
 test("describeUnresolvedGateThreadReasons: names all three remedies when all buckets are non-zero, and falls back on an all-zero breakdown", () => {
-  const all = describeUnresolvedGateThreadReasons({ question: 1, nit: 4, other: 2 }, 7);
+  const all = describeUnresolvedGateThreadReasons({ question: 1, nit: 4, other: 2, unreadable: [501, 502] }, 9);
+  assert.match(all, /2 thread\(s\) with a finding marker that cannot be read \(review comment 501, 502\): correct that marker line in the comment on GitHub, then the close that the same-head clean gate verdict post/);
   assert.match(all, /1 question thread\(s\)/);
   assert.match(all, /4 open nit thread\(s\): the close that the same-head clean gate verdict post runs through the dev-loop gate route closes it once the judge has rejected or deferred it/);
   assert.doesNotMatch(all, /close-gate-findings/i);

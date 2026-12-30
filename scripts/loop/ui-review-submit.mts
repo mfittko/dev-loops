@@ -16,7 +16,8 @@ import { parseCommandArgs, parsePositiveInteger, runChild as defaultRunChild } f
 import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { ghJson } from "@dev-loops/core/github/gh";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
-import { flattenPaginatedSlurp, resolveAuthenticatedLogin } from "../github/post-gate-findings.mts";
+import { flattenPaginatedSlurp } from "../github/post-gate-findings.mts";
+import { resolveAuthenticatedLogin } from "../github/_viewer-login.mts";
 import { submitPendingReview } from "../github/_gate-finding-surface.mts";
 import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";

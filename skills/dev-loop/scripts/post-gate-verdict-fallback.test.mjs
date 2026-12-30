@@ -166,7 +166,7 @@ test("renderFallbackGateReviewCommentBody entity-encodes a machine-artifact mark
 });
 
 test("renderFallbackGateReviewCommentBody blockquotes an injected 'Execution mode:' line inside a multi-line findings summary so the shared summarizer never forges fan-out evidence (#1552)", async () => {
-  const { summarizeGateReviewComments } = await import("@dev-loops/core/github/copilot-helpers");
+  const { summarizeGateReviewComments } = await import("@dev-loops/core/github/gate-verdict-comment");
   // This poster never renders a real `**Execution mode:**` line at all, so
   // without the blockquote defense any of these three variants (plain,
   // bulleted, indented) embedded in reviewer-controlled --findings-file
@@ -190,7 +190,7 @@ test("renderFallbackGateReviewCommentBody blockquotes an injected 'Execution mod
 });
 
 test("renderFallbackGateReviewCommentBody's multi-line findings summary can never beat the genuine trailing 'Next action:' line (#1552)", async () => {
-  const { summarizeGateReviewComments } = await import("@dev-loops/core/github/copilot-helpers");
+  const { summarizeGateReviewComments } = await import("@dev-loops/core/github/gate-verdict-comment");
   const body = renderFallbackGateReviewCommentBody({
     gate: "draft_gate",
     headSha: "abc1234000000000000000000000000000000000",
