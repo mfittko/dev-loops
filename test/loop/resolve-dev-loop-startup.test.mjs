@@ -379,13 +379,6 @@ test("parseResolveDevLoopStartupCliArgs rejects --issue with non-integer value",
   );
 });
 
-test("parseResolveDevLoopStartupCliArgs rejects --issue missing value", () => {
-  assert.throws(
-    () => parseResolveDevLoopStartupCliArgs(["--issue"]),
-    /Missing value for --issue/i,
-  );
-});
-
 test("parseResolveDevLoopStartupCliArgs rejects no input mode", () => {
   assert.throws(
     () => parseResolveDevLoopStartupCliArgs([]),

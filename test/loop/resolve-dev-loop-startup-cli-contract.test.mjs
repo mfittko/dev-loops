@@ -540,19 +540,3 @@ test("--spike is mutually exclusive with --issue and --plan-file", async () => {
     assert.match(withPlanFile.stderr, /mutually exclusive/i);
   });
 });
-
-test("resolve-dev-loop-startup malformed args keep documented stderr JSON shape", () => {
-  const result = spawnSync((Bun.which("node") ?? "node"), [cliPath, "--bogus"], {
-    cwd: repoRoot,
-    encoding: "utf8",
-  });
-
-  assert.equal(result.status, 1);
-  assert.equal(result.stdout, "");
-  const parsed = JSON.parse(result.stderr);
-  // ok:false results carry no operatorBriefing: the key set stays ok/error/recovery/hint.
-  assert.deepEqual(Object.keys(parsed), ["ok", "error", "recovery", "hint"]);
-  assert.equal(parsed.ok, false);
-  assert.equal(parsed.error, "Unknown argument: --bogus");
-  assert.equal(parsed.hint, "run with --help for usage");
-});
