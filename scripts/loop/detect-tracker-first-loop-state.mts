@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import process from "node:process";
 import { ghSync } from "@dev-loops/core/github/gh-call-log";
+import { viewIssue } from "@dev-loops/core/github/issue-ops";
 import { interpretTrackerLoopState } from "@dev-loops/core/loop/tracker-first-loop-state";
 import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs } from "../_cli-primitives.mts";
@@ -35,15 +36,12 @@ function parseCliArgs(argv: string[]): Options {
   return opts;
 }
 
-function detectTrackerState({ repo, issue }: Options) {
+async function detectTrackerState({ repo, issue }: Options) {
   let rawState = "";
   let prContext = null;
   try {
-    const issueJson = String(ghSync(
-      ["issue", "view", String(issue), "--repo", repo as string, "--json", "state,title", "--jq", ".state"],
-      { encoding: "utf8" }
-    )).trim();
-    rawState = issueJson;
+    // cast: the parser refuses a call without a repository and an issue.
+    rawState = (await viewIssue({ repo: repo as string, issue: issue as string, fields: "state" })).issue.state;
     try {
       const prJson = String(ghSync(
         // cast: the parser refuses a call without a repository.
