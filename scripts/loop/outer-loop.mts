@@ -22,7 +22,8 @@ import {
   validateAsyncStartContext,
   resolveEffectiveAsyncStartMode,
 } from "@dev-loops/core/loop/async-start-contract";
-import { loadDevLoopConfig, resolveConductorModel, resolveAutonomyStopAt, resolveWorkflowConfig } from "@dev-loops/core/config";
+import { loadDevLoopConfig, resolveAutonomyStopAt, resolveWorkflowConfig } from "@dev-loops/core/config";
+import { resolveConductorModel } from "@dev-loops/core/config/role-routing";
 import { resolveNativeCodexContext, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";

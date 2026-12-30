@@ -40,7 +40,8 @@ import { resolveLinkedIssuesFromPr } from "./detect-pr-gate-coordination-state.m
 import { closingRefs } from "./_slice-linkage.mts";
 import { stripFencedCode } from "@dev-loops/core/loop/markdown-sections";
 import { designSpikeFiles } from "@dev-loops/core/loop/usability-judge";
-import { configLoadFailure, loadDevLoopConfig, normalizeToBareBranch, resolveBaseBranch, resolveIssuelessEnabled, resolveWorkflowConfig } from "@dev-loops/core/config";
+import { configLoadFailure, loadDevLoopConfig, resolveIssuelessEnabled, resolveWorkflowConfig } from "@dev-loops/core/config";
+import { normalizeToBareBranch, resolveBaseBranch } from "../lib/git-delta.mts";
 import { countLightModeFiles, lightModeCapState, resolveLightMode, touchesConfigSource } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { repoLinkedDocResolver } from "./detect-issue-refinement-artifact.mts";
 import { detectScope, detectWorkingTreeChangedFiles } from "./detect-change-scope.mts";

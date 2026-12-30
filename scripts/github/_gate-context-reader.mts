@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
-import { findAngleEntry } from "@dev-loops/core/config";
+import { findAngleEntry, type ConfigInput } from "@dev-loops/core/config";
 import { angleReviewSurface } from "@dev-loops/core/loop/gate-carry-forward";
 import { VERIFIED_ITEMS_ANGLES, baseAngleName, validateAngleResult } from "@dev-loops/core/loop/gate-fanin";
 import { CHECKBOX_ROW_RE, findUnknownVerifiedItems } from "@dev-loops/core/loop/issue-refinement-artifact";
@@ -15,7 +15,7 @@ import { closingRefs, releaseClosingRefs } from "../loop/_slice-linkage.mts";
 type Round = { repo: string; pr: number | string; gate: string; headSha: string; tmpRoot?: string };
 type BodyRound = Round & { prBodySha256?: string | null };
 /** `config` is the loaded dev-loop config; the core reads it. */
-type Runtime = { repoRoot?: string; config?: unknown };
+type Runtime = { repoRoot?: string; config?: ConfigInput };
 type RequiredRead = { kind: string; path: string; sha256?: string; bytes?: number; required: boolean };
 /** The fields this module reads of a recorded context; the file holds more. */
 type GateContext = { [key: string]: unknown; prBodyBaselineSha256?: unknown; requiredReads?: Array<Partial<RequiredRead> | null> };
@@ -25,7 +25,7 @@ type GateContext = { [key: string]: unknown; prBodyBaselineSha256?: unknown; req
 // verifiedItems angle (labels copied from the PR body checklists). An angle with no config entry fails closed to body-reading.
 // Local to this path: angleReviewSurface keeps serving carry-forward.
 const PR_BODY_PROMPT = /\b(?:PR|pull[ -]?request)(?:['’]s)?[\s-]+(?:body|bodies|description|descriptions)\b/i;
-export function readsPrBody(angle: string, config?: unknown): boolean {
+export function readsPrBody(angle: string, config?: ConfigInput): boolean {
   const name = baseAngleName(String(angle).trim());
   if (angleReviewSurface(angle).kind === "always" || VERIFIED_ITEMS_ANGLES.has(name)) return true;
   // The same ungated lookup the dispatch emitter uses (resolveReviewerRole), so this check reads the entry.prompt the reviewer receives; the rendered checklist lines follow it, so they are tested with it.

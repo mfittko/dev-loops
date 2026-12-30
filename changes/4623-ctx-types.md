@@ -1,0 +1,1 @@
+- The gate context writer has no strict type error, with no change in behavior (#4623)

@@ -27,7 +27,9 @@ import { parseArgs } from "node:util";
 import { readSealed } from "./_gate-artifact-seal.mts";
 import { closedFingerprints, readOperatorFocusFile } from "../loop/_operator-focus.mts";
 
-import { GATE_ANGLE_SCOPES, findAngleEntry, loadDevLoopConfigStrict, resolveClassifyRules, resolveGateAngleScope, resolveReviewerRole, resolveRoleModel } from "@dev-loops/core/config";
+import { GATE_ANGLE_SCOPES, findAngleEntry, loadDevLoopConfigStrict, resolveClassifyRules, resolveGateAngleScope } from "@dev-loops/core/config";
+import type { ConfigInput } from "@dev-loops/core/config";
+import { resolveReviewerRole, resolveRoleModel } from "@dev-loops/core/config/role-routing";
 import { resolveGateAnglesDynamic } from "@dev-loops/core/loop/gate-angle-selection";
 import { GATE_FULL_LABEL, resolveFanoutGroups, resolveFanoutMaxConcurrent, resolveFanoutSequential, resolveFanoutEffectiveConcurrency, resolveFanoutSizeTier, resolveGateAngleContract, resolveMaxAnglesPerGroup } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { evaluatePrSizeBudget } from "../loop/check-size-budget.mts";
@@ -73,6 +75,132 @@ import { readReviewLedgerLine } from "./audit-review-marker-presence.mts";
 import { assertWorktreeAtHead, captureDiffFromBase, captureMainRelativeChangedFilesSince, isBaseOnlyMergeSince, normalizeBaseRef, parseChangedFiles, reviewedWorktreeRoot, runGitCommand } from "../lib/git-delta.mts";
 import { existsSync } from "node:fs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
+import type { RoundLog } from "./_gate-rounds.mts";
+
+type SizeTier = { maxWholeLogicLoc?: number; maxAnglesPerUnit?: number };
+type Config = NonNullable<ConfigInput>;
+type Env = NodeJS.ProcessEnv;
+type Coordination = {
+  prData?: { isDraft?: boolean };
+  gateEvidence?: Record<string, { visible?: boolean; verdict?: string; headSha?: string } | undefined>;
+  [key: string]: unknown;
+} | null;
+type Finding = {
+  angle?: string; severity?: string; summary?: string; file?: string; line?: number | null; judgeDisposition?: string | null;
+  judgeRationale?: string; recommendation?: string | null; failingCase?: unknown; defectKey?: string | null; failOpen?: boolean;
+};
+type Group = { name: string; angles: string[] };
+type SizeOutcome = { wholeLogicLoc?: number } | null;
+type SizeTierRecord = { tier?: SizeTier | null; wholeLogicLoc?: number | null; [key: string]: unknown };
+type FanoutDispatch = {
+  groups?: Group[];
+  pendingGroups?: Group[];
+  unitBound?: number;
+  preflight?: { carriedAngles?: string[]; [key: string]: unknown };
+  sizeTier?: SizeTierRecord;
+  [key: string]: unknown;
+};
+type RationaleRow = { angle: string; action: string; reason: string };
+type ResolverResult = {
+  recommendedAngles?: string[] | null;
+  skippedAngles?: string[];
+  reasons?: Record<string, string>;
+  addedAngles?: string[];
+  addedReasons?: Record<string, string>;
+  dynamicAnglesActive?: boolean;
+};
+type RequiredRead = { kind: string; path: string; sha256?: string; bytes?: number; required: boolean; entries?: number; scope?: string; oversized?: boolean };
+type ExcludedFile = { path: string | null; reason: string };
+type IssueSection = { label: string; body: string };
+type ExpansionFile = { path: string; kind: string; names?: string[] };
+type Expansion = { files: ExpansionFile[]; dropped: ExpansionFile[]; maxFiles: number; maxBytes: number };
+type AdjacentCode = {
+  files?: { path: string; role: string }[];
+  stripped?: unknown[];
+  truncated?: unknown[];
+  missing?: unknown[];
+  expansion?: Expansion;
+};
+type ResidueItem = { fingerprint?: unknown; disposition?: unknown; file?: unknown; line?: unknown; title?: unknown };
+type ClosureRound = { fromHead: string; baseMerge?: boolean; priorActItems?: ResidueItem[] };
+type FollowUpRound = { fromHead: string; carriedAngles?: string[] };
+type Diff = { nameStatusOutput: string; diffOutput?: string };
+type PendingFile = { path: string; text: string };
+type CaptureComment = { id?: unknown; threadId: string; trusted?: boolean; author?: { login?: string }; body?: string };
+type CaptureThread = {
+  id: string; isResolved?: boolean; untrusted?: boolean; viewerOpened?: boolean; pendingDraft?: boolean;
+  path?: string; line?: number; rootCommentId?: unknown;
+};
+type Capture = { threads: CaptureThread[]; comments: CaptureComment[] };
+type EarlierItem = { threadId: string; isResolved: boolean; summary?: string; comments: { author: string; body: string }[] };
+
+// The parsed CLI options, plus what `main` and `writeGateContext` add to them.
+type GateContextOptions = {
+  repo: string;
+  pr: number;
+  gate: string;
+  headSha: string;
+  help?: boolean;
+  harness?: string;
+  angles?: string[];
+  rationale?: RationaleRow[];
+  base?: string | null;
+  acceptanceCriteria?: string | null;
+  validationPosture?: string | null;
+  prBody?: string | null;
+  issueBody?: string | null;
+  issueSections?: IssueSection[];
+  prefixFile?: string | null;
+  validationResultsPath?: string | null;
+  fullLabel?: boolean;
+  availableReviewers?: number | null;
+  carriedAngles?: string[] | null;
+  knownFindingsPath?: string | null;
+  tmpRoot?: string;
+  operatorFocusFile?: string;
+  verifyPreApproval?: boolean;
+  jq?: string;
+  silent?: boolean;
+  fields?: string;
+  config?: Config;
+  acceptanceCriteriaSource?: string;
+  hasClosingIssue?: boolean;
+  bodyNamesClosingIssue?: boolean;
+  hasFormalPrSpec?: boolean;
+  hasFormalIssueSpec?: boolean;
+  baseFreshness?: { status?: string; base?: string };
+  closureRound?: ClosureRound;
+  followUpRound?: FollowUpRound;
+  fullRoundReason?: string;
+  earlierItems?: EarlierItem[];
+  openBeforeMerge?: unknown;
+  changedFiles?: string[];
+  diffPath?: string | null;
+  diffToWrite?: PendingFile | null;
+  diffOutput?: string | null;
+  diffSource?: string;
+  adjacentCode?: AdjacentCode | null;
+  angleScopes?: Record<string, string>;
+  briefingVariants?: Record<string, string>;
+  prefixMode?: string;
+  capRoundResidue?: ResidueItem[];
+  fanoutDispatch?: FanoutDispatch;
+  replanFanout?: () => Promise<FanoutDispatch>;
+  carriedPrBodyBaselineSha256?: string | null;
+  carriedPriorBodySha256?: string | null;
+  carriedPriorCarriedAngles?: string[];
+  carriedPriorGroups?: Group[];
+  carriedPriorUnitBound?: number;
+};
+
+// The retirement helpers default `findingsDir` and `roundId` to null, which TypeScript infers as their only type.
+type RoundCommand = (args: Record<string, unknown>) => string;
+type Freshness = {
+  ok: boolean; status?: string; base: string; error?: string; message?: string; recovery?: string; remedy?: string;
+  newerCommits?: string[]; foreignFiles?: string[];
+};
+type CapStopOptions = Parameters<typeof emptyClosureDeltaRecovery>[0];
+type ErrorLike = Error & { code?: string; recovery?: string; retiredRound?: unknown };
 
 /**
  * Up-front gate-ORDERING tripwire (pure). Given the target gate and the raw
@@ -102,7 +230,7 @@ import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
  * @param {{ gate: string, isDraft: boolean|undefined, draftGateSatisfied: boolean, repo: string, pr: number }} input
  * @returns {string|null}
  */
-export function prematureGateOrderingRefusal({ gate, isDraft, draftGateSatisfied, repo, pr }) {
+export function prematureGateOrderingRefusal({ gate, isDraft, draftGateSatisfied, repo, pr }: { gate: string; isDraft: boolean | undefined; draftGateSatisfied: boolean; repo: string; pr: number }) {
   if (gate === "draft_gate") {
     if (isDraft !== false || draftGateSatisfied !== true) return null;
     return `Refusing to build gate context for draft_gate on ${repo}#${pr}: the PR is already out of draft and its draft gate is satisfied (a historical boundary receipt), so draft_gate does not apply. For a new ready head, re-request Copilot review when the head answers Copilot findings, then run pre_approval_gate at the current head. Legal next actions: rerequest_copilot_review, run_pre_approval_gate.`;
@@ -150,8 +278,8 @@ const LIFECYCLE_ONLY_ANGLES = ["gate-evidence"];
  * @param {{ hasClosingIssue: boolean|undefined, hasAcChecklist: boolean|undefined, hasFormalIssueSpec?: boolean, hasFormalPrSpec?: boolean }} facts
  * @returns {{ recommendedAngles: string[], skippedAngles: string[], reasons: Record<string,string>, dynamicAnglesActive: false, addedAngles: string[], addedReasons: Record<string,string> }}
  */
-export function resolveReviewGateAngles(config, { hasClosingIssue, hasAcChecklist, hasFormalIssueSpec, hasFormalPrSpec }) {
-  const union = resolveOperationAnglePool(config, "review");
+export function resolveReviewGateAngles(config: Config, { hasClosingIssue, hasAcChecklist, hasFormalIssueSpec, hasFormalPrSpec }: { hasClosingIssue?: boolean; hasAcChecklist?: boolean; hasFormalIssueSpec?: boolean; hasFormalPrSpec?: boolean }) {
+  const union: string[] = resolveOperationAnglePool(config, "review");
   const provablyNoSpecOfRecord = hasClosingIssue === false && hasAcChecklist === false;
   const provablyNoFormalSpec = hasFormalIssueSpec === false && hasFormalPrSpec === false;
   const specDrops = provablyNoSpecOfRecord
@@ -183,7 +311,7 @@ export function resolveReviewGateAngles(config, { hasClosingIssue, hasAcChecklis
  * @param {{ recommendedAngles: string[]|null, skippedAngles?: string[], reasons?: Record<string,string>, addedAngles?: string[], addedReasons?: Record<string,string>, dynamicAnglesActive?: boolean }} resolverResult
  * @returns {{ resolvedAngles: string[], rationale: Array<{angle: string, action: "kept"|"added"|"dropped", reason: string}> }}
  */
-export function rationaleFromResolver(resolverResult) {
+export function rationaleFromResolver(resolverResult: ResolverResult | null | undefined) {
   const recommended = Array.isArray(resolverResult?.recommendedAngles)
     ? resolverResult.recommendedAngles
     : [];
@@ -259,7 +387,7 @@ Output: the artifact summary on stdout. When the rebuild retired a stale round a
 ${JQ_OUTPUT_USAGE}
 `.trim();
 
-function parseError(message) {
+function parseError(message: string) {
   return Object.assign(new Error(message), { usage: USAGE });
 }
 
@@ -270,7 +398,7 @@ function parseError(message) {
 // the same indexed message rather than the programmatic path silently
 // accepting a non-string/blank angle that buildAngleRequestGroups would only
 // reject AFTER the briefing prefix and volatile tail are already on disk.
-function validateAngleList(parsed) {
+function validateAngleList(parsed: unknown): string[] {
   if (!Array.isArray(parsed)) {
     throw parseError("--angles must be a JSON array");
   }
@@ -286,7 +414,7 @@ function validateAngleList(parsed) {
   return [...new Set(trimmed)];
 }
 
-function parseAnglesJson(raw) {
+function parseAnglesJson(raw: string) {
   let parsed;
   try {
     parsed = JSON.parse(raw);
@@ -296,7 +424,7 @@ function parseAnglesJson(raw) {
   return validateAngleList(parsed);
 }
 
-export function parseWriteGateContextCliArgs(argv) {
+export function parseWriteGateContextCliArgs(argv: readonly string[]): GateContextOptions {
   const { tokens } = parseArgs({
     args: [...argv],
     options: {
@@ -327,7 +455,7 @@ export function parseWriteGateContextCliArgs(argv) {
     strict: false,
     tokens: true,
   });
-  const options = {
+  const options: Partial<GateContextOptions> = {
     repo: undefined,
     pr: undefined,
     gate: undefined,
@@ -361,7 +489,7 @@ export function parseWriteGateContextCliArgs(argv) {
       continue;
     }
     if (token.name === "help") {
-      return { help: true };
+      return { help: true } as GateContextOptions;
     }
     if (token.name === "repo") {
       const repo = requireTokenValue(token, parseError).trim();
@@ -512,20 +640,20 @@ export function parseWriteGateContextCliArgs(argv) {
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
     throw unknownArgumentError(token.rawName, parseError, { help: true });
   }
-  const missing = ["repo", "pr", "gate", "headSha"]
+  const missing = (["repo", "pr", "gate", "headSha"] as const)
     .filter((k) => options[k] === undefined);
   if (missing.length > 0) {
     throw parseError(`Missing required arguments: ${missing.join(", ")}`);
   }
   if (options.operatorFocusFile !== undefined && options.gate === "review") throw parseError("--operator-focus-file applies only to draft_gate and pre_approval_gate");
-  return options;
+  return options as GateContextOptions;
 }
 
 /**
  * The body-aware angle state `main` reads: the angles with a terminal (clean or findings_present) artifact at this head and the carried
  * angles, each already adjusted for a changed PR body. A `--prefix-file` build carries no PR body, so it passes no digest.
  */
-async function readBodyAwareAngleState({ repo, pr, gate, headSha, tmpRoot, prefixFile, prBody, issueBody, issueSections, carriedAngles, config }, { repoRoot }) {
+async function readBodyAwareAngleState({ repo, pr, gate, headSha, tmpRoot, prefixFile, prBody, issueBody, issueSections, carriedAngles, config }: GateContextOptions, { repoRoot }: { repoRoot: string }) {
   const verifiedItemLabels = resolveVerifiedItemLabels({ gate, prefixFile, prBody, issueBody, issueSections });
   const id = { repo, pr, gate, headSha, tmpRoot, ...(prefixFile ? {} : { prBodySha256: prBodySha256(prBody) }), ...(verifiedItemLabels ? { verifiedItemLabels } : {}) };
   return {
@@ -539,18 +667,18 @@ async function readBodyAwareAngleState({ repo, pr, gate, headSha, tmpRoot, prefi
  * the AC checklist labels of each linked issue body the builder read. Undefined for any other gate and for a `--prefix-file` build,
  * which read no PR body, so the check stays off there.
  */
-export function resolveVerifiedItemLabels({ gate, prefixFile, prBody, issueBody, issueSections }) {
+export function resolveVerifiedItemLabels({ gate, prefixFile, prBody, issueBody, issueSections }: Pick<GateContextOptions, "gate" | "prefixFile" | "prBody" | "issueBody" | "issueSections">) {
   if (gate !== "pre_approval_gate" || prefixFile || typeof prBody !== "string") return undefined;
   const issueBodies = Array.isArray(issueSections) && issueSections.length > 0 ? issueSections.map((section) => section.body) : [issueBody];
   const issueLabels = issueBodies
     .filter((body) => typeof body === "string" && body !== ISSUE_BODY_ABSENT_SENTINEL)
-    .flatMap((body) => detectIssueRefinementArtifact({ body }).acItems);
+    .flatMap((body) => detectIssueRefinementArtifact({ body: body as string }).acItems);
   return [...new Set([...extractPrBodyChecklistLabels({ body: prBody }), ...issueLabels])];
 }
 
 // The sha256 of the newest pr-body read file of this head (every completed build rewrites its own), or null. A file-time tie takes a digest
 // that differs from `current`, so it fails closed.
-async function readNewestPrBodyReadSha256(input, current, { repoRoot }) {
+async function readNewestPrBodyReadSha256(input: { repo: string; pr: number; gate: string; headSha: string; tmpRoot?: string }, current: string, { repoRoot }: { repoRoot: string }) {
   const dir = path.dirname(path.resolve(repoRoot, buildGateContextPath(input)));
   const prefix = path.basename(buildGateArtifactPath({ ...input, suffix: ".pr-body-" }));
   const names = await readdir(dir).catch((error) => {
@@ -571,7 +699,7 @@ async function readNewestPrBodyReadSha256(input, current, { repoRoot }) {
 // or foreign-keyed plan adds nothing. An added angle takes the configured angle's canonical casing; one with
 // no resolvable prompt is skipped, because emit-fanout-dispatch refuses the whole round for it.
 // Returns { angles, added, skipped }: the dispatch set and the base names the union added or skipped.
-export async function unionMustRerunAngles(resolvedAngles, { repo, pr, gate, headSha, tmpRoot = "tmp", ledgerTmpRoot }, { repoRoot = process.cwd(), config } = {}) {
+export async function unionMustRerunAngles(resolvedAngles: string[], { repo, pr, gate, headSha, tmpRoot = "tmp", ledgerTmpRoot }: { repo: string; pr: number | string; gate: string; headSha: string; tmpRoot?: string; ledgerTmpRoot?: string }, { repoRoot = process.cwd(), config }: { repoRoot?: string; config?: Config } = {}) {
   const none = { angles: resolvedAngles, added: [], skipped: [] };
   if (gate === "review") return none;
   let plan;
@@ -580,16 +708,16 @@ export async function unionMustRerunAngles(resolvedAngles, { repo, pr, gate, hea
   } catch {
     return none;
   }
-  const same = (a, b) => String(a ?? "").trim().toLowerCase() === String(b ?? "").trim().toLowerCase();
+  const same = (a: unknown, b: unknown) => String(a ?? "").trim().toLowerCase() === String(b ?? "").trim().toLowerCase();
   if (plan?.ok !== true || !Array.isArray(plan.mustRerun) || !same(plan.repo, repo) || !same(plan.gate, gate) || !same(plan.headSha, headSha) || String(plan.pr) !== String(pr)) return none;
-  const configured = ["draft", "preApproval", "spike"].flatMap((g) => (Array.isArray(config?.gates?.[g]?.angles) ? config.gates[g].angles : []))
+  const configured = (["draft", "preApproval", "spike"] as const).flatMap((g) => (Array.isArray(config?.gates?.[g]?.angles) ? config.gates[g].angles : []))
     .map((a) => (typeof a === "string" ? a : a?.name)).filter((n) => typeof n === "string");
   // An angle whose every config entry is `enabled: false` stays undispatched, except `threat-model` (ADR 0195) and an open act item. The match is case-insensitive, like `same`.
-  const isDisabled = (n) => { const own = configured.filter((c) => same(c, n)).map((c) => findAngleEntry(config, c)); return own.length > 0 && own.every((e) => e?.enabled === false); };
+  const isDisabled = (n: string) => { const own = configured.filter((c) => same(c, n)).map((c) => findAngleEntry(config, c)); return own.length > 0 && own.every((e) => e?.enabled === false); };
   // A sibling name (`<angle>-delta-at-<sha>`) maps to its base angle; the synthetic `copilot-body` and `adversarial` are no reviewers.
   const known = new Set(resolvedAngles.map((a) => a.trim().toLowerCase()));
   // A disabled angle still reruns when the latest closed round of this gate holds an open act item of it (issue 3817), so the fixed-act close can resolve its thread. A read failure keeps the skip.
-  const actAngles = new Set();
+  const actAngles = new Set<string>();
   if (plan.mustRerun.length > 0) {
     try {
       // `ledgerTmpRoot` is the caller's raw --tmp-root; undefined keeps the main-anchored default (resolveGateArtifactTmpRoot). `tmpRoot` above is for the carry-plan path only.
@@ -597,8 +725,8 @@ export async function unionMustRerunAngles(resolvedAngles, { repo, pr, gate, hea
       for (const f of listOpenActItems(latest?.findings)) actAngles.add(baseAngleName(String(f.angle ?? "").trim()).toLowerCase());
     } catch { /* fail soft */ }
   }
-  const added = [];
-  const skipped = [];
+  const added: string[] = [];
+  const skipped: string[] = [];
   for (const m of plan.mustRerun) {
     const raw = typeof m?.angle === "string" ? baseAngleName(m.angle.trim()) : "";
     if (raw === "" || raw === COPILOT_BODY_ANGLE || (raw === SECOND_MODEL_ANGLE && !configured.some((n) => same(n, raw))) || known.has(raw.toLowerCase())) continue;
@@ -611,12 +739,12 @@ export async function unionMustRerunAngles(resolvedAngles, { repo, pr, gate, hea
 }
 
 // Issue 3647: the rationale names every union-added angle (replacing its resolver `dropped` row) and every skipped one.
-export function unionRationale(rationale, { added, skipped }) {
+export function unionRationale(rationale: RationaleRow[], { added, skipped }: { added: string[]; skipped: string[] }) {
   const addedSet = new Set(added);
-  const rows = rationale.filter((r) => !addedSet.has(r.angle));
+  const rows = rationale.filter((r: RationaleRow) => !addedSet.has(r.angle));
   for (const angle of added) rows.push({ angle, action: "added", reason: "carry_forward_must_rerun" });
   for (const angle of skipped) {
-    if (!rows.some((r) => r.angle === angle)) rows.push({ angle, action: "dropped", reason: "skipped: no_resolvable_prompt_or_disabled_entry" });
+    if (!rows.some((r: RationaleRow) => r.angle === angle)) rows.push({ angle, action: "dropped", reason: "skipped: no_resolvable_prompt_or_disabled_entry" });
   }
   return rows;
 }
@@ -650,7 +778,7 @@ export const ISSUE_BODY_ABSENT_SENTINEL = "(no issue body is shown)";
  * @param {string} text
  * @returns {string}
  */
-function pickFence(text) {
+function pickFence(text: unknown) {
   const runs = String(text).match(/`+/g);
   const longest = runs ? Math.max(...runs.map((run) => run.length)) : 0;
   return "`".repeat(Math.max(3, longest + 1));
@@ -663,12 +791,12 @@ function pickFence(text) {
  * @param {string} diffOutput
  * @returns {Array<{ path: string|null, hunks: string[] }>}
  */
-export function parseDiffFileBlocks(diffOutput) {
+export function parseDiffFileBlocks(diffOutput: unknown) {
   if (typeof diffOutput !== "string" || diffOutput.length === 0) return [];
   const lines = diffOutput.split("\n");
-  const blocks = [];
-  let current = null;
-  let currentHunkLines = null;
+  const blocks: { path: string | null; hunks: string[] }[] = [];
+  let current = null as { headerLines: string[]; hunks: string[] } | null;
+  let currentHunkLines = null as string[] | null;
   const closeHunk = () => {
     if (current && currentHunkLines) {
       current.hunks.push(currentHunkLines.join("\n"));
@@ -711,7 +839,7 @@ export function parseDiffFileBlocks(diffOutput) {
  * @param {unknown} p
  * @returns {boolean}
  */
-function isRenderablePath(p) {
+function isRenderablePath(p: unknown): p is string {
   return typeof p === "string" && p.length > 0 && !/[\x00-\x1f\x7f]/.test(p);
 }
 
@@ -721,7 +849,7 @@ function isRenderablePath(p) {
  * @param {string[]} lines
  * @param {Array<{ path: unknown, label: string }>} entries
  */
-function pushPathListLines(lines, entries) {
+function pushPathListLines(lines: string[], entries: { path: unknown; label: string }[]) {
   const withheld = entries.filter((e) => !isRenderablePath(e.path)).length;
   for (const e of entries) if (isRenderablePath(e.path)) lines.push(`- ${e.label}`);
   if (withheld > 0) lines.push(`(${withheld} paths with control characters withheld)`);
@@ -736,7 +864,7 @@ function pushPathListLines(lines, entries) {
  * @param {import("@dev-loops/core/analysis/diff-analyzer").ClassifyRules|null} [rules] repository `classify` rules
  * @returns {{ docFiles: string[], unparsedCount: number }}
  */
-function listDocFilesInDiff(diffOutput, rules) {
+function listDocFilesInDiff(diffOutput: string, rules: Parameters<typeof classifyFile>[1]) {
   // A decoded path with a control character counts as unparsed: rendered
   // unfenced, an embedded newline could forge a heading.
   const paths = parseDiffFileBlocks(diffOutput).map((b) => (isRenderablePath(b.path) ? b.path : null));
@@ -746,7 +874,7 @@ function listDocFilesInDiff(diffOutput, rules) {
 }
 
 /** Push the expansion's kept and dropped file lines (with sibling names) onto the briefing lines. */
-function pushExpansionLines(lines, expansion) {
+function pushExpansionLines(lines: string[], expansion: Expansion | undefined) {
   if (!expansion || (expansion.files.length === 0 && expansion.dropped.length === 0)) return;
   lines.push(`Expansion files (${expansion.files.length}; cap ${expansion.maxFiles} files, ${expansion.maxBytes} bytes):`);
   pushPathListLines(lines, expansion.files.map((f) => ({ path: f.path, label: `${f.path} (${f.kind}${f.names ? `: ${f.names.join(", ")}` : ""})` })));
@@ -764,7 +892,7 @@ function pushExpansionLines(lines, expansion) {
  * @param {string} validationResultsPath — non-empty, already-trimmed
  * @returns {string[]} lines to push (the caller pushes its own leading blank line)
  */
-function renderValidationResultsSection(validationResultsPath) {
+function renderValidationResultsSection(validationResultsPath: string) {
   return [
     "## Validation results at this head",
     "",
@@ -773,7 +901,7 @@ function renderValidationResultsSection(validationResultsPath) {
   ];
 }
 
-function renderRequiredReadsSection(requiredReads, worktreeRoot) {
+function renderRequiredReadsSection(requiredReads: RequiredRead[], worktreeRoot: string) {
   const reads = Array.isArray(requiredReads) ? requiredReads : [];
   return [
     "## Required reads",
@@ -809,7 +937,7 @@ function renderRequiredReadsSection(requiredReads, worktreeRoot) {
  */
 export function renderBriefingPrefix({
   repo, pr, gate, headSha, worktreeRoot, contextPath, briefingPrefixPath, requiredReads = [],
-}) {
+}: { repo: string; pr: number; gate: string; headSha: string; worktreeRoot: string; contextPath: string; briefingPrefixPath: string; requiredReads?: RequiredRead[] }) {
   const lines = [];
   lines.push("# Gate Review Briefing — invariant prefix (GATE-EXEC-BRIEFING-PREFIX)");
   lines.push("");
@@ -834,11 +962,11 @@ export function renderBriefingPrefix({
 // `filteredBytes` is the size of the pointed-at file.
 // writeGateContext persists the filtered diff newline-terminated, so the
 // disclosed size counts that newline and equals the `diff` read's `bytes`.
-function persistedDiffBytes(text) {
+function persistedDiffBytes(text: string) {
   return Buffer.byteLength(text, "utf8") + (text.endsWith("\n") ? 0 : 1);
 }
 
-function renderDiffPointerLines({ hasDiffText, prefixMode, capBytes, filteredBytes, diffPaths }) {
+function renderDiffPointerLines({ hasDiffText, prefixMode, capBytes, filteredBytes, diffPaths }: { hasDiffText: boolean; prefixMode: string; capBytes: number; filteredBytes: number; diffPaths: string[] }) {
   if (!hasDiffText) return ["(no diff text captured for this bundle)"];
   const sizeNote = prefixMode === "pointer"
     ? `Filtered diff: ${filteredBytes} bytes, above the ${capBytes}-byte inline cap — pointer mode.`
@@ -856,7 +984,7 @@ function renderDiffPointerLines({ hasDiffText, prefixMode, capBytes, filteredByt
  * @param {string[]} lines
  * @param {{path: string, reason: "default"|"configured"}[]} excludedFiles
  */
-function pushExcludedFilesLines(lines, excludedFiles) {
+function pushExcludedFilesLines(lines: string[], excludedFiles: ExcludedFile[]) {
   if (!Array.isArray(excludedFiles) || excludedFiles.length === 0) return;
   lines.push(`Excluded from the filtered diff (${excludedFiles.length}):`);
   pushPathListLines(lines, excludedFiles.map((f) => ({ path: f.path, label: `${f.path} (${f.reason})` })));
@@ -869,9 +997,9 @@ function pushExcludedFilesLines(lines, excludedFiles) {
  * @returns {string[]}
  */
 /** The scoped final round (GATE-EXEC-CAP-BRAKES): the prior act items (none in a base-merge round) and the round's facts. The review role template holds the verification procedure and the question. */
-function renderScopedFinalRoundLines(closureRound) {
+function renderScopedFinalRoundLines(closureRound: ClosureRound | null | undefined) {
   if (!closureRound || typeof closureRound !== "object") return [];
-  const oneLine = (value) => String(value ?? "").replace(/\s+/g, " ").trim();
+  const oneLine = (value: unknown) => String(value ?? "").replace(/\s+/g, " ").trim();
   const lines = ["## Scoped final round", "", closureRound.baseMerge
     ? `The previous round at ${closureRound.fromHead} was clean and only the base merged since. The diff below is the whole PR-own diff against the base, not a fix delta.`
     : `The diff below is the PR-own change since ${closureRound.fromHead}.`];
@@ -882,14 +1010,14 @@ function renderScopedFinalRoundLines(closureRound) {
 }
 
 /** The review follow-up round (ADR 2149): the diff holds only the PR-own change since the previous round head. Earlier items sit in the known-findings read. */
-function renderFollowUpRoundLines(followUpRound) {
+function renderFollowUpRoundLines(followUpRound: FollowUpRound | null | undefined) {
   if (!followUpRound || typeof followUpRound !== "object") return [];
   return ["## Follow-up round", "", `The diff below is the PR-own change since ${followUpRound.fromHead}, not the whole PR diff.`, ""];
 }
 
-function renderCapRoundResidueLines(residue) {
+function renderCapRoundResidueLines(residue: ResidueItem[] | null | undefined) {
   if (!Array.isArray(residue) || residue.length === 0) return [];
-  const oneLine = (value) => String(value ?? "").replace(/\s+/g, " ").trim();
+  const oneLine = (value: unknown) => String(value ?? "").replace(/\s+/g, " ").trim();
   const lines = ["## Cap-round residue", "", `The draft_gate cap round left these unresolved: ${residue.length} items.`];
   for (const item of residue) lines.push(`- ${oneLine(item.fingerprint)} | ${oneLine(item.disposition)} | ${oneLine(item.file ?? "(no file)")}${Number.isInteger(item.line) ? `:${item.line}` : ""} | ${oneLine(item.title)}`);
   lines.push("");
@@ -900,7 +1028,7 @@ function renderCapRoundResidueLines(residue) {
 // per-issue data, not a pre-joined string: each `### <label>` heading is a plain line outside any
 // fence and each body gets its OWN pickFence-sized block, so a hostile body in issue A's fence
 // cannot forge issue B's heading.
-function renderLinkedIssueLines({ issueRef, issueSections, issueBody }) {
+function renderLinkedIssueLines({ issueRef, issueSections, issueBody }: { issueRef: string | null; issueSections: IssueSection[] | null; issueBody: string | null }) {
   const lines = [];
   const hasIssueSections = Array.isArray(issueSections) && issueSections.length > 0;
   const hasIssueBody = !hasIssueSections && typeof issueBody === "string" && issueBody.trim().length > 0;
@@ -975,6 +1103,12 @@ export function renderBriefingEvidence({
   closureRound = null,
   followUpRound = null,
   capBytes = BRIEFING_PREFIX_INLINE_DIFF_CAP_BYTES,
+}: {
+  repo: string; pr: number; gate: string; headSha: string; worktreeRoot?: string | null;
+  issueRef?: string | null; issueBody?: string | null; issueSections?: IssueSection[] | null;
+  diffOutput?: string | null; diffPaths?: string[]; changedFiles?: string[]; excludedFiles?: ExcludedFile[]; adjacentCode?: AdjacentCode | null;
+  validationResultsPath?: string | null; capRoundResidue?: ResidueItem[] | null; closureRound?: ClosureRound | null;
+  followUpRound?: FollowUpRound | null; capBytes?: number;
 }) {
   const hasDiffText = typeof diffOutput === "string" && diffOutput.length > 0;
   // The mode is measured on the filtered diff text; the disclosed size is the
@@ -1066,7 +1200,7 @@ export function renderBriefingEvidence({
  * @param {number} [input.capBytes] — default BRIEFING_PREFIX_INLINE_DIFF_CAP_BYTES; sizes the pointer's disclosure
  * @returns {{ text: string }}
  */
-export function renderScopedBriefingVariant(scope, {
+export function renderScopedBriefingVariant(scope: string, {
   repo, pr, gate, headSha, evidencePath, contextPath = null,
   issueRef = null, issueBody = null, issueSections = null,
   diffOutput = null, diffPath = null,
@@ -1077,6 +1211,13 @@ export function renderScopedBriefingVariant(scope, {
   capRoundResidue = null,
   closureRound = null,
   followUpRound = null,
+}: {
+  repo: string; pr: number; gate: string; headSha: string; evidencePath: string; contextPath?: string | null; worktreeRoot?: string;
+  issueRef?: string | null; issueBody?: string | null; issueSections?: IssueSection[] | null;
+  diffOutput?: string | null; diffPath?: string | null; filteredDiffPaths?: string[]; excludedFiles?: ExcludedFile[];
+  validationResultsPath?: string | null; adjacentCode?: AdjacentCode | null; capBytes?: number;
+  rules?: Parameters<typeof classifyFile>[1] | null; capRoundResidue?: ResidueItem[] | null; closureRound?: ClosureRound | null;
+  followUpRound?: FollowUpRound | null;
 }) {
   if (!GATE_ANGLE_SCOPES.includes(scope) || scope === "full") {
     throw new Error(`renderScopedBriefingVariant: scope must be a non-"full" GATE_ANGLE_SCOPES value, got ${JSON.stringify(scope)}`);
@@ -1186,7 +1327,10 @@ export const VALIDATION_POSTURE_MAX_LENGTH = 500;
  * @param {{ kind: "pr-body", path: string, sha256: string, bytes: number, required: true }|null} [input.prBodyRead]
  * @param {string} [input.worktreeRoot] — resolves the read's path worktree-absolute
  */
-export function renderBriefingVolatile({ gate, headSha, loggedAt, validationPosture = null, priorDispositionsRead = null, knownFindingsRead = null, prBodyRead = null, worktreeRoot = process.cwd() }) {
+export function renderBriefingVolatile({ gate, headSha, loggedAt, validationPosture = null, priorDispositionsRead = null, knownFindingsRead = null, prBodyRead = null, worktreeRoot = process.cwd() }: {
+  gate: string; headSha: string; loggedAt: string; validationPosture?: string | null;
+  priorDispositionsRead?: RequiredRead | null; knownFindingsRead?: RequiredRead | null; prBodyRead?: RequiredRead | null; worktreeRoot?: string;
+}) {
   if (validationPosture != null && /[\r\n]/.test(validationPosture)) {
     throw new Error("renderBriefingVolatile: validationPosture must not contain a newline — an embedded newline could forge additional key: value lines in this line-structured file");
   }
@@ -1255,18 +1399,18 @@ export function renderBriefingVolatile({ gate, headSha, loggedAt, validationPost
  *   no context to seed.
  * @returns {Array<{fingerprint: string, angle: string, severity: string, summary: string, judgeRationale?: string}>}
  */
-export function resolvePriorDispositions({ logs, rerunningAngles }) {
+export function resolvePriorDispositions({ logs, rerunningAngles }: { logs: (RoundLog | null)[]; rerunningAngles: string[] }) {
   const rerunningBase = new Set(
     (Array.isArray(rerunningAngles) ? rerunningAngles : [])
       .filter((a) => typeof a === "string" && a.trim().length > 0)
       .map((a) => baseAngleName(a.trim()).toLowerCase()),
   );
   if (rerunningBase.size === 0) return [];
-  const text = (v) => (typeof v === "string" ? v.trim() : "");
-  const latest = new Map();
+  const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+  const latest = new Map<string, { disposition: string; angles: Set<string>; finding: Finding; fingerprint: string }>();
   for (const log of Array.isArray(logs) ? logs : []) {
     if (!log || typeof log !== "object" || !Array.isArray(log.findings)) continue;
-    for (const finding of log.findings) {
+    for (const finding of log.findings as Finding[]) {
       if (!finding || typeof finding !== "object") continue;
       const disposition = text(finding.judgeDisposition);
       if (disposition.length === 0) continue;
@@ -1279,7 +1423,7 @@ export function resolvePriorDispositions({ logs, rerunningAngles }) {
       // The fingerprint excludes the angle, so every angle that disposed the
       // finding the same way in a row shares the latest disposition.
       const prior = latest.get(fingerprint);
-      const angles = prior && prior.disposition === disposition ? prior.angles : new Set();
+      const angles = prior && prior.disposition === disposition ? prior.angles : new Set<string>();
       const angle = text(finding.angle);
       if (angle.length > 0) angles.add(baseAngleName(angle).toLowerCase());
       // Delete first so the output order follows each finding's latest round.
@@ -1303,20 +1447,20 @@ export function resolvePriorDispositions({ logs, rerunningAngles }) {
 }
 
 /** The delta's start tree: `fromHead` merged with the current base, so what a base merge brought is not in the closure diff. A conflicted merge-tree, or a failed one (exit 128 or older git), keeps `fromHead`, so the diff then holds base hunks (an over-count). */
-export async function closureDeltaFrom({ fromHead, headSha, prBase, repoRoot, runGit = runGitCommand }) {
+export async function closureDeltaFrom({ fromHead, headSha, prBase, repoRoot, runGit = runGitCommand }: { fromHead: string; headSha: string; prBase: string; repoRoot: string; runGit?: typeof runGitCommand }) {
   const mergedBase = await runGit(["merge-base", headSha, `origin/${prBase}`], { repoRoot, timeout: 30_000 });
-  const virtual = mergedBase.code === 0 ? await runGit(["merge-tree", "--write-tree", "--no-messages", fromHead, mergedBase.stdout.trim()], { repoRoot, timeout: 30_000 }) : { code: 128 };
+  const virtual = mergedBase.code === 0 ? await runGit(["merge-tree", "--write-tree", "--no-messages", fromHead, mergedBase.stdout.trim()], { repoRoot, timeout: 30_000 }) : { code: 128 } as Awaited<ReturnType<typeof runGitCommand>>;
   return { conflicted: virtual.code === 1 && !virtual.signal, merged: virtual.code === 0, from: virtual.code === 0 ? virtual.stdout.split("\n")[0].trim() || fromHead : fromHead };
 }
 
 /** Whether the closed round at `fromHead`, another head than `options.headSha`, is clean (with a base-only merge since it, the round reviews the whole PR-own diff). */
-async function isCleanRoundBefore(options, { repoRoot, fromHead, coordination }) {
+async function isCleanRoundBefore(options: GateContextOptions, { repoRoot, fromHead, coordination }: { repoRoot: string; fromHead: string; coordination: Coordination }) {
   if (fromHead === options.headSha) return false;
   // The posted verdict can be clean while the ledger keeps findings_present (act items closed by operator or coordinator).
   const posted = coordination?.gateEvidence?.[options.gate === "draft_gate" ? "draftGate" : "preApprovalGate"];
   if (posted?.visible && posted.verdict === "clean" && posted.headSha && fromHead.startsWith(posted.headSha)) return true;
   const latest = (await readClosedPriorRoundLogs(options, { repoRoot })).at(-1);
-  return Boolean(latest) && String(latest.headSha).trim().toLowerCase() === fromHead && isCleanCapRound({ log: latest });
+  return Boolean(latest) && String(latest!.headSha).trim().toLowerCase() === fromHead && isCleanCapRound({ log: latest! });
 }
 
 /**
@@ -1324,7 +1468,7 @@ async function isCleanRoundBefore(options, { repoRoot, fromHead, coordination })
  * An operator `defer` or `reject:`, a coordinator decline after that round's ledger and a posted clean verdict close an item.
  * The Copilot body finding is left out, because the detector carries it to the judge.
  */
-export async function openItemsBeforeBaseMerge(options, { repoRoot, prBase, coordination }) {
+export async function openItemsBeforeBaseMerge(options: GateContextOptions, { repoRoot, prBase, coordination }: { repoRoot: string; prBase: string; coordination: Coordination }) {
   const ledger = { ...options, tmpRoot: undefined };
   const latest = (await readClosedPriorRoundLogs(ledger, { repoRoot })).at(-1);
   if (!latest) return null;
@@ -1355,7 +1499,7 @@ export async function openItemsBeforeBaseMerge(options, { repoRoot, prBase, coor
  * @param {{ threads: Array<{ id: string, isResolved: boolean }>, comments: Array<{ threadId: string, author?: { login?: string }, body?: string }> }} capture
  * @returns {Array<{ threadId: string, isResolved: boolean, comments: Array<{ author: string, body: string }> }>}
  */
-export function renderKnownFindings(capture, { viewerOnly = false } = {}) {
+export function renderKnownFindings(capture: Capture, { viewerOnly = false } = {}): EarlierItem[] {
   if (!capture || !Array.isArray(capture.threads) || !Array.isArray(capture.comments)) {
     throw new Error("--known-findings must be capture-review-threads.mjs output with threads[] and comments[] arrays");
   }
@@ -1372,7 +1516,7 @@ export function renderKnownFindings(capture, { viewerOnly = false } = {}) {
 
 // A tool-posted thread body opens with HTML comment markers; the summary is the visible text after them.
 // A longer text is cut at a word boundary and ends with "…", so the result holds at most `limit` code points.
-const oneLineSummary = (text, limit = 160) => {
+const oneLineSummary = (text: unknown, limit = 160) => {
   const flat = String(text ?? "").replace(/<!--[\s\S]*?-->/g, " ").replace(/\s+/g, " ").trim();
   const points = Array.from(flat);
   if (points.length <= limit) return flat;
@@ -1380,7 +1524,7 @@ const oneLineSummary = (text, limit = 160) => {
   const space = head.lastIndexOf(" ");
   return `${(space > 0 ? head.slice(0, space) : points.slice(0, limit - 1).join("")).trimEnd()}…`;
 };
-const isOpenReviewFinding = (f) => f && (f.judgeDisposition === undefined || f.judgeDisposition === null || f.judgeDisposition === "unjudged" || f.judgeDisposition === "act");
+const isOpenReviewFinding = (f: Finding) => f && (f.judgeDisposition === undefined || f.judgeDisposition === null || f.judgeDisposition === "unjudged" || f.judgeDisposition === "act");
 
 /**
  * The earlier items of a `review` round (ADR 2149): the review threads the authenticated user opened and submitted (open or resolved), plus the open findings
@@ -1388,11 +1532,11 @@ const isOpenReviewFinding = (f) => f && (f.judgeDisposition === undefined || f.j
  * A finding is covered by a thread whose comments carry its finding marker fingerprint.
  * @returns {Array<{ threadId: string, isResolved: boolean, summary: string, comments: Array<{ author: string, body: string }> }>}
  */
-export function renderReviewEarlierItems(capture, priorLog) {
+export function renderReviewEarlierItems(capture: Capture, priorLog: { findings?: unknown; priorItems?: unknown } | null) {
   // The summary starts with the location, so the reviewer can place a short inline comment (`src/a.mjs:12: text`, or the path alone without a line).
-  const locate = (file, line) => (typeof file === "string" && file ? `${file}${Number.isInteger(line) ? `:${line}` : ""}: ` : "");
+  const locate = (file: unknown, line: unknown) => (typeof file === "string" && file ? `${file}${Number.isInteger(line) ? `:${line}` : ""}: ` : "");
   const rawThreads = new Map((Array.isArray(capture?.threads) ? capture.threads : []).map((thread) => [String(thread.id), thread]));
-  const covered = new Set();
+  const covered = new Set<string>();
   const items = renderKnownFindings(capture, { viewerOnly: true })
     .map((thread) => {
       const raw = rawThreads.get(thread.threadId);
@@ -1403,8 +1547,8 @@ export function renderReviewEarlierItems(capture, priorLog) {
       return { ...thread, summary: `${locate(raw?.path, raw?.line)}${oneLineSummary(root ? root.body : thread.comments[0]?.body)}` };
     });
   const ids = new Set(items.map((item) => item.threadId));
-  const ledgerItem = (id, text, location = "", cut = oneLineSummary) => ({ threadId: id, isResolved: false, summary: `${location}${cut(text)}`, comments: [{ author: "ledger", body: String(text ?? "") }] });
-  for (const finding of Array.isArray(priorLog?.findings) ? priorLog.findings : []) {
+  const ledgerItem = (id: string, text: unknown, location = "", cut: (text: unknown) => string = oneLineSummary) => ({ threadId: id, isResolved: false, summary: `${location}${cut(text)}`, comments: [{ author: "ledger", body: String(text ?? "") }] });
+  for (const finding of (Array.isArray(priorLog?.findings) ? priorLog.findings : []) as Finding[]) {
     // ADR 3905: a gate-evidence finding is a tooling finding that stays with the operator, so it never becomes a posted earlier item.
     if (!isOpenReviewFinding(finding) || typeof finding.summary !== "string" || finding.angle === "gate-evidence") continue;
     const fp = fingerprintFinding(finding);
@@ -1417,7 +1561,7 @@ export function renderReviewEarlierItems(capture, priorLog) {
     if (prior.status === "addressed" || ids.has(prior.id) || (priorFp && covered.has(priorFp))) continue;
     ids.add(prior.id);
     // 320 is 160 for the text plus 160 for the location prefix, so a summary that was cut at creation stays unchanged.
-    items.push(ledgerItem(prior.id, prior.summary, "", (text) => oneLineSummary(text, 320)));
+    items.push(ledgerItem(prior.id, prior.summary, "", (text: unknown) => oneLineSummary(text, 320)));
   }
   return items;
 }
@@ -1427,7 +1571,7 @@ export function renderReviewEarlierItems(capture, priorLog) {
  * directly followed by the review-ledger line with the ledger's `loggedAt`, and whose `submitted_at` is not earlier than that `loggedAt`. Only the newest ledger of a head can count (a later ledger in `logs` with the same head drops the earlier one). A pending draft is no submitted review. No ledger makes no GitHub read.
  * A read that fails stops the build with a rerun recovery, never a guess.
  */
-export async function filterPostedReviewLogs(logs, { repo, pr }, { env, run }) {
+export async function filterPostedReviewLogs(logs: RoundLog[], { repo, pr }: { repo: string; pr: number }, { env, run }: { env: Env; run: typeof runChild }) {
   if (logs.length === 0) return logs;
   const runtime = { env, ghCommand: "gh", runChild: run };
   let reviews, login;
@@ -1435,14 +1579,14 @@ export async function filterPostedReviewLogs(logs, { repo, pr }, { env, run }) {
     reviews = await listPrReviews({ repo, pr }, runtime);
     login = await resolveAuthenticatedLogin(runtime);
   } catch (error) {
-    throw Object.assign(new Error(`prior_round_posting_unreadable: could not read the reviews or the login of PR #${pr} in ${repo} (${error?.message ?? error}); refusing to pick the previous review round without knowing which round was posted.`), { recovery: "rerun this write-gate-context command once GitHub answers" });
+    throw Object.assign(new Error(`prior_round_posting_unreadable: could not read the reviews or the login of PR #${pr} in ${repo} (${(error as ErrorLike)?.message ?? error}); refusing to pick the previous review round without knowing which round was posted.`), { recovery: "rerun this write-gate-context command once GitHub answers" });
   }
   const own = reviews.filter((review) => review.author === login).map((review) => ({ ...readReviewLedgerLine(review.body ?? ""), at: Date.parse(review.submitted_at) }));
   return logs.filter((log, index) => {
     const head = String(log.headSha).trim().toLowerCase();
     // Only the newest closed ledger of a head can count as posted: an older ledger of the same head is superseded, so a finding that only the newer one holds is never skipped.
     if (logs.slice(index + 1).some((later) => String(later.headSha).trim().toLowerCase() === head)) return false;
-    const logged = Date.parse(log.loggedAt);
+    const logged = Date.parse(log.loggedAt as string);
     return own.some(({ marker, ledger, at }) => marker && ledger === log.loggedAt && (head.startsWith(marker) || marker.startsWith(head)) && at >= logged);
   });
 }
@@ -1451,7 +1595,7 @@ export async function filterPostedReviewLogs(logs, { repo, pr }, { env, run }) {
  * The previous-round decision of a `review` round (ADR 2149). Returns `{ fromHead, paths }` for a follow-up round, else `{ reason }` for a full round:
  * no closed ledger of another head, a delta that cannot be computed or is empty, or a `review` angle the previous ledger does not hold (reviewed or carried).
  */
-export async function resolveReviewFollowUp({ repoRoot, prBase, latest, reviewAngles }) {
+export async function resolveReviewFollowUp({ repoRoot, prBase, latest, reviewAngles }: { repoRoot: string; prBase: string; latest: (RoundLog & { provenance?: { perAngle?: { angle?: unknown }[] } }) | null; reviewAngles: string[] }): Promise<{ reason?: string; fromHead?: string; paths?: string[] }> {
   if (!latest) return { reason: "no_prior_round" };
   const fromHead = String(latest.headSha).trim().toLowerCase();
   const present = new Set((Array.isArray(latest.provenance?.perAngle) ? latest.provenance.perAngle : []).map((entry) => baseAngleName(String(entry?.angle ?? "").trim()).toLowerCase()));
@@ -1471,7 +1615,7 @@ export async function resolveReviewFollowUp({ repoRoot, prBase, latest, reviewAn
   if (!exact || exact.code !== 0) return { reason: "delta_not_computable" };
   if (exact.stdout.split("\0").some((name) => name && (name.includes("�") || !known.has(name)))) return { reason: "delta_not_computable" };
   // The kept entries hold rename destinations only; the source joins the pathspec so git still pairs the rename in the bundle diff.
-  return { fromHead, paths: [...new Set([...own.changedFiles, ...own.renameSources])] };
+  return { fromHead, paths: [...new Set([...own.changedFiles, ...own.renameSources!])] };
 }
 
 /**
@@ -1480,9 +1624,9 @@ export async function resolveReviewFollowUp({ repoRoot, prBase, latest, reviewAn
  * The `gate:full` label (`fullLabel`) skips the diff-class tier and keeps the untiered dynamic selection; it does not dispatch every angle.
  * Every other angle of the `review` set carries from the previous round. Returns `{ dispatched, carried }` in `reviewAngles` order.
  */
-export async function selectFollowUpAngles(config, { reviewAngles, latest, diff, hasEarlierItems, bodyChanged, fullLabel, seamInput }, repoRoot) {
-  const keys = new Set();
-  const add = (name) => keys.add(baseAngleName(String(name)).trim().toLowerCase());
+export async function selectFollowUpAngles(config: Config, { reviewAngles, latest, diff, hasEarlierItems, bodyChanged, fullLabel, seamInput }: { reviewAngles: string[]; latest: RoundLog | null; diff: Diff | null; hasEarlierItems: boolean; bodyChanged: boolean; fullLabel: boolean; seamInput: GateContextOptions }, repoRoot: string) {
+  const keys = new Set<string>();
+  const add = (name: unknown) => keys.add(baseAngleName(String(name)).trim().toLowerCase());
   for (const gate of ["draft_gate", "pre_approval_gate"]) {
     const resolved = await resolveHeadAngles(config, gate, { diff, fullLabel: fullLabel === true, sizeOutcome: null, checkFloors: false, seamInput: { ...seamInput, gate } }, repoRoot);
     for (const angle of resolved?.recommendedAngles ?? []) add(angle);
@@ -1509,7 +1653,7 @@ export async function selectFollowUpAngles(config, { reviewAngles, latest, diff,
 // spread into per-character angles) and a non-iterable (would throw a raw
 // TypeError on spread) — both with a named error. Returns a trimmed string[]
 // (empty for null/undefined).
-function normalizeCarriedAnglesArg(carriedAngles) {
+function normalizeCarriedAnglesArg(carriedAngles: Iterable<string> | string | String | null | undefined): string[] {
   if (carriedAngles == null) return [];
   // A primitive string and a boxed String wrapper are both iterable and would
   // spread into per-character angles; reject both as a bare string.
@@ -1549,12 +1693,15 @@ function normalizeCarriedAnglesArg(carriedAngles) {
  * @param {{ fullLabel?: boolean, availableReviewers?: number|null, completedAngles?: Iterable<string>, carriedAngles?: Iterable<string>, env?: Record<string, string|undefined>, singleWave?: boolean, unitBound?: number, sizeOutcome?: object|null, changedFiles?: string[]|null, harness?: string, recordedSizeTier?: object }} [options] — `env` defaults to `process.env`; injectable so a caller-boundary test can pin the harness deterministically instead of depending on the ambient environment. `singleWave` (default true) enables packing and the capacity refusal; the review gate passes false. `unitBound` is the same-head context's recorded bound, kept on resume; absent means the default, and a bound above the default survives only when a size tier applies. `harness` (default the env harness) drives the tier model partition. `recordedSizeTier` is the same-head context's `fanout.sizeTier`, reused when size evidence is unavailable.
  * @returns {{ groups: { name: string, angles: string[] }[], wavePlan: { name: string, angles: string[] }[][], maxAnglesPerGroup: number, maxConcurrent: number, unitBound: number, preflight: object, pendingGroups: { name: string, angles: string[] }[], pendingWavePlan: { name: string, angles: string[] }[][] }}
  */
-export function resolveFanoutDispatch(config, configGate, resolvedAngles, { fullLabel = false, availableReviewers = null, completedAngles = null, carriedAngles = null, env = process.env, singleWave = true, unitBound: requestedUnitBound, sizeOutcome = null, changedFiles = null, harness: requestedHarness, recordedSizeTier: priorSizeTier } = {}) {
+export function resolveFanoutDispatch(config: Config | null, configGate: string, resolvedAngles: string[], { fullLabel = false, availableReviewers = null, completedAngles = null, carriedAngles = null, env = process.env, singleWave = true, unitBound: requestedUnitBound, sizeOutcome = null, changedFiles = null, harness: requestedHarness, recordedSizeTier: priorSizeTier }: {
+  fullLabel?: boolean; availableReviewers?: number | null; completedAngles?: Iterable<string> | null; carriedAngles?: Iterable<string> | null;
+  env?: Env; singleWave?: boolean; unitBound?: number; sizeOutcome?: SizeOutcome; changedFiles?: string[] | null; harness?: string; recordedSizeTier?: SizeTierRecord;
+} = {}) {
   // Angle-pool order, as the pairing guard re-derives it: auto-chunk
   // boundaries must not depend on the order the angles arrived in.
   const catalogOrder = resolveGateAngleContract(config, configGate).pool ?? [];
   const orderedAngles = orderAnglesByCatalog((Array.isArray(resolvedAngles) ? resolvedAngles : []).filter((a) => typeof a === "string").map((a) => a.trim()), catalogOrder);
-  let groups = resolveFanoutGroups(config, configGate, orderedAngles, { fullLabel });
+  let groups: Group[] = resolveFanoutGroups(config, configGate, orderedAngles, { fullLabel });
   const maxAnglesPerGroup = resolveMaxAnglesPerGroup(config);
   // Serial (one-at-a-time) dispatch of heavy reviewers when
   // `gates.fanout.sequential` is set — effective concurrency is 1 unit per wave
@@ -1635,16 +1782,16 @@ export function resolveFanoutDispatch(config, configGate, resolvedAngles, { full
   // resolved model, into units of at most the tier's bound. This replaces the
   // single-wave packing below; verification re-derives the unpacked base units.
   // An applied tier still packs under `sequential: true`; only the wave scheduler serializes the units.
-  let tierDecision = resolveFanoutSizeTier(config, singleWave ? configGate : "review", { sizeOutcome, changedFiles, hasFullLabel: fullLabel });
+  let tierDecision: { tier?: SizeTier | null; reason: string } = resolveFanoutSizeTier(config, singleWave ? configGate : "review", { sizeOutcome, changedFiles, hasFullLabel: fullLabel });
   // A same-head rebuild without size evidence reuses the recorded applied tier, so the membership wave 1 dispatched on stays round-stable; any other reason re-derives.
   let reusedTier = false;
   if (tierDecision.reason === "size_outcome_unavailable" || tierDecision.reason === "changed_files_unavailable") {
     const recorded = priorSizeTier?.tier;
-    const configured = (config?.gates?.fanout?.sizeTiers ?? []).find((t) => t.maxWholeLogicLoc === recorded?.maxWholeLogicLoc && t.maxAnglesPerUnit === recorded?.maxAnglesPerUnit);
+    const configured = (config?.gates?.fanout?.sizeTiers ?? []).find((t: SizeTier) => t.maxWholeLogicLoc === recorded?.maxWholeLogicLoc && t.maxAnglesPerUnit === recorded?.maxAnglesPerUnit);
     const presentLoc = sizeOutcome?.wholeLogicLoc;
     // Only absent evidence, or valid evidence within the recorded tier with unavailable changed files, reuses it. Present malformed evidence and evidence above the tier re-derive.
     const fits = sizeOutcome == null
-      || (tierDecision.reason === "changed_files_unavailable" && typeof presentLoc === "number" && Number.isFinite(presentLoc) && presentLoc >= 0 && presentLoc <= configured?.maxWholeLogicLoc);
+      || (tierDecision.reason === "changed_files_unavailable" && typeof presentLoc === "number" && Number.isFinite(presentLoc) && presentLoc >= 0 && presentLoc <= configured?.maxWholeLogicLoc!);
     if (configured && fits) {
       tierDecision = { tier: configured, reason: "size_tier_applied" };
       reusedTier = true;
@@ -1658,11 +1805,11 @@ export function resolveFanoutDispatch(config, configGate, resolvedAngles, { full
     const carried = new Set(carriedAnglesList.map((a) => baseAngleName(a).trim().toLowerCase()));
     const dispatchable = groups.filter((g) => !(Array.isArray(g?.angles) && g.angles.length > 0 && g.angles.every((a) => carried.has(baseAngleName(String(a)).trim().toLowerCase()))));
     const harness = requestedHarness ?? resolveRuntimeHarness(env);
-    const modelOf = (angle) => (config ? resolveRoleModel(config, { role: angle, harness, kind: "angle", gate: singleWave ? configGate : undefined }) : null);
-    const byModel = new Map();
+    const modelOf = (angle: string): string | null => (config ? resolveRoleModel(config, { role: angle, harness, kind: "angle", gate: singleWave ? configGate : undefined }) : null);
+    const byModel = new Map<string | null, Group[]>();
     let mixedBaseUnit = false;
     for (const unit of expandDispatchUnits(dispatchable, tierNames, tierBound)) {
-      const models = new Set(unit.angles.map(modelOf));
+      const models = new Set<string | null>(unit.angles.map(modelOf));
       if (models.size > 1) mixedBaseUnit = true;
       const key = [...models][0] ?? null;
       byModel.set(key, [...(byModel.get(key) ?? []), unit]);
@@ -1671,7 +1818,7 @@ export function resolveFanoutDispatch(config, configGate, resolvedAngles, { full
       sizeTierReasons[0] = mixedBaseUnit ? "mixed_model_base_unit" : "no_dispatchable_units";
     } else {
       // shortcut: first-fit decreasing is not guaranteed minimal for every set, upgrade when a measured case needs exact bin packing.
-      const packed = [...byModel.values()].flatMap((units) => packDispatchUnits(units, Infinity, tierBound));
+      const packed = [...byModel.values()].flatMap((units) => packDispatchUnits(units, Infinity, tierBound) as Group[]);
       if (singleWave && !sequential && expandDispatchUnits(packed, tierNames, tierBound).length > effectiveConcurrency) {
         // Keep the single-wave guarantee: the existing path below packs to one wave or throws GATE-EXEC-FANOUT-CAPACITY.
         sizeTierReasons[0] = "over_concurrency";
@@ -1719,7 +1866,7 @@ export function resolveFanoutDispatch(config, configGate, resolvedAngles, { full
           // the set actually counted (the resolved count and the fresh subset)
           // so a carry-forward round is never mislabeled as all-fresh.
           const resolvedAngleCount = baseUnits.reduce((sum, unit) => sum + unit.angles.length, 0);
-          const freshAngleCount = dispatchableUnits.reduce((sum, unit) => sum + unit.angles.filter((a) => !carriedKeys.has(baseAngleName(String(a)).trim().toLowerCase())).length, 0);
+          const freshAngleCount = dispatchableUnits.reduce((sum, unit) => sum + unit.angles.filter((a: string) => !carriedKeys.has(baseAngleName(String(a)).trim().toLowerCase())).length, 0);
           const capacity = effectiveConcurrency * unitBound;
           throw new Error(`GATE-EXEC-FANOUT-CAPACITY: refusing — the round resolves ${resolvedAngleCount} angles (${freshAngleCount} fresh, ${resolvedAngleCount - freshAngleCount} carried forward) in ${dispatchableUnits.length} base dispatch units that do not fit one wave of effective maxConcurrent ${effectiveConcurrency} units x ${unitBound} angles (capacity ${capacity}); raise gates.fanout.maxConcurrent, disable angles, or rely on dynamic pruning to shrink the round`);
         }
@@ -1744,21 +1891,21 @@ export function resolveFanoutDispatch(config, configGate, resolvedAngles, { full
   const pendingGroups = preflight.pendingGroups;
   const pendingWavePlan = scheduleFanoutWaves(pendingGroups, effectiveConcurrency);
   // The plan's size-tier record (AC4): present whenever the loaded config carries a sizeTiers list.
-  const wholeLogicLoc = Number.isFinite(sizeOutcome?.wholeLogicLoc) ? sizeOutcome.wholeLogicLoc : (reusedTier && Number.isFinite(priorSizeTier?.wholeLogicLoc) ? priorSizeTier.wholeLogicLoc : null);
+  const wholeLogicLoc = Number.isFinite(sizeOutcome?.wholeLogicLoc) ? sizeOutcome!.wholeLogicLoc : (reusedTier && Number.isFinite(priorSizeTier?.wholeLogicLoc) ? priorSizeTier!.wholeLogicLoc : null);
   const sizeTier = Array.isArray(config?.gates?.fanout?.sizeTiers)
     ? { wholeLogicLoc, tier: tierPacked ? tierDecision.tier : null, angleCount: groups.reduce((n, g) => n + g.angles.length, 0), unitCount: expandDispatchUnits(groups, dispatchGroupNames, unitBound).length, reasons: sizeTierReasons }
     : undefined;
   return { groups, wavePlan, sequential, maxAnglesPerGroup, maxConcurrent, effectiveConcurrency, unitBound, ...(sizeTier ? { sizeTier } : {}), preflight, pendingGroups, pendingWavePlan };
 }
 
-export function buildGateContextArtifact(options) {
-  const artifact = {
+export function buildGateContextArtifact(options: GateContextOptions) {
+  const artifact: { scope: Record<string, unknown>; [key: string]: unknown } = {
     repo: options.repo,
     pr: options.pr,
     gate: options.gate,
     headSha: options.headSha,
     ...(options.harness ? { harness: options.harness } : {}),
-    resolvedAngles: [...options.angles],
+    resolvedAngles: [...options.angles!],
     rationale: Array.isArray(options.rationale) ? options.rationale : [],
     scope: {
       headSha: options.headSha,
@@ -1871,9 +2018,9 @@ export function buildGateContextArtifact(options) {
  * @param {{ repoRoot: string }} opts
  * @returns {Promise<{ diffPath: string|null, diffToWrite: object|null, changedFiles: string[], adjacentCode: object|null, diffOutput: string|null }>}
  */
-export async function resolveDiffScope({ diff, repo, pr, gate, headSha, tmpRoot, expansion }, { repoRoot }) {
+export async function resolveDiffScope({ diff, repo, pr, gate, headSha, tmpRoot, expansion }: { diff?: Diff | null; repo: string; pr: number | string; gate: string; headSha: string; tmpRoot?: string; expansion?: { maxFiles?: number; maxBytes?: number } }, { repoRoot }: { repoRoot: string }) {
   const diffOutput = diff?.diffOutput;
-  let diffPath = null;
+  let diffPath = null as string | null;
   const changedFiles = parseChangedFiles(diff?.nameStatusOutput);
   if (typeof diffOutput === "string" && diffOutput.length > 0) {
     diffPath = buildGateDiffPath({ repo, pr, gate, headSha, tmpRoot });
@@ -1897,14 +2044,14 @@ export async function resolveDiffScope({ diff, repo, pr, gate, headSha, tmpRoot,
         expansion,
       });
     } catch (err) {
-      process.stderr.write(`[gate-context] adjacent-code bundle failed (continuing without adjacentCode): ${err?.message ?? err}\n`);
+      process.stderr.write(`[gate-context] adjacent-code bundle failed (continuing without adjacentCode): ${(err as ErrorLike)?.message ?? err}\n`);
       adjacentCode = null;
     }
   }
 
   // Persistence belongs to writeGateContext, after validation/refusal and
   // marker invalidation. The caller must leave prior referenced bytes intact.
-  const diffToWrite = diffPath ? { path: diffPath, text: diffOutput.endsWith("\n") ? diffOutput : diffOutput + "\n" } : null;
+  const diffToWrite = diffPath ? { path: diffPath, text: diffOutput!.endsWith("\n") ? diffOutput! : diffOutput + "\n" } : null;
   return { diffPath, diffToWrite, changedFiles, adjacentCode, diffOutput: typeof diffOutput === "string" ? diffOutput : null };
 }
 
@@ -1928,27 +2075,33 @@ export async function resolveDiffScope({ diff, repo, pr, gate, headSha, tmpRoot,
  * @param {{ repoRoot?: string }} [runtime]
  * @returns {Promise<{ ok: boolean, path: string, artifact: object, prefixPath: string, evidencePath: string|null, prefixHash: string, prefixMode: "inline"|"pointer"|"file", warning?: string, volatilePath: string, requestPlanPath: string, requestPlan: object }>}
  */
-export async function writeGateContext(options, deps = {}) {
-  const state = { retiredRound: null };
+export async function writeGateContext(options: GateContextOptions, deps: { repoRoot?: string } = {}): Promise<WriteResult> {
+  const state: { retiredRound: unknown } = { retiredRound: null };
   try {
     return await writeGateContextBody(options, deps, state);
   } catch (error) {
     // Any failure after the stale-round retirement still tells the caller that state moved (the CLI copies the key into its stderr JSON).
-    if (state.retiredRound && error && typeof error === "object") error.retiredRound = state.retiredRound;
+    if (state.retiredRound && error && typeof error === "object") (error as ErrorLike).retiredRound = state.retiredRound;
     throw error;
   }
 }
 
 // The one read of the --known-findings capture file, shared by the review CLI path and writeGateContextBody.
-async function readKnownFindingsCapture(knownFindingsPath, repoRoot) {
+async function readKnownFindingsCapture(knownFindingsPath: string, repoRoot: string) {
   try {
     return JSON.parse(await readFile(path.resolve(repoRoot, knownFindingsPath), "utf8"));
   } catch (err) {
-    throw new Error(`--known-findings ${JSON.stringify(knownFindingsPath)} is unreadable or not JSON: ${err?.message ?? err}`);
+    throw new Error(`--known-findings ${JSON.stringify(knownFindingsPath)} is unreadable or not JSON: ${(err as ErrorLike)?.message ?? err}`);
   }
 }
 
-async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, state) {
+type WriteResult = {
+  ok: boolean; path: string; artifact: Record<string, unknown>; prefixPath: string; evidencePath: string | null; prefixHash: string;
+  prefixMode: string | undefined; volatilePath: string; requestPlanPath: string; requestPlan: unknown;
+  warning?: string; bodyOnlyRerun?: unknown; retiredRound?: unknown; rejudge?: unknown;
+};
+
+async function writeGateContextBody(options: GateContextOptions, { repoRoot = process.cwd() }: { repoRoot?: string }, state: { retiredRound: unknown }): Promise<WriteResult> {
   // Validate/dedupe options.angles BEFORE any file write. The CLI path
   // already validates via parseAnglesJson; a programmatic caller
   // (a direct writeGateContext call) may pass an
@@ -1983,14 +2136,14 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
     const receiptPath = path.resolve(repoRoot, buildPreApprovalVerificationPath(options));
     const receipt = JSON.parse(await readSealed(receiptPath, { requireSeal: true }).catch((cause) => {
       throw new Error("Run gate verify-pre-approval-acts without --ledger to plan a verification round first.", { cause });
-    }));
+    }) as string);
     if (receipt.repo !== options.repo || receipt.pr !== options.pr || receipt.headSha !== options.headSha || !receipt.id
         || receipt.prBodySha256 !== prBodySha256(options.prBody)
         || JSON.stringify(receipt.angles) !== JSON.stringify(options.angles?.slice().sort())) {
       throw new Error("Use the verification plan's exact angles and current PR body. Rerun gate verify-pre-approval-acts to refresh the plan.");
     }
-    if (!["base_current", "base_stale_integrate_first"].includes(options.baseFreshness?.status)
-        || options.base !== `origin/${options.baseFreshness.base}` || options.closureRound
+    if (!["base_current", "base_stale_integrate_first"].includes(options.baseFreshness?.status!)
+        || options.base !== `origin/${options.baseFreshness!.base}` || options.closureRound
         || options.diffSource !== "base" || !options.diffToWrite || !options.changedFiles?.length) {
       throw new Error("--verify-pre-approval requires the full PR diff. Pass --base naming the PR's fetched base branch.");
     }
@@ -2065,8 +2218,8 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
       // (e.g. EACCES/EISDIR — the artifact exists but is unreadable) must fail
       // closed exactly like the explicit --validation-results path, never
       // silently strip the validation evidence a reviewer depends on.
-      if (err?.code !== "ENOENT") {
-        throw new Error(`GATE-EXEC-VALIDATION-RESOLUTION: derived validation-results ${JSON.stringify(derivedValidationResultsPath)} is unreadable: ${err?.message ?? err}`);
+      if ((err as ErrorLike)?.code !== "ENOENT") {
+        throw new Error(`GATE-EXEC-VALIDATION-RESOLUTION: derived validation-results ${JSON.stringify(derivedValidationResultsPath)} is unreadable: ${(err as ErrorLike)?.message ?? err}`);
       }
     }
   }
@@ -2077,7 +2230,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
     try {
       validationBytes = await readFile(resolvedValidationResultsPath);
     } catch (err) {
-      throw new Error(`GATE-EXEC-VALIDATION-RESOLUTION: --validation-results ${JSON.stringify(options.validationResultsPath)} is unreadable: ${err?.message ?? err}`);
+      throw new Error(`GATE-EXEC-VALIDATION-RESOLUTION: --validation-results ${JSON.stringify(options.validationResultsPath)} is unreadable: ${(err as ErrorLike)?.message ?? err}`);
     }
     options.validationResultsPath = resolvedValidationResultsPath;
   }
@@ -2090,21 +2243,21 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
   // prefixMode reports "file" rather than inline|pointer. When omitted, the
   // load-bearing default self-rendered path below runs byte-identically to
   // before.
-  let prefixBytes;
-  let prefixMode;
+  let prefixBytes: Buffer;
+  let prefixMode: string | undefined;
   // ADR 0208: pre_approval_gate receives the cap round's residue as round input, in the artifact and in the evidence file its reviewers and judge read.
   const capRoundResidue = options.gate === "pre_approval_gate" ? (await resolveCapRound(options, { repoRoot }))?.residue : undefined;
-  let pendingEvidence = null;
-  let pendingFilteredDiffParts = [];
-  let requiredReads = null;
+  let pendingEvidence = null as PendingFile | null;
+  let pendingFilteredDiffParts: (PendingFile & { oversized?: boolean })[] = [];
+  let requiredReads = null as RequiredRead[] | null;
   // AC3: scope.<name> -> emitted companion-file path. Only built in
   // self-rendered mode — under --prefix-file the CLI never resolves
   // prBody/issueBody, so a variant rendered here would carry the
   // absent-body sentinels even when the orchestrator's OWN recorded prefix
   // states real content (the same false-spec risk resolvePrSpecContext
   // exists to prevent).
-  const briefingVariants = {};
-  const pendingVariants = new Map();
+  const briefingVariants: Record<string, string> = {};
+  const pendingVariants = new Map<string, PendingFile>();
   // Normalize angleScopes into a LOCAL COPY, before the --prefix-file branch,
   // never mutating the caller's own object: a retried write after a transient
   // variant-write failure below must not inherit a downgrade from a previous
@@ -2113,7 +2266,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
   // GATE_ANGLE_SCOPES membership test) and fail open to "full" for any
   // unrecognized/foreign value.
   const rawAngleScopes = options.angleScopes && typeof options.angleScopes === "object" ? options.angleScopes : {};
-  const angleScopes = {};
+  const angleScopes: Record<string, string> = {};
   for (const [angle, scope] of Object.entries(rawAngleScopes)) {
     const trimmed = typeof scope === "string" ? scope.trim() : scope;
     angleScopes[angle] = trimmed !== "full" && !GATE_ANGLE_SCOPES.includes(trimmed) ? "full" : trimmed;
@@ -2122,7 +2275,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
     try {
       prefixBytes = await readFile(path.resolve(repoRoot, options.prefixFile));
     } catch (err) {
-      throw new Error(`--prefix-file ${JSON.stringify(options.prefixFile)} is unreadable: ${err?.message ?? err}`);
+      throw new Error(`--prefix-file ${JSON.stringify(options.prefixFile)} is unreadable: ${(err as ErrorLike)?.message ?? err}`);
     }
     if (prefixBytes.length === 0) {
       throw new Error(`--prefix-file ${JSON.stringify(options.prefixFile)} is empty — refusing to record an empty invariant briefing prefix.`);
@@ -2184,7 +2337,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
     // requiredReads manifest itself plus a per-write loggedAt, so the prefix
     // cannot hash it. Consequence: the context JSON and its .adjacentCode are
     // not tamper-bound.
-    const hashed = (kind, readPath, bytes, required) => ({
+    const hashed = (kind: string, readPath: string, bytes: string | Buffer, required: boolean) => ({
       kind, path: readPath, sha256: createHash("sha256").update(bytes).digest("hex"), bytes: Buffer.byteLength(bytes), required,
     });
     requiredReads = [hashed("evidence", evidencePath, evidence.text, true)];
@@ -2192,14 +2345,14 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
     if (options.diffPath) {
       // Optional widening read. A diff this call does not write binds the
       // on-disk bytes; an unreadable one is omitted, never required.
-      let diffBytes = options.diffToWrite?.text;
+      let diffBytes: string | Buffer | undefined = options.diffToWrite?.text;
       if (diffBytes === undefined) diffBytes = await readFile(path.resolve(repoRoot, options.diffPath)).catch(() => undefined);
       if (diffBytes !== undefined) requiredReads.push(hashed("raw-diff", options.diffPath, diffBytes, false));
     }
     if (validationBytes !== null) {
-      const relative = path.relative(path.resolve(repoRoot), options.validationResultsPath);
+      const relative = path.relative(path.resolve(repoRoot), options.validationResultsPath!);
       const outside = relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative);
-      const storedPath = outside ? options.validationResultsPath : relative;
+      const storedPath = outside ? options.validationResultsPath! : relative;
       // Read by field via jq, never whole; the sentinel still verifies the hash.
       requiredReads.push(hashed("validation", storedPath, validationBytes, false));
     }
@@ -2260,7 +2413,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
         requiredReads.push({ kind, scope, ...identity });
       } catch (err) {
         process.stderr.write(
-          `[gate-context] scope variant "${scope}" failed to build (continuing without it; affected angles fail open to the full briefing): ${err?.message ?? err}\n`,
+          `[gate-context] scope variant "${scope}" failed to build (continuing without it; affected angles fail open to the full briefing): ${(err as ErrorLike)?.message ?? err}\n`,
         );
         for (const [angle, s] of Object.entries(angleScopes)) {
           if (s === scope) angleScopes[angle] = "full";
@@ -2296,12 +2449,12 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
   // unreadable existing prefix (bytes cannot be compared) stays ADVISORY
   // (warn) rather than refused, since it cannot be proven to differ.
   const retireCommand = `node scripts/github/retire-gate-round.mts --gate ${options.gate} --head-sha <full sha> --reason "<why>" [--findings-dir <round artifacts dir>] [--repo <owner/name> --pr <N> | --no-findings-artifacts]`;
-  let existingBytes = null;
-  let readError = null;
+  let existingBytes = null as Buffer | null;
+  let readError = null as ErrorLike | null;
   try {
     existingBytes = await readFile(fullPrefixPath);
   } catch (err) {
-    if (err.code !== "ENOENT") readError = err;
+    if ((err as ErrorLike).code !== "ENOENT") readError = err as ErrorLike;
   }
   // THIS gate's live reviewer sentinels for the head (the other gate's live
   // round at the same head is not invalidated by this rebuild), matched on the
@@ -2311,7 +2464,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
   const scanLiveSentinels = async () => {
     const sentinelScopePrefix = `${CHECKPOINT_SENTINEL_PREFIX}${gateScopePrefix(options.gate)}`;
     const headPrefix = String(options.headSha).trim().toLowerCase();
-    let scanError = null;
+    let scanError = null as ErrorLike | null;
     const tmpDirEntries = await readdir(path.resolve(repoRoot, "tmp"), { withFileTypes: true }).catch((err) => {
       if (err.code === "ENOENT") return [];
       scanError = err;
@@ -2331,7 +2484,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
   // --head-sha is abbreviated). The bare retire command goes out only when every named sentinel has a finished artifact; otherwise
   // the coordinator, which runs a recovery that names no `operator`, is told to wait and the retire command waits behind `operator:`.
   // When no single full head resolves, the recovery is an explicit stop route.
-  const liveRoundRecovery = async (names, why = "was in flight when the briefing prefix changed") => {
+  const liveRoundRecovery = async (names: string[], why = "was in flight when the briefing prefix changed") => {
     const heads = new Set(names.map((n) => n.slice(0, -".json".length).split("-").at(-1)));
     const given = String(options.headSha).trim().toLowerCase();
     const head = heads.size === 1 ? [...heads][0] : heads.size === 0 && FULL_HEAD_SHA_RE.test(given) ? given : null;
@@ -2340,14 +2493,14 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
     const retire = { gate: options.gate, headSha: head, tmpRoot: scanRoot, findingsDir: existsSync(findingsDir) ? findingsDir : null, repo: options.repo, pr: options.pr };
     const unfinished = names.length === 0 ? names : await findUnfinishedSentinels({ repo: options.repo, pr: options.pr, gate: options.gate, tmpRoot: scanRoot, findingsTmpRoot: findingsRoot, names }).catch(() => names);
     return names.length > 0 && unfinished.length === 0
-      ? buildRetireCommand({ ...retire, reason: `the ${options.gate} round at ${head} ${why}` })
-      : buildLiveRoundRecovery({ ...retire, roundId: await readBoundRoundId({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: head, planRoot: findingsRoot, tmpRoot: scanRoot }) });
+      ? (buildRetireCommand as unknown as RoundCommand)({ ...retire, reason: `the ${options.gate} round at ${head} ${why}` })
+      : (buildLiveRoundRecovery as unknown as RoundCommand)({ ...retire, roundId: await readBoundRoundId({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: head, planRoot: findingsRoot, tmpRoot: scanRoot }) });
   };
   const staleRoundArgs = { repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: scanRoot, findingsTmpRoot: findingsRoot, verdictRoots: [findingsRoot, scanRoot, resolveGateArtifactTmpRoot(repoRoot)], liveOnly: true };
-  let rebuildWarning = null;
-  let retiredRound = null;
-  let rejudge = null;
-  let changedSpecBodySha256 = null;
+  let rebuildWarning = null as string | null;
+  let retiredRound = null as unknown;
+  let rejudge = null as unknown;
+  let changedSpecBodySha256 = null as string | null;
   // A PR whose spec-of-record is the PR body (no linked issue) treats a body edit as a spec edit.
   const bodyIsSpec = options.acceptanceCriteriaSource === "none" || options.hasClosingIssue === false || options.bodyNamesClosingIssue === false;
   if (readError !== null) {
@@ -2391,7 +2544,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
     // GATE-EXEC-BODY-ONLY-RERUN: the prefix never holds the PR body, so a spec edit in the body arrives with equal bytes. A posted round of only PR-body act items retires as a whole before the plan below, so every unit reruns. Any other posted round gets the refusal of retireStaleRound.
     const currentPrBodySha256 = prBodySha256(options.prBody);
     let reviewedPrBodySha256 = bodyIsSpec && !rejudge ? await readPriorPrBodySha256(options, { repoRoot }) : null;
-    let log;
+    let log: RoundLog | undefined;
     if (bodyIsSpec && !rejudge && reviewedPrBodySha256 !== currentPrBodySha256) {
       // The latest log (live, or retained when a retirement stopped halfway) must be the log of the round this context briefed: it recorded the reviewed digest.
       const logs = await readClosedPriorRoundLogs({ ...options, tmpRoot: undefined }, { repoRoot, includeRetainedCurrentHead: true, includeLiveCurrentHead: true });
@@ -2407,7 +2560,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
       let superseded = log?.prBodySha256 === reviewedPrBodySha256 && bodyOnlySupersededDigest(log, currentPrBodySha256) !== null;
       if (superseded) {
         // An earlier round can record the same digest, so loggedAt (a retained copy keeps it, unlike the file time) must be later than every sentinel of the gate at the head, finished or not.
-        const loggedMs = Date.parse(log.loggedAt);
+        const loggedMs = Date.parse(log!.loggedAt as string);
         superseded = Number.isFinite(loggedMs) && (await Promise.all(liveSentinels.map((name) => stat(path.join(scanRoot, name))))).every((sentinel) => sentinel.mtimeMs < loggedMs);
       }
       const posted = liveSentinels.length > 0 && staleRoundArgs.verdictRoots.some((tmpRoot) => existsSync(buildLogPath({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot })));
@@ -2428,12 +2581,12 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
   }
   // A round dispatched under the old grouping records no applied `fanout.sizeTier.tier`. A rebuild at the same head that now packs a tier would name different units than its live reviewers, so it refuses until the round retires. A recorded context that cannot be read (any error but ENOENT) refuses the same way while sentinels are live.
   if (options.fanoutDispatch?.sizeTier?.tier) {
-    let priorFanout = null;
-    let contextReadError = null;
+    let priorFanout = null as FanoutDispatch | null;
+    let contextReadError = null as ErrorLike | null;
     try {
-      priorFanout = (await readGateContext(options, { repoRoot }))?.fanout ?? null;
+      priorFanout = ((await readGateContext(options, { repoRoot }))?.fanout ?? null) as FanoutDispatch | null;
     } catch (err) {
-      contextReadError = err;
+      contextReadError = err as ErrorLike;
     }
     if (contextReadError !== null || (priorFanout && !priorFanout.sizeTier?.tier)) {
       const { names: oldRoundSentinels, scanError } = await scanLiveSentinels();
@@ -2474,11 +2627,11 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
   const harness = options.harness ?? resolveRuntimeHarness();
   options.harness = harness;
   const pendingAngleNames = options.fanoutDispatch?.pendingGroups
-    ? new Set(options.fanoutDispatch.pendingGroups.flatMap((g) => g.angles).map((a) => String(a).trim()))
+    ? new Set(options.fanoutDispatch.pendingGroups.flatMap((g: Group) => g.angles).map((a: string) => String(a).trim()))
     : null;
   const angleUniverse = Array.isArray(options.angles) ? options.angles : [];
-  const pendingAngles = pendingAngleNames ? angleUniverse.filter((a) => pendingAngleNames.has(a)) : angleUniverse;
-  const angleModels = pendingAngles.map((angle) => ({
+  const pendingAngles = pendingAngleNames ? angleUniverse.filter((a: string) => pendingAngleNames.has(a)) : angleUniverse;
+  const angleModels = pendingAngles.map((angle: string) => ({
     angle,
     model: !options.config ? null : resolveRoleModel(options.config, { role: angle, harness, kind: "angle", gate: options.gate === "review" ? undefined : resolveGateAngleCatalogKey(options.gate) }),
   }));
@@ -2498,7 +2651,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
   // see {@link resolvePriorDispositions}.
   // Under pr_body authority a rejudge keeps the stopped round's reads, so the body-aware carry drop in main() must not change the disposition scope: use the stopped round's recorded carried set.
   const stoppedCarried = rejudge && (options.acceptanceCriteriaSource === "none" || options.hasClosingIssue === false || options.bodyNamesClosingIssue === false)
-    ? (options.carriedPriorGroups !== undefined ? options.carriedPriorCarriedAngles : (await readGateContext(options, { repoRoot }).catch(() => null))?.fanout?.preflight?.carriedAngles)
+    ? (options.carriedPriorGroups !== undefined ? options.carriedPriorCarriedAngles : ((await readGateContext(options, { repoRoot }).catch(() => null))?.fanout as FanoutDispatch | undefined)?.preflight?.carriedAngles)
     : null;
   // The rewritten context records the stopped carry set, so a later rebuild at this head starts from the same set.
   if (Array.isArray(stoppedCarried) && options.fanoutDispatch?.preflight) {
@@ -2506,11 +2659,11 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
   }
   const carriedSet = new Set(
     (Array.isArray(stoppedCarried) ? stoppedCarried : Array.isArray(options.carriedAngles) ? options.carriedAngles : [])
-      .filter((a) => typeof a === "string")
-      .map((a) => a.trim().toLowerCase()),
+      .filter((a: unknown) => typeof a === "string")
+      .map((a: string) => a.trim().toLowerCase()),
   );
   const rerunningAngles = (Array.isArray(options.angles) ? options.angles : [])
-    .filter((a) => typeof a === "string" && !carriedSet.has(a.trim().toLowerCase()));
+    .filter((a: unknown): a is string => typeof a === "string" && !carriedSet.has(a.trim().toLowerCase()));
   const priorDispositions = preApprovalVerificationId ? [] : resolvePriorDispositions({
     logs: await readClosedPriorRoundLogs(options, { repoRoot }),
     rerunningAngles,
@@ -2519,8 +2672,8 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
   // hash-bound as a required read. The shared prefix never lists it (it is
   // round-level, after the cache boundary); the volatile tail and every work
   // order do, and the sentinel verifies it.
-  let pendingDispositions = null;
-  let priorDispositionsRead = null;
+  let pendingDispositions = null as PendingFile | null;
+  let priorDispositionsRead = null as RequiredRead | null;
   if (priorDispositions.length > 0) {
     const text = `${JSON.stringify(priorDispositions, null, 2)}\n`;
     const dispositionsPath = buildGateArtifactPath({
@@ -2534,16 +2687,16 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
   }
   // Known-findings block, same transport: a round-bound hash-bound read
   // (only when threads exist). Unreadable or malformed input fails closed.
-  let pendingKnownFindings = null;
-  let knownFindingsRead = null;
+  let pendingKnownFindings = null as PendingFile | null;
+  let knownFindingsRead = null as RequiredRead | null;
   // The `review` CLI path resolves its earlier items once (options.earlierItems, ADR 2149); every other caller renders the capture.
   const reviewItemsGiven = options.gate === "review" && Array.isArray(options.earlierItems);
   if (reviewItemsGiven || (typeof options.knownFindingsPath === "string" && options.knownFindingsPath.length > 0)) {
-    let knownFindings;
+    let knownFindings: EarlierItem[];
     if (reviewItemsGiven) {
-      knownFindings = options.earlierItems;
+      knownFindings = options.earlierItems!;
     } else {
-      knownFindings = renderKnownFindings(await readKnownFindingsCapture(options.knownFindingsPath, repoRoot));
+      knownFindings = renderKnownFindings(await readKnownFindingsCapture(options.knownFindingsPath!, repoRoot));
     }
     if (knownFindings.length > 0) {
       const text = `${JSON.stringify(knownFindings, null, 2)}\n`;
@@ -2561,8 +2714,8 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
   }
   // PR body: a digest-keyed round-bound read, never in the prefix or the evidence
   // file, so a body-only edit changes neither hash. Self-rendered contexts only.
-  let pendingPrBody = null;
-  let prBodyRead = null;
+  let pendingPrBody = null as PendingFile | null;
+  let prBodyRead = null as (RequiredRead & { sha256: string }) | null;
   if (!options.prefixFile) {
     const text = renderPrBodyRead(options.prBody ?? null);
     const sha256 = prBodySha256(options.prBody);
@@ -2584,7 +2737,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
     try {
       if ((await readFile(path.resolve(repoRoot, pending.path), "utf8")) !== pending.text) changedOutOfPrefix.push(pending.path);
     } catch (err) {
-      if (err.code !== "ENOENT") changedOutOfPrefix.push(pending.path);
+      if ((err as ErrorLike).code !== "ENOENT") changedOutOfPrefix.push(pending.path);
     }
   }
   if (changedOutOfPrefix.length > 0) {
@@ -2622,13 +2775,13 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
   // pending non-body unit that finished with a live sentinel (it is re-emitted too). A unit with a live sentinel whose artifacts are not
   // all valid findings for this head and angle is in flight and refuses the rebuild. A body-reading unit
   // without a live sentinel still loses its stale artifacts. Other clean units keep their sentinels and artifacts.
-  let bodyOnlyRerun = null;
+  let bodyOnlyRerun = null as { retired: unknown; retirementDir: unknown; scopes: string[] } | null;
   // The full-diff-failure rebuild removes the context file, so it carries the prior body digest and the prior carried set read here.
-  let priorBodyState = null;
+  let priorBodyState = null as { priorBodySha256: string | null; priorCarriedAngles: string[]; priorGroups: Group[]; priorUnitBound?: number } | null;
   if (prBodyRead && options.fanoutDispatch?.pendingGroups) {
     const priorBodySha256 = options.carriedPriorBodySha256 !== undefined ? options.carriedPriorBodySha256 : await readPriorPrBodySha256(options, { repoRoot });
     // The earlier round dispatched its recorded groups (packed under its own carried set), so the in-flight check reads that membership, never this build's.
-    const priorFanout = options.carriedPriorGroups !== undefined ? { groups: options.carriedPriorGroups, unitBound: options.carriedPriorUnitBound, preflight: { carriedAngles: options.carriedPriorCarriedAngles } } : (await readGateContext(options, { repoRoot }).catch(() => null))?.fanout;
+    const priorFanout = (options.carriedPriorGroups !== undefined ? { groups: options.carriedPriorGroups, unitBound: options.carriedPriorUnitBound, preflight: { carriedAngles: options.carriedPriorCarriedAngles } } : (await readGateContext(options, { repoRoot }).catch(() => null))?.fanout) as FanoutDispatch | undefined;
     const priorCarriedAngles = priorFanout?.preflight?.carriedAngles ?? [];
     const priorGroups = Array.isArray(priorFanout?.groups) ? priorFanout.groups : options.fanoutDispatch.groups ?? [];
     // Groups from the current fanout take the current bound; groups from a prior context take that context's recorded bound.
@@ -2648,63 +2801,63 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
         const recovery = await liveRoundRecovery([]); // no names: the retire command then always stands behind `operator:` or `stop:`
         throw Object.assign(new Error(`GATE-EXEC-BODY-ONLY-RERUN: refusing a body-only rebuild at head ${options.headSha} (${options.gate}): the PR body is the spec of record (the PR closes no issue, or on the all-flags path the body has no Closes, Fixes or Resolves keyword, so the rebuild fails closed) and its digest changed from ${specBodySha256.slice(0, 12)} to ${prBodyRead.sha256.slice(0, 12)} while ${liveSentinels.length} reviewer sentinel(s) are live, so every angle was reviewed against the old spec. Retire the round explicitly before rebuilding: ${recovery}`), { recovery });
       }
-      const fullSha = (name) => name.slice(0, -".json".length).split("-").at(-1);
+      const fullSha = (name: string) => name.slice(0, -".json".length).split("-").at(-1)!;
       const reviewsDir = path.resolve(repoRoot, buildGateReviewsDir({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot || "tmp" }));
-      const scopes = [];
-      const findingsFiles = [];
-      let retireHead = null;
-      const sentinelOf = (scope) => liveSentinels.find((name) => name.startsWith(`${CHECKPOINT_SENTINEL_PREFIX}${scope}-`) && /^[0-9a-f]{40,64}$/.test(name.slice(CHECKPOINT_SENTINEL_PREFIX.length + scope.length + 1, -".json".length)));
-      const artifactOf = (angle) => path.join(reviewsDir, `${sanitizeScopeSegment(angle) || "angle"}.json`);
+      const scopes: string[] = [];
+      const findingsFiles: string[] = [];
+      let retireHead = null as string | null;
+      const sentinelOf = (scope: string) => liveSentinels.find((name) => name.startsWith(`${CHECKPOINT_SENTINEL_PREFIX}${scope}-`) && /^[0-9a-f]{40,64}$/.test(name.slice(CHECKPOINT_SENTINEL_PREFIX.length + scope.length + 1, -".json".length)));
+      const artifactOf = (angle: string) => path.join(reviewsDir, `${sanitizeScopeSegment(angle) || "angle"}.json`);
       const wantHead = String(options.headSha).trim().toLowerCase();
       // An artifact proves its unit finished only when it is newer than the sentinel (an older one belongs to an earlier round)
       // and parses as findings JSON that names this head and this angle; a truncated or foreign file is still in flight.
-      const finishedArtifact = (angle, sentinel) => isFinishedArtifact({
+      const finishedArtifact = (angle: string, sentinel: string) => isFinishedArtifact({
         file: artifactOf(angle),
         sentinelFile: path.resolve(repoRoot, "tmp", sentinel),
         wantHead,
-        sameAngle: (parsedAngle) => parsedAngle.trim().toLowerCase() === String(angle).trim().toLowerCase(),
+        sameAngle: (parsedAngle: string) => parsedAngle.trim().toLowerCase() === String(angle).trim().toLowerCase(),
       });
-      const refuseInFlight = (scope) => {
+      const refuseInFlight = (scope: string) => {
         throw new Error(`GATE-EXEC-BODY-ONLY-RERUN: refusing a body-only rebuild at head ${options.headSha} (${options.gate}) while unit ${scope} is in flight; wait for it to write its findings, or retire the round: ${retireCommand}`);
       };
       // A unit whose terminal (clean or findings_present) artifact is stamped for this head is absent from pendingGroups, yet a re-dispatch may be in flight
       // (live sentinel newer than the artifact). Refuse on it too.
-      const pendingScopes = new Set(options.fanoutDispatch.pendingGroups.map((unit) => dispatchUnitScope(options.gate, unit)));
+      const pendingScopes = new Set(options.fanoutDispatch.pendingGroups.map((unit: Group) => dispatchUnitScope(options.gate, unit)));
       // Iterate the cap-split dispatch units: an oversized group runs as <name>-partN sub-units with their own sentinels.
       // A carried angle is never dispatched (reviewerBudgetPreflight strips it), so the dispatched membership drops it before the scope and artifacts derive.
       const configuredGroupNames = configuredFanoutGroupNames(options.config);
       // The dispatched membership is the earlier round's, so both loops strip the prior context's carried set, never the current build's.
-      const priorCarried = new Set(priorCarriedAngles.map((angle) => String(angle).trim().toLowerCase()));
+      const priorCarried = new Set(priorCarriedAngles.map((angle: string) => String(angle).trim().toLowerCase()));
       // The earlier round's recorded units (its own packing, its carried set stripped) are what its sentinels and artifacts belong to.
       // A unit is pending now when its scope is pending or any of its angles sits in a pending unit (a newly carried angle keeps the group scope; a new packing renames it).
-      const keyOf = (angle) => String(angle).trim().toLowerCase();
-      const pendingKeys = new Set(options.fanoutDispatch.pendingGroups.flatMap((unit) => (Array.isArray(unit?.angles) ? unit.angles : []).map(keyOf)));
-      const covered = new Set();
-      for (const group of expandDispatchUnits(priorGroups, configuredGroupNames, priorUnitBound)) {
+      const keyOf = (angle: string) => String(angle).trim().toLowerCase();
+      const pendingKeys = new Set(options.fanoutDispatch.pendingGroups.flatMap((unit: Group) => (Array.isArray(unit?.angles) ? unit.angles : []).map(keyOf)));
+      const covered = new Set<string>();
+      for (const group of expandDispatchUnits(priorGroups, configuredGroupNames, priorUnitBound) as Group[]) {
         if (!Array.isArray(group?.angles)) continue;
-        const unit = { ...group, angles: group.angles.filter((angle) => !priorCarried.has(keyOf(angle))) };
-        unit.angles.forEach((angle) => covered.add(keyOf(angle)));
+        const unit = { ...group, angles: group.angles.filter((angle: string) => !priorCarried.has(keyOf(angle))) };
+        unit.angles.forEach((angle: string) => covered.add(keyOf(angle)));
         if (unit.angles.length === 0) continue;
         const scope = dispatchUnitScope(options.gate, unit);
         const sentinel = sentinelOf(scope);
-        const pending = pendingScopes.has(scope) || unit.angles.some((angle) => pendingKeys.has(keyOf(angle)));
+        const pending = pendingScopes.has(scope) || unit.angles.some((angle: string) => pendingKeys.has(keyOf(angle)));
         // A pending unit that holds no body-reading angle but finished with a live sentinel (a blocked
         // artifact) is re-emitted too, so its sentinel must retire or the reviewer's fresh-context guard refuses it.
         if (sentinel) {
           // Any unfinished unit refuses: a non-body unit left live would be re-dispatched by the next --pending emission under a new execution.
-          if (!(await Promise.all(unit.angles.map((angle) => finishedArtifact(angle, sentinel)))).every(Boolean)) refuseInFlight(scope);
+          if (!(await Promise.all(unit.angles.map((angle: string) => finishedArtifact(angle, sentinel)))).every(Boolean)) refuseInFlight(scope);
           if (!pending) continue;
           scopes.push(scope);
           retireHead = fullSha(sentinel);
-        } else if (!pending || !unit.angles.some((angle) => readsPrBody(angle, options.config))) {
+        } else if (!pending || !unit.angles.some((angle: string) => readsPrBody(angle, options.config))) {
           continue;
         }
         findingsFiles.push(...unit.angles.map(artifactOf).filter((file) => existsSync(file)));
       }
       // A pending body-reading angle the earlier round never recorded has no sentinel but may hold a stale artifact.
       for (const unit of options.fanoutDispatch.pendingGroups) {
-        const fresh = (Array.isArray(unit?.angles) ? unit.angles : []).filter((angle) => !covered.has(keyOf(angle)));
-        if (fresh.some((angle) => readsPrBody(angle, options.config))) findingsFiles.push(...fresh.map(artifactOf).filter((file) => existsSync(file)));
+        const fresh = (Array.isArray(unit?.angles) ? unit.angles : []).filter((angle: string) => !covered.has(keyOf(angle)));
+        if (fresh.some((angle: string) => readsPrBody(angle, options.config))) findingsFiles.push(...fresh.map(artifactOf).filter((file) => existsSync(file)));
       }
       if (scopes.length > 0 || findingsFiles.length > 0) {
         if (retireHead === null && !/^[0-9a-f]{40}([0-9a-f]{24})?$/i.test(options.headSha)) {
@@ -2718,7 +2871,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
           findingsFiles,
           noFindingsArtifacts: true,
           tmpRoot: path.resolve(repoRoot, "tmp"),
-        });
+        } as unknown as Parameters<typeof retireGateRound>[0]);
         bodyOnlyRerun = { retired: retirement.retired, retirementDir: retirement.retirementDir, scopes };
       }
     }
@@ -2735,7 +2888,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
       await writeFile(tempPath, `${prBodyBaselineSha256}\n`, "utf8");
       await link(tempPath, baselinePath);
     } catch (error) {
-      if (error?.code !== "EEXIST") throw error;
+      if ((error as ErrorLike)?.code !== "EEXIST") throw error;
     } finally {
       await rm(tempPath, { force: true });
     }
@@ -2763,7 +2916,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
       } catch (error) {
         // Preserve the existing best-effort diff fallback, but rebuild every
         // pointer/hash/plan without the failed path before publishing a marker.
-        process.stderr.write(`[gate-context] full-diff capture failed (continuing without scope.diffPath): ${error.message}\n`);
+        process.stderr.write(`[gate-context] full-diff capture failed (continuing without scope.diffPath): ${(error as ErrorLike).message}\n`);
         await rm(fullPath, { force: true });
         return await writeGateContext({ ...options, diffPath: null, diffToWrite: null, carriedPrBodyBaselineSha256: prBodyBaselineSha256, ...(priorBodyState ? { carriedPriorBodySha256: priorBodyState.priorBodySha256, carriedPriorCarriedAngles: priorBodyState.priorCarriedAngles, carriedPriorGroups: priorBodyState.priorGroups, carriedPriorUnitBound: priorBodyState.priorUnitBound } : {}) }, { repoRoot });
       }
@@ -2776,14 +2929,14 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
       } catch (error) {
         await rm(fullPath, { force: true });
         delete briefingVariants[scope];
-        artifact.requiredReads = artifact.requiredReads.filter((read) => !(read.kind === "scoped-evidence" && read.scope === scope));
-        process.stderr.write(`[gate-context] scope variant "${scope}" failed to build (continuing without it; affected angles fail open to the full briefing): ${error.message}\n`);
+        artifact.requiredReads = (artifact.requiredReads as RequiredRead[]).filter((read) => !(read.kind === "scoped-evidence" && read.scope === scope));
+        process.stderr.write(`[gate-context] scope variant "${scope}" failed to build (continuing without it; affected angles fail open to the full briefing): ${(error as ErrorLike).message}\n`);
         for (const [angle, s] of Object.entries(angleScopes)) {
           if (s === scope) angleScopes[angle] = "full";
         }
       }
     }
-    if (Object.keys(briefingVariants).length === 0) delete artifact.briefingVariants;
+    if (Object.keys(briefingVariants).length === 0) delete (artifact as { briefingVariants?: unknown }).briefingVariants;
     await writeFile(fullPrefixPath, prefixBytes);
     for (const pending of pendingRoundReads) await writeFile(path.resolve(repoRoot, pending.path), pending.text, "utf8");
     await writeFile(fullVolatilePath, volatileText, "utf8");
@@ -2795,7 +2948,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
     try {
       await rm(fullPath, { force: true });
     } catch (cleanupError) {
-      throw new AggregateError([error, cleanupError], `Gate-context write failed: ${error.message}; completion-marker cleanup failed: ${cleanupError.message}`, { cause: error });
+      throw new AggregateError([error, cleanupError], `Gate-context write failed: ${(error as ErrorLike).message}; completion-marker cleanup failed: ${(cleanupError as ErrorLike).message}`, { cause: error });
     }
     throw error;
   }
@@ -2862,9 +3015,9 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
 // no Non-goals still keeps the acceptance-criteria angle. Reads `acItems`
 // directly since the PR body carries only list-form AC/DoD checklists, never
 // a matrix; the matrix floor is an issue-side concern.
-function passesRequireSpecFromBody(body) {
+function passesRequireSpecFromBody(body: string | null | undefined) {
   try {
-    requireSpecFromBody(body);
+    requireSpecFromBody(body as string);
     return true;
   } catch {
     return false;
@@ -2875,8 +3028,8 @@ function passesRequireSpecFromBody(body) {
 // Null when there is no single source or it holds no spec, so the stopped-round retirement never fires on a guess.
 // The plan pins the digest of whichever source the conductor gave spec-context (issue body, or the PR body under pr_body), so the
 // retirement gets every digest the builder can compute: the loaded one (issue body first) and the other candidate.
-function loadedSpecDigests(options) {
-  const digestOf = (compute) => {
+function loadedSpecDigests(options: GateContextOptions) {
+  const digestOf = (compute: () => string | null) => {
     try {
       return compute();
     } catch {
@@ -2884,13 +3037,13 @@ function loadedSpecDigests(options) {
     }
   };
   if (options.issueSections) return { currentSpecDigest: null, otherSpecDigests: [] };
-  const issueDigest = typeof options.issueBody === "string" && options.issueBody !== ISSUE_BODY_ABSENT_SENTINEL ? digestOf(() => specDigestFromBody(options.issueBody)) : null;
-  const prDigest = typeof options.prBody === "string" ? digestOf(() => specDigestFromBody(options.prBody, { prDescription: true })) : null;
+  const issueDigest = typeof options.issueBody === "string" && options.issueBody !== ISSUE_BODY_ABSENT_SENTINEL ? digestOf(() => specDigestFromBody(options.issueBody!)) : null;
+  const prDigest = typeof options.prBody === "string" ? digestOf(() => specDigestFromBody(options.prBody!, { prDescription: true })) : null;
   const [currentSpecDigest = null, ...otherSpecDigests] = [issueDigest, prDigest].filter((d) => d !== null);
   return { currentSpecDigest, otherSpecDigests };
 }
 
-function detectRefinementHasAcChecklist(prBody) {
+function detectRefinementHasAcChecklist(prBody: string) {
   const artifact = detectIssueRefinementArtifact({ body: prBody });
   return artifact.acItems.length > 0;
 }
@@ -2898,7 +3051,7 @@ function detectRefinementHasAcChecklist(prBody) {
 // SECURITY_SENSITIVE_SEAM override scope: a draft round, or a pre_approval round
 // at a head where no draft_gate round ran threat-model (its gate-context
 // artifact is missing, unreadable, or does not list threat-model).
-export async function seamFirstRoundFor({ gate, repo, pr, headSha, tmpRoot }, repoRoot) {
+export async function seamFirstRoundFor({ gate, repo, pr, headSha, tmpRoot }: { gate: string; repo: string; pr: number | string; headSha: string; tmpRoot?: string }, repoRoot: string) {
   if (gate === "draft_gate") return true;
   if (gate !== "pre_approval_gate") return false;
   try {
@@ -2917,10 +3070,10 @@ const FULL_LABEL_READ_TIMEOUT_MS = 30_000;
  * `secondModelLabel` is present only on a PR that carries gate:adversarial; the dispatch resolver reads it.
  * Any failure of the bounded read (GitHub, login, timeout) fails closed to labelled (`error` carries the cause); only a programming error (TypeError, ReferenceError, RangeError) propagates.
  */
-export async function readFullLabel({ repo, pr }) {
+export async function readFullLabel({ repo, pr }: { repo: string; pr: number }): Promise<{ fullLabel: boolean; secondModelLabel?: boolean; error?: unknown }> {
   try {
     const { pr: view } = await viewPr({ repo, pr, fields: "labels" }, { signal: AbortSignal.timeout(FULL_LABEL_READ_TIMEOUT_MS) });
-    const has = (wanted) => Array.isArray(view?.labels) && view.labels.some((label) => (label?.name ?? label) === wanted);
+    const has = (wanted: string) => Array.isArray(view?.labels) && view.labels.some((label: { name?: string } | string) => ((label as { name?: string })?.name ?? label) === wanted);
     return { fullLabel: has(GATE_FULL_LABEL), ...(has(SECOND_MODEL_LABEL) ? { secondModelLabel: true } : {}) };
   } catch (error) {
     if (error instanceof TypeError || error instanceof ReferenceError || error instanceof RangeError) throw error;
@@ -2929,29 +3082,29 @@ export async function readFullLabel({ repo, pr }) {
 }
 
 /** The size-budget outcome of the base diff; it fails closed to null, which checkFloors treats as ambiguous. */
-export async function readSizeOutcome({ base, repoRoot, head = "HEAD" }, { evaluateSize = evaluatePrSizeBudget } = {}) {
+export async function readSizeOutcome({ base, repoRoot, head = "HEAD" }: { base: string; repoRoot: string; head?: string }, { evaluateSize = evaluatePrSizeBudget } = {}): Promise<SizeOutcome> {
   try {
-    return await evaluateSize({ base, head, repoRoot });
+    return await evaluateSize({ base, head, repoRoot } as Parameters<typeof evaluatePrSizeBudget>[0]);
   } catch {
     return null;
   }
 }
 
 /** The dynamic angle resolution of one head: the one call the context builder and the carry-forward resolver both make. */
-export async function resolveHeadAngles(config, gate, { diff, fullLabel, sizeOutcome, checkFloors, explicitAngles, seamInput }, repoRoot) {
+export async function resolveHeadAngles(config: Config, gate: string, { diff, fullLabel, sizeOutcome, checkFloors, explicitAngles, seamInput }: { diff?: Diff | null; fullLabel?: boolean; sizeOutcome?: SizeOutcome; checkFloors?: boolean; explicitAngles?: string[]; seamInput: { gate: string; repo: string; pr: number | string; headSha: string; tmpRoot?: string } }, repoRoot: string) {
   return resolveGateAnglesDynamic(config, mapGateToConfigKey(gate), {
     diff, hasFullLabel: fullLabel === true, checkFloors, sizeOutcome, explicitAngles, seamFirstRound: await seamFirstRoundFor(seamInput, repoRoot),
   });
 }
 
 /** The size-tier record the same-head context artifact recorded (`fanout.sizeTier`); undefined when no readable artifact records one. */
-async function recordedSizeTier(input, repoRoot) {
-  return (await readGateContext(input, { repoRoot }).catch(() => null))?.fanout?.sizeTier;
+async function recordedSizeTier(input: GateContextOptions, repoRoot: string) {
+  return ((await readGateContext(input, { repoRoot }).catch(() => null))?.fanout as FanoutDispatch | undefined)?.sizeTier;
 }
 
 /** The unit bound the same-head context artifact recorded (`fanout.unitBound`); undefined when no readable artifact records one. */
-async function recordedUnitBound(input, repoRoot) {
-  return (await readGateContext(input, { repoRoot }).catch(() => null))?.fanout?.unitBound;
+async function recordedUnitBound(input: GateContextOptions, repoRoot: string) {
+  return ((await readGateContext(input, { repoRoot }).catch(() => null))?.fanout as FanoutDispatch | undefined)?.unitBound;
 }
 
 /**
@@ -2992,7 +3145,7 @@ async function recordedUnitBound(input, repoRoot) {
  * @param {{ env?: object }} [deps]
  * @returns {Promise<object>} the same options object
  */
-export async function resolvePrSpecContext(options, { env = process.env } = {}) {
+export async function resolvePrSpecContext(options: GateContextOptions, { env = process.env }: { env?: Env } = {}) {
   // `== null` on purpose: an omitted field (undefined) means the caller
   // supplied nothing just as much as an explicit null does. Treating undefined
   // as "provided" would skip resolution and stamp the artifact `provided`
@@ -3022,7 +3175,7 @@ export async function resolvePrSpecContext(options, { env = process.env } = {}) 
         ? "the PR has no description"
         : "the PR has no acceptance criteria";
     throw new Error(
-      `gate-context spec resolution failed: could not read PR #${options.pr} in ${options.repo} (${error?.message ?? error}). Refusing to write a bundle whose briefing prefix would state ${missing}. Pass --pr-body (and --issue-body/--acceptance-criteria) explicitly to build without GitHub access.`,
+      `gate-context spec resolution failed: could not read PR #${options.pr} in ${options.repo} (${(error as ErrorLike)?.message ?? error}). Refusing to write a bundle whose briefing prefix would state ${missing}. Pass --pr-body (and --issue-body/--acceptance-criteria) explicitly to build without GitHub access.`,
     );
   }
   // An empty string here is a RESOLVED fact (the PR genuinely has no
@@ -3060,9 +3213,9 @@ export async function resolvePrSpecContext(options, { env = process.env } = {}) 
   // truth whenever present; the bare numbers from resolveLinkedIssuesFromPr are
   // the body-keyword fallback and can only mean this PR's own repo.
   const graphqlRefs = (Array.isArray(pr.closingIssuesReferences) ? pr.closingIssuesReferences : [])
-    .filter((entry) => Number.isInteger(entry?.number));
-  const seen = new Set();
-  const targets = [];
+    .filter((entry: { number?: number; repository?: { name?: string; owner?: { login?: string } } }) => Number.isInteger(entry?.number));
+  const seen = new Set<string>();
+  const targets: { repo: string; number: number; label: string }[] = [];
   for (const entry of graphqlRefs.length > 0 ? graphqlRefs : closingNumbers.map((number) => ({ number }))) {
     const repo = entry.repository?.owner?.login && entry.repository?.name
       ? `${entry.repository.owner.login}/${entry.repository.name}`
@@ -3080,7 +3233,7 @@ export async function resolvePrSpecContext(options, { env = process.env } = {}) 
   if (isReview && targets.length !== 1) options.hasFormalIssueSpec = false;
 
   if (options.issueBody == null) {
-    const bodies = [];
+    const bodies: IssueSection[] = [];
     // "unrefined" means the pointer leads nowhere: EVERY linked issue is
     // prose-only. One refined issue among several still gives a reviewer real
     // criteria to read, so a mixed set is "linked-issue".
@@ -3091,7 +3244,7 @@ export async function resolvePrSpecContext(options, { env = process.env } = {}) 
         ({ issue } = await viewIssue({ repo, issue: number, fields: "body" }, { env }));
       } catch (error) {
         throw new Error(
-          `gate-context spec resolution failed: PR #${options.pr} closes issue ${label} but its body could not be read (${error?.message ?? error}). Refusing to write a bundle whose briefing prefix would omit the acceptance criteria it claims to carry. Pass --issue-body/--acceptance-criteria explicitly to build without GitHub access.`,
+          `gate-context spec resolution failed: PR #${options.pr} closes issue ${label} but its body could not be read (${(error as ErrorLike)?.message ?? error}). Refusing to write a bundle whose briefing prefix would omit the acceptance criteria it claims to carry. Pass --issue-body/--acceptance-criteria explicitly to build without GitHub access.`,
         );
       }
       const body = typeof issue.body === "string" ? issue.body : "";
@@ -3166,12 +3319,19 @@ export async function main(
     // post. Consuming only the raw ordering facts is what keeps this check
     // impossible-to-false-block.
     // The default reuses the gate-coordination pre-flight snapshot when it matches the `--head-sha` head.
-    loadCoordination = async (opts, reuse) => (await loadPrGateCoordinationContextReusingSnapshot(opts, { runChild: run, repoRoot, cwd: repoRoot, coordinationSnapshotRoot }, reuse)).context,
-    coordinationSnapshotRoot,
+    loadCoordination = async (opts: { repo: string; pr: number }, reuse: { expectedHeadSha: string; matchLightweight: boolean }): Promise<Coordination> => (await loadPrGateCoordinationContextReusingSnapshot(opts, { runChild: run, repoRoot, cwd: repoRoot, coordinationSnapshotRoot: snapshotRoot } as Parameters<typeof loadPrGateCoordinationContextReusingSnapshot>[1], reuse)).context,
+    coordinationSnapshotRoot: snapshotRoot,
     checkBaseFreshness = checkBaseFreshnessDefault,
+  }: {
+    repoRoot?: string;
+    env?: Env;
+    run?: typeof runChild;
+    loadCoordination?: (opts: { repo: string; pr: number }, reuse: { expectedHeadSha: string; matchLightweight: boolean }) => Promise<Coordination>;
+    coordinationSnapshotRoot?: string;
+    checkBaseFreshness?: typeof checkBaseFreshnessDefault;
   } = {},
 ) {
-  let options;
+  let options: GateContextOptions;
   try {
     options = parseWriteGateContextCliArgs(argv);
     options.harness ??= resolveRuntimeHarness(env);
@@ -3216,7 +3376,7 @@ export async function main(
     // after at resolvePrSpecContext (fail-closed for every non-prefix-file mode),
     // and the verdict post is the authoritative backstop.
     // Also read by the closure round's clean-round test; null leaves the ledger as the only source.
-    let coordination = null;
+    let coordination = null as Coordination;
     if ((options.gate === "pre_approval_gate" || options.gate === "draft_gate") && !options.prefixFile) {
       try {
         coordination = await loadCoordination({ repo: options.repo, pr: options.pr }, { expectedHeadSha: options.headSha, matchLightweight: false });
@@ -3272,14 +3432,14 @@ export async function main(
     options.config = config;
     // AC6 (issue 2885): every dispatch runs the freshness check against the PR's own base branch (baseRefName),
     // whatever --base is (absent, SHA, revision, remote ref). pre_approval_gate refuses (no artifact) on anything but base_current; draft_gate records base_stale_integrate_first and continues; the review gate records any status and continues; base_unresolved refuses on every gate.
-    let prBase;
+    let prBase: string;
     try {
       ({ pr: { baseRefName: prBase } } = await viewPr({ repo: options.repo, pr: options.pr, fields: "baseRefName" }, { env }));
     } catch (error) {
-      throw new Error(`base_unresolved: could not read the base branch of PR #${options.pr} in ${options.repo} (${error?.message ?? error}); refusing to dispatch without a base freshness check.`);
+      throw new Error(`base_unresolved: could not read the base branch of PR #${options.pr} in ${options.repo} (${(error as ErrorLike)?.message ?? error}); refusing to dispatch without a base freshness check.`);
     }
     if (typeof prBase !== "string" || !prBase) throw new Error(`base_unresolved: PR #${options.pr} in ${options.repo} reports no baseRefName; refusing to dispatch without a base freshness check.`);
-    const freshness = await checkBaseFreshness({ base: prBase, head: options.headSha, cwd: repoRoot, env, trusted: true });
+    const freshness: Freshness = await checkBaseFreshness({ base: prBase, head: options.headSha, cwd: repoRoot, env, trusted: true });
     // GATE-EXEC-BASE-REFRESH scopes the stale-head refusal to pre_approval_gate (ADR 0326). A draft_gate run continues on base_stale_integrate_first only: after base_fetch_failed or base_head_unresolved the base diff would use a stale local origin/<base>. A review run records any non-current result and continues.
     const refuses = options.gate === "pre_approval_gate" || (options.gate === "draft_gate" && freshness.error !== "base_stale_integrate_first");
     if (refuses && !freshness.ok) {
@@ -3294,20 +3454,21 @@ export async function main(
     } else if (freshness.error !== "base_stale_integrate_first") {
       throw Object.assign(new Error(`${freshness.error}: ${freshness.message}`), { recovery: freshness.recovery });
     } else {
-      const shown = freshness.newerCommits.slice(0, 5).join("; ");
-      const more = freshness.newerCommits.length > 5 ? ` (+${freshness.newerCommits.length - 5} more)` : "";
-      throw Object.assign(new Error(`${freshness.error}: origin/${freshness.base} has ${freshness.newerCommits.length} commit(s) the PR head lacks (${shown}${more}); files differing only because of the stale base: ${freshness.foreignFiles.join(", ") || "none"}. ${freshness.remedy}`), { recovery: freshness.recovery });
+      const newer = freshness.newerCommits!;
+      const shown = newer.slice(0, 5).join("; ");
+      const more = newer.length > 5 ? ` (+${newer.length - 5} more)` : "";
+      throw Object.assign(new Error(`${freshness.error}: origin/${freshness.base} has ${newer.length} commit(s) the PR head lacks (${shown}${more}); files differing only because of the stale base: ${freshness.foreignFiles!.join(", ") || "none"}. ${freshness.remedy}`), { recovery: freshness.recovery });
     }
     // GATE-EXEC-CAP-BRAKES: a draft_gate or pre_approval_gate round past the cap is the scoped final round, or refuses with the policy reason. The findings ledger is main-anchored.
     if (options.gate === "draft_gate" || options.gate === "pre_approval_gate") {
       options.closureRound = await resolveScopedFinalRound({ ...options, tmpRoot: undefined }, { repoRoot, prBase, config }) ?? undefined;
     }
     // ADR 2149: a `review` round follows the latest closed `review` ledger of another head as a follow-up round, or runs in full with a recorded reason.
-    let followUp = null;
-    let reviewAngles = [];
-    let reviewLatest = null;
-    let reviewResolverResult = null;
-    let carryPlan = null;
+    let followUp = null as { reason?: string; fromHead?: string; paths?: string[] } | null;
+    let reviewAngles: string[] = [];
+    let reviewLatest = null as RoundLog | null;
+    let reviewResolverResult = null as ReturnType<typeof resolveReviewGateAngles> | null;
+    let carryPlan = null as { path: string; body: unknown } | null;
     if (options.gate === "review") {
       // ADR 4162: only a round that was posted counts as the previous round; the earlier items and the follow-up decision both read this one result.
       const closedLogs = await readClosedPriorRoundLogs({ ...options, tmpRoot: undefined }, { repoRoot });
@@ -3337,7 +3498,7 @@ export async function main(
         followUp = await resolveReviewFollowUp({ repoRoot, prBase, latest: reviewLatest, reviewAngles });
       }
     }
-    let diff = null;
+    let diff = null as Diff | null;
     if (options.base) {
       // Fail-closed precondition: the diff is resolved FROM the CWD worktree, so
       // enforce that CWD is this PR's worktree at --head-sha before diffing.
@@ -3345,22 +3506,22 @@ export async function main(
       // fan-out today). Throws → caught below → exit 1, no artifact written.
       assertWorktreeAtHead(options.headSha, { repoRoot });
       // A fetched origin/<prBase> (base_current or stale) makes a --base naming that branch diff against that ref, never a possibly stale local one.
-      const baseFetched = ["base_current", "base_stale_integrate_first"].includes(options.baseFreshness.status);
-      options.base = baseFetched && normalizeBaseBranch(options.base) === options.baseFreshness.base ? `origin/${options.baseFreshness.base}` : anchorBaseRef(options.base, { repoRoot });
+      const baseFetched = ["base_current", "base_stale_integrate_first"].includes(options.baseFreshness!.status!);
+      options.base = baseFetched && normalizeBaseBranch(options.base) === options.baseFreshness!.base ? `origin/${options.baseFreshness!.base}` : anchorBaseRef(options.base, { repoRoot });
       // ADR 0197: the closure bundle holds the PR-own changes since fromHead; the content of a merged-in base is excluded. No PR-own change refuses (never clean).
-      let closurePaths, closureTwoDot = false, diffFrom = options.closureRound?.fromHead ?? options.base;
+      let closurePaths: string[] | undefined, closureTwoDot = false, diffFrom: string = options.closureRound?.fromHead ?? options.base!;
       if (options.closureRound) {
         const own = await captureMainRelativeChangedFilesSince({ base: options.closureRound.fromHead, mainRef: `origin/${prBase}`, repoRoot });
         // A clean closed round followed only by a base merge has no PR-own delta to review: review the whole PR-own diff against the base at the merged head (AC6, AC12).
         const cleanEmpty = own.reduced && own.changedFiles.length === 0 && await isCleanRoundBefore({ ...options, tmpRoot: undefined }, { repoRoot, fromHead: options.closureRound.fromHead, coordination });
         if (cleanEmpty && await isBaseOnlyMergeSince({ fromHead: options.closureRound.fromHead, head: options.headSha, mainRef: `origin/${prBase}`, repoRoot })) {
-          diffFrom = options.base;
+          diffFrom = options.base!;
           options.closureRound = { ...options.closureRound, baseMerge: true };
         } else if (!own.reduced || own.changedFiles.length === 0) {
-          throw Object.assign(new Error(`closure_delta_no_pr_own_change: the closure round's PR-own delta since ${options.closureRound.fromHead} is ${own.reduced ? "empty" : `unproven (origin/${prBase} does not resolve)`}; refusing a bundle without the PR's own changes (GATE-EXEC-ROUND-CAP).`), { recovery: !own.reduced ? `fetch origin ${prBase} and rerun this write-gate-context command` : cleanEmpty ? CAP_STOP_RECOVERY : emptyClosureDeltaRecovery(options) });
+          throw Object.assign(new Error(`closure_delta_no_pr_own_change: the closure round's PR-own delta since ${options.closureRound.fromHead} is ${own.reduced ? "empty" : `unproven (origin/${prBase} does not resolve)`}; refusing a bundle without the PR's own changes (GATE-EXEC-ROUND-CAP).`), { recovery: !own.reduced ? `fetch origin ${prBase} and rerun this write-gate-context command` : cleanEmpty ? CAP_STOP_RECOVERY : emptyClosureDeltaRecovery(options as CapStopOptions) });
         } else {
           // A name with U+FFFD may not be valid UTF-8 and then matches no file as a pathspec, so such a round has no path filter.
-          if (!own.changedFiles.some((name) => name.includes("\uFFFD"))) closurePaths = own.changedFiles;
+          if (!own.changedFiles.some((name: string) => name.includes("\uFFFD"))) closurePaths = own.changedFiles;
           // A base merge since fromHead is no PR-own change: diff from fromHead merged with the base (a conflicted merge keeps fromHead).
           const virtualFrom = await closureDeltaFrom({ fromHead: diffFrom, headSha: options.headSha, prBase, repoRoot });
           if (virtualFrom.merged) { diffFrom = virtualFrom.from; closureTwoDot = true; }
@@ -3384,10 +3545,10 @@ export async function main(
       } else if (closureTwoDot && !diff.nameStatusOutput.trim()) {
         // The merged-tree diff is empty when the base merge only touched other hunks of the PR-own files: the same outcome as an empty PR-own delta.
         // An empty merged-tree diff on the PR-own paths already proves the commits since a clean fromHead round added no PR-own change.
-        if (!(await isCleanRoundBefore({ ...options, tmpRoot: undefined }, { repoRoot, fromHead: options.closureRound.fromHead, coordination }))) {
-          throw Object.assign(new Error(`closure_delta_no_pr_own_change: the closure round's PR-own delta since ${options.closureRound.fromHead} is empty (the commits since then only merged the base); refusing a bundle without the PR's own changes (GATE-EXEC-ROUND-CAP).`), { recovery: emptyClosureDeltaRecovery(options) });
+        if (!(await isCleanRoundBefore({ ...options, tmpRoot: undefined }, { repoRoot, fromHead: options.closureRound!.fromHead, coordination }))) {
+          throw Object.assign(new Error(`closure_delta_no_pr_own_change: the closure round's PR-own delta since ${options.closureRound!.fromHead} is empty (the commits since then only merged the base); refusing a bundle without the PR's own changes (GATE-EXEC-ROUND-CAP).`), { recovery: emptyClosureDeltaRecovery(options as CapStopOptions) });
         }
-        options.closureRound = { ...options.closureRound, baseMerge: true };
+        options.closureRound = { ...options.closureRound!, baseMerge: true };
         diff = captureDiffFromBase(options.base, { repoRoot });
       }
       const scope = await resolveDiffScope(
@@ -3452,7 +3613,7 @@ export async function main(
           options.fullLabel = fullLabel;
           if (error) {
             process.stderr.write(
-              `[write-gate-context] warning: could not read PR labels to check for ${GATE_FULL_LABEL} (${error?.message ?? error}); failing closed to the untriered angle set.\n`,
+              `[write-gate-context] warning: could not read PR labels to check for ${GATE_FULL_LABEL} (${(error as ErrorLike)?.message ?? error}); failing closed to the untriered angle set.\n`,
             );
           }
         } else if (options.fullLabel !== true && options.prefixFile) {
@@ -3486,14 +3647,14 @@ export async function main(
           const labelRead = await readFullLabel({ repo: options.repo, pr: options.pr });
           fullLabel = labelRead.fullLabel;
           if (labelRead.error) {
-            process.stderr.write(`[write-gate-context] warning: could not read PR labels to check for ${GATE_FULL_LABEL} (${labelRead.error?.message ?? labelRead.error}); failing closed to the untriered follow-up angle set.\n`);
+            process.stderr.write(`[write-gate-context] warning: could not read PR labels to check for ${GATE_FULL_LABEL} (${(labelRead.error as ErrorLike)?.message ?? labelRead.error}); failing closed to the untriered follow-up angle set.\n`);
           }
         }
         // A body edit at the same commit (the head's sticky baseline differs) reruns the body-reading angles; a new commit alone does not (no baseline reads as unchanged).
         const bodyBaseline = await readPrBodyBaselineSha256({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot || "tmp" }, { repoRoot });
         const { carried } = await selectFollowUpAngles(config, {
           reviewAngles: options.angles, latest: reviewLatest, diff,
-          hasEarlierItems: options.earlierItems.length > 0,
+          hasEarlierItems: options.earlierItems!.length > 0,
           bodyChanged: bodyBaseline !== null && bodyBaseline !== prBodySha256(options.prBody),
           fullLabel,
           seamInput: options,
@@ -3506,7 +3667,7 @@ export async function main(
           carryPlan = {
             path: path.resolve(repoRoot, buildCarryForwardPlanPath({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot || "tmp" })),
             body: { ok: true, repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, prevHead: followUp.fromHead,
-              carried: carried.map((angle) => ({ angle, carriedFromHead: followUp.fromHead, prevVerdict: "clean", reason: "review follow-up round: not selected for the delta" })),
+              carried: carried.map((angle: string) => ({ angle, carriedFromHead: followUp.fromHead, prevVerdict: "clean", reason: "review follow-up round: not selected for the delta" })),
               mustRerun: [] },
           };
         }
@@ -3520,13 +3681,13 @@ export async function main(
     // loaded unconditionally above (also feeds the dispatch-plan artifact's
     // per-angle model resolution regardless of --angles), so reuse it here
     // rather than loading it a second time.
-    if (options.angles.length > 0) {
+    if (options.angles!.length > 0) {
       const scopeConfig = config;
       // review has no config key of its own; scope/fanout lookups fall back
       // to draft's config shape; resolveGateAngleCatalogKey owns that review -> draft fallback.
       const scopeConfigKey = resolveGateAngleCatalogKey(options.gate);
       options.angleScopes = Object.fromEntries(
-        options.angles.map((name) => [name, resolveGateAngleScope(scopeConfig, scopeConfigKey, name)]),
+        options.angles!.map((name: string) => [name, resolveGateAngleScope(scopeConfig, scopeConfigKey, name)]),
       );
       // Resolve the fan-out dispatch plan (groups + wave plan +
       // knobs) from the same loaded config + resolved angles + gate:full label,
@@ -3539,7 +3700,7 @@ export async function main(
         const angleState = await readBodyAwareAngleState({ ...options, tmpRoot: options.tmpRoot || "tmp" }, { repoRoot });
         // A follow-up round's carried set is already body-aware (selectFollowUpAngles dispatches a body-reading angle when the body changed).
         if (!options.followUpRound) options.carriedAngles = angleState.carriedAngles;
-        return resolveFanoutDispatch(scopeConfig, scopeConfigKey, options.angles, { fullLabel: options.fullLabel === true, availableReviewers: options.availableReviewers, completedAngles: angleState.completedAngles, carriedAngles: options.carriedAngles, singleWave: options.gate !== "review", unitBound: await recordedUnitBound(options, repoRoot), sizeOutcome, changedFiles: options.changedFiles, harness: options.harness, recordedSizeTier: await recordedSizeTier(options, repoRoot) });
+        return resolveFanoutDispatch(scopeConfig, scopeConfigKey, options.angles!, { fullLabel: options.fullLabel === true, availableReviewers: options.availableReviewers, completedAngles: angleState.completedAngles, carriedAngles: options.carriedAngles, singleWave: options.gate !== "review", unitBound: await recordedUnitBound(options, repoRoot), sizeOutcome, changedFiles: options.changedFiles, harness: options.harness, recordedSizeTier: await recordedSizeTier(options, repoRoot) });
       };
       options.fanoutDispatch = await planFanout();
       options.replanFanout = planFanout;
@@ -3553,15 +3714,16 @@ export async function main(
     process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
   } catch (error) {
     // A refusal that carries a recovery keeps it in the CLI JSON (RECOVERY-COMMAND-REQUIRED).
-    const recovery = typeof error?.recovery === "string" && error.recovery.length > 0 ? { recovery: error.recovery } : {};
-    const retired = error?.retiredRound ? { retiredRound: error.retiredRound } : {};
+    const thrown = error as ErrorLike | undefined;
+    const recovery = typeof thrown?.recovery === "string" && thrown.recovery.length > 0 ? { recovery: thrown.recovery } : {};
+    const retired = thrown?.retiredRound ? { retiredRound: thrown.retiredRound } : {};
     process.stderr.write(`${JSON.stringify({ ...JSON.parse(formatCliError(error)), ...recovery, ...retired })}\n`);
     process.exitCode = 1;
   }
 }
 
 if (isDirectCliRun(import.meta.url)) {
-  loadCommentTrustConfigOrExit(undefined, () => parseWriteGateContextCliArgs(process.argv.slice(2)).help);
+  loadCommentTrustConfigOrExit(undefined, () => parseWriteGateContextCliArgs(process.argv.slice(2)).help === true);
   await main();
 }
 
