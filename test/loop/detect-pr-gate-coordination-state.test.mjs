@@ -5462,6 +5462,11 @@ describe("GATE-EXEC-BASE-REFRESH coordination", () => {
     const result = await runBaseFreshnessFixture({ ...fixture, readOnly: true });
     assert.deepEqual(result.conflictFiles, []);
     assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL, result.reason);
+    // A failed git status is not a read without conflicts.
+    for (const failedStatus of [async () => ({ code: 1, stdout: "", stderr: "" }), async () => { throw new Error("spawn failed"); }]) {
+      const context = await runBaseFreshnessFixture({ ...fixture, invoke: (runtime) => loadPrGateCoordinationContext({ repo: "owner/repo", pr: 10 }, { ...runtime, runChild: (cmd, args, ...rest) => cmd === "git" && args.includes("status") ? failedStatus() : runtime.runChild(cmd, args, ...rest) }) });
+      assert.equal(context.conflictFiles, "not read");
+    }
   });
 
   it("base_current leaves the action unchanged", async () => {
@@ -5949,6 +5954,12 @@ test("resolveBodyOnlyRetire reads the gate of the PR state, the live and the ret
     assert.equal(await resolveBodyOnlyRetire(ctx(head, true, undefined), { repoRoot: tempDir }), false);
     assert.equal(await resolveBodyOnlyRetire(ctx("not-a-sha", true, "Edited body"), { repoRoot: tempDir }), false);
     assert.equal(await resolveBodyOnlyRetire(ctx("2".repeat(40), true, "Edited body"), { repoRoot: tempDir }), false);
+    // A probe that throws is not read.
+    const sealed = path.join(tempDir, "tmp", "gate-findings", "owner-repo", "pr-10", `draft_gate-${"7".repeat(40)}.json`);
+    await writeSealed(sealed, "{}");
+    await writeFile(sealed, "tampered", "utf8");
+    assert.equal(await resolveBodyOnlyRetire(ctx("7".repeat(40), true, "Edited body"), { repoRoot: tempDir }), "not read");
+    await rm(sealed);
     // A code act item keeps the fixer route.
     await write("draft_gate", "3".repeat(40), [bodyItem, codeItem]);
     assert.equal(await resolveBodyOnlyRetire(ctx("3".repeat(40), true, "Edited body"), { repoRoot: tempDir }), false);

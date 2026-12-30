@@ -262,11 +262,11 @@ interface EvaluatorArgs {
   conflictFiles?: string[] | typeof NOT_READ;
   draftRoundRefused?: boolean | typeof NOT_READ | null;
   preApprovalRefusal?: Json;
-  draftFocusSpent?: boolean;
+  draftFocusSpent?: boolean | typeof NOT_READ;
   draftRefusedItems?: string[] | typeof NOT_READ;
   roundGrant?: Json;
   draftOpenActList?: Json;
-  bodyOnlyRetire?: boolean;
+  bodyOnlyRetire?: boolean | typeof NOT_READ;
   lowOnlyExit?: { headSha: string; fixedHeadSha: string; operatorFocus?: boolean } | typeof NOT_READ | null;
   operatorFocus?: boolean;
   capBrakes?: CapBrakeFacts | typeof NOT_READ | null;
@@ -933,7 +933,7 @@ export async function loadRefinementArtifact({ repo, prData, prDraft, prClosed, 
     _onlyEnforcedWhenDraft: prDraft === true,
   };
 }
-async function fetchLocalConflictFiles({ env = process.env, gitCommand = "git", runChild = defaultRunChild } = {}) {
+async function fetchLocalConflictFiles({ env = process.env, gitCommand = "git", runChild = defaultRunChild } = {}): Promise<string[] | typeof NOT_READ> {
   let result;
   try {
     result = await runChild(
@@ -942,10 +942,10 @@ async function fetchLocalConflictFiles({ env = process.env, gitCommand = "git", 
       gitEnvNoDirOverrides(env),
     );
   } catch {
-    return [];
+    return NOT_READ;
   }
   if (result.code !== 0) {
-    return [];
+    return NOT_READ;
   }
   return parseGitStatusConflictFiles(result.stdout);
 }
@@ -1735,14 +1735,14 @@ export async function resolveLowOnlyDraftExit(context: Json, { repoRoot, deferre
 /**
  * Issue 3604: whether the gate whose round is posted at the current head (draft_gate while the PR is draft, else pre_approval_gate) holds a round of only PR-body act items
  * that read an older PR body than the live one. That round retires automatically and the body-only rerun follows, so the gate round is the next action
- * (GATE-EXEC-ROUND-RETIREMENT, GATE-EXEC-BODY-ONLY-RERUN). Any read failure is false: the earlier routing stays.
+ * (GATE-EXEC-ROUND-RETIREMENT, GATE-EXEC-BODY-ONLY-RERUN). A probe that throws is NOT_READ: the earlier routing stays.
  */
-export async function resolveBodyOnlyRetire(context: Json, { repoRoot, config = null }: { repoRoot: string; config?: Json }) {
+export async function resolveBodyOnlyRetire(context: Json, { repoRoot, config = null }: { repoRoot: string; config?: Json }): Promise<boolean | typeof NOT_READ> {
   const head = String(context.currentHeadSha ?? "").trim().toLowerCase();
   if (!/^[0-9a-f]{40,64}$/.test(head) || typeof context.prData?.body !== "string") return false;
   const gate = context.prData.isDraft === true ? "draft_gate" : "pre_approval_gate";
   // The one probe the context writer uses: the latest round at the head, live or retained (the crash-resume state, AC5).
-  return isBodyOnlyRerun({ repo: context.repo, pr: context.pr, gate, headSha: head }, { repoRoot, bodySha256: prBodySha256(context.prData.body), config }).catch(() => false);
+  return isBodyOnlyRerun({ repo: context.repo, pr: context.pr, gate, headSha: head }, { repoRoot, bodySha256: prBodySha256(context.prData.body), config }).catch((): typeof NOT_READ => NOT_READ);
 }
 
 /**
@@ -2044,10 +2044,10 @@ export async function detectPrGateCoordinationState(options: DetectTarget, baseR
     // A readOnly run skipped the local conflict read; undefined keeps the context value.
     conflictFiles: runtime.readOnly ? NOT_READ : undefined,
     draftRoundRefused: roundUnread ? NOT_READ : isDraft && refused,
-    draftFocusSpent: spent,
-    draftRefusedItems: items ?? NOT_READ,
-    roundGrant,
-    preApprovalRefusal: !isDraft && refused ? { spent, items: items ?? [] } : null,
+    draftFocusSpent: roundUnread ? NOT_READ : spent,
+    draftRefusedItems: roundUnread ? NOT_READ : items ?? NOT_READ,
+    roundGrant: roundUnread ? NOT_READ : roundGrant,
+    preApprovalRefusal: roundUnread ? NOT_READ : !isDraft && refused ? { spent, items: items ?? [] } : null,
     draftOpenActList,
     bodyOnlyRetire,
     lowOnlyExit,
@@ -2111,6 +2111,7 @@ export async function detectPrGateCoordinationState(options: DetectTarget, baseR
   }
   // GATE-EXEC-BASE-REFRESH: a stale head must integrate the base before run_pre_approval_gate or await_final_human_approval only (ADR 0326). A fetch failure or unresolved head keeps the action (write-gate-context still refuses a pre_approval_gate dispatch, and a draft_gate dispatch on those two errors).
   // ADR 0299: the same check guards the routes a clean verdict posted with the stale-base line would otherwise reach.
+  // `as string[]` widens the element type, so `includes` accepts any action string.
   if (([PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL] as string[]).includes(result.nextAction)) {
     if (prBaseRefName.length > 0 && typeof context.currentHeadSha === "string" && context.currentHeadSha.length > 0) {
       const freshness = await checkFreshness({ base: prBaseRefName, head: context.currentHeadSha, cwd: repoRoot, env: runtime.env ?? process.env, trusted: true })
@@ -2146,6 +2147,7 @@ export async function detectPrGateCoordinationState(options: DetectTarget, baseR
   result.toolchain = { root: toolchain!.root, headSha: toolchain!.headSha, selfHosting: toolchain!.selfHosting };
   // The evaluator names CLI calls in the package-root form; render them for the active harness.
   const renderEnv = runtime.env ?? process.env;
+  // The cast lets the loop read the fields by name; `agentRemedy` can be absent.
   for (const holder of [result, result.agentRemedy] as (Record<string, any> | undefined)[]) {
     if (!holder) continue;
     for (const key of ["command", "summary", "recovery", "reason"]) {
@@ -2171,6 +2173,7 @@ export async function main(argv = process.argv.slice(2), { stdout = process.stdo
     const result = await detectPrGateCoordinationState(options, runtime);
     // Auto-release the runner claim at gate-coordination terminal stop boundaries — see
     // TERMINAL_RUNNER_RELEASE_ACTIONS. Only the command releases; a direct call keeps the claim.
+    // `as Set<string>` widens the element type, so `has` accepts any action string.
     if (!(options.readOnly || runtime.readOnly) && (TERMINAL_RUNNER_RELEASE_ACTIONS as Set<string>).has(result.nextAction)) {
       const releaseImpl = runtime.releaseAsyncRunnerOwnershipImpl ?? releaseAsyncRunnerOwnership;
       try {
