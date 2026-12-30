@@ -42,6 +42,8 @@ const missing = (flag) => `Missing value for ${flag}\n<help>\n`;
 const argumentError = (error) => `${JSON.stringify({ ok: false, error, hint: "run with --help for usage" })}\n`;
 const focusMissing = (flag) => `${JSON.stringify({ ok: false, error: `Missing value for ${flag}`, recovery: "run with --help for the usage" })}\n`;
 
+const USAGE_HINT = "run with --help for usage";
+const hinted = (error) => `${JSON.stringify({ ok: false, error, hint: USAGE_HINT })}\n`;
 const refreshRefusal = (error) => `${JSON.stringify({ ok: false, error, recovery: "fix the arguments and run the script again" })}\n`;
 
 // The listed differences of the recorded stderr, next to the `Unknown flag` text: the shared parser and the one
@@ -103,6 +105,33 @@ const DIFFERENCES = {
   "scripts/release/verify-release-approval.mjs --no-such-option": unknown("--no-such-option", HELP, { usage: "<help>" }),
   "scripts/release/verify-release-approval.mjs --silent=false": unknown("--silent=false", HELP, { usage: "<help>" }),
   "scripts/release/verify-release-approval.mjs --fields": unknown("--fields", HELP, { usage: "<help>" }),
+  "scripts/loop/gh-calls.mjs --no-such-option": unknown("--no-such-option", HELP, { hint: USAGE_HINT }),
+  "scripts/loop/gh-calls.mjs --log": hinted("Missing value for --log"),
+  "scripts/loop/gh-calls.mjs --jq": hinted("Missing value for --jq"),
+  "scripts/loop/gh-calls.mjs --fields": hinted("Missing value for --fields"),
+  // The two CI classifiers ignored a wrong option or a filter without its value; they now refuse it.
+  "scripts/loop/inspect-run-viewer-ci-changes.mjs --no-such-option": unknown("--no-such-option", HELP, { hint: USAGE_HINT }),
+  "scripts/loop/inspect-run-viewer-ci-changes.mjs --jq": hinted("Missing value for --jq"),
+  "scripts/loop/inspect-run-viewer-ci-changes.mjs --fields": hinted("Missing value for --fields"),
+  "scripts/loop/rendered-artifact-ci-changes.mjs --no-such-option": unknown("--no-such-option", HELP, { hint: USAGE_HINT }),
+  "scripts/loop/rendered-artifact-ci-changes.mjs --jq": hinted("Missing value for --jq"),
+  "scripts/loop/rendered-artifact-ci-changes.mjs --fields": hinted("Missing value for --fields"),
+  "scripts/loop/pi-intercom-listener.mjs --no-such-option": { stdout: unknown("--no-such-option") },
+  // The record ignored the inline value; the command now refuses it.
+  ...Object.fromEntries(["assert", "claim", "handoff", "release", "status", "takeover"].map((sub) =>
+    [`scripts/loop/pr-runner-coordination.mjs ${sub} --require-existing=false`, unknown("--require-existing=false", HELP, { hint: USAGE_HINT })])),
+  ...Object.fromEntries(["verdict", "disposition", "rationale-file", "base", "body-file", "issue", "jq", "fields"].map((name) =>
+    [`scripts/loop/record-pre-pr-review.mjs --${name}`, `${JSON.stringify({ ok: false, error: `Missing value for --${name}` })}\n`])),
+  ...Object.fromEntries(["--no-such-option", "--merge-authorized=false", "--parallel=false"].map((arg) => [`scripts/loop/run-queue.mjs ${arg}`, unknown(arg)])),
+  ...Object.fromEntries(["repo", "max-parallel", "redispatch-max-retries"].map((name) =>
+    [`scripts/loop/run-queue.mjs --${name}`, `${JSON.stringify({ ok: false, error: `Missing value for --${name}` })}\n`])),
+  // The help text changed on the base after the record: the PR files are read without the gh program.
+  "scripts/loop/run-post-merge-actions.mjs --help": {
+    stdout: JSON.parse(text).commands["scripts/loop/run-post-merge-actions.mjs"]["--help"].stdout.replace(
+      "`gh pr diff --name-only`. Absent scoping bypasses\n                     onlyIfChanged actions (they run unscoped) with a warning.\n",
+      "the file list of the PR. Absent scoping bypasses\n                     onlyIfChanged actions (they run unscoped) with a warning.\n                     The repository is GH_REPO, else the origin remote. In a\n                     fork checkout, set GH_REPO to the base repository.\n",
+    ),
+  },
 };
 
 // The exit codes that differ from the record: the validators ignored a wrong option and now refuse it.
