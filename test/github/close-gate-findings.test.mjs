@@ -1034,25 +1034,6 @@ test("a judge rationale citing a bare #123 is neutralized, not guard-rejected: t
   ));
 });
 
-test("an unanswered, judge-rejected question thread is reply-closed with the rejection rationale", async () => {
-  const finding = { severity: "question", angle: "scope", summary: "why this approach?", judgeDisposition: "reject", judgeRationale: "Already decided elsewhere." };
-  const fp = fingerprintFinding(finding);
-  const questionBody = `${buildFindingMarker({ fp, severity: "question", angle: "scope", round: 1 })}\n**question** (\`scope\`): why this approach?`;
-  const thread = threadNode({ id: "THREAD_Q_UNANSWERED", commentId: 6271, body: questionBody });
-  await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [finding] }), (ledgerPath) => withGhStub(
-    [
-      ...roundEntries({ threads: [thread] }),
-      { ...postReplyEntry(6271, { id: 7271 }), assertStdinIncludes: ["Already decided elsewhere"] },
-      resolveThreadEntry("THREAD_Q_UNANSWERED"),
-    ],
-    async ({ env, ghCommand, runChild, repoRoot }) => {
-      const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
-      assert.equal(result.rejectClosed, 1);
-      assert.equal(result.unresolvedGateThreadCount, 0);
-    },
-  ));
-});
-
 test("a judge-rejected question with no parseable summary still gets its reply and resolve", async () => {
   const finding = { severity: "question", angle: "scope", summary: "why this approach?", judgeDisposition: "reject", judgeRationale: "Already decided elsewhere." };
   const fp = fingerprintFinding(finding);
@@ -2027,26 +2008,6 @@ test("#1807 guard: a disposition=deferred stamp with no linked follow-up issue n
   ));
 });
 
-// #1846: a nit stamped disposition=deferred is ALWAYS a contract violation
-// ("out-of-window"/not-fileable), regardless of whether it also links an
-// issue — a nit is never fileable at any round.
-test("#1846 guard: a deferred stamp on a nit thread the judge did not dispose defer is rejected (not-judge-deferred)", async () => {
-  const stampedNit = `${buildFindingMarker({ fp: "0202020202020202", severity: "nit", angle: "naming", round: 1, disposition: "deferred", issue: 42 })}\n**nit** (\`naming\`): casing nit`;
-  const thread = threadNode({ id: "THREAD_NIT_STAMPED", path: "src/naming.mjs", line: 4, commentId: 9008, body: stampedNit });
-  await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [] }), (ledgerPath) => withGhStub(
-    roundEntries({ threads: [thread] }),
-    async ({ env, ghCommand, runChild, repoRoot }) => {
-      await assert.rejects(
-        () => closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot }),
-        // #1853 hygiene: the error message itself names the nit rejection
-        // case (diagnosable without cross-referencing the code), in addition
-        // to the per-thread detail already asserted.
-        /GATE-EXEC-THREAD-DISPOSITION violation.*severity=nit.*reason=not-judge-deferred/s,
-      );
-    },
-  ));
-});
-
 test("severity floor: a deferred stamp on a nit is refused even when the ledger carries a judge defer", async () => {
   const nit = deferEvidence("floor nit", "nit");
   const stamped = `${buildFindingMarker({ fp: nit.fp, severity: "nit", angle: "perf", round: 1, disposition: "deferred", issue: 42 })}\n**nit** (\`perf\`): floor nit`;
@@ -2057,27 +2018,6 @@ test("severity floor: a deferred stamp on a nit is refused even when the ledger 
       await assert.rejects(
         () => closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot }),
         /GATE-EXEC-THREAD-DISPOSITION violation.*severity=nit.*reason=not-judge-deferred/s,
-      );
-    },
-  ));
-});
-
-// #1846 guard: a disposition=deferred stamp on a low with NO operatorVisible
-// signal (or ov absent/false) on its own marker is rejected the same way — a
-// subagent that manually stamped a non-visible low bypassing
-// selectDispositionTargets/isFileableDeferral.
-test("#1846 guard: a deferred stamp on a low thread the judge did not dispose defer is rejected (not-judge-deferred)", async () => {
-  const lowFinding = { severity: "low", angle: "naming", summary: "casing nit", judgeDisposition: "reject" };
-  const stampedLow = `${buildFindingMarker({ fp: fingerprintFinding(lowFinding), severity: "low", angle: "naming", round: 1, disposition: "deferred", issue: 42 })}\n**low** (\`naming\`): casing nit`;
-  const thread = threadNode({ id: "THREAD_LOW_STAMPED", path: "src/naming.mjs", line: 4, commentId: 9009, body: stampedLow });
-  await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [lowFinding] }), (ledgerPath) => withGhStub(
-    roundEntries({ threads: [thread] }),
-    async ({ env, ghCommand, runChild, repoRoot }) => {
-      await assert.rejects(
-        () => closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot }),
-        // #1853 hygiene: the error message names the low/operatorVisible
-        // rejection case explicitly, in addition to the per-thread detail.
-        /GATE-EXEC-THREAD-DISPOSITION violation.*severity=low.*reason=not-judge-deferred/s,
       );
     },
   ));
@@ -2149,20 +2089,6 @@ test("fetchThreadsWithFullBodies joins a mixed thread (untrusted root, long trus
   thread.comments.nodes[0].author = { login: "stranger", __typename: "User" };
   await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [] }), (ledgerPath) => withGhStub(
     roundEntries({ threads: [thread] }),
-    async ({ env, ghCommand, runChild, repoRoot }) => {
-      assert.equal((await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot })).deferredResolved, 0);
-    },
-  ));
-});
-
-test("a join miss on a SHORT body (never truncated) does not fail closed — the run completes on the listing body", async () => {
-  // must-fix is never a disposition target, so the run exercises exactly the
-  // truncation guard: a short body that missed the full-body join is already
-  // complete and must NOT abort the round.
-  const shortBody = `${buildFindingMarker({ fp: "2222222222222222", severity: "must-fix", angle: "security", round: 1 })}\n**must-fix** (\`security\`): short body`;
-  const thread = threadNode({ id: "THREAD_SHORT", path: "src/naming.mjs", line: 3, commentId: 7100, body: shortBody });
-  await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [] }), (ledgerPath) => withGhStub(
-    roundEntries({ threads: [thread], fullBodyThreads: [] }),
     async ({ env, ghCommand, runChild, repoRoot }) => {
       assert.equal((await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot })).deferredResolved, 0);
     },

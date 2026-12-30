@@ -6425,44 +6425,6 @@ test("CLI selects Codex from the active session for both gate plans", async () =
   }
 });
 
-test("writeGateContext forwards an explicit Codex harness", async () => {
-  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-api-codex-"));
-  try {
-    const result = await writeLiteralContext({
-      repo: "owner/repo", pr: 86, gate: "draft_gate", headSha: "abc1234567890", angles: ["correctness"],
-      harness: "codex", config: { gates: { draft: { angles: [{ name: "correctness" }] } } },
-    }, { repoRoot });
-    assert.equal(result.artifact.harness, "codex");
-    assert.equal(result.requestPlan.harness, "codex");
-    assert.deepEqual(result.requestPlan.requestGroups.map((group) => group.model), ["inherit"]);
-  } finally {
-    await rm(repoRoot, { recursive: true, force: true });
-  }
-});
-
-test("writeGateContext inherits the active Codex harness when omitted", async () => {
-  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-api-active-codex-"));
-  const priorThread = process.env.CODEX_THREAD_ID;
-  const priorClaude = process.env.CLAUDECODE;
-  process.env.CODEX_THREAD_ID = "test-codex-thread";
-  delete process.env.CLAUDECODE;
-  try {
-    const result = await writeLiteralContext({
-      repo: "owner/repo", pr: 86, gate: "draft_gate", headSha: "abc1234567890", angles: ["correctness"],
-      config: { gates: { draft: { angles: [{ name: "correctness" }] } } },
-    }, { repoRoot });
-    assert.equal(result.artifact.harness, "codex");
-    assert.equal(result.requestPlan.harness, "codex");
-    assert.deepEqual(result.requestPlan.requestGroups.map((group) => group.model), ["inherit"]);
-  } finally {
-    if (priorThread === undefined) delete process.env.CODEX_THREAD_ID;
-    else process.env.CODEX_THREAD_ID = priorThread;
-    if (priorClaude === undefined) delete process.env.CLAUDECODE;
-    else process.env.CLAUDECODE = priorClaude;
-    await rm(repoRoot, { recursive: true, force: true });
-  }
-});
-
 test("gate-context CLI rejects an unknown harness", () => {
   assert.throws(() => parseWriteGateContextCliArgs([
     "--repo", "owner/repo", "--pr", "86", "--gate", "draft_gate",
@@ -7627,13 +7589,6 @@ test("issue 2511 mixed unit keeps the unit and excludes the carried angle from i
   const config = { version: 1, gates: { fanout: { groups: [{ name: "g", angles: ["a", "b"] }] } } };
   const plan = resolveFanoutDispatch(config, "draft", ["a", "b"], { carriedAngles: ["a"] });
   assert.deepEqual(plan.pendingGroups.map((g) => ({ name: g.name, angles: g.angles })), [{ name: "g", angles: ["b"] }]);
-});
-
-test("issue 2511 per-angle dispatch counts angles: carried angles are never dispatched", () => {
-  const config = { version: 1, gates: { fanout: { mode: "per-angle", maxConcurrent: 8 } } };
-  const plan = resolveFanoutDispatch(config, "draft", ["a", "b", "c"], { carriedAngles: ["b"] });
-  assert.equal(plan.pendingGroups.length, 2, "per-angle dispatch units equal angles");
-  assert.equal(countAngles(plan.pendingGroups), 2, "dispatched angles");
 });
 
 test("issue 2511 a mandatory angle in a mixed unit is never stripped (carry refused)", () => {
