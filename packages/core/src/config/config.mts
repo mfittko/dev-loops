@@ -5,13 +5,45 @@ import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { compileClassifyRules } from "../analysis/diff-analyzer.mts";
+import { compileClassifyRules, FILE_KINDS } from "../analysis/diff-analyzer.mts";
 import type { ClassifyRules } from "../analysis/diff-analyzer.mts";
 import { ChangeCategory } from "../analysis/change-classifier.mts";
 export { CATEGORY_ANGLE_MAP } from "../analysis/change-classifier.mts";
 import { REVIEWER_UNIT_COMBINED_ANGLES_LIMIT, REVIEWER_UNIT_MAX_ANGLES } from "../loop/reviewer-unit-bound.mts";
 import { trimmedOrNull } from "../loop/normalize.mts";
 import { USABILITY_RULES } from "../loop/usability-rule-catalog.mts";
+import { rolesWith } from "../loop/work-order-digest.mjs";
+import type { BoardColumnKey } from "../projects/board-columns.mts";
+
+// ============================================================================
+// Default values that the schemas, the key table and the resolvers share
+// ============================================================================
+
+const LOW_SIGNAL_DEFAULTS = Object.freeze({ enabled: false, roundThreshold: 3, maxComments: 2 });
+const MAX_COPILOT_ROUNDS_DEFAULT = 5;
+const LIGHT_MAX_COPILOT_ROUNDS_DEFAULT = 1;
+const ASYNC_START_MODE_DEFAULT = "required";
+const STALL_DEFAULTS = Object.freeze({ enabled: true, thresholdMinutes: 5, laneThresholdMinutes: 120 });
+const QUEUE_DEFAULTS = Object.freeze({ maxParallel: 3, reDispatchMaxRetries: 1, ghMinIntervalMs: 500 });
+const APPROVAL_ENABLED_DEFAULT = false;
+const GATE_DEFAULTS = Object.freeze({
+  required: true,
+  requireCi: true,
+  subtractive: true,
+  additive: false,
+  blockCleanOnFindingSeverities: Object.freeze(["high"] as const),
+  maxReviewRounds: 2,
+  mediumFixWindow: 3,
+  inlineSeverityFloor: "medium",
+});
+
+/** The PR size budget without a `gates.size` value (check-size-budget reads it too). */
+export const SIZE_DEFAULTS = Object.freeze({
+  testDiscount: 0.25,
+  deletionDiscount: 0.25,
+  absoluteHardLoc: 2000,
+  tier: Object.freeze({ softLoc: 400, waiverLoc: 1500 }),
+});
 
 // ============================================================================
 // Sub-schemas
@@ -96,8 +128,8 @@ const ModelsConfigBase = z.strictObject({
 const ModelsConfig = ModelsConfigBase.superRefine(refineRoleTiers);
 
 /** Roles that may take `extraTools`; hooks enforce no boundary that an MCP tool could bypass. */
-export const EXTRA_TOOLS_ROLES = Object.freeze(["developer", "fixer", "refiner"]);
-const EXTRA_TOOLS_GUARDED_ROLES = Object.freeze(["judge", "review", "gate-coordinator", "dev-loop"]);
+export const EXTRA_TOOLS_ROLES: readonly string[] = Object.freeze([...rolesWith("shellWrite"), "refiner"]);
+const EXTRA_TOOLS_GUARDED_ROLES: readonly string[] = Object.freeze([...rolesWith("readOnly"), ...rolesWith("coordinator")]);
 const EXTRA_TOOL_ENTRY_RE = /^mcp__[A-Za-z0-9_-]+(__([A-Za-z0-9_-]+|\*))?$/;
 
 const ExtraToolsConfig = z
@@ -145,9 +177,9 @@ function refineExtraToolsGuidanceKeys(config: any, ctx: z.RefinementCtx) {
 }
 
 const LowSignalConfig = z.strictObject({
-  enabled: z.boolean().default(false).describe("Stop Copilot rounds early once they stop producing signal."),
-  roundThreshold: z.number().int().nonnegative().default(3).describe("Rounds counted toward the low-signal stop decision."),
-  maxComments: z.number().int().nonnegative().default(2).describe("A round with at most this many comments counts as low-signal."),
+  enabled: z.boolean().default(LOW_SIGNAL_DEFAULTS.enabled).describe("Stop Copilot rounds early once they stop producing signal."),
+  roundThreshold: z.number().int().nonnegative().default(LOW_SIGNAL_DEFAULTS.roundThreshold).describe("Rounds counted toward the low-signal stop decision."),
+  maxComments: z.number().int().nonnegative().default(LOW_SIGNAL_DEFAULTS.maxComments).describe("A round with at most this many comments counts as low-signal."),
 });
 
 const RefinementPersonaConfig = z.strictObject({
@@ -159,7 +191,7 @@ const RefinementPersonaConfig = z.strictObject({
 const RefinementConfig = z.strictObject({
   fanOut: z.number().int().min(1).max(10).describe("Parallel reviewers per refinement round."),
   mode: z.enum(["parallel", "sequential"]).describe("Whether refinement reviewers run in parallel or one after another."),
-  maxCopilotRounds: z.number().int().nonnegative().default(5).describe("Automated Copilot review rounds before converging; 0 disables Copilot review."),
+  maxCopilotRounds: z.number().int().nonnegative().default(MAX_COPILOT_ROUNDS_DEFAULT).describe("Automated Copilot review rounds before converging; 0 disables Copilot review."),
   lowSignal: LowSignalConfig.optional().describe("Early-stop policy for low-signal Copilot rounds."),
   roles: z.array(z.string().trim().min(1)).describe("Angle names whose prompts the grill gives to its one fresh review agent (the simplicity review).").optional(),
   personas: z.array(RefinementPersonaConfig).max(10).superRefine((list, ctx) => {
@@ -191,15 +223,68 @@ const UsabilityRulesConfig = z.array(UsabilityRuleConfig).superRefine((list, ctx
 // cost saving, never a silently-enforced information cut.
 export const GATE_ANGLE_SCOPES = Object.freeze(["full", "changed-files", "docs-only"]);
 
-// Change-category and file-kind vocabularies a consumer angle can bind to.
-// CHANGE_CATEGORY_NAMES mirrors ChangeCategory; FILE_KIND_NAMES mirrors
-// classifyFile()'s output range. Both feed z.enum so an unknown name is
-// rejected fail-closed at validation instead of silently never matching.
+// Change-category vocabulary a consumer angle can bind to (ChangeCategory). An unknown
+// category or file kind is rejected fail-closed at validation instead of silently never matching.
 const CHANGE_CATEGORY_NAMES = Object.freeze(Object.values(ChangeCategory));
-const FILE_KIND_NAMES = Object.freeze(["code", "docs", "config", "test", "ci", "asset", "unknown"]);
+
+/** A hand-built value as a trimmed non-empty string, else undefined. */
+const angleText = (v: unknown) => trimmedOrNull(v) ?? undefined;
+const angleList = (v: unknown) => {
+  const list = Array.isArray(v) ? v.map(angleText).filter((s) => s !== undefined) : [];
+  return list.length > 0 ? list : undefined;
+};
+
+// One row per angle entry field, in schema order: `schema` validates the file value, `read` keeps
+// the usable value of a hand-built entry that no schema saw, or undefined.
+const ANGLE_FIELDS = {
+  name: { schema: z.string().trim().min(1), read: angleText },
+  mandatory: {
+    schema: z.boolean().optional().describe("Always run this angle, regardless of diff-based dynamic selection."),
+    read: (v: unknown) => (v === true ? true : undefined),
+  },
+  enabled: {
+    schema: z.boolean().optional().describe("Set false to drop this angle from the resolved list (a later config layer disabling a base angle)."),
+    read: (v: unknown) => (v === false ? false : undefined),
+  },
+  persona: { schema: z.string().trim().min(1).optional().describe("Reviewer persona for this angle."), read: angleText },
+  prompt: {
+    schema: z.string().min(1).optional().describe("Short focused instruction for the reviewer agent — what to look for and how to judge this angle."),
+    read: (v: unknown) => (typeof v === "string" && v.length > 0 ? v : undefined),
+  },
+  model: { schema: z.string().trim().min(1).optional().describe("Concrete model override for this angle. Applies on Pi only; Claude honors the angle tier and Codex inherits."), read: angleText },
+  tier: { schema: z.string().trim().min(1).optional().describe("Model tier alias for this angle. On Pi it applies when `model` is absent, Claude always applies it, and Codex inherits."), read: angleText },
+  scope: {
+    schema: z.enum(GATE_ANGLE_SCOPES).optional().describe("Surface scope this angle needs: full (default), changed-files (diff without the adjacent-code bundle or its changed-files/adjacent-file summary section), or docs-only (doc-file paths only; the diff stays the required diff read). Unknown/omitted resolves to full."),
+    read: (v: unknown) => {
+      const scope = angleText(v);
+      return scope !== undefined && GATE_ANGLE_SCOPES.includes(scope) ? scope : undefined;
+    },
+  },
+  readsPrBody: {
+    schema: z.boolean().optional().describe("Declare that this angle reads the PR body, so a PR-body-only edit re-runs its dispatch unit (GATE-EXEC-BODY-ONLY-RERUN). An angle whose prompt names the PR body or PR description is body-reading without it."),
+    read: (v: unknown) => (v === true ? true : undefined),
+  },
+  categories: {
+    schema: z.array(z.enum(CHANGE_CATEGORY_NAMES)).min(1).optional().describe("Change categories (e.g. LOGIC_CHANGE, CONFIG_ONLY, SECURITY_SENSITIVE_SEAM) that dynamically SELECT this consumer angle by diff, so it need not be forced mandatory. Unknown names are rejected fail-closed."),
+    read: angleList,
+  },
+  kinds: {
+    schema: z.array(z.enum(FILE_KINDS)).min(1).optional().describe("File kinds (code/config/test/ci/docs/asset/unknown, classifyFile output) that dynamically SELECT this consumer angle by diff. Unknown names are rejected fail-closed."),
+    read: angleList,
+  },
+  "developer-checklist": {
+    schema: z.array(z.string().regex(/^[A-Z]+\d+: \S/u)).min(1).optional().describe("Developer checklist lines for this angle, each `<ID>: <text>`. `resolveReviewerRole` renders the lines into the draft_gate angle prompt."),
+    read: (v: unknown) => {
+      const list = Array.isArray(v) ? v.filter((l) => typeof l === "string" && l.length > 0) : [];
+      return list.length > 0 ? list : undefined;
+    },
+  },
+};
+
+type AngleShape = { [K in keyof typeof ANGLE_FIELDS]: (typeof ANGLE_FIELDS)[K]["schema"] };
 
 // One review angle: a bare string is sugar for `{ name }`; the fields are
-// documented on the schema below. mergeConfigLayers merges these arrays BY
+// documented in ANGLE_FIELDS. mergeConfigLayers merges these arrays BY
 // `name` across config layers, so a later layer can add or disable a single
 // angle without restating the whole list. Preprocessing the string→object wrap
 // BEFORE validation (rather than a z.union) means every malformed entry
@@ -208,31 +293,17 @@ const FILE_KIND_NAMES = Object.freeze(["code", "docs", "config", "test", "ci", "
 // zod's opaque invalid_union "Invalid input".
 const GateAngleEntry = z.preprocess(
   (v) => (typeof v === "string" ? { name: v } : v),
-  z.strictObject({
-    name: z.string().trim().min(1),
-    mandatory: z.boolean().optional().describe("Always run this angle, regardless of diff-based dynamic selection."),
-    enabled: z.boolean().optional().describe("Set false to drop this angle from the resolved list (a later config layer disabling a base angle)."),
-    persona: z.string().trim().min(1).optional().describe("Reviewer persona for this angle."),
-    prompt: z.string().min(1).optional().describe("Short focused instruction for the reviewer agent — what to look for and how to judge this angle."),
-    model: z.string().trim().min(1).optional().describe("Concrete model override for this angle. Applies on Pi only; Claude honors the angle tier and Codex inherits."),
-    tier: z.string().trim().min(1).optional().describe("Model tier alias for this angle. On Pi it applies when `model` is absent, Claude always applies it, and Codex inherits."),
-    scope: z.enum(GATE_ANGLE_SCOPES).optional().describe("Surface scope this angle needs: full (default), changed-files (diff without the adjacent-code bundle or its changed-files/adjacent-file summary section), or docs-only (doc-file paths only; the diff stays the required diff read). Unknown/omitted resolves to full."),
-    readsPrBody: z.boolean().optional().describe("Declare that this angle reads the PR body, so a PR-body-only edit re-runs its dispatch unit (GATE-EXEC-BODY-ONLY-RERUN). An angle whose prompt names the PR body or PR description is body-reading without it."),
-    categories: z.array(z.enum(CHANGE_CATEGORY_NAMES)).min(1).optional().describe("Change categories (e.g. LOGIC_CHANGE, CONFIG_ONLY, SECURITY_SENSITIVE_SEAM) that dynamically SELECT this consumer angle by diff, so it need not be forced mandatory. Unknown names are rejected fail-closed."),
-    kinds: z.array(z.enum(FILE_KIND_NAMES)).min(1).optional().describe("File kinds (code/config/test/ci/docs/asset/unknown, classifyFile output) that dynamically SELECT this consumer angle by diff. Unknown names are rejected fail-closed."),
-    "developer-checklist": z.array(z.string().regex(/^[A-Z]+\d+: \S/u)).min(1).optional().describe("Developer checklist lines for this angle, each `<ID>: <text>`. `resolveReviewerRole` renders the lines into the draft_gate angle prompt."),
-  }),
+  // cast: `fromEntries` loses the field names.
+  z.strictObject(Object.fromEntries(Object.entries(ANGLE_FIELDS).map(([field, row]) => [field, row.schema])) as unknown as AngleShape),
 );
 
-// Diff-class kinds a tier's `match` can name — exactly classifyFile()'s
-// output range (../analysis/diff-analyzer.mts), so a tier config can never
-// name a kind the classifier could not produce.
-const GateTierMatchKind = z.enum(FILE_KIND_NAMES);
+// Diff-class kinds a tier's `match` can name: exactly classifyFile()'s output range.
+const GateTierMatchKind = z.enum(FILE_KINDS);
 
 // Repository classification rules (the `classify` key). The kinds a repository
 // can map files to; `unknown` is a classifier output only. `asset` is also a
-// valid angle/tier kind (see FILE_KIND_NAMES).
-const CLASSIFY_KIND_NAMES = Object.freeze(["code", "docs", "config", "test", "ci", "asset"]);
+// valid angle/tier kind.
+const CLASSIFY_KIND_NAMES = Object.freeze(FILE_KINDS.filter((kind) => kind !== "unknown"));
 
 // Repo-relative glob shared by `classify.paths` and `validation.paths`.
 const RepoRelativeGlob = z.string().min(1)
@@ -331,12 +402,12 @@ const GateTier = z.strictObject({
 const GateDynamicConfig = z.strictObject({
   // Diff-driven dynamic angle PRUNING, ON by default. mandatory:true angles
   // stay a hard always-run floor. With a diff, uncertainty never widens the set.
-  subtractive: z.boolean().default(true).describe("Enable diff-driven dynamic angle PRUNING for this gate (ON by default; set false to restore the full static angle pool). Was gates.<gate>.dynamicAngles."),
+  subtractive: z.boolean().default(GATE_DEFAULTS.subtractive).describe("Enable diff-driven dynamic angle PRUNING for this gate (ON by default; set false to restore the full static angle pool). Was gates.<gate>.dynamicAngles."),
   // Additive counterpart to the subtractive path: when true, the
   // context-builder may also ADD catalog angles (from resolveAnglePool) that
   // change-category heuristics recommend. Default false preserves the
   // subtractive-only behavior.
-  additive: z.boolean().default(false).describe("Allow diff-driven addition of catalog angles beyond this gate's configured pool (was gates.<gate>.additiveAngles)."),
+  additive: z.boolean().default(GATE_DEFAULTS.additive).describe("Allow diff-driven addition of catalog angles beyond this gate's configured pool (was gates.<gate>.additiveAngles)."),
 });
 
 // One unified gate schema for draft/preApproval/spike: for spike,
@@ -379,15 +450,15 @@ export type GateKey = (typeof GATE_KEYS)[number];
 const GateConfig = z.strictObject({
   angles: z.array(GateAngleEntry).optional().describe("Review lenses this gate fans out to. A bare string is sugar for { name }; an object may set mandatory/enabled/persona/prompt/model/tier/scope/categories/kinds/developer-checklist."),
   dynamic: GateDynamicConfig.optional().describe("Diff-driven dynamic angle selection policy for this gate."),
-  required: z.boolean().default(true).describe("Whether this gate must run."),
-  requireCi: z.boolean().default(true).describe("Per-gate CI prerequisite (default true): the gate requires green CI on the current head; false opts this gate out of the CI precondition entirely, including a real failure."),
+  required: z.boolean().default(GATE_DEFAULTS.required).describe("Whether this gate must run."),
+  requireCi: z.boolean().default(GATE_DEFAULTS.requireCi).describe("Per-gate CI prerequisite (default true): the gate requires green CI on the current head; false opts this gate out of the CI precondition entirely, including a real failure."),
   // Defect severities only — "question"/"nit" are non-defect categories that
   // never block a clean verdict by severity (their own answered/defer
   // dispositions decide their fate).
   blockCleanOnFindingSeverities: z
     .array(z.enum(BLOCKING_SEVERITY_SPELLINGS))
     .min(1)
-    .default(["high"])
+    .default([...GATE_DEFAULTS.blockCleanOnFindingSeverities])
     .describe("Defect finding severities that block a clean gate verdict only when the round is not fully judged; a fully judged round is decided by the judge's act dispositions instead (high/medium/low only — \"question\"/\"nit\" are non-defect categories and never block by severity). \"must-fix\" is the deprecated legacy spelling of \"high\", \"worth-fixing-now\" of \"medium\", and \"nice-to-have\"/\"defer\" of \"low\"; consumers normalize them."),
   // No schema-level `.default()`: a default would fill this key on every config
   // LAYER independently (each is parsed before merging), permanently shadowing
@@ -543,7 +614,7 @@ const SizeTierConfig = z.strictObject({
 });
 
 const SizeTiersConfig = z.strictObject({
-  default: SizeTierConfig.omit({ patterns: true, sliceHardLoc: true }).default({ softLoc: 400, waiverLoc: 1500 }).describe("Fallback tier applied to every changed file that matches no t1/t3 pattern."),
+  default: SizeTierConfig.omit({ patterns: true, sliceHardLoc: true }).default({ ...SIZE_DEFAULTS.tier }).describe("Fallback tier applied to every changed file that matches no t1/t3 pattern."),
   t1: SizeTierConfig.omit({ softLoc: true, waiverLoc: true }).optional().describe("Risk-slice tier (money/auth/shared/ungated paths). Empty by default — a repo defines its own patterns; the T1 slice is computed separately from whole-PR LOC."),
   t3: SizeTierConfig.pick({ patterns: true, softLoc: true, waiverLoc: true }).optional().describe("Relaxed tier (e.g. scaffold/template clones). Empty by default — a repo defines its own patterns; the absolute ceiling still applies. softLoc/waiverLoc replace the default thresholds only when every logic LOC of the diff falls in t3."),
 });
@@ -553,9 +624,9 @@ const SizePlanningBandConfig = z.strictObject({
 });
 
 const SizeConfig = z.strictObject({
-  testDiscount: z.number().min(0).max(1).default(0.25).describe("Weight applied to test LOC when computing logicLoc = addedCode + deletionDiscount * removedCode + testDiscount * test."),
-  deletionDiscount: z.number().min(0).max(1).default(0.25).describe("Weight applied to removed code lines when computing logicLoc (added lines weigh 1)."),
-  absoluteHardLoc: z.number().int().positive().default(2000).describe("Whole-PR logic-LOC ceiling; an escalation (fresh head-pinned merge approval) above this, for any tier."),
+  testDiscount: z.number().min(0).max(1).default(SIZE_DEFAULTS.testDiscount).describe("Weight applied to test LOC when computing logicLoc = addedCode + deletionDiscount * removedCode + testDiscount * test."),
+  deletionDiscount: z.number().min(0).max(1).default(SIZE_DEFAULTS.deletionDiscount).describe("Weight applied to removed code lines when computing logicLoc (added lines weigh 1)."),
+  absoluteHardLoc: z.number().int().positive().default(SIZE_DEFAULTS.absoluteHardLoc).describe("Whole-PR logic-LOC ceiling; an escalation (fresh head-pinned merge approval) above this, for any tier."),
   // The two casts: zod gives a `default` value out without a parse, so an absent key reads `{}` and a reader falls back for each field.
   tiers: SizeTiersConfig.default({} as z.output<typeof SizeTiersConfig>).describe("Per-tier soft/waiver/slice thresholds and path patterns."),
   planningBand: SizePlanningBandConfig.default({} as z.output<typeof SizePlanningBandConfig>).describe("Planning-time size band (PLAN-SIZE-BAND): minLoc has no effect."),
@@ -631,7 +702,7 @@ const AutonomyConfig = z.strictObject({
  * candidate list. Absent/empty = disabled no-op.
  */
 const ApprovalConfig = z.strictObject({
-  enabled: z.boolean().default(false),
+  enabled: z.boolean().default(APPROVAL_ENABLED_DEFAULT),
   candidatesFrom: z
     .array(z.enum(["codeowners", "recent-committers"]))
     .optional(),
@@ -666,7 +737,7 @@ export function labelToLevel(label: string | null | undefined, priorities: Reado
 }
 
 const WorkflowConfig = z.strictObject({
-  asyncStartMode: z.enum(["required", "allowed"]).default("required").describe("Whether the async start contract is required or merely allowed."),
+  asyncStartMode: z.enum(["required", "allowed"]).default(ASYNC_START_MODE_DEFAULT).describe("Whether the async start contract is required or merely allowed."),
   // ponytail: workflow.asyncStartMode -> asyncStartRequired is DEFERRED — the
   // string is echoed verbatim into the persisted handoff-envelope contract
   // field (workflow-handoff-contract.test.mjs / inspect-run viewer), so
@@ -680,9 +751,9 @@ const WorkflowConfig = z.strictObject({
   // dispatch. enabled:false restores the old wait behavior.
   stallDetection: z
     .strictObject({
-      enabled: z.boolean().default(true).describe("Enable agent-level stall -> auto-fresh-dispatch."),
-      thresholdMinutes: z.number().int().min(1).default(5).describe("No-turn-progress window in minutes before a child is treated as stalled."),
-      laneThresholdMinutes: z.number().int().min(1).default(120).describe("No-activity window in minutes before `loop info` reports a lane stale (report only)."),
+      enabled: z.boolean().default(STALL_DEFAULTS.enabled).describe("Enable agent-level stall -> auto-fresh-dispatch."),
+      thresholdMinutes: z.number().int().min(1).default(STALL_DEFAULTS.thresholdMinutes).describe("No-turn-progress window in minutes before a child is treated as stalled."),
+      laneThresholdMinutes: z.number().int().min(1).default(STALL_DEFAULTS.laneThresholdMinutes).describe("No-activity window in minutes before `loop info` reports a lane stale (report only)."),
     })
     .optional(),
   // No default here and absent from BUILT_IN_DEFAULTS — unset means "keep
@@ -701,7 +772,7 @@ const LocalImplementationConfig = z.strictObject({
     maxLines: z.number().int().min(1).describe("Light mode applies only when the change stays within this many weighted logic lines of code (docs, config, CI and asset lines count 0; test lines are discounted)."),
     // Composes with (does not replace) refinement.maxCopilotRounds — see
     // resolveEffectiveCopilotRoundCap.
-    maxCopilotRounds: z.number().int().nonnegative().default(1).describe("Copilot round cap for light-dispatched PRs; composes as min(this, refinement.maxCopilotRounds)."),
+    maxCopilotRounds: z.number().int().nonnegative().default(LIGHT_MAX_COPILOT_ROUNDS_DEFAULT).describe("Copilot round cap for light-dispatched PRs; composes as min(this, refinement.maxCopilotRounds)."),
     // Purely ADDITIVE on top of the hard-coded RISK_PATH_DENYLIST_DEFAULT floor
     // (resolveGateDispatchMode/touchesRiskPath) — this field can only ADD extra
     // risk-path globs for a repo, never remove/replace the shipped floor, so a
@@ -730,20 +801,21 @@ function boardRefConfig(ownerKey: string) {
     });
 }
 
-/**
- * Logical board columns the queue status-column config recognizes. Mirrors
- * LOGICAL_COLUMN in projects/board-columns.mts; kept inline (a frozen 4-value
- * list) so this low-level config-schema module does not depend on
- * board-columns, which imports the settings reader of the projects modules.
- * The two lists are pinned in lockstep by the schema test.
- */
-const QueueLogicalColumn = z.enum(["next_up", "in_progress", "ready_for_review", "done"]);
+// The owner of the column names is projects/board-columns.mts. The import is type-only because a value
+// import would load the board transport with the config; `satisfies` fails the type check on a difference.
+const QUEUE_COLUMNS = Object.freeze({
+  next_up: "next_up",
+  in_progress: "in_progress",
+  ready_for_review: "ready_for_review",
+  done: "done",
+} as const satisfies { [K in Exclude<BoardColumnKey, "backlog">]: K });
+const QueueLogicalColumn = z.enum(QUEUE_COLUMNS);
 
 /** Queue mode config */
 const QueueConfig = z.strictObject({
-  maxParallel: z.number().int().min(1).max(10).default(3).describe("Accepted; no command reads it."),
-  reDispatchMaxRetries: z.number().int().min(0).max(10).default(1).describe("Accepted; no command reads it."),
-  ghMinIntervalMs: z.number().int().min(0).max(10000).default(500).describe("Minimum milliseconds between gh calls across the local dev-loops processes that share one main checkout (separate clones do not share pacing; a process outside a git checkout fails closed with GH_THROTTLE_UNAVAILABLE); 0 disables."),
+  maxParallel: z.number().int().min(1).max(10).default(QUEUE_DEFAULTS.maxParallel).describe("Accepted; no command reads it."),
+  reDispatchMaxRetries: z.number().int().min(0).max(10).default(QUEUE_DEFAULTS.reDispatchMaxRetries).describe("Accepted; no command reads it."),
+  ghMinIntervalMs: z.number().int().min(0).max(10000).default(QUEUE_DEFAULTS.ghMinIntervalMs).describe("Minimum milliseconds between gh calls across the local dev-loops processes that share one main checkout (separate clones do not share pacing; a process outside a git checkout fails closed with GH_THROTTLE_UNAVAILABLE); 0 disables."),
   archiveOlderThanDays: z.number().int().positive().describe("Archive done board items older than this many days.").optional(),
   statusColumns: z
     .strictObject({
@@ -1099,41 +1171,6 @@ export type ConfigInput = Partial<DevLoopConfig> | null | undefined;
 /** Parsed YAML or JSON of one or more layers, before the schema check of the merged result. */
 type RawConfig = Record<string, any>;
 
-export const DevLoopConfigSchema = z.strictObject({
-  version: z.literal(1),
-  strategy: StrategyConfig.optional(),
-  inputSource: InputSourceConfig.optional(),
-  models: ModelsConfig.optional(),
-  extraTools: ExtraToolsConfig.optional(),
-  extraToolsGuidance: ExtraToolsGuidanceConfig.optional(),
-  refinement: RefinementConfig.optional(),
-  usabilityRules: UsabilityRulesConfig.optional(),
-  gates: GatesConfig.optional(),
-  autonomy: AutonomyConfig.optional(),
-  approval: ApprovalConfig.optional(),
-  workflow: WorkflowConfig.optional(),
-  localImplementation: LocalImplementationConfig.optional(),
-  queue: QueueConfig.optional(),
-  priorities: PrioritiesConfig.optional(),
-  tracker: TrackerConfig.optional(),
-  internalPathPatterns: InternalPatternsConfig.optional(),
-  worktree: WorktreeConfig.optional(),
-  uiReview: UiReviewConfig.optional(),
-  postMerge: PostMergeConfig.optional(),
-  merge: MergeConfig.optional(),
-  standingAuthorizations: StandingAuthorizationsConfig.optional(),
-  decisions: DecisionsConfig.optional(),
-  trust: TrustConfig.optional(),
-  classify: ClassifyConfig.optional(),
-  validation: ValidationConfig.optional(),
-  changelog: ChangelogConfig.optional(),
-  ci: CiConfig.optional(),
-}).superRefine(refineExtraToolsGuidanceKeys);
-
-// ============================================================================
-// Built-in defaults — frozen canonical single source of truth
-// ============================================================================
-
 /** Default `workflow.labelAllowlist` (docs/decisions/3796-label-allowlist.md). */
 export const DEFAULT_LABEL_ALLOWLIST = Object.freeze([
   "prio:0", "prio:1", "prio:2", "prio:3", "gate:full", "bug", "enhancement", "documentation",
@@ -1141,89 +1178,148 @@ export const DEFAULT_LABEL_ALLOWLIST = Object.freeze([
   "rfc:draft", "rfc:proposed", "rfc:submitted", "rfc:approved",
 ]);
 
-export const BUILT_IN_DEFAULTS = Object.freeze({
-  version: 1,
-  strategy: "local-first",
-  inputSource: "tracker",
-  models: Object.freeze({}),
-  refinement: Object.freeze({ fanOut: 3, mode: "parallel", maxCopilotRounds: 5, lowSignal: Object.freeze({ enabled: false, roundThreshold: 3, maxComments: 2 }) }),
-  gates: Object.freeze({}),
-  autonomy: Object.freeze({ stopAt: Object.freeze(["merge"]), humanMergeOnly: false }),
-  approval: Object.freeze({
-    enabled: false,
-    candidatesFrom: Object.freeze([]),
-    assignees: Object.freeze([]),
-  }),
-  workflow: Object.freeze({
-    asyncStartMode: "required",
-    requireRetrospective: false,
-    requireDraftFirst: false,
-    devModeDefault: false,
-    stallDetection: Object.freeze({ enabled: true, thresholdMinutes: 5, laneThresholdMinutes: 120 }),
-    labelAllowlist: DEFAULT_LABEL_ALLOWLIST,
-  }),
-  localImplementation: Object.freeze({
-    lightMode: Object.freeze({ enabled: false, maxFiles: 3, maxLines: 200, maxCopilotRounds: 1 }),
-    issueless: false,
-  }),
-  queue: Object.freeze({
-    maxParallel: 3,
-    reDispatchMaxRetries: 1,
-    ghMinIntervalMs: 500,
-  }),
-  tracker: Object.freeze({
-    provider: "github",
-    // tracker.board is intentionally absent from defaults — setting it is an
-    // explicit operator opt-in for Projects-based queue ordering. The logical-column ->
-    // Status mapping is queue.statusColumns (see TrackerConfig above), not a
-    // tracker-owned default.
-  }),
-  internalPathPatterns: Object.freeze([
-    "^scripts/",
-    "^docs/",
-    "^skills/docs/",
-    "^\\.pi/",
-    "^\\.github/",
-    "^test/",
-  ]),
-  worktree: Object.freeze({ entries: Object.freeze([]) }),
-});
-
 // ============================================================================
-// File-level validation schema — allows partial family objects
+// Settings keys: one row per key, in schema order. Both schemas and the built-in defaults derive from it.
 // ============================================================================
 
+interface KeyRow {
+  /** Validates the merged settings, and one file layer unless `file` is set. */
+  schema: z.ZodType;
+  /** Validates one file layer, where a family may be partial. */
+  file?: z.ZodType;
+  /** Description of the key in the file schema, where it replaces the description of the schema. */
+  about?: string;
+  /** Puts the description before the type in the generated JSON schema. */
+  aboutFirst?: true;
+  /** Built-in value of the key. */
+  default?: unknown;
+  /** The only layer that permits the key. */
+  onlyLayer?: "devloops";
+  /** The loader ignores the key in another layer. Without this, the readers of the key read `.devloops` alone. */
+  dropElsewhere?: true;
+}
+
+const SETTINGS_KEYS = {
+  strategy: { schema: StrategyConfig, about: "Work-intake strategy default.", aboutFirst: true, default: "local-first" },
+  inputSource: { schema: InputSourceConfig, about: "Spec source for local-first work.", aboutFirst: true, default: "tracker" },
+  models: {
+    schema: ModelsConfig,
+    file: ModelsConfigBase.partial().superRefine(refineRoleTiers),
+    about: "Model routing: conductor override, per-role overrides, tier aliases, and role→tier policy.",
+    default: Object.freeze({}),
+  },
+  extraTools: { schema: ExtraToolsConfig, about: "Claude-only: role (developer, fixer, refiner) → MCP tool entries appended to that role's tools list by `dev-loops loop claude-launch` (session-scoped; Pi ignores it)." },
+  extraToolsGuidance: { schema: ExtraToolsGuidanceConfig, about: "Claude-only: `extraTools` entry → usage guidance appended to the prompt of each role that lists the entry, when that MCP server is detected for the session (Pi ignores it)." },
+  refinement: {
+    schema: RefinementConfig,
+    file: RefinementConfig.partial(),
+    about: "Refinement fan-out and Copilot review-round behavior.",
+    default: Object.freeze({ fanOut: 3, mode: "parallel", maxCopilotRounds: MAX_COPILOT_ROUNDS_DEFAULT, lowSignal: LOW_SIGNAL_DEFAULTS }),
+  },
+  usabilityRules: { schema: UsabilityRulesConfig, about: "Repository rules added to the usability study rule catalog (skills/docs/usability-study-contract.md)." },
+  gates: { schema: GatesConfig, file: FileGatesConfig, about: "Gate review configuration: per-gate angle sets plus fan-out enforcement knobs.", default: Object.freeze({}) },
+  autonomy: {
+    schema: AutonomyConfig,
+    file: AutonomyConfig.partial(),
+    about: "How far the loop proceeds without operator confirmation.",
+    default: Object.freeze({ stopAt: Object.freeze(["merge"]), humanMergeOnly: false }),
+  },
+  approval: {
+    schema: ApprovalConfig,
+    file: ApprovalConfig.partial(),
+    about: "Approval / merge-handoff behavior (human-handoff offer).",
+    default: Object.freeze({ enabled: APPROVAL_ENABLED_DEFAULT, candidatesFrom: Object.freeze([]), assignees: Object.freeze([]) }),
+  },
+  workflow: {
+    schema: WorkflowConfig,
+    file: WorkflowConfig.partial(),
+    about: "Workflow posture: draft-first, retrospectives, dev mode, async start.",
+    default: Object.freeze({
+      asyncStartMode: ASYNC_START_MODE_DEFAULT,
+      requireRetrospective: false,
+      requireDraftFirst: false,
+      devModeDefault: false,
+      stallDetection: STALL_DEFAULTS,
+      labelAllowlist: DEFAULT_LABEL_ALLOWLIST,
+    }),
+  },
+  localImplementation: {
+    schema: LocalImplementationConfig,
+    file: LocalImplementationConfig.partial(),
+    about: "Local implementation dispatch (light mode for small scoped changes).",
+    default: Object.freeze({
+      lightMode: Object.freeze({ enabled: false, maxFiles: 3, maxLines: 200, maxCopilotRounds: LIGHT_MAX_COPILOT_ROUNDS_DEFAULT }),
+      issueless: false,
+    }),
+  },
+  queue: { schema: QueueConfig, file: QueueConfig.partial(), about: "Queue mode: status columns and Projects board opt-in.", default: QUEUE_DEFAULTS },
+  priorities: {
+    schema: PrioritiesConfig,
+    about: "Priority level (P0 to P3) to GitHub label name. Absent: prio:0 to prio:3. A level left out has no label; an empty object disables priorities. Only the .devloops family file is read; the key has no effect in .pi/dev-loop/defaults.*.",
+    onlyLayer: "devloops",
+  },
+  tracker: {
+    schema: TrackerConfig,
+    file: TrackerConfig.partial(),
+    about: "Tracker seam config: provider (default \"github\") and board. The GitHub board's logical-column->Status mapping is the existing queue.statusColumns; a future external provider defines its own.",
+    // tracker.board has no default: setting it is an explicit operator opt-in for Projects-based
+    // queue ordering.
+    default: Object.freeze({ provider: "github" }),
+  },
+  internalPathPatterns: {
+    schema: InternalPatternsConfig,
+    about: "Regex whitelist for internal-only PR detection.",
+    default: Object.freeze(["^scripts/", "^docs/", "^skills/docs/", "^\\.pi/", "^\\.github/", "^test/"]),
+  },
+  worktree: {
+    schema: WorktreeConfig,
+    file: WorktreeConfig.partial(),
+    about: "Worktree provisioning: gitignored files/dirs copied or symlinked into fresh worktrees.",
+    default: Object.freeze({ entries: Object.freeze([]) }),
+  },
+  uiReview: { schema: UiReviewConfig, file: UiReviewConfig.partial(), about: "UI-review route recipes: per-project run/boot, dev-login, driven flows, and caps." },
+  postMerge: {
+    schema: PostMergeConfig,
+    file: PostMergeConfig.partial(),
+    about: "Post-merge local hook actions (postMerge.actions): consumer-declared commands run sequentially, in order, after a merge succeeds — optionally scoped to changed-file substrings (onlyIfChanged) and polled for readiness (verify).",
+  },
+  merge: { schema: MergeConfig, file: MergeConfig.partial(), about: "Merge preconditions of merge-pr.mjs, read from the PR base branch." },
+  standingAuthorizations: { schema: StandingAuthorizationsConfig, about: "Operator-recorded standing human authorizations. The block holds no key; the former adrTripwireWaiver key is removed (delete it)." },
+  decisions: { schema: DecisionsConfig, about: "Decision-record settings read by the ADR tripwire.", onlyLayer: "devloops" },
+  trust: { schema: TrustConfig, about: "Extra trusted comment authors (githubActionsBot, reviewers), read only from the default branch's .devloops.", onlyLayer: "devloops" },
+  classify: { schema: ClassifyConfig },
+  validation: { schema: ValidationConfig, onlyLayer: "devloops" },
+  changelog: { schema: ChangelogConfig, onlyLayer: "devloops", dropElsewhere: true },
+  ci: { schema: CiConfig },
+} as const satisfies Record<string, KeyRow>;
+
+type Keys = typeof SETTINGS_KEYS;
+type MergedShape = { [K in keyof Keys]: z.ZodOptional<Keys[K]["schema"]> };
+type FileShape = { [K in keyof Keys]: z.ZodOptional<Keys[K] extends { file: infer F extends z.ZodType } ? F : Keys[K]["schema"]> };
+type BuiltInDefaults = { readonly version: 1 } & { readonly [K in keyof Keys as Keys[K] extends { default: unknown } ? K : never]: Keys[K] extends { default: infer D } ? D : never };
+
+const KEY_ROWS: [string, KeyRow][] = Object.entries(SETTINGS_KEYS);
+
+// The casts below: `fromEntries` loses the key names.
+export const DevLoopConfigSchema = z.strictObject({
+  version: z.literal(1),
+  ...(Object.fromEntries(KEY_ROWS.map(([key, row]) => [key, row.schema.optional()])) as unknown as MergedShape),
+}).superRefine(refineExtraToolsGuidanceKeys);
+
+/** The schema of one file layer: a family may be partial. Unknown keys fail closed like any typo. */
 export const FileConfigSchema = z.strictObject({
   version: z.literal(1).describe("Config format version; always 1."),
-  strategy: StrategyConfig.optional().describe("Work-intake strategy default."),
-  inputSource: InputSourceConfig.optional().describe("Spec source for local-first work."),
-  models: ModelsConfigBase.partial().superRefine(refineRoleTiers).describe("Model routing: conductor override, per-role overrides, tier aliases, and role→tier policy.").optional(),
-  extraTools: ExtraToolsConfig.describe("Claude-only: role (developer, fixer, refiner) → MCP tool entries appended to that role's tools list by `dev-loops loop claude-launch` (session-scoped; Pi ignores it).").optional(),
-  extraToolsGuidance: ExtraToolsGuidanceConfig.describe("Claude-only: `extraTools` entry → usage guidance appended to the prompt of each role that lists the entry, when that MCP server is detected for the session (Pi ignores it).").optional(),
-  refinement: RefinementConfig.partial().describe("Refinement fan-out and Copilot review-round behavior.").optional(),
-  usabilityRules: UsabilityRulesConfig.describe("Repository rules added to the usability study rule catalog (skills/docs/usability-study-contract.md).").optional(),
-  gates: FileGatesConfig.describe("Gate review configuration: per-gate angle sets plus fan-out enforcement knobs.").optional(),
-  autonomy: AutonomyConfig.partial().describe("How far the loop proceeds without operator confirmation.").optional(),
-  approval: ApprovalConfig.partial().describe("Approval / merge-handoff behavior (human-handoff offer).").optional(),
-  workflow: WorkflowConfig.partial().describe("Workflow posture: draft-first, retrospectives, dev mode, async start.").optional(),
-  localImplementation: LocalImplementationConfig.partial().describe("Local implementation dispatch (light mode for small scoped changes).").optional(),
-  queue: QueueConfig.partial().describe("Queue mode: status columns and Projects board opt-in.").optional(),
-  priorities: PrioritiesConfig.describe("Priority level (P0 to P3) to GitHub label name. Absent: prio:0 to prio:3. A level left out has no label; an empty object disables priorities. Only the .devloops family file is read; the key has no effect in .pi/dev-loop/defaults.*.").optional(),
-  tracker: TrackerConfig.partial().describe("Tracker seam config: provider (default \"github\") and board. The GitHub board's logical-column->Status mapping is the existing queue.statusColumns; a future external provider defines its own.").optional(),
-  internalPathPatterns: InternalPatternsConfig.describe("Regex whitelist for internal-only PR detection.").optional(),
-  worktree: WorktreeConfig.partial().describe("Worktree provisioning: gitignored files/dirs copied or symlinked into fresh worktrees.").optional(),
-  uiReview: UiReviewConfig.partial().describe("UI-review route recipes: per-project run/boot, dev-login, driven flows, and caps.").optional(),
-  postMerge: PostMergeConfig.partial().describe("Post-merge local hook actions (postMerge.actions): consumer-declared commands run sequentially, in order, after a merge succeeds — optionally scoped to changed-file substrings (onlyIfChanged) and polled for readiness (verify).").optional(),
-  merge: MergeConfig.partial().describe("Merge preconditions of merge-pr.mjs, read from the PR base branch.").optional(),
-  standingAuthorizations: StandingAuthorizationsConfig.describe("Operator-recorded standing human authorizations. The block holds no key; the former adrTripwireWaiver key is removed (delete it).").optional(),
-  decisions: DecisionsConfig.describe("Decision-record settings read by the ADR tripwire.").optional(),
-  trust: TrustConfig.describe("Extra trusted comment authors (githubActionsBot, reviewers), read only from the default branch's .devloops.").optional(),
-  classify: ClassifyConfig.optional(),
-  validation: ValidationConfig.optional(),
-  changelog: ChangelogConfig.optional(),
-  ci: CiConfig.optional(),
-  // Unknown keys fail closed like any typo (strictObject).
+  ...(Object.fromEntries(KEY_ROWS.map(([key, row]) => {
+    const schema = row.file ?? row.schema;
+    if (!row.about) return [key, schema.optional()];
+    return [key, row.aboutFirst ? schema.optional().describe(row.about) : schema.describe(row.about).optional()];
+  })) as unknown as FileShape),
 });
+
+export const BUILT_IN_DEFAULTS = Object.freeze({
+  version: 1,
+  ...Object.fromEntries(KEY_ROWS.filter(([, row]) => "default" in row).map(([key, row]) => [key, row.default])),
+}) as BuiltInDefaults;
 
 // ============================================================================
 // Angle entries
@@ -1253,39 +1349,16 @@ interface AngleEntry {
  * kept verbatim — resolveGateAngleScope's fail-open default only ever needs
  * to handle an ABSENT field, never a foreign value.
  */
-function normalizeAngleEntry(a: any): AngleEntry | null {
-  if (typeof a === "string") {
-    const name = a.trim();
-    return name.length > 0 ? { name } : null;
+function normalizeAngleEntry(a: unknown): AngleEntry | null {
+  const raw = typeof a === "string" ? { name: a } : a;
+  if (!isPlainObject(raw)) return null;
+  const entry: Record<string, unknown> = {};
+  for (const [field, { read }] of Object.entries(ANGLE_FIELDS)) {
+    const value = read(raw[field]);
+    if (value !== undefined) entry[field] = value;
   }
-  if (a && typeof a === "object" && !Array.isArray(a)) {
-    const name = typeof a.name === "string" ? a.name.trim() : "";
-    if (name.length === 0) return null;
-    const entry: AngleEntry = { name };
-    if (a.mandatory === true) entry.mandatory = true;
-    if (a.enabled === false) entry.enabled = false;
-    if (typeof a.persona === "string" && a.persona.trim().length > 0) entry.persona = a.persona.trim();
-    if (typeof a.prompt === "string" && a.prompt.length > 0) entry.prompt = a.prompt;
-    if (typeof a.model === "string" && a.model.trim().length > 0) entry.model = a.model.trim();
-    if (typeof a.tier === "string" && a.tier.trim().length > 0) entry.tier = a.tier.trim();
-    if (a.readsPrBody === true) entry.readsPrBody = true;
-    if (typeof a.scope === "string" && GATE_ANGLE_SCOPES.includes(a.scope.trim())) entry.scope = a.scope.trim();
-    // Category/file-kind bindings for consumer angles. Enum membership is
-    // enforced by the schema; this hand-built path only keeps non-empty string
-    // entries (bad names simply never match at resolve time).
-    const cats = Array.isArray(a.categories)
-      ? a.categories.filter((c: unknown) => typeof c === "string" && c.trim().length > 0).map((c: string) => c.trim())
-      : [];
-    if (cats.length > 0) entry.categories = cats;
-    const kinds = Array.isArray(a.kinds)
-      ? a.kinds.filter((k: unknown) => typeof k === "string" && k.trim().length > 0).map((k: string) => k.trim())
-      : [];
-    if (kinds.length > 0) entry.kinds = kinds;
-    const checklist = Array.isArray(a["developer-checklist"]) ? a["developer-checklist"].filter((l: unknown) => typeof l === "string" && l.length > 0) : [];
-    if (checklist.length > 0) entry["developer-checklist"] = checklist;
-    return entry;
-  }
-  return null;
+  // cast: each `read` gives the type of its field.
+  return entry.name === undefined ? null : (entry as unknown as AngleEntry);
 }
 
 /**
@@ -1812,11 +1885,12 @@ function applyParsedLayer(merged: RawConfig, filePath: string, data: RawConfig, 
     data = { ...data, queue: queueRest };
   }
 
-  // `changelog` is read only from the `.devloops` family layer (a HEAD-pinned
-  // input under requireHeadInputs); a defaults-layer value is ignored.
-  if (layer !== "devloops" && data?.changelog !== undefined) {
-    const { changelog: _ignored, ...rest } = data;
-    data = rest;
+  // A `dropElsewhere` key is ignored in every layer but its own, before the schema check.
+  for (const [key, row] of KEY_ROWS) {
+    if (row.dropElsewhere && layer !== row.onlyLayer && data?.[key] !== undefined) {
+      const { [key]: _ignored, ...rest } = data;
+      data = rest;
+    }
   }
 
   // Validate the file's structure before merging: a schema violation ANYWHERE
@@ -1990,7 +2064,7 @@ export function resolveValidationConfig(config: ConfigInput) {
 export function resolveAutonomyStopAt(config: ConfigInput) {
   const base = (config?.autonomy?.stopAt && Array.isArray(config.autonomy.stopAt))
     ? [...config.autonomy.stopAt]
-    : ["merge"];
+    : [...BUILT_IN_DEFAULTS.autonomy.stopAt];
   // Fail closed: humanMergeOnly forces a human stop at merge regardless of
   // what stopAt is configured (even an explicit []).
   if (resolveHumanMergeOnly(config) && !base.includes("merge")) {
@@ -2100,7 +2174,7 @@ export function resolveRefinement(config: ConfigInput) {
 /**
  * Resolve and validate ONE gate's raw `blockCleanOnFindingSeverities` value
  * against the schema's severity vocabulary, returning the normalized/deduped
- * list (or the ["high"] default when the key is absent). Shared by
+ * list (or the GATE_DEFAULTS list when the key is absent). Shared by
  * resolveGateConfig, which calls this for every GateConfig-typed gate on
  * every invocation (see that function's @throws doc) so an invalid list on
  * any gate refuses eagerly, not only when that specific gate is requested.
@@ -2111,7 +2185,7 @@ export function resolveRefinement(config: ConfigInput) {
  */
 function resolveBlockingSeverities(config: ConfigInput, gate: GateKey): string[] {
   const rawBlocking = config?.gates?.[gate]?.blockCleanOnFindingSeverities;
-  if (rawBlocking === undefined) return ["high"];
+  if (rawBlocking === undefined) return [...GATE_DEFAULTS.blockCleanOnFindingSeverities];
   if (!Array.isArray(rawBlocking)) {
     throw new Error(
       `Config validation failed: gates.${gate}.blockCleanOnFindingSeverities must be an array ` +
@@ -2165,12 +2239,12 @@ export function resolveGateConfig(config: ConfigInput, gate: string) {
   const gateConfig = config?.gates?.[gate as GateKey] as NonNullable<DevLoopConfig["gates"]>["draft"];
   // Eagerly validate every gate's blockCleanOnFindingSeverities (not just the
   // requested one) so an invalid list on ANY gate refuses up front. See @throws.
-  let blockCleanOnFindingSeverities = ["high"];
+  let blockCleanOnFindingSeverities: string[] = [...GATE_DEFAULTS.blockCleanOnFindingSeverities];
   for (const g of GATE_KEYS) {
     const resolved = resolveBlockingSeverities(config, g);
     if (g === gate) blockCleanOnFindingSeverities = resolved;
   }
-  const maxReviewRounds = gateConfig?.maxReviewRounds ?? 2;
+  const maxReviewRounds = gateConfig?.maxReviewRounds ?? GATE_DEFAULTS.maxReviewRounds;
   if (!Number.isInteger(maxReviewRounds) || maxReviewRounds < 0) {
     throw new Error(`gates.${gate}.maxReviewRounds must be a non-negative integer (0 disables the cap); got ${JSON.stringify(gateConfig!.maxReviewRounds)}`); // `!`: an absent gate takes the valid default
   }
@@ -2182,18 +2256,18 @@ export function resolveGateConfig(config: ConfigInput, gate: string) {
     angles: hasAngles ? entries.filter((e) => e.enabled !== false).map((e) => e.name) : null,
     excludeAngles: entries.filter((e) => e.enabled === false).map((e) => e.name),
     mandatoryAngles: entries.filter((e) => e.enabled !== false && e.mandatory === true).map((e) => e.name),
-    required: gateConfig?.required ?? true,
-    requireCi: gateConfig?.requireCi ?? true,
-    dynamicAngles: gateConfig?.dynamic?.subtractive ?? true,
-    additiveAngles: gateConfig?.dynamic?.additive ?? false,
+    required: gateConfig?.required ?? GATE_DEFAULTS.required,
+    requireCi: gateConfig?.requireCi ?? GATE_DEFAULTS.requireCi,
+    dynamicAngles: gateConfig?.dynamic?.subtractive ?? GATE_DEFAULTS.subtractive,
+    additiveAngles: gateConfig?.dynamic?.additive ?? GATE_DEFAULTS.additive,
     // Normalized + deduped at the resolve boundary so every consumer sees
     // canonical spellings only (anything outside the vocabulary already threw).
     blockCleanOnFindingSeverities,
     // mediumFixWindow wins; worthFixingNowFixWindow is the deprecated alias,
     // still honored so an unmigrated config keeps its window.
-    mediumFixWindow: gateConfig?.mediumFixWindow ?? gateConfig?.worthFixingNowFixWindow ?? 3,
+    mediumFixWindow: gateConfig?.mediumFixWindow ?? gateConfig?.worthFixingNowFixWindow ?? GATE_DEFAULTS.mediumFixWindow,
     maxReviewRounds,
-    inlineSeverityFloor: gateConfig?.inlineSeverityFloor ?? "medium",
+    inlineSeverityFloor: gateConfig?.inlineSeverityFloor ?? GATE_DEFAULTS.inlineSeverityFloor,
     tiers: gateConfig?.tiers ?? [],
     // Per-angle category/file-kind bindings for enabled entries that declare
     // them, so dynamic resolution can select a consumer angle by diff instead
@@ -2280,7 +2354,7 @@ export function resolveEffectiveCopilotRoundCap(config: ConfigInput, { lightweig
   const lightMaxRounds = config?.localImplementation?.lightMode?.maxCopilotRounds;
   const effectiveLightCap = typeof lightMaxRounds === "number" && Number.isFinite(lightMaxRounds)
     ? Math.max(0, lightMaxRounds)
-    : 1;
+    : LIGHT_MAX_COPILOT_ROUNDS_DEFAULT;
   return Math.min(effectiveLightCap, maxCopilotRounds);
 }
 
@@ -2322,6 +2396,45 @@ export function resolveWorktreeConfig(config: ConfigInput): { copyOnInit: string
       .map((e: any) => (typeof e.path === "string" ? e.path.trim() : ""))
       .filter((p: string) => p.length > 0);
   return { copyOnInit: pathsForMode("copy"), linkOnInit: pathsForMode("link") };
+}
+
+/** A model and reasoning setting; an absent field is not set, null sets no override. */
+export interface ExecutionSettings {
+  model?: string | null;
+  reasoningEffort?: string | null;
+}
+
+/** The model settings of one harness. Each harness has this form after the load. */
+export interface HarnessSettings {
+  conductor?: ExecutionSettings;
+  roles: Record<string, ExecutionSettings>;
+  tiers: Record<string, ExecutionSettings>;
+}
+
+/**
+ * The configured model settings of `harness`. The file keeps its form: for claude and pi a model string
+ * for the conductor and a role (the same on both) and `{ claude, pi }` for a tier.
+ */
+export function resolveHarnessSettings(config: ConfigInput, harness: "claude" | "pi" | "codex"): HarnessSettings {
+  const models = config?.models;
+  if (harness === "codex") {
+    const codex = models?.harnesses?.codex;
+    return { conductor: codex?.conductor, roles: codex?.roles ?? {}, tiers: codex?.tiers ?? {} };
+  }
+  const concrete = (value: unknown) => {
+    const model = trimmedOrNull(value);
+    return model === null ? undefined : { model };
+  };
+  return {
+    conductor: concrete(models?.conductor),
+    roles: Object.fromEntries(Object.entries(models?.roles ?? {}).flatMap(([role, value]) => {
+      const settings = concrete(value);
+      return settings ? [[role, settings]] : [];
+    })),
+    // A tier that names the harness with null sets "no override"; without the name it sets nothing.
+    tiers: Object.fromEntries(Object.entries(models?.tiers ?? {}).map(([alias, mapping]) =>
+      [alias, mapping && Object.hasOwn(mapping, harness) ? { model: mapping[harness] } : {}])),
+  };
 }
 
 /**

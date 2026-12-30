@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { BUILT_IN_DEFAULTS, findAngleEntry, loadDevLoopConfig } from "../src/config/config.mts";
+import { BUILT_IN_DEFAULTS, findAngleEntry, loadDevLoopConfig, resolveHarnessSettings } from "../src/config/config.mts";
 
 const VERSION = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 
@@ -147,6 +147,14 @@ for (const [key, valid, kept, invalid, refusal] of RESTRICTED) {
     }
   });
 }
+
+test("each harness has one form of model settings", () => {
+  const codex = { conductor: { model: "c" }, roles: { developer: { reasoningEffort: "low" } } };
+  const config = { models: { conductor: " s ", roles: { developer: "d", docs: " " }, tiers: { low: { claude: null }, high: { pi: "p" } }, harnesses: { codex } } };
+  assert.deepEqual(resolveHarnessSettings(config, "claude"), { conductor: { model: "s" }, roles: { developer: { model: "d" } }, tiers: { low: { model: null }, high: {} } });
+  assert.deepEqual(resolveHarnessSettings(config, "pi"), { conductor: { model: "s" }, roles: { developer: { model: "d" } }, tiers: { low: {}, high: { model: "p" } } });
+  assert.deepEqual(resolveHarnessSettings(config, "codex"), { ...codex, tiers: {} });
+});
 
 test("a hand-built angle entry keeps only its usable fields", () => {
   const entry = { name: " a ", mandatory: true, enabled: false, persona: " p ", prompt: "x", model: " m ", tier: " t ", readsPrBody: true, scope: " docs-only ", categories: [" C ", "", 1], kinds: ["code"], "developer-checklist": ["A1: x", ""], other: 1 };
