@@ -17,7 +17,7 @@ import { ensureAsyncRunnerOwnership, recordWatchClaim as defaultRecordWatchClaim
 import { resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { resolveStaleRunnerMaxAgeMs } from "./_stale-runner-detection.mts";
 import { resolveRunId, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
-import { ghJson } from "@dev-loops/core/github/gh";
+import { viewPr } from "@dev-loops/core/github/pr-reads";
 import { spawnWatch } from "./watch-initial-copilot-pr.mts";
 import { assertNoOverlappingObserver, resolveWatchOwnership } from "@dev-loops/core/loop/watcher-exclusivity";
 import { buildExecutionUnitRecord } from "@dev-loops/core/loop/execution-record";
@@ -168,8 +168,9 @@ interface CycleSeams {
   cwd?: string;
 }
 
-async function fetchPrHeadBranch({ repo, pr }: { repo: string; pr: number }, { env, ghCommand, runChild = defaultRunChild }: { env: Env; ghCommand: string; runChild?: RunChild }) {
-  const payload = await ghJson(["pr", "view", String(pr), "--repo", repo, "--json", "headRefName"], { env, ghCommand, runChild });
+async function fetchPrHeadBranch({ repo, pr }: { repo: string; pr: number }, { env, runChild = defaultRunChild }: { env: Env; ghCommand: string; runChild?: RunChild }) {
+  (runChild as CountedRunChild).countCalls?.(1);
+  const { pr: payload } = await viewPr({ repo, pr, fields: "headRefName" }, { env, runChild });
   if (typeof payload.headRefName !== "string" || payload.headRefName.trim().length === 0) {
     throw new Error("Missing required PR facts: headRefName");
   }

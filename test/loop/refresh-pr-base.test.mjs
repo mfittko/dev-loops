@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { refreshPrBase, runCli } from "../../scripts/loop/refresh-pr-base.mts";
+import { FAKE_GITHUB_ENV, installGhBridge, removeGhBridge } from "../_github-fake.mjs";
 import { normalizeWorkerInstruction } from "../../scripts/loop/_operator-focus.mts";
 
 const PRE = "a".repeat(40);
@@ -55,11 +56,13 @@ async function run({
     process.exitCode = before ?? 0;
     return code;
   };
+  // The PR view is a client read and starts no child.
+  installGhBridge(async () => (view === null ? fail("gh down") : ok(JSON.stringify(view))));
   const code = await invoke({
     stdout: { write: (text) => { stdout += text; } },
     stderr: { write: () => {} },
     cwd: "/lane",
-    env: {},
+    env: FAKE_GITHUB_ENV,
     runChild,
     resolve: async (options) => {
       seen.resolve.push(options);
@@ -77,7 +80,7 @@ async function run({
       seen.reconcile.push({ options, deps });
       return reconcile(options, deps);
     },
-  });
+  }).finally(removeGhBridge);
   const argvOf = (predicate) => calls.filter(predicate).map((call) => call.args);
   return {
     code,
@@ -113,7 +116,6 @@ test("the exported refreshPrBase gives the result of the command, refusals and b
   const padded = await run({ target: { repo: " o/r ", pr: "7" } });
   assert.deepEqual(padded.reconcile[0].options, target);
   assert.deepEqual(padded.children[0].slice(1), ARGS);
-  assert.ok(padded.calls[0].args.includes("o/r"));
   for (const bad of [{ repo: "nope", pr: 7 }, { repo: "o/r", pr: "0" }]) {
     const r = await run({ target: bad });
     assert.equal(r.out.ok, false);
@@ -208,7 +210,6 @@ for (const [name, setup, message] of [
   ["a branch name that git push reads as a force refspec", { branch: "+x", view: { ...VIEW, headRefName: "+x" } }, /branch/],
   ["a branch name that git push reads as a flag", { branch: "-f", view: { ...VIEW, headRefName: "-f" } }, /branch/],
   ["a cross-repository PR", { view: { ...VIEW, isCrossRepository: true } }, /cross-repository/],
-  ["a PR view without isCrossRepository", { view: { ...VIEW, isCrossRepository: undefined } }, /cross-repository/],
 ]) {
   test(`${name} refuses before any merge`, async () => {
     const r = await run(setup);
@@ -230,13 +231,19 @@ for (const [state, recovery] of [
     const r = await run({ view: { ...VIEW, state } });
     assert.equal(r.code, 1);
     assert.equal(r.out.ok, false);
-    assert.match(r.out.error, /not OPEN/);
+    assert.match(r.out.error, state ? /not OPEN/ : /no field state/);
     assert.equal(r.out.recovery, recovery);
     assert.equal(r.resolve.length, 0);
     assert.equal(r.pushes.length, 0);
-    assert.ok(r.calls[0].args.at(-1).split(",").includes("state"));
   });
 }
+
+test("a PR view without isCrossRepository refuses before any merge", async () => {
+  const r = await run({ view: { ...VIEW, isCrossRepository: undefined } });
+  assert.match(r.out.error, /no field isCrossRepository/);
+  assert.equal(r.out.recovery, REPEAT);
+  assert.equal(r.pushes.length, 0);
+});
 
 test("a gh failure before the merge refuses with the repeat recovery", async () => {
   const r = await run({ view: null });

@@ -9,6 +9,7 @@ import { resolvePrConflicts } from "./resolve-pr-conflicts.mts";
 import { parseCopilotBodyDispositionMarker, parseReviewBodyDispositionMarkers } from "../github/_copilot-body-disposition.mts";
 import { isTrustedRestComment, UNTRUSTED_CONVERSATION_COMMENT_REMEDY } from "@dev-loops/core/github/comment-trust";
 import { detectRepoSlug, parseRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { listIssueComments } from "@dev-loops/core/github/pr-reads";
 import { resolveRunId, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { fanoutUnavailableError } from "@dev-loops/core/loop/gate-fanin";
 import { execFileSync } from "node:child_process";
@@ -335,6 +336,8 @@ export function parseHandoffCliArgs(argv: string[], { cwd = process.cwd() } = {}
   }
   return options;
 }
+const COMMENT_READ_TIMEOUT_MS = 60_000;
+
 /**
  * Detect recent human (non-bot) comments on a PR since the last subagent action.
  * Determines "last subagent action" by finding the most recent bot/Copilot comment
@@ -348,27 +351,17 @@ function skippedUntrustedField(check: HumanCommentCheck) {
   return logins.length > 0 ? { skippedUntrustedComments: { logins, remedy: UNTRUSTED_CONVERSATION_COMMENT_REMEDY } } : {};
 }
 
-export async function detectRecentHumanComments({ repo, pr, claimedAtMs }: { repo: string; pr: number; claimedAtMs?: number }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild }: Runtime = {}): Promise<HumanCommentCheck> {
+export async function detectRecentHumanComments({ repo, pr, claimedAtMs }: { repo: string; pr: number; claimedAtMs?: number }, { env = process.env, runChild = defaultRunChild }: Runtime = {}): Promise<HumanCommentCheck> {
   try {
-    const result = await runChild(
-      ghCommand,
-      ["api", `repos/${repo}/issues/${pr}/comments`, "--paginate", "--jq", ".[]"],
-      env,
-    );
-    if (result.code !== 0) {
+    // Counts the read for a caller that reports its tool calls; the client starts no child.
+    (runChild as { countCalls?: (count: number) => void }).countCalls?.(1);
+    let comments: Awaited<ReturnType<typeof listIssueComments>>;
+    try {
+      comments = await listIssueComments({ repo, pr }, { env, signal: AbortSignal.timeout(COMMENT_READ_TIMEOUT_MS) });
+    } catch {
       return { paused: false, error: "comment_fetch_failed", detail: "Failed to fetch PR comments; human comment detection unavailable." };
     }
-    const lines = result.stdout.trim().split("\n").filter(Boolean);
-    if (lines.length === 0) {
-      return { paused: false };
-    }
-    let comments;
-    try {
-      comments = lines.map((line) => JSON.parse(line));
-    } catch {
-      return { paused: false, error: "comment_parse_failed", detail: "Failed to parse PR comments JSON; human comment detection unavailable." };
-    }
-    if (!Array.isArray(comments)) {
+    if (comments.length === 0) {
       return { paused: false };
     }
 

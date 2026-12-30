@@ -10,7 +10,8 @@ import { makeGhMock as makeGhMockRaw, runIdFreeEnv, withLaneRunContext, runMain,
 // Gate-formatted fixture comments need a maintainer identity (ADR 0248).
 const makeGhMock = (entries, options) => makeGhMockRaw(trustGhEntries(entries), options);
 
-import { detectRecentHumanComments, isBehindBaseMergeState, isConflictingMergeState, parseHandoffCliArgs, runBasePickupPreflight, runCli, runHandoff } from "../../scripts/loop/copilot-pr-handoff.mts";
+import { FAKE_GITHUB_ENV, installGhBridge, removeGhBridge } from "../_github-fake.mjs";
+import { detectRecentHumanComments,isBehindBaseMergeState, isConflictingMergeState, parseHandoffCliArgs, runBasePickupPreflight, runCli, runHandoff } from "../../scripts/loop/copilot-pr-handoff.mts";
 import { STATE } from "../../packages/core/src/loop/copilot-loop-state.mts";
 import { evaluateMergePreconditions } from "../../packages/core/src/loop/merge-approval.mts";
 import { evaluatePrGateCoordination, PR_CHECKPOINT_ACTION } from "../../packages/core/src/loop/pr-gate-coordination.mts";
@@ -1711,7 +1712,7 @@ test("copilot-pr-handoff supersedes a confirmed-dead run's claim and proceeds in
       { assertArgs: ["pr", "view", "17", "--repo", "owner/repo"], stdout: OPEN_PR + "\n" },
       { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[{"login":"Copilot"}],"teams":[]}\n' },
       { assertArgs: ["api", "graphql"], stdout: EMPTY_THREADS + "\n" },
-      { assertArgs: ["api", "repos/owner/repo/issues/17/comments", "--paginate", "--jq", ".[]"], stdout: BOT_COMMENT + "\n" },
+      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: `[[${BOT_COMMENT}]]\n` },
     ]);
 
     const result = await runNode(["--repo", "owner/repo", "--pr", "17"], {
@@ -1752,10 +1753,11 @@ async function detect(comments, options = {}) {
   const calls = [];
   const runChild = async (_command, args) => {
     calls.push(args);
-    return { code: 0, stdout: comments.map((comment) => JSON.stringify(comment) + "\n").join(""), stderr: "" };
+    return { code: 0, stdout: JSON.stringify([comments]), stderr: "" };
   };
-  const result = await detectRecentHumanComments({ repo: "owner/repo", pr: 17, ...options }, { env: {}, runChild });
-  assert.deepEqual(calls, [["api", "repos/owner/repo/issues/17/comments", "--paginate", "--jq", ".[]"]]);
+  installGhBridge(runChild);
+  const result = await detectRecentHumanComments({ repo: "owner/repo", pr: 17, ...options }, { env: FAKE_GITHUB_ENV }).finally(removeGhBridge);
+  assert.deepEqual(calls, [["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"]]);
   return result;
 }
 
@@ -2013,8 +2015,8 @@ test("copilot-pr-handoff runs human comment check when DEVLOOPS_RUN_ID is set", 
       },
       // human comment check
       {
-        assertArgs: ["api", "repos/owner/repo/issues/17/comments", "--paginate", "--jq", ".[]"],
-        stdout: BOT_COMMENT + "\n" + HUMAN_COMMENT + "\n",
+        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"],
+        stdout: `[[${BOT_COMMENT},${HUMAN_COMMENT}]]\n`,
       },
     ]);
 
@@ -2072,8 +2074,8 @@ test("copilot-pr-handoff releases runner ownership at the terminal human-checkpo
         stdout: EMPTY_THREADS + "\n",
       },
       {
-        assertArgs: ["api", "repos/owner/repo/issues/17/comments", "--paginate", "--jq", ".[]"],
-        stdout: BOT_COMMENT + "\n" + HUMAN_COMMENT + "\n",
+        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"],
+        stdout: `[[${BOT_COMMENT},${HUMAN_COMMENT}]]\n`,
       },
     ]);
 
@@ -2168,7 +2170,7 @@ test("copilot-pr-handoff stops when human comment check fails with non-zero exit
       },
       // human comment check: gh API fails
       {
-        assertArgs: ["api", "repos/owner/repo/issues/17/comments", "--paginate", "--jq", ".[]"],
+        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"],
         stdout: "",
         stderr: "gh: API error",
         exitCode: 1,
@@ -2236,7 +2238,7 @@ test("copilot-pr-handoff stops when human comment check fails with invalid JSON"
       },
       // human comment check: returns invalid JSON
       {
-        assertArgs: ["api", "repos/owner/repo/issues/17/comments", "--paginate", "--jq", ".[]"],
+        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"],
         stdout: "not valid json { broken\n",
       },
       // performCopilotReviewRequest → fetchCopilotReviewIds
@@ -2274,7 +2276,7 @@ test("copilot-pr-handoff stops when human comment check fails with invalid JSON"
     assert.equal(output.terminal, true);
     assert.ok(output.humanCommentPause, "expected humanCommentPause field");
     assert.equal(output.humanCommentPause.reason, "human_comment_check_unavailable");
-    assert.equal(output.humanCommentPause.error, "comment_parse_failed");
+    assert.equal(output.humanCommentPause.error, "comment_fetch_failed");
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
