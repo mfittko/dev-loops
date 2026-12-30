@@ -91,11 +91,19 @@ test("thread mode pins every non-gate thread with its path and line, and no gate
 
 test("thread mode with only gate-authored threads writes no work order and prints judgeSkipped", async () => {
   await withDir(async (root) => {
-    await seed(root, { threads: [thread("T_gate", `${MARKER}\nA gate finding.`)] });
+    await seed(root, { threads: [thread("T_gate", `${MARKER}\nA gate finding.`), thread("T_unreadable", `${MARKER.replace(" round=1", "")}\nA gate finding.`)] });
     const { code, stdout } = await captured(() => emitMain(CLI_BASE, { cwd: root }));
     assert.equal(code, 0);
     assert.deepEqual(JSON.parse(stdout), { ok: true, judgeSkipped: true });
     assert.equal(existsSync(path.join(root, "tmp", "gate-judge")), false);
+  });
+});
+
+test("thread mode keeps an external thread that quotes a partial finding marker", async () => {
+  await withDir(async (root) => {
+    const quoted = "Use this form:\n```suggestion\n<!-- dev-loops:finding <fp16> severity=<s> angle=<a>\n```";
+    const plan = await emitThreadJudgeWorkOrder(await seed(root, { threads: [thread("T_quoted", quoted)] }));
+    assert.deepEqual(plan.workOrder.threads.map((t) => t.threadId), ["T_quoted"]);
   });
 });
 

@@ -271,8 +271,10 @@ function closure(graph, entry) {
 const PURE = [
   "scripts/github/_verdict-body.mts",
   "scripts/github/_gate-finding-text.mts",
+  "scripts/github/_finding-rendering.mts",
   "scripts/lib/head-sha.mts",
   "packages/core/src/loop/finding.mts",
+  "packages/core/src/github/gate-verdict-comment.mts",
 ];
 const EFFECT_MODULES = /^(?:node:)?(?:child_process|cluster|dgram|dns|fs|http|http2|https|net|os|perf_hooks|process|readline|sqlite|tls|worker_threads)(?:\/|$)|^bun(?::|$)|^@octokit\//u;
 
@@ -375,13 +377,11 @@ const RULES = {
 const LISTED = {
   "scripts-lib": {},
   "library-command": {
-    "surface-markers": [
+    "surface-rounds": [
       "scripts/github/_gate-finding-surface.mts -> scripts/github/post-gate-findings.mts",
       "scripts/github/_policy-change-approval.mts -> scripts/github/post-gate-findings.mts",
       "scripts/github/_signed-decision-handoff.mts -> scripts/github/post-gate-findings.mts",
       "scripts/github/_untrusted-skip-note.mts -> scripts/github/post-gate-findings.mts",
-    ],
-    "surface-rounds": [
       "scripts/github/_gate-finding-surface.mts -> scripts/github/edit-pr.mts",
       "scripts/github/_gate-finding-surface.mts -> scripts/github/list-review-threads.mts",
     ],
@@ -509,7 +509,7 @@ const LISTED = {
       "scripts/github/_gate-finding-surface.mts -> ./_verdict-body.mts",
       "scripts/github/_gate-finding-surface.mts -> @dev-loops/core/github/pr-reads",
     ],
-    "surface-markers": ["scripts/github/post-gate-findings.mts -> ./_gate-finding-text.mts"],
+    "surface-rounds": ["scripts/github/post-gate-findings.mts -> ./_gate-finding-text.mts"],
     "poster-rest": ["scripts/github/upsert-checkpoint-verdict.mts -> ./_verdict-body.mts"],
     merge: [
       "scripts/github/merge-pr.mjs -> ./_patch-id.mts",

@@ -36,12 +36,14 @@ import { fixerEmitCarryAccepts } from "./_carried-verdict.mts";
 import { detectInternalOnly } from "../loop/detect-internal-only-pr.mts";
 import { FULL_HEAD_SHA_ERROR, normalizeFullHeadSha } from "../lib/head-sha.mts";
 import { convertPrToDraft, markPrReady } from "./_draft-transition.mts";
-import { listIssueComments, resolveAuthenticatedLogin } from "./post-gate-findings.mts";
+import { listIssueComments } from "./post-gate-findings.mts";
+import { resolveAuthenticatedLogin } from "./_viewer-login.mts";
+import { collectSuppressedFingerprints, filterTrustedRoundInputs, isDeferredGateThread } from "./_finding-markers.mts";
+import { renderInlineCommentBody } from "./_finding-rendering.mts";
 import { VALID_DISPOSITIONS, refuseOpenHumanDecision } from "./write-gate-findings-log.mts";
 import {
   assertHumanReviewVocabulary,
   buildCommentableLineSet,
-  collectSuppressedFingerprints,
   createGateReview,
   discardPendingReview,
   fetchPrFiles,
@@ -49,16 +51,13 @@ import {
   findOwnPendingDraft,
   findOwnSubmittedReview,
   fingerprintFinding,
-  filterTrustedRoundInputs,
   isBelowInlineFloor,
-  isDeferredGateThread,
   isVisibleFinding,
   isLocatableFinding,
   isFindingsLogName,
   listLocalFindingsLogFiles,
   listPrReviews,
   readGateFindingsLedger,
-  renderInlineCommentBody,
   resolveGateRound,
   submitPendingReview,
   updateGateReview,

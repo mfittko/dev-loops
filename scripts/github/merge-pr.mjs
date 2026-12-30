@@ -56,7 +56,7 @@ import { fetchHeadDeclaredKeys as unboundedFetchHeadDeclaredKeys } from "./fetch
 import { ghAsync } from "@dev-loops/core/github/gh-call-log";
 import { promisify } from "node:util";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
-import { DEFERRED_SUMMARY_MARKER, LISTED_FINGERPRINT_RE, isDeferralCommentFromPr, resolveTrustedEvidencePredicate } from "./_gate-finding-surface.mts";
+import { DEFERRED_SUMMARY_MARKER, LISTED_FINGERPRINT_RE, isDeferralCommentFromPr, resolveTrustedEvidencePredicate } from "./_finding-markers.mts";
 import { commentIssue as coreCommentIssue, keepSameRepoClosingRefs } from "@dev-loops/core/github/issue-ops";
 import { closingRefs, prBodyReopensIssue } from "../loop/_slice-linkage.mts";
 import { readOperatorFocusFile, rejectedFingerprints } from "../loop/_operator-focus.mts";
