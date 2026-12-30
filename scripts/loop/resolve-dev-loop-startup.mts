@@ -1576,7 +1576,7 @@ async function withPrRunnerClaim(result: StartupResult, { pr, repo, cwd }: { pr?
   // cast: each refusal of the claim sets a message.
   return { ...buildNeedsReconcileStartupResult(result.bundle ?? {}, claim.message as string, result.bundle?.pendingRetrospectives), reason: claim.error };
 }
-// The assignee is the last write of a start: every refusal and the PR runner claim come first.
+// The assignee write follows every refusal and the PR runner claim; only best-effort board writes come after it.
 // A failed write releases that claim, so the refused start leaves neither.
 async function assignLast(assign: NonNullable<StartFacts["assign"]>, result: StartupResult, { pr, repo, cwd }: { pr?: number; repo: string | null; cwd: string }) {
   try {

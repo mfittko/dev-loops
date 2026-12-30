@@ -141,7 +141,7 @@ const CODES = {
   "scripts/docs/validate-rule-ownership.mjs --no-such-option": 1,
 };
 
-// The changed lines of a recorded help text. `loop startup` (issue 4625) describes the read-only form and writes the assignee last.
+// The changed lines of a recorded help text. `loop startup` (issue 4625) describes the read-only form and writes the assignee after every refusal and the PR runner claim.
 const HELP_DIFFERENCES = {
   "scripts/loop/resolve-dev-loop-startup.mjs": [
     [
