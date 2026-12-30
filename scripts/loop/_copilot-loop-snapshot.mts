@@ -200,11 +200,10 @@ export async function autoDetectSnapshot(
   }
   // Shared with detect-pr-gate-coordination-state.mjs and the request tool: a
   // trusted copilot-body-disposition record clears the body finding.
-  const bodyRuntime = { env, ghCommand, runChild, cwd };
   const bodyFeedback = await resolveCurrentHeadBodyFeedback(
     // cast: a payload without a head gives null, which the resolver refuses or ignores as before.
     { repo, pr, headSha: prHeadSha as string, reviewSummary, reviewThreads },
-    bodyRuntime,
+    { env, runChild, cwd },
   );
   const snapshot = buildSnapshotFromPrFacts({
     prData,

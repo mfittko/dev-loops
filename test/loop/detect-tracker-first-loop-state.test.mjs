@@ -13,7 +13,7 @@ test("the issue state comes from the gh-wire issue read and the open PR from the
       { assertArgs: ["issue", "view", "7", "--repo", "owner/repo"], stdout: JSON.stringify({ state: "OPEN" }) },
       { assertArgs: ["pr", "list", "--repo", "owner/repo"], stdout: JSON.stringify({ number: 9, state: "OPEN", headRefName: "x" }) },
     ]);
-    const result = await runNode(scriptPath, ["--repo", "owner/repo", "--issue", "7"], { env, cwd: dir });
+    const result = await runNode(scriptPath, ["--repo", " owner/repo", "--issue", "7"], { env, cwd: dir });
     assert.equal(result.code, 0, result.stderr);
     const { snapshot } = JSON.parse(result.stdout);
     assert.equal(snapshot.rawTrackerState, "OPEN");

@@ -34,6 +34,7 @@ function parseCliArgs(argv: string[]): Options {
   const parseError = buildParseError(USAGE);
   const opts = parseCommandArgs<Options>(argv, OPTIONS, parseError, { positionalLabel: null });
   if (opts.help) return opts;
+  opts.repo = opts.repo?.trim();
   // A plain Error: this refusal has no usage hint.
   if (!opts.repo || !opts.issue) throw new Error("--repo and --issue required");
   opts.issue = parseIssueNumber(String(opts.issue), parseError);

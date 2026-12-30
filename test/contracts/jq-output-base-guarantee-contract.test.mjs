@@ -549,8 +549,6 @@ for (const [relPath, buildArgs] of MUTATION_WRAPPERS) {
 // below for a representative subset of these.
 const HELP_DOCUMENTS_JQ_FLAGS_SCRIPTS = [
   "loop/checkpoint-contract.mjs",
-  "loop/detect-tracker-first-loop-state.mjs",
-  "loop/detect-tracker-pr-state.mjs",
   "loop/cleanup-worktree.mjs",
   "loop/inspect-run-viewer-ci-changes.mjs",
   "github/close-gate-findings.mjs",
