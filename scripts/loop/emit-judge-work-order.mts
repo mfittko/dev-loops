@@ -75,7 +75,16 @@ const PACKAGE_ROOT = new URL("../../", import.meta.url);
 // The gate segment of a thread-mode ref and directory. It gates nothing, so GATE_NAMES does not hold it.
 const THREAD_JUDGE_GATE = "external_threads";
 
-function threadJudgeDir({ repo, pr, headSha, tmpRoot = "tmp" }) {
+/** Parsed JSON: the work order, plans, verdicts and captures read from disk. */
+type Json = any;
+type PrNumber = string | number;
+interface Source {
+  read: { kind: string; path: string; sha256: string; bytes: number; required: boolean; before: string; angle?: string };
+  bytes: Buffer;
+}
+type Emission<Skip> = Partial<Awaited<ReturnType<typeof publishJudgePlan>>> & { judgeSkipped?: Skip };
+
+function threadJudgeDir({ repo, pr, headSha, tmpRoot = "tmp" }: { repo: string; pr: PrNumber; headSha: string; tmpRoot?: string }) {
   if (!/^[1-9]\d*$/.test(String(pr))) throw new Error(`--pr ${JSON.stringify(pr)} is not a positive integer`);
   return path.join(tmpRoot, "gate-judge", repoSlugFor(repo), `pr-${pr}`, `${THREAD_JUDGE_GATE}-${headSha}`);
 }
@@ -84,7 +93,7 @@ function threadJudgeDir({ repo, pr, headSha, tmpRoot = "tmp" }) {
  * The registered rule IDs the findings ledger cites, each with its rule paragraph and owning doc (the file that carries
  * its `<!-- rule: ID -->` marker), so the judge reads the rule text without searching the oversize contract.
  */
-async function citedRulesFor(findingsValue) {
+async function citedRulesFor(findingsValue: unknown) {
   const known = loadKnownRuleIds();
   const ids = [...new Set(JSON.stringify(findingsValue).match(RULE_ID_CITATION_RE) ?? [])].filter((id) => known.has(id)).sort();
   if (ids.length === 0) return [];
@@ -92,7 +101,7 @@ async function citedRulesFor(findingsValue) {
   return ids.filter((id) => owners.has(id)).map((id) => ({ id, ...owners.get(id) }));
 }
 
-const renderCitedRules = (rules = []) => rules.length === 0 ? "" : `## Cited rules
+const renderCitedRules = (rules: { id: string; doc: string; text: string }[] = []) => rules.length === 0 ? "" : `## Cited rules
 
 | Rule | Doc | Text |
 | --- | --- | --- |
@@ -100,20 +109,23 @@ ${rules.map((rule) => `| \`${rule.id}\` | ${rule.doc} | ${rule.text.replaceAll("
 
 `;
 
-const livePrBody = async ({ repo, pr }) => (await viewPr({ repo, pr, fields: "body" })).pr.body;
+const livePrBody = async ({ repo, pr }: { repo: string; pr: PrNumber }) => (await viewPr({ repo, pr, fields: "body" })).pr.body;
 
-const liveIssueComments = async ({ repo, issue }) => (await viewIssue({ repo, issue, fields: "comments" })).issue.comments ?? [];
+const liveIssueComments = async ({ repo, issue }: { repo: string; issue: number }) => (await viewIssue({ repo, issue, fields: "comments" })).issue.comments ?? [];
 
-const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
-const judgeDir = ({ repo, pr, gate, headSha, tmpRoot }) => (gate === THREAD_JUDGE_GATE
+const sha256 = (bytes: string | Buffer) => createHash("sha256").update(bytes).digest("hex");
+const judgeDir = ({ repo, pr, gate, headSha, tmpRoot }: { repo: string; pr: PrNumber; gate: string; headSha: string; tmpRoot?: string }) => (gate === THREAD_JUDGE_GATE
   ? threadJudgeDir({ repo, pr, headSha, tmpRoot })
   : buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, dir: "gate-judge" }));
 
 // The existing operator focus file carries the operator's --prior-verdict paths to the coordinator that runs the emitter.
-const priorVerdictCarrier = (gate, headSha) => `The orchestrator writes the approved --prior-verdict paths into the round text of the operator focus file (--operator-focus-file) together with this run's --gate ${gate} and --head-sha ${headSha}, and then resumes. The paths apply to this run only: a later head derives the paths again.`;
+const priorVerdictCarrier = (gate: string, headSha: string) => `The orchestrator writes the approved --prior-verdict paths into the round text of the operator focus file (--operator-focus-file) together with this run's --gate ${gate} and --head-sha ${headSha}, and then resumes. The paths apply to this run only: a later head derives the paths again.`;
 
 class Refusal extends Error {
-  constructor(message, refusal, recovery) {
+  declare refusal?: string;
+  declare recovery?: string;
+
+  constructor(message: string, refusal?: string, recovery?: string) {
     super(message);
     if (refusal) this.refusal = refusal;
     if (recovery) this.recovery = recovery;
@@ -125,9 +137,9 @@ class Refusal extends Error {
  * (retained rounds included, as `gate prior-heads` reads them), the `judge-verdict.json` that its stamped `judgeExecution` names, found in
  * the first listed checkout that holds it. A ledger with no stamped execution (unjudged or judgeSkipped) pins nothing; the first round has no ledger.
  */
-async function derivePriorVerdictPaths({ repo, pr, gate, headSha, checkoutRoot, cwd }) {
-  const unreadable = [];
-  const rounds = await readClosedPriorRoundLogs({ repo, pr, gate, headSha, tmpRoot: resolveGateArtifactTmpRoot(checkoutRoot) }, { repoRoot: checkoutRoot, withPaths: true, onUnreadable: (name) => unreadable.push(name) });
+async function derivePriorVerdictPaths({ repo, pr, gate, headSha, checkoutRoot, cwd }: { repo: string; pr: PrNumber; gate: string; headSha: string; checkoutRoot: string; cwd: string }) {
+  const unreadable: string[] = [];
+  const rounds = await readClosedPriorRoundLogs({ repo, pr, gate, headSha, tmpRoot: resolveGateArtifactTmpRoot(checkoutRoot) }, { repoRoot: checkoutRoot, withPaths: true, onUnreadable: (name: string) => unreadable.push(name) });
   if (unreadable.length > 0) {
     const ledgerDir = path.dirname(path.resolve(checkoutRoot, buildLogPath({ repo, pr, gate, headSha, tmpRoot: resolveGateArtifactTmpRoot(checkoutRoot) })));
     throw new Refusal(`prior-round ledger(s) ${unreadable.join(", ")} are unreadable, so the prior judge verdicts cannot be derived`, undefined, `operator: hand back, and delete or hand-edit no ledger in ${ledgerDir}. The operator runs scripts/github/quarantine-gate-findings-log.mjs with --prev-head <that head> for a live ledger (<name>-<sha>.json) that holds invalid JSON, or passes --prior-verdict <path> for each prior ledger that stamps a judgeExecution (it replaces the whole derivation). For an unreadable ledger that quarantine does not move, the operator passes as --prior-verdict the first file that exists: a judge-verdict.json under gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/<judgeExecution>/, the ledger file itself when it is valid JSON, or gate-fanin/<repo-slug>/pr-<N>/<gate>-<head>/ledger.json. ${priorVerdictCarrier(gate, headSha)}`);
@@ -144,7 +156,7 @@ async function derivePriorVerdictPaths({ repo, pr, gate, headSha, checkoutRoot, 
   return found;
 }
 
-async function readSource(kind, filePath) {
+async function readSource(kind: string, filePath: string): Promise<Source> {
   // The findings ledger is a sealed artifact: verify its bytes before pinning them.
   const reader = kind === "findings" ? async () => Buffer.from(await readSealed(filePath), "utf8") : () => readFile(filePath);
   const bytes = await reader().catch((error) => {
@@ -157,16 +169,16 @@ async function readSource(kind, filePath) {
   return { read: { kind, path: filePath, sha256: sha256(bytes), bytes: bytes.length, required: true, before: "judgment" }, bytes };
 }
 
-function parseSource({ read, bytes }) {
+function parseSource({ read, bytes }: Source): Json {
   try { return JSON.parse(bytes.toString("utf8")); } catch { throw new Refusal(`required judge source ${read.kind} is not JSON: ${read.path}`); }
 }
 
 const pinnedContracts = () => Promise.all(JUDGE_CONTRACTS.map(async (rel) => ({ path: rel, digest: sha256(await readFile(new URL(rel, PACKAGE_ROOT))) })));
 
 // The context renders only its own fields; the procedure lives in the role template (ADR 2482).
-export function renderWorkOrder(workOrder, executionIdentity) {
+export function renderWorkOrder(workOrder: Json, executionIdentity: string) {
   // The Cited rules table above holds the rule text; the JSON block prints only {id, doc} (plan.workOrder keeps the text).
-  const printed = workOrder.citedRules ? { ...workOrder, citedRules: workOrder.citedRules.map(({ id, doc }) => ({ id, doc })) } : workOrder;
+  const printed = workOrder.citedRules ? { ...workOrder, citedRules: workOrder.citedRules.map(({ id, doc }: { id: string; doc: string }) => ({ id, doc })) } : workOrder;
   return `# Judge work order (ADR 0106)
 
 ${renderTemplatePullRead(workOrder.roleTemplate, executionIdentity)}${renderOperatorFocusSection(workOrder.operatorFocus)}${renderCitedRules(workOrder.citedRules)}## Work order
@@ -181,8 +193,12 @@ ${JSON.stringify(printed, null, 2)}
  * Emit one judge work order. Returns the plan record written beside it. Throws
  * Refusal on a missing or inconsistent source. `roundId` is injectable for tests.
  */
-export async function emitJudgeWorkOrder({ repo, pr, gate, headSha, findingsFile, specFile, identityFile, priorVerdicts = [], round = null, harness, operatorFocusFile, env = process.env, cwd = process.cwd(), tmpRoot, fetchLivePrBody = livePrBody, fetchIssueComments = liveIssueComments, roundId = `j${Date.now()}-${randomBytes(4).toString("hex")}` }) {
-  harness = checkHeadAndHarness(headSha, harness, env);
+export async function emitJudgeWorkOrder({ repo, pr, gate, headSha, findingsFile, specFile, identityFile, priorVerdicts = [], round = null, harness, operatorFocusFile, env = process.env, cwd = process.cwd(), tmpRoot, fetchLivePrBody = livePrBody, fetchIssueComments = liveIssueComments, roundId = `j${Date.now()}-${randomBytes(4).toString("hex")}` }: {
+  repo: string; pr: PrNumber; gate: string; headSha: string; findingsFile: string; specFile: string; identityFile: string;
+  priorVerdicts?: string[]; round?: number | null; harness?: string; operatorFocusFile?: string; env?: NodeJS.ProcessEnv; cwd?: string; tmpRoot?: string;
+  fetchLivePrBody?: typeof livePrBody; fetchIssueComments?: typeof liveIssueComments; roundId?: string;
+}): Promise<Emission<{ reason: string; specDigest: string }> & { scopeDrift?: object; nextStep?: string }> {
+  harness =checkHeadAndHarness(headSha, harness, env);
   if (round !== null && !(Number.isInteger(round) && round > 0)) {
     throw Object.assign(new Refusal(`--round must be a positive integer, got ${round}`), { refusal: "invalid_round" });
   }
@@ -199,41 +215,41 @@ export async function emitJudgeWorkOrder({ repo, pr, gate, headSha, findingsFile
     // The live current-head ledger counts only when the writer will retain it (the shared isInRoundRewrite predicate).
     let rewrite = false;
     if (names.includes(path.basename(currentLedger))) {
-      try { rewrite = isInRoundRewrite(JSON.parse(await readSealed(currentLedger))); } catch (err) { if (err?.code === OUT_OF_BAND_WRITE) throw err; }
+      try { rewrite = isInRoundRewrite(JSON.parse(await readSealed(currentLedger))); } catch (err: any) { if (err?.code === OUT_OF_BAND_WRITE) throw err; }
     }
     const prior = names.length - (rewrite ? 1 : 0);
     round = Math.max(resolved, prior + 1);
   }
   tmpRoot ??= path.join(checkoutRoot, "tmp");
-  const abs = (p) => path.resolve(cwd, p);
+  const abs = (p: string) => path.resolve(cwd, p);
   const dir = path.resolve(judgeDir({ repo, pr, gate, headSha, tmpRoot }));
   const findings = await readSource("findings", abs(findingsFile));
   const { spec, identitySource, identity, specDigest } = await readSpecSources({ specFile: abs(specFile), identityFile: abs(identityFile), headSha });
   // The PR declared scope and the diff reach the judge through the round's evidence read.
   const context = await readJson(abs(buildGateContextPath({ repo, pr, gate, headSha, tmpRoot })));
-  const evidenceRead = context?.requiredReads?.find((read) => read?.kind === "evidence");
+  const evidenceRead = context?.requiredReads?.find((read: Json) => read?.kind === "evidence");
   if (!evidenceRead) throw new Refusal(`no gate-context evidence read for ${gate} at ${headSha}; pass the --tmp-root the round's context was written with, or run write-gate-context.mjs for this round first`);
   // write-gate-context records the evidence path relative to the checkout that owns tmpRoot (<checkout>/tmp).
   const evidence = await readSource("evidence", path.resolve(path.dirname(abs(tmpRoot)), evidenceRead.path));
   if (evidence.read.sha256 !== evidenceRead.sha256) throw new Refusal(`gate-context evidence ${evidenceRead.path} changed since the round was built; rebuild the round context`);
   // The PR body is a separate round-bound read; it must still be the live body, and the emitter never refreshes the pin.
-  const prBodyRead = context?.requiredReads?.find((read) => read?.kind === "pr-body");
+  const prBodyRead = context?.requiredReads?.find((read: Json) => read?.kind === "pr-body");
   if (!prBodyRead) throw new Refusal(`no gate-context pr-body read for ${gate} at ${headSha}; rebuild the round context with write-gate-context.mjs`);
   const prBody = await readSource("pr-body", path.resolve(path.dirname(abs(tmpRoot)), prBodyRead.path));
   if (prBody.read.sha256 !== prBodyRead.sha256) throw new Refusal(`gate-context pr-body ${prBodyRead.path} changed since the round was built; rebuild the round context`);
   let liveBody;
   try {
     liveBody = await fetchLivePrBody({ repo, pr });
-  } catch (err) {
+  } catch (err: any) {
     throw Object.assign(new Refusal(`GATE-EXEC-BODY-ONLY-RERUN: the live PR body could not be read (${err.message}); the pinned pr-body ${prBodyRead.path} cannot be compared`), { refusal: "pr_body_unreadable" });
   }
   const liveSha256 = sha256(renderPrBodyRead(liveBody));
   if (liveSha256 !== prBody.read.sha256) {
     throw Object.assign(new Refusal(`GATE-EXEC-BODY-ONLY-RERUN: the pinned pr-body ${prBodyRead.path} has sha256 ${prBody.read.sha256}, but the live PR body has sha256 ${liveSha256}; rebuild the round context with write-gate-context.mjs at this head`), { refusal: "pr_body_stale" });
   }
-  const priors = [];
-  const priorSpecVerdicts = [];
-  const pinPriors = async (paths) => {
+  const priors: Source[] = [];
+  const priorSpecVerdicts: Source[] = [];
+  const pinPriors = async (paths: string[]) => {
     for (const prior of paths) {
       priors.push(await readSource("prior-judge-verdict", prior));
       // The prior round's spec-authority verdict sits beside its judge verdict; it shows the verdict shape and the prior outcomes.
@@ -265,7 +281,7 @@ export async function emitJudgeWorkOrder({ repo, pr, gate, headSha, findingsFile
   const secondModel = secondResult?.status === "completed" ? await readSource("second-model", secondResult.resultPath) : null;
   if (secondModel) secondModel.read.angle = SECOND_MODEL_ANGLE;
   const secondStart = copilotBodyClusterId + (copilotBody ? parseSource(copilotBody).findings.length : 0);
-  const secondModelClusterIds = (secondModel ? parseSource(secondModel).findings : []).map((_finding, i) => secondStart + i);
+  const secondModelClusterIds = (secondModel ? parseSource(secondModel).findings : []).map((_finding: unknown, i: number) => secondStart + i);
   // A well-formed empty ledger with no pinned Copilot body or second-model finding has nothing to dispose (GATE-EXEC-JUDGE-PHASE); write no plan, work order or index entry.
   const ledgerFindings = Array.isArray(findingsRead) ? findingsRead : findingsRead?.findings;
   if (Array.isArray(ledgerFindings) && ledgerFindings.length === 0 && !copilotBody && secondModelClusterIds.length === 0) {
@@ -285,10 +301,10 @@ export async function emitJudgeWorkOrder({ repo, pr, gate, headSha, findingsFile
     let comments;
     try {
       comments = await fetchIssueComments({ repo, issue: Number(linkedIssue) });
-    } catch (err) {
+    } catch (err: any) {
       throw Object.assign(new Refusal(`the comments of linked issue #${linkedIssue} could not be read (${err.message}); rerun the emitter at the same head once GitHub is reachable, or, for a deleted, transferred or inaccessible issue, rebuild the round context with write-gate-context.mjs and drop or correct --acceptance-criteria when you supplied it`), { refusal: "grill_results_unreadable" });
     }
-    const body = latestResultsBody(comments.filter((comment) => comment?.viewerDidAuthor === true || isTrustedAssociation(comment?.authorAssociation)));
+    const body = latestResultsBody(comments.filter((comment: Json) => comment?.viewerDidAuthor === true || isTrustedAssociation(comment?.authorAssociation)));
     if (body !== null) {
       // Per-roundId file: each emission uses a fresh roundId, so this file is never rewritten.
       const grillFile = path.join(dir, roundId, "grill-results.md");
@@ -313,7 +329,7 @@ export async function emitJudgeWorkOrder({ repo, pr, gate, headSha, findingsFile
     harness,
     // Judge inputs, never a deferral rule: the gate round and the medium fix window. The judge decides act, defer or reject for every cluster in every round.
     round,
-    mediumFixWindow: resolveGateConfig(config, GATE_CONFIG_KEY[gate] ?? "preApproval").mediumFixWindow,
+    mediumFixWindow: resolveGateConfig(config, GATE_CONFIG_KEY[gate as keyof typeof GATE_CONFIG_KEY] ?? "preApproval").mediumFixWindow, // a gate without an entry takes the fallback
     // Act items of the closed prior rounds. A cluster that repeats one sets `resurfaces` to its fingerprint; every other act item is new.
     // A closure round carries its own list in the context (it may come from another --tmp-root); copy it rather than re-reading this checkout's history.
     ...(copilotBody ? { copilotBodyClusterId } : {}),
@@ -351,14 +367,14 @@ export async function emitJudgeWorkOrder({ repo, pr, gate, headSha, findingsFile
   return publishJudgePlan({ workOrder, dir, tmpRoot, checkoutRoot, repo, pr, gate, headSha, roundId });
 }
 
-function checkHeadAndHarness(headSha, harness, env) {
+function checkHeadAndHarness(headSha: string, harness: string | undefined, env: NodeJS.ProcessEnv): string {
   if (!/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(headSha)) throw new Refusal(`--head-sha must be a full 40- or 64-char lowercase SHA, got ${headSha}`);
   const resolved = harness ?? resolveRuntimeHarness(env);
   if (!["claude", "pi", "codex"].includes(resolved)) throw Object.assign(new Refusal(`--harness must be claude, pi or codex, got ${resolved}`), { refusal: "invalid_harness" });
   return resolved;
 }
 
-async function readSpecSources({ specFile, identityFile, headSha }) {
+async function readSpecSources({ specFile, identityFile, headSha }: { specFile: string; identityFile: string; headSha: string }) {
   const spec = await readSource("spec", specFile);
   const identitySource = await readSource("spec-identity", identityFile);
   const identity = parseSource(identitySource);
@@ -367,12 +383,12 @@ async function readSpecSources({ specFile, identityFile, headSha }) {
   if (String(identity.headSha ?? "").toLowerCase() !== headSha.toLowerCase()) throw new Refusal(`spec identity ${identityFile} is for head ${identity.headSha}, not ${headSha}; re-run spec-context.mjs at the current head`);
   // The full stamp shape (content digest, whole-spec checkedCriteria) per the shared validator.
   let stamp;
-  try { stamp = stampSpecAuthorityIdentity({}, identity).specAuthority; } catch (err) { throw new Refusal(`spec identity ${identityFile} is malformed (${err.message}); re-run spec-context.mjs`); }
+  try { stamp = stampSpecAuthorityIdentity({}, identity).specAuthority; } catch (err: any) {throw new Refusal(`spec identity ${identityFile} is malformed (${err.message}); re-run spec-context.mjs`); }
   if (JSON.stringify(stamp.checkedCriteria) !== JSON.stringify(specCriterionIds(parseSource(spec)).sort())) throw new Refusal(`spec identity ${identityFile} checkedCriteria is not the spec's complete criterion set; re-run spec-context.mjs`);
   return { spec, identitySource, identity, specDigest };
 }
 
-async function publishJudgePlan({ workOrder, dir, tmpRoot, checkoutRoot, repo, pr, gate, headSha, roundId }) {
+async function publishJudgePlan({ workOrder, dir, tmpRoot, checkoutRoot, repo, pr, gate, headSha, roundId }: { workOrder: Json; dir: string; tmpRoot: string; checkoutRoot: string; repo: string; pr: PrNumber; gate: string; headSha: string; roundId: string }) {
   assertContextReads("judge", workOrder, checkoutRoot);
   const identityTriple = {
     workOrderRef: `judge:${repo}#${pr}:${gate}:${headSha}:${roundId}`,
@@ -385,7 +401,7 @@ async function publishJudgePlan({ workOrder, dir, tmpRoot, checkoutRoot, repo, p
   // Immutable per ref: a different payload never replaces an emitted work order.
   try {
     await writeFile(promptPath, text, { flag: "wx" });
-  } catch (err) {
+  } catch (err: any) {
     if (err?.code !== "EEXIST") throw err;
     if (await readFile(promptPath, "utf8") !== text) throw new Refusal(`work order ${identityTriple.workOrderRef} already exists with different content; emit a new reference instead`);
   }
@@ -403,25 +419,28 @@ async function publishJudgePlan({ workOrder, dir, tmpRoot, checkoutRoot, repo, p
  * Emit the judge work order of a thread-mode pickup: the external threads of one capture are the findings.
  * Returns { judgeSkipped: true } and writes nothing when the capture holds no external thread.
  */
-export async function emitThreadJudgeWorkOrder({ repo, pr, headSha, threadsFile, specFile, identityFile, harness, operatorFocusFile, env = process.env, cwd = process.cwd(), tmpRoot, roundId = `j${Date.now()}-${randomBytes(4).toString("hex")}` }) {
+export async function emitThreadJudgeWorkOrder({ repo, pr, headSha, threadsFile, specFile, identityFile, harness, operatorFocusFile, env = process.env, cwd = process.cwd(), tmpRoot, roundId = `j${Date.now()}-${randomBytes(4).toString("hex")}` }: {
+  repo: string; pr: PrNumber; headSha: string; threadsFile: string; specFile: string; identityFile: string;
+  harness?: string; operatorFocusFile?: string; env?: NodeJS.ProcessEnv; cwd?: string; tmpRoot?: string; roundId?: string;
+}): Promise<Emission<true>> {
   harness = checkHeadAndHarness(headSha, harness, env);
   const checkoutRoot = resolveRepoRoot(cwd);
   const { config } = await loadDevLoopConfigStrict({ repoRoot: checkoutRoot });
   tmpRoot ??= path.join(checkoutRoot, "tmp");
-  const abs = (p) => path.resolve(cwd, p);
+  const abs = (p: string) => path.resolve(cwd, p);
   const capture = await readSource("threads", abs(threadsFile));
   const parsed = parseSource(capture);
-  const ids = isThreadsCapture(parsed, repo, pr) ? parsed.threads.map((thread) => thread.threadId) : null;
-  if (!ids || !ids.every((id) => typeof id === "string" && id !== "") || new Set(ids).size !== ids.length) {
+  const ids = isThreadsCapture(parsed, repo, pr) ? parsed.threads.map((thread: Json) => thread.threadId) : null;
+  if (!ids || !ids.every((id: unknown) => typeof id === "string" && id !== "") || new Set(ids).size !== ids.length) {
     throw new Refusal(`threads file ${threadsFile} is not a github-sourced capture-review-threads --unresolved --bodies file for ${repo}#${pr}`, "invalid_threads_file", `dev-loops-run scripts/github/capture-review-threads.mjs --repo ${repo} --pr ${pr} --unresolved --bodies --output <path>`);
   }
   // Read before the skip check so a bad --operator-focus-file refuses on both branches.
   const focusFile = await readOperatorFocusFile(operatorFocusFile ? abs(operatorFocusFile) : undefined);
-  const threads = parsed.threads.filter((thread) => !parseFindingMarker(thread.bodies[0]) && !startsUnreadable(thread.bodies[0]))
-    .map(({ threadId, path: file, line, bodies }, index) => ({ index, threadId, path: file, line, bodies }));
+  const threads = parsed.threads.filter((thread: Json) => !parseFindingMarker(thread.bodies[0]) && !startsUnreadable(thread.bodies[0]))
+    .map(({ threadId, path: file, line, bodies }: Json, index: number) => ({ index, threadId, path: file, line, bodies }));
   if (threads.length === 0) return { judgeSkipped: true };
   const { spec, identitySource, identity, specDigest } = await readSpecSources({ specFile: abs(specFile), identityFile: abs(identityFile), headSha });
-  const focusRead = focusFile ? await readSource("operator-focus", abs(operatorFocusFile)) : null;
+  const focusRead = focusFile ? await readSource("operator-focus", abs(operatorFocusFile!)) : null; // a focus file exists only for a given path
   const operatorFocus = focusFile?.round !== undefined ? { round: focusFile.round } : null;
   const dir = path.resolve(threadJudgeDir({ repo, pr, headSha, tmpRoot }));
   const workOrder = {
@@ -451,16 +470,16 @@ export async function emitThreadJudgeWorkOrder({ repo, pr, headSha, threadsFile,
 // Judge adapter. The newest emission for the PR and gate, at ANY head and across
 // ALL checkouts, is current; an older ref (including an old head's) is superseded. A retired gate round, or a required
 // source whose bytes changed since emission (spec, identity, ledger), makes the unit stale.
-const emissionOrder = (plan) => [Number(/^j(\d+)-/.exec(plan.roundId ?? "")?.[1]) || 0, String(plan.roundId ?? "")];
-const isNewer = (a, b) => {
+const emissionOrder = (plan: Json): [number, string] => [Number(/^j(\d+)-/.exec(plan.roundId ?? "")?.[1]) || 0, String(plan.roundId ?? "")];
+const isNewer = (a: Json, b: Json) => {
   const [[aMs, aId], [bMs, bId]] = [emissionOrder(a), emissionOrder(b)];
   return aMs !== bMs ? aMs > bMs : aId > bId;
 };
 
 // A malformed work order has no rendering; validate() then refuses it by name.
-const renderedHash = (workOrder, executionIdentity) => { try { return materializationHash(renderWorkOrder(workOrder, executionIdentity)); } catch { return null; } };
+const renderedHash = (workOrder: Json, executionIdentity: string) =>{ try { return materializationHash(renderWorkOrder(workOrder, executionIdentity)); } catch { return null; } };
 
-export async function locateJudgeUnit({ ref, tmpRoots }) {
+export async function locateJudgeUnit({ ref, tmpRoots }: { ref: string; tmpRoots: string[] }) {
   const match = JUDGE_REF_RE.exec(ref);
   if (!match) return null;
   const [, repo, pr, gate, headSha, roundId, emittedAtMs] = match;
@@ -517,7 +536,7 @@ export async function locateJudgeUnit({ ref, tmpRoots }) {
 registerWorkOrderRole("judge", {
   locate: locateJudgeUnit,
   validate: (order) => {
-    const kinds = new Set((Array.isArray(order.requiredReads) ? order.requiredReads : []).map((read) => read?.kind));
+    const kinds = new Set((Array.isArray(order.requiredReads) ? order.requiredReads : []).map((read: Json) => read?.kind));
     const thread = order.threadMode === true;
     const missing = (thread ? ["threads", "spec", "spec-identity"] : ["findings", "spec", "spec-identity", "evidence", "pr-body"]).filter((kind) => !kinds.has(kind));
     return missing.length > 0 ? `judge work order is missing required read(s) ${missing.join(", ")}`
@@ -532,9 +551,9 @@ const CLI_OPTIONS = {
   "findings-file": { type: "string" }, "spec-file": { type: "string" }, "identity-file": { type: "string" },
   "threads-file": { type: "string" }, "prior-verdict": { type: "string", multiple: true }, round: { type: "string" }, "operator-focus-file": { type: "string" }, harness: { type: "string" }, "tmp-root": { type: "string" }, help: { type: "boolean", short: "h" },
   ...JQ_OUTPUT_PARSE_OPTIONS,
-};
+} as const;
 
-export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), roundId, fetchLivePrBody } = {}) {
+export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), roundId, fetchLivePrBody }: { cwd?: string; roundId?: string; fetchLivePrBody?: typeof livePrBody } = {}) {
   let values;
   try {
     ({ values } = parseArgs({ args: argv, options: CLI_OPTIONS }));
@@ -547,18 +566,18 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
   }
   const threadMode = values["threads-file"] !== undefined;
   if (threadMode) {
-    const clash = ["gate", "findings-file", "prior-verdict", "round"].filter((key) => values[key] !== undefined);
+    const clash = (["gate", "findings-file", "prior-verdict", "round"] as const).filter((key) => values[key] !== undefined);
     if (clash.length > 0) {
       process.stderr.write(`--threads-file takes no --${clash.join(", --")}\n${USAGE}\n`);
       return 2;
     }
   }
-  const required = ["repo", "pr", ...(threadMode ? ["threads-file"] : ["gate", "findings-file"]), "head-sha", "spec-file", "identity-file"].filter((key) => !values[key]);
+  const required = ["repo", "pr", ...(threadMode ? ["threads-file"] : ["gate", "findings-file"]), "head-sha", "spec-file", "identity-file"].filter((key) => !values[key as keyof typeof values]); // every name is a CLI_OPTIONS key
   if (required.length > 0) {
     process.stderr.write(`missing --${required.join(", --")}\n${USAGE}\n`);
     return 2;
   }
-  const emit = (payload) => emitResult(payload, { jq: values.jq, silent: values.silent, fields: values.fields });
+  const emit = (payload: object) => emitResult(payload, { jq: values.jq, silent: values.silent, fields: values.fields });
   if (values["operator-focus-file"] === "") {
     process.stderr.write(`--operator-focus-file must not be an empty value; pass a path or omit the flag\n${USAGE}\n`);
     return 2;
@@ -568,7 +587,7 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
   const tmpRoot = values["tmp-root"] ? path.resolve(cwd, values["tmp-root"]) : undefined;
   if (tmpRoot) {
     // The pull scans only the listed checkouts, so any other tmp root strands the work order.
-    const canonical = (p) => { try { return realpathSync(p); } catch { return p; } };
+    const canonical = (p: string) => { try{ return realpathSync(p); } catch { return p; } };
     const allowed = resolveLedgerCheckouts(cwd).map((root) => canonical(path.join(root, "tmp")));
     if (!allowed.includes(canonical(tmpRoot))) {
       return emit({ ok: false, error: `--tmp-root ${tmpRoot} is not a checkout's tmp root (${allowed.join(", ")}); the pull scans only those checkouts, so it cannot find an order elsewhere, and the judge may write verdicts only under <checkout>/tmp/gate-judge, so omit --tmp-root or pass one of these`, recovery: "re-run the same emit-judge-work-order.mjs command without --tmp-root" });
@@ -577,8 +596,9 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
   try {
     if (threadMode) {
       const plan = await emitThreadJudgeWorkOrder({
-        repo: values.repo, pr: values.pr, headSha: values["head-sha"].toLowerCase(), threadsFile: values["threads-file"],
-        specFile: values["spec-file"], identityFile: values["identity-file"], harness: values.harness, operatorFocusFile: values["operator-focus-file"],
+        // The `required` check above covers each asserted flag.
+        repo: values.repo!, pr: values.pr!, headSha: values["head-sha"]!.toLowerCase(), threadsFile: values["threads-file"]!,
+        specFile: values["spec-file"]!, identityFile: values["identity-file"]!, harness: values.harness, operatorFocusFile: values["operator-focus-file"],
         cwd, ...(tmpRoot ? { tmpRoot } : {}), ...(roundId ? { roundId } : {}),
       });
       if (plan.judgeSkipped) return emit({ ok: true, judgeSkipped: true });
@@ -586,16 +606,17 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
       return emit({ ok: true, workOrderRef, workOrderDigest: digest, executionIdentity, dispatchPrompt, planPath });
     }
     const plan = await emitJudgeWorkOrder({
-      repo: values.repo, pr: values.pr, gate: values.gate, headSha: values["head-sha"].toLowerCase(),
-      findingsFile: values["findings-file"], specFile: values["spec-file"], identityFile: values["identity-file"],
-      priorVerdicts: values["prior-verdict"] ?? [], ...(values.harness !== undefined ? { harness: values.harness } : {}), ...(values["operator-focus-file"] ? { operatorFocusFile: values["operator-focus-file"] } : {}), ...(values.round !== undefined ? { round: /^[1-9][0-9]*$/.test(values.round) ? Number(values.round) : values.round } : {}), cwd, ...(tmpRoot ? { tmpRoot } : {}), ...(roundId ? { roundId } : {}), ...(fetchLivePrBody ? { fetchLivePrBody } : {}),
+      repo: values.repo!, pr: values.pr!, gate: values.gate!, headSha: values["head-sha"]!.toLowerCase(),
+      findingsFile: values["findings-file"]!, specFile: values["spec-file"]!, identityFile: values["identity-file"]!,
+      priorVerdicts: values["prior-verdict"] ?? [], ...(values.harness !== undefined ? { harness: values.harness } : {}), ...(values["operator-focus-file"] ? { operatorFocusFile: values["operator-focus-file"] } : {}), ...(values.round !== undefined ? { round: /^[1-9][0-9]*$/.test(values.round) ? Number(values.round) : values.round as unknown as number /* emitJudgeWorkOrder refuses a non-integer */ } : {}), cwd, ...(tmpRoot ? { tmpRoot } : {}), ...(roundId ? { roundId } : {}), ...(fetchLivePrBody ? { fetchLivePrBody } : {}),
     });
     if (plan.judgeSkipped) return emit({ ok: true, judgeSkipped: plan.judgeSkipped, scopeDrift: plan.scopeDrift, nextStep: plan.nextStep });
     const { workOrderRef, workOrderDigest: digest, executionIdentity, dispatchPrompt, planPath } = plan;
     return emit({ ok: true, workOrderRef, workOrderDigest: digest, executionIdentity, dispatchPrompt, planPath });
   } catch (err) {
     if (!(err instanceof Refusal || err instanceof WorkOrderRefusal || err instanceof OperatorFocusRefusal)) throw err;
-    return emit({ ok: false, ...(err.refusal ? { refusal: err.refusal } : {}), error: err.message, recovery: err.recovery });
+    // The casts: OperatorFocusRefusal declares neither field, so both read as undefined.
+    return emit({ ok: false, ...((err as Refusal).refusal ? { refusal: (err as Refusal).refusal } : {}), error: err.message, recovery: (err as Refusal).recovery });
   }
 }
 

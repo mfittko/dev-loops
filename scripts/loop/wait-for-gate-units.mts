@@ -46,7 +46,33 @@ Outcomes (JSON on stdout): all_done (exit 0), timeout (exit 2), pending (exit 2)
   --tmp-root <dir>     tmp root with the sentinels and retirement records (default: the nearest tmp directory above the plan path, else the gate tmp root resolved from the current directory; omit it)
   --timeout <seconds>  0 to ${MAX_TIMEOUT_MS / 1000} (default ${DEFAULT_TIMEOUT_MS / 1000}; 0 = single immediate check)`;
 
-export function parseWaitArgs(argv) {
+interface WaitOptions {
+  artifact?: string;
+  after?: string;
+  emitPlan?: string;
+  judgePlan?: string;
+  units?: string[];
+  tmpRoot?: string;
+  timeoutMs?: number;
+  receiptTmpRoot?: string;
+  now?: () => number;
+  delay?: (ms: number) => Promise<unknown>;
+  env?: NodeJS.ProcessEnv;
+  cwd?: string;
+  ensureOwnership?: typeof ensureAsyncRunnerOwnership;
+}
+type Role = "judge" | "review";
+interface Unit {
+  scope: string;
+  angles: string[];
+  outputRefs: string[];
+  workOrderRef: string;
+  workOrderDigest: string;
+  executionIdentity: string;
+}
+interface Seen { stale?: boolean; raw?: string; since?: number }
+
+export function parseWaitArgs(argv: readonly string[]): WaitOptions & { help?: boolean; jq?: string; fields?: string; silent?: boolean } {
   let values;
   try {
     ({ values } = parseArgs({
@@ -82,47 +108,47 @@ export function parseWaitArgs(argv) {
   if ((values["emit-plan"] === undefined) === (values["judge-plan"] === undefined)) throw new Error("pass exactly one of --emit-plan, --judge-plan and --artifact");
   if (values["judge-plan"] !== undefined && values.unit !== undefined) throw new Error("--unit applies only to --emit-plan");
   if (values["tmp-root"] !== undefined && (values["tmp-root"].trim() === "" || values["tmp-root"] !== values["tmp-root"].trim())) throw new Error("--tmp-root must be a non-empty path with no surrounding whitespace; omit the flag to use the round's own gate tmp root");
-  return { emitPlan: values["emit-plan"], judgePlan: values["judge-plan"], units: values.unit, tmpRoot: values["tmp-root"] ?? planTmpRoot(values["emit-plan"] ?? values["judge-plan"]), timeoutMs, jq: values.jq, fields: values.fields, silent: values.silent };
+  return { emitPlan: values["emit-plan"], judgePlan: values["judge-plan"], units: values.unit, tmpRoot: values["tmp-root"] ?? planTmpRoot((values["emit-plan"] ?? values["judge-plan"])!), timeoutMs, jq: values.jq, fields: values.fields, silent: values.silent };
 }
 
 // The round's sentinels and retirement records sit under the tmp that holds its plan (a linked worktree's tmp, not the main checkout's).
-function planTmpRoot(planPath) {
+function planTmpRoot(planPath: string) {
   for (let dir = path.dirname(path.resolve(planPath)); dir !== path.dirname(dir); dir = path.dirname(dir)) if (path.basename(dir) === "tmp") return dir;
   return resolveGateArtifactTmpRoot(process.cwd());
 }
 
-async function readPlan(planPath) {
+async function readPlan(planPath: string) {
   let plan;
-  try { plan = JSON.parse(await readFile(planPath, "utf8")); } catch (error) { throw new Error(`plan ${planPath} is unreadable or malformed: ${error.message}`); }
+  try { plan = JSON.parse(await readFile(planPath, "utf8")); } catch (error: any) {throw new Error(`plan ${planPath} is unreadable or malformed: ${error.message}`); }
   if (plan === null || typeof plan !== "object") throw new Error(`plan ${planPath} is not a JSON object`);
   return plan;
 }
 
-const nonEmpty = (value) => typeof value === "string" && value.length > 0;
-function requireIdentity(source, label) {
+const nonEmpty = (value: unknown) => typeof value === "string" && value.length > 0;
+function requireIdentity(source: any, label: string) {
   for (const field of ["workOrderRef", "workOrderDigest", "executionIdentity"]) {
     if (!nonEmpty(source?.[field])) throw new Error(`${label} carries no compact work-order ${field}`);
   }
 }
-function requireRound(gate, headSha) {
+function requireRound(gate: unknown, headSha: unknown) {
   if (!nonEmpty(gate)) throw new Error("plan carries no gate");
   if (typeof headSha !== "string" || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(headSha)) throw new Error("plan carries no 40- or 64-hex headSha");
 }
 
 /** Normalize a plan into { gate, headSha, role, units: [{ scope, angles, outputRefs, receipt query }] }. */
-function selectUnits({ plan, judge, wanted }) {
-  const compact = (unit) => ({ workOrderRef: unit.workOrderRef, workOrderDigest: unit.workOrderDigest, executionIdentity: unit.executionIdentity });
+function selectUnits({ plan, judge, wanted }: { plan: any; judge: boolean; wanted: string[] | undefined }): { gate: string; headSha: string; role: Role; target: any; units: Unit[] } {
+  const compact = (unit: any) => ({ workOrderRef: unit.workOrderRef, workOrderDigest: unit.workOrderDigest, executionIdentity: unit.executionIdentity });
   if (judge) {
     const { gate, headSha } = plan.workOrder?.roundIdentity ?? {};
     const refs = plan.workOrder?.outputRefs;
     requireIdentity(plan, "judge plan");
     requireRound(gate, headSha);
     if (!Array.isArray(refs) || refs.length === 0 || !refs.every((ref) => typeof ref === "string")) throw new Error("judge plan carries no compact work-order reference or verdict outputRefs");
-    const angles = refs.map((_, index) => (index === 0 ? "judge" : index === 1 ? "spec-authority" : `artifact-${index}`));
+    const angles = refs.map((_: unknown, index: number) => (index === 0 ? "judge" : index === 1 ? "spec-authority" : `artifact-${index}`));
     return { gate, headSha, role: "judge", target: plan.workOrder?.target, units: [{ scope: "judge", angles, outputRefs: refs, ...compact(plan) }] };
   }
   if (!Array.isArray(plan.units)) throw new Error("emit plan has no units array");
-  const units = plan.units.map((unit) => {
+  const units: Unit[] = plan.units.map((unit: any) => {
     requireIdentity(unit, `emit-plan unit ${JSON.stringify(unit?.scope)}`);
     const angles = Array.isArray(unit.angles) ? unit.angles : [];
     const outputRefs = unit.workOrder?.outputRefs ?? unit.outputRefs;
@@ -136,17 +162,17 @@ function selectUnits({ plan, judge, wanted }) {
 }
 
 // A partially written retirement.json (non-atomic writer) counts as not retired on this tick.
-function retiredNow(...args) {
+function retiredNow(...args: [tmpRoot: string, gate: string, headSha: string, sinceMs: number, scope?: string]) {
   try { return findRetirementAfter(...args) !== null; } catch (error) { if (error instanceof SyntaxError) return false; throw error; }
 }
 
 // Only ENOENT means absent; any other stat failure propagates to the error path.
-const exists = (file) => stat(file).then(() => true, (error) => { if (error?.code === "ENOENT") return false; throw error; });
+const exists = (file: string) => stat(file).then(() => true, (error) => { if (error?.code === "ENOENT") return false; throw error; });
 
-async function checkUnit(unit, { role, receiptTmpRoot, tmpRoot, headSha }) {
+async function checkUnit(unit: Unit, { role, receiptTmpRoot, tmpRoot, headSha }: { role: Role; receiptTmpRoot: string; tmpRoot: string; headSha: string }) {
   const query = { receiptTmpRoot, role, workOrderRef: unit.workOrderRef, workOrderDigest: unit.workOrderDigest, executionIdentity: unit.executionIdentity };
   // A review result another execution stamped is no delivery: fan-in refuses it.
-  const { receipt, states } = await unitDelivery({ ...query, results: unit.outputRefs.map((resultPath) => ({ path: resultPath })) });
+  const { receipt, states } = await unitDelivery({ ...query, results: unit.outputRefs.map((resultPath: string) => ({ path: resultPath })) });
   const missingAngles = unit.angles.filter((_, index) => states[index] !== "delivered");
   if (receipt.ok && missingAngles.length === 0) return null;
   const pulledCount = unit.angles.length - missingAngles.length;
@@ -168,7 +194,7 @@ export const ARTIFACT_STALE_PENDING_REMEDY = "The artifact predates --after, so 
 // (`outcome`, or `headSha` on a full-phase fixer handoff, written last), or, with no terminal field, stays byte-identical for ARTIFACT_STABLE_MS.
 // A missing, empty or non-JSON file is pending (a partial write reads as not done on this tick); any other read failure propagates.
 // A file strictly older than the dispatch reference (`afterMs`) is a stale leftover and is pending.
-async function artifactReady(file, seen, at, after) {
+async function artifactReady(file: string, seen: Seen, at: number, after: string) {
   let raw;
   let parsed;
   seen.stale = false;
@@ -180,18 +206,19 @@ async function artifactReady(file, seen, at, after) {
     if (info.dev === afterInfo.dev && info.ino === afterInfo.ino) throw new Error(`--artifact ${file} and --after ${after} are the same file (symlink or hard link); pass the artifact the child writes and the emitted plan separately`);
     if (info.mtimeMs < afterMs) { seen.raw = undefined; seen.stale = true; return false; }
     raw = await readFile(file, "utf8"); parsed = JSON.parse(raw);
-  } catch (error) { if (error?.code === "ENOENT" || error instanceof SyntaxError) { seen.raw = undefined; return false; } throw error; }
+  } catch (error: any) { if (error?.code === "ENOENT" || error instanceof SyntaxError) { seen.raw = undefined; return false; } throw error; }
   if (typeof parsed?.outcome === "string" && parsed.outcome !== "") return true;
   if (typeof parsed?.headSha === "string" && parsed.headSha !== "") return true;
   if (seen.raw !== raw) { seen.raw = raw; seen.since = at; return false; }
-  return at - seen.since >= ARTIFACT_STABLE_MS;
+  // `since` is set with `raw`, which equals the read text here.
+  return at - seen.since! >= ARTIFACT_STABLE_MS;
 }
 
-async function waitForArtifact({ artifact, after, timeoutMs, now, delay }) {
+async function waitForArtifact({ artifact, after, timeoutMs, now, delay }: { artifact: string; after: string; timeoutMs: number; now: () => number; delay: (ms: number) => Promise<unknown> }) {
   const afterInfo = await stat(after).catch(() => { throw new Error(`--after ${after} does not exist; pass a file written before the dispatch (the emitted fixer plan)`); });
   if (!afterInfo.isFile()) throw new Error(`--after ${after} is not a regular file; pass a file written before the dispatch (the emitted fixer plan)`);
   const started = now();
-  const seen = {};
+  const seen: Seen = {};
   for (;;) {
     const elapsedMs = now() - started;
     if (await artifactReady(artifact, seen, now(), after)) return { ok: true, outcome: "all_done", artifact, elapsedMs };
@@ -201,12 +228,14 @@ async function waitForArtifact({ artifact, after, timeoutMs, now, delay }) {
   }
 }
 
-export async function waitForUnits({ artifact, after, emitPlan, judgePlan, units: wanted, tmpRoot, timeoutMs = DEFAULT_TIMEOUT_MS, receiptTmpRoot, now = Date.now, delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), env = process.env, cwd = process.cwd(), ensureOwnership = ensureAsyncRunnerOwnership }) {
-  if (artifact !== undefined) return waitForArtifact({ artifact, after, timeoutMs, now, delay });
-  const planPath = emitPlan ?? judgePlan;
+export async function waitForUnits({ artifact, after, emitPlan, judgePlan, units: wanted, tmpRoot, timeoutMs = DEFAULT_TIMEOUT_MS, receiptTmpRoot, now = Date.now, delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms)), env = process.env, cwd = process.cwd(), ensureOwnership = ensureAsyncRunnerOwnership }: WaitOptions) {
+  // The parser requires --after with --artifact.
+  if (artifact !== undefined) return waitForArtifact({ artifact, after: after!, timeoutMs, now, delay });
+  // Without --artifact the parser requires one plan flag, and it sets tmpRoot for that plan.
+  const planPath = (emitPlan ?? judgePlan)!;
   const planStat = await stat(planPath).catch(() => { throw new Error(`plan ${planPath} does not exist`); });
   const { gate, headSha, role, target, units } = selectUnits({ plan: await readPlan(planPath), judge: judgePlan !== undefined, wanted });
-  const worktreeRoot = path.dirname(path.resolve(tmpRoot));
+  const worktreeRoot = path.dirname(path.resolve(tmpRoot!));
   const receipts = receiptTmpRoot ?? resolveGateArtifactTmpRoot(worktreeRoot);
   const started = now();
   // Refresh the PR runner claim like probe-ci-status, so a long join never ages it past the stale window.
@@ -219,11 +248,11 @@ export async function waitForUnits({ artifact, after, emitPlan, judgePlan, units
     try { await ensureOwnership({ repo: target.repo, pr: target.pr, env, cwd, claimIfMissing: false, requireExisting: false }); } catch { /* best-effort */ }
   };
   // A whole-round record retires the round; a scoped (body-only rerun) record retires only the units it names. The judge matches any scoped record, as the judge pull and judge-pass do.
-  const roundRetired = () => retiredNow(tmpRoot, gate, headSha, planStat.mtimeMs) || units.some((unit) => retiredNow(tmpRoot, gate, headSha, planStat.mtimeMs, role === "judge" ? ANY_SCOPE : unit.scope));
+  const roundRetired = () => retiredNow(tmpRoot!, gate, headSha, planStat.mtimeMs) || units.some((unit) => retiredNow(tmpRoot!, gate, headSha, planStat.mtimeMs, role === "judge" ? ANY_SCOPE : unit.scope));
   for (;;) {
-    const result = (outcome, missing = [], done = []) => ({ ok: true, outcome, gate, headSha, unitCount: units.length, done, missing, elapsedMs: now() - started });
+    const result = (outcome: string, missing: unknown[] = [], done: string[] = []) => ({ ok: true, outcome, gate, headSha, unitCount: units.length, done, missing, elapsedMs: now() - started });
     if (!await exists(planPath) || roundRetired()) return result("round_retired");
-    const checks = await Promise.all(units.map((unit) => checkUnit(unit, { role, receiptTmpRoot: receipts, tmpRoot, headSha })));
+    const checks = await Promise.all(units.map((unit) => checkUnit(unit, { role, receiptTmpRoot: receipts, tmpRoot: tmpRoot!, headSha })));
     // A round retired while the checks were in flight must not advance on their stale result.
     if (!await exists(planPath) || roundRetired()) return result("round_retired");
     const missing = checks.filter(Boolean);
@@ -238,7 +267,7 @@ export async function waitForUnits({ artifact, after, emitPlan, judgePlan, units
 
 // The reissue runs from the repository root, so path flags resolve against this call's cwd first.
 const PATH_FLAGS = ["--emit-plan", "--judge-plan", "--tmp-root", "--artifact", "--after"];
-function absolutePathArgs(argv) {
+function absolutePathArgs(argv: string[]) {
   return argv.map((token, i) => {
     if (PATH_FLAGS.includes(argv[i - 1])) return path.resolve(token);
     const flag = PATH_FLAGS.find((name) => token.startsWith(`${name}=`));
@@ -247,22 +276,23 @@ function absolutePathArgs(argv) {
 }
 
 export async function main(argv = process.argv.slice(2), { wait = waitForUnits } = {}) {
-  let result;
+  let result: { ok: boolean; outcome?: string; remedy?: string; [key: string]: unknown };
   let options;
   try {
     options = parseWaitArgs(argv);
     if (options.help) { process.stdout.write(`${USAGE}\n${JQ_OUTPUT_USAGE}\n`); return; }
-    const { timeoutMs, remainingMs } = capWait(options.timeoutMs);
+    // Every non-help parse result carries timeoutMs.
+    const { timeoutMs, remainingMs } = capWait(options.timeoutMs!);
     result = await wait({ ...options, timeoutMs });
     if (result.outcome === "timeout" && remainingMs > 0) {
       const { remedy, ...rest } = result;
       result = { ...rest, ...(remedy && remedy !== ARTIFACT_TIMEOUT_REMEDY ? { remedy: remedy === ARTIFACT_STALE_REMEDY ? ARTIFACT_STALE_PENDING_REMEDY : remedy } : {}), ...pendingFields({ remainingMs, command: scriptCommand(import.meta.url), argv: absolutePathArgs(argv) }) };
     }
-  } catch (error) {
+  } catch (error: any) {
     result = { ok: false, error: error instanceof Error ? error.message : String(error), ...(typeof error?.recovery === "string" ? { recovery: error.recovery } : {}) };
   }
   const emitted = emitResult(result, { jq: options?.jq, fields: options?.fields, silent: options?.silent, ok: true });
-  process.exitCode = emitted === 2 ? 1 : result.ok ? EXIT[result.outcome] : 1;
+  process.exitCode = emitted === 2 ? 1 : result.ok ? EXIT[result.outcome as keyof typeof EXIT] : 1; // every ok result has one of the EXIT outcomes
 }
 
 if (isDirectCliRun(import.meta.url)) await main();

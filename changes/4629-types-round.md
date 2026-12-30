@@ -1,0 +1,1 @@
+- The seven gate round scripts pass the strict type check, and the gate detector names each fact it does not read for the gate evaluator. (#4629)

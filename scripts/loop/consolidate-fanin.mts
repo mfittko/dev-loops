@@ -383,7 +383,18 @@ const MAX_FINDING_TEXT_LENGTH = 2000;
 const MAX_FINDING_FILE_LENGTH = 300;
 // Truncates with a plain " …" suffix (never the "[truncated N chars]" marker,
 // reserved for a posted comment being shortened).
-function truncateFindingText(value, limit = MAX_FINDING_TEXT_LENGTH) {
+/** Parsed JSON: reviewer artifacts, the emit plan, the request plans and the gate context. */
+type Json = any;
+interface FaninOptions {
+  help?: boolean; findingsDir?: string; headSha?: string; gate?: string; repo?: string; pr?: string | number;
+  out?: string; ledgerOut?: string; prChecklist?: string; carriedAngles?: string[]; carryForwardPlan?: Json[];
+  resolvedAngles?: string[]; repoRoot?: string; expectedDispatchUnits?: number; emitPlan?: string; tmpRoot?: string;
+  specAuthority?: string; receiptTmpRoot?: string; jq?: string; silent?: boolean; fields?: string;
+}
+/** Options with the required --findings-dir. */
+type RoundOptions = FaninOptions & { findingsDir: string };
+
+function truncateFindingText(value: Json, limit = MAX_FINDING_TEXT_LENGTH) {
   if (typeof value !== "string" || value.length <= limit) return value;
   return `${value.slice(0, Math.max(0, limit - 2))} …`;
 }
@@ -396,9 +407,10 @@ function truncateFindingText(value, limit = MAX_FINDING_TEXT_LENGTH) {
 // (unrecognized items, mixed nested+flat, or an empty angle list) is not a
 // budget question and must rethrow rather than degrade a producer defect into
 // a withheld round. Exported so tests can drive this directly.
-export function fitsRenderBudget(findingsJson) {
+export function fitsRenderBudget(findingsJson: Json) {
   try {
-    renderStructuredFindings(normalizeStructuredFindings(findingsJson));
+    // A shape without sections gives null, and the renderer then throws as the comment above says.
+    renderStructuredFindings(normalizeStructuredFindings(findingsJson)!);
     return true;
   } catch (err) {
     if (isPostedCommentLimitError(err)) return false;
@@ -418,7 +430,7 @@ const MIN_FINDING_SUMMARY_CAP = 16;
 // still propagates. The durable ledger write happens before this runs (see
 // the write ordering below), so a round too large to render never loses its
 // ledger record.
-function fitFindingsToRenderBudget(findingsJson) {
+function fitFindingsToRenderBudget(findingsJson: Json[]) {
   let cap = MAX_FINDING_TEXT_LENGTH;
   while (!fitsRenderBudget(findingsJson) && cap > MIN_FINDING_SUMMARY_CAP) {
     // Clamp to the floor so halving can never overshoot below MIN_FINDING_SUMMARY_CAP.
@@ -439,7 +451,7 @@ const CARRIED_FROM_HEAD_RE = /^[0-9a-f]{7,64}$/i;
 
 // Normalize a candidate head SHA (flag value or artifact stamp): trim+lowercase,
 // null when not a 7-64 char hex string.
-function normalizeHeadShaValue(value) {
+function normalizeHeadShaValue(value: unknown) {
   if (typeof value !== "string") return null;
   const normalized = value.trim().toLowerCase();
   return CARRIED_FROM_HEAD_RE.test(normalized) ? normalized : null;
@@ -465,13 +477,13 @@ function normalizeHeadShaValue(value) {
 
 // Count the dispatch-prompt records of ONE gate at a head (the other gate's
 // same-head records stay live and are not counted).
-async function countGateDispatchRecords(tmpRoot, gate, headSha) {
+async function countGateDispatchRecords(tmpRoot: string, gate: string, headSha: string) {
   const prefix = `checkpoint-dispatch-prompt-${gateScopePrefix(gate)}`;
   // Same regular-file predicate as the layout verifier's reader: a directory or symlink never counts.
   return (await readdir(tmpRoot, { withFileTypes: true }).catch(() => [])).filter((e) => isDispatchPromptRecordEntry(e, headSha) && e.name.startsWith(prefix)).length;
 }
 
-async function verifyEmitPlanKey(planPath, { repo, pr, gate, headSha, carriedAngles, carryForwardPlan, resolvedAngles }) {
+async function verifyEmitPlanKey(planPath: string, { repo, pr, gate, headSha, carriedAngles, carryForwardPlan, resolvedAngles }: FaninOptions) {
   // The round's --gate must be a canonical supported gate (string membership in
   // VALID_GATES, no String() coercion) BEFORE any compare: a direct
   // programmatic call can pass gate: null/123, and String() coercion would
@@ -521,7 +533,7 @@ async function verifyEmitPlanKey(planPath, { repo, pr, gate, headSha, carriedAng
     const proof = validateZeroUnitCarryProof(plan.carried, names);
     const supplied = validateZeroUnitCarryProof(carryForwardPlan, names);
     validateZeroUnitCarryProof(proof, carriedAngles ?? []);
-    if (proof.some((entry) => !isDeepStrictEqual(entry, supplied.find((item) => item.angle === entry.angle)))) {
+    if (proof.some((entry: Json) => !isDeepStrictEqual(entry, supplied.find((item: Json) => item.angle === entry.angle)))) {
       throw new Error("zero-unit carry proof differs from the emitted round's carry-forward plan");
     }
   }
@@ -532,8 +544,8 @@ async function verifyEmitPlanKey(planPath, { repo, pr, gate, headSha, carriedAng
 // artifacts, plan units and the carry-forward plan; never caller-built. A fresh
 // angle without a stamped artifact gets no entry; a singleton unit (group null)
 // records no `group` key.
-export function deriveFaninProvenance(rawArtifacts, emitPlan, headSha, carryForwardPlan) {
-  const isCarried = (a) => typeof a.carriedFromHead === "string";
+export function deriveFaninProvenance(rawArtifacts: Json[], emitPlan: Json, headSha: string | undefined, carryForwardPlan: Json[] | undefined) {
+  const isCarried = (a: Json) => typeof a.carriedFromHead === "string";
   const fresh = new Set(rawArtifacts
     .filter((a) => !isCarried(a) && normalizeHeadShaValue(a.headSha) === headSha)
     .map((a) => a.angle.trim()));
@@ -552,7 +564,7 @@ export function deriveFaninProvenance(rawArtifacts, emitPlan, headSha, carryForw
   for (const a of rawArtifacts.filter(isCarried)) {
     const angle = a.angle.trim();
     const prior = planByAngle.get(angle) ?? {};
-    const identity = {};
+    const identity: Record<string, string> = {};
     for (const key of ["reviewer", "dispatchId", "model"]) {
       if (typeof prior[key] === "string" && prior[key].trim()) identity[key] = prior[key].trim();
     }
@@ -565,7 +577,7 @@ export function deriveFaninProvenance(rawArtifacts, emitPlan, headSha, carryForw
 // a pull receipt for its own execution/unit/digest, and a pulled unit without a
 // result for each of its angles is an interrupted reviewer, never complete.
 // Carried angles are not plan units, so their carry proof stays the authority.
-async function verifyUnitDeliveryReceipts(plan, resultAngles, receiptTmpRoot, { rawArtifacts, exemptCarriedKeys, recovery, fullRecovery }) {
+async function verifyUnitDeliveryReceipts(plan: Json, resultAngles: Map<string, string[]>, receiptTmpRoot: string, { rawArtifacts, exemptCarriedKeys, recovery, fullRecovery }: { rawArtifacts: Json[]; exemptCarriedKeys: Set<string>; recovery: string; fullRecovery: string }) {
   const artifactByAngle = new Map(rawArtifacts.map((artifact) => [artifact.angle.trim(), artifact]));
   for (const unit of Array.isArray(plan?.units) ? plan.units : []) {
     if (typeof unit?.workOrderRef !== "string") {
@@ -574,30 +586,30 @@ async function verifyUnitDeliveryReceipts(plan, resultAngles, receiptTmpRoot, { 
     const angles = unit.angles ?? [];
     // Pass named fields only: a plan field such as requireTemplate must not relax the receipt check.
     const { workOrderRef, workOrderDigest, executionIdentity } = unit;
-    const { receipt, states } = await unitDelivery({ workOrderRef, workOrderDigest, executionIdentity, receiptTmpRoot, role: "review", results: angles.map((angle) => ({ path: resultAngles.get(angle)?.[0], artifact: artifactByAngle.get(angle) })) });
+    const { receipt, states } = await unitDelivery({ workOrderRef, workOrderDigest, executionIdentity, receiptTmpRoot, role: "review", results: angles.map((angle: string) => ({ path: resultAngles.get(angle)?.[0], artifact: artifactByAngle.get(angle) })) });
     if (!receipt.ok) {
       throw new Error(`GATE-EXEC-FANOUT-DISPATCH-EMIT: incomplete delivery evidence for unit ${unit.scope}: ${receipt.reason} (expected a pull receipt for execution ${unit.executionIdentity}, digest ${unit.workOrderDigest}) under ${receiptTmpRoot}; re-dispatch the unit with its compact reference (fail-closed)`);
     }
     // A result older than this execution's pull is a stale prior-round file (verifyPulledResult).
-    const missing = angles.filter((_, index) => states[index] === "missing");
+    const missing = angles.filter((_: unknown, index: number) => states[index] === "missing");
     if (missing.length > 0) throw new Error(`interrupted reviewer: unit ${unit.scope} (execution ${unit.executionIdentity}) pulled its work order but wrote no post-pull result for angle(s) ${missing.join(", ")}; the unit is not complete, retry it per the existing execution rules (fail-closed)`);
     // The mtime check above cannot tell a superseded execution's late write from this one's; the stamp can.
-    const foreign = angles.filter((angle, index) => !exemptCarriedKeys.has(angle.toLowerCase()) && states[index] === "foreign");
+    const foreign = angles.filter((angle: string, index: number) => !exemptCarriedKeys.has(angle.toLowerCase()) && states[index] === "foreign");
     if (foreign.length > 0) {
-      const found = foreign.map((angle) => `${angle} (executionIdentity ${JSON.stringify(artifactByAngle.get(angle)?.executionIdentity ?? null)})`).join(", ");
+      const found = foreign.map((angle: string) => `${angle} (executionIdentity ${JSON.stringify(artifactByAngle.get(angle)?.executionIdentity ?? null)})`).join(", ");
       throw Object.assign(new Error(`GATE-EXEC-ARTIFACT-HEAD-STAMP: unit ${unit.scope} is execution ${unit.executionIdentity}, but the artifact for angle(s) ${found} was not stamped by it (fail-closed). Recovery: ${recovery}`), { recovery });
     }
   }
   // No execution of this round owns an unlisted angle, so no stamp can vouch for it. A blocked artifact keeps its own refusal path.
-  const planned = new Set((Array.isArray(plan?.units) ? plan.units : []).flatMap((unit) => unit.angles ?? []));
+  const planned = new Set((Array.isArray(plan?.units) ? plan.units : []).flatMap((unit: Json) => unit.angles ?? []));
   const unlisted = rawArtifacts.filter((a) => a.verdict.trim() !== "blocked" && !planned.has(a.angle.trim()) && !exemptCarriedKeys.has(a.angle.trim().toLowerCase())).map((a) => a.angle.trim());
   if (unlisted.length > 0) {
     throw Object.assign(new Error(`GATE-EXEC-ARTIFACT-HEAD-STAMP: no unit of the emit plan lists angle(s) ${unlisted.join(", ")}, so no execution of this round wrote them (fail-closed). Recovery: ${fullRecovery}`), { recovery: fullRecovery });
   }
 }
 
-export function parseConsolidateFaninCliArgs(argv) {
-  const options = {
+export function parseConsolidateFaninCliArgs(argv: readonly string[]) {
+  const options: FaninOptions = {
     help: false,
     findingsDir: undefined,
     headSha: undefined,
@@ -651,7 +663,7 @@ export function parseConsolidateFaninCliArgs(argv) {
     }
     if (token.name === "help") {
       options.help = true;
-      return options;
+      return options as RoundOptions; // a help result is read for `help` only
     }
     if (token.name === "findings-dir") {
       options.findingsDir = requireTokenValue(token, parseError).trim();
@@ -712,12 +724,12 @@ export function parseConsolidateFaninCliArgs(argv) {
       const planFileRecovery = ". Recovery: re-run resolve-angle-carry-forward.mjs at this head (for --gate review, rebuild the context with write-gate-context.mjs at this commit) to rewrite the keyed <gate>-<headSha>.carry-forward-plan.json, then pass its absolute path";
       try {
         requireAbsolutePlanFilePath(raw);
-      } catch (err) {
+      } catch (err: any) {
         throw parseError(err.message);
       }
       try {
         raw = readFileSync(raw, "utf8");
-      } catch (err) {
+      } catch (err: any) {
         throw parseError(`--carry-forward-plan-file could not be read: ${err.message}. Recovery: pass the keyed <gate>-<headSha>.carry-forward-plan.json path written by resolve-angle-carry-forward.mjs (for --gate review, by write-gate-context.mjs)`);
       }
       let parsed;
@@ -813,7 +825,7 @@ export function parseConsolidateFaninCliArgs(argv) {
   if (planFileObject !== null) {
     try {
       verifyCarryForwardPlanIdentity(planFileObject, { headSha: options.headSha, gate: options.gate, repo: options.repo, pr: options.pr });
-    } catch (err) {
+    } catch (err: any) {
       throw parseError(err.message);
     }
   }
@@ -846,7 +858,7 @@ export function parseConsolidateFaninCliArgs(argv) {
       throw parseError(`${flag} must not resolve to a direct sibling of the artifacts inside --findings-dir "${options.findingsDir}"`);
     }
   }
-  return options;
+  return options as RoundOptions; // the missing --findings-dir check ran above
 }
 
 // ---------------------------------------------------------------------------
@@ -862,12 +874,12 @@ export function parseConsolidateFaninCliArgs(argv) {
 // ---------------------------------------------------------------------------
 const REQUEST_PLAN_SUFFIX = ".dispatch-plan.json";
 
-async function readGateRequestPlansForHead(tmpRoot, headSha) {
+async function readGateRequestPlansForHead(tmpRoot: string, headSha: string) {
   const root = path.join(tmpRoot, "gate-context");
   let entries;
   try {
     entries = await readdir(root, { withFileTypes: true, recursive: true });
-  } catch (err) {
+  } catch (err: any) {
     if (err.code === "ENOENT") return [];
     throw err;
   }
@@ -877,7 +889,7 @@ async function readGateRequestPlansForHead(tmpRoot, headSha) {
     // readdir order is filesystem-dependent; sort so error messages and the
     // derived floor stay deterministic across runs.
     .sort((a, b) => a.name.localeCompare(b.name));
-  const plans = [];
+  const plans: { gate: string; filePath: string; plan: Json }[] = [];
   for (const e of matches) {
     const gate = e.name.slice(0, -suffix.length);
     // Only canonical gate plans are trusted — same posture as the
@@ -908,7 +920,7 @@ async function readGateRequestPlansForHead(tmpRoot, headSha) {
 // authority, so a schema-drifted or hand-edited plan must never silently
 // disable the records-floor — only an empty requestGroups array
 // (a genuinely zero-unit gate) contributes 0.
-function deriveRequestPlanPendingAngleCount(plans) {
+function deriveRequestPlanPendingAngleCount(plans: Awaited<ReturnType<typeof readGateRequestPlansForHead>>) {
   let total = 0;
   for (const { filePath, plan } of plans) {
     if (!Array.isArray(plan?.requestGroups)) {
@@ -939,7 +951,7 @@ function deriveRequestPlanPendingAngleCount(plans) {
 // --carried-angles at all, bypassing every carry-forward proof guard. Refuse
 // it loudly: a fresh reviewer artifact self-declaring carried provenance is
 // itself evidence something is wrong, not a value to quietly discard.
-function validateArtifactShape(raw, sourceLabel) {
+function validateArtifactShape(raw: Json, sourceLabel: string) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     throw new Error(`${sourceLabel}: artifact must be a JSON object`);
   }
@@ -953,7 +965,7 @@ function validateArtifactShape(raw, sourceLabel) {
     throw new Error(`${sourceLabel}: must not declare "carriedFromHead" — that field is stamped only by this CLI's own --carried-angles carry-forward plan proof check, never self-reported by a per-angle findings artifact (fail-closed)`);
   }
   if (Array.isArray(raw.findings)) {
-    raw.findings.forEach((f, i) => {
+    raw.findings.forEach((f: Json, i: number) => {
       if (f && typeof f === "object" && !Array.isArray(f) && typeof f.severity === "string" && !VALID_SEVERITIES.has(normalizeSeverity(f.severity.trim()))) {
         throw new Error(`${sourceLabel}: findings[${i}] has unknown severity "${f.severity}" (expected ${SEVERITY_ORDER.join("|")})`);
       }
@@ -964,7 +976,7 @@ function validateArtifactShape(raw, sourceLabel) {
 // Resolve the --pr-checklist upsert value: only the literal "clean" keyword
 // is accepted (the mandatory-angle convenience). No documented caller ever
 // passes a custom artifact, so that speculative surface is not offered.
-function resolvePrChecklistUpsert(rawValue) {
+function resolvePrChecklistUpsert(rawValue: string) {
   if (rawValue.trim().toLowerCase() !== "clean") {
     throw new Error('--pr-checklist accepts only "clean"');
   }
@@ -986,7 +998,7 @@ function resolvePrChecklistUpsert(rawValue) {
  * artifacts exist. Best-effort: never throws, only enriches an error that is
  * already being raised.
  */
-export async function detectMisplacedFindingsDiagnostic(findingsDir, repoRoot) {
+export async function detectMisplacedFindingsDiagnostic(findingsDir: string, repoRoot: string) {
   const resolvedRepoRoot = path.resolve(repoRoot);
   let primaryRoot;
   try {
@@ -1004,7 +1016,7 @@ export async function detectMisplacedFindingsDiagnostic(findingsDir, repoRoot) {
   // "misplaced" elsewhere. Compare via realpath so a symlinked tmp root
   // (macOS /var -> /private/var) does not read the same directory as two
   // different paths.
-  const realOr = async (p) => { try { return await realpath(p); } catch { return path.resolve(p); } };
+  const realOr = async (p: string) =>{ try { return await realpath(p); } catch { return path.resolve(p); } };
   if (await realOr(primaryRoot) === await realOr(resolvedRepoRoot)) return "";
   const rel = path.relative(resolvedRepoRoot, path.resolve(resolvedRepoRoot, findingsDir));
   // --findings-dir outside the worktree — can't map it into the primary checkout.
@@ -1024,9 +1036,9 @@ export async function detectMisplacedFindingsDiagnostic(findingsDir, repoRoot) {
 // (gate-filtered from the file names before parsing; every gate when `gate` is undefined) and the
 // execution identities the parseable ones carry. A short head fails closed when a retirement audit
 // exists for a head it prefixes, since the exact-path lookup cannot match it.
-async function readRetiredDispatchExecutions(tmpRoot, gate, headSha) {
+async function readRetiredDispatchExecutions(tmpRoot: string, gate: string | undefined, headSha: string) {
   const root = path.join(tmpRoot, "retired-gate-rounds");
-  const ls = (dir) => readdir(dir, { withFileTypes: true }).catch(() => []);
+  const ls = (dir: string) => readdir(dir, { withFileTypes: true }).catch(() => []);
   if (normalizeFullHeadSha(headSha) === null && (await ls(root)).some((e) => e.name.startsWith(headSha))) {
     throw new Error(`head ${headSha} is not a full 40/64-character SHA and retired gate rounds exist under ${root}; pass the full head so the retired dispatch records can be checked (fail-closed)`);
   }
@@ -1047,18 +1059,18 @@ async function readRetiredDispatchExecutions(tmpRoot, gate, headSha) {
 
 // A reviewer's verifiedItems entry that is not a checklist label of the round's context ticks nothing at the verdict post.
 // The context (`verifiedItemLabels`, pre_approval_gate only) is the copy that wins; a context without the field keeps the check off.
-async function refuseVerifiedItemsOutsideContext(rawArtifacts, options, emitPlan) {
+async function refuseVerifiedItemsOutsideContext(rawArtifacts: Json[], options: FaninOptions, emitPlan: Json) {
   const repo = emitPlan?.repo ?? options.repo;
   const pr = emitPlan?.pr ?? options.pr;
   if (options.headSha === undefined || typeof options.gate !== "string" || repo === undefined || pr === undefined) return;
   const gate = options.gate.trim().toLowerCase();
   if (gate !== "pre_approval_gate") return;
-  const context = await readGateContext({ repo, pr, gate, headSha: options.headSha, tmpRoot: options.tmpRoot ?? path.join(process.cwd(), "tmp") });
+  const context: Json = await readGateContext({ repo, pr, gate, headSha: options.headSha, tmpRoot: options.tmpRoot ?? path.join(process.cwd(), "tmp") });
   const labels = context?.verifiedItemLabels;
   if (!Array.isArray(labels)) return;
   const angles = rawArtifacts
     .filter((artifact) => normalizeHeadShaValue(artifact.headSha) === options.headSha && VERIFIED_ITEMS_ANGLES.has(baseAngleName(artifact.angle.trim())))
-    .map((artifact) => ({ angle: artifact.angle.trim(), entries: findUnknownVerifiedItems(artifact.verifiedItems, labels) }))
+    .map((artifact): { angle: string; entries: unknown[] } => ({ angle: artifact.angle.trim(), entries: findUnknownVerifiedItems(artifact.verifiedItems, labels) }))
     .filter(({ entries }) => entries.length > 0);
   if (angles.length === 0) return;
   const detail = angles.map(({ angle, entries }) => `${angle}: ${entries.map((entry) => JSON.stringify(entry)).join(", ")}`).join("; ");
@@ -1073,21 +1085,22 @@ async function refuseVerifiedItemsOutsideContext(rawArtifacts, options, emitPlan
  * `scope.openBeforeMerge` of the round's gate context. With an emit plan of draft_gate or pre_approval_gate the context must be readable:
  * without it the listed items would be lost without a sign.
  */
-async function readOpenBeforeMerge(options, emitPlan) {
+async function readOpenBeforeMerge(options: FaninOptions, emitPlan: Json) {
   // shortcut: a round with no fresh unit gets no item, because write-gate-findings-log.mjs refuses a finding there; lift it when that writer accepts one.
-  if (emitPlan === undefined || emitPlan.units?.length === 0 || !LIFECYCLE_GATES.includes(options.gate)) return undefined;
-  const key = { repo: emitPlan.repo, pr: emitPlan.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot ?? path.join(process.cwd(), "tmp") };
-  const context = await readGateContext(key).catch(() => null);
+  // verifyEmitPlanKey required --gate and --head-sha for a round with a plan.
+  if (emitPlan === undefined || emitPlan.units?.length === 0 || !LIFECYCLE_GATES.includes(options.gate!)) return undefined;
+  const key = { repo: emitPlan.repo, pr: emitPlan.pr, gate: options.gate!, headSha: options.headSha!, tmpRoot: options.tmpRoot ?? path.join(process.cwd(), "tmp") };
+  const context: Json = await readGateContext(key).catch(() => null);
   if (context) return context.scope?.openBeforeMerge;
   const contextPath = path.resolve(buildGateContextPath(key));
   const message = `gate_context_unreadable: ${contextPath} is missing or unreadable, so the open act items of an earlier round cannot be listed (fail-closed)`;
-  const recovery = `delete ${shellQuote(contextPath)} if it exists, run dev-loops-run scripts/github/write-gate-context.mjs --repo ${emitPlan.repo} --pr ${emitPlan.pr} --gate ${options.gate} --head-sha ${options.headSha}${tmpRootFlag(options.tmpRoot)} from the current-head worktree with --base <the PR's base branch> and the other flags of this round's context build; when that build retired units, run ${emitCommand(emitPlan.repo, emitPlan.pr, options.gate, options.headSha, ` --pending${tmpRootFlag(options.tmpRoot)}`)} and dispatch the pending units; then rerun the same consolidate-fanin command`;
+  const recovery = `delete ${shellQuote(contextPath)} if it exists, run dev-loops-run scripts/github/write-gate-context.mjs --repo ${emitPlan.repo} --pr ${emitPlan.pr} --gate ${options.gate} --head-sha ${options.headSha}${tmpRootFlag(options.tmpRoot)} from the current-head worktree with --base <the PR's base branch> and the other flags of this round's context build; when that build retired units, run ${emitCommand(emitPlan.repo, emitPlan.pr, options.gate!, options.headSha,` --pending${tmpRootFlag(options.tmpRoot)}`)} and dispatch the pending units; then rerun the same consolidate-fanin command`;
   throw Object.assign(new Error(message), { recovery, refusalPayload: { ok: false, refusal: "gate_context_unreadable", error: message, recovery } });
 }
 
-const emitCommand = (repo, pr, gate, headSha, flags = "") => `dev-loops-run scripts/github/emit-fanout-dispatch.mjs --repo ${repo} --pr ${pr} --gate ${gate} --head-sha ${headSha}${flags}`;
-const tmpRootFlag = (tmpRoot) => (tmpRoot ? ` --tmp-root ${shellQuote(tmpRoot)}` : "");
-const retryPendingCommand = (repo, pr, gate, { headSha, tmpRoot }) => emitCommand(repo, pr, gate, headSha, ` --pending --retry-pending${tmpRootFlag(tmpRoot)}`);
+const emitCommand = (repo: string, pr: string | number, gate: string, headSha: string | undefined, flags = "") => `dev-loops-run scripts/github/emit-fanout-dispatch.mjs --repo ${repo} --pr ${pr} --gate ${gate} --head-sha ${headSha}${flags}`;
+const tmpRootFlag = (tmpRoot: string | undefined) => (tmpRoot ? ` --tmp-root ${shellQuote(tmpRoot)}` : "");
+const retryPendingCommand = (repo: string, pr: string | number, gate: string, { headSha, tmpRoot }: FaninOptions) => emitCommand(repo, pr, gate, headSha, ` --pending --retry-pending${tmpRootFlag(tmpRoot)}`);
 
 // Keeps the posted review of a round with many earlier items under GitHub's body limit.
 const MAX_PRIOR_ITEM_EVIDENCE_LENGTH = 300;
@@ -1098,18 +1111,18 @@ const MAX_PRIOR_ITEM_EVIDENCE_LENGTH = 300;
  * an answer for an unknown id is ignored. Nothing here refuses a round.
  * @returns {Promise<{ priorItems: object[], followUpFromHead?: string }>}
  */
-async function resolvePriorItems(rawArtifacts, options, emitPlan) {
+async function resolvePriorItems(rawArtifacts: Json[], options: FaninOptions, emitPlan: Json): Promise<{ priorItems: Json[]; followUpFromHead?: string }> {
   const none = { priorItems: [] };
   const repo = emitPlan?.repo ?? options.repo;
   const pr = emitPlan?.pr ?? options.pr;
   if (options.gate !== "review" || options.headSha === undefined || repo === undefined || pr === undefined) return none;
-  let items = [];
+  let items: Json = [];
   let followUpFromHead;
   let unreadable = false;
   try {
-    const context = await readGateContext({ repo, pr, gate: "review", headSha: options.headSha, tmpRoot: options.tmpRoot ?? path.join(process.cwd(), "tmp") });
+    const context: Json = await readGateContext({ repo, pr, gate: "review",headSha: options.headSha, tmpRoot: options.tmpRoot ?? path.join(process.cwd(), "tmp") });
     followUpFromHead = context?.scope?.followUpRound?.fromHead;
-    const read = context?.requiredReads?.find((r) => r?.kind === "known-findings");
+    const read = context?.requiredReads?.find((r: Json) => r?.kind === "known-findings");
     if (read) {
       try {
         items = JSON.parse(await readFile(path.resolve(options.repoRoot ?? process.cwd(), read.path), "utf8"));
@@ -1130,7 +1143,7 @@ async function resolvePriorItems(rawArtifacts, options, emitPlan) {
       if (typeof answer?.id === "string" && proven && !answers.has(answer.id.trim())) answers.set(answer.id.trim(), answer);
     }
   }
-  const priorItems = items.filter((item) => typeof item?.threadId === "string").map((item) => {
+  const priorItems = items.filter((item: Json) => typeof item?.threadId === "string").map((item: Json) => {
     const answer = answers.get(item.threadId);
     return {
       id: item.threadId,
@@ -1142,7 +1155,7 @@ async function resolvePriorItems(rawArtifacts, options, emitPlan) {
   return { priorItems, ...(typeof followUpFromHead === "string" ? { followUpFromHead } : {}) };
 }
 
-export async function consolidateGateFanin(options) {
+export async function consolidateGateFanin(options: RoundOptions) {
   // Re-normalize/validate headSha here, not only in the CLI parser: a direct
   // programmatic caller bypasses parseConsolidateFaninCliArgs, and an
   // un-normalized (uppercase/padded) value would spuriously mismatch a
@@ -1159,13 +1172,14 @@ export async function consolidateGateFanin(options) {
   // normalized round head) and BEFORE the --findings-dir read, so a rejected
   // invocation writes no --out/--ledger-out and fails fastest. Validation does
   // not delete caller-owned files that predate this invocation.
-  let emitPlan;
+  let emitPlan: Json;
   if (options.emitPlan !== undefined) {
     emitPlan = await verifyEmitPlanKey(options.emitPlan, options);
     // Bind the keyed ledger to the verified plan location: the plan must sit
     // at the canonical keyed path under the resolved tmp root, else the keyed
     // ledger would land in a different tree than the plan (fail-closed, no write).
-    const keyedGate = options.gate.trim().toLowerCase();
+    // verifyEmitPlanKey required a canonical string gate.
+    const keyedGate = options.gate!.trim().toLowerCase();
     const keyedTmpRoot = options.tmpRoot ?? path.join(process.cwd(), "tmp");
     const canonicalPlanPath = path.resolve(buildGateEmitPlanPath({ repo: emitPlan.repo, pr: emitPlan.pr, gate: keyedGate, headSha: options.headSha, tmpRoot: keyedTmpRoot }));
     if (path.resolve(options.emitPlan) !== canonicalPlanPath) {
@@ -1179,7 +1193,7 @@ export async function consolidateGateFanin(options) {
     // The guard already proved this is a canonical string gate. Normalize it
     // for downstream guarded consumers without changing the omission
     // programmatic path, whose legacy pass-through behavior is preserved.
-    options = { ...options, gate: options.gate.trim().toLowerCase() };
+    options = { ...options, gate: options.gate!.trim().toLowerCase() };
   }
   const dir = options.findingsDir;
   let entries;
@@ -1195,7 +1209,7 @@ export async function consolidateGateFanin(options) {
   // instead; fail closed, naming the entry, on anything that isn't a regular
   // file or a symlink resolving to one.
   const jsonEntries = entries.filter((e) => e.name.endsWith(".json"));
-  const files = [];
+  const files: string[] = [];
   for (const e of jsonEntries) {
     const entryPath = path.join(dir, e.name);
     if (e.isFile()) {
@@ -1237,9 +1251,9 @@ export async function consolidateGateFanin(options) {
   // a different question (does a real artifact cover the carried slot).
   const exemptCarriedKeys = new Set((options.carriedAngles ?? []).map((a) => String(a).trim().toLowerCase()));
 
-  const rawArtifacts = [];
-  const digestByAngle = new Map(); // angle -> sha256 of its artifact bytes
-  const angleSourceFiles = new Map(); // angle -> file paths that declared it
+  const rawArtifacts: Json[] = [];
+  const digestByAngle = new Map<string, string>(); // angle -> sha256 of its artifact bytes
+  const angleSourceFiles = new Map<string, string[]>(); // angle -> file paths that declared it
   for (const name of files) {
     const filePath = path.join(dir, name);
     let bytes;
@@ -1279,7 +1293,7 @@ export async function consolidateGateFanin(options) {
       }
     }
     if (!angleSourceFiles.has(angle)) angleSourceFiles.set(angle, []);
-    angleSourceFiles.get(angle).push(filePath);
+    angleSourceFiles.get(angle)!.push(filePath); // set on the line above
     rawArtifacts.push(parsed);
   }
 
@@ -1301,7 +1315,7 @@ export async function consolidateGateFanin(options) {
   if (emitPlan !== undefined) {
     // Receipts live under the MAIN checkout's tmp root (pull-work-order.mjs).
     const receiptTmpRoot = options.receiptTmpRoot ?? resolveGateArtifactTmpRoot(path.dirname(path.resolve(options.tmpRoot ?? path.join(process.cwd(), "tmp"))));
-    await verifyUnitDeliveryReceipts(emitPlan, angleSourceFiles, receiptTmpRoot, { rawArtifacts, exemptCarriedKeys, recovery: retryPendingCommand(emitPlan.repo, emitPlan.pr, options.gate, options), fullRecovery: buildFullEmissionRecovery({ repo: emitPlan.repo, pr: emitPlan.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot }) });
+    await verifyUnitDeliveryReceipts(emitPlan, angleSourceFiles, receiptTmpRoot, { rawArtifacts, exemptCarriedKeys, recovery: retryPendingCommand(emitPlan.repo, emitPlan.pr, options.gate!, options), fullRecovery: buildFullEmissionRecovery({ repo: emitPlan.repo, pr: emitPlan.pr, gate: options.gate!, headSha: options.headSha!, tmpRoot: options.tmpRoot }) });
   }
 
   // GATE-EXEC-BRIEFING-PREFIX: the fan-in runs verify-briefing-prefixes.mjs
@@ -1370,12 +1384,12 @@ export async function consolidateGateFanin(options) {
       // Fresh records are counted for the retired gate only: the other gate's same-head records stay live.
       const fresh = gate === undefined ? 0 : await countGateDispatchRecords(tmpRoot, gate, options.headSha);
       if (emitPlan === undefined || fresh === 0) throw new Error(`GATE-EXEC-FANOUT-DISPATCH-EMIT: head ${options.headSha} was retired with archived dispatch records, so fan-in needs --gate, a fresh --emit-plan and fresh dispatch records for that gate (fail-closed)`);
-      const stale = (emitPlan.units ?? []).find((u) => retired.identities.has(u.executionIdentity));
+      const stale = (emitPlan.units ?? []).find((u: Json) => retired.identities.has(u.executionIdentity));
       if (stale) throw new Error(`GATE-EXEC-FANOUT-DISPATCH-EMIT: unit ${stale.scope} reuses execution ${stale.executionIdentity} from a retired round's archived dispatch records; re-dispatch it (fail-closed)`);
     }
     // Records-floor (after the retired-head checks, which carry their own message):
     // a plan with fresh units must leave this gate's dispatch-prompt records at this head.
-    if (emitPlan !== undefined && Array.isArray(emitPlan.units) && emitPlan.units.length > 0 && (await countGateDispatchRecords(tmpRoot, options.gate, options.headSha)) === 0) {
+    if (emitPlan !== undefined && Array.isArray(emitPlan.units) && emitPlan.units.length > 0 && (await countGateDispatchRecords(tmpRoot, options.gate!, options.headSha)) === 0) {
       throw new Error(`GATE-EXEC-FANOUT-DISPATCH-EMIT: --emit-plan has ${emitPlan.units.length} fresh unit(s) but head ${options.headSha} has zero ${options.gate} dispatch-prompt records, so the layout check would pass vacuously; re-dispatch every unit's compact dispatchPrompt via the sanctioned emitter, then re-consolidate (fail-closed)`);
     }
   }
@@ -1398,8 +1412,8 @@ export async function consolidateGateFanin(options) {
   // (before the --carried-angles block below) because that block also needs
   // this same config's mandatory-angle contract.
   let blockCleanOnFindingSeverities;
-  let mandatoryAngles; // raw configured mandatory-angle names (resolveGateAngleContract) — only set when --gate is given; fed to angleReviewSurface's alwaysRerun below
-  let anglePool = [];
+  let mandatoryAngles: string[] | undefined; // raw configured mandatory-angle names (resolveGateAngleContract) — only set when --gate is given; fed to angleReviewSurface's alwaysRerun below
+  let anglePool: string[] = [];
   if (options.gate !== undefined) {
     const repoRoot = options.repoRoot ?? process.cwd();
     // A nonexistent/non-directory root would make loadDevLoopConfig silently
@@ -1536,7 +1550,7 @@ export async function consolidateGateFanin(options) {
 
   // The listed items join the findings after the reviewer results. They are no artifact: `angles`, provenance and digests stay as they are.
   const listed = openBeforeMerge?.items ?? [];
-  const listedResults = listed.map((item) => ({
+  const listedResults = listed.map((item: Json) => ({
     angle: item.angle, verdict: "findings_present",
     findings: [Object.fromEntries(Object.entries(item).filter(([key, value]) => key !== "angle" && key !== "failOpen" && value !== null))],
   }));
@@ -1600,10 +1614,10 @@ export async function consolidateGateFanin(options) {
   // angles with an empty findings array, so an all-clean fan-out and
   // mandatory-angle coverage both validate. listedOnly below adds the sections
   // of listed openBeforeMerge items whose angle wrote no artifact.
-  const findingsByAngle = new Map();
+  const findingsByAngle = new Map<string, Json[]>();
   for (const f of consolidated.findings) {
     if (!findingsByAngle.has(f.angle)) findingsByAngle.set(f.angle, []);
-    findingsByAngle.get(f.angle).push(f);
+    findingsByAngle.get(f.angle)!.push(f); // set on the line above
   }
   // Fail closed on a blocked consolidation before deriving the nested shape:
   // consolidateFanin() returns blocked with an empty findings array whenever
@@ -1694,8 +1708,8 @@ export async function consolidateGateFanin(options) {
     // ledger as before.
     const verifiedItems = options.headSha === undefined ? [] : [...new Set(rawArtifacts
       .filter((a) => normalizeHeadShaValue(a.headSha) === options.headSha && Array.isArray(a.verifiedItems))
-      .flatMap((a) => a.verifiedItems.map((item) => item.trim())))];
-    const ledgerWrapper = { overallVerdict: consolidated.verdict, overallVerdictBasis: "severity", findings };
+      .flatMap((a) => a.verifiedItems.map((item: string) => item.trim())))];
+    const ledgerWrapper: Record<string, unknown> = {overallVerdict: consolidated.verdict, overallVerdictBasis: "severity", findings };
     if (verifiedItems.length > 0) ledgerWrapper.verifiedItems = verifiedItems;
     // A carried angle has no artifact of this head, so it has no digest. write-gate-findings-log.mjs recomputes each
     // digest at the path emit-fanout-dispatch.mjs names, so only a round with an emit plan records one.
@@ -1713,7 +1727,7 @@ export async function consolidateGateFanin(options) {
     // The keyed fan-in ledger: byte-identical to --ledger-out, at the plan's round key.
     let keyedLedger;
     if (emitPlan !== undefined) {
-      keyedLedger = buildGateFaninLedgerPath({ repo: emitPlan.repo, pr: emitPlan.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot ?? path.join(process.cwd(), "tmp") });
+      keyedLedger = buildGateFaninLedgerPath({ repo: emitPlan.repo, pr: emitPlan.pr, gate: options.gate!, headSha: options.headSha, tmpRoot: options.tmpRoot ?? path.join(process.cwd(), "tmp") });
       ledgerTargets.push(keyedLedger);
     }
     for (const target of ledgerTargets) {
@@ -1735,7 +1749,7 @@ export async function consolidateGateFanin(options) {
       angle,
       verdict: angleFindings.length > 0 ? "findings_present" : "clean",
       findings: angleFindings.map((f) => {
-        const entry = { severity: f.severity, summary: f.summary, disposition: f.disposition };
+        const entry: Record<string, unknown> = { severity: f.severity, summary: f.summary, disposition: f.disposition };
         if (f.file) entry.file = f.file;
         if (typeof f.line === "number") entry.line = f.line;
         if (f.recommendation) entry.recommendation = f.recommendation;
@@ -1778,13 +1792,13 @@ export async function consolidateGateFanin(options) {
 
   // GATE-COMMENT-REVIEWER-STYLE: flag reviewer filler as a non-blocking
   // warning. The finding text is never rewritten.
-  const fillerWarnings = findings.flatMap((f) => ["summary", "failingCase", "recommendation"].flatMap((field) => (
+  const fillerWarnings = findings.flatMap((f: Json) => ["summary", "failingCase", "recommendation"].flatMap((field) => (
     typeof f[field] === "string"
       ? lintFillerPhrases(f[field]).map(({ phrase }) => ({ angle: f.angle, field, phrase }))
       : []
   )));
 
-  const result = {
+  const result: Record<string, unknown> = {
     ok: true,
     ...(options.gate !== undefined ? { gate: options.gate } : {}),
     ...(fillerWarnings.length > 0 ? { fillerWarnings } : {}),
@@ -1867,8 +1881,8 @@ async function main() {
   try {
     const result = await consolidateGateFanin(options);
     process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
-  } catch (error) {
-    process.stderr.write(`${error?.refusalPayload ? JSON.stringify(error.refusalPayload) : formatCliError(error)}\n`);
+  } catch (error: any) {
+    process.stderr.write(`${error?.refusalPayload ?JSON.stringify(error.refusalPayload) : formatCliError(error)}\n`);
     process.exitCode = 1;
   }
 }
