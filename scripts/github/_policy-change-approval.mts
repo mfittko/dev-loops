@@ -11,15 +11,17 @@ import { filterAskApprovalComments, ASK_APPROVAL_RECOVERY } from "@dev-loops/cor
 
 export const STANDING_AUTHORIZATIONS_TRIGGER = "standing-authorizations-change";
 
-export const policyChangeApprovalRequired = (adrTripwire) =>
+type AdrTripwire = { triggers?: { type?: string }[] } | null | undefined;
+
+export const policyChangeApprovalRequired = (adrTripwire: AdrTripwire) =>
   Array.isArray(adrTripwire?.triggers) && adrTripwire.triggers.some((t) => t.type === STANDING_AUTHORIZATIONS_TRIGGER);
 
 /**
  * @returns {Promise<{ required: boolean, satisfied: boolean, approvedBy?: string, via?: string|null, reason?: string|null, codexRecovery?: string }>}
  */
-export async function verifyPolicyChangeApproval({ repo, pr, headSha, adrTripwire }, { env, ghCommand = "gh", runChild } = {}) {
+export async function verifyPolicyChangeApproval({ repo, pr, headSha, adrTripwire }: { repo: string; pr: number | string; headSha: string; adrTripwire: AdrTripwire }, { env, ghCommand = "gh", runChild }: NonNullable<Parameters<typeof ghJson>[1]> = {}) {
   if (!policyChangeApprovalRequired(adrTripwire)) return { required: false, satisfied: true };
-  const read = (suffix) => ghJson(["api", "--paginate", "--slurp", `repos/${repo}/${suffix}?per_page=100`], { env, ghCommand, runChild });
+  const read = (suffix: string) => ghJson(["api", "--paginate", "--slurp", `repos/${repo}/${suffix}?per_page=100`], { env, ghCommand, runChild });
   // GitHub logins are case-insensitive: take the canonical owner login from the API, not the --repo spelling.
   const approvedBy = (await ghJson(["api", `repos/${repo}`], { env, ghCommand, runChild }))?.owner?.login ?? repo.split("/")[0];
   const reviews = flattenPaginatedSlurp(await read(`pulls/${pr}/reviews`));
@@ -33,7 +35,7 @@ export async function verifyPolicyChangeApproval({ repo, pr, headSha, adrTripwir
   return { required: true, approvedBy, ...result, ...(result.satisfied || askApproval.refusals.length === 0 ? {} : { reason: [result.reason, ...askApproval.refusals].filter(Boolean).join(" ") }) };
 }
 
-export function policyChangeApprovalRefusal({ pr, headSha, approval }) {
+export function policyChangeApprovalRefusal({ pr, headSha, approval }: { pr: number | string; headSha: string; approval: { approvedBy?: string; reason?: string | null; codexRecovery?: string } }) {
   if (approval.codexRecovery) {
     return [
       `PR #${pr} changes the .devloops standingAuthorizations block and needs fresh approval from the repo owner (${approval.approvedBy}) at head ${headSha} before ready.`,

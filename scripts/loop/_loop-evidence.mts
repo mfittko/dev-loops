@@ -12,13 +12,14 @@ import {
 } from "@dev-loops/core/loop/reviewer-loop-state";
 import { loadDevLoopConfigStrict, resolveRefinement } from "@dev-loops/core/config";
 import { resolveRepoRoot } from "./_repo-root-resolver.mts";
-export async function loadCopilotEvidence({ repo, pr, copilotInputPath }, { env = process.env, ghCommand = "gh" } = {}) {
+export async function loadCopilotEvidence({ repo, pr, copilotInputPath }: { repo: string; pr: number; copilotInputPath?: string }, { env = process.env, ghCommand = "gh" } = {}) {
   let snapshot;
   if (copilotInputPath !== undefined) {
     const text = await readFile(copilotInputPath, "utf8");
     snapshot = normalizeCopilotSnapshot(parseJsonText(text));
   } else {
-    snapshot = await autoDetectCopilotSnapshot({ repo, pr }, { env, ghCommand });
+    // cast (both detector calls): the detectors are untyped commands, and their missing inputs are optional.
+    snapshot = await autoDetectCopilotSnapshot({ repo, pr } as Parameters<typeof autoDetectCopilotSnapshot>[0], { env, ghCommand });
   }
   // Resolve the interpreter refinement config so the loop-state interpretation
   // honors gates.preApproval.requireCi:false — outer-loop routes the
@@ -29,13 +30,13 @@ export async function loadCopilotEvidence({ repo, pr, copilotInputPath }, { env 
   const refinementConfig = resolveRefinement(config);
   return { snapshot, interpretation: interpretLoopState(snapshot, refinementConfig), refinementConfig };
 }
-export async function loadReviewerEvidence({ repo, pr, reviewerLogin, reviewerInputPath }, { env = process.env, ghCommand = "gh" } = {}) {
+export async function loadReviewerEvidence({ repo, pr, reviewerLogin, reviewerInputPath }: { repo: string; pr: number; reviewerLogin?: string; reviewerInputPath?: string }, { env = process.env, ghCommand = "gh" } = {}) {
   let snapshot;
   if (reviewerInputPath !== undefined) {
     const text = await readFile(reviewerInputPath, "utf8");
     snapshot = normalizeReviewerSnapshot(parseJsonText(text));
   } else {
-    snapshot = await autoDetectReviewerSnapshot({ repo, pr, reviewerLogin }, { env, ghCommand });
+    snapshot = await autoDetectReviewerSnapshot({ repo, pr, reviewerLogin } as Parameters<typeof autoDetectReviewerSnapshot>[0], { env, ghCommand });
   }
   return { snapshot, interpretation: interpretReviewerLoopState(snapshot) };
 }

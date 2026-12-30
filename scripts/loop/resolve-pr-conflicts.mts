@@ -12,7 +12,7 @@ import { resolveTargetedValidation } from "@dev-loops/core/loop/validation-class
 import { readBaseValidation } from "./resolve-validation.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
 import { booleanFlagValue, parseCommandArgs } from "../_cli-primitives.mts";
-import { DEPS_STAMP, INSTALL_ENV_HINT, commandEnv, defaultInstallDeps, installEnv, refreshDepsIfChanged } from "./_worktree-deps.mts";
+import { DEPS_STAMP, INSTALL_ENV_HINT, commandEnv, defaultInstallDeps, installEnv, refreshDepsIfChanged, type InstallResult } from "./_worktree-deps.mts";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 
@@ -76,7 +76,7 @@ type Env = NodeJS.ProcessEnv;
 interface RunResult { code: number | null; stdout: string; stderr: string }
 interface RunOptions { cwd?: string; env?: Env; timeoutMs?: number }
 type Run = (command: string, args: string[], options?: RunOptions) => Promise<RunResult>;
-type InstallDeps = (cwd: string) => unknown;
+type InstallDeps = (cwd: string) => InstallResult;
 type Regenerate = (file: string, argv: string[], options: { cwd: string; env: Env }) => Promise<RunResult>;
 
 interface Options extends OutputOptions {

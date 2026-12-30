@@ -18,7 +18,10 @@
 import { convertPullRequestToDraft, markPullRequestReady } from "@dev-loops/core/github/pr-writes";
 import { runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { deletePrGateCoordinationSnapshot } from "../loop/detect-pr-gate-coordination-state.mts";
-export async function convertPrToDraft({ repo, pr }, { env, ghCommand, runChild = defaultRunChild, repoRoot, coordinationSnapshotRoot }) {
+type PrRef = { repo: string; pr: number };
+type TransitionOptions = { env?: NodeJS.ProcessEnv; ghCommand?: string; runChild?: typeof defaultRunChild; repoRoot?: string; coordinationSnapshotRoot?: string };
+
+export async function convertPrToDraft({ repo, pr }: PrRef, { env, ghCommand, runChild = defaultRunChild, repoRoot, coordinationSnapshotRoot }: TransitionOptions) {
   const result = await convertPullRequestToDraft({ repo, pr }, { env, ghCommand, runChild });
   if (!result.alreadyDraft) {
     // The snapshot recorded the pre-flip draft state; the next reader must load fresh.
@@ -26,7 +29,7 @@ export async function convertPrToDraft({ repo, pr }, { env, ghCommand, runChild 
   }
   return result;
 }
-export async function markPrReady({ repo, pr }, { env, ghCommand, runChild = defaultRunChild, repoRoot, coordinationSnapshotRoot }) {
+export async function markPrReady({ repo, pr }: PrRef, { env, ghCommand, runChild = defaultRunChild, repoRoot, coordinationSnapshotRoot }: TransitionOptions) {
   await markPullRequestReady({ repo, pr }, { env, ghCommand, runChild });
   await deletePrGateCoordinationSnapshot({ repo, pr }, { repoRoot, runChild, coordinationSnapshotRoot });
   return true;
