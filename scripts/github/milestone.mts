@@ -1,19 +1,30 @@
 #!/usr/bin/env node
-import { parseArgs } from "node:util";
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { parsePositiveInteger, requireTokenValue, runChild } from "../_cli-primitives.mts";
+import { isDirectCliRun } from "../_core-helpers.mts";
+import { parseCommandArgs, parsePositiveInteger, runChild } from "../_cli-primitives.mts";
+import { unknownArgumentError, type OptionSpec } from "@dev-loops/core/cli/primitives";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { assertGithubWriteStubbedInTestMode } from "@dev-loops/core/github/test-mode-write-guard";
 import { strictIsoDay } from "../loop/adr-waiver-markers.mts";
 import {
-  JQ_OUTPUT_PARSE_OPTIONS,
+  COMMAND_OPTIONS,
   JQ_OUTPUT_ERROR_ENVELOPE,
   JQ_OUTPUT_USAGE,
-  emitResult,
-  matchJqOutputToken,
-  preflightFieldsSpec,
-  preflightJqFilter,
+  runCommandCli,
+  type CommandIo,
+  type CommandShell,
+  type OutputOptions,
 } from "../lib/jq-output.mts";
+
+interface MilestoneOptions extends OutputOptions {
+  help: boolean;
+  action?: "create" | "edit";
+  repo?: string;
+  title?: string;
+  milestone?: number;
+  dueOn?: string;
+  description?: string;
+  state?: string;
+}
 
 const USAGE = `Usage: milestone.mjs create --repo <owner/name> --title <t> [--due-on YYYY-MM-DD] [--description <d>]
        milestone.mjs edit   --repo <owner/name> --milestone <number> [--title <t>] [--due-on YYYY-MM-DD] [--description <d>] [--state open|closed]
@@ -33,50 +44,40 @@ Exit codes:
   0  Success
   1  Argument error, refusal or gh failure
   2  Invalid --jq filter`.trim();
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => Object.assign(new Error(message), { usage: USAGE });
+
+const OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  repo: { type: "string" },
+  title: { type: "string" },
+  milestone: { type: "string" },
+  "due-on": { type: "string" },
+  description: { type: "string" },
+  state: { type: "string" },
+};
 
 const DEFAULT_RECOVERY = "Rerun the same milestone.mjs command once. On a repeat failure, hand the gh error to the operator.";
 
 const refusal = (reason, message, recovery) => Object.assign(new Error(message), { reason, recovery });
 
-export function parseMilestoneCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      title: { type: "string" },
-      milestone: { type: "string" },
-      "due-on": { type: "string" },
-      description: { type: "string" },
-      state: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  const options = { help: false, action: undefined, repo: undefined, title: undefined, milestone: undefined, dueOn: undefined, description: undefined, state: undefined, jq: undefined, silent: false };
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      if (options.action !== undefined || !["create", "edit"].includes(token.value)) throw parseError(`Unknown argument: ${token.value}`);
-      options.action = token.value;
-      continue;
-    }
-    if (token.kind !== "option") continue;
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    const value = () => requireTokenValue(token, parseError);
-    if (token.name === "repo") options.repo = value().trim();
-    else if (token.name === "title") options.title = value();
-    else if (token.name === "milestone") options.milestone = parsePositiveInteger(value(), "--milestone", parseError);
-    else if (token.name === "due-on") options.dueOn = value();
-    else if (token.name === "description") options.description = value();
-    else if (token.name === "state") options.state = value();
-    else if (!matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) throw parseError(`Unknown argument: ${token.rawName}`);
+interface ParsedMilestone extends Omit<Partial<MilestoneOptions>, "milestone"> {
+  milestone?: string;
+  _positional: string[];
+}
+
+export function parseMilestoneCliArgs(argv: readonly string[]): MilestoneOptions {
+  const { _positional: positionals, milestone, repo, help, silent = false, jq, ...rest } =
+    parseCommandArgs<ParsedMilestone>(argv, OPTIONS, parseError, { allowPositionals: true, flagPattern: /^--/u, positionalLabel: null });
+  const options: MilestoneOptions = { help: false, action: undefined, repo: undefined, title: undefined, milestone: undefined, dueOn: undefined, description: undefined, state: undefined, jq, silent, ...rest };
+  if (help) return { ...options, help };
+  const [action, extra] = positionals;
+  if (action !== undefined) {
+    if (action !== "create" && action !== "edit") throw unknownArgumentError(action, parseError, { help: true });
+    options.action = action;
   }
+  if (extra !== undefined) throw unknownArgumentError(extra, parseError, { help: true });
+  options.repo = repo?.trim();
+  if (milestone !== undefined) options.milestone = parsePositiveInteger(milestone, "--milestone", parseError);
   const fail = (message, recovery) => Object.assign(parseError(message), { recovery });
   if (options.action === undefined || options.repo === undefined) {
     throw fail("A milestone command needs an action (create|edit) and --repo <owner/name>", "Rerun with create|edit and --repo <owner/name>.");
@@ -127,36 +128,19 @@ export async function milestone(options, { env = process.env, ghCommand = "gh", 
   };
 }
 
-export async function runCli(
-  argv = process.argv.slice(2),
-  { stdout = process.stdout, stderr = process.stderr, env = process.env, ghCommand = "gh", run = runChild } = {},
-) {
-  let options;
-  try {
-    options = parseMilestoneCliArgs(argv);
-  } catch (error) {
-    stderr.write(`${formatCliError(error)}\n`);
-    return 1;
-  }
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return 0;
-  }
-  // Validate --jq before the write so a bad filter cannot fail after the milestone changed.
-  const jqSyntaxError = preflightJqFilter(options.jq, { stderr });
-  if (jqSyntaxError !== undefined) return jqSyntaxError;
-  const fieldsError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr });
-  if (fieldsError !== undefined) return fieldsError;
-  let result;
-  try {
-    result = await milestone(options, { env, ghCommand, run });
-  } catch (error) {
-    stderr.write(`${JSON.stringify({ ok: false, reason: error?.reason, error: error instanceof Error ? error.message : String(error), recovery: error?.recovery ?? DEFAULT_RECOVERY })}\n`);
-    return 1;
-  }
-  return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
+const SHELL: CommandShell<MilestoneOptions, unknown> = {
+  usage: `${USAGE}\n`,
+  parse: parseMilestoneCliArgs,
+  operate: (options, { env, ghCommand, run }) => milestone(options, { env, ghCommand, run }),
+  formatError: (error) => {
+    const { reason, recovery } = (error ?? {}) as { reason?: string; recovery?: string };
+    return JSON.stringify({ ok: false, reason, error: error instanceof Error ? error.message : String(error), recovery: recovery ?? DEFAULT_RECOVERY });
+  },
+  strictPaths: false,
+};
+
+export async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().then((code) => { process.exitCode = code; });
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

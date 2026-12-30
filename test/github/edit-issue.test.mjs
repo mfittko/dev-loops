@@ -6,10 +6,13 @@ import { mkdtempSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { parseEditIssueCliArgs, editIssue, runCli } from "../../scripts/github/edit-issue.mts";
-import { runCli as commentRunCli } from "../../scripts/github/comment-issue.mts";
-import { BRIDGE_IMPORT, captureStream, makeGhStub, useGhBridge } from "../_helpers.mjs";
+import { parseEditIssueCliArgs, editIssue, runCli as editCommand } from "../../scripts/github/edit-issue.mts";
+import { runCli as commentCommand } from "../../scripts/github/comment-issue.mts";
+import { BRIDGE_IMPORT, captureStream, exitCodeOf, makeGhStub, useGhBridge } from "../_helpers.mjs";
 import { githubAnswer } from "../_github-fake.mjs";
+
+const runCli = exitCodeOf(editCommand);
+const commentRunCli = exitCodeOf(commentCommand);
 
 function stubGh({ code = 0, stderr = "" } = {}) {
   const stub = makeGhStub([{ code, stdout: code === 0 ? "https://github.com/o/n/issues/17\n" : "", stderr }], { repeatLastOnOverflow: true });

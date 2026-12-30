@@ -9,11 +9,13 @@ import { fileURLToPath } from "node:url";
 import {
   parseCommentIssueCliArgs,
   commentIssue,
-  runCli,
+  runCli as command,
 } from "../../scripts/github/comment-issue.mts";
 import { detectGrillProvenance, detectSpecChangedSinceGrill } from "@dev-loops/core/loop/refinement-grill-state";
-import { captureStream, makeGhStub, useGhBridge, writeGhStub } from "../_helpers.mjs";
+import { captureStream, exitCodeOf, makeGhStub, useGhBridge, writeGhStub } from "../_helpers.mjs";
 import { boardRunChild } from "../projects/_fixtures.mjs";
+
+const runCli = exitCodeOf(command);
 
 const COMMENT_URL = "https://github.com/o/n/issues/7#issuecomment-123";
 

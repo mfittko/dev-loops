@@ -1,21 +1,39 @@
 #!/usr/bin/env node
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { requireTokenValue, runChild, shellQuote } from "../_cli-primitives.mts";
+import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { parseCommandArgs, runChild, shellQuote } from "../_cli-primitives.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { detectRepoSlug, parseRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
 import { createIssue as coreCreateIssue, listIssues } from "@dev-loops/core/github/issue-ops";
 import { assertLabelsAllowed, loadLabelAllowlist } from "@dev-loops/core/config/label-allowlist";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { enqueueBoardItem } from "./create-pr.mts";
-import { parseArgs } from "node:util";
 import {
-  JQ_OUTPUT_PARSE_OPTIONS,
+  COMMAND_OPTIONS,
   JQ_OUTPUT_ERROR_ENVELOPE,
   JQ_OUTPUT_USAGE,
-  emitResult,
-  matchJqOutputToken,
-  preflightFieldsSpec,
-  preflightJqFilter,
+  runCommandCli,
+  type CommandContext,
+  type CommandIo,
+  type CommandShell,
+  type OutputOptions,
 } from "../lib/jq-output.mts";
+
+interface CreateIssueOptions extends OutputOptions {
+  help: boolean;
+  repo?: string;
+  title?: string;
+  body?: string;
+  bodyFile?: string;
+  milestone?: string;
+  labels: string[];
+  assignees: string[];
+}
+
+interface Seams {
+  cwd?: string;
+  detectOriginSlug?: typeof detectRepoSlug;
+  loadAllowlist?: () => unknown;
+}
 
 const USAGE = `Usage: create-issue.mjs --repo <owner/name> --title <t> (--body <b> | --body-file <path>) [--milestone <m>] [--label <l>...] [--assignee <u>...]
 Create an issue. Thin wrapper over \`gh issue create\` — use this instead of an
@@ -47,110 +65,59 @@ Exit codes:
   0  Success
   1  Argument error, label allowlist refusal, config load failure or gh failure
   2  Invalid --jq filter`.trim();
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => Object.assign(new Error(message), { usage: USAGE });
 // Matches the common stdin-device path spellings — /dev/stdin, /dev/fd/N,
 // and /proc/self/fd/N (the bare "-" is rejected separately below).
 const STDIN_DEVICE_PATH_PATTERN = /^(?:\/dev\/stdin|\/dev\/fd\/\d+|\/proc\/self\/fd\/\d+)$/u;
 
-export function parseCreateIssueCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      title: { type: "string" },
-      body: { type: "string" },
-      "body-file": { type: "string" },
-      milestone: { type: "string" },
-      label: { type: "string", multiple: true },
-      assignee: { type: "string", multiple: true },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  const options = {
-    help: false,
-    repo: undefined,
-    title: undefined,
-    body: undefined,
-    bodyFile: undefined,
-    milestone: undefined,
-    labels: [],
-    assignees: [],
-    jq: undefined,
-    silent: false,
-  };
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "title") {
-      const title = requireTokenValue(token, parseError);
-      if (title.trim().length === 0) {
-        throw parseError("--title must not be empty or whitespace-only");
-      }
-      options.title = title;
-      continue;
-    }
-    if (token.name === "body") {
-      const body = requireTokenValue(token, parseError);
-      if (body.trim().length === 0) {
-        throw parseError("--body must not be empty or whitespace-only");
-      }
-      options.body = body;
-      continue;
-    }
-    if (token.name === "body-file") {
-      const rawPath = requireTokenValue(token, parseError).trim();
-      if (rawPath.length === 0) {
-        throw parseError("--body-file must be a non-empty path");
-      }
-      // gh is spawned with stdin ignored, so `--body-file -` (or any other stdin
-      // device path) would read as empty and silently create a bodyless issue;
-      // reject the known stdin traps fail-closed with an actionable message. The
-      // real guard is the empty-body check in core createIssue() (any other
-      // unreadable/racy source still fails closed there), this just gives a
-      // clearer error for the specific stdin trap.
-      if (rawPath === "-" || STDIN_DEVICE_PATH_PATTERN.test(rawPath)) {
-        throw parseError(`--body-file '${rawPath}' (stdin) is not supported; use --body or a real file path`);
-      }
-      options.bodyFile = rawPath;
-      continue;
-    }
-    if (token.name === "milestone") {
-      const m = requireTokenValue(token, parseError).trim();
-      if (m.length === 0) throw parseError("--milestone must be a non-empty milestone name");
-      options.milestone = m;
-      continue;
-    }
-    if (token.name === "label") {
-      const l = requireTokenValue(token, parseError).trim();
-      if (l.length === 0) throw parseError("--label must be a non-empty label");
-      options.labels.push(l);
-      continue;
-    }
-    if (token.name === "assignee") {
-      const u = requireTokenValue(token, parseError).trim();
-      if (u.length === 0) throw parseError("--assignee must be a non-empty login");
-      options.assignees.push(u);
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
+const OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  repo: { type: "string" },
+  title: { type: "string" },
+  body: { type: "string" },
+  "body-file": { type: "string" },
+  milestone: { type: "string" },
+  label: { type: "string", multiple: true },
+  assignee: { type: "string", multiple: true },
+};
+
+// The trimmed value of an option that must name something.
+function named(value: string, flag: string, noun: string) {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) throw parseError(`${flag} must be a non-empty ${noun}`);
+  return trimmed;
+}
+
+export function parseCreateIssueCliArgs(argv: readonly string[]): CreateIssueOptions {
+  const { repo, title, body, bodyFile, milestone, label = [], assignee = [], help, silent = false, jq, ...rest } =
+    parseCommandArgs<Partial<CreateIssueOptions> & { label?: string[]; assignee?: string[] }>(argv, OPTIONS, parseError, { flagPattern: /^--/u, positionalLabel: null });
+  const options: CreateIssueOptions = { help: false, repo: undefined, title: undefined, body: undefined, bodyFile: undefined, milestone: undefined, labels: [], assignees: [], jq, silent, ...rest };
+  if (help) return { ...options, help };
+  options.repo = repo?.trim();
+  if (title !== undefined) {
+    if (title.trim().length === 0) throw parseError("--title must not be empty or whitespace-only");
+    options.title = title;
   }
+  if (body !== undefined) {
+    if (body.trim().length === 0) throw parseError("--body must not be empty or whitespace-only");
+    options.body = body;
+  }
+  if (bodyFile !== undefined) {
+    const rawPath = named(bodyFile, "--body-file", "path");
+    // gh is spawned with stdin ignored, so `--body-file -` (or any other stdin
+    // device path) would read as empty and silently create a bodyless issue;
+    // reject the known stdin traps fail-closed with an actionable message. The
+    // real guard is the empty-body check in core createIssue() (any other
+    // unreadable/racy source still fails closed there), this just gives a
+    // clearer error for the specific stdin trap.
+    if (rawPath === "-" || STDIN_DEVICE_PATH_PATTERN.test(rawPath)) {
+      throw parseError(`--body-file '${rawPath}' (stdin) is not supported; use --body or a real file path`);
+    }
+    options.bodyFile = rawPath;
+  }
+  if (milestone !== undefined) options.milestone = named(milestone, "--milestone", "milestone name");
+  options.labels = label.map((l) => named(l, "--label", "label"));
+  options.assignees = assignee.map((u) => named(u, "--assignee", "login"));
   if (options.repo === undefined || options.title === undefined) {
     throw parseError("Creating an issue requires both --repo <owner/name> and --title <t>");
   }
@@ -195,36 +162,8 @@ function duplicateCandidates(title, issues) {
     .map(({ number, title }) => ({ number, title }));
 }
 
-export async function runCli(
-  argv = process.argv.slice(2),
-  { stdout = process.stdout, stderr = process.stderr, env = process.env, ghCommand = "gh", run = runChild, cwd = process.cwd(), detectOriginSlug = detectRepoSlug, loadAllowlist } = {},
-) {
-  let options;
-  try {
-    options = parseCreateIssueCliArgs(argv);
-  } catch (error) {
-    stderr.write(`${formatCliError(error)}\n`);
-    return 1;
-  }
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return 0;
-  }
-  // Reject a syntactically invalid --jq BEFORE the mutation below, so a
-  // malformed filter can never create the issue then fail (BASE-JQ-OUTPUT-
-  // GUARANTEE would otherwise catch it after the fact -> ok:false on a call
-  // that already succeeded -> a caller retry double-creates).
-  const jqSyntaxError = preflightJqFilter(options.jq, { stderr });
-  if (jqSyntaxError !== undefined) return jqSyntaxError;
-  const fieldsError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr });
-  if (fieldsError !== undefined) return fieldsError;
-  let result;
-  try {
-    result = await createIssue(options, { env, ghCommand, run, cwd, loadAllowlist });
-  } catch (error) {
-    stderr.write(`${formatCliError(error)}\n`);
-    return 1;
-  }
+async function createAndReport(options: CreateIssueOptions, { env, ghCommand, run = runChild, stderr, cwd = process.cwd(), detectOriginSlug = detectRepoSlug, loadAllowlist }: CommandContext & Seams) {
+  const result = await createIssue(options, { env, ghCommand, run, cwd, loadAllowlist });
 
   const issueNumber = Number.isInteger(result.issueNumber) ? result.issueNumber : null;
   // Advisory and fail-open: the issue already exists, so nothing here may fail the run.
@@ -268,9 +207,19 @@ export async function runCli(
   if (!board.enqueued) {
     stderr.write(`[create-issue] Board note: issue not enqueued (${board.reason}).\n`);
   }
-  return emitResult({ ...result, duplicateCheck, board }, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
+  return { ...result, duplicateCheck, board };
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().then((code) => { process.exitCode = code; });
+const SHELL: CommandShell<CreateIssueOptions, unknown, Seams> = {
+  usage: `${USAGE}\n`,
+  parse: parseCreateIssueCliArgs,
+  operate: createAndReport,
+  formatError: formatCliError,
+  strictPaths: false,
+};
+
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

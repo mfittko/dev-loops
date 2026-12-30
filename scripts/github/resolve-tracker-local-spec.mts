@@ -1,11 +1,17 @@
 #!/usr/bin/env node
-import { parseArgs } from "node:util";
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { parseIssueNumber, requireTokenValue } from "../_cli-primitives.mts";
+import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { parseCommandArgs, parseIssueNumber } from "../_cli-primitives.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { resolveTrackerAdapter } from "@dev-loops/core/tracker";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+interface ResolveOptions extends OutputOptions {
+  help: boolean;
+  repo?: string;
+  issue?: number;
+  issueUrl?: string;
+}
 const USAGE = `Usage: resolve-tracker-local-spec.mjs (--repo <owner/name> --issue <number> | --issue-url <github-issue-url>)
 Resolve the canonical tracker-backed local spec bundle from one GitHub issue reference.
 This helper is intentionally bounded to the GitHub-backed tracker path and does not
@@ -34,7 +40,7 @@ Error output (stderr, JSON):
   gh/runtime failures:
     { "ok": false, "error": "..." }
 ${JQ_OUTPUT_USAGE}`.trim();
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => Object.assign(new Error(message), { usage: USAGE });
 export function parseGitHubIssueUrl(value) {
   let parsedUrl;
   try {
@@ -63,52 +69,21 @@ export function parseGitHubIssueUrl(value) {
     issue: Number(issueNumber),
   };
 }
-export function parseResolveTrackerLocalSpecCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      issue: { type: "string" },
-      "issue-url": { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  const options = {
-    help: false,
-    repo: undefined,
-    issue: undefined,
-    issueUrl: undefined,
-  };
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "issue") {
-      options.issue = parseIssueNumber(requireTokenValue(token, parseError), parseError);
-      continue;
-    }
-    if (token.name === "issue-url") {
-      options.issueUrl = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+const OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  repo: { type: "string" },
+  issue: { type: "string" },
+  "issue-url": { type: "string" },
+};
+
+export function parseResolveTrackerLocalSpecCliArgs(argv: readonly string[]): ResolveOptions {
+  const { repo, issue, issueUrl, help, ...rest } =
+    parseCommandArgs<Partial<Omit<ResolveOptions, "issue">> & { issue?: string }>(argv, OPTIONS, parseError, { flagPattern: /^--/u, positionalLabel: null });
+  const options: ResolveOptions = { help: false, repo: undefined, issue: undefined, issueUrl: undefined, ...rest };
+  if (help) return { ...options, help };
+  options.repo = repo?.trim();
+  if (issue !== undefined) options.issue = parseIssueNumber(issue, parseError);
+  options.issueUrl = issueUrl?.trim();
   const usingIssueUrl = typeof options.issueUrl === "string";
   const usingRepoIssue = options.repo !== undefined || options.issue !== undefined;
   if (usingIssueUrl && usingRepoIssue) {
@@ -118,15 +93,7 @@ export function parseResolveTrackerLocalSpecCliArgs(argv) {
     throw parseError("Tracker spec resolution requires either --issue-url <url> or both --repo <owner/name> and --issue <number>");
   }
   if (usingIssueUrl) {
-    const { repo, issue } = parseGitHubIssueUrl(options.issueUrl);
-    return {
-      help: false,
-      repo,
-      issue,
-      issueUrl: options.issueUrl,
-      ...(options.jq !== undefined ? { jq: options.jq } : {}),
-      ...(options.silent !== undefined ? { silent: options.silent } : {}),
-    };
+    return { ...options, ...parseGitHubIssueUrl(options.issueUrl!) };
   }
   try {
     parseRepoSlug(options.repo);
@@ -189,29 +156,25 @@ export async function resolveTrackerLocalSpec(
     stateSync: "tracker_issue_is_canonical",
   };
 }
-export async function runCli(
-  argv = process.argv.slice(2),
-  { stdout = process.stdout, stderr = process.stderr, env = process.env, ghCommand = "gh" } = {},
-) {
-  const options = parseResolveTrackerLocalSpecCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
+async function resolveFromConfig(options: ResolveOptions, { env, ghCommand }: CommandContext) {
   // Best-effort config load so `tracker.provider` (default "github") is
   // honored; a broken/missing config falls back to the built-in github
   // provider, matching this tool's pre-#1408 behavior exactly.
   const { config, errors } = await loadDevLoopConfig({ repoRoot: process.cwd() });
   const tracker = resolveTrackerAdapter(errors.length === 0 ? config : {}, { env, ghCommand });
-  const result = await resolveTrackerLocalSpec(
+  return resolveTrackerLocalSpec(
     { repo: options.repo, issue: options.issue },
     { env, ghCommand, tracker },
   );
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
 }
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
+const SHELL: CommandShell<ResolveOptions, unknown> = {
+  usage: `${USAGE}\n`,
+  parse: parseResolveTrackerLocalSpecCliArgs,
+  operate: resolveFromConfig,
+  formatError: formatCliError,
+  strictPaths: false,
+};
+export async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

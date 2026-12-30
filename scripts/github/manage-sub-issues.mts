@@ -1,10 +1,22 @@
 #!/usr/bin/env node
-import { parseArgs } from "node:util";
-import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
-import { parsePositiveInteger, requireTokenValue, runChild } from "../_cli-primitives.mts";
+import { formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
+import { parseCommandArgs, parsePositiveInteger, runChild } from "../_cli-primitives.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { flattenPaginatedSlurp } from "./post-gate-findings.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+type SubIssueCommand = "list" | "add" | "reorder" | "verify";
+interface SubIssueOptions extends OutputOptions {
+  help: boolean;
+  command?: SubIssueCommand;
+  repo?: string;
+  issue?: number;
+  child?: number;
+  order?: number[];
+  expected?: number[];
+  ordered?: boolean;
+}
+type ParsedSubIssues = Partial<Omit<SubIssueOptions, "issue" | "child" | "order" | "expected">> & { issue?: string; child?: string; order?: string; expected?: string };
 const USAGE = `Usage: manage-sub-issues.mjs <command> --repo <owner/name> --issue <number> [options]
 Deterministic helper for reading, linking, ordering, and verifying GitHub sub-issue trees.
 Commands:
@@ -41,7 +53,7 @@ Error output (stderr, JSON):
   gh/runtime failures:
     { "ok": false, "error": "..." }
 ${JQ_OUTPUT_USAGE}`.trim();
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => Object.assign(new Error(message), { usage: USAGE });
 function parseIssueList(value) {
   if (typeof value !== "string" || value.trim().length === 0) {
     throw parseError("Issue list must be a non-empty comma-separated list of positive integers");
@@ -61,7 +73,16 @@ function parseIssueList(value) {
   return numbers;
 }
 const VALID_COMMANDS = ["list", "add", "reorder", "verify"];
-export function parseManageSubIssuesCliArgs(argv) {
+const OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  repo: { type: "string" },
+  issue: { type: "string" },
+  child: { type: "string" },
+  order: { type: "string" },
+  expected: { type: "string" },
+  ordered: { type: "boolean", inline: "ignore" },
+};
+export function parseManageSubIssuesCliArgs(argv: readonly string[]): SubIssueOptions {
   const args = [...argv];
   if (args.length === 0 || args[0] === "--help" || args[0] === "-h") {
     return { help: true };
@@ -70,70 +91,14 @@ export function parseManageSubIssuesCliArgs(argv) {
   if (!VALID_COMMANDS.includes(command)) {
     throw parseError(`Unknown command: ${command}. Valid commands: ${VALID_COMMANDS.join(", ")}`);
   }
-  const options = {
-    help: false,
-    command,
-    repo: undefined,
-    issue: undefined,
-    child: undefined,
-    order: undefined,
-    expected: undefined,
-    ordered: false,
-  };
-  const { tokens } = parseArgs({
-    args,
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      issue: { type: "string" },
-      child: { type: "string" },
-      order: { type: "string" },
-      expected: { type: "string" },
-      ordered: { type: "boolean" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "issue") {
-      options.issue = parsePositiveInteger(requireTokenValue(token, parseError), "Issue number", parseError);
-      continue;
-    }
-    if (token.name === "child") {
-      options.child = parsePositiveInteger(requireTokenValue(token, parseError), "Issue number", parseError);
-      continue;
-    }
-    if (token.name === "order") {
-      options.order = parseIssueList(requireTokenValue(token, parseError));
-      continue;
-    }
-    if (token.name === "expected") {
-      options.expected = parseIssueList(requireTokenValue(token, parseError));
-      continue;
-    }
-    if (token.name === "ordered") {
-      options.ordered = true;
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+  const { repo, issue, child, order, expected, ...rest } = parseCommandArgs<ParsedSubIssues>(args, OPTIONS, parseError, { flagPattern: /^--/u, positionalLabel: null });
+  const options: SubIssueOptions = { command, repo: undefined, issue: undefined, child: undefined, order: undefined, expected: undefined, ordered: false, ...rest, help: rest.help ?? false };
+  if (options.help) return options;
+  options.repo = repo?.trim();
+  if (issue !== undefined) options.issue = parsePositiveInteger(issue, "Issue number", parseError);
+  if (child !== undefined) options.child = parsePositiveInteger(child, "Issue number", parseError);
+  if (order !== undefined) options.order = parseIssueList(order);
+  if (expected !== undefined) options.expected = parseIssueList(expected);
   if (options.repo === undefined || options.issue === undefined) {
     throw parseError("Both --repo <owner/name> and --issue <number> are required");
   }
@@ -422,36 +387,20 @@ export async function runVerify(
   const subIssues = await listSubIssues(owner, name, issue, { env, ghCommand });
   return computeVerifyResult({ repo, issue, expected, ordered, subIssues });
 }
-export async function runCli(
-  argv = process.argv.slice(2),
-  { stdout = process.stdout, stderr = process.stderr, env = process.env, ghCommand = "gh" } = {},
-) {
-  const options = parseManageSubIssuesCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
-  const outputError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr }) ?? preflightJqFilter(options.jq, { stderr });
-  if (outputError !== undefined) {
-    process.exitCode = outputError;
-    return;
-  }
-  const { command, repo, issue, child, order, expected, ordered } = options;
-  let result;
-  if (command === "list") {
-    result = await runList({ repo, issue }, { env, ghCommand });
-  } else if (command === "add") {
-    result = await runAdd({ repo, issue, child }, { env, ghCommand });
-  } else if (command === "reorder") {
-    result = await runReorder({ repo, issue, order }, { env, ghCommand });
-  } else if (command === "verify") {
-    result = await runVerify({ repo, issue, expected, ordered }, { env, ghCommand });
-  }
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
+function runSubIssueCommand({ command, repo, issue, child, order, expected, ordered }: SubIssueOptions, { env, ghCommand }: CommandContext) {
+  if (command === "list") return runList({ repo, issue }, { env, ghCommand });
+  if (command === "add") return runAdd({ repo, issue, child }, { env, ghCommand });
+  if (command === "reorder") return runReorder({ repo, issue, order }, { env, ghCommand });
+  return runVerify({ repo, issue, expected, ordered }, { env, ghCommand });
 }
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
+const SHELL: CommandShell<SubIssueOptions, unknown> = {
+  usage: `${USAGE}\n`,
+  parse: parseManageSubIssuesCliArgs,
+  operate: runSubIssueCommand,
+  formatError: formatCliError,
+  strictPaths: false,
+};
+export async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

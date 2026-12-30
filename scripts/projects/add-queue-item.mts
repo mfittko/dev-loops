@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { runChild as _runChild, requireTokenValue } from "../_cli-primitives.mts";
+import { isDirectCliRun } from "../_core-helpers.mts";
+import { runChild as _runChild, parseCommandArgs } from "../_cli-primitives.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { resolveProjectSelector, applyDevloopsBoard } from "./_resolve-project.mts";
-import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, formatCodedError, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { loadStateColumnMap, LOGICAL_COLUMN, nonSuccessBoardColumn } from "@dev-loops/core/loop/queue-board-sync";
 import { admitToNextUp, writeStatus, contentLabelNames } from "@dev-loops/core/projects/next-up-placement";
 import { resolveColumnRef } from "@dev-loops/core/projects/board-columns";
@@ -21,6 +21,22 @@ import {
   boardWire,
   writtenData,
 } from "@dev-loops/core/projects/projects-access";
+
+interface AddOptions extends OutputOptions {
+  repo?: string;
+  project?: string;
+  projectTitle?: string;
+  item?: number;
+  column?: string;
+  status?: string;
+  nextUp?: boolean;
+  auto?: boolean;
+}
+
+interface Seams {
+  cwd?: string;
+  runChild?: typeof _runChild;
+}
 
 const USAGE = `Usage: dev-loops queue add --repo <owner/name> [--project <number|id>] --item <number>
        dev-loops project add … (back-compat alias for "queue add")
@@ -82,87 +98,28 @@ Exit codes:
       or is assigned to another human (ASSIGNED_TO_OTHER; also under --auto)
 `.trim();
 
-function parseCliArgs(argv) {
-  const parseError = (message) => Object.assign(new Error(message), { usage: USAGE });
-  const args = {};
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      repo: { type: "string" },
-      project: { type: "string" },
-      item: { type: "string" },
-      column: { type: "string" },
-      status: { type: "string" },
-      "next-up": { type: "boolean" },
-      auto: { type: "boolean" },
-      help: { type: "boolean", short: "h" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
+// `--status` is the back-compat alias for --column. It stays separate so that a conflicting
+// `--column X --status Y` is refused and not resolved by argv order.
+const OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  repo: { type: "string" },
+  project: { type: "string" },
+  item: { type: "string" },
+  column: { type: "string" },
+  status: { type: "string" },
+  "next-up": { type: "boolean", inline: "refuse" },
+  auto: { type: "boolean", inline: "refuse" },
+};
 
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw Object.assign(new Error(`Unexpected argument: ${token.value}`), { code: "INVALID_ARGS", usage: USAGE });
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    switch (token.name) {
-      case "help":
-        if (token.value !== undefined) {
-          throw Object.assign(new Error(`Unknown flag: ${token.rawName}=${token.value}`), { code: "INVALID_ARGS", usage: USAGE });
-        }
-        args.help = true;
-        break;
-      case "repo":
-        args.repo = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-        break;
-      case "project":
-        args.project = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-        break;
-      case "item": {
-        const raw = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-        const val = Number(raw);
-        if (!Number.isInteger(val) || val < 1) {
-          throw Object.assign(
-            new Error(`--item must be a positive integer, got "${raw}"`),
-            { code: "INVALID_ITEM" },
-          );
-        }
-        args.item = val;
-        break;
-      }
-      case "column":
-        args.column = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-        break;
-      case "status":
-        // Back-compat alias for --column. Kept separate so a
-        // conflicting `--column X --status Y` is rejected rather than silently
-        // resolved by argv order.
-        args.status = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-        break;
-      case "next-up":
-        if (token.value !== undefined) {
-          throw Object.assign(new Error(`Unknown flag: ${token.rawName}=${token.value}`), { code: "INVALID_ARGS", usage: USAGE });
-        }
-        args.nextUp = true;
-        break;
-      case "auto":
-        if (token.value !== undefined) {
-          throw Object.assign(new Error(`Unknown flag: ${token.rawName}=${token.value}`), { code: "INVALID_ARGS", usage: USAGE });
-        }
-        args.auto = true;
-        break;
-      default: {
-        if (matchJqOutputToken(token, args, (t) => requireTokenValue(t, parseError, { flagPattern: /^-/u }))) break;
-        throw Object.assign(new Error(`Unknown flag: ${token.rawName}`), { code: "INVALID_ARGS", usage: USAGE });
-      }
-    }
+function parseCliArgs(argv: readonly string[]): AddOptions {
+  const parseError = (message: string) => Object.assign(new Error(message), { usage: USAGE });
+  const { item, ...args } = parseCommandArgs<Omit<AddOptions, "item"> & { item?: string }>(argv, OPTIONS, parseError);
+  if (args.help || item === undefined) return args;
+  const value = Number(item);
+  if (!Number.isInteger(value) || value < 1) {
+    throw Object.assign(new Error(`--item must be a positive integer, got "${item}"`), { code: "INVALID_ITEM" });
   }
-  return args;
+  return { ...args, item: value };
 }
 
 // ── Main logic ──────────────────────────────────────────────────────────
@@ -359,42 +316,23 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd(), si
 
 // ── CLI entrypoint ──────────────────────────────────────────────────────
 
-async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, env = process.env, cwd = process.cwd(), runChild } = {}) {
-  let args;
-  try {
-    args = parseCliArgs(argv);
-  } catch (err) {
-    stderr.write(`${formatCliError(err)}\n`);
-    process.exitCode = 1;
-    return;
-  }
-  if (args.help) {
-    stdout.write(USAGE);
-    return;
-  }
-  const outputError = preflightFieldsSpec(args.fields, { jq: args.jq, silent: args.silent, stderr }) ?? preflightJqFilter(args.jq, { stderr });
-  if (outputError !== undefined) {
-    process.exitCode = outputError;
-    return;
-  }
+const SHELL: CommandShell<AddOptions, unknown, Seams> = {
+  usage: USAGE,
+  parse: parseCliArgs,
+  operate: (args, { env, runChild, cwd = process.cwd() }) => {
+    // Resolve the board from .devloops when --project is absent.
+    applyDevloopsBoard(args, cwd);
+    return main(args, { env, runChild, cwd });
+  },
+  formatError: formatCodedError,
+  errorExit: classifyQueueExitCode,
+  strictPaths: false,
+};
 
-  // Resolve the board from .devloops when --project is absent.
-  applyDevloopsBoard(args, cwd);
-
-  try {
-    const result = await main(args, { env, runChild, cwd });
-    process.exitCode = emitResult(result, { jq: args.jq, silent: args.silent, fields: args.fields, stdout, stderr });
-  } catch (err) {
-    stderr.write(JSON.stringify({ ok: false, error: err.message, code: err.code ?? "UNKNOWN" }) + "\n");
-    process.exitCode = classifyQueueExitCode(err);
-  }
+async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli(process.argv.slice(2)).catch((error) => {
-    process.stderr.write(JSON.stringify({ ok: false, error: error.message, code: error.code ?? "UNKNOWN" }) + "\n");
-    process.exitCode = 2;
-  });
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
 
 export { main, parseCliArgs, runCli };

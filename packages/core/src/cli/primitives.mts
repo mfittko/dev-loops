@@ -24,6 +24,7 @@ import { parseRepoSlug } from "../github/repo-slug.mts";
  * - `inline` on a boolean: "refuse" or "ignore" an inline value such as `=false`; without it the value is read.
  * - `read` on a boolean: which inline values mean true (default: every value but `false`).
  * - `blank: "omit"`: an empty or whitespace value counts as absent.
+ * - `blank: "raw"`: no value check at all, so the command judges an empty value; a missing value is null.
  *
  * Returns a Map of canonical option name -> value (last-wins for repeats, which
  * matches the legacy while/shift loops that simply reassigned on each match).
@@ -81,6 +82,10 @@ export function parseCliTokens(
 
     const value = token.value;
     if (spec.blank === "omit" && !(typeof value === "string" && value.trim())) continue;
+    if (spec.blank === "raw") {
+      values.set(token.name, value ?? null);
+      continue;
+    }
     if (typeof value !== "string" || value.length === 0 || flagPattern.test(value)) {
       throw toCliError(`Missing value for ${token.rawName}`, parseError);
     }
@@ -107,7 +112,7 @@ export interface OptionSpec {
   repo?: boolean;
   inline?: "refuse" | "ignore";
   read?: (value: string) => boolean;
-  blank?: "omit";
+  blank?: "omit" | "raw";
 }
 
 /** Builds the error of a refused argument; null builds a plain Error. */
@@ -136,8 +141,8 @@ function readOptionValue(value: string, rawName: string, spec: OptionSpec, parse
  * The parser of a command that runs on runCommandCli: the values as one object with camel-case keys
  * (`older-than` becomes `olderThan`), positionals in `_positional` when the command allows them.
  */
-export function parseCommandArgs<T>(argv: readonly string[], options: Record<string, OptionSpec>, parseError: ParseError, { allowPositionals = false, positionalLabel = "Unexpected argument" as string | null } = {}): T {
-  const { values, positionals } = parseCliTokens(argv, options, parseError, { allowPositionals, flagPattern: /^-/u, help: true, positionalLabel });
+export function parseCommandArgs<T>(argv: readonly string[], options: Record<string, OptionSpec>, parseError: ParseError, { allowPositionals = false, positionalLabel = "Unexpected argument" as string | null, flagPattern = /^-/u } = {}): T {
+  const { values, positionals } = parseCliTokens(argv, options, parseError, { allowPositionals, flagPattern, help: true, positionalLabel });
   const args: Record<string, unknown> = Object.fromEntries([...values].map(([name, value]) => [name.replace(/-(\w)/gu, (_match: string, letter: string) => letter.toUpperCase()), value]));
   if (allowPositionals) args._positional = positionals;
   // The caller declares the shape that its option table gives.
