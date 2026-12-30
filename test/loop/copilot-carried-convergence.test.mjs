@@ -20,7 +20,7 @@ import { resolveDraftGateAdjustedRoundCount } from "../../scripts/github/_round-
 import { mergePr } from "../../scripts/github/merge-pr.mjs";
 import { detectPrGateCoordinationState, loadPrGateCoordinationContext } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
 import { runHandoff } from "../../scripts/loop/copilot-pr-handoff.mts";
-import { autoDetectSnapshot } from "../../scripts/loop/detect-copilot-loop-state.mts";
+import { autoDetectSnapshot } from "../../scripts/loop/_copilot-loop-snapshot.mts";
 import { buildCoordinationEvaluatorInput } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import {
   isTrustedDispositionAuthor,

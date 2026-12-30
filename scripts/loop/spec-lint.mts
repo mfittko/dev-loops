@@ -27,7 +27,7 @@ import {
 import { firstMeaningfulLine, isAcceptedOrSuperseded, splitStatus } from "../lib/decision-record-status.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mts";
 import { isConfigSource } from "../lib/gate-config-sources.mts";
-import { fetchIssueBody } from "./detect-issue-refinement-artifact.mts";
+import { fetchIssueBody } from "./_issue-refinement-reader.mts";
 
 export const SPEC_LINT_FINDING_KINDS = `Finding kinds: unknown_rule_id, unknown_adr, adr_not_accepted, adr_superseded, adr_amended,
 size_forecast_malformed (PLAN-SIZE-BAND; the forecast is optional, and wloc uses the

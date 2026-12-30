@@ -392,11 +392,6 @@ const LISTED = {
       "scripts/github/_role-template.mts -> scripts/loop/spec-lint.mts",
       "scripts/loop/implementation-brief.mts -> scripts/loop/spec-lint.mts",
     ],
-    "runner-detect": [
-      "scripts/loop/_loop-evidence.mts -> scripts/loop/detect-copilot-loop-state.mts",
-      "scripts/loop/_loop-evidence.mts -> scripts/loop/detect-reviewer-loop-state.mts",
-      "scripts/loop/_pre-pr-stale-surface.mts -> scripts/loop/detect-issue-refinement-artifact.mts",
-    ],
   },
   "context-writer": {
     "ctx-angles": [

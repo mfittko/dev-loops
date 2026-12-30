@@ -2,13 +2,13 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
-import { requireTokenValue } from "../_cli-primitives.mts";
-import { parseArgs } from "node:util";
+import { parseCommandArgs } from "../_cli-primitives.mts";
 import {
   interpretTrackerPrState,
   normalizeTrackerPrSnapshot,
 } from "@dev-loops/core/loop/tracker-pr-state";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 const USAGE = `Usage:
   detect-tracker-pr-state.mjs --input <path>
 Interpret a pre-built tracker-PR snapshot JSON and emit the current lifecycle
@@ -52,70 +52,35 @@ Exit codes:
   0  Success
   1  Argument error or runtime failure
   2  Invalid --jq filter`.trim();
-const parseError = buildParseError(USAGE);
-export function parseDetectTrackerPrCliArgs(argv) {
-  const options = {
-    help: false,
-    inputPath: undefined,
-  };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      input: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "input") {
-      options.inputPath = requireTokenValue(token, parseError);
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
-  if (options.inputPath === undefined) {
+interface Options extends OutputOptions {
+  inputPath?: string;
+}
+const OPTIONS: Record<string, OptionSpec> = { ...COMMAND_OPTIONS, input: { type: "string" } };
+export function parseDetectTrackerPrCliArgs(argv: string[]): Options {
+  const parseError = buildParseError(USAGE);
+  const { input, ...options } = parseCommandArgs<OutputOptions & { input?: string }>(argv, OPTIONS, parseError, { positionalLabel: null });
+  if (options.help) return options;
+  if (input === undefined) {
     throw parseError("--input <path> is required");
   }
-  return options;
+  return { ...options, inputPath: input };
 }
-export async function runCli(
-  argv = process.argv.slice(2),
-  {
-    stdout = process.stdout,
-    stderr = process.stderr,
-  } = {},
-) {
-  const options = parseDetectTrackerPrCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
-  const text = await readFile(path.resolve(options.inputPath), "utf8");
+async function operate({ inputPath }: Options) {
+  // cast: the parser refuses a call without --input.
+  const text = await readFile(path.resolve(inputPath as string), "utf8");
   const raw = parseJsonText(text);
   const snapshot = normalizeTrackerPrSnapshot(raw);
   const { state, allowedTransitions, nextAction, reverseSyncAction } = interpretTrackerPrState(snapshot);
-  process.exitCode = emitResult(
-    { ok: true, snapshot, state, allowedTransitions, nextAction, reverseSyncAction },
-    { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr },
-  );
+  return { ok: true, snapshot, state, allowedTransitions, nextAction, reverseSyncAction };
 }
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
+const SHELL: CommandShell<Options, unknown> = {
+  usage: `${USAGE}\n`,
+  parse: parseDetectTrackerPrCliArgs,
+  operate,
+  formatError: formatCliError,
+  strictPaths: false,
+};
+export async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
