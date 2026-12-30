@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 import process from "node:process";
 import { ghAsync } from "@dev-loops/core/github/gh-call-log";
+import { unresolveThread } from "@dev-loops/core/github/pr-writes";
+type WriteRuntime = Parameters<typeof unresolveThread>[1];
 import { isDirectCliRun } from "@dev-loops/core/cli/helpers";
 import { parseCommandArgs, parsePositiveInteger } from "@dev-loops/core/cli/primitives";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
@@ -24,7 +26,6 @@ const THREAD_QUERY = `query($id: ID!) { node(id: $id) { ... on PullRequestReview
   pullRequest { number state repository { nameWithOwner } }
   comments(first: 1) { nodes { author { login } pullRequestReview { body } } }
 } } }`;
-const UNRESOLVE_MUTATION = `mutation($id: ID!) { unresolveReviewThread(input: { threadId: $id }) { thread { id isResolved } } }`;
 
 const unresolveRefusal = (reason: string, remedy: string) => Object.assign(new Error(`${reason}: ${remedy}`), { reason });
 
@@ -49,7 +50,7 @@ async function gql(run: Run, query: string, id: string) {
   }
 }
 
-export async function unresolveReviewThread({ repo, pr, threadId }: { repo: string; pr: number; threadId: string }, { run = ghRun }: { run?: Run } = {}) {
+export async function unresolveReviewThread({ repo, pr, threadId }: { repo: string; pr: number; threadId: string }, { run = ghRun, runtime }: { run?: Run; runtime?: WriteRuntime } = {}) {
   const thread = (await gql(run, THREAD_QUERY, threadId))?.data?.node;
   const onPr = thread?.pullRequest;
   if (!thread?.id || onPr?.number !== pr || onPr?.repository?.nameWithOwner?.toLowerCase() !== repo.toLowerCase()) {
@@ -71,8 +72,8 @@ export async function unresolveReviewThread({ repo, pr, threadId }: { repo: stri
     throw unresolveRefusal("thread_author_not_reviewer",
       `thread ${threadId} was not opened by Copilot or a gate review. Ask the operator to reopen a human thread in the GitHub UI, or post a new gate finding.`);
   }
-  const result = (await gql(run, UNRESOLVE_MUTATION, threadId))?.data?.unresolveReviewThread?.thread;
-  if (result?.isResolved !== false) throw new Error(`Review thread did not unresolve successfully: ${threadId}`);
+  // gh-wire refuses an answer that does not show the thread as unresolved.
+  await unresolveThread(threadId, runtime);
   return { ok: true, threadId, isResolved: false };
 }
 
@@ -106,7 +107,7 @@ export function parseCliArgs(argv: string[]): UnresolveOptions {
 const SHELL: CommandShell<UnresolveOptions, Awaited<ReturnType<typeof unresolveReviewThread>>> = {
   usage: `${USAGE}\n`,
   parse: parseCliArgs,
-  operate: (parsed) => unresolveReviewThread(parsed),
+  operate: (parsed, { env }) => unresolveReviewThread(parsed, { runtime: { env } }),
   formatError: formatCliError,
   strictPaths: false,
 };

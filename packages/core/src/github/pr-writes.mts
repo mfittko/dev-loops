@@ -16,7 +16,7 @@ import { runChild as defaultRunChild } from "./run-child.mts";
 import { assertGithubWriteStubbedInTestMode } from "./test-mode-write-guard.mts";
 import {
   convertPullRequestToDraft as sendDraft, createPendingReview, editPullRequest as sendEdit, markPullRequestReady as sendReady, replyToReviewComment,
-  rerunWorkflowRun as sendRerun, resolveReviewThread, setPullRequestState, unwrapWrite,
+  rerunWorkflowRun as sendRerun, resolveReviewThread, setPullRequestState, unresolveReviewThread, unwrapWrite,
 } from "./write-transport.mts";
 
 // captureStdout tees gh's stdout to a buffer (still writing it straight through to
@@ -136,6 +136,12 @@ export async function resolveThread(threadId: string, { env = process.env, runCh
   assertGithubWriteStubbedInTestMode(runChild, "review thread resolve", { env });
   // A thread id names its repository, so this write needs no repository target.
   const outcome = await resolveReviewThread(client ?? await createGitHubClient({ env, signal }), { threadId });
+  return unwrapWrite(outcome, "gh command failed", `Read review thread ${threadId} before a retry: the write may have landed.`);
+}
+
+export async function unresolveThread(threadId: string, { env = process.env, runChild = defaultRunChild, client, signal }: WriteRuntime = {}) {
+  assertGithubWriteStubbedInTestMode(runChild, "review thread unresolve", { env });
+  const outcome = await unresolveReviewThread(client ?? await createGitHubClient({ env, signal }), { threadId });
   return unwrapWrite(outcome, "gh command failed", `Read review thread ${threadId} before a retry: the write may have landed.`);
 }
 

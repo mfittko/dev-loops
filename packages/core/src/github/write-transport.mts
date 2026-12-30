@@ -2,5 +2,5 @@
 export {
   convertPullRequestToDraft, createIssue, createIssueComment, createPendingReview, editIssue, editPullRequest,
   markPullRequestReady, replyToReviewComment, rerunWorkflowRun, resolveReviewThread, setIssueState, setPullRequestState,
-  unwrapWrite, updateIssueComment,
+  unresolveReviewThread, unwrapWrite, updateIssueComment,
 } from "@dev-loops/gh-wire";

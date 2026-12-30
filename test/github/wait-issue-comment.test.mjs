@@ -1,70 +1,75 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
 
-import { writeGhStub } from "../_helpers.mjs";
+import { createGitHubClient } from "../../packages/core/src/github/ci-issue-transport.mts";
 import { parseWaitIssueCommentArgs, runCli } from "../../scripts/github/wait-issue-comment.mts";
+import { FAKE_GITHUB_ENV, fakeGitHubFetch, githubAnswer } from "../_github-fake.mjs";
 
 const BASE = ["--repo", "o/r", "--issue", "7"];
+const ROUTE = "/repos/o/r/issues/7/comments";
 const comment = (id, login, association = "OWNER") => ({ id, body: `body ${id}`, user: { login, type: "User" }, author_association: association });
 
-/** Each read takes the next entry of `reads` (the last one repeats). The clock moves only by the delays. */
-async function run(argv, reads) {
-  const calls = [];
-  let clock = 0;
-  let out = "";
-  await wait(argv, {
-    stdout: { write: (chunk) => { out += chunk; } },
-    now: () => clock,
-    delayImpl: async (ms) => { clock += ms; },
-    runChildImpl: async (command, args) => {
-      calls.push([command, ...args]);
-      return { code: 0, stderr: "", stdout: JSON.stringify(reads[Math.min(calls.length, reads.length) - 1]) };
-    },
-  });
-  return { calls, result: JSON.parse(out), elapsedMs: clock };
+/** A client of a fake GitHub that answers the comment list with `route`. */
+async function github(route) {
+  const { fetch, requests } = fakeGitHubFetch({ [`GET ${ROUTE}`]: route });
+  return { client: await createGitHubClient({ env: FAKE_GITHUB_ENV, fetch, retryBaseMs: 0 }), requests };
 }
 
 /** Runs the command without the trust load and throws the error line of a failed read. */
 async function wait(argv, io) {
   let err = "";
-  await runCli(argv, { stdout: { write: () => {} }, stderr: { write: (chunk) => { err += chunk; } }, loadTrustConfig: () => ({}), ...io });
+  await runCli(argv, { env: FAKE_GITHUB_ENV, stdout: { write: () => {} }, stderr: { write: (chunk) => { err += chunk; } }, loadTrustConfig: () => ({}), ...io });
   const code = process.exitCode;
   process.exitCode = 0;
   if (code) throw new Error(JSON.parse(err).error);
 }
 
+/** Each read takes the next entry of `reads` (the last one repeats). The clock moves only by the delays. */
+async function run(argv, reads) {
+  let clock = 0;
+  let out = "";
+  let read = 0;
+  const { client, requests } = await github(() => reads[Math.min(read++, reads.length - 1)]);
+  await wait(argv, {
+    client,
+    stdout: { write: (chunk) => { out += chunk; } },
+    now: () => clock,
+    delayImpl: async (ms) => { clock += ms; },
+  });
+  return { requests, result: JSON.parse(out), elapsedMs: clock };
+}
+
 test("returns a foreign comment that is older than a newer own comment, oldest first", async () => {
-  const pages = [[comment(10, "old"), comment(13, "me"), comment(12, "other")]];
-  const { result, calls } = await run([...BASE, "--last-read-id", "10", "--own-ids", "13", "--timeout", "0"], [pages]);
+  const rows = [comment(10, "old"), comment(13, "me"), comment(12, "other")];
+  const { result, requests } = await run([...BASE, "--last-read-id", "10", "--own-ids", "13", "--timeout", "0"], [rows]);
   assert.equal(result.status, "changed");
   assert.deepEqual(result.comments, [{ id: 12, author: "other", body: "body 12" }]);
-  assert.deepEqual(calls, [["gh", "api", "--paginate", "--slurp", "repos/o/r/issues/7/comments?per_page=100"]]);
+  assert.deepEqual(requests, [`GET ${ROUTE}?per_page=100`]);
 });
 
 test("reads every page, and without a last read id returns the whole thread sorted by id", async () => {
-  const { result } = await run([...BASE, "--timeout", "0"], [[[comment(2, "a"), comment(1, "b")], [comment(3, "c")]]]);
+  const first = githubAnswer([comment(2, "a"), comment(1, "b")]);
+  first.headers.set("link", `<https://api.github.com${ROUTE}?per_page=100&page=2>; rel="next"`);
+  const { result } = await run([...BASE, "--timeout", "0"], [first, [comment(3, "c")]]);
   assert.deepEqual(result.comments.map((c) => c.id), [1, 2, 3]);
 });
 
 test("skips an outside author and names the login once", async () => {
-  const pages = [[comment(2, "stranger", "NONE"), comment(3, "stranger", "NONE"), comment(4, "friend", "MEMBER")]];
-  const { result } = await run([...BASE, "--last-read-id", "1", "--timeout", "0"], [pages]);
+  const rows = [comment(2, "stranger", "NONE"), comment(3, "stranger", "NONE"), comment(4, "friend", "MEMBER")];
+  const { result } = await run([...BASE, "--last-read-id", "1", "--timeout", "0"], [rows]);
   assert.deepEqual(result.comments.map((c) => c.id), [4]);
   assert.deepEqual(result.skippedLogins, ["stranger"]);
 });
 
 test("waits until a comment arrives", async () => {
-  const { result, calls, elapsedMs } = await run([...BASE, "--last-read-id", "1", "--timeout", "150"], [[[]], [[comment(2, "a")]]]);
+  const { result, requests, elapsedMs } = await run([...BASE, "--last-read-id", "1", "--timeout", "150"], [[], [comment(2, "a")]]);
   assert.equal(result.status, "changed");
-  assert.equal(calls.length, 2);
+  assert.equal(requests.length, 2);
   assert.equal(elapsedMs, 60_000);
 });
 
 test("returns timeout at the end of the budget", async () => {
-  const { result, elapsedMs } = await run([...BASE, "--timeout", "90"], [[[comment(2, "stranger", "NONE")]]]);
+  const { result, elapsedMs } = await run([...BASE, "--timeout", "90"], [[comment(2, "stranger", "NONE")]]);
   assert.equal(result.status, "timeout");
   assert.deepEqual(result.comments, []);
   assert.deepEqual(result.skippedLogins, ["stranger"]);
@@ -73,25 +78,33 @@ test("returns timeout at the end of the budget", async () => {
 });
 
 test("a budget above 170 seconds returns pending with a reissue that keeps the ids and the remaining time", async () => {
-  const { result, elapsedMs } = await run([...BASE, "--last-read-id", "5", "--own-ids", "6,8", "--timeout", "1200"], [[[]]]);
+  const { result, elapsedMs } = await run([...BASE, "--last-read-id", "5", "--own-ids", "6,8", "--timeout", "1200"], [[]]);
   assert.equal(elapsedMs, 170_000);
   assert.equal(result.outcome, "pending");
   assert.equal(result.remainingTimeoutSeconds, 1030);
   assert.match(result.reissue, /scripts\/github\/wait-issue-comment\.mjs --repo o\/r --issue 7 --last-read-id 5 --own-ids 6,8 --timeout 1030$/);
 });
 
-test("a last read killed at its bound keeps the previous result and returns pending with the reissue", async () => {
-  let clock = 0;
+/** Seams of a command whose read number `at` fails; with `killed` its deadline has passed. */
+async function failingRead(at, status, { killed = false } = {}) {
   let reads = 0;
-  let out = "";
-  await wait([...BASE, "--timeout", "1200"], {
-    stdout: { write: (chunk) => { out += chunk; } },
+  let clock = 0;
+  const { client } = await github(() => (++reads === at ? githubAnswer({ message: "refused" }, status) : []));
+  return {
+    client,
+    deadline: () => (killed && reads + 1 === at ? AbortSignal.abort() : new AbortController().signal),
     now: () => clock,
     delayImpl: async (ms) => { clock += ms; },
-    runChildImpl: async () => (++reads < 4 ? { code: 0, stderr: "", stdout: "[[]]" } : { code: null, stdout: "", stderr: "", timedOut: true }),
+  };
+}
+
+test("a last read killed at its bound keeps the previous result and returns pending with the reissue", async () => {
+  let out = "";
+  await wait([...BASE, "--timeout", "1200"], {
+    ...(await failingRead(4, 404, { killed: true })),
+    stdout: { write: (chunk) => { out += chunk; } },
   });
   const result = JSON.parse(out);
-  assert.equal(reads, 4);
   assert.equal(result.status, "timeout");
   assert.equal(result.outcome, "pending");
   assert.match(result.reissue, /--timeout 1030$/);
@@ -101,69 +114,50 @@ test("the reissue time subtracts the time that the reads took", async () => {
   let clock = 0;
   let reads = 0;
   let out = "";
+  const { client } = await github(() => {
+    if (++reads === 4) clock += 10_000;
+    return [];
+  });
   await wait([...BASE, "--timeout", "1200"], {
+    client,
     stdout: { write: (chunk) => { out += chunk; } },
     now: () => clock,
     delayImpl: async (ms) => { clock += ms; },
-    runChildImpl: async () => {
-      if (++reads === 4) clock += 10_000;
-      return { code: 0, stderr: "", stdout: "[[]]" };
-    },
   });
   assert.match(JSON.parse(out).reissue, /--timeout 1020$/);
 });
 
-test("a later read with no time left starts no gh child", async () => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "wait-issue-comment-"));
-  try {
-    const { env, ghLogPath } = await writeGhStub(dir, [{ stdout: "[[]]\n" }], { logCalls: true });
-    let clock = 0;
-    let out = "";
-    await wait([...BASE, "--timeout", "1200"], {
-      env,
-      stdout: { write: (chunk) => { out += chunk; } },
-      now: () => clock,
-      delayImpl: async () => { clock = 176_000; },
-    });
-    assert.equal(JSON.parse(out).outcome, "pending");
-    assert.equal((await readFile(ghLogPath, "utf8")).trim().split("\n").length, 1);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
+test("a later read with no time left sends no request", async () => {
+  let clock = 0;
+  let out = "";
+  const { client, requests } = await github([]);
+  await wait([...BASE, "--timeout", "1200"], {
+    client,
+    stdout: { write: (chunk) => { out += chunk; } },
+    now: () => clock,
+    delayImpl: async () => { clock = 176_000; },
+  });
+  assert.equal(JSON.parse(out).outcome, "pending");
+  assert.equal(requests.length, 1);
 });
 
 test("a failed GitHub read throws", async () => {
-  await assert.rejects(
-    wait([...BASE, "--timeout", "0"], { runChildImpl: async () => ({ code: 1, stdout: "", stderr: "HTTP 404" }) }),
-    /gh command failed: HTTP 404/,
-  );
+  await assert.rejects(wait([...BASE, "--timeout", "0"], await failingRead(1, 404)), /refused/);
 });
 
 test("a GitHub read killed at its bound reports the timeout", async () => {
   await assert.rejects(
-    wait([...BASE, "--timeout", "0"], { runChildImpl: async () => ({ code: null, stdout: "", stderr: "", timedOut: true }) }),
+    wait([...BASE, "--timeout", "0"], await failingRead(1, 404, { killed: true })),
     /gh command failed: timed out after 60000ms/,
   );
 });
 
-/** Three reads with a 90 s budget; `failed` replaces the read number `at`. */
-async function failLaterRead(at, failed) {
-  let clock = 0;
-  let reads = 0;
-  await wait([...BASE, "--timeout", "90"], {
-    stdout: { write: () => {} },
-    now: () => clock,
-    delayImpl: async (ms) => { clock += ms; },
-    runChildImpl: async () => (++reads === at ? failed : { code: 0, stderr: "", stdout: "[[]]" }),
-  });
-}
-
 test("a killed final read with no reissue throws", async () => {
-  await assert.rejects(failLaterRead(3, { code: null, stdout: "", stderr: "", timedOut: true }), /gh command failed: timed out after/);
+  await assert.rejects(wait([...BASE, "--timeout", "90"], await failingRead(3, 404, { killed: true })), /gh command failed: timed out after/);
 });
 
 test("a later read that fails with another error throws", async () => {
-  await assert.rejects(failLaterRead(2, { code: 1, stdout: "", stderr: "HTTP 401" }), /gh command failed: HTTP 401/);
+  await assert.rejects(wait([...BASE, "--timeout", "90"], await failingRead(2, 401)), /refused/);
 });
 
 test("refuses malformed arguments", () => {

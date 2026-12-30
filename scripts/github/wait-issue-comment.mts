@@ -2,8 +2,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCliTokens, parseIssueNumber, parsePositiveInteger } from "@dev-loops/core/cli/primitives";
-import { ghJson } from "@dev-loops/core/github/gh";
-import type { runChild } from "@dev-loops/core/cli/primitives";
+import { listIssueComments } from "@dev-loops/core/github/pr-reads";
 import { isTrustedRestComment } from "@dev-loops/core/github/comment-trust";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { DEFAULT_POLL_INTERVAL_MS } from "@dev-loops/core/loop/policy-constants";
@@ -44,8 +43,11 @@ interface WaitOptions extends OutputOptions {
   ownIds: Set<number>;
 }
 
+const READ_TIMEOUT_MS = 60_000;
+
 interface Seams {
-  runChildImpl?: typeof runChild;
+  client?: NonNullable<Parameters<typeof listIssueComments>[1]>["client"];
+  deadline?: (ms: number) => AbortSignal;
   delayImpl?: (ms: number) => Promise<unknown>;
   now?: () => number;
   loadTrustConfig?: () => unknown;
@@ -91,9 +93,21 @@ export function parseWaitIssueCommentArgs(argv: string[]) {
   return options;
 }
 
-async function readNewComments({ repo, issue, lastReadId, ownIds }: WaitOptions, { env, runChildImpl, remainingMs }: { env: NodeJS.ProcessEnv; runChildImpl?: typeof runChild; remainingMs?: () => number }) {
-  const pages = await ghJson(["api", "--paginate", "--slurp", `repos/${repo}/issues/${issue}/comments?per_page=100`], { env, runChild: runChildImpl, timeoutMs: 60_000, remainingMs });
-  const newer: RestComment[] = pages.flat()
+/** Every page of the issue's comments, with `boundMs` as the deadline of the whole read. A passed deadline throws `GH_TIMEOUT`. */
+async function readComments({ repo, issue }: WaitOptions, env: NodeJS.ProcessEnv, boundMs: number, { client, deadline = AbortSignal.timeout }: Seams): Promise<RestComment[]> {
+  const timedOut = () => Object.assign(new Error(`gh command failed: timed out after ${boundMs}ms`), { code: "GH_TIMEOUT" });
+  if (boundMs <= 0) throw timedOut();
+  const signal = deadline(boundMs);
+  try {
+    return await listIssueComments({ repo, pr: issue }, { env, client, signal });
+  } catch (error) {
+    throw signal.aborted ? timedOut() : error;
+  }
+}
+
+async function readNewComments(options: WaitOptions, env: NodeJS.ProcessEnv, boundMs: number, seams: Seams) {
+  const { lastReadId, ownIds } = options;
+  const newer = (await readComments(options, env, boundMs, seams))
     .filter((comment: RestComment) => comment.id > lastReadId && !ownIds.has(comment.id))
     .sort((a: RestComment, b: RestComment) => a.id - b.id);
   return {
@@ -102,17 +116,18 @@ async function readNewComments({ repo, issue, lastReadId, ownIds }: WaitOptions,
   };
 }
 
-async function operate(options: WaitOptions, { env, runChildImpl, delayImpl = delay, now = Date.now }: CommandContext & Seams) {
+async function operate(options: WaitOptions, { env, client, deadline: deadlineSignal, delayImpl = delay, now = Date.now }: CommandContext & Seams) {
+  const seams = { client, deadline: deadlineSignal };
   const { timeoutMs, remainingMs: cappedMs } = capWait(options.timeoutMs);
   const start = now();
   const deadline = start + timeoutMs;
   // A later read ends before the harness's 180 s foreground limit (GATE-EXEC-BOUNDED-WAIT-CAP).
   const readTimeLeft = () => start + WAIT_CAP_MS + 5_000 - now();
-  let read = await readNewComments(options, { env, runChildImpl });
+  let read = await readNewComments(options, env, READ_TIMEOUT_MS, seams);
   while (read.comments.length === 0 && now() < deadline) {
     await delayImpl(Math.min(deadline - now(), DEFAULT_POLL_INTERVAL_MS));
     try {
-      read = await readNewComments(options, { env, runChildImpl, remainingMs: readTimeLeft });
+      read = await readNewComments(options, env, Math.min(READ_TIMEOUT_MS, readTimeLeft()), seams);
     } catch (error) {
       // With the budget used up no reissue reads again, so "timeout" would be unchecked.
       if (!(error instanceof Error && "code" in error && error.code === "GH_TIMEOUT") || now() - start >= options.timeoutMs) throw error;
