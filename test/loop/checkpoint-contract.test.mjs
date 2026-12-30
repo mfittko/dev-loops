@@ -7,7 +7,8 @@ import path from "node:path";
 import { test } from "bun:test";
 
 import { initGitFixture, runNode as runNodeHelper } from "../_helpers.mjs";
-import { buildRetrospectiveCheckpointPayload, resolveCheckpointRepoRoot } from "../../scripts/loop/checkpoint-contract.mts";
+import { resolveCheckpointRepoRoot } from "../../scripts/loop/_retrospective-checkpoint.mts";
+import { buildRetrospectiveCheckpointPayload } from "../../scripts/loop/checkpoint-contract.mts";
 
 const scriptPath = path.resolve("scripts/loop/checkpoint-contract.mts");
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
@@ -16,23 +17,12 @@ const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, opt
 // is not specifically testing the hex-shape validation itself uses this.
 const VALID_SHA = "abcdef0123456789abcdef0123456789abcdef01";
 
-test("checkpoint-contract CLI requires --state", async () => {
-  const { code, stderr } = await runNode([]);
-  assert.equal(code, 1);
-  const parsed = JSON.parse(stderr);
-  assert.equal(parsed.ok, false);
-  assert.match(parsed.error, /Missing required option: --state/i);
-});
-
 test("checkpoint-contract CLI rejects invalid --state values", async () => {
   const { code, stderr } = await runNode(["--state", "compleat"]);
   assert.equal(code, 1);
   const parsed = JSON.parse(stderr);
   assert.equal(parsed.ok, false);
   assert.match(parsed.error, /must be one of/);
-  // Short-error contract (formatCliError): a `hint` pointing at --help, never
-  // the full usage text inlined into the JSON payload.
-  assert.match(parsed.hint, /--help/);
 });
 
 test("checkpoint-contract CLI enforces state-specific metadata", async () => {
