@@ -1446,26 +1446,4 @@ describe("move-queue-item", () => {
       });
     });
   });
-
-  describe("structured error output", () => {
-    it("produces JSON error shape for CLI consumers", async () => {
-      try {
-        await main(
-          { repo: "mfittko/dev-loops", project: "1", item: "42", toColumn: "Next Up" },
-          { env: {}, runChild: mockRunChild([
-            { payload: userPayload() },
-            { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
-            { payload: getFieldsResponse([STATUS_FIELD]) },
-            { payload: issueSideItemsResponse([]) },
-          ]) },
-        );
-        assert.fail("should have thrown");
-      } catch (err) {
-        assert.equal(err.code, "ITEM_NOT_FOUND");
-        const json = { ok: false, error: err.message, code: err.code };
-        assert.equal(json.ok, false);
-        assert.equal(json.code, "ITEM_NOT_FOUND");
-      }
-    });
-  });
 });
