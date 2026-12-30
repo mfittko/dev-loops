@@ -11,7 +11,7 @@ import {
   specContextChangedPaths,
   specContextExtract,
 } from "../../scripts/loop/spec-context.mts";
-import { useGhBridge } from "../_helpers.mjs";
+import { exitCodeOf, useGhBridge } from "../_helpers.mjs";
 import { computeContentDigest, computeSpecDigest, specCriterionIds } from "@dev-loops/core/loop/spec-authority";
 import { readSpecAuthorityIdentity } from "../../scripts/lib/spec-authority-stamp.mts";
 import { GRAPHQL_RATE_LIMIT_MAX_WAIT_MS } from "@dev-loops/core/loop/policy-constants";
@@ -52,11 +52,11 @@ async function capturePrCli(args, deps) {
   if (deps?.runChild) useGhBridge(deps.runChild);
   let stdout = "";
   let stderr = "";
-  const code = await runCli(["--repo", "mfittko/dev-loops", ...args], {
+  const code = await exitCodeOf(() => runCli(["--repo", "mfittko/dev-loops", ...args], {
     stdout: { write: (chunk) => { stdout += chunk; } },
     stderr: { write: (chunk) => { stderr += chunk; } },
     extractDeps: deps,
-  });
+  }));
   return { code, stdout, stderr };
 }
 
@@ -533,7 +533,7 @@ test("spec-context --jq '.contentDigest' still writes RATE_LIMITED with resetAt 
     const reset = nowMs / 1000 + GRAPHQL_RATE_LIMIT_MAX_WAIT_MS / 1000 + 60;
     let out = "";
     let err = "";
-    const code = await runCli(
+    const code = await exitCodeOf(() => runCli(
       ["--repo", "mfittko/dev-loops", "--issue", "7", "--content-file", "./content.txt", "--jq", ".contentDigest"],
       {
         stdout: { write: (chunk) => { out += chunk; return true; } },
@@ -545,7 +545,7 @@ test("spec-context --jq '.contentDigest' still writes RATE_LIMITED with resetAt 
           now: () => nowMs,
         },
       },
-    );
+    ));
     assert.equal(code, 1);
     assert.equal(out.trim(), "null");
     const envelope = JSON.parse(err.trim().split("\n")[0]);

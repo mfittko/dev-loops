@@ -480,6 +480,18 @@ export function runGitFixture(cwd, args) {
   return result.stdout.trim();
 }
 
+/** The exit code that an in-process command on the runner set; the caller's own code stays. */
+export async function exitCodeOf(run) {
+  const saved = process.exitCode;
+  process.exitCode = 0;
+  try {
+    await run();
+    return process.exitCode ?? 0;
+  } finally {
+    process.exitCode = saved ?? 0;
+  }
+}
+
 /**
  * Common `git init` + identity + optional initial commit + optional remote
  * fixture. Identity ("Test <test@example.com>") is written into repo-local

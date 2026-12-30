@@ -4,19 +4,19 @@ import {
   formatCliError,
   isDirectCliRun,
 } from "../_core-helpers.mts";
-import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { parseCommandArgs, parsePrNumber, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { fetchDraftGateEvidence } from "../github/_round-ledger.mts";
 import { COMMENT_DISCIPLINE_RECOVERY, PR_BODY_SPEC_RECOVERY, describeUnresolvedGateThreadReasons, fetchCiStatus } from "../github/ready-for-review.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { ghJson as runGhJson } from "@dev-loops/core/github/gh";
-import { parseArgs } from "node:util";
 import { evaluatePrSizeBudget as realEvaluatePrSizeBudget } from "./check-size-budget.mts";
 import { evaluateAdrTripwire as realEvaluateAdrTripwire } from "./check-adr-tripwire.mts";
 import { verifyPolicyChangeApproval as realVerifyPolicyChangeApproval, policyChangeApprovalRefusal } from "../github/_policy-change-approval.mts";
 import { evaluateCommentDiscipline as realEvaluateCommentDiscipline } from "./check-comment-discipline.mts";
 import { extractSliceRef, validateTrackerBackedPrBodySpec } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
-import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+import { CommentTrustConfigError, loadCommentTrustConfig, TRUST_REFUSAL } from "../github/_comment-trust-config.mts";
 
 const USAGE = `Usage:
   pre-pr-ready-gate.mjs --repo <owner/name> --pr <number>
@@ -66,36 +66,21 @@ Error output (stderr, JSON):
   { "ok": false, "error": "<reason>" }
 ${JQ_OUTPUT_USAGE}`.trim();
 
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => buildParseError(USAGE)(message);
 const PR_VIEW_QUERY = `query($owner:String!, $name:String!, $number:Int!) { repository(owner:$owner, name:$name) { pullRequest(number:$number) { id, isDraft, headRefOid, baseRefName, state, body, closingIssuesReferences(first:10){ nodes{ number } } } } }`;
 
-export function parsePrePrReadyGateCliArgs(argv) {
-  const options = { help: false, repo: undefined, pr: undefined };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      pr: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") { options.help = true; return options; }
-    if (token.name === "repo") { options.repo = requireTokenValue(token, parseError).trim(); continue; }
-    if (token.name === "pr") { options.pr = parsePrNumber(requireTokenValue(token, parseError), parseError); continue; }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+interface Options extends OutputOptions {
+  repo?: string;
+  pr?: number;
+}
+
+const OPTIONS: Record<string, OptionSpec> = { ...COMMAND_OPTIONS, repo: { type: "string" }, pr: { type: "string" } };
+
+export function parsePrePrReadyGateCliArgs(argv: readonly string[]): Options {
+  const args = parseCommandArgs<OutputOptions & { repo?: string; pr?: string }>(argv, OPTIONS, parseError, { flagPattern: /^--/u, positionalLabel: null });
+  const options: Options = { help: false, ...args, repo: args.repo?.trim(), pr: undefined };
+  if (options.help) return options;
+  if (args.pr !== undefined) options.pr = parsePrNumber(args.pr, parseError);
   if (options.repo === undefined || options.pr === undefined) {
     throw parseError("pre-pr-ready-gate requires both --repo <owner/name> and --pr <number>");
   }
@@ -274,26 +259,24 @@ export async function prePrReadyGate(options, { env = process.env, ghCommand = "
   };
 }
 
-export async function runCli(argv = process.argv.slice(2), runtime = {}) {
-  const options = parsePrePrReadyGateCliArgs(argv);
-  if (options.help) {
-    process.stdout.write(`${USAGE}\n`);
-    return { ok: true, help: true };
-  }
-  const result = await prePrReadyGate(options, runtime);
-  if (!result.ok) {
-    // Failure prints to stderr (existing contract); jq/silent apply there too.
-    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: process.stderr, stderr: process.stderr });
-    return result;
-  }
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: process.stdout, stderr: process.stderr });
-  return result;
+type Seams = NonNullable<Parameters<typeof prePrReadyGate>[1]>;
+
+const SHELL: CommandShell<Options, Awaited<ReturnType<typeof prePrReadyGate>>, Seams> = {
+  usage: `${USAGE}\n`,
+  parse: parsePrePrReadyGateCliArgs,
+  operate: (options, context) => prePrReadyGate(options, context as Seams),
+  loadTrust: () => loadCommentTrustConfig(),
+  // A failed gate prints its result on stderr.
+  outputToStderr: (result) => !result.ok,
+  formatError: (error) => (error instanceof CommentTrustConfigError ? TRUST_REFUSAL.formatError(error) : formatCliError(error, { usage: USAGE })),
+  errorExit: TRUST_REFUSAL.errorExit,
+  strictPaths: false,
+};
+
+async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  loadCommentTrustConfigOrExit(undefined, () => parsePrePrReadyGateCliArgs(process.argv.slice(2)).help);
-  runCli().catch((error) => {
-                process.stderr.write(`${formatCliError(error, { usage: USAGE })}\n`);
-    process.exitCode = 1;
-  });
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

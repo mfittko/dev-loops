@@ -117,6 +117,9 @@ const DIFFERENCES = {
   "scripts/loop/rendered-artifact-ci-changes.mjs --jq": hinted("Missing value for --jq"),
   "scripts/loop/rendered-artifact-ci-changes.mjs --fields": hinted("Missing value for --fields"),
   "scripts/loop/pi-intercom-listener.mjs --no-such-option": { stdout: unknown("--no-such-option") },
+  // These two keep the strict parser and its texts; only the unknown option has the shared text.
+  "scripts/loop/spec-lint.mjs --no-such-option": unknown("--no-such-option", HELP, { hint: USAGE_HINT }),
+  "scripts/loop/validate-coordinator-handback.mjs --no-such-option": { stdout: unknown("--no-such-option") },
   // The record ignored the inline value; the command now refuses it.
   ...Object.fromEntries(["assert", "claim", "handoff", "release", "status", "takeover"].map((sub) =>
     [`scripts/loop/pr-runner-coordination.mjs ${sub} --require-existing=false`, unknown("--require-existing=false", HELP, { hint: USAGE_HINT })])),
@@ -155,7 +158,11 @@ const CODES = {
 };
 
 // The changed lines of a recorded help text. `loop startup` (issue 4625) describes the read-only form and writes the assignee after every refusal and the PR runner claim.
+// The freshness guard help gained the --branch refusals on the base after the record.
 const HELP_DIFFERENCES = {
+  "scripts/loop/pre-write-remote-freshness-guard.mjs": [
+    ["or non-origin remote ref).", "or non-origin remote ref). --branch exits nonzero with remote_ahead, or with remote_branch_missing and a recovery when origin has no such branch."],
+  ],
   "scripts/loop/resolve-dev-loop-startup.mjs": [
     [
       "                 assign the current user (the only GitHub write of --claim itself; open targets only; it also writes the local run-context file), then start. The board claim",

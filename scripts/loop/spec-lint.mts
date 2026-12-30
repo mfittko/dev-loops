@@ -26,7 +26,8 @@ import {
 import { citedAdrNumbers, indexDecisionRecords, inForceAmenders, isMissing, loadKnownRuleIds } from "../lib/decision-records.mts";
 import { SPEC_LINT_FINDING_KINDS } from "../lib/spec-lint-finding-kinds.mts";
 import { forecastPaths, lintSizeForecast } from "@dev-loops/core/loop/size-forecast";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mts";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import { rethrowParseArgsError } from "@dev-loops/core/cli/primitives";
 import { isConfigSource } from "../lib/gate-config-sources.mts";
 import { fetchIssueBody } from "./_issue-refinement-reader.mts";
 
@@ -208,17 +209,30 @@ export async function lintSpec({ body, repoRoot, issue }) {
   return { ok: true, findings, advisories, checks };
 }
 
-export function parseSpecLintArgs(argv) {
-  let values;
+interface Options extends OutputOptions {
+  bodyFile?: string;
+  issue?: number;
+  repoRoot?: string;
+}
+
+function parseValues(argv: readonly string[]) {
   try {
-    ({ values } = parseArgs({
+    return parseArgs({
       args: [...argv],
       options: { help: { type: "boolean", short: "h" }, "body-file": { type: "string" }, issue: { type: "string" }, "repo-root": { type: "string" }, ...JQ_OUTPUT_PARSE_OPTIONS },
       strict: true,
-    }));
+    }).values;
   } catch (error) {
-    throw Object.assign(new Error(error.message), { usage: USAGE, exitCode: 1 });
+    try {
+      rethrowParseArgsError(error, { help: true });
+    } catch (refusal) {
+      throw Object.assign(refusal as Error, { usage: USAGE, exitCode: 1 });
+    }
   }
+}
+
+export function parseSpecLintArgs(argv: readonly string[]): Options {
+  const values = parseValues(argv);
   if (values.help) return { help: true };
   const fromIssue = values.issue !== undefined;
   if (fromIssue === (values["body-file"] !== undefined) || values["body-file"] === "") {
@@ -228,38 +242,50 @@ export function parseSpecLintArgs(argv) {
   return { help: false, bodyFile: values["body-file"], issue: fromIssue ? Number(values.issue) : undefined, repoRoot: values["repo-root"] ?? process.cwd(), jq: values.jq, silent: values.silent, fields: values.fields };
 }
 
-export async function main(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, fetchBody = fetchIssueBody, detectRepo = detectRepoSlug } = {}) {
-  try {
-    const options = parseSpecLintArgs(argv);
-    if (options.help) {
-      stdout.write(`${USAGE}\n`);
-      return 0;
-    }
-    const repoRoot = path.resolve(options.repoRoot);
-    let body;
-    if (options.issue === undefined) {
-      body = await readFile(options.bodyFile, "utf8");
-    } else {
-      const repoError = "--issue needs a GitHub checkout: no owner/name repository detected from --repo-root";
-      const repoInput = detectRepo(repoRoot);
-      if (!repoInput) throw Object.assign(new Error(repoError), { usage: USAGE, exitCode: 1 });
-      let repo;
-      try {
-        const { owner, name } = parseRepoSlug(repoInput, { errorMessage: repoError });
-        repo = `${owner}/${name}`;
-      } catch (error) {
-        throw Object.assign(new Error(error.message), { usage: USAGE, exitCode: 1 });
-      }
-      body = await fetchBody({ repo, issue: options.issue });
-    }
-    const result = await lintSpec({ body, repoRoot, issue: options.issue });
-    return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
-  } catch (error) {
-    stderr.write(`${formatCliError(error, { usage: error.exitCode === 1 ? USAGE : undefined })}\n`);
-    return error.exitCode ?? 2;
-  }
+interface Seams {
+  fetchBody?: typeof fetchIssueBody;
+  detectRepo?: typeof detectRepoSlug;
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  process.exitCode = await main();
+const usageError = (message: string) => Object.assign(new Error(message), { usage: USAGE, exitCode: 1 });
+const exitCodeOf = (error: unknown) => (error as { exitCode?: number }).exitCode;
+
+async function operate(options: Options, { fetchBody = fetchIssueBody, detectRepo = detectRepoSlug }: CommandContext & Seams) {
+  // cast: the parser sets the root and one body source for a run without --help.
+  const repoRoot = path.resolve(options.repoRoot as string);
+  let body: string;
+  if (options.issue === undefined) {
+    body = await readFile(options.bodyFile as string, "utf8");
+  } else {
+    const repoError = "--issue needs a GitHub checkout: no owner/name repository detected from --repo-root";
+    const repoInput = detectRepo(repoRoot);
+    if (!repoInput) throw usageError(repoError);
+    let repo;
+    try {
+      const { owner, name } = parseRepoSlug(repoInput, { errorMessage: repoError });
+      repo = `${owner}/${name}`;
+    } catch (error) {
+      throw usageError((error as Error).message);
+    }
+    body = await fetchBody({ repo, issue: options.issue });
+  }
+  return lintSpec({ body, repoRoot, issue: options.issue });
 }
+
+const SHELL: CommandShell<Options, Awaited<ReturnType<typeof operate>>, Seams> = {
+  usage: `${USAGE}\n`,
+  parse: parseSpecLintArgs,
+  operate,
+  formatArgumentError: (error) => formatCliError(error, { usage: USAGE }),
+  formatError: (error) => formatCliError(error, { usage: exitCodeOf(error) === 1 ? USAGE : undefined }),
+  errorExit: (error) => exitCodeOf(error) ?? 2,
+  strictPaths: false,
+};
+
+async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
+}
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

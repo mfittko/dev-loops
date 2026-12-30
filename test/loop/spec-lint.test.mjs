@@ -9,12 +9,14 @@ import { fileURLToPath } from "node:url";
 import { afterEach, test } from "bun:test";
 
 import { runCli } from "../../cli/index.mjs";
-import { commandName, isSourceModule } from "../_helpers.mjs";
+import { commandName, exitCodeOf, isSourceModule } from "../_helpers.mjs";
 import { readSimplicityReview } from "@dev-loops/core/loop/refinement-grill-state";
 import { detectAcDodMatrix } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { forecastWlocs, lintSizeForecast } from "@dev-loops/core/loop/size-forecast";
 import { indexDecisionRecords } from "../../scripts/lib/decision-records.mts";
-import { lintSimplestDesign, lintSpec, lintStateRecoveryRows, main } from "../../scripts/loop/spec-lint.mts";
+import { lintSimplestDesign, lintSpec, lintStateRecoveryRows, runCli as specLint } from "../../scripts/loop/spec-lint.mts";
+
+const main = (argv, io) => exitCodeOf(() => specLint(argv, io));
 
 const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
 const tempDirs = [];
@@ -794,7 +796,7 @@ test("--issue excludes --body-file, refuses a bad number or repo and fetches not
   for (const argv of bad) {
     const stderr = buffer();
     assert.equal(await main(argv, { stdout: buffer().stream, stderr: stderr.stream, fetchBody, detectRepo: () => "d/r" }), 1, argv.join(" "));
-    assert.match(stderr.read(), /Provide exactly one|Invalid --issue|Unknown option/);
+    assert.match(stderr.read(), /Provide exactly one|Invalid --issue|Unknown argument/);
   }
   for (const detected of [undefined, "nope"]) {
     const stderr = buffer();

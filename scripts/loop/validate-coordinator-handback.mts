@@ -13,7 +13,8 @@ import { WorkOrderRefusal, verifyExecutionReceipts } from "../github/_work-order
 import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { OPERATOR_QUESTION_SCOPES, validateCoordinatorHandback } from "./_coordinator-handback.mts";
 import "./emit-coordinator-work-order.mts"; // registers the coordinator role adapter that names the work order's target
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import { rethrowParseArgsError } from "@dev-loops/core/cli/primitives";
 
 const USAGE = `Usage: validate-coordinator-handback.mjs --packet <path> --execution <executionIdentity>
 The hand-back is accepted only with both matching receipts of the coordinator work order (ADR 2482, ADR 0274): the context receipt and the role template receipt of --execution, the identity the coordinator pulled. A missing receipt refuses with its name (receipt_missing, template_receipt_missing, template_receipt_mismatch, template_not_pinned) and a recovery that names the pull or the re-emission; a missing --execution refuses as execution_required. A work order that targets a pull request refuses a packet that names another pull request (execution_target_mismatch).
@@ -29,7 +30,6 @@ Board: with queue.statusColumns.on_hold set in .devloops and a board configured,
 
 ${JQ_OUTPUT_USAGE}`;
 
-const PARK_NEXT_ACTIONS = gateActionsWith("park");
 const BOARD_BUDGET_MS = 20000;
 
 /** Best-effort move of the target item from In Progress to the configured On hold column. Writes at most one failure line and never throws. */
@@ -91,50 +91,85 @@ async function verifyCoordinatorReceipts(execution, cwd = process.cwd()) {
   }
 }
 
-export async function runCli({ argv = process.argv.slice(2), stdout = process.stdout, stderr = process.stderr, verifyReceipts = verifyCoordinatorReceipts, cwd = process.cwd(), env = process.env, runChild, boardBudgetMs = BOARD_BUDGET_MS } = {}) {
-  let result;
-  let values = {};
-  let accepted = null;
-  try {
-    ({ values } = parseArgs({ args: argv, options: { packet: { type: "string" }, execution: { type: "string" }, help: { type: "boolean", short: "h" }, ...JQ_OUTPUT_PARSE_OPTIONS } }));
-    if (values.help) {
-      stdout.write(`${USAGE}\n`);
-      return 0;
-    }
-    // A refused output filter exits before any read or board move.
-    const refused = preflightJqFilter(values.jq, { stderr }) ?? preflightFieldsSpec(values.fields, { jq: values.jq, silent: values.silent, stderr });
-    if (refused !== undefined) return refused;
-    if (!values.packet) {
-      stderr.write(`${USAGE}\n`);
-      result = { ok: false, error: "--packet is required" };
-    } else {
-      const packet = JSON.parse(await readFile(values.packet, "utf8"));
-      result = validateCoordinatorHandback(packet);
-      if (result.ok && !values.execution) {
-        result = { ok: false, refusal: "execution_required", message: "the hand-back is accepted only with the coordinator's pull receipts, and no --execution names them", recovery: "if your dispatch names a coordinator work order pull, run that pull if you skipped it, then run `dev-loops-run scripts/loop/validate-coordinator-handback.mjs --packet <path> --execution <executionIdentity>` again, with that identity. If no work order pull started this run (your dispatch named none), release your runner claim under RUNNER-HANDOFF-TEARDOWN and hand back the packet with this refusal JSON under COORDINATOR-ROUND-BOUNDARY-HANDBACK; do not emit or pull a work order for this run yourself" };
-      } else if (result.ok) {
-        const check = await verifyReceipts(values.execution);
-        if (!check.ok) result = { ok: false, refusal: check.reason, message: `the coordinator execution ${values.execution} has no matching pull receipts (${check.reason})`, recovery: check.recovery };
-        // A work order that targets a pull request accepts only the hand-back of that pull request. An issue target has no pull request to compare: its unit opens one.
-        else if (check.target?.pr != null && packet.pr != null && check.target.pr !== packet.pr) {
-          result = { ok: false, refusal: "execution_target_mismatch", message: `the coordinator execution ${values.execution} targets pull request ${check.target.pr}, but the packet names pull request ${packet.pr}`, recovery: `write the packet of the unit that ran ${values.execution}, or run \`dev-loops-run scripts/loop/validate-coordinator-handback.mjs --packet <path> --execution <executionIdentity>\` with the identity of the coordinator work order that targeted pull request ${packet.pr}` };
-        }
-        if (result.ok) accepted = { packet, target: check.target };
-      }
-    }
-  } catch (err) {
-    result = { ok: false, error: err instanceof Error ? err.message : String(err) };
-  }
-  const code = emitResult(result, { jq: values.jq, silent: values.silent, fields: values.fields, stdout, stderr });
-  if (accepted) {
-    const { packet, target } = accepted;
-    stderr.write(`handback: accepted nextAction=${packet.nextAction.replace(/\s+/gu, " ")} packet=${values.packet.replace(/[\r\n]+/gu, " ")}\n`);
-    if (PARK_NEXT_ACTIONS.includes(packet.nextAction) || packet.openQuestions?.length > 0) {
-      await parkOnHold({ target, cwd, env, runChild, budgetMs: boardBudgetMs, stderr });
-    }
-  }
-  // A refused packet never exits 0, whatever the output flags select.
-  return code === 0 && result.ok === false ? 1 : code;
+interface Options extends OutputOptions {
+  packet?: string;
+  execution?: string;
+  refused?: { ok: false; error: string; recovery?: string };
 }
 
-if (isDirectCliRun(import.meta.url)) process.exitCode = await runCli();
+interface Seams {
+  verifyReceipts?: typeof verifyCoordinatorReceipts;
+  cwd?: string;
+  runChild?: typeof liveRunChild;
+  boardBudgetMs?: number;
+  accepted?: { packet: any; path: string; target: any };
+}
+
+function parseCliArgs(argv: string[]): Options {
+  try {
+    return parseArgs({ args: argv, options: { packet: { type: "string" }, execution: { type: "string" }, help: { type: "boolean", short: "h" }, ...JQ_OUTPUT_PARSE_OPTIONS } }).values;
+  } catch (error) {
+    // A usage error is a result on stdout with exit code 1, so it passes to the operation.
+    try {
+      rethrowParseArgsError(error, { help: true });
+    } catch (refusal) {
+      const { message, recovery } = refusal as Error & { recovery?: string };
+      return { refused: { ok: false, error: message, ...(recovery && { recovery }) } };
+    }
+  }
+}
+
+async function operate(options: Options, context: CommandContext & Seams) {
+  const { stderr, verifyReceipts = verifyCoordinatorReceipts } = context;
+  if (options.refused) return options.refused;
+  try {
+    if (!options.packet) {
+      stderr.write(`${USAGE}\n`);
+      return { ok: false, error: "--packet is required" };
+    }
+    const packet = JSON.parse(await readFile(options.packet, "utf8"));
+    const result = validateCoordinatorHandback(packet);
+    if (!result.ok) return result;
+    const { execution } = options;
+    if (!execution) {
+      return { ok: false, refusal: "execution_required", message: "the hand-back is accepted only with the coordinator's pull receipts, and no --execution names them", recovery: "if your dispatch names a coordinator work order pull, run that pull if you skipped it, then run `dev-loops-run scripts/loop/validate-coordinator-handback.mjs --packet <path> --execution <executionIdentity>` again, with that identity. If no work order pull started this run (your dispatch named none), release your runner claim under RUNNER-HANDOFF-TEARDOWN and hand back the packet with this refusal JSON under COORDINATOR-ROUND-BOUNDARY-HANDBACK; do not emit or pull a work order for this run yourself" };
+    }
+    const check = await verifyReceipts(execution);
+    if (!check.ok) return { ok: false, refusal: check.reason, message: `the coordinator execution ${execution} has no matching pull receipts (${check.reason})`, recovery: check.recovery };
+    // A work order that targets a pull request accepts only the hand-back of that pull request. An issue target has no pull request to compare: its unit opens one.
+    if (check.target?.pr != null && packet.pr != null && check.target.pr !== packet.pr) {
+      return { ok: false, refusal: "execution_target_mismatch", message: `the coordinator execution ${execution} targets pull request ${check.target.pr}, but the packet names pull request ${packet.pr}`, recovery: `write the packet of the unit that ran ${execution}, or run \`dev-loops-run scripts/loop/validate-coordinator-handback.mjs --packet <path> --execution <executionIdentity>\` with the identity of the coordinator work order that targeted pull request ${packet.pr}` };
+    }
+    context.accepted = { packet, path: options.packet, target: check.target };
+    return result;
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+async function afterOutput({ accepted, stderr, env, cwd = process.cwd(), runChild, boardBudgetMs = BOARD_BUDGET_MS }: CommandContext & Seams) {
+  if (!accepted) return;
+  const { packet, target } = accepted;
+  stderr.write(`handback: accepted nextAction=${packet.nextAction.replace(/\s+/gu, " ")} packet=${accepted.path.replace(/[\r\n]+/gu, " ")}\n`);
+  if (gateActionsWith("park").includes(packet.nextAction) ||packet.openQuestions?.length > 0) {
+    await parkOnHold({ target, cwd, env, runChild, budgetMs: boardBudgetMs, stderr });
+  }
+}
+
+const SHELL: CommandShell<Options, Awaited<ReturnType<typeof operate>>, Seams> = {
+  usage: `${USAGE}\n`,
+  parse: parseCliArgs,
+  operate,
+  // A refused packet never exits 0, whatever the output flags select.
+  exitCode: (result, _options, code) => (code === 0 && result.ok === false ? 1 : code),
+  strictPaths: false,
+  afterOutput,
+};
+
+async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
+}
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

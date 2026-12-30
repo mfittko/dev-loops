@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { existsSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { parse as parseYaml } from "yaml";
@@ -17,7 +17,7 @@ import { isDirectCliRun } from "../_core-helpers.mts";
 import { LIFECYCLE_GATES, normalizeGate, normalizeHeadSha } from "../github/_gate-names.mts";
 import { viewPr } from "../github/view-pr.mts";
 import { buildValidationResultsPath } from "../github/_gate-artifact-paths.mts";
-import { JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mts";
+import { JQ_OUTPUT_USAGE, preflightFieldsSpec, preflightJqFilter, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { buildValidationArtifact, classifyPackageSuites, defaultReadPrTitle, parseRunGateValidationCliArgs, readPackageScripts, stripAnsi } from "./run-gate-validation.mts";
 import { gitEnvNoDirOverrides, resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { staleBaseReason } from "./pre-write-remote-freshness-guard.mts";
@@ -26,7 +26,7 @@ import { readDefaultBranchConfig } from "./standing-authorization.mts";
 
 const USAGE = `Usage: dev-loops gate resolve-validation --profile <auto|targeted|full-repository> --repo <owner/name> --pr <number> --gate <gate> --head-sha <full SHA> [--suite <script>]... [--tmp-root <dir>] [--base <branch>]\nTargeted profile requires at least one explicit --suite. Profile auto selects the profile and suites from the changed paths and takes no --suite.\n--base names the PR base: the stale-base check and the changed-path diff use origin/<branch>. Without it they use origin/HEAD.\n${JQ_OUTPUT_USAGE}`;
 
-async function removeParseFailedArtifact(argv) {
+function removeParseFailedArtifact(argv: string[]) {
   const identity = {};
   for (let i = 0; i < argv.length; i++) {
     const match = /^--(repo|pr|gate|head-sha|tmp-root)(?:=(.*))?$/.exec(argv[i]);
@@ -44,9 +44,9 @@ async function removeParseFailedArtifact(argv) {
     const absolutePath = path.resolve(repoRoot, artifactPath);
     const relativePath = path.relative(repoRoot, absolutePath);
     if (relativePath === ".." || relativePath.startsWith(`..${path.sep}`) || path.isAbsolute(relativePath)) return;
-    const realRelativePath = path.relative(await realpath(repoRoot), await realpath(path.dirname(absolutePath)));
+    const realRelativePath = path.relative(realpathSync(repoRoot), realpathSync(path.dirname(absolutePath)));
     if (realRelativePath === ".." || realRelativePath.startsWith(`..${path.sep}`) || path.isAbsolute(realRelativePath)) return;
-    await rm(absolutePath, { force: true });
+    rmSync(absolutePath, { force: true });
   } catch { /* Invalid identity has no trustworthy keyed artifact to remove. */ }
 }
 
@@ -344,20 +344,51 @@ export async function resolveValidation(options, { repoRoot = resolveRepoRoot(pr
   }
 }
 
-export async function main(argv = process.argv.slice(2)) {
-  let result;
-  let options;
+type Options = Partial<ReturnType<typeof parseResolveValidationArgs>> & OutputOptions & { failed?: { reason: string; recovery?: string } };
+
+const failure = (error: unknown) => {
+  const { message, recovery } = error as Error & { recovery?: unknown };
+  return { reason: message, ...(typeof recovery === "string" ? { recovery } : {}) };
+};
+
+// A refused call removes the keyed artifact, so no stale pass stays behind.
+function parseCliArgs(argv: string[]): Options {
+  let options: Options;
   try {
     options = parseResolveValidationArgs(argv);
-    if (options.help) { process.stdout.write(`${USAGE}\n`); return; }
-    if (preflightJqFilter(options.jq) === 2) { await removeParseFailedArtifact(argv); process.exitCode = 2; return; }
-    result = await resolveValidation(options);
   } catch (error) {
-    if (!options) await removeParseFailedArtifact(argv);
-    result = { ok: false, status: "incomplete", allPassed: false, profile: null, headSha: null, toolchain: null, reason: error instanceof Error ? error.message : String(error), ...(typeof error?.recovery === "string" ? { recovery: error.recovery } : {}) };
+    removeParseFailedArtifact(argv);
+    return { failed: failure(error) };
   }
-  const emitted = emitResult(result, { jq: options?.jq, silent: options?.silent });
-  process.exitCode = emitted === 2 ? 2 : result.ok ? 0 : 1;
+  const muted = { write: () => true };
+  if (!options.help && (preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr: muted }) ?? preflightJqFilter(options.jq, { stderr: muted })) !== undefined) {
+    removeParseFailedArtifact(argv);
+  }
+  return options;
 }
 
-if (isDirectCliRun(import.meta.url)) await main();
+async function operate(options: Options) {
+  const incomplete = { ok: false, status: "incomplete", allPassed: false, profile: null, headSha: null, toolchain: null };
+  if (options.failed) return { ...incomplete, ...options.failed };
+  try {
+    return await resolveValidation(options as Parameters<typeof resolveValidation>[0]);
+  } catch (error) {
+    return { ...incomplete, ...failure(error) };
+  }
+}
+
+const SHELL: CommandShell<Options, Awaited<ReturnType<typeof operate>>> = {
+  usage: `${USAGE}\n`,
+  parse: parseCliArgs,
+  operate,
+  exitCode: (result, _options, code) => (code === 2 ? 2 : result.ok ? 0 : 1),
+  strictPaths: false,
+};
+
+async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
+}
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

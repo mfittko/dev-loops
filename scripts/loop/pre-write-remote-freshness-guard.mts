@@ -1,18 +1,19 @@
 #!/usr/bin/env node
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { requireTokenValue, runChild, shellQuote } from "../_cli-primitives.mts";
+import { parseCommandArgs, runChild, shellQuote } from "../_cli-primitives.mts";
 import { execFile } from "node:child_process";
-import { parseArgs, promisify } from "node:util";
+import { promisify } from "node:util";
 import { isBranchName, normalizeBaseBranch } from "../lib/anchor-base-ref.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 
 const USAGE = `Usage: pre-write-remote-freshness-guard.mjs (--branch <name> | --base <name>)\nRefresh remote branch state before starting local file writes (--branch), or check that HEAD contains the current origin/<base> (--base; exits nonzero with base_stale_integrate_first when stale, base_fetch_failed when the fetch fails or times out, or base_not_origin_branch for a SHA, revision expression or non-origin remote ref). --branch exits nonzero with remote_ahead, or with remote_branch_missing and a recovery when origin has no such branch.\n\n${JQ_OUTPUT_USAGE}`;
-const execFileAsync = promisify(execFile);
+const execFileAsync = (command: string, args: string[], options: Parameters<typeof execFile>[2]) => promisify(execFile)(command, args, options);
 const SANDBOX_FETCH_RECOVERY = 'operator: in the Codex config, set sandbox_workspace_write.writable_roots to ["<repo>/.git","<repo>/.git/worktrees/<name>"], then start a new Codex session and rerun this command. The second path is needed once per worktree, and only when the session starts in that worktree. With this setting, a sandboxed Codex session can also change the Git hooks and the Git configuration of the repository.';
 // A linked worktree's metadata sits under .git, which the Codex workspace-write sandbox protects. Match English Git output (LC_ALL=C).
 export const sandboxFetchRecovery = (stderr: string) => (/\/\.git\/worktrees\/[^/\n]+\/FETCH_HEAD'?: Operation not permitted/u.test(stderr) ? SANDBOX_FETCH_RECOVERY : undefined);
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => buildParseError(USAGE)(message);
 const lines = (s) => s.split(/\r?\n/u).map((l) => l.trim()).filter((l) => l.length > 0);
 async function runGit(command, args, env, cwd) {
   const result = await runChild(command, args, env, undefined, { cwd });
@@ -107,70 +108,59 @@ export async function staleBaseReason({ base, head, cwd, env = process.env, chec
   return `base_stale_integrate_first: head ${head} does not contain origin/${base}; newer commits: ${freshness.newerCommits.slice(0, 5).join("; ")}${more}. ${freshness.remedy}`;
 }
 
-export function parseRemoteFreshnessGuardCliArgs(argv) {
-  const options = { help: false, branch: undefined, base: undefined };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      branch: { type: "string" },
-      base: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") { options.help = true; return options; }
-    if (token.name === "branch") { options.branch = requireTokenValue(token, parseError, { flagPattern: /^-/u }); continue; }
-    if (token.name === "base") { options.base = requireTokenValue(token, parseError, { flagPattern: /^-/u }); continue; }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+interface Options extends OutputOptions {
+  branch?: string;
+  base?: string;
+}
+
+interface Seams {
+  cwd?: string;
+  gitCommand?: string;
+}
+
+const OPTIONS: Record<string, OptionSpec> = { ...COMMAND_OPTIONS, branch: { type: "string" }, base: { type: "string" } };
+
+export function parseRemoteFreshnessGuardCliArgs(argv: readonly string[]): Options {
+  const options: Options = { help: false, branch: undefined, base: undefined, ...parseCommandArgs<Options>(argv, OPTIONS, parseError, { positionalLabel: null }) };
+  if (options.help) return options;
   if (options.branch !== undefined && options.base !== undefined) throw parseError("--branch and --base are mutually exclusive");
   if (options.branch === undefined && options.base === undefined) throw parseError("--branch <name> or --base <name> is required");
   return options;
 }
 
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, cwd = process.cwd(), env = process.env, gitCommand = "git" } = {}) {
-  const options = parseRemoteFreshnessGuardCliArgs(argv);
-  if (options.help) { stdout.write(`${USAGE}\n`); return { ok: true, help: true }; }
-  if (options.base !== undefined) {
-    const p = await checkBaseFreshness({ base: options.base, cwd, env, gitCommand });
-    process.exitCode = emitResult(p, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: p.ok ? stdout : stderr, stderr });
-    if (!p.ok) process.exitCode = process.exitCode || 1;
-    return p;
-  }
+async function operate(options: Options, { env, cwd = process.cwd(), gitCommand = "git" }: CommandContext & Seams) {
+  if (options.base !== undefined) return checkBaseFreshness({ base: options.base, cwd, env, gitCommand });
+  // cast: the parser requires one of --branch and --base.
+  const branch = options.branch as string;
   const gitEnv = gitEnvNoDirOverrides(env);
   try {
-    await runGit(gitCommand, ["fetch", "origin", options.branch], { ...gitEnv, LC_ALL: "C", LANGUAGE: "C" }, cwd);
+    await runGit(gitCommand, ["fetch", "origin", branch], { ...gitEnv, LC_ALL: "C", LANGUAGE: "C" }, cwd);
   } catch (error) {
     const { message } = error as Error;
     if (!/couldn't find remote ref/u.test(message)) throw Object.assign(error as Error, { recovery: sandboxFetchRecovery(message) });
-    const recovery = `When this branch has no PR and \`git rev-parse --verify --quiet refs/remotes/origin/${shellQuote(options.branch)}\` prints nothing, the branch was never pushed: skip only this check and continue with the next step of your route. Otherwise write and push nothing and hand back this refusal; operator: restore the branch on origin or close its PR.`;
-    const p = { ok: false, error: "remote_branch_missing", branch: options.branch, recovery };
-    process.exitCode = emitResult(p, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: stderr, stderr });
-    return p;
+    const recovery = `When this branch has no PR and \`git rev-parse --verify --quiet refs/remotes/origin/${shellQuote(branch)}\` prints nothing, the branch was never pushed: skip only this check and continue with the next step of your route. Otherwise write and push nothing and hand back this refusal; operator: restore the branch on origin or close its PR.`;
+    return { ok: false, error: "remote_branch_missing", branch, recovery };
   }
-  const logOutput = await runGit(gitCommand, ["log", `HEAD..origin/${options.branch}`, "--oneline"], gitEnv, cwd);
+  const logOutput = await runGit(gitCommand, ["log", `HEAD..origin/${branch}`, "--oneline"], gitEnv, cwd);
   const newCommits = logOutput.split(/\r?\n/u).map(l => l.trim()).filter(l => l.length > 0);
-  if (newCommits.length === 0) {
-    const p = { ok: true, status: "up_to_date" };
-    process.exitCode = emitResult(p, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
-    return p;
-  }
-  const p = { ok: false, error: "remote_ahead", newCommits };
-  process.exitCode = emitResult(p, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: stderr, stderr });
-  return p;
+  return newCommits.length === 0 ? { ok: true, status: "up_to_date" } : { ok: false, error: "remote_ahead", newCommits };
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch(e => { process.stderr.write(`${formatCliError(e)}\n`); process.exitCode = 1; });
+const SHELL: CommandShell<Options, Awaited<ReturnType<typeof operate>>, Seams> = {
+  usage: `${USAGE}\n`,
+  parse: parseRemoteFreshnessGuardCliArgs,
+  operate,
+  outputToStderr: (result) => !result.ok,
+  // A failed --base check never exits 0, also under --silent with a truthy filter.
+  exitCode: (result, { base }, code) => (base !== undefined && !result.ok ? code || 1 : code),
+  formatError: (error) => formatCliError(error),
+  strictPaths: false,
+};
+
+async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

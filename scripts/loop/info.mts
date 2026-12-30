@@ -5,7 +5,7 @@ import { ghCommandFailed } from "@dev-loops/core/github/gh";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { requireTokenValue, parsePositiveInteger } from "../_cli-primitives.mts";
+import { parseCommandArgs, parsePositiveInteger } from "../_cli-primitives.mts";
 import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { ASYNC_CONTEXT_ENV_MARKERS, readRunContext, runContextEnv } from "@dev-loops/core/loop/run-context";
 import { detectIssueRefinementArtifact } from "@dev-loops/core/loop/issue-refinement-artifact";
@@ -16,11 +16,11 @@ import { loadDevLoopConfig, resolveWorkflowConfig } from "@dev-loops/core/config
 import { loadRunnerCoordinationState } from "./_pr-runner-coordination.mts";
 import { resolveMainWorktreeRoot } from "./_repo-root-resolver.mts";
 import { classifyBenignGateEvidenceUnstable, normalizeStatusCheckRollupStatus, partitionEntriesByCheckName } from "@dev-loops/core/loop/copilot-ci-status";
-import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 
-// REPO_ROOT resolves to the git repo root (scripts/loop/info.mjs → scripts/ → repo/)
-const REPO_ROOT = path.resolve(fileURLToPath(new URL("..", import.meta.url)), "..");
+// A script of the toolchain, by its path under scripts/.
+const toolScript = (name: string) => fileURLToPath(new URL(`../${name}`, import.meta.url));
 
 const USAGE = `Usage:
   dev-loops loop info --issue <number>
@@ -41,39 +41,34 @@ Exit codes:
   1  Argument error or runtime failure
   2  Invalid --jq filter`.trim();
 
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => buildParseError(USAGE)(message);
 
-function parseCliArgs(argv) {
-  const opts = { help: false, issue: undefined, pr: undefined, json: false, repo: undefined };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      json: { type: "boolean" },
-      issue: { type: "string" },
-      pr: { type: "string" },
-      repo: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") { opts.help = true; return opts; }
-    if (token.name === "json") { opts.json = true; continue; }
-    if (token.name === "issue") { opts.issue = parsePositiveInteger(requireTokenValue(token, parseError), "--issue", parseError); continue; }
-    if (token.name === "pr") { opts.pr = parsePositiveInteger(requireTokenValue(token, parseError), "--pr", parseError); continue; }
-    if (token.name === "repo") { opts.repo = requireTokenValue(token, parseError); continue; }
-    if (matchJqOutputToken(token, opts, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+interface Options extends OutputOptions {
+  issue?: number;
+  pr?: number;
+  json?: boolean;
+  repo?: string;
+}
+
+interface Seams {
+  gh?: typeof ghSync;
+  readback?: typeof runReadback;
+}
+
+const OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  json: { type: "boolean", inline: "ignore" },
+  issue: { type: "string" },
+  pr: { type: "string" },
+  repo: { type: "string" },
+};
+
+function parseCliArgs(argv: string[]): Options {
+  const args = parseCommandArgs<OutputOptions & { issue?: string; pr?: string; json?: boolean; repo?: string }>(argv, OPTIONS, parseError, { flagPattern: /^--/u, positionalLabel: null });
+  const opts: Options = { help: false, json: false, ...args, issue: undefined, pr: undefined };
+  if (opts.help) return opts;
+  if (args.issue !== undefined) opts.issue = parsePositiveInteger(args.issue, "--issue", parseError);
+  if (args.pr !== undefined) opts.pr = parsePositiveInteger(args.pr, "--pr", parseError);
   const modes = [opts.issue, opts.pr].filter(v => v !== undefined).length;
   if (modes > 1) throw parseError("--issue and --pr are mutually exclusive");
   if (modes === 0) throw parseError("--issue <n> or --pr <n> is required");
@@ -116,9 +111,6 @@ export function runReadback(scriptPath, args, cwd, exec = execFileSync) {
   const stdout = exec(process.execPath, [scriptPath, ...args], { cwd: resolveMainWorktreeRoot(cwd), env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 120_000 });
   return JSON.parse(stdout);
 }
-
-const HANDOFF_SCRIPT = path.join(REPO_ROOT, "scripts/loop/copilot-pr-handoff.mts");
-const GATE_SCRIPT = path.join(REPO_ROOT, "scripts/loop/detect-pr-gate-coordination-state.mts");
 
 function formatGateVerdict({ verdict, headSha, currentHead }) {
   if (headSha === null) return "none";
@@ -393,8 +385,8 @@ function buildPrInfo(prNumber, repo, cwd, { gh, readback }) {
     }
   };
 
-  const handoffResult = read(HANDOFF_SCRIPT, ["--pr", String(prNumber), "--repo", repo, "--watch-status", "idle"]);
-  const gate = read(GATE_SCRIPT, ["--repo", repo, "--pr", String(prNumber), "--read-only"]);
+  const handoffResult = read(toolScript("loop/copilot-pr-handoff.mts"), ["--pr", String(prNumber), "--repo", repo, "--watch-status", "idle"]);
+  const gate = read(toolScript("loop/detect-pr-gate-coordination-state.mts"), ["--repo", repo, "--pr", String(prNumber), "--read-only"]);
 
   // ponytail: one page of 100 rules; paginate if a base ever carries more.
   // A closed or merged PR has no mergeability to project.
@@ -417,7 +409,7 @@ function buildPrInfo(prNumber, repo, cwd, { gh, readback }) {
 
 function detectLinkage(issueNumber, repo, cwd) {
   try {
-    return runNode(path.join(REPO_ROOT, "scripts/github/detect-linked-issue-pr.mts"), ["--repo", repo, "--issue", String(issueNumber)], cwd);
+    return runNode(toolScript("github/detect-linked-issue-pr.mts"),["--repo", repo, "--issue", String(issueNumber)], cwd);
   } catch {
     return null; // Linked PR detection unavailable
   }
@@ -430,7 +422,7 @@ function buildIssueInfo(issueNumber, repo, cwd, linkage) {
   // async-start contract rejection for GitHub-first issue routes.
   let startupBundle = null;
   try {
-    const startupScript = path.join(REPO_ROOT, "scripts/loop/resolve-dev-loop-startup.mts");
+    const startupScript = toolScript("loop/resolve-dev-loop-startup.mts");
     // info.mjs only previews routing (read-only); it never starts or claims
     // anything, so it opts out of the single-contributor ownership gate —
     // otherwise this preview would fail closed for any issue the
@@ -451,7 +443,7 @@ function buildIssueInfo(issueNumber, repo, cwd, linkage) {
       
       let handoffResult = null;
       try {
-        handoffResult = runReadback(HANDOFF_SCRIPT, ["--pr", String(linkage.prNumber), "--repo", repo, "--watch-status", "idle"], cwd);
+        handoffResult = runReadback(toolScript("loop/copilot-pr-handoff.mts"),["--pr", String(linkage.prNumber), "--repo", repo, "--watch-status", "idle"], cwd);
       } catch {
         handoffResult = null;
       }
@@ -519,41 +511,45 @@ function formatLaneLines(lane) {
   return `\n${lines.join("\n")}`;
 }
 
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, gh = ghSync, readback = runReadback } = {}) {
-  const opts = parseCliArgs(argv);
-  if (opts.help) { stdout.write(`${USAGE}\n`); return; }
-  
+async function operate(opts: Options, { gh = ghSync, readback = runReadback }: CommandContext & Seams) {
   const cwd = process.cwd();
   const rawRepo = opts.repo || detectRepoSlug(cwd);
   // validateRepo normalizes (trims) the slug
   const repo = validateRepo(rawRepo);
-  
+
   if (opts.issue !== undefined) {
     // The lane is read before any handoff readback: that readback can refresh the claim it reports.
     const linkage = detectLinkage(opts.issue, repo, cwd);
     const lane = await buildLaneInfo({ kind: "issue", number: opts.issue, repo, prNumber: linkage?.hasOpenLinkedPr ? linkage.prNumber ?? null : null, cwd });
     const { issueData, startupBundle, linkedPrInfo } = buildIssueInfo(opts.issue, repo, cwd, linkage);
-
-    if (opts.json) {
-      process.exitCode = emitResult({ ok: true, kind: "issue", issue: issueData, startup: startupBundle, linkedPr: linkedPrInfo, lane }, { jq: opts.jq, silent: opts.silent, fields: opts.fields, stdout, stderr });
-    } else {
-      stdout.write(formatIssueSummary(issueData, startupBundle, linkedPrInfo) + formatLaneLines(lane) + "\n");
-    }
-  } else {
-    const lane = await buildLaneInfo({ kind: "pr", number: opts.pr, repo, prNumber: opts.pr, cwd });
-    const { prData, handoffResult, branchRules, gate } = buildPrInfo(opts.pr, repo, cwd, { gh, readback });
-
-    if (opts.json) {
-      process.exitCode = emitResult({ ok: true, kind: "pr", pr: prData, handoff: handoffResult, branchRules, gate, lane }, { jq: opts.jq, silent: opts.silent, fields: opts.fields, stdout, stderr });
-    } else {
-      stdout.write(formatPrSummary(prData, handoffResult, branchRules, gate) + formatLaneLines(lane) + "\n");
-    }
+    return { ok: true, kind: "issue" as const, issue: issueData, startup: startupBundle, linkedPr: linkedPrInfo, lane };
   }
+  // cast: the parser requires one of --issue and --pr.
+  const pr = opts.pr as number;
+  const lane = await buildLaneInfo({ kind: "pr", number: pr, repo, prNumber: pr, cwd });
+  const { prData, handoffResult, branchRules, gate } = buildPrInfo(pr, repo, cwd, { gh, readback });
+  return { ok: true, kind: "pr" as const, pr: prData, handoff: handoffResult, branchRules, gate, lane };
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
+const SHELL: CommandShell<Options, Awaited<ReturnType<typeof operate>>, Seams> = {
+  usage: `${USAGE}\n`,
+  parse: parseCliArgs,
+  operate,
+  formatError: (error) => formatCliError(error),
+  strictPaths: false,
+  render: (result, { json }) => {
+    if (json) return undefined;
+    const summary = result.kind === "issue"
+      ? formatIssueSummary(result.issue, result.startup, result.linkedPr)
+      : formatPrSummary(result.pr, result.handoff, result.branchRules, result.gate);
+    return `${summary}${formatLaneLines(result.lane)}\n`;
+  },
+};
+
+async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

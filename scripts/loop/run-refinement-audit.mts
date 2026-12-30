@@ -2,10 +2,10 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { parsePositiveInteger, requireTokenValue, runChild } from "../_cli-primitives.mts";
-import { parseArgs } from "node:util";
+import { parseCommandArgs, parsePositiveInteger, runChild } from "../_cli-primitives.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 async function runGit(command, args, env, cwd) {
   const result = await runChild(command, args, gitEnvNoDirOverrides(env), undefined, { cwd });
   if (result.code !== 0) throw new Error(result.stderr.trim() || `${command} exited with code ${result.code}`);
@@ -45,101 +45,57 @@ Failure behavior (stderr, JSON, exit 1):
   - findings are not a process failure; findings still return exit 0
 
 ${JQ_OUTPUT_USAGE}`.trim();
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => buildParseError(USAGE)(message);
 const BRANCH_TOKEN_PATTERN = /\b(?:if|else|switch|case|for|while|catch|finally|break|continue)\b|&&|\|\||\?(?![?.])/gu;
 const PRIORITY_ORDER = new Map([
   ["high", 0],
   ["medium", 1],
   ["low", 2],
 ]);
-export function parseRefinementAuditCliArgs(argv) {
-  const options = {
+interface Options extends OutputOptions {
+  paths?: string;
+  pathsFile?: string;
+  root?: string;
+  output?: string;
+  maxLines: number;
+  duplicateWindowLines: number;
+  branchThreshold: number;
+  thinWrapperMaxLines: number;
+}
+
+interface Seams {
+  cwd?: string;
+  gitCommand?: string;
+}
+
+const OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  paths: { type: "string" },
+  "paths-file": { type: "string" },
+  root: { type: "string" },
+  "max-lines": { type: "string" },
+  "duplicate-window-lines": { type: "string" },
+  "branch-threshold": { type: "string" },
+  "thin-wrapper-max-lines": { type: "string" },
+  output: { type: "string" },
+};
+
+export function parseRefinementAuditCliArgs(argv: readonly string[]): Options {
+  const args = parseCommandArgs<OutputOptions & Partial<Record<"paths" | "pathsFile" | "root" | "output" | "maxLines" | "duplicateWindowLines" | "branchThreshold" | "thinWrapperMaxLines", string>>>(argv, OPTIONS, parseError, { positionalLabel: null });
+  const threshold = (value: string | undefined, flag: string, fallback: number) => (value === undefined || args.help ? fallback : parsePositiveInteger(value, flag, parseError));
+  const options: Options = {
     help: false,
     paths: undefined,
     pathsFile: undefined,
     root: undefined,
-    maxLines: DEFAULT_MAX_LINES,
-    duplicateWindowLines: DEFAULT_DUPLICATE_WINDOW_LINES,
-    branchThreshold: DEFAULT_BRANCH_THRESHOLD,
-    thinWrapperMaxLines: DEFAULT_THIN_WRAPPER_MAX_LINES,
     output: undefined,
+    ...args,
+    maxLines: threshold(args.maxLines, "--max-lines", DEFAULT_MAX_LINES),
+    duplicateWindowLines: threshold(args.duplicateWindowLines, "--duplicate-window-lines", DEFAULT_DUPLICATE_WINDOW_LINES),
+    branchThreshold: threshold(args.branchThreshold, "--branch-threshold", DEFAULT_BRANCH_THRESHOLD),
+    thinWrapperMaxLines: threshold(args.thinWrapperMaxLines, "--thin-wrapper-max-lines", DEFAULT_THIN_WRAPPER_MAX_LINES),
   };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      paths: { type: "string" },
-      "paths-file": { type: "string" },
-      root: { type: "string" },
-      "max-lines": { type: "string" },
-      "duplicate-window-lines": { type: "string" },
-      "branch-threshold": { type: "string" },
-      "thin-wrapper-max-lines": { type: "string" },
-      output: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "paths") {
-      options.paths = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (token.name === "paths-file") {
-      options.pathsFile = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (token.name === "root") {
-      options.root = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (token.name === "max-lines") {
-      options.maxLines = parsePositiveInteger(requireTokenValue(token, parseError), "--max-lines", parseError);
-      continue;
-    }
-    if (token.name === "duplicate-window-lines") {
-      options.duplicateWindowLines = parsePositiveInteger(
-        requireTokenValue(token, parseError),
-        "--duplicate-window-lines",
-        parseError,
-      );
-      continue;
-    }
-    if (token.name === "branch-threshold") {
-      options.branchThreshold = parsePositiveInteger(
-        requireTokenValue(token, parseError),
-        "--branch-threshold",
-        parseError,
-      );
-      continue;
-    }
-    if (token.name === "thin-wrapper-max-lines") {
-      options.thinWrapperMaxLines = parsePositiveInteger(
-        requireTokenValue(token, parseError),
-        "--thin-wrapper-max-lines",
-        parseError,
-      );
-      continue;
-    }
-    if (token.name === "output") {
-      options.output = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+  if (options.help) return options;
   if (options.paths !== undefined && options.pathsFile !== undefined) {
     throw parseError("Specify exactly one of --paths or --paths-file");
   }
@@ -485,21 +441,7 @@ async function auditTrackedFiles(trackedFiles, options, { repoRoot }) {
     highestValueFollowUpCandidates: followUpCandidates,
   };
 }
-export async function runCli(
-  argv = process.argv.slice(2),
-  {
-    stdout = process.stdout,
-    stderr = process.stderr,
-    cwd = process.cwd(),
-    env = process.env,
-    gitCommand = "git",
-  } = {},
-) {
-  const options = parseRefinementAuditCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return { ok: true, help: true };
-  }
+async function operate(options: Options, { env, cwd = process.cwd(), gitCommand = "git" }: CommandContext & Seams) {
   const repoRoot = await resolveRepoRoot(options, { cwd, env, gitCommand });
   const configuredPaths = await loadConfiguredPaths(options, cwd);
   const { normalizedRequestedPaths, expandedTrackedFiles } = await expandTrackedFiles(configuredPaths, {
@@ -528,13 +470,21 @@ export async function runCli(
     await mkdir(path.dirname(outputPath), { recursive: true });
     await writeFile(outputPath, `${JSON.stringify(payload)}\n`, "utf8");
   }
-  process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
   return payload;
 }
-if (isDirectCliRun(import.meta.url)) {
-  runCli()
-    .catch((error) => {
-      process.stderr.write(`${formatCliError(error)}\n`);
-      process.exitCode = 1;
-    });
+
+const SHELL: CommandShell<Options, Awaited<ReturnType<typeof operate>>, Seams> = {
+  usage: `${USAGE}\n`,
+  parse: parseRefinementAuditCliArgs,
+  operate,
+  formatError: (error) => formatCliError(error),
+  strictPaths: false,
+};
+
+async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

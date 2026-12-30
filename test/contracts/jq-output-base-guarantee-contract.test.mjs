@@ -368,7 +368,7 @@ test("every emitResult call in a --fields-accepting script passes fields (or the
     }
   }
   // A guard against a scan that finds nothing; the count falls as commands move to the runner.
-  assert.ok(checkedCalls > 90, `expected over 90 discovered emitResult calls, got ${checkedCalls}`);
+  assert.ok(checkedCalls > 70, `expected over 70 discovered emitResult calls, got ${checkedCalls}`);
   assert.deepEqual(missing, [], `emitResult call(s) drop options.fields; add fields: options.fields:\n  ${missing.join("\n  ")}`);
 });
 

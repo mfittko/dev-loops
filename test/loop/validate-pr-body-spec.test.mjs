@@ -9,7 +9,7 @@ import {
   validatePrBodySpecFromOptions,
   runCli,
 } from "../../scripts/loop/validate-pr-body-spec.mts";
-import { captureStream, withTempDir } from "../_helpers.mjs";
+import { captureStream, exitCodeOf, withTempDir } from "../_helpers.mjs";
 
 const COMPLETE_BODY = `Closes #123
 
@@ -37,7 +37,7 @@ const runInput = (body, ...args) => withTempDir(async (dir) => {
   const input = path.join(dir, "body.json");
   await writeFile(input, JSON.stringify({ body }), "utf8");
   const stdout = captureStream();
-  const code = await runCli(["--input", input, ...args], { stdout, stderr: captureStream() });
+  const code = await exitCodeOf(() => runCli(["--input", input, ...args], { stdout, stderr: captureStream() }));
   return { code, parsed: JSON.parse(stdout.get()) };
 });
 

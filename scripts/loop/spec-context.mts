@@ -14,7 +14,6 @@
  */
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { parseArgs } from "node:util";
 
 import { loadDevLoopConfig } from "@dev-loops/core/config";
 import {
@@ -30,11 +29,11 @@ import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { GRAPHQL_RATE_LIMIT_MAX_WAIT_MS } from "@dev-loops/core/loop/policy-constants";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { parseIssueNumber, parsePrNumber, requireTokenValue } from "../_cli-primitives.mts";
-import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
+import { parseCommandArgs, parseIssueNumber, parsePrNumber } from "../_cli-primitives.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { captureChangedFilesBetween } from "../lib/git-delta.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { resolveTrackerLocalSpec } from "../github/resolve-tracker-local-spec.mts";
 import { viewPr } from "../github/view-pr.mts";
 import { SLICE_LINKAGE_SENTENCE, hasReopenLine } from "./_slice-linkage.mts";
@@ -113,87 +112,60 @@ function parseError(message) {
 // extract mode
 // ---------------------------------------------------------------------------
 
-function parseExtractCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      issue: { type: "string" },
-      pr: { type: "string" },
-      "body-file": { type: "string" },
-      "content-file": { type: "string" },
-      "head-sha": { type: "string" },
-      "spec-out": { type: "string" },
-      "identity-out": { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  const options = {
-    mode: "extract",
+interface Options extends OutputOptions {
+  mode: "extract" | "changed-paths";
+  repo?: string;
+  issue?: number;
+  pr?: number;
+  bodyFile?: string;
+  contentFile?: string;
+  headSha?: string;
+  specOut?: string;
+  identityOut?: string;
+  base?: string;
+  head?: string;
+  repoRoot?: string;
+}
+
+const EXTRACT_OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  repo: { type: "string" },
+  issue: { type: "string" },
+  pr: { type: "string" },
+  "body-file": { type: "string" },
+  "content-file": { type: "string" },
+  "head-sha": { type: "string" },
+  "spec-out": { type: "string" },
+  "identity-out": { type: "string" },
+};
+
+type Args = OutputOptions & Partial<Record<"repo" | "issue" | "pr" | "bodyFile" | "contentFile" | "headSha" | "specOut" | "identityOut" | "base" | "head" | "repoRoot", string>>;
+
+const parseArgsOf = (argv: readonly string[], table: Record<string, OptionSpec>) =>
+  parseCommandArgs<Args>(argv, table, parseError, { flagPattern: /^--/u, positionalLabel: null });
+
+function parseExtractCliArgs(argv: readonly string[]): Options {
+  const args = parseArgsOf(argv, EXTRACT_OPTIONS);
+  const options: Options = {
     help: false,
-    repo: undefined,
+    silent: false,
+    ...args,
+    mode: "extract",
+    repo: args.repo?.trim(),
     issue: undefined,
     pr: undefined,
-    bodyFile: undefined,
-    contentFile: undefined,
-    headSha: undefined,
-    specOut: undefined,
-    identityOut: undefined,
-    jq: undefined,
-    silent: false,
+    bodyFile: args.bodyFile?.trim(),
+    contentFile: args.contentFile?.trim(),
+    headSha: args.headSha?.trim().toLowerCase(),
+    specOut: args.specOut?.trim(),
+    identityOut: args.identityOut?.trim(),
   };
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw unknownArgumentError(token.value, parseError, { help: true });
-    }
-    if (token.kind !== "option") continue;
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "issue") {
-      options.issue = parseIssueNumber(requireTokenValue(token, parseError), parseError);
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePrNumber(requireTokenValue(token, parseError), parseError);
-      continue;
-    }
-    if (token.name === "body-file") {
-      options.bodyFile = requireTokenValue(token, parseError).trim();
-      if (options.bodyFile.length === 0) throw parseError("--body-file requires a non-empty path");
-      continue;
-    }
-    if (token.name === "content-file") {
-      options.contentFile = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "head-sha") {
-      const sha = requireTokenValue(token, parseError).trim().toLowerCase();
-      if (!/^[0-9a-f]{7,64}$/.test(sha)) {
-        throw parseError("--head-sha must be a 7-64 char hex SHA");
-      }
-      options.headSha = sha;
-      continue;
-    }
-    if (token.name === "spec-out") {
-      options.specOut = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "identity-out") {
-      options.identityOut = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw unknownArgumentError(token.rawName, parseError, { help: true });
+  if (options.help) return options;
+  if (args.issue !== undefined) options.issue = parseIssueNumber(args.issue, parseError);
+  if (args.pr !== undefined) options.pr = parsePrNumber(args.pr, parseError);
+  if (options.bodyFile !== undefined && options.bodyFile.length === 0) throw parseError("--body-file requires a non-empty path");
+  if (options.headSha !== undefined && !/^[0-9a-f]{7,64}$/.test(options.headSha)) {
+    throw parseError("--head-sha must be a 7-64 char hex SHA");
   }
   if (options.repo === undefined || options.contentFile === undefined ||
       [options.issue, options.pr, options.bodyFile].filter((value) => value !== undefined).length !== 1) {
@@ -328,53 +300,12 @@ export async function specContextExtract(
 // changed-paths mode
 // ---------------------------------------------------------------------------
 
-function parseChangedPathsCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      base: { type: "string" },
-      head: { type: "string" },
-      "repo-root": { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  const options = {
-    mode: "changed-paths",
-    help: false,
-    base: undefined,
-    head: undefined,
-    repoRoot: undefined,
-    jq: undefined,
-    silent: false,
-  };
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw unknownArgumentError(token.value, parseError, { help: true });
-    }
-    if (token.kind !== "option") continue;
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "base") {
-      options.base = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "head") {
-      options.head = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "repo-root") {
-      options.repoRoot = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw unknownArgumentError(token.rawName, parseError, { help: true });
-  }
+const CHANGED_PATHS_OPTIONS: Record<string, OptionSpec> = { ...COMMAND_OPTIONS, base: { type: "string" }, head: { type: "string" }, "repo-root": { type: "string" } };
+
+function parseChangedPathsCliArgs(argv: readonly string[]): Options {
+  const args = parseArgsOf(argv, CHANGED_PATHS_OPTIONS);
+  const options: Options = { help: false, silent: false, ...args, mode: "changed-paths", issue: undefined, pr: undefined, base: args.base?.trim(), head: args.head?.trim(), repoRoot: args.repoRoot?.trim() };
+  if (options.help) return options;
   if (!options.base || !options.head) {
     throw parseError("changed-paths mode requires --base <ref> and --head <ref>");
   }
@@ -391,45 +322,42 @@ export async function specContextChangedPaths(options, { repoRoot = process.cwd(
 // CLI dispatch
 // ---------------------------------------------------------------------------
 
-export function parseSpecContextCliArgs(argv) {
+export function parseSpecContextCliArgs(argv: readonly string[]) {
   if (argv[0] === "changed-paths") {
     return parseChangedPathsCliArgs(argv.slice(1));
   }
   return parseExtractCliArgs(argv);
 }
 
-/** CLI entry; returns the exit code. `extractDeps` feeds specContextExtract (test seam). */
-export async function runCli(
-  argv,
-  { stdout = process.stdout, stderr = process.stderr, extractDeps = undefined } = {},
-) {
-  let options;
-  try {
-    options = parseSpecContextCliArgs(argv);
-  } catch (error) {
-    stderr.write(`${formatCliError(error, { usage: USAGE })}\n`);
-    return 1;
-  }
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return 0;
-  }
-  try {
-    const result = options.mode === "changed-paths"
-      ? await specContextChangedPaths(options)
-      : await specContextExtract(options, extractDeps);
-    // --jq/--silent would filter the RATE_LIMITED envelope away (a `.contentDigest`
-    // read prints null); always keep code/resetAt on the stderr error surface.
-    if (result?.ok === false) {
-      stderr.write(`${JSON.stringify({ ok: false, code: result.code, error: result.error, resetAt: result.resetAt ?? null })}\n`);
-    }
-    return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
-  } catch (error) {
-    stderr.write(`${JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) })}\n`);
-    return 1;
-  }
+interface Seams {
+  extractDeps?: Parameters<typeof specContextExtract>[1];
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  process.exitCode = await runCli(process.argv.slice(2));
+// `extractDeps` feeds specContextExtract (test seam).
+async function operate(options: Options, { extractDeps, stderr }: CommandContext & Seams) {
+  const result = options.mode === "changed-paths"
+    ? await specContextChangedPaths(options)
+    : await specContextExtract(options, extractDeps);
+  // --jq/--silent would filter the RATE_LIMITED envelope away (a `.contentDigest`
+  // read prints null); always keep code/resetAt on the stderr error surface.
+  if (result?.ok === false) {
+    stderr.write(`${JSON.stringify({ ok: false, code: result.code, error: result.error, resetAt: result.resetAt ?? null })}\n`);
+  }
+  return result;
 }
+
+const SHELL: CommandShell<Options, Awaited<ReturnType<typeof operate>>, Seams> = {
+  usage: `${USAGE}\n`,
+  parse: parseSpecContextCliArgs,
+  operate,
+  formatArgumentError: (error) => formatCliError(error, { usage: USAGE }),
+  strictPaths: false,
+};
+
+async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
+}
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };
