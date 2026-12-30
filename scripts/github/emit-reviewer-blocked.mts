@@ -140,6 +140,7 @@ function parseCliArgs(argv: string[]): Options {
   const unitBound = flagValue("unit-bound");
   if (unitBound !== null && !/^[1-9]\d*$/.test(unitBound)) throw parseError("--unit-bound must be a positive integer; omit the flag for the default of 5.");
   const harness = flagValue("harness");
+  // cast: the widening lets includes take any string.
   if (harness !== null && !(HARNESS_VALUES as readonly string[]).includes(harness)) {
     throw parseError(`--harness must be one of: ${HARNESS_VALUES.join(", ")}${harness ? ` (got ${JSON.stringify(harness)})` : ""}.`);
   }

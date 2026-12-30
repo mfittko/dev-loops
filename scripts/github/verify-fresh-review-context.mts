@@ -501,11 +501,10 @@ async function verifyFreshContext(options: Options, cwd: string): Promise<Payloa
     ...(prefixHash ? { prefixHash } : {}),
   };
 }
-type Seams = { cwd?: string };
-const SHELL: CommandShell<Options, Payload, Seams> = {
+const SHELL: CommandShell<Options, Payload> = {
   usage: `${USAGE}\n`,
   parse: parseCliArgs,
-  operate: (options, { cwd = process.cwd() }) => verifyFreshContext(options, cwd),
+  operate: (options) => verifyFreshContext(options, process.cwd()),
   argumentExit: 2,
   formatError: formatCliError,
   errorExit: () => 2,
@@ -513,7 +512,7 @@ const SHELL: CommandShell<Options, Payload, Seams> = {
   // A refusal exits 1; under --silent with --jq the filter alone gives the code.
   exitCode: (result, options, code) => (code === 0 && !result.fresh && !(options.silent && options.jq !== undefined) ? 1 : code),
 };
-export async function runCli(argv: string[], io?: CommandIo & Seams) {
+export async function runCli(argv: string[], io?: CommandIo) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

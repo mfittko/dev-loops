@@ -138,7 +138,7 @@ interface Options extends OutputOptions {
   role: string | null;
 }
 
-export function parseResolveReviewerRoleCliArgs(argv: readonly string[], { env = process.env } = {}): Options {
+export function parseResolveReviewerRoleCliArgs(argv: readonly string[]): Options {
   const parseError = buildParseError(USAGE);
   const options: Options = { help: false, gate: null, angle: null, harness: null, conductor: false, role: null };
   const { tokens } = parseArgs({
@@ -190,7 +190,7 @@ export function parseResolveReviewerRoleCliArgs(argv: readonly string[], { env =
   if (options.harness !== null && !HARNESSES.has(options.harness)) {
     throw parseError(`--harness must be one of pi|claude|codex (got ${JSON.stringify(options.harness)})`);
   }
-  if (!options.harness) options.harness = resolveRuntimeHarness(env);
+  if (!options.harness) options.harness = resolveRuntimeHarness(process.env);
   return options;
 }
 
@@ -217,8 +217,7 @@ type Seams = { repoRoot?: string };
 const formatWithUsage = (error: unknown) => formatCliError(error, { usage: USAGE });
 const SHELL: CommandShell<Options, { ok: boolean }, Seams> = {
   usage: `${USAGE}\n`,
-  // The harness default comes from the process environment.
-  parse: (argv) => parseResolveReviewerRoleCliArgs(argv),
+  parse: parseResolveReviewerRoleCliArgs,
   operate: (options, { repoRoot = resolveRepoRoot(process.cwd()) }) => resolveRole(options, repoRoot),
   argumentExit: 2,
   formatArgumentError: formatWithUsage,
