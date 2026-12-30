@@ -82,8 +82,9 @@ test("every entry script that reads trust-filtered text loads the trust config",
 // The gate detector passes review text only to summarizeCopilotReviews, which keeps the sanctioned Copilot reviewer.
 // merge-pr filters approval comments with filterAskApprovalComments and the approver, and closing-issue comments with
 // resolveTrustedEvidencePredicate; _merge-post-steps filters closing-issue comments with the same predicate.
-const PR_READS_IMPORTERS = ["github/view-pr", "github/merge-pr", "github/_merge-post-steps","github/capture-review-threads", "github/list-review-threads", "github/post-gate-findings", "github/_gate-finding-surface", "github/_review-threads-read",
-  "github/_copilot-body-disposition", "github/verify-fixer-disposition", "loop/detect-pr-gate-coordination-state"]
+// copilot-pr-handoff reads PR comments and previews only those that pass isTrustedRestComment.
+const PR_READS_IMPORTERS = ["github/view-pr", "github/merge-pr", "github/_merge-post-steps", "github/capture-review-threads", "github/list-review-threads", "github/post-gate-findings", "github/_gate-finding-surface", "github/_review-threads-read",
+  "github/_copilot-body-disposition", "github/verify-fixer-disposition", "loop/detect-pr-gate-coordination-state", "loop/copilot-pr-handoff"]
   .map((name) => `scripts/${name}.mjs`);
 const RAW_THREAD_NAMES = ["fetchGithubReviewThreadsPayload", "REVIEW_THREADS_QUERY", "LIST_REVIEW_THREADS_QUERY", "readReviewThreads"];
 const THREAD_FILTERS = ["parseReviewThreads", "parseUnresolvedThreadBodies", "isTrustedGraphqlComment"];
