@@ -14,20 +14,15 @@ import {
   buildFindingMarker,
   buildNonLocatableFindingMarker,
   buildReviewHeaderMarker,
-  collectVerdictHeadShas,
   createGateReview,
   discardPendingReview,
   submitPendingReview,
-  fetchDraftGateEvidence,
-  commentDeferredFindings,
-  resolveDeferralCommentTarget,
   fingerprintFinding,
   isBelowInlineFloor,
   isDeferredAtRound,
   isFileableDeferral,
   isLocatableFinding,
   listPrReviews,
-  normalizePrReviewsPayload,
   readGateFindingsLedger,
   renderVerdictDetailsBlock,
   isVisibleFinding,
@@ -35,6 +30,8 @@ import {
   unwrapReviewDetails,
   updateGateReview,
 } from "../../scripts/github/_gate-finding-surface.mts";
+import { collectVerdictHeadShas, fetchDraftGateEvidence, normalizePrReviewsPayload } from "../../scripts/github/_round-ledger.mts";
+import { commentDeferredFindings, resolveDeferralCommentTarget } from "../../scripts/github/_review-writes.mts";
 import { collectSuppressedFingerprints, filterTrustedRoundInputs, isDeferralCommentFromPr, resolveTrustedEvidencePredicate } from "../../scripts/github/_finding-markers.mts";
 import { renderInlineCommentBody } from "../../scripts/github/_finding-rendering.mts";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mts";
@@ -845,8 +842,8 @@ import {
   countUnresolvedGateAuthoredThreadsBySeverity,
   countUnresolvedGateAuthoredThreadsFromRawNodes,
   findJudgeDispositionForFingerprint,
-  renderFindingLine,
-} from "../../scripts/github/_gate-finding-surface.mts";
+} from "../../scripts/github/_round-ledger.mts";
+import { renderFindingLine } from "../../scripts/github/_gate-finding-surface.mts";
 import { buildDeferredFindingsComment, parseFindingMarker } from "../../scripts/github/_finding-markers.mts";
 import { parseRenderedJudgeDisposition } from "../../scripts/github/_finding-rendering.mts";
 

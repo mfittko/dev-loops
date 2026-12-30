@@ -24,22 +24,60 @@ export const RUNNER_OWNERSHIP_ERROR = Object.freeze({
   WATCH_HEAD_REQUIRED: "watch_head_required",
   WATCH_KIND_INVALID: "watch_kind_invalid",
 });
-const normalizeRepoSlug = (repo) => coreNormalizeRepoSlug(repo, {
+type WatchClaim = { head: string; waitKind: string; updatedAt: string };
+type ActiveRun = { runId: string; claimedAt: string | null; updatedAt: string | null; watch?: WatchClaim };
+type ExitSignal = { runId: string; at: string | null; reason: string | null };
+/** The normalized coordination record; `history` entries are the parsed JSON as stored. */
+export interface CoordinationState {
+  schemaVersion: number;
+  target: { repo: string; pr: number };
+  activeRun: ActiveRun | null;
+  previousRun: { runId: string; replacedAt: string | null; replacedByRunId: string | null } | null;
+  history: any[];
+  exitSignals: ExitSignal[];
+}
+/** The result of one ownership call: a success carries `status`, a refusal carries `error` and `message`. */
+export interface RunnerResult {
+  ok: boolean;
+  status?: string;
+  error?: string;
+  message?: string;
+  repo: string;
+  pr: number;
+  runId: string | null;
+  activeRun: ActiveRun | null;
+  previousRun?: CoordinationState["previousRun"];
+  exitSignals?: ExitSignal[];
+  filePath: string | null;
+  /** The stored watch claim (parsed JSON); a caller reads it after `ok`. */
+  watch?: any;
+  recovery?: { evidence: string; displacedRunId: string; maxAgeMs?: number };
+  remedy?: string;
+  skippedReason?: string;
+}
+/** The fields of a claim that the liveness readers use. */
+export type ClaimState = Pick<CoordinationState, "activeRun"> & { exitSignals?: ExitSignal[] };
+type Liveness = { now?: string; maxAgeMs?: number; env?: NodeJS.ProcessEnv };
+/** The target options of one ownership call; `repo` and `pr` are validated at run time. */
+type TargetOptions = { repo?: string; pr?: number | string; cwd?: string; filePath?: string | null };
+type RunOptions = TargetOptions & { runId?: string | null; now?: string };
+
+const normalizeRepoSlug = (repo: unknown): string => coreNormalizeRepoSlug(repo as string, { // cast: the core function refuses a non-slug value.
   errorMessage: `Invalid repo slug for coordination target path: ${JSON.stringify(repo)}`,
 });
-function normalizePr(pr) {
+function normalizePr(pr: unknown) {
   const number = typeof pr === "number" ? pr : Number(pr);
   if (!Number.isInteger(number) || number <= 0) {
     throw new Error(`Invalid pull request number for runner coordination: ${JSON.stringify(pr)}`);
   }
   return number;
 }
-function normalizeRunId(runId) {
+function normalizeRunId(runId: unknown) {
   return typeof runId === "string" && runId.trim().length > 0
     ? runId.trim()
     : null;
 }
-function normalizeClaimGeneration(claim) {
+function normalizeClaimGeneration(claim: any) {
   return {
     claimedAt: typeof claim?.claimedAt === "string" ? claim.claimedAt : null,
     updatedAt: typeof claim?.updatedAt === "string" ? claim.updatedAt : null,
@@ -52,20 +90,21 @@ function normalizeClaimGeneration(claim) {
  * non-string member would normalize to the all-null generation and surface as a
  * lost-race `active_run_exists` for input the caller never sent.
  */
-export function isClaimGeneration(value) {
+export function isClaimGeneration(value: unknown) {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   const prototype = Object.getPrototypeOf(value);
   if (prototype !== Object.prototype && prototype !== null) return false;
-  return [value.claimedAt, value.updatedAt].every(
+  // cast: a plain object, and both members are tested below.
+  return [(value as { claimedAt?: unknown }).claimedAt, (value as { updatedAt?: unknown }).updatedAt].every(
     (member) => member === null || typeof member === "string",
   );
 }
-function normalizeSignalReason(reason) {
+function normalizeSignalReason(reason: unknown) {
   if (typeof reason !== "string") return null;
   const trimmed = reason.trim();
   return trimmed.length > 0 ? trimmed.slice(0, 500) : null;
 }
-async function loadRunnerStateFile(filePath) {
+async function loadRunnerStateFile(filePath: string) {
   try {
     return await loadSharedStateFile(filePath);
   } catch (error) {
@@ -73,7 +112,7 @@ async function loadRunnerStateFile(filePath) {
     throw new Error(`Failed to read runner coordination state file '${filePath}': ${message}`);
   }
 }
-async function saveRunnerStateFile(filePath, state) {
+async function saveRunnerStateFile(filePath: string, state: CoordinationState) {
   try {
     const capped = Array.isArray(state.history) && state.history.length > RUNNER_COORDINATION_HISTORY_LIMIT
       ? { ...state, history: state.history.slice(-RUNNER_COORDINATION_HISTORY_LIMIT) }
@@ -84,7 +123,7 @@ async function saveRunnerStateFile(filePath, state) {
     throw new Error(`Failed to write runner coordination state file '${filePath}': ${message}`);
   }
 }
-async function withRunnerStateFileLock(filePath, callback) {
+async function withRunnerStateFileLock<T>(filePath: string, callback: () => Promise<T>): Promise<T> {
   try {
     return await withSharedStateFileLock(filePath, callback);
   } catch (error) {
@@ -92,7 +131,7 @@ async function withRunnerStateFileLock(filePath, callback) {
     throw new Error(`Failed to acquire runner coordination state lock for '${filePath}': ${message}`);
   }
 }
-const coordinationRootCache = new Map();
+const coordinationRootCache = new Map<string, string>();
 /**
  * Resolve the single stable coordination root for a checkout, independent of CWD.
  *
@@ -108,7 +147,7 @@ const coordinationRootCache = new Map();
  * give a second root for the same repo. The canonical path is also the cache key.
  * Cached per canonical cwd for the process.
  */
-export function resolveRepoCoordinationRoot(cwd) {
+export function resolveRepoCoordinationRoot(cwd: string): string {
   let canonicalCwd = cwd;
   try {
     canonicalCwd = fs.realpathSync(cwd);
@@ -120,7 +159,7 @@ export function resolveRepoCoordinationRoot(cwd) {
       `[runner-coordination] realpathSync(${cwd}) failed; using raw cwd, coordination path may diverge across worktrees: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
-  if (coordinationRootCache.has(canonicalCwd)) return coordinationRootCache.get(canonicalCwd);
+  if (coordinationRootCache.has(canonicalCwd)) return coordinationRootCache.get(canonicalCwd)!; // cast: `has` on the same key.
   let root = canonicalCwd;
   let cursor = canonicalCwd;
   while (true) {
@@ -134,7 +173,7 @@ export function resolveRepoCoordinationRoot(cwd) {
       if (stat.isFile()) {
         const match = /^gitdir:\s*(.+)\s*$/i.exec(fs.readFileSync(marker, "utf8"));
         if (match) {
-          const gitDir = path.resolve(cursor, match[1]);
+          const gitDir = path.resolve(cursor, match[1]!); // cast: the group always matches.
           const worktreesDir = path.dirname(gitDir);
           root = path.basename(worktreesDir) === "worktrees"
             ? path.dirname(path.dirname(worktreesDir))
@@ -142,7 +181,7 @@ export function resolveRepoCoordinationRoot(cwd) {
         }
         break;
       }
-    } catch (error) {
+    } catch (error: any) {
       if (error?.code !== "ENOENT") break;
     }
     const parent = path.dirname(cursor);
@@ -152,8 +191,8 @@ export function resolveRepoCoordinationRoot(cwd) {
   coordinationRootCache.set(canonicalCwd, root);
   return root;
 }
-export function defaultRunnerCoordinationFilePathForTarget({ repo, pr }, cwd = process.cwd()) {
-  const { owner, name } = parseRepoSlugParts(repo, {
+export function defaultRunnerCoordinationFilePathForTarget({ repo, pr }: { repo?: string; pr?: number | string }, cwd = process.cwd()) {
+  const { owner, name } = parseRepoSlugParts(repo!, { // cast: the parser refuses a missing slug.
     errorMessage: `Invalid repo slug for coordination target path: ${JSON.stringify(repo)}`,
     lowercase: true,
   });
@@ -161,7 +200,7 @@ export function defaultRunnerCoordinationFilePathForTarget({ repo, pr }, cwd = p
   const root = resolveRepoCoordinationRoot(cwd);
   return path.join(root, ".pi", "runner-coordination", owner, name, `pr-${normalizedPr}.json`);
 }
-export function createRunnerCoordinationState({ repo, pr, runId = null, now = new Date().toISOString() }) {
+export function createRunnerCoordinationState({ repo, pr, runId = null, now = new Date().toISOString() }: { repo: string; pr: number | string; runId?: string | null; now?: string }): CoordinationState {
   const normalizedRepo = normalizeRepoSlug(repo);
   const normalizedPr = normalizePr(pr);
   const normalizedRunId = normalizeRunId(runId);
@@ -193,7 +232,7 @@ export function createRunnerCoordinationState({ repo, pr, runId = null, now = ne
  * present and valid or the whole claim is dropped (fail-closed: a partial claim
  * never masquerades as ownership evidence).
  */
-function normalizeWatch(raw) {
+function normalizeWatch(raw: any) {
   if (!raw || typeof raw !== "object") return null;
   const head = typeof raw.head === "string" && raw.head.trim().length > 0 ? raw.head.trim() : null;
   const waitKind = WATCH_KINDS.includes(raw.waitKind) ? raw.waitKind : null;
@@ -205,9 +244,9 @@ function normalizeWatch(raw) {
   if (head === null || waitKind === null || updatedAt === null) return null;
   return { head, waitKind, updatedAt };
 }
-function normalizeExitSignals(raw) {
+function normalizeExitSignals(raw: unknown) {
   if (!Array.isArray(raw)) return [];
-  const out = [];
+  const out: ExitSignal[] = [];
   for (const entry of raw) {
     if (!entry || typeof entry !== "object") continue;
     const runId = normalizeRunId(entry.runId);
@@ -220,7 +259,7 @@ function normalizeExitSignals(raw) {
   }
   return out;
 }
-export function normalizeRunnerCoordinationState(raw, { repo, pr } = {}) {
+export function normalizeRunnerCoordinationState(raw: any, { repo, pr }: { repo?: string; pr?: number | string } = {}): CoordinationState {
   if (!raw || typeof raw !== "object") {
     throw new Error("Runner coordination state must be a non-null object");
   }
@@ -285,27 +324,27 @@ export function normalizeRunnerCoordinationState(raw, { repo, pr } = {}) {
     exitSignals: normalizeExitSignals(raw.exitSignals),
   };
 }
-function ownerLiveness(state, { now, maxAgeMs, env } = {}) {
+function ownerLiveness(state: ClaimState, { now, maxAgeMs, env }: Liveness = {}) {
   return describeRunnerLiveness(state, {
-    now: Number.isFinite(Date.parse(now)) ? Date.parse(now) : Date.now(),
+    now: Number.isFinite(Date.parse(now!)) ? Date.parse(now!) : Date.now(), // cast: `Date.parse` gives NaN for an unset value.
     maxAgeMs: resolveStaleRunnerMaxAgeMs({ staleRunnerMaxAgeMs: maxAgeMs }, env),
   });
 }
 // Owner and caller are two Claude Code session ids of one worktree: a second session, or one lane whose session id changed.
-function otherSessionRemedy(state, repo, pr, runId, liveness = {}) {
-  const ownerRunId = state.activeRun.runId;
+function otherSessionRemedy(state: ClaimState, repo: string, pr: number, runId: string, liveness: Liveness = {}) {
+  const ownerRunId = state.activeRun!.runId; // cast: each caller tests for an active run first.
   if (!isOtherSessionOfLane(ownerRunId, runId) || ownerLiveness(state, liveness).stale) return "";
   return ` The owner is another Claude Code session id of this worktree. If the operator confirms that the other session has ended, or if an earlier accepted loop startup --claim of your own lane reported run ${ownerRunId}, run pr-runner-coordination.mjs release --repo ${shellQuote(repo)} --pr ${pr} --run-id ${shellQuote(ownerRunId)}, then loop startup --claim. Otherwise stop: your lane does not own the PR.`;
 }
 // Foreign-owner refusals name whether the owner is live and the agent-runnable remedy.
-export function ownerVerdictSuffix(state, repo, pr, runId, liveness = {}) {
+export function ownerVerdictSuffix(state: ClaimState, repo: string, pr: number, runId: string, liveness: Liveness = {}) {
   const { stale, staleReason } = ownerLiveness(state, liveness);
   return stale
     ? ` ${staleReason}. Run: pr-runner-coordination.mjs takeover --repo ${shellQuote(repo)} --pr ${pr} --run-id ${shellQuote(runId)}.`
     : ` ${staleReason}.${otherSessionRemedy(state, repo, pr, runId, liveness) || ` Wait for it or ask the operator. When the owner is a worker you dispatched and joined, resume that worker to run pr-runner-coordination.mjs handoff --repo ${shellQuote(repo)} --pr ${pr}, then retry.`}`;
 }
-export function buildConflict({ error, repo, pr, runId, activeRun, filePath, message, exitSignals = null }) {
-  const payload = {
+export function buildConflict({ error, repo, pr, runId, activeRun, filePath, message, exitSignals = null }: { error: string; repo: string; pr: number; runId: string | null; activeRun: ActiveRun | null; filePath: string | null; message: string; exitSignals?: ExitSignal[] | null }): RunnerResult {
+  const payload: RunnerResult = {
     ok: false,
     error,
     repo,
@@ -320,7 +359,7 @@ export function buildConflict({ error, repo, pr, runId, activeRun, filePath, mes
   }
   return payload;
 }
-export async function loadRunnerCoordinationState({ repo, pr, cwd = process.cwd(), filePath = null } = {}) {
+export async function loadRunnerCoordinationState({ repo, pr, cwd = process.cwd(), filePath = null }: TargetOptions = {}) {
   const normalizedRepo = normalizeRepoSlug(repo);
   const normalizedPr = normalizePr(pr);
   const resolvedPath = filePath ?? defaultRunnerCoordinationFilePathForTarget({ repo: normalizedRepo, pr: normalizedPr }, cwd);
@@ -334,7 +373,7 @@ export async function loadRunnerCoordinationState({ repo, pr, cwd = process.cwd(
   };
 }
 // The normalized target of one ownership call, spread into its refusals.
-function resolveRunnerTarget({ repo, pr, runId, filePath, cwd }) {
+function resolveRunnerTarget({ repo, pr, runId, filePath, cwd }: RunOptions) {
   const normalizedRepo = normalizeRepoSlug(repo);
   const normalizedPr = normalizePr(pr);
   return {
@@ -356,7 +395,7 @@ export async function claimRunnerOwnership({
   expectPreviousRunId = null,
   expectPreviousClaim = null,
   maxAgeMs,
-} = {}) {
+}: RunOptions & { mode?: string; expectPreviousRunId?: string | null; expectPreviousClaim?: unknown; maxAgeMs?: number } = {}): Promise<RunnerResult> {
   const target = resolveRunnerTarget({ repo, pr, runId, filePath, cwd });
   const { repo: normalizedRepo, pr: normalizedPr, runId: normalizedRunId, filePath: resolvedPath } = target;
   // Normalized once, like every other run-id input: an absent, null or padded
@@ -550,7 +589,7 @@ export async function assertRunnerOwnership({
   readOnly = false,
   now = new Date().toISOString(),
   maxAgeMs,
-} = {}) {
+}: RunOptions & { requireExisting?: boolean; readOnly?: boolean; maxAgeMs?: number } = {}): Promise<RunnerResult> {
   const target = resolveRunnerTarget({ repo, pr, runId, filePath, cwd });
   const { repo: normalizedRepo, pr: normalizedPr, runId: normalizedRunId, filePath: resolvedPath } = target;
   if (normalizedRunId === null) {
@@ -683,7 +722,7 @@ export async function recordWatchClaim({
   cwd = process.cwd(),
   filePath = null,
   now = new Date().toISOString(),
-} = {}) {
+}: RunOptions & { head?: string; waitKind?: string } = {}): Promise<RunnerResult> {
   const target = resolveRunnerTarget({ repo, pr, runId, filePath, cwd });
   const { repo: normalizedRepo, pr: normalizedPr, runId: normalizedRunId, filePath: resolvedPath } = target;
   if (normalizedRunId === null) {
@@ -703,7 +742,7 @@ export async function recordWatchClaim({
       message: "Recording a watch claim requires a non-empty head.",
     });
   }
-  if (!WATCH_KINDS.includes(waitKind)) {
+  if (!WATCH_KINDS.includes(waitKind!)) { // cast: a missing kind is in no list.
     return buildConflict({
       ...target,
       error: RUNNER_OWNERSHIP_ERROR.WATCH_KIND_INVALID,
@@ -733,7 +772,7 @@ export async function recordWatchClaim({
           : `Cannot record watch claim: PR ${normalizedRepo}#${normalizedPr} has no active owner.`,
       });
     }
-    const watch = { head: normalizedHead, waitKind, updatedAt: now };
+    const watch = { head: normalizedHead, waitKind, updatedAt: now } as WatchClaim; // cast: `waitKind` passed the list test above.
     const nextState = {
       ...state,
       activeRun: {
@@ -765,7 +804,7 @@ export async function releaseRunnerOwnership({
   cwd = process.cwd(),
   filePath = null,
   now = new Date().toISOString(),
-} = {}) {
+}: RunOptions = {}): Promise<RunnerResult> {
   const target = resolveRunnerTarget({ repo, pr, runId, filePath, cwd });
   const { repo: normalizedRepo, pr: normalizedPr, runId: normalizedRunId, filePath: resolvedPath } = target;
   if (normalizedRunId === null) {
@@ -829,7 +868,7 @@ export async function releaseRunnerOwnership({
 export async function handoffRunnerOwnership({
   repo, pr, runId, env = process.env, cwd = process.cwd(), filePath = null,
   now = new Date().toISOString(),
-} = {}) {
+}: RunOptions & { env?: NodeJS.ProcessEnv } = {}): Promise<RunnerResult> {
   const normalizedRepo = normalizeRepoSlug(repo);
   const normalizedPr = normalizePr(pr);
   const envRunId = normalizeRunId(resolveRunId(env, { cwd }));
@@ -886,7 +925,7 @@ export async function recordExitSignalForRunner({
   filePath = null,
   now = new Date().toISOString(),
   requireActiveOwner = true,
-} = {}) {
+}: RunOptions & { reason?: string | null; requireActiveOwner?: boolean } = {}): Promise<RunnerResult> {
   const target = resolveRunnerTarget({ repo, pr, runId, filePath, cwd });
   const { repo: normalizedRepo, pr: normalizedPr, runId: normalizedRunId, filePath: resolvedPath } = target;
   if (normalizedRunId === null) {
@@ -953,7 +992,7 @@ export async function recordExitSignalForRunner({
  * comparison produced it: corruption maps to `null` rather than to a max-age
  * recovery the evidence never supported.
  */
-function resolveRecoveryEvidence(stale) {
+function resolveRecoveryEvidence(stale: { error?: string; staleRunner?: { corruptedTimestamp?: boolean } | null } | null | undefined) {
   if (stale?.error === STALE_RUNNER_ERROR.EXIT_SIGNAL_RECORDED) return "exit_signal";
   if (stale?.error === STALE_RUNNER_ERROR.STALE_RUNNER && stale.staleRunner?.corruptedTimestamp !== true) {
     return "stale_max_age";
@@ -972,7 +1011,7 @@ export async function ensureAsyncRunnerOwnership({
   // The detection read this handoff authorizes a takeover with; tests inject a
   // verdict to exercise the production wiring without a live stale claim.
   detectStale = detectStaleRunner,
-} = {}) {
+}: TargetOptions & { env?: NodeJS.ProcessEnv; claimIfMissing?: boolean; requireExisting?: boolean; readOnly?: boolean; supersedeStale?: boolean; detectStale?: typeof detectStaleRunner } = {}): Promise<RunnerResult> {
   const runId = normalizeRunId(resolveRunId(env, { cwd }));
   if (runId === null) {
     if ((claimIfMissing || requireExisting) && resolveRuntimeHarness(env) === "codex") {
@@ -1040,7 +1079,7 @@ export async function ensureAsyncRunnerOwnership({
           ...takenOver,
           recovery: {
             evidence,
-            displacedRunId: takenOver.previousRun.runId,
+            displacedRunId: takenOver.previousRun!.runId, // cast: a takeover records the displaced run.
             maxAgeMs: stale.maxAgeMs,
           },
         };
@@ -1054,8 +1093,8 @@ export async function ensureAsyncRunnerOwnership({
  * Takeover pin for an observed claim (run id and generation). A non-string member pins as
  * null, because claimRunnerOwnership refuses a non-string member as malformed.
  */
-export function pinObservedClaim(activeRun) {
-  const str = (value) => (typeof value === "string" ? value : null);
+export function pinObservedClaim(activeRun: { runId?: unknown; claimedAt?: unknown; updatedAt?: unknown } | null | undefined) {
+  const str = (value: unknown) => (typeof value === "string" ? value : null);
   return {
     expectPreviousRunId: str(activeRun?.runId),
     expectPreviousClaim: { claimedAt: str(activeRun?.claimedAt), updatedAt: str(activeRun?.updatedAt) },
@@ -1084,7 +1123,7 @@ export async function releaseAsyncRunnerOwnership({
   pr,
   env = process.env,
   cwd = process.cwd(),
-} = {}) {
+}: { repo?: string; pr?: number | string; env?: NodeJS.ProcessEnv; cwd?: string } = {}): Promise<RunnerResult> {
   const runId = normalizeRunId(resolveRunId(env, { cwd }));
   if (runId === null) {
     return {
@@ -1153,7 +1192,7 @@ export async function releaseAsyncRunnerOwnership({
  * readdir failure is a real scan problem and must not be treated as an absent
  * coordination dir.
  */
-function isMissingDirError(error) {
+function isMissingDirError(error: any) {
   const code = error?.code;
   return code === "ENOENT" || code === "ENOTDIR";
 }
@@ -1170,7 +1209,7 @@ export async function releaseRunClaimsOnExit({
   readDir = fs.promises.readdir,
   readFile = fs.promises.readFile,
   releaseFn = releaseRunnerOwnership,
-} = {}) {
+}: { runId?: string | null; root?: string; resolveCoordinationRoot?: (cwd: string) => string; readDir?: typeof fs.promises.readdir; readFile?: typeof fs.promises.readFile; releaseFn?: typeof releaseRunnerOwnership } = {}) {
   const normalizedRunId = normalizeRunId(runId);
   if (normalizedRunId === null) {
     return { ok: true, status: "skipped_no_async_run_id", released: [], failed: [] };
@@ -1183,7 +1222,7 @@ export async function releaseRunClaimsOnExit({
   // anchoring and falls back to the canonicalized cwd for non-git dirs.
   const repoBase = resolveCoordinationRoot(root);
   const coordinationRoot = path.join(repoBase, ".pi", "runner-coordination");
-  let entries;
+  let entries: unknown;
   try {
     entries = await readDir(coordinationRoot, { recursive: true });
   } catch (error) {
@@ -1205,13 +1244,13 @@ export async function releaseRunClaimsOnExit({
       error: error instanceof Error ? error.message : String(error),
     };
   }
-  const released = [];
-  const failed = [];
+  const released: { filePath: string; prNumber: number; status: string }[] = [];
+  const failed: { filePath: string; prNumber: number | null; reason: string }[] = [];
   const prFiles = (Array.isArray(entries) ? entries : [])
     .filter((entry) => typeof entry === "string" && /pr-\d+\.json$/.test(path.basename(entry)))
     .map((entry) => path.join(coordinationRoot, entry));
   for (const filePath of prFiles) {
-    let raw;
+    let raw: string;
     try {
       raw = await readFile(filePath, "utf8");
     } catch {

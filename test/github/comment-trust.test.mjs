@@ -3,7 +3,7 @@ import { afterEach, test } from "bun:test";
 
 import { isTrustedCommentAuthor, isTrustedGraphqlComment, isTrustedRestComment, setCommentTrustConfig } from "@dev-loops/core/github/comment-trust";
 import { parseReviewThreads, parseUnresolvedThreadBodies } from "@dev-loops/core/github/review-threads";
-import { fetchAllReviewThreadsWithSkips } from "../../scripts/github/list-review-threads.mts";
+import { fetchAllReviewThreadsWithSkips } from "../../scripts/github/_review-threads-read.mts";
 import { renderKnownFindings } from "../../scripts/github/write-gate-context.mts";
 import { summarizeCopilotReviews } from "@dev-loops/core/github/copilot-helpers";
 import { planBatchReplyTargets } from "../../scripts/github/reply-resolve-review-threads.mts";

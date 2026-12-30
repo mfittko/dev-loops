@@ -20,7 +20,8 @@ import { copilotBodyJudgePath } from "../../scripts/github/_copilot-body-disposi
 import { detectPostConvergenceSignificantChange } from "../../scripts/loop/_post-convergence-change.mts";
 import { writeSuppressionMarker } from "../../scripts/loop/_post-convergence-review-suppression.mts";
 import { resolvePostConvergenceReviewSuppressed } from "../../scripts/loop/_copilot-convergence-carry.mts";
-import { buildFindingMarker, countUnresolvedGateAuthoredThreadsFromRawNodes, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
+import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
+import { countUnresolvedGateAuthoredThreadsFromRawNodes } from "../../scripts/github/_round-ledger.mts";
 import { resolvedGateThreadsOf } from "../../scripts/github/_finding-markers.mts";
 import { parseUpsertCheckpointVerdictCliArgs, renderGateReviewCommentBody, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import { isRoundCapReachedCleanGrant } from "@dev-loops/core/loop/pr-gate-coordination";
@@ -648,7 +649,7 @@ test("#2381: a DRAFT PR with a clean draft_gate marker but ONE unresolved gate-a
 
     // detect-checkpoint-evidence.mjs's own gate-authored thread count
     // (countUnresolvedGateAuthoredThreadsFromRawNodes, imported unchanged
-    // from _gate-finding-surface.mjs — the same exported function
+    // from _round-ledger.mjs — the same exported function
     // detect-checkpoint-evidence.mjs itself calls) reports the same count 1
     // for this fixture's raw thread nodes, without invoking or changing
     // detect-checkpoint-evidence.mjs itself.
@@ -6764,6 +6765,9 @@ describe("onlyStaleGateRoundThreadsOpen", () => {
     const unreadable = threadNode();
     unreadable.comments.nodes[0].body = unreadable.comments.nodes[0].body.replace(" round=1", "");
     assert.equal(await staleCase([ACT_AT_A], { threads: [unreadable] }), true);
+    // A comment that only quotes a broken marker on a later line is not skipped.
+    unreadable.comments.nodes[0].body = `a note\n${unreadable.comments.nodes[0].body}`;
+    assert.equal(await staleCase([ACT_AT_A], { threads: [unreadable] }), false);
   });
 
   // The ledger rejects the finding, so a marker that counts gives false and a skipped thread gives true.

@@ -377,14 +377,6 @@ const RULES = {
 const LISTED = {
   "scripts-lib": {},
   "library-command": {
-    "surface-rounds": [
-      "scripts/github/_gate-finding-surface.mts -> scripts/github/post-gate-findings.mts",
-      "scripts/github/_policy-change-approval.mts -> scripts/github/post-gate-findings.mts",
-      "scripts/github/_signed-decision-handoff.mts -> scripts/github/post-gate-findings.mts",
-      "scripts/github/_untrusted-skip-note.mts -> scripts/github/post-gate-findings.mts",
-      "scripts/github/_gate-finding-surface.mts -> scripts/github/edit-pr.mts",
-      "scripts/github/_gate-finding-surface.mts -> scripts/github/list-review-threads.mts",
-    ],
     "ctx-angles": ["scripts/loop/_self-check-items.mts -> scripts/github/write-gate-context.mts"],
     "detector-split": ["scripts/github/_draft-transition.mts -> scripts/loop/detect-pr-gate-coordination-state.mts"],
     "types-evidence": [
@@ -487,7 +479,6 @@ const LISTED = {
       "scripts/github/capture-review-threads.mts -> ./_review-threads-read.mts",
       "scripts/github/capture-review-threads.mts -> @dev-loops/core/github/pr-reads",
       "scripts/github/detect-linked-issue-pr.mts -> @dev-loops/core/github/issue-ops",
-      "scripts/github/list-review-threads.mts -> @dev-loops/core/github/pr-reads",
       "scripts/github/post-gate-findings.mts -> @dev-loops/core/github/gh",
       "scripts/github/post-gate-findings.mts -> @dev-loops/core/github/pr-reads",
       "scripts/github/view-pr.mts -> @dev-loops/core/github/pr-reads",
@@ -506,8 +497,9 @@ const LISTED = {
       ["scripts/github/_gate-finding-surface.mts -> ./_gate-finding-text.mts", 2],
       "scripts/github/_gate-finding-surface.mts -> ./_verdict-body.mts",
       "scripts/github/_gate-finding-surface.mts -> @dev-loops/core/github/pr-reads",
+      "scripts/github/_gate-finding-surface.mts -> ./_round-ledger.mts",
+      "scripts/github/_gate-finding-surface.mts -> ./_review-writes.mts",
     ],
-    "surface-rounds": ["scripts/github/post-gate-findings.mts -> ./_gate-finding-text.mts"],
     "poster-rest": ["scripts/github/upsert-checkpoint-verdict.mts -> ./_verdict-body.mts"],
     merge: [
       "scripts/github/merge-pr.mjs -> ./_patch-id.mts",
