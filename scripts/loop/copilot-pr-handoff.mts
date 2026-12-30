@@ -295,9 +295,20 @@ const OPTIONS: Record<string, OptionSpec> = {
   lightweight: { type: "boolean", inline: "ignore" },
   "codex-reviewer-spawn-unavailable": { type: "boolean", inline: "ignore" },
 };
+/** A removed flag stays out of OPTIONS, which holds only flags that --help names, and keeps its own refusal. */
+function parseTokens(argv: string[]) {
+  try {
+    return parseCommandArgs<Partial<Omit<Args, "pr">> & { pr?: string }>(argv, OPTIONS, parseError, { positionalLabel: null, flagPattern: /^--/u });
+  } catch (error) {
+    if ((error as Error).message === "Unknown argument: --force-rerequest-review") {
+      throw parseError("--force-rerequest-review has been removed. Copilot re-requests are managed internally. Omit the flag.");
+    }
+    throw error;
+  }
+}
 /** `repo` and `pr` are set unless `help` is. */
 export function parseHandoffCliArgs(argv: string[], { cwd = process.cwd() } = {}): Args {
-  const { pr, repo, ...args } = parseCommandArgs<Partial<Omit<Args, "pr">> & { pr?: string }>(argv, OPTIONS, parseError, { positionalLabel: null, flagPattern: /^--/u });
+  const { pr, repo, ...args } = parseTokens(argv);
   // cast: the checks below give `repo` and `pr` their values or throw.
   const options = { help: false, repo, pr: undefined, watchStatus: undefined, lightweight: false, jq: undefined, silent: false, ...args } as unknown as Args;
   if (options.help) return options;

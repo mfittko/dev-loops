@@ -198,10 +198,10 @@ test("watchWorkflowRun terminates a timed-out child and waits for close", async 
   assert.equal(settled, true);
 });
 
-test("parseWatchCycleCliArgs refuses --probe-only as an unknown argument", () => {
+test("parseWatchCycleCliArgs rejects --probe-only as a removed policy flag", () => {
   assert.throws(
     () => parseWatchCycleCliArgs(["--repo", "owner/repo", "--pr", "17", "--probe-only"]),
-    /Unknown argument: --probe-only/,
+    /--probe-only has been removed/,
   );
 });
 

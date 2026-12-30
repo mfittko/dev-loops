@@ -308,9 +308,21 @@ const OPTIONS: Record<string, OptionSpec> = {
   summary: { type: "boolean", inline: "ignore" },
   "approval-watch": { type: "string" },
 };
+/** A removed flag stays out of OPTIONS, which holds only flags that --help names, and keeps its own refusal. */
+function parseTokens(argv: string[]) {
+  try {
+    return parseCommandArgs<Partial<Omit<Args, "pr" | "approvalWatch">> & { pr?: string; approvalWatch?: string; summary?: boolean }>(argv, OPTIONS, parseError, { positionalLabel: null, flagPattern: /^--/u });
+  } catch (error) {
+    const removed = /^Unknown argument: (--force-rerequest-review|--probe-only)$/u.exec((error as Error).message)?.[1];
+    if (removed) {
+      throw parseError(`${removed} has been removed. Copilot re-requests and probe-only mode are managed internally. Omit the flag.`);
+    }
+    throw error;
+  }
+}
 /** `repo` and `pr` are set unless `help` is. */
 export function parseWatchCycleCliArgs(argv: string[]): Args {
-  const { summary, pr, approvalWatch, ...args } = parseCommandArgs<Partial<Omit<Args, "pr" | "approvalWatch">> & { pr?: string; approvalWatch?: string; summary?: boolean }>(argv, OPTIONS, parseError, { positionalLabel: null, flagPattern: /^--/u });
+  const { summary, pr, approvalWatch, ...args } = parseTokens(argv);
   // cast: the two checks below give `repo` and `pr` their values or throw.
   const options = { help: false, repo: undefined, pr: undefined, jq: undefined, silent: false, ...args, concise: Boolean(args.concise || summary) } as unknown as Args;
   if (options.help) return options;

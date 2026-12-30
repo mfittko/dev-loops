@@ -201,7 +201,7 @@ test("copilot-pr-handoff rejects malformed arguments with usage guidance", async
   assert.equal(conflictingWatchRefreshErr.ok, false);
   assert.equal(
     conflictingWatchRefreshErr.error,
-    "Unknown argument: --force-rerequest-review",
+    "--force-rerequest-review has been removed. Copilot re-requests are managed internally. Omit the flag.",
   );
 });
 
@@ -1034,11 +1034,11 @@ test("copilot-pr-handoff preserves copilotReviewPresent=false for an initial req
   assert.ok(output.watchArgs, "expected watchArgs after initial request");
 });
 
-test("copilot-pr-handoff refuses --force-rerequest-review as an unknown argument (standalone)", async () => {
+test("copilot-pr-handoff rejects --force-rerequest-review as a removed policy flag (standalone)", async () => {
   const result = await runNode(["--repo", "owner/repo", "--pr", "17", "--force-rerequest-review"]);
   assert.equal(result.code, 1);
   const error = JSON.parse(result.stderr);
-  assert.equal(error.error, "Unknown argument: --force-rerequest-review");
+  assert.match(error.error, /--force-rerequest-review has been removed/);
 });
 
 test("copilot-pr-handoff does not re-request review when checks have not materialized on the re-request path", async () => {
