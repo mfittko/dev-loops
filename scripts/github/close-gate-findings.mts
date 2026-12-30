@@ -475,23 +475,6 @@ function isRejectClosableSeverity(severity) {
   return severity === "medium" || severity === "low" || severity === "nit";
 }
 
-// Every unresolved, gate-authored question, medium, low or nit thread (ADR 0144; a high is never
-// reject-closed). Narrowing to "judge-rejected"
-// (resolveJudgeRejection) happens in the caller; this step only checks identity and marker shape,
-// mirroring selectDispositionTargets above.
-function selectRejectCloseCandidates(threads, login) {
-  const candidates = [];
-  for (const thread of threads) {
-    if (thread.isResolved) continue;
-    if (thread.author !== login) continue;
-    const marker = parseFindingMarker(thread.body);
-    if (!marker || (marker.severity !== "question" && !isRejectClosableSeverity(marker.severity))) continue;
-    // An invalid commentId is kept: runRejectClosePass names it in dispositionFailures once the judge rejects it.
-    candidates.push({ threadId: thread.threadId, commentId: thread.commentId, severity: marker.severity, fp: marker.fp, angle: marker.angle, body: thread.body });
-  }
-  return candidates;
-}
-
 function findingFingerprintMatches(finding, fp) {
   try {
     return fingerprintFinding(finding) === fp;
@@ -618,8 +601,8 @@ const resolveThreadRejection = (args) => resolveThreadDisposition("reject", args
 
 const NO_EVIDENCE_ONLY_RATIONALE_TEXT = "the judge recorded no rationale text for this evidence-only remedy";
 
-// One close loop for the act passes below: select(thread, marker) returns the evidence to close with (falsy leaves the thread open),
-// message(marker, summary, evidence) builds the reply, and label names the pass in a commentId failure.
+// One close loop for the close passes below: select(thread, marker) returns the evidence to close with (falsy leaves the thread open),
+// message(marker, summary, evidence, thread) builds the reply (null leaves the thread open), and label names the pass in a commentId failure.
 async function runActClosePass({ label, repo, pr, threads, snapshot, login, allowedRefs = [], close = replyAndMaybeResolve }, { env, ghCommand, runChild }, select, message) {
   let closed = 0;
   const dispositionFailures = [];
@@ -636,8 +619,10 @@ async function runActClosePass({ label, repo, pr, threads, snapshot, login, allo
         continue;
       }
       const summary = escapeProse(extractFindingSummary(thread.body)).replace(/"/g, "'");
+      const body = await message(marker, summary, evidence, thread);
+      if (body === null) continue;
       await close(
-        { repo, pr, commentId: thread.commentId, threadId: thread.threadId, body: message(marker, summary, evidence), resolve: true, validatedSnapshot: snapshot, allowedRefs },
+        { repo, pr, commentId: thread.commentId, threadId: thread.threadId, body, resolve: true, validatedSnapshot: snapshot, allowedRefs },
         { env, ghCommand, runChild },
       );
       closed += 1;
@@ -957,24 +942,16 @@ async function readRecordedBodyDigest(options, verdictHead, repoRoot) {
 // body is the evidence (ADR 0271); the reply cites both raw digests and no commit. An unchanged body leaves the thread open
 // silently, and so does a live body equal to the deferral release of the recorded body (ADR 3892: the tool's own edit is
 // not the remedy); an unrecorded or unreadable baseline fails closed in dispositionFailures.
-async function runPrBodyActClosePass({ repo, pr, gate, headSha, round, threads, snapshot, login, findings, tmpRoot, repoRoot, ledgerPath, currentBodySha256 = null, allowedRefs = [] }, { env, ghCommand, runChild }) {
-  let prBodyActClosed = 0;
-  const dispositionFailures = [];
+async function runPrBodyActClosePass({ repo, pr, gate, headSha, round, threads, snapshot, login, findings, tmpRoot, repoRoot, ledgerPath, currentBodySha256 = null, allowedRefs = [] }, gh) {
+  const { env, ghCommand, runChild } = gh;
   let liveDigest;
   let liveNeutralDigest;
   let liveFailure = null; // A failed live read is cached once per run and recorded for each candidate.
-  for (const thread of threads) {
-    if (thread.isResolved || thread.author !== login) continue;
-    const marker = parseFindingMarker(thread.body);
-    if (!marker) continue;
-    const failure = (error) => dispositionFailures.push({ commentId: thread.commentId, threadId: thread.threadId, severity: marker.severity, angle: marker.angle, error: error instanceof Error ? error.message : String(error) });
-    try {
-      const judgement = await resolveThreadDisposition("act", { fp: marker.fp, threadBody: thread.body, remedyKind: "pr_body", findings, repo, pr, gate, headSha, tmpRoot, repoRoot, currentBodySha256 });
-      if (!judgement) continue;
-      if (!Number.isInteger(thread.commentId) || thread.commentId <= 0) {
-        failure(`PR-body act thread ${thread.threadId} has no valid root commentId (${String(thread.commentId)}); left open`);
-        continue;
-      }
+  const { closed, dispositionFailures } = await runActClosePass(
+    { label: "PR-body act", repo, pr, threads, snapshot, login, allowedRefs },
+    gh,
+    (thread, marker) => resolveThreadDisposition("act", { fp: marker.fp, threadBody: thread.body, remedyKind: "pr_body", findings, repo, pr, gate, headSha, tmpRoot, repoRoot, currentBodySha256 }),
+    async (marker, summary, judgement, thread) => {
       const recorded = [];
       const unchangedDigests = [];
       for (const { head: verdictHead, digest: ledgerDigest } of judgement.verdicts) {
@@ -995,20 +972,12 @@ async function runPrBodyActClosePass({ repo, pr, gate, headSha, round, threads, 
           throw new Error(liveFailure);
         }
       }
-      if (unchangedDigests.includes(liveNeutralDigest)) continue; // The body edit is not applied yet (a tick or the release rewrite alone is not the remedy).
-      const summary = escapeProse(extractFindingSummary(thread.body)).replace(/"/g, "'");
+      if (unchangedDigests.includes(liveNeutralDigest)) return null; // The body edit is not applied yet (a tick or the release rewrite alone is not the remedy).
       const was = [...new Set(recorded)].map((d) => d.slice(0, 12)).join(", ");
-      const message = `${GATE_REJECT_CLOSE_REPLY_PREFIX}round ${round}, fingerprint ${marker.fp}, severity ${marker.severity}, angle ${marker.angle}): Examined on merits: "${summary}" was accepted by the judge with a PR-body remedy, and the PR body changed after the verdict (digest ${was} to ${liveDigest.slice(0, 12)}), so no file change applies.`;
-      await replyAndMaybeResolve(
-        { repo, pr, commentId: thread.commentId, threadId: thread.threadId, body: message, resolve: true, validatedSnapshot: snapshot, allowedRefs },
-        { env, ghCommand, runChild },
-      );
-      prBodyActClosed += 1;
-    } catch (err) {
-      failure(err);
-    }
-  }
-  return { prBodyActClosed, dispositionFailures };
+      return `${GATE_REJECT_CLOSE_REPLY_PREFIX}round ${round}, fingerprint ${marker.fp}, severity ${marker.severity}, angle ${marker.angle}): Examined on merits: "${summary}" was accepted by the judge with a PR-body remedy, and the PR body changed after the verdict (digest ${was} to ${liveDigest.slice(0, 12)}), so no file change applies.`;
+    },
+  );
+  return { prBodyActClosed: closed, dispositionFailures };
 }
 
 const NO_JUDGE_RATIONALE_TEXT = "the judge rejected this finding on its merits; no rationale text is recorded for it";
@@ -1020,11 +989,10 @@ const NO_JUDGE_RATIONALE_TEXT = "the judge rejected this finding on its merits; 
 // thread unresolved and re-deadlocking on every rerun (ADR 0088) —
 // neutralizeBareIssuePrIds runs on the raw text, before escapeProse, for
 // the same reason formatDeferredFindingEntry orders them that way.
-function rejectCloseMessage({ fp, severity, angle, round, rationale, body }) {
+function rejectCloseMessage({ fp, severity, angle, round, rationale, summary }) {
   const rationaleText = rationaleProse(rationale ?? NO_JUDGE_RATIONALE_TEXT);
   const head = `${GATE_REJECT_CLOSE_REPLY_PREFIX}round ${round}, fingerprint ${fp}, severity ${severity}, angle ${angle}): `;
   if (severity === "question") return `${head}the judge rejected this question — ${rationaleText}.`;
-  const summary = escapeProse(extractFindingSummary(body)).replace(/"/g, "'");
   return `${head}Examined on merits: "${summary}" was reviewed against current scope and acceptance criteria; the judge rejected the finding — ${rationaleText}.`;
 }
 
@@ -1034,39 +1002,18 @@ function rejectCloseMessage({ fp, severity, angle, round, rationale, body }) {
 // rejected finding is never fileable). A
 // per-candidate failure is recorded in dispositionFailures rather than
 // deadlocking the batch, mirroring runDispositionPass.
-async function runRejectClosePass({ repo, pr, gate, headSha, round, threads, snapshot, login, findings, tmpRoot, repoRoot, allowedRefs = [] }, { env, ghCommand, runChild }) {
-  const candidates = selectRejectCloseCandidates(threads, login);
-  let rejectClosed = 0;
-  const dispositionFailures = [];
-  for (const candidate of candidates) {
-    let judgement;
-    try {
-      judgement = await resolveThreadRejection({ fp: candidate.fp, threadBody: candidate.body, findings, repo, pr, gate, headSha, tmpRoot, repoRoot });
-    } catch (err) {
-      dispositionFailures.push({ commentId: candidate.commentId, threadId: candidate.threadId, severity: candidate.severity, angle: candidate.angle, error: err instanceof Error ? err.message : String(err) });
-      continue;
-    }
-    if (!judgement || judgement.disposition !== "reject") continue;
-    if (!Number.isInteger(candidate.commentId) || candidate.commentId <= 0) {
-      dispositionFailures.push({ commentId: candidate.commentId, threadId: candidate.threadId, severity: candidate.severity, angle: candidate.angle, error: `judge-rejected thread ${candidate.threadId} has no valid root commentId (${String(candidate.commentId)}); left open` });
-      continue;
-    }
-    try {
-      const message = rejectCloseMessage({ fp: candidate.fp, severity: candidate.severity, angle: candidate.angle, round, rationale: judgement.rationale, body: candidate.body });
-      await replyAndMaybeResolve(
-        { repo, pr, commentId: candidate.commentId, threadId: candidate.threadId, body: message, resolve: true, validatedSnapshot: snapshot, allowedRefs },
-        { env, ghCommand, runChild },
-      );
-      rejectClosed += 1;
-    } catch (err) {
-      dispositionFailures.push({ commentId: candidate.commentId, threadId: candidate.threadId, severity: candidate.severity, angle: candidate.angle, error: err instanceof Error ? err.message : String(err) });
-    }
-  }
-  const result = { rejectClosed };
-  if (dispositionFailures.length > 0) {
-    result.dispositionFailures = dispositionFailures;
-  }
-  return result;
+async function runRejectClosePass({ repo, pr, gate, headSha, round, threads, snapshot, login, findings, tmpRoot, repoRoot, allowedRefs = [] }, gh) {
+  const { closed, dispositionFailures } = await runActClosePass(
+    { label: "judge-rejected", repo, pr, threads, snapshot, login, allowedRefs },
+    gh,
+    async (thread, marker) => {
+      if (marker.severity !== "question" && !isRejectClosableSeverity(marker.severity)) return null;
+      const judgement = await resolveThreadRejection({ fp: marker.fp, threadBody: thread.body, findings, repo, pr, gate, headSha, tmpRoot, repoRoot });
+      return judgement?.disposition === "reject" ? judgement : null;
+    },
+    (marker, summary, judgement) => rejectCloseMessage({ fp: marker.fp, severity: marker.severity, angle: marker.angle, round, rationale: judgement.rationale, summary }),
+  );
+  return { rejectClosed: closed, dispositionFailures };
 }
 
 // ---------------------------------------------------------------------------
@@ -1308,7 +1255,7 @@ export async function closeGateFindings(options, { env = process.env, ghCommand 
     gh,
   );
   const unresolvedGateThreadCount = countUnresolvedGateAuthoredThreads(allThreads, login) - deferredResolved - rejectClosed - evidenceOnlyClosed - prBodyActClosed - fixedActClosed - convergedActClosed;
-  const combinedDispositionFailures = [...unreadableFailures, ...(dispositionFailures ?? []), ...(rejectCloseFailures ?? []), ...evidenceOnlyFailures, ...prBodyActFailures, ...fixedActFailures, ...convergedFailures];
+  const combinedDispositionFailures = [...unreadableFailures, ...(dispositionFailures ?? []), ...rejectCloseFailures, ...evidenceOnlyFailures, ...prBodyActFailures, ...fixedActFailures, ...convergedFailures];
 
   const result = { ok: true, repo, pr, gate, headSha, round, deferredResolved, rejectClosed, evidenceOnlyClosed, prBodyActClosed, fixedActClosed, unresolvedGateThreadCount, foldedFiled };
   if (convergedActClosed > 0) result.convergedActClosed = convergedActClosed;

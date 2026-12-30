@@ -44,7 +44,7 @@ import { assertWorktreeAtHead, captureDiffFromBase, captureMainRelativeChangedFi
 export { runGitCommand } from "../lib/git-delta.mts";
 import { normalizeFullHeadSha } from "../lib/head-sha.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
-import { computeBaseMergeCarry } from "./classify-base-merge-carry.mts";
+import { computeBaseMergeCarry } from "./_base-merge-carry.mts";
 import { readSpecAuthorityIdentity, stampOptionalSpecAuthority } from "../lib/spec-authority-stamp.mts";
 import { normalizeGate, normalizeHeadSha } from "./_gate-names.mts";
 import { assertTmpRootOutsideLinkedWorktree, resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mts";

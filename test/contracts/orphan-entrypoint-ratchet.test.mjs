@@ -73,6 +73,7 @@ const ORPHAN_ALLOWLIST = new Map([
   ["scripts/loop/refresh-pr-base.mjs", "standalone — clean base refresh, run by the developer refresh order per agents/templates/developer.md"],
   ["scripts/loop/verify-worker-handback.mjs", "standalone — the coordinator runs this verifier before accepting worker output per agents/templates/coordinator.md"],
   ["scripts/efficiency/lane-tokens.mjs", "standalone — one-line lane token report the orchestrator runs per MAIN-AGENT-STATUS-REPLY (issue #4172); a CLI subcommand is a non-goal"],
+  ["scripts/github/classify-base-merge-carry.mjs", "standalone — writes the base-merge carry evidence record of GATE-EXEC-BASE-MERGE-VERDICT-CARRY; the other readers recompute it through _base-merge-carry"],
   ["scripts/github/audit-gate-evidence.mjs", "standalone — post-drive gate-evidence audit step (issue #1729), agent-invoked to scan both verdict surfaces"],
   ["scripts/github/audit-review-marker-presence.mjs", "standalone — advisory review-marker presence check, optionally agent-run per skills/review/SKILL.md"],
   ["scripts/github/emit-reviewer-blocked.mjs", "standalone — reviewer blocked-result emitter, agent-invoked from the review role template (ADR 2482)"],

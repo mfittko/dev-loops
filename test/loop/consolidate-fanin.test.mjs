@@ -20,7 +20,7 @@ import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir } from "../../scripts/github/_gate-artifact-paths.mts";
 import { parseWriteGateContextCliArgs, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mts";
 import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mts";
-import { retireGateRound } from "../../scripts/github/retire-gate-round.mts";
+import { retireGateRound } from "../../scripts/github/_stale-round-retirement.mts";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
 import { normalizeStructuredFindings, renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import { checkFanoutAngleCoverage } from "@dev-loops/core/loop/gate-fanin";

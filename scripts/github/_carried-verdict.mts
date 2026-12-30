@@ -13,7 +13,7 @@ import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-
 import { validateBaseMergeCarryEvidence } from "@dev-loops/core/loop/base-merge-verdict-carry";
 
 import { isGhBinaryMissing, restFetchPrView } from "./_gh-rest-fallback.mts";
-import { computeBaseMergeCarry } from "./classify-base-merge-carry.mts";
+import { computeBaseMergeCarry } from "./_base-merge-carry.mts";
 import { normalizeFullHeadSha } from "../lib/head-sha.mts";
 
 const MAX_ENTRIES = 20;
