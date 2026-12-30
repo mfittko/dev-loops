@@ -1584,7 +1584,8 @@ async function assignLast(assign: NonNullable<StartFacts["assign"]>, result: Sta
   } catch (error) {
     const runId = (result.runnerClaim as { runId?: string } | undefined)?.runId;
     if (runId !== undefined) {
-      const request = { repo, pr, runId, cwd };
+      // cast: a run id here comes from a claim, which refuses a null repo and needs a pr.
+      const request = { repo, pr, runId, cwd } as { repo: string; pr: number; runId: string; cwd: string };
       let notReleased: string | undefined;
       try {
         const released = await releaseRunnerOwnership(request);
