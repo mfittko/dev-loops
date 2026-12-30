@@ -1116,7 +1116,7 @@ export async function onlyStaleGateRoundThreadsOpen({ threadsPayload, repo, pr, 
       // No fixer can close a thread without a readable marker, so it must not hold the round: the clean post names the comment.
       const readable = readableFindingMarkers(body);
       if (readable.length === 0 && unreadableFindingMarkers(body).length > 0) continue;
-      if (!marker || marker.severity === "question") return false;
+      if (!marker || parseFindingMarker(readable[0]?.[0])?.severity === "question") return false;
       for (const [, fp] of readable) {
         if (!(await isStaleJudgeActFingerprint({ repo, pr, gate, headSha: currentHeadSha, tmpRoot, repoRoot, fp }))) return false;
       }

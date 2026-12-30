@@ -611,8 +611,8 @@ export async function resolveDraftGateAdjustedRoundCount({ repo, pr, currentHead
 
 /**
  * Count unresolved GATE-AUTHORED review threads — threads whose first comment
- * was authored by the gate's own login (`login`) and carries a parseable
- * `dev-loops:finding` marker (any severity). This is the gate-close predicate
+ * was authored by the gate's own login (`login`) and carries a
+ * `dev-loops:finding` marker, readable or not (any severity). This is the gate-close predicate
  * (GATE-EXEC-FINDING-THREADS) fetchDraftGateEvidence wires in: a clean verdict alone no longer
  * satisfies the gate — every gate-authored thread must be resolved
  * (closed by the disposition pass: defer, reject, fixed-act, evidence-only or PR-body act) first.

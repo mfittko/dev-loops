@@ -6784,6 +6784,10 @@ describe("onlyStaleGateRoundThreadsOpen", () => {
     merged.comments.nodes[0].body += "\n<!-- dev-loops:finding bbbbbbbbbbbbbbbb severity=low angle=perf -->";
     assert.equal(await staleCase([ACT_AT_A], { threads: [merged], history: ["merge"] }), false);
     assert.equal(await staleCase([ACT_AT_A], { threads: [merged] }), true);
+    // The severity of a damaged first marker is not read.
+    const damagedFirst = threadNode();
+    damagedFirst.comments.nodes[0].body = `<!-- dev-loops:finding bbbbbbbbbbbbbbbb severity=question angle=perf round=0 -->\n${damagedFirst.comments.nodes[0].body}`;
+    assert.equal(await staleCase([ACT_AT_A], { threads: [damagedFirst] }), true);
   });
 });
 
