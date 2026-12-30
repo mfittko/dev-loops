@@ -22,7 +22,7 @@ import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type C
 import { COPILOT_REVIEWER_BOT_LOGIN, fetchCopilotRequested, readCopilotReviewObservable, resolveCopilotReviewRequestStatus, withdrawCopilotRequest, type GhRuntime } from "../loop/_copilot-review-request-status.mts";
 import { REQUEST_NOT_OBSERVABLE_THRESHOLD, recordUnobservableRequest } from "../loop/_unobservable-review-request-record.mts";
 import { getLastCopilotReviewHeadSha, resolveCarriedConvergence, resolvePostConvergenceReviewSuppressed } from "../loop/_copilot-convergence-carry.mts";
-import { resolveCurrentHeadBodyFeedback } from "./_copilot-body-disposition.mts";
+import { readCopilotFacts } from "../loop/_copilot-loop-snapshot.mts";
 import { loadCommentTrustConfig, TRUST_REFUSAL }from "./_comment-trust-config.mts";
 import { scriptCommand } from "../lib/timeout-flag.mts";
 const BLOCKED_BY_COPILOT_COMMENT_STATUS = "blocked_by_copilot_comment";
@@ -182,12 +182,9 @@ function parseReviewsPayload(payload: any, { draftGateResetAtMs = null }: { draf
     prData: payload,
     headSha,
     copilotReviewIds: reviewSummary.copilotReviewIds,
-    copilotReviewPresent: reviewSummary.copilotReviewPresent,
     hasPendingReviewOnCurrentHead: reviewSummary.hasPendingReviewOnCurrentHead,
     hasSubmittedReviewOnCurrentHead: reviewSummary.hasSubmittedReviewOnCurrentHead,
-    latestSubmittedReviewOnCurrentHeadAt: reviewSummary.latestSubmittedReviewOnCurrentHeadAt ?? null,
     completedCopilotReviewRounds: reviewSummary.completedCopilotReviewRounds,
-    hasBodyFindingOnCurrentHead: reviewSummary.hasBodyFindingOnCurrentHead,
     reviewSummary,
   };
 }
@@ -248,69 +245,19 @@ async function fetchCopilotReviewState(options: PrTarget, runtime: Runtime) {
 }
 type ReviewState = Awaited<ReturnType<typeof fetchCopilotReviewState>>;
 type RefinementConfig = ReturnType<typeof resolveRefinement>;
-// The body-feedback snapshot fields, through the resolver both detectors use,
-// so a trusted copilot-body-disposition record settles the same head here as
-// there. Without a review summary (injected test state) the raw current-head
-// flag stands.
-async function resolveBodyFeedbackFacts(options: PrTarget, runtime: Runtime, priorReviewState: Partial<ReviewState>, reviewThreads: unknown) {
-  const { prData = null, reviewSummary = null, hasBodyFindingOnCurrentHead = false } = priorReviewState;
-  if (reviewSummary === null) {
-    return { copilotBodyFeedbackUnresolved: hasBodyFindingOnCurrentHead, copilotPriorHeadBodyFeedbackUnresolved: false };
-  }
-  const headSha = typeof prData?.headRefOid === "string" ? prData.headRefOid.trim() : null;
-  const bodyFeedback = await resolveCurrentHeadBodyFeedback(
-    // cast: the resolver accepts a missing head and then settles nothing.
-    { repo: options.repo, pr: options.pr, headSha: headSha as string, reviewSummary, reviewThreads },
-    runtime,
-  );
-  return {
-    copilotBodyFeedbackUnresolved: bodyFeedback.copilotBodyFeedbackUnresolved,
-    copilotPriorHeadBodyFeedbackUnresolved: bodyFeedback.copilotPriorHeadBodyFeedbackUnresolved,
-  };
-}
 // The loop interpretation both convergence detectors read: live threads and the reconciled request status, folded into one snapshot.
 async function interpretCurrentHead(options: PrTarget, runtime: Runtime, priorReviewState: Partial<ReviewState>, refinementConfig: RefinementConfig | {}) {
-  const {
-    requested = false,
-    prData = null,
-    copilotReviewPresent = false,
-    hasPendingReviewOnCurrentHead = false,
-    hasSubmittedReviewOnCurrentHead = false,
-    latestSubmittedReviewOnCurrentHeadAt = null,
-  } = priorReviewState;
-  const threadsPayload = await fetchGithubReviewThreadsPayload(
+  const { requested = false, prData = null } = priorReviewState;
+  const parsedThreads = parseReviewThreads(await fetchGithubReviewThreadsPayload(
     { repo: options.repo, pr: options.pr },
     runtime,
-  );
-  const parsedThreads = parseReviewThreads(threadsPayload);
-  const copilotReviewRequestStatus = await resolveCopilotReviewRequestStatus(
-    {
-      repo: options.repo,
-      pr: options.pr,
-      reviewSummary: {
-        hasPendingReviewOnCurrentHead,
-        hasSubmittedReviewOnCurrentHead,
-        latestSubmittedReviewOnCurrentHeadAt,
-        // Includes an error review (ADR 0114), so a request it answered settles.
-        latestCopilotReviewOnCurrentHeadAt: priorReviewState.reviewSummary?.latestCopilotReviewOnCurrentHeadAt ?? null,
-      },
-      copilotRequested: requested,
-    },
+  ));
+  const { facts } = await readCopilotFacts(
+    { repo: options.repo, pr: options.pr, prData, parsedThreads, copilotRequested: requested },
+    {},
     runtime,
   );
-  const snapshot = buildSnapshotFromPrFacts({
-    prData,
-    prNumber: options.pr,
-    copilotReviewRequestStatus,
-    copilotReviewPresent,
-    copilotReviewOnCurrentHead: hasSubmittedReviewOnCurrentHead,
-    unresolvedThreadCount: parsedThreads.summary.unresolvedThreads,
-    actionableThreadCount: parsedThreads.summary.actionableThreads,
-    copilotReviewRoundCount: priorReviewState.completedCopilotReviewRounds ?? 0,
-    copilotErrorReviewCountOnCurrentHead: priorReviewState.reviewSummary?.errorReviewCountOnCurrentHead,
-    ...(await resolveBodyFeedbackFacts(options, runtime, priorReviewState, parsedThreads.threads)),
-  });
-  return interpretLoopState(snapshot, refinementConfig);
+  return interpretLoopState(buildSnapshotFromPrFacts(facts), refinementConfig);
 }
 async function detectSameHeadCleanConvergence(options: RequestInput, runtime: Runtime, priorReviewState: Partial<ReviewState> = {}, refinementConfig: RefinementConfig | {} = {}) {
   const {

@@ -7,7 +7,6 @@ import {
   isDirectCliRun,
   parseReviewThreads,
   resolveDraftGateRoundResetMs,
-  summarizeCopilotReviews,
 } from "../_core-helpers.mts";
 import { parsePositiveInteger, parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { loadDevLoopConfigStrict, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveGateConfig, resolveRefinement } from "@dev-loops/core/config";
@@ -58,11 +57,11 @@ import { detectPostConvergenceSignificantChange } from "./_post-convergence-chan
 import { detectCheckpointEvidence } from "../github/detect-checkpoint-evidence.mts";
 import { evaluateCopilotConvergence } from "@dev-loops/core/loop/merge-approval";
 import { resolveCarriedConvergence, resolvePostConvergenceReviewSuppressed } from "./_copilot-convergence-carry.mts";
-import { copilotBodyJudgePath, readReviewMarkerCommits, resolveCurrentHeadBodyFeedback } from "../github/_copilot-body-disposition.mts";
+import { copilotBodyJudgePath, readReviewMarkerCommits } from "../github/_copilot-body-disposition.mts";
+import { readCopilotFacts } from "./_copilot-loop-snapshot.mts";
 import { evaluateToolchainAuthority, gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { releaseAsyncRunnerOwnership } from "./_pr-runner-coordination.mts";
-import { fetchCopilotRequested, resolveCopilotReviewRequestStatus } from "./_copilot-review-request-status.mts";
-import { readRequestNotObservable } from "./_unobservable-review-request-record.mts";
+import { fetchCopilotRequested } from "./_copilot-review-request-status.mts";
 import { renderCliText } from "@dev-loops/core/loop/cli-command";
 import { gateActionsWith } from "@dev-loops/core/loop/gate-actions";
 import { existsSync } from "node:fs";
@@ -1215,7 +1214,11 @@ export async function loadPrGateCoordinationContext(options, baseRuntime = {}) {
     draftGate: gateEvidence.draftGate,
     currentHeadSha,
   });
-  const reviewSummary = summarizeCopilotReviews(prData?.reviews, { headSha: currentHeadSha, draftGateResetAtMs });
+  const { facts, reviewSummary, bodyFeedback } = await readCopilotFacts(
+    { repo: options.repo, pr: options.pr, prData, draftGateResetAtMs, parsedThreads, copilotRequested },
+    { requestNotObservable: { repoRoot: runtime.repoRoot ?? resolveRepoRoot(process.cwd()), checkpointDir: runtime.checkpointDir, baseOnlyMerge: runtime.baseOnlyMerge } },
+    runtime,
+  );
   // The gate-ENTRY body-feedback check consumes the same evaluateCopilotConvergence
   // eval the MERGE gate uses, not the raw current-head body finding.
   // `hasBodyFindingOnCurrentHead` is true for BOTH 🟡 CHANGES_RECOMMENDED
@@ -1224,15 +1227,10 @@ export async function loadPrGateCoordinationContext(options, baseRuntime = {}) {
   // unresolvedThreadCount.
   //
   // A trusted copilot-body-disposition record naming the review that raised
-  // the body finding clears it. The resolver is shared with
-  // detect-copilot-loop-state.mjs and request-copilot-review.mjs. Without a
+  // the body finding clears it (readCopilotFacts). Without a
   // record, GATE-EXEC-COPILOT-BODY-TO-JUDGE routes a current-head or
   // earlier-head body-only finding to the judge and gate entry stays open
   // (see bodyRoutedToJudge below).
-  const bodyFeedback = await resolveCurrentHeadBodyFeedback(
-    { repo: options.repo, pr: options.pr, headSha: currentHeadSha, reviewSummary, reviewThreads: parsedThreads.threads },
-    runtime,
-  );
   const evaluatedBodyConvergence = evaluateCopilotConvergence({
     currentHeadSha,
     reviews: reviewSummary.effectiveCopilotReviews,
@@ -1280,27 +1278,11 @@ export async function loadPrGateCoordinationContext(options, baseRuntime = {}) {
     : (bodyFeedback.bodyDisposition && !evaluatedBodyConvergence.ok
       ? { ...evaluatedBodyConvergence, ok: true, reason: "body finding cleared by a recorded copilot-body-disposition", bodyDisposition: bodyFeedback.bodyDisposition }
       : evaluatedBodyConvergence);
-  const reviewRequestStatus = await resolveCopilotReviewRequestStatus(
-    { repo: options.repo, pr: options.pr, reviewSummary, copilotRequested },
-    runtime,
-  );
   const snapshot = buildSnapshotFromPrFacts({
-    prData,
-    prNumber: options.pr,
-    copilotReviewRequestStatus: reviewRequestStatus,
-    copilotReviewPresent: reviewSummary.copilotReviewPresent,
-    copilotReviewOnCurrentHead: reviewSummary.hasSubmittedReviewOnCurrentHead,
-    unresolvedThreadCount: parsedThreads.summary.unresolvedThreads,
-    actionableThreadCount: parsedThreads.summary.actionableThreads,
-    copilotReviewRoundCount: reviewSummary.completedCopilotReviewRounds,
-    copilotErrorReviewCountOnCurrentHead: reviewSummary.errorReviewCountOnCurrentHead,
+    ...facts,
     // A finding the judge cannot receive (failed write) keeps blocking, for both shapes.
     copilotBodyFeedbackUnresolved: bodyFeedback.copilotBodyFeedbackUnresolved && !bodyRoutedToJudge,
     copilotPriorHeadBodyFeedbackUnresolved: bodyFeedback.copilotPriorHeadBodyFeedbackUnresolved && !bodyRoutedToJudge,
-    copilotRequestNotObservable: await readRequestNotObservable(
-      { repo: options.repo, pr: options.pr, headSha: currentHeadSha, baseRef: typeof prData.baseRefName === "string" && prData.baseRefName.trim() ? `origin/${prData.baseRefName.trim()}` : null, repoRoot: runtime.repoRoot ?? resolveRepoRoot(process.cwd()) },
-      { checkpointDir: runtime.checkpointDir, ...(runtime.baseOnlyMerge ? { baseOnlyMerge: runtime.baseOnlyMerge } : {}) },
-    ),
   });
   if (snapshot.unresolvedThreadCount > 0
       && !snapshot.copilotReviewOnCurrentHead

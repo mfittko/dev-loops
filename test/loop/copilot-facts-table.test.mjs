@@ -9,6 +9,8 @@ import { runCli as loopState } from "../../scripts/loop/detect-copilot-loop-stat
 import { runCli as handoff } from "../../scripts/loop/copilot-pr-handoff.mts";
 import { runCli as requestReview } from "../../scripts/github/request-copilot-review.mts";
 import { main as detectGate } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
+import { NOT_READ, readCopilotFacts } from "../../scripts/loop/_copilot-loop-snapshot.mts";
+import { buildSnapshotFromPrFacts } from "@dev-loops/core/loop/copilot-loop-state";
 import { captureStream, initGitFixture, resolverTestEnv, runGitFixture, useGhBridge } from "../_helpers.mjs";
 
 const HEAD = "3f8a1c9d2b7e4a6f0c5d8e1b3a7f2c9d5e8b1a4c";
@@ -165,6 +167,15 @@ const EXPECTED = {
     detector: APPROVAL,
   },
 };
+
+test("a signal that the caller does not read is a value of its own and no signal in the snapshot", async () => {
+  const row = { threads: HIGH_THREAD };
+  const runChild = useGhBridge(fakeGh(row, []));
+  const prData = { headRefOid: HEAD, state: "OPEN", reviews: [review(HEAD, 1)] };
+  const { facts } = await readCopilotFacts({ repo: "owner/repo", pr: 5, prData }, {}, { env: process.env, ghCommand: "gh", runChild, cwd: root });
+  assert.equal(facts.lastCopilotRoundMaxSignal, NOT_READ);
+  assert.equal(buildSnapshotFromPrFacts(facts).lastCopilotRoundMaxSignal, null);
+});
 
 test.each(Object.keys(ROWS).flatMap((row) => Object.keys(COMMANDS).map((command) => [command, row])))("%s: %s", async (command, row) => {
   assert.deepEqual(await observe(command, ROWS[row]), EXPECTED[row][command]);
