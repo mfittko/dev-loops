@@ -83,11 +83,16 @@ const roundsOf = (reviews: Payload[], currentHeadSha: string, draftGate: Payload
 // consulted. An unobservable GraphQL state or any read failure counts as outstanding.
 async function isCopilotReviewOutstanding({ repo, pr, currentHeadSha, rawReviews }: PrRead, { env, recoveries }: DispositionRuntime) {
   if (rawReviews.some((r) => isCopilotLogin(r.login) && String(r.state).toUpperCase() === "PENDING" && r.commit_id === currentHeadSha)) return true;
+  const requestedRead = `gh api repos/${repo}/pulls/${pr}/requested_reviewers`;
   try {
     const requested: Payload = await readRequestedReviewers({ repo, pr }, { env });
-    if (!Array.isArray(requested?.users) || requested.users.some((u: Payload) => isCopilotLogin(u?.login))) return true;
+    if (!Array.isArray(requested?.users)) {
+      recoveries.add(`re-run this command after \`${requestedRead}\` returns a \`users\` array`);
+      return true;
+    }
+    if (requested.users.some((u: Payload) => isCopilotLogin(u?.login))) return true;
   } catch {
-    recoveries.add(`re-run this command after \`gh api repos/${repo}/pulls/${pr}/requested_reviewers\` answers`);
+    recoveries.add(`re-run this command after \`${requestedRead}\` answers`);
     return true;
   }
   const seen = await readCopilotReviewObservable({ repo, pr, headSha: currentHeadSha }, { env });

@@ -30,7 +30,7 @@ export function useMergeFake(runtime) {
   useGhBridge(async (command, args, env, stdin) => {
     const line = args.join(" ");
     const fixture = (args[0] === "run" && args[1] === "list") || (args[0] === "issue" && args[1] === "view")
-      || (args[0] === "pr" && args[1] === "view" && /headRefOid|statusCheckRollup|closingIssuesReferences/.test(line))
+      || (args[0] === "pr" && args[1] === "view" && /headRefOid|mergeStateStatus|statusCheckRollup|closingIssuesReferences/.test(line))
       || (args[0] === "api" && !args.includes("--jq") && /\/(requested_reviewers|pulls\/\d+\/reviews|issues\/\d+\/comments|issues\?milestone=\d+&[^ ]*)(\?| |$)/.test(line));
     if (!fixture) return runtime.runChild(command, args, env, stdin);
     // A thrown fixture read is a failed `gh` answer: its text picks the status that GitHub would send.

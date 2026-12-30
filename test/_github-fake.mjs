@@ -397,7 +397,7 @@ function ghWriteOf(method, url, body = {}) {
   if ((match = rest.match(/^pulls\/(\d+)\/merge$/u)) && method === "PUT") {
     // A refused merge is a 405, a moved head a 409, and a lost answer a 500.
     const failStatus = (message) => (/head branch was modified/iu.test(message) ? 409 : /connection reset/iu.test(message) ? 500 : 405);
-    return { ...run(["pr", "merge", match[1], "--repo", repo, `--${body.merge_method}`, "--match-head-commit", body.sha], (stdout) => parsed(stdout) ?? { sha: body.sha }), failStatus };
+    return { ...run(["pr", "merge", match[1], "--repo", repo, `--${body.merge_method}`, "--match-head-commit", body.sha], (stdout) => parsed(stdout) ?? {}), failStatus };
   }
   if (rest === "issues") {
     const args = [
@@ -629,9 +629,10 @@ export function answerGh(state, args, stdin) {
     state.pr.state = "MERGED";
     state.pr.mergeCommit = { oid: state.pr.headRefOid };
     state.writes.push({ type: "merge", headSha: state.pr.headRefOid });
-    return "";
+    return { sha: state.pr.mergeCommit.oid };
   }
-  if (args.length === 7 && args.join(" ").startsWith(`pr comment ${state.pr.number} --repo ${state.repo} --body `)) {
+  // `issue comment` on the pull request number is what the typed comment write sends.
+  if (args.length === 7 && ["pr", "issue"].some((group) => args.join(" ").startsWith(`${group} comment ${state.pr.number} --repo ${state.repo} --body `))) {
     state.writes.push({ type: "comment", body: args[6] });
     return `${state.pr.url}#issuecomment-${500 + state.writes.length}\n`;
   }

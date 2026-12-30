@@ -270,6 +270,7 @@ test("deferral_target_closing refuses a body that closes the issue holding this 
   const error = await mergePr(baseOptions(), runtime).catch((e) => e);
   assert.match(error.message, /deferral_target_closing \(issue 2425 still closes with this PR and holds a deferral comment from it \(source: the PR body\); recovery: replace the closing reference with "Refs #2425 \[slice: <id>\]" through edit-pr\.mjs, then run merge-pr again\)/);
   assert.equal(error.mergePrFailure.failures[0].precondition, "deferral_target_closing");
+  assert.match(error.mergePrFailure.recovery, /^replace the closing reference/);
   assert.equal(mergeCalls(calls).length, 0);
 });
 
@@ -1070,7 +1071,8 @@ test("converged_once refuses while a Copilot review is outstanding on the curren
   await expectCopilotRefusal("pending current-head review", { ...belowCap, reviews: [clean, pending] });
   await expectCopilotRefusal("Copilot requested", { ...belowCap, reviews: [clean], requestedReviewers: { users: [{ login: "Copilot" }], teams: [] } });
   await expectCopilotRefusal("requested-reviewers read failure", { ...belowCap, reviews: [clean], requestedReviewers: new Error("gh failed") });
-  await expectCopilotRefusal("requested-reviewers users not an array", { ...belowCap, reviews: [clean], requestedReviewers: {} });
+  const malformed = await expectCopilotRefusal("requested-reviewers users not an array", { ...belowCap, reviews: [clean], requestedReviewers: {} });
+  assert.match(reasonOf(malformed), /re-run this command after `gh api repos\/mfittko\/dev-loops\/pulls\/5\/requested_reviewers` returns a `users` array/);
   const copilotBot = { __typename: "Bot", login: "copilot-pull-request-reviewer" };
   await expectCopilotRefusal("GraphQL review request", { ...belowCap, reviews: [clean], graphql: { reviewRequests: { nodes: [{ requestedReviewer: copilotBot }] }, reviews: { nodes: [] } } });
   await expectCopilotRefusal("GraphQL PENDING current-head review", { ...belowCap, reviews: [clean], graphql: { reviewRequests: { nodes: [] }, reviews: { nodes: [{ state: "PENDING", author: { login: "copilot-pull-request-reviewer" }, commit: { oid: HEAD } }] } } });
@@ -1427,6 +1429,54 @@ test("a 405 answer of the merge is refused: a moved base names a new run, a prot
   }
 });
 
+const GREEN_EVIDENCE = [{ status: "COMPLETED", conclusion: "SUCCESS" }, { state: "SUCCESS", context: "gate-evidence" }];
+const STALE_EVIDENCE = [{ status: "COMPLETED", conclusion: "SUCCESS" }, { state: "FAILURE", context: "gate-evidence" }];
+const noWorkflow = (runtime) => {
+  const read = runtime.ghJson;
+  runtime.ghJson = async (args) => {
+    if (args[0] === "run" && args[1] === "list") throw new Error("HTTP 404: workflow gate-evidence.yml not found on the default branch");
+    return read(args);
+  };
+};
+
+test("a 405 names the gate-evidence recovery only when the repository has the Gate evidence workflow", async () => {
+  for (const [arrange, expected] of [[() => {}, /reconcile-gate-evidence-status\.mjs/], [noWorkflow, undefined]]) {
+    const { runtime } = makeRuntime({ prView: { statusCheckRollup: STALE_EVIDENCE } });
+    const answered = runtime.runChild;
+    runtime.runChild = async (cmd, args, env) => (args[1] === "merge" ? { stdout: "", stderr: "Pull Request is not mergeable", code: 1 } : answered(cmd, args, env));
+    arrange(runtime);
+    const { recovery } = (await mergePr(baseOptions(), runtime).catch((error) => error)).mergePrFailure;
+    if (expected) assert.match(recovery, expected);
+    else assert.equal(recovery, undefined);
+  }
+});
+
+test("the state read directly before the merge refuses anything but a clean state, with no write", async () => {
+  for (const [label, late, rollup, precondition, recovery] of [
+    ["blocked, stale gate-evidence", { mergeStateStatus: "BLOCKED" }, STALE_EVIDENCE, "merge_state_blocked", /reconcile-gate-evidence-status\.mjs/],
+    ["blocked, green gate-evidence", { mergeStateStatus: "BLOCKED" }, GREEN_EVIDENCE, "merge_state_blocked", /^satisfy the required check/],
+    ["behind", { mergeStateStatus: "BEHIND" }, GREEN_EVIDENCE, "merge_state_behind", /refresh-pr-base\.mjs --repo mfittko\/dev-loops --pr 5/],
+    ["conflict", { mergeStateStatus: "DIRTY" }, GREEN_EVIDENCE, "merge_state_conflict", /refresh-pr-base\.mjs/],
+    ["unknown", { mergeStateStatus: "UNKNOWN" }, GREEN_EVIDENCE, "merge_state_unreadable", /run merge-pr again$/],
+    ["read failure", new Error("HTTP 422: no answer"), GREEN_EVIDENCE, "merge_state_unreadable", /run merge-pr again$/],
+  ]) {
+    const { runtime, calls } = makeRuntime({ prView: { statusCheckRollup: rollup } });
+    const read = runtime.ghJson;
+    runtime.ghJson = async (args) => {
+      // Only the narrow read before the write asks for the merge state without the title.
+      const line = args.join(" ");
+      if (!line.includes("mergeStateStatus") || line.includes("title")) return read(args);
+      if (late instanceof Error) throw late;
+      return { mergeable: "MERGEABLE", ...late };
+    };
+    const failed = (await mergePr(baseOptions(), runtime).catch((error) => error)).mergePrFailure;
+    assert.equal(failed?.failures?.[0].precondition, precondition, label);
+    assert.match(failed.recovery, recovery, label);
+    assert.equal(mergeCalls(calls).length, 0, label);
+    assert.deepEqual([calls.comments, calls.postMerge], [[], []], label);
+  }
+});
+
 test("a lost answer of the merge is confirmed by the read of the pull request, and unknown without it", async () => {
   for (const [pull, merged] of [[{ merged: true, merge_commit_sha: MERGE_COMMIT, head: { sha: HEAD } }, true], [{}, null]]) {
     const { runtime, calls } = makeRuntime();
@@ -1439,7 +1489,7 @@ test("a lost answer of the merge is confirmed by the read of the pull request, a
     const result = await mergePr(baseOptions(), runtime).catch((error) => error.mergePrFailure);
     assert.equal(result.merged, merged);
     assert.equal(calls.postMerge.length > 0, merged === true);
-    if (merged === null) assert.match(result.recovery, /read the state of PR #5/);
+    if (merged === null) assert.match(result.recovery, /read the state of PR #5.*when it is MERGED.*deferred findings.*run-post-merge-actions\.mjs --repo-root <main checkout> --pr 5.*cleanup-worktree\.mjs/);
   }
 });
 

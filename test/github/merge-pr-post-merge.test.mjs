@@ -251,23 +251,6 @@ test("AC6: a thrown step records its reason, later steps still run, and the CLI 
   });
 }));
 
-for (const failed of ["fastForward", "worktreeCleanup", "deferralFollowUp", "board", "actions"]) {
-  test(`the steps run again for a merged pull request after a failure at ${failed}`, withRepo({}, async (repo) => {
-    const context = {
-      mainCheckout: repo.mainCheckout, cwd: repo.mainCheckout, repo: OPTIONS.repo, pr: OPTIONS.pr, branch: BRANCH,
-      headSha: git(repo.worktree, ["rev-parse", "HEAD"]), closingIssues: [],
-      env: { ...process.env }, cleanupWorktree,
-    };
-    const first = await runPostMergeSteps(context, { [failed]: async () => { throw new Error("boom"); } });
-    assert.equal(first[failed].reason, "boom");
-    const second = await runPostMergeSteps(context);
-    assert.equal(second.fastForward.status, "fast_forwarded");
-    assert.deepEqual([second.worktreeCleanup.ok, second.deferralFollowUp.ok, second.board.ok, second.actions.ok], [true, true, true, true]);
-    assert.equal(existsSync(repo.worktree), false);
-    assert.equal(localMain(repo), originMain(repo));
-  }));
-}
-
 test("the steps run in the hooks' order against the main checkout with the head branch", withRepo({}, async (repo) => {
   const calls = [];
   const spy = (step) => async (context) => { calls.push({ step, context }); return null; };

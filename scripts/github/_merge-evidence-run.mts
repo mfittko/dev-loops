@@ -47,7 +47,7 @@ async function readRuns({ repo, headSha }: { repo: string; headSha: string }, en
 export async function resolveGateEvidenceRunRefusal(
   { repo, pr: _pr, headSha, check }: { repo: string; pr: number; headSha: string; check: boolean },
   { env, sleep, now, intervalMs, timeoutMs, stderr }: EvidenceRunRuntime,
-): Promise<{ refusal: GateRunRefusal | null; waited: boolean }> {
+): Promise<{ refusal: GateRunRefusal | null; waited: boolean; noWorkflow?: true }> {
   const deadline = now() + timeoutMs;
   const newestFirst = (a: Run, b: Run) => Number(b.databaseId) - Number(a.databaseId);
   let waited = false;
@@ -55,7 +55,7 @@ export async function resolveGateEvidenceRunRefusal(
   for (;;) {
     // The last poll starts at the deadline, so it keeps a usable bound (never longer than the whole wait).
     const runs = await readRuns({ repo, headSha }, env, Math.max(deadline - now(), Math.min(GATE_EVIDENCE_MIN_READ_MS, timeoutMs)));
-    if (runs === "none") return { refusal: null, waited };
+    if (runs === "none") return { refusal: null, waited, noWorkflow: true };
     if (runs === "timed_out") {
       return { refusal: { kind: "active", runId: lastActiveId ?? undefined, detail: `the Gate evidence run read for head ${headSha} timed out after ${Math.round(timeoutMs / 1000)}s${lastActiveId === null ? "" : ` (last active run ${lastActiveId})`}` }, waited };
     }

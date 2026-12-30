@@ -61,11 +61,12 @@ const VALID_METHODS = new Set(["squash", "merge", "rebase"]);
 type Env = NodeJS.ProcessEnv;
 /** A GitHub payload that each reader checks field by field. */
 type Payload = any;
-interface Refusal { reason: string; recovery?: string }
+interface Refusal { reason: string; recovery?: string; labelled?: true }
 /** One failed precondition. The recovery joins the reason only in an output. */
 interface Failure extends Refusal { precondition: string }
-const failure = (precondition: string, { reason, recovery }: Refusal): Failure => ({ precondition, reason, recovery });
-const withRecovery = ({ reason, recovery }: Refusal) => (recovery ? `${reason}; ${recovery}` : reason);
+const failure = (precondition: string, refusal: Refusal): Failure => ({ precondition, ...refusal });
+/** `labelled` names the recovery as one in the joined text; the field never holds the label. */
+const withRecovery = ({ reason, recovery, labelled }: Refusal) => (recovery ? `${reason}; ${labelled ? "recovery: " : ""}${recovery}` : reason);
 const shown = (failed: Failure) => ({ precondition: failed.precondition, reason: withRecovery(failed) });
 const PR_VIEW_FIELDS = "mergeable,mergeStateStatus,title,headRefOid,headRefName,baseRefOid,baseRefName,isDraft,state,body,url,statusCheckRollup,closingIssuesReferences";
 export interface MergePrOptions {
@@ -192,7 +193,7 @@ Preconditions (each refuses with a machine-readable reason naming the failing on
   names this script; checked before the first GitHub read; a verified native Codex
   child without either marker always refuses; --check needs no grant),
   gate_evidence_run (waits up to 540 s for a queued or in-progress Gate
-  evidence run of the head, one gh run list per 15 s; the caller's tool timeout
+  evidence run of the head, one run-list read per 15 s; the caller's tool timeout
   must cover the wait; refuses with one recovery, the same text in the reason
   and in the recovery field, when the newest non-cancelled run failed and the
   gate-evidence status is not success, the wait or a run read timed out, or the
@@ -274,7 +275,10 @@ Merge classes:
 Output (stdout, JSON): { ok, merged, mergeCommit, approvedBy, mergeClass, approvalVia, approvalMatch, approveMergeLine, method, repo, pr, headSha, copilotConvergenceState, copilotDisposition, copilotCarriedConvergence, copilotBodyDisposition, droppedActItems, postMerge, ciRequirement }
   A refused merge prints the stderr refusal JSON with merged:false. A refused merge write names a recovery
   there when it is known (a new run after a moved head or base). merged:null means the answer of the merge
-  write was lost and the read of the PR did not show the merge; the recovery is to read the PR state.
+  write was lost and the read of the PR did not show the merge; the recovery is to read the PR state and,
+  when it is MERGED, to run the later steps by hand.
+  A real run reads the merge state again directly before the write and refuses with no write unless it is
+  clean: merge_state_blocked, merge_state_behind, merge_state_conflict or merge_state_unreadable.
   ciRequirement: "waived_by_config" when a local validation artifact satisfied ci_green; else absent
   droppedActItems: [{ fingerprint, decision }] for each open act item that the --operator-focus-file rejected at the
   act-list check, on the merge and --check results; [] without the flag, without an act list, or when the
@@ -588,7 +592,8 @@ async function resolveDeferralTargetClosingRefusal({ options, prView }: { option
     const bodyCloses = closingRefs(prView?.body, options.repo).some((ref) => ref.repo === "" && ref.number === issue);
     return failure("deferral_target_closing", {
       reason: `issue ${issue} still closes with this PR and holds a deferral comment from it (source: ${bodyCloses ? "the PR body" : "a manual issue link"})`,
-      recovery: `recovery: ${bodyCloses ? `replace the closing reference with "Refs #${issue} [slice: <id>]" through edit-pr.mjs` : "remove the manual issue link"}, then run merge-pr again`,
+      recovery: `${bodyCloses ? `replace the closing reference with "Refs #${issue} [slice: <id>]" through edit-pr.mjs` : "remove the manual issue link"}, then run merge-pr again`,
+      labelled: true,
     });
   }
   return null;
@@ -1053,26 +1058,56 @@ export async function mergePr(options: MergePrOptions, runtime: MergePrRuntime =
     }
   }
 
+  // A required `gate-evidence` context blocks the merge, and GitHub's text never names it (ADR 0076).
+  // Without the workflow there is no run to re-fire.
+  const gateEvidenceRecovery = () => {
+    const state = resolveNamedContextState(prView?.statusCheckRollup, LOOP_DERIVED_CI_CHECK_NAME);
+    if (gateRun.noWorkflow || state === "success") return undefined;
+    return `the required \`${LOOP_DERIVED_CI_CHECK_NAME}\` context is ${state} at head ${currentHeadSha}; this required check needs a COMPLETED Gate-evidence run, so run \`dev-loops-run --repo-root <checkout> scripts/github/reconcile-gate-evidence-status.mjs --repo ${options.repo} --pr ${options.pr}\` (it re-runs the Gate-evidence run when the evidence is satisfied; when it reports no-run-to-refire, start a new run with a gate-verdict event for the head, the lost-run recovery in skills/docs/merge-preconditions.md; when it reports evidence-not-satisfied-fail-closed, run merge-pr with --check and fix the other failures it lists), then call merge-pr again (see ADR 0043 / the reporter split in ADR 0076)`;
+  };
+
+  // The REST merge lets a token that may bypass a branch rule merge past it, so the state is read again directly before the write.
+  // Only a clean state merges; a failed or incomplete read refuses.
+  let mergeState: Payload = null;
+  let mergeStateError = "";
+  try {
+    mergeState = (await viewPr({ repo: options.repo, pr: options.pr, fields: "mergeable,mergeStateStatus" }, { env })).pr;
+  } catch (error) {
+    mergeStateError = `: ${error instanceof Error ? error.message : String(error)}`;
+  }
+  const mergeability = mergeState?.mergeStateStatus ? classifyMergeability(mergeState) : "unknown";
+  if (mergeability !== "clean") {
+    const baseRefresh = `run \`dev-loops-run --repo-root <lane worktree> scripts/loop/refresh-pr-base.mjs --repo ${options.repo} --pr ${options.pr}\`, pass the gate round at the new head, then run merge-pr again`;
+    const [precondition, refusal]: [string, Refusal] = mergeability === "blocked"
+      ? ["merge_state_blocked", { reason: "GitHub reports mergeStateStatus BLOCKED (a required check or ruleset is unmet)", recovery: gateEvidenceRecovery() ?? "satisfy the required check, review or ruleset that GitHub names on the PR page, then run merge-pr again" }]
+      : mergeability === "behind"
+        ? ["merge_state_behind", { reason: `GitHub reports mergeStateStatus BEHIND (head ${currentHeadSha} is behind ${baseRefName})`, recovery: baseRefresh }]
+        : mergeability === "conflict"
+          ? ["merge_state_conflict", { reason: "GitHub reports a merge conflict", recovery: baseRefresh }]
+          : ["merge_state_unreadable", { reason: `the merge state of the PR could not be read${mergeStateError}`, recovery: "wait until GitHub reports the merge state, then run merge-pr again" }];
+    throw preconditionRefusal(failure(precondition, refusal), { ...headFields(), mergeClass: verdict.mergeClass });
+  }
+
   // All preconditions satisfied — perform the merge. NEVER a tag or publish.
   // The write carries the head every precondition was checked against, so a push in between merges nothing.
   const outcome = await mergePullRequest({ repo: options.repo, pr: options.pr, method: options.method, sha: currentHeadSha }, { env });
-  if (outcome.result === "unknown") {
-    // `merged: null`: GitHub may have merged, and the read after the lost answer did not show it.
-    const recovery = `read the state of PR #${options.pr}; when it is not MERGED, run merge-pr again`;
-    throw mergeRefusal(`the merge of PR #${options.pr} is unknown: ${outcome.error.message}; ${recovery}`, { ...headFields(), merged: null, recovery });
-  }
   if (outcome.result === "rejected") {
-    // A required `gate-evidence` context surfaces first here, and GitHub's text for the block never names it (ADR 0076).
-    const gateEvidenceState = resolveNamedContextState(prView?.statusCheckRollup, LOOP_DERIVED_CI_CHECK_NAME);
     let recovery;
     if (outcome.reason === "conflict") recovery = "run merge-pr again; it reads the head and the gates again";
-    else if (outcome.reason === "blocked by policy" && gateEvidenceState !== "success") {
-      recovery = `the required \`${LOOP_DERIVED_CI_CHECK_NAME}\` context is ${gateEvidenceState} at head ${currentHeadSha}; this required check needs a COMPLETED Gate-evidence run, so run \`dev-loops-run --repo-root <checkout> scripts/github/reconcile-gate-evidence-status.mjs --repo ${options.repo} --pr ${options.pr}\` (it re-runs the Gate-evidence run when the evidence is satisfied; when it reports no-run-to-refire, start a new run with a gate-verdict event for the head, the lost-run recovery in skills/docs/merge-preconditions.md; when it reports evidence-not-satisfied-fail-closed, run merge-pr with --check and fix the other failures it lists), then call merge-pr again (see ADR 0043 / the reporter split in ADR 0076)`;
-    }
+    // GitHub answers a protection rule with 405; 401, 403 and 451 are no statement about a required check.
+    else if ((outcome.error as { status?: number }).status === 405) recovery = gateEvidenceRecovery();
     throw mergeRefusal(`the merge of PR #${options.pr} was refused: ${withRecovery({ reason: outcome.error.message, recovery })}`, { ...headFields(), ...(recovery ? { recovery } : {}) });
   }
-  // A merge write answers `confirmed` here: it has no "already satisfied" or "partial" outcome.
-  const mergeCommit = outcome.result === "confirmed" ? outcome.data.sha : null;
+  // Only `confirmed` counts as merged.
+  if (outcome.result !== "confirmed") {
+    // `merged: null`: GitHub may have merged, and the read after the lost answer did not show it.
+    const branch = typeof prView?.headRefName === "string" && prView.headRefName ? shellQuote(prView.headRefName) : "<head branch>";
+    const tool = "dev-loops-run --repo-root <main checkout> scripts/loop/";
+    const recovery = `read the state of PR #${options.pr}; when it is not MERGED, run merge-pr again; when it is MERGED, run the later steps by hand: post the deferred findings of its closing issue on the release issue with scripts/github/comment-issue.mjs (deferral follow-up), run \`${tool}run-post-merge-actions.mjs --repo-root <main checkout> --pr ${options.pr}\`, then run \`${tool}cleanup-worktree.mjs --repo-root <main checkout> --branch ${branch} --head-sha ${currentHeadSha}\``;
+    const detail = "error" in outcome ? outcome.error.message : `the write answered ${outcome.result}`;
+    throw mergeRefusal(`the merge of PR #${options.pr} is unknown: ${detail}; ${recovery}`, { ...headFields(), merged: null, recovery });
+  }
+  const mergeCommit = outcome.data.sha;
 
   // Only a confirmed merge reaches the post-merge steps. Record the merge on stderr first: the actions
   // step can outlast a caller's tool timeout, and a killed process must still leave the merge visible.

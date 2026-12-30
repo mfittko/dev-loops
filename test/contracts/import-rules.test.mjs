@@ -509,7 +509,6 @@ const LISTED = {
     "poster-rest": ["scripts/github/upsert-checkpoint-verdict.mts -> ./_verdict-body.mts"],
     merge: [
       "scripts/github/merge-pr.mts -> ./_patch-id.mts",
-      "scripts/loop/resolve-dev-loop-startup.mts -> ./_retrospective-checkpoint.mts",
     ],
     "size-decision": ["scripts/loop/check-size-budget.mts -> @dev-loops/core/analysis/diff-analyzer"],
     "none named": [

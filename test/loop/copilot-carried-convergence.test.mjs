@@ -824,13 +824,13 @@ async function runMerge(fixture, { threads = [], delta = DOCS_DELTA, prOwn = del
   const ok = (value) => ({ code: 0, stdout: typeof value === "string" ? value : JSON.stringify(value), stderr: "" });
   const runChild = async (_cmd, args) => {
     const joined = args.join(" ");
-    if (args[0] === "pr" && args[1] === "view" && /headRefOid|closingIssuesReferences/.test(joined)) {
+    if (args[0] === "pr" && args[1] === "view" && /headRefOid|mergeStateStatus|closingIssuesReferences/.test(joined)) {
       return ok({ mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", title: "feat: converged-once", headRefOid: HEAD, headRefName: "", baseRefName: "main", baseRefOid: PRIOR, isDraft: false, state: "OPEN", body: "", closingIssuesReferences: [], url: "https://example.test/pr", statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }] });
     }
     if (args[0] === "issue" && args[1] === "comment") return ok("");
     if (args[0] === "pr" && args[1] === "view" && joined.includes("baseRefName")) return ok("main\n");
     if (args[0] === "pr" && args[1] === "view" && joined.includes("mergeCommit")) return ok({ mergeCommit: { oid: FIX }, state: "MERGED" });
-    if (args[0] === "pr" && args[1] === "merge") return ok("");
+    if (args[0] === "pr" && args[1] === "merge") return ok({ sha: FIX });
     if (args[0] === "run" && args[1] === "list") return ok([]);
     if (joined.includes(`pulls/${PR}/files`)) return ok([[]]);
     if (joined.includes(`pulls/${PR}/reviews`)) return ok([fixture.reviews.map(toRestReview)]);
