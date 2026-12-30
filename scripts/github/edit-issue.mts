@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { booleanFlagValue, parseCommandArgs, parseIssueNumber, resolveBodyOrFile, runChild } from "../_cli-primitives.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { assertIssuePromotable, assertWritableBody, editIssue as coreEditIssue } from "@dev-loops/core/github/issue-ops";
+import { assertIssuePromotable, assertWritableBody, editIssue as coreEditIssue, viewIssue } from "@dev-loops/core/github/issue-ops";
 import { detectGrillEmbedHeading } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { assertLabelsAllowed, loadLabelAllowlist } from "@dev-loops/core/config/label-allowlist";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
@@ -242,8 +242,7 @@ export async function editIssue(options: EditRequest, { env = process.env, ghCom
     const body = await resolveBodyOrFile({ body: options.body, bodyFile: options.bodyFile, allowStdin: true, allowEmptyBody: options.allowEmptyBody });
     let baseline;
     try {
-      const view = await run(ghCommand, ["issue", "view", String(options.issue), "--repo", options.repo!, "--json", "body"], env);
-      if (view && view.code === 0) baseline = JSON.parse(view.stdout).body;
+      baseline = (await viewIssue({ repo: options.repo!, issue: options.issue!, fields: "body" }, { env })).issue.body;
     } catch {
       baseline = undefined;
     }

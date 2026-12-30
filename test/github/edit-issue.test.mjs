@@ -19,7 +19,7 @@ function stubGh({ code = 0, stderr = "" } = {}) {
   // Answer the waiver-baseline `issue view` read without recording it in calls.
   const run = (cmd, args, env) =>
     args[1] === "view" ? Promise.resolve({ code: 0, stdout: JSON.stringify({ body: "", assignees: [] }), stderr: "" }) : stub.run(cmd, args, env);
-  return { run, calls: stub.calls };
+  return { run: useGhBridge(run), calls: stub.calls };
 }
 
 test("editIssue: refuses a body write that adds an adr-tripwire:allow line (PR bodies are issue bodies)", async () => {
@@ -37,7 +37,7 @@ test("editIssue (#2898): refuses to untick a checked row unless --allow-untick",
     const stub = makeGhStub([{ code: 0, stdout: "u\n", stderr: "" }], { repeatLastOnOverflow: true });
     const run = (cmd, args, env) =>
       args[1] === "view" ? Promise.resolve({ code: 0, stdout: JSON.stringify({ body: live, assignees: [] }), stderr: "" }) : stub.run(cmd, args, env);
-    return editIssue({ repo: "o/n", issue: 7, body, addAssignees: [], removeAssignees: [], ...extra }, { run }).then(() => stub.calls);
+    return editIssue({ repo: "o/n", issue: 7, body, addAssignees: [], removeAssignees: [], ...extra }, { run: useGhBridge(run) }).then(() => stub.calls);
   };
   await assert.rejects(() => attempt("## AC\n- [ ] Tests pass\n- [x] Docs"), /CHECKLIST-SCOPE-ONE-MODEL.*1 checked row.*#7.*"Tests pass"/s);
   assert.equal((await attempt("## AC\n- [x] Tests pass\n- [x] Docs\n- [ ] New")).length, 1);
@@ -52,7 +52,7 @@ test("editIssue: a body that drops the spike no-merge marker line is accepted (t
   const stub = makeGhStub([{ code: 0, stdout: "u\n", stderr: "" }], { repeatLastOnOverflow: true });
   const run = (cmd, args, env) =>
     args[1] === "view" ? Promise.resolve({ code: 0, stdout: JSON.stringify({ body: live, assignees: [] }), stderr: "" }) : stub.run(cmd, args, env);
-  await editIssue({ repo: "o/n", issue: 7, body: "text", addAssignees: [], removeAssignees: [] }, { run });
+  await editIssue({ repo: "o/n", issue: 7, body: "text", addAssignees: [], removeAssignees: [] }, { run: useGhBridge(run) });
   assert.equal(stub.calls.length, 1);
 });
 

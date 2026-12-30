@@ -32,7 +32,7 @@ interface LinkedPrCandidate {
 }
 
 export { open as openRepo, viewIssue, readSubIssues, VIEW_ISSUE_DEFAULT_FIELDS, ISSUE_PARENT_QUERY, buildIssueParentGhArgs } from "./issue-reads.mts";
-export { createIssue, editIssue, assertWritableBody, NO_OVERRIDE_BODY_REMEDY, postIssueComment, updateIssueComment } from "./issue-writes.mts";
+export { createIssue, editIssue, assertWritableBody, NO_OVERRIDE_BODY_REMEDY, postIssueComment, updateIssueComment, addSubIssue, reorderSubIssue } from "./issue-writes.mts";
 
 /**
  * Core `gh issue` operations, extracted from the thin CLI wrappers under

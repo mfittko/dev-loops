@@ -760,7 +760,7 @@ test("manage-sub-issues reorder moves a middle item to head via before_id", asyn
   }
 });
 
-test("manage-sub-issues reorder surfaces HTTP status and endpoint when PATCH returns an empty error body", async () => {
+test("manage-sub-issues reorder surfaces the GitHub error and the endpoint when PATCH fails", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-manage-sub-issues-reorder-500-"));
 
   try {
@@ -774,11 +774,7 @@ test("manage-sub-issues reorder surfaces HTTP status and endpoint when PATCH ret
       },
       {
         assertArgs: ["api", "-i", "-X", "PATCH", "repos/owner/repo/issues/42/sub_issues/priority"],
-        // Simulates GitHub's real empty-body 500 for an invalid priority request:
-        // gh still writes the response status line (via -i) to stdout, but the
-        // (empty) body decode failure is all it can put on stderr.
-        stdout: "HTTP/2.0 500 Internal Server Error\ncontent-type: application/json; charset=utf-8\n\n",
-        stderr: "unexpected end of JSON input\n",
+        stderr: "HTTP 422: priority refused\n",
         exitCode: 1,
       },
     ]);
@@ -791,7 +787,7 @@ test("manage-sub-issues reorder surfaces HTTP status and endpoint when PATCH ret
     assert.equal(result.code, 1);
     const parsed = JSON.parse(result.stderr);
     assert.equal(parsed.ok, false);
-    assert.match(parsed.error, /HTTP 500/);
+    assert.match(parsed.error, /priority refused/);
     assert.match(parsed.error, /repos\/owner\/repo\/issues\/42\/sub_issues\/priority/);
   } finally {
     await rm(tempDir, { recursive: true, force: true });

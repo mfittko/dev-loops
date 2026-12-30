@@ -3,12 +3,11 @@ import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs, parseIssueNumber, parseAllowedRefsCsv, runChild } from "../_cli-primitives.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { assertIssuePromotable, commentIssue as coreCommentIssue, resolveCommentBody } from "@dev-loops/core/github/issue-ops";
+import { assertIssuePromotable, commentIssue as coreCommentIssue, resolveCommentBody, viewIssue } from "@dev-loops/core/github/issue-ops";
 import { createPiAdapter } from "@dev-loops/core/harness";
 import { labelToLevel, resolvePriorities } from "@dev-loops/core/config";
 import { readDevloopsSettings } from "@dev-loops/core/projects/resolve-project";
 import { resolveColumnRef } from "@dev-loops/core/projects/board-columns";
-// @ts-expect-error TS7016: the core module is plain JavaScript without declarations.
 import { resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { fetchSpecChangeFacts, interpretRefinementGrillState, GRILL_STATE } from "@dev-loops/core/loop/refinement-grill-state";
 import { buildGrillFactsSnapshot } from "@dev-loops/core/loop/issue-refinement-artifact";
@@ -223,12 +222,12 @@ async function promoteGrillClean({ repo, issue, cwd: callerCwd, env, run: rawRun
 
 async function promoteGrillCleanSteps({ repo, issue, cwd, env, run, signal }: { repo: string; issue: number; cwd: string; env: NodeJS.ProcessEnv; run: typeof runChild; signal: AbortSignal }) {
   try {
-    const read = await run("gh", ["api", `repos/${repo}/issues/${issue}`, "--jq", "{pr: (.pull_request != null), labels: [.labels[].name]}"], env);
-    if (read.code !== 0) throw new Error(read.stderr?.trim() || `gh exit code ${read.code}`);
-    const { pr, labels } = JSON.parse(read.stdout);
-    if (pr) return null;
+    const card = (await viewIssue({ repo, issue, fields: "labels,url" }, { env, signal })).issue;
+    // The number of a pull request reads that pull request.
+    if (/\/pull\/\d+$/u.test(card.url)) return null;
+    const labels: string[] = card.labels.map((label: { name: string }) => label.name);
     const priorities = resolvePriorities(readDevloopsSettings(cwd).priorities);
-    if (!labels.some((label: string) => ["P0", "P1"].includes(labelToLevel(label, priorities) ?? ""))) return null;
+    if (!labels.some((label) =>["P0", "P1"].includes(labelToLevel(label, priorities) ?? ""))) return null;
     const facts = await fetchSpecChangeFacts({ repo, number: issue, env, runChild: run });
     const grill = interpretRefinementGrillState(buildGrillFactsSnapshot({
       body: facts.body,

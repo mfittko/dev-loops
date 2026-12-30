@@ -3,7 +3,7 @@ import { formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.
 import { parseCommandArgs, parsePositiveInteger, runChild } from "../_cli-primitives.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { flattenPaginatedSlurp } from "./post-gate-findings.mts";
+import { addSubIssue, readSubIssues, reorderSubIssue } from "@dev-loops/core/github/issue-ops";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 type SubIssueCommand = "list" | "add" | "reorder" | "verify";
 interface SubIssueOptions extends OutputOptions {
@@ -176,98 +176,47 @@ export function parseManageSubIssuesCliArgs(argv: readonly string[]): SubIssueOp
   }
   return options;
 }
-function buildSubIssuesListPath(owner, name, issue) {
-  return `repos/${owner}/${name}/issues/${issue}/sub_issues`;
-}
-function buildIssueGetPath(owner, name, issue) {
-  return `repos/${owner}/${name}/issues/${issue}`;
-}
-function buildSubIssueAddPath(owner, name, issue) {
-  return `repos/${owner}/${name}/issues/${issue}/sub_issues`;
-}
-function buildSubIssueReorderPath(owner, name, issue) {
-  return `repos/${owner}/${name}/issues/${issue}/sub_issues/priority`;
-}
-function normalizeSubIssue(raw) {
+function normalizeSubIssue(raw: unknown): SubIssue | null {
   if (!raw || typeof raw !== "object") {
     return null;
   }
-  const id = raw.id;
-  const number = raw.number;
-  const title = typeof raw.title === "string" ? raw.title : "";
-  const state = typeof raw.state === "string" ? raw.state.toLowerCase() : null;
-  if (!Number.isInteger(id) || id <= 0) {
+  const { id, number, title, state: rawState } = raw as Partial<Record<keyof SubIssue, unknown>>;
+  const state = typeof rawState === "string" ? rawState.toLowerCase() : null;
+  if (typeof id !== "number" || !Number.isInteger(id) || id <= 0) {
     return null;
   }
-  if (!Number.isInteger(number) || number <= 0) {
+  if (typeof number !== "number" || !Number.isInteger(number) || number <= 0) {
     return null;
   }
   if (state !== "open" && state !== "closed") {
     return null;
   }
-  return { id, number, title, state };
+  return { id, number, title: typeof title === "string" ? title : "", state };
 }
 
-function extractEndpoint(args) {
-  return args.find((a) => typeof a === "string" && a.startsWith("repos/")) ?? "unknown endpoint";
-}
-function extractHttpStatus(output) {
-  const match = /^HTTP\/\S+\s+(\d{3})/m.exec(output ?? "");
-  return match ? match[1] : null;
-}
-/**
- * Call gh api with optional JSON parsing.
- * @param {boolean} [expectJson=true] - When false, skip JSON parsing (for empty-body responses like PATCH reorder).
- */
-async function ghApi(ghCommand, args, env, expectJson = true) {
-  // Non-JSON calls (POST/PATCH with empty bodies) pass -i so a non-2xx response
-  // still surfaces its HTTP status even when the body is empty. JSON calls are
-  // left untouched since -i would break body parsing.
-  const captureStatus = !expectJson;
-  const apiArgs = captureStatus ? ["-i", ...args] : args;
-  const result = await runChild(ghCommand, ["api", ...apiArgs], env);
-  if (result.code !== 0) {
-    const endpoint = extractEndpoint(args);
-    const status = captureStatus ? extractHttpStatus(result.stdout) : null;
-    // "empty response body" only makes sense for the -i (captureStatus) path;
-    // for JSON/GET calls an empty stderr means fall back to the exit code.
-    const detail = result.stderr.trim()
-      || (captureStatus ? "empty response body" : `exit code ${result.code}`);
-    const statusPart = status ? ` (HTTP ${status})` : "";
-    throw new Error(`gh api command failed${statusPart} for ${endpoint}: ${detail}`);
-  }
-  if (!expectJson) {
-    return null;
-  }
-  return parseJsonText(result.stdout);
-}
-async function listSubIssues(owner, name, issue, { env, ghCommand }) {
-  const path = buildSubIssuesListPath(owner, name, issue);
-  const payload = await ghApi(ghCommand, ["--paginate", "--slurp", path], env);
+async function listSubIssues(repo: string, issue: number, { env }: GhIo) {
+  const payload = await readSubIssues({ repo, issue }, { env });
   if (!Array.isArray(payload)) {
     throw new Error("Invalid sub-issues payload: expected an array");
   }
-  const subIssues = [];
-  for (const raw of flattenPaginatedSlurp(payload)) {
-    const normalized = normalizeSubIssue(raw);
-    if (normalized) {
-      subIssues.push(normalized);
-    }
-  }
-  return subIssues;
+  return payload.map(normalizeSubIssue).filter((entry) => entry !== null);
 }
-async function getIssueId(owner, name, issueNumber, { env, ghCommand }) {
-  const path = buildIssueGetPath(owner, name, issueNumber);
-  const payload = await ghApi(ghCommand, [path], env);
-  const id = payload?.id;
-  if (!Number.isInteger(id) || id <= 0) {
+// The database id that the sub-issue writes take. gh-wire has no read that gives it, so this stays on `gh`.
+async function getIssueId(repo: string, issueNumber: number, { env, ghCommand }: Required<GhIo>) {
+  const path = `repos/${repo}/issues/${issueNumber}`;
+  const result = await runChild(ghCommand, ["api", path], env);
+  if (result.code !== 0) {
+    throw new Error(`gh api command failed for ${path}: ${result.stderr.trim() || `exit code ${result.code}`}`);
+  }
+  // cast: the shape of the answer is checked on the next line.
+  const id = (parseJsonText(result.stdout) as { id?: unknown } | null)?.id;
+  if (typeof id !== "number" || !Number.isInteger(id) || id <= 0) {
     throw new Error(`Could not resolve id for issue #${issueNumber}`);
   }
   return id;
 }
-export async function runList({ repo, issue }, { env = process.env, ghCommand = "gh" } = {}) {
-  const { owner, name } = parseRepoSlug(repo);
-  const subIssues = await listSubIssues(owner, name, issue, { env, ghCommand });
+export async function runList({ repo, issue }: { repo: string; issue: number }, { env = process.env }: GhIo = {}) {
+  const subIssues = await listSubIssues(repo, issue, { env });
   return {
     ok: true,
     repo,
@@ -276,11 +225,9 @@ export async function runList({ repo, issue }, { env = process.env, ghCommand = 
     subIssues: subIssues.map(({ number, title, state, id }) => ({ number, title, state, id })),
   };
 }
-export async function runAdd({ repo, issue, child }, { env = process.env, ghCommand = "gh" } = {}) {
-  const { owner, name } = parseRepoSlug(repo);
-  const childId = await getIssueId(owner, name, child, { env, ghCommand });
-  const path = buildSubIssueAddPath(owner, name, issue);
-  await ghApi(ghCommand, ["-X", "POST", path, "-F", `sub_issue_id=${childId}`], env, false);
+export async function runAdd({ repo, issue, child }: { repo: string; issue: number; child: number }, { env = process.env, ghCommand = "gh" }: GhIo = {}) {
+  const childId = await getIssueId(repo, child, { env, ghCommand });
+  await addSubIssue({ repo, issue, subIssueId: childId }, { env });
   return {
     ok: true,
     repo,
@@ -289,36 +236,27 @@ export async function runAdd({ repo, issue, child }, { env = process.env, ghComm
     child,
   };
 }
-export async function runReorder({ repo, issue, order }, { env = process.env, ghCommand = "gh" } = {}) {
-  const { owner, name } = parseRepoSlug(repo);
-  const subIssues = await listSubIssues(owner, name, issue, { env, ghCommand });
+export async function runReorder({ repo, issue, order }: { repo: string; issue: number; order: number[] }, { env = process.env }: GhIo = {}) {
+  const subIssues = await listSubIssues(repo, issue, { env });
   const idByNumber = new Map(subIssues.map((si) => [si.number, si.id]));
   for (const n of order) {
     if (!idByNumber.has(n)) {
       throw new Error(`Issue #${n} is not a sub-issue of #${issue}`);
     }
   }
-  const reorderPath = buildSubIssueReorderPath(owner, name, issue);
   // GitHub's priority endpoint rejects after_id=0 (the "no predecessor" cursor)
   // with an HTTP 500. To place the first requested item at the head, move it
   // before the current head instead — or skip the call entirely if it's
   // already there.
-  const currentHeadId = subIssues[0]?.id;
-  let afterId;
-  for (let index = 0; index < order.length; index += 1) {
-    const subIssueId = idByNumber.get(order[index]);
-    if (index === 0) {
-      afterId = subIssueId;
-      if (subIssueId === currentHeadId) {
-        continue; // already at the head; no call needed
-      }
-      const fieldArgs = ["-F", `sub_issue_id=${subIssueId}`, "-F", `before_id=${currentHeadId}`];
-      await ghApi(ghCommand, ["-X", "PATCH", reorderPath, ...fieldArgs], env, false);
-      continue;
+  // `!`: every ordered number is a sub-issue, so the list holds a head and each id.
+  const ids = order.map((n) => idByNumber.get(n)!);
+  for (const [index, subIssueId] of ids.entries()) {
+    if (index > 0) {
+      await reorderSubIssue({ repo, issue, subIssueId, afterId: ids[index - 1]! }, { env });
+    } else if (subIssueId !== subIssues[0]!.id) {
+      // Already at the head means no call.
+      await reorderSubIssue({ repo, issue, subIssueId, beforeId: subIssues[0]!.id }, { env });
     }
-    const fieldArgs = ["-F", `sub_issue_id=${subIssueId}`, "-F", `after_id=${afterId}`];
-    afterId = subIssueId;
-    await ghApi(ghCommand, ["-X", "PATCH", reorderPath, ...fieldArgs], env, false);
   }
   return {
     ok: true,
@@ -330,8 +268,8 @@ export async function runReorder({ repo, issue, order }, { env = process.env, gh
 }
 export function computeVerifyResult({ repo, issue, expected, ordered, subIssues }: VerifyRequest & { subIssues: { number: number }[] }) {
   const actualNumbers = subIssues.map((si) => si.number);
-  const expectedCounts = new Map();
-  const actualCounts = new Map();
+  const expectedCounts = new Map<number, number>();
+  const actualCounts = new Map<number, number>();
   for (const number of expected) {
     expectedCounts.set(number, (expectedCounts.get(number) ?? 0) + 1);
   }
@@ -339,8 +277,8 @@ export function computeVerifyResult({ repo, issue, expected, ordered, subIssues 
     actualCounts.set(number, (actualCounts.get(number) ?? 0) + 1);
   }
   const allNumbers = new Set([...expectedCounts.keys(), ...actualCounts.keys()]);
-  const missing = [];
-  const unexpected = [];
+  const missing: number[] = [];
+  const unexpected: number[] = [];
   for (const number of allNumbers) {
     const expectedCount = expectedCounts.get(number) ?? 0;
     const actualCount = actualCounts.get(number) ?? 0;
@@ -395,10 +333,9 @@ export function computeVerifyResult({ repo, issue, expected, ordered, subIssues 
 }
 export async function runVerify(
   { repo, issue, expected, ordered }: VerifyRequest,
-  { env = process.env, ghCommand = "gh" }: GhIo = {},
+  { env = process.env }: GhIo = {},
 ) {
-  const { owner, name } = parseRepoSlug(repo);
-  const subIssues = await listSubIssues(owner, name, issue, { env, ghCommand });
+  const subIssues = await listSubIssues(repo, issue, { env });
   return computeVerifyResult({ repo, issue, expected, ordered, subIssues });
 }
 function runSubIssueCommand({ command, repo, issue, child, order, expected, ordered }: SubIssueOptions, { env, ghCommand }: CommandContext) {

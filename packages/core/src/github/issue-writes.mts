@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { open } from "./issue-reads.mts";
 import { runChild as defaultRunChild } from "./run-child.mts";
 import { assertGithubWriteStubbedInTestMode } from "./test-mode-write-guard.mts";
-import { createIssue as sendIssue, createIssueComment, editIssue as sendEdit, setIssueState, unwrapWrite, updateIssueComment as sendCommentEdit } from "./write-transport.mts";
+import { addSubIssue as sendSubIssue, createIssue as sendIssue, createIssueComment, editIssue as sendEdit, reorderSubIssue as sendSubIssueMove, setIssueState, unwrapWrite, updateIssueComment as sendCommentEdit } from "./write-transport.mts";
 
 /**
  * The writes for issues and issue comments, without dev-loops policy: each
@@ -166,6 +166,26 @@ export async function editIssue(options: any, { env = process.env, run = default
     edited.push("state");
   }
   return { ok: true, repo: options.repo, issue: options.issue, edited };
+}
+
+// ── sub-issues ──────────────────────────────────────────────────────────
+
+/** `subIssueId` is the database id of the child, not its number. */
+type SubIssueTarget = { repo: string; issue: number; subIssueId: number };
+
+export async function addSubIssue({ repo, issue, subIssueId }: SubIssueTarget, { env = process.env, run = defaultRunChild, client, signal }: WriteRuntime = {}) {
+  assertGithubWriteStubbedInTestMode(run, "sub-issue add", { env });
+  const github = await open(repo, { env, client, signal });
+  const outcome = await sendSubIssue(github.client, { ...github.target, number: issue, subIssueId });
+  unwrapWrite(outcome, `gh api command failed for repos/${repo}/issues/${issue}/sub_issues`, readFirst(`the sub-issues of #${issue} of ${repo}`));
+}
+
+/** Moves a sub-issue after `afterId` or before `beforeId`. */
+export async function reorderSubIssue({ repo, issue, ...move }: SubIssueTarget & ({ afterId: number } | { beforeId: number }), { env = process.env, run = defaultRunChild, client, signal }: WriteRuntime = {}) {
+  assertGithubWriteStubbedInTestMode(run, "sub-issue reorder", { env });
+  const github = await open(repo, { env, client, signal });
+  const outcome = await sendSubIssueMove(github.client, { ...github.target, number: issue, ...move });
+  unwrapWrite(outcome, `gh api command failed for repos/${repo}/issues/${issue}/sub_issues/priority`, readFirst(`the sub-issues of #${issue} of ${repo}`));
 }
 
 // ── comments ────────────────────────────────────────────────────────────
