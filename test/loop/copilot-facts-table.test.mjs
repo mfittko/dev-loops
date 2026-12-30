@@ -9,6 +9,7 @@ import { runCli as loopState } from "../../scripts/loop/detect-copilot-loop-stat
 import { runCli as handoff } from "../../scripts/loop/copilot-pr-handoff.mts";
 import { runCli as requestReview } from "../../scripts/github/request-copilot-review.mts";
 import { main as detectGate } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
+import { runConductorMonitor } from "../../scripts/loop/conductor-monitor.mts";
 import { NOT_READ, readCopilotFacts } from "../../scripts/loop/_copilot-loop-snapshot.mts";
 import { buildSnapshotFromPrFacts } from "@dev-loops/core/loop/copilot-loop-state";
 import { captureStream, initGitFixture, resolverTestEnv, runGitFixture, useGhBridge } from "../_helpers.mjs";
@@ -32,7 +33,7 @@ const thread = (body) => ({
 });
 
 // One fake GitHub for every command: each read answers from the row, and each write is recorded.
-function fakeGh({ reviews = [review(OLD_HEAD, 1)], threads = [], files = ["src/a.mjs"], checkRuns = [], unreadable = false, draftGateHead = HEAD }, writes) {
+function fakeGh({ reviews = [review(OLD_HEAD, 1)], threads = [], files = ["src/a.mjs"], checkRuns = [], unreadable = false, draftGateHead = HEAD, ciUnreadable = false, commentsUnreadable = false, viewFilesUnreadable = false }, writes) {
   const draftGate = {
     id: 21, user: { login: "fixture-maintainer", type: "User" }, author_association: "MEMBER", html_url: "https://example.test/comment/21",
     created_at: "2026-01-03T00:00:00Z", updated_at: "2026-01-03T00:00:00Z",
@@ -60,7 +61,13 @@ function fakeGh({ reviews = [review(OLD_HEAD, 1)], threads = [], files = ["src/a
       return ok({ data: { repository: { pullRequest: { reviewRequests: { nodes: writes.length ? [{ requestedReviewer: { login: COPILOT } }] : [] }, reviews: { nodes: [] } } } } });
     }
     if (line.includes("requested_reviewers")) return ok({ users: writes.length ? [{ login: "Copilot" }] : [], teams: [] });
-    if (args[0] === "pr" && args[1] === "view") return ok(args.includes(".files[].path") ? files.join("\n") : view);
+    const failed = { code: 1, stdout: "", stderr: "HTTP 502" };
+    if ((ciUnreadable && (line.includes("/check-runs") || line.includes("/status"))) || (commentsUnreadable && /issues\/5\/comments/.test(line))) return failed;
+    // `gh pr view --json files` stops at 100 files; the paged read (`pr diff` here) lists them all.
+    if (args[0] === "pr" && args[1] === "view" && args.includes(".files[].path")) return viewFilesUnreadable ? failed : ok(files.slice(0, 100).join("\n"));
+    if (args[0] === "pr" && args[1] === "view") return ok(view);
+    if (args[0] === "pr" && args[1] === "diff") return ok(files.join("\n"));
+    if (args[0] === "pr" && args[1] === "list") return ok([{ number: 5, title: "feat: x", url: "https://example.test/5", isDraft: false, headRefName: "feat-x", author: { login: "fixture-maintainer" } }]);
     if (args[0] === "api" && args[1] === "user") return ok(args.includes("--jq") ? "dev-loops-gate" : { login: "dev-loops-gate" });
     if (line.includes("/check-runs")) return ok(args.includes("--slurp") ? [{ total_count: checkRuns.length, check_runs: checkRuns }] : { total_count: checkRuns.length, check_runs: checkRuns });
     if (line.includes("/check-suites")) return ok(args.includes("--slurp") ? [{ total_count: 0, check_suites: [] }] : { total_count: 0, check_suites: [] });
@@ -80,7 +87,7 @@ const COMMANDS = {
   detector: { run: detectGate, argv: [], pick: (o) => [o.nextAction, o.gateBoundary, o.lifecycleState] },
 };
 
-async function observe(name, row) {
+async function observe(name, row, extraArgv = []) {
   const cwd = await mkdtemp(path.join(root, "repo-"));
   // The comment-trust config reads the default branch of the checkout.
   initGitFixture(cwd, { remote: "git@github.com:owner/repo.git", branch: "main" });
@@ -98,7 +105,7 @@ async function observe(name, row) {
   process.exitCode = 0;
   process.chdir(cwd);
   try {
-    await run(["--repo", row.repo ?? "owner/repo", "--pr", "5"], { stdout, stderr, env, runChild, repoRoot: cwd, delayImpl: async () => {}, loadTrustConfig: () => {} });
+    await run(["--repo", row.repo ?? "owner/repo", "--pr", "5", ...extraArgv], { stdout, stderr, env, runChild, repoRoot: cwd, delayImpl: async () => {}, loadTrustConfig: () => {} });
     const code = process.exitCode;
     const result = code === 0 ? pick(JSON.parse(stdout.get())) : JSON.parse(stderr.get()).error.split("\n")[0];
     return [code, result, writes];
@@ -121,6 +128,9 @@ const ROWS = {
   "failed run that the rollup does not show": { checkRuns: FAILED_RUN },
   "internal-only files": { files: ["scripts/a.mjs"], reviews: [] },
   "draft gate passed again after a review": { draftGateHead: OLD_HEAD, cap: 2, reviews: [review(OLD_HEAD, 1), review(OLD_HEAD, 2), review(OLD_HEAD, 4)] },
+  "failed run behind a clean review of the head": { checkRuns: FAILED_RUN, reviews: [review(OLD_HEAD, 1), review(HEAD, 2)] },
+  "draft gate passed again before the clean review of the head": { draftGateHead: OLD_HEAD, cap: 2, checkRuns: PASSED_RUN, reviews: [review(OLD_HEAD, 1), review(OLD_HEAD, 2), review(HEAD, 4)] },
+  "second CI read fails": { ciUnreadable: true, reviews: [review(OLD_HEAD, 1), review(HEAD, 2)] },
 };
 
 const POST = ["api repos/owner/repo/pulls/5/requested_reviewers -X POST"];
@@ -177,7 +187,63 @@ const EXPECTED = {
     request: SUPPRESSED,
     detector: WAITS_FOR_CI,
   },
+  "failed run behind a clean review of the head": {
+    "loop-state": [0, ["blocked_needs_user_decision", "failure", null, 2], []],
+    handoff: [0, ["stop", "blocked_needs_user_decision", "failure", null, 2, null], []],
+    // Before the second CI read: suppressed_same_head_clean.
+    request: REQUESTED,
+    // Before: request_copilot_review.
+    detector: [0, ["report_blocked", "blocked", "blocked_needs_user_decision"], []],
+  },
+  "draft gate passed again before the clean review of the head": {
+    // Before the round reset: round_cap_clean_fallback with 3 rounds.
+    "loop-state": [0, ["ready_to_rerequest_review", "success", null, 1], []],
+    handoff: [0, ["stop", "ready_to_rerequest_review", "success", null, 1, null], []],
+    // Before: requested.
+    request: [0, ["suppressed_same_head_clean", null], []],
+    detector: [0, ["request_copilot_review", "post_draft_external_review", "ready_to_rerequest_review"], []],
+  },
+  // The request command and the detector keep the rollup status; the loop state reads no status.
+  "second CI read fails": {
+    "loop-state": [0, ["waiting_for_ci", "none", null, 2], []],
+    handoff: [0, ["stop", "waiting_for_ci", "none", null, 2, null], []],
+    request: [0, ["suppressed_same_head_clean", null], []],
+    detector: [0, ["request_copilot_review", "post_draft_external_review", "ready_to_rerequest_review"], []],
+  },
 };
+
+const INTERNAL_UNREAD_BY_HANDOFF = { files: ["scripts/a.mjs"], reviews: [], viewFilesUnreadable: true };
+
+test("a file after the first 100 keeps the Copilot review in the request command and the detector", async () => {
+  const row = { reviews: [], files: [...Array.from({ length: 100 }, (_, i) => `scripts/f${i}.mjs`), "src/a.mjs"] };
+  assert.deepEqual(await observe("request", row), REQUESTED);
+  assert.deepEqual(await observe("detector", row), [0, ["request_copilot_review", "post_draft_external_review", "pr_ready_no_feedback"], []]);
+});
+
+test("the hand-off routes a suppressed_internal_only request to the direct gate", async () => {
+  assert.deepEqual(await observe("handoff", INTERNAL_UNREAD_BY_HANDOFF),
+    [0, ["fix", "internal_tooling_direct_gate", "success", null, 0, "suppressed_internal_only"], []]);
+});
+
+test("a --watch-status readback of internal-only files advises no request", async () => {
+  assert.deepEqual(await observe("handoff", { files: ["scripts/a.mjs"], reviews: [] }, ["--watch-status", "changed"]),
+    [0, ["fix", "internal_tooling_direct_gate", "success", null, 0, null], []]);
+});
+
+test("the queue monitor applies the round reset", async () => {
+  const row = ROWS["draft gate passed again after a review"];
+  const runChild = useGhBridge(fakeGh(row, []));
+  const result = await runConductorMonitor({ repo: "owner/repo" }, { runChild, repoRoot: root, env: { ...resolverTestEnv(), GH_TOKEN: "t", DEV_LOOPS_GH_STUB: "1" } });
+  assert.equal(result.prs[0].snapshot.copilotReviewRoundCount, 1);
+});
+
+test("a failed gate-comment read keeps the raw round count", async () => {
+  const row = { ...ROWS["draft gate passed again after a review"], commentsUnreadable: true };
+  const runChild = useGhBridge(fakeGh(row, []));
+  const prData = { headRefOid: HEAD, state: "OPEN", reviews: row.reviews };
+  const { facts } = await readCopilotFacts({ repo: "owner/repo", pr: 5, prData }, {}, { env: process.env, ghCommand: "gh", runChild, cwd: root });
+  assert.equal(facts.copilotReviewRoundCount, 3);
+});
 
 test("a signal that the caller does not read is a value of its own and no signal in the snapshot", async () => {
   const row = { threads: HIGH_THREAD };

@@ -179,7 +179,7 @@ function requestEntries({ reviews, shared, gateComments }) {
     prView,
     ...CI_READS,
     // The internal-only read before a request: a consumer file, so the request goes out.
-    { matchByClaims: true, assertArgs: ["pr", "view", String(PR), "--json", "files"], stdout: "src/a.mjs\n" },
+    { matchByClaims: true, assertArgs: ["pr", "diff", String(PR), "--name-only"], stdout: "src/a.mjs\n" },
   ];
 }
 
@@ -978,7 +978,9 @@ async function runHandoffReadback(fixture, { root, factsFail = false, factsThrow
   const snapshotEntries = handoffEntries(fixture).slice(0, 5);
   const factsArgs = ["pr", "view", String(PR), "--repo", REPO, "--json", "headRefOid,reviews,files"];
   const facts = { matchByClaims: true, assertArgs: factsArgs, stdout: line({ headRefOid: HEAD, reviews: fixture.reviews, files: [] }), ...(factsFail ? { exitCode: 1, stdout: "" } : {}) };
-  const strict = strictRunChild([...snapshotEntries, ...(factsThrow ? [] : [facts]), ...fixture.shared, ...CI_READS]);
+  // The internal-only read of a requestable state: a consumer file.
+  const files = { matchByClaims: true, assertArgs: ["pr", "view", String(PR), "--json", "files", "--jq", ".files[].path"], stdout: "src/a.mjs\n" };
+  const strict = strictRunChild([...snapshotEntries, files, ...(factsThrow ? [] : [facts]),...fixture.shared, ...CI_READS]);
   const { unmatched, calls } = strict;
   // factsThrow: the facts spawn rejects (e.g. gh missing) instead of exiting non-zero.
   const runChild = async (cmd, args, ...rest) => {
@@ -1419,7 +1421,7 @@ describe("the draft-gate-adjusted round count is one shared derivation (AC5)", (
     const { runChild, calls } = makeGhMock([]);
     const runtime = { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild };
     const reviews = [{ id: "PRR_1", author: { login: COPILOT }, state: "COMMENTED", body: "", commit: { oid: PRIOR }, submittedAt: "2026-09-22T10:00:00Z" }];
-    const args = { repo: REPO, pr: PR, currentHeadSha: null, reviews, rawCount: 5, effectiveCap: 2 };
+    const args = { repo: REPO, pr: PR, currentHeadSha: null, reviews, rawCount: 5 };
     assert.equal(await resolveDraftGateAdjustedRoundCount(args, runtime), 5);
     assert.equal(await resolveDraftGateAdjustedRoundCount({ ...args, currentHeadSha: "  " }, runtime), 5);
     assert.equal(calls.length, 0);

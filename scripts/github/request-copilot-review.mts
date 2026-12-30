@@ -204,14 +204,11 @@ async function fetchCopilotReviewIds({ repo, pr }: PrTarget, { env = process.env
 // Re-derives the completed round count with the draft-gate round reset applied
 // so it agrees with detect-pr-gate-coordination-state: a clean
 // draft_gate re-pass on an earlier head resets the count, excluding pre-reset
-// reviews from the cap. Queried lazily, only once the raw count already hits
-// the cap, so the common under-cap path adds no API round-trip; reuses the
-// shared gate-evidence comment reader, not the full checkpoint pipeline.
-// Best-effort: a fetch failure falls back to the raw count, never disabling
-// the cap.
+// reviews from the cap. The cap check calls this only once the raw count hits
+// the cap. Best-effort: a fetch failure falls back to the raw count, never
+// disabling the cap.
 function resolveDraftGateAdjustedRounds(options: PrTarget, { env, ghCommand, runChild }: Runtime, before: ReviewState): Promise<number> {
-  // No effective cap: the count is already at the cap here, so it is always re-derived.
-  return resolveDraftGateAdjustedRoundCount({ repo: options.repo, pr: options.pr, currentHeadSha: before?.prData?.headRefOid, reviews: before?.prData?.reviews, rawCount: before.completedCopilotReviewRounds ?? 0, effectiveCap: undefined }, { env, ghCommand, runChild });
+  return resolveDraftGateAdjustedRoundCount({ repo: options.repo, pr: options.pr, currentHeadSha: before?.prData?.headRefOid, reviews: before?.prData?.reviews, rawCount: before.completedCopilotReviewRounds ?? 0 }, { env, ghCommand, runChild });
 }
 
 // Review-surface presence: Copilot is present when it is a requested reviewer
@@ -260,7 +257,7 @@ async function interpretCurrentHead(options: PrTarget, runtime: Runtime, priorRe
   ));
   const { facts } = await readCopilotFacts(
     { repo: options.repo, pr: options.pr, prData, parsedThreads, copilotRequested: requested },
-    { signal: true, currentHeadCi: true },
+    { signal: true, currentHeadCi: "keep_rollup" },
     runtime,
   );
   return interpretLoopState(buildSnapshotFromPrFacts(facts), refinementConfig);
@@ -688,8 +685,9 @@ async function performRequest(
   }
   // Internal-only files need no Copilot review, as in the hand-off. --force-rerequest-review still requests.
   // A failed file read requests, as the hand-off and the checkpoint poster do.
+  // No runChild or ghCommand: the verdict takes the paged file read, because the `gh` form stops at 100 files.
   if (!options.forceRerequestReview
-    && (options.internalOnly ?? (await detectInternalOnly(options, runtime).catch(() => null))?.internalOnly) === true) {
+    && (options.internalOnly ?? (await detectInternalOnly(options, { env }).catch(() => null))?.internalOnly) === true) {
     return ({
       ok: true,
       status: SUPPRESSED_INTERNAL_ONLY_STATUS,

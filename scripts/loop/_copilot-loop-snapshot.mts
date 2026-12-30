@@ -99,6 +99,7 @@ async function fetchCurrentHeadCiEvidence({ repo, headSha, prVisibleCheckNames }
   }).overallStatus;
   return {
     status: mergedStatus,
+    readFailed: !checkRuns.ok || !statuses.ok,
     observedZeroSuitesAndStatuses: checkRunsCount === 0 && statusesCount === 0,
     failureDetails: checkRunsSignal?.failureDetails ?? [],
     excludedFailureDetails: [
@@ -152,7 +153,8 @@ interface FactsTarget extends Target {
 
 interface OptionalReads {
   signal?: boolean;
-  currentHeadCi?: boolean;
+  /** "keep_rollup": a second CI read that fails or throws counts as not read. */
+  currentHeadCi?: boolean | "keep_rollup";
   requestNotObservable?: { repoRoot: string; checkpointDir?: string; baseOnlyMerge?: unknown };
 }
 
@@ -185,16 +187,25 @@ export async function readCopilotFacts(
     // The loop's own gate-evidence check is excluded from the rollup status.
     && deriveLoopCiStatusFromRollup(prData.statusCheckRollup).status === "success"
     && hasSubmittedCopilotReviewOffCurrentHead(reviewSummary, headSha)) {
-    const refreshed = await fetchCurrentHeadCiEvidence(
-      { repo, headSha, prVisibleCheckNames: extractPrVisibleCheckNames(prData.statusCheckRollup) },
-      // cast: the CI reader uses env and runChild only.
-      runtime as Seams,
-    );
-    currentHeadCi = {
-      ciStatus: refreshed?.status ?? "none",
-      failureDetails: refreshed?.failureDetails ?? [],
-      excludedFailureDetails: refreshed?.excludedFailureDetails ?? [],
-    };
+    const keepRollup = reads.currentHeadCi === "keep_rollup";
+    let refreshed: Awaited<ReturnType<typeof fetchCurrentHeadCiEvidence>> = null;
+    try {
+      refreshed = await fetchCurrentHeadCiEvidence(
+        { repo, headSha, prVisibleCheckNames: extractPrVisibleCheckNames(prData.statusCheckRollup) },
+        // cast: the CI reader uses env and runChild only.
+        runtime as Seams,
+      );
+    } catch (error) {
+      if (!keepRollup) throw error;
+    }
+    // A failed provider with no status from the other one is no read; a status that the other one reports stands.
+    if (!keepRollup || (refreshed && !(refreshed.readFailed && refreshed.status === "none"))) {
+      currentHeadCi = {
+        ciStatus: refreshed?.status ?? "none",
+        failureDetails: refreshed?.failureDetails ?? [],
+        excludedFailureDetails: refreshed?.excludedFailureDetails ?? [],
+      };
+    }
   }
   // A trusted copilot-body-disposition record clears the body finding.
   const bodyFeedback = await resolveCurrentHeadBodyFeedback(

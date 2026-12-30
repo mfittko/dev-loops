@@ -303,16 +303,15 @@ export async function fetchGateEvidenceComments({ repo, pr }: Target, { env, ghC
 }
 
 /**
- * The draft-gate-adjusted Copilot round count (AC5): the one derivation the
- * handoff and the request tool share, so both feed the same count to the
- * round-cap predicate. Reads the gate evidence once the raw count reaches the
- * cap, applies resolveDraftGateRoundResetMs, and recounts the reviews. A
+ * The draft-gate-adjusted Copilot round count (AC5): the one derivation that
+ * the Copilot facts read and the request cap check share. Reads the gate
+ * evidence, applies resolveDraftGateRoundResetMs, and recounts the reviews. A
  * reset only lowers the count, so an unavailable head (a failed gh read), a
  * gate-evidence read failure, or no reset returns the raw count: a null head
  * would read every clean draft_gate as off-head and must never lower it.
  */
-export async function resolveDraftGateAdjustedRoundCount({ repo, pr, currentHeadSha, reviews, rawCount, effectiveCap }: Target & { currentHeadSha?: string | null; reviews?: any[] | null; rawCount: number; effectiveCap?: number | null }, runtime?: Gh) {
-  if (!Number.isInteger(rawCount) || (Number.isInteger(effectiveCap) && rawCount < (effectiveCap as number))) return rawCount;
+export async function resolveDraftGateAdjustedRoundCount({ repo, pr, currentHeadSha, reviews, rawCount }: Target & { currentHeadSha?: string | null; reviews?: any[] | null; rawCount: number }, runtime?: Gh) {
+  if (!Number.isInteger(rawCount)) return rawCount;
   const headSha = typeof currentHeadSha === "string" ? currentHeadSha.trim() : "";
   if (!headSha) return rawCount;
   try {

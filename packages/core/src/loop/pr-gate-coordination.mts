@@ -671,7 +671,7 @@ export function copilotReviewExempt({
   const outstandingRequest = copilotReviewRequestStatus === "requested" || copilotReviewRequestStatus === "already-requested";
   // maxCopilotRounds 0 disables the external review; internal-only files need none.
   return maxCopilotRounds === 0
-    || reviewMode?.trim().toLowerCase() === "internal_only"
+    || (typeof reviewMode === "string" && reviewMode.trim().toLowerCase() === "internal_only")
     || copilotUnavailable === true
     // A carried convergence settles this head; the request tool would suppress a forced request.
     || (postConvergenceReviewSuppressed === true && !outstandingRequest)

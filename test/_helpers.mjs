@@ -381,8 +381,9 @@ export function withReviewRequestDefaults(entries, runChild) {
   const declares = (...wanted) => entries.some((entry) => wanted.every((arg) => entry.assertArgs?.includes(arg)));
   return useGhBridge(async (cmd, args = [], ...rest) => {
     const comments = args[0] === "api" && /\/issues\/\d+\/comments$/u.test(args[1] ?? "") && args.at(-1) === ".[]";
-    const files = args[0] === "pr" && args.includes("files") && args.at(-1) === ".files[].path";
-    if (cmd === "gh" && ((comments && !declares(args[1], ".[]")) || (files && !declares("files")))) {
+    // The hand-off reads the files with `pr view`, the request command with the paged read (`pr diff`).
+    const files = args[0] === "pr" && (args[1] === "diff" ? !declares("diff") : args.includes("files") && args.at(-1) === ".files[].path" && !declares("files"));
+    if (cmd === "gh" && ((comments && !declares(args[1], ".[]")) || files)) {
       return { code: 0, stdout: "", stderr: "" };
     }
     const gateRead = args.find((arg) => /\/(issues\/\d+\/comments|pulls\/\d+\/reviews)\?per_page=100$/u.test(arg));

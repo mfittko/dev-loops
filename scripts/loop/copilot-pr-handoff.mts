@@ -709,10 +709,7 @@ export async function runHandoff(options: Args, { env = process.env, ghCommand =
   // gate for the repo (local-harness-only review). Treat it like an internal-only PR
   // — skip the request, not just the wait. This
   // mirrors the gate-coordination side, which routes maxCopilotRounds: 0 to internal_only.
-  if (refinementConfig?.maxCopilotRounds === 0 &&
-      options.watchStatus === undefined &&
-      (interpretation.state === STATE.PR_READY_NO_FEEDBACK ||
-       interpretation.state === STATE.READY_TO_REREQUEST_REVIEW)) {
+  const routeToInternalDirectGate = () => {
     internalOnlySkipCopilot = true;
     interpretation = {
       ...interpretation,
@@ -720,35 +717,24 @@ export async function runHandoff(options: Args, { env = process.env, ghCommand =
       nextAction: NEXT_ACTIONS[STATE.INTERNAL_TOOLING_DIRECT_GATE],
       allowedTransitions: TRANSITIONS[STATE.INTERNAL_TOOLING_DIRECT_GATE] || [STATE.DONE],
     };
+  };
+  const requestable = () => interpretation.state === STATE.PR_READY_NO_FEEDBACK
+    || interpretation.state === STATE.READY_TO_REREQUEST_REVIEW;
+  if (refinementConfig?.maxCopilotRounds === 0 && options.watchStatus === undefined && requestable()) {
+    routeToInternalDirectGate();
   }
   // The verdict that the requester gets, so it does not read the files again. Unset when the read failed.
   let internalOnlyRead: boolean | undefined;
-  // Run again after a draft-gate reinterpretation below, which can newly reach a requestable state.
-  const applyInternalOnlyDetection = async () => {
-    if (
-      !internalOnlySkipCopilot &&
-      options.watchStatus === undefined &&
-      (interpretation.state === STATE.PR_READY_NO_FEEDBACK ||
-        interpretation.state === STATE.READY_TO_REREQUEST_REVIEW)
-    ) {
-      try {
-        const internalCheck = await detectPrInternalOnly(options, { env, ghCommand, runChild });
-        internalOnlyRead = internalCheck.internalOnly;
-        if(internalCheck.ok && internalCheck.internalOnly) {
-          internalOnlySkipCopilot = true;
-          interpretation = {
-            ...interpretation,
-            state: STATE.INTERNAL_TOOLING_DIRECT_GATE,
-            nextAction: NEXT_ACTIONS[STATE.INTERNAL_TOOLING_DIRECT_GATE],
-            allowedTransitions: TRANSITIONS[STATE.INTERNAL_TOOLING_DIRECT_GATE] || [STATE.DONE],
-          };
-        }
-      } catch {
-        // Best-effort: if detection fails, fall through to normal request behavior
-      }
+  // A --watch-status readback reads it too, so it never advises a request that the requester refuses.
+  if (!internalOnlySkipCopilot && requestable()) {
+    try {
+      const internalCheck = await detectPrInternalOnly(options, { env, ghCommand, runChild });
+      internalOnlyRead = internalCheck.internalOnly;
+      if (internalCheck.ok && internalCheck.internalOnly) routeToInternalDirectGate();
+    } catch {
+      // Best-effort: if detection fails, fall through to normal request behavior
     }
-  };
-  await applyInternalOnlyDetection();
+  }
 
   // In-flight-rerequest race: the interpreter routes to
   // ROUND_CAP_CLEAN_FALLBACK even when a Copilot review is REQUESTED and pending
@@ -918,6 +904,8 @@ export async function runHandoff(options: Args, { env = process.env, ghCommand =
         roundCapCleanEligible: false,
       };
     }
+    // The requester read the files that the read above could not.
+    if (reviewRequestStatus === "suppressed_internal_only") routeToInternalDirectGate();
     // A post-convergence suppression means the converged review stands for this
     // head. Below the cap the re-interpretation still reads READY_TO_REREQUEST_REVIEW,
     // so route it to the same converged/proceed disposition as the clean
