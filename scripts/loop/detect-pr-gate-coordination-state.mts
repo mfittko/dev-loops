@@ -259,14 +259,15 @@ interface EvaluatorArgs {
   designerReviewExempt?: boolean;
   designerReviewEvidence?: Json;
   earlySurface?: { adrTripwire?: Json; sizeBudget?: Json } | null;
-  draftRoundRefused?: boolean | null;
+  conflictFiles?: string[] | typeof NOT_READ;
+  draftRoundRefused?: boolean | typeof NOT_READ | null;
   preApprovalRefusal?: Json;
   draftFocusSpent?: boolean;
-  draftRefusedItems?: string[];
+  draftRefusedItems?: string[] | typeof NOT_READ;
   roundGrant?: Json;
   draftOpenActList?: Json;
   bodyOnlyRetire?: boolean;
-  lowOnlyExit?: { headSha: string; fixedHeadSha: string; operatorFocus?: boolean } | null;
+  lowOnlyExit?: { headSha: string; fixedHeadSha: string; operatorFocus?: boolean } | typeof NOT_READ | null;
   operatorFocus?: boolean;
   capBrakes?: CapBrakeFacts | typeof NOT_READ | null;
 }
@@ -1856,6 +1857,7 @@ export function buildGateCoordinationEvaluatorInput({
   designerReviewExempt = false,
   designerReviewEvidence = null,
   earlySurface = null,
+  conflictFiles = context.conflictFiles,
   draftRoundRefused = false,
   preApprovalRefusal = null,
   draftFocusSpent = false,
@@ -1877,7 +1879,7 @@ export function buildGateCoordinationEvaluatorInput({
     prTitle: context.prData?.title,
     mergeStateStatus: context.mergeStateStatus,
     mergeable: context.mergeable,
-    conflictFiles: context.conflictFiles,
+    conflictFiles,
     // UI e2e auto-scoping: path-triggered + fail-closed precondition.
     changedFiles: extractChangedFiles(context.prData),
     uiE2ePassed: deriveUiE2ePassed(context.prData),
@@ -1997,10 +1999,12 @@ export async function detectPrGateCoordinationState(options: DetectTarget, baseR
   const cap = (isDraft ? draftGateConfig : preApprovalGateConfig).maxReviewRounds ?? 0;
   let capBrakesError: any = null;
   let capBrakesUnread = false;
+  let roundUnread = false;
   const round = typeof isDraft === "boolean" && cap > 0
     ? await countCapRounds(review, { repoRoot, prBase: prBaseRefName, includeLiveCurrentHead: true }).catch((error) => {
         if (error?.code === OUT_OF_BAND_WRITE) throw error;
         capBrakesError = error;
+        roundUnread = true;
         return null;
       })
     : null;
@@ -2012,16 +2016,16 @@ export async function detectPrGateCoordinationState(options: DetectTarget, baseR
   const items = refused ? await latestActFingerprints(review, { repoRoot, includeLiveCurrentHead: true }).catch((error) => {
     if (error?.code === OUT_OF_BAND_WRITE) throw error;
     capBrakesError = new Error(`could not read open act fingerprints: ${error.message}`);
-    return [];
+    return null;
   }) : [];
   const checkFreshness = runtime.checkBaseFreshness ?? checkBaseFreshness;
   const refreshBase = (base: string, head: string) => checkFreshness({ base, head, cwd: repoRoot, env: runtime.env ?? process.env, trusted: true }).catch(() => ({ ok: false, error: "base_fetch_failed", recovery: "retry the detector; fix the network or git remote access if the fetch keeps failing" }));
   const capBrakes = await resolveCapBrakes(context, { repoRoot, config, operatorFocusFile, evaluateSize: runtime.evaluateSize, refreshBase }).catch((error) => { if (error?.code === OUT_OF_BAND_WRITE) throw error; capBrakesError = error; capBrakesUnread = true; return null; });
   const draftOpenActList = typeof isDraft === "boolean"
-    ? await resolveDraftOpenActList(context, { repoRoot, cap, operatorCleared: capBrakes?.operatorCleared === true, deferred, gate }).catch((error) => { if (error?.code === OUT_OF_BAND_WRITE) throw error; return null; })
-    : null;
+    ? await resolveDraftOpenActList(context, { repoRoot, cap, operatorCleared: capBrakes?.operatorCleared === true, deferred, gate }).catch((error) => { if (error?.code === OUT_OF_BAND_WRITE) throw error; return NOT_READ; })
+    : NOT_READ;
   const bodyOnlyRetire = await resolveBodyOnlyRetire(context, { repoRoot, config });
-  const lowOnlyExit = await resolveLowOnlyDraftExit(context, { repoRoot, deferred, runtime }).catch((error) => { if (error?.code === OUT_OF_BAND_WRITE) throw error; return null; });
+  const lowOnlyExit = await resolveLowOnlyDraftExit(context, { repoRoot, deferred, runtime }).catch((error): typeof NOT_READ => { if (error?.code === OUT_OF_BAND_WRITE) throw error; return NOT_READ; });
   let result: ReturnType<typeof evaluatePrGateCoordination> & Record<string, any> = evaluatePrGateCoordination(buildGateCoordinationEvaluatorInput({
     context: evaluatorContext,
     maxCopilotRounds,
@@ -2037,11 +2041,13 @@ export async function detectPrGateCoordinationState(options: DetectTarget, baseR
     }),
     designerReviewEvidence,
     earlySurface,
-    draftRoundRefused: isDraft && refused,
+    // A readOnly run skipped the local conflict read; undefined keeps the context value.
+    conflictFiles: runtime.readOnly ? NOT_READ : undefined,
+    draftRoundRefused: roundUnread ? NOT_READ : isDraft && refused,
     draftFocusSpent: spent,
-    draftRefusedItems: items,
+    draftRefusedItems: items ?? NOT_READ,
     roundGrant,
-    preApprovalRefusal: !isDraft && refused ? { spent, items } : null,
+    preApprovalRefusal: !isDraft && refused ? { spent, items: items ?? [] } : null,
     draftOpenActList,
     bodyOnlyRetire,
     lowOnlyExit,

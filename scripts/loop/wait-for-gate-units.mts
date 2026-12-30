@@ -119,7 +119,7 @@ function planTmpRoot(planPath: string) {
 
 async function readPlan(planPath: string) {
   let plan;
-  try { plan = JSON.parse(await readFile(planPath, "utf8")); } catch (error: any) {throw new Error(`plan ${planPath} is unreadable or malformed: ${error.message}`); }
+  try { plan = JSON.parse(await readFile(planPath, "utf8")); } catch (error: any) { throw new Error(`plan ${planPath} is unreadable or malformed: ${error.message}`); }
   if (plan === null || typeof plan !== "object") throw new Error(`plan ${planPath} is not a JSON object`);
   return plan;
 }

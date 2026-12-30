@@ -1016,7 +1016,7 @@ export async function detectMisplacedFindingsDiagnostic(findingsDir: string, rep
   // "misplaced" elsewhere. Compare via realpath so a symlinked tmp root
   // (macOS /var -> /private/var) does not read the same directory as two
   // different paths.
-  const realOr = async (p: string) => {try { return await realpath(p); } catch { return path.resolve(p); } };
+  const realOr = async (p: string) => { try { return await realpath(p); } catch { return path.resolve(p); } };
   if (await realOr(primaryRoot) === await realOr(resolvedRepoRoot)) return "";
   const rel = path.relative(resolvedRepoRoot, path.resolve(resolvedRepoRoot, findingsDir));
   // --findings-dir outside the worktree — can't map it into the primary checkout.

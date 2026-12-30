@@ -53,7 +53,7 @@ test("draft PR only allows mark-ready after current-head clean draft gate eviden
   assert.equal(result.draftGate.currentHeadClean, true);
 });
 
-test("a fact with the value NOT_READ gives the same result as a left-out fact", () => {
+test("a fact with the value NOT_READ, null or false gives the same result as a left-out fact", () => {
   const read = { pr: 10, currentHeadSha: "abc123456789", prDraft: true, lifecycleState: STATE.PR_DRAFT, ciStatus: "success" };
   const notRead = ["repo", "mergeable", "mergeStateStatus", "unresolvedGateThreadCount", "draftRefusedItems", "refinementArtifact", "maxCopilotRounds"];
   assert.deepEqual(

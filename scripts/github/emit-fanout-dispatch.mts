@@ -415,6 +415,7 @@ function mergePriorUnits({ gate, headSha, priorPlan, emitted, completedAngles, b
 }) {
   const priorUnits: PlanUnit[] = priorPlan?.gate === gate && priorPlan.headSha === headSha && Array.isArray(priorPlan.units) ? priorPlan.units.filter((unit) => unit !== null && typeof unit === "object") : [];
   const emittedAngles = new Set(emitted.flatMap((unit) => unit.angles));
+  // `unit.scope!` here and below: a prior plan entry comes from disk, and one with no scope matches no entry in a lookup.
   const isResumed = (unit: PlanUnit) => Array.isArray(unit.angles) && unit.angles.length > 0
     && unit.angles.every((angle) => (completedAngles.has(angle) || (bodyOnlyRetired !== null && !bodyOnlyRetired.includes(unit.scope!))) && !emittedAngles.has(angle));
   // The prior unit order stays: the findings-log sibling check needs split-group parts adjacent and in order.
@@ -422,6 +423,7 @@ function mergePriorUnits({ gate, headSha, priorPlan, emitted, completedAngles, b
   const mergedUnits: PlanUnit[] = priorUnits.flatMap((unit) => (isResumed(unit) ? [{ ...unit, resumed: true }] : emittedByScope.has(unit.scope) ? [emittedByScope.get(unit.scope)!] : deliveredPrior.has(unit.scope!) ? [deliveredPrior.get(unit.scope!)!] : []));
   const placed = new Set(mergedUnits.map((unit) => unit.scope));
   // A one-angle unit keeps its group only as the tail of a full-cap same-group unit (the validTail rule of gate-fanin.mts and the ledger writer); a trimmed or re-added unit can lose that predecessor.
+  // `angles!`: every merged unit is a resumed unit with checked angles, an emitted unit or a delivered prior unit, which all have angles.
   return [...mergedUnits, ...emitted.filter((unit) => !placed.has(unit.scope))].map((unit, index, all) => {
     const prev = all[index - 1];
     const validTail = prev?.angles!.length === unitBound && prev.group === unit.group;

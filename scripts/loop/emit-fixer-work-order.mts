@@ -249,7 +249,7 @@ async function emitCompletionOnly({ capture, planPath, originalBytes, dir, tmpRo
   assertBranchHeadClean(cwd, prState.headRefName, candidate); // First, so a wrong cwd refuses with the worktree refusal and never names another checkout's HEAD.
   if (![prior.headSha, candidate].includes(headSha)) refuse(`PR head ${headSha} is neither the plan head ${prior.headSha} nor the local HEAD ${candidate}; run a full gate round`);
   const receiptTmpRoot = resolveGateArtifactTmpRoot(cwd);
-  const read = async (file: string) => {const bytes = await capture.read(file); if (!bytes) throw Object.assign(new Error(`missing ${file}`), { code: "ENOENT" }); return bytes; };
+  const read = async (file: string) => { const bytes = await capture.read(file); if (!bytes) throw Object.assign(new Error(`missing ${file}`), { code: "ENOENT" }); return bytes; };
   const baselines = [prior.headSha];
   // A second re-entry completes the same root execution as the first, so the root identity propagates.
   const root = original.workOrder?.completesExecution ?? { executionIdentity: original.executionIdentity, heads: baselines };
@@ -370,7 +370,7 @@ async function emitPlan({
   const originalBytes = await capture.read(planPath);
   // The config is read before the first write so an invalid one refuses with nothing written; the model rides the completion early return too.
   const { config, errors } = await loadDevLoopConfig({ repoRoot: resolveRepoRoot(cwd) });
-  if (errors?.length > 0) throw new Refusal(`dev-loops config is invalid; fix it before emitting: ${errors.map((e) =>e?.message ?? String(e)).join("; ")}`);
+  if (errors?.length > 0) throw new Refusal(`dev-loops config is invalid; fix it before emitting: ${errors.map((e) => e?.message ?? String(e)).join("; ")}`);
   if (completionOnly) {
     // Every drift check runs before the first write, including the preserve step (issue 2787 C14).
     // `threadsFile!` below: one source flag is set, so the threads file exists when the other two do not.
@@ -453,7 +453,7 @@ async function emitPlan({
   const baseMergeCapHead = async () => {
     try {
       if (currentHeadLedgerExists()) return null;
-      const from = closureFromHeadOf(await readClosedPriorRoundLogs({ repo, pr, gate: gate!, headSha, tmpRoot }, {repoRoot: resolveRepoRoot(cwd), onUnreadable: () => { throw new Error("unreadable prior ledger"); } }));
+      const from = closureFromHeadOf(await readClosedPriorRoundLogs({ repo, pr, gate: gate!, headSha, tmpRoot }, { repoRoot: resolveRepoRoot(cwd), onUnreadable: () => { throw new Error("unreadable prior ledger"); } }));
       const baseRefName = (await memoFetchBase())?.baseRefName;
       if (!(from && from !== headSha && baseRefName && await isBaseMergeRound({ fromHead: from, head: headSha, mainRef: `origin/${baseRefName}`, repoRoot: cwd }))) return null;
       // Below the cap the carry seam stays the only acceptance path for a ledgerless merged head.
