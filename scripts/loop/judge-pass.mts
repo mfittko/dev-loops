@@ -905,7 +905,6 @@ const historyRoot = (options: JudgePassOptions, resolvedRoot: string) => (option
 // The fan-out round id the writer stamps on its ledger (its emit plan under --context-tmp-root), null without a readable plan.
 async function emitPlanRoundId(options: ValidatedOptions, resolvedRoot: string) {
   try {
-    // validateCliArgs required these flags.
     const plan = JSON.parse(await readFile(path.resolve(resolvedRoot, buildGateEmitPlanPath({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.contextTmpRoot || "tmp" })), "utf8"));
     return typeof plan?.roundId === "string" && plan.roundId.length > 0 ? plan.roundId : null;
   } catch {

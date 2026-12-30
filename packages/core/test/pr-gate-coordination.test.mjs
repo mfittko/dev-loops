@@ -60,6 +60,11 @@ test("a fact with the value NOT_READ gives the same result as a left-out fact", 
     evaluatePrGateCoordination({ ...read, ...Object.fromEntries(notRead.map((fact) => [fact, NOT_READ])) }),
     evaluatePrGateCoordination(read),
   );
+  // The detector passes a read fact as null or false, which gives the same result too.
+  assert.deepEqual(
+    evaluatePrGateCoordination({ ...read, capBrakes: null, bodyOnlyRetire: false, lowOnlyExit: null, operatorFocus: false }),
+    evaluatePrGateCoordination(read),
+  );
 });
 
 test("#2456: draft-start keeps mark-ready and the Copilot request blocked until a clean current-head draft_gate verdict", () => {

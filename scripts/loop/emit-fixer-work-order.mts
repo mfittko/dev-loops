@@ -236,9 +236,9 @@ async function emitCompletionOnly({ capture, planPath, originalBytes, dir, tmpRo
   capture: Capture; planPath: string; originalBytes: Buffer | null; dir: string; tmpRoot: string; cwd: string; repo: string; pr: string; headSha: string;
   sourceKind: string; source: Source; gate?: string; prState: Json; executionIdentity: string; config: Json; harness?: string;
 }) {
-  const refuse: (reason: string) => never = (reason) =>{ throw new Refusal(`--completion-only refused: ${reason}`); };
+  const refuse: (reason: string) => never = (reason) => { throw new Refusal(`--completion-only refused: ${reason}`); };
   if (!originalBytes) refuse("no fixer plan exists for this PR");
-  // JSON.parse converts the Buffer; `refuse` returned for a missing plan.
+  // JSON.parse converts the Buffer; `refuse` threw for a missing plan.
   const original = JSON.parse(originalBytes as unknown as string), prior = original.workOrder;
   if (prior?.role !== "fixer" || prior.phase !== "full" || prior.source !== sourceKind || prior.target?.repo !== repo || prior.target.pr !== Number(pr)
     || sourceKind === "act-list" && prior.gate !== gate) refuse(`the plan on disk is not a full ${sourceKind} plan for this PR${sourceKind === "act-list" ? " and gate" : ""}`);
@@ -249,7 +249,7 @@ async function emitCompletionOnly({ capture, planPath, originalBytes, dir, tmpRo
   assertBranchHeadClean(cwd, prState.headRefName, candidate); // First, so a wrong cwd refuses with the worktree refusal and never names another checkout's HEAD.
   if (![prior.headSha, candidate].includes(headSha)) refuse(`PR head ${headSha} is neither the plan head ${prior.headSha} nor the local HEAD ${candidate}; run a full gate round`);
   const receiptTmpRoot = resolveGateArtifactTmpRoot(cwd);
-  const read = async (file: string) =>{ const bytes = await capture.read(file); if (!bytes) throw Object.assign(new Error(`missing ${file}`), { code: "ENOENT" }); return bytes; };
+  const read = async (file: string) => {const bytes = await capture.read(file); if (!bytes) throw Object.assign(new Error(`missing ${file}`), { code: "ENOENT" }); return bytes; };
   const baselines = [prior.headSha];
   // A second re-entry completes the same root execution as the first, so the root identity propagates.
   const root = original.workOrder?.completesExecution ?? { executionIdentity: original.executionIdentity, heads: baselines };
@@ -271,8 +271,8 @@ async function emitCompletionOnly({ capture, planPath, originalBytes, dir, tmpRo
   if (prior.outputRefs?.length !== 1 || prior.outputRefs[0] !== path.join(dir, original.executionIdentity, "fixer-disposition.json")) refuse("the plan's output is not execution-derived");
   const pulled = await verifyPulledResult({ resultPath: prior.outputRefs[0], receiptTmpRoot, role: "fixer", workOrderRef: original.workOrderRef, workOrderDigest: original.workOrderDigest, executionIdentity: original.executionIdentity, requireTemplate });
   if (pulled.ok) refuse(`the report ${prior.outputRefs[0]} exists and postdates the pull; join it with dev-loops gate wait-for-units --artifact ${shellQuote(prior.outputRefs[0])} --after ${shellQuote(planPath)} instead`);
-  if (!["result_missing", "result_predates_pull"].includes(pulled.reason!)) refuse( // a failed verification carries its reason
-`the plan's pull receipt is not valid (${pulled.reason})`);
+  // `!`: a failed verification carries its reason.
+  if (!["result_missing", "result_predates_pull"].includes(pulled.reason!)) refuse(`the plan's pull receipt is not valid (${pulled.reason})`);
   const pinned = prior.requiredReads.filter((entry: Json) => entry.kind === sourceKind);
   if (pinned.length !== 1 || pinned[0].sha256 !== source.read.sha256) refuse(`the ${sourceKind} source differs from the plan's pinned read${pinned.length === 1 && sourceKind !== "ci-failure" ? `; pass the plan's pinned ${sourceKind} copy ${pinned[0].path} as --${sourceKind}-file` : ""}`);
   assertBranchHeadClean(cwd, prState.headRefName, candidate);
@@ -311,7 +311,7 @@ export async function emitFixerWorkOrder({ harness, ...args }: EmitArgs) {
   try {
     return await emitPlan({ ...args, harness, renderEnv });
   } catch (error: any) {
-    if (error instanceof Refusal || error instanceof WorkOrderRefusal) error.message =renderCliText(error.message, { env: renderEnv });
+    if (error instanceof Refusal || error instanceof WorkOrderRefusal) error.message = renderCliText(error.message, { env: renderEnv });
     throw error;
   }
 }
@@ -320,7 +320,7 @@ export async function emitFixerWorkOrder({ harness, ...args }: EmitArgs) {
  * Issue 3437, GATE-EXEC-ROUND-CAP: the one decision for a cap-round head with no findings ledger. It returns undefined when the head is the round being posted (no cap round closed,
  * no unreadable prior ledger, no blocked verdict posted, one artifact root), else the refusal suffix. Every unreadable input fails closed.
  */
-export async function missingCapLedgerRefusal({ repo, pr, gate, headSha, tmpRoot, repoRoot, probeVerdict }: { repo: string; pr: string; gate: string; headSha: string; tmpRoot: string; repoRoot: string; probeVerdict: () => Promise<Json> }) {
+export async function missingCapLedgerRefusal({ repo, pr, gate, headSha, tmpRoot, repoRoot, probeVerdict }: { repo: string; pr: string; gate: string; headSha: string; tmpRoot: string; repoRoot: string; probeVerdict: () => Promise<Record<string, { verdict?: string | null } | null>> }) {
   // resolveCapRound reads the main-anchored root: a different --tmp-root would split the cap-round decision from the ledger it guards.
   if (path.resolve(repoRoot, tmpRoot) !== path.resolve(repoRoot, resolveGateArtifactTmpRoot(repoRoot))) return " under an explicit --tmp-root that differs from the main-anchored root, which the cap-round decision reads";
   let failClosed = false, unreadable = 0;
@@ -347,14 +347,15 @@ async function emitPlan({
   if (completionOnly && (reviewId || operatorFocusFile)) throw new Refusal("--completion-only takes --phase full and one --act-list-file, --threads-file or --ci-file source, with no --review-id or --operator-focus-file: the incomplete plan pins them");
   if (completionOnly && ciFile && actListFile) throw new Refusal("--completion-only --ci-file takes no --act-list-file or --gate: the incomplete plan pins the act-list rider and its gate", undefined,
     `dev-loops-run scripts/loop/emit-fixer-work-order.mjs --harness ${harness} --repo ${shellQuote(repo)} --pr ${shellQuote(pr)} --head-sha ${headSha} --phase full --completion-only --ci-file ${shellQuote(ciFile)}${tmpRoot ? ` --tmp-root ${shellQuote(tmpRoot)}` : ""}`);
-  if (actListFile && !GATE_NAMES.includes(gate!))throw new Refusal(`--act-list-file needs --gate ${GATE_NAMES.join("|")}, got ${gate}`);
+  // `!`: includes() is false for a missing gate, so that call refuses.
+  if (actListFile && !GATE_NAMES.includes(gate!)) throw new Refusal(`--act-list-file needs --gate ${GATE_NAMES.join("|")}, got ${gate}`);
   if (!actListFile && gate) throw new Refusal("--gate applies only to an --act-list-file source");
   const ciActFile = ciFile ? actListFile : undefined;
   if (ciActFile) actListFile = undefined;
   tmpRoot ??= resolveGateArtifactTmpRoot(cwd);
   const dir = path.resolve(buildFixerDir({ repo, pr, tmpRoot }));
   const abs = (p: string) => path.resolve(cwd, p);
-  const asRefusal = (error: any): never =>{ throw error.refusal ? new Refusal(error.message, error.refusal, error.recovery) : error; };
+  const asRefusal = (error: any): never => { throw error.refusal ? new Refusal(error.message, error.refusal, error.recovery) : error; };
   const capture = await beginFixerEmission(dir, { executionIdentity, reclaimStaleLock, env }).catch(asRefusal);
   const reclaimed = capture.staleLockReclaimed ? { staleLockReclaimed: capture.staleLockReclaimed } : {};
   // The two baseRefName reads share one gh read; the mutation-authority read below stays live.
@@ -369,7 +370,7 @@ async function emitPlan({
   const originalBytes = await capture.read(planPath);
   // The config is read before the first write so an invalid one refuses with nothing written; the model rides the completion early return too.
   const { config, errors } = await loadDevLoopConfig({ repoRoot: resolveRepoRoot(cwd) });
-  if (errors?.length > 0) throw new Refusal(`dev-loops config is invalid; fix it before emitting: ${errors.map((e: any) => e?.message ?? String(e)).join("; ")}`);
+  if (errors?.length > 0) throw new Refusal(`dev-loops config is invalid; fix it before emitting: ${errors.map((e) =>e?.message ?? String(e)).join("; ")}`);
   if (completionOnly) {
     // Every drift check runs before the first write, including the preserve step (issue 2787 C14).
     // `threadsFile!` below: one source flag is set, so the threads file exists when the other two do not.
@@ -420,7 +421,7 @@ async function emitPlan({
   });
   // Fixer-emit carry seam (issue 2752 slice 4, ADR 0282): the origin head is the head of the latest closed earlier ledger. It is returned only when the gate's
   // verdict is posted there and every PR blob is unchanged at the PR head (nothing recorded). Any failure returns null (fail closed).
-  // `gate!` and `source!` below: the source and gate checks above refused a call without them.
+  // `gate!` below: only an act list reaches these readers (`guardFile`), and an act list requires --gate.
   const verdictPosted = (m: Json) => Boolean(m?.[gate!]?.visible && m[gate!].contractComplete === true);
   let carryMemo;
   const ledgerPath = (head: string) => path.resolve(resolveRepoRoot(cwd), buildLogPath({ repo, pr, gate: gate!, headSha: head, tmpRoot: tmpRoot || resolveGateArtifactTmpRoot(resolveRepoRoot(cwd)) }));
@@ -434,7 +435,7 @@ async function emitPlan({
       // The capture pins the live current-head ledger as absent, so a writer that creates it during the GitHub reads fails the publish recheck.
       await capture.read(ledgerPath(headSha));
       if (currentHeadLedgerExists()) return null;
-      const closed = await readClosedPriorRoundLogs({ repo, pr, gate: gate!, headSha, tmpRoot },{ repoRoot: resolveRepoRoot(cwd), includeRetainedCurrentHead: true, includeLiveCurrentHead: true, onUnreadable: () => { throw new Error("unreadable prior ledger"); } });
+      const closed = await readClosedPriorRoundLogs({ repo, pr, gate: gate!, headSha, tmpRoot }, { repoRoot: resolveRepoRoot(cwd), includeRetainedCurrentHead: true, includeLiveCurrentHead: true, onUnreadable: () => { throw new Error("unreadable prior ledger"); } });
       if (closed.some((log) => String(log.headSha).trim().toLowerCase() === headSha)) return null;
       const originHead = closureFromHeadOf(closed);
       const baseRefName = (await memoFetchBase())?.baseRefName;
@@ -452,12 +453,12 @@ async function emitPlan({
   const baseMergeCapHead = async () => {
     try {
       if (currentHeadLedgerExists()) return null;
-      const from = closureFromHeadOf(await readClosedPriorRoundLogs({ repo, pr, gate: gate!, headSha, tmpRoot },{ repoRoot: resolveRepoRoot(cwd), onUnreadable: () => { throw new Error("unreadable prior ledger"); } }));
+      const from = closureFromHeadOf(await readClosedPriorRoundLogs({ repo, pr, gate: gate!, headSha, tmpRoot }, {repoRoot: resolveRepoRoot(cwd), onUnreadable: () => { throw new Error("unreadable prior ledger"); } }));
       const baseRefName = (await memoFetchBase())?.baseRefName;
       if (!(from && from !== headSha && baseRefName && await isBaseMergeRound({ fromHead: from, head: headSha, mainRef: `origin/${baseRefName}`, repoRoot: cwd }))) return null;
       // Below the cap the carry seam stays the only acceptance path for a ledgerless merged head.
       const cap = resolveGateConfig(config, mapGateToConfigKey(gate)).maxReviewRounds;
-      if (!(cap > 0 && await countCapRounds({ repo, pr, gate: gate!, headSha: from, tmpRoot },{ repoRoot: resolveRepoRoot(cwd), prBase: baseRefName }) >= cap)) return null;
+      if (!(cap > 0 && await countCapRounds({ repo, pr, gate: gate!, headSha: from, tmpRoot }, { repoRoot: resolveRepoRoot(cwd), prBase: baseRefName }) >= cap)) return null;
       await capture.read(ledgerPath(from)); // pin the cap-round ledger like the carry seam
       if (currentHeadLedgerExists()) return null; // re-check after the pending reads, as carryOriginHead does
       baseMergeCapUsed = true;
@@ -474,7 +475,7 @@ async function emitPlan({
     rawLedgerExists: (head) => existsSync(path.resolve(resolveRepoRoot(cwd), buildLogPath({ repo, pr, gate: gate!, headSha: head, tmpRoot }))),
     countCapRounds: async ({ head, readPrBase }) => countCapRounds({ repo, pr, gate: gate!, headSha: head, tmpRoot }, { repoRoot: resolveRepoRoot(cwd), prBase: readPrBase ? await readPrBase() : undefined }),
     resolveDraftRoundCap: async ({ head, prBase, readPrBase }) => resolveDraftRoundCap({ repo, pr, gate: gate!, headSha: head, tmpRoot }, { repoRoot: resolveRepoRoot(cwd), prBase: readPrBase ? await readPrBase() : prBase }),
-    readClosedPriorRoundLogs: ({ onUnreadable }: { onUnreadable?: () => void }) => readClosedPriorRoundLogs({ repo, pr, gate: gate!, headSha, tmpRoot },{ repoRoot: resolveRepoRoot(cwd), ...(onUnreadable ? { onUnreadable } : {}) }),
+    readClosedPriorRoundLogs: ({ onUnreadable }: { onUnreadable?: () => void }) => readClosedPriorRoundLogs({ repo, pr, gate: gate!, headSha, tmpRoot }, { repoRoot: resolveRepoRoot(cwd), ...(onUnreadable ? { onUnreadable } : {}) }),
     isBaseOnlyMergeSince: ({ fromHead, baseRefName }) => isBaseOnlyMergeSince({ fromHead, head: headSha, mainRef: `origin/${baseRefName}`, repoRoot: cwd }),
     missingCapLedgerRefusal: async (probeHead) => await missingCapLedgerRefusal({ repo, pr, gate: gate!, headSha, tmpRoot, repoRoot: resolveRepoRoot(cwd), probeVerdict: () => fetchVerdictMarkers({ repo, pr, headSha: probeHead, gate, runtime: { env, ghCommand, runChild } }) }),
     readFindingsLedger: (ledgerFile, errorFactory) => readGateFindingsLedger(ledgerFile, { errorFactory }),
@@ -551,7 +552,7 @@ async function emitPlan({
     ...(ciFile ? { failedChecks: source!.parsed.failedChecks.slice(0, 50).map((check: Json) => check.name.slice(0, 200)), ...(source!.parsed.failedChecks.length > 50 ? { failedChecksOmitted: source!.parsed.failedChecks.length - 50 } : {}) } : {}),
     ...(operatorFocus ? { operatorFocus, ...operatorFocusDigestEntry(operatorFocus) } : {}),
     configSha256: sha256(JSON.stringify(config ?? {})),
-    authority: { sourceDigest: jsonContentDigest(source!.parsed),...(reviewId ? { reviewId } : {}) },
+    authority: { sourceDigest: jsonContentDigest(source!.parsed), ...(reviewId ? { reviewId } : {}) },
     mutationAuthority: { repo, pr: Number(pr), branch: prState.headRefName, allowedPaths: ["."] },
     contracts,
     requiredReads: [source!.read, ...(ciActRead ? [ciActRead] : [])],
@@ -593,7 +594,7 @@ export function buildFixerDispatchPayload({ harness, plan, cwd = process.cwd(), 
 }
 
 /** Refuses a payload that is not exactly the harness adapter payload for the plan's pointer (same keys, same values). */
-export function assertFixerDispatchPayload({ harness, payload, plan, tmpRoot, cwd = process.cwd(), model = null }: { harness: string; payload: Record<string, unknown> | null | undefined;plan: Json; tmpRoot: string; cwd?: string; model?: string | null }) {
+export function assertFixerDispatchPayload({ harness, payload, plan, tmpRoot, cwd = process.cwd(), model = null }: { harness: string; payload: Record<string, unknown> | null | undefined; plan: Json; tmpRoot: string; cwd?: string; model?: string | null }) {
   assertDispatchPayload({ role: "fixer", harness, payload, identity: plan, cwd, model, tmpRoot, unit: fixerUnit(plan) });
 }
 
@@ -733,7 +734,7 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
   const jqSyntaxError = preflightJqFilter(values.jq);
   if (jqSyntaxError !== undefined) return jqSyntaxError;
   if (values["tmp-root"]) assertTmpRootOutsideLinkedWorktree(path.resolve(cwd, values["tmp-root"]), resolveRepoRoot(cwd));
-  const emit = (payload: unknown) => emitResult(payload,{ jq: values.jq, silent: values.silent, fields: values.fields });
+  const emit = (payload: unknown) => emitResult(payload, { jq: values.jq, silent: values.silent, fields: values.fields });
   if (values["operator-focus-file"] === "") {
     process.stderr.write(`--operator-focus-file must not be an empty value; pass a path or omit the flag\n${USAGE}\n`);
     return 2;
@@ -756,8 +757,7 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
     return emit({ ok: true, workOrderRef, workOrderDigest: digest, executionIdentity, dispatchPrompt, dispatchPayload, planPath, joinRef, ...(staleLockReclaimed ? { staleLockReclaimed } : {}), ...(prBodyItems ? { prBodyItems } : {}) });
   } catch (err) {
     if (!(err instanceof Refusal || err instanceof WorkOrderRefusal || err instanceof OperatorFocusRefusal)) throw err;
-    // The casts: OperatorFocusRefusal declares neither field, so both read as undefined.
-    return emit({ ok: false, ...((err as Refusal).refusal ? { refusal: (err as Refusal).refusal } : {}), error: err.message, recovery: (err as Refusal).recovery });
+    return emit({ ok: false, ...(err.refusal ? { refusal: err.refusal } : {}), error: err.message, recovery: err.recovery });
   }
 }
 

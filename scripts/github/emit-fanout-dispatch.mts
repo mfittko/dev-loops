@@ -728,7 +728,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
         && String(plan.pr ?? "") === String(pr)
         && priorHeads.has(String(plan.prevHead ?? "").trim().toLowerCase());
       if (planOk) planPrevHead = String(plan.prevHead).trim().toLowerCase();
-      if (planOk && Array.isArray(plan.resolutionDeltaPaths))resolutionDeltaPaths = plan.resolutionDeltaPaths.filter((p: any) => typeof p === "string" && p.length > 0);
+      if (planOk && Array.isArray(plan.resolutionDeltaPaths)) resolutionDeltaPaths = plan.resolutionDeltaPaths.filter((p: any) => typeof p === "string" && p.length > 0);
       if (planOk && Array.isArray(plan.resolutionDeltaFullPaths)) resolutionDeltaFullPaths = plan.resolutionDeltaFullPaths.filter((p: any) => typeof p === "string" && p.length > 0);
       if (planOk && Array.isArray(plan.resolutionDeltaMerges)) resolutionDeltaMerges = plan.resolutionDeltaMerges.filter((s: any) => typeof s === "string" && /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(s));
       if (!planOk) {

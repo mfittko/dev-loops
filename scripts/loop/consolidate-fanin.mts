@@ -381,8 +381,6 @@ const MAX_FINDING_TEXT_LENGTH = 2000;
 // short finding into the withheld tier via fitFindingsToRenderBudget, which
 // only shrinks summary.
 const MAX_FINDING_FILE_LENGTH = 300;
-// Truncates with a plain " …" suffix (never the "[truncated N chars]" marker,
-// reserved for a posted comment being shortened).
 /** Parsed JSON: reviewer artifacts, the emit plan, the request plans and the gate context. */
 type Json = any;
 interface FaninOptions {
@@ -394,6 +392,8 @@ interface FaninOptions {
 /** Options with the required --findings-dir. */
 type RoundOptions = FaninOptions & { findingsDir: string };
 
+// Truncates with a plain " …" suffix (never the "[truncated N chars]" marker,
+// reserved for a posted comment being shortened).
 function truncateFindingText(value: Json, limit = MAX_FINDING_TEXT_LENGTH) {
   if (typeof value !== "string" || value.length <= limit) return value;
   return `${value.slice(0, Math.max(0, limit - 2))} …`;
@@ -1016,7 +1016,7 @@ export async function detectMisplacedFindingsDiagnostic(findingsDir: string, rep
   // "misplaced" elsewhere. Compare via realpath so a symlinked tmp root
   // (macOS /var -> /private/var) does not read the same directory as two
   // different paths.
-  const realOr = async (p: string) =>{ try { return await realpath(p); } catch { return path.resolve(p); } };
+  const realOr = async (p: string) => {try { return await realpath(p); } catch { return path.resolve(p); } };
   if (await realOr(primaryRoot) === await realOr(resolvedRepoRoot)) return "";
   const rel = path.relative(resolvedRepoRoot, path.resolve(resolvedRepoRoot, findingsDir));
   // --findings-dir outside the worktree — can't map it into the primary checkout.
@@ -1094,7 +1094,7 @@ async function readOpenBeforeMerge(options: FaninOptions, emitPlan: Json) {
   if (context) return context.scope?.openBeforeMerge;
   const contextPath = path.resolve(buildGateContextPath(key));
   const message = `gate_context_unreadable: ${contextPath} is missing or unreadable, so the open act items of an earlier round cannot be listed (fail-closed)`;
-  const recovery = `delete ${shellQuote(contextPath)} if it exists, run dev-loops-run scripts/github/write-gate-context.mjs --repo ${emitPlan.repo} --pr ${emitPlan.pr} --gate ${options.gate} --head-sha ${options.headSha}${tmpRootFlag(options.tmpRoot)} from the current-head worktree with --base <the PR's base branch> and the other flags of this round's context build; when that build retired units, run ${emitCommand(emitPlan.repo, emitPlan.pr, options.gate!, options.headSha,` --pending${tmpRootFlag(options.tmpRoot)}`)} and dispatch the pending units; then rerun the same consolidate-fanin command`;
+  const recovery = `delete ${shellQuote(contextPath)} if it exists, run dev-loops-run scripts/github/write-gate-context.mjs --repo ${emitPlan.repo} --pr ${emitPlan.pr} --gate ${options.gate} --head-sha ${options.headSha}${tmpRootFlag(options.tmpRoot)} from the current-head worktree with --base <the PR's base branch> and the other flags of this round's context build; when that build retired units, run ${emitCommand(emitPlan.repo, emitPlan.pr, options.gate!, options.headSha, ` --pending${tmpRootFlag(options.tmpRoot)}`)} and dispatch the pending units; then rerun the same consolidate-fanin command`;
   throw Object.assign(new Error(message), { recovery, refusalPayload: { ok: false, refusal: "gate_context_unreadable", error: message, recovery } });
 }
 
@@ -1120,7 +1120,7 @@ async function resolvePriorItems(rawArtifacts: Json[], options: FaninOptions, em
   let followUpFromHead;
   let unreadable = false;
   try {
-    const context: Json = await readGateContext({ repo, pr, gate: "review",headSha: options.headSha, tmpRoot: options.tmpRoot ?? path.join(process.cwd(), "tmp") });
+    const context: Json = await readGateContext({ repo, pr, gate: "review", headSha: options.headSha, tmpRoot: options.tmpRoot ?? path.join(process.cwd(), "tmp") });
     followUpFromHead = context?.scope?.followUpRound?.fromHead;
     const read = context?.requiredReads?.find((r: Json) => r?.kind === "known-findings");
     if (read) {
@@ -1315,6 +1315,7 @@ export async function consolidateGateFanin(options: RoundOptions) {
   if (emitPlan !== undefined) {
     // Receipts live under the MAIN checkout's tmp root (pull-work-order.mjs).
     const receiptTmpRoot = options.receiptTmpRoot ?? resolveGateArtifactTmpRoot(path.dirname(path.resolve(options.tmpRoot ?? path.join(process.cwd(), "tmp"))));
+    // `!` on gate and headSha: verifyEmitPlanKey required --gate and --head-sha for a round with a plan.
     await verifyUnitDeliveryReceipts(emitPlan, angleSourceFiles, receiptTmpRoot, { rawArtifacts, exemptCarriedKeys, recovery: retryPendingCommand(emitPlan.repo, emitPlan.pr, options.gate!, options), fullRecovery: buildFullEmissionRecovery({ repo: emitPlan.repo, pr: emitPlan.pr, gate: options.gate!, headSha: options.headSha!, tmpRoot: options.tmpRoot }) });
   }
 
@@ -1709,7 +1710,7 @@ export async function consolidateGateFanin(options: RoundOptions) {
     const verifiedItems = options.headSha === undefined ? [] : [...new Set(rawArtifacts
       .filter((a) => normalizeHeadShaValue(a.headSha) === options.headSha && Array.isArray(a.verifiedItems))
       .flatMap((a) => a.verifiedItems.map((item: string) => item.trim())))];
-    const ledgerWrapper: Record<string, unknown> = {overallVerdict: consolidated.verdict, overallVerdictBasis: "severity", findings };
+    const ledgerWrapper: Record<string, unknown> = { overallVerdict: consolidated.verdict, overallVerdictBasis: "severity", findings };
     if (verifiedItems.length > 0) ledgerWrapper.verifiedItems = verifiedItems;
     // A carried angle has no artifact of this head, so it has no digest. write-gate-findings-log.mjs recomputes each
     // digest at the path emit-fanout-dispatch.mjs names, so only a round with an emit plan records one.
@@ -1882,7 +1883,7 @@ async function main() {
     const result = await consolidateGateFanin(options);
     process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
   } catch (error: any) {
-    process.stderr.write(`${error?.refusalPayload ?JSON.stringify(error.refusalPayload) : formatCliError(error)}\n`);
+    process.stderr.write(`${error?.refusalPayload ? JSON.stringify(error.refusalPayload) : formatCliError(error)}\n`);
     process.exitCode = 1;
   }
 }

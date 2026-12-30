@@ -198,7 +198,7 @@ export async function emitJudgeWorkOrder({ repo, pr, gate, headSha, findingsFile
   priorVerdicts?: string[]; round?: number | null; harness?: string; operatorFocusFile?: string; env?: NodeJS.ProcessEnv; cwd?: string; tmpRoot?: string;
   fetchLivePrBody?: typeof livePrBody; fetchIssueComments?: typeof liveIssueComments; roundId?: string;
 }): Promise<Emission<{ reason: string; specDigest: string }> & { scopeDrift?: object; nextStep?: string }> {
-  harness =checkHeadAndHarness(headSha, harness, env);
+  harness = checkHeadAndHarness(headSha, harness, env);
   if (round !== null && !(Number.isInteger(round) && round > 0)) {
     throw Object.assign(new Refusal(`--round must be a positive integer, got ${round}`), { refusal: "invalid_round" });
   }
@@ -383,7 +383,7 @@ async function readSpecSources({ specFile, identityFile, headSha }: { specFile: 
   if (String(identity.headSha ?? "").toLowerCase() !== headSha.toLowerCase()) throw new Refusal(`spec identity ${identityFile} is for head ${identity.headSha}, not ${headSha}; re-run spec-context.mjs at the current head`);
   // The full stamp shape (content digest, whole-spec checkedCriteria) per the shared validator.
   let stamp;
-  try { stamp = stampSpecAuthorityIdentity({}, identity).specAuthority; } catch (err: any) {throw new Refusal(`spec identity ${identityFile} is malformed (${err.message}); re-run spec-context.mjs`); }
+  try { stamp = stampSpecAuthorityIdentity({}, identity).specAuthority; } catch (err: any) { throw new Refusal(`spec identity ${identityFile} is malformed (${err.message}); re-run spec-context.mjs`); }
   if (JSON.stringify(stamp.checkedCriteria) !== JSON.stringify(specCriterionIds(parseSource(spec)).sort())) throw new Refusal(`spec identity ${identityFile} checkedCriteria is not the spec's complete criterion set; re-run spec-context.mjs`);
   return { spec, identitySource, identity, specDigest };
 }
@@ -477,7 +477,7 @@ const isNewer = (a: Json, b: Json) => {
 };
 
 // A malformed work order has no rendering; validate() then refuses it by name.
-const renderedHash = (workOrder: Json, executionIdentity: string) =>{ try { return materializationHash(renderWorkOrder(workOrder, executionIdentity)); } catch { return null; } };
+const renderedHash = (workOrder: Json, executionIdentity: string) => { try { return materializationHash(renderWorkOrder(workOrder, executionIdentity)); } catch { return null; } };
 
 export async function locateJudgeUnit({ ref, tmpRoots }: { ref: string; tmpRoots: string[] }) {
   const match = JUDGE_REF_RE.exec(ref);
@@ -587,7 +587,7 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
   const tmpRoot = values["tmp-root"] ? path.resolve(cwd, values["tmp-root"]) : undefined;
   if (tmpRoot) {
     // The pull scans only the listed checkouts, so any other tmp root strands the work order.
-    const canonical = (p: string) => { try{ return realpathSync(p); } catch { return p; } };
+    const canonical = (p: string) => { try { return realpathSync(p); } catch { return p; } };
     const allowed = resolveLedgerCheckouts(cwd).map((root) => canonical(path.join(root, "tmp")));
     if (!allowed.includes(canonical(tmpRoot))) {
       return emit({ ok: false, error: `--tmp-root ${tmpRoot} is not a checkout's tmp root (${allowed.join(", ")}); the pull scans only those checkouts, so it cannot find an order elsewhere, and the judge may write verdicts only under <checkout>/tmp/gate-judge, so omit --tmp-root or pass one of these`, recovery: "re-run the same emit-judge-work-order.mjs command without --tmp-root" });
@@ -615,8 +615,7 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
     return emit({ ok: true, workOrderRef, workOrderDigest: digest, executionIdentity, dispatchPrompt, planPath });
   } catch (err) {
     if (!(err instanceof Refusal || err instanceof WorkOrderRefusal || err instanceof OperatorFocusRefusal)) throw err;
-    // The casts: OperatorFocusRefusal declares neither field, so both read as undefined.
-    return emit({ ok: false, ...((err as Refusal).refusal ? { refusal: (err as Refusal).refusal } : {}), error: err.message, recovery: (err as Refusal).recovery });
+    return emit({ ok: false, ...(err.refusal ? { refusal: err.refusal } : {}), error: err.message, recovery: err.recovery });
   }
 }
 
