@@ -449,7 +449,6 @@ const SHELL: CommandShell<BatchOptions, Awaited<ReturnType<typeof operate>>, Sea
   parse: parseReplyResolveThreadsCliArgs,
   operate,
   loadTrust: () => loadCommentTrustConfigOrExit(undefined),
-  formatArgumentError: (error) => JSON.stringify(toCliFailurePayload(error)),
   formatError: (error) => JSON.stringify(toCliFailurePayload(error)),
   strictPaths: false,
 };

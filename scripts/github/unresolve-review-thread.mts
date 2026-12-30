@@ -2,7 +2,6 @@
 import process from "node:process";
 import { ghAsync } from "@dev-loops/core/github/gh-call-log";
 import { unresolveThread } from "@dev-loops/core/github/pr-writes";
-type WriteRuntime = Parameters<typeof unresolveThread>[1];
 import { isDirectCliRun } from "@dev-loops/core/cli/helpers";
 import { parseCommandArgs, parsePositiveInteger } from "@dev-loops/core/cli/primitives";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
@@ -30,9 +29,10 @@ const THREAD_QUERY = `query($id: ID!) { node(id: $id) { ... on PullRequestReview
 const unresolveRefusal = (reason: string, remedy: string) => Object.assign(new Error(`${reason}: ${remedy}`), { reason });
 
 type Run = (args: string[]) => Promise<string>;
+type WriteRuntime = Parameters<typeof unresolveThread>[1];
 
-async function ghRun(args: string[]) {
-  return String((await ghAsync(args, { env: process.env })).stdout);
+async function ghRun(args: string[], env = process.env) {
+  return String((await ghAsync(args, { env })).stdout);
 }
 
 async function gql(run: Run, query: string, id: string) {
@@ -50,7 +50,7 @@ async function gql(run: Run, query: string, id: string) {
   }
 }
 
-export async function unresolveReviewThread({ repo, pr, threadId }: { repo: string; pr: number; threadId: string }, { run = ghRun, runtime }: { run?: Run; runtime?: WriteRuntime } = {}) {
+export async function unresolveReviewThread({ repo, pr, threadId }: { repo: string; pr: number; threadId: string }, { runtime, run = (args) => ghRun(args, runtime?.env) }: { run?: Run; runtime?: WriteRuntime } = {}) {
   const thread = (await gql(run, THREAD_QUERY, threadId))?.data?.node;
   const onPr = thread?.pullRequest;
   if (!thread?.id || onPr?.number !== pr || onPr?.repository?.nameWithOwner?.toLowerCase() !== repo.toLowerCase()) {

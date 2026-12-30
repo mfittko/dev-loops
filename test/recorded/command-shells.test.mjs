@@ -87,7 +87,7 @@ const DIFFERENCES = {
   "scripts/loop/check-retro-tooling.mjs --fields": missing("--fields"),
   ...strictThreadDifferences("scripts/github/reply-resolve-review-thread.mjs", ["repo", "pr", "comment-id", "thread-id", "body-file", "disposition", "allowed-refs", "jq", "fields"]),
   ...strictThreadDifferences("scripts/github/unresolve-review-thread.mjs", ["repo", "pr", "thread-id", "jq", "fields"]),
-  "scripts/release/assert-gh-wire-release.mjs --no-such-option":"Unknown argument: --no-such-option\n<help>\n",
+  "scripts/release/assert-gh-wire-release.mjs --no-such-option": "Unknown argument: --no-such-option\n<help>\n",
   "scripts/release/assert-core-dependency-version.mjs --help": "::error::Unknown argument: --help\n",
   "scripts/release/assert-core-dependency-version.mjs --no-such-option": "::error::Unknown argument: --no-such-option\n",
   "scripts/release/extract-changelog-section.mjs --no-such-option": "error: Unknown argument: --no-such-option\n\n<help>\n",
