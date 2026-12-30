@@ -114,7 +114,7 @@ Error output (stderr, JSON):
   Argument/usage errors:
     { "ok": false, "error": "...", "usage": "..." }
   gh/runtime failures:
-    { "ok": false, "error": "..." }
+    { "ok": false, "error": "...", "recovery"?: "..." }
 ${JQ_OUTPUT_USAGE}
 Status contract: "ok": true means the helper ran without error, NOT that a
 review was placed. Callers MUST branch on "status", never on "ok" truthiness

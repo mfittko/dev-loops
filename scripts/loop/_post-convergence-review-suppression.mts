@@ -65,8 +65,8 @@ function isValidMarker(parsed, { repo, pr }) {
  * Persist the operator-authorized suppression record. Called only from the
  * head-advanced branch of withdraw-copilot-review-request.mjs, before it
  * removes the stranded review request, so the marker alone does not prove a
- * removal. The caller deletes it when the removal fails or the request is
- * still there, and keeps it when the request is gone or not readable.
+ * removal. The caller deletes it when the request is still there, and keeps
+ * it when the request is gone or not readable.
  *
  * @param {object} params
  * @param {string} params.repo

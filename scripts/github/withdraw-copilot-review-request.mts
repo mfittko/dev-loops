@@ -55,8 +55,8 @@
 // review.mjs recognizes the same head as already-settled instead of
 // re-requesting — reusing the existing post-convergence suppression status
 // (`suppressed_post_convergence`) rather than inventing a parallel mechanism. Any further push
-// invalidates the marker (new head no longer matches). A failed removal, or a request that is still
-// there, deletes the marker; a "not readable" read-back keeps it.
+// invalidates the marker (new head no longer matches). A request that is still there, after a
+// failed removal too, deletes the marker; a "not readable" read-back keeps it.
 import { rm } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDirectCliRun } from "../_core-helpers.mts";
@@ -104,9 +104,9 @@ delta, a non-linear advance, or an unavailable compare REFUSES — withdrawing
 there would just make the loop re-request Copilot and strand again. Before the
 removal this writes an operator-authorized suppression marker scoped to that exact
 head, so request-copilot-review.mjs recognizes it as already-settled instead of
-re-requesting; any further push invalidates the marker. When the removal fails or
-the request is still there, the marker is deleted. When the request is not
-readable afterwards, the marker stays.
+re-requesting; any further push invalidates the marker. When the request is still
+there afterwards, the marker is deleted. When it is not readable, the marker
+stays.
 
 Options:
   --repo <owner/name>     Required.
@@ -323,7 +323,7 @@ async function main(args: Args, { env = process.env, runChild = defaultRunChild,
   try {
     await withdrawCopilotRequest(args, { env, runChild, delayImpl, rerun });
   } catch (error) {
-    // Only "not readable" keeps the marker: every other failure means nothing was withdrawn.
+    // Only "not readable" keeps the marker: every other failure saw the request still listed.
     if (markerPath && !(error as { requestUnreadable?: boolean }).requestUnreadable) await rm(markerPath, { force: true });
     throw error;
   }

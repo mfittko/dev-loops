@@ -44,7 +44,7 @@ const ghStub = (options) => {
   useGhBridge(gh.runChild);
   return gh;
 };
-function stubGh({ copilotRequested, reviews, threads, headRefOid = "currentsha", compare, removeFails = false, removeIsNoop = false } = {}) {
+function stubGh({ copilotRequested, reviews, threads, headRefOid = "currentsha", compare, removeFails = false, removeApplied = false, removeIsNoop = false } = {}) {
   const calls = [];
   // Payload shapes are the REAL ones gh emits: `gh pr view --json` has no
   // reviewThreads field (threads come from the GraphQL connection), so a stub
@@ -58,6 +58,7 @@ function stubGh({ copilotRequested, reviews, threads, headRefOid = "currentsha",
     runChild: async (_cmd, argv) => {
       calls.push(argv);
       if (argv.includes("DELETE")) {
+        if (removeApplied) requested = false;
         if (removeFails) return { code: 1, stdout: "", stderr: "gh: not authorized" };
         if (!removeIsNoop) requested = false;
         return { code: 0, stdout: "", stderr: "" };
@@ -516,7 +517,7 @@ describe("withdraw-copilot-review-request", () => {
     });
 
     for (const [outcome, stub, message] of [
-      ["the DELETE fails", { removeFails: true }, /not authorized/],
+      ["the DELETE fails and the request is still listed", { removeFails: true }, /not authorized/],
       ["the request is still there", { removeIsNoop: true }, /still there after the withdrawal/],
     ]) {
       it(`leaves no marker on an advanced head when ${outcome}`, async () => {
@@ -537,6 +538,23 @@ describe("withdraw-copilot-review-request", () => {
         });
       });
     }
+
+    it("reports withdrawn and keeps the marker when the failed DELETE was applied", async () => {
+      await withTempCheckpointDir(async (checkpointDir) => {
+        const gh = ghStub({
+          copilotRequested: true,
+          headRefOid: "newsha",
+          reviews: SUBMITTED_COPILOT_REVIEW_OLD_HEAD,
+          threads: [],
+          compare: { status: "ahead", files: [{ filename: "docs/guide.md", status: "modified" }] },
+          removeFails: true,
+          removeApplied: true,
+        });
+        const result = await main({ repo: "o/n", pr: 10 }, { env: {}, repoRoot: REPO_ROOT, runChild: gh.runChild, checkpointDir });
+        assert.equal(result.status, "withdrawn");
+        assert.equal((await readSuppressionMarker({ repo: "o/n", pr: 10 }, { checkpointDir }))?.headSha, "newsha");
+      });
+    });
 
     it("withdraws when the target repo's classify config maps the changed extension to docs", async () => {
       await withTempCheckpointDir(async (checkpointDir) => {

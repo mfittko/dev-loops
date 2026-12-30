@@ -147,13 +147,15 @@ const WITHDRAWAL_READ_DELAYS_MS = [5000, 10000, 15000];
 /**
  * The one withdrawal of a Copilot review request: remove the reviewer once, then read the request back.
  * Returns when the request is gone. Throws with a `recovery` that names `rerun` when the request is still
- * there or cannot be read, and when the removal itself fails. The "cannot be read" error carries
- * `requestUnreadable`: the removal may have happened.
+ * there or cannot be read. A failed removal call can follow a removal that GitHub applied, so the request
+ * is read once: gone returns, listed or unreadable throws the removal error. An error for a request that
+ * cannot be read carries `requestUnreadable`: the removal may have happened.
  */
 export async function withdrawCopilotRequest(
   { repo, pr }: PrTarget,
   { rerun, delayImpl, env = process.env, ghCommand = "gh", runChild = defaultRunChild }: GhRuntime & { rerun: string; delayImpl: (ms: number) => Promise<unknown> },
 ): Promise<void> {
+  const unreadableRecovery = `re-run \`${rerun}\` after \`gh api repos/${repo}/pulls/${pr}/requested_reviewers\` answers`;
   try {
     assertGhSuccess(await runChild(
       ghCommand,
@@ -161,7 +163,15 @@ export async function withdrawCopilotRequest(
       env,
     ));
   } catch (error) {
-    throw Object.assign(error as Error, { recovery: `re-run \`${rerun}\`` });
+    const failed = error as Error;
+    let listed: boolean;
+    try {
+      listed = await fetchCopilotRequested({ repo, pr }, { env, runChild });
+    } catch {
+      throw Object.assign(failed, { recovery: unreadableRecovery, requestUnreadable: true });
+    }
+    if (!listed) return;
+    throw Object.assign(failed, { recovery: `re-run \`${rerun}\`` });
   }
   for (let attempt = 0; ; attempt += 1) {
     let unreadable: unknown;
@@ -181,7 +191,7 @@ export async function withdrawCopilotRequest(
     }
     const detail = unreadable instanceof Error ? unreadable.message : String(unreadable);
     throw Object.assign(new Error(`Copilot review request is not readable after the withdrawal: ${detail}`), {
-      recovery: `re-run \`${rerun}\` after \`gh api repos/${repo}/pulls/${pr}/requested_reviewers\` answers`,
+      recovery: unreadableRecovery,
       requestUnreadable: true,
     });
   }

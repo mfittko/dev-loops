@@ -403,19 +403,37 @@ for (const [answer, read, message] of [
   });
 }
 
-test("request-copilot-review throws before the re-request POST when withdrawing the lingering request fails", async () => {
+const failedRemovalEntries = () => {
   const entries = lingeringRequestEntries("2026-09-27T20:00:00Z");
   entries[3] = { exitCode: 1, stderr: "delete denied\n", assertArgContains: ["DELETE"] };
-  await assert.rejects(
-    () => runInProcess(["--repo", "owner/repo", "--pr", "17"], entries),
-    (error) => {
-      assert.match(error.message, /delete denied/);
-      assert.match(error.recovery, /^re-run `dev-loops-run --repo-root \S+ scripts\/github\/request-copilot-review\.mjs --repo owner\/repo --pr 17`/);
-      assert.ok(error.calls.some((c) => c.args.includes("DELETE")));
-      assert.ok(!error.calls.some((c) => c.args.includes("POST")));
-      return true;
-    },
-  );
+  return entries;
+};
+
+for (const [answer, read, recoveryEnd] of [
+  ["still listed", { stdout: '{"users":[{"login":"copilot-pull-request-reviewer[bot]"}],"teams":[]}\n' }, /`$/],
+  ["not readable", { exitCode: 1, stderr: "rate limited\n" }, /` after `gh api repos\/owner\/repo\/pulls\/17\/requested_reviewers` answers$/],
+]) {
+  test(`request-copilot-review throws before the re-request POST when the failed removal leaves the request ${answer}`, async () => {
+    const entries = failedRemovalEntries();
+    entries[4] = read;
+    await assert.rejects(
+      () => runInProcess(["--repo", "owner/repo", "--pr", "17"], entries),
+      (error) => {
+        assert.match(error.message, /delete denied/);
+        assert.match(error.recovery, /^re-run `dev-loops-run --repo-root \S+ scripts\/github\/request-copilot-review\.mjs --repo owner\/repo --pr 17`/);
+        assert.match(error.recovery, recoveryEnd);
+        assert.ok(error.calls.some((c) => c.args.includes("DELETE")));
+        assert.ok(!error.calls.some((c) => c.args.includes("POST")));
+        return true;
+      },
+    );
+  });
+}
+
+test("request-copilot-review re-requests when the failed removal was applied", async () => {
+  const { result, calls } = await runInProcess(["--repo", "owner/repo", "--pr", "17"], failedRemovalEntries());
+  assert.equal(result.status, "requested");
+  assert.ok(calls.some((c) => c.args.includes("POST")));
 });
 
 test("request-copilot-review keeps already-requested when the request is newer than the error review", async () => {
