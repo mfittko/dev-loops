@@ -33,12 +33,28 @@ ${JQ_OUTPUT_USAGE}`;
 const BOARD_BUDGET_MS = 20000;
 
 /** Best-effort move of the target item from In Progress to the configured On hold column. Writes at most one failure line and never throws. */
-async function parkOnHold({ target, cwd, env, runChild, budgetMs, stderr }) {
-  let item = target?.issue ?? target?.pr;
-  if (item == null) return;
-  let column;
-  let timer;
-  let failure;
+interface Target {
+  repo: string;
+  issue?: number | null;
+  pr?: number | null;
+}
+
+interface Park {
+  target: Target;
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  runChild?: typeof liveRunChild;
+  budgetMs: number;
+  stderr: { write(text: string): unknown };
+}
+
+async function parkOnHold({ target, cwd, env, runChild, budgetMs, stderr }: Park) {
+  const first = target?.issue ?? target?.pr;
+  if (first == null) return;
+  let item: number = first;
+  let column: string | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let failure: string | null | undefined;
   try {
     const root = resolveRepoRoot(cwd);
     const { columnNames, error } = loadStateColumnMap(root);
@@ -54,23 +70,26 @@ async function parkOnHold({ target, cwd, env, runChild, budgetMs, stderr }) {
     const deadline = Date.now() + budgetMs;
     // The same deadline for the board requests, which run without a child.
     const signal = AbortSignal.timeout(budgetMs);
-    const run = (command, args, childEnv, stdinText, opts) => {
+    const run: typeof liveRunChild = (command, args, childEnv, stdinText, opts) => {
       if (Date.now() >= deadline) throw new Error(`board deadline of ${budgetMs} ms passed`);
       // remainingMs also bounds the gh throttle slot wait and the backoff sleep.
       return (runChild ?? liveRunChild)(command, args, childEnv, stdinText, { ...opts, remainingMs: () => deadline - Date.now() });
     };
     const move = async () => {
-      const { repo } = target;
+      // cast: a park target names its repo.
+      const repo = target.repo as string;
       if (target.issue == null) {
         const view = await run("gh", ["pr", "view", String(target.pr), "--repo", repo, "--json", "closingIssuesReferences,body"], env);
         if (view.code !== 0) throw new Error(view.stderr?.trim() || `gh exit code ${view.code}`);
-        item = selectPrClosingIssue(keepSameRepoClosingRefs(JSON.parse(view.stdout), repo)) ?? target.pr;
+        // cast: the item was set from this target above, so its PR is a number here.
+        item = (selectPrClosingIssue(keepSameRepoClosingRefs(JSON.parse(view.stdout), repo)) ?? target.pr) as number;
       }
       // expectedColumn: only a card that sits in In Progress is parked.
-      const moved = await syncBoardStatus(repo, root, item, column, env, { runChild: run, log: () => {}, cwd: root, expectedColumn: columnNames[LOGICAL_COLUMN.IN_PROGRESS], signal });
+      // cast: the column was set before the move started.
+      const moved = await syncBoardStatus(repo, root, item, column as string, env, { runChild: run, log: () => {}, cwd: root, expectedColumn: columnNames[LOGICAL_COLUMN.IN_PROGRESS], signal });
       return moved.skipped ? moved.reason : null;
     };
-    const expired = new Promise((resolve) => { timer = setTimeout(() => resolve(`no answer within ${budgetMs} ms`), budgetMs); });
+    const expired = new Promise<string>((resolve) => { timer = setTimeout(() => resolve(`no answer within ${budgetMs} ms`), budgetMs); });
     failure = await Promise.race([move(), expired]);
   } catch (error) {
     failure = error instanceof Error ? error.message : String(error);
@@ -81,7 +100,7 @@ async function parkOnHold({ target, cwd, env, runChild, budgetMs, stderr }) {
 }
 
 /** Both receipts of the coordinator execution (the shared acceptance of the protocol), as a `{ ok }` or `{ ok: false, reason, recovery }` result. */
-async function verifyCoordinatorReceipts(execution, cwd = process.cwd()) {
+async function verifyCoordinatorReceipts(execution: string, cwd = process.cwd()) {
   try {
     const check = await verifyExecutionReceipts({ execution, cwd, tmpRoots: resolveLedgerCheckouts(cwd).map((root) => path.join(root, "tmp")), receiptTmpRoot: resolveGateArtifactTmpRoot(cwd), role: "coordinator" });
     return check.ok ? { ok: true, target: check.target } : check;
@@ -94,7 +113,7 @@ async function verifyCoordinatorReceipts(execution, cwd = process.cwd()) {
 interface Options extends OutputOptions {
   packet?: string;
   execution?: string;
-  refused?: { ok: false; error: string; recovery?: string };
+  refused?: { ok: boolean; error: string; recovery?: string };
 }
 
 interface Seams {
@@ -114,7 +133,7 @@ function parseCliArgs(argv: string[]): Options {
       rethrowParseArgsError(error, { help: true });
     } catch (refusal) {
       const { message, recovery } = refusal as Error & { recovery?: string };
-      return { refused: { ok: false, error: message, ...(recovery && { recovery }) } };
+      return { refused: { ok: false, error: message, recovery } };
     }
   }
 }

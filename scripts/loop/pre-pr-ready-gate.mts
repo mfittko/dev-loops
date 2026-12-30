@@ -90,7 +90,13 @@ export function parsePrePrReadyGateCliArgs(argv: readonly string[]): Options {
   return options;
 }
 
-async function fetchPrState({ repo, pr }, { env, ghCommand, runChild }) {
+interface Gh {
+  env: NodeJS.ProcessEnv;
+  ghCommand: string;
+  runChild: typeof defaultRunChild;
+}
+
+async function fetchPrState({ repo, pr }: { repo: string; pr: number }, { env, ghCommand, runChild }: Gh) {
   const [owner, name] = repo.split("/");
   const r = await runGhJson(
     ["api", "graphql", "-f", `query=${PR_VIEW_QUERY}`, "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${pr}`],
@@ -99,8 +105,8 @@ async function fetchPrState({ repo, pr }, { env, ghCommand, runChild }) {
   const d = r?.data?.repository?.pullRequest;
   if (!d) throw new Error(`Could not fetch PR #${pr}`);
   const closingIssues = (d.closingIssuesReferences?.nodes ?? [])
-    .map((n) => n?.number)
-    .filter((n) => Number.isInteger(n) && n > 0);
+    .map((n: { number?: number } | null) => n?.number)
+    .filter((n: number) => Number.isInteger(n) && n > 0) as number[];
   return {
     id: d.id,
     isDraft: d.isDraft === true,
@@ -112,11 +118,24 @@ async function fetchPrState({ repo, pr }, { env, ghCommand, runChild }) {
   };
 }
 
-export async function prePrReadyGate(options, { env = process.env, ghCommand = "gh", repoRoot = process.cwd(), runChild = defaultRunChild, evaluatePrSizeBudget = realEvaluatePrSizeBudget, evaluateAdrTripwire = realEvaluateAdrTripwire, verifyPolicyChangeApproval = realVerifyPolicyChangeApproval, evaluateCommentDiscipline = realEvaluateCommentDiscipline } = {}) {
+interface Seams {
+  env?: NodeJS.ProcessEnv;
+  ghCommand?: string;
+  repoRoot?: string;
+  runChild?: typeof defaultRunChild;
+  evaluatePrSizeBudget?: typeof realEvaluatePrSizeBudget;
+  evaluateAdrTripwire?: typeof realEvaluateAdrTripwire;
+  verifyPolicyChangeApproval?: typeof realVerifyPolicyChangeApproval;
+  evaluateCommentDiscipline?: typeof realEvaluateCommentDiscipline;
+}
+
+export async function prePrReadyGate(parsed: Options, { env = process.env, ghCommand = "gh", repoRoot = process.cwd(), runChild = defaultRunChild, evaluatePrSizeBudget = realEvaluatePrSizeBudget, evaluateAdrTripwire = realEvaluateAdrTripwire, verifyPolicyChangeApproval = realVerifyPolicyChangeApproval, evaluateCommentDiscipline = realEvaluateCommentDiscipline }: Seams = {}): Promise<{ ok: boolean; [key: string]: unknown }> {
+  // cast: the parser requires both for a run without --help.
+  const options = parsed as Options & { repo: string; pr: number };
   const prState = await fetchPrState({ repo: options.repo, pr: options.pr }, { env, ghCommand, runChild });
   const headSha = prState.headRefOid;
   if (!headSha) throw new Error(`Could not resolve PR head SHA`);
-  const fail = (error, extra) => ({ ok: false, error, repo: options.repo, pr: options.pr, currentHeadSha: headSha, ...extra });
+  const fail = (error: string, extra: object) =>({ ok: false, error, repo: options.repo, pr: options.pr, currentHeadSha: headSha, ...extra });
 
   const gate = await fetchDraftGateEvidence({ repo: options.repo, pr: options.pr, headSha }, { env, ghCommand, runChild, repoRoot });
 
@@ -213,7 +232,7 @@ export async function prePrReadyGate(options, { env = process.env, ghCommand = "
     { env, ghCommand, runChild },
   );
   if (!policyApproval.satisfied) {
-    return fail(policyChangeApprovalRefusal({ pr: options.pr, headSha, approval: policyApproval }), { ...passedGate, sizeBudget, adrTripwire, policyApproval });
+    return fail(policyChangeApprovalRefusal({ pr: options.pr, headSha, approval: policyApproval as Parameters<typeof policyChangeApprovalRefusal>[0]["approval"] }), { ...passedGate, sizeBudget, adrTripwire, policyApproval });
   }
 
   // Fail-closed comment-discipline guard (LOCAL-COMMENT-DISCIPLINE):
@@ -258,8 +277,6 @@ export async function prePrReadyGate(options, { env = process.env, ghCommand = "
     prBodySpec,
   };
 }
-
-type Seams = NonNullable<Parameters<typeof prePrReadyGate>[1]>;
 
 const SHELL: CommandShell<Options, Awaited<ReturnType<typeof prePrReadyGate>>, Seams> = {
   usage: `${USAGE}\n`,

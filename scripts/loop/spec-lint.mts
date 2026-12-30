@@ -23,7 +23,7 @@ import {
   RULE_ID_CITATION_RE,
   RULE_ID_SHAPE_RE,
 } from "../lib/rule-text.mts";
-import { citedAdrNumbers, indexDecisionRecords, inForceAmenders, isMissing, loadKnownRuleIds } from "../lib/decision-records.mts";
+import { citedAdrNumbers, indexDecisionRecords, inForceAmenders, isMissing, loadKnownRuleIds, type DecisionRecords } from "../lib/decision-records.mts";
 import { SPEC_LINT_FINDING_KINDS } from "../lib/spec-lint-finding-kinds.mts";
 import { forecastPaths, lintSizeForecast } from "@dev-loops/core/loop/size-forecast";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
@@ -54,9 +54,9 @@ ${JQ_OUTPUT_USAGE}
 Exit codes: 0 lint completed (with or without findings); 1 usage error;
 2 malformed required-rules.json, a .devloops config error, another runtime error, or an invalid --jq filter.`;
 
-export function lintRuleIds(body, knownIds) {
-  const seen = new Set();
-  const findings = [];
+export function lintRuleIds(body: string, knownIds: Set<string>) {
+  const seen = new Set<string>();
+  const findings: Finding[] = [];
   for (const [token] of stripFencedCode(body).matchAll(RULE_ID_CITATION_RE)) {
     // A registered token is known. An unregistered one reports the rule-shaped matches inside it (GLM-5 and STEP-1 hold none; FOO-BAR-BAZ-2 holds FOO-BAR-BAZ).
     if (knownIds.has(token)) continue;
@@ -70,9 +70,15 @@ export function lintRuleIds(body, knownIds) {
   return findings;
 }
 
-export function lintAdrCitations(body, records, ownAdr) {
+interface Finding {
+  kind: string;
+  id: string;
+  detail: object;
+}
+
+export function lintAdrCitations(body: string, records: DecisionRecords, ownAdr: string | undefined) {
   const cited = citedAdrNumbers(body);
-  const findings = [];
+  const findings: Finding[] = [];
   for (const id of cited) {
     const record = records.get(id);
     if (!record) {
@@ -89,7 +95,7 @@ export function lintAdrCitations(body, records, ownAdr) {
     }
     const amenders = inForceAmenders(id, record, records)
       .sort((a, b) => Number(a) - Number(b))
-      .map((amender) => ({ id: amender, file: records.get(amender).file, amenderCited: cited.has(amender) }))
+      .map((amender) => ({ id: amender, file: records.get(amender)?.file, amenderCited: cited.has(amender) }))
       .filter((amender) => !amender.amenderCited);
     if (amenders.length > 0) findings.push({ kind: "adr_amended", id, detail: { amenders } });
   }
@@ -97,7 +103,7 @@ export function lintAdrCitations(body, records, ownAdr) {
 }
 
 // The accepted record a mention of `id` resolves to: a superseded record goes to its superseder, an amended one to each in-force amender. `seen` guards cycles.
-function latestAccepted(id, records, seen = new Set()) {
+function latestAccepted(id: string, records: DecisionRecords, seen = new Set<string>()): string[] {
   const record = records.get(id);
   if (!record || seen.has(id)) return [];
   seen.add(id);
@@ -112,32 +118,33 @@ function latestAccepted(id, records, seen = new Set()) {
  * rule ID as a literal string is a `required` finding (the grill cites or disposes it). A record that names a
  * forecast `files=` path outside the config sources is an `advisory` (no disposition duty).
  */
-export function lintAdrReads(body, records, knownRuleIds = new Set()) {
+export function lintAdrReads(body: string, records: DecisionRecords, knownRuleIds = new Set<string>()) {
   const matrix = detectAcDodMatrix(body);
   const ruleText = matrix.found && matrix.valid ? matrix.rows.map((row) => `${row.criterion}\n${row.evidence}`).join("\n") : "";
   // Rule names keep only registered IDs.
   const ruleNames = (ruleText.match(RULE_ID_CITATION_RE) ?? []).flatMap((token) => knownRuleIds.has(token) ? [token] : (token.match(RULE_ID_SHAPE_RE) ?? []).filter((id) => knownRuleIds.has(id)));
-  const matchers = new Map([
+  type Matcher = [string, (text: string) => boolean];
+  const matchers = new Map<string, Matcher[1]>([
     // A whole path token: not inside a longer path (`test/<path>`, `<path>.bak`); a sentence-final `<path>.` matches.
-    ...forecastPaths(body).filter((name) => !isConfigSource(name)).map((name) => [name, (text) => new RegExp(`(?<![\\w./-])(?:\\.{1,2}\\/)*${escapeRegExp(name)}(?![\\w/-])(?!\\.\\w)`).test(text)]),
-    ...ruleNames.map((name) => [name, (text) => new RegExp(`(?<![A-Z0-9-])${escapeRegExp(name)}(?![A-Z0-9-])`).test(text)]),
+    ...forecastPaths(body).filter((name) => !isConfigSource(name)).map((name): Matcher => [name, (text) => new RegExp(`(?<![\\w./-])(?:\\.{1,2}\\/)*${escapeRegExp(name)}(?![\\w/-])(?!\\.\\w)`).test(text)]),
+    ...ruleNames.map((name): Matcher => [name, (text) => new RegExp(`(?<![A-Z0-9-])${escapeRegExp(name)}(?![A-Z0-9-])`).test(text)]),
   ]);
   const names = new Set(matchers.keys());
   const ruleSet = new Set(ruleNames);
   const cited = citedAdrNumbers(body);
-  const hits = new Map();
+  const hits = new Map<string, Set<string>>();
   for (const record of records.values()) {
     for (const [name, matches] of matchers) {
       if (!matches(record.text)) continue;
       for (const id of latestAccepted(record.id, records)) {
         if (cited.has(id)) continue;
-        const hit = hits.get(id) ?? hits.set(id, new Set()).get(id);
-        hit.add(name);
+        const hit = hits.get(id) ?? new Set<string>();
+        hits.set(id, hit.add(name));
       }
     }
   }
-  const hasRule = ([, matched]) => [...matched].some((name) => ruleSet.has(name));
-  const entry = (kind, id, matched) => ({ kind, id, detail: { file: records.get(id).file, names: [...names].filter((name) => matched.has(name)) } });
+  const hasRule = ([, matched]: [string, Set<string>]) => [...matched].some((name) => ruleSet.has(name));
+  const entry = (kind: string, id: string, matched: Set<string>) => ({ kind, id, detail: { file: records.get(id)?.file, names: [...names].filter((name) => matched.has(name)) } });
   const sorted = [...hits].sort(([a], [b]) => Number(a) - Number(b));
   return {
     // A record that names a rule ID keeps the duty; its path names ride along in the detail.
@@ -146,7 +153,7 @@ export function lintAdrReads(body, records, knownRuleIds = new Set()) {
   };
 }
 /** DESIGN-SIMPLEST-FIRST: a grilled body (one with an `## AC / DoD matrix` or a `## Size forecast`) needs a `## Simplest design` section. */
-export function lintSimplestDesign(body) {
+export function lintSimplestDesign(body: string) {
   const stripped = stripFencedCode(body);
   if ((extractSection(stripped, "AC / DoD matrix") === null && extractSection(stripped, "Size forecast") === null) || extractSection(stripped, "Simplest design")?.trim()) return [];
   return [{ kind: "simplest_design_missing", id: "simplest-design", detail: { reason: "no `## Simplest design` section (minimal approach, rejected alternatives, cost comparison)" } }];
@@ -154,14 +161,14 @@ export function lintSimplestDesign(body) {
 
 const STATE_RE = /\b(?:lock(?:file)?|sentinel|receipt|cache|marker file|plan file)s?\b/i;
 const REFUSAL_RE = /\bfail(?:s|ed|ing)?[- ]closed\b/i;
-const RECOVERY_ROW_RES = [
+const RECOVERY_ROW_RES: [string, RegExp][] = [
   ["crash", /\bcrash/i],
   ["rebuild at the same head", /\bsame[- ]head\b/i],
   ["replacement by a later step", /\breplac(?:e[sd]?|ing|ements?)\b/i],
 ];
 
 /** REFINE-STATE-RECOVERY-ROWS: matrix rows adding persistent state or a fail-closed refusal need the recovery rows or a named `recovery`. */
-export function lintStateRecoveryRows(body) {
+export function lintStateRecoveryRows(body: string) {
   const matrix = detectAcDodMatrix(body);
   if (!matrix.found || !matrix.valid) return [];
   const criteria = matrix.rows.map((row) => row.criterion || row.evidence);
@@ -173,17 +180,17 @@ export function lintStateRecoveryRows(body) {
   return missing.map((name) => ({ kind: "state_recovery_rows_missing", id: name, detail: { reason: `the matrix adds persistent state or a fail-closed refusal but no row covers: ${name} (REFINE-STATE-RECOVERY-ROWS)` } }));
 }
 
-export async function lintSpec({ body, repoRoot, issue }) {
+export async function lintSpec({ body, repoRoot, issue }: { body: string; repoRoot: string; issue?: number | string }) {
   const rootStat = await stat(repoRoot).catch((error) => {
     if (isMissing(error)) return null;
     throw error;
   });
   if (!rootStat?.isDirectory()) throw Object.assign(new Error(`--repo-root ${repoRoot} is not an existing directory`), { usage: USAGE, exitCode: 1 });
-  const findings = [];
-  const advisories = [];
-  const checks = {};
+  const findings: Finding[] = [];
+  const advisories: Finding[] = [];
+  const checks: Partial<Record<"rules" | "sizeForecast" | "adrs", { status: string; reason?: string }>> = {};
   const rules = await loadKnownRuleIds(repoRoot);
-  if (rules.skipped) {
+  if (rules.ids === undefined) {
     checks.rules = { status: "skipped", reason: rules.skipped };
   } else {
     findings.push(...lintRuleIds(body, rules.ids));
@@ -238,7 +245,7 @@ export function parseSpecLintArgs(argv: readonly string[]): Options {
   if (fromIssue === (values["body-file"] !== undefined) || values["body-file"] === "") {
     throw Object.assign(new Error("Provide exactly one of --body-file <path> or --issue <number>"), { usage: USAGE, exitCode: 1 });
   }
-  if (fromIssue && !/^[1-9]\d*$/.test(values.issue)) throw Object.assign(new Error(`Invalid --issue ${values.issue}`), { usage: USAGE, exitCode: 1 });
+  if (fromIssue && !/^[1-9]\d*$/.test(values.issue as string)) throw Object.assign(new Error(`Invalid --issue ${values.issue}`), { usage: USAGE, exitCode: 1 });
   return { help: false, bodyFile: values["body-file"], issue: fromIssue ? Number(values.issue) : undefined, repoRoot: values["repo-root"] ?? process.cwd(), jq: values.jq, silent: values.silent, fields: values.fields };
 }
 
@@ -260,7 +267,7 @@ async function operate(options: Options, { fetchBody = fetchIssueBody, detectRep
     const repoError = "--issue needs a GitHub checkout: no owner/name repository detected from --repo-root";
     const repoInput = detectRepo(repoRoot);
     if (!repoInput) throw usageError(repoError);
-    let repo;
+    let repo: string;
     try {
       const { owner, name } = parseRepoSlug(repoInput, { errorMessage: repoError });
       repo = `${owner}/${name}`;

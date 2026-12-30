@@ -26,8 +26,37 @@ import { readDefaultBranchConfig } from "./standing-authorization.mts";
 
 const USAGE = `Usage: dev-loops gate resolve-validation --profile <auto|targeted|full-repository> --repo <owner/name> --pr <number> --gate <gate> --head-sha <full SHA> [--suite <script>]... [--tmp-root <dir>] [--base <branch>]\nTargeted profile requires at least one explicit --suite. Profile auto selects the profile and suites from the changed paths and takes no --suite.\n--base names the PR base: the stale-base check and the changed-path diff use origin/<branch>. Without it they use origin/HEAD.\n${JQ_OUTPUT_USAGE}`;
 
+interface Request {
+  repo: string;
+  pr: number;
+  gate: string;
+  headSha: string;
+  suites: string[];
+  tmpRoot: string;
+  profile: string;
+  base?: string;
+}
+
+type Validation = ReturnType<typeof resolveValidationConfig>;
+
+interface Artifact {
+  ok: boolean;
+  status?: string;
+  allPassed: boolean;
+  warning?: string;
+  currentHeadCi?: string;
+  [key: string]: unknown;
+}
+
+interface Seams {
+  repoRoot?: string;
+  env?: NodeJS.ProcessEnv;
+  readCi?: typeof defaultReadCi;
+  readPrTitle?: typeof defaultReadPrTitle;
+}
+
 function removeParseFailedArtifact(argv: string[]) {
-  const identity = {};
+  const identity: Record<string, string> = {};
   for (let i = 0; i < argv.length; i++) {
     const match = /^--(repo|pr|gate|head-sha|tmp-root)(?:=(.*))?$/.exec(argv[i]);
     if (!match) continue;
@@ -37,7 +66,7 @@ function removeParseFailedArtifact(argv: string[]) {
   if (!["repo", "pr", "gate", "head-sha"].every((name) => identity[name])) return;
   try {
     const artifactPath = buildValidationResultsPath({
-      repo: identity.repo.trim(), pr: parsePrNumber(identity.pr), gate: normalizeGate(identity.gate),
+      repo: identity.repo.trim(), pr: parsePrNumber(identity.pr), gate: normalizeGate(identity.gate) as string,
       headSha: normalizeHeadSha(identity["head-sha"]), tmpRoot: identity["tmp-root"]?.trim() ?? "tmp",
     });
     const repoRoot = resolveRepoRoot(process.cwd());
@@ -50,7 +79,7 @@ function removeParseFailedArtifact(argv: string[]) {
   } catch { /* Invalid identity has no trustworthy keyed artifact to remove. */ }
 }
 
-export function parseResolveValidationArgs(argv) {
+export function parseResolveValidationArgs(argv: string[]): Partial<Request> & OutputOptions & { help?: boolean } {
   const args = [...argv];
   if (args.includes("--help") || args.includes("-h")) return { help: true };
   const indices = args.flatMap((arg, index) => arg === "--profile" || arg.startsWith("--profile=") ? [index] : []);
@@ -72,7 +101,8 @@ export function parseResolveValidationArgs(argv) {
   if (profile === "targeted" && !hasSuite) throw new Error("targeted profile requires an explicit --suite");
   // The verify suite is a placeholder for auto; the resolver replaces it with the selection.
   if (profile !== "targeted" && !hasSuite) args.push("--suite", "verify");
-  const options = parseRunGateValidationCliArgs(args);
+  // cast: the untyped parser infers its empty defaults.
+  const options = parseRunGateValidationCliArgs(args) as unknown as Omit<Request, "profile" | "base"> & OutputOptions;
   if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(options.headSha)) throw new Error("--head-sha must be a full 40- or 64-character SHA");
   if (profile === "full-repository" && options.suites.join(",") !== "verify") {
     throw new Error("full-repository profile requires the single verify suite");
@@ -82,7 +112,7 @@ export function parseResolveValidationArgs(argv) {
 
 // The PR's head and status rollup, for ci-only mode (ADR 0137) and local-mode `currentHeadCi`. A hung read rejects
 // after the timeout: ci-only resolves typed incomplete; local reads once more, then omits `currentHeadCi`.
-export async function defaultReadCi({ repo, pr }, { read = viewPr, timeoutMs = 10_000 } = {}) {
+export async function defaultReadCi({ repo, pr }: { repo: string; pr: number }, { read = viewPr, timeoutMs = 10_000 } = {}) {
   let timer;
   const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`reading the PR CI status timed out after ${timeoutMs}ms`)), timeoutMs); });
   try {
@@ -99,7 +129,7 @@ export async function defaultReadCi({ repo, pr }, { read = viewPr, timeoutMs = 1
 // (a PR could point that at its own branch). A default branch with no `.devloops`
 // family file is an absent block, so the `ci-only` default applies. Returns the
 // resolved block or a refusal reason.
-export function readBaseValidation(repoRoot) {
+export function readBaseValidation(repoRoot: string) {
   const base = readDefaultBranchConfig({ repoRoot });
   if (!base.ok && !base.noConfigFile) return { reason: `cannot read the base branch validation config: ${base.detail}`, state: base.state };
   const doc = base.ok ? base.parsed : undefined;
@@ -112,10 +142,10 @@ export function readBaseValidation(repoRoot) {
 }
 
 // SKIPPED and NEUTRAL count as success in the shared rollup status, but a rollup with no SUCCESS entry ran no suite.
-const ranSuite = (entries) => entries.some((entry) => String(entry?.conclusion ?? "").toUpperCase() === "SUCCESS" || String(entry?.state ?? "").toUpperCase() === "SUCCESS");
+const ranSuite = (entries: { conclusion?: unknown; state?: unknown }[]) => entries.some((entry) => String(entry?.conclusion ?? "").toUpperCase() === "SUCCESS" || String(entry?.state ?? "").toUpperCase() === "SUCCESS");
 
 // True only for green CI at `headSha`. A failed or timed-out read is retried once; an unreadable CI is not green.
-async function hasGreenHeadCi({ repo, pr, headSha }, readCi) {
+async function hasGreenHeadCi({ repo, pr, headSha }: Request, readCi: typeof defaultReadCi) {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const ci = await readCi({ repo, pr });
@@ -132,11 +162,11 @@ const NOT_CONFIGURED_WARNING = "validation not performed: no validation is confi
 // The checkout's own `.devloops` family file (loader order, first existing file
 // wins), so both sides of the comparison read the same layer: the merged loader
 // config also carries `.pi/dev-loop/defaults.*`, which the base side never sees.
-export function readCheckoutValidation(repoRoot) {
+export function readCheckoutValidation(repoRoot: string) {
   const name = DEVLOOPS_CONFIG_PATHS.find((candidate) => existsSync(path.join(repoRoot, candidate)));
   let raw;
   try {
-    raw = name ? (name.endsWith(".json") ? JSON.parse : parseYaml)(readFileSync(path.join(repoRoot, name), "utf8"))?.validation : undefined;
+    raw = name ? ((name.endsWith(".json") ? JSON.parse : parseYaml) as (text: string) => { validation?: unknown } | null)(readFileSync(path.join(repoRoot, name), "utf8"))?.validation : undefined;
   } catch { return { reason: `checkout ${name} does not parse` }; }
   const parsed = ValidationConfig.optional().safeParse(raw);
   if (!parsed.success) return { reason: "checkout validation config is malformed" };
@@ -146,7 +176,7 @@ export function readCheckoutValidation(repoRoot) {
 // GATE-EXEC-VALIDATION-RESOLUTION: `paths` is never executed by the gate, so a difference in `paths`
 // alone is admitted. Any other difference refuses. Execution reads only the base block, and a targeted
 // request's suites are replaced by the suites the base paths select in `resolveValidation`.
-export function validationDifferenceRefusal(checkout, base) {
+export function validationDifferenceRefusal(checkout: Validation, base: Validation) {
   const { paths: _checkoutPaths, ...checkoutRest } = checkout;
   const { paths: _basePaths, ...baseRest } = base;
   if (JSON.stringify(checkoutRest) === JSON.stringify(baseRest)) return null;
@@ -155,8 +185,8 @@ export function validationDifferenceRefusal(checkout, base) {
 
 // Run the declared full command (the base branch's `validation.fullCommand`,
 // never PR content) through `sh -c` and shape its result like a package suite.
-function runDeclaredFullCommand(command, { repo, pr, gate, headSha, tmpRoot }, { repoRoot, env }) {
-  return new Promise((resolve, reject) => {
+function runDeclaredFullCommand(command: string, { repo, pr, gate, headSha, tmpRoot }: Request, { repoRoot, env }: { repoRoot: string; env: NodeJS.ProcessEnv }) {
+  return new Promise<Artifact>((resolve, reject) => {
     execFile("sh", ["-c", command], { cwd: repoRoot, env: commandEnv(env), maxBuffer: 64 * 1024 * 1024 }, async (error, stdout, stderr) => {
       try {
         const output = stripAnsi(`${stdout ?? ""}${stderr ?? ""}` || (error?.message ?? ""));
@@ -174,7 +204,7 @@ function runDeclaredFullCommand(command, { repo, pr, gate, headSha, tmpRoot }, {
   });
 }
 
-export async function resolveValidation(options, { repoRoot = resolveRepoRoot(process.cwd()), env = process.env, readCi = defaultReadCi, readPrTitle = defaultReadPrTitle } = {}) {
+export async function resolveValidation(options: Request, { repoRoot = resolveRepoRoot(process.cwd()), env = process.env, readCi = defaultReadCi, readPrTitle = defaultReadPrTitle }: Seams = {}) {
   const artifactPath = path.resolve(repoRoot, buildValidationResultsPath(options));
   // An incomplete outcome replaces any earlier same-head evidence with a typed
   // incomplete record, so the verdict writer sees that the round resolved its
@@ -182,7 +212,7 @@ export async function resolveValidation(options, { repoRoot = resolveRepoRoot(pr
   // first: a failed write leaves the artifact absent, never a stale pass.
   // A tree whose HEAD is not the requested head gets no artifact at all: the
   // run is in the wrong checkout, so the verdict writer must see it as absent.
-  const incomplete = async (reason, { writeArtifact = true, recovery } = {}) => {
+  const incomplete = async (reason: string, { writeArtifact = true, recovery }: { writeArtifact?: boolean; recovery?: string } = {}) => {
     await rm(artifactPath, { force: true });
     if (!writeArtifact) {
       return { ok: false, status: "incomplete", allPassed: false, profile: options.profile, headSha: options.headSha, toolchain: null, reason, recovery };
@@ -231,30 +261,33 @@ export async function resolveValidation(options, { repoRoot = resolveRepoRoot(pr
     const base = readBaseValidation(repoRoot);
     if (base.state === "fetch_failed") return incomplete(`trusted_base_fetch_failed: ${base.reason}`, { recovery: recoveryCommand() });
     if (base.reason) return incomplete(base.reason);
+    // casts: each reader returns a block when it returns no reason.
+    const own = checkout.validation as Validation;
+    const trusted = base.validation as Validation;
     // A PR that edits its own validation block never runs what it declared.
-    const refusal = validationDifferenceRefusal(checkout.validation, base.validation);
+    const refusal = validationDifferenceRefusal(own, trusted);
     if (refusal) {
       // GATE-EXEC-BASE-REFRESH: a stale draft_gate head can differ from the base block because the base moved on or because the PR edited it; the reason names both.
       const staleDraft = options.gate === "draft_gate" ? await staleBaseReason({ base: options.base, head: options.headSha, cwd: repoRoot, env }) : null;
       return incomplete(staleDraft ? `${refusal} The head is also stale: ${staleDraft}` : refusal);
     }
-    const { mode, fullCommand } = base.validation;
+    const { mode, fullCommand } = trusted;
     // GATE-EXEC-VALIDATION-RESOLUTION: an admitted paths-only difference must not let checkout `paths` choose the suites.
     // The base paths select the suites for the PR's changed paths. When they select full-repository validation or no gate suite,
     // the full-repository profile runs, as it does with no difference; a PR cannot narrow it.
     let runOptions = options;
     // `--profile auto` always selects from the changed paths, in every mode (ADR 0165).
     const auto = options.profile === "auto";
-    if (auto || (mode === "local" && options.profile === "targeted" && existsSync(path.join(repoRoot, "package.json")) && JSON.stringify(checkout.validation.paths) !== JSON.stringify(base.validation.paths))) {
+    if (auto || (mode === "local" && options.profile === "targeted" && existsSync(path.join(repoRoot, "package.json")) && JSON.stringify(own.paths) !== JSON.stringify(trusted.paths))) {
       const diffBase = options.base ? `refs/remotes/origin/${options.base}` : "origin/HEAD";
-      const diff = (...extra) => execFileSync("git", ["diff", "--name-only", "--no-renames", "-z", ...extra, `${diffBase}...${options.headSha}`], { cwd: repoRoot, encoding: "utf8", env: gitEnv, stdio: ["ignore", "pipe", "ignore"], timeout: 60_000 }).split("\0").filter(Boolean).sort();
+      const diff = (...extra: string[]) => execFileSync("git", ["diff", "--name-only", "--no-renames", "-z", ...extra, `${diffBase}...${options.headSha}`], { cwd: repoRoot, encoding: "utf8", env: gitEnv, stdio: ["ignore", "pipe", "ignore"], timeout: 60_000 }).split("\0").filter(Boolean).sort();
       let selected;
       try {
         const changed = diff();
         // Under auto a deleted path (a rename counts as one under --no-renames) selects full-repository validation (ADR 0165); the explicit-targeted path keeps its behavior.
         selected = auto
-          ? selectAutoValidation({ changedPaths: changed, deletedPaths: diff("--diff-filter=D"), validationPaths: base.validation.paths })
-          : resolveTargetedValidation(changed, base.validation.paths);
+          ? selectAutoValidation({ changedPaths: changed, deletedPaths: diff("--diff-filter=D"), validationPaths: trusted.paths })
+          : resolveTargetedValidation(changed, trusted.paths);
       } catch (error) {
         // ADR 0165: auto falls back to full validation when the diff is unresolvable (no origin/HEAD, no merge base).
         if (!auto) throw error;
@@ -270,7 +303,7 @@ export async function resolveValidation(options, { repoRoot = resolveRepoRoot(pr
     // A declared command also serves a targeted request in a repo without package.json.
     const declared = mode === "local" && fullCommand && (runOptions.profile === "full-repository" || !existsSync(path.join(repoRoot, "package.json"))) && fullCommand;
     let pinned = null;
-    let artifact;
+    let artifact!: Artifact;
     if (mode === "ci-only") {
       // ADR 0137: current-head CI is the only validation authority for every profile; no local suite runs.
       const ci = await readCi({ repo: options.repo, pr: options.pr });
@@ -308,14 +341,14 @@ export async function resolveValidation(options, { repoRoot = resolveRepoRoot(pr
           if (prior.ok === true && prior.allPassed === true
             && prior.repo === options.repo && prior.pr === options.pr && String(prior.headSha).toLowerCase() === options.headSha
             && prior.profile === runOptions.profile && prior.toolchain === pinned && prior.prTitle === currentTitle
-            && JSON.stringify(prior.suites.map((s) => s.name)) === JSON.stringify(runOptions.suites)
-            && prior.suites.every((s) => s.exitCode === 0)) {
+            && JSON.stringify(prior.suites.map((s: { name: string }) => s.name)) === JSON.stringify(runOptions.suites)
+            && prior.suites.every((s: { exitCode: number }) => s.exitCode === 0)) {
             artifact = { ...prior, gate: options.gate, generatedAt: new Date().toISOString(), reusedFrom: prior.reusedFrom ?? gate };
             break;
           }
         } catch { /* An unreadable or malformed prior artifact is never reused. */ }
       }
-      artifact ??= { ...await buildValidationArtifact(runOptions, { repoRoot, readPrTitle }), profile: runOptions.profile, toolchain: pinned };
+      artifact ??= { ...await buildValidationArtifact(runOptions, { repoRoot, readPrTitle, timeoutMs: undefined, logDir: undefined }), profile: runOptions.profile, toolchain: pinned };
     }
     if (mode !== "ci-only") {
       // `currentHeadCi` comes from this call only: a reused artifact's value is dropped. It never changes the local result.
@@ -327,7 +360,7 @@ export async function resolveValidation(options, { repoRoot = resolveRepoRoot(pr
     await mkdir(path.dirname(artifactPath), { recursive: true });
     // An unchanged outcome keeps the file byte-identical (GATE-EXEC-VALIDATION-RESOLUTION): a new
     // `generatedAt` would change the briefing prefix hash and retire a body-only rerun.
-    const sameOutcome = (a, b) => JSON.stringify({ ...a, generatedAt: 0 }) === JSON.stringify({ ...b, generatedAt: 0 });
+    const sameOutcome = (a: Artifact, b: Artifact) => JSON.stringify({ ...a, generatedAt: 0 }) === JSON.stringify({ ...b, generatedAt: 0 });
     let kept;
     try { kept = JSON.parse(await readFile(artifactPath, "utf8")); } catch { /* No readable prior artifact: write. */ }
     if (kept && sameOutcome(kept, artifact)) artifact = kept;

@@ -6,7 +6,40 @@ import { parseCommandArgs, parsePositiveInteger, runChild } from "../_cli-primit
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
-async function runGit(command, args, env, cwd) {
+interface Git {
+  repoRoot: string;
+  env: NodeJS.ProcessEnv;
+  gitCommand: string;
+}
+
+interface Audited {
+  path: string;
+  text: string;
+  lineCount: number;
+  branchTokenCount: number;
+  thinWrapperCandidate: boolean;
+}
+
+interface Skipped {
+  path: string;
+  lineCount: null;
+  branchTokenCount: null;
+  duplicateBlockMatches: number;
+  thinWrapperCandidate: boolean;
+  skipped: boolean;
+  skipReason: string;
+  skipDetail?: string;
+}
+
+interface Finding {
+  id: string;
+  priority: string;
+  path: string;
+  summary: string;
+  evidence: object;
+}
+
+async function runGit(command: string, args: string[], env: NodeJS.ProcessEnv, cwd: string) {
   const result = await runChild(command, args, gitEnvNoDirOverrides(env), undefined, { cwd });
   if (result.code !== 0) throw new Error(result.stderr.trim() || `${command} exited with code ${result.code}`);
   return result.stdout;
@@ -104,10 +137,10 @@ export function parseRefinementAuditCliArgs(argv: readonly string[]): Options {
   }
   return options;
 }
-function toPosixPath(value) {
+function toPosixPath(value: string) {
   return value.split(path.sep).join("/");
 }
-function countLines(text) {
+function countLines(text: string) {
   if (text.length === 0) {
     return 0;
   }
@@ -117,24 +150,25 @@ function countLines(text) {
   }
   return lines.length;
 }
-function countBranchTokens(text) {
+function countBranchTokens(text: string) {
   const matches = text.match(BRANCH_TOKEN_PATTERN);
   return Array.isArray(matches) ? matches.length : 0;
 }
-function splitConfiguredPaths(raw) {
+function splitConfiguredPaths(raw: string) {
   return raw.split(",").map((entry) => entry.trim());
 }
-function assertNoBlankPaths(entries) {
+function assertNoBlankPaths(entries: string[]) {
   if (entries.length === 0 || entries.some((entry) => entry.length === 0)) {
     throw parseError("Audit paths must be non-empty; blank paths are not allowed");
   }
   return entries;
 }
-async function loadConfiguredPaths(options, cwd) {
+async function loadConfiguredPaths(options: Options, cwd: string) {
   if (options.paths !== undefined) {
     return assertNoBlankPaths(splitConfiguredPaths(options.paths));
   }
-  const filePath = path.resolve(cwd, options.pathsFile);
+  // cast: the parser requires one of --paths and --paths-file.
+  const filePath = path.resolve(cwd, options.pathsFile as string);
   let raw;
   try {
     raw = await readFile(filePath, "utf8");
@@ -150,7 +184,7 @@ async function loadConfiguredPaths(options, cwd) {
   }
   return assertNoBlankPaths(entries.map((entry) => entry.trim()));
 }
-async function resolveRepoRoot(options, { cwd, env, gitCommand }) {
+async function resolveRepoRoot(options: Options, { cwd, env, gitCommand }: { cwd: string; env: NodeJS.ProcessEnv; gitCommand: string }) {
   if (typeof options.root === "string") {
     return path.resolve(cwd, options.root);
   }
@@ -161,7 +195,7 @@ async function resolveRepoRoot(options, { cwd, env, gitCommand }) {
   }
   return repoRoot;
 }
-function normalizeRequestedPath(requestedPath, repoRoot) {
+function normalizeRequestedPath(requestedPath: string, repoRoot: string) {
   const resolvedPath = path.isAbsolute(requestedPath)
     ? path.normalize(requestedPath)
     : path.resolve(repoRoot, requestedPath);
@@ -174,10 +208,10 @@ function normalizeRequestedPath(requestedPath, repoRoot) {
   }
   return toPosixPath(relativePath);
 }
-async function expandTrackedFiles(requestedPaths, { repoRoot, env, gitCommand }) {
-  const normalizedRequestedPaths = [];
+async function expandTrackedFiles(requestedPaths: string[], { repoRoot, env, gitCommand }: Git) {
+  const normalizedRequestedPaths: string[] = [];
   const seenRequestedPaths = new Set();
-  const expandedTrackedFiles = [];
+  const expandedTrackedFiles: string[] = [];
   const seenTrackedFiles = new Set();
   for (const requestedPath of requestedPaths) {
     const normalizedPath = normalizeRequestedPath(requestedPath, repoRoot);
@@ -201,19 +235,19 @@ async function expandTrackedFiles(requestedPaths, { repoRoot, env, gitCommand })
     expandedTrackedFiles,
   };
 }
-function isBinaryBuffer(buffer) {
+function isBinaryBuffer(buffer: Buffer) {
   return buffer.includes(0);
 }
-function normalizeDuplicateLine(line) {
+function normalizeDuplicateLine(line: string) {
   return line.replace(/\s+/gu, " ").trim();
 }
-function shouldConsiderDuplicateWindow(lines) {
+function shouldConsiderDuplicateWindow(lines: string[]) {
   const normalizedLines = lines.map(normalizeDuplicateLine);
   const joined = normalizedLines.join("\n").trim();
   const linesWithWordChars = normalizedLines.filter((line) => /[A-Za-z0-9]/u.test(line));
   return joined.length >= 20 && linesWithWordChars.length >= 2;
 }
-function collectDuplicateBlockCounts(auditableRecords, duplicateWindowLines) {
+function collectDuplicateBlockCounts(auditableRecords: Audited[], duplicateWindowLines: number) {
   const occurrences = new Map();
   for (const record of auditableRecords) {
     const lines = record.text.split(/\r?\n/u);
@@ -242,7 +276,7 @@ function collectDuplicateBlockCounts(auditableRecords, duplicateWindowLines) {
   }
   return duplicateCountsByPath;
 }
-function isCommentLine(line) {
+function isCommentLine(line: string) {
   return line.startsWith("#")
     || line.startsWith("//")
     || line.startsWith("/*")
@@ -251,7 +285,7 @@ function isCommentLine(line) {
     || line.startsWith("*	")
     || line.startsWith("*/");
 }
-function isWrapperLikeLine(line) {
+function isWrapperLikeLine(line: string) {
   return [
     /^import\s.+\sfrom\s+["'][^"']+["'];?$/u,
     /^export\s+\*\s+from\s+["'][^"']+["'];?$/u,
@@ -261,7 +295,7 @@ function isWrapperLikeLine(line) {
     /^export\s+default\s+[A-Za-z_$][\w$]*;?$/u,
   ].some((pattern) => pattern.test(line));
 }
-function detectThinWrapperCandidate(text, { lineCount, branchTokenCount, thinWrapperMaxLines }) {
+function detectThinWrapperCandidate(text: string, { lineCount, branchTokenCount, thinWrapperMaxLines }: { lineCount: number; branchTokenCount: number; thinWrapperMaxLines: number }) {
   if (lineCount === 0 || lineCount > thinWrapperMaxLines || branchTokenCount > 0) {
     return false;
   }
@@ -274,7 +308,7 @@ function detectThinWrapperCandidate(text, { lineCount, branchTokenCount, thinWra
   }
   return meaningfulLines.every(isWrapperLikeLine);
 }
-function compareFindings(left, right) {
+function compareFindings(left: Finding, right: Finding) {
   const priorityDelta = (PRIORITY_ORDER.get(left.priority) ?? 99) - (PRIORITY_ORDER.get(right.priority) ?? 99);
   if (priorityDelta !== 0) {
     return priorityDelta;
@@ -285,7 +319,7 @@ function compareFindings(left, right) {
   }
   return left.id.localeCompare(right.id);
 }
-function summarizeFollowUpReason(finding) {
+function summarizeFollowUpReason(finding: Finding) {
   switch (finding.id) {
     case "oversized_file":
       return "Trim or split only if the current refinement scope explicitly chooses to; keep the audit as planning input, not rewrite authorization.";
@@ -299,8 +333,8 @@ function summarizeFollowUpReason(finding) {
       return finding.summary;
   }
 }
-function buildFindings(auditableRecords, duplicateCountsByPath, thresholds) {
-  const findings = [];
+function buildFindings(auditableRecords: Audited[], duplicateCountsByPath: Map<string, number>, thresholds: Pick<Options, "maxLines" | "duplicateWindowLines" | "branchThreshold" | "thinWrapperMaxLines">) {
+  const findings: Finding[] = [];
   for (const record of auditableRecords) {
     if (record.lineCount > thresholds.maxLines) {
       findings.push({
@@ -345,8 +379,8 @@ function buildFindings(auditableRecords, duplicateCountsByPath, thresholds) {
   }
   return findings.sort(compareFindings);
 }
-function buildHighestValueFollowUpCandidates(findings) {
-  const candidates = [];
+function buildHighestValueFollowUpCandidates(findings: Finding[]) {
+  const candidates: { path: string; reason: string }[] = [];
   const seenPaths = new Set();
   for (const finding of findings) {
     if (seenPaths.has(finding.path)) {
@@ -360,9 +394,9 @@ function buildHighestValueFollowUpCandidates(findings) {
   }
   return candidates;
 }
-async function auditTrackedFiles(trackedFiles, options, { repoRoot }) {
-  const auditableRecords = [];
-  const skippedRecords = [];
+async function auditTrackedFiles(trackedFiles: string[], options: Options, { repoRoot }: { repoRoot: string }) {
+  const auditableRecords: Audited[] = [];
+  const skippedRecords: Skipped[] = [];
   for (const trackedFile of trackedFiles) {
     const absolutePath = path.join(repoRoot, trackedFile);
     try {
@@ -403,7 +437,7 @@ async function auditTrackedFiles(trackedFiles, options, { repoRoot }) {
         thinWrapperCandidate: false,
         skipped: true,
         skipReason: "unreadable_file",
-        skipDetail: error instanceof Error ? error.code ?? error.message : String(error),
+        skipDetail: error instanceof Error ? (error as NodeJS.ErrnoException).code ?? error.message : String(error),
       });
     }
   }
@@ -418,7 +452,7 @@ async function auditTrackedFiles(trackedFiles, options, { repoRoot }) {
     thinWrapperMaxLines: options.thinWrapperMaxLines,
   });
   const followUpCandidates = buildHighestValueFollowUpCandidates(findings);
-  const auditedFileByPath = new Map();
+  const auditedFileByPath = new Map<string, object>();
   for (const record of auditableRecords) {
     auditedFileByPath.set(record.path, {
       path: record.path,

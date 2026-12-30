@@ -104,7 +104,7 @@ Exit codes:
   2  Invalid --jq filter
 `.trim();
 
-function parseError(message) {
+function parseError(message: string) {
   return Object.assign(new Error(message), { usage: USAGE });
 }
 
@@ -188,35 +188,64 @@ function parseExtractCliArgs(argv: readonly string[]): Options {
   return options;
 }
 
+interface ExtractDeps {
+  env?: NodeJS.ProcessEnv;
+  ghCommand?: string;
+  repoRoot?: string;
+  tracker?: ReturnType<typeof resolveTrackerAdapter>;
+  sleep?: (ms: number) => Promise<unknown>;
+  now?: () => number;
+  runChild?: Parameters<typeof withGraphqlRateLimitWait>[1]["runChild"];
+}
+
+/** The emitted object; `code`, `error` and `resetAt` name a refusal. */
+interface Result {
+  ok: boolean;
+  code?: string;
+  error?: string;
+  resetAt?: string | null;
+  [key: string]: unknown;
+}
+
+interface Source {
+  repo: string;
+  body: string;
+  pr?: number;
+  issue?: number;
+}
+
 /**
  * Pure-ish extract: resolves the selected issue or PR body, extracts the
  * structured spec, and computes both revision-identity
  * digests + the complete criterion id set.
  */
 export async function specContextExtract(
-  options,
-  { env = process.env, ghCommand = "gh", repoRoot = process.cwd(), tracker, sleep = delay, now = Date.now, runChild } = {},
-) {
+  options: Omit<Options, "mode">,
+  { env = process.env, ghCommand = "gh", repoRoot = process.cwd(), tracker, sleep = delay, now = Date.now, runChild }: ExtractDeps = {},
+): Promise<Result> {
   if ([options.issue, options.pr, options.bodyFile].filter((value) => value !== undefined).length !== 1) {
     throw new Error("extract mode requires exactly one of --issue, --pr or --body-file");
   }
-  const { owner, name } = parseRepoSlug(options.repo);
+  // cast: parseRepoSlug refuses a missing slug.
+  const { owner, name } = parseRepoSlug(options.repo as string);
   const repo = `${owner}/${name}`;
-  let resolved;
+  let resolved: Source;
   try {
-    let readSource;
-    if (options.bodyFile !== undefined) {
+    let readSource: () => Promise<Source>;
+    const { bodyFile } = options;
+    if (bodyFile !== undefined) {
       readSource = async () => {
         try {
-          return { repo, body: await readFile(path.resolve(repoRoot, options.bodyFile), "utf8") };
+          return { repo, body: await readFile(path.resolve(repoRoot, bodyFile), "utf8") };
         } catch (error) {
-          throw new Error(`Cannot read --body-file "${options.bodyFile}": ${error instanceof Error ? error.message : String(error)}`);
+          throw new Error(`Cannot read --body-file "${bodyFile}": ${error instanceof Error ? error.message : String(error)}`);
         }
       };
     } else if (options.pr !== undefined) {
       readSource = async () => {
         const { pr } = await viewPr(
-          { repo, pr: options.pr, fields: "number,body,headRefOid" },
+          // cast: this branch runs only with a PR number.
+          { repo, pr: options.pr as number, fields: "number,body,headRefOid" },
           { env },
         );
         if (pr.number !== options.pr || typeof pr.body !== "string" ||
@@ -234,7 +263,8 @@ export async function specContextExtract(
         return resolveTrackerAdapter(errors.length === 0 ? config : {}, { env, ghCommand });
       })();
       readSource = () => resolveTrackerLocalSpec(
-        { repo, issue: options.issue }, { env, ghCommand, tracker: resolvedTracker },
+        // cast: exactly one source is set, so this branch has the issue.
+        { repo, issue: options.issue as number }, { env, ghCommand, tracker: resolvedTracker },
       );
     }
     resolved = await withGraphqlRateLimitWait(
@@ -242,22 +272,26 @@ export async function specContextExtract(
       { maxWaitMs: GRAPHQL_RATE_LIMIT_MAX_WAIT_MS, sleep, now, env, ghCommand, ...(runChild ? { runChild } : {}) },
     );
   } catch (error) {
-    if (error?.code !== "RATE_LIMITED") throw error;
-    return rateLimitedResult(error);
+    const limited = error as Error & { code?: string; resetAt?: string | null };
+    if (limited?.code !== "RATE_LIMITED") throw error;
+    return rateLimitedResult(limited);
   }
   const resolvedSpec = resolveSpecFromBody(resolved.body, { prDescription: options.bodyFile !== undefined, specSource: options.issue !== undefined ? "issue" : "pr_body" });
   if (resolvedSpec.specSource === "none") return { ok: true, repo: resolved.repo, ...resolvedSpec };
-  const { spec, specSource } = resolvedSpec;
+  const { specSource } = resolvedSpec;
+  // cast: every source but "none" holds a spec.
+  const spec = resolvedSpec.spec as NonNullable<typeof resolvedSpec.spec>;
   let contentBytes;
   try {
-    contentBytes = await readFile(path.resolve(repoRoot, options.contentFile), "utf8");
+    // cast: the parser requires --content-file.
+    contentBytes = await readFile(path.resolve(repoRoot, options.contentFile as string), "utf8");
   } catch (error) {
     throw new Error(`Cannot read --content-file "${options.contentFile}": ${error instanceof Error ? error.message : String(error)}`);
   }
   const specDigest = computeSpecDigest(spec);
   const contentDigest = computeContentDigest(contentBytes);
   const criterionIds = specCriterionIds(spec);
-  const result = {
+  const result: Result = {
     ok: true,
     repo: resolved.repo,
     ...(options.pr !== undefined ? { pr: resolved.pr } : options.issue !== undefined ? { issue: resolved.issue } : {}),
@@ -312,9 +346,10 @@ function parseChangedPathsCliArgs(argv: readonly string[]): Options {
   return options;
 }
 
-export async function specContextChangedPaths(options, { repoRoot = process.cwd() } = {}) {
+export async function specContextChangedPaths(options: Pick<Options, "base" | "head" | "repoRoot">, { repoRoot = process.cwd() } = {}) {
   const resolvedRoot = options.repoRoot ? path.resolve(repoRoot, options.repoRoot) : repoRoot;
-  const { changedFiles } = await captureChangedFilesBetween({ base: options.base, head: options.head, repoRoot: resolvedRoot });
+  // cast: the parser requires both refs, and the capture refuses a bad one.
+  const { changedFiles } = await captureChangedFilesBetween({ base: options.base as string, head: options.head as string, repoRoot: resolvedRoot });
   return { ok: true, base: options.base, head: options.head, changedFiles };
 }
 
@@ -335,7 +370,7 @@ interface Seams {
 
 // `extractDeps` feeds specContextExtract (test seam).
 async function operate(options: Options, { extractDeps, stderr }: CommandContext & Seams) {
-  const result = options.mode === "changed-paths"
+  const result: Result =options.mode === "changed-paths"
     ? await specContextChangedPaths(options)
     : await specContextExtract(options, extractDeps);
   // --jq/--silent would filter the RATE_LIMITED envelope away (a `.contentDigest`

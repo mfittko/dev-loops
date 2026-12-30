@@ -14,11 +14,30 @@ const SANDBOX_FETCH_RECOVERY = 'operator: in the Codex config, set sandbox_works
 // A linked worktree's metadata sits under .git, which the Codex workspace-write sandbox protects. Match English Git output (LC_ALL=C).
 export const sandboxFetchRecovery = (stderr: string) => (/\/\.git\/worktrees\/[^/\n]+\/FETCH_HEAD'?: Operation not permitted/u.test(stderr) ? SANDBOX_FETCH_RECOVERY : undefined);
 const parseError = (message: string) => buildParseError(USAGE)(message);
-const lines = (s) => s.split(/\r?\n/u).map((l) => l.trim()).filter((l) => l.length > 0);
-async function runGit(command, args, env, cwd) {
+const lines = (s: string) => s.split(/\r?\n/u).map((l) => l.trim()).filter((l) => l.length > 0);
+async function runGit(command: string, args: string[], env: NodeJS.ProcessEnv, cwd: string | undefined) {
   const result = await runChild(command, args, env, undefined, { cwd });
   if (result.code !== 0) throw new Error(result.stderr.trim() || `${command} exited with code ${result.code}`);
   return result.stdout;
+}
+
+interface FetchError {
+  stderr?: string;
+  message?: string;
+  killed?: boolean;
+}
+
+/** The verdict of checkBaseFreshness; `error` names the refusal. */
+export interface Freshness {
+  ok: boolean;
+  error?: string;
+  status?: string;
+  base: string;
+  message?: string;
+  recovery?: string;
+  newerCommits?: string[];
+  foreignFiles?: string[];
+  remedy?: string;
 }
 
 /**
@@ -26,13 +45,15 @@ async function runGit(command, args, env, cwd) {
  * commits on it that HEAD lacks. `foreignFiles` are files whose content differs from origin/<base>
  * (two-dot) but that the branch never touched (three-dot), the stale-base signature.
  */
-export async function checkBaseFreshness({ base: rawBase, head: rawHead = "HEAD", cwd = process.cwd(), env = process.env, gitCommand = "git", fetchTimeoutMs = 60_000, trusted = false, fetch = true }) {
+export async function checkBaseFreshness({ base: rawBase, head: rawHead = "HEAD", cwd = process.cwd(), env = process.env, gitCommand = "git", fetchTimeoutMs = 60_000, trusted = false, fetch = true }: {
+  base: string; head?: string; cwd?: string; env?: NodeJS.ProcessEnv; gitCommand?: string; fetchTimeoutMs?: number; trusted?: boolean; fetch?: boolean;
+}): Promise<Freshness> {
   // Scrub the git-dir overrides so every spawn targets cwd, never an inherited repository.
   const gitEnv = { ...gitEnvNoDirOverrides(env), GIT_TERMINAL_PROMPT: "0", LC_ALL: "C", LANGUAGE: "C" };
-  const git = async (args) => lines(await runGit(gitCommand, args, gitEnv, cwd));
+  const git = async (args: string[]) => lines(await runGit(gitCommand, args, gitEnv, cwd));
   // `trusted`: the caller passes GitHub's baseRefName, which is always an origin branch, so skip the user-input remote-name probe.
   const base = trusted ? rawBase : normalizeBaseBranch(rawBase);
-  const notBranch = (message) => ({ ok: false, error: "base_not_origin_branch", base: rawBase, message });
+  const notBranch = (message: string) =>({ ok: false, error: "base_not_origin_branch", base: rawBase, message });
   if (!isBranchName(base, { allowSlash: true })) return notBranch(`${rawBase} is not an origin branch name`);
   // A trusted baseRefName is already a branch (even `origin/release` or 40 hex characters): only untrusted input needs the ambiguity checks.
   if (!trusted && (base.startsWith("refs/") || base.startsWith("origin/"))) return notBranch(`${rawBase} is not an origin branch name`);
@@ -40,7 +61,7 @@ export async function checkBaseFreshness({ base: rawBase, head: rawHead = "HEAD"
   if (!trusted && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/iu.test(base)) return notBranch(`${rawBase} is a SHA, not an origin branch`);
   if (!trusted && base.includes("/")) {
     const remote = base.split("/")[0];
-    if (remote !== "origin" && (await git(["remote"]).catch(() => [])).includes(remote)) return notBranch(`${rawBase} names the remote ${remote}, not an origin branch`);
+    if (remote !== "origin" && (await git(["remote"]).catch((): string[] => [])).includes(remote)) return notBranch(`${rawBase} names the remote ${remote}, not an origin branch`);
   }
   try {
     // Sibling worktrees share one ref store: retry a bounded number of times on a ref-lock collision.
@@ -50,11 +71,12 @@ export async function checkBaseFreshness({ base: rawBase, head: rawHead = "HEAD"
         await execFileAsync(gitCommand, ["fetch", "origin", `+refs/heads/${base}:refs/remotes/origin/${base}`], { cwd, env: gitEnv, timeout: fetchTimeoutMs });
         break;
       } catch (error) {
-        if (attempt >= 3 || !/cannot lock ref|Unable to create '.*\.lock'/u.test(error?.stderr ?? "")) throw error;
+        if (attempt >= 3 || !/cannot lock ref|Unable to create '.*\.lock'/u.test((error as FetchError)?.stderr ?? "")) throw error;
         await new Promise((resolve) => setTimeout(resolve, 100 * attempt));
       }
     }
-  } catch (error) {
+  } catch (caught) {
+    const error = caught as FetchError;
     // A hex-only value with no such origin branch is an abbreviated SHA, not a stale-base failure.
     if (/^[0-9a-f]+$/iu.test(base) && /couldn't find remote ref/u.test(error?.stderr ?? "")) return notBranch(`${rawBase} is not an origin branch (looks like a SHA)`);
     const message = error?.killed ? `git fetch timed out after ${fetchTimeoutMs}ms` : (error?.stderr?.trim() || error?.message || String(error));
@@ -95,7 +117,7 @@ export async function checkBaseFreshness({ base: rawBase, head: rawHead = "HEAD"
  * origin/<base>, else null. Without `base` it checks the default branch origin/HEAD names. Only
  * base_stale_integrate_first refuses; a fetch failure, an unresolved head or no origin/HEAD proceeds.
  */
-export async function staleBaseReason({ base, head, cwd, env = process.env, check = checkBaseFreshness }) {
+export async function staleBaseReason({ base, head, cwd, env = process.env, check = checkBaseFreshness }: { base?: string | null; head: string; cwd: string; env?: NodeJS.ProcessEnv; check?: typeof checkBaseFreshness }) {
   if (!base) {
     const gitEnv = gitEnvNoDirOverrides(env);
     // No --short: it returns remotes/origin/<b> when a local branch named origin/<b> exists.
@@ -106,8 +128,10 @@ export async function staleBaseReason({ base, head, cwd, env = process.env, chec
   }
   const freshness = await check({ base, head, cwd, env, trusted: true });
   if (freshness?.error !== "base_stale_integrate_first") return null;
-  const more = freshness.newerCommits.length > 5 ? ` (+${freshness.newerCommits.length - 5} more)` : "";
-  return `base_stale_integrate_first: head ${head} does not contain origin/${base}; newer commits: ${freshness.newerCommits.slice(0, 5).join("; ")}${more}. ${freshness.remedy}`;
+  // cast: this refusal always names the newer commits.
+  const newer = freshness.newerCommits as string[];
+  const more = newer.length > 5 ? ` (+${newer.length - 5} more)` : "";
+  return `base_stale_integrate_first: head ${head} does not contain origin/${base}; newer commits: ${newer.slice(0, 5).join("; ")}${more}. ${freshness.remedy}`;
 }
 
 interface Options extends OutputOptions {

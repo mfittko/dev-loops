@@ -52,7 +52,13 @@ const OPTIONS: Record<string, OptionSpec> = {
 export function parsePreFlightGateCliArgs(argv: readonly string[]): Options {
   return { help: false, expectedBranch: undefined, checkSubagents: false, ...parseCommandArgs<Options>(argv, OPTIONS, parseError, { positionalLabel: null }) };
 }
-function checkWorktreeIsolation({ cwd, env, gitCommand = "git" }) {
+interface Checkout {
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  gitCommand?: string;
+}
+
+function checkWorktreeIsolation({ cwd, env, gitCommand = "git" }: Checkout) {
   let worktreeListOutput;
   try {
     worktreeListOutput = execFileSync(gitCommand, ["worktree", "list"], {
@@ -85,7 +91,7 @@ function checkWorktreeIsolation({ cwd, env, gitCommand = "git" }) {
     mainWorktreePath: mainWorktreePath ?? undefined,
   };
 }
-function checkBranchIdentity({ cwd, env, expectedBranch, gitCommand = "git" }) {
+function checkBranchIdentity({ cwd, env, expectedBranch, gitCommand = "git" }: Checkout & { expectedBranch?: string }) {
   if (!expectedBranch) {
     return { ok: true, status: "skipped" };
   }
@@ -115,7 +121,7 @@ function checkBranchIdentity({ cwd, env, expectedBranch, gitCommand = "git" }) {
   }
   return { ok: true, status: "matched", branch: currentBranch };
 }
-function checkSubagentAvailability({ env, checkSubagents }) {
+function checkSubagentAvailability({ env, checkSubagents }: { env: NodeJS.ProcessEnv; checkSubagents?: boolean }) {
   if (!checkSubagents) {
     return { ok: true, status: "skipped" };
   }

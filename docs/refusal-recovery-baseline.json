@@ -48,7 +48,7 @@
   "scripts/loop/resolve-validation.mjs": 2,
   "scripts/loop/run-gate-validation.mjs": 1,
   "scripts/loop/run-watch-cycle.mjs": 4,
-  "scripts/loop/spec-context.mjs": 2,
+  "scripts/loop/spec-context.mjs": 1,
   "scripts/loop/standing-authorization.mjs": 1,
   "scripts/loop/ui-designer-review-contract.mjs": 4,
   "scripts/loop/ui-review-drive.mjs": 1,

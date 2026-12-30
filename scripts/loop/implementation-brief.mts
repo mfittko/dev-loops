@@ -437,11 +437,11 @@ export async function buildImplementationBrief({ body = "", repoRoot = process.c
       continue;
     }
     const amendedBy = [];
-    for (const amender of inForceAmenders(id, record, records).sort(byNumber)) {
+    for (const amender of inForceAmenders(id, record!, records!).sort(byNumber)) {
       const amendment = recordRef(amender);
       if (amendment) amendedBy.push(amendment);
     }
-    adrs.push({ ...ref, amendedBy, supersededBy: record.supersededBy ? recordRef(record.supersededBy) : null });
+    adrs.push({ ...ref, amendedBy, supersededBy: record!.supersededBy ? recordRef(record!.supersededBy) : null });
   }
 
   const adrNeed = extractSection(stripFencedCode(body), "ADR need") ?? "";

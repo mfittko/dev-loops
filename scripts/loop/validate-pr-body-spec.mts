@@ -102,7 +102,7 @@ export function parseValidatePrBodySpecCliArgs(argv: readonly string[]): Options
   return options;
 }
 
-async function fetchPrBody({ repo, pr }, { env = process.env, ghCommand = "gh" } = {}) {
+async function fetchPrBody({ repo, pr }: { repo: string; pr: number }, { env = process.env, ghCommand = "gh" } = {}) {
   const result = await runChild(
     ghCommand,
     ["pr", "view", String(pr), "--repo", repo, "--json", "body"],
@@ -119,7 +119,7 @@ async function fetchPrBody({ repo, pr }, { env = process.env, ghCommand = "gh" }
   return typeof payload.body === "string" ? payload.body : "";
 }
 
-export async function validatePrBodySpecFromOptions(options, { env = process.env, ghCommand = "gh" } = {}) {
+export async function validatePrBodySpecFromOptions(options: Options, { env = process.env, ghCommand = "gh" } = {}) {
   if (typeof options.input === "string" && options.input.length > 0) {
     const payload = await loadInputPayload(options.input);
     const body = typeof payload.body === "string" ? payload.body : "";
@@ -128,7 +128,8 @@ export async function validatePrBodySpecFromOptions(options, { env = process.env
     return { ...validatePrBodySpec({ body, expectedIssue: options.expectedIssue ?? null, issueLess: options.noIssue }), repo, pr };
   }
   parseRepoSlug(options.repo);
-  const body = await fetchPrBody({ repo: options.repo, pr: options.pr }, { env, ghCommand });
+  // casts: the parser requires both without --input.
+  const body = await fetchPrBody({ repo: options.repo as string, pr: options.pr as number }, { env, ghCommand });
   return {
     ...validatePrBodySpec({ body, expectedIssue: options.expectedIssue ?? null, issueLess: options.noIssue }),
     repo: options.repo,
