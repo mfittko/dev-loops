@@ -576,14 +576,14 @@ export const defaultFetchPrHead = ({ pr, baseRefName, repoRoot }, exec) => {
   defaultFetchOrigin(`pull/${pr}/head`, { repoRoot }, exec);
 };
 
-// Returns an adr_tripwire refusal reason, or null when the tripwire passes.
+// Returns an adr_tripwire refusal, or null when the tripwire passes.
 // Uses the origin/<base> and PR head already fetched at the top of the merge; any evaluator error is a refusal (fail closed).
 async function resolveAdrTripwireRefusal({ baseRefName, body, headSha, repoRoot, env, evaluateAdrTripwire }) {
   try {
     const result = await evaluateAdrTripwire({ base: `origin/${baseRefName}`, head: headSha, prBody: body, repoRoot, env });
-    return result.outcome === "pass" ? null : `the ADR tripwire blocks at head ${headSha}: ${(result.reasons ?? []).join(" ")}`;
+    return result.outcome === "pass" ? null : { reason: `the ADR tripwire blocks at head ${headSha}: ${(result.reasons ?? []).join(" ")}` };
   } catch (error) {
-    return `the ADR tripwire could not be evaluated (unevaluable): ${error instanceof Error ? error.message : String(error)}`;
+    return { reason: `the ADR tripwire could not be evaluated (unevaluable): ${error instanceof Error ? error.message : String(error)}` };
   }
 }
 
@@ -593,16 +593,16 @@ export function defaultReadMergeDiff({ base, head, repoRoot }) {
 
 const SECRET_SCAN_EXITS = 'remove the credential and rotate it, or add a same-line "secret-scan:allow <reason>" marker for a public value';
 
-// Returns a secret_scan refusal reason, or null when origin/<base>...<head> adds no hit.
+// Returns a secret_scan refusal, or null when origin/<base>...<head> adds no hit.
 // Reuses the fetch at the top of the merge; a read or scan error is a refusal (fail closed).
 async function resolveSecretScanRefusal({ baseRefName, headSha, repoRoot, readMergeDiff }) {
   try {
     const result = await scanDiffText(await readMergeDiff({ base: `origin/${baseRefName}`, head: headSha, repoRoot }));
     if (result.ok) return null;
     const hits = result.findings.map((f) => `${f.file}:${f.line ?? "line unknown"} ${f.ruleId}`).join(", ");
-    return `secret scan hit in origin/${baseRefName}...${headSha}: ${hits}; ${SECRET_SCAN_EXITS}`;
+    return { reason: `secret scan hit in origin/${baseRefName}...${headSha}: ${hits}; ${SECRET_SCAN_EXITS}` };
   } catch (error) {
-    return `the secret scan could not run: ${error instanceof Error ? error.message : String(error)}; ${SECRET_SCAN_EXITS}`;
+    return { reason: `the secret scan could not run: ${error instanceof Error ? error.message : String(error)}; ${SECRET_SCAN_EXITS}` };
   }
 }
 
@@ -637,15 +637,26 @@ function resolveBaseFetchRefusal({ options, baseRefName, headSha, repoRoot, fetc
   }
 }
 
-// Pure ancestry check against the already-fetched origin/<base> (no fetch). Returns a refusal reason, or null.
+// Pure ancestry check against the already-fetched origin/<base> (no fetch). Returns a refusal, or null.
 function resolveBaseNotIntegratedRefusal({ baseRefName, headSha, repoRoot, isAncestor }) {
   try {
     if (isAncestor({ base: `origin/${baseRefName}`, head: headSha, repoRoot })) return null;
-    return `head ${headSha} does not contain origin/${baseRefName} (GATE-EXEC-BASE-REFRESH); merge origin/${baseRefName} into the branch, push, and re-run the gate round at the new head`;
+    return { reason: `head ${headSha} does not contain origin/${baseRefName} (GATE-EXEC-BASE-REFRESH); merge origin/${baseRefName} into the branch, push, and re-run the gate round at the new head` };
   } catch (error) {
-    return couldNotVerify(baseRefName, error);
+    return { reason: couldNotVerify(baseRefName, error) };
   }
 }
+
+// The checks after the verdict, in the order --check reports them and the merge stops at them.
+// Each needs the fetch at the top of the merge and returns null or { reason, recovery? }.
+const LATE_CHECKS = [
+  ["adr_tripwire", resolveAdrTripwireRefusal],
+  ["secret_scan", resolveSecretScanRefusal],
+  ["operator_path_commit", ({ checkOperatorPathCommits, operatorPathArgs }) => checkOperatorPathCommits(operatorPathArgs)],
+  ["base_not_integrated", resolveBaseNotIntegratedRefusal],
+];
+
+const withRecovery = ({ reason, recovery }) => (recovery ? `${reason}; ${recovery}` : reason);
 
 const POST_MERGE_ACTIONS_PATH = fileURLToPath(new URL("../loop/run-post-merge-actions.mts", import.meta.url));
 const SELF_PATH = fileURLToPath(import.meta.url);
@@ -1060,6 +1071,14 @@ export async function mergePr(options, runtime = {}) {
 
   assertGithubWriteStubbedInTestMode(runChild, "pr merge", { env });
 
+  // The one builder of a refusal; `main` prints `mergePrFailure` and the message.
+  const mergeRefusal = (message, fields) => Object.assign(new Error(message), { mergePrFailure: { ok: false, merged: false, repo: options.repo, pr: options.pr, ...fields } });
+  // The recovery is its own field and joins the reason only in the message.
+  const preconditionRefusal = (precondition, { reason, recovery }, fields) => mergeRefusal(
+    `Merge preconditions not satisfied: ${precondition} (${withRecovery({ reason, recovery })})`,
+    { ...fields, failures: [{ precondition, reason }], ...(recovery ? { recovery } : {}) },
+  );
+
   // ADR 4242: the focus file is read first, also under --check, so a bad file refuses before any read or merge write.
   let focus = null;
   let rejected = new Set();
@@ -1068,24 +1087,19 @@ export async function mergePr(options, runtime = {}) {
       focus = await readOperatorFocusFile(options.operatorFocusFile);
       rejected = rejectedFingerprints(focus);
     } catch (cause) {
-      const error = new Error(`merge refused: ${cause instanceof Error ? cause.message : String(cause)}`);
-      error.mergePrFailure = {
-        ok: false, merged: false, repo: options.repo, pr: options.pr, approvedBy: options.humanApprovedBy,
+      throw mergeRefusal(`merge refused: ${cause instanceof Error ? cause.message : String(cause)}`, {
+        approvedBy: options.humanApprovedBy,
         recovery: `run dev-loops-run --repo-root <checkout> cli/index.mjs gate check-operator-focus --operator-focus-file ${shellQuote(options.operatorFocusFile)}, fix the file, then run merge-pr again`,
-      };
-      throw error;
+      });
     }
   }
 
   const ownerRefusal = resolveMergeOwnerRefusal(options, { env, now, consumeGrant, resolveCodexContext });
   if (ownerRefusal !== null) {
     const { reason, recovery } = ownerRefusal;
-    const error = new Error(`Merge preconditions not satisfied: merge_owner_required (${reason})`);
-    error.mergePrFailure = {
-      ok: false, merged: false, repo: options.repo, pr: options.pr, approvedBy: options.humanApprovedBy,
-      failures: [{ precondition: "merge_owner_required", reason }], recovery,
-    };
-    throw error;
+    throw mergeRefusal(`Merge preconditions not satisfied: merge_owner_required (${reason})`, {
+      approvedBy: options.humanApprovedBy, failures: [{ precondition: "merge_owner_required", reason }], recovery,
+    });
   }
 
   const readPrView = () => ghJson(
@@ -1099,20 +1113,16 @@ export async function mergePr(options, runtime = {}) {
   };
   let prView = await readPrView();
   let currentHeadSha = headOf(prView);
+  const headFields = () => ({ headSha: currentHeadSha, approvedBy: options.humanApprovedBy });
 
   // A spike PR refuses first and alone (merge-preconditions.md item 15), so it runs before the config checks and again after a wait (the body can change during a wait).
   const spikeResult = () => {
     if (!hasSpikePrMarker(prView?.body)) return null;
     const reason = spikePrRefusal(options.pr);
-    const failure = {
-      ok: false, merged: false, repo: options.repo, pr: options.pr, headSha: currentHeadSha, approvedBy: options.humanApprovedBy,
-      failures: [{ precondition: "spike_pr", reason }],
-    };
+    const refusal = preconditionRefusal("spike_pr", { reason }, headFields());
     // --check exits 0 with the check-shaped result whenever the preconditions could be evaluated.
-    if (options.check) return { ...failure, check: true };
-    const error = new Error(`Merge preconditions not satisfied: spike_pr (${reason})`);
-    error.mergePrFailure = failure;
-    throw error;
+    if (options.check) return { ...refusal.mergePrFailure, check: true };
+    throw refusal;
   };
   const spikeFirst = spikeResult();
   if (spikeFirst !== null) return spikeFirst;
@@ -1124,17 +1134,13 @@ export async function mergePr(options, runtime = {}) {
     // The repo config layers (`.devloops`, `.pi/dev-loop/defaults`) come from the base branch, never from the PR head checkout.
     const baseName = typeof prView?.baseRefName === "string" ? prView.baseRefName.trim() : "";
     if (baseName.length === 0) {
-      const error = new Error("merge refused: the PR base branch is unreadable");
-      error.mergePrFailure = { ok: false, merged: false, repo: options.repo, pr: options.pr, headSha: currentHeadSha, approvedBy: options.humanApprovedBy, configError: true, recovery: `confirm that PR ${options.pr} of ${options.repo} reports a base branch, then call merge-pr again` };
-      throw error;
+      throw mergeRefusal("merge refused: the PR base branch is unreadable", { ...headFields(), configError: true, recovery: `confirm that PR ${options.pr} of ${options.repo} reports a base branch, then call merge-pr again` });
     }
     const repoRootForConfig = resolveRepoRoot(cwd);
     const baseSource = readDevloopsSource(repoRootForConfig, `origin/${baseName}`);
     const defaultsSource = readDevloopsSource(repoRootForConfig, `origin/${baseName}`, ".pi/dev-loop/defaults");
     if (!baseSource?.ok || !defaultsSource?.ok) {
-      const error = new Error(`merge refused: the base .devloops or .pi/dev-loop/defaults could not be read from origin/${baseName} — run \`git fetch origin ${baseName}\` or fix the base .devloops or .pi/dev-loop/defaults, then call merge-pr again`);
-      error.mergePrFailure = { ok: false, merged: false, repo: options.repo, pr: options.pr, headSha: currentHeadSha, approvedBy: options.humanApprovedBy, configError: true, recovery: `git fetch origin ${baseName}` };
-      throw error;
+      throw mergeRefusal(`merge refused: the base .devloops or .pi/dev-loop/defaults could not be read from origin/${baseName} — run \`git fetch origin ${baseName}\` or fix the base .devloops or .pi/dev-loop/defaults, then call merge-pr again`, { ...headFields(), configError: true, recovery: `git fetch origin ${baseName}` });
     }
     configLoad = await loadConfig({ repoRoot: repoRootForConfig, devloopsOverride: { raw: baseSource.raw, path: baseSource.path }, defaultsOverride: { raw: defaultsSource.raw, path: defaultsSource.path } });
 
@@ -1143,9 +1149,7 @@ export async function mergePr(options, runtime = {}) {
     // enforcement, so a fresh approval must not be able to merge past a config we
     // could not verify.
     if (Array.isArray(configLoad?.errors) && configLoad.errors.length > 0) {
-      const error = new Error(`merge refused: dev-loop config could not be loaded/validated (${configLoad.errors.length} error(s)) — cannot verify humanMergeOnly or standing authorization`);
-      error.mergePrFailure = { ok: false, merged: false, repo: options.repo, pr: options.pr, headSha: currentHeadSha, approvedBy: options.humanApprovedBy, configError: true };
-      throw error;
+      throw mergeRefusal(`merge refused: dev-loop config could not be loaded/validated (${configLoad.errors.length} error(s)) — cannot verify humanMergeOnly or standing authorization`, { ...headFields(), configError: true });
     }
 
     // Under autonomy.humanMergeOnly, merge is a fixed human-only action: the agent
@@ -1154,9 +1158,7 @@ export async function mergePr(options, runtime = {}) {
     // --check is read-only, so it reports this as a failure instead of refusing.
     humanMergeOnly = resolveHumanMergeOnly(configLoad?.config);
     if (humanMergeOnly && !options.check) {
-      const error = new Error("merge refused: autonomy.humanMergeOnly is set — merge is a human-only action and the agent must hand off, not run the merge wrapper");
-      error.mergePrFailure = { ok: false, merged: false, repo: options.repo, pr: options.pr, headSha: currentHeadSha, approvedBy: options.humanApprovedBy, humanMergeOnly: true };
-      throw error;
+      throw mergeRefusal("merge refused: autonomy.humanMergeOnly is set — merge is a human-only action and the agent must hand off, not run the merge wrapper", { ...headFields(), humanMergeOnly: true });
     }
   };
   await loadAndCheckConfig();
@@ -1186,24 +1188,16 @@ export async function mergePr(options, runtime = {}) {
   const gateRunRecovery = gateRefusal === null ? null : gateEvidenceRunRecovery(gateRefusal, { repo: options.repo, pr: options.pr, statusState: gateEvidenceStatus });
   const gateRunReason = gateRefusal === null ? null : `${gateRefusal.detail}; ${gateRunRecovery}`;
   if (gateRunReason !== null && !options.check) {
-    const error = new Error(`Merge preconditions not satisfied: gate_evidence_run (${gateRunReason})`);
-    error.mergePrFailure = {
-      ok: false, merged: false, repo: options.repo, pr: options.pr, headSha: currentHeadSha, approvedBy: options.humanApprovedBy,
-      failures: [{ precondition: "gate_evidence_run", reason: gateRunReason }],
-      recovery: gateRunRecovery,
-    };
-    throw error;
+    // The reason already ends in the recovery, which the field repeats.
+    throw mergeRefusal(`Merge preconditions not satisfied: gate_evidence_run (${gateRunReason})`, {
+      ...headFields(), failures: [{ precondition: "gate_evidence_run", reason: gateRunReason }], recovery: gateRunRecovery,
+    });
   }
 
   const baseRefName = typeof prView?.baseRefName === "string" ? prView.baseRefName.trim() : "";
   const repoRoot = resolveRepoRoot(cwd);
   const refuseBaseNotIntegrated = (reason, classFields) => {
-    const error = new Error(`Merge preconditions not satisfied: base_not_integrated (${reason})`);
-    error.mergePrFailure = {
-      ok: false, merged: false, repo: options.repo, pr: options.pr, headSha: currentHeadSha, approvedBy: options.humanApprovedBy,
-      ...classFields, failures: [{ precondition: "base_not_integrated", reason }],
-    };
-    throw error;
+    throw preconditionRefusal("base_not_integrated", { reason }, { ...headFields(), ...classFields });
   };
   const apiReviews = flattenPaginatedSlurp(await ghJson(
     ["api", "--paginate", "--slurp", `repos/${options.repo}/pulls/${options.pr}/reviews?per_page=100`],
@@ -1377,10 +1371,14 @@ export async function mergePr(options, runtime = {}) {
   if (fetchReason !== null && !options.check) refuseBaseNotIntegrated(fetchReason, refusalClassFields);
   const deferralClosingReason = await resolveDeferralTargetClosingRefusal({ options, prView }, { env, ghCommand, runChild, ghJson });
 
-  // The check writes the hook diff file, also under --check; the approval facts serve only a host without the hook key.
-  const operatorPathArgs = {
-    base: `origin/${baseRefName}`, head: currentHeadSha, repoRoot, repo: options.repo, pr: Number(options.pr), env,
-    approval: { approvedBy: options.humanApprovedBy, currentPatchId, reviews: submittedReviews, comments: askApproval.comments },
+  const lateFacts = {
+    baseRefName, headSha: currentHeadSha, repoRoot, env, body: typeof prView?.body === "string" ? prView.body : "",
+    evaluateAdrTripwire, readMergeDiff, checkOperatorPathCommits, isAncestor,
+    // The check writes the hook diff file, also under --check; the approval facts serve only a host without the hook key.
+    operatorPathArgs: {
+      base: `origin/${baseRefName}`, head: currentHeadSha, repoRoot, repo: options.repo, pr: Number(options.pr), env,
+      approval: { approvedBy: options.humanApprovedBy, currentPatchId, reviews: submittedReviews, comments: askApproval.comments },
+    },
   };
 
   if (options.check) {
@@ -1395,16 +1393,10 @@ export async function mergePr(options, runtime = {}) {
     if (fetchReason !== null) {
       checkFailures.push({ precondition: "base_not_integrated", reason: fetchReason });
     } else {
-      const adrCheckReason = await resolveAdrTripwireRefusal({
-        baseRefName, body: typeof prView?.body === "string" ? prView.body : "", headSha: currentHeadSha, repoRoot, env, evaluateAdrTripwire,
-      });
-      if (adrCheckReason !== null) checkFailures.push({ precondition: "adr_tripwire", reason: adrCheckReason });
-      const secretCheckReason = await resolveSecretScanRefusal({ baseRefName, headSha: currentHeadSha, repoRoot, readMergeDiff });
-      if (secretCheckReason !== null) checkFailures.push({ precondition: "secret_scan", reason: secretCheckReason });
-      const operatorPathCheck = checkOperatorPathCommits(operatorPathArgs);
-      if (operatorPathCheck !== null) checkFailures.push({ precondition: "operator_path_commit", reason: `${operatorPathCheck.reason}; ${operatorPathCheck.recovery}` });
-      const ancestryCheckReason = resolveBaseNotIntegratedRefusal({ baseRefName, headSha: currentHeadSha, repoRoot, isAncestor });
-      if (ancestryCheckReason !== null) checkFailures.push({ precondition: "base_not_integrated", reason: ancestryCheckReason });
+      for (const [precondition, check] of LATE_CHECKS) {
+        const refused = await check(lateFacts);
+        if (refused !== null) checkFailures.push({ precondition, reason: withRecovery(refused) });
+      }
     }
     return {
       ok: checkFailures.length === 0,
@@ -1428,74 +1420,29 @@ export async function mergePr(options, runtime = {}) {
   }
 
   if (!verdict.ok) {
-    const error = new Error(`Merge preconditions not satisfied: ${failures.map((f) => `${f.precondition} (${f.reason})`).join("; ")}`);
-    error.mergePrFailure = {
-      ok: false,
-      merged: false,
-      repo: options.repo,
-      pr: options.pr,
-      headSha: currentHeadSha,
-      approvedBy: options.humanApprovedBy,
+    throw mergeRefusal(`Merge preconditions not satisfied: ${failures.map((f) => `${f.precondition} (${f.reason})`).join("; ")}`, {
+      ...headFields(),
       ...refusalClassFields,
       failures,
       copilotConvergenceState: verdict.copilotConvergenceState,
       copilotDisposition: verdict.copilotDisposition,
       copilotCarriedConvergence: copilotAbsentReviewDisposition?.carriedConvergence ?? null,
       copilotBodyDisposition: verdict.copilotBodyDisposition,
-    };
-    throw error;
+    });
   }
 
   if (deferralClosingReason !== null) {
-    const error = new Error(`Merge preconditions not satisfied: deferral_target_closing (${deferralClosingReason})`);
-    error.mergePrFailure = {
-      ok: false, merged: false, repo: options.repo, pr: options.pr, headSha: currentHeadSha, approvedBy: options.humanApprovedBy,
+    throw mergeRefusal(`Merge preconditions not satisfied: deferral_target_closing (${deferralClosingReason})`, {
+      ...headFields(),
       mergeClass: verdict.mergeClass, failures: [{ precondition: "deferral_target_closing", reason: deferralClosingReason }],
       recovery: "replace the PR body closing reference with \"Refs #<issue> [slice: <id>]\" through edit-pr.mjs, or remove the manual issue link, then run merge-pr again",
-    };
-    throw error;
+    });
   }
 
-  const adrReason = await resolveAdrTripwireRefusal({
-    baseRefName,
-    body: typeof prView?.body === "string" ? prView.body : "",
-    headSha: currentHeadSha,
-    repoRoot,
-    env, evaluateAdrTripwire,
-  });
-  if (adrReason !== null) {
-    const error = new Error(`Merge preconditions not satisfied: adr_tripwire (${adrReason})`);
-    error.mergePrFailure = {
-      ok: false, merged: false, repo: options.repo, pr: options.pr, headSha: currentHeadSha, approvedBy: options.humanApprovedBy,
-      mergeClass: verdict.mergeClass, failures: [{ precondition: "adr_tripwire", reason: adrReason }],
-    };
-    throw error;
+  for (const [precondition, check] of LATE_CHECKS) {
+    const refused = await check(lateFacts);
+    if (refused !== null) throw preconditionRefusal(precondition, refused, { ...headFields(), mergeClass: verdict.mergeClass });
   }
-
-  const secretReason = await resolveSecretScanRefusal({ baseRefName, headSha: currentHeadSha, repoRoot, readMergeDiff });
-  if (secretReason !== null) {
-    const error = new Error(`Merge preconditions not satisfied: secret_scan (${secretReason})`);
-    error.mergePrFailure = {
-      ok: false, merged: false, repo: options.repo, pr: options.pr, headSha: currentHeadSha, approvedBy: options.humanApprovedBy,
-      mergeClass: verdict.mergeClass, failures: [{ precondition: "secret_scan", reason: secretReason }],
-    };
-    throw error;
-  }
-
-  const operatorPathRefusal = checkOperatorPathCommits(operatorPathArgs);
-  if (operatorPathRefusal !== null) {
-    const { reason, recovery } = operatorPathRefusal;
-    const error = new Error(`Merge preconditions not satisfied: operator_path_commit (${reason}; ${recovery})`);
-    error.mergePrFailure = {
-      ok: false, merged: false, repo: options.repo, pr: options.pr, headSha: currentHeadSha, approvedBy: options.humanApprovedBy,
-      mergeClass: verdict.mergeClass, failures: [{ precondition: "operator_path_commit", reason }], recovery,
-    };
-    throw error;
-  }
-
-  // The one ancestry check runs after the ADR step, with no refetch.
-  const ancestryReason = resolveBaseNotIntegratedRefusal({ baseRefName, headSha: currentHeadSha, repoRoot, isAncestor });
-  if (ancestryReason !== null) refuseBaseNotIntegrated(ancestryReason, { mergeClass: verdict.mergeClass });
   // The id must still match origin/<base> after the earlier steps.
   // Any patch-id in play (the detector accepts any trusted login's marker, so a head match by the named approver does not exempt it).
   if (currentPatchId !== null) {
