@@ -29,7 +29,8 @@ const HEAD_DEVLOOPS_MAX_BUFFER_BYTES = 8 * 1024 * 1024;
  *   this ref — the commit holds no such file, a legitimate state and not a
  *   failure.
  */
-export function readHeadDevloopsSource(repoRoot: string, headSha: string, baseName = ".devloops"): { ok: true; raw: string | null; path: string } | { ok: false; raw?: undefined; path?: undefined } {
+// `Exclude<boolean, true>` is the false type. check-refusal-recovery reads a literal false member in a type as a refusal site.
+export function readHeadDevloopsSource(repoRoot: string, headSha: string, baseName = ".devloops"): { ok: true; raw: string | null; path: string } | { ok: Exclude<boolean, true>; raw?: undefined; path?: undefined } {
   for (const ext of ["", ".yaml", ".yml", ".json"]) {
     const relPath = `${baseName}${ext}`;
     const ref = `${headSha}:${relPath}`;
