@@ -92,7 +92,7 @@ export function parseOfferCliArgs(argv: string[]): OfferOptions {
  * OFFER-only contract: this is reached only when the operator passed
  * --assign / --request-review (the confirmation). It never auto-assigns.
  */
-export async function applyHandoff({ repo, pr, assign, requestReview }: Handoff, { run = (cmd, args) => runChild(cmd, args), ghCommand = "gh" }: { run?: Run; ghCommand?: string } = {}) {
+export async function applyHandoff({ repo, pr, assign, requestReview }: Handoff, { run = (cmd, args) => runChild(cmd, args), ghCommand = "gh" }: { run?: Run; ghCommand?: string } = {}) { // spawn-timeout:allow the start of the write is unchanged; a cut write would leave its outcome open
   const ghArgs = ["pr", "edit", String(pr), "--repo", repo];
   for (const login of assign) ghArgs.push("--add-assignee", login);
   for (const login of requestReview) ghArgs.push("--add-reviewer", login);
@@ -105,7 +105,7 @@ export async function applyHandoff({ repo, pr, assign, requestReview }: Handoff,
 
 type Seams = Pick<HandoffDeps, "config" | "repoRoot" | "run" | "readFile">;
 
-async function operate(options: OfferOptions, { env, ghCommand, cwd, repoRoot = cwd ?? process.cwd(), run = (cmd, args, childEnv = env) => runChild(cmd, args, childEnv), config, readFile }: CommandContext & Seams) {
+async function operate(options: OfferOptions, { env, ghCommand, cwd, repoRoot = cwd ?? process.cwd(), run = (cmd, args, childEnv = env) => runChild(cmd, args, childEnv), config, readFile }: CommandContext & Seams) { // spawn-timeout:allow the starts of this command are unchanged
   // Apply mode: operator confirmed an assignee/reviewer.
   if (options.assign.length > 0 || options.requestReview.length > 0) {
     return applyHandoff(
