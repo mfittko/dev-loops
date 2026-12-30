@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { booleanFlagValue, parseCommandArgs, parseIssueNumber, resolveBodyOrFile, runChild } from "../_cli-primitives.mts";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { booleanFlagValue, named, parseCommandArgs,parseIssueNumber, resolveBodyOrFile, runChild } from "../_cli-primitives.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { assertIssuePromotable, assertWritableBody, editIssue as coreEditIssue, viewIssue } from "@dev-loops/core/github/issue-ops";
@@ -94,7 +94,7 @@ Exit codes:
   0  Success
   1  Argument error, label allowlist or ownership refusal, config load failure or gh failure
   2  Invalid --jq filter`.trim();
-const parseError = (message: string) => Object.assign(new Error(message), { usage: USAGE });
+const parseError = buildParseError(USAGE);
 
 const FLAG: OptionSpec = { type: "boolean", read: booleanFlagValue };
 const LIST: OptionSpec = { type: "string", multiple: true };
@@ -118,13 +118,6 @@ const OPTIONS: Record<string, OptionSpec> = {
   "allow-untick": FLAG,
   "allow-empty-body": FLAG,
 };
-
-// The trimmed value of an option that must name something.
-function named(value: string, flag: string, noun: string) {
-  const trimmed = value.trim();
-  if (trimmed.length === 0) throw parseError(`${flag} must be a non-empty ${noun}`);
-  return trimmed;
-}
 
 interface ParsedEdit extends Omit<Partial<EditIssueOptions>, "issue" | "body" | "milestone"> {
   issue?: string;
@@ -155,11 +148,11 @@ export function parseEditIssueCliArgs(argv: readonly string[]): EditIssueOptions
     if (body === null || body.startsWith("--")) throw parseError("Missing value for --body");
     options.body = body;
   }
-  if (bodyFile !== undefined) options.bodyFile = named(bodyFile, "--body-file", "path");
-  options.addAssignees = addAssignee.map((u) => named(u, "--add-assignee", "login"));
-  options.removeAssignees = removeAssignee.map((u) => named(u, "--remove-assignee", "login"));
-  options.addLabels = addLabel.map((l) => named(l, "--add-label", "label"));
-  options.removeLabels = removeLabel.map((l) => named(l, "--remove-label", "label"));
+  if (bodyFile !== undefined) options.bodyFile = named(bodyFile, "--body-file", "path", parseError);
+  options.addAssignees = addAssignee.map((u) => named(u, "--add-assignee", "login", parseError));
+  options.removeAssignees = removeAssignee.map((u) => named(u, "--remove-assignee", "login", parseError));
+  options.addLabels = addLabel.map((l) => named(l, "--add-label", "label", parseError));
+  options.removeLabels = removeLabel.map((l) => named(l, "--remove-label", "label", parseError));
   if (milestone !== undefined) {
     // An empty string is a valid milestone value (it clears the milestone). A whitespace-only value
     // is neither a clear nor a real milestone name, so it fails closed here.

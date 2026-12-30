@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { parseCommandArgs, runChild, shellQuote } from "../_cli-primitives.mts";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { named, parseCommandArgs, runChild, shellQuote } from "../_cli-primitives.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { detectRepoSlug, parseRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
 import { assertWritableBody, createIssue as coreCreateIssue, listIssues, NO_OVERRIDE_BODY_REMEDY } from "@dev-loops/core/github/issue-ops";
@@ -74,7 +74,7 @@ Exit codes:
   0  Success
   1  Argument error, label allowlist refusal, config load failure or gh failure
   2  Invalid --jq filter`.trim();
-const parseError = (message: string) => Object.assign(new Error(message), { usage: USAGE });
+const parseError = buildParseError(USAGE);
 // Matches the common stdin-device path spellings — /dev/stdin, /dev/fd/N,
 // and /proc/self/fd/N (the bare "-" is rejected separately below).
 const STDIN_DEVICE_PATH_PATTERN = /^(?:\/dev\/stdin|\/dev\/fd\/\d+|\/proc\/self\/fd\/\d+)$/u;
@@ -89,13 +89,6 @@ const OPTIONS: Record<string, OptionSpec> = {
   label: { type: "string", multiple: true },
   assignee: { type: "string", multiple: true },
 };
-
-// The trimmed value of an option that must name something.
-function named(value: string, flag: string, noun: string) {
-  const trimmed = value.trim();
-  if (trimmed.length === 0) throw parseError(`${flag} must be a non-empty ${noun}`);
-  return trimmed;
-}
 
 export function parseCreateIssueCliArgs(argv: readonly string[]): CreateIssueOptions {
   const { repo, title, body, bodyFile, milestone, label = [], assignee = [], help, silent = false, jq, ...rest } =
@@ -112,21 +105,16 @@ export function parseCreateIssueCliArgs(argv: readonly string[]): CreateIssueOpt
     options.body = body;
   }
   if (bodyFile !== undefined) {
-    const rawPath = named(bodyFile, "--body-file", "path");
-    // gh is spawned with stdin ignored, so `--body-file -` (or any other stdin
-    // device path) would read as empty and silently create a bodyless issue;
-    // reject the known stdin traps fail-closed with an actionable message. The
-    // real guard is the empty-body check in core createIssue() (any other
-    // unreadable/racy source still fails closed there), this just gives a
-    // clearer error for the specific stdin trap.
+    const rawPath = named(bodyFile, "--body-file", "path", parseError);
+    // A clearer error for the known stdin paths; readBodyFile is the guard for every other path.
     if (rawPath === "-" || STDIN_DEVICE_PATH_PATTERN.test(rawPath)) {
       throw parseError(`--body-file '${rawPath}' (stdin) is not supported; use --body or a real file path`);
     }
     options.bodyFile = rawPath;
   }
-  if (milestone !== undefined) options.milestone = named(milestone, "--milestone", "milestone name");
-  options.labels = label.map((l) => named(l, "--label", "label"));
-  options.assignees = assignee.map((u) => named(u, "--assignee", "login"));
+  if (milestone !== undefined) options.milestone = named(milestone, "--milestone", "milestone name", parseError);
+  options.labels = label.map((l) => named(l, "--label", "label", parseError));
+  options.assignees = assignee.map((u) => named(u, "--assignee", "login", parseError));
   if (options.repo === undefined || options.title === undefined) {
     throw parseError("Creating an issue requires both --repo <owner/name> and --title <t>");
   }
@@ -200,7 +188,7 @@ async function createAndReport(options: CreateIssueOptions, { env, ghCommand, ru
     const candidates = duplicateCandidates(options.title!, others);
     duplicateCheck = { ok: true, candidates };
     if (candidates.length > 0) {
-      const list = candidates.map((c) =>`#${c.number} ${JSON.stringify(c.title)}`).join(", ");
+      const list = candidates.map((c) => `#${c.number} ${JSON.stringify(c.title)}`).join(", ");
       stderr.write(`[create-issue] Possible duplicate of ${list}. Review them; when one with a lower number covers the same problem, close the new issue with edit-issue.mjs --state closed --reason not_planned and comment the link.\n`);
     }
   } catch (error) {
@@ -222,7 +210,7 @@ async function createAndReport(options: CreateIssueOptions, { env, ghCommand, ru
     : await enqueueBoardItem({
       repo,
       itemNumber: issueNumber,
-      column: "Backlog",
+      column: { logical: "backlog" },
       cwd,
       env,
       runChild: run,

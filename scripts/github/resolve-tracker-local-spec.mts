@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs, parseIssueNumber } from "../_cli-primitives.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { resolveTrackerAdapter } from "@dev-loops/core/tracker";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE,runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 interface ResolveOptions extends OutputOptions {
   help: boolean;
   repo?: string;
@@ -36,11 +36,11 @@ Success output (stdout, JSON):
   }
 Error output (stderr, JSON):
   Argument/usage errors:
-    { "ok": false, "error": "...", "usage": "..." }
+    ${JQ_OUTPUT_ERROR_ENVELOPE}
   gh/runtime failures:
     { "ok": false, "error": "..." }
 ${JQ_OUTPUT_USAGE}`.trim();
-const parseError = (message: string) => Object.assign(new Error(message), { usage: USAGE });
+const parseError = buildParseError(USAGE);
 export function parseGitHubIssueUrl(value: string) {
   let parsedUrl;
   try {

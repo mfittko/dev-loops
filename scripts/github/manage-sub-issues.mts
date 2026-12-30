@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-import { formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
+import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
 import { parseCommandArgs, parsePositiveInteger, runChild } from "../_cli-primitives.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { addSubIssue, readSubIssues, reorderSubIssue } from "@dev-loops/core/github/issue-ops";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE,runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 type SubIssueCommand = "list" | "add" | "reorder" | "verify";
 interface SubIssueOptions extends OutputOptions {
   help: boolean;
@@ -29,7 +29,7 @@ interface SubIssue {
   state: "open" | "closed";
 }
 type GhIo = { env?: NodeJS.ProcessEnv; ghCommand?: string };
-type ParsedSubIssues =Partial<Omit<SubIssueOptions, "issue" | "child" | "order" | "expected">> & { issue?: string; child?: string; order?: string; expected?: string };
+type ParsedSubIssues = Partial<Omit<SubIssueOptions, "issue" | "child" | "order" | "expected">> & { issue?: string; child?: string; order?: string; expected?: string };
 const USAGE = `Usage: manage-sub-issues.mjs <command> --repo <owner/name> --issue <number> [options]
 Deterministic helper for reading, linking, ordering, and verifying GitHub sub-issue trees.
 Commands:
@@ -62,11 +62,11 @@ Success output (stdout, JSON):
     When --ordered is set and sets match but order differs, also includes "orderMismatch": true
 Error output (stderr, JSON):
   Argument/usage errors:
-    { "ok": false, "error": "...", "usage": "..." }
+    ${JQ_OUTPUT_ERROR_ENVELOPE}
   gh/runtime failures:
     { "ok": false, "error": "..." }
 ${JQ_OUTPUT_USAGE}`.trim();
-const parseError = (message: string) => Object.assign(new Error(message), { usage: USAGE });
+const parseError = buildParseError(USAGE);
 function parseIssueList(value: string) {
   if (typeof value !== "string" || value.trim().length === 0) {
     throw parseError("Issue list must be a non-empty comma-separated list of positive integers");

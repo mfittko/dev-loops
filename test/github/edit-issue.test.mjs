@@ -10,6 +10,7 @@ import { parseEditIssueCliArgs, editIssue, runCli as editCommand } from "../../s
 import { runCli as commentCommand } from "../../scripts/github/comment-issue.mts";
 import { BRIDGE_IMPORT, captureStream, exitCodeOf, makeGhStub, useGhBridge } from "../_helpers.mjs";
 import { githubAnswer } from "../_github-fake.mjs";
+import { editIssue as coreEditIssue } from "@dev-loops/core/github/issue-ops";
 
 const runCli = exitCodeOf(editCommand);
 const commentRunCli = exitCodeOf(commentCommand);
@@ -259,6 +260,8 @@ test("editIssue: an unexpected state value fails closed instead of degrading to 
     () => editIssue({ repo: "o/n", issue: 9, state: "archived" }, { run }),
     /invalid state "archived"/,
   );
+  // The core write reads no file: a bodyFile is refused instead of answering ok with no write.
+  await assert.rejects(() => coreEditIssue({ repo: "o/n", issue: 9, bodyFile: "b.md" }, { run }), /read the file first and pass its text as body/);
   assert.deepEqual(calls, []); // no gh invocation happened
 });
 

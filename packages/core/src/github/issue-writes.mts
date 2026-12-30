@@ -103,6 +103,7 @@ export async function editIssue(options: any, { env = process.env, run = default
     // silently degrade into a reopen.
     throw new Error(`invalid state ${JSON.stringify(options.state)} — expected "open" or "closed"`);
   }
+  if (options.bodyFile !== undefined) throw new Error("editIssue does not read bodyFile: read the file first and pass its text as body");
   const { title, body, milestone, addAssignees = [], removeAssignees = [], addLabels = [], removeLabels = [] } = options;
   if (body !== undefined) assertWritableBody(body, "--body", options.allowEmptyBody);
   const edited = [
@@ -155,7 +156,7 @@ type SubIssueTarget = { repo: string; issue: number; subIssueId: number };
 // GitHub can answer a sub-issue write with an empty error body, which leaves the error without a message.
 function nameStatus(outcome: { result: string; error?: Error }) {
   const { error } = outcome;
-  if (error &&!error.message &&"status" in error) error.message = `HTTP ${error.status}`;
+  if (error && !error.message && "status" in error) error.message = `HTTP ${error.status}`;
 }
 
 export async function addSubIssue({ repo, issue, subIssueId }: SubIssueTarget, { env = process.env, run = defaultRunChild, client, signal }: WriteRuntime = {}) {

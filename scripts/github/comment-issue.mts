@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs, parseIssueNumber, parseAllowedRefsCsv, runChild } from "../_cli-primitives.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
@@ -103,7 +103,7 @@ Exit codes:
   0  Success
   1  Argument error, ownership refusal or gh failure
   2  Invalid --jq filter`.trim();
-const parseError = (message: string) => Object.assign(new Error(message), { usage: USAGE });
+const parseError = buildParseError(USAGE);
 
 const OPTIONS: Record<string, OptionSpec> = {
   ...COMMAND_OPTIONS,
@@ -223,12 +223,15 @@ async function promoteGrillClean({ repo, issue, cwd: callerCwd, env, run: rawRun
 
 async function promoteGrillCleanSteps({ repo, issue, cwd, env, run, signal }: { repo: string; issue: number; cwd: string; env: NodeJS.ProcessEnv; run: typeof runChild; signal: AbortSignal }) {
   try {
-    const card = (await viewIssue({ repo, issue, fields: "labels,url" }, { env, client: await openBoard({ env, signal }) })).issue;
+    const client = await openBoard({ env, signal });
+    // The wait between two retries does not end at the deadline, so the card read starts none.
+    client.hook.before("request", (sent: any) => { sent.request = { ...sent.request, retries: 0 }; });
+    const card = (await viewIssue({ repo, issue, fields: "labels,url" }, { env, client })).issue;
     // The number of a pull request reads that pull request.
     if (/\/pull\/\d+$/u.test(card.url)) return null;
     const labels: string[] = card.labels.map((label: { name: string }) => label.name);
     const priorities = resolvePriorities(readDevloopsSettings(cwd).priorities);
-    if (!labels.some((label) =>["P0", "P1"].includes(labelToLevel(label, priorities) ?? ""))) return null;
+    if (!labels.some((label) => ["P0", "P1"].includes(labelToLevel(label, priorities) ?? ""))) return null;
     const facts = await fetchSpecChangeFacts({ repo, number: issue, env, runChild: run });
     const grill = interpretRefinementGrillState(buildGrillFactsSnapshot({
       body: facts.body,
@@ -240,7 +243,7 @@ async function promoteGrillCleanSteps({ repo, issue, cwd, env, run, signal }: { 
     if (grill.state !== GRILL_STATE.GRILL_CLEAN) return null;
     const { columnNames } = loadStateColumnMap(cwd);
     const nextUp = columnNames[LOGICAL_COLUMN.NEXT_UP];
-    const board: BoardEnqueue = await enqueueBoardItem({ repo, itemNumber: issue, column: nextUp, cwd, env, runChild: run, signal });
+    const board: BoardEnqueue = await enqueueBoardItem({ repo, itemNumber: issue, column: { logical: LOGICAL_COLUMN.NEXT_UP }, cwd, env, runChild: run, signal });
     if (!board.enqueued) return board.reason;
     // QUEUE-NEXT-UP-PRIORITY-ORDER: the add and the move place the card by its priority label.
     if (board.placement?.ok === false) return board.placement.reason;
@@ -249,7 +252,7 @@ async function promoteGrillCleanSteps({ repo, issue, cwd, env, run, signal }: { 
       // `!`: a present card reports its Status.
       const { logical } = resolveColumnRef(board.status!, [], columnNames);
       if (logical === LOGICAL_COLUMN.IN_PROGRESS || logical === LOGICAL_COLUMN.DONE || board.status === (columnNames.on_hold ?? "On hold")) return null;
-      const moved = await syncBoardStatus(repo, cwd, issue, nextUp, env, { runChild: run, log: () => {}, cwd, expectedColumn: board.status, signal });
+      const moved = await syncBoardStatus(repo, cwd, issue, { logical: LOGICAL_COLUMN.NEXT_UP }, env, { runChild: run, log: () => {}, cwd, expectedColumn: board.status, signal });
       if (moved.skipped) return moved.reason;
       if (moved.result?.placement?.ok === false) return moved.result.placement.reason;
     }

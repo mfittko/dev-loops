@@ -132,6 +132,16 @@ const DIFFERENCES = {
       "the file list of the PR. Absent scoping bypasses\n                     onlyIfChanged actions (they run unscoped) with a warning.\n                     The repository is GH_REPO, else the origin remote. In a\n                     fork checkout, set GH_REPO to the base repository.\n",
     ),
   },
+  // These help texts named a `usage` key that an argument error does not print.
+  ...Object.fromEntries([
+    ["resolve-tracker-local-spec", ["--help"]],
+    ["manage-sub-issues", ["--help", "list --help", "add --help", "reorder --help", "verify --help"]],
+  ].flatMap(([script, calls]) => calls.map((args) => [`scripts/github/${script}.mjs ${args}`, {
+    stdout: JSON.parse(text).commands[`scripts/github/${script}.mjs`][args].stdout.replace(
+      '{ "ok": false, "error": "...", "usage": "..." }',
+      '{ "ok": false, "error": "...", "recovery"?: "...", "hint"?: "..." }',
+    ),
+  }]))),
 };
 
 // The exit codes that differ from the record: the validators ignored a wrong option and now refuse it.

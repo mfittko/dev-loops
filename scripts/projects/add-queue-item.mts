@@ -6,7 +6,7 @@ import { resolveProjectSelector, applyDevloopsBoard } from "./_resolve-project.m
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, formatCodedError, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { loadStateColumnMap, LOGICAL_COLUMN, nonSuccessBoardColumn } from "@dev-loops/core/loop/queue-board-sync";
 import { admitToNextUp, writeStatus, contentLabelNames } from "@dev-loops/core/projects/next-up-placement";
-import { resolveColumnRef } from "@dev-loops/core/projects/board-columns";
+import { resolveColumnRef, columnWord, type ColumnWord } from "@dev-loops/core/projects/board-columns";
 import { resolvePriorities } from "@dev-loops/core/config";
 import { readDevloopsSettings } from "@dev-loops/core/projects/resolve-project";
 import {
@@ -27,7 +27,7 @@ interface AddOptions extends OutputOptions {
   project?: string;
   projectTitle?: string;
   item?: number;
-  column?: string;
+  column?: ColumnWord;
   status?: string;
   nextUp?: boolean;
   auto?: boolean;
@@ -134,9 +134,11 @@ async function main(args: AddOptions, { env = process.env, runChild, cwd = proce
   if (itemNumber === undefined || !Number.isInteger(itemNumber) || itemNumber < 1) {
     throw Object.assign(new Error("--item is required and must be a positive integer"), { code: "INVALID_ITEM" });
   }
-  if (args.column != null && args.status != null && args.column.trim() !== args.status.trim()) {
+  const { columnNames, error: configError } = loadStateColumnMap(cwd);
+  const column = args.column == null ? args.column : columnWord(args.column, columnNames);
+  if (column != null && args.status != null && column.trim() !== args.status.trim()) {
     throw Object.assign(
-      new Error(`Conflicting --column ("${args.column}") and --status ("${args.status}") — pass only one (prefer --column).`),
+      new Error(`Conflicting --column ("${column}") and --status ("${args.status}") — pass only one (prefer --column).`),
       { code: "INVALID_ARGS", usage: USAGE },
     );
   }
@@ -144,9 +146,8 @@ async function main(args: AddOptions, { env = process.env, runChild, cwd = proce
   // normative pickup queue), resolved through the SAME statusColumns
   // mapping board-sync uses so a renamed Next Up column agrees with
   // an explicit --column of the same configured name.
-  const { columnNames, error: configError } = loadStateColumnMap(cwd);
   const nextUpColumn = columnNames[LOGICAL_COLUMN.NEXT_UP];
-  const explicitColumn = args.column ?? args.status ?? null;
+  const explicitColumn = column ?? args.status ?? null;
   // Fail CLOSED on a malformed `.devloops` for the pickup column: the default priority labels could
   // misplace the card. An unparseable file hides a renamed pickup column, so this covers only
   // --next-up and the default name "Next Up". It runs before the flag comparison below, which would

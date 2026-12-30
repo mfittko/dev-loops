@@ -1,5 +1,5 @@
 import { assertGhSuccess, runChild as defaultRunChild } from "../cli/primitives.mts";
-import { assertWritableBody, NO_OVERRIDE_BODY_REMEDY, postIssueComment,resolveBodyOrFile, type WriteRuntime } from "./issue-writes.mts";
+import { assertWritableBody, NO_OVERRIDE_BODY_REMEDY, postIssueComment, resolveBodyOrFile, type WriteRuntime } from "./issue-writes.mts";
 import { parseJsonText } from "./review-threads.mts";
 import { parseRepoSlug, repoSlugEquals } from "./repo-slug.mts";
 import { guardCommentBodyNoIssuePrIds } from "./comment-id-guard.mts";

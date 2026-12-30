@@ -33,13 +33,9 @@ export interface ProjectSelector {
 // The wait of a secondary rate limit is longer than the deadline of any caller, or ends at it.
 const refuseBackoff = () => Promise.reject(new Error("gh rate limit or transport failure: the backoff retry would end after the board deadline"));
 
-/** The client of one board operation. `signal` is its deadline; with one, no request is repeated. */
-export async function openBoard({ env = process.env, signal }: { env?: any; signal?: AbortSignal } = {}) {
-  const client = await createGitHubClient({ env, signal, sleep: signal && refuseBackoff });
-  // The wait between two retries does not end at the deadline, so none starts.
-  if (signal) client.hook.before("request", (sent: any) => { sent.request = { ...sent.request, retries: 0 }; });
-  return client;
-}
+/** The client of one board operation. `signal` is its deadline; with one, a rate-limit retry is refused. */
+export const openBoard = ({ env = process.env, signal }: { env?: any; signal?: AbortSignal } = {}) =>
+  createGitHubClient({ env, signal, sleep: signal && refuseBackoff });
 
 /** The data of a board write. A rejected or unknown write throws the error of GitHub. */
 export function writtenData(outcome: any, advice = "run `queue list` to read the board before you repeat it"): any {

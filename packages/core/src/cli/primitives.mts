@@ -199,6 +199,13 @@ export function requireTokenValue(token: { value?: string; rawName?: string } | 
   return value;
 }
 
+/** The trimmed value of an option that must name something. */
+export function named(value: string, flag: string, noun: string, parseError: ParseError = null) {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) throw toCliError(`${flag} must be a non-empty ${noun}`, parseError);
+  return trimmed;
+}
+
 export function parsePositiveInteger(value: string, flag: string, parseError: ParseError = null) {
   if (!/^\d+$/.test(value) || Number(value) === 0) {
     throw toCliError(`${flag} must be a positive integer`, parseError);
