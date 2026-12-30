@@ -23,7 +23,7 @@ import { assertContextReads, pinRoleTemplate } from "../github/_role-template.mt
 import { repoSlugFor } from "../github/_gate-artifact-paths.mts";
 import { assertTmpRootOutsideLinkedWorktree, gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { buildHandoffEnvelopeCli } from "./build-handoff-envelope.mts";
-import { OperatorFocusRefusal, operatorFocusDigestEntry, readOperatorFocusFile } from "./_operator-focus.mts";
+import { OperatorFocusRefusal, operatorFocusDigestEntry, readOperatorFocusFile, type OperatorFocus } from "./_operator-focus.mts";
 
 const USAGE = `Usage: emit-coordinator-work-order.mjs --input <startup-output path> [--repo <owner/name>] [--harness <claude|pi|codex> --entry <queue|direct> [--tmp-root <path>] [--operator-focus-file <path>]]
        emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> (--issue <n> [--lightweight | --ux-refine] | --pr <n> [--review | --ui-review] | --spike <path> | --plan-file <path> | --lightweight --lightweight-text <text>) [--auto] [--tmp-root <path>] [--operator-focus-file <path>]
@@ -51,6 +51,18 @@ const FRESH_ONLY_OPTIONS = ["issue", "pr", "spike", "plan-file", "review", "ui-r
 const HELP_RECOVERY = "run `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --help` and re-run the emitter with one of its forms";
 
 type Startup = { uxRefine?: boolean; lightweightKey?: string; spike?: string; planFile?: string };
+
+/** The fields of a coordinator order that this emitter reads and adds. */
+type CoordinatorOrder = {
+  target: { repo: string; issue?: number; pr?: number };
+  startup?: Startup;
+  handoff?: { requiredReads?: { path: string; before?: string }[] };
+  codexBootstrap?: ReturnType<typeof codexBootstrap>;
+  suggestedReads?: { path: string }[];
+  roleTemplate?: Awaited<ReturnType<typeof pinRoleTemplate>>;
+  operatorFocus?: OperatorFocus & { path: string };
+  operatorFocusDigest?: string;
+};
 
 /** The unit key of a work order: its issue or PR number, or, for a start with neither, `startup.lightweightKey` or a hash of the spike path or the plan-file path (never a number, always filesystem-safe). */
 function unitKey({ target, startup = {} }: { target: { issue?: number; pr?: number }; startup?: Startup }) {
@@ -95,7 +107,7 @@ function codexBootstrap(cwd: string) {
 }
 
 /** Materialize one coordinator order under `tmpRoot` and index a fresh execution identity for it. */
-export async function materializeCoordinatorWorkOrder({ workOrder, workOrderDigest, entry, tmpRoot, executionIdentity = `c${Date.now()}-${randomBytes(4).toString("hex")}` }: { workOrder: any; workOrderDigest: string; entry: string; tmpRoot: string; executionIdentity?: string }) {
+export async function materializeCoordinatorWorkOrder({ workOrder, workOrderDigest, entry, tmpRoot, executionIdentity = `c${Date.now()}-${randomBytes(4).toString("hex")}` }: { workOrder: CoordinatorOrder; workOrderDigest: string; entry: string; tmpRoot: string; executionIdentity?: string }) {
   if (!ENTRIES.includes(entry)) throw new WorkOrderRefusal("invalid_entry", `--entry must be one of ${ENTRIES.join(", ")}, got ${entry}`, false, `operator: rerun the emitter with --entry ${ENTRIES.join(", ")} (one of them)`);
   const { repo } = workOrder.target;
   const n = unitKey(workOrder);
@@ -191,8 +203,7 @@ async function emitOrder(options: Options, { cwd = process.cwd(), stderr }: Comm
         ["spike", absolute(values.spike)], ["planFile", absolute(values["plan-file"])], ["lightweightText", values["lightweight-text"]?.trim()],
       ].filter(([, value]) => value !== undefined && value !== false)) })
       : buildCoordinatorWorkOrder({ envelope, pinnedReads: await pinHandoffReads(envelope?.requiredReads) });
-    // `any`: the emitter adds fields to the built order.
-    let workOrder: any = bootstrap ? { ...built.workOrder, codexBootstrap: bootstrap } : built.workOrder;
+    let workOrder: CoordinatorOrder = bootstrap ? { ...built.workOrder, codexBootstrap: bootstrap } : built.workOrder;
     let workOrderDigest = values.harness === "codex" ? digestWorkOrder(workOrder) : built.workOrderDigest;
     const out = { ok: true, workOrder, workOrderDigest };
     if (values.harness) {
