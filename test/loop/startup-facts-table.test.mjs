@@ -229,11 +229,12 @@ test("loop startup: a crash between the last check and the assignee write does n
   assert.deepEqual(actual, { crashed: { signal: "SIGKILL", runner: "run-a" }, second: EXPECTED["readable PR claim"] });
 });
 
-// Recorded from the unchanged command. Named differences (operator, 2026-12-30): every refusal that
-// came after the old write point now records no write. These are the async start context, each
-// worktree refusal, --claim outside a linked worktree, a run-context symlink and a PR runner claim
-// that another run holds or that cannot be read or written. A failed assignee write leaves the
-// run-context file of the lane.
+// The rows of the first commit (51ec40114) were recorded from the command before the change. The
+// later rows were compared with the command of 51ec40114. Named differences (operator, 2026-12-30):
+// every refusal that came after the old write point now records no write. These are the async start
+// context, each worktree refusal, --claim outside a linked worktree, both run-context path refusals
+// and a PR runner claim that another run holds or that cannot be read or written.
+// The assignee is now written last, so a failed assignee write leaves the run-context file of the lane.
 function row(code, ok, bundleKind, selectedStrategy, text, writes = [], runContext = false, runner = null) {
   return { code, result: [ok, bundleKind, selectedStrategy], text, writes, runContext, runner };
 }
