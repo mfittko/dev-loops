@@ -738,7 +738,7 @@ test("postGateFindings falls back to the default (skips) when the config fails t
 // observed live on PR 1513 before the single-surface rework).
 test("findings comment and verdict body are mutually unclaimable (#1514)", async () => {
   const { renderGateReviewCommentBody } = await import("../../scripts/github/upsert-checkpoint-verdict.mts");
-  const { parseGateReviewCommentMarkerBody, summarizeGateReviewCommentMarkers } = await import("@dev-loops/core/github/copilot-helpers");
+  const { parseGateReviewCommentMarkerBody, summarizeGateReviewCommentMarkers } = await import("@dev-loops/core/github/gate-verdict-comment");
 
   const findingsBody = renderFindingsCommentBody({
     gate: "draft_gate",
@@ -779,7 +779,7 @@ test("findings comment and verdict body are mutually unclaimable (#1514)", async
   // The findings comment's body is a machine artifact (the marker-boundary
   // cases themselves are pinned in the filter's owner suite,
   // packages/core/test/copilot-helpers.test.mjs).
-  const { isGateMachineArtifactBody } = await import("@dev-loops/core/github/copilot-helpers");
+  const { isGateMachineArtifactBody } = await import("@dev-loops/core/github/gate-verdict-comment");
   assert.equal(isGateMachineArtifactBody(findingsBody), true);
 });
 

@@ -10,6 +10,7 @@ import { SEVERITY_ORDER, VALID_SEVERITIES, UNJUDGED_DISPOSITION, normalizeSeveri
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 import { resolveFindingsInput } from "./_findings-input.mts";
+import { resolveAuthenticatedLogin } from "./_viewer-login.mts";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import { escapeProse, renderEvidenceOnlyLabel, sanitizeCodeSpan, sanitizeInline } from "./_gate-finding-text.mts";
 export { escapeProse, sanitizeCodeSpan, sanitizeInline };
@@ -624,19 +625,6 @@ export function findMarkedComment(comments, marker, { author } = {}) {
     }
   }
   return null;
-}
-
-// The authenticated `gh` viewer's own login: the trust boundary every
-// gate-authored-provenance decision is anchored to, never rendered marker
-// text alone (which a foreign comment could forge just as easily). Shared by
-// every caller scoping a marker read/write to its own comments.
-export async function resolveAuthenticatedLogin({ env, ghCommand, runChild: run }) {
-  const payload = await runGhJson(["api", "user"], { env, ghCommand, runChild: run });
-  const login = typeof payload?.login === "string" ? payload.login.trim() : "";
-  if (login.length === 0) {
-    throw new Error("gh api user returned no login; cannot verify gate-authored marker provenance — fail closed.");
-  }
-  return login;
 }
 
 function parseCommentMutationResponse(payload) {

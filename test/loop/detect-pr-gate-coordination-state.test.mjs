@@ -20,7 +20,8 @@ import { copilotBodyJudgePath } from "../../scripts/github/_copilot-body-disposi
 import { detectPostConvergenceSignificantChange } from "../../scripts/loop/_post-convergence-change.mts";
 import { writeSuppressionMarker } from "../../scripts/loop/_post-convergence-review-suppression.mts";
 import { resolvePostConvergenceReviewSuppressed } from "../../scripts/loop/_copilot-convergence-carry.mts";
-import { buildFindingMarker, countUnresolvedGateAuthoredThreadsFromRawNodes, fingerprintFinding, resolvedGateThreadsOf } from "../../scripts/github/_gate-finding-surface.mts";
+import { buildFindingMarker, countUnresolvedGateAuthoredThreadsFromRawNodes, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
+import { resolvedGateThreadsOf } from "../../scripts/github/_finding-markers.mts";
 import { parseUpsertCheckpointVerdictCliArgs, renderGateReviewCommentBody, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import { isRoundCapReachedCleanGrant } from "@dev-loops/core/loop/pr-gate-coordination";
 import { prBodySha256 } from "../../scripts/github/_gate-context-reader.mts";
@@ -6757,6 +6758,36 @@ describe("onlyStaleGateRoundThreadsOpen", () => {
 
   it("is false when the open thread is not authored by the gate login", async () => {
     assert.equal(await staleCase([ACT_AT_A], { threads: [threadNode({ author: "someone-else" })] }), false);
+  });
+
+  it("is true when the only open thread has an unreadable finding marker, so the round runs and names it", async () => {
+    const unreadable = threadNode();
+    unreadable.comments.nodes[0].body = unreadable.comments.nodes[0].body.replace(" round=1", "");
+    assert.equal(await staleCase([ACT_AT_A], { threads: [unreadable] }), true);
+  });
+
+  // The ledger rejects the finding, so a marker that counts gives false and a skipped thread gives true.
+  it.each([
+    ["no judge comment", "round=1 -->", false],
+    ["a known judge word", "round=1 --><!-- dev-loops:judge act -->", false],
+    ["round=0", "round=0 -->", true],
+    ["an unknown judge word", "round=1 --><!-- dev-loops:judge rejct -->", true],
+  ])("a marker with %s", async (_form, tail, skipped) => {
+    const thread = threadNode();
+    thread.comments.nodes[0].body = thread.comments.nodes[0].body.replace(/round=1 -->(<!-- dev-loops:judge [a-z]+ -->)?/, tail);
+    const reject = [{ ...FINDING, judgeDisposition: "reject", judgeRationale: "no" }];
+    assert.equal(await staleCase([{ ...ACT_AT_A, findings: reject }], { threads: [thread] }), skipped);
+  });
+
+  it("checks the readable finding of a merged thread beside an unreadable marker", async () => {
+    const merged = threadNode();
+    merged.comments.nodes[0].body += "\n<!-- dev-loops:finding bbbbbbbbbbbbbbbb severity=low angle=perf -->";
+    assert.equal(await staleCase([ACT_AT_A], { threads: [merged], history: ["merge"] }), false);
+    assert.equal(await staleCase([ACT_AT_A], { threads: [merged] }), true);
+    // The severity of a damaged first marker is not read.
+    const damagedFirst = threadNode();
+    damagedFirst.comments.nodes[0].body = `<!-- dev-loops:finding bbbbbbbbbbbbbbbb severity=question angle=perf round=0 -->\n${damagedFirst.comments.nodes[0].body}`;
+    assert.equal(await staleCase([ACT_AT_A], { threads: [damagedFirst] }), true);
   });
 });
 
