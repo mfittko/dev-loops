@@ -7,9 +7,10 @@ import {
   resolveCopilotReviewPresence,
   summarizeCopilotReviews,
 } from "../_core-helpers.mts";
-import { assertGhSuccess, parsePrNumber, runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { parsePrNumber, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { parseCommandArgs, type OptionSpec } from "@dev-loops/core/cli/primitives";
 import { ghJson } from "@dev-loops/core/github/gh";
+import { readIssueCommentRows } from "@dev-loops/core/github/pr-reads";
 import { resolveFixerDispositionInput } from "../loop/detect-pr-gate-coordination-state.mts";
 import { fetchGithubReviewThreadsPayload } from "./capture-review-threads.mts";
 import { resolveDraftGateAdjustedRoundCount } from "./_gate-finding-surface.mts";
@@ -425,23 +426,8 @@ async function requestCopilotReview({ repo, pr }: PrTarget, { env, ghCommand, ru
     reviewer: "Copilot",
   };
 }
-export async function checkForCopilotComments({ repo, pr }: PrTarget, { env = process.env, ghCommand = "gh", runChild = defaultRunChild }: Partial<Runtime> = {}) {
-  const result = await runChild(
-    ghCommand,
-    ["api", `repos/${repo}/issues/${pr}/comments`, "--paginate", "--jq", ".[]"],
-    env,
-  );
-  assertGhSuccess(result);
-  const lines = result.stdout.trim().split("\n").filter(Boolean);
-  let comments;
-  try {
-    comments = lines.map((line) => JSON.parse(line));
-  } catch (e) {
-    throw new Error(`Invalid JSON from gh: ${e instanceof Error ? e.message : String(e)} (${result.stdout.trim().slice(0, 200) || "<empty>"})`);
-  }
-  if (!Array.isArray(comments)) {
-    return { blocked: false, violationCommentIds: [] };
-  }
+export async function checkForCopilotComments({ repo, pr }: PrTarget, { env = process.env, runChild = defaultRunChild }: Partial<Runtime> = {}) {
+  const comments = await readIssueCommentRows({ repo, pr }, { env, runChild });
   const violationCommentIds = [];
   for (const comment of comments) {
     const author = comment?.user?.login ?? "";
