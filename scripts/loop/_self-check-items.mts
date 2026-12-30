@@ -35,12 +35,14 @@ export async function readImplementationAngleDiff(config: any, { repoRoot, baseR
   return {};
 }
 
+type HeadFacts = Parameters<typeof resolveHeadAngles>[2];
+
 /** The gate's two angle sets, with content-dependent criteria called out when scope is forecast. */
-export async function resolveImplementationAngles(config: any, { diff, plannedPaths = [], seamInput, ...facts }: { diff?: unknown; plannedPaths?: string[]; seamInput?: Record<string, unknown>; [fact: string]: unknown }, repoRoot: string) {
+export async function resolveImplementationAngles(config: any, { diff, plannedPaths = [], seamInput, ...facts }: Omit<HeadFacts, "seamInput"> & { plannedPaths?: string[]; seamInput?: Partial<HeadFacts["seamInput"]> }, repoRoot: string) {
   const angleDiff = diff ?? { nameStatusOutput: plannedPaths.map((file) => `M\t${file}`).join("\n") };
   const [draft, preApproval] = await Promise.all(["draft_gate", "pre_approval_gate"].map(async (gate): Promise<string[]> =>
-    // cast: write-gate-context types no input yet, and it reads each fact by name.
-    (await resolveHeadAngles(config, gate, { ...facts, diff: angleDiff, seamInput: { ...seamInput, gate } } as unknown as Parameters<typeof resolveHeadAngles>[2], repoRoot)).recommendedAngles ?? []));
+    // cast: a planned change can have no PR; `seamFirstRoundFor` catches the failed read and returns true.
+    (await resolveHeadAngles(config, gate, { ...facts, diff: angleDiff, seamInput: { ...seamInput, gate } as HeadFacts["seamInput"] }, repoRoot)).recommendedAngles ?? []));
   const selection = { draft_gate: draft, pre_approval_gate: preApproval };
   if (diff) return selection;
 
