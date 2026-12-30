@@ -13,12 +13,12 @@ const defaultMergeBase = ({ base, head, repoRoot }: { base: string; head: string
  *
  * @param {{ repoRoot: string, base: string, head: string, readSource: typeof import("./detect-checkpoint-evidence.mts").readHeadDevloopsSource, mergeBase?: typeof defaultMergeBase }} input
  */
-export function detectStableRelease({ repoRoot, base, head, readSource, mergeBase = defaultMergeBase }: { repoRoot: string; base: string; head: string; readSource: (repoRoot: string, ref: string, file: string) => { ok: true; raw: string | null } | { ok: false }; mergeBase?: typeof defaultMergeBase }) {
+export function detectStableRelease({ repoRoot, base, head, readSource, mergeBase = defaultMergeBase }: { repoRoot: string; base: string; head: string; readSource: (repoRoot: string, ref: string, file: string) => { ok: boolean; raw?: string | null }; mergeBase?: typeof defaultMergeBase }) {
   try {
     const read = (ref: string, file: string) => {
       const source = readSource(repoRoot, ref, file);
       if (!source?.ok) throw new Error(`could not read ${file} at ${ref}`);
-      return source.raw;
+      return source.raw as string | null; // cast: a successful read always sets `raw`.
     };
     const versionOf = (raw: string | null) => (raw === null ? undefined : JSON.parse(raw).version);
     const headPackage = read(head, "package.json");

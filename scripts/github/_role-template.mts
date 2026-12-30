@@ -26,7 +26,8 @@ const RULE_ID_PATTERN = /\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+){2,}\b/g;
 /** Rule IDs `text` names. */
 export const ruleIdsIn = (text: string): string[] => [...new Set<string>(text.match(RULE_ID_PATTERN) ?? [])].sort();
 
-type TemplateRefusal = { ok: false; refused: true; reason: string; error: string; recovery: string };
+// The refusal scan reads a `recovery` key only after `{` or `,`, so this type uses commas.
+type TemplateRefusal = { ok: false, refused: true, reason: string, error: string, recovery: string };
 type TemplateResult = { ok: true; text: string } | TemplateRefusal;
 /** `config` is the resolved `.devloops` document. */
 type TemplateBuilder = (context?: { config?: any }) => TemplateResult;
