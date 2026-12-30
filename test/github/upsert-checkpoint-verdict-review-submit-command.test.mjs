@@ -3,7 +3,8 @@ import { afterAll, beforeAll, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { buildReviewSubmitCommand, main, parseUpsertCheckpointVerdictCliArgs } from "../../scripts/github/upsert-checkpoint-verdict.mts";
+import { buildReviewSubmitCommand } from "../../scripts/github/_review-gate-submit.mts";
+import { main, parseUpsertCheckpointVerdictCliArgs } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import { DEFAULT_TEST_PR_BODY, runIdFreeEnv, useGhBridge, withTempDir } from "../_helpers.mjs";
 
 const HEAD = "a".repeat(40);
