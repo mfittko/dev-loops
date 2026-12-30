@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "bun:test";
 
-import { resolveGateDispatchMode, resolveReviewProportionality } from "../src/config/config.mts";
+import { resolveGateDispatchMode, resolveReviewProportionality } from "../src/loop/gate-dispatch-policy.mts";
 
 const lightConfig = () => ({
   version: 1,

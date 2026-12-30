@@ -27,7 +27,8 @@ import { parseArgs } from "node:util";
 
 import { isDevLoopConfigSourcePath } from "@dev-loops/core/analysis/diff-analyzer";
 import { validateBaseMergeCarryEvidence } from "@dev-loops/core/loop/base-merge-verdict-carry";
-import { loadDevLoopConfigStrict, resolveBaseBranch, resolveClassifyRules, resolveFanoutGroups, resolveGateAngleContract } from "@dev-loops/core/config";
+import { loadDevLoopConfigStrict, resolveClassifyRules } from "@dev-loops/core/config";
+import { resolveFanoutGroups, resolveGateAngleContract } from "@dev-loops/core/loop/gate-dispatch-policy";
 import {
   angleReviewSurface,
   RENAME_ONLY_ANGLES,
@@ -39,11 +40,11 @@ import { baseAngleName, checkFanoutAngleCoverage, ledgerAngleNames, orderAnglesB
 import { parsePrNumber, requireTokenValue } from "../_cli-primitives.mts";
 import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { assertWorktreeAtHead, captureDiffFromBase, captureMainRelativeChangedFilesSince, runGitCommand } from "../lib/git-delta.mts";
+import { assertWorktreeAtHead, captureDiffFromBase, captureMainRelativeChangedFilesSince, resolveBaseBranch, runGitCommand } from "../lib/git-delta.mts";
 export { runGitCommand } from "../lib/git-delta.mts";
 import { normalizeFullHeadSha } from "../lib/head-sha.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
-import { computeBaseMergeCarry } from "./classify-base-merge-carry.mts";
+import { computeBaseMergeCarry } from "./_base-merge-carry.mts";
 import { readSpecAuthorityIdentity, stampOptionalSpecAuthority } from "../lib/spec-authority-stamp.mts";
 import { normalizeGate, normalizeHeadSha } from "./_gate-names.mts";
 import { assertTmpRootOutsideLinkedWorktree, resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mts";
@@ -91,11 +92,29 @@ Optional:
 ${JQ_OUTPUT_USAGE}
 `.trim();
 
-function parseError(message) {
+type CarryOptions = { repo: string; pr: number; gate: string; prevHead: string; headSha: string; tmpRoot?: string; specAuthority?: string; rerunAngles: string[]; jq?: string; silent?: boolean; fields?: string; help?: undefined };
+type AngleDecision = { angle: string; reason: string };
+type CarriedAngle = AngleDecision & { carriedFromHead: string; reviewer?: string; dispatchId?: string; model?: string };
+type CarryForwardPlan = { prevHead: string; carried: CarriedAngle[]; mustRerun: AngleDecision[] };
+type PlanInput = {
+  log: any;
+  changedFiles: string[];
+  incrementalFiles?: string[];
+  alwaysRerun?: string[];
+  deltaComplete?: boolean;
+  rules?: ReturnType<typeof resolveClassifyRules> | null;
+  rerunAngles?: string[];
+  baseUnits?: string[][];
+  freshAngles?: string[];
+  configuredPool?: string[];
+};
+type PlanKey = { repoRoot: string; repo: string; pr: number; gate: string; headSha: string; tmpRoot?: string };
+
+function parseError(message: string) {
   return Object.assign(new Error(message), { usage: USAGE });
 }
 
-export function parseResolveAngleCarryForwardCliArgs(argv) {
+export function parseResolveAngleCarryForwardCliArgs(argv: string[]): { help: true } | CarryOptions {
   const { tokens } = parseArgs({
     args: [...argv],
     options: {
@@ -114,7 +133,7 @@ export function parseResolveAngleCarryForwardCliArgs(argv) {
     strict: false,
     tokens: true,
   });
-  const options = {
+  const options: Partial<CarryOptions> & { rerunAngles: string[] } = {
     repo: undefined,
     pr: undefined,
     gate: undefined,
@@ -176,7 +195,7 @@ export function parseResolveAngleCarryForwardCliArgs(argv) {
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
     throw unknownArgumentError(token.rawName, parseError, { help: true });
   }
-  const missing = ["repo", "pr", "gate", "prevHead", "headSha"].filter((k) => options[k] === undefined);
+  const missing = (["repo", "pr", "gate", "prevHead", "headSha"] as const).filter((k) => options[k] === undefined);
   if (missing.length > 0) throw parseError(`Missing required arguments: ${missing.join(", ")}`);
   // FAIL-CLOSED: a same-head "carry" would re-seed the CURRENT round from its
   // own (possibly retired) verdict — the exact case round retirement
@@ -187,7 +206,7 @@ export function parseResolveAngleCarryForwardCliArgs(argv) {
   if (options.prevHead === options.headSha) {
     throw parseError("--prev-head equals --head-sha — a same-head carry-forward would re-seed the round from its own prior verdict (retired rounds included); re-review the angles instead");
   }
-  return options;
+  return options as CarryOptions; // cast: the `missing` check above refused each missing required key.
 }
 
 /**
@@ -219,21 +238,21 @@ export function parseResolveAngleCarryForwardCliArgs(argv) {
  * @param {string[][]} [input.baseUnits] — the base units over the set the writer will see (the head-resolved and always-re-run angles plus the prior angles that carry; the writer's `resolveFanoutGroups` derivation, see {@link planOverWriterUnits}); a carried angle whose unit has a re-run member re-runs with reason `base_unit_rerun`
  * @returns {{ prevHead: string, carried: Array<{angle: string, carriedFromHead: string, reviewer?: string, dispatchId?: string, model?: string, reason: string}>, mustRerun: Array<{angle: string, reason: string}> }}
  */
-export function buildCarryForwardPlan({ log, changedFiles, incrementalFiles = [], alwaysRerun = [], deltaComplete = false, rules = null, rerunAngles = [], baseUnits = [], freshAngles = [], configuredPool = [] }) {
+export function buildCarryForwardPlan({ log, changedFiles, incrementalFiles = [], alwaysRerun = [], deltaComplete = false, rules = null, rerunAngles = [], baseUnits = [], freshAngles = [], configuredPool = [] }: PlanInput): CarryForwardPlan {
   if (!log || typeof log !== "object") {
     throw new Error("prior gate findings-log not found or unreadable — cannot carry forward (fail-closed)");
   }
   // Refusal precedence (GATE-EXEC-RERUN-ANGLE): an unknown --rerun-angle name is refused before the
   // eligibility refusal below, so no fallback plan is written for a typo.
-  const perAngleRows = Array.isArray(log.provenance?.perAngle) ? log.provenance.perAngle.map((a) => a?.angle) : [];
-  const rowBases = new Set(perAngleRows.filter((a) => typeof a === "string").map((a) => baseAngleName(a).toLowerCase()));
+  const perAngleRows: unknown[] = Array.isArray(log.provenance?.perAngle) ? log.provenance.perAngle.map((a: any) => a?.angle) : [];
+  const rowBases = new Set(perAngleRows.filter((a): a is string => typeof a === "string").map((a) => baseAngleName(a).toLowerCase()));
   // Only a real orphan (no perAngle row by base name, not a synthetic skip) is a known rerun angle.
   // A finding whose angle has no perAngle row cannot be proved clean, so that angle re-runs (never carried).
   // A configured angle with the second-model name is a real reviewer angle.
   const secondModelConfigured = configuredPool.some((name) => String(name).toLowerCase() === SECOND_MODEL_ANGLE);
-  const orphanAngles = new Set((Array.isArray(log.findings) ? log.findings : [])
-    .map((f) => (typeof f?.angle === "string" ? f.angle.trim() : ""))
-    .filter((a) => a.length > 0 && !rowBases.has(baseAngleName(a).toLowerCase()) && a !== COPILOT_BODY_ANGLE && (a !== SECOND_MODEL_ANGLE || secondModelConfigured)));
+  const orphanAngles = new Set<string>((Array.isArray(log.findings) ? log.findings : [])
+    .map((f: any): string => (typeof f?.angle === "string" ? f.angle.trim() : ""))
+    .filter((a: string) => a.length > 0 && !rowBases.has(baseAngleName(a).toLowerCase()) && a !== COPILOT_BODY_ANGLE && (a !== SECOND_MODEL_ANGLE || secondModelConfigured)));
   const knownAngles = [...perAngleRows, ...orphanAngles];
   const unknownRerun = rerunAngles.filter((a) => !knownAngles.includes(a));
   if (unknownRerun.length > 0) {
@@ -248,7 +267,8 @@ export function buildCarryForwardPlan({ log, changedFiles, incrementalFiles = []
     // a carry-forward decision — the CLI leaves NO marker for those, so the
     // emitter fails closed on the re-gate rather than silently dispatching off an
     // untrustworthy ledger.
-    const refusal = new Error(`prior gate findings-log verdict is ${JSON.stringify(log.verdict ?? null)}, not carry-forward-eligible (clean or findings_present) — nothing to carry forward (fail-closed)`);
+    // cast: the next line sets the field.
+    const refusal = new Error(`prior gate findings-log verdict is ${JSON.stringify(log.verdict ?? null)}, not carry-forward-eligible (clean or findings_present) — nothing to carry forward (fail-closed)`) as Error & { carryForwardRefusal?: boolean };
     refusal.carryForwardRefusal = true;
     throw refusal;
   }
@@ -282,8 +302,8 @@ export function buildCarryForwardPlan({ log, changedFiles, incrementalFiles = []
   // the other reviewer's identity would vanish. Reject the log rather than
   // silently misattribute a carried verdict.
   const duplicateAngle = perAngle
-    .map((entry) => (entry && typeof entry.angle === "string" ? entry.angle : null))
-    .find((angle, index, all) => angle !== null && all.indexOf(angle) !== index);
+    .map((entry: any): string | null => (entry && typeof entry.angle === "string" ? entry.angle : null))
+    .find((angle: string | null, index: number, all: unknown[]) => angle !== null && all.indexOf(angle) !== index);
   if (duplicateAngle !== undefined) {
     throw new Error(`prior gate findings-log records angle ${JSON.stringify(duplicateAngle)} more than once — reviewer attribution is ambiguous (fail-closed)`);
   }
@@ -295,13 +315,13 @@ export function buildCarryForwardPlan({ log, changedFiles, incrementalFiles = []
   const identityByAngle = new Map();
   for (const entry of perAngle) {
     if (!entry || typeof entry.angle !== "string") continue;
-    const identity = {};
+    const identity: Record<string, string> = {};
     for (const key of ["reviewer", "dispatchId", "model"]) {
       if (typeof entry[key] === "string" && entry[key].length > 0) identity[key] = entry[key];
     }
     identityByAngle.set(entry.angle, identity);
   }
-  const prevAngles = perAngle.map((a) => a.angle).filter((a) => typeof a === "string" && a.length > 0);
+  const prevAngles: string[] = perAngle.map((a: any) => a.angle).filter((a: unknown): a is string => typeof a === "string" && a.length > 0);
   // FAIL-CLOSED, per-angle: an angle's PRIOR verdict is derived from its OWN
   // findings, never from the log's overall verdict — a clean/findings_present
   // overall log can still carry a per-angle non-blocking finding. ANY recorded
@@ -363,8 +383,8 @@ export function buildCarryForwardPlan({ log, changedFiles, incrementalFiles = []
     };
   }
 
-  const carried = [];
-  const mustRerun = [...orphanRerun];
+  const carried: CarriedAngle[] = [];
+  const mustRerun: AngleDecision[] = [...orphanRerun];
   for (const angle of prevAngles) {
     if (rerunAngles.includes(angle)) {
       mustRerun.push({ angle, reason: "operator_rerun" });
@@ -405,9 +425,9 @@ export function buildCarryForwardPlan({ log, changedFiles, incrementalFiles = []
  * An angle that falls out of the set has no unit to carry in: it re-runs with `base_unit_rerun`.
  * `buildPlan(baseUnits)` is {@link buildCarryForwardPlan} bound to this head's inputs; `deriveUnits(angles)` is the writer's `resolveFanoutGroups` derivation.
  */
-export function planOverWriterUnits({ priorAngles, fixedAngles, deriveUnits, buildPlan }) {
+export function planOverWriterUnits({ priorAngles, fixedAngles, deriveUnits, buildPlan }: { priorAngles: string[]; fixedAngles: string[]; deriveUnits: (angles: string[]) => string[][]; buildPlan: (baseUnits: string[][]) => CarryForwardPlan }) {
   let unitAngles = [...new Set([...priorAngles, ...fixedAngles])];
-  let plan;
+  let plan: CarryForwardPlan;
   for (;;) {
     plan = buildPlan(deriveUnits(unitAngles));
     const next = [...new Set([...fixedAngles, ...plan.carried.map((c) => baseAngleName(c.angle)).filter((a) => unitAngles.includes(a))])];
@@ -432,7 +452,7 @@ export function planOverWriterUnits({ priorAngles, fixedAngles, deriveUnits, bui
  * so a stale plan sits at a different filename and can never be mistaken for
  * this head's.
  */
-async function persistCarryForwardPlan(planBody, { repoRoot, repo, pr, gate, headSha, tmpRoot }) {
+async function persistCarryForwardPlan(planBody: unknown, { repoRoot, repo, pr, gate, headSha, tmpRoot }: PlanKey) {
   const planPath = path.resolve(repoRoot, buildCarryForwardPlanPath({ repo, pr, gate, headSha, tmpRoot: tmpRoot || "tmp" }));
   await mkdir(path.dirname(planPath), { recursive: true });
   await writeFile(planPath, `${JSON.stringify(planBody, null, 2)}\n`, "utf8");
@@ -442,7 +462,7 @@ async function persistCarryForwardPlan(planBody, { repoRoot, repo, pr, gate, hea
 // The base-merge classifier (computeBaseMergeCarry) always runs git through the pinned runner and ignores the injected runGit.
 // Tests stub the gate:full label read through the GitHub bridge and the size-budget read through `evaluateSize`, so no CLI test spawns gh.
 export async function main(argv = process.argv.slice(2), { repoRoot = process.cwd(), runGit = runGitCommand, evaluateSize = evaluatePrSizeBudget } = {}) {
-  let options;
+  let options: ReturnType<typeof parseResolveAngleCarryForwardCliArgs>;
   try {
     options = parseResolveAngleCarryForwardCliArgs(argv);
   } catch (error) {
@@ -497,10 +517,10 @@ export async function main(argv = process.argv.slice(2), { repoRoot = process.cw
       headSha: options.prevHead,
       tmpRoot: tmpRootForLog,
     });
-    let log = null;
+    let log: any = null;
     try {
       log = JSON.parse(await readSealed(path.resolve(repoRoot, logPath)));
-    } catch (err) {
+    } catch (err: any) {
       if (err && err.code === "ENOENT") {
         // A matching quarantine audit means the log was moved on purpose: record the fresh fallback
         // plan (GATE-EXEC-FINDINGS-LOG-QUARANTINE). An unaudited missing log stays an operational failure.
@@ -571,12 +591,13 @@ export async function main(argv = process.argv.slice(2), { repoRoot = process.cw
     const partial = (baseMerge.decision === "partial_carry" || baseMerge.decision === "resolution_delta")
       && validateBaseMergeCarryEvidence(baseMerge, { expectedSourceHead: options.prevHead, expectedNewHead: options.headSha }).ok;
     // A resolution file that a PR-own commit also edited in the window needs a full PR-hunk review: the --cc hunks hide that edit.
-    let resolutionScopePaths = [];
+    let resolutionScopePaths: string[] = [];
     if (partial && baseMerge.decision === "resolution_delta") {
       const own = await runGit(["log", "--first-parent", "--no-merges", "-z", "--name-only", "--format=", `${options.prevHead}..${options.headSha}`], { repoRoot });
       if (own.code !== 0) throw new Error(`git log failed while listing PR-own edits: ${own.stderr.trim() || `exit ${own.code}`}`);
       const ownEdited = new Set(own.stdout.split("\0").filter(Boolean));
-      resolutionScopePaths = baseMerge.resolutionPaths.filter((p) => !ownEdited.has(p));
+      // cast (the `!` here and on `rerunPaths` below): `partial` means the evidence passed validateBaseMergeCarryEvidence.
+      resolutionScopePaths = baseMerge.resolutionPaths!.filter((p) => !ownEdited.has(p));
     }
     const catalogKey = resolveGateAngleCatalogKey(options.gate);
     // The writer derives units over the angles it sees: the ones this head resolves (dispatched or carried) plus the carried ones.
@@ -584,7 +605,7 @@ export async function main(argv = process.argv.slice(2), { repoRoot = process.cw
     // The resolution takes the context builder's inputs, so a head resolved with --angles or --full-label can differ (the contract names that limit).
     // It also resolves from the configured base ref and the full diff, while the builder uses the PR base after its freshness fetch and, in a closure round, the PR-own delta; auto-chunk boundaries can then differ. Recover with --rerun-angle for each carried angle of the split base unit.
     const pool = resolveGateAngleContract(config, catalogKey).pool ?? [];
-    let resolvedAngles = [];
+    let resolvedAngles: string[] = [];
     if (reduced) {
       const { fullLabel } = await readFullLabel({ repo: options.repo, pr: options.pr });
       resolvedAngles = (await resolveHeadAngles(config, options.gate, {
@@ -592,13 +613,13 @@ export async function main(argv = process.argv.slice(2), { repoRoot = process.cw
       }, repoRoot)).recommendedAngles ?? [];
     }
     const fixedAngles = [...alwaysRerun, ...resolvedAngles].map(baseAngleName);
-    const deriveUnits = (angles) => resolveFanoutGroups(config, catalogKey, orderAnglesByCatalog([...new Set(angles)], pool)).map((g) => g.angles);
+    const deriveUnits = (angles: string[]) => resolveFanoutGroups(config, catalogKey, orderAnglesByCatalog([...new Set(angles)], pool)).map((g) => g.angles);
     // ADR 3977: the plan stays inside the gate's contract pool, the pool the findings-log writer checks (an empty pool skips the check, as in the writer).
-    const inGatePool = (angle) => checkFanoutAngleCoverage([{ angle }], { pool }).foreignAngles.length === 0;
+    const inGatePool = (angle: string) => checkFanoutAngleCoverage([{ angle }], { pool }).foreignAngles.length === 0;
     const poolPlan = planOverWriterUnits({
       priorAngles: ledgerAngleNames(log.provenance?.perAngle, pool).filter(inGatePool), fixedAngles, deriveUnits,
       buildPlan: (baseUnits) => buildCarryForwardPlan({
-        log, changedFiles: partial ? baseMerge.rerunPaths : changedFiles, incrementalFiles, alwaysRerun,
+        log, changedFiles: partial ? baseMerge.rerunPaths! : changedFiles, incrementalFiles, alwaysRerun,
         deltaComplete: partial || reduced, rules, rerunAngles: options.rerunAngles, baseUnits, freshAngles: resolvedAngles, configuredPool: pool,
       }),
     });
@@ -611,7 +632,8 @@ export async function main(argv = process.argv.slice(2), { repoRoot = process.cw
       options.specAuthority !== undefined ? path.resolve(repoRoot, options.specAuthority) : undefined,
       parseError,
     );
-    const plan = stampOptionalSpecAuthority(rawPlan, specAuthorityIdentity);
+    // cast: the stamp spreads the plan it gets.
+    const plan = stampOptionalSpecAuthority(rawPlan, specAuthorityIdentity) as typeof rawPlan & { specAuthority?: unknown };
     const copilotConvergence = resolveConvergenceCarryForward({ changedFiles, deltaComplete: reduced, rules });
     const result = {
       ok: true,
@@ -626,7 +648,7 @@ export async function main(argv = process.argv.slice(2), { repoRoot = process.cw
       copilotConvergence,
       ...(partial ? { baseMergeCarry: baseMerge.decision, rerunPaths: baseMerge.rerunPaths } : {}),
       // AC2: the delta review of a conflict-resolution merge covers these resolution files only.
-      ...(partial && baseMerge.decision === "resolution_delta" ? { resolutionDeltaPaths: resolutionScopePaths, resolutionDeltaFullPaths: baseMerge.rerunPaths.filter((p) => !resolutionScopePaths.includes(p)), resolutionDeltaMerges: baseMerge.resolutionMerges ?? [] } : {}),
+      ...(partial && baseMerge.decision === "resolution_delta" ? { resolutionDeltaPaths: resolutionScopePaths, resolutionDeltaFullPaths: baseMerge.rerunPaths!.filter((p) => !resolutionScopePaths.includes(p)), resolutionDeltaMerges: baseMerge.resolutionMerges ?? [] } : {}),
       ...(plan.specAuthority !== undefined ? { specAuthority: plan.specAuthority } : {}),
     };
     // Persist the keyed plan artifact BEFORE emitting to stdout, so the proof
@@ -637,7 +659,7 @@ export async function main(argv = process.argv.slice(2), { repoRoot = process.cw
     });
     // Report the written absolute path so the coordinator passes it to --carry-forward-plan-file instead of rebuilding it by convention.
     process.exitCode = emitResult({ ...result, carryForwardPlanPath }, { jq: options.jq, silent: options.silent, fields: options.fields });
-  } catch (error) {
+  } catch (error: any) {
     const message = error instanceof Error ? error.message : String(error);
     // FAIL-CLOSED full-fallback: record a marker ONLY for a genuine carry-forward
     // ELIGIBILITY refusal (tagged above). The resolver consulted carry-forward and
@@ -648,7 +670,7 @@ export async function main(argv = process.argv.slice(2), { repoRoot = process.cw
     // marker and the emitter keeps refusing (a wrong --prev-head that resolves no
     // log must never be laundered into "resolver ran"). Best-effort persist; never
     // masks the original refusal.
-    if (error instanceof Error && error.carryForwardRefusal === true) {
+    if (error instanceof Error && (error as any).carryForwardRefusal === true) {
       try {
         await persistCarryForwardPlan({
           ok: false, fallback: true, reason: message,
@@ -661,8 +683,8 @@ export async function main(argv = process.argv.slice(2), { repoRoot = process.cw
       }
     }
     // The shared formatter drops the typed code; keep it for the unknown-angle refusal (GATE-EXEC-RERUN-ANGLE).
-    const rendered = error instanceof Error && error.code === "unknown_rerun_angle"
-      ? JSON.stringify({ ...JSON.parse(formatCliError(error)), code: error.code })
+    const rendered = error instanceof Error && (error as any).code === "unknown_rerun_angle"
+      ? JSON.stringify({ ...JSON.parse(formatCliError(error)), code: (error as any).code })
       : formatCliError(error);
     process.stderr.write(`${rendered}\n`);
     process.exitCode = 1;

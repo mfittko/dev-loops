@@ -26,7 +26,7 @@
     "test": "bun run verify",
     "test:all": "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsync GIT_CONFIG_VALUE_0=none bun scripts/run-bun-test.mts --all",
     "test:timings:refresh": "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsync GIT_CONFIG_VALUE_0=none bun scripts/refresh-test-timings.mts",
-    "test:assets": "bun scripts/run-bun-test.mts test/dev-loop-init-phase-smoke.test.mjs test/core-runtime-boundary.test.mjs test/contracts/*.test.mjs test/workflow-handoff-contract.test.mjs",
+    "test:assets": "bun scripts/run-bun-test.mts test/dev-loop-init-phase-smoke.test.mjs test/contracts/*.test.mjs test/workflow-handoff-contract.test.mjs",
     "test:doc-guard": "bun scripts/run-bun-test.mts test/contracts/*.test.mjs test/workflow-handoff-contract.test.mjs",
     "test:extension": "bun scripts/run-bun-test.mts test/extension-checks.test.mjs test/extension-post-merge-update.test.mjs test/extension-command-contract.test.mjs test/extension-package-contract.test.mjs test/extension-pi-adapter.test.mjs test/dev-loops-core.test.mjs test/dev-loops-cli.test.mjs test/cli-deps-less-checkout-preflight.test.mjs test/extension-pi-agent-tools.test.mjs test/extension-pi-readonly-role-gate.test.mjs test/extension-pi-required-child-extensions.test.mjs test/extension-agent-set-preflight.test.mjs test/extension-pi-extra-tools-cross-harness.test.mjs",
     "test:scripts": "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsync GIT_CONFIG_VALUE_0=none bun scripts/run-bun-test.mts test/github/*.test.mjs test/loop/*.test.mjs test/docs/*.test.mjs test/projects/*.test.mjs test/pages/*.test.mjs test/security/*.test.mjs",
@@ -99,7 +99,7 @@
   },
   "dependencies": {
     "@dagrejs/dagre": "1.1.8",
-    "@dev-loops/core": "^1.4.0-pre.5",
+    "@dev-loops/core": "^1.4.0-pre.7",
     "yaml": "^2.9.0",
     "zod": "^4.6.6"
   },
@@ -111,7 +111,7 @@
     "url": "https://github.com/mfittko/dev-loops/issues"
   },
   "homepage": "https://github.com/mfittko/dev-loops#readme",
-  "version": "1.4.0-pre.5",
+  "version": "1.4.0-pre.7",
   "files": [
     "cli/",
     "lib/",

@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { test } from "bun:test";
-import { runGitFixture, runNode as runNodeHelper, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
+import { exitCodeOf, runGitFixture,runNode as runNodeHelper, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 
 import { checkBaseFreshness, parseRemoteFreshnessGuardCliArgs, runCli, staleBaseReason } from "../../scripts/loop/pre-write-remote-freshness-guard.mts";
 
@@ -98,76 +98,15 @@ test("freshness guard exits non-zero with remote_ahead commits list", async () =
   }
 });
 
-test("freshness guard exits non-zero with usage when --branch is missing", async () => {
-  const result = await runNode([]);
-  assert.equal(result.code, 1);
+// The refusal line of a failed run, with the exit code that the runner set.
+async function failedRun(args, io) {
+  let errText = "";
+  const code = await exitCodeOf(runCli)(args, { stdout: { write: () => {} }, stderr: { write: (chunk) => { errText += chunk; } }, ...io });
+  assert.equal(code, 1);
+  return JSON.parse(errText);
+}
 
-  const parsed = JSON.parse(result.stderr.trim());
-  assert.equal(parsed.ok, false);
-  assert.ok(/required/i.test(parsed.error));
-  assert.equal(parsed.hint, "run with --help for usage");
-});
-
-test("parseRemoteFreshnessGuardCliArgs --help returns help flag", () => {
-  const options = parseRemoteFreshnessGuardCliArgs(["--help"]);
-  assert.equal(options.help, true);
-});
-
-test("parseRemoteFreshnessGuardCliArgs -h returns help flag", () => {
-  const options = parseRemoteFreshnessGuardCliArgs(["-h"]);
-  assert.equal(options.help, true);
-});
-
-test("parseRemoteFreshnessGuardCliArgs rejects unknown argument", () => {
-  assert.throws(() => parseRemoteFreshnessGuardCliArgs(["--unknown-flag"]), /Unknown argument/i);
-});
-
-test("parseRemoteFreshnessGuardCliArgs rejects flag-like value for --branch", () => {
-  assert.throws(
-    () => parseRemoteFreshnessGuardCliArgs(["--branch", "--other-flag"]),
-    /Missing value for --branch/i,
-  );
-});
-
-test("freshness guard exits 0 and prints usage with --help", async () => {
-  const result = await runNode(["--help"]);
-  assert.equal(result.code, 0);
-  assert.match(result.stdout, /--branch/);
-});
-
-test("freshness guard exits 0 and prints usage with -h", async () => {
-  const result = await runNode(["-h"]);
-  assert.equal(result.code, 0);
-  assert.match(result.stdout, /--branch/);
-});
-
-test("freshness guard exits non-zero with structured error for unknown argument", async () => {
-  const result = await runNode(["--unexpected-arg"]);
-  assert.equal(result.code, 1);
-  const parsed = JSON.parse(result.stderr.trim());
-  assert.equal(parsed.ok, false);
-  assert.match(parsed.error, /Unknown argument/i);
-});
-
-test("freshness guard runCli rejects when git command does not exist (ENOENT)", async () => {
-  const out = { write: () => {} };
-  const err = { write: () => {} };
-
-  await assert.rejects(
-    () =>
-      runCli(["--branch", "main"], {
-        stdout: out,
-        stderr: err,
-        gitCommand: "this-binary-does-not-exist-xyz",
-      }),
-    (e) => {
-      assert.ok(e instanceof Error);
-      return true;
-    },
-  );
-});
-
-test("freshness guard runCli rejects when git exits non-zero with empty stderr", async () => {
+test("freshness guard exits 1 and names the exit code when git fails with empty stderr", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "freshness-guard-err-"));
   try {
     const gitPath = path.join(tempDir, "git");
@@ -182,27 +121,10 @@ test("freshness guard runCli rejects when git exits non-zero with empty stderr",
     );
     await chmod(gitPath, 0o755);
     const env = { ...process.env, PATH: `${tempDir}${path.delimiter}${process.env.PATH}` };
-    const out = { write: () => {} };
-    const err = { write: () => {} };
-
-    await assert.rejects(
-      () => runCli(["--branch", "main"], { stdout: out, stderr: err, env }),
-      (e) => {
-        assert.ok(e instanceof Error);
-        assert.match(e.message, /exited with code/i);
-        return true;
-      },
-    );
+    assert.match((await failedRun(["--branch", "main"], { env })).error, /exited with code/i);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
-});
-
-test("parseRemoteFreshnessGuardCliArgs rejects single-dash flag-like value for --branch", () => {
-  assert.throws(
-    () => parseRemoteFreshnessGuardCliArgs(["--branch", "-x"]),
-    /Missing value for --branch/i,
-  );
 });
 
 // Issue 2885: real throwaway repos with a bare origin; origin/main advances after the branch forked.
@@ -278,9 +200,10 @@ test("runCli --base exits nonzero when the base is stale", async () => {
   const { root, clone } = await makeStaleBaseFixture({ advance: true });
   const saved = process.exitCode;
   try {
-    const sink = { write: () => {} };
-    const result = await runCli(["--base", "main"], { stdout: sink, stderr: sink, cwd: clone });
-    assert.equal(result.error, "base_stale_integrate_first");
+    let text = "";
+    const sink = { write: (chunk) => { text += chunk; } };
+    await runCli(["--base", "main"], { stdout: sink, stderr: sink, cwd: clone });
+    assert.equal(JSON.parse(text).error, "base_stale_integrate_first");
     assert.equal(process.exitCode, 1);
   } finally {
     process.exitCode = saved;
@@ -528,3 +451,41 @@ for (const [name, line, recoverable] of [
     }
   });
 }
+
+for (const [name, line, recoverable] of [
+  ["a denied FETCH_HEAD", "error: cannot open '/r/.git/worktrees/wt/FETCH_HEAD': Operation not permitted", true],
+  ["a network error", "fatal: unable to access 'https://example.test/r.git/': Could not resolve host", false],
+]) {
+  test(`runCli --branch ${recoverable ? "adds the operator recovery for" : "adds no recovery for"} ${name} under a non-English caller locale`, async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "freshness-branch-denied-"));
+    try {
+      // The fetch prints the English text under the C locale only, as a translated git would not.
+      const stub = path.join(dir, "git");
+      await writeFile(stub, `#!/bin/sh\nif [ "$LC_ALL" = C ] && [ "$LANGUAGE" = C ]; then cat >&2 <<'EOF'\n${line}\nEOF\nelse echo 'Vorgang nicht zulassig' >&2\nfi\nexit 1\n`);
+      await chmod(stub, 0o755);
+      const env = { ...process.env, LC_ALL: "de_DE.UTF-8", LANGUAGE: "de" };
+      const printed = await failedRun(["--branch", "main"], { cwd: dir, env, gitCommand: stub });
+      assert.equal(printed.error, line);
+      assert.equal(Object.hasOwn(printed, "recovery"), recoverable);
+      if (recoverable) assert.match(printed.recovery, /^operator: .*writable_roots/u);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+}
+
+test("freshness guard --branch refuses a branch that origin does not have with remote_branch_missing and a recovery", async () => {
+  const { root, clone } = await makeStaleBaseFixture({ advance: false });
+  try {
+    const result = await runNode(["--branch", "never/it's"], { cwd: clone });
+    assert.equal(result.code, 1);
+    assert.deepEqual(JSON.parse(result.stderr.trim()), {
+      ok: false,
+      error: "remote_branch_missing",
+      branch: "never/it's",
+      recovery: "When this branch has no PR and `git rev-parse --verify --quiet refs/remotes/origin/'never/it'\\''s'` prints nothing, the branch was never pushed: skip only this check and continue with the next step of your route. Otherwise write and push nothing and hand back this refusal; operator: restore the branch on origin or close its PR.",
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

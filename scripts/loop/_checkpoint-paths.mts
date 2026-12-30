@@ -1,5 +1,5 @@
 import path from "node:path";
-function splitRepo(repo) {
+function splitRepo(repo: unknown) {
   if (typeof repo !== "string") {
     throw new Error("repo must be a string");
   }
@@ -10,10 +10,10 @@ function splitRepo(repo) {
   }
   return { owner: parts[0], name: parts[1], normalized };
 }
-export function buildDefaultCheckpointDir(repo, pr) {
+export function buildDefaultCheckpointDir(repo: unknown, pr: number | string) {
   const { owner, name } = splitRepo(repo);
-  return path.join("tmp", "copilot-loop", owner, name, `pr-${pr}`);
+  return path.join("tmp", "copilot-loop", owner!, name!, `pr-${pr}`); // cast: `splitRepo` refuses an empty part.
 }
-export function buildCheckpointFilePath(checkpointDir) {
+export function buildCheckpointFilePath(checkpointDir: string) {
   return path.join(checkpointDir, "outer-loop-state.json");
 }

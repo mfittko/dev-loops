@@ -3,21 +3,18 @@ import { readFile } from "node:fs/promises";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  resolveAuthoritativeStartupResumeBundle,
-  normalizeCheckpointCycleIdentity,
-  resolveCheckpointStateFromArtifact,
-} from "@dev-loops/core/loop/public-dev-loop-routing";
-import { CHECKPOINT_FILE, resolveCheckpointRepoRoot } from "./checkpoint-contract.mts";
+import { resolveAuthoritativeStartupResumeBundle } from "@dev-loops/core/loop/public-dev-loop-routing";
+import { GH_CALL_TIMEOUT_MS, ghJson, inspectNewerMergeSinceCheckpoint, resolvePendingRetrospectives } from "./_retrospective-checkpoint.mts";
+import { WORKTREE_LIST_FAILED, WORKTREE_REFUSALS } from "./_worktree-refusals.mts";
 import { ensureLaneRunContext, refreshRunContextHeartbeat, resolveNativeCodexContext, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { resolveWorktreePath } from "@dev-loops/core/loop/handoff-envelope";
 import { gitEnvNoDirOverrides, listWorktreeEntries } from "./_repo-root-resolver.mts";
 import { shellWord } from "../lib/timeout-flag.mts";
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
-import { isPlainBranchName, requireTokenValue, parsePositiveInteger, runChild as liveRunChild } from "../_cli-primitives.mts";
+import { isPlainBranchName, parseCommandArgs, parsePositiveInteger, runChild as liveRunChild } from "../_cli-primitives.mts";
 import { execFileSync } from "node:child_process";
-import { ghSync } from "@dev-loops/core/github/gh-call-log";
-import { ghCommandFailed } from "@dev-loops/core/github/gh";
+import { viewPr } from "../github/view-pr.mts";
+import { editPullRequest } from "@dev-loops/core/github/pr-writes";
 import { assertGithubWriteStubbedInTestMode } from "@dev-loops/core/github/test-mode-write-guard";
 import {
   parseMainWorktreePath,
@@ -37,28 +34,20 @@ import {
   classifyOwnership,
   ownershipNeedsViewerLogin,
 } from "@dev-loops/core/github/ownership-helpers";
-import { buildIssueParentGhArgs, keepSameRepoClosingRefs, parseIssueParent, selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
-import { claimRunnerOwnership, RUNNER_OWNERSHIP_ERROR } from "./_pr-runner-coordination.mts";
+import { buildIssueParentGhArgs, editIssue, keepSameRepoClosingRefs, parseIssueParent, selectPrClosingIssue, viewIssue } from "@dev-loops/core/github/issue-ops";
+import { claimRunnerOwnership, releaseRunnerOwnership, RUNNER_OWNERSHIP_ERROR } from "./_pr-runner-coordination.mts";
 import { resolveLinkedIssuesFromPr } from "./detect-pr-gate-coordination-state.mts";
 import { closingRefs } from "./_slice-linkage.mts";
 import { stripFencedCode } from "@dev-loops/core/loop/markdown-sections";
 import { designSpikeFiles } from "@dev-loops/core/loop/usability-judge";
-import { configLoadFailure, countLightModeFiles, lightModeCapState, loadDevLoopConfig, normalizeToBareBranch, resolveBaseBranch, resolveIssuelessEnabled, resolveLightMode, resolveWorkflowConfig, touchesConfigSource } from "@dev-loops/core/config";
+import { configLoadFailure, loadDevLoopConfig, resolveIssuelessEnabled, resolveWorkflowConfig } from "@dev-loops/core/config";
+import { normalizeToBareBranch, resolveBaseBranch } from "../lib/git-delta.mts";
+import { countLightModeFiles, lightModeCapState, resolveLightMode, touchesConfigSource } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { repoLinkedDocResolver } from "./detect-issue-refinement-artifact.mts";
 import { detectScope, detectWorkingTreeChangedFiles } from "./detect-change-scope.mts";
 import { evaluateWorkingTreeSizeBudget } from "./check-size-budget.mts";
 import { createPiAdapter } from "@dev-loops/core/harness";
-import { validatePlanFile } from "../refine/_plan-file-validator.mts";
-import {
-  validateSpikeExplorationSections,
-  SPIKE_FILE_EXIT_MARKER_SECTION,
-} from "../refine/_spike-file-validator.mts";
-import { extractSection } from "../refine/_refine-helpers.mts";
-import {
-  evaluatePlanFileIntakeState,
-  PLAN_FILE_REFINEMENT_SECTIONS,
-} from "@dev-loops/core/loop/plan-file-intake-contract";
-import { evaluateSpikeIntakeState } from "@dev-loops/core/loop/spike-intake-contract";
+import { buildPlanFileInput, buildSpikeInput } from "./_local-startup-input.mts";
 import { buildGrillFactsSnapshot } from "@dev-loops/core/loop/issue-refinement-artifact";
 import {
   GRILL_STATE,
@@ -69,9 +58,9 @@ import {
 } from "@dev-loops/core/loop/refinement-grill-state";
 import { LOGICAL_COLUMN, loadBoardConfig, loadStateColumnMap, syncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
 import { enqueueBoardItem } from "../github/create-pr.mts";
-import { main as reconcileQueue } from "../lib/reconcile-queue.mts";
-import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
+import { main as reconcileQueue } from "./_reconcile-queue.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 
 // detect-linked-issue-pr.mjs is a BUNDLED helper (package.json `files` ships
 // scripts/), so it must resolve from this module's own installed location, not
@@ -79,8 +68,96 @@ import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToke
 // resolving there threw "Cannot find module" and disabled linkage resolution.
 // Matches the module-relative sibling pattern (ui-review-diagnose.mjs).
 const SPEC_CHANGE_READ_FAILED_REASON = "spec_change_read_failed";
-const regrillCommand = (issue) => `\`/dev-loops:loop-grill ${issue} --auto\` (or \`/loop-grill ${issue} --auto\` in the dev-loops repo itself)`;
-const DETECT_LINKED_ISSUE_PR_SCRIPT = path.join(
+type Env = NodeJS.ProcessEnv;
+type Config = Awaited<ReturnType<typeof loadDevLoopConfig>>["config"];
+type StrategyKey = keyof typeof STRATEGY_OWNERSHIP_GATE;
+
+/** The parsed options. */
+interface Args extends OutputOptions {
+  inputPath?: string;
+  issue?: number;
+  pr?: number;
+  planFile?: string;
+  spike?: string;
+  lightweight?: boolean;
+  base?: string;
+  lightweightKey?: string;
+  uiReview?: boolean;
+  uxRefine?: boolean;
+  review?: boolean;
+  claim?: boolean;
+  repo?: string;
+  reconcile?: boolean;
+}
+
+/** The repository and issue of a read; the printed recoveries name them. */
+interface IssueRead { repo: string; issue: number; repoRoot: string; env: Env }
+
+/** The target of a canonical state. */
+interface TargetLike { kind?: unknown; issue?: number | null; pr?: number | null; linkedPr?: unknown; branch?: unknown; phase?: unknown; parentIssue?: number }
+
+/** The facts of a routed bundle that this command reads. */
+interface BundleLike {
+  canonicalState?: { target?: TargetLike | null; ownership?: unknown; nextActor?: unknown; status?: unknown; authorization?: unknown } | null;
+  activeArtifact?: TargetLike | null;
+  artifactState?: unknown;
+  issueLinkageResolution?: unknown;
+  loopState?: unknown;
+  routeKind?: unknown;
+  selectedGate?: unknown;
+  executionMode?: unknown;
+  waitSemantics?: unknown;
+  selectedStrategy?: string | null;
+  pendingRetrospectives?: unknown;
+  nextAction?: unknown;
+  configError?: unknown;
+  [key: string]: unknown;
+}
+
+/** The canonical state that one of the input builders makes, or the --input file. */
+interface StartupInput {
+  currentState?: { target?: TargetLike | null; [key: string]: unknown };
+  issueLinkageResolution?: string;
+  issueBaseBranch?: string;
+  canonicalSpecSource?: string;
+  planFileExempt?: boolean;
+  draftStart?: { nextAction: string } | null;
+  readyStart?: { nextAction: string } | null;
+  [key: string]: unknown;
+}
+
+/** The result that the command prints. */
+interface StartupResult {
+  ok: boolean;
+  bundleKind?: unknown;
+  selectedStrategy?: string;
+  bundle?: BundleLike;
+  nextAction?: unknown;
+  runContext?: { runId?: unknown };
+  warnings?: unknown;
+  [key: string]: unknown;
+}
+
+/** The fields that a failed child or a typed refusal adds to its error. */
+interface Failure {
+  message?: string;
+  stderr?: unknown;
+  status?: number;
+  code?: string;
+  path?: string;
+  reason?: string;
+  detail?: unknown;
+}
+
+interface Seams {
+  adapter?: ReturnType<typeof createPiAdapter>;
+  runChild?: typeof liveRunChild;
+  /** Set by the operation for the board self-heal after the output. */
+  selfHeal?: { root: string; adapter: ReturnType<typeof createPiAdapter>; runChild?: typeof liveRunChild };
+}
+
+const regrillCommand = (issue: unknown) => `\`/dev-loops:loop-grill ${issue} --auto\` (or \`/loop-grill ${issue} --auto\` in the dev-loops repo itself)`;
+const detectLinkedIssuePrScript = () => path.join(
   path.dirname(fileURLToPath(import.meta.url)),
   "../github/detect-linked-issue-pr.mts",
 );
@@ -109,7 +186,7 @@ Required (exactly one):
 Optional modifier:
   --repo <owner/name>  Confirm the resolved repository (case-insensitive); a mismatch exits 1 with a recovery. It never selects another repository.
   --claim        With --issue <n> or --pr <n> only: if the target is open and unassigned,
-                 assign the current user (the only GitHub write of --claim itself; open targets only; it also writes the local run-context file), then start. The board claim runs separately for every started lane in a board-configured repo, with or without --claim. An issue without a clean grill stops first, before any claim write. Pass it
+                 start and assign the current user (the only GitHub write of --claim itself; open targets only; it also writes the local run-context file). The assignee is written last, after every refusal and the PR runner claim: a refused start writes none, and a failed write releases the runner claim. The board claim runs separately for every started lane in a board-configured repo, with or without --claim. An issue without a clean grill stops first, before any claim write. Pass it
                  only when the user explicitly asked to start or continue that
                  exact target. With --pr, an unreadable linked issue refuses
                  the claim. Rejected with --review/--ui-review/--ux-refine/--input/
@@ -168,12 +245,13 @@ Optional modifier:
                  phase-<key> in place of phase-lightweight-issueless. The key
                  has the form light-<16 lowercase hex>; pass
                  startup.lightweightKey from the work order.
-  --no-reconcile Skip the board claim that runs before the bundle and the
-                 best-effort board self-heal that normally runs after
-                 the bundle is emitted. For read-only callers (e.g. the inspect
-                 viewer's handoff-envelope preview): the self-heal is a write
-                 path, and its in-flight gh fan-out keeps the process alive long
-                 after the bundle is on stdout.
+  --no-reconcile Read-only start, as is the inspection form (DEVLOOPS_OWNERSHIP_BYPASS=1),
+                 when --claim is absent: it changes no file, no GitHub state and
+                 no claim. It writes no lane heartbeat, runs no board claim and no
+                 board self-heal and runs no git fetch (the retrospective check
+                 reads the present remote refs). For read-only callers (e.g. the
+                 inspect viewer's handoff-envelope preview). With --claim the
+                 start is a normal one without the board claim and self-heal.
 ${JQ_OUTPUT_USAGE}
 
 Exit codes:
@@ -184,10 +262,10 @@ Exit codes:
 // the reconcile after it) so a slow or hung gh can never delay startup completion. The claim
 // also uses it as its one deadline and kills its gh children at the time left; the reconcile does not.
 const STARTUP_RECONCILE_BUDGET_MS = 20000;
-const STARTUP_BUDGET_EXPIRED = Symbol("startup budget expired");
+const STARTUP_BUDGET_EXPIRED = Object.freeze({ startupBudget: "expired" });
 // Resolves with the work's value, or STARTUP_BUDGET_EXPIRED when the budget runs out first. The
 // timer is unref'd so it never keeps the event loop alive on its own.
-const raceStartupBudget = (work) => Promise.race([
+const raceStartupBudget = <T,>(work: Promise<T>) => Promise.race([
   work,
   new Promise((resolve) => { const t = setTimeout(() => resolve(STARTUP_BUDGET_EXPIRED), STARTUP_RECONCILE_BUDGET_MS); t.unref?.(); }),
 ]);
@@ -196,7 +274,7 @@ const raceStartupBudget = (work) => Promise.race([
 // runs only for a target-resolving invocation, and never for the read-only
 // review and ux_refine routes or a caller that passed --no-reconcile (the inspect viewer's
 // handoff-envelope preview).
-export function shouldRunStartupReconcile(options) {
+export function shouldRunStartupReconcile(options: Partial<Args>) {
   return options.review !== true
     && options.uxRefine !== true
     && options.reconcile !== false
@@ -293,14 +371,37 @@ export const STRATEGY_OWNERSHIP_GATE = {
   review: false,
   wait_watch: false,
 };
-export function ownershipGateAppliesToStrategy(strategyKey) {
-  return STRATEGY_OWNERSHIP_GATE[strategyKey] ?? true;
+export function ownershipGateAppliesToStrategy(strategyKey: string) {
+  return STRATEGY_OWNERSHIP_GATE[strategyKey as StrategyKey] ?? true;
 }
-const parseError = buildParseError(USAGE);
-export function parseResolveDevLoopStartupCliArgs(argv) {
-  const options = {
+const parseError = (message: string) => buildParseError(USAGE)(message);
+const flag: OptionSpec = { type: "boolean", inline: "ignore" };
+const OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  input: { type: "string" },
+  issue: { type: "string" },
+  pr: { type: "string" },
+  "plan-file": { type: "string" },
+  spike: { type: "string" },
+  lightweight: flag,
+  base: { type: "string" },
+  // A missing or empty value must name the form and the recovery too.
+  "lightweight-key": { type: "string", optional: true },
+  "ui-review": flag,
+  "ux-refine": flag,
+  review: flag,
+  claim: flag,
+  repo: { type: "string" },
+  // Read-only callers (the inspect viewer's envelope preview) must not trigger
+  // the board self-heal: it is a WRITE path, and its in-flight `gh` fan-out
+  // keeps the process alive long after the bundle is on stdout.
+  "no-reconcile": flag,
+};
+export function parseResolveDevLoopStartupCliArgs(argv: string[]): Args {
+  const { input, noReconcile, issue, pr, ...args } = parseCommandArgs<Omit<Args, "issue" | "pr"> & { input?: string; noReconcile?: boolean; issue?: string; pr?: string }>(argv, OPTIONS, parseError, { positionalLabel: null, flagPattern: /^--/u });
+  const options: Args = {
     help: false,
-    inputPath: undefined,
+    inputPath: input,
     issue: undefined,
     pr: undefined,
     planFile: undefined,
@@ -310,109 +411,15 @@ export function parseResolveDevLoopStartupCliArgs(argv) {
     uxRefine: false,
     review: false,
     claim: false,
-    reconcile: true,
+    reconcile: !noReconcile,
+    ...args,
   };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      input: { type: "string" },
-      issue: { type: "string" },
-      pr: { type: "string" },
-      "plan-file": { type: "string" },
-      spike: { type: "string" },
-      lightweight: { type: "boolean" },
-      base: { type: "string" },
-      "lightweight-key": { type: "string" },
-      "ui-review": { type: "boolean" },
-      "ux-refine": { type: "boolean" },
-      review: { type: "boolean" },
-      claim: { type: "boolean" },
-      repo: { type: "string" },
-      "no-reconcile": { type: "boolean" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "input") {
-      options.inputPath = requireTokenValue(token, parseError);
-      continue;
-    }
-    if (token.name === "issue") {
-      options.issue = parsePositiveInteger(requireTokenValue(token, parseError), "--issue", parseError);
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePositiveInteger(requireTokenValue(token, parseError), "--pr", parseError);
-      continue;
-    }
-    if (token.name === "plan-file") {
-      options.planFile = requireTokenValue(token, parseError);
-      continue;
-    }
-    if (token.name === "spike") {
-      options.spike = requireTokenValue(token, parseError);
-      continue;
-    }
-    if (token.name === "lightweight") {
-      options.lightweight = true;
-      continue;
-    }
-    if (token.name === "base") {
-      options.base = requireTokenValue(token, parseError);
-      if (options.base.startsWith("-")) throw parseError("--base <branch> must not start with '-'.");
-      continue;
-    }
-    if (token.name === "lightweight-key") {
-      // Not requireTokenValue: a missing or empty value must name the form and the recovery too.
-      if (!/^light-[0-9a-f]{16}$/.test(token.value ?? "")) {
-        throw parseError("--lightweight-key must have the form light-<16 lowercase hex>: pass startup.lightweightKey from the work order, or omit --lightweight-key.");
-      }
-      options.lightweightKey = token.value;
-      continue;
-    }
-    if (token.name === "ui-review") {
-      options.uiReview = true;
-      continue;
-    }
-    if (token.name === "ux-refine") {
-      options.uxRefine = true;
-      continue;
-    }
-    if (token.name === "review") {
-      options.review = true;
-      continue;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError);
-      continue;
-    }
-    if (token.name === "claim") {
-      options.claim = true;
-      continue;
-    }
-    // Read-only callers (the inspect viewer's envelope preview) must not trigger
-    // the board self-heal: it is a WRITE path, and its in-flight `gh` fan-out
-    // keeps the process alive long after the bundle is on stdout.
-    if (token.name === "no-reconcile") {
-      options.reconcile = false;
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
+  if (options.help) return options;
+  if (issue !== undefined) options.issue = parsePositiveInteger(issue, "--issue", parseError);
+  if (pr !== undefined) options.pr = parsePositiveInteger(pr, "--pr", parseError);
+  if (options.base?.startsWith("-")) throw parseError("--base <branch> must not start with '-'.");
+  if (options.lightweightKey !== undefined && !/^light-[0-9a-f]{16}$/.test(options.lightweightKey)) {
+    throw parseError("--lightweight-key must have the form light-<16 lowercase hex>: pass startup.lightweightKey from the work order, or omit --lightweight-key.");
   }
   // --ux-refine is the read-only UX-refinement route of one issue: no other selector may combine with it (a claim or a lightweight spec would write before the design is decided).
   if (options.uxRefine && (options.issue === undefined || options.pr !== undefined || options.inputPath !== undefined || options.planFile !== undefined || options.spike !== undefined || options.claim || options.lightweight || options.review || options.uiReview || options.base !== undefined)) {
@@ -469,33 +476,12 @@ export function parseResolveDevLoopStartupCliArgs(argv) {
   }
   return options;
 }
-// Bounds every synchronous `gh` call this file makes (including the
-// retrospective-completion query) so a hung/offline `gh` can never block
-// startup indefinitely — it fails (and callers treat that as a normal `gh`
-// failure) after this timeout instead of hanging forever.
-const GH_CALL_TIMEOUT_MS = 10000;
-function ghJson(args, cwd, env = process.env) {
-  try {
-    const stdout = ghSync(args, {
-      cwd,
-      env,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: GH_CALL_TIMEOUT_MS,
-      // Default 1 MiB overflows on 100 long comment bodies (spec-change facts read).
-      maxBuffer: 16 * 1024 * 1024,
-    });
-    return JSON.parse(stdout);
-  } catch (err) {
-    throw ghCommandFailed(err);
-  }
-}
 // A typed startup refusal: the message starts with the reason token.
-function startupRefusal(reason, message, detail, recovery) {
+function startupRefusal(reason: string, message: string, detail: object | undefined, recovery: string) {
   return Object.assign(new Error(`${reason}: ${message}`), { reason, detail, recovery });
 }
 // The branch the issue body names on a `Base branch:` line, or null without one. The value reaches a printed shell command.
-function issueBodyBaseBranch(body, { repo, issue, repoRoot, env }) {
+function issueBodyBaseBranch(body: string, { repo, issue, repoRoot, env }: IssueRead) {
   const lines = stripFencedCode(body).match(/^Base branch:.*$/gm) ?? [];
   if (lines.length === 0) return null;
   const values = lines.map((line) => /^Base branch:[ \t]*`([^`]*)`/.exec(line)?.[1] ?? line);
@@ -508,7 +494,7 @@ function issueBodyBaseBranch(body, { repo, issue, repoRoot, env }) {
     { values }, recovery);
 }
 // A usability study writes `Design spike: <path>` into an issue body. The line holds implementation until it is removed.
-function refuseOpenDesignSpike(body, { repo, issue, repoRoot, env }) {
+function refuseOpenDesignSpike(body: string | undefined, { repo, issue, repoRoot, env }: IssueRead) {
   const [file] = designSpikeFiles(body);
   if (file === undefined) return;
   // exit-spike has no CLI route, so the recovery names the script itself.
@@ -522,320 +508,33 @@ function refuseOpenDesignSpike(body, { repo, issue, repoRoot, env }) {
     { spike: file }, recovery);
 }
 // The issue body for the design spike check. A failed read throws; only the offline phase-docs start catches it, warns and starts.
-function readIssueBody({ repo, issue, repoRoot, env }) {
-  return ghJson(["issue", "view", String(issue), "--repo", repo, "--json", "body"], repoRoot, env).body;
+async function readIssueBody({ repo, issue, env }: IssueRead) {
+  return (await readIssue(repo, issue!, "body", env)).body;
+}
+// Each signal also covers the pacing wait and the backoff, and a claim sends several requests.
+const GH_READ_TIMEOUT_MS = 60_000;
+const GH_CLAIM_TIMEOUT_MS = 120_000;
+const ghRuntime = (env: Env, timeoutMs = GH_READ_TIMEOUT_MS) => ({ env, signal: AbortSignal.timeout(timeoutMs) });
+async function readIssue(repo: string, issue: number | string, fields: string, env: Env) {
+  return (await viewIssue({ repo, issue, fields }, ghRuntime(env))).issue;
 }
 // Printed recoveries name dev-loops-run only under Claude; other harnesses get the registered dev-loops bin.
-function cliLauncher(root, env) {
+function cliLauncher(root: string, env: Env) {
   return resolveRuntimeHarness(env) === "claude" ? `dev-loops-run --repo-root ${root} cli/index.mjs` : "dev-loops";
 }
 // Adds the same-repository sub-issue parent to a target that binds an issue. Informational only: no authority.
-function attachParentIssue(target, repo, repoRoot, env) {
-  const parentIssue = parseIssueParent(ghJson(buildIssueParentGhArgs({ repo, number: target.issue }), repoRoot, env), repo);
+function attachParentIssue(target: TargetLike, repo: string, repoRoot: string, env: Env) {
+  const parentIssue = parseIssueParent(ghJson(buildIssueParentGhArgs({ repo, number: target.issue! }), repoRoot, env), repo);
   if (parentIssue !== null) target.parentIssue = parentIssue;
 }
-// Bounds the best-effort `git fetch` below so a slow/offline remote can never
-// delay startup indefinitely.
-const RETROSPECTIVE_FETCH_TIMEOUT_MS = 10000;
-const COMMIT_ASSOCIATION_MAX_PAGES = 10;
-const COMMIT_ASSOCIATION_QUERY = `query($owner:String!,$name:String!,$oid:String!,$after:String) {
-  repository(owner:$owner,name:$name) {
-    object(expression:$oid) {
-      ... on Commit {
-        associatedPullRequests(first:100,after:$after) {
-          nodes { number state mergedAt baseRefName mergeCommit { oid } }
-          pageInfo { hasNextPage endCursor }
-        }
-      }
-    }
-  }
-}`;
-function resolveCommitPullRequestsFromGitHub({ repo, commitSha, cwd, env }) {
-  if (typeof repo !== "string" || repo.trim().length === 0) {
-    throw new Error("repository identity is required for commit-to-PR association");
-  }
-  // GraphQL is the sole merge authority: unlike the REST commit-PR endpoint it
-  // reports associations against any base branch. Bound pagination and fail
-  // closed when the complete connection cannot be verified.
-  const [owner, name] = repo.split("/");
-  const associations = [];
-  let after = null;
-  for (let page = 0; page < COMMIT_ASSOCIATION_MAX_PAGES; page += 1) {
-    const args = [
-      "api", "graphql",
-      "-f", `query=${COMMIT_ASSOCIATION_QUERY}`,
-      "-f", `owner=${owner}`,
-      "-f", `name=${name}`,
-      "-f", `oid=${commitSha}`,
-    ];
-    if (after !== null) args.push("-f", `after=${after}`);
-    const response = ghJson(args, cwd, env);
-    if (Array.isArray(response?.errors) && response.errors.length > 0) {
-      throw new Error("GraphQL commit-to-PR association response contains errors");
-    }
-    const connection = response?.data?.repository?.object?.associatedPullRequests;
-    if (!connection || !Array.isArray(connection.nodes) || typeof connection.pageInfo?.hasNextPage !== "boolean") {
-      throw new Error("GraphQL commit-to-PR association response is malformed");
-    }
-    associations.push(...connection.nodes.map((node) => ({
-      number: node?.number,
-      state: node?.state,
-      merged_at: node?.mergedAt,
-      base: { ref: node?.baseRefName },
-      merge_commit_sha: node?.mergeCommit?.oid,
-    })));
-    if (!connection.pageInfo.hasNextPage) return associations;
-    after = connection.pageInfo.endCursor;
-    if (typeof after !== "string" || after.length === 0) {
-      throw new Error("GraphQL commit-to-PR association pagination cursor is missing");
-    }
-  }
-  throw new Error(`GraphQL commit-to-PR association exceeded ${COMMIT_ASSOCIATION_MAX_PAGES} pages`);
-}
-
-function isStrictGitHubRfc3339Timestamp(value) {
-  if (typeof value !== "string" || value.trim() !== value || value.length === 0) return false;
-  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|([+-])(\d{2}):(\d{2}))$/.exec(value);
-  if (!match) return false;
-  const [, yearText, monthText, dayText, hourText, minuteText, secondText, , offsetHourText, offsetMinuteText] = match;
-  const year = Number(yearText);
-  const month = Number(monthText);
-  const day = Number(dayText);
-  const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
-  const daysInMonth = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-  return month >= 1 && month <= 12
-    && day >= 1 && day <= daysInMonth[month - 1]
-    && Number(hourText) <= 23 && Number(minuteText) <= 59 && Number(secondText) <= 59
-    && Number(offsetHourText ?? 0) <= 23 && Number(offsetMinuteText ?? 0) <= 59
-    && Number.isFinite(Date.parse(value));
-}
-
-/**
- * Reports whether a commit after `mergeCommit` on `origin/<baseBranch>` is
- * authoritatively associated with a PR merged into that configured base.
- * Local ancestry bounds the candidate commits; GitHub association facts
- * distinguish squash-merged PR commits from direct/release commits.
- *
- * A best-effort `git fetch origin <baseBranch>` runs first so the ordinary
- * case (a commit merged after this checkout last fetched) resolves correctly;
- * the fetch failing is not fatal on its own — an already-current local
- * `origin/<baseBranch>` still answers correctly without it.
- *
- * Returns `stale: true` (fail closed) when `mergeCommit` cannot be resolved against
- * `origin/<baseBranch>` at all — unfetched, a shallow clone missing the
- * history, or a garbage value. An unverifiable discharge claim must not be
- * trusted, so "cannot tell" collapses to the same outcome as "yes, something
- * newer exists" rather than a separate "unknown" state.
- *
- * This repo squash-merges, so filtering local history with `--merges` would
- * miss the qualifying one-parent commits. A failed/malformed association
- * lookup is unverifiable and therefore fails closed.
- *
- * @param {{mergeCommit: string, baseBranch: string, cwd: string, repo?: string, env?: NodeJS.ProcessEnv, resolveCommitPullRequests?: Function}} params
- * @returns {{stale: boolean, pending: {pr: number, mergeCommit: string}|null, reason: string|null}}
- *   `stale: true` is the fail-closed outcome; `pending` names the qualifying
- *   merge when one is identified, `reason` is set when the lookup is unverifiable.
- */
-export function inspectNewerMergeSinceCheckpoint({
-  mergeCommit,
-  baseBranch,
-  cwd,
-  repo = null,
-  env = process.env,
-  resolveCommitPullRequests = resolveCommitPullRequestsFromGitHub,
-}) {
-  try {
-    execFileSync("git", ["fetch", "origin", baseBranch], {
-      cwd,
-      env: gitEnvNoDirOverrides(),
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: RETROSPECTIVE_FETCH_TIMEOUT_MS,
-    });
-  } catch {
-    // Best-effort — an already-current local origin/<baseBranch> still works.
-  }
-  try {
-    // `rev-list A..B` also succeeds when A and B belong to unrelated
-    // histories. Prove the checkpoint is actually on the configured base
-    // before using it as the lower bound; otherwise its discharge claim is
-    // unverifiable and must fail closed.
-    execFileSync("git", ["merge-base", "--is-ancestor", mergeCommit, `origin/${baseBranch}`], {
-      cwd,
-      env: gitEnvNoDirOverrides(),
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-  } catch {
-    return UNVERIFIABLE_NEWER_MERGE;
-  }
-  let revisionList;
-  try {
-    revisionList = execFileSync("git", ["rev-list", "--reverse", `${mergeCommit}..origin/${baseBranch}`], {
-      cwd,
-      env: gitEnvNoDirOverrides(),
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-  } catch {
-    // mergeCommit is unresolvable locally — fail closed.
-    return UNVERIFIABLE_NEWER_MERGE;
-  }
-  const candidateCommits = revisionList.trim().split("\n").filter(Boolean);
-  for (const commitSha of candidateCommits) {
-    let associations;
-    try {
-      associations = resolveCommitPullRequests({ repo, commitSha, cwd, env });
-      if (!Array.isArray(associations)) return UNVERIFIABLE_NEWER_MERGE;
-    } catch {
-      return UNVERIFIABLE_NEWER_MERGE;
-    }
-    for (const association of associations) {
-      if (!association || typeof association !== "object" || !("merged_at" in association)) {
-        return UNVERIFIABLE_NEWER_MERGE;
-      }
-      const associationState = association.state;
-      if (!["OPEN", "CLOSED", "MERGED"].includes(associationState)) return UNVERIFIABLE_NEWER_MERGE;
-      const mergedAt = association.merged_at;
-      if (mergedAt !== null && !isStrictGitHubRfc3339Timestamp(mergedAt)) {
-        return UNVERIFIABLE_NEWER_MERGE;
-      }
-      const associationBase = association.base?.ref;
-      if (
-        typeof associationBase !== "string"
-        || associationBase.trim() !== associationBase
-        || associationBase.length === 0
-      ) {
-        return UNVERIFIABLE_NEWER_MERGE;
-      }
-      const mergeCommitSha = association.merge_commit_sha;
-      if (associationState === "MERGED") {
-        if (
-          !mergedAt
-          || typeof mergeCommitSha !== "string"
-          || mergeCommitSha.trim() !== mergeCommitSha
-          || mergeCommitSha.length === 0
-        ) return UNVERIFIABLE_NEWER_MERGE;
-        if (associationBase === baseBranch && mergeCommitSha === commitSha) {
-          if (!Number.isInteger(association.number) || association.number <= 0) {
-            return { stale: true, pending: null, reason: "association_number_invalid" };
-          }
-          return { stale: true, pending: { pr: association.number, mergeCommit: commitSha }, reason: null };
-        }
-      } else if (mergedAt !== null || (mergeCommitSha !== null && mergeCommitSha !== undefined)) {
-        return UNVERIFIABLE_NEWER_MERGE;
-      }
-    }
-  }
-  return { stale: false, pending: null, reason: null };
-}
-
-/** Boolean form of {@link inspectNewerMergeSinceCheckpoint}. */
-export function resolveHasNewerMergeSinceCheckpoint(params) {
-  return inspectNewerMergeSinceCheckpoint(params).stale;
-}
-
-const UNVERIFIABLE_NEWER_MERGE = Object.freeze({ stale: true, pending: null, reason: "ancestry_or_association_unverifiable" });
-
-/**
- * The one shared retrospective-checkpoint evaluator (RETRO-GATE-FAIL-CLOSED).
- * Startup and merge-pr both call it, so the two gates read the same record
- * through the same repo-root resolution, repo-identity check and
- * qualifying-merge rule. Gated on workflow.requireRetrospective: when unset or
- * false it reads nothing and runs no lookup.
- *
- * `checkpointState` stays `undefined` when not enforced. `pendingRetrospectives`
- * entries are `{ pr, mergeCommit }`; an entry whose merge cannot be identified
- * carries `pr: null, mergeCommit: null` and a machine-readable `reason`.
- *
- * `recordedState` is the state the checkpoint file itself records (lowercased),
- * `unreadable`/`malformed` for a broken file, or null when it is absent; `checkpointState` is the
- * mapped state after the recency check.
- *
- * @returns {{ checkpointState: string|undefined, recordedState?: string|null, pendingRetrospectives: Array<{pr: number|null, mergeCommit: string|null, reason?: string}> }}
- */
-export function resolvePendingRetrospectives({ config, cwd, env = process.env, resolveHasNewerMerge = inspectNewerMergeSinceCheckpoint }) {
-  if (resolveWorkflowConfig(config, "requireRetrospective") !== true) {
-    return { checkpointState: undefined, pendingRetrospectives: [] };
-  }
-  const checkpointRepoRoot = resolveCheckpointRepoRoot(cwd);
-  const checkpointPath = path.join(checkpointRepoRoot, CHECKPOINT_FILE);
-  let durableCheckpoint;
-  let checkpointReadFailed = false;
-  try {
-    durableCheckpoint = JSON.parse(readFileSync(checkpointPath, "utf8"));
-  } catch (err) {
-    if (err?.code !== "ENOENT") checkpointReadFailed = true;
-  }
-  // Only a `complete`/`skipped` checkpoint needs a recency check. An
-  // unresolvable/absent recorded identity is an unverifiable discharge claim
-  // and fails closed exactly like a confirmed newer merge.
-  let staleness = { stale: false, pending: null, reason: null };
-  const durableState = typeof durableCheckpoint?.state === "string"
-    ? durableCheckpoint.state.trim().toLowerCase()
-    : null;
-  const identity = normalizeCheckpointCycleIdentity(durableCheckpoint?.identity);
-  if (durableState === "complete" || durableState === "skipped") {
-    if (identity === null) {
-      staleness = { stale: true, pending: null, reason: "checkpoint_identity_missing" };
-    } else {
-      const currentRepo = detectRepoSlug(checkpointRepoRoot);
-      if (!repoSlugEquals(identity.repo, currentRepo)) {
-        // A checkpoint for any other repository cannot authorize association
-        // lookups or discharge a cycle here.
-        staleness = { stale: true, pending: null, reason: "checkpoint_foreign_repo" };
-      } else {
-        const inspected = resolveHasNewerMerge({
-          mergeCommit: identity.mergeCommit,
-          baseBranch: resolveBaseBranch(config, { cwd }),
-          cwd,
-          repo: currentRepo,
-          env,
-        });
-        // Injected seams may still return a bare boolean.
-        staleness = typeof inspected === "boolean"
-          ? { stale: inspected, pending: null, reason: inspected ? "newer_merge_unidentified" : null }
-          : inspected;
-      }
-    }
-  }
-  const recordedState = durableState
-    ?? (checkpointReadFailed ? "unreadable" : durableCheckpoint === undefined ? null : "malformed");
-  const checkpointState = checkpointReadFailed
-    ? "missing"
-    : resolveCheckpointStateFromArtifact(durableCheckpoint, { hasNewerMergeSinceCheckpoint: staleness.stale });
-  if (checkpointState !== "missing") return { checkpointState, recordedState, pendingRetrospectives: [] };
-
-  let entry;
-  if (checkpointReadFailed) {
-    entry = { pr: null, mergeCommit: null, reason: "checkpoint_unreadable" };
-  } else if (durableCheckpoint === null || typeof durableCheckpoint !== "object" || Array.isArray(durableCheckpoint)) {
-    entry = { pr: null, mergeCommit: null, reason: "checkpoint_malformed" };
-  } else if (durableState === "complete" || durableState === "skipped") {
-    if (staleness.pending) {
-      entry = { pr: staleness.pending.pr, mergeCommit: staleness.pending.mergeCommit };
-    } else if (staleness.stale) {
-      entry = { pr: null, mergeCommit: null, reason: staleness.reason ?? "newer_merge_unidentified" };
-    } else {
-      // complete without fresh-context provenance: the record still names the cycle.
-      entry = { pr: identity.prNumber, mergeCommit: identity.mergeCommit };
-    }
-  } else if ((durableState === "required" || durableState === "missing") && identity !== null) {
-    const foreign = !repoSlugEquals(identity.repo, detectRepoSlug(checkpointRepoRoot));
-    entry = foreign
-      ? { pr: null, mergeCommit: null, reason: "checkpoint_foreign_repo" }
-      : { pr: identity.prNumber, mergeCommit: identity.mergeCommit };
-  } else {
-    entry = { pr: null, mergeCommit: null, reason: durableState === "required" || durableState === "missing" ? "checkpoint_identity_missing" : "checkpoint_malformed" };
-  }
-  return { checkpointState, recordedState, pendingRetrospectives: [entry] };
-}
-function mapGhState(ghState) {
+function mapGhState(ghState: unknown) {
   const s = String(ghState).toUpperCase();
   if (s === "OPEN") return "open";
   if (s === "CLOSED") return "closed";
   if (s === "MERGED") return "merged";
   throw new Error(`Unknown GitHub state: "${ghState}"`);
 }
-function buildNeedsReconcileStartupResult(bundle, nextAction, pendingRetrospectives) {
+function buildNeedsReconcileStartupResult(bundle: BundleLike, nextAction: string, pendingRetrospectives?: unknown) {
   const reconciliationBundle = {
     ...bundle,
     bundleKind: "needs_reconcile",
@@ -861,9 +560,9 @@ function buildNeedsReconcileStartupResult(bundle, nextAction, pendingRetrospecti
 // linked-issue check) may need it. `gh api user` failing means we cannot
 // verify OR claim ownership at all, so it fails closed with its own distinct
 // reason rather than falling back to a default.
-let viewerLoginCache = null;
-function resolveViewerLogin(cwd, env) {
-  if (viewerLoginCache !== null) return viewerLoginCache;
+type ViewerLoginMemo = { login: string | null };
+function resolveViewerLogin(memo: ViewerLoginMemo, cwd: string, env: Env): string {
+  if (memo.login !== null) return memo.login;
   let login;
   try {
     login = ghJson(["api", "user"], cwd, env)?.login;
@@ -877,22 +576,28 @@ function resolveViewerLogin(cwd, env) {
       "gh api user returned no login; cannot verify or claim single-contributor ownership — fail closed, do not start.",
     );
   }
-  viewerLoginCache = login;
+  memo.login = login;
   return login;
 }
 // Classify assignees against the viewer, resolving the viewer login only when
 // a non-copilot assignee is present (keeps the copilot flow and the genuinely
 // empty-assignees case immune to viewer-login resolution failures).
-function resolveOwnershipState(assignees, cwd, env) {
-  const viewerLogin = ownershipNeedsViewerLogin(assignees) ? resolveViewerLogin(cwd, env) : null;
+type Assignees = Parameters<typeof classifyOwnership>[0];
+function resolveOwnershipState(assignees: Assignees, memo: ViewerLoginMemo, cwd: string, env: Env) {
+  const viewerLogin = ownershipNeedsViewerLogin(assignees) ? resolveViewerLogin(memo, cwd, env) : null;
   return classifyOwnership(assignees, viewerLogin);
+}
+/** The start facts that routing never reads. */
+export interface StartFacts {
+  /** The assignee write of --claim. `loop startup` runs it after the last refusal and the PR runner claim. */
+  assign?: () => Promise<void>;
 }
 // Unassigned work is impossible by construction: the startup resolver
 // requires assigned_to_me and fails closed on anything else. assigned_to_other
 // names the foreign assignee(s); unassigned names the exact claim command so
 // the caller can self-heal (claim, then re-run) instead of guessing, or, with
-// the in-process --claim (open targets only), claims once and proceeds.
-function enforceOwnershipGate(ownership, { describeArtifact, claimCommand, claimArgs, claim, claimRequested = false, cwd, env, reviewRouteHint = "" }) {
+// the in-process --claim (open targets only), returns the one assignee write.
+function enforceOwnershipGate(ownership: ReturnType<typeof classifyOwnership>, { describeArtifact, claimCommand, addViewerAsAssignee, claim, claimRequested = false, env, reviewRouteHint = "" }: { describeArtifact: string; claimCommand: string; addViewerAsAssignee: () => Promise<unknown>; claim: boolean; claimRequested?: boolean; env: Env; reviewRouteHint?: string }): StartFacts["assign"] {
   if (ownership.state === OWNERSHIP_STATE.ASSIGNED_TO_OTHER) {
     throw new Error(
       `${describeArtifact} is assigned to ${ownership.foreignLogins.join(", ")}, not the current viewer; fail closed — do not start. Have the owner unassign it, or pick a different item.${reviewRouteHint}`,
@@ -900,15 +605,16 @@ function enforceOwnershipGate(ownership, { describeArtifact, claimCommand, claim
   }
   if (ownership.state === OWNERSHIP_STATE.UNASSIGNED) {
     if (claim) {
-      // The only write: add the viewer as assignee, then continue as owner.
-      // Outside the try so the guard's error is not rewrapped as "could not be claimed".
-      assertGithubWriteStubbedInTestMode(null, "startup claim", { env });
-      try {
-        ghSync(claimArgs, { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: GH_CALL_TIMEOUT_MS });
-      } catch (err) {
-        throw new Error(`${describeArtifact} could not be claimed (${err instanceof Error ? err.message : String(err)}); fail closed — do not start.`);
-      }
-      return;
+      // The only GitHub write of --claim: add the viewer as assignee.
+      return async () => {
+        // Outside the try so the guard's error is not rewrapped as "could not be claimed".
+        assertGithubWriteStubbedInTestMode(null, "startup claim", { env });
+        try {
+          await addViewerAsAssignee();
+        } catch (err) {
+          throw new Error(`${describeArtifact} could not be claimed (${err instanceof Error ? err.message : String(err)}); fail closed — do not start.`);
+        }
+      };
     }
     if (claimRequested) {
       throw new Error(
@@ -924,10 +630,10 @@ function enforceOwnershipGate(ownership, { describeArtifact, claimCommand, claim
 // starting or claiming anything) opt out of the ownership gate with this var —
 // it must NEVER be set on a sanctioned start/continue path.
 const OWNERSHIP_GATE_BYPASS_VAR = "DEVLOOPS_OWNERSHIP_BYPASS";
-function ownershipGateBypassed(env) {
+function ownershipGateBypassed(env: Env) {
   return (env?.[OWNERSHIP_GATE_BYPASS_VAR] ?? "").trim() === "1";
 }
-function resolveTargetPreference(cwd) {
+function resolveTargetPreference(cwd: string) {
   const devloopsCandidates = [
     path.join(cwd, ".devloops"),
     path.join(cwd, ".devloops.yaml"),
@@ -970,7 +676,7 @@ function resolveTargetPreference(cwd) {
   }
   return "prefer_local";
 }
-function normalizeConfigInputSource(value) {
+function normalizeConfigInputSource(value: unknown) {
   if (value === "phase-docs") return "phase-docs";
   if (value === "tracker") return "tracker";
   return "tracker";
@@ -983,7 +689,7 @@ function normalizeConfigInputSource(value) {
  * exists. Ready-for-review and the Copilot request stay forbidden until a clean
  * current-head `draft_gate` verdict exists.
  */
-export function buildDraftStart({ repo, pr }) {
+export function buildDraftStart({ repo, pr }: { repo: string; pr: number }) {
   const preflight = `dev-loops loop gate-coordination --repo ${repo} --pr ${pr}`;
   return {
     reviewGate: "draft_gate",
@@ -992,7 +698,7 @@ export function buildDraftStart({ repo, pr }) {
   };
 }
 /** Ready-start route marker for an open, ready PR the viewer owns: the gate-coordination pre-flight selects the next gate step. */
-export function buildReadyStart({ repo, pr }) {
+export function buildReadyStart({ repo, pr }: { repo: string; pr: number }) {
   const preflight = `dev-loops loop gate-coordination --repo ${repo} --pr ${pr}`;
   return {
     reviewGate: "pre_approval_gate",
@@ -1000,11 +706,29 @@ export function buildReadyStart({ repo, pr }) {
     nextAction: `PR #${pr} is an open, ready PR owned by this loop: a valid start target. Run the ready-start pre-flight \`${preflight}\` and follow its nextAction.`,
   };
 }
-export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, inputSource, uiReview = false, uxRefine = false, review = false, claim = false, expectedIssue, env = process.env }) {
-  // The viewer-login memo exists to dedupe gh calls WITHIN one resolution
-  // (PR + linked-issue checks); reset it per invocation so a long-lived
-  // process (or test) never reuses a stale login across resolutions.
-  viewerLoginCache = null;
+/** The call selects an issue or a PR. */
+interface AutoInput {
+  issue?: number;
+  pr?: number;
+  cwd: string;
+  targetPreference?: string;
+  inputSource?: unknown;
+  uiReview?: boolean;
+  uxRefine?: boolean;
+  review?: boolean;
+  claim?: boolean;
+  expectedIssue?: number;
+  env?: Env;
+  /** Receives the private start facts; the returned value is the routing input. */
+  startFacts?: StartFacts;
+}
+// Reads only: it writes nothing, also with `claim`.
+export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targetPreference, inputSource, uiReview = false, uxRefine = false, review = false, claim = false, expectedIssue, env = process.env, startFacts = {} }: AutoInput): Promise<StartupInput> {
+  // `!`: the PR path runs only without an issue, and then the call selects a PR.
+  const pr = selectedPr!;
+  // The viewer-login memo dedupes gh calls WITHIN one resolution (PR +
+  // linked-issue checks); it is local so overlapping resolutions never share a login.
+  const viewerLoginMemo: ViewerLoginMemo = { login: null };
   let repoRoot = cwd;
   try {
     repoRoot = execFileSync("git", ["rev-parse", "--show-toplevel"], {
@@ -1027,9 +751,9 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
       let body;
       const spikeWarnings = [];
       try {
-        body = readIssueBody({ repo, issue, repoRoot, env });
+        body = await readIssueBody({ repo, issue, repoRoot, env });
       } catch (error) {
-        spikeWarnings.push(`designSpike: issue #${issue} could not be read, so no open design spike was checked: ${error?.message ?? error}`);
+        spikeWarnings.push(`designSpike: issue #${issue} could not be read, so no open design spike was checked: ${(error as Failure | null)?.message ?? error}`);
       }
       refuseOpenDesignSpike(body, { repo, issue, repoRoot, env });
       return {
@@ -1055,7 +779,7 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
     let linkagePayload = null;
     try {
       const linkageJson = execFileSync(process.execPath, [
-        DETECT_LINKED_ISSUE_PR_SCRIPT,
+        detectLinkedIssuePrScript(),
         "--repo", repo, "--issue", String(issue),
       ], { cwd: repoRoot, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
       linkagePayload = JSON.parse(linkageJson);
@@ -1073,11 +797,11 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
     }
     if (linkagePayload?.hasOpenLinkedPr) {
       // Checked before the PR route, which never reads the line.
-      refuseOpenDesignSpike(readIssueBody({ repo, issue, repoRoot, env }), { repo, issue, repoRoot, env });
+      refuseOpenDesignSpike(await readIssueBody({ repo, issue, repoRoot, env }), { repo, issue, repoRoot, env });
       // The linked PR is found via timeline events; the PR route checks its
       // own closing issue against `expectedIssue` before any claim write.
       return buildAutoResolvedInput({ pr: linkagePayload.prNumber, cwd: repoRoot,
-        targetPreference: resolvedTargetPreference, inputSource, claim, expectedIssue: issue, env });
+        targetPreference: resolvedTargetPreference, inputSource, claim, expectedIssue: issue, env, startFacts });
     }
     let issueReadinessReason;
     let grillState;
@@ -1110,7 +834,7 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
       } catch (error) {
         issueReadiness = "needs_clarification";
         issueReadinessReason = SPEC_CHANGE_READ_FAILED_REASON;
-        warnings.push(`issueReadiness: using default "${issueReadiness}" — spec-change read failed: ${error?.message ?? error}`);
+        warnings.push(`issueReadiness: using default "${issueReadiness}" — spec-change read failed: ${(error as Failure | null)?.message ?? error}`);
       }
     }
     // Refuses before any claim write. A failed spec-change read leaves the body empty and stops the start above.
@@ -1130,7 +854,7 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
     let assignees = [];
     let assigneesRead = false;
     try {
-      const assigneesJson = ghJson(["issue", "view", String(issue), "--repo", repo, "--json", "assignees"], repoRoot, env);
+      const assigneesJson = await readIssue(repo, issue, "assignees", env);
       assignees = assigneesJson.assignees || [];
       assigneesRead = true;
     } catch {
@@ -1184,7 +908,7 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
     if (!ownershipGateBypassed(env)) {
       const peekedStrategy = resolveAuthoritativeStartupResumeBundle(result).selectedStrategy ?? "none";
       if (ownershipGateAppliesToStrategy(peekedStrategy)) {
-        const ownership = resolveOwnershipState(assignees, repoRoot, env);
+        const ownership = resolveOwnershipState(assignees, viewerLoginMemo, repoRoot, env);
         // A grill stop keeps the foreign-owner refusal and skips the claim write and the unassigned refusal.
         if (issueReadinessReason && ownership.state !== OWNERSHIP_STATE.ASSIGNED_TO_OTHER) return result;
         // --claim only claims an OPEN issue; the extra state read runs only
@@ -1193,20 +917,19 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
         // Claim only after a successful assignees read that showed no assignee.
         if (claim && assigneesRead && routingOwnership.state === OWNERSHIP_STATE.UNASSIGNED) {
           try {
-            claimNow = ghJson(["issue", "view", String(issue), "--repo", repo, "--json", "state"], repoRoot, env).state === "OPEN";
+            claimNow = (await readIssue(repo, issue, "state", env)).state === "OPEN";
           } catch {
             // Unreadable state: fall through to the existing refusal.
           }
         }
         // Plain review is PR-only, so issue ownership errors intentionally do
         // not suggest the review selector.
-        enforceOwnershipGate(ownership, {
+        startFacts.assign = enforceOwnershipGate(ownership, {
           describeArtifact: `Issue #${issue}`,
           claimCommand: `dev-loops-run scripts/github/edit-issue.mjs --repo ${repo} --issue ${issue} --add-assignee @me`,
-          claimArgs: ["issue", "edit", String(issue), "--repo", repo, "--add-assignee", "@me"],
+          addViewerAsAssignee: () => editIssue({ repo, issue, addAssignees: ["@me"] }, ghRuntime(env, GH_CLAIM_TIMEOUT_MS)),
           claim: claimNow,
           claimRequested: claim,
-          cwd: repoRoot,
           env,
         });
       }
@@ -1214,18 +937,23 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
     return result;
   }
   let artifactState;
-  let prAssignees = [];
+  let prAssignees: Assignees = [];
   let linkedIssueNumbers = [];
   let prDraft = false;
   let prRead = false;
-  let prJson;
+  // `!`: an unread PR refuses below; only --ui-review reads on without it, as before.
+  let prJson!: {
+    author?: { login?: string };
+    state?: unknown;
+    mergedAt?: unknown;
+    assignees?: Assignees;
+    closingIssuesReferences?: { number?: number }[];
+    body?: string;
+    isDraft?: boolean;
+  };
   try {
     // Closing references to another repository never bind a target or feed the ownership guard.
-    prJson = keepSameRepoClosingRefs(ghJson(
-      ["pr", "view", String(pr), "--repo", repo, "--json", "author,state,mergedAt,assignees,closingIssuesReferences,body,isDraft"],
-      repoRoot,
-      env,
-    ), repo);
+    prJson = keepSameRepoClosingRefs((await viewPr({ repo, pr, fields: "author,state,mergedAt,assignees,closingIssuesReferences,body,isDraft" }, ghRuntime(env))).pr, repo);
     artifactState = prJson.mergedAt ? "merged" : mapGhState(prJson.state);
     prAssignees = prJson.assignees || [];
     prDraft = prJson.isDraft === true;
@@ -1249,7 +977,9 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
     throw startupRefusal("pr_not_open", `PR #${pr} is ${artifactState}; ${what}. Reopen the PR or start a new target.${claim ? " --claim was not applied." : ""}`,
       { state: artifactState }, "operator");
   }
-  if (!review && !uiReview && !prJson?.author?.login) {
+  // A GitHub App prints as `app/<slug>`; a deleted author prints as the bare `app/`.
+  const authorLogin = prJson?.author?.login?.replace?.(/^app\//i, "");
+  if (!review && !uiReview && !authorLogin) {
     throw new Error(`PR #${pr} author could not be read; fail closed — do not guess routing ownership.`);
   }
   const closingIssue = review || uiReview ? null : selectPrClosingIssue(prJson, expectedIssue);
@@ -1261,7 +991,7 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
   }
   // A body `Closes #N` stays a foreign-ownership guard only; a lone `Refs #N [slice: <id>]` line also bound the target above.
   linkedIssueNumbers = resolveLinkedIssuesFromPr(prJson);
-  const ownership = isCopilotLogin(prJson?.author?.login?.replace?.(/^app\//i, "")) ? "copilot" : "external_human";
+  const ownership = isCopilotLogin(authorLogin) ? "copilot" : "external_human";
   const resolvedTargetPreference = targetPreference ?? resolveTargetPreference(repoRoot);
   // `--review` and `--ui-review` route the PR to their read-only strategies
   // instead of the author-derived PR follow-up path.
@@ -1294,7 +1024,7 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
   if (!ownershipGateBypassed(env)) {
     const peekedStrategy = resolveAuthoritativeStartupResumeBundle(result).selectedStrategy ?? "none";
     if (ownershipGateAppliesToStrategy(peekedStrategy)) {
-      const prOwnership = resolveOwnershipState(prAssignees, repoRoot, env);
+      const prOwnership = resolveOwnershipState(prAssignees, viewerLoginMemo, repoRoot, env);
       const reviewRouteHint = ` For a read-only review that needs no ownership, use: dev-loops loop startup --pr ${pr} --review`;
       // A PR whose linked issue is foreign-owned is foreign too — the issue
       // owner owns the whole loop. This only checks for a FOREIGN linked
@@ -1305,11 +1035,11 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
       // viewer-login resolution entirely. Read-only; with --claim it runs
       // BEFORE the claim write so a refusal leaves no assignment behind.
       const claimNow = claim && prRead && prOwnership.state === OWNERSHIP_STATE.UNASSIGNED;
-      const checkLinkedIssues = ({ strict = false } = {}) => {
+      const checkLinkedIssues = async ({ strict = false } = {}) => {
         for (const linkedIssueNumber of prOwnership.state === OWNERSHIP_STATE.ASSIGNED_TO_COPILOT ? [] : linkedIssueNumbers) {
           let linkedIssueAssignees;
           try {
-            const linkedIssueJson = ghJson(["issue", "view", String(linkedIssueNumber), "--repo", repo, "--json", "assignees"], repoRoot, env);
+            const linkedIssueJson = await readIssue(repo, linkedIssueNumber, "assignees", env);
             linkedIssueAssignees = linkedIssueJson.assignees || [];
           } catch {
             // Warn-on-failure posture, same as other reads: an unreadable linked
@@ -1319,7 +1049,7 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
             }
             continue;
           }
-          const linkedIssueOwnership = resolveOwnershipState(linkedIssueAssignees, repoRoot, env);
+          const linkedIssueOwnership = resolveOwnershipState(linkedIssueAssignees, viewerLoginMemo, repoRoot, env);
           if (linkedIssueOwnership.state === OWNERSHIP_STATE.ASSIGNED_TO_OTHER) {
             throw new Error(
               `PR #${pr}'s linked issue #${linkedIssueNumber} is assigned to ${linkedIssueOwnership.foreignLogins.join(", ")}, not the current viewer; the issue owner owns the whole loop — fail closed, do not continue. Have the owner unassign it, or pick a different item.${reviewRouteHint}`,
@@ -1338,21 +1068,20 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
         }
       };
       if (claimNow) {
-        checkLinkedIssues({ strict: true });
+        await checkLinkedIssues({ strict: true });
         checkClosingRefAgreement();
       }
-      enforceOwnershipGate(prOwnership, {
+      startFacts.assign = enforceOwnershipGate(prOwnership, {
         describeArtifact: `PR #${pr}`,
         claimCommand: `dev-loops-run scripts/github/edit-pr.mjs --repo ${repo} --pr ${pr} --add-assignee @me`,
-        claimArgs: ["pr", "edit", String(pr), "--repo", repo, "--add-assignee", "@me"],
+        addViewerAsAssignee: () => editPullRequest({ repo, pr, addAssignees: ["@me"] }, ghRuntime(env, GH_CLAIM_TIMEOUT_MS)),
         claim: claimNow,
         claimRequested: claim,
-        cwd: repoRoot,
         env,
         reviewRouteHint,
       });
       if (!claimNow) {
-        checkLinkedIssues();
+        await checkLinkedIssues();
         checkClosingRefAgreement();
       }
       ownershipGatePassed = true;
@@ -1376,118 +1105,6 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
   }
   return result;
 }
-/**
- * Read + validate a `--plan-file` path and build a local_phase startup input.
- *
- * Read-only: no tracker mutation, no GitHub calls, no issue/PR number. A
- * missing/unreadable file, or one failing the base-section validator, throws so
- * the CLI fails closed (exit 1, no readiness bundle). The plan-file path is
- * carried as the target `phase` and is exempt from the worktree-isolation guard
- * because there is no issue to key a worktree on before promotion.
- *
- * @returns {object} startup input with a `planFileIntakeState` field threaded onto output
- */
-export function buildPlanFileInput({ planFilePath }) {
-  const resolvedPath = path.resolve(planFilePath);
-  let markdownText;
-  try {
-    markdownText = readFileSync(resolvedPath, "utf8");
-  } catch (err) {
-    throw new Error(`Plan file is missing or unreadable: ${resolvedPath} (${err instanceof Error ? err.message : String(err)})`);
-  }
-  const validation = validatePlanFile(markdownText);
-  if (!validation.ok) {
-    const codes = validation.errors.map(e => e.code).join(", ");
-    throw new Error(`Plan file failed validation (${resolvedPath}): ${codes}`);
-  }
-  // Refined-vs-needs-refinement: refinement adds Acceptance criteria + Definition
-  // of done on top of the base authoring sections. Detect each via extractSection
-  // (non-null trimmed body == present and non-empty), then classify with the pure
-  // intake evaluator.
-  const [acHeading, dodHeading] = PLAN_FILE_REFINEMENT_SECTIONS;
-  const hasAcceptanceCriteria = extractSection(markdownText, acHeading) ? true : false;
-  const hasDefinitionOfDone = extractSection(markdownText, dodHeading) ? true : false;
-  const { state: planFileIntakeState } = evaluatePlanFileIntakeState({
-    baseSectionsValid: true,
-    hasAcceptanceCriteria,
-    hasDefinitionOfDone,
-  });
-  return {
-    intent: "start_issue_locally",
-    mode: "bounded_handoff",
-    targetPreference: "prefer_local",
-    artifactState: "not_applicable",
-    issueLinkageResolution: "not_applicable",
-    issueReadiness: "not_applicable",
-    issueAssignmentState: "not_applicable",
-    loopState: "implementation_pending",
-    planFileIntakeState,
-    planFileExempt: true,
-    currentState: {
-      target: { kind: "local_phase", issue: null, pr: null, linkedPr: null, branch: null, phase: resolvedPath },
-      ownership: "local",
-      nextActor: "local",
-      status: "active",
-      authorization: "authorized",
-    },
-  };
-}
-/**
- * Read + validate a `--spike` path and build a local_phase startup input for a
- * time-boxed exploratory loop.
- *
- * Read-only: no tracker mutation, no GitHub calls, no issue/PR number — a spike
- * is startable from a local question with no GitHub issue and no production-gate
- * ceremony at entry. A missing/unreadable file, or one missing the exploration
- * scaffold (Question/Approach/Findings), throws so the CLI fails closed (exit 1,
- * no readiness bundle). The Recommendation section is filled in during the spike;
- * its presence flips the intake state to spike_ready_for_exit (the seam phase 2's
- * discard/graduate exits consume). The spike path is carried as the target
- * `phase` and is exempt from the worktree-isolation guard because there is no
- * issue to key a worktree on.
- *
- * @returns {object} startup input with a `spikeIntakeState` field threaded onto output
- */
-export function buildSpikeInput({ spikeFilePath }) {
-  const resolvedPath = path.resolve(spikeFilePath);
-  let markdownText;
-  try {
-    markdownText = readFileSync(resolvedPath, "utf8");
-  } catch (err) {
-    throw new Error(`Spike file is missing or unreadable: ${resolvedPath} (${err instanceof Error ? err.message : String(err)})`);
-  }
-  // Entry gate: the exploration scaffold must be present and non-empty. A
-  // malformed spike artifact fails closed before any intake classification.
-  const validation = validateSpikeExplorationSections(markdownText);
-  if (!validation.ok) {
-    const codes = validation.errors.map(e => e.code).join(", ");
-    throw new Error(`Spike file failed validation (${resolvedPath}): ${codes}`);
-  }
-  const hasRecommendation = extractSection(markdownText, SPIKE_FILE_EXIT_MARKER_SECTION) ? true : false;
-  const { state: spikeIntakeState } = evaluateSpikeIntakeState({
-    baseSectionsValid: true,
-    hasRecommendation,
-  });
-  return {
-    intent: "start_issue_locally",
-    mode: "bounded_handoff",
-    targetPreference: "prefer_local",
-    artifactState: "not_applicable",
-    issueLinkageResolution: "not_applicable",
-    issueReadiness: "not_applicable",
-    issueAssignmentState: "not_applicable",
-    loopState: "implementation_pending",
-    spikeIntakeState,
-    planFileExempt: true,
-    currentState: {
-      target: { kind: "local_phase", issue: null, pr: null, linkedPr: null, branch: null, phase: resolvedPath },
-      ownership: "local",
-      nextActor: "local",
-      status: "active",
-      authorization: "authorized",
-    },
-  };
-}
 // Candidate default-branch refs for issue-less scope measurement, in preference
 // order. origin/HEAD tracks the remote default branch when set; the rest cover
 // the common names.
@@ -1500,24 +1117,26 @@ const OVER_THRESHOLD_RECOVERY = "On a branch stacked on another local branch, re
  * Matches the exact ref name (for-each-ref), never a revision expression such as `feature~1` or `main^{tree}`.
  * Returns `{ ref }` or `{ refusal }` (invalid_base, also when git itself fails, so the error names `--base`).
  */
-function resolveBaseBranchRef(cwd, base) {
-  const git = (args) => execFileSync("git", args, { cwd, env: gitEnvNoDirOverrides(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: GH_CALL_TIMEOUT_MS }).trim();
+interface Refusal { eligible: boolean; reason?: string; detail?: string; scope?: ReturnType<typeof detectScope>; threshold?: ReturnType<typeof resolveLightMode>; wholeLogicLoc?: number; fileCount?: number }
+function resolveBaseBranchRef(cwd: string, base: string): { ref?: string; refusal?: Refusal } {
+  const git = (args: string[]) => execFileSync("git", args, { cwd, env: gitEnvNoDirOverrides(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: GH_CALL_TIMEOUT_MS }).trim();
   const invalid = { refusal: { eligible: false, reason: "invalid_base", detail: `--base ${base} is not an existing branch other than the current branch` } };
   try {
     const refs = git(["for-each-ref", "--format=%(refname)", `refs/heads/${base}`, `refs/remotes/${base}`]).split("\n");
     const ref = [`refs/heads/${base}`, `refs/remotes/${base}`].find((candidate) => refs.includes(candidate));
     if (!ref) return invalid;
     let currentRef = "";
-    try { currentRef = git(["symbolic-ref", "-q", "HEAD"]); } catch (error) { if (error.status !== 1) throw error; /* detached HEAD */ }
+    try { currentRef = git(["symbolic-ref", "-q", "HEAD"]); } catch (error) { if ((error as Failure).status !== 1) throw error; /* detached HEAD */ }
     if (ref === currentRef) return invalid;
     return { ref };
   } catch (error) {
-    if (error.status === 1) return invalid;
-    return { refusal: { eligible: false, reason: "invalid_base", detail: `--base ${base} could not be checked (${String(error.stderr || error.message).trim()})` } };
+    const failure = error as Failure;
+    if (failure.status === 1) return invalid;
+    return { refusal: { eligible: false, reason: "invalid_base", detail: `--base ${base} could not be checked (${String(failure.stderr || failure.message).trim()})` } };
   }
 }
 
-function resolveIssuelessMergeBase(cwd, candidates) {
+function resolveIssuelessMergeBase(cwd: string, candidates: readonly string[]) {
   for (const ref of candidates) {
     try {
       return execFileSync("git", ["merge-base", ref, "HEAD"], {
@@ -1535,7 +1154,7 @@ function resolveIssuelessMergeBase(cwd, candidates) {
 
 /** Non-empty trimmed `workflow.baseBranch`, or `null` when unset/malformed —
  * mirrors resolveBaseBranch's own "config wins" validity check. */
-function configuredBaseBranch(config) {
+function configuredBaseBranch(config: Config | undefined) {
   const raw = config?.workflow?.baseBranch;
   if (typeof raw !== "string" || raw.trim().length === 0) return null;
   // Reduce to a bare branch name (same as resolveBaseBranch) so the later
@@ -1565,7 +1184,7 @@ function configuredBaseBranch(config) {
  * process.cwd() is never relied on implicitly.
  * The optional `detectChangedFiles` and `evaluateSize` seams default to the real readers; tests inject failures.
  */
-export function resolveIssuelessLightweightEligibility(config, cwd, { detectChangedFiles = detectWorkingTreeChangedFiles, evaluateSize = evaluateWorkingTreeSizeBudget, base } = {}) {
+export function resolveIssuelessLightweightEligibility(config: Config, cwd: string, { detectChangedFiles = detectWorkingTreeChangedFiles, evaluateSize = evaluateWorkingTreeSizeBudget, base }: { detectChangedFiles?: typeof detectWorkingTreeChangedFiles; evaluateSize?: typeof evaluateWorkingTreeSizeBudget; base?: string } = {}): Refusal {
   const threshold = resolveLightMode(config);
   if (!threshold) {
     return { eligible: false, reason: "light_mode_disabled" };
@@ -1614,7 +1233,7 @@ export function resolveIssuelessLightweightEligibility(config, cwd, { detectChan
       reason: "over_threshold",
       scope,
       threshold,
-      wholeLogicLoc: cap.locValid ? sizeOutcome.wholeLogicLoc : undefined,
+      wholeLogicLoc: cap.locValid ? sizeOutcome!.wholeLogicLoc : undefined,
       fileCount: Array.isArray(changedFiles) ? countLightModeFiles(config, changedFiles) : undefined,
     };
   }
@@ -1623,7 +1242,7 @@ export function resolveIssuelessLightweightEligibility(config, cwd, { detectChan
     return { eligible: false, reason: "config_source_touch", threshold };
   }
   // Any non-"pass" outcome is ineligible: "block" and a size-unavailable "escalate" (e.g. substantial unclassified source reads 0 LOC) mean the size cannot be measured safely (ADR 0212): fail closed.
-  if (!cap.locValid || sizeOutcome.outcome !== "pass" || !Array.isArray(changedFiles)) {
+  if (!cap.locValid || sizeOutcome!.outcome !== "pass" || !Array.isArray(changedFiles)) {
     return { eligible: false, reason: "size_outcome_unavailable", threshold };
   }
   return { eligible: true, scope, threshold };
@@ -1642,7 +1261,7 @@ export function resolveIssuelessLightweightEligibility(config, cwd, { detectChan
  * worktree-isolation guard like the plan-file/spike paths: there is no issue
  * number to key a worktree on.
  */
-export function buildLightweightIssuelessInput({ config, cwd, base, key }) {
+export function buildLightweightIssuelessInput({ config, cwd, base, key }: { config: Config; cwd: string; base?: string; key?: string }) {
   // localImplementation.issueless sanctions issue-less PR-first at ANY
   // change scope — for consumers whose spec of record lives in an external
   // tracker and who cannot mint a GitHub issue for big work. Review depth is
@@ -1651,7 +1270,8 @@ export function buildLightweightIssuelessInput({ config, cwd, base, key }) {
   // An explicit --base is validated even when issueless sanctions any scope.
   const issueless = resolveIssuelessEnabled(config);
   if (!issueless || base !== undefined) {
-    const eligibility = issueless ? (resolveBaseBranchRef(cwd, base).refusal ?? { eligible: true }) : resolveIssuelessLightweightEligibility(config, cwd, { base });
+    // `!`: an issueless call gets here only with --base.
+    const eligibility: Refusal = issueless ? (resolveBaseBranchRef(cwd, base!).refusal ?? { eligible: true }) : resolveIssuelessLightweightEligibility(config, cwd, { base });
     if (!eligibility.eligible) {
       if (eligibility.reason === "light_mode_disabled") {
         throw new Error("--lightweight without --issue (issue-less PR-first) requires localImplementation.lightMode.enabled in .devloops; enable light mode, set localImplementation.issueless for any-scope issue-less PR-first, or provide --issue <n>.");
@@ -1670,7 +1290,7 @@ export function buildLightweightIssuelessInput({ config, cwd, base, key }) {
       }
       throw startupRefusal(
         "over_threshold",
-        `--lightweight without --issue (issue-less PR-first) requires the change to stay within the light-mode threshold (maxFiles=${eligibility.threshold.maxFiles} non-doc files, maxLines=${eligibility.threshold.maxLines} weighted logic lines); this change is ${eligibility.fileCount ?? "unknown"} non-doc files and ${eligibility.wholeLogicLoc ?? "unknown"} weighted logic lines. Set localImplementation.issueless for any-scope issue-less PR-first, or provide --issue <n>.`,
+        `--lightweight without --issue (issue-less PR-first) requires the change to stay within the light-mode threshold (maxFiles=${eligibility.threshold!.maxFiles} non-doc files, maxLines=${eligibility.threshold!.maxLines} weighted logic lines); this change is ${eligibility.fileCount ?? "unknown"} non-doc files and ${eligibility.wholeLogicLoc ?? "unknown"} weighted logic lines. Set localImplementation.issueless for any-scope issue-less PR-first, or provide --issue <n>.`,
         undefined,
         OVER_THRESHOLD_RECOVERY,
       );
@@ -1697,16 +1317,16 @@ export function buildLightweightIssuelessInput({ config, cwd, base, key }) {
   };
 }
 // Routing keeps only the target's identity fields; re-attach the informational parent for the envelope.
-function withParentIssue(bundle, parentIssue) {
-  if (!Number.isInteger(parentIssue) || parentIssue < 1) return bundle;
-  const add = (target) => (target ? { ...target, parentIssue } : target);
+function withParentIssue<B extends BundleLike>(bundle: B, parentIssue: number | undefined): B {
+  if (parentIssue === undefined || !Number.isInteger(parentIssue) || parentIssue < 1) return bundle;
+  const add = (target: TargetLike | null | undefined) => (target ? { ...target, parentIssue } : target);
   return {
     ...bundle,
     ...(bundle.activeArtifact ? { activeArtifact: add(bundle.activeArtifact) } : {}),
     ...(bundle.canonicalState ? { canonicalState: { ...bundle.canonicalState, target: add(bundle.canonicalState.target) } } : {}),
   };
 }
-export function summarizeCanonicalState(bundle) {
+export function summarizeCanonicalState(bundle: BundleLike) {
   return {
     target: bundle.canonicalState?.target ?? null,
     ownership: bundle.canonicalState?.ownership ?? null,
@@ -1721,15 +1341,15 @@ export function summarizeCanonicalState(bundle) {
     executionMode: bundle.executionMode ?? null,
     waitSemantics: bundle.waitSemantics ?? null,
     requiresAsyncDispatch: bundle.selectedStrategy !== null
-      ? (STRATEGY_ASYNC_DISPATCH[bundle.selectedStrategy] ?? false)
+      ? (STRATEGY_ASYNC_DISPATCH[bundle.selectedStrategy as StrategyKey] ?? false)
       : false,
   };
 }
-const worktreeBypassed = (env) => (env.DEVLOOPS_WORKTREE_BYPASS ?? "").trim() === "1";
+const worktreeBypassed = (env: Env) => (env.DEVLOOPS_WORKTREE_BYPASS ?? "").trim() === "1";
 // Returns the worktree-isolation refusal text, or null when the checkout is admitted.
-function worktreeIsolationRefusal({ cwd, env, issue: rawIssue, baseFlag }) {
+function worktreeIsolationRefusal({ cwd, env, issue: rawIssue, baseFlag }: { cwd: string; env: Env; issue: unknown; baseFlag: string }) {
   // --input is untrusted: only a positive integer names a worktree path.
-  const issue = Number.isInteger(rawIssue) && rawIssue > 0 ? rawIssue : null;
+  const issue = Number.isInteger(rawIssue) && (rawIssue as number) > 0 ? (rawIssue as number) : null;
   let worktreeOutput;
   try {
     worktreeOutput = execFileSync("git", ["worktree", "list"], { // spawn-timeout:allow moved call, same behavior as before; a timeout would add a refusal path
@@ -1739,7 +1359,7 @@ function worktreeIsolationRefusal({ cwd, env, issue: rawIssue, baseFlag }) {
       stdio: ["ignore", "pipe", "pipe"],
     });
   } catch {
-    return "Local implementation requires worktree isolation but git worktree list failed. Verify the repository and re-run from a worktree under tmp/worktrees/.";
+    return WORKTREE_LIST_FAILED.startup;
   }
   const mainPath = parseMainWorktreePath(worktreeOutput);
   const allPaths = parseAllWorktreePaths(worktreeOutput);
@@ -1754,14 +1374,21 @@ function worktreeIsolationRefusal({ cwd, env, issue: rawIssue, baseFlag }) {
   const launcher = cliLauncher(root, env);
   const ensure = `${launcher} loop ensure-worktree --repo-root ${root} --issue ${issue ?? "<n>"}${baseFlag}`;
   const worktreePath = issue && mainPath ? resolveWorktreePath({ repoRoot: mainPath, kind: "issue", number: issue }) : "tmp/worktrees/dev-loops/<kind>-<n>";
-  return {
-    main_checkout: `Local implementation requires worktree isolation. Current directory is the main git checkout (${mainPath}). Run \`${ensure}\` to create+provision the worktree at ${worktreePath}, then re-run from there.`,
-    outside_not_isolated: `Local implementation requires worktree isolation. Current directory is outside tmp/worktrees/ and its node_modules/@dev-loops/core does not resolve to its own packages/core. Run \`${ensure}\` to create+provision a worktree at ${worktreePath}, then re-run from there.`,
-    fake_worktree: `Local implementation requires worktree isolation. Current directory is under tmp/worktrees/ but is not listed as a git worktree by \`git worktree list\`. Create a proper worktree with \`${ensure}\` and re-run.`,
-    core_escapes: `Local implementation requires worktree isolation. node_modules/@dev-loops/core in this worktree resolves OUTSIDE its own packages/core (WORKTREE-DEPS-ISOLATED / WORKTREE-CREATE-PROVISION), so it would test the main checkout's core instead of this branch's. Re-provision the worktree with \`${ensure}\` and re-run from there.`,
-  }[decision.detail] ?? `Local implementation requires worktree isolation (${decision.detail}). Run \`${ensure}\` and re-run from there.`;
+  return WORKTREE_REFUSALS[decision.detail as keyof typeof WORKTREE_REFUSALS]?.startup({ mainPath, ensure, worktreePath })
+    ?? `Local implementation requires worktree isolation (${decision.detail}). Run \`${ensure}\` and re-run from there.`;
 }
-export function buildResolveDevLoopStartupResult(input, {
+interface BuildOptions {
+  adapter?: ReturnType<typeof createPiAdapter>;
+  env?: Env;
+  cwd?: string;
+  asyncStartMode?: string;
+  config?: Config;
+  claim?: boolean;
+  resolveHasNewerMerge?: typeof inspectNewerMergeSinceCheckpoint;
+  /** false for a read-only start: the retrospective check reads the present remote refs. */
+  fetch?: boolean;
+}
+export function buildResolveDevLoopStartupResult(input: StartupInput | null | undefined, {
   adapter = createPiAdapter(),
   env,
   cwd,
@@ -1769,7 +1396,8 @@ export function buildResolveDevLoopStartupResult(input, {
   config,
   claim = false,
   resolveHasNewerMerge = inspectNewerMergeSinceCheckpoint,
-} = {}) {
+  fetch = true,
+}: BuildOptions = {}): StartupResult {
   const effectiveEnv = env ?? adapter.getEnv();
   const effectiveCwd = cwd ?? adapter.getCwd();
   // A configured workflow.baseBranch is surfaced in the worktree nextAction
@@ -1790,8 +1418,8 @@ export function buildResolveDevLoopStartupResult(input, {
   // result; `planFileExempt` waives the worktree-isolation guard because a
   // pre-promotion plan has no issue to key a worktree on.
   const { planFileExempt = false, planFileIntakeState = null, spikeIntakeState = null, canonicalSpecSource = null, draftStart = null, readyStart = null, issueReadinessReason = null, grillState = null, issueBaseBranch: _issueBaseBranch, ...routingInput } = input;
-  const withGrillState = (result) => (grillState ? { ...result, grillState } : result);
-  input = routingInput;
+  const withGrillState = (result: StartupResult) => (grillState ? { ...result, grillState } : result);
+  input = routingInput as StartupInput;
   // Retrospective checkpoint gate (RETRO-ENFORCEMENT-CONFIG-GATED). The
   // durable checkpoint file, when present, is always honored. Cycle scoping
   // (a stale `complete`/`skipped` must not satisfy every later cycle
@@ -1818,9 +1446,10 @@ export function buildResolveDevLoopStartupResult(input, {
     cwd: effectiveCwd,
     env: effectiveEnv,
     resolveHasNewerMerge,
+    fetch,
   });
   if (checkpointState !== undefined) {
-    input = { ...input, retrospectiveCheckpointState: checkpointState };
+    input = { ...input, retrospectiveCheckpointState: checkpointState } as StartupInput;
   }
   const bundle = withParentIssue(resolveAuthoritativeStartupResumeBundle(input), input.currentState?.target?.parentIssue);
   // GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL: a failed spec-change read stops every
@@ -1864,7 +1493,7 @@ export function buildResolveDevLoopStartupResult(input, {
     );
   }
   const requiresAsyncDispatch = bundle.selectedStrategy !== null
-    ? (STRATEGY_ASYNC_DISPATCH[bundle.selectedStrategy] ?? false)
+    ? (STRATEGY_ASYNC_DISPATCH[bundle.selectedStrategy as StrategyKey] ?? false)
     : false;
   if (requiresAsyncDispatch) {
     // The configured async-start mode is relaxed to "allowed" under the Claude
@@ -1891,7 +1520,7 @@ export function buildResolveDevLoopStartupResult(input, {
     ok: true,
     bundleKind: bundle.bundleKind,
     selectedStrategy: strategyKey,
-    requiredReads: STRATEGY_REQUIRED_READS[strategyKey],
+    requiredReads: STRATEGY_REQUIRED_READS[strategyKey as StrategyKey],
     operatorBriefing: OPERATOR_BRIEFING,
     nextAction: routedBundle.nextAction,
     canonicalStateSummary: summarizeCanonicalState(routedBundle),
@@ -1911,20 +1540,21 @@ export function buildResolveDevLoopStartupResult(input, {
  * linked worktree no file can be written, so the claim refuses with the command that creates the
  * lane worktree, instead of leaving later writers on `skipped_no_async_run_id`.
  */
-export function withClaimRunContext(result, { claim, env, cwd, repoRoot = cwd, issue, pr, baseBranch }) {
+export function withClaimRunContext(result: StartupResult, { claim, env, cwd, repoRoot = cwd, issue, pr, baseBranch }: { claim?: boolean; env: Env; cwd: string; repoRoot?: string; issue?: number; pr?: number; baseBranch?: string }): StartupResult {
   // A needs_reconcile stop or a no-strategy route is not a started lane: keep its own nextAction and write no file.
   if (!claim || result?.ok !== true || result.bundleKind === "needs_reconcile" || result.selectedStrategy === "none") return result;
   let runContext;
   try {
     runContext = ensureLaneRunContext({ env, cwd });
   } catch (error) {
-    if (error?.code !== "RUN_CONTEXT_SYMLINK") throw error;
-    return buildNeedsReconcileStartupResult(result.bundle ?? {}, `\`loop startup --claim\` refused: ${error.message}. Remove the symlink at ${error.path} (\`rm ${shellWord(error.path)}\`), then re-run \`loop startup --claim\`.`, result.bundle?.pendingRetrospectives);
+    const failure = error as Failure;
+    if (failure?.code !== "RUN_CONTEXT_SYMLINK") throw error;
+    return buildNeedsReconcileStartupResult(result.bundle ?? {}, `\`loop startup --claim\` refused: ${failure.message}. Remove the symlink at ${failure.path} (\`rm ${shellWord(failure.path!)}\`), then re-run \`loop startup --claim\`.`, result.bundle?.pendingRetrospectives);
   }
   if (runContext !== null) return { ...result, runContext };
   if (resolveRuntimeHarness(env) === "codex") return result;
   const [flag, kind, n] = issue !== undefined ? ["--issue", "issue", issue] : ["--pr", "pr", pr];
-  const worktree = resolveWorktreePath({ repoRoot, kind, number: n });
+  const worktree = resolveWorktreePath({ repoRoot, kind: kind as string, number: n as number });
   const root = shellWord(repoRoot);
   const nextAction = `\`loop startup --claim\` must run from the lane's linked worktree: ${cwd} is not one, so no run-context file can be written and later gate writers would return skipped_no_async_run_id. If \`git worktree list\` already shows the lane's branch (for a PR, its head branch) in a worktree under tmp/worktrees/dev-loops/, re-run \`loop startup ${flag} ${n} --claim\` from that worktree. Otherwise run \`dev-loops-run --repo-root ${root} cli/index.mjs loop ensure-worktree --repo-root ${root} ${flag} ${n}${baseBranch ? ` --base origin/${baseBranch}` : ""}\` to create or reuse the worktree at ${worktree}, then re-run \`loop startup ${flag} ${n} --claim\` from there.`;
   return buildNeedsReconcileStartupResult(result.bundle ?? {}, nextAction, result.bundle?.pendingRetrospectives);
@@ -1933,15 +1563,43 @@ export function withClaimRunContext(result, { claim, env, cwd, repoRoot = cwd, i
  * `--pr --claim` also takes the PR runner claim for the lane run id (a handoff may have released
  * it). A foreign owner stops startup with `active_run_exists`; startup never takes over.
  */
-async function withPrRunnerClaim(result, { pr, repo, cwd }) {
+async function withPrRunnerClaim(result: StartupResult, { pr, repo, cwd }: { pr?: number; repo: string | null; cwd: string }): Promise<StartupResult> {
   const runId = result?.runContext?.runId;
   if (pr === undefined || typeof runId !== "string") return result;
-  const claim = await claimRunnerOwnership({ repo, pr, runId, cwd });
+  // cast: the claim refuses a null repo itself.
+  const request = { repo, pr, runId, cwd } as { repo: string; pr: number; runId: string; cwd: string };
+  const claim = await claimRunnerOwnership(request);
   if (claim.ok) return { ...result, runnerClaim: { status: claim.status, runId } };
   if (claim.error !== RUNNER_OWNERSHIP_ERROR.ACTIVE_RUN_EXISTS) throw new Error(claim.message);
-  return { ...buildNeedsReconcileStartupResult(result.bundle ?? {}, claim.message, result.bundle?.pendingRetrospectives), reason: claim.error };
+  // cast: each refusal of the claim sets a message.
+  return { ...buildNeedsReconcileStartupResult(result.bundle ?? {}, claim.message as string, result.bundle?.pendingRetrospectives), reason: claim.error };
 }
-function resolveBoardRoot(cwd) {
+// The assignee write follows every refusal and the PR runner claim; only best-effort board writes come after it.
+// A failed write releases that claim, so the refused start leaves neither.
+async function assignLast(assign: NonNullable<StartFacts["assign"]>, result: StartupResult, { pr, repo, cwd }: { pr?: number; repo: string | null; cwd: string }) {
+  try {
+    await assign();
+  } catch (error) {
+    const runId = (result.runnerClaim as { runId?: string } | undefined)?.runId;
+    if (runId !== undefined) {
+      // cast: a run id here comes from a claim, which refuses a null repo and needs a pr.
+      const request = { repo, pr, runId, cwd } as { repo: string; pr: number; runId: string; cwd: string };
+      let notReleased: string | undefined;
+      try {
+        const released = await releaseRunnerOwnership(request);
+        if (!released.ok) notReleased = (released as Failure).message;
+      } catch (releaseError) {
+        notReleased = (releaseError as Error).message;
+      }
+      // The write failure stays the error; the message only names the claim that is left.
+      if (notReleased !== undefined) {
+        (error as Error).message += ` The PR runner claim of run ${runId} was not released (${notReleased}); re-run \`loop startup --pr ${pr} --claim\` from the same worktree.`;
+      }
+    }
+    throw error;
+  }
+}
+function resolveBoardRoot(cwd: string) {
   try {
     return execFileSync("git", ["rev-parse", "--show-toplevel"], {
       cwd, env: gitEnvNoDirOverrides(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
@@ -1958,13 +1616,13 @@ function resolveBoardRoot(cwd) {
 // a gh call that waits for a gh-throttle slot can start after the deadline; it then runs for at
 // most the time that was left when it was called. The cut-off write is idempotent and the next
 // `loop startup` of the lane repeats the claim, so no record of a missed write is kept.
-async function claimLaneOnBoard({ item, repo, root, env, runChild }) {
+async function claimLaneOnBoard({ item, repo, root, env, runChild }: { item: number; repo: string; root: string; env: Env; runChild?: typeof liveRunChild }) {
   let failure = null;
   try {
     const column = loadStateColumnMap(root).columnNames[LOGICAL_COLUMN.IN_PROGRESS];
     assertGithubWriteStubbedInTestMode(runChild, "startup board claim", { env });
     const deadline = Date.now() + STARTUP_RECONCILE_BUDGET_MS;
-    const boundedRunChild = (command, args, childEnv, stdinText, opts) => {
+    const boundedRunChild: typeof liveRunChild = (command, args, childEnv, stdinText, opts) => {
       if (Date.now() >= deadline) throw new Error(`board claim deadline of ${STARTUP_RECONCILE_BUDGET_MS} ms passed`);
       // The gh backoff sleeps 30 s before a retry, which is the whole startup budget: refuse every retry so none starts after the deadline.
       const sleep = () => Promise.reject(new Error(`gh rate limit or transport failure: the backoff retry would end after the board claim deadline of ${STARTUP_RECONCILE_BUDGET_MS} ms`));
@@ -1975,7 +1633,7 @@ async function claimLaneOnBoard({ item, repo, root, env, runChild }) {
     const board = await enqueueBoardItem({ repo, itemNumber: item, column, cwd: root, env, runChild: boundedRunChild, signal });
     if (!board.enqueued) {
       failure = board.reason;
-    } else if (board.alreadyPresent && board.status !== column) {
+    } else if ("alreadyPresent" in board && board.alreadyPresent && board.status !== column) {
       const moved = await syncBoardStatus(repo, root, item, column, env, { runChild: boundedRunChild, log: () => {}, cwd: root, signal });
       if (moved.skipped) failure = moved.reason;
     }
@@ -1984,17 +1642,19 @@ async function claimLaneOnBoard({ item, repo, root, env, runChild }) {
   }
   return failure;
 }
-function withIssueLaneCommits(result, { issue, cwd, config, env, baseBranch }) {
+function withIssueLaneCommits(result: StartupResult, { issue, cwd, config, env, baseBranch }: { issue: number; cwd: string; config: Config; env: Env; baseBranch?: string }): StartupResult {
   if (resolveRuntimeHarness(env) !== "codex") return result;
   const gitEnv = gitEnvNoDirOverrides(env);
   const timeout = 10_000;
   try {
-    const [main, ...linked] = listWorktreeEntries(cwd, { env: gitEnv, timeout });
-    const lanePath = resolveWorktreePath({ repoRoot: main.path, kind: "issue", number: issue });
+    const listOptions = { env: gitEnv, timeout };
+    const [main, ...linked] = listWorktreeEntries(cwd, listOptions);
+    // `!`: each listed worktree has a path.
+    const lanePath = resolveWorktreePath({ repoRoot: main.path!, kind: "issue", number: issue });
     const lane = linked.find((entry) => entry.path === lanePath);
     // Git can still list a removed worktree until pruning. Verify its live linked checkout.
-    if (!lane?.branch || !lstatSync(path.join(lane.path, ".git"), { throwIfNoEntry: false })?.isFile()) return result;
-    const gitOpts = { cwd: lane.path, env: gitEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] };
+    if (!lane?.branch || !lstatSync(path.join(lane.path!, ".git"), { throwIfNoEntry: false })?.isFile()) return result;
+    const gitOpts = { cwd: lane.path, env: gitEnv, encoding: "utf8" as const, stdio: ["ignore", "pipe", "pipe"] as ("ignore" | "pipe")[] };
     // The branch can advance after discovery. Compare and report the live checkout's HEAD.
     const [root, common, head, branchRef] = execFileSync("git", ["rev-parse", "--show-toplevel", "--path-format=absolute", "--git-common-dir", "HEAD", "--symbolic-full-name", "HEAD"], { ...gitOpts, timeout }).trim().split("\n");
     if (root !== lane.path || branchRef !== lane.branch) return result;
@@ -2008,22 +1668,13 @@ function withIssueLaneCommits(result, { issue, cwd, config, env, baseBranch }) {
     return { ...result, laneCommits: { branch, head }, nextAction, bundle: { ...result.bundle, nextAction } };
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
-    return { ...result, warnings: [...(result.warnings ?? []), `laneCommits: Git read failed: ${detail.trim()}`] };
+    return { ...result, warnings: [...((result.warnings as string[] | undefined) ?? []), `laneCommits: Git read failed: ${detail.trim()}`] };
   }
 }
 
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, adapter = createPiAdapter(), runChild } = {}) {
+async function operate(options: Args, context: CommandContext & Seams): Promise<StartupResult> {
+  const { adapter = createPiAdapter(), runChild } = context;
   const sessionCwd = adapter.getCwd();
-  const options = parseResolveDevLoopStartupCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
-  const outputError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr }) ?? preflightJqFilter(options.jq, { stderr });
-  if (outputError !== undefined) {
-    process.exitCode = outputError;
-    return;
-  }
   // Resolve repo root via the adapter so the CLI stays harness-agnostic.
   const repoRoot = adapter.getRepoRoot();
   if (options.repo !== undefined) {
@@ -2047,15 +1698,14 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   if (configError) {
     const unknown = configError.unknownKeys.length ? ` Unknown key(s): ${configError.unknownKeys.join(", ")}.` : "";
     const nextAction = `Stop. dev-loops ${configError.runningVersion ?? "(unknown version)"} could not load .devloops (config_load_failed).${unknown} ${configError.errors.join("; ")} Fix .devloops or run a dev-loops that supports it, then rerun startup.`;
-    const result = buildNeedsReconcileStartupResult({ configError, loopState: "unknown", executionMode: "bounded_handoff" }, nextAction);
-    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
-    return;
+    return buildNeedsReconcileStartupResult({ configError, loopState: "unknown", executionMode: "bounded_handoff" }, nextAction);
   }
   const asyncStartMode = resolveWorkflowConfig(devLoopConfig, "asyncStartMode");
   const targetPreference = devLoopConfig?.strategy === "local-first"
     ? "prefer_local"
     : "prefer_github_first";
   const inputSource = normalizeConfigInputSource(devLoopConfig?.inputSource);
+  const startFacts: StartFacts = {};
   let input;
   if (options.spike !== undefined) {
     input = buildSpikeInput({ spikeFilePath: options.spike });
@@ -2082,7 +1732,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     }
     input = parsed;
   } else if (options.issue !== undefined) {
-    input = buildAutoResolvedInput({
+    input = await buildAutoResolvedInput({
       issue: options.issue,
       cwd: sessionCwd,
       targetPreference,
@@ -2090,6 +1740,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       uxRefine: options.uxRefine,
       claim: options.claim,
       env: adapter.getEnv(),
+      startFacts,
     });
     // --lightweight modifier: the PR body becomes the spec-of-record for
     // this local session — no phase/plan doc minted.
@@ -2100,7 +1751,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     // --lightweight used ALONE (no other mode flag): issue-less PR-first.
     input = buildLightweightIssuelessInput({ config: devLoopConfig, cwd: repoRoot, base: options.base, key: options.lightweightKey });
   } else {
-    input = buildAutoResolvedInput({
+    input = await buildAutoResolvedInput({
       pr: options.pr,
       cwd: sessionCwd,
       targetPreference,
@@ -2108,62 +1759,79 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       review: options.review,
       claim: options.claim,
       env: adapter.getEnv(),
+      startFacts,
     });
   }
-  try { refreshRunContextHeartbeat({ env: adapter.getEnv(), cwd: sessionCwd }); } catch { /* best-effort lane heartbeat (#1963) */ }
+  // The read-only form is --no-reconcile or the inspection bypass: no lane heartbeat, no board write and no git fetch. With --claim it is a start.
+  const readOnly = !options.claim && (options.reconcile === false || ownershipGateBypassed(adapter.getEnv()));
+  if (!readOnly) try { refreshRunContextHeartbeat({ env: adapter.getEnv(), cwd: sessionCwd }); } catch { /* best-effort lane heartbeat (#1963) */ }
   let result = withClaimRunContext(buildResolveDevLoopStartupResult(input, {
-    asyncStartMode,
+    asyncStartMode: asyncStartMode as string,
     adapter,
     config: devLoopConfig,
     claim: options.claim,
+    fetch: !readOnly,
   }), { claim: options.claim, env: adapter.getEnv(), cwd: sessionCwd, repoRoot, issue: options.issue, pr: options.pr, baseBranch: input?.issueBaseBranch });
   if (options.claim && result.ok === true) {
     result = await withPrRunnerClaim(result, { pr: options.pr, repo: detectRepoSlug(repoRoot), cwd: sessionCwd });
   }
+  if (startFacts.assign && result.ok === true && result.bundleKind !== "needs_reconcile") {
+    // The PR of an --issue start that routed to its linked PR takes no runner claim, so `pr` is --pr only.
+    await assignLast(startFacts.assign, result, { pr: options.pr, repo: detectRepoSlug(repoRoot), cwd: sessionCwd });
+  }
   if (options.issue !== undefined && !options.uxRefine && input.issueLinkageResolution === "resolved_no_open_pr" && result.bundle?.routeKind === "route") {
     result = withIssueLaneCommits(result, { issue: options.issue, cwd: sessionCwd, config: devLoopConfig, env: adapter.getEnv(), baseBranch: input.issueBaseBranch });
   }
-  if (result.ok === false) {
-    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: stderr, stderr });
-    return;
-  }
+  if (result.ok === false) return result;
   // Board claim of a started lane (ADR 0042 scope: a review route, a grill or worktree stop, a
   // no-strategy route, an ownership-exempt strategy and the read-only bypass start no lane).
   const boardRoot = shouldRunStartupReconcile(options) ? resolveBoardRoot(sessionCwd) : null;
-  const startedStrategy = result.bundleKind !== "needs_reconcile" && result.selectedStrategy !== "none" && ownershipGateAppliesToStrategy(result.selectedStrategy);
+  const startedStrategy = result.bundleKind !== "needs_reconcile" && result.selectedStrategy !== "none" && ownershipGateAppliesToStrategy(result.selectedStrategy!);
   const boardEnabled = boardRoot !== null && loadBoardConfig(boardRoot).enabled === true;
   if (boardEnabled && startedStrategy && !ownershipGateBypassed(adapter.getEnv())) {
     const target = input?.currentState?.target;
     const item = target?.issue ?? target?.pr;
-    let failure = await raceStartupBudget(claimLaneOnBoard({ item, repo: detectRepoSlug(repoRoot), root: boardRoot, env: adapter.getEnv(), runChild }));
+    let failure = await raceStartupBudget(claimLaneOnBoard({ item: item!, repo: detectRepoSlug(repoRoot)!, root: boardRoot, env: adapter.getEnv(), runChild }));
     if (failure === STARTUP_BUDGET_EXPIRED) failure = `no answer within ${STARTUP_RECONCILE_BUDGET_MS} ms`;
     // One line: collapse the whitespace of a multi-line gh error.
-    if (failure !== null) stderr.write(`loop startup: board claim for item ${item} failed: ${String(failure ?? "").replace(/\s+/g, " ").trim() || "unknown error"}\n`);
+    if (failure !== null) context.stderr.write(`loop startup: board claim for item ${item} failed: ${String(failure ?? "").replace(/\s+/g, " ").trim() || "unknown error"}\n`);
   }
-  // Emit the deterministic bundle after the bounded board claim and before the best-effort
-  // self-heal below, so a slow or hung gh reconcile can never delay the startup result.
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
-  // Best-effort startup self-heal — converge the board from live GitHub
-  // state: it moves merged or closed items to Done and moves nothing to In
-  // Progress or Next Up. Gated on a configured board so it never shells out to
-  // gh in the no-.devloops unit tests; never writes stdout, never changes exit
-  // code, never throws. Skips --input/--plan-file/--spike modes.
-  if (boardEnabled) {
-    try {
-      // The budget bounds startup latency; reconcile is best-effort and the
-      // board self-heals on the next entry if it doesn't finish.
-      await raceStartupBudget(reconcileQueue({ repo: detectRepoSlug(boardRoot) }, { env: adapter.getEnv(), cwd: boardRoot, skipTerminalColumn: true, runChild }));
-    } catch { /* best-effort */ }
-  }
+  if (boardEnabled && !readOnly) context.selfHeal = { root: boardRoot, adapter, runChild };
+  return result;
 }
-// Direct-run entry. The process ends on its own: the board claim kills its gh children at the
-// claim deadline, so none outlives the claim. The reconcile after the bundle leaves its gh
-// children unbounded, as before.
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    // A typed startup refusal also carries its reason and detail.
+// Best-effort startup self-heal — converge the board from live GitHub
+// state: it moves merged or closed items to Done and moves nothing to In
+// Progress or Next Up. Gated on a configured board so it never shells out to
+// gh in the no-.devloops unit tests; never writes stdout, never changes exit
+// code, never throws. Skips --input/--plan-file/--spike modes.
+async function selfHealBoard({ selfHeal }: CommandContext & Seams) {
+  if (!selfHeal) return;
+  const { root, adapter, runChild } = selfHeal;
+  try {
+    // The budget bounds startup latency; reconcile is best-effort and the
+    // board self-heals on the next entry if it doesn't finish.
+    await raceStartupBudget(reconcileQueue({ repo: detectRepoSlug(root) }, { env: adapter.getEnv(), cwd: root, skipTerminalColumn: true, runChild }));
+  } catch { /* best-effort */ }
+}
+const SHELL: CommandShell<Args, StartupResult, Seams> = {
+  usage: `${USAGE}\n`,
+  parse: parseResolveDevLoopStartupCliArgs,
+  strictPaths: false,
+  operate,
+  outputToStderr: (result) => result.ok === false,
+  // The runner emits the bundle after the bounded board claim and before this self-heal,
+  // so a slow or hung gh reconcile can never delay the startup result.
+  afterOutput: selfHealBoard,
+  // A typed startup refusal also carries its reason and detail.
+  formatError(error) {
     const text = formatCliError(error);
-    process.stderr.write(`${error?.reason ? JSON.stringify({ ...JSON.parse(text), reason: error.reason, detail: error.detail }) : text}\n`);
-    process.exitCode = 1;
-  });
+    const failure = error as Failure | null | undefined;
+    return failure?.reason ? JSON.stringify({ ...JSON.parse(text), reason: failure.reason, detail: failure.detail }) : text;
+  },
+};
+// The process ends on its own: the board claim kills its gh children at the claim deadline,
+// so none outlives the claim. The reconcile after the bundle leaves its gh children unbounded.
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

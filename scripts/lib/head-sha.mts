@@ -18,7 +18,7 @@ export const FULL_HEAD_SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
  * Normalize a full head SHA. Returns the lowercased 40- or 64-hex SHA, or null
  * if the value is not a full-length hex SHA (a short prefix returns null).
  */
-export function normalizeFullHeadSha(value) {
+export function normalizeFullHeadSha(value: unknown): string | null {
   const normalized = String(value).trim().toLowerCase();
   return FULL_HEAD_SHA_RE.test(normalized) ? normalized : null;
 }
@@ -27,32 +27,3 @@ export const FULL_HEAD_SHA_ERROR =
   "--head-sha must be the FULL head commit SHA (40 or 64 hex chars), not a short prefix — " +
   "the findings-log ledger path and gate marker are keyed by it and the pre-merge check " +
   "resolves the full head SHA, so a prefix writes an unfindable ledger";
-
-/**
- * Fetch the PR head ref oid via `gh pr view --json headRefOid`.
- *
- * Shared by gate-evidence tooling that needs the current head to stamp a
- * verdict or audit which surface carries it. Centralizing the head-oid read
- * avoids hand-rolled copies drifting on case-normalization / error handling.
- * Returns the lowercased full oid.
- */
-export async function fetchPrHeadRefOid({ repo, pr }, { env = process.env, ghCommand = "gh", runChild }) {
-  if (typeof runChild !== "function") {
-    throw new Error("fetchPrHeadRefOid requires a runChild dispatch");
-  }
-  const res = await runChild(ghCommand, ["pr", "view", String(pr), "--repo", repo, "--json", "headRefOid"], env);
-  if (res.code !== 0) {
-    throw new Error(`gh pr view failed: ${res.stderr.trim() || `exit code ${res.code}`}`);
-  }
-  let payload;
-  try {
-    payload = JSON.parse(res.stdout.trim());
-  } catch (e) {
-    throw new Error(`Invalid JSON from gh pr view: ${e.message}`);
-  }
-  const head = typeof payload?.headRefOid === "string" && payload.headRefOid.trim().length > 0
-    ? payload.headRefOid.trim().toLowerCase()
-    : null;
-  if (!head) throw new Error("gh pr view returned no headRefOid");
-  return head;
-}

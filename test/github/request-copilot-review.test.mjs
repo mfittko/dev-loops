@@ -6,17 +6,18 @@ import os from "node:os";
 import path from "node:path";
 import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { afterAll, beforeAll, describe, it, mock, test } from "bun:test";
-import { captureStream, makeGhMock as makeGhMockRaw, runNode as runNodeHelper, trustGhEntries, withReviewRequestDefaults } from "../_helpers.mjs";
+import { captureStream, ensureTrustConfigCheckout, makeGhMock as makeGhMockRaw,trustGhEntries, withReviewRequestDefaults } from "../_helpers.mjs";
 
 // Gate-formatted fixture comments need a maintainer identity (ADR 0248).
 const makeGhMock = (entries, options) => makeGhMockRaw(trustGhEntries(entries), options);
 import { checkForCopilotComments, isCopilotReviewObservableViaGraphql, parseRequestCliArgs, performCopilotReviewRequest, runCli } from "../../scripts/github/request-copilot-review.mts";
-import { formatCliError } from "../../scripts/_core-helpers.mts";
 import { writeSuppressionMarker } from "../../scripts/loop/_post-convergence-review-suppression.mts";
 import { pullReceiptPath, templateReceiptPath, workOrderDigest } from "../../scripts/github/_work-order-protocol.mts";
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 
 const scriptPath = path.resolve("scripts/github/request-copilot-review.mts");
+// The in-process runCli cases read the trust config of this checkout.
+ensureTrustConfigCheckout(process.cwd(), scriptPath);
 
 const GH_ENTRIES = Symbol("request-copilot-review gh entries");
 const UNRESOLVED_THREAD_GRAPHQL = '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"t-1","isResolved":false,"comments":{"nodes":[]}}]}}}}}\n';
@@ -36,28 +37,21 @@ afterAll(async () => {
 });
 
 async function runNode(args = [], options = {}) {
-  if (args.includes("--help") || args.includes("-h")) {
-    return runNodeHelper(scriptPath, args, options);
-  }
   const stdout = captureStream();
   const stderr = captureStream();
   const env = options.env ?? process.env;
   const { runChild } = makeGhMock(env[GH_ENTRIES] ?? [], { repeatLastOnOverflow: true });
-  let code = 0;
-  try {
-    await runCli(args, {
-      stdout,
-      stderr,
-      env,
-      runChild: withReviewRequestDefaults(env[GH_ENTRIES] ?? [], runChild),
-      delayImpl: unexpectedDelay,
-      repoRoot: options.cwd ?? capFixtureRepoRoot,
-      setExitCode: (value) => { code = value; },
-    });
-  } catch (error) {
-    stderr.write(`${formatCliError(error)}\n`);
-    code = 1;
-  }
+  const exitCode = process.exitCode;
+  await runCli(args, {
+    stdout,
+    stderr,
+    env,
+    runChild: withReviewRequestDefaults(env[GH_ENTRIES] ?? [], runChild),
+    delayImpl: unexpectedDelay,
+    repoRoot: options.cwd ?? capFixtureRepoRoot,
+  });
+  const code = process.exitCode;
+  process.exitCode = exitCode ?? 0;
   return { code, stdout: stdout.get(), stderr: stderr.get() };
 }
 
@@ -370,7 +364,8 @@ const lingeringRequestEntries = (requestedAt) => [
   { stdout: '{"users":[{"login":"copilot-pull-request-reviewer[bot]"}],"teams":[]}\n' },
   { stdout: `{"isDraft":false,"state":"OPEN","number":17,"headRefOid":"newsha","reviews":[${lingeringErrorReview}],"statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS","name":"ci"}]}\n` },
   { stdout: `{"login":"copilot-pull-request-reviewer[bot]","created_at":"${requestedAt}"}\n`, assertArgContains: ["/timeline"] },
-  { stdout: '{"requested_reviewers":[]}\n', assertArgContains: ["DELETE"] },
+  { stdout: '{"requested_reviewers":[]}\n', assertArgContains: ["DELETE", "reviewers[]=copilot-pull-request-reviewer[bot]"] },
+  { stdout: '{"users":[],"teams":[]}\n' },
   { stdout: '{"requested_reviewers":[{"login":"copilot-pull-request-reviewer[bot]"}]}\n', assertArgContains: ["POST"] },
   { stdout: '{"users":[{"login":"copilot-pull-request-reviewer[bot]"}],"teams":[]}\n' },
   { stdout: `{"headRefOid":"newsha","reviews":[${lingeringErrorReview}]}\n` },
@@ -387,18 +382,56 @@ test("request-copilot-review re-requests when the request lingers after a curren
   assert.ok(deleteIndex >= 0 && postIndex > deleteIndex);
 });
 
-test("request-copilot-review throws before the re-request POST when withdrawing the lingering request fails", async () => {
+for (const [answer, read, message] of [
+  ["still there", { stdout: '{"users":[{"login":"copilot-pull-request-reviewer[bot]"}],"teams":[]}\n' }, /still there after the withdrawal/],
+  ["not readable", { exitCode: 1, stderr: "rate limited\n" }, /not readable after the withdrawal/],
+]) {
+  test(`request-copilot-review posts no re-request when the withdrawn request is ${answer}, and names the next command`, async () => {
+    const entries = [...lingeringRequestEntries("2026-09-27T20:00:00Z").slice(0, 4), read, read, read, read];
+    await assert.rejects(
+      () => runInProcess(["--repo", "owner/repo", "--pr", "17"], entries, { delayImpl: async () => {} }),
+      (error) => {
+        assert.match(error.message, message);
+        assert.match(error.recovery, /^re-run `dev-loops-run --repo-root \S+ scripts\/github\/request-copilot-review\.mjs --repo owner\/repo --pr 17`/);
+        assert.ok(!error.calls.some((c) => c.args.includes("POST")));
+        return true;
+      },
+    );
+  });
+}
+
+const failedRemovalEntries = () => {
   const entries = lingeringRequestEntries("2026-09-27T20:00:00Z");
   entries[3] = { exitCode: 1, stderr: "delete denied\n", assertArgContains: ["DELETE"] };
-  await assert.rejects(
-    () => runInProcess(["--repo", "owner/repo", "--pr", "17"], entries),
-    (error) => {
-      assert.match(error.message, /delete denied/);
-      assert.ok(error.calls.some((c) => c.args.includes("DELETE")));
-      assert.ok(!error.calls.some((c) => c.args.includes("POST")));
-      return true;
-    },
-  );
+  return entries;
+};
+
+for (const [answer, read, recoveryEnd] of [
+  ["still listed", { stdout: '{"users":[{"login":"copilot-pull-request-reviewer[bot]"}],"teams":[]}\n' }, /`$/],
+  ["not readable", { exitCode: 1, stderr: "rate limited\n" }, /` after `gh api repos\/owner\/repo\/pulls\/17\/requested_reviewers` answers$/],
+]) {
+  test(`request-copilot-review throws before the re-request POST when the failed removal leaves the request ${answer}`, async () => {
+    const entries = [...failedRemovalEntries().slice(0, 4), read, read, read, read];
+    const delays = [];
+    await assert.rejects(
+      () => runInProcess(["--repo", "owner/repo", "--pr", "17"], entries, { delayImpl: async (ms) => delays.push(ms) }),
+      (error) => {
+        assert.deepEqual(delays, [5000, 10000, 15000]);
+        assert.match(error.message, /delete denied/);
+        assert.match(error.recovery, /^re-run `dev-loops-run --repo-root \S+ scripts\/github\/request-copilot-review\.mjs --repo owner\/repo --pr 17`/);
+        assert.match(error.recovery, recoveryEnd);
+        assert.ok(error.calls.some((c) => c.args.includes("DELETE")));
+        assert.ok(!error.calls.some((c) => c.args.includes("POST")));
+        return true;
+      },
+    );
+  });
+}
+
+test("request-copilot-review re-requests when the failed removal was applied", async () => {
+  const { result, calls } = await runInProcess(["--repo", "owner/repo", "--pr", "17"], failedRemovalEntries());
+  assert.equal(result.status, "requested");
+  assert.ok(calls.some((c) => c.args.includes("POST")));
 });
 
 test("request-copilot-review keeps already-requested when the request is newer than the error review", async () => {
@@ -831,7 +864,7 @@ test("request-copilot-review propagates the final attempt's error when every bou
   await assert.rejects(
     () => runInProcess(["--repo", "owner/repo", "--pr", "17"], entries, { delayImpl }),
     (error) => {
-      assert.equal(error.message, "gh command failed: rate limited (attempt 3, final)");
+      assert.equal(error.message, "rate limited (attempt 3, final)");
       assert.deepEqual(error.calls.map((call) => asGraphqlMarker(call.args)), [
         REQUESTED_REVIEWERS_ARGS, PR_VIEW_ARGS,
         REQUEST_COPILOT_ARGS,
@@ -1387,19 +1420,12 @@ test("request-copilot-review wraps invalid gh JSON deterministically", async () 
   assert.equal(result.stdout, "");
   assert.deepEqual(JSON.parse(result.stderr), {
     ok: false,
-    error: "Invalid JSON from gh requested reviewers",
+    error: "gh requested reviewers payload has no users array",
+    recovery: "re-run this command after `gh api repos/owner/repo/pulls/17/requested_reviewers` returns a `users` array",
   });
 });
 
 test("request-copilot-review rejects malformed arguments deterministically", async () => {
-  const missingPr = await runNode(["--repo", "owner/repo"]);
-  assert.equal(missingPr.code, 1);
-  assert.equal(missingPr.stdout, "");
-  const missingPrErr = JSON.parse(missingPr.stderr);
-  assert.equal(missingPrErr.ok, false);
-  assert.equal(missingPrErr.error, "Requesting Copilot review requires both --repo <owner/name> and --pr <number>");
-  assert.equal(missingPrErr.hint, "run with --help for usage");
-
   const zeroPr = await runNode(["--repo", "owner/repo", "--pr", "0"]);
   assert.equal(zeroPr.code, 1);
   assert.equal(zeroPr.stdout, "");
@@ -1415,33 +1441,6 @@ test("request-copilot-review rejects malformed arguments deterministically", asy
   assert.equal(badRepoErr.ok, false);
   assert.equal(badRepoErr.error, "--repo must match <owner/name>");
   assert.equal(badRepoErr.hint, "run with --help for usage");
-
-  const unknown = await runNode(["--repo", "owner/repo", "--pr", "17", "--wat"]);
-  assert.equal(unknown.code, 1);
-  assert.equal(unknown.stdout, "");
-  const unknownErr = JSON.parse(unknown.stderr);
-  assert.equal(unknownErr.ok, false);
-  assert.equal(unknownErr.error, "Unknown argument: --wat");
-  assert.equal(unknownErr.hint, "run with --help for usage");
-
-  const forceWithUnknown = await runNode(["--repo", "owner/repo", "--pr", "17", "--force-rerequest-review", "--wat"]);
-  assert.equal(forceWithUnknown.code, 1);
-  const forceWithUnknownErr = JSON.parse(forceWithUnknown.stderr);
-  assert.equal(forceWithUnknownErr.error, "Unknown argument: --wat");
-});
-
-test("request-copilot-review --help prints usage and exits 0", async () => {
-  const helpLong = await runNode(["--help"]);
-  assert.equal(helpLong.code, 0);
-  assert.equal(helpLong.stderr, "");
-  assert(helpLong.stdout.includes("request-copilot-review.mjs"), `expected script name in help, got: ${helpLong.stdout}`);
-  assert(helpLong.stdout.includes("--repo"), `expected --repo in help`);
-  assert(helpLong.stdout.includes("--pr"), `expected --pr in help`);
-
-  const helpShort = await runNode(["-h"]);
-  assert.equal(helpShort.code, 0);
-  assert.equal(helpShort.stderr, "");
-  assert.equal(helpShort.stdout, helpLong.stdout);
 });
 
 test("checkForCopilotComments blocks when @copilot comment found from non-Copilot author", async () => {
@@ -2124,7 +2123,7 @@ test("the draft-gate round reset sees a clean verdict that lives only in the rev
 // The carried-convergence predicate reads the live thread list only after the
 // delta carries; a carried convergence needs zero unresolved threads.
 const NO_THREADS_ENTRY = { assertArgs: ["api", "graphql"], stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}\n' };
-const NO_BASE_REF_ENTRY = { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "baseRefName", "--jq", ".baseRefName"], stdout: "" };
+const NO_BASE_REF_ENTRY = { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "baseRefName"], stdout: "" };
 
 // AC2 (#1326): at the round cap, a post-convergence head bump whose delta since the
 // last Copilot-reviewed head is a PROVABLE pure doc/prose bump must NOT force a fresh
@@ -2192,7 +2191,7 @@ describe("operator-authorized post-convergence suppression marker (#1441)", () =
           assertArgs: ["api", "repos/owner/repo/compare/oldsha...newsha"],
           stdout: JSON.stringify({ status: "ahead", files: [{ filename: "src/foo.mjs", status: "modified" }] }) + "\n",
         },
-        { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "baseRefName", "--jq", ".baseRefName"], stdout: "main\n" },
+        { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "baseRefName"], stdout: "main\n" },
         {
           // The PR's own diff touches only a doc: the code file came in with the base move.
           assertArgs: ["api", "repos/owner/repo/compare/main...newsha"],
@@ -2261,7 +2260,7 @@ describe("operator-authorized post-convergence suppression marker (#1441)", () =
         },
         // The marker re-verification uses the shared delta basis, so it also
         // runs the base-relative reduction: still a PR-own code file.
-        { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "baseRefName", "--jq", ".baseRefName"], stdout: "main\n" },
+        { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "baseRefName"], stdout: "main\n" },
         {
           assertArgs: ["api", "repos/owner/repo/compare/main...newsha"],
           stdout: JSON.stringify({ status: "ahead", files: [{ filename: "src/foo.mjs", status: "modified" }] }) + "\n",

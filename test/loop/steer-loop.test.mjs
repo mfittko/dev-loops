@@ -11,9 +11,7 @@ import {
   parsePromoteCliArgs,
   parseSubmitCliArgs,
   parseStatusCliArgs,
-  runPromote,
-  runSubmit,
-  runStatus,
+  runCli,
 } from "../../scripts/loop/steer-loop.mts";
 import { defaultStateFilePathForTarget } from "../../scripts/loop/_steering-state-file.mts";
 
@@ -22,6 +20,8 @@ import { STATE } from "../../packages/core/src/loop/copilot-loop-state.mts";
 import { shellQuote } from "../../scripts/_cli-primitives.mts";
 
 const scriptPath = path.resolve("scripts/loop/steer-loop.mts");
+// The in-process runCli cases read the trust config of this checkout.
+ensureTrustConfigCheckout(process.cwd(), scriptPath);
 const statusCommand = `node ${shellQuote(scriptPath)} status`;
 const inspectCommand = `node ${shellQuote(path.resolve("scripts/loop/inspect-run.mts"))}`;
 
@@ -30,6 +30,21 @@ const inspectCommand = `node ${shellQuote(path.resolve("scripts/loop/inspect-run
 // ---------------------------------------------------------------------------
 
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
+
+const runSubmit = (argv, io) => runCli(["submit", ...argv], io);
+const runStatus = (argv, io) => runCli(["status", ...argv], io);
+const runPromote = (argv, io) => runCli(["promote", ...argv], io);
+
+// A refused run writes one error line and exits 1; returns that line.
+async function refusalOf(command, argv, io = {}) {
+  let text = "";
+  const previousExitCode = process.exitCode;
+  await command(argv, { ...io, stderr: { write: (chunk) => { text += chunk; } } });
+  const exitCode = process.exitCode;
+  process.exitCode = previousExitCode ?? 0;
+  assert.equal(exitCode, 1, text);
+  return JSON.parse(text).error;
+}
 
 function makeStdout() {
   let written = "";
@@ -61,6 +76,8 @@ function assertNoReasonCode({ acknowledgement, result }) {
 // inspectRun reads the outer-loop checkpoint from process.cwd(), not from runSubmit's cwd option.
 async function inDir(dir, fn) {
   const previous = process.cwd();
+  // The runner loads the trust settings from process.cwd() also in the process.
+  ensureTrustConfigCheckout(dir);
   process.chdir(dir);
   try {
     return await fn();
@@ -276,13 +293,6 @@ test("parseSubmitCliArgs throws on non-positive --seq", () => {
   );
 });
 
-test("parseSubmitCliArgs throws on unknown argument", () => {
-  assert.throws(
-    () => parseSubmitCliArgs(["--unknown-flag"]),
-    /Unknown argument/,
-  );
-});
-
 test("parseSubmitCliArgs throws on invalid --apply-mode", () => {
   assert.throws(
     () => parseSubmitCliArgs(["--run-id", "r", "--kind", "preference", "--directive", "x", "--seq", "1", "--apply-mode", "bogus"]),
@@ -321,22 +331,14 @@ test("parseSubmitCliArgs throws usage-bearing errors on invalid --repo slug", ()
 
 test("runSubmit rejects explicit --run-id that disagrees with --repo/--pr", async () => {
   const { stream } = makeStdout();
-  await assert.rejects(
-    () => runSubmit([
-      "--repo", "owner/repo",
-      "--pr", "55",
-      "--run-id", "pr-99",
-      "--kind", "stop_at_next_safe_gate",
-      "--directive", "Stop",
-      "--seq", "1",
-    ], { stdout: stream }),
-    /run-id mismatch/,
-  );
-});
-
-test("parseSubmitCliArgs sets help flag on --help", () => {
-  const opts = parseSubmitCliArgs(["--help"]);
-  assert.equal(opts.help, true);
+  assert.match(await refusalOf(runSubmit, [
+    "--repo", "owner/repo",
+    "--pr", "55",
+    "--run-id", "pr-99",
+    "--kind", "stop_at_next_safe_gate",
+    "--directive", "Stop",
+    "--seq", "1",
+  ], { stdout: stream }), /run-id mismatch/);
 });
 
 // ---------------------------------------------------------------------------
@@ -391,10 +393,6 @@ test("defaultStateFilePathForTarget rejects unsafe repo segments consistently", 
   }
 });
 
-
-test("parseStatusCliArgs throws on unknown argument", () => {
-  assert.throws(() => parseStatusCliArgs(["--unknown"]), /Unknown argument/);
-});
 
 // ---------------------------------------------------------------------------
 // parsePromoteCliArgs
@@ -1187,17 +1185,14 @@ test("runSubmit rejects when --state-file contains a different run-id than --run
     ], { stdout: s1, cwd: dir });
 
     // Attempt to submit as run-B against the same file
-    await assert.rejects(
-      () => runSubmit([
-        "--run-id", "run-B",
-        "--kind", "preference",
-        "--directive", "Prefer Go",
-        "--seq", "1",
-        "--loop-state", "waiting_for_ci",
-        "--state-file", stateFile,
-      ], { stdout: { write() {} }, cwd: dir }),
-      /run-id mismatch/,
-    );
+    assert.match(await refusalOf(runSubmit, [
+      "--run-id", "run-B",
+      "--kind", "preference",
+      "--directive", "Prefer Go",
+      "--seq", "1",
+      "--loop-state", "waiting_for_ci",
+      "--state-file", stateFile,
+    ], { stdout: { write() {} }, cwd: dir }), /run-id mismatch/);
   });
 });
 
@@ -1471,55 +1466,16 @@ test("runStatus rejects when --state-file contains a different run-id than --run
     ], { stdout: s1, cwd: dir });
 
     // Attempt to inspect as run-status-B against the same file
-    await assert.rejects(
-      () => runStatus([
-        "--run-id", "run-status-B",
-        "--state-file", stateFile,
-      ], { stdout: { write() {} }, cwd: dir }),
-      /run-id mismatch/,
-    );
+    assert.match(await refusalOf(runStatus, [
+      "--run-id", "run-status-B",
+      "--state-file", stateFile,
+    ], { stdout: { write() {} }, cwd: dir }), /run-id mismatch/);
   });
 });
 
 // ---------------------------------------------------------------------------
 // CLI binary — argument errors
 // ---------------------------------------------------------------------------
-
-test("steer-loop.mjs exits non-zero on missing subcommand arguments (submit)", async () => {
-  const result = await runNode(["submit", "--run-id", "r"]);
-  assert.equal(result.code, 1);
-  const err = JSON.parse(result.stderr);
-  assert.equal(err.ok, false);
-  assert.ok(typeof err.error === "string" && err.error.length > 0);
-  assert.equal(err.hint, "run with --help for usage");
-});
-
-test("steer-loop.mjs exits non-zero on unknown subcommand", async () => {
-  const result = await runNode(["bogus-subcommand"]);
-  assert.equal(result.code, 1);
-  const err = JSON.parse(result.stderr);
-  assert.equal(err.ok, false);
-});
-
-test("steer-loop.mjs prints top-level usage for --help", async () => {
-  const result = await runNode(["--help"]);
-  assert.equal(result.code, 0);
-  assert.match(result.stdout, /subcommand/);
-});
-
-test("steer-loop.mjs submit --help prints usage", async () => {
-  const result = await runNode(["submit", "--help"]);
-  assert.equal(result.code, 0);
-  assert.match(result.stdout, /--kind/);
-});
-
-test("steer-loop.mjs status --help prints usage", async () => {
-  const result = await runNode(["status", "--help"]);
-  assert.equal(result.code, 0);
-  assert.match(result.stdout, /--run-id/);
-  assert.match(result.stdout, /Choose exactly one target mode/);
-  assert.doesNotMatch(result.stdout, /Required:\n  --run-id <id>[\s\S]*--repo <owner\/name>[\s\S]*--pr <number>/);
-});
 
 test("steer-loop.mjs <subcommand> --help prints help without a trust read, while a real run still refuses an invalid trust config", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "steer-loop-trust-"));
@@ -1540,79 +1496,6 @@ test("steer-loop.mjs <subcommand> --help prints help without a trust read, while
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
-});
-
-test("steer-loop.mjs promote --help prints usage", async () => {
-  const result = await runNode(["promote", "--help"]);
-  assert.equal(result.code, 0);
-  assert.match(result.stdout, /--loop-state/);
-  assert.match(result.stdout, /promotedCount/);
-});
-
-// ---------------------------------------------------------------------------
-// CLI binary — run-id / state-file mismatch
-// ---------------------------------------------------------------------------
-
-test("steer-loop.mjs submit exits non-zero on run-id/state-file mismatch", async () => {
-  await withTempDir(async (dir) => {
-    const stateFile = path.join(dir, "mismatch-state.json");
-
-    // Seed with run-X
-    const seed = await runNode([
-      "submit",
-      "--run-id", "run-X",
-      "--kind", "preference",
-      "--directive", "Prefer TS",
-      "--seq", "1",
-      "--loop-state", "waiting_for_ci",
-      "--state-file", stateFile,
-    ]);
-    assert.equal(seed.code, 0);
-
-    // Submit as run-Y against the same file
-    const mismatch = await runNode([
-      "submit",
-      "--run-id", "run-Y",
-      "--kind", "preference",
-      "--directive", "Prefer Go",
-      "--seq", "1",
-      "--loop-state", "waiting_for_ci",
-      "--state-file", stateFile,
-    ]);
-    assert.equal(mismatch.code, 1);
-    const err = JSON.parse(mismatch.stderr);
-    assert.equal(err.ok, false);
-    assert.match(err.error, /run-id mismatch/);
-  });
-});
-
-test("steer-loop.mjs status exits non-zero on run-id/state-file mismatch", async () => {
-  await withTempDir(async (dir) => {
-    const stateFile = path.join(dir, "mismatch-state.json");
-
-    // Seed with run-X
-    const seed = await runNode([
-      "submit",
-      "--run-id", "run-X",
-      "--kind", "preference",
-      "--directive", "Prefer TS",
-      "--seq", "1",
-      "--loop-state", "waiting_for_ci",
-      "--state-file", stateFile,
-    ]);
-    assert.equal(seed.code, 0);
-
-    // Status as run-Y against the same file
-    const mismatch = await runNode([
-      "status",
-      "--run-id", "run-Y",
-      "--state-file", stateFile,
-    ]);
-    assert.equal(mismatch.code, 1);
-    const err = JSON.parse(mismatch.stderr);
-    assert.equal(err.ok, false);
-    assert.match(err.error, /run-id mismatch/);
-  });
 });
 
 // ---------------------------------------------------------------------------

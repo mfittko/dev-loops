@@ -4,40 +4,44 @@ import {
   buildParseError,
   formatCliError,
   isDirectCliRun,
-  normalizeVerdictSurface,
   parseReviewThreads,
-  summarizeGateReviewCommentMarkers,
-  summarizeGateReviewComments,
 } from "../_core-helpers.mts";
+import { normalizeVerdictSurface, summarizeGateReviewCommentMarkers, summarizeGateReviewComments } from "@dev-loops/core/github/gate-verdict-comment";
 // Historical machine-authored gate artifacts (a standalone findings review, a
 // deferred-summary comment) are excluded from evidence at the
 // true merge point — inside summarizeGateReviewComments/
 // summarizeGateReviewCommentMarkers in packages/core/src/github/
-// copilot-helpers.mts, re-exported here — so every caller of those two
+// gate-verdict-comment.mts — so every caller of those two
 // summarizers (this file, pre-pr-ready-gate.mjs, ready-for-review.mjs,
 // request-copilot-review.mjs) is covered by construction rather than needing
 // its own per-caller filter.
 import { access, readFile } from "node:fs/promises";
-import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { fetchGithubReviewThreadsPayload } from "./capture-review-threads.mts";
-import { countUnresolvedGateAuthoredThreadsFromRawNodes, fingerprintFinding } from "./_gate-finding-surface.mts";
+import { countUnresolvedGateAuthoredThreadsFromRawNodes, normalizePrReviewsPayload } from "./_round-ledger.mts";
+import { fingerprintFinding } from "./_gate-finding-text.mts";
 import { isGhBinaryMissing, restFetchPrView, restGetPaginatedJson } from "./_gh-rest-fallback.mts";
 import { readPrViewOnce } from "./_pr-view-memo.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { shellQuote } from "@dev-loops/core/cli/primitives";
 import { ghJson } from "@dev-loops/core/github/gh";
 import { isTrustedAssociation } from "@dev-loops/core/github/comment-trust";
-import { ConfigLoadFailedError, FANOUT_PROVENANCE_MIN_REVIEWERS, GATE_FULL_LABEL, assertConfigLoaded, configLoadFailure, isSizeOutcomeT1Clean, loadDevLoopConfig, loadDevLoopConfigStrict, stripConfigKeyPaths, resolveFanoutGroups, resolveGateAngleContract, resolveGateConfig, resolveGateDispatchMode, resolveLightMode, resolveRejectForeignAngles, resolveRequireFanoutEvidence, resolveRequireFanoutProvenance, findAngleEntry, resolveGateAngleScope, resolveReviewerRole } from "@dev-loops/core/config";
+import type { ConfigLoadError } from "@dev-loops/core/config";
+import { ConfigLoadFailedError, FANOUT_PROVENANCE_MIN_REVIEWERS, assertConfigLoaded, configLoadFailure, loadDevLoopConfig, loadDevLoopConfigStrict, stripConfigKeyPaths, resolveGateConfig, resolveRejectForeignAngles, resolveRequireFanoutEvidence, resolveRequireFanoutProvenance, findAngleEntry, resolveGateAngleScope } from "@dev-loops/core/config";
+import { resolveReviewerRole } from "@dev-loops/core/config/role-routing";
+import { GATE_FULL_LABEL, resolveFanoutGroups, resolveGateAngleContract, resolveGateDispatchMode, resolveLightMode } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { FANOUT_UNAVAILABLE_MESSAGE, JUDGE_DISPOSITIONS, VALID_SEVERITIES, baseAngleName, checkFanoutAngleCoverage, countFreshDispatchUnits, fanoutReviewerPairingError, freshAngleNames, ledgerAngleNames, listOpenActItems, normalizeSeverity, provenanceConsistencyError, resolveGateAngleCatalogKey } from "@dev-loops/core/loop/gate-fanin";
 import { detectMergeBaseChangedFiles, detectVersionOnlyManifests } from "../loop/detect-change-scope.mts";
 import { evaluatePrSizeBudget } from "../loop/check-size-budget.mts";
 import { buildLogPath } from "./write-gate-findings-log.mts";
 import { buildGateContextPath } from "./_gate-artifact-paths.mts";
 import { REVIEWER_UNIT_MAX_ANGLES, resolveReviewerUnitBound } from "@dev-loops/core/loop/reviewer-unit-bound";
-import { normalizePrReviewsPayload, resolveTrustedEvidencePredicate, prReviewsApiArgs, prReviewsApiPath } from "./_gate-finding-surface.mts";
-import { flattenPaginatedSlurp, resolveAuthenticatedLogin } from "./post-gate-findings.mts";
+import { prReviewsApiArgs, prReviewsApiPath } from "./_gate-finding-surface.mts";
+import { resolveTrustedEvidencePredicate } from "./_finding-markers.mts";
+import { commitResolves, readHeadDevloopsSource } from "./_devloops-source.mts";
+import { flattenPaginatedSlurp } from "./post-gate-findings.mts";
+import { resolveAuthenticatedLogin } from "./_viewer-login.mts";
 import { ensureAsyncRunnerOwnership } from "../loop/_pr-runner-coordination.mts";
 import { detectStaleRunner } from "../loop/_stale-runner-detection.mts";
 import { carryFromPostedVerdict } from "./_carried-verdict.mts";
@@ -194,7 +198,43 @@ Exit codes:
   2  Invalid --jq filter.
   3  Comment trust config refused (stderr JSON with a state field).`.trim();
 const parseError = buildParseError(USAGE);
-export function parseDetectCheckpointEvidenceCliArgs(argv) {
+type Json = any; // parsed gh, ledger or comment JSON
+type Config = Awaited<ReturnType<typeof loadDevLoopConfig>>["config"];
+type RunGhOptions = { env?: NodeJS.ProcessEnv; ghCommand?: string; runChild?: typeof defaultRunChild };
+type ReadLedger = (root: string, ledgerPath: string) => Promise<string>;
+type ContextUnit = { bounds: number[]; tiered: boolean };
+type Groups = ReturnType<typeof resolveFanoutGroups>;
+type LightTrack = Awaited<ReturnType<typeof readLightTrack>>;
+interface CliOptions {
+  help: boolean; repo?: string; pr?: number; skipFanoutLedgerCheck: boolean; readOnly?: boolean;
+  headDeclaredKeys?: string[]; headDeclaredKeysSha?: string; operatorFocusFile?: string; baseRefName?: string; patchId?: string;
+  rejectedActFps?: Set<string>; jq?: string; silent?: boolean; fields?: string;
+}
+type GatherOptions = Partial<CliOptions> & { repo: string; pr: number };
+interface GatherContext extends RunGhOptions {
+  cwd?: string; recordCarry?: boolean; prViewMemo?: Parameters<typeof readPrViewOnce>[1]; requireViewer?: boolean;
+  readOnly?: boolean; unresolvedGateThreadCount?: number;
+}
+interface MarkerView {
+  visible: boolean; headSha?: string | null; verdict?: string | null; executionMode?: string | null; inlineReason?: string | null;
+  contractComplete?: boolean; converged?: { malformed?: boolean }; convergedFromHeadSha?: string | null; carriedFrom?: string | null;
+  ledgerPath?: string | null; sizeOutcome?: Json; sizeTouchesT1?: Json;
+}
+interface Evidence {
+  repo: string; pr: number; currentHeadSha: string; draftGate: MarkerView; preApprovalGateMarker: MarkerView;
+  reviews?: Json[]; comments?: Json[]; reviewsReadFailed?: boolean;
+}
+interface GateEntry {
+  name: string; executionMode: string | null; inlineReason: string | null; scopeUnderThreshold: boolean;
+  lightTrack?: LightTrack; scopeCause?: string; ledgerPath: string; ledgerExists: boolean; logEdited?: boolean;
+  provenance: Json; contextUnitBound: ContextUnit; resolvedGroups: Groups; baseResolvedGroups?: Groups; basePerAngle?: boolean;
+  mandatoryAngles: string[]; anglePool: string[] | null; weakenedMandatory: { angle: string; fields: string[]; variants?: string[] }[];
+}
+interface FanoutEnforcement {
+  required: boolean; gates: GateEntry[]; requireProvenance?: boolean; rejectForeignAngles?: boolean; lightMode?: boolean;
+  hasFullLabel?: boolean; actList?: Awaited<ReturnType<typeof readActListInAny>>; editedLogs?: string[];
+}
+export function parseDetectCheckpointEvidenceCliArgs(argv: readonly string[]): CliOptions {
   const { tokens } = parseArgs({
     args: [...argv],
     options: {
@@ -214,7 +254,7 @@ export function parseDetectCheckpointEvidenceCliArgs(argv) {
     strict: false,
     tokens: true,
   });
-  const options = {
+  const options: CliOptions = {
     help: false,
     repo: undefined,
     pr: undefined,
@@ -293,7 +333,7 @@ export function parseDetectCheckpointEvidenceCliArgs(argv) {
 // itself fails (ENOENT — the binary is not on PATH); a `gh` invocation that runs
 // and fails for any other reason (auth, rate limit, a real 404) is a genuine
 // error and is never silently retried through the REST fallback.
-async function runGhJson(args, { env, ghCommand, runChild = defaultRunChild, restFallback = null }) {
+async function runGhJson(args: string[], { env, ghCommand, runChild = defaultRunChild, restFallback = null }: RunGhOptions & { restFallback?: (() => Promise<Json>) | null }): Promise<Json> {
   try {
     return await ghJson(args, { env, ghCommand, runChild });
   } catch (error) {
@@ -303,7 +343,7 @@ async function runGhJson(args, { env, ghCommand, runChild = defaultRunChild, res
     throw error;
   }
 }
-function normalizeIssueCommentsPayload(payload) {
+function normalizeIssueCommentsPayload(payload: Json): Json[] {
   if (!Array.isArray(payload)) {
     throw new Error("Invalid gh issue comments payload: expected an array");
   }
@@ -334,7 +374,7 @@ function emptyGateSummary() {
     updatedAt: null,
   };
 }
-function normalizeGateSummary(summary) {
+function normalizeGateSummary(summary: Json) {
   if (!summary) {
     return emptyGateSummary();
   }
@@ -376,7 +416,7 @@ function emptyGateMarkerSummary() {
     updatedAt: null,
   };
 }
-function normalizeGateMarkerSummary(summary) {
+function normalizeGateMarkerSummary(summary: Json) {
   if (!summary) {
     return emptyGateMarkerSummary();
   }
@@ -412,13 +452,13 @@ function normalizeGateMarkerSummary(summary) {
  * human login the two streams surface against the one existing resolver
  * rather than reimplementing its bot-exclusion/head-pinning/marker rules.
  */
-function anyFreshHumanApproval({ repo, pr, currentHeadSha, currentPatchId = null, reviews: allReviews, comments: allComments, env = process.env }) {
+function anyFreshHumanApproval({ repo, pr, currentHeadSha, currentPatchId = null, reviews: allReviews, comments: allComments, env = process.env }: { repo: string; pr: number; currentHeadSha: string; currentPatchId?: string | null; reviews: Json[]; comments: Json[]; env?: NodeJS.ProcessEnv }) {
   // Only association-trusted entries can approve (ADR 0248); a stranger's
   // "approve merge <head>" comment or APPROVED review never satisfies the gate.
   const reviews = allReviews.filter((e) => e?.trusted === true);
   // The record check of MERGE-ASK-APPROVAL runs here too, so this gate and the merge wrapper read one approval rule.
   const { comments, refusals, codexRecovery } = filterAskApprovalComments({ comments: allComments.filter((e) => e?.trusted === true), repo, pr: Number(pr), currentHeadSha, currentPatchId, env });
-  const candidateLogins = new Set();
+  const candidateLogins = new Set<string>();
   for (const entry of reviews) {
     if (typeof entry?.login === "string" && entry.login.length > 0) candidateLogins.add(entry.login);
   }
@@ -441,7 +481,7 @@ function anyFreshHumanApproval({ repo, pr, currentHeadSha, currentPatchId = null
  * (merge-time) and upsert-checkpoint-verdict.mjs (post-time) both call this
  * against the same `gate` descriptor so the two can never drift apart.
  */
-export function evaluateInlineFanoutMode(gate, fanoutEnforcement) {
+export function evaluateInlineFanoutMode(gate: Pick<GateEntry, "name" | "executionMode" | "inlineReason" | "scopeUnderThreshold" | "lightTrack" | "scopeCause">, fanoutEnforcement: Pick<FanoutEnforcement, "lightMode" | "hasFullLabel">) {
   // Light-mode acceptance: fail CLOSED unless every condition below
   // holds. Any non-light inline verdict falls through to the rejection below.
   const lightAccepted =
@@ -466,13 +506,13 @@ export function evaluateInlineFanoutMode(gate, fanoutEnforcement) {
  * "unknown thread state" sentinel that fails CLOSED at merge), never 0.
  * A genuine non-negative integer count passes through unchanged.
  */
-export function coerceUnresolvedThreadCount(parsedThreads) {
+export function coerceUnresolvedThreadCount(parsedThreads: Json) {
   const raw = parsedThreads?.summary?.unresolvedThreads;
   return Number.isInteger(raw) && raw >= 0 ? raw : -1;
 }
-export function buildPreMergeGateCheck(evidence, unresolvedThreadCount = null, staleRunnerCheck = null, fanoutEnforcement = null, { skipFanoutLedgerCheck = false, patchId = null, env = process.env } = {}) {
-  const failures = [];
-  const warnings = [];
+export function buildPreMergeGateCheck(evidence: Evidence, unresolvedThreadCount: number | null = null, staleRunnerCheck: { ok: boolean; failures: string[] } | null = null, fanoutEnforcement: FanoutEnforcement | null = null, { skipFanoutLedgerCheck = false, patchId = null, env = process.env }: { skipFanoutLedgerCheck?: boolean; patchId?: string | null; env?: NodeJS.ProcessEnv } = {}) {
+  const failures: string[] = [];
+  const warnings: string[] = [];
   if (!(evidence.draftGate.visible && evidence.draftGate.verdict === "clean")) {
     failures.push("missing visible clean draft_gate comment");
   } else if (evidence.draftGate.converged?.malformed) {
@@ -723,7 +763,7 @@ export const EVIDENCE_STATE = Object.freeze({
 // bad is an actual problem (violation). Head-mismatch is not a separate case
 // here: summarizeGateReviewCommentMarkers already filters markers to the exact
 // current head, so a marker for a stale/older head is simply invisible (absent).
-function gateVerdictState({ visible, verdict, contractComplete = true }) {
+function gateVerdictState({ visible, verdict, contractComplete = true }: Pick<MarkerView, "visible" | "verdict" | "contractComplete">) {
   if (!visible) return "absent";
   if (contractComplete === false) return "bad";
   return verdict === "clean" ? "clean" : "bad";
@@ -740,7 +780,7 @@ function gateVerdictState({ visible, verdict, contractComplete = true }) {
  * definition — a clean-gates PR can still fail on an unrelated pre-merge
  * check, which is a real problem (violation), not "waiting".
  */
-export function deriveEvidenceState(evidence, preMergeGateCheck) {
+export function deriveEvidenceState(evidence: Pick<Evidence, "draftGate" | "preApprovalGateMarker">, preMergeGateCheck?: { ok?: boolean } | null) {
   const draftState = gateVerdictState({ visible: evidence.draftGate.visible, verdict: evidence.draftGate.verdict });
   const preApprovalState = gateVerdictState({
     visible: evidence.preApprovalGateMarker.visible,
@@ -756,7 +796,7 @@ export function deriveEvidenceState(evidence, preMergeGateCheck) {
   return preMergeGateCheck?.ok === true ? EVIDENCE_STATE.SATISFIED : EVIDENCE_STATE.VIOLATION;
 }
 
-async function ledgerExists(fullPath) {
+async function ledgerExists(fullPath: string) {
   try {
     await access(fullPath);
     return true;
@@ -769,7 +809,7 @@ async function ledgerExists(fullPath) {
  * (main + every worktree). A ledger written in the PR worktree is
  * found even when the check runs from a different checkout's git-toplevel.
  */
-async function ledgerExistsInAny(checkouts, ledgerPath) {
+async function ledgerExistsInAny(checkouts: string[], ledgerPath: string) {
   for (const root of checkouts) {
     if (await ledgerExists(path.resolve(root, ledgerPath))) {
       return true;
@@ -786,14 +826,14 @@ async function ledgerExistsInAny(checkouts, ledgerPath) {
  * emit-fanout-dispatch for the head.
  * Returns undefined (the default) for a ledger with no recorded dispatch units.
  */
-const DEFAULT_CONTEXT_UNIT = { bounds: [REVIEWER_UNIT_MAX_ANGLES], tiered: false };
-function corroboratedUnitBound(prov, contextUnit) {
+const DEFAULT_CONTEXT_UNIT: ContextUnit = { bounds: [REVIEWER_UNIT_MAX_ANGLES], tiered: false };
+function corroboratedUnitBound(prov: Json, contextUnit: ContextUnit) {
   if (prov?.dispatchUnits == null) return undefined;
   const ledgerBound = resolveReviewerUnitBound(prov.unitBound);
   return ledgerBound > REVIEWER_UNIT_MAX_ANGLES && !contextUnit.bounds.includes(ledgerBound) ? REVIEWER_UNIT_MAX_ANGLES : ledgerBound;
 }
 // Units (cap-split in order, as the emitter does) that hold at least one fresh angle.
-function countUnitsWithFreshAngle(groups, fresh) {
+function countUnitsWithFreshAngle(groups: Groups, fresh: Set<string>) {
   let count = 0;
   for (const { angles } of groups) {
     for (let i = 0; i < angles.length; i += REVIEWER_UNIT_MAX_ANGLES) {
@@ -803,7 +843,7 @@ function countUnitsWithFreshAngle(groups, fresh) {
   return count;
 }
 // A corroborated applied size tier (context sizeTier.tier, independent of its numeric bound) legitimately packs a small round into one unit, so one reviewer suffices there.
-function requiredFanoutReviewers(prov, contextUnit) {
+function requiredFanoutReviewers(prov: Json, contextUnit: ContextUnit) {
   const tiered = (corroboratedUnitBound(prov, contextUnit) ?? REVIEWER_UNIT_MAX_ANGLES) > REVIEWER_UNIT_MAX_ANGLES || (prov?.dispatchUnits != null && contextUnit.tiered);
   return Math.max(tiered ? 1 : FANOUT_PROVENANCE_MIN_REVIEWERS, countFreshDispatchUnits(prov.perAngle));
 }
@@ -817,8 +857,8 @@ function requiredFanoutReviewers(prov, contextUnit) {
  * never found. The exit is to rebuild the gate-context artifact and re-emit at
  * the default root for that head.
  */
-async function readContextUnitBoundInAny(checkouts, contextPath) {
-  const bounds = new Set();
+async function readContextUnitBoundInAny(checkouts: string[], contextPath: string): Promise<ContextUnit> {
+  const bounds = new Set<number>();
   let tiered = false;
   for (const root of checkouts) {
     try {
@@ -845,12 +885,15 @@ async function readContextUnitBoundInAny(checkouts, contextPath) {
  * inline verdicts never trigger this read. Every copy is read, so a satisfying
  * earlier copy never skips the seal check of the main checkout's copy.
  */
-async function readLedgerProvenanceInAny(checkouts, ledgerPath, readLedger, criteria = {}) {
+async function readLedgerProvenanceInAny(checkouts: string[], ledgerPath: string, readLedger: ReadLedger, criteria: {
+  requireProvenance?: boolean; mandatoryAngles?: string[]; anglePool?: string[] | null; rejectForeignAngles?: boolean;
+  config?: Config; gateKey?: string; hasFullLabel?: boolean; contextUnitBound?: ContextUnit;
+} = {}): Promise<Json> {
   const {
     requireProvenance = false, mandatoryAngles = [], anglePool = null, rejectForeignAngles = true,
     config = null, gateKey = "draft_gate", hasFullLabel = false, contextUnitBound = DEFAULT_CONTEXT_UNIT,
   } = criteria;
-  const satisfies = (prov) => {
+  const satisfies = (prov: Json) => {
     if (provenanceConsistencyError(prov) !== null) return false;
     // The floor and the pairing cross-check both key off this candidate
     // ledger's OWN angles/groups (resolveFanoutGroups over its fresh and
@@ -892,18 +935,18 @@ async function readLedgerProvenanceInAny(checkouts, ledgerPath, readLedger, crit
  * posted pre_approval_gate marker's mode; the ledger's own field defaults to
  * inline when unset, so it never grants the no-judge exemption.
  */
-async function readActListInAny(checkouts, ledgerPath, readLedger, markerExecutionMode, rejectedActFps = new Set()) {
+async function readActListInAny(checkouts: string[], ledgerPath: string, readLedger: ReadLedger, markerExecutionMode: string | null | undefined, rejectedActFps = new Set<string>()) {
   let exists = false;
-  let unreadable = null;
-  let open = null;
-  let unjudged = null;
-  const dropped = new Set();
+  let unreadable: { path: string } | null = null;
+  let open: { path: string; items: ReturnType<typeof listOpenActItems> } | null = null;
+  let unjudged: { path: string; count: number } | null = null;
+  const dropped = new Set<string>();
   for (const root of checkouts) {
     const full = path.resolve(root, ledgerPath);
     let parsed;
     try {
       parsed = JSON.parse(await readLedger(root, ledgerPath));
-    } catch (error) {
+    } catch (error: any) {
       if (error?.code !== "ENOENT") {
         exists = true;
         // An edited log has its own seal failure.
@@ -916,7 +959,7 @@ async function readActListInAny(checkouts, ledgerPath, readLedger, markerExecuti
     // canonical severity, or a non-empty angle, or carries a disposition outside the
     // canonical set is malformed, not judged.
     if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.findings)
-      || parsed.findings.some((f) => !f || typeof f !== "object" || Array.isArray(f) || typeof f.summary !== "string" || f.summary.trim().length === 0
+      || parsed.findings.some((f: Json) => !f || typeof f !== "object" || Array.isArray(f) || typeof f.summary !== "string" || f.summary.trim().length === 0
         || !VALID_SEVERITIES.has(normalizeSeverity(f.severity)) || typeof f.angle !== "string" || f.angle.trim().length === 0
         || (f.judgeDisposition != null && !JUDGE_DISPOSITIONS.includes(f.judgeDisposition)))) {
       unreadable ??= { path: full };
@@ -931,7 +974,7 @@ async function readActListInAny(checkouts, ledgerPath, readLedger, markerExecuti
     });
     if (!open && items.length > 0) open = { path: full, items };
     // An inline (light-mode) round carries no judge pass, so only a non-inline marker is checked.
-    const unjudgedCount = parsed.findings.filter((f) => !f?.judgeDisposition).length;
+    const unjudgedCount = parsed.findings.filter((f: Json) => !f?.judgeDisposition).length;
     if (!unjudged && markerExecutionMode !== "inline_single_agent" && unjudgedCount > 0) unjudged = { path: full, count: unjudgedCount };
   }
   return exists ? { ledgerPath, unreadable, open, unjudged, dropped: [...dropped] } : null;
@@ -940,92 +983,12 @@ async function readActListInAny(checkouts, ledgerPath, readLedger, markerExecuti
 export { parseHeadDeclaredKeys };
 
 /** The declared set applies only to the head it was reported for; a missing or different SHA yields the empty set (fail closed). */
-export function bindHeadDeclaredKeys(keys, keysSha, currentHeadSha) {
+export function bindHeadDeclaredKeys(keys: string[] | null | undefined, keysSha: string | null | undefined, currentHeadSha: string | null | undefined) {
   return keysSha && keysSha === currentHeadSha ? (keys ?? []) : [];
 }
 
-// A committed `.devloops` is a small hand-authored config file; 8 MiB is
-// already many times larger than any legitimate one, so bounding `git show`
-// here only guards against a runaway/corrupt blob, never a real config.
-const HEAD_DEVLOOPS_MAX_BUFFER_BYTES = 8 * 1024 * 1024;
-
-/**
- * Read a commit-ish's committed config file `baseName` (default `.devloops`;
- * bare, then `.yaml`/`.yml`/`.json`, matching loadDevLoopConfig's own disk
- * precedence) via `git show`.
- * The ref is any commit-ish: a PR head SHA or `origin/<base>`.
- * Git worktrees of the same repo share one object store, so this succeeds
- * from ANY checkout as long as the head commit was fetched into ANY of
- * them — no need to loop over `resolveLedgerCheckouts` the way ledger BYTE
- * reads do (those are gitignored tmp/ files, not git objects).
- * @returns {{ ok: true, raw: string|null, path: string } | { ok: false }}
- *   `ok: false` means either the COMMIT itself isn't resolvable locally
- *   (never fetched anywhere sharing this .git) OR a `baseName` file that DOES
- *   exist at this ref failed to read for some other reason (oversized blob,
- *   object-store error, or a listed file whose blob is missing) — either way
- *   the caller decides: the checkpoint detector fails with `config_load_failed`
- *   for the base read and, with a base ref name, for the head read (without
- *   one the head read falls back to its policy config), and merge-pr
- *   refuses with `configError`. Never silently take DEFAULTS in place of
- *   an override that actually exists. `raw: null` (`ok: true`) means the
- *   commit resolves and every extension was confirmed genuinely ABSENT at
- *   this ref — the commit holds no such file, a legitimate state and not a
- *   failure.
- */
-export function readHeadDevloopsSource(repoRoot, headSha, baseName = ".devloops") {
-  for (const ext of ["", ".yaml", ".yml", ".json"]) {
-    const relPath = `${baseName}${ext}`;
-    const ref = `${headSha}:${relPath}`;
-    try {
-      // Existence probe FIRST, separate from the content read below, so a
-      // read failure on a path that genuinely exists is never confused with
-      // the path simply not existing at this extension/ref.
-      execFileSync("git", ["cat-file", "-e", ref], { cwd: repoRoot, env: gitEnvNoDirOverrides(), stdio: ["ignore", "ignore", "ignore"] });
-    } catch {
-      // Absent at this extension for this ref — try the next. cat-file also
-      // fails for a listed file whose blob is unreadable, so a file is
-      // absent only when the tree does not list it. A listed file or a failed
-      // tree check falls through to the content read, which fails closed.
-      try {
-        const listed = execFileSync("git", ["ls-tree", "--full-tree", headSha, "--", relPath], {
-          cwd: repoRoot, env: gitEnvNoDirOverrides(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 30_000,
-        });
-        if (!listed) continue;
-      } catch {
-        // Fall through to the content read.
-      }
-    }
-    try {
-      const raw = execFileSync("git", ["show", ref], {
-        cwd: repoRoot, env: gitEnvNoDirOverrides(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
-        maxBuffer: HEAD_DEVLOOPS_MAX_BUFFER_BYTES,
-      });
-      return { ok: true, raw, path: relPath };
-    } catch {
-      // The path exists at this ref but reading it failed (e.g. it exceeds
-      // maxBuffer, or another object-store error) — this is NOT absence, so
-      // it must fail CLOSED (never fall through to a later extension, and
-      // never reach the raw:null/head-defaults branch below), so the caller
-      // cannot silently loosen enforcement to head defaults.
-      return { ok: false };
-    }
-  }
-  return commitResolves(repoRoot, headSha) ? { ok: true, raw: null, path: baseName } : { ok: false };
-}
-
-function commitResolves(repoRoot, sha) {
-  try {
-    execFileSync("git", ["cat-file", "-e", `${sha}^{commit}`], {
-      cwd: repoRoot, env: gitEnvNoDirOverrides(), stdio: ["ignore", "ignore", "ignore"], timeout: 30_000,
-    });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /** The fields of one angle that decide review strength, read with the resolvers the dispatch side calls. */
-function angleStrength(config, gateKey, name) {
+function angleStrength(config: Config, gateKey: string, name: string) {
   const { persona, prompt } = resolveReviewerRole(config, name);
   const entries = [findAngleEntry(config, name), findAngleEntry(config, name, gateKey)];
   return {
@@ -1038,8 +1001,9 @@ function angleStrength(config, gateKey, name) {
 }
 
 // With a base ref name an unreadable head angle layer fails closed: the policy-config fallback would compare the base with itself.
-function headConfigUnreadable(message) {
-  return new ConfigLoadFailedError(configLoadFailure({ errors: [{ message }] }));
+function headConfigUnreadable(message: string) {
+  // Casts: configLoadFailure reads only the message of an error, and one error always yields a failure.
+  return new ConfigLoadFailedError(configLoadFailure({ errors: [{ message } as ConfigLoadError] })!);
 }
 
 /**
@@ -1063,7 +1027,7 @@ function headConfigUnreadable(message) {
  * `.pi/dev-loop/defaults` throw it too. Without `baseRefName`, the first three
  * fall back to `policyConfig`.
  */
-async function resolveAngleLayerConfig({ policyConfig, repoRoot, pr, headSha, headDeclaredKeys = [], baseRefName = null }) {
+async function resolveAngleLayerConfig({ policyConfig, repoRoot, pr, headSha, headDeclaredKeys = [], baseRefName = null }: { policyConfig: Config; repoRoot: string; pr: number; headSha: string; headDeclaredKeys?: string[]; baseRefName?: string | null }): Promise<Config> {
   const hasHead = typeof headSha === "string" && headSha.trim().length > 0;
   const source = hasHead ? readHeadDevloopsSource(repoRoot, headSha) : null;
   if (!source?.ok) {
@@ -1089,7 +1053,7 @@ async function resolveAngleLayerConfig({ policyConfig, repoRoot, pr, headSha, he
   // validation it can break) fails closed with config_load_failed; never fall
   // back to the policy config. Errors in the other layers are not the head's
   // concern.
-  const headAttributable = (error) => error.layer === "devloops" || error.layer === "merged";
+  const headAttributable = (error: ConfigLoadError) => error.layer === "devloops" || error.layer === "merged";
   const headErrors = (loaded.errors ?? []).filter(headAttributable);
   // A PR that adds a config key only its own (newer) schema knows is rejected by
   // this trusted default-branch schema. When every head error is an
@@ -1102,7 +1066,8 @@ async function resolveAngleLayerConfig({ policyConfig, repoRoot, pr, headSha, he
   if (headErrors.length > 0 && headErrors.every((e) => e.unknownKeysOnly && e.unknownKeys?.every((k) => headDeclaredKeys.includes(k)))) {
     loaded = await loadDevLoopConfig({
       repoRoot,
-      devloopsOverride: { raw: stripConfigKeyPaths(source.raw, source.path, headErrors.flatMap((e) => e.unknownKeys)), path: source.path },
+      // Cast: a devloops error exists only for a source with content, so raw is not null.
+      devloopsOverride: { raw: stripConfigKeyPaths(source.raw!, source.path, headErrors.flatMap((e) => e.unknownKeys!)), path: source.path },
     });
     assertConfigLoaded({ ...loaded, errors: (loaded.errors ?? []).filter(headAttributable) });
     return loaded.config;
@@ -1112,17 +1077,20 @@ async function resolveAngleLayerConfig({ policyConfig, repoRoot, pr, headSha, he
 }
 
 // With a base ref name the policy config comes from origin/<base>, so a PR head cannot relax its own merge. Never falls back to disk.
-async function loadPolicyConfig(repoRoot, baseRefName) {
+async function loadPolicyConfig(repoRoot: string, baseRefName: string | null | undefined): Promise<Config> {
   if (!baseRefName) return (await loadDevLoopConfigStrict({ repoRoot })).config;
   const ref = `origin/${baseRefName}`;
   const source = readHeadDevloopsSource(repoRoot, ref);
   const defaults = readHeadDevloopsSource(repoRoot, ref, ".pi/dev-loop/defaults");
-  const loaded = source.ok && defaults.ok
+  const loaded: { config?: Config; errors: ConfigLoadError[]; checkoutVersion?: string | null } = source.ok && defaults.ok
     ? await loadDevLoopConfig({ repoRoot, devloopsOverride: { raw: source.raw, path: source.path }, defaultsOverride: { raw: defaults.raw, path: defaults.path } })
-    : { errors: [{ message: `${source.ok ? ".pi/dev-loop/defaults" : ".devloops"} could not be read`, layer: source.ok ? "defaults" : "devloops" }] };
+    // Cast: this fallback error has no file path, and no reader of it takes one.
+    : { errors: [{ message: `${source.ok ? ".pi/dev-loop/defaults" : ".devloops"} could not be read`, layer: source.ok ? "defaults" : "devloops" } as ConfigLoadError] };
   // The base recovery cannot clear an error of the toolchain's extension defaults, so that keeps its own message.
-  if (!(loaded.errors ?? []).some((e) => e.layer !== "extensionDefaults")) return assertConfigLoaded(loaded).config;
-  const failure = configLoadFailure(loaded);
+  // Cast: a load with no error comes from loadDevLoopConfig, which sets config.
+  if (!(loaded.errors ?? []).some((e: ConfigLoadError) => e.layer !== "extensionDefaults")) return assertConfigLoaded(loaded).config!;
+  // Cast: the line above returns when the load has no error, so a failure exists here.
+  const failure = configLoadFailure(loaded)!;
   throw new ConfigLoadFailedError({
     ...failure,
     errors: [`base config at ${ref}: ${failure.errors.join("; ")}; run \`git fetch origin ${baseRefName}\` or fix the base .devloops or .pi/dev-loop/defaults, then call merge-pr again`],
@@ -1160,14 +1128,11 @@ async function loadPolicyConfig(repoRoot, baseRefName) {
  * that one check and every floor is recomputed; each gate then records
  * `lightTrack` so a refusal can name the recovery.
  */
-// isSizeOutcomeT1Clean: the ONE shared T1-clean predicate for the
-// GATE-EXEC-PROPORTIONALITY size-outcome floor now lives in
-// packages/core/src/config/config.mts (imported above) so this merge gate and
-// resolveGateDispatchMode never drift onto two independently-maintained floor
-// implementations. Re-exported here for import-path back-compat.
-export { isSizeOutcomeT1Clean };
-
-export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGateMarker, preApprovalGateMarker, config, cwd, hasFullLabel = false, baseRef = null, headDeclaredKeys = [], readLightTrack = null, rejectedActFps, baseRefName = null }) {
+export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGateMarker, preApprovalGateMarker, config, cwd, hasFullLabel = false, baseRef = null, headDeclaredKeys = [], readLightTrack = null, rejectedActFps, baseRefName = null }: {
+  repo: string; pr: number; currentHeadSha: string; draftGateMarker: Json; preApprovalGateMarker: Json; config: Config; cwd: string;
+  hasFullLabel?: boolean; baseRef?: string | null; headDeclaredKeys?: string[]; readLightTrack?: (() => Promise<LightTrack>) | null;
+  rejectedActFps?: Set<string>; baseRefName?: string | null;
+}): Promise<FanoutEnforcement> {
   // Defensive only: callers strict-load and fail closed before this point, so a
   // null/undefined config never arrives here in practice.
   const checkouts = resolveLedgerCheckouts(cwd);
@@ -1176,12 +1141,12 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
   // refusal there would have no exit.
   const mainRoot = resolveMainWorktreeRoot(cwd);
   const edited = new Map(); // log path -> gate
-  const ledgerReader = (gate) => async (root, ledgerPath) => {
+  const ledgerReader = (gate: string) => async (root: string, ledgerPath: string) => {
     const full = path.resolve(root, ledgerPath);
     if (root !== mainRoot) return readFile(full, "utf8");
     try {
       return await readSealed(full);
-    } catch (error) {
+    } catch (error: any) {
       if (error?.code === OUT_OF_BAND_WRITE) edited.set(full, gate);
       throw error;
     }
@@ -1194,7 +1159,7 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
     ? await readActListInAny(checkouts, buildLogPath({ repo, pr, gate: "pre_approval_gate", headSha: paHead, tmpRoot: "tmp" }), ledgerReader("pre_approval_gate"), preApprovalGateMarker.executionMode, rejectedActFps)
     : null;
   // Called after every read, so `edited` is complete. The head comes from the log's file name: a carried log sits at an earlier head.
-  const withLedgerFacts = (enforcement) => {
+  const withLedgerFacts = (enforcement: FanoutEnforcement): FanoutEnforcement => {
     const editedLogs = [...edited].map(([file, gate]) =>
       `${gate}: ${OUT_OF_BAND_WRITE}: ${file} was edited after its writer sealed it. Recovery: run \`dev-loops-run --repo-root ${shellQuote(mainRoot)} scripts/github/quarantine-gate-findings-log.mjs --repo ${repo} --pr ${pr} --gate ${gate} --prev-head ${path.basename(file, ".json").slice(gate.length + 1)}\`, then rerun the \`gate write-findings-log\` command of that round in the lane worktree (when its files are gone, run the gate round again; for a draft_gate round on a ready PR, run \`pr convert-to-draft\` first), then rerun the merge check`);
     return { ...enforcement, ...(actList ? { actList } : {}), ...(editedLogs.length > 0 ? { editedLogs } : {}) };
@@ -1243,11 +1208,11 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
   // additive-aware pool). The pool matches the write paths; `mandatoryAngles`
   // also includes the base floor, which they do not enforce. The field names here (`mandatoryAngles`/`anglePool`) are exactly what
   // buildPreMergeGateCheck reads off each gate entry.
-  const buildAngleFields = (gateKey) => {
+  const buildAngleFields = (gateKey: "draft" | "preApproval") => {
     const { mandatoryAngles, pool } = resolveGateAngleContract(angleConfig, gateKey);
     const { mandatoryAngles: floor, pool: basePool } = resolveGateAngleContract(config, gateKey);
-    const differing = (a, b) => Object.keys(a).filter((field) => JSON.stringify(a[field]) !== JSON.stringify(b[field]));
-    const matchName = (name) => baseAngleName(name).toLowerCase();
+    const differing = (a: Json, b: Json) => Object.keys(a).filter((field) => JSON.stringify(a[field]) !== JSON.stringify(b[field]));
+    const matchName = (name: string) => baseAngleName(name).toLowerCase();
     // Without a base ref name there is no base config to compare with.
     const weakenedMandatory = !baseRefName ? [] : floor.flatMap((angle) => {
       const base = angleStrength(config, gateKey, angle);
@@ -1265,7 +1230,7 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
     });
     return { mandatoryAngles: [...new Set([...floor, ...mandatoryAngles])], anglePool: pool, weakenedMandatory };
   };
-  const GATE_ANGLE_CONFIG = {
+  const GATE_ANGLE_CONFIG: Record<string, ReturnType<typeof buildAngleFields>> = {
     draft_gate: buildAngleFields("draft"),
     pre_approval_gate: buildAngleFields("preApproval"),
   };
@@ -1273,8 +1238,8 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
     { name: "draft_gate", marker: draftGateMarker, required: draftGateConfig.required },
     { name: "pre_approval_gate", marker: preApprovalGateMarker, required: preApprovalGateConfig.required },
   ].filter((spec) => spec.required && spec.marker.visible);
-  const gates = [];
-  let lightTrackRead = null;
+  const gates: GateEntry[] = [];
+  let lightTrackRead: Promise<LightTrack> | null = null;
   for (const spec of gateSpecs) {
     // A converged draft_gate marker maps to the fixed head; its ledger is the reviewed head's (body-only converged post).
     const headSha = spec.marker.convergedFromHeadSha ?? spec.marker.headSha ?? currentHeadSha;
@@ -1301,15 +1266,15 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
     // pattern: a recorded light-mode decision whose diff was not eligible
     // fails closed regardless of what it claims.
     let scopeUnderThreshold = false;
-    let lightTrack = null;
-    let scopeCause = null;
+    let lightTrack: LightTrack | null = null;
+    let scopeCause: string | null | undefined = null;
     if (lightMode && !hasFullLabel && baseRef && spec.marker.executionMode === "inline_single_agent") {
       // The ONE shared resolver (resolveGateDispatchMode) decides the weighted
       // LOC + non-doc file cap, risk-path and T1 floors from the merge-base
       // diff, so the merge check cannot drift from the draft/pre_approval gates.
       const changedFilesResult = detectMergeBaseChangedFiles({ base: baseRef, head: scopeHeadSha, cwd: repoRoot });
       const sizeBase = baseRefName ? `origin/${baseRefName}` : baseRef;
-      let sizeOutcome = null;
+      let sizeOutcome: Json = null;
       if (changedFilesResult.ok === true) {
         try {
           sizeOutcome = await evaluatePrSizeBudget({ base: sizeBase, head: scopeHeadSha, repoRoot });
@@ -1357,7 +1322,7 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
       })
       : null;
     const unitAngles = ledgerAngleNames(provenance?.perAngle, angleFields.anglePool ?? []);
-    const resolveUnits = (source) => resolveFanoutGroups(source, resolveGateAngleCatalogKey(spec.name), unitAngles, { fullLabel: hasFullLabel });
+    const resolveUnits = (source: Config) => resolveFanoutGroups(source, resolveGateAngleCatalogKey(spec.name), unitAngles, { fullLabel: hasFullLabel });
     gates.push({
       name: spec.name,
       executionMode: spec.marker.executionMode ?? null,
@@ -1393,10 +1358,10 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
 // returned object) can re-expose them.
 // Fan-out keeps the origin-head marker for a carried gate so the ledger path stays at the origin head.
 // A converged carry takes the non-carried converged shape: headSha F (the scope head), convergedFromHeadSha A (the ledger head).
-export const carriedFanoutMarker = (candidate, carried) => (carried.convergedFromHeadSha
+export const carriedFanoutMarker = (candidate: Json, carried: Json) => (carried.convergedFromHeadSha
   ? { ...candidate, headSha: carried.carriedFrom, convergedFromHeadSha: candidate.headSha, carriedFrom: carried.carriedFrom }
   : { ...candidate, carriedFrom: carried.carriedFrom });
-async function gatherCheckpointEvidenceRaw(options, { env = process.env, ghCommand = "gh", runChild = defaultRunChild, cwd = process.cwd(), recordCarry = false, prViewMemo, requireViewer = false, readOnly = false } = {}) {
+async function gatherCheckpointEvidenceRaw(options: GatherOptions, { env = process.env, ghCommand = "gh", runChild = defaultRunChild, cwd = process.cwd(), recordCarry = false, prViewMemo, requireViewer = false, readOnly = false }: GatherContext = {}) {
   const runnerOwnership = await ensureAsyncRunnerOwnership({
     repo: options.repo,
     pr: options.pr,
@@ -1407,7 +1372,7 @@ async function gatherCheckpointEvidenceRaw(options, { env = process.env, ghComma
     readOnly: options.readOnly === true,
   });
   if (!runnerOwnership.ok) {
-    const error = new Error(runnerOwnership.message);
+    const error: Error & { runnerOwnership?: unknown } = new Error(runnerOwnership.message);
     error.runnerOwnership = runnerOwnership;
     throw error;
   }
@@ -1418,7 +1383,7 @@ async function gatherCheckpointEvidenceRaw(options, { env = process.env, ghComma
   });
   // A read-only caller (the loop board) reports the unit; it proceeds with no merge or write.
   if (!staleRunnerDetection.ok && !readOnly) {
-    const error = new Error(staleRunnerDetection.message);
+    const error: Error & { staleRunner?: unknown } = new Error(staleRunnerDetection.message);
     error.staleRunner = staleRunnerDetection;
     throw error;
   }
@@ -1441,7 +1406,7 @@ async function gatherCheckpointEvidenceRaw(options, { env = process.env, ghComma
   // the back-compat read that still sees legacy verdicts and the zero-dep
   // fallback poster's output. Both feed the same summarizers, so a verdict is
   // counted once wherever it lives.
-  let rawReviews = [];
+  let rawReviews: Json[] = [];
   // Flat { login, state, commit_id, type } facts for the size-budget merge
   // gate below — the SAME shape merge-pr.mjs's own evaluateMergePreconditions
   // call feeds countUnresolvedHumanChangesRequested/verifyFreshHumanApproval,
@@ -1481,7 +1446,7 @@ async function gatherCheckpointEvidenceRaw(options, { env = process.env, ghComma
   // Size-budget facts: every review/comment still counts toward blocking
   // (CHANGES_REQUESTED fails closed), but only association-trusted entries can
   // supply the human approval (`trusted`, read by anyFreshHumanApproval).
-  const trustedByAssociation = (c) => isTrustedAssociation(c?.author_association);
+  const trustedByAssociation = (c: Json) => isTrustedAssociation(c?.author_association);
   const reviewFacts = rawReviews.flatMap((r) => projectSubmittedReviewFacts([r]).map((f) => ({ ...f, trusted: trustedByAssociation(r) })));
   const commentFacts = commentsPayload.map((c) => ({
     login: c?.user?.login ?? null, body: c?.body ?? "", type: c?.user?.type ?? null, trusted: trustedByAssociation(c),
@@ -1497,7 +1462,7 @@ async function gatherCheckpointEvidenceRaw(options, { env = process.env, ghComma
   // clean contract-complete cross-head candidate, so non-carry flows make no extra gh call. Only the
   // coordination path passes recordCarry; a fetch or record failure means no carry (fail closed).
   const carryComments = commentsPayload.filter(isTrustedEvidence);
-  const resolveGateMarker = async (gate) => {
+  const resolveGateMarker = async (gate: "draft_gate" | "pre_approval_gate") => {
     const filtered = normalizeGateMarkerSummary(markerSummary[gate]);
     if (filtered.visible) return { marker: filtered, fanoutMarker: filtered };
     const candidate = normalizeGateMarkerSummary(anyHeadSummary[gate]);
@@ -1517,7 +1482,7 @@ async function gatherCheckpointEvidenceRaw(options, { env = process.env, ghComma
   // Fetched LAZILY — only when fan-out enforcement is active AND lightMode is on
   // AND a gate actually recorded an inline verdict — so the common fan-out path
   // (and every existing caller/test) makes NO extra gh call and stays unchanged.
-  let baseRef = null;
+  let baseRef: string | null = null;
   let hasFullLabel = false;
   const anyInlineVerdict = [draftGateMarker, preApprovalGateMarker].some(
     (marker) => marker.visible && marker.executionMode === "inline_single_agent",
@@ -1532,7 +1497,7 @@ async function gatherCheckpointEvidenceRaw(options, { env = process.env, ghComma
         ? lightFacts.baseRefOid.trim()
         : null;
       hasFullLabel = Array.isArray(lightFacts?.labels)
-        && lightFacts.labels.some((label) => (typeof label === "string" ? label : label?.name) === GATE_FULL_LABEL);
+        && lightFacts.labels.some((label: Json) => (typeof label === "string" ? label : label?.name) === GATE_FULL_LABEL);
     } catch {
       // Fail CLOSED: without the label/base facts we cannot safely accept an
       // inline verdict, so leave baseRef null (scope underivable → rejected).
@@ -1619,7 +1584,7 @@ async function gatherCheckpointEvidenceRaw(options, { env = process.env, ghComma
  * no second thread-payload fetch or second `gh api user` round-trip for the
  * same fact.
  */
-export async function detectCheckpointEvidence(options, ctx) {
+export async function detectCheckpointEvidence(options: GatherOptions, ctx?: GatherContext) {
   const { reviews: _reviews, comments: _comments, ...publicResult } = await gatherCheckpointEvidenceRaw(options, ctx);
   if (typeof ctx?.unresolvedGateThreadCount === "number") {
     publicResult.draftGateSatisfied = publicResult.draftGateSatisfied && ctx.unresolvedGateThreadCount === 0;
@@ -1643,7 +1608,7 @@ async function main() {
   if (options.operatorFocusFile) {
     try {
       options.rejectedActFps = rejectedFingerprints(await readOperatorFocusFile(options.operatorFocusFile));
-    } catch (error) {
+    } catch (error: any) {
       const recovery = `run dev-loops-run --repo-root <checkout> cli/index.mjs gate check-operator-focus --operator-focus-file ${shellQuote(options.operatorFocusFile)}, fix the file, then run detect-checkpoint-evidence again`;
       process.stderr.write(`${formatCliError(Object.assign(error, { recovery }))}\n`);
       process.exitCode = 1;
@@ -1655,10 +1620,11 @@ async function main() {
     // detectCheckpointEvidence wrapper: this main() needs the raw
     // reviews/comments facts for buildPreMergeGateCheck below, and strips
     // them itself before emitting output (see serializableResult below).
-    const result = await gatherCheckpointEvidenceRaw(options);
+    // Cast: the parser refused a missing --repo or --pr.
+    const result = await gatherCheckpointEvidenceRaw(options as GatherOptions);
     let unresolvedThreadCount = -1;
     let unresolvedGateThreadCount = -1;
-    let skippedUntrusted = [];
+    let skippedUntrusted: Json[] = [];
     try {
       const threadsPayload = await fetchGithubReviewThreadsPayload(options, { env: process.env });
       const parsedThreads = parseReviewThreads(threadsPayload);
@@ -1688,7 +1654,8 @@ async function main() {
         if (markerOnlyGateThreadCount === 0) {
           unresolvedGateThreadCount = 0;
         } else {
-          const login = await resolveAuthenticatedLogin({ env: process.env });
+          // ghCommand keeps this read on the `gh` program; without it the typed client answers.
+          const login = await resolveAuthenticatedLogin({ env: process.env, ghCommand: "gh" });
           unresolvedGateThreadCount = countUnresolvedGateAuthoredThreadsFromRawNodes(threadsPayload, login);
         }
       } catch {
@@ -1752,7 +1719,7 @@ async function main() {
       }
     }
     process.exitCode = emitResult(output, { jq: options.jq, silent: options.silent, fields: options.fields });
-  } catch (error) {
+  } catch (error: any) {
     if (error && typeof error === "object" && "staleRunner" in error && error.staleRunner) {
       const staleRunnerCheck = {
         ok: false,

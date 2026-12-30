@@ -11,7 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, setDefaultTimeout, test } from "bun:test";
 import { setCommentTrustConfig } from "@dev-loops/core/github/comment-trust";
-import { summarizeGateReviewCommentMarkers } from "@dev-loops/core/github/copilot-helpers";
+import { summarizeGateReviewCommentMarkers } from "@dev-loops/core/github/gate-verdict-comment";
 import { renderOperatorFocusSection } from "../../scripts/loop/_operator-focus.mts";
 import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
 import { authenticateOriginalPlan, beginFixerEmission } from "../../scripts/github/_fixer-emission-evidence.mts";
@@ -26,14 +26,15 @@ import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 import { computeContentDigest, computeSpecDigest, specCriterionIds } from "@dev-loops/core/loop/spec-authority";
 import { deliveredJudgePassCli } from "./_judge-delivery-fixture.mjs";
 import { assertFixerDispatchPayload, buildFixerDispatchPayload, defaultFetchVerdictMarkers, emitFixerWorkOrder, locateFixerUnit, missingCapLedgerRefusal, main as fixerMain, renderWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mts";
-import { resolveCapRound } from "../../scripts/github/write-gate-context.mts";
+import { resolveCapRound } from "../../scripts/github/_gate-round-cap.mts";
 import { verifyFixerDisposition } from "../../scripts/github/verify-fixer-disposition.mts";
-import { main as pullMain } from "../../scripts/github/pull-work-order.mts";
+import { runCli as pullCli } from "../../scripts/github/pull-work-order.mts";
 import { DEFAULT_MAX_ATTEMPTS } from "../../scripts/github/rerun-failed-ci.mts";
 import { resolveFixerDispositionInput } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
-import { addLocalOrigin, ensureOriginHead, initGitFixture, makeGhMock, runIdFreeEnv, runInProcess, useGhBridge, withTempDir, withoutClaudeCode } from "../_helpers.mjs";
+import { addLocalOrigin, ensureOriginHead, initGitFixture, makeGhMock, runForCode, runIdFreeEnv, runInProcess, useGhBridge, withTempDir, withoutClaudeCode } from "../_helpers.mjs";
 import { githubPreloadEnv, runGhStub } from "../_github-fake-preload.mjs";
 import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mts";
+const pullMain = (argv, io) => runForCode(pullCli, argv, io);
 
 // Cases build git fixtures and run hook processes, which can outlast the 5 s default under CI load.
 setDefaultTimeout(30000);
@@ -67,7 +68,7 @@ const verdictReviews = (postedHead, gates) => gates.map((gate, id) => ({
 // A fetchVerdictMarkers seam fed by the real marker parser.
 const verdictPostedAt = (postedHead, gates = ["draft_gate", "pre_approval_gate"]) => async ({ headSha }) => summarizeGateReviewCommentMarkers(verdictReviews(postedHead, gates), { headSha });
 // A gh stub for the emitter CLI: PR view, an empty comment stream and a review stream carrying the posted verdicts.
-const ghStubScript = (head) => `#!/bin/sh\ncase "$*" in\n*/reviews*) printf '%s\\n' '${JSON.stringify([verdictReviews(head, ["draft_gate", "pre_approval_gate"])])}';;\n*/comments*) echo '[[]]';;\n*) printf '%s\\n' '${JSON.stringify({ headRefName: "issue-1", headRefOid: head })}';;\nesac\n`;
+const ghStubScript = (head) => `#!/bin/sh\ncase "$*" in\n*/reviews*) printf '%s\\n' '${JSON.stringify([verdictReviews(head, ["draft_gate", "pre_approval_gate"])])}';;\n*/comments*) echo '[[]]';;\n*) printf '%s\\n' '${JSON.stringify({ headRefName: "issue-1", headRefOid: head, baseRefName: "main", labels: [] })}';;\nesac\n`;
 
 const AGENT = "agent-a";
 const pullLine = (identity) => /`([^`]+)`/.exec(buildDispatchPointer(identity))[1];
@@ -1061,7 +1062,7 @@ const copilotReviewFor = (head, over = {}) => reviewFor(head, { node_id: "PRR_C1
   user: { login: "copilot-pull-request-reviewer", type: "Bot" }, author_association: "NONE", ...over });
 const compareAs = (status) => async () => ({ code: 0, stdout: JSON.stringify({ status }), stderr: "" });
 const emitReview = (emit, reviews, over = {}) => emit({ actListFile: undefined, gate: undefined, reviewId: reviews[0].node_id, phase: "full",
-  fetchReview: async () => reviews, runChild: compareAs("ahead"), ...over });
+  fetchReview: async () => reviews, ...over, runChild: useGhBridge(over.runChild ?? compareAs("ahead")) });
 
 test("AC1/AC2/AC5: --review-id emits a review-body work order whose snapshot, digest and dispatch pointer are pinned", async () => {
   await withFixture(async ({ root, head, emit }) => {
@@ -1980,7 +1981,9 @@ for (const check of [false, true]) for (const form of ["unchanged", "empty", "al
         { id: "UNRELATED", isResolved: false, comments: { nodes: [{ id: "c2", databaseId: 2, body: "unrelated", authorAssociation: "OWNER", author: { login: "bot", __typename: "User" } }] } },
       ];
       const { runChild, calls } = makeGhMock([
-        { assertArgs: ["pr", "view"], stdout: JSON.stringify({ headRefOid: head }) },
+        // The live checks and the base branch are two reads.
+        { assertArgs: ["pr", "view"], stdout: JSON.stringify({ headRefOid: head, statusCheckRollup: [] }) },
+        { assertArgs: ["pr", "view"], stdout: JSON.stringify({ headRefOid: head, baseRefName: "main" }) },
         { assertArgs: ["api", "graphql"], stdout: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { nodes } } } } }) },
         ...ciEntries(head),
         { assertArgs: ["api", `repos/${REPO}/compare/${head}...${head}`], stdout: '{"status":"identical"}' },
@@ -1989,7 +1992,7 @@ for (const check of [false, true]) for (const form of ["unchanged", "empty", "al
       if (form === "unchanged") {
         const result = await verify();
         assert.equal(result.complete, true, "canonical key order and unrelated live threads preserve narrow source membership");
-        assert.equal(calls.length, 5);
+        assert.equal(calls.length, 6);
       } else {
         await assert.rejects(verify(), /threads.*sourceDigest/);
         assert.equal(calls.length, 0, "tampered sources refuse before any GitHub action");
@@ -2442,7 +2445,8 @@ test("issue 3251: a smoke-only red head whose failed jobs carry GitHub timeout a
       { assertArgs: ["view", "7"], stdout: JSON.stringify({ jobs: [{ databaseId: 11, name: "viewer-smoke", conclusion: "failure" }, { databaseId: 12, name: "verify", conclusion: "failure" }] }) },
       { assertArgs: ["api"], stdout: JSON.stringify([{ annotation_level: "failure", message: "The action 'Run inspect-run viewer WebKit smoke' has timed out after 10 minutes." }]) },
     ]);
-    const refusalMessage = async (mock) => (await emitCi(fx, { runChild: mock.runChild }, smokeOnly).catch((error) => error)).message;
+    // The reads of the package answer from the bridge, which holds the newest mock only.
+    const refusalMessage = async (mock) => (await emitCi(fx, { runChild: useGhBridge(mock.runChild) }, smokeOnly).catch((error) => error)).message;
     const [first, second] = [await refusalMessage(gh([{ databaseId: 11, name: "viewer-smoke", conclusion: "failure" }], ["The action 'Run inspect-run viewer WebKit smoke' has timed out after 10 minutes."])), await refusalMessage(attempt2)];
     assert.match(first, /attempt 1 is a timed-out smoke job/);
     assert.match(second, /attempt 2 is a timed-out smoke job/);

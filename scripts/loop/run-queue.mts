@@ -9,8 +9,11 @@
  * constant no-op result. It reads no board and writes no file.
  */
 
-import { parseArgs } from "node:util";
 import { parsePositiveInteger } from "@dev-loops/core/cli/primitives";
+import { parseCommandArgs } from "../_cli-primitives.mts";
+import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+import { runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
   dev-loops queue run --repo <owner/name> [--merge-authorized] [--parallel [--max-parallel <n>]] [--redispatch-max-retries <n>]
@@ -27,78 +30,43 @@ const RESULT = {
   results: [],
 };
 
-function parseCliArgs(argv) {
-  const args = { repo: null, help: false };
-
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      repo: { type: "string" },
-      "merge-authorized": { type: "boolean" },
-      parallel: { type: "boolean" },
-      "redispatch-max-retries": { type: "string" },
-      "max-parallel": { type: "string" },
-      help: { type: "boolean", short: "h" },
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw new Error(`unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    switch (token.name) {
-      case "repo":
-        args.repo = token.value;
-        break;
-      case "merge-authorized":
-      case "parallel":
-        if (token.value !== undefined) {
-          throw new Error(`unknown argument: ${token.rawName}=${token.value}`);
-        }
-        break;
-      case "redispatch-max-retries":
-        parsePositiveInteger(token.value as string, "--redispatch-max-retries");
-        break;
-      case "max-parallel":
-        parsePositiveInteger(token.value as string, "--max-parallel");
-        break;
-      case "help":
-        if (token.value !== undefined) {
-          throw new Error(`unknown argument: ${token.rawName}=${token.value}`);
-        }
-        args.help = true;
-        break;
-      default:
-        throw new Error(`unknown argument: ${token.rawName}`);
-    }
-  }
-
-  return args;
+interface Options extends OutputOptions {
+  repo?: string;
+  redispatchMaxRetries?: string;
+  maxParallel?: string;
 }
 
-async function main() {
-  const args = parseCliArgs(process.argv.slice(2));
+const OPTIONS: Record<string, OptionSpec> = {
+  help: { type: "boolean", short: "h", inline: "refuse" },
+  repo: { type: "string" },
+  "merge-authorized": { type: "boolean", inline: "refuse" },
+  parallel: { type: "boolean", inline: "refuse" },
+  "redispatch-max-retries": { type: "string" },
+  "max-parallel": { type: "string" },
+};
 
-  if (args.help) {
-    console.log(USAGE);
-    process.exit(0);
-  }
+const REPO_REQUIRED = "Error: --repo <owner/name> is required";
 
-  if (!args.repo) {
-    console.error("Error: --repo <owner/name> is required");
-    process.exit(1);
-  }
-
-  console.log(JSON.stringify(RESULT, null, 2));
+function parse(argv: string[]) {
+  const options = parseCommandArgs<Options>(argv, OPTIONS, null, { positionalLabel: null });
+  if (options.help) return options;
+  if (options.redispatchMaxRetries !== undefined) parsePositiveInteger(options.redispatchMaxRetries, "--redispatch-max-retries");
+  if (options.maxParallel !== undefined) parsePositiveInteger(options.maxParallel, "--max-parallel");
+  if (!options.repo) throw new Error(REPO_REQUIRED);
+  return options;
 }
 
-main().catch((err) => {
-  console.error(JSON.stringify({ ok: false, error: err.message }));
-  process.exit(1);
-});
+const SHELL: CommandShell<Options, typeof RESULT> = {
+  usage: `${USAGE}\n`,
+  parse,
+  // The missing --repo has its own plain-text line.
+  formatArgumentError: (error) => (error instanceof Error && error.message === REPO_REQUIRED ? REPO_REQUIRED : formatCliError(error)),
+  operate: () => RESULT,
+  render: (result) => `${JSON.stringify(result, null, 2)}\n`,
+};
+
+export async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
+}
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

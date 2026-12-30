@@ -10,8 +10,6 @@ import { buildHeadlessClaudeInvocation } from "@dev-loops/core/claude/headless-e
 import { claudeAgentType } from "../github/_work-order-protocol.mts";
 import { TOOLCHAIN_ROOT, gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mts";
 import { ROUTINE_NEXT_ACTIONS } from "../loop/_coordinator-handback.mts";
-import { runCli as emitWorkOrder } from "../loop/emit-coordinator-work-order.mts";
-import { runCli as checkHandback } from "../loop/validate-coordinator-handback.mts";
 import type { Target } from "../loop/_pr-claim-rules.mts";
 import type { openClaimStore } from "./store.mts";
 
@@ -30,7 +28,13 @@ export type Started = {
   /** Ends the process of the run. After its exit, `stop` changes nothing and returns the recorded outcome. */
   stop: () => Promise<Outcome>;
 };
+/** The `runCli` of the two v1 commands. The caller passes them in: a library module imports no command. */
+export type Commands = {
+  emitWorkOrder: (argv: string[], io: { stdout: any; stderr: any; cwd: string; templateKeys: string[] }) => Promise<unknown>;
+  checkHandback: (argv: string[], io: { stdout: any; stderr: any; cwd: string; env: NodeJS.ProcessEnv }) => Promise<unknown>;
+};
 export type Options = {
+  commands: Commands;
   /** The folder in which the coordinator runs. One worktree per lane: a run that waits blocks every start in its worktree. */
   worktree: string;
   /** The issue that a pull request target belongs to, or null. Its unconfirmed or active run blocks the start. */
@@ -42,7 +46,7 @@ export type Options = {
 };
 
 /** Runs a v1 command of this process and returns the JSON line that it prints. */
-async function json(run: (out: any) => Promise<number>): Promise<any> {
+async function json(run: (out: any) => Promise<unknown>): Promise<any> {
   let text = "";
   // The commands type their streams as the process streams and only write to them.
   const out = new Writable({ write: (chunk, _encoding, done) => { text += chunk; done(); } });
@@ -67,10 +71,10 @@ function packetPath(log: string, worktree: string): string | null {
 }
 
 /** Emits the v1 work order and starts `claude -p` in its own process group. */
-async function launch(store: Store, target: Target, runId: string, { worktree, claudeBin, env }: Required<Pick<Options, "worktree" | "env">> & Options) {
+async function launch(store: Store, target: Target, runId: string, { worktree, claudeBin, env, commands }: Required<Pick<Options, "worktree" | "env">> & Options) {
   const number = target.pr === undefined ? ["--issue", String(target.issue)] : ["--pr", String(target.pr)];
   // `--auto`: no one answers a question of an unattended run.
-  const order = await json((out) => emitWorkOrder(["--entry", "fresh", "--harness", "claude", "--repo", target.repo, ...number, "--auto"], { stdout: out, stderr: out, cwd: worktree, templateKeys: ["run:controller"] }));
+  const order = await json((out) => commands.emitWorkOrder(["--entry", "fresh", "--harness", "claude", "--repo", target.repo, ...number, "--auto"], { stdout: out, stderr: out, cwd: worktree, templateKeys: ["run:controller"] }));
   if (!order.ok) throw new Error(`the work order was refused: ${order.error} ${order.recovery ?? ""}`);
   const { config } = await loadDevLoopConfigStrict({ repoRoot: worktree });
   const invocation = buildHeadlessClaudeInvocation({
@@ -156,7 +160,12 @@ export async function startCoordinatorRun(store: Store, target: Target, options:
         const untrusted = /^(?!\{).*this workspace has not been trusted/m.test(readFileSync(log, "utf8"));
         return fail("crashed", `The output ${log} names no hand-back packet.${untrusted ? " Claude Code ignored the permissions.allow rules of the worktree, because the workspace has not been trusted." : ""}`);
       }
-      const check = await json((out) => checkHandback({ argv: ["--packet", file, "--execution", execution], stdout: out, stderr: out, cwd: worktree, env }));
+      const check = await json(async (out) => {
+        // The command sets the exit code of its process; a refused packet must not become the controller's.
+        const previous = process.exitCode;
+        await options.commands.checkHandback(["--packet", file, "--execution", execution], { stdout: out, stderr: out, cwd: worktree, env });
+        process.exitCode = previous ?? 0;
+      });
       if (!check.ok) return fail("crashed", `The hand-back packet ${file} is refused: ${check.message ?? check.error}`);
       packet = JSON.parse(readFileSync(file, "utf8"));
       // The claim of an issue covers the pull request that its run opened.

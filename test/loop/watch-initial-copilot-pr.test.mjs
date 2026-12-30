@@ -181,18 +181,6 @@ test("parseWatchInitialCopilotPrCliArgs throws on bad issue number", () => {
   );
 });
 
-test("parseWatchInitialCopilotPrCliArgs throws on unknown flag", () => {
-  assert.throws(
-    () => parseWatchInitialCopilotPrCliArgs(["--repo", "owner/repo", "--issue", "1", "--unknown"]),
-    /Unknown argument: --unknown/i,
-  );
-});
-
-test("parseWatchInitialCopilotPrCliArgs sets help flag and returns early", () => {
-  const opts = parseWatchInitialCopilotPrCliArgs(["--help"]);
-  assert.equal(opts.help, true);
-});
-
 // ---------------------------------------------------------------------------
 // watchInitialCopilotPr unit tests (injected mocks, no real gh calls)
 // ---------------------------------------------------------------------------

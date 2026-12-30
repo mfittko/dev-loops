@@ -22,7 +22,10 @@ import { parseRepoSlug } from "../github/repo-slug.mts";
  * - `integer`: the smallest accepted value, 0 or 1; the value is a number.
  * - `repo`: the value is an `<owner/name>` slug.
  * - `inline` on a boolean: "refuse" or "ignore" an inline value such as `=false`; without it the value is read.
+ * - `read` on a boolean: which inline values mean true (default: every value but `false`).
  * - `blank: "omit"`: an empty or whitespace value counts as absent.
+ * - `blank: "raw"`: no value check at all, so the command judges an empty value; a missing value is null.
+ * - `optional`: a missing value is the empty string and no value is checked here; the command judges it.
  *
  * Returns a Map of canonical option name -> value (last-wins for repeats, which
  * matches the legacy while/shift loops that simply reassigned on each match).
@@ -72,7 +75,7 @@ export function parseCliTokens(
       }
       // A bare boolean flag carries no value (parseArgs → undefined) and means true;
       // an explicit inline value (e.g. --flag=false) is honored rather than forced true.
-      const on = spec.inline === "ignore" || token.value === undefined || token.value !== "false";
+      const on = spec.inline === "ignore" || token.value === undefined || (spec.read ? spec.read(token.value) : token.value !== "false");
       values.set(token.name, on);
       if (token.name === "help" && on) return { values, positionals };
       continue;
@@ -80,7 +83,11 @@ export function parseCliTokens(
 
     const value = token.value;
     if (spec.blank === "omit" && !(typeof value === "string" && value.trim())) continue;
-    if (typeof value !== "string" || value.length === 0 || flagPattern.test(value)) {
+    if (spec.blank === "raw" || spec.optional) {
+      values.set(token.name, value ?? (spec.optional ? "" : null));
+      continue;
+    }
+    if (typeof value !== "string" || value.length === 0 || (spec.flagPattern ?? flagPattern).test(value)) {
       throw toCliError(`Missing value for ${token.rawName}`, parseError);
     }
     const typed = readOptionValue(value, token.rawName, spec, parseError);
@@ -105,7 +112,11 @@ export interface OptionSpec {
   integer?: 0 | 1;
   repo?: boolean;
   inline?: "refuse" | "ignore";
-  blank?: "omit";
+  read?: (value: string) => boolean;
+  blank?: "omit" | "raw";
+  optional?: boolean;
+  /** Replaces the call's pattern of a refused, flag-like value for this option. */
+  flagPattern?: RegExp;
 }
 
 /** Builds the error of a refused argument; null builds a plain Error. */
@@ -134,8 +145,8 @@ function readOptionValue(value: string, rawName: string, spec: OptionSpec, parse
  * The parser of a command that runs on runCommandCli: the values as one object with camel-case keys
  * (`older-than` becomes `olderThan`), positionals in `_positional` when the command allows them.
  */
-export function parseCommandArgs<T>(argv: readonly string[], options: Record<string, OptionSpec>, parseError: ParseError, { allowPositionals = false, positionalLabel = "Unexpected argument" as string | null } = {}): T {
-  const { values, positionals } = parseCliTokens(argv, options, parseError, { allowPositionals, flagPattern: /^-/u, help: true, positionalLabel });
+export function parseCommandArgs<T>(argv: readonly string[], options: Record<string, OptionSpec>, parseError: ParseError, { allowPositionals = false, positionalLabel = "Unexpected argument" as string | null, flagPattern = /^-/u } = {}): T {
+  const { values, positionals } = parseCliTokens(argv, options, parseError, { allowPositionals, flagPattern, help: true, positionalLabel });
   const args: Record<string, unknown> = Object.fromEntries([...values].map(([name, value]) => [name.replace(/-(\w)/gu, (_match: string, letter: string) => letter.toUpperCase()), value]));
   if (allowPositionals) args._positional = positionals;
   // The caller declares the shape that its option table gives.
@@ -188,6 +199,13 @@ export function requireTokenValue(token: { value?: string; rawName?: string } | 
     throw toCliError(`Missing value for ${token?.rawName}`, parseError);
   }
   return value;
+}
+
+/** The trimmed value of an option that must name something. */
+export function named(value: string, flag: string, noun: string, parseError: ParseError = null) {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) throw toCliError(`${flag} must be a non-empty ${noun}`, parseError);
+  return trimmed;
 }
 
 export function parsePositiveInteger(value: string, flag: string, parseError: ParseError = null) {

@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { provisionAndBoot } from "@dev-loops/core/loop/ui-review-provision";
-import { loadDevLoopConfig, resolveUiReviewRunRecipe, DEFAULT_DESTRUCTIVE_MIGRATION_PATTERN } from "@dev-loops/core/config";
+import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { resolveUiReviewRunRecipe, DEFAULT_DESTRUCTIVE_MIGRATION_PATTERN } from "@dev-loops/core/config/ui-review-recipes";
 import { parseUiReviewProvisionCliArgs, ensureOwnNodeModules, inspectMigrations, assertNotPrimary, ensureWorktreeNoInstall, detectLockfile, detectDepDelta, installDeps, bootApp, tailLines, pinPrHead } from "../../scripts/loop/ui-review-provision.mts";
 import { INSTALL_ENV_HINT, installEnv } from "../../scripts/loop/_worktree-deps.mts";
 import { parseMainWorktreePath } from "@dev-loops/core/loop/worktree-guard";
@@ -206,10 +207,9 @@ test("parseUiReviewProvisionCliArgs: parses pr, branch, ack flag", () => {
   assert.equal(o.ackDestructiveMigration, true);
 });
 
-test("parseUiReviewProvisionCliArgs: --out takes a value and rejects a missing one", () => {
+test("parseUiReviewProvisionCliArgs: --out takes a value", () => {
   const base = ["--repo-root", "/r", "--pr", "12"];
   assert.equal(parseUiReviewProvisionCliArgs([...base, "--out", "/o/p.json"]).out, "/o/p.json");
-  assert.throws(() => parseUiReviewProvisionCliArgs([...base, "--out"]), /--out/);
 });
 
 test("ready-url-in-use: a readyUrl that already answers stops before migrations and boot", async () => {

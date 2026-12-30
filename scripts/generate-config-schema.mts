@@ -22,8 +22,9 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { FileConfigSchema } from "@dev-loops/core/config";
 import { isDirectCliRun } from "./_core-helpers.mts";
+import { runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "./lib/jq-output.mts";
 
-const SCHEMA_PATH = path.join(
+const schemaPath = () => path.join(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
   "schemas",
@@ -34,15 +35,15 @@ const SCHEMA_PATH = path.join(
  * zod emits the JS safe-integer range as explicit numeric bounds on every
  * `.int()` field. Those bounds are a JS runtime artifact, not a config
  * constraint an author needs to see — drop exactly them and nothing else.
- * @param {unknown} node
  */
-function stripSafeIntegerBounds(node) {
+function stripSafeIntegerBounds(node: unknown): void {
   if (Array.isArray(node)) {
     for (const item of node) stripSafeIntegerBounds(item);
     return;
   }
   if (node === null || typeof node !== "object") return;
-  const obj = /** @type {Record<string, unknown>} */ (node);
+  // cast: the checks above leave a non-null object that is no array.
+  const obj = (node) as Record<string, unknown>;
   if (obj.maximum === Number.MAX_SAFE_INTEGER) delete obj.maximum;
   if (obj.minimum === -Number.MAX_SAFE_INTEGER) delete obj.minimum;
   for (const value of Object.values(obj)) stripSafeIntegerBounds(value);
@@ -55,10 +56,10 @@ function stripSafeIntegerBounds(node) {
  * rejecting exactly the bare-string form the zod loader (and every shipped
  * `.devloops`/extension-defaults.yaml angles list) actually accepts. Patch each
  * gate's `angles[]` item schema to accept EITHER form.
- * @param {Record<string, unknown>} schema
  */
-function restoreBareStringAngleSugar(schema) {
-  const gates = /** @type {any} */ (schema)?.properties?.gates?.properties;
+function restoreBareStringAngleSugar(schema: Record<string, unknown>): void {
+  // cast: a JSON schema document; each step of the path is optional.
+  const gates = (schema as any)?.properties?.gates?.properties;
   if (!gates) return;
   for (const gate of ["draft", "preApproval", "spike"]) {
     const anglesProp = gates[gate]?.properties?.angles;
@@ -69,13 +70,14 @@ function restoreBareStringAngleSugar(schema) {
 
 /**
  * Build the JSON schema document from the zod file-level validator.
- * @returns {Record<string, unknown>}
  */
-export function generateConfigJsonSchema() {
+export function generateConfigJsonSchema(): Record<string, unknown> {
   const generated = z.toJSONSchema(FileConfigSchema, {
     target: "draft-2020-12",
     io: "input",
-    reused: "defs",
+    // Cast: zod does not know "defs" and writes the shared parts inline, as for "inline".
+    // Issue #4757 holds this defect. comment-discipline:allow
+    reused: "defs" as "inline",
   });
   stripSafeIntegerBounds(generated);
   restoreBareStringAngleSugar(generated);
@@ -96,49 +98,60 @@ export function generateConfigJsonSchema() {
   };
 }
 
-/** @returns {string} */
-export function renderConfigJsonSchema() {
+export function renderConfigJsonSchema(): string {
   return `${JSON.stringify(generateConfigJsonSchema(), null, 2)}\n`;
 }
 
 const USAGE = "Usage: node scripts/generate-config-schema.mjs [--check] [--help]";
 
-async function main() {
-  const args = process.argv.slice(2);
-  if (args.includes("--help")) {
-    console.log(USAGE);
-    return;
-  }
+interface Options extends OutputOptions {
+  check?: boolean;
+}
+
+function parse(args: string[]): Options {
+  if (args.includes("--help")) return { help: true };
   // A mistyped flag must not fall through to the rewrite path.
   const unknown = args.find((arg) => arg !== "--check");
-  if (unknown !== undefined) {
-    console.error(`Unknown argument: ${unknown}\n${USAGE}`);
-    process.exit(1);
-  }
-  const rendered = renderConfigJsonSchema();
-  const relative = path.relative(process.cwd(), SCHEMA_PATH);
+  if (unknown !== undefined) throw new Error(`Unknown argument: ${unknown}\n${USAGE}`);
+  return { check: args.includes("--check") };
+}
 
-  if (args.includes("--check")) {
-    let existing = null;
+/** Returns the status line; a stale file throws. */
+async function operate({ check }: Options) {
+  const target = schemaPath();
+  const rendered = renderConfigJsonSchema();
+  const relative = path.relative(process.cwd(), target);
+
+  if (check) {
+    let existing: string | null = null;
     try {
-      existing = await readFile(SCHEMA_PATH, "utf8");
-    } catch (err) {
+      existing = await readFile(target, "utf8");
+    } catch (err: any) {
       if (err?.code !== "ENOENT") throw err;
     }
     if (existing !== rendered) {
-      console.error(
-        `${relative} is stale — regenerate with \`node scripts/generate-config-schema.mts\``
-      );
-      process.exit(1);
+      throw new Error(`${relative} is stale — regenerate with \`node scripts/generate-config-schema.mts\``);
     }
-    console.log(`${relative} is up to date`);
-    return;
+    return `${relative} is up to date`;
   }
 
-  await writeFile(SCHEMA_PATH, rendered, "utf8");
-  console.log(`wrote ${relative}`);
+  await writeFile(target, rendered, "utf8");
+  return `wrote ${relative}`;
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  await main();
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+const SHELL: CommandShell<Options, string> = {
+  usage: `${USAGE}\n`,
+  parse,
+  operate,
+  formatArgumentError: message,
+  formatError: message,
+  render: (line) => `${line}\n`,
+};
+
+export async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

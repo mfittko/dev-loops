@@ -13,7 +13,8 @@ import {
 } from "@dev-loops/core/github/closing-ref-guard";
 import { booleanFlagValue, parseIssueNumber, resolveBodyOrFile, runChild as _runChild } from "../_cli-primitives.mts";
 import { resolveSettings, applyDevloopsBoard } from "../projects/_resolve-project.mts";
-import { loadDevLoopConfig, resolveBaseBranch } from "@dev-loops/core/config";
+import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { resolveBaseBranch } from "../lib/git-delta.mts";
 import { gitEnvNoDirOverrides, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { main as addQueueItemMain } from "../projects/add-queue-item.mts";
 import { loadStateColumnMap, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
@@ -22,6 +23,8 @@ import { detectLinkedIssuePr } from "./detect-linked-issue-pr.mts";
 import { evaluateCommentDiscipline } from "../loop/check-comment-discipline.mts";
 import { COMMENT_DISCIPLINE_RECOVERY, PR_BODY_SPEC_RECOVERY } from "./ready-for-review.mts";
 import { evaluateEarlySurface } from "../loop/early-surface-checks.mts";
+import { evaluateAdrTripwire } from "../loop/_adr-tripwire.mts";
+import { evaluatePrSizeBudget } from "../loop/check-size-budget.mts";
 import { PRE_PR_REVIEW_MISSING, validatePrePrReview } from "../loop/_pre-pr-review-record.mts";
 import { waiverLineChangeRefusal } from "../loop/adr-waiver-markers.mts";
 import { validateTrackerBackedPrBodySpec } from "@dev-loops/core/loop/issue-refinement-artifact";
@@ -32,6 +35,7 @@ import { validateSpikeExplorationSections } from "../refine/_spike-file-validato
 import { SPIKE_PR_MARKER, hasSpikePrMarker } from "./_spike-pr-marker.mts";
 import { viewIssue } from "./view-issue.mts";
 import { SECOND_MODEL_LABEL } from "./_second-model-review.mts";
+import { sandboxFetchRecovery } from "../loop/pre-write-remote-freshness-guard.mts";
 const USAGE = `Usage: create-pr.mjs [gh pr create args...]
 Canonical PR-creation wrapper around \`gh pr create\`. Every PR opened through this
 tool is ALWAYS a draft and is self-assigned by default. Never call raw \`gh pr create\`.
@@ -89,7 +93,7 @@ Behavior:
   - forwards every other argument to \`gh pr create\` unchanged
   - preserves the underlying \`gh pr create\` stdout, stderr, and exit code
   - \`--spike-file <findings.md>\` (a spike findings file with Question, Approach and Findings) stamps a no-merge marker in the PR body and keeps the size line advisory; ready-for-review and merge-pr refuse the PR; only this flag binds the marker, and pr create without it and pr edit refuse a body that adds it (ADR 0293)
-  - fetches only \`origin <base>\` before the changelog check; refuses with \`base_fetch_failed_before_pr\` on fetch failure
+  - fetches only \`origin <base>\` before the changelog check; refuses with \`base_fetch_failed_before_pr\` on fetch failure (with a \`recovery\` field when the Codex sandbox denies the FETCH_HEAD write of a linked worktree)
   - validates \`--base\` as a non-empty literal branch name before that fetch: refuses empty values, options, refspecs and revision syntax; valid branch names remain supported
   - warns on stderr (\`[create-pr] warning: LIFECYCLE-CHANGELOG-COMPLETENESS\`) and still creates the PR when the changelog check fails against the fetched base and the selected head equals checkout HEAD (CI test:docs stays the fail-closed check); skips for an unresolved origin base or a different head; applies only when \`changelog.required: true\` is set in the committed HEAD \`.devloops\` config file (any loader-order name), otherwise prints a skip notice
   - warns on stderr, and still creates the PR, when the added lines carry a flagged comment (LOCAL-COMMENT-DISCIPLINE) or a tracker-backed body fails the PR-description contract; \`ready-for-review\` and the raw \`gh pr ready\` hook path refuse on both; \`ready-for-review\` and the \`pre-pr-ready-gate\` JSON result name the \`recovery\`
@@ -656,9 +660,9 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
       throw parseError("--base requires a literal branch name (no options, refspecs or revision syntax)");
     }
     try {
-      execFileSync("git", ["fetch", "--", "origin", `+refs/heads/${bareBase}:refs/remotes/origin/${bareBase}`], { cwd: diffCwd, env: diffEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+      execFileSync("git", ["fetch", "--", "origin", `+refs/heads/${bareBase}:refs/remotes/origin/${bareBase}`], { cwd: diffCwd, env: { ...diffEnv, LC_ALL: "C", LANGUAGE: "C" }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
     } catch (error) {
-      throw Object.assign(parseError(`${BASE_FETCH_FAILED_BEFORE_PR}: cannot fetch origin ${bareBase}: ${error.message}`), { code: BASE_FETCH_FAILED_BEFORE_PR });
+      throw Object.assign(parseError(`${BASE_FETCH_FAILED_BEFORE_PR}: cannot fetch origin ${bareBase}: ${error.message}`), { code: BASE_FETCH_FAILED_BEFORE_PR, recovery: sandboxFetchRecovery(String(error.stderr)) });
     }
     if (isResolvableRef(`origin/${bareBase}`, { cwd: diffCwd, env: diffEnv })) {
       const headFlagValue = sources.head;
@@ -846,6 +850,8 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
       head: resolvedHead,
       prBody: body ?? "",
       repoRoot: runtime.cwd ?? process.cwd(),
+      evaluateAdrTripwireFn: evaluateAdrTripwire,
+      evaluatePrSizeBudgetFn: evaluatePrSizeBudget,
     });
     process.stdout.write(`${JSON.stringify(earlySurface)}\n`);
   }

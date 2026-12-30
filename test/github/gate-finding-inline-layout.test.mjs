@@ -2,18 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 
 import {
-  FINDING_MARKER_RE,
-  collectFingerprints,
-  collectSuppressedFingerprints,
   fingerprintFinding,
-  parseFindingMarker,
-  parseRenderedJudgeDisposition,
   renderFindingLine,
   renderVerdictDetailsBlock,
-  renderInlineCommentBody,
   REVIEW_DETAILS_OPEN,
   assertHumanReviewVocabulary,
 } from "../../scripts/github/_gate-finding-surface.mts";
+import { FINDING_MARKER_RE, collectFingerprints, collectSuppressedFingerprints, parseFindingMarker } from "../../scripts/github/_finding-markers.mts";
+import { parseRenderedJudgeDisposition, renderInlineCommentBody } from "../../scripts/github/_finding-rendering.mts";
 import {
   PROBLEM_CAP,
   RECOMMENDATION_CAP,
@@ -24,8 +20,9 @@ import {
   mergeSameDefectFindings,
   normalizeFindingSummary,
 } from "../../scripts/github/_gate-finding-text.mts";
-import { escapeProse, renderBoundedFindingsCommentBody } from "../../scripts/github/post-gate-findings.mts";
-import { fetchAllReviewThreads } from "../../scripts/github/list-review-threads.mts";
+import { escapeProse } from "../../scripts/github/_gate-finding-text.mts";
+import { renderBoundedFindingsCommentBody } from "../../scripts/github/_comment-text.mts";
+import { fetchAllReviewThreads } from "../../scripts/github/_review-threads-read.mts";
 import { MERGED_THREAD_BODY_MAX, renderStructuredFindings } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import { readFileSync } from "node:fs";
 import { buildMeritRationale } from "../../scripts/github/close-gate-findings.mts";
@@ -98,7 +95,8 @@ test("golden: the two-angle defectKey-merged fixture renders one merged comment 
   assert.equal(merged.length, 1);
   const body = renderInlineCommentBody(merged[0], { round: 2 });
   assert.ok(!body.includes("AC-late-scale"), "the defectKey is never rendered");
-  const marker = (finding) => `<!-- dev-loops:finding ${fingerprintFinding(finding)} severity=medium angle=${finding.angle} round=2 -->`;
+  // The one new part of the posted text: the judge disposition field behind each marker.
+  const marker = (finding) => `<!-- dev-loops:finding ${fingerprintFinding(finding)} severity=medium angle=${finding.angle} round=2 --><!-- dev-loops:judge act -->`;
   assert.equal(body, [marker(holistic), marker(noOp), ...AFTER_LINES].join("\n"));
   // The primary block keeps the single-finding bound; the further member's
   // Problem and Fix lines sit under their own field caps.

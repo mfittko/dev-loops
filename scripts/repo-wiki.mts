@@ -3,6 +3,7 @@
 // npm package (default) or a pinned local source checkout when --source local or
 // REPO_WIKI_SOURCE=local is set.
 import { spawnSync } from "node:child_process";
+import type { StdioOptions } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -12,6 +13,7 @@ import { parseArgs } from "node:util";
 
 import { isDirectCliRun } from "@dev-loops/core/cli/helpers";
 import { gitEnvNoDirOverrides } from "./loop/_repo-root-resolver.mts";
+import { runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "./lib/jq-output.mts";
 
 // Pinned to the latest published release at the time this slice was opened.
 export const REPO_WIKI_NPM_PACKAGE = "@mfittko/repo-wiki";
@@ -22,21 +24,24 @@ export const REPO_WIKI_GIT_URL = "https://github.com/mfittko/repo-wiki.git";
 export const REPO_WIKI_REF = "d7e772e3d702a75896a6f4eec574a4e4e5bfa6dd";
 export const REPO_WIKI_LOCAL_MIN_NODE_MAJOR = 24;
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const PROJECT_ROOT = path.resolve(__dirname, "..");
+const projectDir = () => path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-export function resolveRepoWikiConfigPath(projectRoot = PROJECT_ROOT) {
+interface RunOptions { cwd?: string; env?: NodeJS.ProcessEnv; stdio?: StdioOptions; encoding?: BufferEncoding; allowNonZero?: boolean }
+interface NpxInvocation { command: string; args: string[]; cwd?: string; env?: NodeJS.ProcessEnv }
+type RunNpx = (invocation: NpxInvocation) => { status: number | null };
+
+export function resolveRepoWikiConfigPath(projectRoot: string = projectDir()): string {
   return path.join(projectRoot, ".llmwiki", "config.json");
 }
 
-export function assertSupportedNodeVersion(version, floor, requirement) {
+export function assertSupportedNodeVersion(version: string, floor: number, requirement: string): void {
   const major = Number.parseInt(String(version).split(".")[0] ?? "", 10);
   if (!Number.isInteger(major) || major < floor) {
     throw new Error(`${requirement}. Current runtime: ${version}`);
   }
 }
 
-export function assertConsumerConfigPresent({ projectRoot = PROJECT_ROOT } = {}) {
+export function assertConsumerConfigPresent({ projectRoot = projectDir() }: { projectRoot?: string } = {}): string {
   const resolvedConfigPath = resolveRepoWikiConfigPath(projectRoot);
   if (!existsSync(resolvedConfigPath)) {
     throw new Error(
@@ -52,13 +57,13 @@ export function buildNpxInvocation({
   packageName = REPO_WIKI_NPM_PACKAGE,
   version = REPO_WIKI_NPM_VERSION,
   passthroughArgs = [],
-} = {}) {
+}: { packageName?: string; version?: string; passthroughArgs?: string[] } = {}): string[] {
   return ["npx", "--yes", `${packageName}@${version}`, ...passthroughArgs];
 }
 
-function run(command, args, options = {}) {
+function run(command: string, args: string[], options: RunOptions = {}) {
   const result = spawnSync(command, args, {
-    cwd: options.cwd ?? PROJECT_ROOT,
+    cwd: options.cwd ?? projectDir(),
     env: gitEnvNoDirOverrides({ ...process.env, ...options.env }),
     stdio: options.stdio ?? "inherit",
     encoding: options.encoding ?? "utf8",
@@ -78,15 +83,15 @@ function run(command, args, options = {}) {
 function runNpxInvocation({
   command,
   args,
-  cwd = PROJECT_ROOT,
+  cwd = projectDir(),
   env = process.env,
-} = {}) {
+}: NpxInvocation = {} as NpxInvocation) { // cast: every caller passes command and args.
   return run(command, args, { cwd, env, stdio: "inherit", allowNonZero: true });
 }
 
 const VALID_REPO_WIKI_SOURCES = new Set(["npm", "local"]);
 
-export function parseCliArgs(argv) {
+export function parseCliArgs(argv: string[]): { source: string; prepareOnly: boolean; passthroughArgs: string[] } {
   const args = Array.isArray(argv) ? [...argv] : [];
   const { values } = parseArgs({
     args,
@@ -97,12 +102,13 @@ export function parseCliArgs(argv) {
   });
 
   const sourceEnv = process.env.REPO_WIKI_SOURCE;
-  const source = values.source || sourceEnv || "npm";
+  // cast: a bare `--source` gives `true`, which the set below rejects.
+  const source = values.source as string || sourceEnv || "npm";
   if (!VALID_REPO_WIKI_SOURCES.has(source)) {
     throw new Error(`Unknown repo-wiki source "${source}". Valid sources: npm, local`);
   }
 
-  const passthroughArgs = [];
+  const passthroughArgs: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === "--source") {
@@ -124,7 +130,7 @@ export function parseCliArgs(argv) {
   return { source, prepareOnly: false, passthroughArgs };
 }
 
-export function resolveRepoWikiPaths(projectRoot = PROJECT_ROOT, ref = REPO_WIKI_REF) {
+export function resolveRepoWikiPaths(projectRoot: string = projectDir(), ref: string = REPO_WIKI_REF) {
   const baseDir = path.join(projectRoot, ".tmp", "repo-wiki", ref);
   const sourceDir = path.join(baseDir, "source");
   const cliPath = path.join(sourceDir, "dist", "bin", "repo-wiki.js");
@@ -132,7 +138,7 @@ export function resolveRepoWikiPaths(projectRoot = PROJECT_ROOT, ref = REPO_WIKI
   return { projectRoot, baseDir, sourceDir, cliPath, buildStampPath };
 }
 
-async function readBuildStamp(buildStampPath) {
+async function readBuildStamp(buildStampPath: string): Promise<any> {
   try {
     return JSON.parse(await readFile(buildStampPath, "utf8"));
   } catch {
@@ -140,11 +146,11 @@ async function readBuildStamp(buildStampPath) {
   }
 }
 
-async function writeBuildStamp(buildStampPath) {
+async function writeBuildStamp(buildStampPath: string) {
   await writeFile(buildStampPath, JSON.stringify({ ref: REPO_WIKI_REF }, null, 2) + "\n", "utf8");
 }
 
-export async function ensureRepoWikiPrepared(projectRoot = PROJECT_ROOT) {
+export async function ensureRepoWikiPrepared(projectRoot: string = projectDir()) {
   assertSupportedNodeVersion(
     process.versions.node,
     REPO_WIKI_LOCAL_MIN_NODE_MAJOR,
@@ -153,7 +159,7 @@ export async function ensureRepoWikiPrepared(projectRoot = PROJECT_ROOT) {
   const { baseDir, sourceDir, cliPath, buildStampPath } = resolveRepoWikiPaths(projectRoot);
   await mkdir(baseDir, { recursive: true });
 
-  let currentHead = null;
+  let currentHead: string | null = null;
   try {
     run("git", ["-C", sourceDir, "rev-parse", "--is-inside-work-tree"], { stdio: "ignore" });
     currentHead = run("git", ["-C", sourceDir, "rev-parse", "HEAD"], { stdio: "pipe" }).stdout.trim();
@@ -183,7 +189,7 @@ export async function ensureRepoWikiPrepared(projectRoot = PROJECT_ROOT) {
   return resolveRepoWikiPaths(projectRoot);
 }
 
-async function runRepoWikiNpm(passthroughArgs, projectRoot, { runNpx = runNpxInvocation } = {}) {
+async function runRepoWikiNpm(passthroughArgs: string[], projectRoot: string, { runNpx = runNpxInvocation }: { runNpx?: RunNpx } = {}) {
   assertSupportedNodeVersion(
     process.versions.node,
     REPO_WIKI_MIN_NODE_MAJOR,
@@ -199,7 +205,7 @@ async function runRepoWikiNpm(passthroughArgs, projectRoot, { runNpx = runNpxInv
   return { ok: true, status: 0, source: "npm", invocation };
 }
 
-async function _runRepoWikiLocal(passthroughArgs, projectRoot) {
+async function _runRepoWikiLocal(passthroughArgs: string[], projectRoot: string) {
   const { cliPath } = await ensureRepoWikiPrepared(projectRoot);
   const result = spawnSync(process.execPath, [cliPath, ...passthroughArgs], {
     cwd: projectRoot,
@@ -217,9 +223,9 @@ async function _runRepoWikiLocal(passthroughArgs, projectRoot) {
 
 // Composable entry point: returns a structured result instead of calling
 // process.exit so importers can reuse this wrapper without terminating the host
-// process. The direct-run block below owns the process-level exit-code mapping.
+// process. `SHELL.exitCode` owns the exit-code mapping.
 
-export async function runRepoWiki(argv, projectRoot = PROJECT_ROOT, { runNpx = runNpxInvocation } = {}) {
+export async function runRepoWiki(argv: string[], projectRoot: string = projectDir(), { runNpx = runNpxInvocation }: { runNpx?: RunNpx } = {}) {
   const { source, prepareOnly, passthroughArgs } = parseCliArgs(argv);
 
   if (source === "local") {
@@ -237,13 +243,22 @@ export async function runRepoWiki(argv, projectRoot = PROJECT_ROOT, { runNpx = r
   return runRepoWikiNpm(passthroughArgs, projectRoot, { runNpx });
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runRepoWiki(process.argv.slice(2)).then((result) => {
-    if (!result.ok) {
-      process.exitCode = result.status;
-    }
-  }).catch((error) => {
-    console.error(error instanceof Error ? error.message : String(error));
-    process.exitCode = 1;
-  });
+// Every argument, --help too, goes to repo-wiki, which writes to the inherited streams.
+interface Options extends OutputOptions {
+  argv: string[];
 }
+
+const SHELL: CommandShell<Options, Awaited<ReturnType<typeof runRepoWiki>>> = {
+  usage: "",
+  parse: (argv) => ({ argv }),
+  operate: ({ argv }) => runRepoWiki(argv),
+  formatError: (error) => (error instanceof Error ? error.message : String(error)),
+  render: () => "",
+  exitCode: (result) => (result.ok ? 0 : result.status),
+};
+
+export async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
+}
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

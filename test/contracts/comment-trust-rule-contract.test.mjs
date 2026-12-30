@@ -52,7 +52,7 @@ test("every entry script that reads trust-filtered text loads the trust config",
   const readsDirect = (src) => /\b(isTrustedCommentAuthor|isTrustedGraphqlComment|isTrustedRestComment|parseReviewThreads|fetchAllReviewThreads(?:WithSkips)?|parseUnresolvedThreadBodies)\b/.test(src.replace(/^export \{[\s\S]*?\} from .*$/gm, ""));
   const isHelper = (f) => path.basename(f).startsWith("_");
   // shortcut: bindings imported from another entry module that never reach a trust read (paths, loaders, resolvers); add one here when an entry imports a pure helper, upgrade to a per-binding read analysis when the list grows.
-  const NON_READING_ENTRY_BINDINGS = new Set(["fixerPlanPath","locateFixerUnit", "loadRefinementArtifact", "resolveLinkedIssuesFromPr", "buildGateEmitPlanPath", "assertPlanSourceHasNoThreads", "deletePrGateCoordinationSnapshot", "readHeadDevloopsSource"]);
+  const NON_READING_ENTRY_BINDINGS = new Set(["fixerPlanPath","locateFixerUnit", "loadRefinementArtifact", "resolveLinkedIssuesFromPr", "buildGateEmitPlanPath", "assertPlanSourceHasNoThreads", "deletePrGateCoordinationSnapshot"]);
   const reads = (f, seen = new Set()) => {
     if (seen.has(f)) return false;
     seen.add(f);
@@ -77,10 +77,30 @@ test("every entry script that reads trust-filtered text loads the trust config",
 });
 
 // The reads in github/pr-reads and github/rest-reads are raw. These two checks keep a gate script from using them without the filter.
-const PR_READS_IMPORTERS = ["view-pr", "capture-review-threads", "list-review-threads", "post-gate-findings", "_gate-finding-surface"]
-  .map((name) => `scripts/github/${name}.mjs`);
+// _copilot-body-disposition and wait-issue-comment read comment rows and filter them with isTrustedRestComment.
+// verify-fixer-disposition reads only the coordinates of a thread root that the trust-filtered thread snapshot names.
+// The gate detector passes review text only to summarizeCopilotReviews, which keeps the sanctioned Copilot reviewer.
+// merge-pr filters approval comments with filterAskApprovalComments and the approver, and closing-issue comments with
+// resolveTrustedEvidencePredicate; _merge-post-steps filters closing-issue comments with the same predicate.
+// outer-loop reads only headRefName and headRefOid of the PR, which hold no comment text.
+// copilot-pr-handoff reads PR comments and previews only those that pass isTrustedRestComment.
+// request-copilot-review tests comment rows of every author but the Copilot reviewer for a bare summon and emits only their ids.
+const PR_READS_IMPORTERS = ["github/view-pr", "github/merge-pr", "github/_merge-post-steps", "github/capture-review-threads", "github/post-gate-findings", "github/_gate-finding-surface", "github/_review-threads-read", "github/_round-ledger", "github/_review-writes",
+  "github/_copilot-body-disposition", "github/verify-fixer-disposition", "github/wait-issue-comment", "loop/detect-pr-gate-coordination-state", "loop/outer-loop", "loop/copilot-pr-handoff", "github/request-copilot-review"]
+  .map((name) => `scripts/${name}.mjs`);
 const RAW_THREAD_NAMES = ["fetchGithubReviewThreadsPayload", "REVIEW_THREADS_QUERY", "LIST_REVIEW_THREADS_QUERY", "readReviewThreads"];
 const THREAD_FILTERS = ["parseReviewThreads", "parseUnresolvedThreadBodies", "isTrustedGraphqlComment"];
+
+// The diagnose command reads the PR diff and the board lists PR numbers. Neither read holds comment text.
+// Each file may import these names and no other.
+const REST_READ_NAMES = new Map([
+  ["scripts/loop/ui-review-diagnose.mjs", ["createGitHubClient", "getPullRequestDiff"]],
+  ["scripts/loop/loop-board.mjs", ["createGitHubClient", "listPullRequests"]],
+].map(([file, names]) => [commandName(file), names]));
+const isExemptReadImport = (file, node) => REST_READ_NAMES.has(commandName(file))
+  && ts.isImportDeclaration(node) && !node.importClause?.name
+  && !!node.importClause?.namedBindings && ts.isNamedImports(node.importClause.namedBindings)
+  && node.importClause.namedBindings.elements.every((e) => REST_READ_NAMES.get(commandName(file)).includes((e.propertyName ?? e.name).text));
 
 function rawReadViolations(file, source) {
   if (commandName(file) === commandName("packages/core/src/github/pr-reads.mts")) return [];
@@ -89,7 +109,7 @@ function rawReadViolations(file, source) {
   let importsRestReads = false;
   const visit = (node) => {
     if (ts.isStringLiteralLike(node) && /\/pr-reads(\.m[jt]s)?$/.test(node.text)) importsPrReads = true;
-    if (ts.isStringLiteralLike(node) && /\/rest-reads(\.m[jt]s)?$/.test(node.text)) importsRestReads = true;
+    if (ts.isStringLiteralLike(node) && /\/rest-reads(\.m[jt]s)?$/.test(node.text) && !isExemptReadImport(file, node.parent)) importsRestReads = true;
     // An imported filter is no use of it, so filter names count only outside import and export clauses.
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
       for (const name of node.getText().match(/\w+/g)) if (RAW_THREAD_NAMES.includes(name)) used.add(name);
@@ -129,6 +149,15 @@ test("source text that breaks a raw-read rule is reported", () => {
     'import { listIssueCommentsPage } from "@dev-loops/core/github/rest-reads";',
     'const load = () => import("../../packages/core/src/github/rest-reads.mts");',
   ]) assert.equal(rawReadViolations(file, source).length, 1, source);
+  const diagnose = "scripts/loop/ui-review-diagnose.mts";
+  const from = 'from "@dev-loops/core/github/rest-reads";';
+  assert.deepEqual(rawReadViolations(diagnose, `import { createGitHubClient, getPullRequestDiff } ${from}`), []);
+  for (const clause of ["{ listIssueCommentsPage }", "{ listIssueCommentsPage as getPullRequestDiff }", "* as reads"]) {
+    assert.equal(rawReadViolations(diagnose, `import ${clause} ${from}`).length, 1, clause);
+  }
+  const board = "scripts/loop/loop-board.mts";
+  assert.deepEqual(rawReadViolations(board, `import { createGitHubClient, listPullRequests } ${from}`), []);
+  assert.equal(rawReadViolations(board, `import { getPullRequestDiff } ${from}`).length, 1);
   assert.deepEqual(rawReadViolations("scripts/github/gh-read.mjs", 'import { listIssueCommentsPage } from "@dev-loops/core/github/rest-reads";'), []);
   assert.deepEqual(rawReadViolations(file, 'import { REVIEW_THREADS_QUERY } from "y"; parseReviewThreads(REVIEW_THREADS_QUERY);'), []);
 });

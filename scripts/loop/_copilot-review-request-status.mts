@@ -17,58 +17,188 @@
 //   - `request-copilot-review.mjs` (re-derivation in sameHeadCleanConvergence /
 //     roundCapAutoRerequestEligibility)
 
-import { runChild as defaultRunChild } from "../_cli-primitives.mts";
+import "@dev-loops/core/config/gh-settings";
 import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment-trust";
-import { parseJsonText } from "../_core-helpers.mts";
+import { queryPrNode, readRequestedReviewers, readReviewRequests } from "@dev-loops/core/github/ci-reads";
+import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { assertGhSuccess, runChild as defaultRunChild } from "../_cli-primitives.mts";
+
+interface PrTarget { repo: string; pr: number | string }
+// A caller that counts its GitHub reads hangs `countCalls` on its `runChild`.
+interface ReadRuntime { env?: NodeJS.ProcessEnv; runChild?: any }
+
+// GraphQL verification surface: the two REST reads go blind once a request
+// transitions into an in-progress review (GET requested_reviewers empties out;
+// `gh pr view --json reviews` never returns another actor's PENDING review).
+// GraphQL's reviewRequests/review nodes (any state, incl. PENDING) DO observe
+// both. VERIFICATION only, never a mutation path.
+const COPILOT_REVIEW_GRAPHQL_QUERY = [
+  "query($owner: String!, $name: String!, $pr: Int!) {",
+  "  repository(owner: $owner, name: $name) {",
+  "    pullRequest(number: $pr) {",
+  "      reviewRequests(first: 20) {",
+  "        nodes {",
+  "          requestedReviewer {",
+  "            __typename",
+  "            ... on Bot { login }",
+  "            ... on User { login }",
+  "          }",
+  "        }",
+  "      }",
+  "      reviews(last: 20) {",
+  "        nodes {",
+  "          state",
+  "          author { login }",
+  "          commit { oid }",
+  "        }",
+  "      }",
+  "    }",
+  "  }",
+  "}",
+].join("\n");
+
+interface ObservableTarget {
+  repo: string;
+  pr: number;
+  headSha?: string | null;
+}
+
+export interface GhRuntime {
+  env?: NodeJS.ProcessEnv;
+  ghCommand?: string;
+  runChild?: (command: string, args: string[], env: NodeJS.ProcessEnv) => Promise<{ code: number | null; stdout: string; stderr: string }>;
+}
+
+interface GraphqlReviewNodes {
+  reviewRequests?: { nodes?: Array<{ requestedReviewer?: { login?: string } | null } | null> };
+  reviews?: { nodes?: Array<{ author?: { login?: string } | null; commit?: { oid?: string } | null } | null> };
+}
+
+// Whether a Copilot review request, or a Copilot review in any state on `headSha`, is observable.
+// "unreadable" (a failed or unusable read, or no head to match a review against) is never "no";
+// `recovery` names the read to run.
+export async function readCopilotReviewObservable(
+  { repo, pr, headSha = null }: ObservableTarget,
+  { env = process.env, ghCommand, runChild }: GhRuntime = {},
+): Promise<{ answer: "yes" | "no" } | { answer: "unreadable"; recovery: string }> {
+  const unreadable = {
+    answer: "unreadable" as const,
+    recovery: `re-run this command after \`gh pr view ${pr} --repo ${repo} --json reviewRequests,reviews\` answers`,
+  };
+  try {
+    let pullRequest: GraphqlReviewNodes | undefined;
+    if (!runChild && !ghCommand) {
+      pullRequest = await queryPrNode({ repo, pr, query: COPILOT_REVIEW_GRAPHQL_QUERY }, { env });
+    } else {
+      const { owner, name } = parseRepoSlug(repo);
+      const result = await (runChild ?? defaultRunChild)(
+        ghCommand ?? "gh",
+        ["api", "graphql", "--field", `owner=${owner}`, "--field", `name=${name}`, "--field", `pr=${pr}`, "--field", `query=${COPILOT_REVIEW_GRAPHQL_QUERY}`],
+        env,
+      );
+      if (result.code !== 0) return unreadable;
+      pullRequest = JSON.parse(result.stdout)?.data?.repository?.pullRequest;
+    }
+    const requestNodes = pullRequest?.reviewRequests?.nodes;
+    const reviewNodes = pullRequest?.reviews?.nodes;
+    if (Array.isArray(requestNodes) && requestNodes.some((node) => isSanctionedCopilotReviewerLogin(node?.requestedReviewer?.login))) {
+      return { answer: "yes" };
+    }
+    // Only current-head reviews count: a stale review on an old head does not cover the current
+    // round.
+    if (headSha && Array.isArray(reviewNodes)
+      && reviewNodes.some((node) => isSanctionedCopilotReviewerLogin(node?.author?.login) && node?.commit?.oid === headSha)) {
+      return { answer: "yes" };
+    }
+    if (!Array.isArray(requestNodes) || !Array.isArray(reviewNodes)) return unreadable;
+    if (!headSha) {
+      return { answer: "unreadable", recovery: `read the head with \`gh pr view ${pr} --repo ${repo} --json headRefOid\` and re-run this command with it` };
+    }
+    return { answer: "no" };
+  } catch {
+    return unreadable;
+  }
+}
 
 // Whether Copilot is currently listed in the PR's `requested_reviewers`.
-export async function fetchCopilotRequested({ repo, pr }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
-  const result = await runChild(
-    ghCommand,
-    ["api", `repos/${repo}/pulls/${pr}/requested_reviewers`],
-    env,
-  );
-  if (result.code !== 0) {
-    const detail = result.stderr.trim() || `exit code ${result.code}`;
-    throw new Error(`gh command failed: ${detail}`);
-  }
-  const payload = parseJsonText(result.stdout, { label: "gh requested reviewers" });
+export async function fetchCopilotRequested({ repo, pr }: PrTarget, { env = process.env, runChild }: ReadRuntime = {}) {
+  const payload = await readRequestedReviewers({ repo, pr }, { env, runChild });
   const users = payload?.users;
   if (!Array.isArray(users)) {
     throw Object.assign(new Error("gh requested reviewers payload has no users array"), {
       recovery: `re-run this command after \`gh api repos/${repo}/pulls/${pr}/requested_reviewers\` returns a \`users\` array`,
     });
   }
-  return users.some((user) => isSanctionedCopilotReviewerLogin(user?.login));
+  return users.some((user: any) => isSanctionedCopilotReviewerLogin(user?.login));
+}
+
+// REST registers and removes the Copilot reviewer only under this exact `[bot]`-suffixed login.
+export const COPILOT_REVIEWER_BOT_LOGIN = "copilot-pull-request-reviewer[bot]";
+// The read-back is eventually consistent: it can list the reviewer right after a removal that succeeded.
+const WITHDRAWAL_READ_DELAYS_MS = [5000, 10000, 15000];
+
+/**
+ * The one withdrawal of a Copilot review request: remove the reviewer once, then read the request back.
+ * Returns when the request is gone. Throws with a `recovery` that names `rerun` when the request is still
+ * there or cannot be read. A failed removal call can follow a removal that GitHub applied, so the same
+ * read-back runs after it: gone returns, listed or unreadable throws the removal error. An error for a
+ * request that cannot be read carries `requestUnreadable`: the removal may have happened.
+ */
+export async function withdrawCopilotRequest(
+  { repo, pr }: PrTarget,
+  { rerun, delayImpl, env = process.env, ghCommand = "gh", runChild = defaultRunChild }: GhRuntime & { rerun: string; delayImpl: (ms: number) => Promise<unknown> },
+): Promise<void> {
+  const unreadableRecovery = `re-run \`${rerun}\` after \`gh api repos/${repo}/pulls/${pr}/requested_reviewers\` answers`;
+  let removalError: Error | undefined;
+  try {
+    assertGhSuccess(await runChild(
+      ghCommand,
+      ["api", `repos/${repo}/pulls/${pr}/requested_reviewers`, "-X", "DELETE", "-f", `reviewers[]=${COPILOT_REVIEWER_BOT_LOGIN}`],
+      env,
+    ));
+  } catch (error) {
+    removalError = error as Error;
+  }
+  for (let attempt = 0; ; attempt += 1) {
+    let unreadable: unknown;
+    try {
+      if (!(await fetchCopilotRequested({ repo, pr }, { env, runChild }))) return;
+    } catch (error) {
+      unreadable = error;
+    }
+    if (attempt < WITHDRAWAL_READ_DELAYS_MS.length) {
+      await delayImpl(WITHDRAWAL_READ_DELAYS_MS[attempt]);
+      continue;
+    }
+    if (unreadable === undefined) {
+      throw Object.assign(removalError ?? new Error("Copilot review request is still there after the withdrawal; nothing was withdrawn."), {
+        recovery: `re-run \`${rerun}\``,
+      });
+    }
+    if (removalError) throw Object.assign(removalError, { recovery: unreadableRecovery, requestUnreadable: true });
+    const detail = unreadable instanceof Error ? unreadable.message : String(unreadable);
+    throw Object.assign(new Error(`Copilot review request is not readable after the withdrawal: ${detail}`), {
+      recovery: unreadableRecovery,
+      requestUnreadable: true,
+    });
+  }
 }
 
 // Latest `review_requested` timeline event timestamp for Copilot, or null when
 // the timeline is unavailable / no Copilot request event exists. Used by the
 // reconciliation to decide whether a lingering `requested_reviewers` entry is
 // stale (predates the latest same-head submitted review) or genuinely active.
-export async function fetchLatestCopilotReviewRequestAt({ repo, pr }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
-  const result = await runChild(
-    ghCommand,
-    ["api", `repos/${repo}/issues/${pr}/timeline`, "--paginate", "--jq",
-      '.[] | select(.event == "review_requested") | select(.requested_reviewer.login != null) | {login: .requested_reviewer.login, created_at: .created_at}'],
-    env,
-  );
-  if (result.code !== 0) {
+export async function fetchLatestCopilotReviewRequestAt({ repo, pr }: PrTarget, { env = process.env, runChild }: ReadRuntime = {}): Promise<string | null> {
+  let requests: Awaited<ReturnType<typeof readReviewRequests>>;
+  try {
+    requests = await readReviewRequests({ repo, pr }, { env, runChild });
+  } catch {
     return null;
   }
-  let latestAt = null;
-  for (const line of result.stdout.trim().split("\n")) {
-    if (!line) continue;
-    try {
-      const event = JSON.parse(line);
-      if (isSanctionedCopilotReviewerLogin(event?.login)) {
-        if (latestAt === null || event.created_at > latestAt) {
-          latestAt = event.created_at;
-        }
-      }
-    } catch {
-      // skip unparseable timeline lines
-    }
+  let latestAt: string | null = null;
+  for (const { login, createdAt } of requests) {
+    if (!isSanctionedCopilotReviewerLogin(login)) continue;
+    if (latestAt === null || createdAt > latestAt) latestAt = createdAt;
   }
   return latestAt;
 }
@@ -87,19 +217,18 @@ export async function fetchLatestCopilotReviewRequestAt({ repo, pr }, { env = pr
 // @param {number} params.pr
 // @param {object} params.reviewSummary - from summarizeCopilotReviews()
 // @param {boolean} [params.copilotRequested] - pre-fetched requested_reviewers result (avoids duplicate API call)
-// @param {object} runtime - { env, ghCommand, runChild }
-// @returns {Promise<"none"|"requested"|"already-requested"|"unavailable"|"failed">}
+// @param {object} runtime - { env, runChild }
 export async function resolveCopilotReviewRequestStatus(
-  { repo, pr, reviewSummary, copilotRequested },
-  { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {},
-) {
+  { repo, pr, reviewSummary, copilotRequested }: PrTarget & { reviewSummary?: any; copilotRequested?: boolean },
+  runtime: ReadRuntime = {},
+): Promise<"none" | "requested"> {
   // A PENDING review on the current head is genuinely unsettled (Copilot is
   // actively reviewing); do not reconcile it away.
   if (reviewSummary?.hasPendingReviewOnCurrentHead) {
     return "requested";
   }
   if (copilotRequested === undefined) {
-    copilotRequested = await fetchCopilotRequested({ repo, pr }, { env, ghCommand, runChild });
+    copilotRequested = await fetchCopilotRequested({ repo, pr }, runtime);
   }
   if (!copilotRequested) {
     return "none";
@@ -118,7 +247,7 @@ export async function resolveCopilotReviewRequestStatus(
   // not newer than the latest submitted review. A request newer than the
   // latest review is genuinely outstanding (re-requested after convergence).
   // An unknown request OR review timestamp fails closed to "requested".
-  const latestRequestAt = await fetchLatestCopilotReviewRequestAt({ repo, pr }, { env, ghCommand, runChild });
+  const latestRequestAt = await fetchLatestCopilotReviewRequestAt({ repo, pr }, runtime);
   if (latestRequestAt === null || latestReviewAt === null) {
     return "requested";
   }

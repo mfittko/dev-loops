@@ -3,10 +3,22 @@ import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCliTokens } from "../_cli-primitives.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mts";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mts";
 import { verifyPromptLeadingAlignment, sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 import { validateBriefingPrefixPath } from "./record-dispatch-prompt-layout.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+
+/** One dispatch-prompt record as read; a null field fails the check closed. */
+interface PromptRecord {
+  scope: string;
+  prefixPath: string | null;
+  leading: string | null;
+  promptContentHash: string | null;
+  compactReference?: { workOrderRef: string } | null;
+}
+type Emitted = { contentHash: string | null; inlineAligned: boolean };
+type Misaligned = { scope: string; reason: string };
 
 const USAGE = `Usage: verify-dispatch-prompt-layout.mjs --head-sha <sha> [--tmp-root <path>] [--help]
 Fan-in enforcement of the reviewer-PROMPT provenance half of GATE-EXEC-FANOUT-DISPATCH-EMIT
@@ -62,9 +74,7 @@ Exit codes:
   2  Usage or internal error, or invalid --jq filter`.trim();
 
 const RECORD_PREFIX = "checkpoint-dispatch-prompt-";
-const parseError = buildParseError(USAGE);
-
-const FLAG_OPTIONS = {
+const FLAG_OPTIONS: Record<string, OptionSpec> = {
   help: { type: "boolean", short: "h", inline: "refuse" },
   "head-sha": { type: "string" },
   "tmp-root": { type: "string" },
@@ -72,7 +82,7 @@ const FLAG_OPTIONS = {
 };
 
 // A dispatch-prompt record is a regular file; shared with the fan-in records-floor count.
-export function isDispatchPromptRecordEntry(entry, headSha) {
+export function isDispatchPromptRecordEntry(entry: { isFile(): boolean; name: string }, headSha: string) {
   return entry.isFile() && entry.name.startsWith(RECORD_PREFIX) && entry.name.endsWith(`-${headSha}.json`);
 }
 
@@ -82,16 +92,14 @@ export function isDispatchPromptRecordEntry(entry, headSha) {
  * `leading: null` — downstream fails closed on it, deliberately (mirrors
  * verify-briefing-prefixes.mjs's own malformed-sentinel posture): a corrupt
  * record means the prompt-layout proof cannot be verified for that reviewer.
- * @param {string} tmpRoot
- * @param {string} headSha — lowercase hex, already validated
- * @returns {Promise<Array<{ scope: string, prefixPath: string|null, leading: string|null, promptContentHash: string|null }>>}
+ * @param headSha — lowercase hex, already validated
  */
-async function readDispatchPromptRecords(tmpRoot, headSha) {
+async function readDispatchPromptRecords(tmpRoot: string, headSha: string): Promise<PromptRecord[]> {
   const suffix = `-${headSha}.json`;
   let entries;
   try {
     entries = await readdir(tmpRoot, { withFileTypes: true });
-  } catch (err) {
+  } catch (err: any) {
     if (err.code === "ENOENT") return [];
     throw err;
   }
@@ -100,7 +108,7 @@ async function readDispatchPromptRecords(tmpRoot, headSha) {
     .map((e) => ({ file: e.name, scope: e.name.slice(RECORD_PREFIX.length, -suffix.length) }))
     .filter((m) => m.scope.length > 0)
     .sort((a, b) => a.scope.localeCompare(b.scope));
-  const results = [];
+  const results: PromptRecord[] = [];
   for (const { file, scope } of matches) {
     try {
       const raw = await readFile(path.join(tmpRoot, file), "utf8");
@@ -129,16 +137,13 @@ async function readDispatchPromptRecords(tmpRoot, headSha) {
  * (`compose-reviewer-prompt.mjs`/`emit-fanout-dispatch.mjs`); an absent emitted
  * file means the dispatch did NOT go through the emitter, so the caller fails
  * closed. Returns `null` when no such file exists.
- * @param {string} tmpRoot
- * @param {string} targetName
- * @returns {Promise<string|null>}
  */
-async function findGateArtifactBytes(tmpRoot, targetName) {
+async function findGateArtifactBytes(tmpRoot: string, targetName: string) {
   const root = path.join(tmpRoot, "gate-context");
   let entries;
   try {
     entries = await readdir(root, { withFileTypes: true, recursive: true });
-  } catch (err) {
+  } catch (err: any) {
     if (err.code === "ENOENT") return null;
     throw err;
   }
@@ -169,16 +174,14 @@ async function findGateArtifactBytes(tmpRoot, targetName) {
  * subagent actually received the bytes) — that hop is the documented best-effort
  * boundary (see GATE-EXEC-BRIEFING-PREFIX "Per-harness delivery").
  *
- * @param {Array<{ scope: string, prefixPath: string|null, leading: string|null, promptContentHash: string|null }>} records
- * @param {Map<string, string>} prefixBytesByPath — record's raw "prefixPath" string -> the RE-DISCOVERED real prefix bytes for its (gate, headSha)
- * @param {Map<string, { contentHash: string|null, inlineAligned: boolean }>} emittedByScope — record scope -> the RE-DISCOVERED emitted unit's full-content hash and whether it leads with the invariant prefix inline; absent scope means no emitted file was found
- * @returns {{ verified: boolean, reason?: string, misaligned?: Array<{scope:string, reason:string}> }}
+ * @param prefixBytesByPath — record's raw "prefixPath" string -> the RE-DISCOVERED real prefix bytes for its (gate, headSha)
+ * @param emittedByScope — record scope -> the RE-DISCOVERED emitted unit's full-content hash and whether it leads with the invariant prefix inline; absent scope means no emitted file was found
  */
-export function evaluateDispatchPromptLayout(records, prefixBytesByPath, emittedByScope = new Map()) {
+export function evaluateDispatchPromptLayout(records: PromptRecord[], prefixBytesByPath: Map<string, string>, emittedByScope = new Map<string, Emitted>()): { verified: boolean; reason?: string; misaligned?: Misaligned[] } {
   if (records.length === 0) {
     return { verified: true, reason: "no dispatch-prompt records found for this round" };
   }
-  const misaligned = [];
+  const misaligned: Misaligned[] = [];
   for (const r of records) {
     if (r.prefixPath === null || r.leading === null) {
       misaligned.push({ scope: r.scope, reason: "dispatch-prompt record is missing/malformed (no recorded prefixPath or leading bytes) — never grandfathered in" });
@@ -232,14 +235,12 @@ export function evaluateDispatchPromptLayout(records, prefixBytesByPath, emitted
  * record's own stored path), and return the verdict
  * `evaluateDispatchPromptLayout` produces. Used by `consolidate-fanin.mjs`
  * (Phase 3 fan-in) alongside `verifyBriefingPrefixesForHead`.
- * @param {string} tmpRoot
- * @param {string} headSha — already lowercased/trimmed by the caller
- * @returns {Promise<object>}
+ * @param headSha — already lowercased/trimmed by the caller
  */
-export async function verifyDispatchPromptLayoutForHead(tmpRoot, headSha) {
+export async function verifyDispatchPromptLayoutForHead(tmpRoot: string, headSha: string) {
   const records = await readDispatchPromptRecords(tmpRoot, headSha);
-  const prefixBytesByPath = new Map();
-  const emittedByScope = new Map();
+  const prefixBytesByPath = new Map<string, string>();
+  const emittedByScope = new Map<string, Emitted>();
   for (const r of records) {
     if (r.prefixPath === null) continue;
     const check = validateBriefingPrefixPath(r.prefixPath, headSha);
@@ -276,41 +277,37 @@ export async function verifyDispatchPromptLayoutForHead(tmpRoot, headSha) {
   };
 }
 
-export async function main(argv = process.argv.slice(2), { tmpRoot = path.join(process.cwd(), "tmp") } = {}) {
-  if (argv.includes("--help") || argv.includes("-h")) {
-    process.stdout.write(`${USAGE}\n`);
-    return 0;
-  }
-  let values;
-  try {
-    ({ values } = parseCliTokens(argv, FLAG_OPTIONS, parseError, { flagPattern: /^-/u }));
-  } catch (err) {
-    process.stderr.write(`${formatCliError(err)}\n`);
-    return 2;
-  }
+type Options = OutputOptions & { headSha: string; tmpRoot?: string };
+
+function parseCliArgs(argv: string[]): Options {
+  const parseError = buildParseError(USAGE);
+  if (argv.includes("--help") || argv.includes("-h")) return { help: true, headSha: "" };
+  const { values } = parseCliTokens(argv, FLAG_OPTIONS, parseError, { flagPattern: /^-/u });
   // A grouped -hs ends the parsing too, so no later option was read.
-  if (values.get("help") === true) {
-    process.stdout.write(`${USAGE}\n`);
-    return 0;
+  if (values.get("help") === true) return { help: true, headSha: "" };
+  const headSha: string | null = values.get("head-sha") ?? null;
+  if (headSha === null || !FULL_HEAD_SHA_RE.test(headSha.toLowerCase())) {
+    throw parseError(`--head-sha is required and must be the FULL 40- or 64-character hex head SHA${headSha ? ` (got ${JSON.stringify(headSha)})` : ""}.`);
   }
-  const headShaArg = values.get("head-sha") ?? null;
-  if (headShaArg === null || !FULL_HEAD_SHA_RE.test(headShaArg.toLowerCase())) {
-    process.stderr.write(`${formatCliError(parseError(`--head-sha is required and must be the FULL 40- or 64-character hex head SHA${headShaArg ? ` (got ${JSON.stringify(headShaArg)})` : ""}.`))}\n`);
-    return 2;
-  }
-  const headSha = headShaArg.toLowerCase();
-  const resolvedTmpRoot = values.get("tmp-root") ?? tmpRoot;
-
-  const verdict = await verifyDispatchPromptLayoutForHead(resolvedTmpRoot, headSha);
-  const payload = { ok: true, ...verdict };
-  return emitResult(payload, { jq: values.get("jq"), silent: values.get("silent") === true, fields: values.get("fields"), ok: verdict.verified });
+  return { headSha: headSha.toLowerCase(), tmpRoot: values.get("tmp-root"), jq: values.get("jq"), silent: values.get("silent") === true, fields: values.get("fields") };
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  try {
-    process.exitCode = await main();
-  } catch (err) {
-    process.stderr.write(`${formatCliError(err)}\n`);
-    process.exitCode = 2;
-  }
+type Seams = { tmpRoot?: string };
+type Payload = { ok: true; verified: boolean };
+const SHELL: CommandShell<Options, Payload, Seams> = {
+  usage: `${USAGE}\n`,
+  parse: parseCliArgs,
+  operate: async (options, { tmpRoot = path.join(process.cwd(), "tmp") }) => ({ ok: true, ...await verifyDispatchPromptLayoutForHead(options.tmpRoot ?? tmpRoot, options.headSha) }),
+  argumentExit: 2,
+  formatError: formatCliError,
+  errorExit: () => 2,
+  strictPaths: false,
+  // An unverified round exits 1; under --silent with --jq the filter alone gives the code.
+  exitCode: (result, options, code) => (code === 0 && !result.verified && !(options.silent && options.jq !== undefined) ? 1 : code),
+};
+
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

@@ -1,15 +1,14 @@
 #!/usr/bin/env node
 import { setTimeout as delay } from "node:timers/promises";
-import { parseArgs } from "node:util";
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { parseIssueNumber, parsePositiveInteger, requireTokenValue } from "../_cli-primitives.mts";
-import { ghJson } from "@dev-loops/core/github/gh";
+import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
+import { parseCliTokens, parseIssueNumber, parsePositiveInteger } from "@dev-loops/core/cli/primitives";
+import { listIssueComments } from "@dev-loops/core/github/pr-reads";
 import { isTrustedRestComment } from "@dev-loops/core/github/comment-trust";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { DEFAULT_POLL_INTERVAL_MS } from "@dev-loops/core/loop/policy-constants";
 import { WAIT_CAP_MS, capWait, pendingFields, resolveTimeoutMs, scriptCommand } from "../lib/timeout-flag.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
-import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import { loadCommentTrustConfig, TRUST_REFUSAL } from "./_comment-trust-config.mts";
 
 const USAGE = `Usage: wait-issue-comment.mjs --repo <owner/name> --issue <number> --timeout <seconds> [--last-read-id <id>] [--own-ids <id,id>]
 Wait for a new comment on a GitHub issue. A comment id is the number after "#issuecomment-" in its URL.
@@ -32,42 +31,55 @@ Exit codes:
   0  Success
   1  Argument error or gh failure
   3  Comment trust config refused (stderr JSON with a state field)`;
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => buildParseError(USAGE)(message);
 
-export function parseWaitIssueCommentArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      issue: { type: "string" },
-      timeout: { type: "string" },
-      "last-read-id": { type: "string" },
-      "own-ids": { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  const options = { help: false, repo: undefined, issue: undefined, timeoutMs: undefined, lastReadId: 0, ownIds: new Set(), jq: undefined, silent: false };
-  const value = (token) => requireTokenValue(token, parseError).trim();
-  for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
-    if (token.kind !== "option") continue;
-    if (token.name === "help") return { ...options, help: true };
-    if (token.name === "repo") options.repo = value(token);
-    else if (token.name === "issue") options.issue = parseIssueNumber(value(token), parseError);
-    else if (token.name === "last-read-id") options.lastReadId = parsePositiveInteger(value(token), "--last-read-id", parseError);
-    else if (token.name === "own-ids") options.ownIds = new Set(value(token).split(",").map((id) => parsePositiveInteger(id.trim(), "--own-ids", parseError)));
-    else if (token.name === "timeout") {
-      try {
-        options.timeoutMs = resolveTimeoutMs({ timeout: value(token) });
-      } catch (error) {
-        throw parseError(error.message);
-      }
-    } else if (!matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) {
-      throw parseError(`Unknown argument: ${token.rawName}`);
+interface WaitOptions extends OutputOptions {
+  help: boolean;
+  argv: string[];
+  repo: string;
+  issue: number;
+  timeoutMs: number;
+  lastReadId: number;
+  ownIds: Set<number>;
+}
+
+const READ_TIMEOUT_MS = 60_000;
+
+interface Seams {
+  client?: NonNullable<Parameters<typeof listIssueComments>[1]>["client"];
+  deadline?: (ms: number) => AbortSignal;
+  delayImpl?: (ms: number) => Promise<unknown>;
+  now?: () => number;
+  loadTrustConfig?: () => unknown;
+}
+
+interface RestComment {
+  id: number;
+  body?: string | null;
+  user?: { login?: string } | null;
+}
+
+export function parseWaitIssueCommentArgs(argv: string[]) {
+  const { values } = parseCliTokens(argv, {
+    ...COMMAND_OPTIONS,
+    repo: { type: "string" },
+    issue: { type: "string" },
+    timeout: { type: "string" },
+    "last-read-id": { type: "string" },
+    "own-ids": { type: "string" },
+  }, parseError, { help: true });
+  const value = (name: string) => values.get(name)?.trim();
+  const options: WaitOptions = { help: values.get("help") === true, argv, repo: value("repo"), issue: value("issue"), timeoutMs: values.get("timeout"), lastReadId: 0, ownIds: new Set(), jq: values.get("jq"), silent: values.get("silent") === true, fields: values.get("fields") };
+  if (options.help) return options;
+  if (values.has("issue")) options.issue = parseIssueNumber(value("issue"), parseError);
+  if (values.has("last-read-id")) options.lastReadId = parsePositiveInteger(value("last-read-id"), "--last-read-id", parseError);
+  if (values.has("own-ids")) options.ownIds = new Set(value("own-ids").split(",").map((id: string) => parsePositiveInteger(id.trim(), "--own-ids", parseError)));
+  if (values.has("timeout")) {
+    try {
+      // A given --timeout always resolves to a number.
+      options.timeoutMs = resolveTimeoutMs({ timeout: value("timeout") }) ?? 0;
+    } catch (error) {
+      throw parseError(error instanceof Error ? error.message : String(error));
     }
   }
   if (options.repo === undefined || options.issue === undefined || options.timeoutMs === undefined) {
@@ -76,56 +88,72 @@ export function parseWaitIssueCommentArgs(argv) {
   try {
     parseRepoSlug(options.repo);
   } catch (error) {
-    throw parseError(error.message);
+    throw parseError(error instanceof Error ? error.message : String(error));
   }
   return options;
 }
 
-async function readNewComments({ repo, issue, lastReadId, ownIds }, { env, runChildImpl, remainingMs }) {
-  const pages = await ghJson(["api", "--paginate", "--slurp", `repos/${repo}/issues/${issue}/comments?per_page=100`], { env, runChild: runChildImpl, timeoutMs: 60_000, remainingMs });
-  const newer = pages.flat()
-    .filter((comment) => comment.id > lastReadId && !ownIds.has(comment.id))
-    .sort((a, b) => a.id - b.id);
+/**
+ * Every page of the issue's comments. The answer comes at `boundMs` at the latest; a passed deadline throws
+ * `GH_TIMEOUT`. A pending retry delay is not cancelled and can keep the process open for some seconds.
+ */
+async function readComments({ repo, issue }: WaitOptions, env: NodeJS.ProcessEnv, boundMs: number, { client, deadline = AbortSignal.timeout }: Seams): Promise<RestComment[]> {
+  const timedOut = () => Object.assign(new Error(`gh command failed: timed out after ${boundMs}ms`), { code: "GH_TIMEOUT" });
+  if (boundMs <= 0) throw timedOut();
+  const signal = deadline(boundMs);
+  try {
+    return await listIssueComments({ repo, pr: issue }, { env, client, signal });
+  } catch (error) {
+    throw signal.aborted ? timedOut() : error;
+  }
+}
+
+async function readNewComments(options: WaitOptions, env: NodeJS.ProcessEnv, boundMs: number, seams: Seams) {
+  const { lastReadId, ownIds } = options;
+  const newer = (await readComments(options, env, boundMs, seams))
+    .filter((comment: RestComment) => comment.id > lastReadId && !ownIds.has(comment.id))
+    .sort((a: RestComment, b: RestComment) => a.id - b.id);
   return {
-    comments: newer.filter((comment) => isTrustedRestComment(comment)).map((comment) => ({ id: comment.id, author: comment.user.login, body: comment.body ?? "" })),
+    comments: newer.filter((comment) => isTrustedRestComment(comment)).map((comment) => ({ id: comment.id, author: comment.user?.login, body: comment.body ?? "" })),
     skippedLogins: [...new Set(newer.filter((comment) => !isTrustedRestComment(comment)).map((comment) => comment.user?.login ?? "(unknown)"))],
   };
 }
 
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, env = process.env, runChildImpl, delayImpl = delay, now = Date.now } = {}) {
-  const options = parseWaitIssueCommentArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return 0;
-  }
+async function operate(options: WaitOptions, { env, client, deadline: deadlineSignal, delayImpl = delay, now = Date.now }: CommandContext & Seams) {
+  const seams = { client, deadline: deadlineSignal };
   const { timeoutMs, remainingMs: cappedMs } = capWait(options.timeoutMs);
   const start = now();
   const deadline = start + timeoutMs;
-  // A later read ends before the harness's 180 s foreground limit (GATE-EXEC-BOUNDED-WAIT-CAP).
+  // A later read answers before the harness's 180 s foreground limit (GATE-EXEC-BOUNDED-WAIT-CAP);
+  // a pending retry delay can keep the process open for some seconds after the answer.
   const readTimeLeft = () => start + WAIT_CAP_MS + 5_000 - now();
-  let read = await readNewComments(options, { env, runChildImpl });
+  let read = await readNewComments(options, env, READ_TIMEOUT_MS, seams);
   while (read.comments.length === 0 && now() < deadline) {
     await delayImpl(Math.min(deadline - now(), DEFAULT_POLL_INTERVAL_MS));
     try {
-      read = await readNewComments(options, { env, runChildImpl, remainingMs: readTimeLeft });
+      read = await readNewComments(options, env, Math.min(READ_TIMEOUT_MS, readTimeLeft()), seams);
     } catch (error) {
       // With the budget used up no reissue reads again, so "timeout" would be unchecked.
-      if (error?.code !== "GH_TIMEOUT" || now() - start >= options.timeoutMs) throw error;
+      if (!(error instanceof Error && "code" in error && error.code === "GH_TIMEOUT") || now() - start >= options.timeoutMs) throw error;
     }
   }
   const status = read.comments.length > 0 ? "changed" : "timeout";
   const remainingMs = cappedMs > 0 ? options.timeoutMs - (now() - start) : 0;
-  const pending = status === "timeout" && remainingMs > 0 ? pendingFields({ remainingMs, command: scriptCommand(import.meta.url), argv }) : {};
-  const result = { ok: true, status, repo: options.repo, issue: options.issue, ...read, ...pending };
-  return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout });
+  const pending = status === "timeout" && remainingMs > 0 ? pendingFields({ remainingMs, command: scriptCommand(import.meta.url), argv: options.argv }) : {};
+  return { ok: true, status, repo: options.repo, issue: options.issue, ...read, ...pending };
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  loadCommentTrustConfigOrExit(undefined, () => parseWaitIssueCommentArgs(process.argv.slice(2)).help);
-  runCli().then((code) => {
-    process.exitCode = code;
-  }).catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
+const SHELL: CommandShell<WaitOptions, Awaited<ReturnType<typeof operate>>, Seams> = {
+  ...TRUST_REFUSAL,
+  usage: `${USAGE}\n`,
+  parse: parseWaitIssueCommentArgs,
+  operate,
+  loadTrust: (_options, { cwd, loadTrustConfig = () => loadCommentTrustConfig({ repoRoot: cwd }) }) => loadTrustConfig(),
+  strictPaths: false,
+};
+
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

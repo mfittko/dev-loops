@@ -20,7 +20,9 @@ import { copilotBodyJudgePath } from "../../scripts/github/_copilot-body-disposi
 import { detectPostConvergenceSignificantChange } from "../../scripts/loop/_post-convergence-change.mts";
 import { writeSuppressionMarker } from "../../scripts/loop/_post-convergence-review-suppression.mts";
 import { resolvePostConvergenceReviewSuppressed } from "../../scripts/loop/_copilot-convergence-carry.mts";
-import { buildFindingMarker, countUnresolvedGateAuthoredThreadsFromRawNodes, fingerprintFinding, resolvedGateThreadsOf } from "../../scripts/github/_gate-finding-surface.mts";
+import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
+import { countUnresolvedGateAuthoredThreadsFromRawNodes } from "../../scripts/github/_round-ledger.mts";
+import { resolvedGateThreadsOf } from "../../scripts/github/_finding-markers.mts";
 import { parseUpsertCheckpointVerdictCliArgs, renderGateReviewCommentBody, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import { isRoundCapReachedCleanGrant } from "@dev-loops/core/loop/pr-gate-coordination";
 import { prBodySha256 } from "../../scripts/github/_gate-context-reader.mts";
@@ -31,7 +33,7 @@ import { buildAdrTripwireField, buildSizeBudgetField, PR_CHECKPOINT, PR_CHECKPOI
 import { loadDevLoopConfig, resolveGateConfig, resolveRefinementConfig } from "@dev-loops/core/config";
 import { evaluateUiDesignerReviewScoping, DESIGNER_REVIEW_SATISFIED_OUTCOME } from "../../packages/core/src/loop/ui-designer-review-scoping.mts";
 import { decideCapRound } from "../../packages/core/src/loop/review-round-cap.mts";
-import { forecastWlocs } from "../../scripts/loop/spec-lint.mts";
+import { forecastWlocs } from "@dev-loops/core/loop/size-forecast";
 import { buildPlanFilePromotionMarker, buildPromotionPrBody } from "@dev-loops/core/loop/plan-file-promote-contract";
 import { pullReceiptPath, templateReceiptPath, workOrderDigest } from "../../scripts/github/_work-order-protocol.mts";
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
@@ -177,7 +179,7 @@ function stubPrViewGh(responses) {
     fieldLists.push(args[args.indexOf("--json") + 1]);
     return { code: 0, stdout: JSON.stringify(responses[fieldLists.length - 1]), stderr: "" };
   };
-  return { fieldLists, runChild };
+  return { fieldLists, runChild: useGhBridge(runChild) };
 }
 const FULL_FIELDS = "number,state,isDraft,headRefOid,baseRefName,mergeable,mergeStateStatus,body,title,closingIssuesReferences,reviews,statusCheckRollup,files";
 const NARROW_FIELDS = "headRefOid,mergeable,mergeStateStatus";
@@ -194,8 +196,8 @@ test("fetchPrFactsWithSettledMergeable re-polls the narrow fields to a settled v
     [[unknown, unknown, unknown, unknown, unknown], 2, [FULL_FIELDS, NARROW_FIELDS, NARROW_FIELDS], unknown],
     // A second UNKNOWN re-poll before the value settles.
     [[unknown, unknown, clean("aaa")], 3, [FULL_FIELDS, NARROW_FIELDS, NARROW_FIELDS], clean("aaa")],
-    // A narrow payload without mergeable keeps UNKNOWN.
-    [[unknown, { headRefOid: "aaa" }], 1, [FULL_FIELDS, NARROW_FIELDS], unknown],
+    // A narrow payload with a null mergeable keeps UNKNOWN.
+    [[unknown, { headRefOid: "aaa", mergeable: null, mergeStateStatus: null }], 1,[FULL_FIELDS, NARROW_FIELDS], unknown],
     // A new head on the last re-poll is marked moved and stale.
     [[{ headRefOid: "aaa", body: "old", files: [{ path: "x" }], mergeable: "UNKNOWN" }, unknown, unknown, clean("bbb")], 3,
       [FULL_FIELDS, NARROW_FIELDS, NARROW_FIELDS, NARROW_FIELDS], { headRefOid: "bbb", headMoved: true, mergeable: "UNKNOWN", mergeStateStatus: "UNKNOWN", stale: true }],
@@ -203,7 +205,9 @@ test("fetchPrFactsWithSettledMergeable re-polls the narrow fields to a settled v
     const { fieldLists, runChild } = stubPrViewGh(responses);
     const result = await fetchPrFactsWithSettledMergeable({ repo: "owner/repo", pr: 1 }, { runChild, sleep: async () => {}, maxPolls });
     assert.deepEqual(fieldLists, expectedFields, JSON.stringify(responses));
-    assert.deepEqual(result, expected, JSON.stringify(responses));
+    // A full fetch answers every field of the detector; the stale result holds only its own fields.
+    const empty = { number: null, state: null, isDraft: null, baseRefName: null, body: null, title: null, closingIssuesReferences: [], reviews: [], files: [], statusCheckRollup: [] };
+    assert.deepEqual(result, expected.stale ? expected : { ...empty, ...expected }, JSON.stringify(responses));
   }
 });
 
@@ -645,7 +649,7 @@ test("#2381: a DRAFT PR with a clean draft_gate marker but ONE unresolved gate-a
 
     // detect-checkpoint-evidence.mjs's own gate-authored thread count
     // (countUnresolvedGateAuthoredThreadsFromRawNodes, imported unchanged
-    // from _gate-finding-surface.mjs — the same exported function
+    // from _round-ledger.mjs — the same exported function
     // detect-checkpoint-evidence.mjs itself calls) reports the same count 1
     // for this fixture's raw thread nodes, without invoking or changing
     // detect-checkpoint-evidence.mjs itself.
@@ -3176,7 +3180,7 @@ test("detect-pr-gate-coordination-state does NOT reset round count when draft_ga
 });
 
 // UI e2e auto-scoping detect helpers (#976).
-test("extractChangedFiles reads paths from gh pr view --json files", () => {
+test("extractChangedFiles reads paths from the files of the pull request read", () => {
   assert.deepEqual(
     extractChangedFiles({ files: [{ path: "docs/presentations/x.html" }, { path: "README.md" }, {}] }),
     ["docs/presentations/x.html", "README.md"],
@@ -3688,7 +3692,7 @@ test("detect-pr-gate-coordination-state routes to pre_approval_gate when a linge
 });
 
 test("fetchCopilotEverFormallyRequested treats a copilot-x timeline request as not the sanctioned reviewer", async () => {
-  const runChild = async () => ({ code: 0, stdout: "copilot-x\n", stderr: "" });
+  const runChild = useGhBridge(async () => ({ code: 0, stdout: "copilot-x\n", stderr: "" }));
   assert.equal(await fetchCopilotEverFormallyRequested({ repo: "owner/repo", pr: 1 }, { runChild }), false);
 });
 
@@ -5755,7 +5759,7 @@ describe("pull-request coordination snapshot", () => {
   const context = { repo: "owner/repo", pr: 10, currentHeadSha: HEAD, prData: { isDraft: true }, gateEvidence: { draftGateSatisfied: false } };
   const failingRuntime = (root) => {
     const calls = [];
-    return { calls, runtime: { coordinationSnapshotRoot: root, repoRoot: root, env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild: async (cmd, args) => { calls.push(args); throw new Error("fresh fetch attempted"); } } };
+    return { calls, runtime: { coordinationSnapshotRoot: root, repoRoot: root, env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild: useGhBridge(async (cmd, args) => { calls.push(args); throw new Error("fresh fetch attempted"); }) } };
   };
   const withRoot = async (fn) => {
     const root = await mkdtemp(path.join(os.tmpdir(), "dev-loops-coordination-snapshot-"));
@@ -6636,7 +6640,7 @@ test("loop gate-coordination resolves a relative --operator-focus-file against c
     await mkdir(path.join(dir, "sub"));
     await writeFile(path.join(dir, "sub", "focus.json"), JSON.stringify({ items: [{ fingerprint: "a".repeat(16), decision: "fix it" }] }), "utf8");
     process.chdir(path.join(dir, "sub"));
-    const runChild = async () => { throw new Error("GitHub was read"); };
+    const runChild = useGhBridge(async () => { throw new Error("GitHub was read"); });
     // The file exists only under the subdirectory cwd: validation passes and the run reaches the first GitHub read.
     await assert.rejects(detectPrGateCoordinationState({ repo: "o/r", pr: 1, operatorFocusFile: "focus.json" }, { repoRoot: dir, runChild }), /GitHub was read/);
   } finally {
@@ -6756,6 +6760,39 @@ describe("onlyStaleGateRoundThreadsOpen", () => {
   it("is false when the open thread is not authored by the gate login", async () => {
     assert.equal(await staleCase([ACT_AT_A], { threads: [threadNode({ author: "someone-else" })] }), false);
   });
+
+  it("is true when the only open thread has an unreadable finding marker, so the round runs and names it", async () => {
+    const unreadable = threadNode();
+    unreadable.comments.nodes[0].body = unreadable.comments.nodes[0].body.replace(" round=1", "");
+    assert.equal(await staleCase([ACT_AT_A], { threads: [unreadable] }), true);
+    // A comment that only quotes a broken marker on a later line is not skipped.
+    unreadable.comments.nodes[0].body = `a note\n${unreadable.comments.nodes[0].body}`;
+    assert.equal(await staleCase([ACT_AT_A], { threads: [unreadable] }), false);
+  });
+
+  // The ledger rejects the finding, so a marker that counts gives false and a skipped thread gives true.
+  it.each([
+    ["no judge comment", "round=1 -->", false],
+    ["a known judge word", "round=1 --><!-- dev-loops:judge act -->", false],
+    ["round=0", "round=0 -->", true],
+    ["an unknown judge word", "round=1 --><!-- dev-loops:judge rejct -->", true],
+  ])("a marker with %s", async (_form, tail, skipped) => {
+    const thread = threadNode();
+    thread.comments.nodes[0].body = thread.comments.nodes[0].body.replace(/round=1 -->(<!-- dev-loops:judge [a-z]+ -->)?/, tail);
+    const reject = [{ ...FINDING, judgeDisposition: "reject", judgeRationale: "no" }];
+    assert.equal(await staleCase([{ ...ACT_AT_A, findings: reject }], { threads: [thread] }), skipped);
+  });
+
+  it("checks the readable finding of a merged thread beside an unreadable marker", async () => {
+    const merged = threadNode();
+    merged.comments.nodes[0].body += "\n<!-- dev-loops:finding bbbbbbbbbbbbbbbb severity=low angle=perf -->";
+    assert.equal(await staleCase([ACT_AT_A], { threads: [merged], history: ["merge"] }), false);
+    assert.equal(await staleCase([ACT_AT_A], { threads: [merged] }), true);
+    // The severity of a damaged first marker is not read.
+    const damagedFirst = threadNode();
+    damagedFirst.comments.nodes[0].body = `<!-- dev-loops:finding bbbbbbbbbbbbbbbb severity=question angle=perf round=0 -->\n${damagedFirst.comments.nodes[0].body}`;
+    assert.equal(await staleCase([ACT_AT_A], { threads: [damagedFirst] }), true);
+  });
 });
 
 test("renderCliText renders the launcher but keeps a quoted --title value byte-identical", () => {
@@ -6799,6 +6836,7 @@ async function detectLowOnly({ earlierRounds = 0, findings = [LOW_ACT], postedVe
       if (cmd === "gh" && args.join(" ") === "api user") return { code: 0, stdout: '{"login":"dev-loops-gate[bot]"}\n', stderr: "" };
       return inner(cmd, args, ...rest);
     };
+    useGhBridge(runtime.runChild);
     let operatorFocusFile;
     if (focus) {
       operatorFocusFile = path.join(tempDir, "focus.json");

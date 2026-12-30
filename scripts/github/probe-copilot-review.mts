@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 import { setTimeout as delay } from "node:timers/promises";
-import { buildParseError, formatCliError, isDirectCliRun, parseJsonText, parseReviewThreads } from "../_core-helpers.mts";
-import { parseArgs } from "node:util";
-import { assertGhSuccess, parsePositiveInteger, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { isDirectCliRun, parseJsonText, parseReviewThreads } from "../_core-helpers.mts";
+import { assertGhSuccess, parsePositiveInteger, runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { parseCliTokens, type OptionSpec } from "@dev-loops/core/cli/primitives";
 import { fetchGithubReviewThreadsPayload } from "./capture-review-threads.mts";
 import { WAIT_CAP_MS, capWait, pendingFields, resolveTimeoutMs, scriptCommand } from "../lib/timeout-flag.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { isSanctionedCopilotReviewerLogin, isTrustedGraphqlComment } from "@dev-loops/core/github/comment-trust";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import {
@@ -15,13 +15,10 @@ import {
 import { ensureAsyncRunnerOwnership } from "../loop/_pr-runner-coordination.mts";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { waitWithHeartbeat } from "./_watch-heartbeat.mts";
-import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
+import { loadCommentTrustConfig, TRUST_REFUSAL }from "./_comment-trust-config.mts";
 import { summarizeCopilotReviews } from "@dev-loops/core/github/copilot-helpers";
 import { resolveCopilotReviewRequestStatus } from "../loop/_copilot-review-request-status.mts";
 
-const REMOVED_FLAGS = new Set([
-  "--poll-interval-ms",
-]);
 const USAGE = `Usage: probe-copilot-review.mjs --repo <owner/name> --pr <number> [--timeout <seconds>]
 Poll for fresh Copilot review activity on a GitHub pull request.
 Required:
@@ -70,8 +67,9 @@ Diagnostic output (stderr):
 Exit codes:
   0  Success
   1  Argument error or gh failure
+  2  Invalid --jq filter
   3  Comment trust config refused (stderr JSON with a state field)`.trim();
-const COPILOT_ACTIVITY_QUERY = [
+const COPILOT_ACTIVITY_QUERY_LINES = [
   "query($owner: String!, $name: String!, $pr: Int!) {",
   "  repository(owner: $owner, name: $name) {",
   "    pullRequest(number: $pr) {",
@@ -102,90 +100,82 @@ const COPILOT_ACTIVITY_QUERY = [
   "    }",
   "  }",
   "}",
-].join("\n");
-const parseError = buildParseError(USAGE);
-const BASELINE_KINDS = ["reviewThreadComments", "reviews", "issueComments"];
-function rejectRemovedFlag(token) {
-  throw parseError(
-    `${token} has been removed. The poll interval is a centralized policy constant. Omit the flag.`,
-  );
+];
+const COPILOT_ACTIVITY_QUERY = COPILOT_ACTIVITY_QUERY_LINES.join("\n");
+const BASELINE_KINDS = ["reviewThreadComments", "reviews", "issueComments"] as const;
+const OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  repo: { type: "string" },
+  pr: { type: "string" },
+  timeout: { type: "string" },
+  concise: { type: "boolean", inline: "ignore" },
+  summary: { type: "boolean", inline: "ignore" },
+  "baseline-ids": { type: "string" },
+};
+/** One review, issue comment or thread comment. A carried baseline holds the id only. */
+interface ActivityItem { id: string; threadId?: string; authorLogin?: string; body?: string }
+interface Activity { reviewThreadComments: ActivityItem[]; reviews: ActivityItem[]; issueComments: ActivityItem[] }
+interface Target { repo: string; pr: number }
+interface WatchInput extends Target { timeoutMs: number; pollIntervalMs: number; baseline?: Activity }
+interface WatchOptions extends OutputOptions, WatchInput { help: boolean; concise: boolean }
+interface OwnershipRequest extends Target { env: NodeJS.ProcessEnv; cwd: string; claimIfMissing: boolean; requireExisting: boolean }
+interface Runtime { env: NodeJS.ProcessEnv; ghCommand: string; runChild: typeof defaultRunChild }
+interface WatchDeps extends Partial<Runtime> {
+  delayImpl?: (ms: number) => Promise<unknown>;
+  now?: () => number;
+  ensureOwnershipImpl?: (request: OwnershipRequest) => Promise<unknown>;
+  onBaseline?: (baseline: Activity) => void;
 }
-export function parseWatchCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      pr: { type: "string" },
-      timeout: { type: "string" },
-      concise: { type: "boolean" },
-      summary: { type: "boolean" },
-      "baseline-ids": { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  const options = {
-    help: false,
-    repo: undefined,
+interface ProbeResult extends Target {
+  ok: boolean;
+  status: string;
+  attempts: number;
+  newComments: ActivityItem[];
+  newReviews: ActivityItem[];
+  newIssueComments: ActivityItem[];
+  outcome?: string;
+  remainingTimeoutSeconds?: number;
+  reissue?: string;
+}
+export function parseWatchCliArgs(argv: string[]): WatchOptions {
+  const badBaseline = `--baseline-ids must be a JSON object of id arrays (${BASELINE_KINDS.join(", ")})`;
+  // A --baseline-ids without its value gets the same text as a malformed one.
+  const parseError = (message: string) => Object.assign(new Error(message === "Missing value for --baseline-ids" ? badBaseline : message), { usage: USAGE });
+  // A removed flag has its own text; a --help before it still wins.
+  if (argv.find((arg) => /^(?:--help|-h|--poll-interval-ms(?:=.*)?)$/su.test(arg))?.startsWith("--poll")) {
+    throw parseError("--poll-interval-ms has been removed. The poll interval is a centralized policy constant. Omit the flag.");
+  }
+  // parseCliTokens keeps the `^--` value check, so `--timeout -1` still reaches the timeout refusal.
+  const { values } = parseCliTokens(argv, OPTIONS, parseError, { help: true });
+  const options: Omit<WatchOptions, "repo" | "pr"> & { repo?: string; pr?: number } = {
+    help: values.get("help") === true,
+    repo: values.get("repo")?.trim(),
     pr: undefined,
     pollIntervalMs: DEFAULT_POLL_INTERVAL_MS,
     timeoutMs: COPILOT_REVIEW_WAIT_TIMEOUT_MS,
-    concise: false,
-    jq: undefined,
-    silent: false,
+    concise: values.has("concise") || values.has("summary"),
+    jq: values.get("jq"),
+    silent: values.has("silent"),
+    fields: values.get("fields"),
   };
-  const rawTimeout = {};
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
+  // cast: a help run reads no repository and no PR number; every other run has both after the checks below.
+  if (options.help) return options as WatchOptions;
+  if (values.has("pr")) options.pr = parsePositiveInteger(values.get("pr"), "--pr", parseError);
+  if (values.has("baseline-ids")) {
+    // Internal: a re-issued capped wait carries the first call's baseline activity ids.
+    try {
+      const ids = JSON.parse(values.get("baseline-ids"));
+      const items = (kind: keyof Activity): ActivityItem[] => ids[kind].map((id: unknown) => {
+        if (typeof id !== "string" || id === "") throw new TypeError("baseline id must be a non-empty string");
+        return { id };
+      });
+      options.baseline = { reviewThreadComments: items("reviewThreadComments"), reviews: items("reviews"), issueComments: items("issueComments") };
+    } catch {
+      throw parseError(badBaseline);
     }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (REMOVED_FLAGS.has(token.rawName)) {
-      rejectRemovedFlag(token.rawName);
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePositiveInteger(requireTokenValue(token, parseError), "--pr", parseError);
-      continue;
-    }
-    if (token.name === "timeout") {
-      rawTimeout.timeout = requireTokenValue(token, parseError);
-      continue;
-    }
-    if (token.name === "concise" || token.name === "summary") {
-      options.concise = true;
-      continue;
-    }
-    if (token.name === "baseline-ids") {
-      // Internal: a re-issued capped wait carries the first call's baseline activity ids.
-      try {
-        const ids = JSON.parse(requireTokenValue(token, parseError));
-        options.baseline = Object.fromEntries(BASELINE_KINDS.map((kind) => [kind, ids[kind].map((id) => {
-          if (typeof id !== "string" || id === "") throw new TypeError("baseline id must be a non-empty string");
-          return { id };
-        })]));
-      } catch {
-        throw parseError(`--baseline-ids must be a JSON object of id arrays (${BASELINE_KINDS.join(", ")})`);
-      }
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
   }
   try {
-    options.timeoutMs = resolveTimeoutMs(rawTimeout) ?? options.timeoutMs;
+    options.timeoutMs = resolveTimeoutMs({ timeout: values.get("timeout") }) ?? options.timeoutMs;
   } catch (error) {
     throw parseError(error instanceof Error ? error.message : String(error));
   }
@@ -197,12 +187,9 @@ export function parseWatchCliArgs(argv) {
   } catch (error) {
     throw parseError(error instanceof Error ? error.message : String(error));
   }
-  return options;
+  return { ...options, repo: options.repo, pr: options.pr };
 }
-async function fetchGithubCopilotActivityPayload(
-  { repo, pr },
-  { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {},
-) {
+async function fetchGithubCopilotActivityPayload({ repo, pr }: Target, { env, ghCommand, runChild }: Runtime) {
   const { owner, name } = parseRepoSlug(repo);
   const result = await runChild(
     ghCommand,
@@ -223,14 +210,16 @@ async function fetchGithubCopilotActivityPayload(
   assertGhSuccess(result);
   return parseJsonText(result.stdout);
 }
-function normalizeAuthorLogin(author) {
+interface ActivityNode { id?: unknown; body?: unknown; author?: { login?: unknown } | null }
+interface ActivityPayload { data?: { repository?: { pullRequest?: Partial<Record<"reviews" | "comments", { nodes?: ActivityNode[] }>> | null } | null } | null }
+function normalizeAuthorLogin(author: ActivityNode["author"]) {
   return typeof author?.login === "string" ? author.login : "";
 }
-function normalizeBody(body) {
+function normalizeBody(body: unknown) {
   return typeof body === "string" ? body.trim() : "";
 }
 // The trusted sanctioned-Copilot nodes (reviews or issue comments) of one pull request connection.
-function extractCopilotNodes(payload, connection) {
+function extractCopilotNodes(payload: ActivityPayload, connection: "reviews" | "comments") {
   const nodes = payload?.data?.repository?.pullRequest?.[connection]?.nodes;
   if (!Array.isArray(nodes)) {
     return [];
@@ -244,7 +233,7 @@ function extractCopilotNodes(payload, connection) {
     }))
     .filter((node) => node.id.length > 0);
 }
-function parseCopilotActivity(payload, threadNodes) {
+function parseCopilotActivity(payload: ActivityPayload, threadNodes: unknown): Activity {
   const pullRequest = payload?.data?.repository?.pullRequest;
   if (!pullRequest || typeof pullRequest !== "object") {
     throw new Error("The Copilot activity payload holds no pull request");
@@ -264,7 +253,7 @@ function parseCopilotActivity(payload, threadNodes) {
     issueComments: extractCopilotNodes(payload, "comments"),
   };
 }
-export function findFreshCopilotActivity(baseline, current) {
+export function findFreshCopilotActivity(baseline?: Partial<Activity>, current?: Partial<Activity>) {
   const baselineCommentIds = new Set((baseline?.reviewThreadComments ?? []).map((comment) => comment.id));
   const baselineReviewIds = new Set((baseline?.reviews ?? []).map((review) => review.id));
   const baselineIssueCommentIds = new Set((baseline?.issueComments ?? []).map((comment) => comment.id));
@@ -280,7 +269,8 @@ export function findFreshCopilotActivity(baseline, current) {
 // spending its remaining budget. Best-effort: any read failure here is
 // swallowed and reported as "a request may still be outstanding" (false),
 // never short-circuiting on an unverifiable read (fail-closed).
-async function resolveNoReviewCanArrive({ repo, pr }, { env, ghCommand, runChild }) {
+async function resolveNoReviewCanArrive({ repo, pr }: Target, deps: Runtime) {
+  const { env, ghCommand, runChild } = deps;
   try {
     const result = await runChild(ghCommand, ["pr", "view", String(pr), "--repo", repo, "--json", "headRefOid,reviews"], env);
     if (result.code !== 0) {
@@ -289,13 +279,13 @@ async function resolveNoReviewCanArrive({ repo, pr }, { env, ghCommand, runChild
     const payload = parseJsonText(result.stdout);
     const headSha = typeof payload?.headRefOid === "string" ? payload.headRefOid : null;
     const reviewSummary = summarizeCopilotReviews(payload?.reviews, { headSha });
-    const status = await resolveCopilotReviewRequestStatus({ repo, pr, reviewSummary }, { env, ghCommand, runChild });
+    const status = await resolveCopilotReviewRequestStatus({ repo, pr, reviewSummary }, deps);
     return status === "none";
   } catch {
     return false;
   }
 }
-function buildNoChangePayload(status, repo, pr, attempts) {
+function buildNoChangePayload(status: string, repo: string, pr: number, attempts: number): ProbeResult {
   return {
     ok: true,
     status,
@@ -308,7 +298,7 @@ function buildNoChangePayload(status, repo, pr, attempts) {
   };
 }
 export async function watchCopilotReview(
-  options,
+  options: WatchInput,
   {
     env = process.env,
     ghCommand = "gh",
@@ -317,8 +307,8 @@ export async function watchCopilotReview(
     now = Date.now,
     ensureOwnershipImpl = ensureAsyncRunnerOwnership,
     onBaseline = undefined,
-  } = {},
-) {
+  }: WatchDeps = {},
+): Promise<ProbeResult> {
   const leaseCwd = resolveRepoRoot(process.cwd());
   const readActivity = async () => {
     const target = { repo: options.repo, pr: options.pr };
@@ -331,7 +321,7 @@ export async function watchCopilotReview(
   onBaseline?.(baseline);
   const attemptBudget = buildAttemptBudget(options.timeoutMs, options.pollIntervalMs);
   const watchStartedAtMs = now();
-  const changedResult = (activity, attempt) => ({
+  const changedResult = (activity: ReturnType<typeof findFreshCopilotActivity>, attempt: number) => ({
     ok: true,
     status: "changed",
     repo: options.repo,
@@ -398,13 +388,13 @@ export async function watchCopilotReview(
   const status = options.timeoutMs === 0 ? "idle" : "timeout";
   return buildNoChangePayload(status, options.repo, options.pr, attemptBudget);
 }
-export function buildAttemptBudget(timeoutMs, pollIntervalMs) {
+export function buildAttemptBudget(timeoutMs: number, pollIntervalMs: number) {
   if (timeoutMs === 0) {
     return 1;
   }
   return Math.max(1, Math.ceil(timeoutMs / pollIntervalMs));
 }
-export function buildPollDelayMs(watchStartedAtMs, timeoutMs, pollIntervalMs, attempt, nowMs = Date.now()) {
+export function buildPollDelayMs(watchStartedAtMs: number, timeoutMs: number, pollIntervalMs: number, attempt: number, nowMs = Date.now()) {
   if (timeoutMs === 0) {
     return 0;
   }
@@ -413,7 +403,7 @@ export function buildPollDelayMs(watchStartedAtMs, timeoutMs, pollIntervalMs, at
 }
 // Human-readable concise summary of a probe result, including the current
 // round's new Copilot comment bodies (the field `loop info --pr` omits).
-export function formatProbeConcise(result) {
+export function formatProbeConcise(result: Omit<ProbeResult, "ok">) {
   const newComments = result.newComments ?? [];
   const newReviews = result.newReviews ?? [];
   const newIssueComments = result.newIssueComments ?? [];
@@ -430,7 +420,7 @@ export function formatProbeConcise(result) {
     ...newReviews.map((r) => ({ kind: "review", body: r.body })),
     ...newComments.map((c) => ({ kind: "threadComment", body: c.body })),
     ...newIssueComments.map((c) => ({ kind: "issueComment", body: c.body })),
-  ].filter((entry) => typeof entry.body === "string" && entry.body.trim().length > 0);
+  ].flatMap(({ kind, body }) => (typeof body === "string" && body.trim().length > 0 ? [{ kind, body }] : []));
   if (bodies.length > 0) {
     lines.push("  new Copilot comment bodies this round:");
     for (const entry of bodies) {
@@ -443,43 +433,26 @@ export function formatProbeConcise(result) {
   }
   return lines.join("\n");
 }
-export async function runCli(
-  argv = process.argv.slice(2),
-  {
-    stdout = process.stdout,
-    env = process.env,
-    ghCommand = "gh",
-    ...watchDeps
-  } = {},
-) {
-  const requested = parseWatchCliArgs(argv);
-  if (requested.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
+type ProbeOptions = WatchOptions & { argv: string[] };
+async function main({ argv, ...requested }: ProbeOptions, context: CommandContext & WatchDeps): Promise<ProbeResult> {
   // GATE-EXEC-BOUNDED-WAIT-CAP: one call waits at most the cap; a longer request returns a pending result.
   const { timeoutMs, remainingMs } = capWait(requested.timeoutMs);
-  const options = { ...requested, timeoutMs };
-  let baseline;
-  let result = await watchCopilotReview(options, { env, ghCommand, ...watchDeps, onBaseline: (b) => { baseline = b; } });
-  if (result.status === "timeout" && remainingMs > 0) {
-    const ids = Object.fromEntries(BASELINE_KINDS.map((kind) => [kind, baseline[kind].map((item) => item.id)]));
-    result = { ...result, ...pendingFields({ remainingMs, command: scriptCommand(import.meta.url), argv, carry: { "--baseline-ids": JSON.stringify(ids) } }) };
-  }
-  if (options.concise && options.jq === undefined && !options.silent) {
-    stdout.write(`${formatProbeConcise(result)}\n`);
-    return result.ok === false ? 1 : 0;
-  }
-  return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout });
+  let baseline: Activity | undefined;
+  const result = await watchCopilotReview({ ...requested, timeoutMs }, { ...context, onBaseline: (b) => { baseline = b; } });
+  if (result.status !== "timeout" || remainingMs === 0) return result;
+  const ids = Object.fromEntries(BASELINE_KINDS.map((kind) => [kind, baseline?.[kind].map((item) => item.id)]));
+  return { ...result, ...pendingFields({ remainingMs, command: scriptCommand(import.meta.url), argv, carry: { "--baseline-ids": JSON.stringify(ids) } }) };
 }
-if (isDirectCliRun(import.meta.url)) {
-  loadCommentTrustConfigOrExit(undefined, () => parseWatchCliArgs(process.argv.slice(2)).help);
-  runCli().then((code) => {
-    if (typeof code === "number") {
-      process.exitCode = code;
-    }
-  }).catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
+const SHELL: CommandShell<ProbeOptions, ProbeResult, WatchDeps> = {
+  ...TRUST_REFUSAL,
+  loadTrust: () => loadCommentTrustConfig(),
+  usage: `${USAGE}\n`,
+  parse: (argv) => ({ ...parseWatchCliArgs(argv), argv }),
+  operate: main,
+  render: (result, options) => (options.concise && options.jq === undefined && !options.silent ? `${formatProbeConcise(result)}\n` : undefined),
+  strictPaths: false,
+};
+export async function runCli(argv: string[], io?: CommandIo & WatchDeps) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

@@ -4,8 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { runNode, writeGhStub } from "../_helpers.mjs";
-import { parseRefineVerifyCliArgs } from "../../scripts/refine/verify.mts";
+import { runNode } from "../_helpers.mjs";
+import { FAKE_GITHUB_ENV, fakeGitHubFetch } from "../_github-fake.mjs";
+import { parseRefineVerifyCliArgs, runCli as runVerifyInProcess } from "../../scripts/refine/verify.mts";
 import { normalizeTreePayload } from "../../scripts/refine/_refine-helpers.mts";
 import { runProseLinkageDetector } from "../../scripts/refine/_prose-linkage.mts";
 import { runScopeBoundaryCrossChecker } from "../../scripts/refine/_scope-boundary.mts";
@@ -567,36 +568,33 @@ test("dev-loops refine verify routes through CLI", async () => {
 });
 
 test("verify script online mode fetches tree via GitHub API", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-refine-verify-online-"));
+  const node = (number, title, scope, boundary) => ({ data: { repository: { issue: { number, title, body: buildBody({ scope, boundary }), state: "OPEN" } } } });
+  const github = fakeGitHubFetch({
+    "POST /graphql": (_url, { variables }) => (variables.number === 1
+      ? node(1, "root", "owns orchestration", "This issue owns orchestration. It does NOT own api (#2).")
+      : node(2, "child", "owns api", "This issue owns api. It does NOT own orchestration (#1).")),
+    "GET /repos/owner/repo/issues/1/sub_issues": [{ number: 2 }],
+    "GET /repos/owner/repo/issues/2/sub_issues": [],
+  });
+  github.fetch[Symbol.for("dev-loops.fake-github")] = true;
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = github.fetch;
+  const exitCode = process.exitCode;
+  let stdout = "";
   try {
-    const { env } = await writeGhStub(tempDir, [
-      {
-        assertArgs: ["api", "repos/owner/repo/issues/1"],
-        stdout: `${JSON.stringify({ number: 1, title: "root", body: buildBody({ scope: "owns orchestration", boundary: "This issue owns orchestration. It does NOT own api (#2)." }), state: "open" })}\n`,
-      },
-      {
-        assertArgs: ["api", "repos/owner/repo/issues/1/sub_issues"],
-        stdout: `${JSON.stringify([{ number: 2 }])}\n`,
-      },
-      {
-        assertArgs: ["api", "repos/owner/repo/issues/2"],
-        stdout: `${JSON.stringify({ number: 2, title: "child", body: buildBody({ scope: "owns api", boundary: "This issue owns api. It does NOT own orchestration (#1)." }), state: "open" })}\n`,
-      },
-      {
-        assertArgs: ["api", "repos/owner/repo/issues/2/sub_issues"],
-        stdout: "[]\n",
-      },
-    ]);
-
-    const result = await runVerify(["--issue", "1", "--repo", "owner/repo", "--json"], { env });
-    assert.equal(result.code, 0, result.stderr);
-
-    const parsed = JSON.parse(result.stdout.trim());
+    await runVerifyInProcess(["--issue", "1", "--repo", "owner/repo", "--json"], {
+      env: { ...FAKE_GITHUB_ENV, NODE_ENV: "test" },
+      stdout: { write: (chunk) => { stdout += chunk; } },
+    });
+    assert.equal(process.exitCode, 0, stdout);
+    const parsed = JSON.parse(stdout.trim());
     assert.equal(parsed.mode, "online");
     assert.equal(parsed.repo, "owner/repo");
     assert.equal(parsed.ok, true);
+    assert.equal(github.requests.length, 4);
   } finally {
-    await rm(tempDir, { recursive: true, force: true });
+    globalThis.fetch = realFetch;
+    process.exitCode = exitCode ?? 0;
   }
 });
 

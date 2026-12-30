@@ -21,12 +21,14 @@
 import { parseArgs } from "node:util";
 
 import { ghJson } from "@dev-loops/core/github/gh";
-import { formatCliError, isDirectCliRun, summarizeGateReviewCommentMarkers, summarizeGateReviewComments } from "../_core-helpers.mts";
+import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { summarizeGateReviewCommentMarkers, summarizeGateReviewComments } from "@dev-loops/core/github/gate-verdict-comment";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { carryFromPostedVerdict } from "./_carried-verdict.mts";
 import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
-import { fetchPrHeadRefOid, normalizeFullHeadSha } from "../lib/head-sha.mts";
-import { fetchGateEvidenceComments } from "./_gate-finding-surface.mts";
+import { readPrHeadSha } from "@dev-loops/core/github/ci-reads";
+import { normalizeFullHeadSha } from "../lib/head-sha.mts";
+import { fetchGateEvidenceComments } from "./_round-ledger.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
@@ -64,11 +66,14 @@ Exit codes:
 ${JQ_OUTPUT_USAGE}
 `.trim();
 
-function parseError(message) {
+type AuditOptions = { repo: string; pr: number; headSha: string | null; jq?: string; silent?: boolean; fields?: string; help?: undefined };
+type Runtime = { env?: NodeJS.ProcessEnv; ghCommand?: string; runChild?: typeof defaultRunChild; repoRoot?: string };
+
+function parseError(message: string) {
   return Object.assign(new Error(message), { usage: USAGE });
 }
 
-export function parseAuditGateEvidenceCliArgs(argv) {
+export function parseAuditGateEvidenceCliArgs(argv: string[]): { help: true } | AuditOptions {
   const { values, tokens } = parseArgs({
     args: [...argv],
     options: {
@@ -87,7 +92,8 @@ export function parseAuditGateEvidenceCliArgs(argv) {
   if (!values.repo) throw parseError("Missing required argument: --repo <owner/name>");
   const repo = values.repo.trim();
   parseRepoSlug(repo);
-  const pr = parsePrNumber(values.pr, parseError);
+  // cast: parsePrNumber refuses a missing value.
+  const pr = parsePrNumber(values.pr as string, parseError);
   let headSha = null;
   if (typeof values["head-sha"] === "string" && values["head-sha"].trim().length > 0) {
     // --head-sha must be the FULL head SHA (40/64 hex), matching the shared
@@ -101,9 +107,10 @@ export function parseAuditGateEvidenceCliArgs(argv) {
       throw parseError("--head-sha must be the FULL head commit SHA (40 or 64 hex chars), or omitted to auto-fetch");
     }
   }
-  const out = { repo, pr, headSha };
+  const out: AuditOptions = { repo, pr, headSha };
   for (const token of tokens) {
-    if (matchJqOutputToken(token, values, (t) => requireTokenValue(t, parseError))) continue;
+    // cast: matchJqOutputToken matches by name, so a token without a name matches nothing.
+    if (matchJqOutputToken(token as Parameters<typeof matchJqOutputToken>[0], values, (t) => requireTokenValue(t, parseError))) continue;
   }
   if (values.jq) out.jq = values.jq;
   if (values.silent) out.silent = true;
@@ -111,7 +118,7 @@ export function parseAuditGateEvidenceCliArgs(argv) {
   return out;
 }
 
-function normalizeVerdict(summary) {
+function normalizeVerdict(summary: any) {
   if (!summary) {
     return { visible: false, surface: null, verdict: null, headSha: null, commentId: null };
   }
@@ -124,16 +131,16 @@ function normalizeVerdict(summary) {
   };
 }
 
-export async function auditGateEvidence(options, { env = process.env, ghCommand = "gh", runChild = defaultRunChild, repoRoot = resolveRepoRoot(process.cwd()) } = {}) {
+export async function auditGateEvidence(options: AuditOptions, { env = process.env, ghCommand = "gh", runChild = defaultRunChild, repoRoot = resolveRepoRoot(process.cwd()) }: Runtime = {}) {
   const { repo, pr } = options;
-  const currentHeadSha = options.headSha ?? (await fetchPrHeadRefOid({ repo, pr }, { env, ghCommand, runChild }));
+  const currentHeadSha = options.headSha ?? (await readPrHeadSha({ repo, pr }, { env }));
   // Report which surfaces were actually read so `surfaces` never claims a
   // review read that silently failed (fail-open degradation would otherwise
   // reproduce the false-missing this audit exists to prevent).
   const { comments, surfaces } = await fetchGateEvidenceComments({ repo, pr }, { env, ghCommand, runChild, reportSurfaces: true });
   const summary = summarizeGateReviewComments(comments);
   const draftGate = normalizeVerdict(summary.draft_gate);
-  const preApprovalGate = normalizeVerdict(summary.pre_approval_gate);
+  const preApprovalGate: ReturnType<typeof normalizeVerdict> & { carriedFrom?: unknown } = normalizeVerdict(summary.pre_approval_gate);
 
   const missing = [];
   // draft_gate is a one-time draft->ready transition gate: a clean verdict on
@@ -180,10 +187,10 @@ export async function auditGateEvidence(options, { env = process.env, ghCommand 
 }
 
 async function main() {
-  let options;
+  let options: ReturnType<typeof parseAuditGateEvidenceCliArgs>;
   try {
     options = parseAuditGateEvidenceCliArgs(process.argv.slice(2));
-  } catch (err) {
+  } catch (err: any) {
     console.error(err.usage ? err.message : formatCliError(err));
     if (err.usage) console.error(err.usage);
     process.exit(1);

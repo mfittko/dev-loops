@@ -7,10 +7,12 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { loadDevLoopConfigStrict, resolveRoleModel } from "@dev-loops/core/config";
+import { rethrowParseArgsError } from "@dev-loops/core/cli/primitives";
+import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
+import { resolveRoleModel } from "@dev-loops/core/config/role-routing";
 import { resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, preflightFieldsSpec, preflightJqFilter, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { launchSecondModel } from "./run-second-model-review.mts";
 
@@ -23,11 +25,11 @@ A missing, unreadable or blank input file prints { ok: false, error, recovery } 
 Read answer with --jq .answer; --fields refuses multi-line text.
 ${JQ_OUTPUT_USAGE}`;
 
-const OPTIONS = { "input-file": { type: "string" }, help: { type: "boolean", short: "h" }, ...JQ_OUTPUT_PARSE_OPTIONS };
+const OPTIONS = { "input-file": { type: "string" }, ...COMMAND_OPTIONS } as const;
 const RECOVERY = "Write the questions to a file and pass it as --input-file <path>.";
 
-async function ask(input, { cwd, env, signal }) {
-  const answer = (status, reason, extra = {}) => ({ ok: true, status, reason, answer: null, elapsedSeconds: null, ...extra });
+async function ask(input: string, { cwd, env, signal }: { cwd: string; env: NodeJS.ProcessEnv; signal: AbortSignal }) {
+  const answer = (status: string, reason: string | null, extra: { answer?: string; elapsedSeconds?: number | null } = {}) => ({ ok: true, status, reason, answer: null as string | null, elapsedSeconds: null as number | null, ...extra });
   if (resolveRuntimeHarness(env) !== "claude") return answer("skipped", "unsupported_harness");
   let config;
   try {
@@ -50,46 +52,73 @@ async function ask(input, { cwd, env, signal }) {
   }
 }
 
-export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), env = process.env, signal = new AbortController().signal, stdout = process.stdout, stderr = process.stderr } = {}) {
-  const refuse = (error, recovery = RECOVERY) => {
-    stderr.write(`${JSON.stringify({ ok: false, error, recovery })}\n`);
-    return 2;
-  };
+interface Args extends OutputOptions {
+  inputFile?: string;
+}
+
+/** The error of a refused argument or input file. */
+const usageError = (message: string, recovery: string = RECOVERY) => Object.assign(new Error(message), { recovery });
+
+function parseCli(argv: string[]): Args {
   let values;
   try {
     ({ values } = parseArgs({ args: argv, options: OPTIONS }));
   } catch (error) {
-    return refuse(error.message);
+    rethrowParseArgsError(error, { help: true });
   }
-  if (values.help) {
-    stdout.write(`${USAGE}\n`);
-    return 0;
+  if (values.help) return { help: true };
+  // The runner checks the output filter too; this check keeps the recovery of this command in the refusal.
+  let refusal = "";
+  const sink = { write: (text: string) => { refusal = JSON.parse(text).error; } };
+  if (preflightJqFilter(values.jq, { stderr: sink }) || preflightFieldsSpec(values.fields, { jq: values.jq, silent: values.silent, stderr: sink })) {
+    throw usageError(refusal, "Run ask-second-refiner.mjs --help and pass each flag as it shows.");
   }
-  const { jq, silent, fields } = values;
-  // Refuse a bad output filter before the model call, not after it.
-  let refusal;
-  const sink = { write: (text) => { refusal = JSON.parse(text).error; } };
-  if (preflightJqFilter(jq, { stderr: sink }) || preflightFieldsSpec(fields, { jq, silent, stderr: sink })) return refuse(refusal, "Run ask-second-refiner.mjs --help and pass each flag as it shows.");
-  const file = values["input-file"];
-  if (!file) return refuse("missing --input-file");
-  let input;
-  try {
-    input = await readFile(path.resolve(cwd, file), "utf8");
-  } catch {
-    return refuse(`--input-file is missing or unreadable: ${file}`);
-  }
-  if (!input.trim()) return refuse(`--input-file is blank: ${file}`);
-  const result = await ask(input, { cwd, env, signal });
-  return emitResult(result, { jq, silent, fields, stdout, stderr });
+  if (!values["input-file"]) throw usageError("missing --input-file");
+  return { jq: values.jq, silent: values.silent, fields: values.fields, inputFile: values["input-file"] };
 }
 
-if (isDirectCliRun(import.meta.url)) {
+interface Seams {
+  cwd?: string;
+  signal?: AbortSignal;
+}
+
+async function operate(args: Args, { env, cwd = process.cwd(), signal }: CommandContext & Seams) {
+  // `!`: the parser requires --input-file.
+  const file = args.inputFile!;
+  // Without an injected signal a termination signal aborts the model process.
   const controller = new AbortController();
-  for (const name of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(name, () => controller.abort());
+  const abort = () => controller.abort();
+  const signals = signal ? [] : ["SIGINT", "SIGTERM", "SIGHUP"];
+  for (const name of signals) process.on(name, abort);
   try {
-    process.exitCode = await main(process.argv.slice(2), { signal: controller.signal });
-  } catch (error) {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 2;
+    let input;
+    try {
+      input = await readFile(path.resolve(cwd, file), "utf8");
+    } catch {
+      throw usageError(`--input-file is missing or unreadable: ${file}`);
+    }
+    if (!input.trim()) throw usageError(`--input-file is blank: ${file}`);
+    return await ask(input, { cwd, env, signal: signal ?? controller.signal });
+  } finally {
+    for (const name of signals) process.off(name, abort);
   }
 }
+
+const refusalLine = (error: unknown) => JSON.stringify({ ok: false, error: (error as Error).message, recovery: (error as { recovery?: string }).recovery ?? RECOVERY });
+
+const SHELL: CommandShell<Args, Awaited<ReturnType<typeof ask>>, Seams> = {
+  usage: `${USAGE}\n`,
+  parse: parseCli,
+  operate,
+  argumentExit: 2,
+  formatArgumentError: refusalLine,
+  formatError: formatCliError,
+  errorExit: () => 2,
+  strictPaths: false,
+};
+
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
+}
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

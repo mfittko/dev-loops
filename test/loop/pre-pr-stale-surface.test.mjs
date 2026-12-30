@@ -39,7 +39,9 @@ function staleRepo() {
 async function run(dir, argv, extra = {}) {
   let out = "";
   let err = "";
-  const code = await runCli(argv, { cwd: dir, stdout: { write: (s) => { out += s; } }, stderr: { write: (s) => { err += s; } }, ...extra });
+  await runCli(argv, { cwd: dir, stdout: { write: (s) => { out += s; } }, stderr: { write: (s) => { err += s; } }, ...extra });
+  const code = process.exitCode;
+  process.exitCode = 0;
   return { code, out: out ? JSON.parse(out) : null, err: err ? JSON.parse(err.trim().split("\n").pop()) : null };
 }
 

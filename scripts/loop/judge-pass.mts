@@ -33,16 +33,16 @@ import {
   stampSpecAuthorityIdentity,
   validateSpecAuthorityVerdict,
 } from "@dev-loops/core/loop/spec-authority";
-import { commentDeferredFindings, fingerprintFinding } from "../github/_gate-finding-surface.mts";
-import { resolveDraftRoundCap } from "../github/write-gate-context.mts";
+import { commentDeferredFindings } from "../github/_review-writes.mts";
+import { fingerprintFinding } from "../github/_gate-finding-text.mts";
+import { resolveDraftRoundCap } from "../github/_gate-round-cap.mts";
 import { GATE_NAMES } from "../github/_gate-names.mts";
 import { buildGateEmitPlanPath, buildHumanDecisionPath } from "../github/_gate-artifact-paths.mts";
 import { OUT_OF_BAND_WRITE, readSealed, writeSealed } from "../github/_gate-artifact-seal.mts";
 import { resolveFindingsInput } from "../github/_findings-input.mts";
 import { raiseVerdictForActedCopilotBlock, severityBeforePromotion, withPinnedJudgeClusters, withoutCopilotBodyDecision } from "../github/_copilot-body-disposition.mts";
 import { codeTreeSkewNote, materializationHash, verifyPulledResult, workOrderDigest } from "../github/_work-order-protocol.mts";
-import { findRetirementAfter } from "../github/pull-work-order.mts";
-import { ANY_SCOPE } from "@dev-loops/core/loop/gate-round-retirement";
+import { ANY_SCOPE, findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement";
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { rejectClosingRefRemoval } from "./_slice-linkage.mts";

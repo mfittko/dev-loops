@@ -6,7 +6,9 @@ import path from "node:path";
 import { buildParseError, isDirectCliRun, formatCliError } from "../_core-helpers.mts";
 import { parseCliTokens } from "../_cli-primitives.mts";
 import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mts";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import { CHECKPOINT_SENTINEL_PREFIX, isWithinDirectory } from "../lib/checkpoint-sentinel.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { canonicalizeScope } from "./_gate-names.mts";
 import { shellQuote } from "../lib/checkout-delegation-refusal.mts";
 import { renderRequiredReadLine } from "./_gate-context-reader.mts";
@@ -146,9 +148,8 @@ Exit codes:
      given without --prefix-hash/--prefix-file`.trim();
 const VALID_SCOPE_RE = /^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?$/;
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
-const parseError = buildParseError(USAGE);
 const SENTINEL_EXISTS_RECOVERY = "The reviewer stops and hands back. The coordinator re-emits each unit whose agent ended without a findings artifact with `dev-loops-run scripts/github/emit-fanout-dispatch.mjs --repo <owner/name> --pr <n> --gate <gate> --head-sha <sha> --pending --retry-crashed <unit>`, where <unit> is the emitted unit name (for example `group:holistic+...`), not the scope slug. After a context rebuild (changed prefix hash) it first runs `retire-gate-round.mjs` (GATE-EXEC-ROUND-RETIREMENT).";
-const FLAG_OPTIONS = {
+const FLAG_OPTIONS: Record<string, OptionSpec> = {
   help: { type: "boolean", short: "h", inline: "refuse" },
   scope: { type: "string" },
   "context-path": { type: "string" },
@@ -157,8 +158,14 @@ const FLAG_OPTIONS = {
   "same-head-retry": { type: "boolean" },
   ...JQ_OUTPUT_PARSE_OPTIONS,
 };
-function resolveValidatedScope(values) {
-  const rawInput = values.get("scope") ?? null;
+interface Options extends OutputOptions {
+  scope: string | null;
+  contextPath: string | null;
+  prefixHash: string | null;
+  prefixFile: string | null;
+  sameHeadRetry: boolean;
+}
+function resolveValidatedScope(rawInput: string | null, parseError: (message: string) => Error) {
   if (rawInput === null) return null;
   // Canonicalize a gate-id-derived scope (underscore) to the hyphen-only
   // convention BEFORE validating and keying the sentinel, so an underscore
@@ -167,12 +174,41 @@ function resolveValidatedScope(values) {
   // still fails closed below.
   const raw = rawInput === "" ? rawInput : canonicalizeScope(rawInput);
   if (raw === "" || !VALID_SCOPE_RE.test(raw)) {
-    process.stderr.write(`${formatCliError(
-      parseError(`Invalid --scope value "${rawInput}": must be non-empty and contain only alphanumeric characters and hyphens.`)
-    )}\n`);
-    return undefined; // signals invalid
+    throw parseError(`Invalid --scope value "${rawInput}": must be non-empty and contain only alphanumeric characters and hyphens.`);
   }
   return raw;
+}
+function parseCliArgs(argv: string[]): Options {
+  const parseError = buildParseError(USAGE);
+  const help: Options = { help: true, scope: null, contextPath: null, prefixHash: null, prefixFile: null, sameHeadRetry: false };
+  if (argv.includes("--help") || argv.includes("-h")) return help;
+  const { values } = parseCliTokens(argv, FLAG_OPTIONS, parseError, { flagPattern: /^-/u });
+  // A grouped -hs ends the parsing too, so no later option was read.
+  if (values.get("help") === true) return help;
+  const scope = resolveValidatedScope(values.get("scope") ?? null, parseError);
+  const prefixHash: string | null = values.get("prefix-hash") ?? null;
+  const prefixFile: string | null = values.get("prefix-file") ?? null;
+  if (prefixHash !== null && prefixFile !== null) {
+    throw parseError("--prefix-hash and --prefix-file are mutually exclusive — pass at most one.");
+  }
+  if (prefixHash !== null && !SHA256_HEX_RE.test(prefixHash.trim().toLowerCase())) {
+    throw parseError(`Invalid --prefix-hash value "${prefixHash}": must be a 64-character hex SHA-256 digest (case-insensitive).`);
+  }
+  const sameHeadRetry = values.get("same-head-retry") === true;
+  // GATE-EXEC-BRIEFING-PREFIX: a prefix hash is mandatory on EVERY path, not
+  // only --same-head-retry. The producer requires the hash, so a sentinel is
+  // never created without the invariant-briefing proof and the fan-in's
+  // count/hash checks in verify-briefing-prefixes.mjs have a well-formed
+  // population to verify. A hashless sentinel is never grandfathered.
+  if (prefixHash === null && prefixFile === null) {
+    throw parseError(sameHeadRetry
+      ? "--same-head-retry requires --prefix-hash or --prefix-file (the sanctioned retry proves byte-identity by comparing prefix hashes, so a hash to compare is mandatory)."
+      : "--prefix-hash or --prefix-file is required on every fresh-context reviewer run (GATE-EXEC-BRIEFING-PREFIX): the invariant-briefing prefix hash is recorded on the reviewer's sentinel so verify-briefing-prefixes.mjs can fail closed at fan-in when reviewers of the same round were seeded with different invariant blocks. A sentinel created without a recorded hash is a hashless sentinel, which the fan-in never grandfathered in.");
+  }
+  return {
+    scope, contextPath: values.get("context-path") ?? null, prefixHash, prefixFile, sameHeadRetry,
+    jq: values.get("jq"), silent: values.get("silent") === true, fields: values.get("fields"),
+  };
 }
 // Round = the current head SHA, so a retry on a new head gets a fresh key while
 // a same-head re-entry collides and fails closed. `git rev-parse HEAD` yields the
@@ -192,32 +228,22 @@ function resolveHeadRound(cwd = process.cwd()) {
     return null; // not a git repo / git unavailable
   }
 }
-/** True when the resolved path is the directory or inside it (the reviewer locality guard). */
-export const isWithinDirectory = (resolved, dir) => resolved === dir || resolved.startsWith(dir + path.sep);
-
-// The live-sentinel filename prefix, owned here by the sentinel producer and
-// imported by every consumer that globs sentinels (verify-briefing-prefixes,
-// retire-gate-round, write-gate-context's rebuild warning) so the vocabulary
-// cannot drift.
-export const CHECKPOINT_SENTINEL_PREFIX = "checkpoint-context-sentinel-";
-
-function sentinelRelative(scope, round) {
+function sentinelRelative(scope: string | null, round: string | null) {
   const scopeSuffix = scope ? `-${scope}` : "";
   const roundSuffix = round ? `-${round}` : "";
   return path.join("tmp", `${CHECKPOINT_SENTINEL_PREFIX.slice(0, -1)}${scopeSuffix}${roundSuffix}.json`);
 }
-async function checkSentinelExists(scope, round, cwd = process.cwd()) {
-  const sentinelPath = path.resolve(cwd, sentinelRelative(scope, round));
-  try { await stat(sentinelPath); return { exists: true, path: sentinelPath }; } catch (err) {
+async function checkSentinelExists(sentinelPath: string) {
+  try { await stat(sentinelPath); return true; } catch (err: any) {
     if (err.code !== "ENOENT") throw err;
   }
-  return { exists: false, path: sentinelPath };
+  return false;
 }
 // Read the recorded `prefixHash` off an existing sentinel file, for the
 // --same-head-retry comparison. Returns null on any read/parse failure or
 // when the sentinel recorded no (or a malformed) hash — the caller treats
 // null as "never grandfathered in", same posture as verify-briefing-prefixes.mjs.
-async function readSentinelPrefixHash(sentinelPath) {
+async function readSentinelPrefixHash(sentinelPath: string) {
   try {
     const raw = await readFile(sentinelPath, "utf8");
     const parsed = JSON.parse(raw);
@@ -233,11 +259,11 @@ async function readSentinelPrefixHash(sentinelPath) {
 // with that hash and byte count, and every other `required: true` entry is
 // readable, else a reason naming the failing read. An unparseable artifact is
 // a failure: its required reads cannot be proven.
-async function verifyRequiredReads(contextPath, cwd) {
+async function verifyRequiredReads(contextPath: string, cwd: string) {
   let artifact;
   try {
     artifact = JSON.parse(await readFile(contextPath, "utf8"));
-  } catch (err) {
+  } catch (err: any) {
     return `gate-context artifact is unreadable (${err.code ?? err.message}), so its required reads cannot be verified`;
   }
   const reads = Array.isArray(artifact?.requiredReads) ? artifact.requiredReads : [];
@@ -248,7 +274,7 @@ async function verifyRequiredReads(contextPath, cwd) {
     let bytes;
     try {
       bytes = await readFile(path.resolve(cwd, String(read.path)));
-    } catch (err) {
+    } catch (err: any) {
       return `${label} is unreadable (${err.code ?? "error"})`;
     }
     if (!hashed) continue;
@@ -269,26 +295,27 @@ async function verifyRequiredReads(contextPath, cwd) {
 // refused, so a bound line cannot be swapped for a hashless or malformed one.
 // The patterns are rendered from placeholders so writer and verifier cannot drift.
 const NO_REQUIRED_READS_LINE = "- (no required reads recorded)";
-function readLinePattern(read, captures) {
-  let source = renderRequiredReadLine({ ...read, path: "/\u0000P" }, "/").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function readLinePattern(read: Record<string, unknown>, captures: [string, string][]) {
+  // cast: the placeholders stand for the typed fields of a required read, and the renderer only interpolates them.
+  let source = renderRequiredReadLine({ ...read, path: "/\u0000P" } as unknown as Parameters<typeof renderRequiredReadLine>[0], "/").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   for (const [token, capture] of captures) source = source.replace(token, capture);
   return new RegExp(`^${source}$`);
 }
-const HASHED_READ_LINE_RES = [true, false].map((required) => readLinePattern(
-  { kind: "\u0000K", sha256: "\u0000H", bytes: "\u0000B", required },
-  [["\u0000K", "(\\S+)"], ["/\u0000P", "([^`]+)"], ["\u0000H", "([0-9a-f]{64})"], ["\u0000B", "(\\d+)"]],
-));
-const CONTEXT_READ_LINE_RE = readLinePattern({ kind: "context", required: false }, [["/\u0000P", "[^`]+"]]);
 const MANIFEST_LIKE_LINE_RE = /^\s*(?:-|\*|(?:required|optional)\b)/;
-async function verifyPrefixRequiredReads(prefixText) {
+async function verifyPrefixRequiredReads(prefixText: string) {
   const start = prefixText.indexOf("\n## Required reads\n");
   if (start === -1) return null;
+  const hashedRes = [true, false].map((required) => readLinePattern(
+    { kind: "\u0000K", sha256: "\u0000H", bytes: "\u0000B", required },
+    [["\u0000K", "(\\S+)"], ["/\u0000P", "([^`]+)"], ["\u0000H", "([0-9a-f]{64})"], ["\u0000B", "(\\d+)"]],
+  ));
+  const contextRe = readLinePattern({ kind: "context", required: false }, [["/\u0000P", "[^`]+"]]);
   const sectionLines = prefixText.slice(start + 1).split("\n");
   const end = sectionLines.findIndex((line, index) => index > 0 && line.startsWith("## "));
   for (const line of end === -1 ? sectionLines : sectionLines.slice(0, end)) {
-    const match = HASHED_READ_LINE_RES.map((re) => re.exec(line)).find(Boolean);
+    const match = hashedRes.map((re) => re.exec(line)).find(Boolean);
     if (!match) {
-      if (MANIFEST_LIKE_LINE_RE.test(line) && line !== NO_REQUIRED_READS_LINE && !CONTEXT_READ_LINE_RE.test(line)) {
+      if (MANIFEST_LIKE_LINE_RE.test(line) && line !== NO_REQUIRED_READS_LINE && !contextRe.test(line)) {
         return `prefix manifest line ${JSON.stringify(line)} does not match the required-read grammar the writer emits`;
       }
       continue;
@@ -298,7 +325,7 @@ async function verifyPrefixRequiredReads(prefixText) {
     let bytes;
     try {
       bytes = await readFile(readPath);
-    } catch (err) {
+    } catch (err: any) {
       return `${label} is unreadable (${err.code ?? "error"})`;
     }
     const actual = createHash("sha256").update(bytes).digest("hex");
@@ -310,8 +337,8 @@ async function verifyPrefixRequiredReads(prefixText) {
 }
 // Returns null when the scope's unit in the round's keyed emit plan (the gate-context sibling) was emitted as a retry
 // (its work-order template keys hold `same-head-retry`), else the refusal's reason and recovery. Every unreadable input refuses.
-async function verifyRetryEmitted(contextPathArg, scope) {
-  const join = (plan) => `Do not re-dispatch: join the existing unit with \`dev-loops-run scripts/loop/wait-for-gate-units.mjs --emit-plan ${shellQuote(path.resolve(plan))}\`. A unit whose agent ended is re-emitted with emit-fanout-dispatch.mjs --pending --retry-crashed <unit>.`;
+async function verifyRetryEmitted(contextPathArg: string | null, scope: string | null, cwd: string) {
+  const join = (plan: string) => `Do not re-dispatch: join the existing unit with \`dev-loops-run scripts/loop/wait-for-gate-units.mjs --emit-plan ${shellQuote(path.resolve(cwd, plan))}\`. A unit whose agent ended is re-emitted with emit-fanout-dispatch.mjs --pending --retry-crashed <unit>.`;
   // With no readable plan there is no unit to join; a --pending emission needs none.
   const reEmit = "Re-emit the round's pending units with `dev-loops-run scripts/github/emit-fanout-dispatch.mjs --repo <owner/name> --pr <n> --gate <gate> --head-sha <sha> --pending` (add `--retry-crashed <unit>` for a unit whose agent ended without a findings artifact), then dispatch the printed units.";
   if (contextPathArg === null) {
@@ -320,284 +347,172 @@ async function verifyRetryEmitted(contextPathArg, scope) {
   const planPath = contextPathArg.replace(/\.json$/, ".emit-plan.json");
   let units;
   try {
-    ({ units } = JSON.parse(await readFile(path.resolve(planPath), "utf8")));
+    ({ units } = JSON.parse(await readFile(path.resolve(cwd, planPath), "utf8")));
     if (!Array.isArray(units)) throw new Error("no units array");
-  } catch (err) {
+  } catch (err: any) {
     return { reason: `--same-head-retry found no readable emit plan at "${planPath}" (${err.code ?? err.message}) — refusing.`, recovery: reEmit };
   }
   const unit = units.find((entry) => typeof entry?.scope === "string" && canonicalizeScope(entry.scope) === scope);
   if (unit?.workOrder?.roleTemplate?.keys?.includes("same-head-retry")) return null;
   return { reason: `--same-head-retry refused: the unit for scope ${JSON.stringify(scope)} in "${planPath}" was not emitted as a retry.`, recovery: join(planPath) };
 }
-async function main(argv = process.argv.slice(2)) {
-  if (argv.includes("--help") || argv.includes("-h")) {
-    process.stdout.write(`${USAGE}\n`);
-    return 0;
+/** What the reads found; a set refusal ends the reads that follow it. */
+interface Facts {
+  round: string | null;
+  context: { present: boolean; reason: string } | null;
+  retry: { reason: string; recovery: string } | null;
+  prefixHash: string | null;
+  prefixRefusal: string | null;
+  sentinelPath: string;
+  existing: { prefixHash: string | null } | null;
+}
+async function readContextRefusal(contextPathArg: string, cwd: string): Promise<Facts["context"]> {
+  const resolvedContextPath = path.resolve(cwd, contextPathArg);
+  // The guard proves the reviewer is in the working tree where the gitignored
+  // tmp/gate-context bundle was written. An absolute or ..-escaping path could
+  // stat the real bundle in ANOTHER (stale/isolated) worktree and pass — so a
+  // path resolving outside cwd fails closed, defeating that bypass.
+  if (!isWithinDirectory(resolvedContextPath, cwd)) {
+    return { present: false, reason: `Seeded gate-context artifact path "${contextPathArg}" resolves outside the reviewer's working directory — refusing. --context-path must be a cwd-relative path to the worktree-local bundle; an absolute or ..-escaping path could point at another (stale/isolated) worktree's bundle and defeat the worktree-locality guard.` };
   }
-  let values;
   try {
-    ({ values } = parseCliTokens(argv, FLAG_OPTIONS, parseError, { flagPattern: /^-/u }));
-  } catch (err) {
-    process.stderr.write(`${formatCliError(err)}\n`);
-    return 2;
+    await stat(resolvedContextPath);
+  } catch (err: any) {
+    if (err.code !== "ENOENT") throw err;
+    return { present: false, reason: `Seeded gate-context artifact missing at "${contextPathArg}" — refusing to review without the build-once neutral context bundle. Per-angle gate reviewers must run in the PR's actual worktree/head (never an isolated worktree checked out from stale main), which is where the context-builder preamble wrote this gitignored artifact.` };
   }
-  // A grouped -hs ends the parsing too, so no later option was read.
-  if (values.get("help") === true) {
-    process.stdout.write(`${USAGE}\n`);
-    return 0;
+  // Reference seeding: every hashed required read the builder bound into the
+  // prefix must still match, before the sentinel exists. An artifact without
+  // requiredReads (legacy or --prefix-file) has nothing to check.
+  const readFailure = await verifyRequiredReads(resolvedContextPath, cwd);
+  return readFailure === null ? null : { present: true, reason: `${readFailure} — refusing to review from missing or stale evidence. Emit a blocked result via emit-reviewer-blocked.mjs (omit --completed-angles); never judge from a summary or partial read.` };
+}
+// The invariant-briefing prefix hash (GATE-EXEC-BRIEFING-PREFIX) is resolved before sentinel creation:
+// a failure here must not burn the scope sentinel.
+async function readPrefix(options: Options, cwd: string): Promise<Pick<Facts, "prefixHash" | "prefixRefusal">> {
+  if (options.prefixHash !== null) return { prefixHash: options.prefixHash.trim().toLowerCase(), prefixRefusal: null };
+  if (options.prefixFile === null) return { prefixHash: null, prefixRefusal: null };
+  let bytes;
+  try {
+    bytes = await readFile(path.resolve(cwd, options.prefixFile));
+  } catch (err: any) {
+    // ANY read failure (ENOENT, EACCES, EPERM, ...) refuses the review in the
+    // normal fail-closed shape — an unreadable prefix file means the
+    // invariant-briefing proof cannot be established, which is an enforcement
+    // refusal, not a tool crash.
+    return { prefixHash: null, prefixRefusal: `--prefix-file "${options.prefixFile}" unreadable (${err.code ?? "error"}) — cannot compute the invariant-briefing prefix hash (GATE-EXEC-BRIEFING-PREFIX).` };
   }
-  const scope = resolveValidatedScope(values);
-  if (scope === undefined) return 2;
-  const contextPathArg = values.get("context-path") ?? null;
-  const prefixHashArg = values.get("prefix-hash") ?? null;
-  const prefixFileArg = values.get("prefix-file") ?? null;
-  if (prefixHashArg !== null && prefixFileArg !== null) {
-    process.stderr.write(`${formatCliError(
-      parseError("--prefix-hash and --prefix-file are mutually exclusive — pass at most one.")
-    )}\n`);
-    return 2;
-  }
-  if (prefixHashArg !== null && !SHA256_HEX_RE.test(prefixHashArg.trim().toLowerCase())) {
-    process.stderr.write(`${formatCliError(
-      parseError(`Invalid --prefix-hash value "${prefixHashArg}": must be a 64-character hex SHA-256 digest (case-insensitive).`)
-    )}\n`);
-    return 2;
-  }
-  const sameHeadRetry = values.get("same-head-retry") === true;
-  // GATE-EXEC-BRIEFING-PREFIX (#1618): a prefix hash is mandatory on EVERY
-  // path, not only --same-head-retry. Before this, a first-run sentinel could
-  // be created with NO recorded prefix hash — a hashless sentinel that
-  // verify-briefing-prefixes.mjs then fails closed on at fan-in, but only if the
-  // fan-in actually called it (it did not, #1618). Requiring the hash here at
-  // the producer means a sentinel can never be created without the
-  // invariant-briefing proof, so the fan-in's count/hash checks have a
-  // well-formed population to verify. A hashless sentinel is never grandfathered.
-  if (prefixHashArg === null && prefixFileArg === null) {
-    const why = sameHeadRetry
-      ? "--same-head-retry requires --prefix-hash or --prefix-file (the sanctioned retry proves byte-identity by comparing prefix hashes, so a hash to compare is mandatory)."
-      : "--prefix-hash or --prefix-file is required on every fresh-context reviewer run (GATE-EXEC-BRIEFING-PREFIX): the invariant-briefing prefix hash is recorded on the reviewer's sentinel so verify-briefing-prefixes.mjs can fail closed at fan-in when reviewers of the same round were seeded with different invariant blocks. A sentinel created without a recorded hash is a hashless sentinel, which the fan-in never grandfathered in.";
-    process.stderr.write(`${formatCliError(parseError(why))}\n`);
-    return 2;
-  }
-  const jq = values.get("jq");
-  const silent = values.get("silent") === true;
-  const fields = values.get("fields");
-  // Every branch below reports ok:true (the tool ran successfully); the
-  // fresh/contaminated verdict maps to the exit code via `ok` here so the
-  // shared --jq/--silent contract composes with the existing 0=fresh/1=refuse
-  // signal instead of always reading ok:true as success.
-  const finish = (payload, freshLike) => emitResult(payload, { jq, silent, fields, ok: freshLike });
-  const round = resolveHeadRound();
-  // Before any sentinel write: the flag counts only for a unit the emitter marked as a retry.
-  const retryRefusal = async () => {
-    const failure = await verifyRetryEmitted(contextPathArg, scope);
-    return failure === null ? null : finish({ ok: true, fresh: false, sentinelCreated: false, round: round ?? null, ...failure }, false);
+  const failure = await verifyPrefixRequiredReads(bytes.toString("utf8"));
+  return {
+    prefixHash: createHash("sha256").update(bytes).digest("hex"),
+    prefixRefusal: failure === null ? null : `${failure} — refusing to review from evidence the prefix does not bind. Emit a blocked result via emit-reviewer-blocked.mjs (omit --completed-angles); never judge from a summary or partial read.`,
   };
-  if (sameHeadRetry && contextPathArg === null) return retryRefusal();
-  if (contextPathArg !== null) {
-    const cwd = process.cwd();
-    const resolvedContextPath = path.resolve(cwd, contextPathArg);
-    // The guard proves the reviewer is in the working tree where the gitignored
-    // tmp/gate-context bundle was written. An absolute or ..-escaping path could
-    // stat the real bundle in ANOTHER (stale/isolated) worktree and pass — so a
-    // path resolving outside cwd fails closed, defeating that bypass.
-    if (!isWithinDirectory(resolvedContextPath, cwd)) {
-      return finish({
-        ok: true,
-        fresh: false,
-        sentinelCreated: false,
-        round: round ?? null,
-        gateContextPath: contextPathArg,
-        gateContextPresent: false,
-        reason: `Seeded gate-context artifact path "${contextPathArg}" resolves outside the reviewer's working directory — refusing. --context-path must be a cwd-relative path to the worktree-local bundle; an absolute or ..-escaping path could point at another (stale/isolated) worktree's bundle and defeat the worktree-locality guard.`,
-      }, false);
-    }
-    try {
-      await stat(resolvedContextPath);
-    } catch (err) {
-      if (err.code !== "ENOENT") throw err;
-      return finish({
-        ok: true,
-        fresh: false,
-        sentinelCreated: false,
-        round: round ?? null,
-        gateContextPath: contextPathArg,
-        gateContextPresent: false,
-        reason: `Seeded gate-context artifact missing at "${contextPathArg}" — refusing to review without the build-once neutral context bundle. Per-angle gate reviewers must run in the PR's actual worktree/head (never an isolated worktree checked out from stale main), which is where the context-builder preamble wrote this gitignored artifact.`,
-      }, false);
-    }
-    // Reference seeding: every hashed required read the builder bound into the
-    // prefix must still match, before the sentinel exists. An artifact without
-    // requiredReads (legacy or --prefix-file) has nothing to check.
-    const readFailure = await verifyRequiredReads(resolvedContextPath, cwd);
-    if (readFailure !== null) {
-      return finish({
-        ok: true,
-        fresh: false,
-        sentinelCreated: false,
-        round: round ?? null,
-        gateContextPath: contextPathArg,
-        gateContextPresent: true,
-        reason: `${readFailure} — refusing to review from missing or stale evidence. Emit a blocked result via emit-reviewer-blocked.mjs (omit --completed-angles); never judge from a summary or partial read.`,
-      }, false);
-    }
+}
+async function readFacts(options: Options, cwd: string): Promise<Facts> {
+  const round = resolveHeadRound(cwd);
+  const facts: Facts = { round, context: null, retry: null, prefixHash: null, prefixRefusal: null, sentinelPath: path.resolve(cwd, sentinelRelative(options.scope, round)), existing: null };
+  if (options.contextPath !== null) facts.context = await readContextRefusal(options.contextPath, cwd);
+  if (facts.context !== null) return facts;
+  // Before any sentinel write: the flag counts only for a unit the emitter marked as a retry.
+  if (options.sameHeadRetry) facts.retry = await verifyRetryEmitted(options.contextPath, options.scope, cwd);
+  if (facts.retry !== null) return facts;
+  Object.assign(facts, await readPrefix(options, cwd));
+  if (facts.prefixRefusal !== null) return facts;
+  await mkdir(path.dirname(facts.sentinelPath), { recursive: true });
+  if (await checkSentinelExists(facts.sentinelPath)) {
+    facts.existing = { prefixHash: options.sameHeadRetry ? await readSentinelPrefixHash(facts.sentinelPath) : null };
   }
-  if (sameHeadRetry) {
-    const refused = await retryRefusal();
-    if (refused !== null) return refused;
+  return facts;
+}
+/** The stdout payload; every branch reports ok:true (the tool ran), and `fresh` gives the exit code. */
+interface Payload {
+  ok: true;
+  fresh: boolean;
+  sentinelCreated: boolean;
+  [key: string]: unknown;
+}
+const refusal = (round: string | null, extra: Record<string, unknown>): Payload => ({ ok: true, fresh: false, sentinelCreated: false, round: round ?? null, ...extra });
+const EXISTS_ON_CREATE = "Checkpoint context sentinel already exists (detected on atomic create) — inherited session context detected. The reviewer stops and hands back; the coordinator re-emits the unit (see recovery).";
+// Sanctioned same-head retry (skills/docs/gate-review-sub-loop-contract.md,
+// "Sentinel lifecycle"): a reviewer interrupted after sentinel creation but
+// before writing its findings artifact, or a harness crash, re-runs on the
+// same round key, so a same-scope + same-head re-entry would otherwise trip
+// the contamination guard. The retry replays the build-time evidence and
+// known-findings snapshot; a PR-body-only edit needs neither the retry nor
+// retirement (GATE-EXEC-BODY-ONLY-RERUN), and a retry that must see newly
+// posted threads goes through GATE-EXEC-ROUND-RETIREMENT (retire, then
+// rebuild) instead. Permit ONE narrow exception: overwrite the existing
+// sentinel ONLY when the given prefix hash matches its recorded one exactly —
+// proof the seeded briefing (GATE-EXEC-BRIEFING-PREFIX) was NOT rebuilt, so
+// the round's byte-identity invariant stays fully intact for every other
+// sentinel of this round (no full re-fan needed). The retry's REASON never
+// enters the decision; the retry needs both the retry marker in the emit plan
+// (verifyRetryEmitted) and the equal prefix hash. A
+// mismatch (or an existing sentinel recording no prefix hash) still fails
+// closed — never grandfathered.
+function decide(options: Options, facts: Facts): { refused: Payload } | { write: "create" | "overwrite" } {
+  const { round, context, retry, prefixRefusal, existing } = facts;
+  const seeded = (present: boolean) => (options.contextPath !== null ? { gateContextPath: options.contextPath, gateContextPresent: present } : {});
+  if (context !== null) return { refused: refusal(round, { ...seeded(context.present), reason: context.reason }) };
+  if (retry !== null) return { refused: refusal(round, retry) };
+  if (prefixRefusal !== null) {
+    // An unreadable prefix file has no hash, and its refusal does not name the context.
+    return { refused: refusal(round, { ...(facts.prefixHash === null ? {} : seeded(true)), reason: prefixRefusal }) };
   }
-  // Resolve the invariant-briefing prefix hash (GATE-EXEC-BRIEFING-PREFIX) before
-  // sentinel creation, same ordering rationale as --context-path above: a failure
-  // here must not burn the scope sentinel.
-  let prefixHash = prefixHashArg !== null ? prefixHashArg.trim().toLowerCase() : null;
-  if (prefixHash === null && prefixFileArg !== null) {
-    let prefixFileBytes;
-    try {
-      prefixFileBytes = await readFile(path.resolve(process.cwd(), prefixFileArg));
-    } catch (err) {
-      // ANY read failure (ENOENT, EACCES, EPERM, ...) refuses the review in the
-      // normal fail-closed shape — an unreadable prefix file means the
-      // invariant-briefing proof cannot be established, which is an enforcement
-      // refusal, not a tool crash.
-      return finish({
-        ok: true,
-        fresh: false,
-        sentinelCreated: false,
-        round: round ?? null,
-        reason: `--prefix-file "${prefixFileArg}" unreadable (${err.code ?? "error"}) — cannot compute the invariant-briefing prefix hash (GATE-EXEC-BRIEFING-PREFIX).`,
-      }, false);
-    }
-    prefixHash = createHash("sha256").update(prefixFileBytes).digest("hex");
-    const prefixReadFailure = await verifyPrefixRequiredReads(prefixFileBytes.toString("utf8"));
-    if (prefixReadFailure !== null) {
-      return finish({
-        ok: true,
-        fresh: false,
-        sentinelCreated: false,
-        round: round ?? null,
-        ...(contextPathArg !== null ? { gateContextPath: contextPathArg, gateContextPresent: true } : {}),
-        reason: `${prefixReadFailure} — refusing to review from evidence the prefix does not bind. Emit a blocked result via emit-reviewer-blocked.mjs (omit --completed-angles); never judge from a summary or partial read.`,
-      }, false);
-    }
+  if (existing === null) return { write: "create" };
+  if (!options.sameHeadRetry) {
+    return { refused: refusal(round, { reason: `Checkpoint context sentinel already exists — inherited session context detected. The reviewer stops and hands back; the coordinator re-emits the unit (see recovery).`, recovery: SENTINEL_EXISTS_RECOVERY }) };
   }
-  const sentinelPath = path.resolve(process.cwd(), sentinelRelative(scope, round));
-  try {
-    await mkdir(path.dirname(sentinelPath), { recursive: true });
-  } catch (err) {
-    process.stderr.write(`${formatCliError(err)}\n`);
-    return 2;
-  }
-  const existing = await checkSentinelExists(scope, round);
-  if (existing.exists) {
-    // Sanctioned same-head retry (skills/docs/gate-review-sub-loop-contract.md,
-    // "Sentinel lifecycle"): a reviewer interrupted after sentinel creation but
-    // before writing its findings artifact, or a harness crash, re-runs on the
-    // same round key, so a same-scope + same-head re-entry would otherwise trip
-    // the contamination guard. The retry replays the build-time evidence and
-    // known-findings snapshot; a PR-body-only edit needs neither the retry nor
-    // retirement (GATE-EXEC-BODY-ONLY-RERUN), and a retry that must see newly
-    // posted threads goes through GATE-EXEC-ROUND-RETIREMENT (retire, then
-    // rebuild) instead. Permit ONE narrow exception: overwrite the existing
-    // sentinel ONLY when the given prefix hash matches its recorded one exactly —
-    // proof the seeded briefing (GATE-EXEC-BRIEFING-PREFIX) was NOT rebuilt, so
-    // the round's byte-identity invariant stays fully intact for every other
-    // sentinel of this round (no full re-fan needed). The retry's REASON never
-    // enters the decision; the retry needs both the retry marker in the emit plan
-    // (verifyRetryEmitted) and the equal prefix hash. A
-    // mismatch (or an existing sentinel recording no prefix hash) still fails
-    // closed — never grandfathered.
-    if (sameHeadRetry) {
-      const existingPrefixHash = await readSentinelPrefixHash(existing.path);
-      if (existingPrefixHash !== null && existingPrefixHash === prefixHash) {
-        const sentinel = {
-          createdAt: new Date().toISOString(),
-          pid: process.pid,
-          ...(scope ? { scope } : {}),
-          ...(round ? { round } : {}),
-          prefixHash,
-          sameHeadRetry: true,
-        };
-        try {
-          await writeFile(existing.path, JSON.stringify(sentinel, null, 2) + "\n", "utf8");
-        } catch (err) {
-          process.stderr.write(`${formatCliError(err)}\n`);
-          return 2;
-        }
-        return finish({
-          ok: true,
-          fresh: true,
-          sentinelCreated: true,
-          sameHeadRetry: true,
-          round: round ?? null,
-          // See the repoRoot note on the first-run payload below.
-          repoRoot: process.cwd(),
-          ...(contextPathArg !== null ? { gateContextPath: contextPathArg, gateContextPresent: true } : {}),
-          prefixHash,
-        }, true);
-      }
-      return finish({
-        ok: true,
-        fresh: false,
-        sentinelCreated: false,
-        round: round ?? null,
-        reason: `--same-head-retry refused: the existing sentinel${existingPrefixHash === null ? " recorded no prefix hash" : " recorded a DIFFERENT prefix hash"} — this sanctioned path only covers a same-head retry where the seeded briefing bytes are UNCHANGED (proven by an identical prefix hash). ${existingPrefixHash === null ? "A hashless sentinel is never grandfathered in." : "A changed hash means the context-builder WAS re-run; retire the round explicitly (retire-gate-round.mjs) before re-fanning at this head."}`,
-      }, false);
-    }
-    return finish({
-      ok: true,
-      fresh: false,
-      sentinelCreated: false,
-      round: round ?? null,
-      reason: `Checkpoint context sentinel already exists — inherited session context detected. The reviewer stops and hands back; the coordinator re-emits the unit (see recovery).`,
-      recovery: SENTINEL_EXISTS_RECOVERY,
-    }, false);
-  }
+  if (existing.prefixHash !== null && existing.prefixHash === facts.prefixHash) return { write: "overwrite" };
+  return { refused: refusal(round, { reason: `--same-head-retry refused: the existing sentinel${existing.prefixHash === null ? " recorded no prefix hash" : " recorded a DIFFERENT prefix hash"} — this sanctioned path only covers a same-head retry where the seeded briefing bytes are UNCHANGED (proven by an identical prefix hash). ${existing.prefixHash === null ? "A hashless sentinel is never grandfathered in." : "A changed hash means the context-builder WAS re-run; retire the round explicitly (retire-gate-round.mjs) before re-fanning at this head."}` }) };
+}
+async function verifyFreshContext(options: Options, cwd: string): Promise<Payload> {
+  const facts = await readFacts(options, cwd);
+  const decision = decide(options, facts);
+  if ("refused" in decision) return decision.refused;
+  const { round, prefixHash, sentinelPath } = facts;
+  const retried = decision.write === "overwrite";
   const sentinel = {
     createdAt: new Date().toISOString(),
     pid: process.pid,
-    ...(scope ? { scope } : {}),
+    ...(options.scope ? { scope: options.scope } : {}),
     ...(round ? { round } : {}),
     ...(prefixHash ? { prefixHash } : {}),
+    ...(retried ? { sameHeadRetry: true } : {}),
   };
   try {
-    await writeFile(sentinelPath, JSON.stringify(sentinel, null, 2) + "\n", {
-      encoding: "utf8",
-      flag: "wx",
-    });
-  } catch (err) {
-    if (err.code === "EEXIST") {
-      return finish({
-        ok: true,
-        fresh: false,
-        sentinelCreated: false,
-        round: round ?? null,
-        reason: "Checkpoint context sentinel already exists (detected on atomic create) — inherited session context detected. The reviewer stops and hands back; the coordinator re-emits the unit (see recovery).",
-        recovery: SENTINEL_EXISTS_RECOVERY,
-      }, false);
-    }
-    process.stderr.write(`${formatCliError(err)}\n`);
-    return 2;
+    await writeFile(sentinelPath, JSON.stringify(sentinel, null, 2) + "\n", { encoding: "utf8", flag: retried ? "w" : "wx" });
+  } catch (err: any) {
+    if (err.code !== "EEXIST") throw err;
+    return refusal(round, { reason: EXISTS_ON_CREATE, recovery: SENTINEL_EXISTS_RECOVERY });
   }
-  return finish({
+  return {
     ok: true,
     fresh: true,
     sentinelCreated: true,
+    ...(retried ? { sameHeadRetry: true } : {}),
     round: round ?? null,
     // The directory this sentinel ran in (worktree-local when the
     // --context-path locality guard passed): reviewer shells reset cwd
     // between commands, so every git command must be `git -C <repoRoot>` and
     // every read an absolute path under it.
-    repoRoot: process.cwd(),
-    ...(contextPathArg !== null ? { gateContextPath: contextPathArg, gateContextPresent: true } : {}),
+    repoRoot: cwd,
+    ...(options.contextPath !== null ? { gateContextPath: options.contextPath, gateContextPresent: true } : {}),
     ...(prefixHash ? { prefixHash } : {}),
-  }, true);
+  };
 }
-if (isDirectCliRun(import.meta.url)) {
-  try {
-    const exitCode = await main();
-    process.exitCode = exitCode;
-  } catch (err) {
-    process.stderr.write(`${formatCliError(err)}\n`);
-    process.exitCode = 2;
-  }
+const SHELL: CommandShell<Options, Payload> = {
+  usage: `${USAGE}\n`,
+  parse: parseCliArgs,
+  operate: (options) => verifyFreshContext(options, process.cwd()),
+  argumentExit: 2,
+  formatError: formatCliError,
+  errorExit: () => 2,
+  strictPaths: false,
+  // A refusal exits 1; under --silent with --jq the filter alone gives the code.
+  exitCode: (result, options, code) => (code === 0 && !result.fresh && !(options.silent && options.jq !== undefined) ? 1 : code),
+};
+export async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

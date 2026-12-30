@@ -25,15 +25,15 @@
  * flaky/forbidden lookup must never pass the gate), 2 on usage/parse error.
  *
  * No third-party/npm dependencies: this script runs in the release workflows
- * before `npm ci`, but it may import sibling repo scripts (resolve-npm-dist-tag.mjs,
+ * before `npm ci`, but it may import sibling repo scripts (scripts/lib/release-versions.mts,
  * jq-output.mjs).
  */
-import { execFileSync } from "node:child_process";
+import { execFileSync, type ExecFileSyncOptions } from "node:child_process";
 import { appendFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mts";
-import { resolveNpmDistTag } from "./resolve-npm-dist-tag.mts";
+import { JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import { resolveNpmDistTag } from "../lib/release-versions.mts";
 import { isDirectCliRun } from "../lib/direct-run.mts";
 
 const USAGE = `Usage: verify-release-approval.mjs --version <semver> --repo <owner/name> [--package gh-wire] [--operator <login>] [--release-commit-date <iso>] [--jq <filter>] [--silent]
@@ -46,7 +46,16 @@ accepted text is "approve release gh-wire v<version>". Prereleases pass through
 unchanged. Exit 0 pass, 1 refusal/gh failure, 2 usage.
 ${JQ_OUTPUT_USAGE}`;
 
-function escapeRegExp(s) {
+interface Comment {
+  author: string;
+  body: string;
+  createdAt?: string;
+}
+
+/** `execFileSync` or a test fake of it; a gh call answers text. */
+type RunChild = (command: string, args: string[], options: ExecFileSyncOptions) => unknown;
+
+function escapeRegExp(s: string) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
@@ -105,7 +114,7 @@ const INSTRUCTIONAL_MARKER = /\b(?:posts?|posted|posting|stating|states|requires
  * only ever refuses more (fail-closed): it can never expose a quoted phrase as a
  * genuine one.
  */
-export function stripNonAssertionMarkdown(body) {
+export function stripNonAssertionMarkdown(body: unknown) {
   let s = String(body ?? "");
   // Fenced code blocks first (paired ``` / ~~~), then any unterminated fence to
   // end-of-text — an unterminated fence still means "everything after is code".
@@ -147,10 +156,10 @@ export function stripNonAssertionMarkdown(body) {
  * ("approve release …; do not proceed") without treating a later separate
  * statement as a retraction.
  */
-function negatesApproval(body, pattern) {
+function negatesApproval(body: string, pattern: RegExp) {
   const m = body.match(pattern);
   if (!m) return false;
-  const start = m.index;
+  const start = m.index!;
   const end = start + m[0].length;
   const beforeClause = body.slice(0, start).split(CLAUSE_SPLIT).pop() ?? "";
   if (NEGATION_MARKER.test(beforeClause)) return true;
@@ -163,7 +172,7 @@ function negatesApproval(body, pattern) {
  * being referenced, not asserted). Clause-scoped to the text BEFORE the phrase,
  * same mechanism as negatesApproval.
  */
-function instructsApproval(body, pattern) {
+function instructsApproval(body: string, pattern: RegExp) {
   const m = body.match(pattern);
   if (!m) return false;
   const beforeClause = body.slice(0, m.index).split(CLAUSE_SPLIT).pop() ?? "";
@@ -176,7 +185,7 @@ function instructsApproval(body, pattern) {
  * clause, and is not governed by an instructional/handoff verb. This is the
  * single text-genuineness gate the approval decision uses.
  */
-function isGenuineApprovalAssertion(body, pattern) {
+function isGenuineApprovalAssertion(body: string, pattern: RegExp) {
   const prose = stripNonAssertionMarkdown(body);
   return pattern.test(prose) && !negatesApproval(prose, pattern) && !instructsApproval(prose, pattern);
 }
@@ -190,7 +199,7 @@ function isGenuineApprovalAssertion(body, pattern) {
  * prerelease of the same X.Y.Z, e.g. `v1.0.0-rc.7` ≠ `v1.0.0`), or a comment
  * by anyone else — does not match, so the gate fails closed.
  */
-function approvalPattern(version, packageName) {
+function approvalPattern(version: string, packageName: string | null | undefined) {
   // A package release has its own text, `approve release <package> v<version>`, with a required `v`.
   // Neither form matches the other, so one approval never releases both.
   const target = packageName ? `${escapeRegExp(packageName)}\\s+v` : "v?";
@@ -223,7 +232,7 @@ function approvalPattern(version, packageName) {
  * @param {string | null} [p.packageName] — package with its own approval text (null: dev-loops)
  * @returns {{ applies: boolean, approved: boolean, refusal: string | null }}
  */
-export function resolveApprovalState({ version, operator, comments, releaseRef, packageName = null }) {
+export function resolveApprovalState({ version, operator, comments, releaseRef, packageName = null }: { version: string; operator: string; comments: Comment[]; releaseRef: string; packageName?: string | null }) {
   if (typeof version !== "string" || version.trim().length === 0) {
     throw new Error("version must be a non-empty string");
   }
@@ -256,11 +265,11 @@ export function resolveApprovalState({ version, operator, comments, releaseRef, 
   // so the refusal is accurate: a parseable-but-earlier
   // timestamp is STALE; an absent/unparseable timestamp is UNVERIFIABLE — both
   // fail closed, but they are distinct operator-facing situations.
-  const stale = [];
-  const unverifiable = [];
+  const stale: Comment[] = [];
+  const unverifiable: Comment[] = [];
   let approved = false;
   for (const c of genuine) {
-    const created = Date.parse(c.createdAt);
+    const created = Date.parse(c.createdAt ?? "");
     if (!Number.isFinite(created)) unverifiable.push(c);
     else if (created > releaseEpoch) approved = true;
     else stale.push(c);
@@ -293,7 +302,7 @@ export function resolveApprovalState({ version, operator, comments, releaseRef, 
  * Append one record to the shared gh call log (same path and fields as @dev-loops/core's recordGhCall).
  * Zero-dependency copy: this script runs before `npm ci`. Swallows every error.
  */
-function recordGhCall(args, { durationMs, status, stderr = null }) {
+function recordGhCall(args: string[], { durationMs, status, stderr = null }: { durationMs: number; status: number; stderr?: string | null }) {
   try {
     const override = String(process.env.DEVLOOPS_GH_CALL_LOG ?? "").trim();
     let file = override && path.isAbsolute(override) ? override : null;
@@ -304,14 +313,14 @@ function recordGhCall(args, { durationMs, status, stderr = null }) {
       file = path.join(main, "tmp", "gh-calls.jsonl");
     }
     // Mirror core describeGhCall/extractPr for the `gh api <endpoint>` shapes this script uses.
-    const words = [];
+    const words: string[] = [];
     for (const arg of args.slice(0, 3)) {
       if (arg.startsWith("-") || /^\d+$/u.test(arg)) break;
       words.push(arg);
     }
     const subcommand = words.join(" ");
     const valueFlags = new Set(["-F", "-f", "--field", "--raw-field", "-H", "--header", "--jq", "-q", "-X", "--method", "--input", "-t", "--template", "--hostname", "--cache", "-p", "--preview"]);
-    const endpoint = args[0] === "api" ? args.slice(1).find((a, i, rest) => !a.startsWith("-") && !valueFlags.has(rest[i - 1])) : undefined;
+    const endpoint = args[0] === "api" ? args.slice(1).find((a, i, rest) => !a.startsWith("-") && !valueFlags.has(rest[i - 1]!)) : undefined;
     const prMatch = endpoint === undefined ? null : /\/(?:pulls|issues)\/(\d+)(?:\/|$)/u.exec(endpoint);
     const pr = prMatch ? Number(prMatch[1]) : null;
     mkdirSync(path.dirname(file), { recursive: true });
@@ -320,7 +329,7 @@ function recordGhCall(args, { durationMs, status, stderr = null }) {
 }
 
 /** `execFileSync` that records `gh` calls. Rethrows the original error. */
-function execFileSyncRecorded(command, args, options) {
+function execFileSyncRecorded(command: string, args: string[], options: ExecFileSyncOptions) {
   if (command !== "gh") return execFileSync(command, args, options);
   const started = Date.now();
   try {
@@ -328,27 +337,29 @@ function execFileSyncRecorded(command, args, options) {
     recordGhCall(args, { durationMs: Date.now() - started, status: 0 });
     return out;
   } catch (err) {
-    recordGhCall(args, { durationMs: Date.now() - started, status: typeof err?.status === "number" ? err.status : 1, stderr: err?.stderr == null ? null : String(err.stderr) });
+    const { status, stderr } = err as { status?: unknown; stderr?: unknown };
+    recordGhCall(args, { durationMs: Date.now() - started, status: typeof status === "number" ? status : 1, stderr: stderr == null ? null : String(stderr) });
     throw err;
   }
 }
 
 // Release scripts import nothing from @dev-loops/core (import-closure test), so the shared gh throttle
 // is reached by running its slot child by path. A failed slot fails closed. The 60_000 timeout mirrors SYNC_SLOT_TIMEOUT_MS (gh-wire/src/gh-throttle.ts), which the closure rule keeps this script from importing.
-const GH_SLOT_SCRIPT = fileURLToPath(new URL("../../packages/gh-wire/src/gh-throttle-slot.ts", import.meta.url));
-function ghExecFileSync(command, args, options) {
+const ghSlotScript = () => fileURLToPath(new URL("../../packages/gh-wire/src/gh-throttle-slot.ts", import.meta.url));
+function ghExecFileSync(command: string, args: string[], options: ExecFileSyncOptions) {
   if (command === "gh") {
     try {
-      execFileSync(process.execPath, [GH_SLOT_SCRIPT], { stdio: ["ignore", "ignore", "pipe"], timeout: 60_000 });
+      execFileSync(process.execPath, [ghSlotScript()], { stdio: ["ignore", "ignore", "pipe"], timeout: 60_000 });
     } catch (error) {
-      throw Object.assign(new Error(`gh throttle unavailable: ${String(error.stderr ?? error.message).trim()}`), { code: "GH_THROTTLE_UNAVAILABLE", cause: error });
+      const { stderr, message } = error as Error & { stderr?: unknown };
+      throw Object.assign(new Error(`gh throttle unavailable: ${String(stderr ?? message).trim()}`), { code: "GH_THROTTLE_UNAVAILABLE", cause: error });
     }
   }
   return execFileSyncRecorded(command, args, options);
 }
 
 /** Run a bounded `gh` call; throws (fail closed) on any non-zero exit. */
-function runGh(args, { ghCommand = "gh", runChild = ghExecFileSync } = {}) {
+function runGh(args: string[], { ghCommand = "gh", runChild = ghExecFileSync }: { ghCommand?: string; runChild?: RunChild } = {}) {
   const stdout = runChild(ghCommand, args, { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
   return stdout;
 }
@@ -360,14 +371,14 @@ function runGh(args, { ghCommand = "gh", runChild = ghExecFileSync } = {}) {
  * Raw `gh api` output is parsed in-script via `JSON.parse` (not `gh --jq`), so
  * the gate's decision never depends on jq parsing behavior.
  */
-function fetchApprovalCandidates({ repo, since, ghCommand, runChild }) {
+function fetchApprovalCandidates({ repo, since, ghCommand, runChild }: { repo: string; since: string; ghCommand?: string; runChild?: RunChild }): Comment[] {
   const body = runGh(
     ["api", "-X", "GET", `repos/${repo}/issues/comments`, "-f", `since=${since}`, "-f", "per_page=100", "--paginate", "--slurp"],
     { ghCommand, runChild },
   );
   let parsed;
   try {
-    parsed = JSON.parse(body);
+    parsed = JSON.parse(String(body));
   } catch {
     throw new Error(`release-approval comment fetch returned non-JSON output — fail closed`);
   }
@@ -388,7 +399,7 @@ function fetchApprovalCandidates({ repo, since, ghCommand, runChild }) {
  * unresolvable date throws so the gate cannot silently skip the staleness
  * check.
  */
-export function resolveReleaseCommitDate({ override = null, gitCommand = "git", runChild = execFileSync } = {}) {
+export function resolveReleaseCommitDate({ override = null, gitCommand = "git", runChild = execFileSync }: { override?: string | null; gitCommand?: string; runChild?: RunChild } = {}) {
   if (typeof override === "string" && override.trim().length > 0) {
     if (!Number.isFinite(Date.parse(override.trim()))) {
       throw new Error(`--release-commit-date "${override}" is not a parseable timestamp — fail closed`);
@@ -404,11 +415,11 @@ export function resolveReleaseCommitDate({ override = null, gitCommand = "git", 
 }
 
 /** `v<version>`, or `<package> v<version>`: the words after `approve release`. */
-function releaseName(version, packageName) {
+function releaseName(version: string, packageName: string | null | undefined) {
   return packageName ? `${packageName} v${version}` : `v${version}`;
 }
 
-export function verifyReleaseApproval({ version, repo, packageName = null, operator = null, releaseCommitDate = null, ghCommand = "gh", runChild = ghExecFileSync, runGit = execFileSync } = {}) {
+export function verifyReleaseApproval({ version, repo, packageName = null, operator = null, releaseCommitDate = null, ghCommand = "gh", runChild = ghExecFileSync, runGit = execFileSync }: { version: string; repo: string; packageName?: string | null; operator?: string | null; releaseCommitDate?: string | null; ghCommand?: string; runChild?: RunChild; runGit?: RunChild }) {
   version = version.trim();
   const distTag = resolveNpmDistTag(version); // throws on garbage -> usage error upstream
   if (distTag !== "latest") {
@@ -434,72 +445,88 @@ export function verifyReleaseApproval({ version, repo, packageName = null, opera
   return { ok: true, applies: true, message: `operator release approval for ${releaseName(version, packageName)} verified (comment by @${operatorLogin}).` };
 }
 
-function parseArgs(argv) {
-  const options = { version: null, repo: null, packageName: null, operator: null, releaseCommitDate: null, jq: undefined, silent: false };
+interface Args extends OutputOptions {
+  version?: string;
+  repo?: string;
+  packageName?: string;
+  operator?: string;
+  releaseCommitDate?: string;
+}
+
+// A hand parser: the release workflows run this file before any install.
+function parseArgs(argv: string[]): Args {
+  if (argv.length === 0) throw new Error("no arguments: --version and --repo are required");
+  const options: Args = { silent: false };
   for (let i = 0; i < argv.length; i++) {
-    const token = argv[i];
+    const token = argv[i]!;
     if (token === "--version") {
-      options.version = argv[++i] ?? null;
+      options.version = argv[++i];
     } else if (token === "--repo") {
-      options.repo = argv[++i] ?? null;
+      options.repo = argv[++i];
     } else if (token === "--package") {
       // Only a name the operator-line registry covers; any other value must not fall back to the dev-loops text.
       options.packageName = argv[++i] ?? "";
-      if (options.packageName !== "gh-wire") usageError("--package accepts only gh-wire");
+      if (options.packageName !== "gh-wire") throw new Error("--package accepts only gh-wire");
     } else if (token === "--operator") {
-      options.operator = argv[++i] ?? null;
+      options.operator = argv[++i];
     } else if (token === "--release-commit-date") {
-      options.releaseCommitDate = argv[++i] ?? null;
+      options.releaseCommitDate = argv[++i];
     } else if (token === "--jq") {
       options.jq = argv[++i];
-      if (options.jq == null) usageError("--jq requires a filter");
+      if (options.jq == null) throw new Error("--jq requires a filter");
     } else if (token === "--silent" || token === "-s") {
       options.silent = true;
     } else if (token === "--help" || token === "-h") {
-      process.stdout.write(USAGE + "\n");
-      process.exit(0);
+      return { help: true };
     } else {
-      usageError(`unknown argument: ${token}`);
+      throw Object.assign(new Error(`Unknown argument: ${token}`), { recovery: `Rerun without ${token} and any value given with it; run the script with --help to list the accepted flags.` });
     }
   }
+  if (!options.version) throw new Error("--version is required (the workflows always pass it)");
+  if (!options.repo) throw new Error("--repo <owner/name> is required");
+  if (!/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(options.repo)) throw new Error(`--repo must be owner/name shape: ${options.repo}`);
+  resolveNpmDistTag(options.version); // a version that is no SemVer is a usage error
   return options;
 }
 
-function usageError(message) {
-  process.stderr.write(`{"ok":false,"error":${JSON.stringify(message)},"usage":${JSON.stringify(USAGE)}}\n`);
-  process.exit(2);
+interface Result {
+  ok: boolean;
+  applies?: boolean;
+  message?: string;
+  error?: string | null;
 }
 
-async function main() {
-  const argv = process.argv.slice(2);
-  if (argv.length === 0) usageError("no arguments: --version and --repo are required");
-  const options = parseArgs(argv);
-  if (!options.version) usageError("--version is required (the workflows always pass it)");
-  if (!options.repo) usageError("--repo <owner/name> is required");
-  if (!/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(options.repo)) usageError(`--repo must be owner/name shape: ${options.repo}`);
-
+// A gh or network failure and a refusal are results with ok false, so --jq and --silent apply to them.
+function checkApproval({ version, repo, packageName, operator, releaseCommitDate }: Args): Result {
   let result;
   try {
-    result = verifyReleaseApproval({ version: options.version, repo: options.repo, packageName: options.packageName, operator: options.operator, releaseCommitDate: options.releaseCommitDate });
+    result = verifyReleaseApproval({ version: version!, repo: repo!, packageName, operator, releaseCommitDate });
   } catch (err) {
-    // Version parse errors are usage errors; gh/network failures below are
-    // enforcement failures (exit 1). resolveNpmDistTag throws on garbage.
-    if (/not a valid SemVer|non-empty string/.test(String(err?.message))) {
-      usageError(err.message);
-    }
-    const failure = { ok: false, error: `operator-approval check failed closed: ${err?.message ?? err}` };
-    process.exitCode = emitResult(failure, { jq: options.jq, silent: options.silent });
-    process.exit(process.exitCode === 0 ? 1 : process.exitCode);
+    return { ok: false, error: `operator-approval check failed closed: ${(err as Error)?.message ?? err}` };
   }
   if (!result.ok) {
-    const failure = { ok: false, error: result.refusal };
     process.stderr.write(`::error::${result.refusal}\n`);
-    const code = emitResult(failure, { jq: options.jq, silent: options.silent });
-    process.exit(code === 0 ? 1 : code); // a clean jq-false must not mask a refusal
+    return { ok: false, error: result.refusal };
   }
-  process.exit(emitResult(result, { jq: options.jq, silent: options.silent }));
+  return result;
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  main();
+const SHELL: CommandShell<Args, Result> = {
+  usage: `${USAGE}\n`,
+  parse: parseArgs,
+  argumentExit: 2,
+  formatArgumentError: (error) => {
+    const { message, recovery } = error as Error & { recovery?: string };
+    return JSON.stringify({ ok: false, error: message, recovery, usage: USAGE });
+  },
+  operate: checkApproval,
+  strictPaths: false,
+  // A clean --jq false must not mask a refusal.
+  exitCode: (result, _options, code) => (!result.ok && code === 0 ? 1 : code),
+};
+
+export async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

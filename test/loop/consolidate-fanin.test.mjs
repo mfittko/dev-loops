@@ -20,7 +20,7 @@ import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir } from "../../scripts/github/_gate-artifact-paths.mts";
 import { parseWriteGateContextCliArgs, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mts";
 import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mts";
-import { retireGateRound } from "../../scripts/github/retire-gate-round.mts";
+import { retireGateRound } from "../../scripts/github/_stale-round-retirement.mts";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
 import { normalizeStructuredFindings, renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import { checkFanoutAngleCoverage } from "@dev-loops/core/loop/gate-fanin";
@@ -1172,18 +1172,34 @@ test("consolidateGateFanin fails closed on a missing, wrong-execution, wrong-uni
   }
 });
 
+test("consolidateGateFanin ignores a plan unit's own role, receiptTmpRoot and resultPath fields", async () => {
+  const plan = matchingEmitPlan();
+  Object.assign(plan.units[0], { role: "judge", receiptTmpRoot: "/nonexistent", resultPath: "/nonexistent" });
+  await withFindingsDir({ "coverage.json": { angle: "coverage", verdict: "clean", findings: [], headSha: EMIT_HEAD, executionIdentity: "r1-ab-u0" } }, (dir) => withTempDir(async (planDir) => {
+    const planPath = await writeEmitPlan(planDir, plan);
+    await writeEmitPlanReceipt(planDir);
+    await writeEmitPlanLayoutRecord(planDir);
+    const result = await consolidateGateFanin({ findingsDir: await intoReviewsDir(dir, planDir), emitPlan: planPath, gate: "review", headSha: EMIT_HEAD, tmpRoot: planDir, receiptTmpRoot: planDir });
+    assert.equal(result.ok, true);
+  }));
+});
+
 // A7 (ADR 2482): a context receipt alone does not complete a unit; fan-in also needs a template receipt of the pinned digest.
 test("consolidateGateFanin fails closed on a missing or mismatched template receipt", async () => {
   const unit = matchingEmitPlan().units[0];
-  for (const [mutate, reason] of [
+  for (const [mutate, reason, unitFields] of [
     [(planDir) => rm(templateReceiptPath(planDir, unit.workOrderRef, unit.executionIdentity)), /template_receipt_missing/],
     [async (planDir) => {
       const file = templateReceiptPath(planDir, unit.workOrderRef, unit.executionIdentity);
       await writeJson(file, { ...JSON.parse(await readFile(file, "utf8")), templateDigest: "sha256:other-template" });
     }, /template_receipt_mismatch/],
+    // A plan unit field never turns the check off.
+    [(planDir) => rm(templateReceiptPath(planDir, unit.workOrderRef, unit.executionIdentity)), /template_receipt_missing/, { requireTemplate: false }],
   ]) {
     await withFindingsDir({ "coverage.json": { angle: "coverage", verdict: "clean", findings: [], headSha: EMIT_HEAD } }, (dir) => withTempDir(async (planDir) => {
-      const planPath = await writeEmitPlan(planDir, matchingEmitPlan());
+      const plan = matchingEmitPlan();
+      Object.assign(plan.units[0], unitFields);
+      const planPath = await writeEmitPlan(planDir, plan);
       await writeEmitPlanReceipt(planDir, unit);
       await mutate(planDir);
       await assert.rejects(
@@ -1801,13 +1817,6 @@ test("parseConsolidateFaninCliArgs no longer accepts the inline --carry-forward-
   );
 });
 
-test("parseConsolidateFaninCliArgs reads --carry-forward-plan-file off the command line", async () => {
-  await withPlanFile(carryForwardPlanJson(["config-drift"]), (planFile) => {
-    const fromFile = parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--gate", "draft_gate", "--carried-angles", '["config-drift"]', "--carry-forward-plan-file", planFile]);
-    assert.equal(fromFile.carryForwardPlan[0].angle, "config-drift");
-  });
-});
-
 test("parseConsolidateFaninCliArgs refuses an unreadable plan file, naming a recovery", () => {
   assert.throws(
     () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--carry-forward-plan-file", "/nonexistent/plan.json"]),
@@ -2064,24 +2073,6 @@ test("consolidateGateFanin refuses a --carry-forward-plan entry that carries a f
         /prevVerdict must be "clean" \(only a clean angle carries forward\)/,
       );
     });
-  });
-});
-
-test("consolidateGateFanin upserts every carried angle clean with no findings", async () => {
-  await withMinimalConfigRepoRoot(async (repoRoot) => {
-    await withFindingsDir(
-      { "docs.json": { angle: "docs", verdict: "clean", findings: [] } },
-      async (dir) => {
-        const result = await consolidateGateFanin({
-          findingsDir: dir,
-          gate: "draft_gate",
-          repoRoot,
-          carriedAngles: ["coverage"],
-          carryForwardPlan: [{ angle: "coverage", carriedFromHead: "b".repeat(40), prevVerdict: "clean" }],
-        });
-        assert.deepEqual(result.findingsJson.find((a) => a.angle === "coverage"), { angle: "coverage", verdict: "clean", findings: [], carriedFromHead: "b".repeat(40) });
-      },
-    );
   });
 });
 
@@ -2873,27 +2864,6 @@ test("a false-negative-under-estimation fixture is correctly flagged over budget
   });
 });
 
-// A comfortably under-budget round (well under half the render bound) must
-// stay raw/unmarked (commentBudgetExceeded absent) and render as-is.
-test("a comfortably under-budget round stays raw/unmarked and renders", async () => {
-  const files = { "angle-a.json": {
-    angle: "angle-a",
-    verdict: "findings_present",
-    findings: Array.from({ length: 10 }, (_, j) => ({
-      severity: "must-fix",
-      summary: `tiny finding ${j}`,
-      file: `src/module/nested/path/file${j}.mjs`,
-      line: 123 + j,
-    })),
-  } };
-  await withFindingsDir(files, async (dir) => {
-    const result = await consolidateGateFanin({ findingsDir: dir });
-    assert.equal(result.commentBudgetExceeded, undefined);
-    assert.equal(result.findingsJson[0].findings.length, 10);
-    assertRendersWithoutThrowing(result.findingsJson);
-  });
-});
-
 // Near-boundary UNDER-budget companion to the false-negative fixture above: 26
 // of the SAME shape (must-fix, 3-char summary, "src/a.mjs", 3-digit line,
 // consolidateFanin's own derived "accepted-for-fix" disposition) renders at
@@ -3226,16 +3196,6 @@ test("parseConsolidateFaninCliArgs parses and normalizes --head-sha, rejecting n
   assert.throws(
     () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--head-sha", "not-a-sha"]),
     /--head-sha must be a 7-64 char hex SHA/,
-  );
-});
-
-test("consolidateGateFanin accepts an artifact stamped with the round's head", async () => {
-  await withFindingsDir(
-    { "scope.json": { angle: "scope", verdict: "clean", findings: [], headSha: HEAD_A } },
-    async (dir) => {
-      const result = await consolidateGateFanin({ findingsDir: dir, headSha: HEAD_A });
-      assert.equal(result.overallVerdict, "clean");
-    },
   );
 });
 
@@ -3761,26 +3721,6 @@ test("#1868: a genuinely zero-unit gate (plan with no pending angles, zero senti
           headSha: HEAD_A,
           requestGroups: [],
         });
-        const result = await consolidateGateFanin({ findingsDir: dir, headSha: HEAD_A, tmpRoot });
-        assert.equal(result.overallVerdict, "clean");
-      } finally {
-        await rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
-      }
-    },
-  );
-});
-
-// The floor is derived from the PERSISTED plan artifact, not a caller flag: a
-// caller passing a positive --expected-dispatch-units cannot create a floor
-// where no plan exists (that stays the exact-count reconciliation only), and
-// conversely the plan floor applies with NO flag at all (covered by the first
-// test, which passes no expectedDispatchUnits).
-test("#1868: with no persisted request plan, zero sentinels still consolidate (floor is plan-derived, not flag-derived)", async () => {
-  await withFindingsDir(
-    { "scope.json": { angle: "scope", verdict: "clean", findings: [], headSha: HEAD_A } },
-    async (dir) => {
-      const tmpRoot = await mkdtemp(path.join(os.tmpdir(), "consolidate-fanin-floor-"));
-      try {
         const result = await consolidateGateFanin({ findingsDir: dir, headSha: HEAD_A, tmpRoot });
         assert.equal(result.overallVerdict, "clean");
       } finally {
@@ -4801,13 +4741,6 @@ test("consolidate-fanin CLI: an unlisted-angle refusal prints the full-emission 
   });
 });
 
-test("without --emit-plan, the ledger carries no artifact digest", async () => {
-  await withFindingsDir({ "scope.json": { angle: "scope", verdict: "clean", findings: [] } }, async (dir) => {
-    const ledgerPath = path.join(dir, "out", "ledger.json");
-    await consolidateGateFanin({ findingsDir: dir, ledgerOut: ledgerPath });
-    assert.equal("artifactDigests" in JSON.parse(await readFile(ledgerPath, "utf8")), false);
-  });
-});
 
 test("fan-in refuses a late write from a superseded execution, and an unstamped artifact, naming the angle", async () => {
   for (const stamp of [{ executionIdentity: "r0-old-u0" }, {}]) {

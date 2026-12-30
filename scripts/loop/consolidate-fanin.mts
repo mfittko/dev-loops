@@ -54,7 +54,7 @@ import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToke
 import { GATE_NAMES, LIFECYCLE_GATES, gateScopePrefix } from "../github/_gate-names.mts";
 import { buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath } from "../github/_gate-artifact-paths.mts";
 import { readGateContext } from "../github/_gate-context-reader.mts";
-import { fingerprintFinding } from "../github/_gate-finding-surface.mts";
+import { fingerprintFinding } from "../github/_gate-finding-text.mts";
 import { verifiedItemsMismatchError } from "../github/_verified-items-refusal.mts";
 import { buildFullEmissionRecovery } from "../github/_stale-round-retirement.mts";
 import { findUnknownVerifiedItems } from "@dev-loops/core/loop/issue-refinement-artifact";
@@ -65,9 +65,10 @@ import { neutralizeBareIssuePrIds } from "@dev-loops/core/github/comment-id-guar
 import { isPostedCommentLimitError, normalizeStructuredFindings, renderStructuredFindings } from "../github/_verdict-body.mts";
 import { verifyBriefingPrefixesForHead } from "../github/verify-briefing-prefixes.mts";
 import { isDispatchPromptRecordEntry, verifyDispatchPromptLayoutForHead } from "../github/verify-dispatch-prompt-layout.mts";
-import { carriesExecutionStamp, verifyPullReceipt, verifyPulledResult } from "../github/_work-order-protocol.mts";
+import { unitDelivery } from "../github/_work-order-protocol.mts";
 import { resolveGateArtifactTmpRoot, toolchainRootMismatch } from "./_repo-root-resolver.mts";
-import { loadDevLoopConfig, resolveGateAngleContract, resolveGateConfig } from "@dev-loops/core/config";
+import { loadDevLoopConfig, resolveGateConfig } from "@dev-loops/core/config";
+import { resolveGateAngleContract } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { angleReviewSurface } from "@dev-loops/core/loop/gate-carry-forward";
 import { FANIN_SYNTHETIC_ANGLES, SEVERITY_ORDER, VALID_SEVERITIES, baseAngleName, checkFanoutAngleCoverage, checkResolvedAngleEvidence, consolidateFanin,countDistinctReviewers, normalizeSeverity, toFindingsLogShape, VERIFIED_ITEMS_ANGLES } from "@dev-loops/core/loop/gate-fanin";
 import { clusterFindings } from "@dev-loops/core/loop/finding-cluster";
@@ -570,16 +571,18 @@ async function verifyUnitDeliveryReceipts(plan, resultAngles, receiptTmpRoot, { 
     if (typeof unit?.workOrderRef !== "string") {
       throw new Error(`GATE-EXEC-FANOUT-DISPATCH-EMIT: emit-plan unit ${JSON.stringify(unit?.scope)} carries no compact work-order reference; re-emit the round with emit-fanout-dispatch.mjs (fail-closed)`);
     }
-    const check = await verifyPullReceipt({ receiptTmpRoot, role: "review", ...unit });
-    if (!check.ok) {
-      throw new Error(`GATE-EXEC-FANOUT-DISPATCH-EMIT: incomplete delivery evidence for unit ${unit.scope}: ${check.reason} (expected a pull receipt for execution ${unit.executionIdentity}, digest ${unit.workOrderDigest}) under ${receiptTmpRoot}; re-dispatch the unit with its compact reference (fail-closed)`);
+    const angles = unit.angles ?? [];
+    // Pass named fields only: a plan field such as requireTemplate must not relax the receipt check.
+    const { workOrderRef, workOrderDigest, executionIdentity } = unit;
+    const { receipt, states } = await unitDelivery({ workOrderRef, workOrderDigest, executionIdentity, receiptTmpRoot, role: "review", results: angles.map((angle) => ({ path: resultAngles.get(angle)?.[0], artifact: artifactByAngle.get(angle) })) });
+    if (!receipt.ok) {
+      throw new Error(`GATE-EXEC-FANOUT-DISPATCH-EMIT: incomplete delivery evidence for unit ${unit.scope}: ${receipt.reason} (expected a pull receipt for execution ${unit.executionIdentity}, digest ${unit.workOrderDigest}) under ${receiptTmpRoot}; re-dispatch the unit with its compact reference (fail-closed)`);
     }
     // A result older than this execution's pull is a stale prior-round file (verifyPulledResult).
-    const missing = (await Promise.all((unit.angles ?? []).map(async (angle) => (resultAngles.has(angle)
-      && (await verifyPulledResult({ resultPath: resultAngles.get(angle)[0], receiptTmpRoot, role: "review", ...unit })).ok ? null : angle)))).filter(Boolean);
+    const missing = angles.filter((_, index) => states[index] === "missing");
     if (missing.length > 0) throw new Error(`interrupted reviewer: unit ${unit.scope} (execution ${unit.executionIdentity}) pulled its work order but wrote no post-pull result for angle(s) ${missing.join(", ")}; the unit is not complete, retry it per the existing execution rules (fail-closed)`);
     // The mtime check above cannot tell a superseded execution's late write from this one's; the stamp can.
-    const foreign = (unit.angles ?? []).filter((angle) => !exemptCarriedKeys.has(angle.toLowerCase()) && !carriesExecutionStamp(artifactByAngle.get(angle), unit.executionIdentity));
+    const foreign = angles.filter((angle, index) => !exemptCarriedKeys.has(angle.toLowerCase()) && states[index] === "foreign");
     if (foreign.length > 0) {
       const found = foreign.map((angle) => `${angle} (executionIdentity ${JSON.stringify(artifactByAngle.get(angle)?.executionIdentity ?? null)})`).join(", ");
       throw Object.assign(new Error(`GATE-EXEC-ARTIFACT-HEAD-STAMP: unit ${unit.scope} is execution ${unit.executionIdentity}, but the artifact for angle(s) ${found} was not stamped by it (fail-closed). Recovery: ${recovery}`), { recovery });

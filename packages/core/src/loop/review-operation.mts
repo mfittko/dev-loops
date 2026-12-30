@@ -24,7 +24,8 @@
  * reviewer decision surface); see skills/docs/gate-review-comment-contract.md
  * and skills/docs/gate-review-sub-loop-contract.md.
  */
-import { resolveGateAngleContract, resolveGateAngles, resolveReviewerRole, resolveRoleModel } from "../config/config.mts";
+import { resolveReviewerRole, resolveRoleModel } from "../config/role-routing.mts";
+import { resolveGateAngleContract, resolveGateAngles } from "./gate-dispatch-policy.mts";
 import { GATE_CONFIG_KEY } from "./gate-fanin.mts";
 
 type DevLoopConfig = Parameters<typeof resolveGateAngles>[0];

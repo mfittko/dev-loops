@@ -30,14 +30,14 @@ import { isTrustedAssociation } from "@dev-loops/core/github/comment-trust";
 import { latestResultsBody } from "@dev-loops/core/loop/refinement-grill-state";
 import { copilotBodyJudgePath } from "../github/_copilot-body-disposition.mts";
 import { SECOND_MODEL_ANGLE, SECOND_MODEL_RULE, findSecondModelResult } from "../github/_second-model-review.mts";
-import { findRetirementAfter } from "../github/pull-work-order.mts";
-import { ANY_SCOPE } from "@dev-loops/core/loop/gate-round-retirement";
+import { ANY_SCOPE, findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement";
 import { OUT_OF_BAND_WRITE, readSealed } from "../github/_gate-artifact-seal.mts";
 import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { SLICE_LINKAGE_SENTENCE, sliceLinkageIssues } from "./_slice-linkage.mts";
 import { isThreadsCapture } from "./_fixer-admission.mts";
 import { OperatorFocusRefusal, deferredFingerprints, operatorFocusDigestEntry, readOperatorFocusFile, rejectedFingerprints, renderOperatorFocusSection } from "./_operator-focus.mts";
-import { isFindingsLogName, parseFindingMarker, resolveGateRound } from "../github/_gate-finding-surface.mts";
+import { isFindingsLogName, resolveGateRound } from "../github/_round-ledger.mts";
+import { parseFindingMarker, startsUnreadable } from "../github/_finding-markers.mts";
 import { RULE_ID_CITATION_RE, ruleOwnerIndex } from "../lib/rule-text.mts";
 import { loadKnownRuleIds } from "../lib/known-rule-ids.mts";
 import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mts";
@@ -417,7 +417,7 @@ export async function emitThreadJudgeWorkOrder({ repo, pr, headSha, threadsFile,
   }
   // Read before the skip check so a bad --operator-focus-file refuses on both branches.
   const focusFile = await readOperatorFocusFile(operatorFocusFile ? abs(operatorFocusFile) : undefined);
-  const threads = parsed.threads.filter((thread) => !parseFindingMarker(thread.bodies[0]))
+  const threads = parsed.threads.filter((thread) => !parseFindingMarker(thread.bodies[0]) && !startsUnreadable(thread.bodies[0]))
     .map(({ threadId, path: file, line, bodies }, index) => ({ index, threadId, path: file, line, bodies }));
   if (threads.length === 0) return { judgeSkipped: true };
   const { spec, identitySource, identity, specDigest } = await readSpecSources({ specFile: abs(specFile), identityFile: abs(identityFile), headSha });

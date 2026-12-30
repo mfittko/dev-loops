@@ -12,7 +12,8 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { buildCoordinatorWorkOrder, buildFreshCoordinatorWorkOrder } from "@dev-loops/core/loop/coordinator-work-order";
-import { assertConfigLoaded, loadDevLoopConfig, resolveConductorDispatch, resolveRoleModel } from "@dev-loops/core/config";
+import { assertConfigLoaded, loadDevLoopConfig } from "@dev-loops/core/config";
+import { resolveConductorDispatch, resolveRoleModel } from "@dev-loops/core/config/role-routing";
 import { workOrderDigest as digestWorkOrder } from "@dev-loops/core/loop/work-order-digest";
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
@@ -76,7 +77,7 @@ ${JSON.stringify(workOrder, null, 2)}
 `;
 }
 
-export function buildCoordinatorDispatchPayload({ harness, dispatchPrompt, cwd, executionIdentity, nativeOverrides = {}, model = null, pr = null }) {
+export function buildCoordinatorDispatchPayload({ harness, dispatchPrompt, cwd, executionIdentity, nativeOverrides = {}, model = null as string | null, pr = null }) { // cast: the default alone types `model` as `null`.
   const payload = buildDispatchPayload({ role: "coordinator", harness, prompt: dispatchPrompt, cwd, executionIdentity, model, unit: pr ? `PR ${pr}` : null });
   return harness === "codex" ? { ...payload, ...nativeOverrides } : payload;
 }
@@ -232,11 +233,12 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     if (values.entry && !ENTRIES.includes(values.entry)) throw new WorkOrderRefusal("invalid_entry", `--entry must be one of ${ENTRIES.join(", ")}, got ${values.entry}`, false, `operator: rerun the emitter with --entry ${ENTRIES.join(", ")} (one of them)`);
     const dispatchConfig = values.harness === "codex" || values.harness === "claude" || values.harness === "pi"
       ? assertConfigLoaded(await loadDevLoopConfig({ repoRoot: resolveRepoRoot(cwd) })) : null;
-    const nativeOverrides = values.harness === "codex" ? resolveConductorDispatch(dispatchConfig, { harness: "codex" }).nativeOverrides : {};
-    const model = values.harness === "claude" || values.harness === "pi" ? resolveRoleModel(dispatchConfig.config, { role: "dev-loop", harness: values.harness }) : null;
+    // `!`: dispatchConfig is loaded for each harness that reads it here.
+    const nativeOverrides = values.harness === "codex" ? resolveConductorDispatch(dispatchConfig!, { harness: "codex" }).nativeOverrides : {};
+    const model = values.harness === "claude" || values.harness === "pi" ? resolveRoleModel(dispatchConfig!.config,{ role: "dev-loop", harness: values.harness }) : null;
     const absolute = (p) => (p === undefined || p.trim() === "" ? p : path.resolve(cwd, p)); // a blank path stays blank: the builder refuses it
     const asCount = (text) => (text === undefined ? undefined : /^[1-9]\d*$/.test(text) ? Number(text) : Number.NaN);
-    const envelope = fresh ? null : await buildHandoffEnvelopeCli({ inputPath: values.input, repo: values.repo });
+    const envelope = fresh ? null : await buildHandoffEnvelopeCli({ inputPath: values.input as string, repo: values.repo as string | undefined });
     const bootstrap = values.harness === "codex" ? codexBootstrap(cwd) : undefined;
     const built = fresh
       ? buildFreshCoordinatorWorkOrder({ repo: values.repo, issue: asCount(values.issue), pr: asCount(values.pr), startup: Object.fromEntries([

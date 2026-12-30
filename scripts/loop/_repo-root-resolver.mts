@@ -23,26 +23,9 @@ import { fileURLToPath } from "node:url";
 import { detectRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
 import { shellQuote } from "../_cli-primitives.mts";
 import { parseAllWorktreePaths, parseMainWorktreePath, realpathNearestExisting, resolveContainingWorktreeRoot } from "@dev-loops/core/loop/worktree-guard";
-import { gitEnvNoDirOverrides } from "@dev-loops/core/loop/git-env";
+import { gitEnvNoDirOverrides, resolveRepoRoot } from "../lib/repo-root.mts";
 
-export { gitEnvNoDirOverrides };
-
-export function resolveRepoRoot(cwd, { gitCommand = "git" } = {}) {
-  // A checkout root is already authoritative and needs no `git rev-parse`.
-  // `.devloops` also identifies the synthetic repo roots used by hermetic
-  // callers/tests, where spawning Git can only fail and adds avoidable fan-out.
-  if (existsSync(path.join(cwd, ".git")) || existsSync(path.join(cwd, ".devloops"))) {
-    return cwd;
-  }
-  try {
-    return execFileSync(gitCommand, ["rev-parse", "--show-toplevel"], {
-      cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: gitEnvNoDirOverrides(),
-    }).trim() || cwd;
-  } catch {
-    // git failed or cwd is not inside a git repo (or git is unavailable) -> fall back to cwd.
-    return cwd;
-  }
-}
+export { gitEnvNoDirOverrides, resolveRepoRoot };
 
 /**
  * Resolve the PRIMARY (main) git worktree root for `cwd`, independent of which
@@ -63,8 +46,8 @@ export function resolveRepoRoot(cwd, { gitCommand = "git" } = {}) {
  * Falls back to `resolveRepoRoot(cwd)` when git is unavailable or `cwd` is a
  * synthetic (`.devloops`, no `.git`) repo root used by hermetic callers/tests.
  */
-const mainWorktreeCache = new Map();
-export function resolveMainWorktreeRoot(cwd, { gitCommand = "git" } = {}) {
+const mainWorktreeCache = new Map<string, string>();
+export function resolveMainWorktreeRoot(cwd: string, { gitCommand = "git" } = {}): string {
   const repoRoot = resolveRepoRoot(cwd, { gitCommand });
   // A synthetic `.devloops` root (no `.git`) can only fail `git worktree list`;
   // it IS its own main checkout, so short-circuit to avoid a pointless spawn.
@@ -72,7 +55,7 @@ export function resolveMainWorktreeRoot(cwd, { gitCommand = "git" } = {}) {
     return repoRoot;
   }
   if (mainWorktreeCache.has(repoRoot)) {
-    return mainWorktreeCache.get(repoRoot);
+    return mainWorktreeCache.get(repoRoot)!; // cast: `has` above.
   }
   let main = repoRoot;
   let resolved = false;
@@ -105,7 +88,7 @@ export function resolveMainWorktreeRoot(cwd, { gitCommand = "git" } = {}) {
  * the returned path is absolute, a later `path.resolve(<anyCheckout>, built)`
  * is a no-op prefix — every checkout collapses to the same location.
  */
-export function resolveGateArtifactTmpRoot(cwd, { gitCommand = "git" } = {}) {
+export function resolveGateArtifactTmpRoot(cwd: string, { gitCommand = "git" } = {}) {
   return path.join(resolveMainWorktreeRoot(cwd, { gitCommand }), "tmp");
 }
 
@@ -115,13 +98,13 @@ export function resolveGateArtifactTmpRoot(cwd, { gitCommand = "git" } = {}) {
  * on a detached or bare entry). The first entry is the main checkout, or the
  * bare repo when the main is bare. Throws on a git failure.
  */
-export function listWorktreeEntries(cwd, { gitCommand = "git", timeout, env = gitEnvNoDirOverrides(), killSignal, maxBuffer } = {}) {
+export function listWorktreeEntries(cwd: string, { gitCommand = "git", timeout, env = gitEnvNoDirOverrides(), killSignal, maxBuffer }: { gitCommand?: string; timeout?: number; env?: NodeJS.ProcessEnv; killSignal?: NodeJS.Signals | number; maxBuffer?: number } = {}) {
   const listing = execFileSync(gitCommand, ["worktree", "list", "--porcelain"], {
     cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env, timeout, killSignal, maxBuffer,
   });
   return listing.split(/\n\s*\n/u).map((block) => {
     const lines = block.split("\n");
-    const field = (key) => lines.find((l) => l.startsWith(`${key} `))?.slice(key.length + 1);
+    const field = (key: string) => lines.find((l) => l.startsWith(`${key} `))?.slice(key.length + 1);
     return { path: field("worktree"), head: field("HEAD"), branch: field("branch") };
   }).filter((e) => e.path);
 }
@@ -136,17 +119,17 @@ export function listWorktreeEntries(cwd, { gitCommand = "git", timeout, env = gi
  * non-git cwd) still sees the worktree the tmp root sits in. Only when both
  * listings fail is there nothing to compare against, and the write is allowed.
  */
-function isDirectorySync(p) {
+function isDirectorySync(p: string) {
   try { return statSync(p).isDirectory(); } catch { return false; }
 }
 
-export function assertTmpRootOutsideLinkedWorktree(absTmpRoot, repoRoot, { gitCommand = "git" } = {}) {
+export function assertTmpRootOutsideLinkedWorktree(absTmpRoot: string, repoRoot: string, { gitCommand = "git" } = {}) {
   let anchor = absTmpRoot;
   while (!isDirectorySync(anchor) && path.dirname(anchor) !== anchor) anchor = path.dirname(anchor);
-  const linked = [];
+  const linked: string[] = [];
   for (const cwd of [anchor, repoRoot]) {
     try {
-      for (const e of listWorktreeEntries(cwd, { gitCommand }).slice(1)) if (!linked.includes(e.path)) linked.push(e.path);
+      for (const e of listWorktreeEntries(cwd, { gitCommand }).slice(1)) if (!linked.includes(e.path!)) linked.push(e.path!); // cast: the listing filters on `path`.
     } catch { /* not inside a git repo: this listing contributes nothing */ }
   }
   const containing = resolveContainingWorktreeRoot(realpathNearestExisting(absTmpRoot), linked);
@@ -155,9 +138,9 @@ export function assertTmpRootOutsideLinkedWorktree(absTmpRoot, repoRoot, { gitCo
   }
 }
 
-export function resolveLedgerCheckouts(cwd, { gitCommand = "git" } = {}) {
-  const roots = [];
-  const add = (p) => { if (typeof p === "string" && p.length > 0 && !roots.includes(p)) roots.push(p); };
+export function resolveLedgerCheckouts(cwd: string, { gitCommand = "git" } = {}) {
+  const roots: string[] = [];
+  const add = (p: unknown) => { if (typeof p === "string" && p.length > 0 && !roots.includes(p)) roots.push(p); };
   add(resolveRepoRoot(cwd, { gitCommand }));
   if (!existsSync(path.join(cwd, ".git")) && existsSync(path.join(cwd, ".devloops"))) {
     return roots;
@@ -177,7 +160,7 @@ export function resolveLedgerCheckouts(cwd, { gitCommand = "git" } = {}) {
 export const TOOLCHAIN_ROOT = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
 
 /** A dev-loops source checkout: `package.json` names `dev-loops` and a sibling `scripts/` exists (the launcher's test). */
-export function isDevLoopsCheckout(dir) {
+export function isDevLoopsCheckout(dir: string) {
   try {
     return isDirectorySync(path.join(dir, "scripts")) && JSON.parse(readFileSync(path.join(dir, "package.json"), "utf8")).name === "dev-loops";
   } catch {
@@ -185,10 +168,10 @@ export function isDevLoopsCheckout(dir) {
   }
 }
 
-const real = (p) => { try { return realpathSync(p); } catch { return path.resolve(p); } };
+const real = (p: string) => { try { return realpathSync(p); } catch { return path.resolve(p); } };
 
 /** True when `dir` is a dev-loops source checkout whose real path differs from `toolchainRoot`'s. */
-export function isOtherDevLoopsCheckout(dir, toolchainRoot = TOOLCHAIN_ROOT) {
+export function isOtherDevLoopsCheckout(dir: string, toolchainRoot = TOOLCHAIN_ROOT) {
   return isDevLoopsCheckout(dir) && real(dir) !== real(toolchainRoot);
 }
 
@@ -197,13 +180,13 @@ export function isOtherDevLoopsCheckout(dir, toolchainRoot = TOOLCHAIN_ROOT) {
  * `toolchainRoot`, else null (ADR 0117). Running one checkout's script against another dev-loops
  * checkout mixes two toolchains; the launcher flag runs the target checkout's own script instead.
  */
-export function toolchainRootMismatch(repoRoot, script, { toolchainRoot = TOOLCHAIN_ROOT } = {}) {
+export function toolchainRootMismatch(repoRoot: string, script: string, { toolchainRoot = TOOLCHAIN_ROOT } = {}) {
   if (!isOtherDevLoopsCheckout(repoRoot, toolchainRoot)) return null;
   return `toolchain_root_mismatch: --repo-root ${repoRoot} is a dev-loops checkout other than this script's toolchain root ${toolchainRoot}; run \`dev-loops-run --repo-root ${repoRoot} ${script} ...\` instead`;
 }
 
 const TOOLCHAIN_PATH_RE = /^(?:scripts|packages|cli)\//u;
-const gitOut = (cwd, args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: gitEnvNoDirOverrides() }).trim();
+const gitOut = (cwd: string, args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: gitEnvNoDirOverrides() }).trim();
 
 /**
  * Which toolchain answers for an open self-hosting PR (ADR 0117, issue 3139): `{ root, headSha, selfHosting, refusal }`.
@@ -211,24 +194,24 @@ const gitOut = (cwd, args) => execFileSync("git", args, { cwd, encoding: "utf8",
  * `refusal` (`toolchain_head_mismatch`) is set when the PR head is neither the toolchain root's HEAD nor one of its ancestors: the PR head's toolchain is the authority, so the run must come from its worktree.
  * `deps` are test seams: git reads of the toolchain checkout.
  */
-export function evaluateToolchainAuthority({ repo, pr, prState, prHeadSha, changedFiles }, { toolchainRoot = TOOLCHAIN_ROOT, git = gitOut, originSlug = detectRepoSlug, worktrees = listWorktreeEntries } = {}) {
+export function evaluateToolchainAuthority({ repo, pr, prState, prHeadSha, changedFiles }: { repo: string; pr: number | string; prState?: string | null; prHeadSha?: string | null; changedFiles?: string[] | null }, { toolchainRoot = TOOLCHAIN_ROOT, git = gitOut, originSlug = detectRepoSlug, worktrees = listWorktreeEntries } = {}) {
   const none = { root: toolchainRoot, headSha: null, selfHosting: false, refusal: null };
   if (!isDevLoopsCheckout(toolchainRoot) || String(prState ?? "").toUpperCase() !== "OPEN" || !repoSlugEquals(originSlug(toolchainRoot), repo)) return none;
-  if (!(changedFiles ?? []).some((file) => TOOLCHAIN_PATH_RE.test(file))) return none;
+  if (!(changedFiles ?? []).some((file: string) => TOOLCHAIN_PATH_RE.test(file))) return none;
   let headSha = null;
   try {
     // An installed package nested in a consumer repository resolves git to that repository: only a root that is its own git top level is a checkout.
     if (real(git(toolchainRoot, ["rev-parse", "--show-toplevel"])) !== real(toolchainRoot)) return none;
     headSha = git(toolchainRoot, ["rev-parse", "HEAD"]);
   } catch { return none; }
-  const result = { root: toolchainRoot, headSha, selfHosting: true, refusal: null };
-  const onHistory = () => { try { git(toolchainRoot, ["merge-base", "--is-ancestor", prHeadSha, "HEAD"]); return true; } catch { return false; } };
+  const result = { root: toolchainRoot, headSha, selfHosting: true, refusal: null as string | null }; // cast: the refusal is set below.
+  const onHistory = () => { try { git(toolchainRoot, ["merge-base", "--is-ancestor", prHeadSha!, "HEAD"]); return true; } catch { return false; } }; // cast: the caller line below tests the type.
   if (typeof prHeadSha !== "string" || prHeadSha === headSha || onHistory()) return result;
-  let held = [];
+  let held: ReturnType<typeof listWorktreeEntries> = [];
   try { held = worktrees(toolchainRoot).slice(1).filter((entry) => entry.head === prHeadSha); } catch { /* no listing: name the fetch step */ }
   const command = `scripts/loop/detect-pr-gate-coordination-state.mjs --repo ${repo} --pr ${pr}`;
   const exit = held.length === 1
-    ? `run \`dev-loops-run --repo-root ${shellQuote(held[0].path)} ${command}\``
+    ? `run \`dev-loops-run --repo-root ${shellQuote(held[0].path!)} ${command}\`` // cast: the listing filters on `path`.
     : `run \`git fetch origin\`, then run \`dev-loops-run --repo-root <worktree> ${command}\` from the worktree that holds the PR head (path rule: skills/docs/worktree-guidance.md)`;
   result.refusal = `toolchain_head_mismatch: this PR changes the gate toolchain, and the toolchain at ${toolchainRoot} (HEAD ${headSha}) does not contain the PR head ${prHeadSha}; ADR 0117 makes the PR head's toolchain authoritative. Remedy: ${exit}.`;
   return result;

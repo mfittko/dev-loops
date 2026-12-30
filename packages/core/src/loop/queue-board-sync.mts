@@ -1,7 +1,7 @@
 import { main as moveQueueItemMain } from "../projects/move-queue-item.mts";
 import { discoverProjects, openBoard, resolveBoardOwner } from "../projects/queue-board-access.mts";
 import { readDevloopsSettings, boardSelector, parseItemRef, resolveProjectSelector } from "../projects/resolve-project.mts";
-import { LOGICAL_COLUMN, DEFAULT_STATE_COLUMN_NAMES, loadStateColumnMap } from "../projects/board-columns.mts";
+import { LOGICAL_COLUMN, DEFAULT_STATE_COLUMN_NAMES, loadStateColumnMap, type ColumnWord } from "../projects/board-columns.mts";
 
 const DEFAULT_NON_SUCCESS_COLUMN = "Backlog";
 
@@ -192,7 +192,7 @@ export async function syncBoardStatus(
   repo: string,
   repoRoot: string,
   itemNumber: number | string,
-  targetColumn: string,
+  targetColumn: ColumnWord,
   env: Record<string, string | undefined> = process.env,
   dependencies: SyncDependencies = {},
 ): Promise<{ ok: boolean; skipped: boolean; reason?: string; result?: Awaited<ReturnType<typeof moveQueueItemMain>>; code?: string }> {
@@ -239,7 +239,7 @@ export async function syncBoardStatus(
     if (notOnBoard) {
       log(`[board-sync] no-op: item ${itemNumber} is not on the board (${reason})`);
     } else {
-      log(`[board-sync] sync failed (fail-open) for item ${itemNumber} → "${targetColumn}": ${reason}`);
+      log(`[board-sync] sync failed (fail-open) for item ${itemNumber} → ${JSON.stringify(targetColumn)}: ${reason}`);
     }
     // A refused promotion stays non-fatal but keeps its code, so the caller can tell it from a hiccup.
     return { ok: true, skipped: true, reason, ...(err?.code === "ASSIGNED_TO_OTHER" ? { code: err.code } : {}) };

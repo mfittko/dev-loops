@@ -3,9 +3,10 @@ import { test } from "bun:test";
 import { createGitHubClient } from "@dev-loops/gh-wire";
 
 import { FAKE_GITHUB_ENV, fakeGitHubFetch, githubAnswer } from "../../../test/_github-fake.mjs";
-import { listIssueComments, listRestPrReviews, readReviewThreads, viewPr } from "../src/github/pr-reads.mts";
+import { listIssueComments, listRestPrReviews, readIssueCommentRows, readPrGateFacts, readReviewThreads, viewPr } from "../src/github/pr-reads.mts";
+import { readReviewRequests } from "../src/github/ci-reads.mts";
 import { fetchGithubReviewThreadsPayload } from "../../../scripts/github/capture-review-threads.mts";
-import { fetchAllReviewThreadsWithSkips } from "../../../scripts/github/list-review-threads.mts";
+import { fetchAllReviewThreadsWithSkips } from "../../../scripts/github/_review-threads-read.mts";
 import { parseReviewThreads } from "../src/github/review-threads.mts";
 
 const TARGET = { repo: "o/r", pr: 1 };
@@ -29,6 +30,37 @@ const rollupPage = (nodes, endCursor = null, headRefOid = "abc") => pullAnswer({
 const run1 = { __typename: "CheckRun", name: "ci", status: "COMPLETED", conclusion: null, startedAt: "s", completedAt: null, detailsUrl: "u", checkSuite: { workflowRun: null } };
 const status2 = { __typename: "StatusContext", context: "gate", state: "SUCCESS", targetUrl: null, createdAt: "c" };
 const twoPages = (secondHead) => (_url, { variables }) => (variables.after === null ? rollupPage([run1], "next") : rollupPage([status2], null, secondHead));
+
+test("readIssueCommentRows and readReviewRequests follow the next link of a short page, and a row without a trust field is kept", async () => {
+  const linked = (first, second) => (url) => (url.searchParams.get("page") === "2"
+    ? second
+    : new Response(JSON.stringify(first), { headers: { "content-type": "application/json", link: `<https://api.github.com${url.pathname}?page=2>; rel="next"` } }));
+  const requested = (login) => ({ event: "review_requested", requested_reviewer: { login }, created_at: "c" });
+  fakeGlobalGitHub({
+    "GET /repos/o/r/issues/1/comments": linked([{ id: 1 }], [{ id: 2 }]),
+    "GET /repos/o/r/issues/1/timeline": linked([requested("a")], [requested("b")]),
+  });
+  assert.deepEqual(await readIssueCommentRows(TARGET, { env: FAKE_GITHUB_ENV }), [{ id: 1 }, { id: 2 }]);
+  assert.deepEqual((await readReviewRequests(TARGET, { env: FAKE_GITHUB_ENV })).map((row) => row.login), ["a", "b"]);
+});
+
+test("readPrGateFacts reads all facts of one head, a second page of files and refuses a head that moved between pages", async () => {
+  const connection = (nodes, endCursor = null) => ({ pageInfo: { hasNextPage: endCursor !== null, endCursor }, nodes });
+  const facts = {
+    number: 1, state: "OPEN", isDraft: false, headRefOid: "abc", baseRefName: "main", mergeable: "MERGEABLE",
+    mergeStateStatus: "CLEAN", body: "b", title: "t", closingIssuesReferences: connection([]), reviews: connection([]),
+    files: connection([{ path: "a" }], "next"), commits: { nodes: [] },
+  };
+  const read = (secondHead) => {
+    fakeGlobalGitHub({ "POST /graphql": (_url, { variables }) => pullAnswer(variables.after === null ? facts : { headRefOid: secondHead, files: connection([{ path: "b" }]) }) });
+    return readPrGateFacts(TARGET, { env: FAKE_GITHUB_ENV });
+  };
+  const result = await read("abc");
+  assert.deepEqual([result.headRefOid, result.files.map((file) => file.path), result.statusCheckRollup, result.reviews], ["abc", ["a", "b"], [], []]);
+  await assert.rejects(read("def"), /head of pull request #1 moved during the read/u);
+  delete facts.mergeStateStatus;
+  await assert.rejects(read("abc"), /no field mergeStateStatus/u);
+});
 
 test("viewPr reads a second page of the checks in the shape of gh, and refuses a head that moved between pages", async () => {
   assert.deepEqual(await view("headRefOid,statusCheckRollup", twoPages("abc")), {

@@ -2,7 +2,8 @@
 // skills/docs/usability-study-contract.md under a heading with the rule ID.
 // No imports: the config schema reads this module.
 
-type UsabilityRule = Readonly<{ id: string; title: string; consumerApp: boolean }>;
+// A rule from the repository config has no `consumerApp`; it counts as false.
+type UsabilityRule = Readonly<{ id: string; title: string; consumerApp?: boolean }>;
 
 const rule = (id: string, title: string, consumerApp = false): UsabilityRule => Object.freeze({ id, title, consumerApp });
 

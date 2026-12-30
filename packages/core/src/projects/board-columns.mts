@@ -62,6 +62,13 @@ export interface BoardColumnRef {
   logical: BoardColumnKey | null;
 }
 
+/** A column argument of the board steps: a word as typed, or a logical column. */
+export type ColumnWord = string | { logical: BoardColumnKey };
+
+/** The word of `column`: a logical column gives its configured name, else its default name. */
+export const columnWord = (column: ColumnWord, columnNames: Record<string, string> = DEFAULT_STATE_COLUMN_NAMES): string =>
+  typeof column === "string" ? column : columnNames[column.logical] ?? BOARD_COLUMNS[column.logical].name;
+
 // `ready_for_review` shares the In Progress name by default, so it never claims a word of its own.
 const MATCH_ORDER: readonly BoardColumnKey[] = ["next_up", "in_progress", "done", "backlog"];
 
@@ -75,6 +82,7 @@ export function resolveColumnRef(word: string, optionNames: readonly string[], c
   for (const logical of MATCH_ORDER) {
     const { name, oldNames } = BOARD_COLUMNS[logical];
     const configured = columnNames[logical] ?? name;
+    // cast: columnNames holds logical column keys; an unknown key reads undefined through `?.`.
     const taken = new Set(Object.entries(columnNames)
       .filter(([key, value]) => key !== logical && value !== BOARD_COLUMNS[key as BoardColumnKey]?.name)
       .map(([, value]) => value));

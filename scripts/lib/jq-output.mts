@@ -50,6 +50,7 @@ export interface OutputOptions {
 
 /** What a command can inject into the runner; a command adds its own seams to it. */
 export interface CommandIo {
+  cwd?: string;
   stdout?: Sink;
   stderr?: Sink;
   env?: NodeJS.ProcessEnv;
@@ -59,15 +60,18 @@ export interface CommandIo {
 
 /** The second argument of an operation. */
 export interface CommandContext {
+  cwd?: string;
   env: NodeJS.ProcessEnv;
   ghCommand: string;
   run: unknown;
+  stderr: Sink;
+  stdout: Sink;
   trust?: unknown;
 }
 
 /** The table of one command; runCommandCli lists what each value does. */
 export interface CommandShell<O extends OutputOptions, R, S extends object = object> {
-  usage: string;
+  usage: string | ((options: O) => string);
   parse: (argv: string[]) => O;
   operate: (options: O, context: CommandContext & S) => R | Promise<R>;
   argumentExit?: number;
@@ -80,6 +84,8 @@ export interface CommandShell<O extends OutputOptions, R, S extends object = obj
   jqRootKey?: string;
   strictPaths?: boolean;
   exitCode?: (result: R, options: O, code: number) => number;
+  outFile?: (options: O) => string | undefined;
+  afterOutput?: (context: CommandContext & S) => void | Promise<void>;
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object";
@@ -388,6 +394,15 @@ export const COMMAND_OPTIONS: {
   silent: { ...JQ_OUTPUT_PARSE_OPTIONS.silent, inline: "ignore" },
 };
 
+// --jq and --fields of a command that accepts a value with one leading dash.
+export const ONE_DASH_OUTPUT_OPTIONS: {
+  jq: { type: "string"; flagPattern: RegExp };
+  fields: { type: "string"; flagPattern: RegExp };
+} = {
+  jq: { type: "string", flagPattern: /^--/u },
+  fields: { type: "string", flagPattern: /^--/u },
+};
+
 // The error envelope with the error code, which the queue commands print for a failed operation.
 export function formatCodedError(error: unknown) {
   const { message, code } = isObject(error) ? error : {};
@@ -398,9 +413,11 @@ export function formatCodedError(error: unknown) {
 // operation, the optional load of the trust settings, the output, the error form
 // and the exit code. The command keeps its usage text, its parser and its
 // operation. The values of the table:
-//   usage          printed verbatim on --help
+//   usage          printed verbatim on --help; a function picks the text of a subcommand
 //   parse          argv -> options; a throw is an argument error, printed by formatCliError
-//   operate        (options, { env, ghCommand, run, trust?, ...seams }) -> result
+//   operate        (options, { env, ghCommand, run, stderr, stdout, trust?, ...seams }) -> result;
+//                  stderr takes progress lines and the error of a failed cleanup after a complete result;
+//                  stdout takes the line stream of a long-running command
 //   argumentExit   exit code of an argument error (default 1)
 //   formatArgumentError  the line of an argument error, for a command with a plain-text form
 //   outputToStderr (result) -> true writes the emitted result, or the rendered
@@ -415,10 +432,12 @@ export function formatCodedError(error: unknown) {
 //   strictPaths    a --jq path that matches no field is an error (default true)
 //   exitCode       (result, options, code) -> another exit code of an emitted result
 //                  (code is 0 for a rendered text)
+//   outFile        (options) -> a path that also gets the full result JSON
+//   afterOutput    (context) -> work that runs after the emitted result, for a slow best-effort step
 // `run` is threaded through when injected (tests) and otherwise left undefined, so
 // each operation's own `runChild` default applies.
 export async function runCommandCli<O extends OutputOptions, R, S extends object = object>(
-  { usage, parse, operate, argumentExit = 1, formatArgumentError = formatCliError, outputToStderr, loadTrust, formatError, errorExit, render, jqRootKey, strictPaths = true, exitCode }: CommandShell<O, R, S>,
+  { usage, parse, operate, argumentExit = 1, formatArgumentError = formatCliError, outputToStderr, loadTrust, formatError, errorExit, render, jqRootKey, strictPaths = true, exitCode, outFile, afterOutput }: CommandShell<O, R, S>,
   argv: string[],
   io?: CommandIo & S,
 ): Promise<number> {
@@ -431,28 +450,41 @@ export async function runCommandCli<O extends OutputOptions, R, S extends object
     return argumentExit;
   }
   if (options.help) {
-    stdout.write(usage);
+    stdout.write(typeof usage === "function" ? usage(options) : usage);
     return 0;
   }
   const refused = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr }) ?? preflightJqFilter(options.jq, { stderr });
   if (refused !== undefined) return refused;
-  let result;
+  let result, text;
+  // The rest of `io` holds the seams of the command.
+  const context = { env, ghCommand, run, stderr, stdout, ...seams } as CommandContext & S;
   try {
-    // The rest of `io` holds the seams of the command.
-    const context = { env, ghCommand, run, ...seams } as CommandContext & S;
     if (loadTrust) context.trust = await loadTrust(options, context);
     result = await operate(options, context);
+    text = render?.(result, options);
   } catch (error) {
     stderr.write(`${formatError ? formatError(error) : JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) })}\n`);
     return errorExit ? errorExit(error) : 1;
   }
-  const text = render?.(result, options);
   if (text !== undefined) {
     (outputToStderr?.(result) ? stderr : stdout).write(text);
     return exitCode ? exitCode(result, options, 0) : 0;
   }
   const inner = jqRootKey === undefined || !isObject(result) ? undefined : result[jqRootKey];
   const jqRoot = isObject(inner) && !Array.isArray(inner) ? { ...inner, ...(result as object) } : undefined;
-  const code = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, jqRoot, strictPaths, stdout: outputToStderr?.(result) ? stderr : stdout, stderr });
-  return exitCode ? exitCode(result, options, code) : code;
+  let code;
+  try {
+    code = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, jqRoot, strictPaths, stdout: outputToStderr?.(result) ? stderr : stdout, stderr, out: outFile?.(options) });
+  } catch (error) {
+    // Only the `outFile` write can throw here.
+    stderr.write(`${formatError ? formatError(error) : formatCliError(error)}\n`);
+    return 1;
+  }
+  const finalCode = exitCode ? exitCode(result, options, code) : code;
+  if (afterOutput) {
+    // The exit code holds even when the process ends during the step. The step must not throw: the result is already out.
+    process.exitCode = finalCode;
+    await afterOutput(context);
+  }
+  return finalCode;
 }

@@ -7,7 +7,8 @@ import { VALID_SEVERITIES, hasSeverityText, normalizeSeverity } from "@dev-loops
 import { isDeltaBodyItem, operatorFocusActItems } from "@dev-loops/core/loop/fixer-disposition";
 import { WorkOrderRefusal } from "../github/_work-order-protocol.mts";
 import { GATE_NAMES } from "../github/_gate-names.mts";
-import { collectFingerprints, fingerprintFinding, parseFindingMarker } from "../github/_gate-finding-surface.mts";
+import { fingerprintFinding } from "../github/_gate-finding-text.mts";
+import { collectFingerprints, parseFindingMarker } from "../github/_finding-markers.mts";
 import { HUMAN_DECISION_RECOVERY } from "@dev-loops/core/loop/spec-authority";
 import { OperatorFocusRefusal, UNBOUND_FOCUS_RECOVERY, bindOperatorFocusItems, closedFingerprints } from "./_operator-focus.mts";
 

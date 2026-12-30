@@ -6,6 +6,8 @@ import path from "node:path";
 import { afterEach, test } from "bun:test";
 import { startController } from "../../scripts/controller/store.mts";
 import { startCoordinatorRun } from "../../scripts/controller/coordinator-run.mts";
+import { runCli as emitWorkOrder } from "../../scripts/loop/emit-coordinator-work-order.mts";
+import { runCli as checkHandback } from "../../scripts/loop/validate-coordinator-handback.mts";
 
 const TOOLCHAIN = path.resolve(import.meta.dirname, "../..");
 const ISSUE = { repo: "o/r", issue: 5 };
@@ -52,7 +54,7 @@ function checkout() {
   controller.store.confirmNoEarlierRuns();
   const { store } = controller;
   const start = async (target, mode = "ok", options = {}, env = {}) => {
-    const run = await startCoordinatorRun(store, target, { worktree: root, linkedIssue: null, claudeBin: path.join(root, "bin/harness.cjs"), env: { ...process.env, ...env, FAKE_MODE: mode }, ...options });
+    const run = await startCoordinatorRun(store, target, { commands: { emitWorkOrder, checkHandback }, worktree: root, linkedIssue: null, claudeBin: path.join(root, "bin/harness.cjs"), env: { ...process.env, ...env, FAKE_MODE: mode }, ...options });
     if (run.ok) cleanups.push(() => run.stop());
     return run;
   };
@@ -105,6 +107,7 @@ test("a coordinator that ends without a valid packet is a crash", async () => {
     const run = await site.start(PR, mode);
     const outcome = await run.done;
     assert.deepEqual([outcome.ok, outcome.result], [false, "crashed"], mode);
+    assert.equal(process.exitCode ?? 0, 0, "a refused packet leaves the exit code of the controller");
     assert.match(outcome.message, /can still work.*`resume`.*Cause: /s, mode);
     assert.equal(site.store.read(PR).activeRun.runId, run.runId, "the claim still names the run");
     await waitsForOneConfirmation(site, PR, run.runId, "crashed");
@@ -194,7 +197,7 @@ test("a resume whose coordinator does not start keeps the run waiting", async ()
 test("a store error at the start or at the hand-back leaves a crashed run", async () => {
   const site = checkout();
   const broken = (name) => ({ ...site.store, [name]: () => { throw new Error("disk full"); } });
-  const options = { worktree: site.root, linkedIssue: null, claudeBin: path.join(site.root, "bin/harness.cjs"), env: { ...process.env, FAKE_MODE: "ok" } };
+  const options = { commands: { emitWorkOrder, checkHandback }, worktree: site.root, linkedIssue: null, claudeBin: path.join(site.root, "bin/harness.cjs"), env: { ...process.env, FAKE_MODE: "ok" } };
   const run = await startCoordinatorRun(broken("handoff"), PR, options);
   assert.match((await run.done).message, /cannot be read or recorded: disk full/);
   assert.equal(site.store.pendingRuns()[0].result, "crashed");

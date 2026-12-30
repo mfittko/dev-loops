@@ -16,7 +16,7 @@
  * --skip-fanout-ledger-check`) and the `gate-evidence` commit status on the
  * current head. When the evidence is genuinely satisfied but the status is
  * stuck non-green, it re-fires the concrete run that posted the stale status
- * (`gh run rerun <id>`) — the rerun re-evaluates LIVE evidence, which is now
+ * (a workflow re-run through the REST API) — the rerun re-evaluates LIVE evidence, which is now
  * satisfied, so the status flips to `success`. When the evidence is NOT
  * satisfied, it does nothing: a head that truly lacks a clean current-head
  * verdict keeps failing closed (issue #1935 AC #3).
@@ -31,6 +31,8 @@ import { fileURLToPath } from "node:url";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mts";
+import { readHeadStatuses, readPrBaseRefName } from "@dev-loops/core/github/ci-reads";
+import { named, rerunWorkflowRun } from "@dev-loops/core/github/pr-writes";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import {
   GATE_EVIDENCE_STATUS_CONTEXT,
@@ -47,7 +49,7 @@ const DETECT_EVIDENCE_SCRIPT = fileURLToPath(new URL("./detect-checkpoint-eviden
  * `WARNING:` lines, so try the whole trimmed payload first and fall back to the
  * last JSON-object-shaped line. Returns null when nothing parses.
  */
-function parseFirstJson(text) {
+function parseFirstJson(text: unknown): any {
   if (typeof text !== "string" || text.trim().length === 0) return null;
   try {
     return JSON.parse(text.trim());
@@ -88,11 +90,13 @@ Exit codes:
 ${JQ_OUTPUT_USAGE}
 `.trim();
 
-function parseError(message) {
+function parseError(message: string) {
   return Object.assign(new Error(message), { usage: USAGE });
 }
 
-export function parseReconcileCliArgs(argv) {
+type CliOptions = { help?: boolean; repo: string; pr: number; dryRun: boolean; jq?: string; silent?: boolean; fields?: string };
+
+export function parseReconcileCliArgs(argv: string[]): CliOptions | { help: true } {
   const { values, tokens } = parseArgs({
     args: [...argv],
     options: {
@@ -107,7 +111,7 @@ export function parseReconcileCliArgs(argv) {
   });
   if (values.help) return { help: true };
   if (!values.repo) throw parseError("Missing required argument: --repo <owner/name>");
-  const repo = values.repo.trim();
+  const repo = (values.repo as string).trim();
   // An invalid --repo is a usage error (exit 1), not the invalid-jq exit (2):
   // parseRepoSlug throws a plain Error, so re-wrap it in the usage envelope.
   try {
@@ -115,16 +119,25 @@ export function parseReconcileCliArgs(argv) {
   } catch (err) {
     throw parseError(`Invalid --repo: ${err instanceof Error ? err.message : String(err)}`);
   }
-  const pr = parsePrNumber(values.pr, parseError);
-  const out = { repo, pr, dryRun: values["dry-run"] === true };
+  // cast: parsePrNumber refuses a missing value.
+  const pr = parsePrNumber(values.pr as string, parseError);
+  const out: CliOptions = { repo, pr, dryRun: values["dry-run"] === true };
   for (const token of tokens) {
-    if (matchJqOutputToken(token, values, (t) => requireTokenValue(t, parseError))) continue;
+    if (token.kind === "option") matchJqOutputToken(token, values, (t) => requireTokenValue(t, parseError));
   }
-  if (values.jq) out.jq = values.jq;
+  if (values.jq) out.jq = values.jq as string;
   if (values.silent) out.silent = true;
-  if (values.fields) out.fields = values.fields;
+  if (values.fields) out.fields = values.fields as string;
   return out;
 }
+
+// The deadline of one GitHub read or write.
+const API_DEADLINE_MS = 60_000;
+
+type Runtime = { runChild: typeof defaultRunChild; env?: NodeJS.ProcessEnv; client?: unknown };
+type Evidence = { evidenceState: string; currentHeadSha: string | null };
+
+const api = ({ env, client }: Runtime) => ({ env, client, signal: AbortSignal.timeout(API_DEADLINE_MS) });
 
 /**
  * Read the authoritative gate evidence exactly as the CI check does, by
@@ -134,10 +147,10 @@ export function parseReconcileCliArgs(argv) {
  * "not satisfied" (which would still fail-closed to `action: none`, but hide
  * the real error).
  */
-async function defaultDetectEvidence({ repo, pr }, { runChild, nodeBin = process.execPath }) {
+async function defaultDetectEvidence({ repo, pr }: { repo: string; pr: number }, runtime: Runtime & { nodeBin?: string }): Promise<Evidence> {
+  const { runChild, nodeBin = process.execPath } = runtime;
   // The detector derives a patch-id approval match only when it knows the base branch; an unreadable base leaves head-only matching.
-  const baseRun = await runChild("gh", ["api", `repos/${repo}/pulls/${pr}`, "--jq", ".base.ref"]);
-  let baseRefName = baseRun.code === 0 ? String(baseRun.stdout ?? "").trim() : "";
+  let baseRefName = await readPrBaseRefName({ repo, pr }, api(runtime)).catch(() => "");
   // Refresh origin/<base> so the patch-id is not computed against a stale ref, and fetch the PR head: with a base ref name the
   // detector fails on a head commit that is not local. A failed fetch leaves head-only matching.
   if (baseRefName) {
@@ -179,21 +192,11 @@ async function defaultDetectEvidence({ repo, pr }, { runChild, nodeBin = process
  * (`success`/`failure`/`error`/`pending`) or `none` when no gate-evidence
  * status is posted for the head.
  */
-async function readGateEvidenceStatus({ repo, headSha }, { runChild }) {
-  const res = await runChild("gh", ["api", `repos/${repo}/commits/${headSha}/status?per_page=100`]);
-  if (res.code !== 0) {
-    throw new Error(`Failed to read commit status for ${headSha}: ${res.stderr || res.stdout}`.trim());
-  }
-  let payload = null;
-  try {
-    payload = JSON.parse(res.stdout);
-  } catch {
-    throw new Error(`Unparseable commit-status payload for ${headSha}`);
-  }
-  const statuses = Array.isArray(payload?.statuses) ? payload.statuses : [];
+async function readGateEvidenceStatus({ repo, headSha }: { repo: string; headSha: string }, runtime: Runtime) {
+  const statuses = await readHeadStatuses({ repo, headSha }, api(runtime)).catch(named(`Failed to read commit status for ${headSha}`));
   // The gate-evidence workflow re-posts the same context per head; the API
   // lists the most recent first, so the first match is authoritative.
-  const entry = statuses.find((s) => s?.context === GATE_EVIDENCE_STATUS_CONTEXT) ?? null;
+  const entry = statuses.find((s: any) => s?.context === GATE_EVIDENCE_STATUS_CONTEXT) ?? null;
   if (!entry) return { statusState: "none", runId: null, targetUrl: null };
   return {
     statusState: typeof entry.state === "string" ? entry.state : "none",
@@ -202,18 +205,21 @@ async function readGateEvidenceStatus({ repo, headSha }, { runChild }) {
   };
 }
 
-export async function reconcileGateEvidenceStatus(options, {
+export async function reconcileGateEvidenceStatus(options: { repo: string; pr: number; dryRun?: boolean }, {
   runChild = defaultRunChild,
   detectEvidence = defaultDetectEvidence,
-} = {}) {
+  env,
+  client,
+}: Partial<Runtime> & { detectEvidence?: typeof defaultDetectEvidence } = {}) {
+  const runtime = { runChild, env, client };
   const { repo, pr, dryRun } = options;
-  const { evidenceState, currentHeadSha } = await detectEvidence({ repo, pr }, { runChild });
+  const { evidenceState, currentHeadSha } = await detectEvidence({ repo, pr }, runtime);
   const evidenceSatisfied = evidenceState === "satisfied";
   const headSha = currentHeadSha;
   if (!headSha) {
     throw new Error("Could not resolve the current head SHA for the gate-evidence status read");
   }
-  const status = await readGateEvidenceStatus({ repo, headSha }, { runChild });
+  const status = await readGateEvidenceStatus({ repo, headSha }, runtime);
   const decision = resolveGateEvidenceStatusReconcile({
     evidenceSatisfied,
     statusState: status.statusState,
@@ -237,10 +243,8 @@ export async function reconcileGateEvidenceStatus(options, {
     return { ...base, refired: false, dryRun: dryRun === true };
   }
 
-  const rerun = await runChild("gh", ["run", "rerun", String(decision.runId), "--repo", repo]);
-  if (rerun.code !== 0) {
-    throw new Error(`Failed to re-fire gate-evidence run ${decision.runId}: ${rerun.stderr || rerun.stdout}`.trim());
-  }
+  // cast: resolveGateEvidenceStatusReconcile returns `refire` only with a run id.
+  await rerunWorkflowRun({ repo, runId: decision.runId as string }, { ...api(runtime), runChild });
   return { ...base, refired: true };
 }
 
@@ -248,12 +252,14 @@ async function main() {
   let options;
   try {
     options = parseReconcileCliArgs(process.argv.slice(2));
-  } catch (err) {
+  } catch (error) {
+    // cast: the parser throws Error objects, and `usage` is optional.
+    const err = error as Error & { usage?: string };
     console.error(err.usage ? err.message : formatCliError(err));
     if (err.usage) console.error(err.usage);
     process.exit(err.usage ? 1 : 2);
   }
-  if (options.help) {
+  if ("help" in options && options.help) {
     console.log(USAGE);
     process.exit(0);
   }

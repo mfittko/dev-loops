@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { isDirectCliRun } from "../_core-helpers.mts";
-import { createGitClient, resolveBaseRef } from "./_doc-git-client.mts";
+import { createGitClient, resolveBaseRef } from "../lib/_doc-git-client.mts";
 import { isAcceptedOrSuperseded, splitStatus } from "../lib/decision-record-status.mts";
 import { runCommandCli, type CommandIo, type CommandShell, type OutputOptions, type Sink } from "../lib/jq-output.mts";
 import { collectReport, REPORT_SHELL, type Report } from "../lib/report-shell.mts";
@@ -109,7 +109,7 @@ async function missingBackrefs({ dir, names, rel, baseStatus, status }: { dir: s
 }
 
 // createGitClient + resolveBaseRef are shared with validate-changelog-completeness.mjs
-// via ./_doc-git-client.mjs so the two base-ref-dependent validators cannot
+// via ../lib/_doc-git-client.mts so the two base-ref-dependent validators cannot
 // drift. This validator scopes diffNameOnly to the decisions dir and, unlike the
 // changelog one, uses newline-delimited names and never calls logSubjects.
 // Re-exported here for the injected-git test suite.

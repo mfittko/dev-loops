@@ -11,11 +11,13 @@ import { test } from "bun:test";
 import { DISPATCH_POINTER_MAX_BYTES, WORK_ORDER_ROLES, WorkOrderRefusal, buildDispatchPointer, codeTreeSkewNote, executionIndexPath, materializationHash, pullReceiptPath, pullWorkOrder, registerWorkOrderRole, templateReceiptPath, verifyPullReceipt, verifyPulledResult, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mts";
 import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mts";
 import { seedJudgeSources } from "../loop/_judge-delivery-fixture.mjs";
-import { ensureOriginHead, ensureTrustConfigCheckout, withTempDir, writeGhStub } from "../_helpers.mjs";
-import { findRetirementAfter, main as pullMain, pullDelegationTarget, shouldRetryFixerPullLocally } from "../../scripts/github/pull-work-order.mts";
+import { ensureOriginHead, ensureTrustConfigCheckout, runForCode, withTempDir, writeGhStub } from "../_helpers.mjs";
+import { findRetirementAfter } from "../../packages/core/src/loop/gate-round-retirement.mjs";
+import { runCli as pullCli, pullDelegationTarget, shouldRetryFixerPullLocally } from "../../scripts/github/pull-work-order.mts";
 import { shellQuote } from "../../scripts/lib/checkout-delegation-refusal.mts";
 import { resolveScriptPath } from "../../scripts/lib/command-routes.mts";
 import { buildGateEmitPlanPath } from "../../scripts/github/_gate-artifact-paths.mts";
+const pullMain = (argv, io) => runForCode(pullCli, argv, io);
 import { decideFixerWriteGuard } from "../../packages/core/src/claude/hook-decisions.mjs";
 import { TOOLCHAIN_ROOT, resolveGateArtifactTmpRoot, resolveMainWorktreeRoot } from "../../scripts/loop/_repo-root-resolver.mts";
 
@@ -648,7 +650,7 @@ test("historical judge pull delegates to the index-owning new renderer and its p
     assert.equal(unpack.status, 0, unpack.stderr);
     for (const file of files) await cp(path.join(checkout, file), path.join(current, file), { recursive: true });
     // This puller predates the `.mts` fallback and finds only the `.mjs` name, so the fixture supplies it.
-    await writeFile(path.join(current, `scripts/github/pull-work-order.mjs`), `import { main } from "./pull-work-order.mts";\nprocess.exitCode = await main();\n`, "utf8");
+    await writeFile(path.join(current, `scripts/github/pull-work-order.mjs`), `import { runCli } from "./pull-work-order.mts";\nawait runCli(process.argv.slice(2));\n`, "utf8");
     await symlink(path.join(checkout, "node_modules"), path.join(current, "node_modules"), "dir");
     // The historical toolchain resolves its own historical core.
     await mkdir(path.join(old, "node_modules/@dev-loops"), { recursive: true });

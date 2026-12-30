@@ -5,7 +5,7 @@ import { ghCommandFailed } from "@dev-loops/core/github/gh";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { requireTokenValue, parsePositiveInteger } from "../_cli-primitives.mts";
+import { parseCommandArgs, parsePositiveInteger } from "../_cli-primitives.mts";
 import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { ASYNC_CONTEXT_ENV_MARKERS, readRunContext, runContextEnv } from "@dev-loops/core/loop/run-context";
 import { detectIssueRefinementArtifact } from "@dev-loops/core/loop/issue-refinement-artifact";
@@ -16,11 +16,11 @@ import { loadDevLoopConfig, resolveWorkflowConfig } from "@dev-loops/core/config
 import { loadRunnerCoordinationState } from "./_pr-runner-coordination.mts";
 import { resolveMainWorktreeRoot } from "./_repo-root-resolver.mts";
 import { classifyBenignGateEvidenceUnstable, normalizeStatusCheckRollupStatus, partitionEntriesByCheckName } from "@dev-loops/core/loop/copilot-ci-status";
-import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 
-// REPO_ROOT resolves to the git repo root (scripts/loop/info.mjs → scripts/ → repo/)
-const REPO_ROOT = path.resolve(fileURLToPath(new URL("..", import.meta.url)), "..");
+// A script of the toolchain, by its path under scripts/.
+const toolScript = (name: string) => fileURLToPath(new URL(`../${name}`, import.meta.url));
 
 const USAGE = `Usage:
   dev-loops loop info --issue <number>
@@ -34,53 +34,137 @@ Optional:
   --repo <slug>  Repository slug (auto-detected from git remote when omitted)
 
 ${JQ_OUTPUT_USAGE}
-(--jq/--silent only apply together with --json; the default text output is unaffected.)
+(A valid filter and --silent change only the --json output. A wrong --jq or --fields exits 2 with or without --json.)
 
 Exit codes:
   0  Success
   1  Argument error or runtime failure
   2  Invalid --jq filter`.trim();
 
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => buildParseError(USAGE)(message);
 
-function parseCliArgs(argv) {
-  const opts = { help: false, issue: undefined, pr: undefined, json: false, repo: undefined };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      json: { type: "boolean" },
-      issue: { type: "string" },
-      pr: { type: "string" },
-      repo: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") { opts.help = true; return opts; }
-    if (token.name === "json") { opts.json = true; continue; }
-    if (token.name === "issue") { opts.issue = parsePositiveInteger(requireTokenValue(token, parseError), "--issue", parseError); continue; }
-    if (token.name === "pr") { opts.pr = parsePositiveInteger(requireTokenValue(token, parseError), "--pr", parseError); continue; }
-    if (token.name === "repo") { opts.repo = requireTokenValue(token, parseError); continue; }
-    if (matchJqOutputToken(token, opts, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+interface Options extends OutputOptions {
+  issue?: number;
+  pr?: number;
+  json?: boolean;
+  repo?: string;
+}
+
+interface Seams {
+  gh?: typeof ghSync;
+  readback?: typeof runReadback;
+}
+
+// The GitHub and child payloads these summaries read, limited to the fields they use.
+interface PrData {
+  number: number;
+  title: string;
+  state: string;
+  isDraft?: boolean;
+  headRefName?: string;
+  baseRefName?: string;
+  author?: { login?: string };
+  mergeable?: unknown;
+  mergeStateStatus?: unknown;
+  statusCheckRollup?: unknown;
+}
+
+interface Handoff {
+  snapshot?: {
+    ciStatus?: string;
+    ciConclusion?: string;
+    unresolvedThreadCount?: number;
+    completedCopilotRoundCount?: number;
+    reviewRoundCount?: number;
+    copilotReviewOnCurrentHead?: boolean;
+  };
+  error?: string;
+  action?: string;
+  state?: string;
+  carriedConvergence?: { source: string; reason: string };
+  carryUnverified?: string;
+}
+
+interface GateVerdict {
+  verdict?: string;
+  headSha: string | null;
+  currentHead?: boolean;
+}
+
+interface Gate {
+  error?: string;
+  currentHeadSha?: string;
+  draftGate: GateVerdict;
+  preApprovalGate: GateVerdict;
+  gateBoundary?: string;
+  nextAction?: string;
+}
+
+interface IssueData {
+  number: number;
+  title: string;
+  state: string;
+  body?: string;
+  assignees?: { login: string }[];
+}
+
+interface Startup {
+  bundle?: Startup;
+  loopState?: string;
+  selectedStrategy?: string;
+  routeKind?: string;
+  nextAction?: string;
+  error?: string;
+}
+
+interface LinkedPr extends PrData {
+  ciStatus?: string;
+  ciConclusion?: string;
+  unresolvedThreadCount?: number;
+  loopState?: string;
+  action?: string;
+}
+
+interface BranchRules {
+  resolved: boolean;
+  missingRequiredChecks: string[];
+  pendingRequiredChecks: string[];
+  failedRequiredChecks: string[];
+  operatorApprovals: string[];
+}
+
+interface RollupEntry {
+  startedAt?: string;
+  createdAt?: string;
+  completedAt?: string;
+}
+
+interface StallConfig {
+  enabled?: boolean;
+  laneThresholdMinutes: number;
+}
+
+const OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  json: { type: "boolean", inline: "ignore" },
+  issue: { type: "string" },
+  pr: { type: "string" },
+  repo: { type: "string" },
+};
+
+function parseCliArgs(argv: string[]): Options {
+  const args = parseCommandArgs<OutputOptions & { issue?: string; pr?: string; json?: boolean; repo?: string }>(argv, OPTIONS, parseError, { flagPattern: /^--/u, positionalLabel: null });
+  const opts: Options = { help: false, json: false, ...args, issue: undefined, pr: undefined };
+  if (opts.help) return opts;
+  if (args.issue !== undefined) opts.issue = parsePositiveInteger(args.issue, "--issue", parseError);
+  if (args.pr !== undefined) opts.pr = parsePositiveInteger(args.pr, "--pr", parseError);
   const modes = [opts.issue, opts.pr].filter(v => v !== undefined).length;
   if (modes > 1) throw parseError("--issue and --pr are mutually exclusive");
   if (modes === 0) throw parseError("--issue <n> or --pr <n> is required");
   return opts;
 }
 
-function validateRepo(repo) {
+function validateRepo(repo: string | null | undefined) {
   if (!repo) {
     throw parseError("Repo auto-detection failed. Set origin remote or use --repo.");
   }
@@ -92,16 +176,17 @@ function validateRepo(repo) {
   }
 }
 
-export function ghJson(args, cwd, exec = ghSync) {
+export function ghJson(args: string[], cwd: string, exec = ghSync) {
   try {
     const stdout = exec(args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-    return JSON.parse(stdout);
+    // cast: the utf8 encoding gives a string.
+    return JSON.parse(stdout as string);
   } catch (err) {
     throw ghCommandFailed(err);
   }
 }
 
-function runNode(scriptPath, args, cwd) {
+function runNode(scriptPath: string, args: string[], cwd: string) {
   const stdout = execFileSync(process.execPath, [scriptPath, ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   return JSON.parse(stdout);
 }
@@ -110,22 +195,19 @@ function runNode(scriptPath, args, cwd) {
 // the claim and refresh activeRun.updatedAt (which the lane check reads as activity), and the gate
 // detector would release it on a terminal next action. Strip the run-id markers and run from the
 // main checkout so no lane run-context file resolves one.
-export function runReadback(scriptPath, args, cwd, exec = execFileSync) {
+export function runReadback(scriptPath: string, args: string[], cwd: string, exec = execFileSync) {
   const env = { ...process.env };
   for (const marker of ASYNC_CONTEXT_ENV_MARKERS) delete env[marker];
   const stdout = exec(process.execPath, [scriptPath, ...args], { cwd: resolveMainWorktreeRoot(cwd), env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 120_000 });
   return JSON.parse(stdout);
 }
 
-const HANDOFF_SCRIPT = path.join(REPO_ROOT, "scripts/loop/copilot-pr-handoff.mts");
-const GATE_SCRIPT = path.join(REPO_ROOT, "scripts/loop/detect-pr-gate-coordination-state.mts");
-
-function formatGateVerdict({ verdict, headSha, currentHead }) {
+function formatGateVerdict({ verdict, headSha, currentHead }: GateVerdict) {
   if (headSha === null) return "none";
   return `${verdict} at ${currentHead ? "" : "earlier head "}${headSha}`;
 }
 
-function formatGateLines(gate) {
+function formatGateLines(gate: Gate | null) {
   if (!gate) return [];
   // The child's stderr is multi-line; the summary keeps one line.
   if (gate.error) return [`  Gate: unavailable (${gate.error.trim().replace(/\s*\n\s*/g, " ")})`];
@@ -138,11 +220,11 @@ function formatGateLines(gate) {
   ];
 }
 
-function formatBranchDisplay(headRefName, baseRefName) {
+function formatBranchDisplay(headRefName: string | undefined, baseRefName: string | undefined) {
   return `${headRefName} ← ${baseRefName}`;
 }
 
-function formatCiDisplay(ciStatus, ciConclusion) {
+function formatCiDisplay(ciStatus: string | undefined, ciConclusion: string | undefined) {
   if (!ciStatus || ciStatus === "none") return "no CI";
   if (ciStatus === "pending") return "CI pending";
   if (ciStatus === "failure") return `CI ❌ (${ciConclusion || "failed"})`;
@@ -150,11 +232,11 @@ function formatCiDisplay(ciStatus, ciConclusion) {
   return `CI ${ciStatus}`;
 }
 
-function entryTime(entry) {
+function entryTime(entry: RollupEntry) {
   // Order by start time: an older run that finishes later must not mask a
   // newer failed or pending run. GitHub reports an unset timestamp as
   // 0001-01-01; treat it as missing.
-  for (const field of ["startedAt", "createdAt", "completedAt"]) {
+  for (const field of ["startedAt", "createdAt", "completedAt"] as const) {
     const ms = Date.parse(entry[field] ?? "");
     if (Number.isFinite(ms) && ms > 0) return ms;
   }
@@ -166,10 +248,11 @@ function entryTime(entry) {
  * createdAt, else completedAt). When any entry lacks a
  * timestamp, keep all entries so the normalizer still fails closed.
  */
-function latestEntries(entries) {
+function latestEntries(entries: RollupEntry[]) {
   const times = entries.map(entryTime);
   if (entries.length < 2 || times.includes(null)) return entries;
-  const max = Math.max(...times);
+  // cast: the check above excludes null.
+  const max = Math.max(...(times as number[]));
   return entries.filter((_, i) => times[i] === max);
 }
 
@@ -189,7 +272,7 @@ function latestEntries(entries) {
  * review, last push approval) are omitted when `reviewDecision` is APPROVED,
  * so a satisfied requirement never reads as an outstanding blocker.
  */
-export function summarizeBranchRules(rules, statusCheckRollup, reviewDecision = null) {
+export function summarizeBranchRules(rules: unknown, statusCheckRollup: unknown, reviewDecision: string | null = null): BranchRules {
   if (!Array.isArray(rules)) {
     return { resolved: false, missingRequiredChecks: [], pendingRequiredChecks: [], failedRequiredChecks: [], operatorApprovals: [] };
   }
@@ -228,7 +311,7 @@ export function summarizeBranchRules(rules, statusCheckRollup, reviewDecision = 
   return { resolved: true, missingRequiredChecks, pendingRequiredChecks, failedRequiredChecks, operatorApprovals };
 }
 
-function formatMergeableDisplay(mergeable, mergeStateStatus, statusCheckRollup = null, branchRules = null, baseRefName = null) {
+function formatMergeableDisplay(mergeable: unknown, mergeStateStatus: unknown, statusCheckRollup: unknown = null, branchRules: BranchRules | null = null, baseRefName: string | null = null) {
   const m = typeof mergeable === "string" ? mergeable.toUpperCase() : null;
   const s = typeof mergeStateStatus === "string" ? mergeStateStatus.toUpperCase() : null;
   const mergeability = classifyMergeability({ mergeable: m, mergeStateStatus: s });
@@ -248,13 +331,13 @@ function formatMergeableDisplay(mergeable, mergeStateStatus, statusCheckRollup =
   // BLOCKED is never mergeable: name what the ruleset projection knows.
   if (mergeability === "blocked") {
     const reasons = [];
-    if (branchRules?.missingRequiredChecks.length > 0) reasons.push(`ruleset-required check(s) not reported: ${branchRules.missingRequiredChecks.join(", ")}`);
-    if (branchRules?.pendingRequiredChecks.length > 0) reasons.push(`required check(s) pending: ${branchRules.pendingRequiredChecks.join(", ")}`);
-    if (branchRules?.failedRequiredChecks.length > 0) reasons.push(`required check(s) failed: ${branchRules.failedRequiredChecks.join(", ")}`);
+    if (branchRules && branchRules.missingRequiredChecks.length > 0) reasons.push(`ruleset-required check(s) not reported: ${branchRules.missingRequiredChecks.join(", ")}`);
+    if (branchRules && branchRules.pendingRequiredChecks.length > 0) reasons.push(`required check(s) pending: ${branchRules.pendingRequiredChecks.join(", ")}`);
+    if (branchRules && branchRules.failedRequiredChecks.length > 0) reasons.push(`required check(s) failed: ${branchRules.failedRequiredChecks.join(", ")}`);
     reasons.push(...(branchRules?.operatorApprovals ?? []));
     return `⏳ BLOCKED — ${reasons.length > 0 ? reasons.join("; ") : "reason not projected"}`;
   }
-  if (branchRules?.missingRequiredChecks.length > 0) {
+  if (branchRules && branchRules.missingRequiredChecks.length > 0) {
     const missing = `⏳ BLOCKED${s ? ` (${s})` : ""} — ruleset-required check(s) not reported: ${branchRules.missingRequiredChecks.join(", ")}`;
     if (s !== "UNSTABLE") return missing;
     // A real failure beside the missing check must stay visible.
@@ -277,7 +360,7 @@ function formatMergeableDisplay(mergeable, mergeStateStatus, statusCheckRollup =
   return s || m || "unknown";
 }
 
-export function formatPrSummary(prData, handoffResult, branchRules = null, gate = null) {
+export function formatPrSummary(prData: PrData, handoffResult: Handoff | null | undefined, branchRules: BranchRules | null = null, gate: Gate | null = null) {
   const lines = [];
   lines.push(`PR #${prData.number}: ${prData.title}`);
   lines.push(`  Branch: ${formatBranchDisplay(prData.headRefName, prData.baseRefName)}`);
@@ -336,17 +419,17 @@ export function formatPrSummary(prData, handoffResult, branchRules = null, gate 
   return lines.join("\n");
 }
 
-export function formatIssueSummary(issueData, startupBundle, linkedPrData) {
+export function formatIssueSummary(issueData: IssueData, startupBundle: Startup | null | undefined, linkedPrData: LinkedPr | null | undefined) {
   const lines = [];
   lines.push(`Issue #${issueData.number}: ${issueData.title}`);
   lines.push(`  State: ${issueData.state}`);
   
-  if (issueData.assignees?.length > 0) {
+  if (issueData.assignees && issueData.assignees.length > 0) {
     const names = issueData.assignees.map(a => a.login).join(", ");
     lines.push(`  Assignees: ${names}`);
   }
   
-  const bundle = startupBundle?.bundle || startupBundle;
+  const bundle: Startup | null | undefined = startupBundle?.bundle || startupBundle;
   if (bundle) {
     if (bundle.loopState) lines.push(`  Loop state: ${bundle.loopState}`);
     if (bundle.selectedStrategy) lines.push(`  Strategy: ${bundle.selectedStrategy}`);
@@ -383,9 +466,9 @@ export function formatIssueSummary(issueData, startupBundle, linkedPrData) {
   return lines.join("\n");
 }
 
-function buildPrInfo(prNumber, repo, cwd, { gh, readback }) {
+function buildPrInfo(prNumber: number, repo: string, cwd: string, { gh, readback }: Required<Seams>) {
   const prData = ghJson(["pr", "view", String(prNumber), "--repo", repo, "--json", "number,title,body,state,isDraft,headRefName,headRefOid,baseRefName,author,mergedAt,mergeable,mergeStateStatus,statusCheckRollup,url,reviewRequests,reviewDecision"], cwd, gh);
-  const read = (scriptPath, args) => {
+  const read = (scriptPath: string, args: string[]) => {
     try {
       return readback(scriptPath, args, cwd);
     } catch (err) {
@@ -393,17 +476,17 @@ function buildPrInfo(prNumber, repo, cwd, { gh, readback }) {
     }
   };
 
-  const handoffResult = read(HANDOFF_SCRIPT, ["--pr", String(prNumber), "--repo", repo, "--watch-status", "idle"]);
-  const gate = read(GATE_SCRIPT, ["--repo", repo, "--pr", String(prNumber), "--read-only"]);
+  const handoffResult = read(toolScript("loop/copilot-pr-handoff.mts"), ["--pr", String(prNumber), "--repo", repo, "--watch-status", "idle"]);
+  const gate = read(toolScript("loop/detect-pr-gate-coordination-state.mts"), ["--repo", repo, "--pr", String(prNumber), "--read-only"]);
 
   // ponytail: one page of 100 rules; paginate if a base ever carries more.
   // A closed or merged PR has no mergeability to project.
-  let branchRules = null;
+  let branchRules: BranchRules | null = null;
   if (prData.state === "OPEN") {
-    let rules = null;
+    let rules: unknown = null;
     try {
       if (prData.baseRefName) {
-        const branch = prData.baseRefName.split("/").map(encodeURIComponent).join("/");
+        const branch: string = prData.baseRefName.split("/").map(encodeURIComponent).join("/");
         rules = ghJson(["api", `repos/${repo}/rules/branches/${branch}?per_page=100`], cwd, gh);
       }
     } catch {
@@ -415,22 +498,22 @@ function buildPrInfo(prNumber, repo, cwd, { gh, readback }) {
   return { prData, handoffResult, branchRules, gate };
 }
 
-function detectLinkage(issueNumber, repo, cwd) {
+function detectLinkage(issueNumber: number, repo: string, cwd: string) {
   try {
-    return runNode(path.join(REPO_ROOT, "scripts/github/detect-linked-issue-pr.mts"), ["--repo", repo, "--issue", String(issueNumber)], cwd);
+    return runNode(toolScript("github/detect-linked-issue-pr.mts"), ["--repo", repo, "--issue", String(issueNumber)], cwd);
   } catch {
     return null; // Linked PR detection unavailable
   }
 }
 
-function buildIssueInfo(issueNumber, repo, cwd, linkage) {
+function buildIssueInfo(issueNumber: number, repo: string, cwd: string, linkage: ReturnType<typeof detectLinkage>) {
   const issueData = ghJson(["issue", "view", String(issueNumber), "--repo", repo, "--json", "number,title,body,state,labels,assignees,milestone,url"], cwd);
   
   // Run startup resolver with a synthetic neutral run id to avoid
   // async-start contract rejection for GitHub-first issue routes.
-  let startupBundle = null;
+  let startupBundle: Startup | null = null;
   try {
-    const startupScript = path.join(REPO_ROOT, "scripts/loop/resolve-dev-loop-startup.mts");
+    const startupScript = toolScript("loop/resolve-dev-loop-startup.mts");
     // info.mjs only previews routing (read-only); it never starts or claims
     // anything, so it opts out of the single-contributor ownership gate —
     // otherwise this preview would fail closed for any issue the
@@ -444,14 +527,14 @@ function buildIssueInfo(issueNumber, repo, cwd, linkage) {
     startupBundle = { error: err instanceof Error ? err.message : String(err) };
   }
   
-  let linkedPrInfo = null;
+  let linkedPrInfo: LinkedPr | null = null;
   try {
     if (linkage?.hasOpenLinkedPr && linkage.prNumber) {
       const prData = ghJson(["pr", "view", String(linkage.prNumber), "--repo", repo, "--json", "number,title,state,isDraft,headRefName,baseRefName,author,url"], cwd);
       
       let handoffResult = null;
       try {
-        handoffResult = runReadback(HANDOFF_SCRIPT, ["--pr", String(linkage.prNumber), "--repo", repo, "--watch-status", "idle"], cwd);
+        handoffResult = runReadback(toolScript("loop/copilot-pr-handoff.mts"), ["--pr", String(linkage.prNumber), "--repo", repo, "--watch-status", "idle"], cwd);
       } catch {
         handoffResult = null;
       }
@@ -478,11 +561,12 @@ function buildIssueInfo(issueNumber, repo, cwd, linkage) {
  * the PR runner claim heartbeat; `detectAgentStall` decides staleness (age equal to the
  * threshold is fresh, no timestamp is never stale). Returns null when stall detection is disabled.
  */
-export async function buildLaneInfo({ kind, number, repo, prNumber = null, cwd = process.cwd(), now = Date.now() }) {
-  let stall = resolveWorkflowConfig({}, "stallDetection");
+export async function buildLaneInfo({ kind, number, repo, prNumber = null, cwd = process.cwd(), now = Date.now() }: { kind: "issue" | "pr"; number: number; repo: string; prNumber?: number | null; cwd?: string; now?: number }) {
+  // casts: the stallDetection key resolves to an object.
+  let stall = resolveWorkflowConfig({}, "stallDetection") as StallConfig;
   const mainRoot = resolveMainWorktreeRoot(cwd);
   try {
-    stall = resolveWorkflowConfig((await loadDevLoopConfig({ repoRoot: mainRoot })).config, "stallDetection");
+    stall = resolveWorkflowConfig((await loadDevLoopConfig({ repoRoot: mainRoot })).config, "stallDetection") as StallConfig;
   } catch { /* config problems keep the defaults */ }
   if (stall.enabled === false) return null;
   const context = readRunContext({ root: resolveWorktreePath({ repoRoot: mainRoot, kind, number }) });
@@ -493,7 +577,7 @@ export async function buildLaneInfo({ kind, number, repo, prNumber = null, cwd =
   }
   // One parse pass: only string timestamps that parse and are not in the future count. A bad
   // heartbeat falls back to mintedAt, so a hostile or corrupt file cannot hide a stale lane.
-  const parse = (t) => {
+  const parse = (t: unknown) => {
     const ms = typeof t === "string" ? Date.parse(t) : NaN;
     return Number.isFinite(ms) && ms <= now ? ms : null;
   };
@@ -511,7 +595,7 @@ export async function buildLaneInfo({ kind, number, repo, prNumber = null, cwd =
   };
 }
 
-function formatLaneLines(lane) {
+function formatLaneLines(lane: Awaited<ReturnType<typeof buildLaneInfo>>) {
   if (!lane) return "";
   if (lane.lastActivityAt === null) return "\n  Last activity: unknown";
   const lines = [`  Last activity: ${lane.lastActivityAt} (${lane.ageMinutes} min ago)`];
@@ -519,41 +603,45 @@ function formatLaneLines(lane) {
   return `\n${lines.join("\n")}`;
 }
 
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, gh = ghSync, readback = runReadback } = {}) {
-  const opts = parseCliArgs(argv);
-  if (opts.help) { stdout.write(`${USAGE}\n`); return; }
-  
+async function operate(opts: Options, { gh = ghSync, readback = runReadback }: CommandContext & Seams) {
   const cwd = process.cwd();
   const rawRepo = opts.repo || detectRepoSlug(cwd);
   // validateRepo normalizes (trims) the slug
   const repo = validateRepo(rawRepo);
-  
+
   if (opts.issue !== undefined) {
     // The lane is read before any handoff readback: that readback can refresh the claim it reports.
     const linkage = detectLinkage(opts.issue, repo, cwd);
     const lane = await buildLaneInfo({ kind: "issue", number: opts.issue, repo, prNumber: linkage?.hasOpenLinkedPr ? linkage.prNumber ?? null : null, cwd });
     const { issueData, startupBundle, linkedPrInfo } = buildIssueInfo(opts.issue, repo, cwd, linkage);
-
-    if (opts.json) {
-      process.exitCode = emitResult({ ok: true, kind: "issue", issue: issueData, startup: startupBundle, linkedPr: linkedPrInfo, lane }, { jq: opts.jq, silent: opts.silent, fields: opts.fields, stdout, stderr });
-    } else {
-      stdout.write(formatIssueSummary(issueData, startupBundle, linkedPrInfo) + formatLaneLines(lane) + "\n");
-    }
-  } else {
-    const lane = await buildLaneInfo({ kind: "pr", number: opts.pr, repo, prNumber: opts.pr, cwd });
-    const { prData, handoffResult, branchRules, gate } = buildPrInfo(opts.pr, repo, cwd, { gh, readback });
-
-    if (opts.json) {
-      process.exitCode = emitResult({ ok: true, kind: "pr", pr: prData, handoff: handoffResult, branchRules, gate, lane }, { jq: opts.jq, silent: opts.silent, fields: opts.fields, stdout, stderr });
-    } else {
-      stdout.write(formatPrSummary(prData, handoffResult, branchRules, gate) + formatLaneLines(lane) + "\n");
-    }
+    return { ok: true, kind: "issue" as const, issue: issueData, startup: startupBundle, linkedPr: linkedPrInfo, lane };
   }
+  // cast: the parser requires one of --issue and --pr.
+  const pr = opts.pr as number;
+  const lane = await buildLaneInfo({ kind: "pr", number: pr, repo, prNumber: pr, cwd });
+  const { prData, handoffResult, branchRules, gate } = buildPrInfo(pr, repo, cwd, { gh, readback });
+  return { ok: true, kind: "pr" as const, pr: prData, handoff: handoffResult, branchRules, gate, lane };
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
+const SHELL: CommandShell<Options, Awaited<ReturnType<typeof operate>>, Seams> = {
+  usage: `${USAGE}\n`,
+  parse: parseCliArgs,
+  operate,
+  formatError: (error) => formatCliError(error),
+  strictPaths: false,
+  render: (result, { json }) => {
+    if (json) return undefined;
+    const summary = result.kind === "issue"
+      ? formatIssueSummary(result.issue, result.startup, result.linkedPr)
+      : formatPrSummary(result.pr, result.handoff, result.branchRules, result.gate);
+    return `${summary}${formatLaneLines(result.lane)}\n`;
+  },
+};
+
+async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

@@ -4,7 +4,9 @@ import { randomBytes } from "node:crypto";
 import { mkdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { GATE_FULL_LABEL, loadDevLoopConfigStrict, resolveRoleDispatch, resolveRoleModel } from "@dev-loops/core/config";
+import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
+import { resolveRoleDispatch, resolveRoleModel } from "@dev-loops/core/config/role-routing";
+import { GATE_FULL_LABEL } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { isTrustedGraphqlComment } from "@dev-loops/core/github/comment-trust";
 import { CommentTrustConfigError, loadCommentTrustConfig, writeCommentTrustRefusal } from "../github/_comment-trust-config.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
@@ -23,7 +25,8 @@ import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckout
 import "./emit-coordinator-work-order.mts";
 import { buildImplementationBrief } from "./implementation-brief.mts";
 import { readImplementationAngleDiff, resolveImplementationAngles } from "./_self-check-items.mts";
-import { forecastPaths, lintSpec } from "./spec-lint.mts";
+import { forecastPaths } from "@dev-loops/core/loop/size-forecast";
+import { lintSpec } from "./spec-lint.mts";
 
 const pickLint = ({ findings, advisories }) => ({ findings, advisories });
 

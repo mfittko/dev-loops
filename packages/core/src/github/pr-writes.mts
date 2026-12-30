@@ -15,20 +15,20 @@ import type { WriteRuntime } from "./issue-writes.mts";
 import { runChild as defaultRunChild } from "./run-child.mts";
 import { assertGithubWriteStubbedInTestMode } from "./test-mode-write-guard.mts";
 import {
-  convertPullRequestToDraft as sendDraft, editPullRequest as sendEdit, markPullRequestReady as sendReady, replyToReviewComment,
-  rerunWorkflowRun as sendRerun, resolveReviewThread, setPullRequestState, unwrapWrite,
+  convertPullRequestToDraft as sendDraft, createPendingReview, editPullRequest as sendEdit, markPullRequestReady as sendReady, mergePullRequest as sendMerge, replyToReviewComment,
+  rerunWorkflowRun as sendRerun, resolveReviewThread, setPullRequestState, unresolveReviewThread, unwrapWrite,
 } from "./write-transport.mts";
 
 // captureStdout tees gh's stdout to a buffer (still writing it straight through to
 // process.stdout, unbuffered) so the PR URL can be parsed once gh exits, without
 // changing what a caller/terminal sees. When captureStdout is false, stdout is
 // inherited unchanged.
-export function spawnCreatePr(ghArgs, { ghCommand = "gh", env = process.env } = {}, { captureStdout = false } = {}) {
+export function spawnCreatePr(ghArgs: string[], { ghCommand = "gh", env = process.env }: { ghCommand?: string; env?: NodeJS.ProcessEnv } = {}, { captureStdout = false } = {}) {
   // Spawn-based helper: no in-process `run` seam, so pass undefined (treated as
   // the live executor). In test mode this fails closed unless gh is stubbed at
   // the process boundary (writeGhStub sets DEV_LOOPS_GH_STUB).
   assertGithubWriteStubbedInTestMode(undefined, "pr create", { env });
-  return (ghCommand === "gh" ? takeGhSlot({ env }) : Promise.resolve()).then(() => new Promise((resolve, reject) => {
+  return (ghCommand === "gh" ? takeGhSlot({ env }) : Promise.resolve()).then(() => new Promise<{ code: number; stdout: string; stderr: string }>((resolve, reject) => {
     // `gh pr create` never reads stdin (body comes from --body/--body-file), so
     // the captured path ignores it rather than inheriting: inheriting a
     // never-closing stdin (e.g. an in-process test runner) would hang any child
@@ -39,16 +39,17 @@ export function spawnCreatePr(ghArgs, { ghCommand = "gh", env = process.env } = 
     });
     let stdout = "";
     let stderr = "";
-    child.stderr.setEncoding("utf8");
+    // `!` on the streams: each of them is a "pipe" in `stdio` above.
+    child.stderr!.setEncoding("utf8");
     if (captureStdout) {
-      child.stdout.setEncoding("utf8");
-      child.stdout.on("data", (chunk) => {
+      child.stdout!.setEncoding("utf8");
+      child.stdout!.on("data", (chunk) => {
         stdout += chunk;
         process.stdout.write(chunk);
       });
     }
     // Tee stderr: the caller still sees it unchanged, and the returned copy lets the caller spot the GraphQL error.
-    child.stderr.on("data", (chunk) => {
+    child.stderr!.on("data", (chunk) => {
       stderr += chunk;
       process.stderr.write(chunk);
     });
@@ -67,8 +68,9 @@ async function openPr(op: string, { repo, pr }: PrTarget, { env = process.env, r
   return { client: github.client, target: { ...github.target, number: Number(pr) } };
 }
 
-// A read of the operation that fails before the write keeps the sentence of the write.
-const named = (label: string) => (error: Error): never => {
+// A read of the operation that fails before the write keeps the sentence of the write. The error keeps its
+// `code` and `recovery`.
+export const named = (label: string) => (error: Error): never => {
   error.message = `${label}: ${error.message}`;
   throw error;
 };
@@ -116,6 +118,15 @@ export async function markPullRequestReady({ repo, pr }: PrTarget, runtime: Writ
   unwrapWrite(await sendReady(client, target).catch(named(label)), label, readFirst(repo, pr));
 }
 
+/**
+ * Merge the head `sha` and no other. The outcome is returned and not thrown, so the caller keeps its own policy:
+ * `confirmed` with the merge commit, `rejected` with a typed reason, or `unknown`.
+ */
+export async function mergePullRequest({ repo, pr, method, sha }: PrTarget & { method: "merge" | "squash" | "rebase"; sha: string }, runtime: WriteRuntime = {}) {
+  const { client, target } = await openPr("pr merge", { repo, pr }, runtime);
+  return sendMerge(client, { ...target, method, sha });
+}
+
 export async function postReply({ repo, pr, commentId, body }: PrTarget & { commentId: number | string; body: string }, runtime: WriteRuntime = {}) {
   const { client, target } = await openPr("review thread reply", { repo, pr }, runtime);
   const outcome = await replyToReviewComment(client, { ...target, commentId: Number(commentId), body });
@@ -123,10 +134,23 @@ export async function postReply({ repo, pr, commentId, body }: PrTarget & { comm
   return { replyId: id, replyUrl: url };
 }
 
+/** A pending draft review. The caller has checked every text. The answer of GitHub is returned unchanged. */
+export async function stagePendingReview({ repo, pr, review }: PrTarget & { review: { commit_id: string; body: string; comments: object[] } }, runtime: WriteRuntime = {}): Promise<any> {
+  const { client, target } = await openPr("pending review", { repo, pr }, runtime);
+  const outcome = await createPendingReview(client, { ...target, ...review });
+  return unwrapWrite(outcome, "gh command failed", `Read the reviews of PR #${pr} of ${repo} before a retry: the pending review may have landed.`);
+}
+
 export async function resolveThread(threadId: string, { env = process.env, runChild = defaultRunChild, client, signal }: WriteRuntime = {}) {
   assertGithubWriteStubbedInTestMode(runChild, "review thread resolve", { env });
   // A thread id names its repository, so this write needs no repository target.
   const outcome = await resolveReviewThread(client ?? await createGitHubClient({ env, signal }), { threadId });
+  return unwrapWrite(outcome, "gh command failed", `Read review thread ${threadId} before a retry: the write may have landed.`);
+}
+
+export async function unresolveThread(threadId: string, { env = process.env, runChild = defaultRunChild, client, signal }: WriteRuntime = {}) {
+  assertGithubWriteStubbedInTestMode(runChild, "review thread unresolve", { env });
+  const outcome = await unresolveReviewThread(client ?? await createGitHubClient({ env, signal }), { threadId });
   return unwrapWrite(outcome, "gh command failed", `Read review thread ${threadId} before a retry: the write may have landed.`);
 }
 

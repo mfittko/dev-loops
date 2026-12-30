@@ -16,11 +16,12 @@ import {
 } from "../../scripts/github/write-gate-findings-log.mts";
 import { claimRetainedRound, readSealed, writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
 import { countCompletedRounds } from "../../scripts/github/_gate-rounds.mts";
-import { resolveDraftRoundCap } from "../../scripts/github/write-gate-context.mts";
+import { resolveDraftRoundCap } from "../../scripts/github/_gate-round-cap.mts";
 import { resolveDraftOpenActList } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
 import { buildGateArtifactPath, buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import { existsSync } from "node:fs";
-import { findJudgeDispositionForFingerprint, fingerprintFinding, isFindingsLogName, readGateFindingsLedger, resolveGateRound } from "../../scripts/github/_gate-finding-surface.mts";
+import { fingerprintFinding, isFindingsLogName, readGateFindingsLedger, resolveGateRound } from "../../scripts/github/_gate-finding-surface.mts";
+import { findJudgeDispositionForFingerprint } from "../../scripts/github/_round-ledger.mts";
 import { QUESTION_DEFER_REASON, toFindingsLogShape } from "@dev-loops/core/loop/gate-fanin";
 import { initGitFixture, runGitFixture, runNode as runNodeHelper, seedFaninProvenance } from "../_helpers.mjs";
 

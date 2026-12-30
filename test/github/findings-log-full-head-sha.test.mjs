@@ -13,14 +13,18 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { runNode as runNodeHelper } from "../_helpers.mjs";
+import { runForCode, runNode as runNodeHelper } from "../_helpers.mjs";
 import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mts";
 import { buildFanoutEnforcement } from "../../scripts/github/detect-checkpoint-evidence.mts";
 import { parseUpsertCheckpointVerdictCliArgs } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import { FULL_HEAD_SHA_RE, normalizeFullHeadSha } from "../../scripts/lib/head-sha.mts";
-import { parseRetireGateRoundArgs, retireGateRound } from "../../scripts/github/retire-gate-round.mts";
-import { main as verifyBriefingPrefixesMain } from "../../scripts/github/verify-briefing-prefixes.mts";
-import { main as verifyDispatchPromptLayoutMain } from "../../scripts/github/verify-dispatch-prompt-layout.mts";
+import { parseRetireGateRoundArgs } from "../../scripts/github/retire-gate-round.mts";
+import { retireGateRound } from "../../scripts/github/_stale-round-retirement.mts";
+import { runCli as verifyBriefingPrefixesCli } from "../../scripts/github/verify-briefing-prefixes.mts";
+import { runCli as verifyDispatchPromptLayoutCli } from "../../scripts/github/verify-dispatch-prompt-layout.mts";
+
+const verifyBriefingPrefixesMain = (argv, io) => runForCode(verifyBriefingPrefixesCli, argv, io);
+const verifyDispatchPromptLayoutMain = (argv, io) => runForCode(verifyDispatchPromptLayoutCli, argv, io);
 
 const writeGateFindingsLogScript = path.resolve("scripts/github/write-gate-findings-log.mts");
 const fallbackPosterScript = path.resolve("skills/dev-loop/scripts/post-gate-verdict-fallback.mjs");

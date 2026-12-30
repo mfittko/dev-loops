@@ -46,9 +46,11 @@ export {
   withSecondaryLimitBackoff,
 } from "./gh.ts";
 export { gitEnvNoDirOverrides } from "./git-env.ts";
-export { listAllIssueComments, listPullRequestReviews, listReviewThreads, readThreadPages, type ThreadConnection } from "./reads.ts";
+export { listAllIssueComments, listIssueCommentRows, listTimelineEvents, listPullRequestReviews, listReviewThreads, readThreadPages, type ThreadConnection } from "./reads.ts";
 export {
   getPullRequestCheckRollup,
+  getPullRequestChecks,
+  type PullRequestCheck,
   getPullRequestHeadSha,
   listCommitCheckRuns,
   listCommitCheckSuites,
@@ -57,7 +59,7 @@ export {
   type CommitTarget,
 } from "./ci-reads.ts";
 export { getIssue, listIssues, type IssueFilter } from "./issue-reads.ts";
-export { getPullRequest, isPrViewField } from "./pr-reads.ts";
+export { getPullRequest, getPullRequestGateFacts, isPrViewField } from "./pr-reads.ts";
 export {
   dedupeRepoSlugOptions,
   detectRepoSlug,
@@ -80,6 +82,7 @@ export {
   createIssue,
   createIssueComment,
   createMilestone,
+  createPendingReview,
   createPullRequest,
   editIssue,
   editPullRequest,
@@ -103,7 +106,10 @@ export {
 export { createGitHubClient, type GitHubClient, type GitHubClientOptions } from "./client.ts";
 export {
   getBranchProtection,
+  getCommitComparison,
+  getRequestedReviewers,
   getIssueComment,
+  getReviewComment,
   getPullRequestDiff,
   getRateLimit,
   getRelease,
@@ -120,9 +126,15 @@ export {
   listPullRequests,
   listRulesetsPage,
   listRunJobsPage,
+  listSubIssues,
+  listOpenMilestoneIssues,
+  listWorkflowFileRuns,
+  queryPullRequest,
   listTimelinePage,
   listWorkflowRuns,
   searchIssues,
+  downloadArtifactZip,
+  listRepositoryArtifacts,
   type PageTarget,
   type PullRequestFilter,
   type RepoTarget,

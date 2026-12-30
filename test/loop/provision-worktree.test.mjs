@@ -47,10 +47,6 @@ test("parseProvisionWorktreeCliArgs: requires --worktree-path and --repo-root", 
   assert.throws(() => parseProvisionWorktreeCliArgs(["--worktree-path", "/w"]), /repo-root/);
 });
 
-test("parseProvisionWorktreeCliArgs: --help short-circuits", () => {
-  assert.equal(parseProvisionWorktreeCliArgs(["--help"]).help, true);
-});
-
 // ---------------------------------------------------------------------------
 // Copy
 // ---------------------------------------------------------------------------

@@ -9,6 +9,8 @@
  */
 import { isCopilotLogin } from "./copilot-helpers.mts";
 
+type Assignees = ReadonlyArray<{ login?: string | null } | null | undefined> | null | undefined;
+
 export const OWNERSHIP_STATE = Object.freeze({
   ASSIGNED_TO_ME: "assigned_to_me",
   ASSIGNED_TO_OTHER: "assigned_to_other",
@@ -33,16 +35,14 @@ export const OWNERSHIP_STATE = Object.freeze({
  * messages stay accurate. Login comparison is case-insensitive (GitHub
  * logins are case-insensitive).
  *
- * @param {Array<{login?: string}>} assignees
- * @param {string|null} [viewerLogin] - required only when a non-copilot
- *   assignee is present; pass null/undefined when the caller skipped
- *   resolving it (empty assignees, or a copilot assignee already found).
- * @returns {{ state: string, foreignLogins: string[] }}
+ * `viewerLogin` is required only when a non-copilot assignee is present; pass
+ * null when the caller skipped resolving it (empty assignees, or a copilot
+ * assignee already found).
  */
-export function classifyOwnership(assignees, viewerLogin = null) {
+export function classifyOwnership(assignees: Assignees, viewerLogin: string | null = null): { state: string; foreignLogins: string[] } {
   const logins = (Array.isArray(assignees) ? assignees : [])
     .map((a) => a?.login)
-    .filter((login) => typeof login === "string" && login.length > 0);
+    .filter((login): login is string => typeof login === "string" && login.length > 0);
   if (logins.some(isCopilotLogin)) {
     return { state: OWNERSHIP_STATE.ASSIGNED_TO_COPILOT, foreignLogins: [] };
   }
@@ -67,13 +67,10 @@ export function classifyOwnership(assignees, viewerLogin = null) {
  * callers skip the extra `gh api user` call for the common empty/copilot
  * cases, which also keeps those cases immune to viewer-login resolution
  * failures.
- *
- * @param {Array<{login?: string}>} assignees
- * @returns {boolean}
  */
-export function ownershipNeedsViewerLogin(assignees) {
+export function ownershipNeedsViewerLogin(assignees: Assignees): boolean {
   const logins = (Array.isArray(assignees) ? assignees : [])
     .map((a) => a?.login)
-    .filter((login) => typeof login === "string" && login.length > 0);
+    .filter((login): login is string => typeof login === "string" && login.length > 0);
   return logins.length > 0 && !logins.some(isCopilotLogin);
 }

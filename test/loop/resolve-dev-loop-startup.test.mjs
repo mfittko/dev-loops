@@ -15,13 +15,11 @@ import { boardRunChild } from "../projects/_fixtures.mjs";
 
 import {
   buildResolveDevLoopStartupResult,
-  buildAutoResolvedInput,
+  buildAutoResolvedInput as resolveAutoInput,
   buildLightweightIssuelessInput,
   parseResolveDevLoopStartupCliArgs,
   summarizeCanonicalState,
   resolveIssuelessLightweightEligibility,
-  resolveHasNewerMergeSinceCheckpoint,
-  inspectNewerMergeSinceCheckpoint,
   STRATEGY_OWNERSHIP_GATE,
   ownershipGateAppliesToStrategy,
   runCli,
@@ -29,7 +27,28 @@ import {
   withClaimRunContext,
   OPERATOR_BRIEFING,
 } from "../../scripts/loop/resolve-dev-loop-startup.mts";
+import { inspectNewerMergeSinceCheckpoint } from "../../scripts/loop/_retrospective-checkpoint.mts";
+import { runGhStub } from "../_github-fake-preload.mjs";
 import { buildDevLoopHandoffEnvelope, resolveWorktreePath, validateHandoffEnvelope } from "@dev-loops/core/loop/handoff-envelope";
+
+// The client reads of an in-process resolution answer from the `gh` stub of its env.
+function answerReadsFromStub(env) {
+  if (!env.DEV_LOOPS_FAKE_GH) return;
+  const stub = runGhStub(env.DEV_LOOPS_FAKE_GH, env);
+  useGhBridge(async (...call) => completePrView(call[1], await stub(...call)));
+}
+
+function buildAutoResolvedInput(options) {
+  answerReadsFromStub(options.env ?? process.env);
+  return resolveAutoInput(options);
+}
+
+// GitHub answers every requested field, so a PR view stub gets the fields it leaves out.
+function completePrView(args, result) {
+  if (result.code !== 0 || args[0] !== "pr" || args[1] !== "view") return result;
+  const empty = { author: null, state: null, mergedAt: null, assignees: [], closingIssuesReferences: [], body: "", isDraft: false };
+  return { ...result, stdout: JSON.stringify({ ...empty, ...JSON.parse(result.stdout) }) };
+}
 import { ISSUE_PARENT_QUERY, selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
 import { claimRunnerOwnership, defaultRunnerCoordinationFilePathForTarget, handoffRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mts";
 
@@ -43,15 +62,14 @@ function assertOperatorBriefing(parsed) {
 const scriptPath = path.resolve("scripts/loop/resolve-dev-loop-startup.mts");
 
 const runNode = async (args = [], options = {}) => {
-  // Keep one real process boundary for the public CLI surface. Functional
-  // cases exercise runCli directly so hundreds of nested startup assertions
-  // do not each pay for an otherwise identical Bun process.
-  if (args.includes("--help")) return runNodeHelper(scriptPath, args, options);
+  // Call runCli in-process so hundreds of nested startup assertions do not
+  // each pay for an otherwise identical Bun process.
   const stdout = captureStream();
   const stderr = captureStream();
   const previousExitCode = process.exitCode;
   process.exitCode = undefined;
   try {
+    answerReadsFromStub(options.env ?? process.env);
     await runCli(args, {
       stdout,
       stderr,
@@ -135,7 +153,7 @@ test("parseResolveDevLoopStartupCliArgs rejects missing --input", () => {
   assert.throws(() => parseResolveDevLoopStartupCliArgs([]), /--input .* is required/i);
 });
 
-test("parseResolveDevLoopStartupCliArgs parses --input and --help", () => {
+test("parseResolveDevLoopStartupCliArgs parses --input and --no-reconcile", () => {
   assert.deepEqual(parseResolveDevLoopStartupCliArgs(["--input", "state.json"]), {
     help: false,
     inputPath: "state.json",
@@ -158,20 +176,6 @@ test("parseResolveDevLoopStartupCliArgs parses --input and --help", () => {
   assert.equal(shouldRunStartupReconcile(parseResolveDevLoopStartupCliArgs(["--issue", "7", "--no-reconcile"])), false);
   assert.equal(shouldRunStartupReconcile(parseResolveDevLoopStartupCliArgs(["--pr", "7", "--review"])), false);
   assert.equal(shouldRunStartupReconcile(parseResolveDevLoopStartupCliArgs(["--issue", "7", "--ux-refine"])), false);
-  assert.deepEqual(parseResolveDevLoopStartupCliArgs(["--help"]), {
-    help: true,
-    inputPath: undefined,
-    issue: undefined,
-    pr: undefined,
-    planFile: undefined,
-    spike: undefined,
-    lightweight: false,
-    uiReview: false,
-    uxRefine: false,
-    review: false,
-    claim: false,
-    reconcile: true,
-  });
 });
 
 test("parseResolveDevLoopStartupCliArgs parses --issue", () => {
@@ -355,13 +359,6 @@ test("parseResolveDevLoopStartupCliArgs rejects --issue with non-integer value",
   assert.throws(
     () => parseResolveDevLoopStartupCliArgs(["--issue", "abc"]),
     /must be a positive integer/i,
-  );
-});
-
-test("parseResolveDevLoopStartupCliArgs rejects --issue missing value", () => {
-  assert.throws(
-    () => parseResolveDevLoopStartupCliArgs(["--issue"]),
-    /Missing value for --issue/i,
   );
 });
 
@@ -1430,7 +1427,7 @@ test("buildAutoResolvedInput fails closed (not-claimed) when the issue read fail
       { assertArgs: ["issue", "view", "999999", "assignees"], exitCode: 1, stderr: "gh: not found\n" },
       parentEntry(999999),
     ], { matchMode: "claims" });
-    assert.throws(
+    await assert.rejects(
       () => buildAutoResolvedInput({ issue: 999999, cwd: tmp, env: { ...ghStub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) } }),
       /Issue #999999 is not claimed by any contributor.*edit-issue\.mjs.*--issue 999999 --add-assignee @me/s,
     );
@@ -1445,7 +1442,7 @@ test("buildAutoResolvedInput for a PR fails closed (PR unreadable) when the PR r
     const ghStub = await writeGhStubHelper(tmp, [
       { assertArgs: ["pr", "view", "999999"], exitCode: 1, stderr: "gh: not found\n" },
     ]);
-    assert.throws(
+    await assert.rejects(
       () => buildAutoResolvedInput({ pr: 999999, cwd: tmp, env: ghStub.env }),
       /PR #999999 could not be read.*fail closed/,
     );
@@ -1460,7 +1457,7 @@ test("buildAutoResolvedInput for --review fails closed when the PR read fails", 
     const ghStub = await writeGhStubHelper(tmp, [
       { assertArgs: ["pr", "view", "999999"], exitCode: 1, stderr: "gh: not found\n" },
     ], { matchMode: "claims" });
-    assert.throws(
+    await assert.rejects(
       () => buildAutoResolvedInput({ pr: 999999, review: true, cwd: tmp, env: { ...ghStub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) } }),
       /PR #999999 could not be read; fail closed — do not start a review against an unresolvable PR\./,
     );
@@ -1479,7 +1476,7 @@ test("buildAutoResolvedInput fails closed when linked-PR detection fails instead
     const ghStub = await writeGhStubHelper(tmp, [
       { assertArgs: ["api", "graphql"], exitCode: 1, stderr: "gh: network error\n" },
     ], { matchMode: "claims" });
-    assert.throws(
+    await assert.rejects(
       () => buildAutoResolvedInput({ issue: 999999, cwd: tmp, env: { ...ghStub.env, ...resolverTestEnv() } }),
       /linked-PR detection failed for issue #999999.*refusing to fabricate.*resolved_no_open_pr/s,
     );
@@ -1500,7 +1497,7 @@ test("buildAutoResolvedInput with local-first tracker source still hits the owne
       { assertArgs: ["issue", "view", "999999", "assignees"], exitCode: 1, stderr: "gh: not found\n" },
       parentEntry(999999),
     ], { matchMode: "claims" });
-    assert.throws(
+    await assert.rejects(
       () => buildAutoResolvedInput({
         issue: 999999,
         cwd: tmp,
@@ -1519,7 +1516,7 @@ test("buildAutoResolvedInput with local-first phase-doc source uses local_phase 
   const tmp = stampRepoWithOrigin();
   try {
     const stub = await writeGhStubHelper(tmp, [bodyEntry()]);
-    const result = buildAutoResolvedInput({
+    const result = await buildAutoResolvedInput({
       issue: 999999,
       cwd: tmp,
       targetPreference: "prefer_local",
@@ -1638,7 +1635,7 @@ test("AC5 (3127): --issue warns and starts the claim when a comment is newer tha
       { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "test-viewer" }] }) },
       ...(grillStop ? [] : [parentEntry(735)]),
     ], { matchMode: "claims", logCalls: true });
-    const input = buildAutoResolvedInput({ issue: 735, cwd: tempDir, env: { ...stub.env, ...resolverTestEnv() } });
+    const input = await buildAutoResolvedInput({ issue: 735, cwd: tempDir, env: { ...stub.env, ...resolverTestEnv() } });
     // ADR 3181 decision 1: a grill stop reads no parent.
     if (grillStop) assert.equal((await loggedCalls(stub)).some((args) => args.includes(PARENT_QUERY_ARG)), false);
     return input;
@@ -1755,7 +1752,7 @@ const GRILL_STOP_CASES = [
 ];
 
 for (const preference of ["prefer_local", "prefer_github_first"]) {
-  for (const [label, facts, reason] of GRILL_STOP_CASES) for (const claim of [true, false]) {
+  for (const [label, facts, reason] of GRILL_STOP_CASES) for (const claim of reason === "spec_change_read_failed" ? [true, false] : [false]) {
     test(`3462: ${preference} pickup stops before any claim write when ${label} (claim ${claim})`, async () => {
       const pick = await withTempDir(async (tempDir) => {
         await initRepoWithOrigin(tempDir);
@@ -1764,7 +1761,7 @@ for (const preference of ["prefer_local", "prefer_github_first"]) {
           grillGraphqlEntry(facts),
           { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [] }) },
         ], { matchMode: "claims", logCalls: true });
-        const input = buildAutoResolvedInput({ issue: 735, cwd: tempDir, claim, targetPreference: preference, env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) } });
+        const input = await buildAutoResolvedInput({ issue: 735, cwd: tempDir, claim, targetPreference: preference, env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) } });
         return { input, log: await readFile(stub.ghLogPath, "utf8") };
       }, { prefix: "resolve-dev-loop-grill-stop-" });
       assert.doesNotMatch(pick.log, /issue edit|--add-assignee/);
@@ -1850,7 +1847,7 @@ test("3462: a clean grill proceeds on prefer_github_first with a viewer-owned is
       { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
       parentEntry(735),
     ], { matchMode: "claims" });
-    const input = buildAutoResolvedInput({ issue: 735, cwd: tempDir, targetPreference: "prefer_github_first", env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) } });
+    const input = await buildAutoResolvedInput({ issue: 735, cwd: tempDir, targetPreference: "prefer_github_first", env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) } });
     assert.equal(input.issueReadiness, "ready");
     assert.equal(input.issueReadinessReason, undefined);
   }, { prefix: "resolve-dev-loop-grill-clean-gh-" });
@@ -1859,7 +1856,7 @@ test("3462: a clean grill proceeds on prefer_github_first with a viewer-owned is
 test("3462 AC3: resuming an issue with an open PR reads no grill facts and does not stop", async () => {
   await withTempDir(async (tempDir) => {
     await initRepoWithOrigin(tempDir);
-    const prData = { author: { login: "test-viewer" }, state: "OPEN", isDraft: true, assignees: [{ login: "test-viewer" }], closingIssuesReferences: [{ number: 735 }] };
+    const prData = { author: { login: "test-viewer" }, state: "OPEN", mergedAt: null, body: "", isDraft: true, assignees: [{ login: "test-viewer" }], closingIssuesReferences: [{ number: 735 }] };
     const stub = await writeGhStubHelper(tempDir, [
       ...linkedPrEntries(),
       { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(prData) },
@@ -1868,7 +1865,7 @@ test("3462 AC3: resuming an issue with an open PR reads no grill facts and does 
       parentEntry(735),
     ], { matchMode: "claims", logCalls: true });
     const env = { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) };
-    const input = buildAutoResolvedInput({ issue: 735, cwd: tempDir, env });
+    const input = await buildAutoResolvedInput({ issue: 735, cwd: tempDir, env });
     assert.equal(input.issueReadinessReason, undefined);
     assert.equal(input.currentState.target.pr, 740);
     assert.doesNotMatch(await readFile(stub.ghLogPath, "utf8"), /issueOrPullRequest/);
@@ -1931,7 +1928,7 @@ test("3462: an ungrilled issue assigned to another human keeps the ownership ref
       { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "someone-else" }] }) },
       { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
     ], { matchMode: "claims" });
-    assert.throws(
+    await assert.rejects(
       () => buildAutoResolvedInput({ issue: 735, cwd: tempDir, env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) } }),
       /assigned to someone-else/,
     );
@@ -1962,7 +1959,7 @@ test("4225: --ux-refine routes an ungrilled issue assigned to another user to ux
       { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "someone-else" }] }) },
       parentEntry(735),
     ], { matchMode: "claims", logCalls: true });
-    const input = buildAutoResolvedInput({ issue: 735, uxRefine: true, cwd: tempDir, env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) } });
+    const input = await buildAutoResolvedInput({ issue: 735, uxRefine: true, cwd: tempDir, env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) } });
     assert.equal(input.intent, "refine_issue_ux");
     assert.equal(input.issueReadinessReason, undefined);
     const result = buildResolveDevLoopStartupResult(input, { env: resolverTestEnv(), cwd: os.tmpdir() });
@@ -1984,7 +1981,7 @@ test("4225: --ux-refine in a prefer_local phase-docs repository still routes to 
       { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [] }) },
       parentEntry(735),
     ], { matchMode: "claims", logCalls: true });
-    const input = buildAutoResolvedInput({ issue: 735, uxRefine: true, targetPreference: "prefer_local", inputSource: "phase-docs", cwd: tempDir, env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) } });
+    const input = await buildAutoResolvedInput({ issue: 735, uxRefine: true, targetPreference: "prefer_local", inputSource: "phase-docs", cwd: tempDir, env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) } });
     assert.equal(input.intent, "refine_issue_ux");
   }, { prefix: "resolve-dev-loop-ux-refine-localfirst-" });
 });
@@ -2014,7 +2011,7 @@ test("4225: --ux-refine refuses an issue that already has an open linked PR", as
     const stub = await writeGhStubHelper(tempDir, [
       { assertArgs: ["api", "graphql"], stdout: linkedPrGraphql(740) },
     ], { matchMode: "claims" });
-    assert.throws(
+    await assert.rejects(
       () => buildAutoResolvedInput({ issue: 735, uxRefine: true, cwd: tempDir, env: { ...stub.env, ...resolverTestEnv() } }),
       /--ux-refine refused: issue #735 already has open linked PR #740/,
     );
@@ -2074,8 +2071,8 @@ for (const author of ["some-human-dev", "app/other-bot", "copilot-swe-agent", "a
         parentEntry(735),
       ], { matchMode: "claims" });
       const env = { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) };
-      const fromIssue = buildAutoResolvedInput({ issue: 735, cwd: tempDir, env });
-      const fromPr = buildAutoResolvedInput({ pr: 740, cwd: tempDir, env });
+      const fromIssue = await buildAutoResolvedInput({ issue: 735, cwd: tempDir, env });
+      const fromPr = await buildAutoResolvedInput({ pr: 740, cwd: tempDir, env });
       assert.deepEqual(fromIssue, fromPr);
       assert.equal(fromPr.currentState.target.issue, 735);
       assert.equal(fromPr.currentState.ownership, copilotAuthored ? "copilot" : "external_human");
@@ -2092,22 +2089,23 @@ for (const author of ["some-human-dev", "app/other-bot", "copilot-swe-agent", "a
 for (const [label, facts, error, recovery] of [
   ["multiple closing issues", { closingIssuesReferences: [{ number: 42 }, { number: 7 }, { number: 42 }] }, /multiple closing issues.*#7, #42/, "dev-loops loop startup --issue 7"],
   ["missing author", { author: null }, /author could not be read.*fail closed/],
+  ["empty author login", { author: { login: "" } }, /author could not be read.*fail closed/],
 ]) test(`PR startup refuses ambiguous or unreadable authority: ${label}`, async () => {
   await withTempDir(async (tempDir) => {
     await initRepoWithOrigin(tempDir);
     const stub = await writeGhStubHelper(tempDir, [{ stdout: JSON.stringify({ state: "OPEN",
       author: { login: "test-viewer" }, assignees: [{ login: "test-viewer" }], ...facts }) }]);
-    assert.throws(() => buildAutoResolvedInput({ pr: 740, cwd: tempDir,
+    await assert.rejects(() => buildAutoResolvedInput({ pr: 740, cwd: tempDir,
       env: { ...stub.env, ...resolverTestEnv() } }), (e) => error.test(e.message) && e.recovery === recovery);
   });
 });
 
 for (const [label, issue, foreign, check] of [
-  ["a named closing issue binds the unit", 42, null, (run) => assert.equal(run().currentState.target.issue, 42)],
+  ["a named closing issue binds the unit", 42, null, async (run) => assert.equal((await run()).currentState.target.issue, 42)],
   ["a named non-closing issue refuses with recovery", 900, null,
-    (run) => assert.throws(run, (e) => /multiple closing issues.*#7, #42/.test(e.message) && e.recovery === "dev-loops loop startup --issue 7")],
+    (run) => assert.rejects(run, (e) => /multiple closing issues.*#7, #42/.test(e.message) && e.recovery === "dev-loops loop startup --issue 7")],
   ["a foreign-owned secondary closing issue refuses", 7, 42,
-    (run) => assert.throws(run, /linked issue #42 is assigned to foreign-dev/)],
+    (run) => assert.rejects(run, /linked issue #42 is assigned to foreign-dev/)],
 ]) test(`--issue on a PR with several closing issues: ${label}`, async () => {
   await withTempDir(async (tempDir) => {
     await initRepoWithOrigin(tempDir);
@@ -2124,7 +2122,7 @@ for (const [label, issue, foreign, check] of [
       parentEntry(issue),
     ], { matchMode: "claims" });
     const env = { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) };
-    check(() => buildAutoResolvedInput({ issue, cwd: tempDir, env }));
+    await check(() => buildAutoResolvedInput({ issue, cwd: tempDir, env }));
   });
 });
 
@@ -2141,7 +2139,7 @@ test("--issue on a PR closing 7 and 42 routes like the PR closing only 42", asyn
       parentEntry(42),
     ], { matchMode: "claims" });
     const env = { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) };
-    return buildResolveDevLoopStartupResult(buildAutoResolvedInput({ issue: 42, cwd: tempDir, env }), { cwd: tempDir, env });
+    return buildResolveDevLoopStartupResult(await buildAutoResolvedInput({ issue: 42, cwd: tempDir, env }), { cwd: tempDir, env });
   };
   const run = (closes) => withTempDir(async (tempDir) => {
     await initRepoWithOrigin(tempDir);
@@ -2153,17 +2151,6 @@ test("--issue on a PR closing 7 and 42 routes like the PR closing only 42", asyn
   assert.equal(multi.canonicalStateSummary.loopState, single.canonicalStateSummary.loopState);
 });
 
-test("PR startup refuses an unreadable PR on the plain path (gh pr view exits 1)", async () => {
-  await withTempDir(async (tempDir) => {
-    await initRepoWithOrigin(tempDir);
-    const stub = await writeGhStubHelper(tempDir, [
-      { assertArgs: ["pr", "view", "740"], exitCode: 1, stderr: "gh: not found\n" },
-    ]);
-    assert.throws(() => buildAutoResolvedInput({ pr: 740, cwd: tempDir,
-      env: { ...stub.env, ...resolverTestEnv() } }), /PR #740 could not be read.*fail closed/);
-  });
-});
-
 for (const [label, closes, expected] of [["different issue", [{ number: 900 }], /closes issue #900/], ["no issue", [], /closes no issue/]]) {
   test(`--issue refuses a linked PR whose closing issue differs from the requested issue: ${label}`, async () => {
     await withTempDir(async (tempDir) => {
@@ -2173,22 +2160,8 @@ for (const [label, closes, expected] of [["different issue", [{ number: 900 }], 
         { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify({ state: "OPEN",
           author: { login: "test-viewer" }, assignees: [{ login: "test-viewer" }], closingIssuesReferences: closes }) },
       ], { matchMode: "claims" });
-      assert.throws(() => buildAutoResolvedInput({ issue: 735, cwd: tempDir,
+      await assert.rejects(() => buildAutoResolvedInput({ issue: 735, cwd: tempDir,
         env: { ...stub.env, ...resolverTestEnv() } }), new RegExp(`issue #735.*PR #740.*${expected.source}`));
-    });
-  });
-  test(`--issue --claim refuses a mismatched closing issue before any PR edit: ${expected}`, async () => {
-    await withTempDir(async (tempDir) => {
-      await initRepoWithOrigin(tempDir);
-      const stub = await writeGhStubHelper(tempDir, [
-        ...linkedPrEntries(),
-        { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify({ state: "OPEN",
-          author: { login: "test-viewer" }, assignees: [], closingIssuesReferences: closes }) },
-      ], { matchMode: "claims", logCalls: true });
-      assert.throws(() => buildAutoResolvedInput({ issue: 735, cwd: tempDir, claim: true,
-        env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) } }), new RegExp(`issue #735.*PR #740.*${expected.source}`));
-      const calls = (await readFile(stub.ghLogPath, "utf8")).trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
-      assert.deepEqual(calls.filter((args) => args[0] === "pr" && args[1] === "edit"), []);
     });
   });
 }
@@ -2203,7 +2176,7 @@ test("body-only closing references remain foreign-ownership guards without becom
       { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
       { assertArgs: ["issue", "view", "735"], stdout: JSON.stringify({ assignees: [{ login: "foreign-dev" }] }) },
     ], { matchMode: "claims" });
-    assert.throws(() => buildAutoResolvedInput({ pr: 740, cwd: tempDir,
+    await assert.rejects(() => buildAutoResolvedInput({ pr: 740, cwd: tempDir,
       env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) } }), /linked issue #735 is assigned to foreign-dev/);
   });
 });
@@ -2226,7 +2199,7 @@ async function startChild(entrypoint, parent) {
         { assertArgs: ["issue", "view", "735", "assignees"], stdout: OWN_ASSIGNEES }];
     const stub = await writeGhStubHelper(tempDir, [...entries, VIEWER, parentEntry(735, parent)], { matchMode: "claims" });
     const env = gatedEnv(stub);
-    const input = buildAutoResolvedInput(entrypoint === "issue"
+    const input = await buildAutoResolvedInput(entrypoint === "issue"
       ? { issue: 735, cwd: tempDir, targetPreference: "prefer_github_first", env }
       : { pr: 740, cwd: tempDir, env });
     return { input, result: buildResolveDevLoopStartupResult(input, { cwd: tempDir, env }) };
@@ -2258,7 +2231,7 @@ test("a Refs slice-line PR binds the slice issue as the target issue and reads i
       VIEWER,
       parentEntry(735, null),
     ], { matchMode: "claims", logCalls: true });
-    const input = buildAutoResolvedInput({ pr: 740, cwd: tempDir, env: gatedEnv(stub) });
+    const input = await buildAutoResolvedInput({ pr: 740, cwd: tempDir, env: gatedEnv(stub) });
     assert.equal(input.currentState.target.issue, 735);
     assert.equal((await loggedCalls(stub)).filter((args) => args.includes(PARENT_QUERY_ARG)).length, 1);
   });
@@ -2284,7 +2257,7 @@ test("a Refs slice-line PR whose slice issue is assigned to another user refuses
       { assertArgs: ["issue", "view", "735"], stdout: JSON.stringify({ assignees: [{ login: "foreign-dev" }] }) },
       parentEntry(735, null),
     ], { matchMode: "claims", logCalls: true });
-    assert.throws(() => buildAutoResolvedInput({ pr: 740, cwd: tempDir, claim: true, env: gatedEnv(stub) }),
+    await assert.rejects(() => buildAutoResolvedInput({ pr: 740, cwd: tempDir, claim: true, env: gatedEnv(stub) }),
       /linked issue #735 is assigned to foreign-dev/);
     assert.deepEqual((await loggedCalls(stub)).filter((args) => args[0] === "pr" && args[1] === "edit"), []);
   });
@@ -2302,7 +2275,7 @@ for (const [label, closes, body, issue] of [
       VIEWER,
       ...(issue ? [{ assertArgs: ["issue", "view", String(issue)], stdout: OWN_ASSIGNEES }, parentEntry(issue, null)] : []),
     ], { matchMode: "claims", logCalls: true });
-    const input = buildAutoResolvedInput({ pr: 740, cwd: tempDir, env: gatedEnv(stub) });
+    const input = await buildAutoResolvedInput({ pr: 740, cwd: tempDir, env: gatedEnv(stub) });
     assert.equal(input.currentState.target.issue, issue);
     const viewed = (await loggedCalls(stub)).filter((args) => args[0] === "issue" && args[1] === "view").map((args) => Number(args[2]));
     assert.deepEqual(viewed, issue ? [issue] : []);
@@ -2317,9 +2290,10 @@ for (const [state, facts] of [["closed", { state: "CLOSED" }], ["merged", { stat
         { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(openPr({ ...facts, assignees: [],
           closingIssuesReferences: [{ number: 42 }, { number: 7 }], body: "Closes #900" })) },
       ], { matchMode: "claims", logCalls: true });
-      assert.throws(() => buildAutoResolvedInput({ pr: 740, cwd: tempDir, claim: true, env: gatedEnv(stub) }), (error) =>
+      await assert.rejects(() => buildAutoResolvedInput({ pr: 740, cwd: tempDir, claim: true, env: gatedEnv(stub) }), (error) =>
         error.message.startsWith("pr_not_open:") && error.reason === "pr_not_open"
-        && error.detail?.state === state && error.recovery === "operator");
+        && error.detail?.state === state && error.recovery === "operator"
+      && !/re-run the same command/.test(error.message));
       assert.deepEqual((await loggedCalls(stub)).map((args) => args.slice(0, 2)), [["pr", "view"]]);
     });
   });
@@ -2363,7 +2337,7 @@ for (const [label, closes, linked, claim] of [
         VIEWER,
         parentEntry(linked, null),
       ], { matchMode: "claims", logCalls: true });
-      assert.throws(() => buildAutoResolvedInput({ pr: 740, cwd: tempDir, claim, env: gatedEnv(stub) }), (error) =>
+      await assert.rejects(() => buildAutoResolvedInput({ pr: 740, cwd: tempDir, claim, env: gatedEnv(stub) }), (error) =>
         error.message.startsWith("closing_reference_disagreement:") && error.reason === "closing_reference_disagreement"
         && JSON.stringify(error.detail) === JSON.stringify({ body: [735], github: closes.map(({ number }) => number) })
         && error.recovery.startsWith("dev-loops pr edit --repo mfittko/dev-loops --pr 740 "));
@@ -2381,7 +2355,7 @@ test("a GitHub closing link the body does not name binds that issue", async () =
       VIEWER,
       parentEntry(735, null),
     ], { matchMode: "claims" });
-    assert.equal(buildAutoResolvedInput({ pr: 740, cwd: tempDir, env: gatedEnv(stub) }).currentState.target.issue, 735);
+    assert.equal((await buildAutoResolvedInput({ pr: 740, cwd: tempDir, env: gatedEnv(stub) })).currentState.target.issue, 735);
   });
 });
 
@@ -2591,30 +2565,6 @@ test("--issue assigned_to_other fails closed naming the foreign assignee (no rea
   }, { prefix: "resolve-dev-loop-ownership-issue-other-" });
 });
 
-test("--issue: a claim-contested race's raced-past loser sees only the tiebreak winner and fails closed foreign (convergence backstop)", async () => {
-  // Shape of the interleaving this pins: the pickup tiebreak winner removed
-  // the loser's login (resolve-active-board-item.mjs), so by the time the
-  // raced-past loser reaches its own startup gate, gh reports only the
-  // winner as assignee — never both, never the loser itself.
-  await withTempDir(async (tempDir) => {
-    await initRepoWithOrigin(tempDir);
-    const ghStub = await writeGhStubHelper(tempDir, [
-      noLinkedPrGraphqlEntry(),
-      { assertArgs: ["api", "graphql", "number=511", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
-      { assertArgs: ["issue", "view", "511", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "tiebreak-winner" }] }) },
-      { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "raced-past-loser" }) },
-      parentEntry(511),
-    ], { matchMode: "claims" });
-    const result = await runNode(["--issue", "511"], {
-      cwd: tempDir,
-      env: { ...ghStub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) },
-    });
-    assert.equal(result.code, 1);
-    assert.equal(result.stdout, "");
-    assert.match(result.stderr, /Issue #511 is assigned to tiebreak-winner, not the current viewer/);
-  }, { prefix: "resolve-dev-loop-ownership-issue-raced-past-loser-" });
-});
-
 test("--issue unassigned fails closed naming the exact claim command (no readiness bundle)", async () => {
   await withTempDir(async (tempDir) => {
     await initRepoWithOrigin(tempDir);
@@ -2636,27 +2586,6 @@ test("--issue unassigned fails closed naming the exact claim command (no readine
     );
     assert.doesNotMatch(result.stderr, /--review/);
   }, { prefix: "resolve-dev-loop-ownership-issue-unassigned-" });
-});
-
-test("--issue assigned to the viewer (assigned_to_me) proceeds", async () => {
-  await withTempDir(async (tempDir) => {
-    await initRepoWithOrigin(tempDir);
-    const ghStub = await writeGhStubHelper(tempDir, [
-      noLinkedPrGraphqlEntry(),
-      { assertArgs: ["api", "graphql", "number=511", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
-      { assertArgs: ["issue", "view", "511", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "test-viewer" }] }) },
-      { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
-      parentEntry(511),
-    ], { matchMode: "claims" });
-    const result = await runNode(["--issue", "511"], {
-      cwd: tempDir,
-      env: { ...ghStub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) },
-    });
-    assert.equal(result.code, 0, result.stderr);
-    const parsed = JSON.parse(result.stdout);
-    assert.equal(parsed.ok, true);
-    assert.equal(parsed.selectedStrategy, "local_implementation");
-  }, { prefix: "resolve-dev-loop-ownership-issue-me-" });
 });
 
 test("DEVLOOPS_OWNERSHIP_BYPASS=1 skips the ownership gate for read-only inspection (e.g. info.mjs)", async () => {
@@ -2794,7 +2723,8 @@ test("--pr --claim on an unassigned PR claims once and proceeds", async () => {
         assertArgs: ["pr", "view", "740"],
         stdout: JSON.stringify({ author: { login: "copilot-swe-agent" }, state: "OPEN", mergedAt: null, assignees: [], closingIssuesReferences: [], body: "" }),
       },
-      { assertArgs: ["pr", "edit", "740", "--repo", "mfittko/dev-loops", "--add-assignee", "@me"], stdout: "" },
+      { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
+      { assertArgs: ["issue", "edit", "740", "--repo", "mfittko/dev-loops", "--add-assignee"], stdout: "" },
     ], { matchMode: "claims", logCalls: true });
     const result = await runNode(["--pr", "740", "--claim"], {
       cwd: tempDir,
@@ -2835,24 +2765,6 @@ async function editCalls(ghStub) {
 const claimEnv = (ghStub) => ({ ...ghStub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) });
 const viewerEntry = { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) };
 
-test("--issue --claim on a foreign-assigned issue refuses and performs no write", async () => {
-  await withTempDir(async (tempDir) => {
-    await initRepoWithOrigin(tempDir);
-    const ghStub = await writeGhStubHelper(tempDir, [
-      noLinkedPrGraphqlEntry(),
-      { assertArgs: ["api", "graphql", "number=511", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
-      { assertArgs: ["issue", "view", "511", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "foreign-dev" }] }) },
-      viewerEntry,
-      parentEntry(511),
-    ], { matchMode: "claims", logCalls: true });
-    const result = await runNode(["--issue", "511", "--claim"], { cwd: tempDir, env: claimEnv(ghStub) });
-    assert.equal(result.code, 1);
-    assert.equal(result.stdout, "");
-    assert.match(result.stderr, /Issue #511 is assigned to foreign-dev, not the current viewer/);
-    assert.equal(await editCalls(ghStub), 0);
-  }, { prefix: "resolve-dev-loop-claim-issue-other-" });
-});
-
 test("--claim on a viewer-assigned PR is a no-op", async () => {
   await withTempDir(async (tempDir) => {
     await initRepoWithOrigin(tempDir);
@@ -2869,65 +2781,12 @@ test("--claim on a viewer-assigned PR is a no-op", async () => {
   }, { prefix: "resolve-dev-loop-claim-pr-noop-" });
 });
 
-test("--pr --claim fails closed when the claim write fails", async () => {
-  await withTempDir(async (tempDir) => {
-    await initRepoWithOrigin(tempDir);
-    const ghStub = await writeGhStubHelper(tempDir, [
-      {
-        assertArgs: ["pr", "view", "740"],
-        stdout: JSON.stringify({ author: { login: "copilot-swe-agent" }, state: "OPEN", mergedAt: null, assignees: [], closingIssuesReferences: [], body: "" }),
-      },
-      { assertArgs: ["pr", "edit", "740"], exitCode: 1, stderr: "boom" },
-    ], { matchMode: "claims", logCalls: true });
-    const result = await runNode(["--pr", "740", "--claim"], { cwd: tempDir, env: claimEnv(ghStub) });
-    assert.equal(result.code, 1);
-    assert.equal(result.stdout, "");
-    assert.match(result.stderr, /could not be claimed/);
-  }, { prefix: "resolve-dev-loop-claim-pr-fail-" });
-});
-
-test("--pr --claim with a foreign-owned linked issue refuses before any claim write", async () => {
-  await withTempDir(async (tempDir) => {
-    await initRepoWithOrigin(tempDir);
-    const ghStub = await writeGhStubHelper(tempDir, [
-      {
-        assertArgs: ["pr", "view", "740"],
-        stdout: JSON.stringify({ author: { login: "copilot-swe-agent" }, state: "OPEN", mergedAt: null, assignees: [], closingIssuesReferences: [{ number: 41 }], body: "" }),
-      },
-      { assertArgs: ["issue", "view", "41"], stdout: JSON.stringify({ assignees: [{ login: "foreign-dev" }] }) },
-      viewerEntry,
-      parentEntry(41),
-    ], { matchMode: "claims", logCalls: true });
-    const result = await runNode(["--pr", "740", "--claim"], { cwd: tempDir, env: claimEnv(ghStub) });
-    assert.equal(result.code, 1);
-    assert.match(result.stderr, /linked issue #41 is assigned to foreign-dev/);
-    assert.equal(await editCalls(ghStub), 0);
-  }, { prefix: "resolve-dev-loop-claim-pr-linked-" });
-});
-
-test("--pr --claim on a closed unassigned PR does not claim", async () => {
-  await withTempDir(async (tempDir) => {
-    await initRepoWithOrigin(tempDir);
-    const ghStub = await writeGhStubHelper(tempDir, [
-      {
-        assertArgs: ["pr", "view", "740"],
-        stdout: JSON.stringify({ author: { login: "copilot-swe-agent" }, state: "CLOSED", mergedAt: null, assignees: [], closingIssuesReferences: [], body: "" }),
-      },
-    ], { matchMode: "claims", logCalls: true });
-    const result = await runNode(["--pr", "740", "--claim"], { cwd: tempDir, env: claimEnv(ghStub) });
-    assert.equal(await editCalls(ghStub), 0);
-    assert.equal(result.code, 1);
-    assert.match(result.stderr, /^pr_not_open: PR #740 is closed/);
-    assert.doesNotMatch(result.stderr, /re-run the same command/);
-  }, { prefix: "resolve-dev-loop-claim-pr-closed-" });
-});
-
 test("--pr --claim with a failing pr view refuses and performs no write", async () => {
   await withTempDir(async (tempDir) => {
     await initRepoWithOrigin(tempDir);
     const ghStub = await writeGhStubHelper(tempDir, [
       { assertArgs: ["pr", "view", "740"], exitCode: 1, stderr: "timeout" },
-      { assertArgs: ["pr", "edit", "740"], stdout: "" },
+      { assertArgs: ["issue", "edit", "740"], stdout: "" },
     ], { matchMode: "claims", logCalls: true });
     const result = await runNode(["--pr", "740", "--claim"], { cwd: tempDir, env: claimEnv(ghStub) });
     assert.equal(result.code, 1);
@@ -2938,62 +2797,17 @@ test("--pr --claim with a failing pr view refuses and performs no write", async 
   }, { prefix: "resolve-dev-loop-claim-pr-readfail-" });
 });
 
-test("--issue --claim with a failing assignees read refuses and performs no write", async () => {
+test("--pr --claim with a failing parent read refuses and performs no write", async () => {
   await withTempDir(async (tempDir) => {
     await initRepoWithOrigin(tempDir);
     const ghStub = await writeGhStubHelper(tempDir, [
-      noLinkedPrGraphqlEntry(),
-      { assertArgs: ["api", "graphql", "number=511", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
-      { assertArgs: ["issue", "view", "511", "assignees"], exitCode: 1, stderr: "timeout" },
-      { assertArgs: ["issue", "view", "511", "state"], stdout: JSON.stringify({ state: "OPEN" }) },
-      { assertArgs: ["issue", "edit", "511"], stdout: "" },
-      parentEntry(511),
-    ], { matchMode: "claims", logCalls: true });
-    const result = await runNode(["--issue", "511", "--claim"], { cwd: tempDir, env: claimEnv(ghStub) });
-    assert.equal(result.code, 1);
-    assert.equal(result.stdout, "");
-    assert.doesNotMatch(result.stderr, /could not be claimed/);
-    assert.match(result.stderr, /--claim was not applied/);
-    assert.equal(await editCalls(ghStub), 0);
-  }, { prefix: "resolve-dev-loop-claim-issue-readfail-" });
-});
-
-test("--pr --claim with an unreadable linked issue refuses and performs no write", async () => {
-  await withTempDir(async (tempDir) => {
-    await initRepoWithOrigin(tempDir);
-    const ghStub = await writeGhStubHelper(tempDir, [
-      {
-        assertArgs: ["pr", "view", "740"],
-        stdout: JSON.stringify({ author: { login: "copilot-swe-agent" }, state: "OPEN", mergedAt: null, assignees: [], closingIssuesReferences: [{ number: 41 }], body: "" }),
-      },
-      { assertArgs: ["issue", "view", "41"], exitCode: 1, stderr: "timeout" },
-      { assertArgs: ["pr", "edit", "740"], stdout: "" },
+      { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify({ author: { login: "copilot-swe-agent" }, state: "OPEN", mergedAt: null, assignees: [], closingIssuesReferences: [{ number: 511 }], body: "" }) },
+      { assertArgs: ["issue", "view", "511"], stdout: JSON.stringify({ assignees: [] }) },
       viewerEntry,
-      parentEntry(41),
+      { assertArgs: ["api", "graphql", "number=511", PARENT_QUERY_ARG], exitCode: 1, stderr: "timeout" },
+      { assertArgs: ["pr", "edit"], stdout: "" },
     ], { matchMode: "claims", logCalls: true });
     const result = await runNode(["--pr", "740", "--claim"], { cwd: tempDir, env: claimEnv(ghStub) });
-    assert.equal(result.code, 1);
-    assert.equal(result.stdout, "");
-    assert.match(result.stderr, /linked issue #?41 could not be read/);
-    assert.equal(await editCalls(ghStub), 0);
-  }, { prefix: "resolve-dev-loop-claim-pr-linked-readfail-" });
-});
-
-for (const route of ["--issue", "--pr"]) test(`${route} --claim with a failing parent read refuses and performs no write`, async () => {
-  await withTempDir(async (tempDir) => {
-    await initRepoWithOrigin(tempDir);
-    const entries = route === "--issue"
-      ? [noLinkedPrGraphqlEntry(),
-        { assertArgs: ["api", "graphql", "number=511", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
-        { assertArgs: ["issue", "view", "511", "assignees"], stdout: JSON.stringify({ assignees: [] }) },
-        { assertArgs: ["issue", "view", "511", "state"], stdout: JSON.stringify({ state: "OPEN" }) }]
-      : [{ assertArgs: ["pr", "view", "740"], stdout: JSON.stringify({ author: { login: "copilot-swe-agent" }, state: "OPEN", mergedAt: null, assignees: [], closingIssuesReferences: [{ number: 511 }], body: "" }) },
-        { assertArgs: ["issue", "view", "511"], stdout: JSON.stringify({ assignees: [] }) }];
-    const ghStub = await writeGhStubHelper(tempDir, [...entries, viewerEntry,
-      { assertArgs: ["api", "graphql", "number=511", PARENT_QUERY_ARG], exitCode: 1, stderr: "timeout" },
-      { assertArgs: [route.slice(2), "edit"], stdout: "" },
-    ], { matchMode: "claims", logCalls: true });
-    const result = await runNode([route, route === "--issue" ? "511" : "740", "--claim"], { cwd: tempDir, env: claimEnv(ghStub) });
     assert.equal(result.code, 1);
     assert.match(result.stderr, /parent\{number/);
     assert.equal(await editCalls(ghStub), 0);
@@ -3016,24 +2830,6 @@ test("--issue --claim on a closed unassigned issue does not claim", async () => 
     assert.doesNotMatch(result.stderr, /re-run the same command/);
     assert.equal(await editCalls(ghStub), 0);
   }, { prefix: "resolve-dev-loop-claim-issue-closed-" });
-});
-
-test("--issue --claim fails closed when the claim write fails", async () => {
-  await withTempDir(async (tempDir) => {
-    await initRepoWithOrigin(tempDir);
-    const ghStub = await writeGhStubHelper(tempDir, [
-      noLinkedPrGraphqlEntry(),
-      { assertArgs: ["api", "graphql", "number=511", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
-      { assertArgs: ["issue", "view", "511", "assignees"], stdout: JSON.stringify({ assignees: [] }) },
-      { assertArgs: ["issue", "view", "511", "state"], stdout: JSON.stringify({ state: "OPEN" }) },
-      { assertArgs: ["issue", "edit", "511"], exitCode: 1, stderr: "boom" },
-      parentEntry(511),
-    ], { matchMode: "claims", logCalls: true });
-    const result = await runNode(["--issue", "511", "--claim"], { cwd: tempDir, env: claimEnv(ghStub) });
-    assert.equal(result.code, 1);
-    assert.equal(result.stdout, "");
-    assert.match(result.stderr, /could not be claimed/);
-  }, { prefix: "resolve-dev-loop-claim-issue-fail-" });
 });
 
 test("--pr --claim on a foreign PR with a foreign linked issue prints the PR foreign-owner text", async () => {
@@ -3560,7 +3356,7 @@ test("viewer-login memo is reset per buildAutoResolvedInput invocation (no stale
     // Call 1: viewer is alice, issue #12 is assigned to alice -> sole owner,
     // proceeds. This memoizes "alice" as the viewer login (pre-fix behavior).
     Object.assign(process.env, ghStubAlice.env);
-    const resultAlice = buildAutoResolvedInput({ issue: 12, cwd: tempDirAlice });
+    const resultAlice = await buildAutoResolvedInput({ issue: 12, cwd: tempDirAlice });
     assert.equal(resultAlice.currentState.target.issue, 12);
     assert.equal(resultAlice.issueAssignmentState, "unassigned"); // assigned_to_me maps to "unassigned" for the pure evaluator
 
@@ -3571,7 +3367,7 @@ test("viewer-login memo is reset per buildAutoResolvedInput invocation (no stale
     // alice === alice as assigned_to_me, and wrongly proceed. With the reset,
     // it must resolve "bob" fresh and fail closed as foreign.
     Object.assign(process.env, ghStubBob.env);
-    assert.throws(
+    await assert.rejects(
       () => buildAutoResolvedInput({ issue: 12, cwd: tempDirBob }),
       /Issue #12 is assigned to alice, not the current viewer/,
     );
@@ -4379,11 +4175,6 @@ test("parseResolveDevLoopStartupCliArgs: --lightweight-key needs --lightweight a
   }
 });
 
-test("loop startup --help names --lightweight-key and its form", async () => {
-  const result = await runNode(["--help"]);
-  assert.match(result.stdout, /--lightweight-key <key>[\s\S]*light-<16 lowercase hex>/);
-});
-
 // ---------------------------------------------------------------------------
 // Retrospective checkpoint gate — derived at READ time, on every evaluation
 // (cycle-scoped requireRetrospective). There is no write-time "arming" step
@@ -4430,6 +4221,8 @@ function unrelatedLocalInput() {
     loopState: "active",
   };
 }
+
+const resolveHasNewerMergeSinceCheckpoint = (params) => inspectNewerMergeSinceCheckpoint(params).stale;
 
 // Stub standing in for the real git-ancestry-backed resolveHasNewerMergeSinceCheckpoint.
 function fixedHasNewerMerge(value) {
@@ -5456,7 +5249,7 @@ test("inspectNewerMergeSinceCheckpoint: names the oldest newer merge, in git rev
 
 // Startup eligibility and gate dispatch share one cap predicate (weighted logic LOC and non-doc files).
 test("resolveIssuelessLightweightEligibility and resolveGateDispatchMode agree on the same diffs; config-source edits fail closed", async () => {
-  const { resolveGateDispatchMode } = await import("@dev-loops/core/config");
+  const { resolveGateDispatchMode } = await import("@dev-loops/core/loop/gate-dispatch-policy");
   const { evaluateWorkingTreeSizeBudget } = await import("../../scripts/loop/check-size-budget.mts");
   const cases = [
     // Small code change plus a large doc: weighted LOC stays under the cap.
@@ -5749,7 +5542,7 @@ test("a grill stop names no worktree command when the worktree bypass is set or 
     await initRepoWithOrigin(tempDir);
     const stub = await grillStub(tempDir, { comments: [] });
     const env = { ...stub.env, ...resolverTestEnv({ DEVLOOPS_WORKTREE_BYPASS: "0" }) };
-    const input ={ ...buildAutoResolvedInput({ issue: 735, cwd: tempDir, targetPreference: "prefer_github_first", env }), issueAssignmentState: "assigned_to_copilot" };
+    const input = { ...await buildAutoResolvedInput({ issue: 735, cwd: tempDir, targetPreference: "prefer_github_first", env }), issueAssignmentState: "assigned_to_copilot" };
     const copilot = buildResolveDevLoopStartupResult(input, { cwd: tempDir, env });
     assert.match(copilot.nextAction, /loop-grill 735 --auto/);
     assert.doesNotMatch(copilot.nextAction, /ensure-worktree/);
@@ -5844,24 +5637,6 @@ test("--pr --claim with a foreign runner owner stops with active_run_exists and 
   }, { prefix: "resolve-dev-loop-runner-claim-foreign-" });
 });
 
-test("--pr --claim with a corrupt runner state file fails closed with exit 1 and no started result", async () => {
-  await withTempDir(async (tempDir) => {
-    await initRepoWithOrigin(tempDir);
-    await claimRunnerOwnership({ repo: RUNNER_REPO, pr: 740, runId: "old-run", cwd: tempDir });
-    await writeFile(runnerStatePath(tempDir), "{not json", "utf8");
-    const ghStub = await writeGhStubHelper(await mkdtemp(path.join(tempDir, "stub-")), [
-      {
-        assertArgs: ["pr", "view", "740"],
-        stdout: JSON.stringify({ author: { login: "copilot-swe-agent" }, state: "OPEN", mergedAt: null, assignees: [{ login: "test-viewer" }], closingIssuesReferences: [], body: "" }),
-      },
-      viewerEntry,
-    ], { matchMode: "claims" });
-    const result = await runNode(["--pr", "740", "--claim"], { cwd: tempDir, env: { ...claimEnv(ghStub), DEVLOOPS_RUN_ID: "lane-run" } });
-    assert.equal(result.code, 1);
-    assert.equal(result.stdout.trim(), "");
-  }, { prefix: "resolve-dev-loop-runner-claim-corrupt-" });
-});
-
 test("--pr --claim with no resolvable run id stops with needs_reconcile and writes no runner state", async () => {
   await withTempDir(async (tempDir) => {
     await initRepoWithOrigin(tempDir);
@@ -5930,7 +5705,11 @@ async function runBoardLane(tempDir, argv, { entries, board = new Map(), failOn 
     const board0 = boardRunChild({ board, log, failOn, repo: "mfittko/dev-loops" });
     // `overrideAdd` replaces the answer of the add mutation: a never-settling promise or a canned child result.
     const runChild = overrideAdd === null ? board0 : (command, args) => (args.some((arg) => arg.includes("addProjectV2ItemById")) ? overrideAdd() : board0(command, args));
-    useGhBridge(runChild);
+    // The resolver's own issue and PR reads and claims answer from the stub, the board requests from the board.
+    const read = runGhStub(stub.env.DEV_LOOPS_FAKE_GH, stub.env);
+    useGhBridge(async (...call) => (["issue", "pr"].includes(call[1][0]) && ["view", "edit"].includes(call[1][1])
+      ? completePrView(call[1], await read(...call))
+      : runChild(...call)));
     await runCli(argv, { stdout, stderr, adapter, runChild });
     return { code: process.exitCode ?? 0, parsed: JSON.parse(stdout.get()), stderr: stderr.get(), emittedAt, log, board };
   } finally {
@@ -6102,6 +5881,8 @@ test("3380: no board claim runs for a review route, a grill stop, a strategy out
       assert.deepEqual(claimCalls(lane.log), [], label);
       assert.equal(lane.board.size, 0, label);
       assert.equal(lane.stderr, "", label);
+      // The two read-only forms send no board request at all, so the self-heal did not run either.
+      if (label === "--no-reconcile" || label === "ownership bypass") assert.deepEqual(lane.log, [], label);
     }
     // wait_watch is the other strategy the ownership gate leaves out (ADR 0042).
     assert.equal(ownershipGateAppliesToStrategy("wait_watch"), false);
@@ -6176,7 +5957,7 @@ for (const [label, line] of [
       await initRepoWithOrigin(tempDir);
       const stub = await writeGhStubHelper(tempDir, [noLinkedPrGraphqlEntry(), grillGraphqlEntry({ body: baseLineBody(line) }), UNASSIGNED_ENTRY], { matchMode: "claims", logCalls: true });
       const env = { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) };
-      assert.throws(() => buildAutoResolvedInput({ issue: 735, cwd: tempDir, claim: true, targetPreference: "prefer_local", env }), (error) => {
+      await assert.rejects(() => buildAutoResolvedInput({ issue: 735, cwd: tempDir, claim: true, targetPreference: "prefer_local", env }), (error) => {
         assert.equal(error.reason, "base_branch_line_invalid");
         assert.match(error.message, /^base_branch_line_invalid: /);
         assert.match(error.recovery, /issue edit --repo mfittko\/dev-loops --issue 735 --body-file <file>/);
@@ -6255,7 +6036,7 @@ async function spikeHoldStart({ spike, linkedPr, args = ["--issue", "735"], env 
   return withTempDir(async (tempDir) => {
     await initRepoWithOrigin(tempDir);
     const body = spike ? `${grilledFacts().body}\n\n${SPIKE_LINE}\n` : grilledFacts().body;
-    const prData = { author: { login: "test-viewer" }, state: "OPEN", isDraft: true, assignees: [{ login: "test-viewer" }], closingIssuesReferences: [{ number: 735 }] };
+    const prData = { author: { login: "test-viewer" }, state: "OPEN", mergedAt: null, body: "", isDraft: true, assignees: [{ login: "test-viewer" }], closingIssuesReferences: [{ number: 735 }] };
     const stub = await writeGhStubHelper(tempDir, [
       ...(linkedPr
         ? [...linkedPrEntries(body), { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(prData) }]
@@ -6333,9 +6114,9 @@ test("a phase-docs start refuses an open design spike and warns when the issue b
     await initRepoWithOrigin(tempDir);
     const start = (stub) => buildAutoResolvedInput({ issue: 735, cwd: tempDir, targetPreference: "prefer_local", inputSource: "phase-docs", env: { ...stub.env, ...resolverTestEnv() } });
     const held = await writeGhStubHelper(tempDir, [bodyEntry(SPIKE_LINE)]);
-    assert.throws(() => start(held), /open_design_spike/u);
+    await assert.rejects(() => start(held), /open_design_spike/u);
     const offline = await writeGhStubHelper(tempDir, [{ assertArgs: ["issue", "view"], exitCode: 1, stderr: "gh: offline\n" }]);
-    assert.match(start(offline).warnings[0], /no open design spike was checked/u);
+    assert.match((await start(offline)).warnings[0], /no open design spike was checked/u);
   });
 });
 

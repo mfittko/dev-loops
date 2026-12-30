@@ -1,11 +1,7 @@
 #!/usr/bin/env node
-import { parseArgs } from "node:util";
 import { readFile } from "node:fs/promises";
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import {
-  parsePrNumber,
-  requireTokenValue,
-} from "../_cli-primitives.mts";
+import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
+import { parseCliTokens, parsePrNumber } from "@dev-loops/core/cli/primitives";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import {
   authorMatchesFilter,
@@ -16,8 +12,9 @@ import {
   replyAndMaybeResolve,
   validateResolutionMessage,
 } from "./_review-thread-mutations.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
-import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { parseReviewThreads } from "@dev-loops/core/github/review-threads";
+import { loadCommentTrustConfig, TRUST_REFUSAL } from "./_comment-trust-config.mts";
 const USAGE = `Usage: reply-resolve-review-threads.mjs --repo <owner/name> --pr <number> [--author <login>] (((--message <text> | stdin) --disposition <fixed|deferred|rejected>) | --message-map <path>) [--resolve]
 Reply to all matching unresolved review threads on one PR and optionally resolve them.
 A message source is always required, in one of two mutually exclusive modes:
@@ -57,84 +54,66 @@ Exit codes:
   1  Argument error or gh/runtime failure
   2  Invalid --jq filter
   3  Comment trust config refused (stderr JSON with a state field)`.trim();
-const parseError = buildParseError(USAGE);
-export function parseReplyResolveThreadsCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      pr: { type: "string" },
-      author: { type: "string" },
-      message: { type: "string" },
-      "message-map": { type: "string" },
-      disposition: { type: "string" },
-      resolve: { type: "boolean" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  const options = {
-    help: false,
-    repo: undefined,
-    pr: undefined,
-    author: "all",
-    message: undefined,
-    messageMap: undefined,
-    disposition: undefined,
-    resolve: false,
+const parseError = (message: string) => buildParseError(USAGE)(message);
+
+interface BatchOptions extends OutputOptions {
+  help: boolean;
+  repo: string;
+  pr: number;
+  author: string;
+  message?: string;
+  messageMap?: string;
+  disposition?: string;
+  resolve: boolean;
+}
+
+interface Seams {
+  stdin?: NodeJS.ReadableStream & { isTTY?: boolean; unref?: () => void; destroy?: () => void };
+}
+
+type MessageMap = Record<string, { body: string; disposition: string }>;
+type ParsedThreads = ReturnType<typeof parseReviewThreads>;
+type ParsedComment = ParsedThreads["comments"][number];
+
+interface ReplyResult {
+  threadId: string;
+  commentId: number;
+  replyId: number;
+  replyUrl: string;
+  resolved: boolean;
+}
+
+export function parseReplyResolveThreadsCliArgs(argv: string[]) {
+  const { values } = parseCliTokens(argv, {
+    ...COMMAND_OPTIONS,
+    repo: { type: "string" },
+    pr: { type: "string" },
+    author: { type: "string" },
+    message: { type: "string" },
+    "message-map": { type: "string" },
+    disposition: { type: "string" },
+    resolve: { type: "boolean", inline: "ignore" },
+  }, parseError, { help: true });
+  const options: BatchOptions = {
+    help: values.get("help") === true,
+    repo: values.get("repo")?.trim(),
+    pr: values.get("pr"),
+    author: values.get("author")?.trim() ?? "all",
+    message: values.get("message"),
+    messageMap: values.get("message-map")?.trim(),
+    disposition: values.get("disposition")?.trim(),
+    resolve: values.has("resolve"),
+    jq: values.get("jq"),
+    silent: values.get("silent") === true,
+    fields: values.get("fields"),
   };
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePrNumber(requireTokenValue(token, parseError), parseError);
-      continue;
-    }
-    if (token.name === "author") {
-      options.author = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "message") {
-      options.message = requireTokenValue(token, parseError);
-      continue;
-    }
-    if (token.name === "message-map") {
-      const messageMap = requireTokenValue(token, parseError).trim();
-      if (messageMap.length === 0) {
-        throw parseError("--message-map requires a non-empty path");
-      }
-      options.messageMap = messageMap;
-      continue;
-    }
-    if (token.name === "disposition") {
-      const value = requireTokenValue(token, parseError).trim();
-      if (!REPLY_DISPOSITIONS.includes(value)) {
-        throw parseError(`--disposition must be one of ${REPLY_DISPOSITIONS.join("|")}`);
-      }
-      options.disposition = value;
-      continue;
-    }
-    if (token.name === "resolve") {
-      options.resolve = true;
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
+  if (options.help) return options;
+  if (values.has("pr")) options.pr = parsePrNumber(values.get("pr"), parseError);
+  if (options.messageMap === "") {
+    throw parseError("--message-map requires a non-empty path");
+  }
+  if (options.disposition !== undefined && !REPLY_DISPOSITIONS.includes(options.disposition)) {
+    throw parseError(`--disposition must be one of ${REPLY_DISPOSITIONS.join("|")}`);
   }
   if (options.repo === undefined || options.pr === undefined) {
     throw parseError("Replying and resolving review threads requires both --repo <owner/name> and --pr <number>");
@@ -158,7 +137,7 @@ export function parseReplyResolveThreadsCliArgs(argv) {
   }
   return options;
 }
-async function readStdinText(stdin) {
+async function readStdinText(stdin: NonNullable<Seams["stdin"]>) {
   let text = "";
   stdin.setEncoding?.("utf8");
   for await (const chunk of stdin) {
@@ -176,10 +155,10 @@ async function readStdinText(stdin) {
 // way the stdin handle is released so the event loop can drain and the tool
 // always terminates.
 const CONFLICT_STDIN_TIMEOUT_MS = 500;
-function readStdinConflictProbe(stdin, timeoutMs) {
-  return new Promise((resolve) => {
+function readStdinConflictProbe(stdin: NonNullable<Seams["stdin"]>, timeoutMs: number) {
+  return new Promise<string | undefined>((resolve) => {
     let settled = false;
-    let timer;
+    let timer: NodeJS.Timeout | undefined;
     const cleanup = () => {
       clearTimeout(timer);
       stdin.off?.("data", onData);
@@ -194,7 +173,7 @@ function readStdinConflictProbe(stdin, timeoutMs) {
         stdin.destroy?.();
       }
     };
-    const finish = (value) => {
+    const finish = (value: string | undefined) => {
       if (settled) {
         return;
       }
@@ -206,7 +185,7 @@ function readStdinConflictProbe(stdin, timeoutMs) {
     // '' or whitespace-only on clean EOF is not a conflict; undefined only on
     // timeout (idle pipe) so the caller proceeds with --message.
     let text = "";
-    const onData = (chunk) => {
+    const onData = (chunk: unknown) => {
       text += String(chunk);
       if (text.trim().length > 0) {
         finish(text);
@@ -228,7 +207,7 @@ function readStdinConflictProbe(stdin, timeoutMs) {
 // never read or probed in that mode. --message and --message-map are already
 // mutually exclusive by the time this runs (parseReplyResolveThreadsCliArgs),
 // so the --message branch below never sees a map alongside it.
-async function resolveMessageInput(options, { stdin = process.stdin } = {}) {
+async function resolveMessageInput(options: BatchOptions, { stdin = process.stdin }: Seams = {}) {
   if (typeof options.message === "string") {
     if (stdin.isTTY) {
       if (options.message.trim().length === 0) {
@@ -257,14 +236,14 @@ async function resolveMessageInput(options, { stdin = process.stdin } = {}) {
   }
   return stdinText;
 }
-async function loadMessageMap(mapPath) {
+async function loadMessageMap(mapPath: string) {
   let raw;
   try {
     raw = await readFile(mapPath, "utf8");
   } catch (error) {
     throw new Error(`Cannot read --message-map "${mapPath}": ${error instanceof Error ? error.message : String(error)}`);
   }
-  let parsed;
+  let parsed: Record<string, { message?: unknown; disposition?: unknown } | null>;
   try {
     parsed = JSON.parse(raw);
   } catch {
@@ -273,24 +252,24 @@ async function loadMessageMap(mapPath) {
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new Error(`--message-map "${mapPath}" must contain a JSON object mapping threadId to { message, disposition }`);
   }
-  const entries = {};
+  const entries: MessageMap = {};
   for (const [threadId, entry] of Object.entries(parsed)) {
     if (entry === null || typeof entry !== "object" || typeof entry.message !== "string") {
       throw new Error(`--message-map "${mapPath}" entry "${threadId}" must be an object with a string "message" reply body`);
     }
-    assertReplyDisposition(entry.disposition, `--message-map "${mapPath}" entry "${threadId}" disposition`);
+    const disposition = assertReplyDisposition(entry.disposition, `--message-map "${mapPath}" entry "${threadId}" disposition`);
     validateResolutionMessage(entry.message);
-    entries[threadId] = { body: entry.message, disposition: entry.disposition };
+    entries[threadId] = { body: entry.message, disposition };
   }
   return entries;
 }
-function commentRecencyValue(comment) {
+function commentRecencyValue(comment: ParsedComment) {
   if (typeof comment?.databaseId === "string" && /^\d+$/.test(comment.databaseId)) {
     return Number(comment.databaseId);
   }
   return Number.NaN;
 }
-function selectNewestMatchingComment(parsed, threadId, author) {
+function selectNewestMatchingComment(parsed: ParsedThreads, threadId: string, author: string) {
   const candidates = parsed.comments.filter((comment) => (
     comment.threadId === threadId
     && authorMatchesFilter(comment.author?.login, author)
@@ -299,9 +278,6 @@ function selectNewestMatchingComment(parsed, threadId, author) {
     return null;
   }
   return candidates.reduce((latest, comment) => {
-    if (latest === null) {
-      return comment;
-    }
     const latestRecency = commentRecencyValue(latest);
     const commentRecency = commentRecencyValue(comment);
     if (Number.isFinite(latestRecency) && Number.isFinite(commentRecency) && commentRecency !== latestRecency) {
@@ -314,15 +290,15 @@ function selectNewestMatchingComment(parsed, threadId, author) {
       return comment;
     }
     return latest;
-  }, null);
+  });
 }
 // Single predicate for "does this messageMap carry an entry for this thread",
 // shared by the coverage check and the body-selection lookup in runCli below
 // (both need the exact same hasOwnProperty test against a possibly-null map).
-function hasMessageMapEntry(messageMap, threadId) {
+function hasMessageMapEntry(messageMap: MessageMap | null, threadId: string): messageMap is MessageMap {
   return messageMap !== null && Object.prototype.hasOwnProperty.call(messageMap, threadId);
 }
-export function planBatchReplyTargets(parsed, author, { includeResolved = false } = {}) {
+export function planBatchReplyTargets(parsed: ParsedThreads, author: string, { includeResolved = false } = {}) {
   // An all-untrusted or trust-incomplete thread is no target (ADR 0238): skip it even when its message map carries an entry.
   const eligibleThreads = parsed.threads.filter((thread) => (includeResolved || !thread.isResolved) && !thread.untrusted && !thread.trustIncomplete);
   const matchedTargets = [];
@@ -346,7 +322,7 @@ export function planBatchReplyTargets(parsed, author, { includeResolved = false 
     skippedThreadCount,
   };
 }
-function buildPartialProgress({ repo, pr, author, resolve, matchedThreadCount, skippedThreadCount, results }) {
+function buildPartialProgress({ repo, pr, author, resolve, matchedThreadCount, skippedThreadCount, results }: Pick<BatchOptions, "repo" | "pr" | "author" | "resolve"> & { matchedThreadCount: number; skippedThreadCount: number; results: ReplyResult[] }) {
   const resolvedThreadCount = results.filter((entry) => entry.resolved).length;
   return {
     repo,
@@ -360,43 +336,19 @@ function buildPartialProgress({ repo, pr, author, resolve, matchedThreadCount, s
     results,
   };
 }
-function toCliFailurePayload(error) {
-  const payload = JSON.parse(formatCliError(error));
-  if (error instanceof Error && error.partialProgress) {
+const hasPartialProgress = (error: unknown): error is Error & { partialProgress: object } =>
+  error instanceof Error && "partialProgress" in error && Boolean(error.partialProgress);
+function toCliFailurePayload(error: unknown) {
+  const payload = JSON.parse(TRUST_REFUSAL.formatError(error));
+  if (hasPartialProgress(error)) {
     payload.partialProgress = error.partialProgress;
   }
   return payload;
 }
-function attachPartialProgress(error, partialProgress) {
-  if (error instanceof Error) {
-    error.partialProgress = partialProgress;
-    return error;
-  }
-  const wrapped = new Error(String(error));
-  wrapped.partialProgress = partialProgress;
-  return wrapped;
+function attachPartialProgress(error: unknown, partialProgress: object) {
+  return Object.assign(error instanceof Error ? error : new Error(String(error)), { partialProgress });
 }
-export async function runCli(
-  argv = process.argv.slice(2),
-  {
-    stdin = process.stdin,
-    stdout = process.stdout,
-    stderr = process.stderr,
-    env = process.env,
-    ghCommand = "gh",
-  } = {},
-) {
-  const options = parseReplyResolveThreadsCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
-  // Reject a bad --jq or --fields before any reply or resolve mutation, so a late output error cannot trigger a duplicate retry.
-  const outputError = preflightJqFilter(options.jq, { stderr }) ?? preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr });
-  if (outputError !== undefined) {
-    process.exitCode = outputError;
-    return;
-  }
+async function operate(options: BatchOptions, { env, ghCommand, stdin = process.stdin }: CommandContext & Seams) {
   const messageMap = options.messageMap === undefined ? null : await loadMessageMap(options.messageMap);
   const message = await resolveMessageInput(options, { stdin });
   if (typeof message === "string") {
@@ -420,21 +372,22 @@ export async function runCli(
       );
     }
   }
-  const resolveEntryForThread = (threadId) => (
+  // Without a map, resolveMessageInput returned a text; the fallback is for the type only.
+  const resolveEntryForThread = (threadId: string) => (
     hasMessageMapEntry(messageMap, threadId)
       ? messageMap[threadId]
-      : { body: message, disposition: options.disposition }
+      : { body: message ?? "", disposition: options.disposition }
   );
-  const resolveBodyForThread = (threadId) => resolveEntryForThread(threadId).body;
+  const resolveBodyForThread = (threadId: string) => resolveEntryForThread(threadId).body;
   await assertFixedReplyShas(
     matchedTargets
       .map((target) => resolveEntryForThread(target.threadId))
       .filter((entry) => entry.disposition === "fixed")
       .map((entry) => entry.body),
     { repo: options.repo, pr: options.pr },
-    { env, ghCommand },
+    { env },
   );
-  const results = [];
+  const results: ReplyResult[] = [];
   const partialBase = {
     repo: options.repo,
     pr: options.pr,
@@ -484,20 +437,23 @@ export async function runCli(
       }
     }
   } catch (error) {
-    if (error instanceof Error && error.partialProgress) {
+    if (hasPartialProgress(error)) {
       throw error;
     }
     throw attachPartialProgress(error, buildPartialProgress({ ...partialBase, results }));
   }
-  process.exitCode = emitResult(
-    { ok: true, ...buildPartialProgress({ ...partialBase, results }) },
-    { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr },
-  );
+  return { ok: true, ...buildPartialProgress({ ...partialBase, results }) };
 }
-if (isDirectCliRun(import.meta.url)) {
-  loadCommentTrustConfigOrExit(undefined, () => parseReplyResolveThreadsCliArgs(process.argv.slice(2)).help);
-  runCli().catch((error) => {
-    process.stderr.write(`${JSON.stringify(toCliFailurePayload(error))}\n`);
-    process.exitCode = 1;
-  });
+const SHELL: CommandShell<BatchOptions, Awaited<ReturnType<typeof operate>>, Seams> = {
+  ...TRUST_REFUSAL,
+  usage: `${USAGE}\n`,
+  parse: parseReplyResolveThreadsCliArgs,
+  operate,
+  loadTrust: (_options, { cwd }) => loadCommentTrustConfig({ repoRoot: cwd }),
+  formatError: (error) => JSON.stringify(toCliFailurePayload(error)),
+  strictPaths: false,
+};
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

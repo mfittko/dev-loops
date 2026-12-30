@@ -16,20 +16,20 @@ export { extractLoneRefsIssue, extractSliceRef };
 // ```fenced``` example or `inline code` span does not auto-close on GitHub and
 // must not spoof the guard), and de-duplication stay owned in ONE place — the
 // guard never re-implements them.
-export function extractClosingIssueNumbers(body) {
+export function extractClosingIssueNumbers(body: unknown) {
   if (!body || typeof body !== "string") return [];
   return extractCanonicalClosingRefs(body);
 }
 
 // True when the body carries any closing keyword.
-export function detectClosingKeyword(body) {
+export function detectClosingKeyword(body: unknown) {
   return extractClosingIssueNumbers(body).length > 0;
 }
 
 // The issue number from the body's first closing reference, or null when the
 // body carries none. Back-compat surface (create-pr's `--issue` missing-reference
 // check); the mismatch guard uses extractClosingIssueNumbers to see every one.
-export function extractClosingIssueNumber(body) {
+export function extractClosingIssueNumber(body: unknown) {
   const all = extractClosingIssueNumbers(body);
   return all.length > 0 ? all[0] : null;
 }
@@ -38,7 +38,7 @@ export function extractClosingIssueNumber(body) {
 // worktree default branch name and the prefixed form (e.g. a `dl/`-prefixed
 // slug). Returns null when the branch encodes no issue number.
 const BRANCH_ISSUE_PATTERN = /(?:^|\/)issue-(\d+)(?:-|$)/u;
-export function extractIssueFromBranchSlug(branch) {
+export function extractIssueFromBranchSlug(branch: unknown) {
   if (!branch || typeof branch !== "string") return null;
   const match = BRANCH_ISSUE_PATTERN.exec(branch.trim());
   return match ? Number(match[1]) : null;
@@ -48,7 +48,7 @@ export function extractIssueFromBranchSlug(branch) {
 // slug is authoritative (it encodes the issue the loop cut the branch for);
 // the PR's GitHub-derived closingIssuesReferences is the fallback. Returns null
 // when neither yields an issue — a genuinely issue-less PR, which is exempt.
-export function resolveExpectedIssueFromPrContext(ctx) {
+export function resolveExpectedIssueFromPrContext(ctx: any) {
   if (!ctx || typeof ctx !== "object") return null;
   const fromBranch = extractIssueFromBranchSlug(ctx.headRefName);
   if (fromBranch !== null) return fromBranch;
@@ -65,7 +65,7 @@ export function resolveExpectedIssueFromPrContext(ctx) {
 // bypasses; an unresolved expected issue (issue-less) is exempt; a body with no
 // closing reference has nothing to mislink and is exempt (only a present-and-
 // disagreeing reference is refused, never a missing one).
-export function resolveClosingRefMismatch({ body, expectedIssue, allowCrossIssue = false }) {
+export function resolveClosingRefMismatch({ body, expectedIssue, allowCrossIssue = false }: { body: unknown; expectedIssue: number | null | undefined; allowCrossIssue?: boolean }) {
   if (allowCrossIssue) return null;
   if (!Number.isInteger(expectedIssue)) return null;
   const closing = extractClosingIssueNumbers(body);

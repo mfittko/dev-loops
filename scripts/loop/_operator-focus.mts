@@ -12,7 +12,11 @@ const MAX_CHARS = 2000;
 const MAX_ITEMS = 200;
 const ITEM_KEYS = ["fingerprint", "decision"];
 
-function clean(value, label, subject = "GATE-EXEC-OPERATOR-FOCUS: operator focus", { allowEmpty = false } = {}) {
+/** A normalized operator focus. */
+export type FocusItem = { fingerprint: string; decision: string; summary?: string };
+export type OperatorFocus = { round?: string; items?: FocusItem[] };
+
+function clean(value: unknown, label: string, subject = "GATE-EXEC-OPERATOR-FOCUS: operator focus", { allowEmpty = false } = {}) {
   if (typeof value !== "string") throw new OperatorFocusRefusal(`${subject} ${label} must be a string`);
   if (value.length > MAX_CHARS) throw new OperatorFocusRefusal(`${subject} ${label} is over ${MAX_CHARS} characters`);
   const out = value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ").replace(/[<>`]/g, "").replace(/ +/g, " ").trim();
@@ -21,17 +25,17 @@ function clean(value, label, subject = "GATE-EXEC-OPERATOR-FOCUS: operator focus
 }
 
 /** Validate and sanitize a raw focus object. Returns null for an absent or empty focus. */
-export function normalizeOperatorFocus(raw) {
+export function normalizeOperatorFocus(raw: any): OperatorFocus | null {
   if (raw === undefined || raw === null) return null;
   if (typeof raw !== "object" || Array.isArray(raw)) throw new OperatorFocusRefusal("GATE-EXEC-OPERATOR-FOCUS: operator focus must be a JSON object");
   const unknown = Object.keys(raw).filter((key) => key !== "round" && key !== "items");
   if (unknown.length > 0) throw new OperatorFocusRefusal(`GATE-EXEC-OPERATOR-FOCUS: operator focus has unknown field(s) ${unknown.join(", ")}`);
-  const focus = {};
+  const focus: OperatorFocus = {};
   if (raw.round !== undefined) focus.round = clean(raw.round, "round");
   if (raw.items !== undefined) {
     if (!Array.isArray(raw.items) || raw.items.length > MAX_ITEMS) throw new OperatorFocusRefusal(`GATE-EXEC-OPERATOR-FOCUS: operator focus items must be an array of at most ${MAX_ITEMS} entries`);
     const seen = new Set();
-    const items = raw.items.map((item, index) => {
+    const items: FocusItem[] = raw.items.map((item: any, index: number) => {
       if (!item || typeof item !== "object" || Array.isArray(item)) throw new OperatorFocusRefusal(`GATE-EXEC-OPERATOR-FOCUS: operator focus items[${index}] must be an object`);
       const extra = Object.keys(item).filter((key) => !ITEM_KEYS.includes(key));
       if (extra.length > 0) throw new OperatorFocusRefusal(`GATE-EXEC-OPERATOR-FOCUS: operator focus items[${index}] has unknown field(s) ${extra.join(", ")}`);
@@ -47,7 +51,7 @@ export function normalizeOperatorFocus(raw) {
 }
 
 /** Read a focus JSON file. Returns null when no path is given. */
-export async function readOperatorFocusFile(file) {
+export async function readOperatorFocusFile(file: string | null | undefined) {
   if (!file) return null;
   const bytes = await readFile(file, "utf8").catch(() => { throw new OperatorFocusRefusal(`GATE-EXEC-OPERATOR-FOCUS: operator focus file is missing or unreadable: ${file}`); });
   let raw;
@@ -56,13 +60,13 @@ export async function readOperatorFocusFile(file) {
 }
 
 /** Fingerprints of act items the operator deferred: a fingerprint item whose trimmed decision is exactly `defer` (case-insensitive). */
-export const deferredFingerprints = (focus) => new Set((focus?.items ?? []).filter((item) => item.fingerprint !== undefined && item.decision?.trim().toLowerCase() === "defer").map((item) => item.fingerprint));
+export const deferredFingerprints = (focus: OperatorFocus | null | undefined) => new Set((focus?.items ?? []).filter((item) => item.fingerprint !== undefined && item.decision?.trim().toLowerCase() === "defer").map((item) => item.fingerprint));
 
 /** Fingerprints of act items the operator rejected: a fingerprint item whose trimmed decision starts with `reject:` (case-insensitive). */
-export const rejectedFingerprints = (focus) => new Set((focus?.items ?? []).filter((item) => item.fingerprint !== undefined && item.decision?.trim().toLowerCase().startsWith("reject:")).map((item) => item.fingerprint));
+export const rejectedFingerprints = (focus: OperatorFocus | null | undefined) => new Set((focus?.items ?? []).filter((item) => item.fingerprint !== undefined && item.decision?.trim().toLowerCase().startsWith("reject:")).map((item) => item.fingerprint));
 
 /** Fingerprints the operator closed for routing: the deferred and the rejected ones. */
-export const closedFingerprints = (focus) => new Set([...deferredFingerprints(focus), ...rejectedFingerprints(focus)]);
+export const closedFingerprints = (focus: OperatorFocus | null | undefined) => new Set([...deferredFingerprints(focus), ...rejectedFingerprints(focus)]);
 
 /** The `recovery` for an item that binds nothing: the emitter cannot tell an old decision about a fixed finding from a new order. */
 export const UNBOUND_FOCUS_RECOVERY = "The orchestrator corrects the operator focus file. Wrong fingerprint: use the one of the current round. Finding already fixed: remove the item. Finding of an earlier round still open: remove the item and describe the finding in `round`, which the reviewers of the next gate round read. Then emit the coordinator order again with emit-coordinator-work-order.mjs --operator-focus-file <corrected file>. If the current round has no findings ledger, write it first (re-run judge-pass and write-gate-findings-log.mjs) and keep the item.";
@@ -70,9 +74,9 @@ export const UNBOUND_FOCUS_RECOVERY = "The orchestrator corrects the operator fo
 /**
  * Bind each item to the act list: it records the act item's summary. An item the act list lacks refuses.
  */
-export function bindOperatorFocusItems(focus, actList) {
+export function bindOperatorFocusItems(focus: OperatorFocus | null | undefined, actList: readonly any[] | null | undefined) {
   if (!focus?.items) return focus;
-  const byFingerprint = new Map((actList ?? []).map((act) => [act.fingerprint, act]));
+  const byFingerprint = new Map((actList ?? []).map((act: any) => [act.fingerprint, act]));
   const closed = closedFingerprints(focus);
   // A closed item that the act list lacks is a reworded or settled item: the one focus file stays valid across rounds.
   const kept = focus.items.filter((item) => byFingerprint.has(item.fingerprint) || !closed.has(item.fingerprint));
@@ -93,7 +97,7 @@ export function bindOperatorFocusItems(focus, actList) {
 }
 
 /** Render the fixed "## Operator focus" section, or an empty string for an absent focus. */
-export function renderOperatorFocusSection(focus) {
+export function renderOperatorFocusSection(focus: OperatorFocus | null | undefined) {
   if (!focus) return "";
   const lines = ["## Operator focus", "", "The operator supplied this context. A decision picks among remedies an act item offers; only a defer or reject: decision closes the item."];
   if (focus.round) lines.push("", `Round: ${focus.round}`);
@@ -110,12 +114,12 @@ export function renderOperatorFocusSection(focus) {
  * strings that look like absolute paths, so the digest alone cannot tell `/a: x` from `/b: x`.
  * Returns an `operatorFocusDigest` entry to spread into the work order, or nothing for no focus.
  */
-export function operatorFocusDigestEntry(focus) {
+export function operatorFocusDigestEntry(focus: unknown) {
   return focus ? { operatorFocusDigest: createHash("sha256").update(JSON.stringify(focus)).digest("hex") } : {};
 }
 
 /** Exact-content digest entry of a normalized worker instruction, for the same reason as `operatorFocusDigestEntry`. */
-export function instructionDigestEntry(instruction) {
+export function instructionDigestEntry(instruction: unknown) {
   return instruction ? { instructionDigest: createHash("sha256").update(JSON.stringify(instruction)).digest("hex") } : {};
 }
 
@@ -125,20 +129,20 @@ export function instructionDigestEntry(instruction) {
  * `validation.paths`) and must not classify `full-repository`. The result widens no path, role or validation authority.
  * Returns null for an absent, empty or empty-after-sanitizing instruction.
  */
-export function normalizeWorkerInstruction(raw, { allowedCommands, classify }) {
+export function normalizeWorkerInstruction(raw: any, { allowedCommands, classify }: { allowedCommands: readonly string[]; classify: (command: string) => string }): { correction?: string; commands?: string[] } | null {
   const what = "worker instruction";
   if (raw === undefined || raw === null) return null;
   if (typeof raw !== "object" || Array.isArray(raw)) throw new OperatorFocusRefusal(`${what} must be a JSON object`);
   const unknown = Object.keys(raw).filter((key) => key !== "correction" && key !== "commands");
   if (unknown.length > 0) throw new OperatorFocusRefusal(`${what} has unknown field(s) ${unknown.join(", ")}`);
-  const instruction = {};
+  const instruction: { correction?: string; commands?: string[] } = {};
   if (raw.correction !== undefined) {
     const correction = clean(raw.correction, "correction", what, { allowEmpty: true });
     if (correction !== "") instruction.correction = correction;
   }
   if (raw.commands !== undefined) {
     if (!Array.isArray(raw.commands) || raw.commands.length > MAX_ITEMS) throw new OperatorFocusRefusal(`${what} commands must be an array of at most ${MAX_ITEMS} entries`);
-    const commands = [...new Set(raw.commands.map((command, index) => {
+    const commands = [...new Set<string>(raw.commands.map((command: unknown, index: number) => {
       if (typeof command !== "string" || command.length > MAX_CHARS) throw new OperatorFocusRefusal(`${what} commands[${index}] must be a string of at most ${MAX_CHARS} characters`);
       if (!allowedCommands.includes(command)) throw new OperatorFocusRefusal(`${what} commands[${index}] is not a non-templated command of validation.paths: ${command}`);
       if (classify(command) === "full-repository") throw new OperatorFocusRefusal(`${what} commands[${index}] runs full-repository validation: ${command}`);

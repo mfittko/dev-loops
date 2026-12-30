@@ -5,11 +5,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
+import { parseBunLock } from "../../scripts/lib/release-bun-lock.mts";
+import { extractFullVersion } from "../../scripts/lib/release-versions.mts";
 import {
   assertCoreDependencyInLockstep,
   assertBunLockInLockstep,
-  extractFullVersion,
-  parseBunLock,
 } from "../../scripts/release/assert-core-dependency-version.mts";
 
 const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
@@ -178,16 +178,6 @@ test("CLI exits 2 on an unreadable or invalid-JSON manifest (usage/parse error)"
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
-});
-
-test("CLI exits 2 on a usage error (unknown arg or a flag missing its value)", () => {
-  const unknown = spawnSync("node", [scriptPath, "--nope"], { encoding: "utf8", cwd: repoRoot });
-  assert.equal(unknown.status, 2, unknown.stderr);
-  assert.match(unknown.stderr, /unknown argument/);
-
-  const bareFlag = spawnSync("node", [scriptPath, "--release-version"], { encoding: "utf8", cwd: repoRoot });
-  assert.equal(bareFlag.status, 2, bareFlag.stderr);
-  assert.match(bareFlag.stderr, /requires a value/);
 });
 
 test("CLI fails closed (exit 1) on a synthetic #1033 manifest", async () => {

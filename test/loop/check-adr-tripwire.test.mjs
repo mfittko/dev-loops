@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { createRequire } from "node:module";
-const require = createRequire(import.meta.url);
 import { execSync as execSyncInherited } from "node:child_process";
 import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
 import os from "node:os";
@@ -14,10 +12,9 @@ import {
   computeAdrTripwire,
   extractRuleModalities,
   evaluateAdrTripwire,
-  runCli,
-  parseCheckAdrTripwireCliArgs,
   parseNameStatus,
-} from "../../scripts/loop/check-adr-tripwire.mts";
+} from "../../scripts/loop/_adr-tripwire.mts";
+import { runCli, parseCheckAdrTripwireCliArgs } from "../../scripts/loop/check-adr-tripwire.mts";
 import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mts";
 
 // Fixture git ignores ambient repo-redirecting variables (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE).
@@ -633,12 +630,11 @@ test("a renamed contract doc with unchanged rule modalities yields no trigger", 
 // CLI args
 // ---------------------------------------------------------------------------
 
-test("parseCheckAdrTripwireCliArgs: requires --base, accepts --head/--pr-body-file", () => {
+test("parseCheckAdrTripwireCliArgs: accepts --base/--head/--pr-body-file", () => {
   const opts = parseCheckAdrTripwireCliArgs(["--base", "origin/main", "--head", "abc123", "--pr-body-file", "/tmp/body.md"]);
   assert.equal(opts.base, "origin/main");
   assert.equal(opts.head, "abc123");
   assert.equal(opts.prBodyFile, "/tmp/body.md");
-  assert.throws(() => parseCheckAdrTripwireCliArgs([]));
 });
 
 // ---------------------------------------------------------------------------
@@ -888,17 +884,6 @@ test("evaluateAdrTripwire reads triggerPaths from the head family file when the 
       await rm(tmp, { recursive: true, force: true });
     }
   }
-});
-
-test("round-3 medium fix: CLI usage error exits 2", () => {
-  const { execFileSync } = require("node:child_process");
-  let code = null;
-  try {
-    execFileSync((Bun.which("node") ?? "node"), [path.resolve("scripts/loop/check-adr-tripwire.mts"), "--bogus"], { stdio: "ignore", env: { ...process.env } });
-  } catch (e) {
-    code = e.status;
-  }
-  assert.equal(code, 2);
 });
 
 test("round-4 low fix: a bare marker earlier in the body invalidates a later valid marker", () => {

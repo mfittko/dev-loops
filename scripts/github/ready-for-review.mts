@@ -3,13 +3,13 @@ import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
 import { parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mts";
 import { markPrReady } from "./_draft-transition.mts";
-import { fetchDraftGateEvidence } from "./_gate-finding-surface.mts";
+import { fetchDraftGateEvidence } from "./_round-ledger.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { ghJson as runGhJson } from "@dev-loops/core/github/gh";
 import { loadDevLoopConfigStrict, resolveGateConfig } from "@dev-loops/core/config";
 import { findBlockingTitleMarkers } from "@dev-loops/core/loop/pr-title-markers";
 import { evaluatePrSizeBudget as realEvaluatePrSizeBudget } from "../loop/check-size-budget.mts";
-import { evaluateAdrTripwire } from "../loop/check-adr-tripwire.mts";
+import { evaluateAdrTripwire } from "../loop/_adr-tripwire.mts";
 import { verifyPolicyChangeApproval, policyChangeApprovalRefusal } from "./_policy-change-approval.mts";
 import { evaluateCommentDiscipline as realEvaluateCommentDiscipline } from "../loop/check-comment-discipline.mts";
 import { extractSliceRef, validateTrackerBackedPrBodySpec } from "@dev-loops/core/loop/issue-refinement-artifact";
@@ -98,7 +98,13 @@ export function describeUnresolvedGateThreadReasons(breakdown, fallbackCount) {
   const question = breakdown?.question ?? 0;
   const nit = breakdown?.nit ?? 0;
   const other = breakdown?.other ?? 0;
+  const unreadable = breakdown?.unreadable ?? [];
   const reasons = [];
+  if (unreadable.length > 0) {
+    reasons.push(
+      `${unreadable.length} thread(s) with a finding marker that cannot be read (review comment ${unreadable.join(", ")}): correct that marker line in the comment on GitHub, then the close that the same-head clean gate verdict post runs through the dev-loop gate route can close the thread`,
+    );
+  }
   if (question > 0) {
     reasons.push(
       `${question} question thread(s): the close that the same-head clean gate verdict post runs through the dev-loop gate route reject-closes a question the judge rejected, answered or not (citing the judge's rejection rationale); a question the judge deferred (ADR 0345) is closed by that same close, as is a question the judge disposed act with an evidence-only remedy, or with a pr_body remedy once the PR-body edit is applied; a question act thread that the next clean gate verdict post after a new PR commit does not raise again is closed by the fixed-act close, and any other judge-disposed act question stays open until a judge rerun at the current head changes its disposition; a question whose judge disposition is ambiguous or unrecorded needs an operator decision`,

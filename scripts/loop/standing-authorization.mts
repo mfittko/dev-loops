@@ -9,8 +9,9 @@
 import { execFileSync } from "node:child_process";
 import { parse as parseYaml } from "yaml";
 
-import { DEVLOOPS_CONFIG_PATHS } from "./check-adr-tripwire.mts";
+import { DEVLOOPS_CONFIG_PATHS } from "../lib/gate-config-sources.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
+import { defaultFetchOrigin } from "./_fetch-origin.mts";
 
 function defaultGit(args, { repoRoot }) {
   return execFileSync("git", args, { cwd: repoRoot, env: gitEnvNoDirOverrides(), stdio: ["ignore", "pipe", "ignore"], maxBuffer: 16 * 1024 * 1024 }).toString();
@@ -25,17 +26,6 @@ function resolveDefaultBranch({ repoRoot = process.cwd(), git = defaultGit } = {
   } catch {
     return null;
   }
-}
-
-/** Fetch `origin/<branch>` so the read sees the current default branch, not a stale local ref. */
-export function defaultFetchOrigin(branch, { repoRoot }, exec = execFileSync) {
-  exec("git", ["fetch", "origin", "--", branch], {
-    cwd: repoRoot,
-    stdio: ["ignore", "ignore", "ignore"],
-    timeout: 30000,
-    killSignal: "SIGKILL",
-    env: { ...gitEnvNoDirOverrides(), GIT_TERMINAL_PROMPT: "0" },
-  });
 }
 
 /**

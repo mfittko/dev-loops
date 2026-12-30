@@ -5,7 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { retireGateRound, parseRetireGateRoundArgs } from "../../scripts/github/retire-gate-round.mts";
+import { parseRetireGateRoundArgs } from "../../scripts/github/retire-gate-round.mts";
+import { retireGateRound } from "../../scripts/github/_stale-round-retirement.mts";
 import { buildGateEmitPlanPath, buildGateReviewsDir } from "../../scripts/github/_gate-artifact-paths.mts";
 import { verifyDispatchPromptLayoutForHead } from "../../scripts/github/verify-dispatch-prompt-layout.mts";
 import { dispatchPromptLayoutRecordPath, recordDispatchPromptLayout } from "../../scripts/github/record-dispatch-prompt-layout.mts";

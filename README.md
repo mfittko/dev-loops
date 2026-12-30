@@ -186,8 +186,12 @@ The plugin install has no toolchain. Install the same version from npm and start
 
 ```bash
 npm install -g dev-loops@<version>
-PATH="$(npm root -g)/dev-loops/.claude/bin:$PATH" codex
+PATH="$(npm root -g)/dev-loops/.claude/bin:$PATH" codex --no-daemon
 ```
+
+In the session, `command -v dev-loops-run` must print a path below `$(npm root -g)/dev-loops`. If it prints another path or nothing, a shell startup file changes `PATH`: remove that change, or put the dev-loops folder first there, and start a new session.
+
+A dev-loop needs the Git folder of the repository as a writable root of the sandbox. The operator paragraph of [`OPS-CODEX-RUNTIME-SETUP`](skills/docs/copilot-loop-operations.md#codex-runtime-setup) names the setting and its consequence. Set it before you start Codex.
 
 ### CLI
 

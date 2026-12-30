@@ -39,19 +39,19 @@
 import { execFileSync } from "node:child_process";
 import { anchorBaseRef, isBranchName, normalizeBaseBranch } from "../lib/anchor-base-ref.mts";
 import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mts";
-import { parseArgs } from "node:util";
 
 import { analyzeDiff, classifyFile, decodeGitDiffPathToken, matchesGlob, RUNTIME_PIN_BASENAMES } from "@dev-loops/core/analysis/diff-analyzer";
-import { loadDevLoopConfig, resolveClassifyRules } from "@dev-loops/core/config";
+import { loadDevLoopConfig, resolveClassifyRules, SIZE_DEFAULTS, type ConfigInput } from "@dev-loops/core/config";
 
 import { HOOK_BUNDLE_TARGETS } from "../claude/generate-claude-assets.mts";
-import { isCommentLine } from "./check-comment-discipline.mts";
+import { isCommentLine } from "../lib/comment-line.mts";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { assertPlausibleRef, requireTokenValue } from "../_cli-primitives.mts";
-import { readHeadDevloopsSource } from "../github/detect-checkpoint-evidence.mts";
+import { assertPlausibleRef, parseCommandArgs } from "../_cli-primitives.mts";
+import { readHeadDevloopsSource } from "../github/_devloops-source.mts";
 import { DIFF_ISOLATION_FLAGS } from "../lib/git-delta.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 
 const USAGE = `Usage: check-size-budget.mjs --base <ref> [--head <ref>]
 
@@ -96,12 +96,35 @@ Exit codes:
   1  outcome: escalate or block
   2  Argument/runtime error, or invalid --jq filter`;
 
-const parseError = buildParseError(USAGE);
-
 // Re-exported so the tier-pattern callers keep one glob definition (core owns it).
 export { matchesGlob };
 
-function matchesAnyPattern(filePath, patterns) {
+/** One row of `gates.size.tiers`. */
+interface Tier {
+  patterns?: string[];
+  softLoc?: number | null;
+  waiverLoc?: number | null;
+  sliceHardLoc?: number;
+}
+
+/** The `gates.size` settings. */
+interface SizeConfig {
+  testDiscount?: number;
+  deletionDiscount?: number;
+  absoluteHardLoc?: number;
+  tiers?: { default?: Tier; t1?: Tier; t3?: Tier };
+}
+
+interface SizeInput {
+  nameStatusOutput?: string;
+  diffOutput?: string;
+  numstatOutput?: string;
+  sizeConfig?: SizeConfig;
+  configErrors?: { message?: string }[];
+  rules?: ReturnType<typeof resolveClassifyRules>;
+}
+
+function matchesAnyPattern(filePath: string, patterns: string[] | undefined) {
   return Array.isArray(patterns) && patterns.some((p) => matchesGlob(filePath, p));
 }
 
@@ -113,7 +136,7 @@ function matchesAnyPattern(filePath, patterns) {
  * catch-all tier, which is why `tiers.default` carries no `patterns` field
  * of its own.
  */
-export function resolveFileTier(filePath, tiers = {}) {
+export function resolveFileTier(filePath: string, tiers: NonNullable<SizeConfig["tiers"]> = {}) {
   if (matchesAnyPattern(filePath, tiers?.t1?.patterns)) return "t1";
   if (matchesAnyPattern(filePath, tiers?.t3?.patterns)) return "t3";
   return "default";
@@ -129,10 +152,10 @@ export function resolveFileTier(filePath, tiers = {}) {
 // reviewable line-by-line anyway).
 // ---------------------------------------------------------------------------
 
-export function parseNumstatZ(output) {
+export function parseNumstatZ(output: unknown) {
   if (typeof output !== "string" || output.length === 0) return [];
   const tokens = output.split("\0");
-  const files = [];
+  const files: { path: string; added: number; deleted: number }[] = [];
   let i = 0;
   while (i < tokens.length) {
     const tok = tokens[i];
@@ -180,18 +203,18 @@ export function parseNumstatZ(output) {
 // stricter copy that would flag the guard's own comments differently.
 // ---------------------------------------------------------------------------
 
-export function countCommentChangedLinesByFile(diffOutput, removedCounts = new Map()) {
-  const counts = new Map();
+export function countCommentChangedLinesByFile(diffOutput: unknown, removedCounts = new Map<string, number>()) {
+  const counts = new Map<string, number>();
   if (typeof diffOutput !== "string" || diffOutput.length === 0) return counts;
   // Track the `--- a/` (removed) and `+++ b/` (added) targets separately so a
   // `-` line attributes to the removed-file path and a `+` line to the
   // added-file path. For a whole-file DELETION the added target is `/dev/null`
   // but the removed target still names the file, so its removed comment lines
   // are still discounted (a comment-only file deletion is a comment-only diff).
-  let removedFile = null;
-  let addedFile = null;
+  let removedFile: string | null = null;
+  let addedFile: string | null = null;
   // `counts` holds all changed comment lines; `removedCounts` the removed subset.
-  const bump = (file, text, removed) => {
+  const bump = (file: string | null, text: string, removed?: boolean) => {
     if (!file || !isCommentLine(text, file)) return;
     counts.set(file, (counts.get(file) ?? 0) + 1);
     if (removed) removedCounts.set(file, (removedCounts.get(file) ?? 0) + 1);
@@ -227,10 +250,6 @@ export function countCommentChangedLinesByFile(diffOutput, removedCounts = new M
 // Pure computation
 // ---------------------------------------------------------------------------
 
-const DEFAULT_TEST_DISCOUNT = 0.25;
-const DEFAULT_DELETION_DISCOUNT = 0.25;
-const DEFAULT_ABSOLUTE_HARD_LOC = 2000;
-const DEFAULT_TIER_DEFAULTS = Object.freeze({ softLoc: 400, waiverLoc: 1500 });
 // Fail-closed threshold for the "substantially unclassified" case: the
 // shared classifier only recognizes JS/TS as `code` (see diff-analyzer.mts),
 // so a non-JS-source PR (e.g. Ruby) classifies every file `unknown` and would
@@ -260,12 +279,12 @@ export function computeSizeBudget({
   sizeConfig = {},
   configErrors = [],
   rules = null,
-} = {}) {
-  const testDiscount = typeof sizeConfig?.testDiscount === "number" ? sizeConfig.testDiscount : DEFAULT_TEST_DISCOUNT;
-  const deletionDiscount = typeof sizeConfig?.deletionDiscount === "number" ? sizeConfig.deletionDiscount : DEFAULT_DELETION_DISCOUNT;
-  const absoluteHardLoc = typeof sizeConfig?.absoluteHardLoc === "number" ? sizeConfig.absoluteHardLoc : DEFAULT_ABSOLUTE_HARD_LOC;
+}: SizeInput = {}) {
+  const testDiscount = typeof sizeConfig?.testDiscount === "number" ? sizeConfig.testDiscount : SIZE_DEFAULTS.testDiscount;
+  const deletionDiscount = typeof sizeConfig?.deletionDiscount === "number" ? sizeConfig.deletionDiscount : SIZE_DEFAULTS.deletionDiscount;
+  const absoluteHardLoc = typeof sizeConfig?.absoluteHardLoc === "number" ? sizeConfig.absoluteHardLoc : SIZE_DEFAULTS.absoluteHardLoc;
   const tiers = sizeConfig?.tiers ?? {};
-  const defaultTier = { ...DEFAULT_TIER_DEFAULTS, ...(tiers.default ?? {}) };
+  const defaultTier: Tier = { ...SIZE_DEFAULTS.tier, ...(tiers.default ?? {}) };
   const t1Tier = tiers.t1 ?? null;
   const t3Tier = tiers.t3 ?? null;
 
@@ -283,7 +302,7 @@ export function computeSizeBudget({
   // while wholeLogicLoc stays silently at (or near) 0.
   let sourceChangedLines = 0;
   let unclassifiedChangedLines = 0;
-  const unclassifiedPaths = [];
+  const unclassifiedPaths: string[] = [];
   // A configured t1/t3 pattern is an explicit operator signal that a path is
   // risk-slice/relaxed-tier; a matching file that classifies outside
   // code/test, or is excluded from LOC (a runtime pin, a vendored file or a generated hook mirror), still drops its LOC to 0 (docs/config/ci/asset/unknown all excluded
@@ -294,7 +313,7 @@ export function computeSizeBudget({
   for (const file of files) {
     const category = classifyFile(file.path, rules);
     const changedLines = file.added + file.deleted;
-    const excludedFromLogic = RUNTIME_PIN_BASENAMES.has(file.path.split("/").pop())
+    const excludedFromLogic = RUNTIME_PIN_BASENAMES.has(file.path.split("/").pop() ?? "")
       || file.path.startsWith(".claude/hooks/_vendor/")
       || HOOK_BUNDLE_TARGETS.includes(file.path);
     if (!excludedFromLogic && category === "unknown") {
@@ -342,11 +361,11 @@ export function computeSizeBudget({
   // t3; one default or t1 LOC puts the whole diff back on the default tier. Decided
   // on the unrounded subtotals so a sub-0.5 default contribution is not rounded away.
   const allT3 = tierLoc.t3 > 0 && tierLoc.default === 0 && tierLoc.t1 === 0;
-  const limitTier = (key) => (allT3 && t3Tier?.[key] !== undefined ? "t3" : "default");
-  const limitOf = (key) => (limitTier(key) === "t3" ? t3Tier : defaultTier)[key];
+  const limitTier = (key: "softLoc" | "waiverLoc") => (allT3 && t3Tier?.[key] !== undefined ? "t3" : "default");
+  const limitOf = (key: "softLoc" | "waiverLoc") => (limitTier(key) === "t3" ? t3Tier : defaultTier)?.[key];
   const unclassifiedRatio = sourceChangedLines > 0 ? unclassifiedChangedLines / sourceChangedLines : 0;
 
-  const reasons = [];
+  const reasons: string[] = [];
   let outcome = "pass";
 
   const configErrorCount = Array.isArray(configErrors) ? configErrors.length : 0;
@@ -440,7 +459,7 @@ export function computeSizeBudget({
  * scripts/lib/git-delta.mjs) so the byte-for-byte diff/LOC counts
  * a run produces don't depend on the operator's local git config.
  */
-function captureSizeBudgetDiff({ base, head = "HEAD", workingTree = false, repoRoot = process.cwd(), maxBuffer = 64 * 1024 * 1024 }) {
+function captureSizeBudgetDiff({ base, head = "HEAD", workingTree = false, repoRoot = process.cwd(), maxBuffer = 64 * 1024 * 1024 }: { base: string; head?: string; workingTree?: boolean; repoRoot?: string; maxBuffer?: number }) {
   base = anchorBaseRef(base, { repoRoot });
   // workingTree diffs `base` against the working tree (committed plus uncommitted).
   const range = workingTree ? base : `${base}...${head}`;
@@ -448,7 +467,7 @@ function captureSizeBudgetDiff({ base, head = "HEAD", workingTree = false, repoR
   // scripts/lib/git-delta.mjs); this path keeps its own runGit stdio
   // and three captured views below.
   const isolation = DIFF_ISOLATION_FLAGS;
-  const runGit = (args) => execFileSync("git", [...isolation, ...args], {
+  const runGit = (args: string[]) => execFileSync("git", [...isolation, ...args], { // spawn-timeout:allow local git diff, bounded by maxBuffer; a timeout would add a refusal
     cwd: repoRoot,
     encoding: "utf8",
     maxBuffer,
@@ -469,7 +488,7 @@ function captureSizeBudgetDiff({ base, head = "HEAD", workingTree = false, repoR
       numstatOutput: runGit(["diff", "--no-ext-diff", "--numstat", "-z", range]),
     };
   } catch (err) {
-    throw new Error(`git diff against --base ${JSON.stringify(base)} failed: ${err?.message ?? err}`);
+    throw new Error(`git diff against --base ${JSON.stringify(base)} failed: ${(err as Error | undefined)?.message ?? err}`);
   }
 }
 
@@ -479,12 +498,12 @@ function captureSizeBudgetDiff({ base, head = "HEAD", workingTree = false, repoR
  * does not hold adds no layer; an unreadable or invalid one is an error, with no
  * disk fallback.
  */
-async function loadBaseSizeConfig({ base, repoRoot }) {
+async function loadBaseSizeConfig({ base, repoRoot }: { base: string; repoRoot: string }) {
   const ref = anchorBaseRef(base, { repoRoot });
-  const errors = [];
-  const layer = (baseName) => {
+  const errors: { message: string; layer?: string; unknownKeysOnly?: boolean }[] = [];
+  const layer = (baseName: string) => {
     const source = readHeadDevloopsSource(repoRoot, ref, baseName);
-    if (source.ok) return { raw: source.raw, path: source.path };
+    if (source.ok) return { raw: source.raw ?? null, path: source.path };
     errors.push({ message: `${baseName} could not be read` });
     return { raw: null };
   };
@@ -495,7 +514,7 @@ async function loadBaseSizeConfig({ base, repoRoot }) {
   // An object id (the PR's recorded base) moves only with the PR head; only a remote-tracking ref of origin is updated by a fetch.
   if (FULL_HEAD_SHA_RE.test(branch)) followUp = ", then integrate the base into the PR head";
   else if (/^(?:refs\/remotes\/)?origin\//u.test(ref) && isBranchName(branch, { allowSlash: true })) followUp = `, then run \`git fetch origin ${branch}\``;
-  const describe = (e) => {
+  const describe = (e: (typeof errors)[number]) => {
     // The toolchain's own defaults: no change on the base branch clears them.
     if (e.layer === "extensionDefaults") return e.message;
     const recovery = e.unknownKeysOnly
@@ -519,11 +538,11 @@ export async function evaluatePrSizeBudget({
   base,
   head = "HEAD",
   repoRoot = process.cwd(),
-} = {}) {
+}: { base: string; head?: string; repoRoot?: string }) {
   // The diff runs first: an unresolvable base throws here, before any config read.
   const { nameStatusOutput, diffOutput, numstatOutput } = captureSizeBudgetDiff({ base, head, repoRoot });
   const { config, errors: configErrors } = await loadBaseSizeConfig({ base, repoRoot });
-  const sizeConfig = config?.gates?.size ?? {};
+  const sizeConfig: SizeConfig = config?.gates?.size ?? {};
   return computeSizeBudget({ nameStatusOutput, diffOutput, numstatOutput, sizeConfig, configErrors, rules: resolveClassifyRules(config) });
 }
 
@@ -532,34 +551,30 @@ export async function evaluatePrSizeBudget({
  * uncommitted), from an already-loaded config. Used by lightweight startup
  * eligibility; evaluatePrSizeBudget stays the three-dot PR reader.
  */
-export function evaluateWorkingTreeSizeBudget({ config, base, repoRoot = process.cwd() }) {
+export function evaluateWorkingTreeSizeBudget({ config, base, repoRoot = process.cwd() }: { config?: ConfigInput; base: string; repoRoot?: string }) {
   const { nameStatusOutput, diffOutput, numstatOutput } = captureSizeBudgetDiff({ base, workingTree: true, repoRoot });
   return computeSizeBudget({ nameStatusOutput, diffOutput, numstatOutput, sizeConfig: config?.gates?.size ?? {}, rules: resolveClassifyRules(config) });
 }
 
-export function parseCheckSizeBudgetCliArgs(argv) {
-  const options = { help: false, base: null, head: null };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      base: { type: "string" },
-      head: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
-    if (token.kind !== "option") continue;
-    if (token.name === "help") { options.help = true; return options; }
-    if (token.name === "base") { options.base = requireTokenValue(token, parseError).trim(); continue; }
-    if (token.name === "head") { options.head = requireTokenValue(token, parseError).trim(); continue; }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+const OPTIONS: Record<string, OptionSpec> = { ...COMMAND_OPTIONS, base: { type: "string" }, head: { type: "string" } };
+
+interface Options extends OutputOptions {
+  base?: string | null;
+  head?: string | null;
+}
+
+interface Seams {
+  repoRoot?: string;
+}
+
+type Payload = ReturnType<typeof computeSizeBudget>;
+
+export function parseCheckSizeBudgetCliArgs(argv: readonly string[]) {
+  const parseError = buildParseError(USAGE);
+  const options: Options = { base: null, head: null, help: false, ...parseCommandArgs<Options>(argv, OPTIONS, parseError, { positionalLabel: null }) };
+  if (options.help) return options;
+  options.base = options.base?.trim();
+  options.head = options.head?.trim();
   if (!options.base) throw parseError("check-size-budget requires --base <ref>");
   // Same denylist rationale as normalizeBaseRef in scripts/lib/git-delta.mjs: the
   // git call runs via execFileSync's argv array (no shell), so this only
@@ -571,24 +586,20 @@ export function parseCheckSizeBudgetCliArgs(argv) {
   return options;
 }
 
-export async function runCli(argv = process.argv.slice(2), { repoRoot = process.cwd() } = {}) {
-  const options = parseCheckSizeBudgetCliArgs(argv);
-  if (options.help) {
-    process.stdout.write(`${USAGE}\n`);
-    return { ok: true, help: true };
-  }
-  const result = await evaluatePrSizeBudget({
-    base: options.base,
-    head: options.head ?? "HEAD",
-    repoRoot,
-  });
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
-  return result;
+const SHELL: CommandShell<Options, Payload, Seams> = {
+  usage: `${USAGE}\n`,
+  parse: parseCheckSizeBudgetCliArgs,
+  operate: ({ base, head }, { repoRoot = process.cwd() }) => evaluatePrSizeBudget({ base: base ?? "", head: head ?? "HEAD", repoRoot }),
+  argumentExit: 2,
+  errorExit: () => 2,
+  formatError: (error) => formatCliError(error, { usage: USAGE }),
+  strictPaths: false,
+};
+
+async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error, { usage: USAGE })}\n`);
-    process.exitCode = 2;
-  });
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

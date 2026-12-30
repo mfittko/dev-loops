@@ -111,7 +111,7 @@ test("behavioral pin: review proceeds on a foreign-owned PR while the write/merg
     const ghStub = await writeGhStub(resolverHalfRoot, [
       {
         assertArgs: ["pr", "view", String(PR)],
-        stdout: JSON.stringify({ author: { login: FOREIGN_ASSIGNEE }, state: "OPEN", mergedAt: null, assignees: [{ login: FOREIGN_ASSIGNEE }], closingIssuesReferences: [], body: "" }),
+        stdout: JSON.stringify({ author: { login: FOREIGN_ASSIGNEE }, state: "OPEN", mergedAt: null, assignees: [{ login: FOREIGN_ASSIGNEE }], closingIssuesReferences: [], body: "", isDraft: false }),
       },
       { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
     ], { matchMode: "claims" });
@@ -297,7 +297,7 @@ test("standalone review route stays structurally decoupled from the single-contr
   // differential AC PR 1851 originally claimed — while THIS test pins the
   // decoupling's doc/structure surface so the exemption's mechanism stays
   // documented and structurally unreachable from the review pipeline.
-  const [devLoopSkill, reviewSkill, publicContract, maintainerContract, writeGateContextSrc, consolidateFaninSrc, upsertVerdictSrc] = await Promise.all([
+  const [devLoopSkill, reviewSkill, publicContract, maintainerContract, writeGateContextSrc, consolidateFaninSrc, upsertVerdictSrc, reviewSubmitSrc] = await Promise.all([
     readRepo("skills/dev-loop/SKILL.md"),
     readRepo("skills/review/SKILL.md"),
     readRepo("skills/docs/public-dev-loop-contract.md"),
@@ -305,6 +305,7 @@ test("standalone review route stays structurally decoupled from the single-contr
     readRepo("scripts/github/write-gate-context.mts"),
     readRepo("scripts/loop/consolidate-fanin.mts"),
     readRepo("scripts/github/upsert-checkpoint-verdict.mts"),
+    readRepo("scripts/github/_review-gate-submit.mts"),
   ]);
 
   // Check the actual route/owner links; the differential test above exercises
@@ -329,6 +330,7 @@ test("standalone review route stays structurally decoupled from the single-contr
     ["scripts/github/write-gate-context.mjs", writeGateContextSrc],
     ["scripts/loop/consolidate-fanin.mjs", consolidateFaninSrc],
     ["scripts/github/upsert-checkpoint-verdict.mjs", upsertVerdictSrc],
+    ["scripts/github/_review-gate-submit.mts", reviewSubmitSrc],
   ]) {
     assert.doesNotMatch(src, /resolve-dev-loop-startup/, `${label} must not depend on the single-contributor ownership gate`);
   }

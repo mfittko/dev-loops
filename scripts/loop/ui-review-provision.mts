@@ -18,16 +18,19 @@ import http from "node:http";
 import https from "node:https";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { parseArgs, stripVTControlCharacters } from "node:util";
+import { stripVTControlCharacters } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { requireTokenValue } from "../_cli-primitives.mts";
-import { loadDevLoopConfig, resolveUiReviewRunRecipe } from "@dev-loops/core/config";
+import { parseCommandArgs } from "../_cli-primitives.mts";
+import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { resolveUiReviewRunRecipe } from "@dev-loops/core/config/ui-review-recipes";
 import { provisionAndBoot } from "@dev-loops/core/loop/ui-review-provision";
 import { isMainCheckout, isListedWorktree, parseMainWorktreePath, parseAllWorktreePaths } from "@dev-loops/core/loop/worktree-guard";
 import { ensureWorktree } from "./ensure-worktree.mts";
+import { readDestructiveAck } from "./_ui-review-helpers.mts";
 import { INSTALL_ENV_HINT, installEnv } from "./_worktree-deps.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
   ui-review-provision.mjs --repo-root <p> --pr <n> [--branch <name>] [--ack-destructive-migration] [--out <p>]
@@ -52,72 +55,57 @@ Output (stdout, JSON):
 
 ${JQ_OUTPUT_USAGE}`.trim();
 
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => buildParseError(USAGE)(message);
 
-function parsePositiveInt(value, flag) {
+/** `repoRoot` and `pr` are set unless `help` is. */
+interface Args extends OutputOptions {
+  repoRoot: string;
+  pr: number;
+  branch?: string;
+  ackDestructiveMigration?: boolean;
+  out?: string;
+}
+
+type ProvisionSeams = NonNullable<Parameters<typeof provisionAndBoot>[1]>;
+type MigrateArgs = Parameters<ProvisionSeams["inspectMigrations"]>[0];
+type Recipe = MigrateArgs["recipe"] & {
+  command: string;
+  migrate: { statusCommand: string; applyCommand: string; destructivePattern: string };
+};
+
+function parsePositiveInt(value: unknown, flag: string) {
   const n = Number(value);
   if (!Number.isInteger(n) || n < 1) throw parseError(`${flag} must be a positive integer`);
   return n;
 }
 
-export function parseUiReviewProvisionCliArgs(argv) {
-  const options = { help: false, repoRoot: undefined, pr: undefined, branch: undefined, ackDestructiveMigration: false };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      "repo-root": { type: "string" },
-      pr: { type: "string" },
-      branch: { type: "string" },
-      "ack-destructive-migration": { type: "boolean" },
-      out: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
-    if (token.kind !== "option") continue;
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo-root") {
-      options.repoRoot = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePositiveInt(requireTokenValue(token, parseError, { flagPattern: /^-/u }), "--pr");
-      continue;
-    }
-    if (token.name === "branch") {
-      options.branch = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (token.name === "ack-destructive-migration") {
-      // Bare flag or `=true` acks; an explicit `=false`/`=0`/`=no` must NOT ack
-      // (fail closed — a destructive migration stays blocked unless truly asked).
-      options.ackDestructiveMigration = token.value === undefined || !/^(false|0|no)$/iu.test(token.value.trim());
-      continue;
-    }
-    if (token.name === "out") { options.out = requireTokenValue(token, parseError); continue; }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+const OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  "repo-root": { type: "string" },
+  pr: { type: "string" },
+  branch: { type: "string" },
+  // Bare flag or `=true` acks; an explicit `=false`/`=0`/`=no` must NOT ack
+  // (fail closed — a destructive migration stays blocked unless truly asked).
+  "ack-destructive-migration": { type: "boolean", read: readDestructiveAck },
+  out: { type: "string" },
+};
+
+export function parseUiReviewProvisionCliArgs(argv: string[]): Args {
+  const options = { ackDestructiveMigration: false, ...parseCommandArgs<Args>(argv, OPTIONS, parseError, { positionalLabel: null }) };
+  if (options.help) return options;
+  if (options.pr !== undefined) options.pr = parsePositiveInt(options.pr, "--pr");
   if (!options.repoRoot) throw parseError("Missing required --repo-root");
   if (options.pr === undefined) throw parseError("Missing required --pr");
   return options;
 }
 
 /** Run a shell command in `cwd`, capturing stdout. Throws on non-zero exit. */
-function runShell(command, cwd) {
+function runShell(command: string, cwd: string) {
   return execFileSync("sh", ["-c", command], { cwd, env: gitEnvNoDirOverrides(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 }
 
 /** Read a file's text, or null when absent/unreadable. */
-function readOrNull(file) {
+function readOrNull(file: string) {
   try {
     return readFileSync(file, "utf8");
   } catch {
@@ -126,7 +114,7 @@ function readOrNull(file) {
 }
 
 /** Supported lockfiles in priority order; the first one present in the worktree wins. */
-export const LOCKFILES = [
+export const LOCKFILES: { lock: string; command: () => [string, string[]] }[] = [
   { lock: "bun.lock", command: () => [process.env.BUN_BIN || "bun", ["install", "--frozen-lockfile"]] },
   { lock: "pnpm-lock.yaml", command: () => ["pnpm", ["install", "--frozen-lockfile"]] },
   { lock: "package-lock.json", command: () => ["npm", ["ci"]] },
@@ -134,7 +122,7 @@ export const LOCKFILES = [
 ];
 
 /** The lockfile entry present in `dir`, or null. */
-export function detectLockfile(dir) {
+export function detectLockfile(dir: string) {
   return LOCKFILES.find(({ lock }) => readOrNull(path.join(dir, lock)) !== null) ?? null;
 }
 
@@ -143,7 +131,7 @@ export function detectLockfile(dir) {
  * the lock differs from the primary checkout's, or when the worktree has no
  * node_modules entry at all (a fresh worktree cannot boot without one).
  */
-export function detectDepDelta({ repoRoot, worktreePath }) {
+export function detectDepDelta({ repoRoot, worktreePath }: { repoRoot: string; worktreePath: string }) {
   const entry = detectLockfile(worktreePath);
   if (!entry) return Promise.resolve({ changed: false, detail: "no supported lockfile (bun.lock, pnpm-lock.yaml, package-lock.json, yarn.lock) in the worktree" });
   let hasModules = true;
@@ -176,7 +164,7 @@ export function detectDepDelta({ repoRoot, worktreePath }) {
  *
  * @returns {boolean} true when a symlinked node_modules was materialized.
  */
-export function ensureOwnNodeModules(worktreePath) {
+export function ensureOwnNodeModules(worktreePath: string) {
   const nm = path.join(worktreePath, "node_modules");
   let st;
   try {
@@ -191,7 +179,7 @@ export function ensureOwnNodeModules(worktreePath) {
 }
 
 /** Printable command output: no ANSI/control characters, no URL userinfo, last 2000 characters. */
-function outputDiagnostic(text) {
+function outputDiagnostic(text: unknown) {
   return stripVTControlCharacters(String(text ?? ""))
     .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/gu, "")
     .replace(/\/\/[^\s/]*@/gu, "//***@")
@@ -200,14 +188,15 @@ function outputDiagnostic(text) {
 }
 
 /** Suffix for a "… failed" detail: exit status, then the first non-empty of stderr, stdout and message. */
-function failureDetail(err) {
+function failureDetail(thrown: unknown) {
+  const err = thrown as { stderr?: unknown; stdout?: unknown; message?: unknown; status?: unknown };
   const output = [err.stderr, err.stdout, err.message].map(outputDiagnostic).find(Boolean);
   const exit = typeof err.status === "number" ? ` (exit ${err.status})` : "";
   return `${exit}${output ? `: ${output}` : ""}`;
 }
 
 /** Frozen install (matching the present lockfile) in the worktree, after ensuring it owns its node_modules. */
-export function installDeps({ worktreePath }, exec = execFileSync) {
+export function installDeps({ worktreePath }: { worktreePath: string }, exec: (bin: string, args: string[], options: object) => unknown = execFileSync) {
   const entry = detectLockfile(worktreePath);
   if (!entry) return Promise.resolve({ ok: false, detail: "no supported lockfile to install from" });
   const [bin, args] = entry.command();
@@ -221,8 +210,9 @@ export function installDeps({ worktreePath }, exec = execFileSync) {
   }
 }
 
-export function resolveRunRecipe(worktreePath) {
-  return loadDevLoopConfig({ repoRoot: worktreePath }).then(({ config }) => resolveUiReviewRunRecipe(config));
+export function resolveRunRecipe(worktreePath: string) {
+  // The config resolver returns the recipe shape that the orchestrator declares.
+  return loadDevLoopConfig({ repoRoot: worktreePath }).then(({ config }) => resolveUiReviewRunRecipe(config) as Recipe | null);
 }
 
 /**
@@ -234,7 +224,8 @@ export function resolveRunRecipe(worktreePath) {
  * validated against the worktree boundary. This seam never re-derives the cwd,
  * so the executed path is exactly the guarded one.
  */
-export function inspectMigrations({ recipe, runCwd }) {
+export function inspectMigrations({ recipe: declared, runCwd }: { recipe: MigrateArgs["recipe"]; runCwd: string }) {
+  const recipe = declared as Recipe;
   const cwd = runCwd;
   let out;
   try {
@@ -249,10 +240,10 @@ export function inspectMigrations({ recipe, runCwd }) {
   return Promise.resolve({ pending, destructive, detail: `${pending.length} line(s) from status` });
 }
 
-export function applyMigrations({ recipe, runCwd }) {
+export function applyMigrations({ recipe, runCwd }: { recipe: MigrateArgs["recipe"]; runCwd: string }) {
   const cwd = runCwd;
   try {
-    runShell(recipe.migrate.applyCommand, cwd);
+    runShell((recipe as Recipe).migrate.applyCommand, cwd);
     return Promise.resolve({ ok: true, applied: 1, detail: "apply command ran" });
   } catch (err) {
     return Promise.resolve({ ok: false, applied: 0, detail: `apply failed${failureDetail(err)}` });
@@ -260,7 +251,7 @@ export function applyMigrations({ recipe, runCwd }) {
 }
 
 /** Last `n` lines of a log file ("" when unreadable). */
-export function tailLines(file, n = 20) {
+export function tailLines(file: string, n = 20) {
   return (readOrNull(file) ?? "").trimEnd().split("\n").slice(-n).join("\n");
 }
 
@@ -268,7 +259,8 @@ export function tailLines(file, n = 20) {
  * Spawn the boot command detached so the app stays up after this CLI exits.
  * stdout+stderr go to boot.log; `exited()` reports the exit once it happened.
  */
-export function bootApp({ recipe, runCwd, pr, label = `pr-${pr}` }) {
+export function bootApp({ recipe: declared, runCwd, pr, label = `pr-${pr}` }: { recipe: MigrateArgs["recipe"]; runCwd: string; pr?: number | null; label?: string }) {
+  const recipe = declared as Recipe;
   const dir = mkdtempSync(path.join(tmpdir(), `dev-loops-ui-review-${label}-`));
   const logFile = path.join(dir, "boot.log");
   const fd = openSync(logFile, "w");
@@ -278,8 +270,8 @@ export function bootApp({ recipe, runCwd, pr, label = `pr-${pr}` }) {
   } finally {
     closeSync(fd);
   }
-  let exit = null;
-  let notifyExit;
+  let exit: { code: number | null; signal: NodeJS.Signals | null } | null = null;
+  let notifyExit: (value: unknown) => void;
   const onExit = new Promise((r) => { notifyExit = r; });
   child.on("exit", (code, signal) => {
     exit = { code, signal };
@@ -290,8 +282,8 @@ export function bootApp({ recipe, runCwd, pr, label = `pr-${pr}` }) {
 }
 
 /** HTTP(S) readiness probe: resolve true on a 2xx/3xx response, false otherwise. */
-export function probe(url) {
-  return new Promise((resolve) => {
+export function probe(url: string) {
+  return new Promise<boolean>((resolve) => {
     let client;
     try {
       client = new URL(url).protocol === "https:" ? https : http;
@@ -314,7 +306,7 @@ export function probe(url) {
 
 /** Assert the resolved worktree is NOT the primary checkout (fail closed).
  * Exported for a direct regression test of the loop-worktree-namespace allowance. */
-export function assertNotPrimary({ worktreePath, repoRoot }) {
+export function assertNotPrimary({ worktreePath, repoRoot }: { worktreePath: string; repoRoot: string }) {
   let listOutput = "";
   try {
     listOutput = execFileSync("git", ["worktree", "list"], { cwd: repoRoot, env: gitEnvNoDirOverrides(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
@@ -353,13 +345,13 @@ export function assertNotPrimary({ worktreePath, repoRoot }) {
  *
  * Exported for direct testing.
  */
-export function pinPrHead({ worktreePath, pr }) {
+export function pinPrHead({ worktreePath, pr }: { worktreePath: string; pr?: number | null }) {
   return pinRemoteRef({ worktreePath, remoteRef: `refs/pull/${pr}/head`, localRef: `refs/dev-loops/pr-${pr}/head` });
 }
 
 /** Fetch origin's `remoteRef` into `localRef` and check it out detached. */
-export async function pinRemoteRef({ worktreePath, remoteRef, localRef }) {
-  const git = (args) => execFileSync("git", args, { cwd: worktreePath, encoding: "utf8", env: gitEnvNoDirOverrides(), stdio: ["ignore", "pipe", "pipe"], timeout: 300_000 });
+export async function pinRemoteRef({ worktreePath, remoteRef, localRef }: { worktreePath: string; remoteRef: string; localRef: string }) {
+  const git = (args: string[]) => execFileSync("git", args, { cwd: worktreePath, encoding: "utf8", env: gitEnvNoDirOverrides(), stdio: ["ignore", "pipe", "pipe"], timeout: 300_000 });
   try {
     git(["fetch", "--quiet", "origin", `+${remoteRef}:${localRef}`]);
   } catch (err) {
@@ -378,16 +370,11 @@ export async function pinRemoteRef({ worktreePath, remoteRef, localRef }) {
 }
 
 // ui-review installs only the lock delta itself, so ensure-worktree must not run a full install.
-export const ensureWorktreeNoInstall = (a, ensure = ensureWorktree) =>
-  ensure(a, { installDeps: () => ({ ran: false, ok: true }) }).then((r) => ({ path: r.path, created: r.created, reused: r.reused }));
+export const ensureWorktreeNoInstall = (a: Parameters<ProvisionSeams["ensureWorktree"]>[0], ensure: (...args: Parameters<typeof ensureWorktree>) => ReturnType<typeof ensureWorktree> = ensureWorktree) =>
+  ensure(a as Parameters<typeof ensureWorktree>[0], { installDeps: () => ({ ran: false, ok: true }) }).then((r) => ({ path: r.path, created: r.created, reused: r.reused }));
 
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr } = {}) {
-  const options = parseUiReviewProvisionCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
-  const result = await provisionAndBoot(
+function operate(options: Args, { stderr }: CommandContext) {
+  return provisionAndBoot(
     {
       repoRoot: options.repoRoot,
       pr: options.pr,
@@ -408,12 +395,19 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       log: (msg) => stderr.write(`[ui-review-provision] ${msg}\n`),
     },
   );
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, out: options.out });
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
+const SHELL: CommandShell<Args, Awaited<ReturnType<typeof operate>>> = {
+  usage: `${USAGE}\n`,
+  parse: parseUiReviewProvisionCliArgs,
+  operate,
+  formatError: formatCliError,
+  strictPaths: false,
+  outFile: (options) => options.out,
+};
+
+export async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

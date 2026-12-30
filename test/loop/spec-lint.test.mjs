@@ -8,11 +8,14 @@ import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { afterEach, test } from "bun:test";
 
-import { runCli } from "../../cli/index.mjs";
-import { commandName, isSourceModule } from "../_helpers.mjs";
+import { commandName, exitCodeOf, isSourceModule } from "../_helpers.mjs";
 import { readSimplicityReview } from "@dev-loops/core/loop/refinement-grill-state";
 import { detectAcDodMatrix } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { forecastWlocs, indexDecisionRecords, lintSimplestDesign, lintSizeForecast, lintSpec, lintStateRecoveryRows, main } from "../../scripts/loop/spec-lint.mts";
+import { forecastWlocs, lintSizeForecast } from "@dev-loops/core/loop/size-forecast";
+import { indexDecisionRecords } from "../../scripts/lib/decision-records.mts";
+import { lintSimplestDesign, lintSpec, lintStateRecoveryRows, runCli as specLint } from "../../scripts/loop/spec-lint.mts";
+
+const main = exitCodeOf(specLint);
 
 const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
 const tempDirs = [];
@@ -301,13 +304,6 @@ test("lintSpec with no decisions directory returns an empty advisories list", as
   assert.deepEqual(result.advisories, []);
 });
 
-test("the CLI route prints help and rejects bad input", async () => {
-  const run = (argv) => runCli({ argv, stdout: buffer().stream, stderr: buffer().stream, cwd: repoRoot });
-  assert.equal(await run(["loop", "spec-lint", "--help"]), 0);
-  assert.equal(await run(["loop", "spec-lint", "--bogus"]), 1);
-  assert.equal(await run(["loop", "spec-lint"]), 1);
-});
-
 const forecastLine = (slice, wloc) => `- forecast: slice=${slice} wloc=${wloc} files=a.mjs,b.mjs`;
 const sizeKinds = (findings) => findings.filter((f) => f.kind.startsWith("size_forecast_")).map(({ kind, id }) => `${kind}:${id}`);
 
@@ -399,10 +395,7 @@ test("only the CLI route table wires the spec-lint lint surface; other files may
   // together with the export.
   const consumer = /lintSpec\b|["'`](?:[^"'`\s]*\/)?spec-lint(?:\.mjs)?["'`]|\b(?:dev-loops\s+)?loop\s+spec-lint\b|cli\/index\.mjs\s+loop\s+spec-lint\b/u;
   const IMPORTS = new Map([
-    ["scripts/loop/implementation-brief.mjs", ["citedAdrNumbers", "indexDecisionRecords", "inForceAmenders", "loadKnownRuleIds"]],
-    ["scripts/loop/detect-pr-gate-coordination-state.mjs", ["forecastWlocs"]],
-    ["scripts/github/_role-template.mjs", ["SPEC_LINT_FINDING_KINDS"]],
-    ["scripts/loop/emit-worker-work-order.mjs", ["lintSpec", "forecastPaths"]],
+    ["scripts/loop/emit-worker-work-order.mjs", ["lintSpec"]],
   ]);
   const IMPORT_RE = /import\s*\{([^}]*)\}\s*from\s*"(?:\.\/|\.\.\/loop\/)spec-lint\.m[jt]s";/u;
   const wired = (f, source) => {
@@ -419,11 +412,11 @@ test("only the CLI route table wires the spec-lint lint surface; other files may
     assert.match(form, consumer, form);
   }
   // The helper-consumer carve-out stays narrow: an entry-point import or an invocation is flagged.
-  assert.ok(wired("scripts/loop/implementation-brief.mjs", 'import { main } from "./spec-lint.mjs";'));
-  assert.ok(wired("scripts/loop/implementation-brief.mjs", 'import { citedAdrNumbers } from "./spec-lint.mjs";\nspawn("node", ["scripts/loop/spec-lint.mjs"]);'));
-  assert.ok(wired("scripts/loop/implementation-brief.mjs", 'import { citedAdrNumbers } from "./spec-lint.mjs";\nconst USAGE = `skills/docs/*-contract.md`;\n/** doc */\nspawn("node", ["scripts/loop/spec-lint.mjs"]);'));
-  assert.ok(!wired("scripts/loop/implementation-brief.mjs", '/** runs `loop spec-lint` */\n  /* indented `loop spec-lint` */\nimport { citedAdrNumbers } from "./spec-lint.mjs";'));
-  assert.ok(!wired("scripts/loop/implementation-brief.mjs", '// runs `loop spec-lint`\nimport { citedAdrNumbers } from "./spec-lint.mjs";'));
+  assert.ok(wired("scripts/loop/emit-worker-work-order.mjs", 'import { main } from "./spec-lint.mjs";'));
+  assert.ok(wired("scripts/loop/emit-worker-work-order.mjs", 'import { lintSpec } from "./spec-lint.mjs";\nspawn("node", ["scripts/loop/spec-lint.mjs"]);'));
+  assert.ok(wired("scripts/loop/emit-worker-work-order.mjs", 'import { lintSpec } from "./spec-lint.mjs";\nconst USAGE = `skills/docs/*-contract.md`;\n/** doc */\nspawn("node", ["scripts/loop/spec-lint.mjs"]);'));
+  assert.ok(!wired("scripts/loop/emit-worker-work-order.mjs", '/** runs `loop spec-lint` */\n  /* indented `loop spec-lint` */\nimport { lintSpec } from "./spec-lint.mjs";'));
+  assert.ok(!wired("scripts/loop/emit-worker-work-order.mjs", '// runs `loop spec-lint`\nimport { lintSpec } from "./spec-lint.mjs";'));
   assert.doesNotMatch("// the grill (refine-plan-file, spec-lint) reads it", consumer);
 });
 
@@ -795,7 +788,7 @@ test("--issue excludes --body-file, refuses a bad number or repo and fetches not
   for (const argv of bad) {
     const stderr = buffer();
     assert.equal(await main(argv, { stdout: buffer().stream, stderr: stderr.stream, fetchBody, detectRepo: () => "d/r" }), 1, argv.join(" "));
-    assert.match(stderr.read(), /Provide exactly one|Invalid --issue|Unknown option/);
+    assert.match(stderr.read(), /Provide exactly one|Invalid --issue|Unknown argument/);
   }
   for (const detected of [undefined, "nope"]) {
     const stderr = buffer();

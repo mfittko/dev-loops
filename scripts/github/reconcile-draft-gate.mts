@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
 import { parseArgs } from "node:util";
-import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { loadDevLoopConfigStrict, resolveGateConfig } from "@dev-loops/core/config";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
@@ -14,7 +14,8 @@ import { upsertCheckpointVerdict } from "./upsert-checkpoint-verdict.mts";
 // — see _draft-transition.mjs's header comment for the deadlock that reference
 // caused (#1455).
 import { convertPrToDraft, markPrReady } from "./_draft-transition.mts";
-import { normalizeCheckBucket } from "./ready-for-review.mts";
+import { readPrChecks } from "@dev-loops/core/github/ci-reads";
+import { named } from "@dev-loops/core/github/pr-writes";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 import { cliError } from "@dev-loops/core/loop/cli-command";
 const USAGE = `Usage: reconcile-draft-gate.mjs --repo <owner/name> --pr <number>
@@ -71,7 +72,10 @@ Exit codes:
   2  Invalid --jq filter
   3  Comment trust config refused (stderr JSON with a state field)`.trim();
 const parseError = buildParseError(USAGE);
-export function parseReconcileDraftGateCliArgs(argv) {
+type PullRequestCheck = Awaited<ReturnType<typeof readPrChecks>>[number];
+type CliOptions = { help: boolean; repo?: string; pr?: number; jq?: string; silent?: boolean; fields?: string };
+
+export function parseReconcileDraftGateCliArgs(argv: string[]) {
   const { tokens } = parseArgs({
     args: [...argv],
     options: { help: { type: "boolean", short: "h" }, repo: { type: "string" }, pr: { type: "string" }, ...JQ_OUTPUT_PARSE_OPTIONS },
@@ -79,11 +83,7 @@ export function parseReconcileDraftGateCliArgs(argv) {
     strict: false,
     tokens: true,
   });
-  const options = {
-    help: false,
-    repo: undefined,
-    pr: undefined,
-  };
+  const options: CliOptions = { help: false };
   for (const token of tokens) {
     if (token.kind === "positional") {
       throw parseError(`Unknown argument: ${token.value}`);
@@ -106,7 +106,7 @@ export function parseReconcileDraftGateCliArgs(argv) {
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
     throw parseError(`Unknown argument: ${token.rawName}`);
   }
-  const missing = ["repo", "pr"].filter((key) => options[key] === undefined);
+  const missing = (["repo", "pr"] as const).filter((key) => options[key] === undefined);
   if (missing.length > 0) {
     throw parseError("reconcile-draft-gate requires --repo and --pr");
   }
@@ -117,52 +117,22 @@ export function parseReconcileDraftGateCliArgs(argv) {
   }
   return options;
 }
-function summarizeBlockingChecks(blockingChecks) {
-  if (!Array.isArray(blockingChecks) || blockingChecks.length === 0) {
-    return "unknown blocking CI state";
-  }
+function summarizeBlockingChecks(blockingChecks: PullRequestCheck[]) {
   return blockingChecks
     .map((check) => `${check.name || "unnamed-check"}=${check.bucket}`)
     .join(", ");
 }
-async function checkCiStatus({ repo, pr, headSha }, { env, ghCommand, runChild = defaultRunChild }) {
-  const result = await runChild(ghCommand, [
-    "pr", "checks", String(pr),
-    "--repo", repo,
-    "--json", "bucket,state,name,workflow",
-  ], env);
-  const stdout = result.stdout.trim();
-  if (result.code !== 0) {
-    if ((result.code !== 1 && result.code !== 8) || stdout.length === 0) {
-      throw new Error(
-        `Failed to check PR #${pr} CI status: ${result.stderr.trim() || `exit code ${result.code}`}`
-      );
-    }
+// The deadline of the check read.
+const API_DEADLINE_MS = 60_000;
+
+async function checkCiStatus({ repo, pr, headSha }: { repo: string; pr: number; headSha: string }, { env }: { env: NodeJS.ProcessEnv }) {
+  const checks = await readPrChecks({ repo, pr }, { env, signal: AbortSignal.timeout(API_DEADLINE_MS) }).catch(named(`Failed to check PR #${pr} CI status`));
+  if (checks.length === 0) {
+    return { status: "none", blockingSummary: `No CI/check runs were reported for PR #${pr} head ${headSha.slice(0, 7)}.` };
   }
-  const payload = parseJsonText(stdout || "[]", {
-    label: `gh pr checks #${pr}`,
-  });
-  if (!Array.isArray(payload)) {
-    throw new Error(`Invalid gh pr checks payload for PR #${pr}: expected an array`);
-  }
-  if (payload.length === 0) {
-    return {
-      status: "none",
-      checks: [],
-      blockingSummary: `No CI/check runs were reported for PR #${pr} head ${headSha.slice(0, 7)}.`,
-    };
-  }
-  const checks = payload.map((check) => ({
-    name: typeof check?.name === "string" && check.name.trim().length > 0 ? check.name.trim() : null,
-    workflow: typeof check?.workflow === "string" && check.workflow.trim().length > 0 ? check.workflow.trim() : null,
-    state: typeof check?.state === "string" && check.state.trim().length > 0 ? check.state.trim() : null,
-    bucket: normalizeCheckBucket(check),
-  }));
   const blockingChecks = checks.filter((check) => !["pass", "skipping"].includes(check.bucket));
   return {
     status: blockingChecks.length === 0 ? "success" : "blocked",
-    checks,
-    blockingChecks,
     blockingSummary: blockingChecks.length === 0
       ? null
       : `Blocking CI/check state on head ${headSha.slice(0, 7)}: ${summarizeBlockingChecks(blockingChecks)}.`,
@@ -176,10 +146,10 @@ async function checkCiStatus({ repo, pr, headSha }, { env, ghCommand, runChild =
 // refusal is correct, not a bug in this tool, but a bare "inline gate
 // verdicts are not accepted" leaves the operator without a recovery path.
 const FANOUT_REFUSAL_MARKER = "inline gate verdicts are not accepted";
-function isFanoutRefusalError(error) {
+function isFanoutRefusalError(error: unknown): error is Error {
   return error instanceof Error && error.message.includes(FANOUT_REFUSAL_MARKER);
 }
-function withFanoutRefusalGuidance(error, { repo, pr, headSha, env } = {}) {
+function withFanoutRefusalGuidance(error: unknown, { repo, pr, headSha, env }: { repo: string; pr: number; headSha: string; env: NodeJS.ProcessEnv }) {
   if (!isFanoutRefusalError(error)) return error;
   const repoArg = repo ? `--repo ${repo} --pr ${pr}` : "--repo <repo> --pr <pr>";
   const headShaArg = headSha || "<current head>";
@@ -194,11 +164,14 @@ function withFanoutRefusalGuidance(error, { repo, pr, headSha, env } = {}) {
     { env },
   );
 }
-export async function reconcileDraftGate(options, { env = process.env, ghCommand = "gh", repoRoot = process.cwd(), runChild = defaultRunChild } = {}) {
+export async function reconcileDraftGate(options: CliOptions, { env = process.env, ghCommand = "gh", repoRoot = process.cwd(), runChild = defaultRunChild } = {}) {
+  // The parser requires both.
+  const { repo, pr } = options as { repo: string; pr: number };
+  const transition = { env, ghCommand, runChild, repoRoot, coordinationSnapshotRoot: undefined };
   const { config } = await loadDevLoopConfigStrict({ repoRoot });
   const draftGateConfig = resolveGateConfig(config, "draft");
   const initialEvidence = await detectCheckpointEvidence(
-    { repo: options.repo, pr: options.pr },
+    { repo: options.repo!, pr: options.pr! }, // the parser requires both
     { env, ghCommand, runChild, cwd: repoRoot, requireViewer: true }
   );
   const headSha = initialEvidence.currentHeadSha;
@@ -225,10 +198,7 @@ export async function reconcileDraftGate(options, { env = process.env, ghCommand
     );
   }
   if (draftGateConfig.requireCi) {
-    const ciStatus = await checkCiStatus(
-      { repo: options.repo, pr: options.pr, headSha },
-      { env, ghCommand, runChild }
-    );
+    const ciStatus = await checkCiStatus({ repo, pr, headSha }, { env });
     if (ciStatus.status !== "success") {
       throw new Error(
         `PR #${options.pr} CI is not green. ${ciStatus.blockingSummary || "No successful check state was confirmed."} ` +
@@ -236,7 +206,7 @@ export async function reconcileDraftGate(options, { env = process.env, ghCommand
       );
     }
   }
-  const draftConversion = await convertPrToDraft({ repo: options.repo, pr: options.pr }, { env, ghCommand, runChild, repoRoot });
+  const draftConversion = await convertPrToDraft({ repo, pr }, transition);
   let gateResult;
   try {
     gateResult = await upsertCheckpointVerdict({
@@ -266,13 +236,13 @@ export async function reconcileDraftGate(options, { env = process.env, ghCommand
   } catch (error) {
     if (draftConversion.alreadyDraft !== true) {
       try {
-        await markPrReady({ repo: options.repo, pr: options.pr }, { env, ghCommand, runChild, repoRoot });
+        await markPrReady({ repo, pr }, transition);
       } catch {
       }
     }
-    throw withFanoutRefusalGuidance(error, { repo: options.repo, pr: options.pr, headSha, env });
+    throw withFanoutRefusalGuidance(error, { repo, pr, headSha, env });
   }
-  await markPrReady({ repo: options.repo, pr: options.pr }, { env, ghCommand, runChild, repoRoot });
+  await markPrReady({ repo, pr }, transition);
   return {
     ok: true,
     action: "reconciled",

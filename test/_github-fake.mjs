@@ -109,9 +109,9 @@ function pullNode(view) {
 // A check of `gh pr view --json statusCheckRollup` as GraphQL answers it.
 function contextNode(row) {
   const type = row.__typename ?? (row.context ? "StatusContext" : "CheckRun");
-  if (type === "StatusContext") return { createdAt: row.startedAt ?? null, state: "", targetUrl: null, ...row, __typename: type };
+  if (type === "StatusContext") return { context: "", createdAt: row.startedAt ?? null, state: "", targetUrl: null, ...row, __typename: type };
   return {
-    completedAt: null, conclusion: null, detailsUrl: null, startedAt: null, status: "", ...row, __typename: type,
+    completedAt: null, conclusion: null, detailsUrl: null, name: "", startedAt: null, status: "", ...row, __typename: type,
     checkSuite: { workflowRun: { workflow: { name: row.workflowName ?? "" } } },
   };
 }
@@ -143,6 +143,10 @@ function boardCommand(query, variables) {
 function ghCommandOf(url, { query = "", variables = {} }) {
   const path = url.pathname.slice(1);
   if (path === "graphql" && BOARD_QUERY.test(query)) return boardCommand(query, variables);
+  // The stubs print the sub-issues as `--slurp` pages or as one list.
+  if (/^repos\/.+\/issues\/\d+\/sub_issues$/u.test(path)) {
+    return { args: ["api", "--paginate", "--slurp", path], answer: (stdout) => [parsed(stdout) ?? {}].flat(2) };
+  }
   const commit = path.match(/^repos\/.+\/commits\/[^/]+\/(check-runs|status|check-suites)$/u);
   if (commit) {
     const key = { "check-runs": "check_runs", status: "statuses", "check-suites": "check_suites" }[commit[1]];
@@ -154,6 +158,44 @@ function ghCommandOf(url, { query = "", variables = {} }) {
         const payload = parsed(stdout);
         const pages = Array.isArray(payload) ? payload : [payload];
         return pages.length > 0 && pages.every((page) => Array.isArray(page?.[key])) ? { [key]: pages.flatMap((page) => page[key]) } : {};
+      },
+    };
+  }
+  const fileRuns = path.match(/^repos\/(.+)\/actions\/workflows\/([^/]+)\/runs$/u);
+  if (fileRuns) {
+    return {
+      args: ["run", "list", "--repo", fileRuns[1], "--workflow", fileRuns[2], "--commit", url.searchParams.get("head_sha"), "--limit", "100", "--json", "databaseId,status,conclusion"],
+      // A repository without the workflow file answers 404.
+      failStatus: (message) => (message.includes("HTTP 404") ? 404 : 422),
+      answer: (stdout) => {
+        const rows = parsed(stdout);
+        return Array.isArray(rows) ? { workflow_runs: rows.map((row) => ({ id: row.databaseId, status: row.status ?? null, conclusion: row.conclusion ?? null })) } : {};
+      },
+    };
+  }
+  if (/^repos\/.+\/issues$/u.test(path) && url.searchParams.has("milestone")) {
+    return { args: ["api", "--paginate", "--slurp", `${path}?milestone=${url.searchParams.get("milestone")}&state=open&per_page=100`], answer: (stdout) => (parsed(stdout) ?? []).flat() };
+  }
+  if (/^repos\/.+\/compare\/[^/]+$/u.test(path)) return { args: ["api", decodeURIComponent(path)], answer: (stdout) => parsed(stdout) ?? {} };
+  if (/^repos\/.+\/pulls\/\d+\/requested_reviewers$/u.test(path)) return { args: ["api", path], answer: (stdout) => parsed(stdout) ?? {} };
+  if (/^repos\/.+\/issues\/\d+\/timeline$/u.test(path)) {
+    // The stub prints one `{login, created_at}` line or one bare login for each review request. `gh` returned all pages at once.
+    if (url.searchParams.get("page") !== "1") return { body: [] };
+    return {
+      args: ["api", path, "--paginate", "--jq",
+        '.[] | select(.event == "review_requested") | select(.requested_reviewer.login != null) | {login: .requested_reviewer.login, created_at: .created_at}'],
+      answer: (stdout) => stdout.split("\n").map((line) => line.trim()).filter(Boolean).map((line) => parsed(line) ?? { login: line })
+        .map((row) => ({ event: "review_requested", requested_reviewer: { login: row.login }, created_at: row.created_at })),
+    };
+  }
+  // The paged comment read is the one `--jq .[]` stream of `gh`, one comment on each line.
+  if (/^repos\/.+\/issues\/\d+\/comments$/u.test(path) && url.searchParams.has("page")) {
+    if (url.searchParams.get("page") !== "1") return { body: [] };
+    return {
+      args: ["api", path, "--paginate", "--jq", ".[]"],
+      answer: (stdout) => {
+        const rows = stdout.split("\n").filter((line) => line.trim()).map(parsed);
+        return rows.includes(undefined) ? githubAnswer({ message: "fake GitHub: a comment line of the gh stub is not JSON" }, 422) : rows;
       },
     };
   }
@@ -172,19 +214,107 @@ function ghCommandOf(url, { query = "", variables = {} }) {
       },
     };
   }
-  if (/^repos\/.+\/pulls\/\d+$/u.test(path)) return { args: ["api", path], answer: (stdout) => parsed(stdout) ?? {} };
+  if (/^repos\/.+\/pulls\/comments\/\d+$/u.test(path)) return { args: ["api", path], answer: (stdout) => parsed(stdout) ?? {} };
+  if (/^repos\/.+\/pulls\/\d+$/u.test(path)) return{ args: ["api", path], answer: (stdout) => parsed(stdout) ?? {} };
+  const files = path.match(/^repos\/(.+)\/pulls\/(\d+)\/files$/u);
+  if (files) {
+    return {
+      args: ["pr", "diff", files[2], "--repo", files[1], "--name-only"],
+      answer: (stdout) => stdout.split("\n").filter(Boolean).map((filename) => ({ filename })),
+    };
+  }
   const runs = path.match(/^repos\/(.+)\/actions\/runs$/u);
   if (runs) {
     return {
       args: ["run", "list", "--repo", runs[1], "--commit", url.searchParams.get("head_sha"), "--limit", "100", "--json", "name,status,conclusion"],
       answer: (stdout) => {
         const rows = parsed(stdout);
-        return Array.isArray(rows) ? { workflow_runs: rows } : {};
+        // A row with an id answers the full run read too: a field that the stub leaves out reads as null.
+        const full = (row) => (row.databaseId === undefined ? row : {
+          run_attempt: null, created_at: null, display_title: null, event: null, head_branch: null, head_sha: null, updated_at: null,
+          html_url: null, workflow_id: null, name: null, status: null, conclusion: null, ...row, id: row.databaseId,
+        });
+        return Array.isArray(rows) ? { workflow_runs: rows.map(full) } : {};
       },
     };
   }
+  const jobs = path.match(/^repos\/(.+)\/actions\/runs\/(\d+)\/jobs$/u);
+  if (jobs) {
+    return {
+      args: ["run", "view", jobs[2], "--repo", jobs[1], "--json", "jobs"],
+      answer: (stdout) => {
+        const found = parsed(stdout)?.jobs;
+        if (!Array.isArray(found)) return {};
+        const rows = found.map((job) => ({ ...job, id: job.databaseId }));
+        const size = Number(url.searchParams.get("per_page"));
+        const start = (Number(url.searchParams.get("page")) - 1) * size;
+        return { total_count: rows.length, jobs: rows.slice(start, start + size) };
+      },
+    };
+  }
+  const single = path.match(/^repos\/(.+)\/actions\/runs\/(\d+)$/u);
+  if (single) {
+    return {
+      singleRun: single[2],
+      args: ["run", "view", single[2], "--repo", single[1], "--json", "databaseId,status,conclusion,attempt,headSha,workflowName,workflowDatabaseId"],
+      // A field that the stub leaves out reads as null.
+      answer: (stdout) => {
+        const row = parsed(stdout) ?? {};
+        return {
+          created_at: null, display_title: null, event: null, head_branch: null, name: null, updated_at: null, html_url: null, run_started_at: null,
+          id: row.databaseId ?? null, status: row.status ?? null, conclusion: row.conclusion ?? null, run_attempt: row.attempt ?? null,
+          head_sha: row.headSha ?? null, workflow_id: row.workflowDatabaseId ?? null,
+        };
+      },
+    };
+  }
+  if (path === "rate_limit") return { args: ["api", "rate_limit"], answer: (stdout) => parsed(stdout) ?? {} };
+  if (/^repos\/.+\/actions\/workflows$/u.test(path)) return { body: { total_count: 0, workflows: [] } };
   if (path !== "graphql") return undefined;
   const repo = `${variables.owner}/${variables.name}`;
+  if (query.startsWith("query PullRequestChecks(")) {
+    // `gh pr checks` prints its rows also when it exits 1 or 8 for a failed or pending check.
+    const rollup = (stdout) => {
+      const rows = parsed(stdout);
+      if (!Array.isArray(rows)) return undefined;
+      const nodes = rows.map(({ name, workflow = "", state = "" }) => {
+        const running = ["PENDING", "QUEUED", "IN_PROGRESS"].includes(state);
+        return contextNode({ __typename: "CheckRun", name, workflowName: workflow, status: running ? state : "COMPLETED", conclusion: running ? null : state });
+      });
+      return { data: { repository: { pullRequest: { headRefOid: "head", commits: { nodes: [{ commit: { statusCheckRollup: { contexts: pageOf(nodes) } } }] } } } } };
+    };
+    return {
+      args: ["pr", "checks", String(variables.pr), "--repo", repo, "--json", "bucket,state,name,workflow"],
+      answer: (stdout) => rollup(stdout || "[]") ?? {},
+      errorAnswer: rollup,
+    };
+  }
+  if (query.startsWith("query PullRequestGateFacts(")) {
+    // One `gh pr view` with the fields of the detector. A field that the stub leaves out reads as empty.
+    const fields = "number,state,isDraft,headRefOid,baseRefName,mergeable,mergeStateStatus,body,title,closingIssuesReferences,reviews,statusCheckRollup,files";
+    return {
+      args: ["pr", "view", String(variables.pr), "--repo", repo, "--json", fields],
+      answer: (stdout) => {
+        const view = parsed(stdout);
+        if (view === null || typeof view !== "object") return { data: { repository: { pullRequest: null } } };
+        const { statusCheckRollup, files, ...rest } = view;
+        const empty = Object.fromEntries(fields.split(",").map((name) => [name, null]));
+        const node = pullNode({ ...empty, closingIssuesReferences: [], reviews: [], ...rest });
+        delete node.statusCheckRollup;
+        delete node.files;
+        node.closingIssuesReferences ??= pageOf([]);
+        node.reviews ??= pageOf([]);
+        const contexts = pageOf(Array.isArray(statusCheckRollup) ? statusCheckRollup.map(contextNode) : []);
+        return { data: { repository: { pullRequest: { ...node, files: pageOf(files ?? []), commits: { nodes: [{ commit: { statusCheckRollup: { contexts } } }] } } } } };
+      },
+    };
+  }
+  if (query.includes("reviews(last: 20)")) {
+    return {
+      args: ["api", "graphql", "--field", `owner=${variables.owner}`, "--field", `name=${variables.name}`, "--field", `pr=${variables.pr}`, "--field", `query=${query}`],
+      answer: (stdout) => parsed(stdout) ?? {},
+    };
+  }
   if (query.includes("statusCheckRollup")) {
     return {
       args: ["pr", "view", String(variables.pr), "--repo", repo, "--json", "headRefOid,statusCheckRollup"],
@@ -217,7 +347,8 @@ function ghCommandOf(url, { query = "", variables = {} }) {
     return {
       args: ["pr", "view", String(variables.pr), "--repo", repo, "--json", selectedFields(selection)],
       answer: (stdout) => {
-        const view = parsed(stdout);
+        // A stub of a `--jq .baseRefName` read prints the bare name.
+        const view = parsed(stdout) ?? (selectedFields(selection) === "baseRefName" && stdout.trim() ? { baseRefName: stdout.trim() } : undefined);
         const found = view !== null && typeof view === "object" && !Array.isArray(view);
         return { data: { repository: { pullRequest: found ? pullNode(view) : null } } };
       },
@@ -231,6 +362,15 @@ function ghCommandOf(url, { query = "", variables = {} }) {
         const issue = parsed(stdout);
         const found = issue !== null && typeof issue === "object" && !Array.isArray(issue);
         return { data: { repository: { issue: found ? issueNode(issue) : null } } };
+      },
+    };
+  }
+  if (query.includes("pullRequests(first:")) {
+    return {
+      args: ["pr", "list", "--repo", repo, "--state", variables.states[0].toLowerCase(), "--limit", String(variables.first), "--json", "number"],
+      answer: (stdout) => {
+        const rows = parsed(stdout);
+        return { data: { repository: { pullRequests: Array.isArray(rows) ? pageOf(rows) : null } } };
       },
     };
   }
@@ -304,6 +444,11 @@ function ghWriteOf(method, url, body = {}) {
   const logins = (names = []) => names.map((login) => ({ login }));
   const labelRows = (names = []) => names.map((name) => ({ name }));
   const milestone = body.milestone ? { number: body.milestone } : null;
+  if ((match = rest.match(/^pulls\/(\d+)\/merge$/u)) && method === "PUT") {
+    // A refused merge is a 405, a moved head a 409, a used-up rate limit a 403, and a lost answer a 500.
+    const failStatus = (message) => (/head branch was modified/iu.test(message) ? 409 : /API rate limit exceeded/u.test(message) ? 403 : /connection reset/iu.test(message) ? 500 : 405);
+    return { ...run(["pr", "merge", match[1], "--repo", repo, `--${body.merge_method}`, "--match-head-commit", body.sha], (stdout) => parsed(stdout) ?? {}), failStatus };
+  }
   if (rest === "issues") {
     const args = [
       "issue", "create", "--repo", repo, "--title", body.title, "--body", body.body,
@@ -311,8 +456,19 @@ function ghWriteOf(method, url, body = {}) {
     ];
     return run(args, (stdout) => ({ html_url: lastLine(stdout), number: Number(lastLine(stdout).match(/\/issues\/(\d+)/u)?.[1]), labels: labelRows(body.labels), assignees: logins(body.assignees), milestone }));
   }
-  if ((match = rest.match(/^issues\/(\d+)\/comments$/u))) return run(["issue", "comment", match[1], "--repo", repo, "--body", body.body], (stdout) => ({ html_url: lastLine(stdout) }));
+  if (/^issues\/\d+\/sub_issues(?:\/priority)?$/u.test(rest)) {
+    // A failing stub that prints a status line on stdout, as `gh api -i` does, answers that status with an empty body.
+    const errorAnswer = (stdout) => {
+      const status = stdout?.match(/^HTTP\/[\d.]+ (\d{3})/u)?.[1];
+      return status && new Response("", { status: Number(status), headers: { "content-type": "application/json" } });
+    };
+    return { ...run(["api", "-i", "-X", method, path, ...Object.entries(body).flatMap(([name, value]) => ["-F", `${name}=${value}`])]), errorAnswer };
+  }
+  if ((match = rest.match(/^issues\/(\d+)\/comments$/u))) return run(["issue", "comment", match[1], "--repo", repo, "--body", body.body], (stdout) => (parsed(stdout)?.html_url ? parsed(stdout) : { html_url: lastLine(stdout) }));
   if (/^issues\/comments\/\d+$/u.test(rest)) return run(["api", "-X", "PATCH", path, "-f", `body=${body.body}`], (stdout) => parsed(stdout) ?? {});
+  if (/^pulls\/\d+\/reviews$/u.test(rest)) {
+    return run(["api", "-X", "POST", path, "--input", "-"], (stdout) => parsed(stdout) ?? {}, `${JSON.stringify(body)}\n`);
+  }
   if ((match = rest.match(/^pulls\/\d+\/comments\/\d+\/replies$/u))) {
     return run(["api", "-X", "POST", path, "--input", "-"], (stdout) => parsed(stdout) ?? {}, `${JSON.stringify(body)}\n`);
   }
@@ -348,6 +504,8 @@ export function removeGhBridge() {
  * the answer of GitHub.
  */
 export function installGhBridge(runChild) {
+  // Runs that a single run read answered. Its jobs read takes no entry of a sequential stub.
+  const singleRuns = new Set();
   const fetch = async (address, { method, body, signal } = {}) => {
     signal?.throwIfAborted();
     const aborted = new Promise((_, reject) => signal?.addEventListener("abort", () => reject(signal.reason), { once: true }));
@@ -356,7 +514,9 @@ export function installGhBridge(runChild) {
     const url = new URL(address);
     const sent = body ? JSON.parse(body) : {};
     const command = ghWriteOf(method, url, sent) ?? (method === "GET" || url.pathname === "/graphql" ? ghCommandOf(url, sent) : undefined);
+    const jobsOf = url.pathname.match(/\/actions\/runs\/(\d+)\/jobs$/u)?.[1];
     let answer = command && "body" in command ? githubAnswer(command.body) : undefined;
+    if (jobsOf && singleRuns.delete(jobsOf)) answer = githubAnswer({ total_count: 0, jobs: [] });
     if (!answer) {
       // A throw of the stub keeps its text: with this code the client neither wraps nor repeats it.
       const run = async () => runChild("gh", command.args, {}, command.stdin);
@@ -366,10 +526,12 @@ export function installGhBridge(runChild) {
       const message = result.stderr?.trim() || `exit code ${result.code}`;
       // 422 is a status the client neither repeats nor waits for; a used-up limit on a commit check read is a 403.
       // "Something went wrong" is the answer of GitHub that leaves a write open.
-      const status = url.pathname.includes("/commits/") && message.includes("API rate limit exceeded") ? 403 : message.includes("Something went wrong") ? 500 : 422;
+      if (command?.singleRun && result.code === 0) singleRuns.add(command.singleRun);
+      const status = command?.failStatus?.(message) ?? (url.pathname.includes("/commits/") && message.includes("API rate limit exceeded") ? 403 : message.includes("Something went wrong") ? 500
+        : command?.singleRun && message.includes("HTTP 404") ? 404 : 422);
       const errorBody = result.code === 0 ? undefined : command?.errorAnswer?.(result.stdout);
       const body = result.code === 0 ? command.answer(result.stdout) : undefined;
-      answer = body instanceof Response ? body : result.code === 0 ? githubAnswer(body) : errorBody ? githubAnswer(errorBody) : githubAnswer({ message }, status);
+      answer = errorBody instanceof Response ? errorBody : body instanceof Response ? body : result.code === 0 ? githubAnswer(body) : errorBody ? githubAnswer(errorBody) : githubAnswer({ message }, status);
     }
     return Object.defineProperty(answer, "url", { value: url.href });
   };
@@ -531,9 +693,10 @@ export function answerGh(state, args, stdin) {
     state.pr.state = "MERGED";
     state.pr.mergeCommit = { oid: state.pr.headRefOid };
     state.writes.push({ type: "merge", headSha: state.pr.headRefOid });
-    return "";
+    return { sha: state.pr.mergeCommit.oid };
   }
-  if (args.length === 7 && args.join(" ").startsWith(`pr comment ${state.pr.number} --repo ${state.repo} --body `)) {
+  // `issue comment` on the pull request number is what the typed comment write sends.
+  if (args.length === 7 && ["pr", "issue"].some((group) => args.join(" ").startsWith(`${group} comment ${state.pr.number} --repo ${state.repo} --body `))) {
     state.writes.push({ type: "comment", body: args[6] });
     return `${state.pr.url}#issuecomment-${500 + state.writes.length}\n`;
   }

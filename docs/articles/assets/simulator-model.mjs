@@ -87,7 +87,7 @@ export function createModel() {
   startup:{name:"startup", desc:"loop startup: parse, build the canonical input, check ownership, route, then the retro and worktree guards. Source: scripts/loop/resolve-dev-loop-startup.mjs.", vb:[690,540], w:180, cw:240, rh:70, x0:20, y0:30,
     nodes:[
       ["E1","parse args","E1 one target flag",0,0,{a:"code",src:"resolve-dev-loop-startup.mjs parseResolveDevLoopStartupCliArgs",L:["contract","Exactly one target flag is allowed. A bad combination exits 1 before anything is read."]}],
-      ["E2","build input","E2 canonical bundle",0,1,{a:"code",src:"resolve-dev-loop-startup.mjs buildAutoResolvedInput, buildPlanFileInput, buildSpikeInput, buildLightweightIssuelessInput",L:["facts","Startup reads GitHub or the local file and builds one in-memory bundle. A failed read throws; it never fabricates a state."]}],
+      ["E2","build input","E2 canonical bundle",0,1,{a:"code",src:"resolve-dev-loop-startup.mjs buildAutoResolvedInput, buildLightweightIssuelessInput; _local-startup-input.mts buildPlanFileInput, buildSpikeInput",L:["facts","Startup reads GitHub or the local file and builds one in-memory bundle. A failed read throws; it never fabricates a state."]}],
       ["E3","ownership gate","E3 assignee check",0,2,{k:"gate",a:"code",src:"resolve-dev-loop-startup.mjs enforceOwnershipGate, STRATEGY_OWNERSHIP_GATE",L:["people","Work runs only on an artifact assigned to the operator's own login."]}],
       ["E4","route","E4 routeForState",0,3,{a:"code",s:"rules",src:"packages/core/src/loop/public-dev-loop-routing.mts routeForState",L:["router","The router reads only canonical fields and takes the first rule that matches."]}],
       ["E5","retro gate","E5 checkpoint state",0,4,{k:"gate",a:"code",src:"applyRetrospectiveCheckpointGate; retrospective-checkpoint.mjs evaluateRetrospectiveGate",L:["nested","The outer loop refuses new work while the previous merge lacks its retro checkpoint."]}],
@@ -285,7 +285,7 @@ export function createModel() {
       ["p1","human_approver","M4 1 of 8",0,1,{a:"code"}],["p2","mergeable","M4 2 of 8",0,2,{a:"code"}],["p3","ci_green","M4 3 of 8",0,3,{a:"code"}],["p4","title_markers","M4 4 of 8",0,4,{a:"code"}],
       ["p5","gate_evidence","M4 5 of 8",1,4,{a:"code"}],["p6","size approval","size_budget_human_approval",1,3,{a:"code"}],["p7","copilot_convergence","M4 7 of 8",1,2,{a:"code"}],["p8","merge_approval","M4 8 of 8",1,1,{k:"gate",a:"code"}],
       ["M5","merge class","M5 escalated or drain",2,1,{a:"code",src:"merge-approval.mjs resolveMergeClass, resolveMergeApprovalDecision",L:["auth","An escalated merge needs a fresh approval. A drain merge may use a standing authorization."]}],
-      ["M6","merge","M6 --match-head-commit",2,2,{a:"code",src:"merge-pr.mjs; MERGE-POSTMERGE-FULL-SHA-REPORT",L:["version","gh pr merge --match-head-commit pins the merge to the checked head. A moved head fails closed."]}],
+      ["M6","merge","M6 merge at head SHA",2,2,{a:"code",src:"merge-pr.mjs; MERGE-POSTMERGE-FULL-SHA-REPORT",L:["version","The merge request carries the checked head SHA. GitHub refuses a moved head."]}],
       ["ret_merged","merged","full 40-hex SHA",2,3,{k:"ret"}],
       ["ret_refuse","refused","no merge",2,0,{k:"ret exit"}],
     ],
@@ -337,7 +337,7 @@ export function createModel() {
 
   spike:{name:"spike", desc:"A spike file with Question, Approach and Findings. The exit is discard or graduate. Source: spike-intake-contract.mjs SPIKE_INTAKE_STATE; spike-exit-contract.mjs.", vb:[500,390], w:190, cw:250, rh:70, x0:20, y0:30,
     nodes:[
-      ["S1","start","S1 --spike <path>",0,0,{k:"gate",a:"code",src:"resolve-dev-loop-startup.mjs buildSpikeInput; SPIKE-STARTUP-SCAFFOLD-GATE",L:["contract","An invalid scaffold exits 1. The Recommendation section decides the intake state."]}],
+      ["S1","start","S1 --spike <path>",0,0,{k:"gate",a:"code",src:"_local-startup-input.mts buildSpikeInput; SPIKE-STARTUP-SCAFFOLD-GATE",L:["contract","An invalid scaffold exits 1. The Recommendation section decides the intake state."]}],
       ["in_prog","in progress","spike_in_progress",0,1,{a:"code"}],
       ["S2","explore","S2 fill Findings",0,2,{a:"agent",src:"isSpikeRun; SPIKE-RELAXED-GATE-PROFILE",L:["budget","The time box is prose only. No duration or enforcement code exists."]}],
       ["ready_exit","ready for exit","spike_ready_for_exit",1,2,{a:"code"}],
@@ -952,7 +952,7 @@ export function createModel() {
       if (esc && w.auth.startsWith("standing")){ f.mergeWhy = "The merge class is escalated by size. An escalated merge needs a fresh approval; a standing authorization is not enough."; return {next:{up:"refused",via:"ret_refuse"}, title:"merge class: escalated", note:f.mergeWhy, pill:["needs fresh","no"], set:{mergeClass:"escalated"}, read:["sizeOutcome","mergeAuthorization"], tr:"merge class escalated, standing auth → refuse"}; }
       return {next:"M6", title:"merge class", note: esc ? "Escalated by size. The fresh approval covers it." : "Not escalated. " + (w.auth.startsWith("standing") ? "A drain merge may use the standing authorization." : "The fresh approval covers it."), pill:[esc ? "escalated" : "drain","info"], set:{mergeClass: esc ? "escalated" : "drain"}, read:["sizeOutcome","mergeAuthorization"], tr:"merge class: " + (esc ? "escalated" : "drain")};
     },
-    M6(s,w,f){ return {next:{up:"merged",via:"ret_merged"}, title:"merge", note:"gh pr merge --match-head-commit " + s.headSha + ". gh exits 0 and the PR state is MERGED.", pill:["MERGED","yes"], read:["headSha"], tr:"merge: --match-head-commit " + s.headSha + " → MERGED"}; },
+    M6(s,w,f){ return {next:{up:"merged",via:"ret_merged"}, title:"merge", note:"The merge request carries the checked head SHA " + s.headSha + ". The answer holds the merge commit, which confirms the merge.", pill:["MERGED","yes"], read:["headSha"], tr:"merge: request with head SHA " + s.headSha + " → MERGED"}; },
   },
 
   retro:{

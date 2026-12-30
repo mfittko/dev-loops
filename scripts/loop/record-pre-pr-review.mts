@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { parseArgs } from "node:util";
-import { loadDevLoopConfig, resolveBaseBranch } from "@dev-loops/core/config";
-import { rethrowParseArgsError } from "@dev-loops/core/cli/primitives";
+import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { resolveBaseBranch } from "../lib/git-delta.mts";
 import { extractIssueFromBranchSlug } from "@dev-loops/core/github/closing-ref-guard";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { parseIssueNumber } from "../_cli-primitives.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mts";
+import { parseCommandArgs, parseIssueNumber } from "../_cli-primitives.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { PRE_PR_REVIEW_DISPOSITIONS, PRE_PR_REVIEW_VERDICTS, writePrePrReviewRecord } from "./_pre-pr-review-record.mts";
 import { scanPrePrStaleSurface } from "./_pre-pr-stale-surface.mts";
 import { gitEnvNoDirOverrides, resolveRepoRoot } from "./_repo-root-resolver.mts";
@@ -36,60 +36,90 @@ Sweep flags:
 Output (stdout, JSON): { "ok": true, "head", "verdict", "disposition", "file" }
 Scan output (stdout, JSON): { "ok", "head", "base", "staleSurfaceHits", "staleSurfaceTruncated", "truncatedNeedles" }
 ${JQ_OUTPUT_USAGE}`.trim();
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => buildParseError(USAGE)(message);
 
-async function defaultBase(cwd) {
+async function defaultBase(cwd: string) {
   let config = null;
   try { ({ config } = await loadDevLoopConfig({ repoRoot: resolveRepoRoot(cwd) })); } catch { config = null; }
   return `origin/${resolveBaseBranch(config, { cwd })}`;
 }
 
 // A detached HEAD (`symbolic-ref -q` exits 1) means no branch, so no issue slug. Any other git failure rethrows so the guard never fails open.
-function currentBranch(cwd) {
-  try { return execFileSync("git", ["symbolic-ref", "-q", "--short", "HEAD"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: gitEnvNoDirOverrides(), timeout: 30_000 }).trim(); } catch (error) { if (error?.status === 1) return null; throw error; }
+function currentBranch(cwd: string) {
+  // cast: execFileSync throws an Error with the exit status.
+  try { return execFileSync("git", ["symbolic-ref", "-q", "--short", "HEAD"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: gitEnvNoDirOverrides(), timeout: 30_000 }).trim(); } catch (error) { if ((error as { status?: number }).status === 1) return null; throw error; }
 }
 
-const refuse = (message, recovery) => Object.assign(parseError(message), { recovery });
+const refuse = (message: string, recovery: string) => Object.assign(parseError(message), { recovery });
 
-const gitHead = (cwd) => execFileSync("git", ["rev-parse", "HEAD"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: gitEnvNoDirOverrides(), timeout: 30_000 }).trim();
+const gitHead = (cwd: string) => execFileSync("git", ["rev-parse", "HEAD"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: gitEnvNoDirOverrides(), timeout: 30_000 }).trim();
 
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, cwd = process.cwd(), readIssueBody, resolveHead = gitHead } = {}) {
-  try {
-    let values;
-    try {
-      ({ values } = parseArgs({ args: argv, options: { help: { type: "boolean", short: "h" }, verdict: { type: "string" }, disposition: { type: "string" }, scan: { type: "boolean" }, "no-linked-issue": { type: "boolean" }, base: { type: "string" }, "body-file": { type: "string" }, issue: { type: "string" }, "rationale-file": { type: "string" }, ...JQ_OUTPUT_PARSE_OPTIONS }, strict: true }));
-    } catch (error) { rethrowParseArgsError(error, { help: true }); }
-    if (values.help) { stdout.write(`${USAGE}\n`); return 0; }
-    if (values.scan && (values.verdict || values.disposition)) throw parseError("--scan cannot be combined with --verdict or --disposition");
-    if (!values.scan && (!values.verdict || !values.disposition)) throw parseError("pre-pr-review requires --verdict and --disposition (or --scan)");
-    if (!values.scan && !PRE_PR_REVIEW_VERDICTS.includes(values.verdict)) throw parseError(`--verdict must be one of ${PRE_PR_REVIEW_VERDICTS.join(", ")}`);
-    if (!values.scan && !PRE_PR_REVIEW_DISPOSITIONS.includes(values.disposition)) throw parseError(`--disposition must be one of ${PRE_PR_REVIEW_DISPOSITIONS.join(", ")}`);
-    const issue = values.issue === undefined ? undefined : String(parseIssueNumber(values.issue, parseError));
-    if (Boolean(values["body-file"]) !== Boolean(values.issue)) throw parseError("--body-file and --issue come as a pair");
-    if (values["no-linked-issue"] && values.issue) throw parseError("--no-linked-issue cannot be combined with --body-file or --issue");
-    if (!values.scan && !values.issue && !values["no-linked-issue"]) throw parseError("record mode requires --body-file with --issue, or --no-linked-issue when the PR body is the spec");
-    const branchIssue = values["no-linked-issue"] ? extractIssueFromBranchSlug(currentBranch(cwd)) : null;
-    if (branchIssue) throw refuse(`--no-linked-issue is refused on an issue-${branchIssue} branch: the stale-surface sweep compares the PR body with the issue only when --body-file is given (PRE-PR-STALE-SURFACE-SWEEP)`, `rerun with --body-file <pr-body-file> --issue ${branchIssue} instead of --no-linked-issue`);
-    let rationale;
-    if (!values.scan && values.disposition === "rationale_recorded") {
-      const flag = values["rationale-file"];
-      if (!flag) throw refuse("--disposition rationale_recorded requires --rationale-file <path> with the reason for each declined finding", "write the reason for each declined finding to a file and rerun with --rationale-file <file>");
-      try { rationale = readFileSync(flag, "utf8").trim(); } catch (error) { throw refuse(`cannot read --rationale-file ${flag}: ${error.message}`, "rerun with --rationale-file <file> naming a readable file that holds the rationale"); }
-      if (!rationale) throw refuse(`--rationale-file ${flag} is empty`, "write the reason for each declined finding to the file and rerun with --rationale-file <file>");
-    }
-    const output = { jq: values.jq, silent: values.silent, fields: values.fields, stdout, stderr };
-    const base = values.base ?? await defaultBase(cwd);
-    const head = resolveHead(cwd);
-    const scan = await scanPrePrStaleSurface({ cwd, base, head, bodyFile: values["body-file"], issue, ...(readIssueBody ? { readIssueBody } : {}) });
-    if (values.scan) return emitResult(scan, output);
-    const { record, file } = writePrePrReviewRecord({ cwd, verdict: values.verdict, disposition: values.disposition, rationale, expectedHead: head });
-    return emitResult({ ok: true, head: record.head, verdict: record.verdict, disposition: record.disposition, file }, output);
-  } catch (error) {
-    stderr.write(`${formatCliError(error)}\n`);
-    return 1;
+interface Options extends OutputOptions {
+  verdict?: string;
+  disposition?: string;
+  scan?: boolean;
+  noLinkedIssue?: boolean;
+  base?: string;
+  bodyFile?: string;
+  issue?: string;
+  rationaleFile?: string;
+}
+
+interface Seams {
+  cwd?: string;
+  readIssueBody?: Parameters<typeof scanPrePrStaleSurface>[0]["readIssueBody"];
+  resolveHead?: (cwd: string) => string;
+}
+
+const OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  verdict: { type: "string" },
+  disposition: { type: "string" },
+  scan: { type: "boolean", inline: "refuse" },
+  "no-linked-issue": { type: "boolean", inline: "refuse" },
+  base: { type: "string" },
+  "body-file": { type: "string" },
+  issue: { type: "string" },
+  "rationale-file": { type: "string" },
+};
+
+// The rules between the options. A null ParseError keeps the parser errors without a usage hint.
+function parse(argv: string[]) {
+  const values = parseCommandArgs<Options>(argv, OPTIONS, null, { positionalLabel: null });
+  if (values.help) return values;
+  if (values.scan && (values.verdict || values.disposition)) throw parseError("--scan cannot be combined with --verdict or --disposition");
+  if (!values.scan && (!values.verdict || !values.disposition)) throw parseError("pre-pr-review requires --verdict and --disposition (or --scan)");
+  if (!values.scan && !PRE_PR_REVIEW_VERDICTS.includes(values.verdict!)) throw parseError(`--verdict must be one of ${PRE_PR_REVIEW_VERDICTS.join(", ")}`);
+  if (!values.scan && !PRE_PR_REVIEW_DISPOSITIONS.includes(values.disposition!)) throw parseError(`--disposition must be one of ${PRE_PR_REVIEW_DISPOSITIONS.join(", ")}`);
+  if (values.issue !== undefined) values.issue = String(parseIssueNumber(values.issue, parseError));
+  if (Boolean(values.bodyFile) !== Boolean(values.issue)) throw parseError("--body-file and --issue come as a pair");
+  if (values.noLinkedIssue && values.issue) throw parseError("--no-linked-issue cannot be combined with --body-file or --issue");
+  if (!values.scan && !values.issue && !values.noLinkedIssue) throw parseError("record mode requires --body-file with --issue, or --no-linked-issue when the PR body is the spec");
+  return values;
+}
+
+async function operate(values: Options, { cwd = process.cwd(), readIssueBody, resolveHead = gitHead }: Seams) {
+  const branchIssue = values.noLinkedIssue ? extractIssueFromBranchSlug(currentBranch(cwd)) : null;
+  if (branchIssue) throw refuse(`--no-linked-issue is refused on an issue-${branchIssue} branch: the stale-surface sweep compares the PR body with the issue only when --body-file is given (PRE-PR-STALE-SURFACE-SWEEP)`, `rerun with --body-file <pr-body-file> --issue ${branchIssue} instead of --no-linked-issue`);
+  let rationale;
+  if (!values.scan && values.disposition === "rationale_recorded") {
+    const flag = values.rationaleFile;
+    if (!flag) throw refuse("--disposition rationale_recorded requires --rationale-file <path> with the reason for each declined finding", "write the reason for each declined finding to a file and rerun with --rationale-file <file>");
+    try { rationale = readFileSync(flag, "utf8").trim(); } catch (error) { throw refuse(`cannot read --rationale-file ${flag}: ${error instanceof Error ? error.message : String(error)}`, "rerun with --rationale-file <file> naming a readable file that holds the rationale"); }
+    if (!rationale) throw refuse(`--rationale-file ${flag} is empty`, "write the reason for each declined finding to the file and rerun with --rationale-file <file>");
   }
+  const base = values.base ?? await defaultBase(cwd);
+  const head = resolveHead(cwd);
+  const scan = await scanPrePrStaleSurface({ cwd, base, head, bodyFile: values.bodyFile, issue: values.issue, ...(readIssueBody ? { readIssueBody } : {}) });
+  if (values.scan) return scan;
+  const { record, file } = writePrePrReviewRecord({ cwd, verdict: values.verdict, disposition: values.disposition, rationale, expectedHead: head });
+  return { ok: true, head: record.head, verdict: record.verdict, disposition: record.disposition, file };
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().then((code) => { process.exitCode = code; });
+const SHELL: CommandShell<Options, object, Seams> = { usage: `${USAGE}\n`, parse, operate, formatError: formatCliError, strictPaths: false };
+
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

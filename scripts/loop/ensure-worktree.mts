@@ -45,10 +45,9 @@
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { parsePositiveInteger, requireTokenValue } from "../_cli-primitives.mts";
-import { parseArgs } from "node:util";
+import { parseCommandArgs, parsePositiveInteger } from "../_cli-primitives.mts";
 import { resolveWorktreePath } from "@dev-loops/core/loop/handoff-envelope";
-import { normalizeToBareBranch, resolveBaseBranch } from "@dev-loops/core/config";
+import { normalizeToBareBranch, resolveBaseBranch } from "../lib/git-delta.mts";
 import { detectRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { viewPr } from "../github/view-pr.mts";
 import { provisionWorktree } from "./provision-worktree.mts";
@@ -57,7 +56,8 @@ import { GUARDED_HOOKS, installDefaultBranchGuard } from "@dev-loops/core/loop/d
 import { installCommitMsgGuard } from "@dev-loops/core/loop/commit-msg-guard";
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { gitEnvNoDirOverrides, listWorktreeEntries } from "./_repo-root-resolver.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 
 const USAGE = `Usage:
   ensure-worktree.mjs --repo-root <p> (--issue <n> | --pr <n> | --slug <name>) [--branch <name>] [--base <ref>]
@@ -151,10 +151,53 @@ Output (stdout, JSON):
 
 ${JQ_OUTPUT_USAGE}`.trim();
 
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => buildParseError(USAGE)(message);
 
-export function parseEnsureWorktreeCliArgs(argv) {
-  const options = {
+interface Args extends OutputOptions {
+  repoRoot?: string;
+  issue?: number;
+  pr?: number;
+  slug?: string;
+  branch?: string;
+  base?: string;
+}
+
+interface Target {
+  repoRoot: string;
+  issue?: number;
+  pr?: number;
+  slug?: string;
+  branch?: string;
+  base?: string;
+}
+
+/** The fields that a failed git child adds to its error. */
+interface GitError {
+  status?: number;
+  stderr?: unknown;
+  message?: string;
+}
+
+const gitDetail = (error: unknown) => {
+  const failure = error as GitError | null | undefined;
+  return (failure?.stderr ?? failure?.message ?? "").toString().trim();
+};
+
+type LookupPrHead = (root: string, pr: number) => Promise<string>;
+
+const OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  "repo-root": { type: "string" },
+  issue: { type: "string" },
+  pr: { type: "string" },
+  // An empty value reaches resolveWorktreePath, whose refusal names the allowed form.
+  slug: { type: "string", optional: true },
+  branch: { type: "string" },
+  base: { type: "string" },
+};
+
+export function parseEnsureWorktreeCliArgs(argv: string[]): Args {
+  const options: Args = {
     help: false,
     repoRoot: undefined,
     issue: undefined,
@@ -166,58 +209,11 @@ export function parseEnsureWorktreeCliArgs(argv) {
     // master-default (or configured-base, injected via explicit --base by the
     // caller) repo gets the right ref instead of a hardcoded "main" guess.
     base: undefined,
+    ...parseCommandArgs<Args>(argv, OPTIONS, parseError, { positionalLabel: null }),
   };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      "repo-root": { type: "string" },
-      issue: { type: "string" },
-      pr: { type: "string" },
-      slug: { type: "string" },
-      branch: { type: "string" },
-      base: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
-    if (token.kind !== "option") continue;
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo-root") {
-      options.repoRoot = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (token.name === "issue") {
-      options.issue = parsePositiveInteger(requireTokenValue(token, parseError, { flagPattern: /^-/u }), "--issue", parseError);
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePositiveInteger(requireTokenValue(token, parseError, { flagPattern: /^-/u }), "--pr", parseError);
-      continue;
-    }
-    if (token.name === "slug") {
-      // An empty value reaches resolveWorktreePath, whose refusal names the allowed form.
-      options.slug = token.value ?? "";
-      continue;
-    }
-    if (token.name === "branch") {
-      options.branch = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (token.name === "base") {
-      options.base = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+  if (options.help) return options;
+  if (options.issue !== undefined) options.issue = parsePositiveInteger(String(options.issue), "--issue", parseError);
+  if (options.pr !== undefined) options.pr = parsePositiveInteger(String(options.pr), "--pr", parseError);
   if (!options.repoRoot) throw parseError("Missing required --repo-root");
   const selectors = [options.issue, options.pr, options.slug].filter((v) => v !== undefined);
   if (selectors.length === 0) throw parseError("One of --issue, --pr or --slug is required");
@@ -226,7 +222,7 @@ export function parseEnsureWorktreeCliArgs(argv) {
 }
 
 /** Remote name from a base ref like "origin/main" → "origin". */
-function remoteFromBase(base) {
+function remoteFromBase(base: string) {
   const slash = base.indexOf("/");
   return slash > 0 ? base.slice(0, slash) : "origin";
 }
@@ -239,7 +235,7 @@ function remoteFromBase(base) {
  * resolves nothing and, before this fix, fed the same wrong remote into the
  * repo's-own-default lookup below.
  */
-function listRemotes(gitCommand, cwd) {
+function listRemotes(gitCommand: string, cwd: string) {
   try {
     return runGit(gitCommand, ["remote"], cwd)
       .split("\n")
@@ -250,7 +246,7 @@ function listRemotes(gitCommand, cwd) {
   }
 }
 
-function runGit(gitCommand, args, cwd) {
+function runGit(gitCommand: string, args: string[], cwd: string) {
   return execFileSync(gitCommand, args, {
     cwd,
     env: gitEnvNoDirOverrides(),
@@ -259,7 +255,7 @@ function runGit(gitCommand, args, cwd) {
   });
 }
 
-function revParseOrNull(gitCommand, ref, cwd) {
+function revParseOrNull(gitCommand: string, ref: string, cwd: string) {
   try {
     return runGit(gitCommand, ["rev-parse", "--verify", "--quiet", ref], cwd).trim();
   } catch {
@@ -268,7 +264,7 @@ function revParseOrNull(gitCommand, ref, cwd) {
 }
 
 /** True when a local branch ref already exists. */
-function branchExists(gitCommand, branch, cwd) {
+function branchExists(gitCommand: string, branch: string, cwd: string) {
   return revParseOrNull(gitCommand, `refs/heads/${branch}`, cwd) !== null;
 }
 
@@ -283,7 +279,7 @@ function branchExists(gitCommand, branch, cwd) {
  * resolution below, which used to duplicate this exact check unguarded).
  * `--verify` with the full path also keeps a TAG named `main` from matching.
  */
-function remoteBranchExists(gitCommand, remote, branch, cwd) {
+function remoteBranchExists(gitCommand: string, remote: string, branch: string, cwd: string) {
   if (typeof branch !== "string" || branch.trim().length === 0) return false;
   try {
     runGit(gitCommand, ["show-ref", "--verify", "--quiet", `refs/remotes/${remote}/${branch.trim()}`], cwd);
@@ -309,13 +305,13 @@ function remoteBranchExists(gitCommand, remote, branch, cwd) {
  * directly testable against a git error (e.g. an unresolvable ref), not just
  * the exit-1 "not an ancestor" case every end-to-end fixture happens to hit.
  */
-export function branchesDiverged(gitCommand, localRef, remoteRef, cwd) {
-  const isAncestor = (ancestor, descendant) => {
+export function branchesDiverged(gitCommand: string, localRef: string, remoteRef: string, cwd: string) {
+  const isAncestor = (ancestor: string, descendant: string) => {
     try {
       runGit(gitCommand, ["merge-base", "--is-ancestor", ancestor, descendant], cwd);
       return true;
     } catch (err) {
-      if (err.status === 1) return false;
+      if ((err as GitError).status === 1) return false;
       throw err;
     }
   };
@@ -337,22 +333,22 @@ export function branchesDiverged(gitCommand, localRef, remoteRef, cwd) {
  * that does not exist is harmless: remoteBranchExists and a fetch of it both
  * fail closed (`false` / a warned, ignored fetch error), never a crash.
  */
-function branchRemoteCandidates(baseRemote) {
+function branchRemoteCandidates(baseRemote: string) {
   return baseRemote === "origin" ? [baseRemote] : [baseRemote, "origin"];
 }
 
 /** First candidate remote (in priority order) that already has `branch`, or `null`. */
-function findExistingRemoteBranch(gitCommand, root, candidates, branch) {
+function findExistingRemoteBranch(gitCommand: string, root: string, candidates: string[], branch: string) {
   return candidates.find((remote) => remoteBranchExists(gitCommand, remote, branch, root)) ?? null;
 }
 
 /** Best-effort `git fetch --prune <remote>`; returns false (and warns) on failure. */
-function fetchRemoteBestEffort(gitCommand, root, remote) {
+function fetchRemoteBestEffort(gitCommand: string, root: string, remote: string) {
   try {
     runGit(gitCommand, ["fetch", "--prune", remote], root);
     return true;
   } catch (err) {
-    process.stderr.write(`[ensure-worktree] WARN fetch failed (continuing): ${(err.stderr ?? err.message ?? "").toString().trim()}\n`);
+    process.stderr.write(`[ensure-worktree] WARN fetch failed (continuing): ${gitDetail(err)}\n`);
     return false;
   }
 }
@@ -364,7 +360,7 @@ function fetchRemoteBestEffort(gitCommand, root, remote) {
  * exactly the "the same repo state answers differently based on fetch
  * timing" defect the reuse-path fetch itself exists to close.
  */
-function fetchCandidatesDegraded(gitCommand, root, candidates) {
+function fetchCandidatesDegraded(gitCommand: string, root: string, candidates: string[]) {
   let degraded = false;
   for (const remote of candidates) {
     if (!fetchRemoteBestEffort(gitCommand, root, remote)) degraded = true;
@@ -383,7 +379,7 @@ function fetchCandidatesDegraded(gitCommand, root, candidates) {
  * reused outright — a diverged local branch does not stop diverging just
  * because the worktree already existed before this call.
  */
-function detectDivergence(gitCommand, root, candidates, branch) {
+function detectDivergence(gitCommand: string, root: string, candidates: string[], branch: string) {
   const remote = findExistingRemoteBranch(gitCommand, root, candidates, branch);
   if (!remote) return undefined;
   const remoteRef = `${remote}/${branch}`;
@@ -402,9 +398,9 @@ function detectDivergence(gitCommand, root, candidates, branch) {
  * `undefined` when the branch is not behind or the counts cannot be computed.
  * Fail-soft: a git error warns and never throws.
  */
-function syncReusedBranchToBase(gitCommand, root, target, candidates, branch, base) {
-  const warn = (msg, err) =>
-    process.stderr.write(`[ensure-worktree] WARN baseSync ${msg}: ${(err.stderr ?? err.message ?? "").toString().trim().replace(/\s+/g, " ")}\n`);
+function syncReusedBranchToBase(gitCommand: string, root: string, target: string, candidates: string[], branch: string, base: string) {
+  const warn = (msg: string, err: unknown) =>
+    process.stderr.write(`[ensure-worktree] WARN baseSync ${msg}: ${gitDetail(err).replace(/\s+/g, " ")}\n`);
   let ahead;
   let behind;
   try {
@@ -417,21 +413,21 @@ function syncReusedBranchToBase(gitCommand, root, target, candidates, branch, ba
     return undefined;
   }
   if (behind === 0) return undefined;
-  const report = (fastForwarded) => ({ base, behind, ahead, fastForwarded });
+  const report = (fastForwarded: boolean) => ({ base, behind, ahead, fastForwarded });
   if (ahead > 0) return report(false);
   for (const remote of candidates.filter((r) => remoteBranchExists(gitCommand, r, branch, root))) {
     try {
       runGit(gitCommand, ["merge-base", "--is-ancestor", `refs/remotes/${remote}/${branch}`, base], root);
     } catch (err) {
       // Status 1: the remote branch has commits the base lacks, so a fast-forward would fork from it.
-      if (err.status !== 1) warn("skipped, cannot compare remote branch", err);
+      if ((err as GitError).status !== 1) warn("skipped, cannot compare remote branch", err);
       return report(false);
     }
   }
   try {
     // Resolve in `root`: a bare `HEAD` would name the reused branch itself inside `target`.
     const baseSha = revParseOrNull(gitCommand, base, root);
-    runGit(gitCommand, ["merge", "--ff-only", "--no-autostash", baseSha], target);
+    runGit(gitCommand, ["merge", "--ff-only", "--no-autostash", baseSha!], target);
     return report(true);
   } catch (err) {
     warn("fast-forward refused", err);
@@ -440,7 +436,7 @@ function syncReusedBranchToBase(gitCommand, root, target, candidates, branch, ba
 }
 
 /** Branch name from a base ref like "origin/develop" → "develop". */
-function branchFromBase(base) {
+function branchFromBase(base: string) {
   const slash = base.indexOf("/");
   return slash > 0 ? base.slice(slash + 1) : base;
 }
@@ -460,7 +456,7 @@ function branchFromBase(base) {
  * exist (falling through to created-from-base even when the real remote
  * already had the branch).
  */
-function resolveRemoteAndBranch(gitCommand, root, base) {
+function resolveRemoteAndBranch(gitCommand: string, root: string, base: string) {
   const bareBase = normalizeToBareBranch(base);
   const remotes = listRemotes(gitCommand, root);
   const maybeRemote = remoteFromBase(bareBase);
@@ -478,7 +474,7 @@ function resolveRemoteAndBranch(gitCommand, root, base) {
 // is what let a stale remote `main` out-rank a repo whose real default is
 // `master` while still reporting `guard.ok: true` — going inert (the caller
 // baking in nothing from this source) is the safe failure here, not a guess.
-function remoteAdvertisedDefaultBranch(gitCommand, remote, cwd) {
+function remoteAdvertisedDefaultBranch(gitCommand: string, remote: string, cwd: string) {
   try {
     const ref = runGit(gitCommand, ["symbolic-ref", "--quiet", "--short", `refs/remotes/${remote}/HEAD`], cwd).trim();
     const prefix = `${remote}/`;
@@ -494,7 +490,7 @@ function remoteAdvertisedDefaultBranch(gitCommand, remote, cwd) {
  * OWN default only: git's advertised `origin/HEAD`, resolved fresh on every
  * install and never taken from a call's --base or a main/master guess.
  */
-function guardedBranches(gitCommand, root) {
+function guardedBranches(gitCommand: string, root: string) {
   const candidate = remoteAdvertisedDefaultBranch(gitCommand, "origin", root);
   return candidate && remoteBranchExists(gitCommand, "origin", candidate, root) ? candidate : null;
 }
@@ -507,7 +503,7 @@ function guardedBranches(gitCommand, root) {
 // target since hooks are resolved from the common directory. Shared by
 // installGuard (default-branch) and installCommitMsgGuardForRoot
 // (commit-msg): both hooks install into the same directory the same way.
-function resolveHooksInstallTarget(gitCommand, root) {
+function resolveHooksInstallTarget(gitCommand: string, root: string) {
   // --path-format=absolute needs git >= 2.31; fall back to resolving the
   // (possibly relative) --git-common-dir against the invocation root so an
   // older git still targets the right directory instead of failing the guard.
@@ -530,7 +526,7 @@ function resolveHooksInstallTarget(gitCommand, root) {
   return { gitDir, hooksPathOverride };
 }
 
-function installGuard(gitCommand, root) {
+function installGuard(gitCommand: string, root: string) {
   try {
     const { gitDir, hooksPathOverride } = resolveHooksInstallTarget(gitCommand, root);
     const result = installDefaultBranchGuard({
@@ -552,7 +548,7 @@ function installGuard(gitCommand, root) {
     }
     return result;
   } catch (err) {
-    const detail = (err?.stderr ?? err?.message ?? "").toString().trim();
+    const detail = gitDetail(err);
     process.stderr.write(`[ensure-worktree] WARN default-branch guard not installed: ${detail}\n`);
     // Same shape as installDefaultBranchGuard's own refuse(): one skipped
     // entry per guarded hook, not an empty list that reads as "nothing is
@@ -571,31 +567,31 @@ function installGuard(gitCommand, root) {
 // above — same resolveHooksInstallTarget, same common hooks directory, so it
 // rides into every worktree the same way. Best-effort, like installGuard: a
 // failure here never fails the worktree.
-function installCommitMsgGuardForRoot(gitCommand, root) {
+function installCommitMsgGuardForRoot(gitCommand: string, root: string) {
   try {
     const { gitDir, hooksPathOverride } = resolveHooksInstallTarget(gitCommand, root);
     const result = installCommitMsgGuard({ gitDir, hooksPathOverride });
     if (!result.ok) {
-      process.stderr.write(`[ensure-worktree] WARN commit-msg guard not installed: ${result.reason}\n`);
+      process.stderr.write(`[ensure-worktree] WARN commit-msg guard not installed: ${"reason" in result ? result.reason : undefined}\n`);
     }
     return result;
   } catch (err) {
-    const detail = (err?.stderr ?? err?.message ?? "").toString().trim();
+    const detail = gitDetail(err);
     process.stderr.write(`[ensure-worktree] WARN commit-msg guard not installed: ${detail}\n`);
     return { ok: false, installed: false, refreshed: false, skipped: true, reason: detail };
   }
 }
 
 // A provisioned worktree must be clean; list untracked/modified paths so a dirty-tree prerequisite is reported, not discovered later.
-function dirtyAfterProvision(gitCommand, target) {
+function dirtyAfterProvision(gitCommand: string, target: string) {
   // -z, --untracked-files=all and --no-renames pin the output against status.showUntrackedFiles, core.quotePath and status.renames: one entry per path, no rename source fields.
   const paths = runGit(gitCommand, ["status", "--porcelain", "-z", "--untracked-files=all", "--no-renames"], target).split("\0").filter(Boolean).map((f) => f.slice(3));
   return paths.length > 0 ? { warning: { code: "dirty_after_provision", paths } } : {};
 }
 
 export async function ensureWorktree(
-  { repoRoot, issue, pr, slug, branch, base },
-  { gitCommand = "git", provision = provisionWorktree, installDeps = defaultInstallDeps } = {},
+  { repoRoot, issue, pr, slug, branch, base }: Target,
+  { gitCommand = "git", provision = provisionWorktree, installDeps = defaultInstallDeps }: { gitCommand?: string; provision?: typeof provisionWorktree; installDeps?: typeof defaultInstallDeps } = {},
 ) {
   const root = path.resolve(repoRoot);
   // --base/--branch are refs/names an operator (or a config value) may hand
@@ -787,7 +783,7 @@ export async function ensureWorktree(
 }
 
 // Fork PRs are unsupported (startup binding refuses them), so there is no fork check here.
-async function lookupPrHeadBranch(root, pr) {
+async function lookupPrHeadBranch(root: string, pr: number) {
   const repo = detectRepoSlug(root);
   if (!repo) throw new Error("origin names no GitHub repository");
   const { pr: view } = await viewPr({ repo, pr, fields: "headRefName" });
@@ -795,39 +791,34 @@ async function lookupPrHeadBranch(root, pr) {
   return view.headRefName;
 }
 
-export async function runCli(
-  argv = process.argv.slice(2),
-  { stdout = process.stdout, stderr = process.stderr, lookupPrHead = lookupPrHeadBranch } = {},
-) {
-  const options = parseEnsureWorktreeCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
-  const outputError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr }) ?? preflightJqFilter(options.jq, { stderr });
-  if (outputError !== undefined) {
-    process.exitCode = outputError;
-    return;
-  }
-  // The library keeps its pr-<n> default (ui-review-provision); only this CLI resolves the head branch.
-  if (options.pr !== undefined && options.branch === undefined) {
-    try {
-      options.branch = await lookupPrHead(path.resolve(options.repoRoot), options.pr);
-    } catch (err) {
-      throw new Error(`cannot read the head branch of PR ${options.pr}: ${err.message}. Re-run with --branch <head branch>.`);
+const SHELL: CommandShell<Args, object, { lookupPrHead?: LookupPrHead }> = {
+  usage: `${USAGE}\n`,
+  parse: parseEnsureWorktreeCliArgs,
+  strictPaths: false,
+  formatError: formatCliError,
+  async operate(options, { lookupPrHead = lookupPrHeadBranch }) {
+    // `!`: the parser refuses a call without --repo-root.
+    const repoRoot = options.repoRoot!;
+    // The library keeps its pr-<n> default (ui-review-provision); only this CLI resolves the head branch.
+    if (options.pr !== undefined && options.branch === undefined) {
+      let head: string;
+      try {
+        head = await lookupPrHead(path.resolve(repoRoot), options.pr);
+      } catch (err) {
+        throw new Error(`cannot read the head branch of PR ${options.pr}: ${(err as Error).message}. Re-run with --branch <head branch>.`);
+      }
+      // ensureWorktree rewrites a --branch value through resolveRemoteAndBranch; a head name it would change lands on another branch.
+      if (resolveRemoteAndBranch("git", path.resolve(repoRoot), head.trim()).branch !== head.trim()) {
+        throw new Error(`the head branch "${head}" of PR ${options.pr} starts with a remote or refs prefix, so it cannot be checked out by name.`);
+      }
+      options.branch = head;
     }
-    // ensureWorktree rewrites a --branch value through resolveRemoteAndBranch; a head name it would change lands on another branch.
-    if (resolveRemoteAndBranch("git", path.resolve(options.repoRoot), options.branch.trim()).branch !== options.branch.trim()) {
-      throw new Error(`the head branch "${options.branch}" of PR ${options.pr} starts with a remote or refs prefix, so it cannot be checked out by name.`);
-    }
-  }
-  const result = await ensureWorktree(options);
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
+    return ensureWorktree({ ...options, repoRoot });
+  },
+};
+
+export async function runCli(argv: string[], io?: CommandIo & { lookupPrHead?: LookupPrHead }) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

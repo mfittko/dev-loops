@@ -7,17 +7,17 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { parseArgs } from "node:util";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { parsePositiveInteger, requireTokenValue } from "../_cli-primitives.mts";
-import { normalizeToBareBranch } from "@dev-loops/core/config";
+import { parseCommandArgs, parsePositiveInteger } from "../_cli-primitives.mts";
+import { normalizeToBareBranch } from "../lib/git-delta.mts";
 import { provisionAndBoot } from "@dev-loops/core/loop/ui-review-provision";
 import {
   applyMigrations, assertNotPrimary, bootApp, detectDepDelta, ensureWorktreeNoInstall,
   inspectMigrations, installDeps, pinPrHead, pinRemoteRef, probe, resolveRunRecipe,
 } from "./ui-review-provision.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
   usability-provision.mjs --repo-root <p> (--pr <n> | --branch <name>) [--ack-destructive-migration] [--out <p>]
@@ -39,50 +39,38 @@ Output (stdout, JSON): the ui-review-provision result shape.
 
 ${JQ_OUTPUT_USAGE}`.trim();
 
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => buildParseError(USAGE)(message);
 
-export function parseUsabilityProvisionCliArgs(argv) {
-  const options = { help: false, repoRoot: undefined, pr: undefined, branch: undefined, ackDestructiveMigration: false };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      "repo-root": { type: "string" },
-      pr: { type: "string" },
-      branch: { type: "string" },
-      "ack-destructive-migration": { type: "boolean" },
-      out: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
-    if (token.kind !== "option") continue;
-    const value = () => requireTokenValue(token, parseError, { flagPattern: /^-/u });
-    if (token.name === "help") { options.help = true; return options; }
-    if (token.name === "repo-root") { options.repoRoot = value(); continue; }
-    if (token.name === "pr") { options.pr = parsePositiveInteger(value(), "--pr", parseError); continue; }
-    if (token.name === "branch") { options.branch = value(); continue; }
-    if (token.name === "ack-destructive-migration") {
-      options.ackDestructiveMigration = token.value === undefined || !/^(false|0|no)$/iu.test(token.value.trim());
-      continue;
-    }
-    if (token.name === "out") { options.out = requireTokenValue(token, parseError); continue; }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+interface ProvisionArgs extends OutputOptions {
+  repoRoot?: string;
+  pr?: number;
+  branch?: string;
+  ackDestructiveMigration?: boolean;
+  out?: string;
+}
+
+const OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  "repo-root": { type: "string" },
+  pr: { type: "string" },
+  branch: { type: "string" },
+  "ack-destructive-migration": { type: "boolean", read: (value) => !/^(false|0|no)$/iu.test(value.trim()) },
+  out: { type: "string" },
+};
+
+export function parseUsabilityProvisionCliArgs(argv: string[]): ProvisionArgs {
+  const options = { ackDestructiveMigration: false, ...parseCommandArgs<ProvisionArgs>(argv, OPTIONS, parseError, { positionalLabel: null }) };
+  if (options.help) return options;
+  if (options.pr !== undefined) options.pr = parsePositiveInteger(String(options.pr), "--pr", parseError);
   if (!options.repoRoot) throw parseError("Missing required --repo-root");
   if ((options.pr === undefined) === (options.branch === undefined)) throw parseError("Provide exactly one of --pr or --branch");
   return options;
 }
 
-const git = (cwd, args) => execFileSync("git", args, { cwd, encoding: "utf8", env: gitEnvNoDirOverrides(), stdio: ["ignore", "pipe", "pipe"], timeout: 120_000 });
+const git = (cwd: string, args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", env: gitEnvNoDirOverrides(), stdio: ["ignore", "pipe", "pipe"], timeout: 120_000 });
 
 /** The bare branch name, verified as a valid ref that origin has. */
-function requireOriginBranch(repoRoot, raw) {
+function requireOriginBranch(repoRoot: string, raw: string) {
   const branch = normalizeToBareBranch(String(raw).trim());
   const invalid = () => parseError(`invalid branch name: ${JSON.stringify(raw)}`);
   if (!branch || branch.startsWith("-")) throw invalid();
@@ -90,7 +78,7 @@ function requireOriginBranch(repoRoot, raw) {
   try {
     git(repoRoot, ["check-ref-format", ref]);
   } catch (err) {
-    if (err.status !== 1) throw err;
+    if ((err as { status?: unknown }).status !== 1) throw err;
     throw invalid();
   }
   if (!git(repoRoot, ["ls-remote", "origin", ref]).split("\n").some((line) => line.endsWith(`\t${ref}`))) {
@@ -100,8 +88,8 @@ function requireOriginBranch(repoRoot, raw) {
 }
 
 /** Testers share no data set: the review database must go with the worktree. */
-function refuseSharedData(recipe) {
-  if (recipe.rowTeardown?.withWorktree === true) return null;
+function refuseSharedData(recipe: object) {
+  if ((recipe as { rowTeardown?: { withWorktree?: boolean } }).rowTeardown?.withWorktree === true) return null;
   return {
     stopReason: "shared tester data: uiReview.run.rowTeardown.withWorktree is not true",
     kind: "shared-tester-data",
@@ -110,7 +98,7 @@ function refuseSharedData(recipe) {
   };
 }
 
-export async function provisionUsabilityTester({ repoRoot, pr, branch, ackDestructiveMigration = false }, seams = {}) {
+export async function provisionUsabilityTester({ repoRoot, pr, branch, ackDestructiveMigration = false }: { repoRoot: string; pr?: number; branch?: string; ackDestructiveMigration?: boolean }, seams: Partial<Parameters<typeof provisionAndBoot>[1]> = {}) {
   if ((pr === undefined) === (branch === undefined)) throw parseError("Provide exactly one of pr or branch");
   if (pr !== undefined && !(Number.isInteger(pr) && pr > 0)) throw parseError("pr must be a positive integer");
   const root = path.resolve(repoRoot);
@@ -118,16 +106,16 @@ export async function provisionUsabilityTester({ repoRoot, pr, branch, ackDestru
   const slug = `usability-${randomUUID().slice(0, 8)}`;
   const branchRef = `refs/dev-loops/usability/${slug}`;
 
-  const bestEffort = (worktreePath, ...commands) => {
+  const bestEffort = (worktreePath: string, ...commands: string[][]) => {
     try {
       for (const args of commands) git(worktreePath, args);
     } catch (err) {
-      process.stderr.write(`[usability-provision] WARN could not drop the temporary ref of ${slug}: ${err.message}\n`);
+      process.stderr.write(`[usability-provision] WARN could not drop the temporary ref of ${slug}: ${(err as Error).message}\n`);
     }
   };
   // The worktree starts on a throwaway local branch named after the slug; drop it
   // before the pin, and the fetch mirror after it, so a failed pin leaves neither.
-  const pin = async ({ worktreePath }) => {
+  const pin = async ({ worktreePath }: { worktreePath: string }) => {
     bestEffort(worktreePath, ["checkout", "--quiet", "--detach"], ["branch", "-D", slug]);
     if (pr !== undefined) return pinPrHead({ worktreePath, pr });
     const result = await pinRemoteRef({ worktreePath, remoteRef: `refs/heads/${target}`, localRef: branchRef });
@@ -135,10 +123,12 @@ export async function provisionUsabilityTester({ repoRoot, pr, branch, ackDestru
     return result;
   };
 
+  // A variable, because the seam type of the core names no slug.
+  const worktree = { repoRoot: root, slug };
   const result = await provisionAndBoot(
     { repoRoot: root, pr, branch: target, ackDestructiveMigration },
     {
-      ensureWorktree: () => ensureWorktreeNoInstall({ repoRoot: root, slug }),
+      ensureWorktree: () => ensureWorktreeNoInstall(worktree),
       assertNotPrimary,
       pinPrHead: pin,
       detectDepDelta,
@@ -164,19 +154,18 @@ export async function provisionUsabilityTester({ repoRoot, pr, branch, ackDestru
   return { ...result, recovery: stopped.recovery };
 }
 
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr } = {}) {
-  const options = parseUsabilityProvisionCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
-  const result = await provisionUsabilityTester(options);
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, out: options.out });
+const SHELL: CommandShell<ProvisionArgs, object> = {
+  usage: `${USAGE}\n`,
+  parse: parseUsabilityProvisionCliArgs,
+  // The parser requires --repo-root.
+  operate: (options) => provisionUsabilityTester(options as ProvisionArgs & { repoRoot: string }),
+  formatError: formatCliError,
+  strictPaths: false,
+  outFile: (options) => options.out,
+};
+
+export async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

@@ -15,15 +15,18 @@
  * step that throws returns { ok: false } with a stated reason, so the grill flags
  * the visual gap `unresolved` rather than fabricating a description of the screen.
  */
-import { parseArgs } from "node:util";
+import { readFileSync as readDescriptorFile } from "node:fs";
 import path from "node:path";
 import { rm } from "node:fs/promises";
+import type { Browser } from "@playwright/test";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { requireTokenValue } from "../_cli-primitives.mts";
-import { loadDevLoopConfig, resolveUiReviewDriveRecipe } from "@dev-loops/core/config";
-import { authenticate, dismissInterstitials, makeRunStep } from "./ui-review-drive.mts";
+import { parseCommandArgs } from "../_cli-primitives.mts";
+import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { resolveUiReviewDriveRecipe } from "@dev-loops/core/config/ui-review-recipes";
+import { authenticate, dismissInterstitials, makeRunStep } from "./_ui-review-helpers.mts";
 import { launchWebkit, toStopReason } from "./ui-review-capture.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
   visual-grill-capture.mjs --repo-root <p> --app-url <url> --output-dir <p> --descriptor <json|@file>
@@ -44,7 +47,7 @@ Output (stdout, JSON):
 
 ${JQ_OUTPUT_USAGE}`.trim();
 
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => buildParseError(USAGE)(message);
 
 // A descriptor is semi-trusted plan/issue-authored input; cap the walk so an
 // oversized descriptor can't drive an unbounded browser session.
@@ -62,7 +65,15 @@ export const SAFE_STEP_ACTIONS = new Set(["goto", "click", "fill", "select", "di
 // at the exported capture entry (fail-closed envelope), so a programmatic caller
 // that bypasses parseDescriptor still cannot drive an unsafe action or launch on a
 // malformed descriptor.
-export function validateDescriptorSteps(steps) {
+type Step = Parameters<ReturnType<typeof makeRunStep>>[0]["step"];
+interface Descriptor {
+  name: string;
+  steps: Step[];
+}
+// The one read of a step's fields; the descriptor is unchecked JSON.
+const stepFields = (step: unknown) => step as { action?: string; path?: string } | null | undefined;
+
+export function validateDescriptorSteps(steps: unknown) {
   if (!Array.isArray(steps) || steps.length === 0) {
     return "descriptor must carry a non-empty `steps` array";
   }
@@ -70,8 +81,9 @@ export function validateDescriptorSteps(steps) {
     return `descriptor exceeds the ${MAX_DESCRIPTOR_STEPS}-step cap (${steps.length} steps)`;
   }
   for (const step of steps) {
-    if (!SAFE_STEP_ACTIONS.has(step?.action)) {
-      return `unsupported step action "${String(step?.action)}" (allowed: ${[...SAFE_STEP_ACTIONS].join(", ")})`;
+    const action = stepFields(step)?.action;
+    if (!SAFE_STEP_ACTIONS.has(action!)) {
+      return `unsupported step action "${String(action)}" (allowed: ${[...SAFE_STEP_ACTIONS].join(", ")})`;
     }
   }
   return null;
@@ -83,7 +95,7 @@ export function validateDescriptorSteps(steps) {
 // the artifact) and any cross-origin override of the running app.
 const ALLOWED_NAV_SCHEMES = new Set(["http:", "https:"]);
 
-export function validateNavigation({ appUrl, steps }) {
+export function validateNavigation({ appUrl, steps }: { appUrl: string; steps: unknown[] }) {
   let base;
   try {
     base = new URL(appUrl);
@@ -93,7 +105,8 @@ export function validateNavigation({ appUrl, steps }) {
   if (!ALLOWED_NAV_SCHEMES.has(base.protocol)) {
     return { ok: false, reason: `app-url scheme "${base.protocol}" is not allowed (http/https only)` };
   }
-  for (const step of steps) {
+  for (const raw of steps) {
+    const step = stepFields(raw);
     if (step?.action !== "goto") continue;
     let target;
     try {
@@ -111,48 +124,24 @@ export function validateNavigation({ appUrl, steps }) {
   return { ok: true };
 }
 
-export function parseVisualGrillCliArgs(argv) {
-  const options = { help: false, repoRoot: undefined, appUrl: undefined, outputDir: undefined, descriptor: undefined };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      "repo-root": { type: "string" },
-      "app-url": { type: "string" },
-      "output-dir": { type: "string" },
-      descriptor: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
-    if (token.kind !== "option") continue;
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo-root") {
-      options.repoRoot = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (token.name === "app-url") {
-      options.appUrl = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (token.name === "output-dir") {
-      options.outputDir = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (token.name === "descriptor") {
-      options.descriptor = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+interface VisualArgs extends OutputOptions {
+  repoRoot?: string;
+  appUrl?: string;
+  outputDir?: string;
+  descriptor?: string;
+}
+
+const OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  "repo-root": { type: "string" },
+  "app-url": { type: "string" },
+  "output-dir": { type: "string" },
+  descriptor: { type: "string" },
+};
+
+export function parseVisualGrillCliArgs(argv: string[]): VisualArgs {
+  const options = parseCommandArgs<VisualArgs>(argv, OPTIONS, parseError, { positionalLabel: null });
+  if (options.help) return options;
   if (!options.repoRoot) throw parseError("Missing required --repo-root");
   if (!options.appUrl) throw parseError("Missing required --app-url");
   if (!options.outputDir) throw parseError("Missing required --output-dir");
@@ -167,7 +156,7 @@ export function parseVisualGrillCliArgs(argv) {
  * rejected BEFORE any read — no arbitrary local-file read, no /dev/random DoS.
  * Returns the safe absolute path to read.
  */
-export function resolveDescriptorPath(rawPath, base) {
+export function resolveDescriptorPath(rawPath: string, base?: string) {
   if (!base) throw new Error("descriptor @<path> requires a repo-root base to confine the read");
   if (path.isAbsolute(rawPath)) throw new Error(`descriptor @<path> must be relative to the repo root, not absolute: ${rawPath}`);
   if (rawPath.split(/[/\\]/u).includes("..")) throw new Error(`descriptor @<path> must not contain a ".." segment: ${rawPath}`);
@@ -186,7 +175,7 @@ export function resolveDescriptorPath(rawPath, base) {
  * a wrong (or blank) screen. An `@<path>` reference is confined to `base` (the
  * repo root); the inline `{...}` form is unaffected.
  */
-export function parseDescriptor(raw, { readFileSync, base } = {}) {
+export function parseDescriptor(raw: string, { readFileSync, base }: { readFileSync?: (file: string, encoding: "utf8") => string; base?: string } = {}): Descriptor {
   let text = raw;
   if (typeof raw === "string" && raw.startsWith("@")) {
     if (!readFileSync) throw new Error("descriptor @<path> requires a file reader");
@@ -196,7 +185,7 @@ export function parseDescriptor(raw, { readFileSync, base } = {}) {
   try {
     descriptor = JSON.parse(text);
   } catch (err) {
-    throw new Error(`descriptor is not valid JSON: ${(err?.message ?? String(err)).split("\n")[0]}`);
+    throw new Error(`descriptor is not valid JSON: ${((err as Error | undefined)?.message ?? String(err)).split("\n")[0]}`);
   }
   if (!descriptor || typeof descriptor.name !== "string" || descriptor.name.trim().length === 0) {
     throw new Error("descriptor must carry a non-empty string `name`");
@@ -218,7 +207,9 @@ export function parseDescriptor(raw, { readFileSync, base } = {}) {
 // Remove a step's on-disk capture bundle (the whole named-state dir the screenshot
 // lives in). Fail-safe: a missing dir is fine — the goal is only that no off-origin
 // bundle persists.
-async function removeCaptureArtifact(capture) {
+type Capture = Awaited<ReturnType<ReturnType<typeof makeRunStep>>>;
+
+async function removeCaptureArtifact(capture: Capture | null) {
   const anchor = capture?.screenshotPath ?? capture?.statePath;
   if (!anchor) return;
   // Best-effort cleanup: a teardown error (EACCES/EPERM) must not escape and turn a
@@ -236,7 +227,7 @@ async function removeCaptureArtifact(capture) {
 // screenshot.png but before returning), the partial bundle isn't tracked by
 // `last`, and a runtime off-origin navigation could have produced it — so on any
 // failure we clear the whole subtree to honor "no off-origin artifact persists".
-async function removeAllCaptures(outputDir) {
+async function removeAllCaptures(outputDir?: string) {
   if (!outputDir) return;
   try {
     await rm(path.join(outputDir, "named-states"), { recursive: true, force: true });
@@ -246,13 +237,13 @@ async function removeAllCaptures(outputDir) {
 }
 
 export async function captureDescriptorScreen(
-  { repoRoot, appUrl, outputDir, descriptor },
-  { loadConfig = loadDevLoopConfig, launchBrowser = launchWebkit } = {},
+  { repoRoot, appUrl, outputDir, descriptor }: { repoRoot: string; appUrl: string; outputDir: string; descriptor: Descriptor },
+  { loadConfig = loadDevLoopConfig, launchBrowser = launchWebkit }: { loadConfig?: typeof loadDevLoopConfig; launchBrowser?: typeof launchWebkit } = {},
 ) {
-  let browser;
+  let browser: Browser | undefined;
   // The most recent capture bundle written to disk; hoisted so the failure catch
   // can prune a half-walked intermediate too.
-  let last = null;
+  let last: Capture | null = null;
   try {
     // Self-validate the steps even though runCli parses first: this entry is
     // exported, so a programmatic caller could bypass parseDescriptor. Reject an
@@ -270,7 +261,8 @@ export async function captureDescriptorScreen(
     }
     const { config } = await loadConfig({ repoRoot });
     const recipe = resolveUiReviewDriveRecipe(config);
-    browser = await launchBrowser({ repoRoot });
+    // Without a userDataDir the launcher returns a Browser.
+    browser = await launchBrowser({ repoRoot }) as Browser;
     const context = await browser.newContext();
     const page = await context.newPage();
     if (recipe) {
@@ -312,7 +304,7 @@ export async function captureDescriptorScreen(
         return { ok: false, screenshotPath: null, statePath: null, stopReason: `navigation left the app origin: ${currentUrl}` };
       }
     }
-    return { ok: true, screenshotPath: last.screenshotPath, statePath: last.statePath, stopReason: null };
+    return { ok: true, screenshotPath: last!.screenshotPath, statePath: last!.statePath, stopReason: null }; // `!`: the steps are non-empty
   } catch (err) {
     // Runner unavailable (launch threw) or a step failed => fail closed with a
     // reason, so the grill flags the visual gap unresolved. Clear the whole capture
@@ -331,35 +323,29 @@ export async function captureDescriptorScreen(
   }
 }
 
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr } = {}) {
-  const options = parseVisualGrillCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
-  const { readFileSync } = await import("node:fs");
+// The parser requires all four flags.
+async function operate({ repoRoot, appUrl, outputDir, descriptor: raw }: Required<VisualArgs>) {
   let descriptor;
   try {
-    descriptor = parseDescriptor(options.descriptor, { readFileSync, base: options.repoRoot });
+    descriptor = parseDescriptor(raw, { readFileSync: readDescriptorFile, base: repoRoot });
   } catch (err) {
     // Truncate consistently with the other fail-closed envelopes so a pathological
     // parse error can't bloat stdout/stderr or make jq parsing brittle.
-    const result = { ok: false, screenshotPath: null, statePath: null, stopReason: toStopReason(err) };
-    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
-    return;
+    return { ok: false, screenshotPath: null, statePath: null, stopReason: toStopReason(err) };
   }
-  const result = await captureDescriptorScreen({
-    repoRoot: options.repoRoot,
-    appUrl: options.appUrl,
-    outputDir: options.outputDir,
-    descriptor,
-  });
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
+  return captureDescriptorScreen({ repoRoot, appUrl, outputDir, descriptor });
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
+const SHELL: CommandShell<VisualArgs, Awaited<ReturnType<typeof operate>>> = {
+  usage: `${USAGE}\n`,
+  parse: parseVisualGrillCliArgs,
+  operate: (options) => operate(options as Required<VisualArgs>),
+  formatError: formatCliError,
+  strictPaths: false,
+};
+
+export async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

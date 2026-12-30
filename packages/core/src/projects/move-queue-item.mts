@@ -1,5 +1,5 @@
 import { runChild as _runChild } from "../cli/primitives.mts";
-import { loadStateColumnMap, resolveColumnRef, DEFAULT_STATE_COLUMN_NAMES } from "./board-columns.mts";
+import { loadStateColumnMap, resolveColumnRef, columnWord, DEFAULT_STATE_COLUMN_NAMES, type ColumnWord } from "./board-columns.mts";
 import { readDevloopsSettings, type ItemRef, type ProjectSelector } from "./resolve-project.mts";
 import { resolvePriorities } from "../config/config.mts";
 import { admitToNextUp, writeStatus, contentLabelNames } from "./next-up-placement.mts";
@@ -12,7 +12,7 @@ export interface MoveQueueItemRequest {
   repo: string;
   project: ProjectSelector;
   item: ItemRef;
-  toColumn: string;
+  toColumn: ColumnWord;
 }
 
 export interface MoveQueueItemOptions {
@@ -30,14 +30,13 @@ async function main(request: MoveQueueItemRequest, { env = process.env, runChild
   const repo = validateProjectsRepo(request.repo);
   const [owner] = repo.split("/");
   const { project: selector, item: itemRef } = request;
-  const toColumn = (request.toColumn ?? "").trim();
-  if (!toColumn) {
-    throw Object.assign(new Error("--to-column is required"), { code: "INVALID_COLUMN" });
-  }
-
   // Without cwd, the default column names apply and no admission fact is read.
   const repoRoot = typeof cwd === "string" && cwd.length > 0 ? cwd : null;
   const { columnNames, error: columnError } = repoRoot ? loadStateColumnMap(repoRoot) : { columnNames: undefined, error: null };
+  const toColumn = columnWord(request.toColumn ?? "", columnNames).trim();
+  if (!toColumn) {
+    throw Object.assign(new Error("--to-column is required"), { code: "INVALID_COLUMN" });
+  }
 
   // 1. Resolve the project, its Status field and the target column
   const client = await openBoard({ env, signal });
@@ -69,7 +68,8 @@ async function main(request: MoveQueueItemRequest, { env = process.env, runChild
 
   // The expected column also counts under its board spelling; unreadable settings keep only the exact name.
   const expected = expectedColumn && !columnError
-    ? resolveColumnRef(expectedColumn, statusField.options.map((o) => o.name), columnNames ?? DEFAULT_STATE_COLUMN_NAMES).name
+    // `!`: `resolveFieldOption` answers only a field with options
+    ? resolveColumnRef(expectedColumn, statusField.options!.map((o: any) => o.name), columnNames ?? DEFAULT_STATE_COLUMN_NAMES).name
     : expectedColumn;
 
   // A conditional move must respect a claim observed since the caller's read.

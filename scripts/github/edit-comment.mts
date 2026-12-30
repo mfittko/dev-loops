@@ -169,7 +169,8 @@ export async function editComment(options, { env = process.env, ghCommand = "gh"
     throw new Error(`gh api GET issues/comments did not return a comment body (got: ${current.stdout.trim() || "<empty>"})`);
   }
   const keepMarker = firstLine(currentBody) === LOOP_COMMENT_MARKER
-    && !isAlreadyMarked(body);
+    // `!`: the parser requires --body or --body-file.
+    && !isAlreadyMarked(body!);
   return updateIssueComment(
     { repo: options.repo, commentId: options.commentId, body: keepMarker ? `${LOOP_COMMENT_MARKER}\n${body}` : body },
     { env, ghCommand, run },

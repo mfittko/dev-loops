@@ -7,7 +7,8 @@ import { after, before, describe, it } from "node:test";
 
 import { analyzeDiff, analyzeT0, classifyFile, compileClassifyRules, decodeGitDiffPathToken, diffHasSecuritySeam, isProsePath, matchesGlob } from "@dev-loops/core/analysis/diff-analyzer";
 import { resolveDynamicAngles } from "../../packages/core/src/analysis/change-classifier.mts";
-import { resolveGateAnglesDynamic, touchesRiskPath } from "../../packages/core/src/config/config.mts";
+import { resolveGateAnglesDynamic } from "../../packages/core/src/loop/gate-angle-selection.mts";
+import { touchesRiskPath } from "../../packages/core/src/loop/gate-dispatch-policy.mts";
 import { filterDiffForInline } from "../../packages/core/src/loop/review-dispatch-plan.mts";
 import { buildAdjacentBundle, classifyStripReason } from "../../scripts/github/build-adjacent-bundle.mts";
 import { captureDiffFromBase } from "../../scripts/lib/git-delta.mts";
@@ -17,8 +18,10 @@ import { computeSizeBudget, countCommentChangedLinesByFile, parseNumstatZ } from
 import { evaluateCommentDiscipline } from "../../scripts/loop/check-comment-discipline.mts";
 import { evaluateSpawnTimeout } from "../../scripts/loop/check-spawn-timeout.mts";
 import { detectMergeBaseChangedFiles, detectWorkingTreeChangedFiles } from "../../scripts/loop/detect-change-scope.mts";
-import { parseNameStatus } from "../../scripts/loop/check-adr-tripwire.mts";
-import { runGitFixture } from "../_helpers.mjs";
+import { parseNameStatus } from "../../scripts/loop/_adr-tripwire.mts";
+import { checkBaseFreshness } from "../../scripts/loop/pre-write-remote-freshness-guard.mts";
+import { runCli as runRefinementAudit } from "../../scripts/loop/run-refinement-audit.mts";
+import { exitCodeOf, runGitFixture } from "../_helpers.mjs";
 
 // [label, path at head, path at base (rename or deletion), why the filtered diff excludes it]
 const TABLE = [
@@ -98,6 +101,29 @@ describe("gate diff path text", () => {
     const ends = TABLE.flatMap(([, head, base]) => [head, base]).filter(Boolean).sort();
     assert.deepEqual(detectMergeBaseChangedFiles({ base: "base", head: "HEAD", cwd: repoRoot }).files.sort(), ends);
     assert.deepEqual(detectWorkingTreeChangedFiles({ base: "base", cwd: repoRoot }).files.sort(), ends);
+  });
+
+  it("the refinement audit and the freshness guard list each path", async () => {
+    let stdout = "";
+    const code = await exitCodeOf(runRefinementAudit)(["--root", repoRoot, "--paths", "scripts,docs"], { stdout: { write: (chunk) => { stdout += chunk; } } });
+    assert.equal(code, 0);
+    const tracked = TABLE.map(([, head]) => head).filter((head) => /^(?:scripts|docs)\//u.test(head ?? "")).sort();
+    assert.deepEqual(JSON.parse(stdout).auditedFiles.map((file) => file.path).sort(), tracked);
+
+    // A branch at the base content lacks the head commit, so every changed path is a foreign file.
+    const clone = await mkdtemp(path.join(os.tmpdir(), "gate-diff-stale-"));
+    try {
+      gitIn(clone, "clone", "-q", repoRoot, ".");
+      gitIn(clone, "checkout", "-q", "-b", "topic", "origin/base");
+      await put("topic.txt", "topic\n", clone);
+      gitIn(clone, "add", "-A");
+      gitIn(clone, "commit", "-q", "-m", "topic");
+      const freshness = await checkBaseFreshness({ base: "main", cwd: clone, trusted: true });
+      // The diff runs from the base branch back, so a rename shows its base name.
+      assert.deepEqual([...freshness.foreignFiles].sort(), TABLE.map(([, head, base]) => base ?? head).sort());
+    } finally {
+      await rm(clone, { recursive: true, force: true });
+    }
   });
 
   it("keeps a trailing space on the last name-status row", () => {

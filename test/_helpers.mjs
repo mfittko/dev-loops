@@ -23,6 +23,26 @@ export function useGhBridge(runChild) {
   return runChild;
 }
 
+// The fake GitHub of a merge case: `runtime.ghJson` holds the pull request, its comments, reviews, review requests,
+// Gate evidence runs, closing issues and milestone issues; `runtime.runChild` answers every other `gh` call. Both are read
+// at each call, so a test can replace them. `mergePr` takes neither.
+export function useMergeFake(runtime) {
+  useGhBridge(async (command, args, env, stdin) => {
+    const line = args.join(" ");
+    const fixture = (args[0] === "run" && args[1] === "list") || (args[0] === "issue" && args[1] === "view")
+      || (args[0] === "pr" && args[1] === "view" && /headRefOid|mergeStateStatus|statusCheckRollup|closingIssuesReferences/.test(line))
+      || (args[0] === "api" && !args.includes("--jq") && /\/(requested_reviewers|pulls\/\d+\/reviews|issues\/\d+\/comments|issues\?milestone=\d+&[^ ]*)(\?| |$)/.test(line));
+    if (!fixture) return runtime.runChild(command, args, env, stdin);
+    // A thrown fixture read is a failed `gh` answer: its text picks the status that GitHub would send.
+    try {
+      return { code: 0, stdout: JSON.stringify(await runtime.ghJson(args)), stderr: "" };
+    } catch (error) {
+      return { code: 1, stdout: "", stderr: error.message };
+    }
+  });
+  return runtime;
+}
+
 // The import line of `useGhBridge` for a driver script that a test writes and starts.
 export const BRIDGE_IMPORT = `import { useGhBridge } from ${JSON.stringify(import.meta.url)};\n`;
 
@@ -315,6 +335,19 @@ export function makeGhMock(entries = [], {
   return { runChild, calls };
 }
 
+// The exit code that a runner command sets (0 when it sets none); the caller's own code stays.
+// Its output goes where the caller's io or stream capture puts it.
+export async function runForCode(runCli, argv, io) {
+  const previous = process.exitCode;
+  process.exitCode = 0;
+  try {
+    await runCli(argv, io);
+    return process.exitCode ?? 0;
+  } finally {
+    process.exitCode = previous ?? 0;
+  }
+}
+
 // Runs a real CLI entry in this process and reports what a subprocess run would: the process
 // streams are captured too, for writes that do not take the runtime's stdout/stderr.
 export async function runMain(main, argv, runtime = {}) {
@@ -346,14 +379,14 @@ export async function runMain(main, argv, runtime = {}) {
 // the PR comment check (no comments) and internal-only detection (no changed files).
 export function withReviewRequestDefaults(entries, runChild) {
   const declares = (...wanted) => entries.some((entry) => wanted.every((arg) => entry.assertArgs?.includes(arg)));
-  return async (cmd, args = [], ...rest) => {
+  return useGhBridge(async (cmd, args = [], ...rest) => {
     const comments = args[0] === "api" && /\/issues\/\d+\/comments$/u.test(args[1] ?? "") && args.at(-1) === ".[]";
     const files = args[0] === "pr" && args.includes("files") && args.at(-1) === ".files[].path";
     if (cmd === "gh" && ((comments && !declares(args[1], ".[]")) || (files && !declares("files")))) {
       return { code: 0, stdout: "", stderr: "" };
     }
     return runChild(cmd, args, ...rest);
-  };
+  });
 }
 
 // In-memory stdout/stderr sink for CLI-level tests that pass a `{ write, get }`
@@ -364,6 +397,9 @@ export function captureStream() {
   let data = "";
   return { write: (s) => { data += s; }, get: () => data };
 }
+
+// `runForCode` with the command bound first.
+export const exitCodeOf = (runCli) => (argv, io) => runForCode(runCli, argv, io);
 
 // In-memory `run(cmd, args)` stub for scripts/github/*.mjs unit tests that
 // inject a two-arg `run` (not makeGhMock's four-arg `runChild`, and without
@@ -610,7 +646,7 @@ export function ensureOriginHead(cwd) {
  */
 export function ensureTrustConfigCheckout(cwd, scriptPath) {
   const source = scriptPath && resolveScriptPath(scriptPath, process.cwd());
-  if (typeof cwd !== "string" || !existsSync(cwd) || (scriptPath && path.basename(scriptPath) !== "index.mjs" && !(existsSync(source) && cacheFs.readFileSync(source, "utf8").includes("loadCommentTrustConfigOrExit(")))) return;
+  if (typeof cwd !== "string" || !existsSync(cwd) || (scriptPath && path.basename(scriptPath) !== "index.mjs" && !(existsSync(source) && /loadCommentTrustConfigOrExit\(|\.\.\.TRUST_REFUSAL/.test(cacheFs.readFileSync(source, "utf8"))))) return;
   const git = (...args) => spawnSync("git", args, { cwd, encoding: "utf8", env: GIT_FIXTURE_ENV });
   if (git("rev-parse", "--git-dir").status !== 0) {
     initGitFixture(cwd, { branch: "main" });

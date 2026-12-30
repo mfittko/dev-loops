@@ -23,7 +23,7 @@ function assertTokens(text, tokens) {
 
 test("GATE-EXEC-DEFERRAL-RECORD names the tools, fields and refusal of the comment target", async () => {
   const section = ruleSection(await read(CONTRACT), "GATE-EXEC-DEFERRAL-RECORD");
-  assertTokens(section, ["`judge-pass.mjs`", "`close-gate-findings.mjs`", "`commentDeferredFindings`", "`extractLoneRefsIssue`", "`closingRelationship`", "`deferral_target_closing`", "`deferralFollowUp`", "`edit-pr.mjs`"]);
+  assertTokens(section, ["`judge-pass.mjs`", "`close-gate-findings.mjs`", "`commentDeferredFindings`", "`extractLoneRefsIssue`", "`closingRelationship`", "`deferral_target_closing`", "`deferralFollowUp`", "`writePrEdit`"]);
   assert.doesNotMatch(section, /ONE tracked (GitHub )?follow-up issue/, "the old one-follow-up-issue wording must not return");
   assert.doesNotMatch(section, /files ONE follow-up issue/);
 });

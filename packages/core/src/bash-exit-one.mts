@@ -4,7 +4,20 @@ import { parseCliTokens } from "./cli/primitives.mts";
 
 export const DEFAULT_OUTPUT_LIMIT = 4000;
 
-function requireNonEmptyString(value, fieldName) {
+interface BashExitOneRecord {
+  timestamp: string;
+  phase: string;
+  cwd: string;
+  command: string;
+  exitCode: number;
+  purpose: string;
+  summary: string;
+  stdout?: string;
+  stderr?: string;
+  artifactPath?: string;
+}
+
+function requireNonEmptyString(value: unknown, fieldName: string) {
   if (typeof value !== "string" || value.trim().length === 0) {
     throw new Error(`${fieldName} must be a non-empty string`);
   }
@@ -12,7 +25,7 @@ function requireNonEmptyString(value, fieldName) {
   return value.trim();
 }
 
-export function truncateText(value, limit = DEFAULT_OUTPUT_LIMIT) {
+export function truncateText(value: unknown, limit = DEFAULT_OUTPUT_LIMIT) {
   if (value === undefined || value === null) {
     return undefined;
   }
@@ -26,7 +39,7 @@ export function truncateText(value, limit = DEFAULT_OUTPUT_LIMIT) {
   return `${text.slice(0, limit)}…[truncated ${truncatedCount} chars]`;
 }
 
-export function normalizeBashExitOneRecord(record) {
+export function normalizeBashExitOneRecord(record: any) {
   if (!record || typeof record !== "object" || Array.isArray(record)) {
     throw new Error("record must be an object");
   }
@@ -36,7 +49,7 @@ export function normalizeBashExitOneRecord(record) {
     throw new Error(`exitCode must be 1, received ${record.exitCode}`);
   }
 
-  const normalized = {
+  const normalized: BashExitOneRecord = {
     timestamp:
       typeof record.timestamp === "string" && record.timestamp.trim().length > 0
         ? record.timestamp.trim()
@@ -68,11 +81,11 @@ export function normalizeBashExitOneRecord(record) {
   return normalized;
 }
 
-export function formatBashExitOneRecord(record) {
+export function formatBashExitOneRecord(record: any) {
   return `${JSON.stringify(normalizeBashExitOneRecord(record))}\n`;
 }
 
-export async function appendBashExitOneRecord(logPath, record) {
+export async function appendBashExitOneRecord(logPath: string, record: any) {
   const normalized = normalizeBashExitOneRecord(record);
   await mkdir(path.dirname(logPath), { recursive: true });
   await appendFile(logPath, `${JSON.stringify(normalized)}\n`, "utf8");
@@ -81,11 +94,11 @@ export async function appendBashExitOneRecord(logPath, record) {
 
 const USAGE = "Usage: log-bash-exit-1 --log <path> [--record <json>] (reads the JSON record from stdin when --record is absent)";
 
-export function parseCliArgs(argv) {
+export function parseCliArgs(argv: string[]) {
   let values;
   try {
     ({ values } = parseCliTokens(argv, { log: { type: "string" }, record: { type: "string" } }));
-  } catch (error) {
+  } catch (error: any) {
     throw new Error(`${error.message}\n${USAGE}`, { cause: error });
   }
   const logPath = values.get("log");

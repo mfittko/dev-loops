@@ -6,7 +6,8 @@ import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { afterAll, test } from "bun:test";
 import { writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
-import { parseCliArgs, buildPatternMatchers } from "../../scripts/loop/detect-internal-only-pr.mts";
+import { parseCliArgs } from "../../scripts/loop/detect-internal-only-pr.mts";
+import { buildPatternMatchers } from "../../scripts/loop/_internal-only.mts";
 
 const scriptPath = path.join(import.meta.dirname, "..", "..", "scripts", "loop", "detect-internal-only-pr.mts");
 
@@ -65,15 +66,6 @@ async function detect(files, { devloops, extra = [] } = {}) {
 // Argument validation
 // ---------------------------------------------------------------------------
 
-test("detect-internal-only-pr --help prints usage", async () => {
-  const result = await runNode(["--help"]);
-  assert.equal(result.code, 0);
-  assert(result.stdout.includes("detect-internal-only-pr.mjs"));
-  assert(result.stdout.includes("--repo"));
-  assert(result.stdout.includes("--pr"));
-  assert(!result.stdout.includes("--config"));
-});
-
 test("detect-internal-only-pr rejects missing arguments", async () => {
   const result = await runNode(["--repo", "owner/repo"]);
   assert.equal(result.code, 1);
@@ -82,14 +74,12 @@ test("detect-internal-only-pr rejects missing arguments", async () => {
   assert(err.error.includes("--pr"));
 });
 
-test("detect-internal-only-pr rejects unknown flags and the removed --config flag", async () => {
-  for (const flag of ["--unknown", "--config"]) {
-    const result = await runNode(["--repo", "owner/repo", "--pr", "17", flag, "x"]);
-    assert.equal(result.code, 1);
-    const err = JSON.parse(result.stderr);
-    assert.equal(err.ok, false);
-    assert(err.error.includes("Unknown argument"));
-  }
+test("detect-internal-only-pr rejects the removed --config flag", async () => {
+  const result = await runNode(["--repo", "owner/repo", "--pr", "17", "--config", "x"]);
+  assert.equal(result.code, 1);
+  const err = JSON.parse(result.stderr);
+  assert.equal(err.ok, false);
+  assert(err.error.includes("Unknown argument"));
 });
 
 test("parseCliArgs parses valid arguments", () => {

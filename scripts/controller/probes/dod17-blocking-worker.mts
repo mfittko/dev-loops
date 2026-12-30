@@ -9,14 +9,16 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { shellQuote } from "../../lib/checkout-delegation-refusal.mts";
+import { gitEnvNoDirOverrides } from "../../loop/_repo-root-resolver.mts";
 import { claudePath, lines, must, options, repoRoot, report, scratch, script } from "./_probe.mts";
 
 const flags = options();
 const bin = claudePath(flags.claude);
 const work = scratch("dod17", flags.work);
 const clone = path.join(work, "clone");
-must("git", ["clone", "-q", "--no-local", flags.source ?? repoRoot, clone]);
-must("git", ["-C", clone, "remote", "remove", "origin"]);
+const env = gitEnvNoDirOverrides();
+must("git", ["clone", "-q", "--no-local", flags.source ?? repoRoot, clone], { env });
+must("git", ["-C", clone, "remote", "remove", "origin"], { env });
 
 const seconds = 660;
 const half = seconds / 2;
@@ -58,18 +60,24 @@ exec ${shellQuote(bin)} "$@" "--allowedTools=$allowed"
 `,
 );
 // A dirty clone makes the subagent stop guard block the worker.
-must("git", ["-C", clone, "add", "-f", "agents/templates/coordinator.md", "work.sh"]);
-must("git", ["-C", clone, "-c", "user.name=probe", "-c", "user.email=probe@example.invalid", "commit", "-qm", "probe setup"]);
+must("git", ["-C", clone, "add", "-f", "agents/templates/coordinator.md", "work.sh"], { env });
+must("git", ["-C", clone, "-c", "user.name=probe", "-c", "user.email=probe@example.invalid", "commit", "-qm", "probe setup"], { env });
 
 // The controller of the clone, so the work order, the pull and the check all come from the clone.
 const load = (file: string) => import(path.join(clone, "scripts/controller", file));
+const command = async (name: string) => ((await load(`../loop/${name}.mts`)) as { runCli: unknown }).runCli;
 const { startController } = (await load("store.mts")) as typeof import("../store.mts");
 const { startCoordinatorRun } = (await load("coordinator-run.mts")) as typeof import("../coordinator-run.mts");
+
+const commands = {
+  emitWorkOrder: await command("emit-coordinator-work-order"),
+  checkHandback: await command("validate-coordinator-handback"),
+} as import("../coordinator-run.mts").Commands;
 
 const controller = startController(clone);
 controller.store.confirmNoEarlierRuns();
 const started = Date.now();
-const run = await startCoordinatorRun(controller.store, { repo: "probe/probe", pr: 1 }, { worktree: clone, linkedIssue: null, claudeBin: wrapper });
+const run = await startCoordinatorRun(controller.store, { repo: "probe/probe", pr: 1 }, { worktree: clone, linkedIssue: null, claudeBin: wrapper, commands });
 if (!run.ok) throw new Error(`${run.error}: ${run.message}`);
 const limit = setTimeout(() => void run.stop(), 30 * 60_000);
 // Before the handlers of `_probe.mts`, which exit.

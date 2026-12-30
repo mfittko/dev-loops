@@ -25,7 +25,8 @@ import { COPILOT_REVIEW_WAIT_TIMEOUT_MS } from "./policy-constants.mts";
 import { posix as posixPath, win32 as win32Path } from "node:path";
 import { deepFreeze, trimmedOrNull } from "./normalize.mts";
 import { ASYNC_START_MODE, resolveEffectiveAsyncStartMode } from "./async-start-contract.mts";
-import { resolveGateAngleContract, resolveGateAngles, resolveGateConfig, resolveHumanMergeOnly } from "../config/config.mts";
+import { ASYNC_START_MODE_DEFAULT, MAX_COPILOT_ROUNDS_DEFAULT, resolveGateConfig, resolveHumanMergeOnly } from "../config/config.mts";
+import { resolveGateAngleContract, resolveGateAngles } from "./gate-dispatch-policy.mts";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -931,7 +932,7 @@ export function buildDevLoopHandoffEnvelope(resolverOutput: Json | null | undefi
   // "allowed" when CLAUDECODE=1). Without surfacing the effective value, a `required` envelope
   // reads as if it should still block even though the resolver correctly proceeds.
   const env = options.env ?? (typeof process !== "undefined" ? process.env : {});
-  const configuredAsyncStartMode = settings?.workflow?.asyncStartMode ?? "required";
+  const configuredAsyncStartMode = settings?.workflow?.asyncStartMode ?? ASYNC_START_MODE_DEFAULT;
   const effectiveAsyncStartMode = resolveEffectiveAsyncStartMode(configuredAsyncStartMode, env);
   const asyncStartRelaxedBy = effectiveAsyncStartMode !== configuredAsyncStartMode ? "claude-harness" : null;
 
@@ -940,7 +941,7 @@ export function buildDevLoopHandoffEnvelope(resolverOutput: Json | null | undefi
 
     target,
     currentGate: subGate,
-    maxCopilotRounds: settings?.refinement?.maxCopilotRounds ?? 5,
+    maxCopilotRounds: settings?.refinement?.maxCopilotRounds ?? MAX_COPILOT_ROUNDS_DEFAULT,
     executionMode,
 
     ...(isReconciliation ? { routeKind, selectedStrategy: null } : {}),

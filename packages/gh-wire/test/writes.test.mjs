@@ -44,6 +44,7 @@ const LOST_WRITES = [
   ["replyToReviewComment", (c) => wire.replyToReviewComment(c, { ...one, commentId: 3, body: "b" }), "POST /repos/o/r/pulls/7/comments/3/replies", {}, "unknown"],
   ["createPullRequest", (c) => wire.createPullRequest(c, { ...at, title: "t", body: "b", head: "h", base: "main", draft: true }), "POST /repos/o/r/pulls", { "GET /repos/o/r/pulls": [{ number: 8, html_url: "u", title: "t", body: "b", draft: true }] }, "confirmed"],
   ["createPullRequest with another title open", (c) => wire.createPullRequest(c, { ...at, title: "t", body: "b", head: "h", base: "main", draft: true }), "POST /repos/o/r/pulls", { "GET /repos/o/r/pulls": [{ number: 8, html_url: "u", title: "other", body: "b", draft: true }] }, "unknown"],
+  ["createPendingReview", (c) => wire.createPendingReview(c, { ...one, commit_id: "abc", body: "b", comments: [] }), "POST /repos/o/r/pulls/7/reviews", {}, "unknown"],
   ["createMilestone", (c) => wire.createMilestone(c, { ...at, title: "v1" }), "POST /repos/o/r/milestones", { "GET /repos/o/r/milestones": [{ number: 2, title: "v1", html_url: "u" }] }, "confirmed"],
   ["rerunWorkflowRun", (c) => wire.rerunWorkflowRun(c, { ...at, runId: 5, failedOnly: true }), "POST /repos/o/r/actions/runs/5/rerun-failed-jobs", {}, "unknown"],
   ["reorderSubIssue after", (c) => wire.reorderSubIssue(c, { ...one, subIssueId: 9, afterId: 8 }), "PATCH /repos/o/r/issues/7/sub_issues/priority", { "GET /repos/o/r/issues/7/sub_issues": [{ id: 8 }, { id: 9 }] }, "confirmed"],
@@ -103,12 +104,22 @@ test("a state that already holds sends no write", async () => {
   }
 });
 
+// `gh pr merge --<method> --match-head-commit` sent no title or message and deleted no branch.
+test("a merge sends only the method and the head, so GitHub keeps its default commit text and the branch", async () => {
+  for (const method of ["merge", "squash", "rebase"]) {
+    const { client, sent } = await github({ "PUT /repos/o/r/pulls/7/merge": { sha: "def" } });
+    assert.equal((await wire.mergePullRequest(client, { ...one, method, sha: "abc" })).result, "confirmed");
+    assert.deepEqual(sent, [`PUT /repos/o/r/pulls/7/merge ${JSON.stringify({ merge_method: method, sha: "abc" })}`]);
+  }
+});
+
 test("each rejected write has a typed reason", async () => {
   for (const [status, body, reason] of [
     [404, { message: "Not Found" }, "not found"],
     [422, { message: "Validation Failed", errors: [{ code: "already_exists" }] }, "already exists"],
     [403, { message: "Resource not accessible" }, "blocked by policy"],
     [405, { message: "Merge is blocked" }, "blocked by policy"],
+    [405, { message: "Base branch was modified. Review and try the merge again." }, "conflict"],
     [409, { message: "Head branch was modified" }, "conflict"],
     [422, { message: "Validation Failed" }, "invalid"],
   ]) {

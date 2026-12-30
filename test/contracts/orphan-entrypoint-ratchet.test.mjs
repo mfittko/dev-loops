@@ -67,13 +67,16 @@ const SKIP_DIR_NAMES = new Set(["node_modules", ".git", "vendor", "site", "tmp",
 // Re-sync by running the test with a deliberately-added/removed entry, or by
 // wiring/deleting a script and removing its line here.
 const ORPHAN_ALLOWLIST = new Map([
-  ["scripts/loop/check-refusal-recovery.mjs", "standalone — RECOVERY-COMMAND-REQUIRED ratchet; its test runs it and a contributor runs it locally to lower the baseline"],
+  ["scripts/loop/check-adr-tripwire.mjs", "standalone — command form of the ADR tripwire, agent-invoked per skills/dev-loop/SKILL.md; code imports scripts/loop/_adr-tripwire.mts"],
+  ["scripts/loop/detect-internal-only-pr.mjs", "standalone — command form of the internal-only detector, documented only in the command catalog; no skill or code runs it; code imports scripts/loop/_internal-only.mts"],
+  ["scripts/loop/check-refusal-recovery.mjs","standalone — RECOVERY-COMMAND-REQUIRED ratchet; its test runs it and a contributor runs it locally to lower the baseline"],
   ["scripts/loop/detect-tracker-pr-state.mjs", "standalone — tracker-to-PR sync state detector, agent-invoked per skills/docs/tracker-first-loop-state.md"],
   ["scripts/loop/ask-second-refiner.mjs", "standalone — second refiner call of challenge mode (GRILL-SECOND-REFINER in skills/loop-grill/SKILL.md)"],
-  ["scripts/loop/refresh-pr-base.mjs", "standalone — clean base refresh, run by the developer refresh order per agents/templates/developer.md"],
   ["scripts/loop/verify-worker-handback.mjs", "standalone — the coordinator runs this verifier before accepting worker output per agents/templates/coordinator.md"],
   ["scripts/efficiency/lane-tokens.mjs", "standalone — one-line lane token report the orchestrator runs per MAIN-AGENT-STATUS-REPLY (issue #4172); a CLI subcommand is a non-goal"],
+  ["scripts/github/classify-base-merge-carry.mjs", "standalone — writes the base-merge carry evidence record of GATE-EXEC-BASE-MERGE-VERDICT-CARRY; the other readers recompute it through _base-merge-carry"],
   ["scripts/github/audit-gate-evidence.mjs", "standalone — post-drive gate-evidence audit step (issue #1729), agent-invoked to scan both verdict surfaces"],
+  ["scripts/github/audit-review-marker-presence.mjs", "standalone — advisory review-marker presence check, optionally agent-run per skills/review/SKILL.md"],
   ["scripts/github/emit-reviewer-blocked.mjs", "standalone — reviewer blocked-result emitter, agent-invoked from the review role template (ADR 2482)"],
   ["scripts/github/manage-sub-issues.mjs", "standalone — agent/operator sub-issue tree command (documented in scripts/README)"],
   ["scripts/github/withdraw-copilot-review-request.mjs", "standalone — Copilot review withdrawal step, agent-invoked"],
@@ -89,6 +92,7 @@ const ORPHAN_ALLOWLIST = new Map([
   ["scripts/loop/resolve-verdict-ledger-source.mjs", "standalone — verdict/ledger tooling source resolver (issue #1661), skill-agent-invoked to prefer worktree-source when installed CLI stale"],
   ["scripts/loop/run-refinement-audit.mjs", "standalone — refinement audit step (documented in scripts/README), agent-invoked"],
   ["scripts/loop/steer-loop.mjs", "standalone — mid-flight steering CLI (submit, status, promote), operator/agent-invoked and documented in scripts/README; it joins the sweep now that it declares its direct run through isDirectCliRun"],
+  ["scripts/loop/checkpoint-contract.mjs", "standalone — retrospective checkpoint write CLI, operator/skill-invoked per skills/docs/retrospective-checkpoint-contract.md"],
   ["scripts/loop/validate-pr-body-spec.mjs", "standalone — PR-body spec validator CLI run by skills/docs/acceptance-criteria-verification.md and skills/docs/merge-preconditions.md"],
   ["scripts/refine/refine-plan-file.mjs", "standalone — refine-flow phase-file step, agent-invoked"],
   ["scripts/docs/validate-changelog-completeness.mjs", "standalone — single-check form of one `test:docs` validator, named in skills/docs/pr-lifecycle-contract.md; other code imports the check from scripts/lib"],
@@ -126,7 +130,7 @@ const ORPHAN_ALLOWLIST = new Map([
 const PREDICATE_ORPHANS = new Map([
   [
     "scripts/loop/check-retro-tooling.mjs",
-    { export: "analyzeTranscript", disposition: "standalone — transcript analyzer called by run() in scripts/loop/check-retro-tooling.mjs" },
+    { export: "analyzeTranscript", disposition: "standalone — transcript analyzer called by operate() in scripts/loop/check-retro-tooling.mjs" },
   ],
 ]);
 

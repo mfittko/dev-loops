@@ -1,9 +1,9 @@
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { open } from "./issue-reads.mts";
 import { runChild as defaultRunChild } from "./run-child.mts";
 import { assertGithubWriteStubbedInTestMode } from "./test-mode-write-guard.mts";
-import { createIssue as sendIssue, createIssueComment, editIssue as sendEdit, setIssueState, unwrapWrite, updateIssueComment as sendCommentEdit } from "./write-transport.mts";
+import { addSubIssue as sendSubIssue, createIssue as sendIssue, createIssueComment, editIssue as sendEdit, reorderSubIssue as sendSubIssueMove, setIssueState, unwrapWrite, updateIssueComment as sendCommentEdit } from "./write-transport.mts";
 
 /**
  * The writes for issues and issue comments, without dev-loops policy: each
@@ -28,11 +28,24 @@ export interface WriteRuntime {
   signal?: AbortSignal;
 }
 
+export interface BodyInput {
+  /** Inline body value, returned as is when there is no `bodyFile`. */
+  body?: string;
+  /** Path to read the body from (`-` is stdin, when `allowStdin`). */
+  bodyFile?: string;
+  /** Skip the empty and `null` refusal (`--allow-empty-body`). */
+  allowEmptyBody?: boolean;
+  /** Recovery text appended to the `null` refusal; the default names `--allow-empty-body`. */
+  emptyBodyRemedy?: string;
+  /** Honor `bodyFile === "-"` as stdin (fd 0). */
+  allowStdin?: boolean;
+}
+
 const readFirst = (what: string) => `Read ${what} before a retry: the write may have landed.`;
 
 // A body that is empty or only `null` is the signature of a failed read written
 // back (an unextracted `--jq` result). Refuse it unless the caller opts in.
-export function assertWritableBody(body, source, allowEmptyBody = false, remedy = " Pass --allow-empty-body to write it anyway.") {
+export function assertWritableBody(body: string, source: string, allowEmptyBody = false, remedy = " Pass --allow-empty-body to write it anyway.") {
   if (allowEmptyBody) return;
   if (body.trim().length === 0) throw new Error(`${source} is empty`);
   if (body.trim() === "null") {
@@ -48,16 +61,8 @@ export function assertWritableBody(body, source, allowEmptyBody = false, remedy 
  * unreadable `--body-file` can never silently clear a PR/comment body. When
  * `bodyFile` is absent, `body` is returned unchanged; a defined inline `body`
  * gets the same empty and `null` refusal unless `allowEmptyBody` is set.
- *
- * @param {object} input
- * @param {string} [input.body] - inline body value, returned as-is when no bodyFile
- * @param {string} [input.bodyFile] - path to read the body from ("-" = stdin, when allowStdin)
- * @param {boolean} [input.allowEmptyBody] - skip the empty/`null` refusal (`--allow-empty-body`); default false
- * @param {string} [input.emptyBodyRemedy] - recovery text appended to the `null` refusal; default names `--allow-empty-body`
- * @param {boolean} [input.allowStdin] - honor `bodyFile === "-"` as stdin (fd 0); default false
- * @returns {Promise<string | undefined>}
  */
-export async function resolveBodyOrFile({ body, bodyFile, allowStdin = false, allowEmptyBody = false, emptyBodyRemedy } = {}) {
+export async function resolveBodyOrFile({ body, bodyFile, allowStdin = false, allowEmptyBody = false, emptyBodyRemedy }: BodyInput = {}): Promise<string | undefined> {
   if (bodyFile === undefined || bodyFile === null) {
     if (body !== undefined) assertWritableBody(body, "--body", allowEmptyBody, emptyBodyRemedy);
     return body;
@@ -71,31 +76,14 @@ export async function resolveBodyOrFile({ body, bodyFile, allowStdin = false, al
 
 // ── create-issue ────────────────────────────────────────────────────────
 
-// Reject a --body-file path that does not RESOLVE (following symlinks) to a
-// regular file. The CLI layer's literal-string rejections (`-`, `/dev/stdin`,
-// `/dev/fd/N`, ...) only catch known stdin-device spellings; a symlink to one
-// of those devices (or to /dev/null, a FIFO, etc.) dodges that regex.
-// `statSync` follows symlinks, so this closes that gap regardless of path shape.
-function assertRegularFilePath(path) {
-  if (!statSync(path).isFile()) {
-    throw new Error(`--body-file must be a regular file: ${path}`);
-  }
-}
-
-async function resolveCreateBody(options) {
-  if (options.bodyFile === undefined) return options.body;
-  assertRegularFilePath(options.bodyFile);
-  return await readFile(options.bodyFile, "utf8");
-}
-
+/** `body` is the text; a caller that takes a file reads it first. */
 export async function createIssue(options: any, { env = process.env, run = defaultRunChild, client, signal }: WriteRuntime = {}) {
   assertGithubWriteStubbedInTestMode(run, "issue create", { env });
-  const body = await resolveCreateBody(options);
+  const { body } = options;
   if (typeof body !== "string" || body.trim().length === 0) {
-    const source = options.bodyFile !== undefined ? `--body-file ${options.bodyFile}` : "--body";
-    throw new Error(`issue body resolved empty from ${source} — refusing to create a bodyless issue`);
+    throw new Error("issue body resolved empty from --body — refusing to create a bodyless issue");
   }
-  assertWritableBody(body, options.bodyFile !== undefined ? `--body-file ${options.bodyFile}` : "--body", false, NO_OVERRIDE_BODY_REMEDY);
+  assertWritableBody(body, "--body", false, NO_OVERRIDE_BODY_REMEDY);
   const github = await open(options.repo, { env, client, signal });
   const { title, milestone, labels, assignees } = options;
   const outcome = await sendIssue(github.client, { ...github.target, title, body, milestone, labels, assignees });
@@ -108,10 +96,6 @@ export async function createIssue(options: any, { env = process.env, run = defau
 
 // ── edit-issue ──────────────────────────────────────────────────────────
 
-function resolveEditBody(options) {
-  return resolveBodyOrFile({ body: options.body, bodyFile: options.bodyFile, allowStdin: true, allowEmptyBody: options.allowEmptyBody });
-}
-
 export async function editIssue(options: any, { env = process.env, run = defaultRunChild, client, signal }: WriteRuntime = {}) {
   assertGithubWriteStubbedInTestMode(run, "issue edit/close", { env });
   if (options.state !== undefined && options.state !== "closed" && options.state !== "open") {
@@ -119,8 +103,9 @@ export async function editIssue(options: any, { env = process.env, run = default
     // silently degrade into a reopen.
     throw new Error(`invalid state ${JSON.stringify(options.state)} — expected "open" or "closed"`);
   }
-  const { title, milestone, addAssignees = [], removeAssignees = [], addLabels = [], removeLabels = [] } = options;
-  const body = await resolveEditBody(options);
+  if (options.bodyFile !== undefined) throw new Error("editIssue does not read bodyFile: read the file first and pass its text as body");
+  const { title, body, milestone, addAssignees = [], removeAssignees = [], addLabels = [], removeLabels = [] } = options;
+  if (body !== undefined) assertWritableBody(body, "--body", options.allowEmptyBody);
   const edited = [
     title !== undefined && "title",
     body !== undefined && "body",
@@ -163,6 +148,34 @@ export async function editIssue(options: any, { env = process.env, run = default
   return { ok: true, repo: options.repo, issue: options.issue, edited };
 }
 
+// ── sub-issues ──────────────────────────────────────────────────────────
+
+/** `subIssueId` is the database id of the child, not its number. */
+type SubIssueTarget = { repo: string; issue: number; subIssueId: number };
+
+// GitHub can answer a sub-issue write with an empty error body, which leaves the error without a message.
+function nameStatus(outcome: { result: string; error?: Error }) {
+  const { error } = outcome;
+  if (error && !error.message && "status" in error) error.message = `HTTP ${error.status}`;
+}
+
+export async function addSubIssue({ repo, issue, subIssueId }: SubIssueTarget, { env = process.env, run = defaultRunChild, client, signal }: WriteRuntime = {}) {
+  assertGithubWriteStubbedInTestMode(run, "sub-issue add", { env });
+  const github = await open(repo, { env, client, signal });
+  const outcome = await sendSubIssue(github.client, { ...github.target, number: issue, subIssueId });
+  nameStatus(outcome);
+  unwrapWrite(outcome, `gh api command failed for repos/${repo}/issues/${issue}/sub_issues`, readFirst(`the sub-issues of #${issue} of ${repo}`));
+}
+
+/** Moves a sub-issue after `afterId` or before `beforeId`. */
+export async function reorderSubIssue({ repo, issue, ...move }: SubIssueTarget & ({ afterId: number } | { beforeId: number }), { env = process.env, run = defaultRunChild, client, signal }: WriteRuntime = {}) {
+  assertGithubWriteStubbedInTestMode(run, "sub-issue reorder", { env });
+  const github = await open(repo, { env, client, signal });
+  const outcome = await sendSubIssueMove(github.client, { ...github.target, number: issue, ...move });
+  nameStatus(outcome);
+  unwrapWrite(outcome, `gh api command failed for repos/${repo}/issues/${issue}/sub_issues/priority`, readFirst(`the sub-issues of #${issue} of ${repo}`));
+}
+
 // ── comments ────────────────────────────────────────────────────────────
 
 /** Post an issue comment. The caller has checked `body`: no body, reference or ownership guard runs here. */
@@ -170,8 +183,8 @@ export async function postIssueComment({ repo, issue, body }: { repo: string; is
   assertGithubWriteStubbedInTestMode(run, "issue comment", { env });
   const github = await open(repo, { env, client, signal });
   const outcome = await createIssueComment(github.client, { ...github.target, number: Number(issue), body });
-  const { url } = unwrapWrite(outcome, "gh issue comment failed", readFirst(`the comments of #${issue} of ${repo}`));
-  return { ok: true, repo, issue, commentUrl: url };
+  const { url, comment } = unwrapWrite(outcome, "gh issue comment failed", readFirst(`the comments of #${issue} of ${repo}`));
+  return { ok: true, repo, issue, commentUrl: url, comment };
 }
 
 /**

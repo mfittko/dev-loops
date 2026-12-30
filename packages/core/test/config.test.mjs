@@ -13,16 +13,13 @@ import {
   BUILT_IN_DEFAULTS,
   BLOCKING_SEVERITY_SPELLINGS,
   DEFAULT_LABEL_ALLOWLIST,
-  assertLabelsAllowed,
-  loadLabelAllowlist,
-  resolveLabelAllowlist,
 } from "../src/config/config.mts";
+import { assertLabelsAllowed, loadLabelAllowlist, resolveLabelAllowlist } from "../src/config/label-allowlist.mts";
+import { resolveConductorModel, resolveConductorSettings, resolveReviewerRole, resolveRoleModel, resolveRoleSettings } from "../src/config/role-routing.mts";
+import { resolveBaseBranch } from "../../../scripts/lib/git-delta.mts";
 import { backoffMaxConcurrent, LEGACY_SEVERITY_ALIASES } from "../src/loop/gate-fanin.mts";
 import { NEUTRAL_RUN_ID_VAR, RUN_ID_MARKERS } from "../src/loop/run-context.mjs";
 import {
-  resolveConductorModel,
-  resolveConductorSettings,
-  resolveRoleSettings,
   resolveAutonomyStopAt,
   resolveHumanMergeOnly,
   resolveEffectiveMergeAuthorized,
@@ -31,16 +28,26 @@ import {
   resolveRefinement,
   resolveGateConfig,
   loadDevLoopConfig,
+  resolveRejectForeignAngles,
+  resolveWorkflowConfig,
+  resolveIssuelessEnabled,
+  resolveGateAngleScope,
+  resolveEffectiveCopilotRoundCap,
+  resolveRequireFanoutEvidence,
+  resolveRequireFanoutProvenance,
+  FANOUT_PROVENANCE_MIN_REVIEWERS,
+  resolveGatePostFindingsComments,
+  resolveTrackerProvider,
+  resolveTrackerBoard,
+  resolvePostMergeActions,
+} from "../src/config/config.mts";
+import { resolveGateAnglesDynamic } from "../src/loop/gate-angle-selection.mts";
+import {
   resolveGateAngles,
   resolveGateAngleContract,
-  resolveRejectForeignAngles,
-  resolveGateAnglesDynamic,
   resolveGateTier,
-  resolveReviewerRole,
   resolveAnglePool,
-  resolveWorkflowConfig,
   resolveLightMode,
-  resolveIssuelessEnabled,
   resolveGateDispatchMode,
   countLightModeFiles,
   lightModeCapState,
@@ -61,20 +68,9 @@ import {
   DEFAULT_MAX_ANGLES_PER_GROUP,
   DEFAULT_FANOUT_MAX_CONCURRENT,
   CLAUDE_MAX_EFFECTIVE_CONCURRENT,
-  resolveGateAngleScope,
-  resolveEffectiveCopilotRoundCap,
   GATE_FULL_LABEL,
-  resolveRequireFanoutEvidence,
-  resolveRequireFanoutProvenance,
-  FANOUT_PROVENANCE_MIN_REVIEWERS,
-  resolveGatePostFindingsComments,
-  resolveRoleModel,
-  resolveBaseBranch,
-  resolveTrackerProvider,
-  resolveTrackerBoard,
-  resolvePostMergeActions,
   resolveFanoutSizeTier,
-} from "../src/config/config.mts";
+} from "../src/loop/gate-dispatch-policy.mts";
 import * as configModule from "../src/config/config.mts";
 import { analyzeDiff } from "../src/analysis/diff-analyzer.mts";
 
@@ -4001,6 +3997,7 @@ describe("touchesRiskPath (risk-path denylist floor)", () => {
     assert.equal(touchesRiskPath(["scripts/github/_verdict-body.mts"]), true);
     assert.equal(touchesRiskPath(["scripts/lib/git-delta.mjs"]), true);
     assert.equal(touchesRiskPath(["packages/core/src/loop/finding.mts"]), true);
+    assert.deepEqual(["role-routing", "label-allowlist", "ui-review-recipes"].map((m) => touchesRiskPath([`packages/core/src/config/${m}.mts`])), [true, true, true]);
   });
 
   test("a security/auth-named path trips the floor", () => {

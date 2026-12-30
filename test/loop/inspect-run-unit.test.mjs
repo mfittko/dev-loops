@@ -14,7 +14,8 @@ import {
 } from "../../packages/core/src/loop/run-inspection.mts";
 import { STATE as COPILOT_STATE } from "../../packages/core/src/loop/copilot-loop-state.mts";
 import { interpretReviewerLoopState } from "../../packages/core/src/loop/reviewer-loop-state.mts";
-import { inspectRun, inspectRunLoopIterations, parseInspectRunCliArgs } from "../../scripts/loop/inspect-run.mts";
+import { inspectRun, inspectRunLoopIterations } from "../../scripts/loop/_inspect-run.mts";
+import { parseInspectRunCliArgs } from "../../scripts/loop/inspect-run.mts";
 import {
   makeCopilotEvidence,
   makeReviewerEvidence,
@@ -885,11 +886,6 @@ test("parseInspectRunCliArgs: parses all optional flags", () => {
   assert.equal(opts.reviewerInputPath, "/tmp/reviewer.json");
 });
 
-test("parseInspectRunCliArgs: --help returns help flag", () => {
-  const opts = parseInspectRunCliArgs(["--help"]);
-  assert.equal(opts.help, true);
-});
-
 test("parseInspectRunCliArgs: missing --repo throws", () => {
   assert.throws(
     () => parseInspectRunCliArgs(["--pr", "55"]),
@@ -915,13 +911,6 @@ test("parseInspectRunCliArgs: invalid --pr (zero) throws", () => {
   assert.throws(
     () => parseInspectRunCliArgs(["--repo", "owner/repo", "--pr", "0"]),
     /--pr must be a positive integer/,
-  );
-});
-
-test("parseInspectRunCliArgs: unknown flag throws", () => {
-  assert.throws(
-    () => parseInspectRunCliArgs(["--repo", "owner/repo", "--pr", "55", "--unknown-flag"]),
-    /Unknown argument: --unknown-flag/,
   );
 });
 

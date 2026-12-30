@@ -1,12 +1,26 @@
 import { runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { postReply, resolveThread } from "@dev-loops/core/github/pr-writes";
-import { fetchPrHeadRefOid } from "../lib/head-sha.mts";
+import { readPrHeadSha } from "@dev-loops/core/github/ci-reads";
 import { isCopilotLogin, parseReviewThreads, sanitizeCopilotSummonTokens } from "../_core-helpers.mts";
-import { fetchGithubReviewThreadsPayload } from "./capture-review-threads.mts";
+import { fetchGithubReviewThreadsPayload } from "./_review-threads-read.mts";
 import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mts";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
+interface PrTarget {
+  repo: string;
+  pr: number;
+}
+interface ReplyTarget extends PrTarget {
+  commentId: number | string;
+  // A caller can hold no thread id; the snapshot check then refuses before any post.
+  threadId: string | undefined;
+}
+interface GhRuntime {
+  env?: NodeJS.ProcessEnv;
+  ghCommand?: string;
+  runChild?: typeof defaultRunChild;
+}
 export const MIN_DISMISSAL_REASON_LENGTH = 30;
-export function hasCommitShaReference(text) {
+export function hasCommitShaReference(text: string) {
   const trimmed = text.trim();
   const hexTokens = trimmed.match(/\b[0-9a-f]{7,40}\b/gi) ?? [];
   const hasHexLetterToken = hexTokens.some((token) => /[a-f]/i.test(token));
@@ -15,7 +29,7 @@ export function hasCommitShaReference(text) {
     || /\/commit\/[0-9a-f]{7,40}\b/i.test(trimmed);
   return hasHexLetterToken || hasContextualNumericRef;
 }
-export function validateResolutionMessage(body) {
+export function validateResolutionMessage(body: string) {
   const trimmedBody = body.trim();
   const hasCommitSha = hasCommitShaReference(trimmedBody);
   const hasDismissalReason = trimmedBody.length >= MIN_DISMISSAL_REASON_LENGTH;
@@ -33,8 +47,8 @@ export function validateResolutionMessage(body) {
 }
 const FULL_SHA_PATTERN = /\b[0-9a-f]{40}\b/gi;
 export const REPLY_DISPOSITIONS = ["fixed", "deferred", "rejected"];
-export function assertReplyDisposition(value, label = "--disposition") {
-  if (!REPLY_DISPOSITIONS.includes(value)) {
+export function assertReplyDisposition(value: unknown, label = "--disposition") {
+  if (typeof value !== "string" || !REPLY_DISPOSITIONS.includes(value)) {
     throw new Error(`${label} is required and must be one of ${REPLY_DISPOSITIONS.join("|")}; got ${value === undefined ? "nothing" : JSON.stringify(value)}`);
   }
   return value;
@@ -44,13 +58,13 @@ export function assertReplyDisposition(value, label = "--disposition") {
 // disposition verifier can match it later. The check runs before any post or
 // resolve.
 export async function assertFixedReplyShas(
-  bodies,
-  { repo, pr },
-  { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {},
+  bodies: string[],
+  { repo, pr }: PrTarget,
+  { env = process.env, runChild = defaultRunChild }: GhRuntime = {},
 ) {
   if (bodies.length === 0) return;
   const gitEnv = { ...gitEnvNoDirOverrides(env), GIT_INDEX_FILE: undefined };
-  const head = await fetchPrHeadRefOid({ repo, pr }, { env, ghCommand, runChild })
+  const head = await readPrHeadSha({ repo, pr }, { env })
     .catch(() => { throw new Error(`Cannot read the head commit of ${repo}#${pr} to check the fixed reply SHA`); });
   for (const body of bodies) {
     const fullShas = body.match(FULL_SHA_PATTERN) ?? [];
@@ -79,15 +93,14 @@ export async function assertFixedReplyShas(
   }
 }
 export async function captureParsedReviewThreads(
-  { repo, pr },
-  { env = process.env, ghCommand = "gh", runChild } = {},
+  { repo, pr }: PrTarget,
+  { env = process.env, ghCommand = "gh", runChild }: GhRuntime = {},
 ) {
   const payload = await fetchGithubReviewThreadsPayload({ repo, pr }, { env, ghCommand, runChild });
-  const parsed = parseReviewThreads(payload);
-  parsed.rootReviews = new Map(payload.map((thread) => [thread.id, thread.comments?.nodes?.[0]?.pullRequestReview]));
-  return parsed;
+  const rootReviews = new Map(payload.map((thread) => [thread.id, thread.comments?.nodes?.[0]?.pullRequestReview]));
+  return Object.assign(parseReviewThreads(payload), { rootReviews });
 }
-export function assertReplyTargetFromSnapshot(parsed, { repo, pr, commentId, threadId }) {
+export function assertReplyTargetFromSnapshot(parsed: ReturnType<typeof parseReviewThreads>, { repo, pr, commentId, threadId }: ReplyTarget) {
   const targetCommentId = String(commentId);
   const thread = parsed.threads.find((entry) => entry.id === threadId) ?? null;
   const comment = parsed.comments.find((entry) => entry.databaseId === targetCommentId) ?? null;
@@ -106,8 +119,8 @@ export function assertReplyTargetFromSnapshot(parsed, { repo, pr, commentId, thr
   };
 }
 export async function validateReplyTarget(
-  { repo, pr, commentId, threadId },
-  { env = process.env, ghCommand = "gh", runChild } = {},
+  { repo, pr, commentId, threadId }: ReplyTarget,
+  { env = process.env, ghCommand = "gh", runChild }: GhRuntime = {},
 ) {
   const parsed = await captureParsedReviewThreads({ repo, pr }, { env, ghCommand, runChild });
   return {
@@ -125,14 +138,19 @@ export async function replyAndMaybeResolve(
     resolve = true,
     validatedSnapshot = null,
     allowedRefs = [],
+  }: PrTarget & {
+    commentId: number;
+    threadId: string | undefined;
+    body: unknown;
+    resolve?: boolean;
+    validatedSnapshot?: ReturnType<typeof parseReviewThreads> | null;
+    allowedRefs?: string[];
   },
-  { env = process.env, ghCommand = "gh", runChild } = {},
+  { env = process.env, ghCommand = "gh", runChild }: GhRuntime = {},
 ) {
-  if (validatedSnapshot) {
-    assertReplyTargetFromSnapshot(validatedSnapshot, { repo, pr, commentId, threadId });
-  } else {
-    await validateReplyTarget({ repo, pr, commentId, threadId }, { env, ghCommand, runChild });
-  }
+  const { thread } = validatedSnapshot
+    ? assertReplyTargetFromSnapshot(validatedSnapshot, { repo, pr, commentId, threadId })
+    : await validateReplyTarget({ repo, pr, commentId, threadId }, { env, ghCommand, runChild });
   // Neutralize any bare @copilot/`/copilot`* tokens the reply text quotes (e.g.
   // a dismissal reason citing the anti-summon rule) so posting this reply can
   // never arm request-copilot-review.mjs's anti-summon guard.
@@ -157,14 +175,14 @@ export async function replyAndMaybeResolve(
       resolved: false,
     };
   }
-  await resolveThread(threadId, { env, ghCommand, runChild });
+  await resolveThread(thread.id, { env, ghCommand, runChild });
   return {
     replyId: reply.replyId,
     replyUrl: reply.replyUrl,
     resolved: true,
   };
 }
-export function authorMatchesFilter(commentAuthorLogin, authorFilter) {
+export function authorMatchesFilter(commentAuthorLogin: unknown, authorFilter: unknown) {
   const normalizedLogin = typeof commentAuthorLogin === "string" ? commentAuthorLogin.trim() : "";
   const normalizedFilter = typeof authorFilter === "string" ? authorFilter.trim() : "";
   if (normalizedLogin.length === 0 || normalizedFilter.length === 0) {

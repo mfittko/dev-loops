@@ -10,7 +10,8 @@ import {
 } from "./inspect-run-viewer/listener.mts";
 import { createInspectRunViewerServer, restartExistingPortListener } from "./inspect-run-viewer/server.mts";
 import { renderInspectRunViewerHtml } from "./inspect-run-viewer/rendering.mts";
-function normalizeRestartCapabilityError(error) {
+import { runCommandCli, type CommandIo, type CommandShell } from "../lib/jq-output.mts";
+function normalizeRestartCapabilityError(error: unknown) {
   if (!isMissingLsofError(error)) {
     return error;
   }
@@ -35,7 +36,7 @@ export const DEFAULT_SERVER_LIFETIME_MS = 8 * 60 * 60 * 1000;
 // always torn down instead of leaking across sessions. Returns an idempotent
 // teardown() that closes the server and detaches every handler it installed.
 export function installServerTeardown(
-  server,
+  server: { close(): unknown },
   {
     signals = ["SIGINT", "SIGTERM"],
     lifetimeMs = DEFAULT_SERVER_LIFETIME_MS,
@@ -43,10 +44,20 @@ export function installServerTeardown(
     processImpl = process,
     setTimeoutImpl = setTimeout,
     clearTimeoutImpl = clearTimeout,
+  }: {
+    signals?: string[];
+    lifetimeMs?: number;
+    onTeardown?: (reason: string) => void;
+    processImpl?: {
+      on(signal: string, listener: (signal: string) => void): unknown;
+      removeListener(signal: string, listener: (signal: string) => void): unknown;
+    };
+    setTimeoutImpl?: (callback: () => void, ms: number) => any;
+    clearTimeoutImpl?: (timer: any) => void;
   } = {},
 ) {
   let closed = false;
-  let lifetimeTimer = null;
+  let lifetimeTimer: any = null;
 
   const teardown = (reason = "teardown") => {
     if (closed) {
@@ -67,7 +78,7 @@ export function installServerTeardown(
     }
   };
 
-  function signalHandler(signal) {
+  function signalHandler(signal: string) {
     teardown(signal);
   }
 
@@ -85,18 +96,14 @@ export function installServerTeardown(
 
   return teardown;
 }
-export async function runCli(
-  argv = process.argv.slice(2),
-  {
-    stdout = process.stdout,
-    restartExistingPortListenerImpl = restartExistingPortListener,
-  } = {},
-) {
-  const options = parseInspectRunViewerCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return null;
-  }
+type Options = ReturnType<typeof parseInspectRunViewerCliArgs>;
+
+interface Seams {
+  restartExistingPortListenerImpl?: (port: number) => unknown;
+  loadTrustConfig?: () => unknown;
+}
+
+async function operate(options: Options, { restartExistingPortListenerImpl = restartExistingPortListener }: Seams) {
   if (options.restart) {
     try {
       await restartExistingPortListenerImpl(options.port);
@@ -105,31 +112,30 @@ export async function runCli(
     }
   }
   const server = createInspectRunViewerServer(options);
-  await new Promise((resolve, reject) => {
+  await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(options.port, options.host, resolve);
   });
-  stdout.write(
-    `${JSON.stringify({
-      ok: true,
-      message: "read-only inspect-run dashboard started",
-      scope: { repo: options.repo },
-      url: formatInspectRunViewerUrl(options.host, options.port),
-      reload: "manual",
-    })}\n`,
-  );
-  return server;
+  installServerTeardown(server);
+  return {
+    ok: true,
+    message: "read-only inspect-run dashboard started",
+    scope: { repo: options.repo },
+    url: formatInspectRunViewerUrl(options.host, options.port),
+    reload: "manual",
+  };
 }
-if (isDirectCliRun(import.meta.url)) {
-  loadCommentTrustConfigOrExit(undefined, () => parseInspectRunViewerCliArgs(process.argv.slice(2)).help); // the server's adapter calls inspectRun in-process, so the direct-run loader of inspect-run.mjs never runs
-  runCli()
-    .then((server) => {
-      if (server) {
-        installServerTeardown(server);
-      }
-    })
-    .catch((error) => {
-      process.stderr.write(`${formatCliError(error)}\n`);
-      process.exitCode = 1;
-    });
+
+const SHELL: CommandShell<Options, object, Seams> = {
+  usage: `${USAGE}\n`,
+  parse: parseInspectRunViewerCliArgs,
+  operate,
+  // The server's adapter calls inspectRun in-process, so the loader of inspect-run.mjs never runs.
+  loadTrust: (_options, { loadTrustConfig = () => loadCommentTrustConfigOrExit(undefined) }) => loadTrustConfig(),
+  formatError: formatCliError,
+};
+
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

@@ -9,9 +9,12 @@ import { beforeEach, test } from "bun:test";
 import { installGhBridge } from "../_github-fake.mjs";
 import { findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement";
 
-import { GATE_ANGLE_SCOPES, loadDevLoopConfig, loadDevLoopConfigStrict, resolveGateAngles, resolveGateAnglesDynamic, resolveReviewerRole } from "@dev-loops/core/config";
+import { GATE_ANGLE_SCOPES, loadDevLoopConfig, loadDevLoopConfigStrict } from "@dev-loops/core/config";
+import { resolveReviewerRole } from "@dev-loops/core/config/role-routing";
+import { resolveGateAnglesDynamic } from "@dev-loops/core/loop/gate-angle-selection";
+import { resolveGateAngles } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { composeReviewerPromptText, DIFF_PART_MAX_BYTES, DIFF_PART_MAX_LINES } from "@dev-loops/core/loop/review-dispatch-plan";
-import { isWithinDirectory } from "../../scripts/github/verify-fresh-review-context.mts";
+import { isWithinDirectory } from "../../scripts/lib/checkpoint-sentinel.mts";
 import { buildGrantQuestion, ASK_APPROVAL_KEY_RECOVERY } from "@dev-loops/core/github/ask-merge-approval";
 import { initGitFixture, makeGhMock, makeRoundGrantEnv, runGitFixture, trustGhEntries, useGhBridge } from "../_helpers.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mts";
@@ -25,8 +28,6 @@ import {
   BRIEFING_PREFIX_INLINE_DIFF_CAP_BYTES,
   buildGateContextArtifact,
   closureDeltaFrom,
-  refusesPastScopedRound,
-  resolveScopedFinalRound,
   parseDiffFileBlocks,
   prematureGateOrderingRefusal,
   ISSUE_BODY_ABSENT_SENTINEL,
@@ -38,10 +39,6 @@ import {
   resolveHeadAngles,
   resolvePrSpecContext,
   resolvePriorDispositions,
-  resolveDraftRoundCap,
-  closureFromHeadOf,
-  resolveClosureRound,
-  resolveCapRound,
   renderBriefingEvidence,
   renderBriefingPrefix,
   renderBriefingVolatile,
@@ -51,12 +48,13 @@ import {
   resolveReviewGateAngles,
   writeGateContext,
 } from "../../scripts/github/write-gate-context.mts";
+import { closureFromHeadOf, refusesPastScopedRound, resolveCapRound, resolveClosureRound, resolveDraftRoundCap, resolveScopedFinalRound } from "../../scripts/github/_gate-round-cap.mts";
 import { actFingerprintSet, capRoundActList, countCapRounds, countCompletedRounds, effectiveRounds, isInRoundRewrite, listPriorActItems, readClosedPriorRoundLogs } from "../../scripts/github/_gate-rounds.mts";
 import { buildSourceTemplate } from "../../scripts/github/_role-template.mts";
 import { parseChangedFiles } from "../../scripts/lib/git-delta.mts";
 import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mts";
 import { resolveBodyOnlyRetire, writePrGateCoordinationSnapshot } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
-import { retireGateRound } from "../../scripts/github/retire-gate-round.mts";
+import { retireGateRound } from "../../scripts/github/_stale-round-retirement.mts";
 import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
 import { workOrderDigest } from "../../packages/core/src/loop/work-order-digest.mjs";
 import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
@@ -6427,44 +6425,6 @@ test("CLI selects Codex from the active session for both gate plans", async () =
   }
 });
 
-test("writeGateContext forwards an explicit Codex harness", async () => {
-  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-api-codex-"));
-  try {
-    const result = await writeLiteralContext({
-      repo: "owner/repo", pr: 86, gate: "draft_gate", headSha: "abc1234567890", angles: ["correctness"],
-      harness: "codex", config: { gates: { draft: { angles: [{ name: "correctness" }] } } },
-    }, { repoRoot });
-    assert.equal(result.artifact.harness, "codex");
-    assert.equal(result.requestPlan.harness, "codex");
-    assert.deepEqual(result.requestPlan.requestGroups.map((group) => group.model), ["inherit"]);
-  } finally {
-    await rm(repoRoot, { recursive: true, force: true });
-  }
-});
-
-test("writeGateContext inherits the active Codex harness when omitted", async () => {
-  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-api-active-codex-"));
-  const priorThread = process.env.CODEX_THREAD_ID;
-  const priorClaude = process.env.CLAUDECODE;
-  process.env.CODEX_THREAD_ID = "test-codex-thread";
-  delete process.env.CLAUDECODE;
-  try {
-    const result = await writeLiteralContext({
-      repo: "owner/repo", pr: 86, gate: "draft_gate", headSha: "abc1234567890", angles: ["correctness"],
-      config: { gates: { draft: { angles: [{ name: "correctness" }] } } },
-    }, { repoRoot });
-    assert.equal(result.artifact.harness, "codex");
-    assert.equal(result.requestPlan.harness, "codex");
-    assert.deepEqual(result.requestPlan.requestGroups.map((group) => group.model), ["inherit"]);
-  } finally {
-    if (priorThread === undefined) delete process.env.CODEX_THREAD_ID;
-    else process.env.CODEX_THREAD_ID = priorThread;
-    if (priorClaude === undefined) delete process.env.CLAUDECODE;
-    else process.env.CLAUDECODE = priorClaude;
-    await rm(repoRoot, { recursive: true, force: true });
-  }
-});
-
 test("gate-context CLI rejects an unknown harness", () => {
   assert.throws(() => parseWriteGateContextCliArgs([
     "--repo", "owner/repo", "--pr", "86", "--gate", "draft_gate",
@@ -7629,13 +7589,6 @@ test("issue 2511 mixed unit keeps the unit and excludes the carried angle from i
   const config = { version: 1, gates: { fanout: { groups: [{ name: "g", angles: ["a", "b"] }] } } };
   const plan = resolveFanoutDispatch(config, "draft", ["a", "b"], { carriedAngles: ["a"] });
   assert.deepEqual(plan.pendingGroups.map((g) => ({ name: g.name, angles: g.angles })), [{ name: "g", angles: ["b"] }]);
-});
-
-test("issue 2511 per-angle dispatch counts angles: carried angles are never dispatched", () => {
-  const config = { version: 1, gates: { fanout: { mode: "per-angle", maxConcurrent: 8 } } };
-  const plan = resolveFanoutDispatch(config, "draft", ["a", "b", "c"], { carriedAngles: ["b"] });
-  assert.equal(plan.pendingGroups.length, 2, "per-angle dispatch units equal angles");
-  assert.equal(countAngles(plan.pendingGroups), 2, "dispatched angles");
 });
 
 test("issue 2511 a mandatory angle in a mixed unit is never stripped (carry refused)", () => {

@@ -367,7 +367,8 @@ test("every emitResult call in a --fields-accepting script passes fields (or the
       missing.push(`${relPath}: ${call.replace(/\s+/g, " ").slice(0, 100)}`);
     }
   }
-  assert.ok(checkedCalls > 100, `expected over 100 discovered emitResult calls, got ${checkedCalls}`);
+  // A guard against a scan that finds too little. The tree has 45 calls: a command that moves to the runner lowers this bound with it.
+  assert.ok(checkedCalls > 44, `expected over 44 discovered emitResult calls, got ${checkedCalls}`);
   assert.deepEqual(missing, [], `emitResult call(s) drop options.fields; add fields: options.fields:\n  ${missing.join("\n  ")}`);
 });
 
@@ -436,7 +437,7 @@ describe("sync-item-status.mjs (the originally observed gap): --jq/--silent/inva
   });
 });
 
-// --fields reaches the output for a read shell, a loop script and a projects script.
+// --fields reaches the output for a read shell and a projects script.
 test("github/view-issue.mjs: --fields number prints only the number", async () => {
   const { runCli } = await import("../../scripts/github/view-issue.mts");
   const { makeJsonGhStub } = await import("../_helpers.mjs");
@@ -447,11 +448,8 @@ test("github/view-issue.mjs: --fields number prints only the number", async () =
   assert.equal(out.join(""), "1354\n");
 });
 
-test("loop/checkpoint-contract.mjs and projects/sync-item-status.mjs: --fields prints only the requested field", async () => {
+test("projects/sync-item-status.mjs: --fields prints only the requested field", async () => {
   await withTempDir(async (fixtureDir) => {
-    const loop = await runNode(path.join(scriptsRoot, "loop/checkpoint-contract.mjs"), ["--state", "none", "--fields", "ok"], { cwd: fixtureDir });
-    assert.equal(loop.code, 0, loop.stderr);
-    assert.equal(loop.stdout, "true\n");
     const projects = await runNode(
       path.join(scriptsRoot, "projects/sync-item-status.mjs"),
       ["--repo", "owner/repo", "--item", "5", "--to-column", "Done", "--fields", "ok"],
@@ -465,28 +463,19 @@ test("loop/checkpoint-contract.mjs and projects/sync-item-status.mjs: --fields p
 // A mutation wrapper must reject a bad --jq or --fields before its first gh call,
 // so a late output error cannot make a caller retry a post that already happened.
 const MUTATION_WRAPPERS = [
-  ["github/create-issue.mjs", () => ["--repo", "o/n", "--title", "t", "--body", "b"]],
-  ["github/comment-issue.mjs", () => ["--repo", "o/n", "--issue", "1", "--body", "b"]],
-  ["github/reply-resolve-review-thread.mjs", (dir) => ["--repo", "o/n", "--pr", "1", "--comment-id", "1", "--thread-id", "T", "--body-file", path.join(dir, "body.md"), "--disposition", "rejected"]],
-  ["github/reply-resolve-review-threads.mjs", () => ["--repo", "o/n", "--pr", "1", "--message", "m", "--disposition", "rejected"]],
   ["github/post-gate-findings.mjs", () => ["--repo", "o/n", "--pr", "1", "--gate", "draft_gate", "--head-sha", "abc1234", "--findings", "[]"]],
   ["github/close-gate-findings.mjs", (dir) => ["--ledger", path.join(dir, "ledger.json")]],
   ["github/tick-verified-checkboxes.mjs", () => ["--repo", "o/n", "--pr", "1", "--verified", "x"]],
   ["github/edit-pr.mjs", () => ["--repo", "o/n", "--pr", "1", "--title", "t"]],
   ["github/merge-pr.mjs", () => ["--repo", "o/n", "--pr", "1", "--check"]],
   ["github/ready-for-review.mjs", () => ["--repo", "o/n", "--pr", "1"]],
-  ["github/request-copilot-review.mjs", () => ["--repo", "o/n", "--pr", "1"]],
   ["github/convert-to-draft.mjs", () => ["--repo", "o/n", "--pr", "1"]],
   ["github/upsert-checkpoint-verdict.mjs", () => ["--repo", "o/n", "--pr", "1", "--gate", "draft_gate", "--head-sha", "a".repeat(40), "--verdict", "clean", "--findings-summary", "s", "--next-action", "n", "--inline-reason", "r"]],
   // Each of these mutation wrappers must also refuse a bad --jq or --fields
   // before its first gh call, not only after the gh write completes.
   ["github/edit-comment.mjs", () => ["--repo", "o/n", "--comment-id", "1", "--body", "b"]],
   ["github/create-label.mjs", () => ["--repo", "o/n", "--name", "test-label"]],
-  ["github/rerun-failed-ci.mjs", () => ["--repo", "o/n", "--pr", "1", "--head-sha", "a".repeat(40)]],
   ["github/restore-ready.mjs", () => ["--repo", "o/n", "--pr", "1"]],
-  ["github/withdraw-copilot-review-request.mjs", () => ["--repo", "o/n", "--pr", "1"]],
-  ["github/edit-issue.mjs", () => ["--repo", "o/n", "--issue", "1", "--title", "t"]],
-  ["github/manage-sub-issues.mjs", () => ["list", "--repo", "o/n", "--issue", "1"]],
   // Needs the confirmed --assign action flag to reach the gh pr edit call
   // (without --assign/--request-review the command stays in no-op offer mode).
   ["github/offer-human-handoff.mjs", () => ["--repo", "o/n", "--pr", "1", "--assign", "octocat"]],
@@ -497,15 +486,11 @@ const MUTATION_WRAPPERS = [
   // the only await that reads --fixer-plan (verifyFixerDisposition), so no fixer-plan.json
   // fixture is needed here: a bad --jq/--fields never reaches that read.
   ["github/verify-fixer-disposition.mjs", (dir) => ["--repo", "o/n", "--pr", "1", "--head-sha", "a".repeat(40), "--fixer-plan", path.join(dir, "fixer-plan.json")]],
-  ["projects/add-queue-item.mjs", () => ["--repo", "o/n", "--item", "1"]],
-  ["projects/move-queue-item.mjs", () => ["--repo", "o/n", "--item", "1", "--to-column", "Done"]],
-  ["loop/copilot-pr-handoff.mjs", () => ["--pr", "1", "--repo", "o/n"]],
   // judge-pass.mjs's main() runs preflightFieldsSpec/preflightJqFilter before judgePassCli is
   // ever called, and --judge-plan is enforced only inside judgePassCli (verifyJudgeDelivery), so
   // this row needs no --judge-plan flag or findings/verdict-file fixtures.
   ["loop/judge-pass.mjs", () => ["--repo", "o/n", "--pr", "1", "--gate", "review", "--head-sha", "a".repeat(40), "--findings-file", "findings.json", "--judge-verdict", "verdict.json"]],
-  ["loop/resolve-dev-loop-startup.mjs", () => ["--issue", "1"]],
-  // ui-review-submit.mjs's main() runs preflightFieldsSpec/preflightJqFilter before the only
+  // runCommandCli runs preflightFieldsSpec/preflightJqFilter before ui-review-submit.mjs's only
   // readFileSync of --summary-file, so no summary.md fixture is needed here.
   ["loop/ui-review-submit.mjs", (dir) => ["--pr", "1", "--head", "a".repeat(40), "--review-id", "1", "--author", "octocat", "--repo", "o/n", "--summary-file", path.join(dir, "summary.md")]],
 ];
@@ -516,7 +501,6 @@ for (const [relPath, buildArgs] of MUTATION_WRAPPERS) {
       await withTempDir(async (fixtureDir) => {
         const marker = path.join(fixtureDir, "gh-called");
         await writeFile(path.join(fixtureDir, "gh"), '#!/bin/sh\n: > "$DEVLOOPS_GH_CALL_MARKER"\nexit 97\n', { mode: 0o755 });
-        await writeFile(path.join(fixtureDir, "body.md"), "body\n");
         await writeFile(path.join(fixtureDir, "ledger.json"), "{}\n");
         // A board command resolves --project from .devloops tracker.board.number when
         // --project is absent, so it reaches gh instead of refusing INVALID_PROJECT first.
@@ -548,11 +532,6 @@ for (const [relPath, buildArgs] of MUTATION_WRAPPERS) {
 // coverage (actual --jq/--silent invocation) lives in the dedicated tests
 // below for a representative subset of these.
 const HELP_DOCUMENTS_JQ_FLAGS_SCRIPTS = [
-  "loop/checkpoint-contract.mjs",
-  "loop/detect-tracker-first-loop-state.mjs",
-  "loop/detect-tracker-pr-state.mjs",
-  "loop/cleanup-worktree.mjs",
-  "loop/inspect-run-viewer-ci-changes.mjs",
   "github/close-gate-findings.mjs",
 ];
 
@@ -565,30 +544,6 @@ for (const scriptRelPath of HELP_DOCUMENTS_JQ_FLAGS_SCRIPTS) {
     assert.match(stdout, /--silent, -s/);
   });
 }
-
-test("loop/checkpoint-contract.mjs: --jq filters the result and --silent maps to exit code, in a scratch cwd", async () => {
-  const { mkdtemp, rm } = await import("node:fs/promises");
-  const os = await import("node:os");
-  const scriptPath = path.join(scriptsRoot, "loop/checkpoint-contract.mjs");
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "checkpoint-contract-jq-"));
-  try {
-    const { code, stdout, stderr } = await runNode(scriptPath, ["--state", "none", "--jq", ".ok"], { cwd: tempDir });
-    assert.equal(code, 0, stderr);
-    assert.equal(stdout.trim(), "true");
-
-    const silentResult = await runNode(scriptPath, ["--state", "none", "--silent"], { cwd: tempDir });
-    assert.equal(silentResult.code, 0);
-    assert.equal(silentResult.stdout, "");
-
-    const invalidResult = await runNode(scriptPath, ["--state", "none", "--jq", "bogus!!"], { cwd: tempDir });
-    assert.equal(invalidResult.code, 2);
-    assert.match(invalidResult.stderr, /--jq/);
-    // The --jq error names the rule ID so operators can trace it to the registry.
-    assert.match(invalidResult.stderr, /BASE-JQ-OUTPUT-GUARANTEE/);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
 
 test("refine/validate-plan-file.mjs (a shared _refine-helpers.mjs checker): --json + --jq/--silent compose per the documented contract", async () => {
   const { mkdtemp, rm, writeFile } = await import("node:fs/promises");
@@ -641,7 +596,6 @@ async function initRepo(dir) {
 }
 
 const HEAD_SHA = "a".repeat(40);
-const steerArgs = ["submit", "--run-id", "r", "--kind", "stop_at_next_safe_gate", "--directive", "d", "--seq", "1"];
 
 const STATE_CHANGING_COMMANDS = [
   ["loop/resolve-pr-conflicts.mjs", "merge", async (dir) => {
@@ -672,17 +626,7 @@ const STATE_CHANGING_COMMANDS = [
     const repo = await initRepo(dir);
     return ["--repo-root", repo, "--issue", "1"];
   }],
-  ["loop/cleanup-worktree.mjs", "worktree remove", async (dir) => {
-    const repo = await initRepo(dir);
-    git(repo, "worktree", "add", "-b", "issue-1", path.join(repo, "tmp/worktrees/dev-loops/issue-1"));
-    return ["--repo-root", repo, "--issue", "1"];
-  }],
-  ["loop/steer-loop.mjs", "submit", async () => steerArgs],
-  ["loop/steer-loop.mjs", "promote", async (dir, scriptPath) => {
-    const queued = await runNode(scriptPath, [...steerArgs, "--loop-state", "unresolved_feedback_present"], { cwd: dir });
-    assert.equal(queued.code, 0, queued.stderr);
-    return ["promote", "--run-id", "r", "--loop-state", "waiting_for_ci"];
-  }],
+  ["loop/steer-loop.mjs", "submit", async () => ["submit", "--run-id", "r", "--kind", "stop_at_next_safe_gate", "--directive", "d", "--seq", "1"]],
 ];
 
 // Every file outside .git with its content, plus the refs and worktrees of the fixture repo.
@@ -708,7 +652,7 @@ async function runStateRow(relPath, setup, extra, verify) {
   await withTempDir(async (tempDir) => {
     const dir = await realpath(tempDir);
     const scriptPath = path.join(scriptsRoot, relPath);
-    const args = await setup(dir, scriptPath);
+    const args = await setup(dir);
     await writeFile(path.join(dir, "gh"), `#!/bin/sh\n: > "${path.join(dir, "gh-called")}"\nexit 97\n`, { mode: 0o755 });
     const env = { ...gitEnv, PATH: `${dir}${path.delimiter}${process.env.PATH ?? ""}`, DEV_LOOPS_GH_STUB: "1" };
     const before = await snapshot(dir);
