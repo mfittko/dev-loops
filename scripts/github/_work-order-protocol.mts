@@ -117,7 +117,7 @@ export function claudeAgentType(agent: string, cwd = process.cwd(), env: NodeJS.
 }
 
 /** The Claude agent types a gate coordinator dispatches its round children as in `cwd` (the context carries them, so the template names no checkout rule). */
-export const gateChildAgentTypes = (cwd?: string) =>({ review: claudeAgentType("review", cwd), judge: claudeAgentType("judge", cwd) });
+export const gateChildAgentTypes = (cwd?: string) => ({ review: claudeAgentType("review", cwd), judge: claudeAgentType("judge", cwd) });
 
 /** The agent a harness launches for `role`. Any role or harness without an adapter refuses with `unsupported_adapter`, never a prose fallback. */
 export function assertDispatchAdapter(role: string | undefined, harness: string | undefined) {
@@ -175,7 +175,7 @@ export async function codeTreeSkewNote({ execution, tmpRoots, script, args = "",
       let emitterRoot = null;
       try { emitterRoot = JSON.parse(await readFile(executionIndexPath(tmpRoot, execution), "utf8")).emitterRoot; } catch { continue; }
       if (typeof emitterRoot !== "string" || await real(emitterRoot) === await real(toolchainRoot)) continue;
-      const version = (root: string) =>versionOf(root).catch(() => "unknown");
+      const version = (root: string) => versionOf(root).catch(() => "unknown");
       return `; code-tree skew: emitted by ${emitterRoot} (dev-loops ${await version(emitterRoot)}), pulled by ${toolchainRoot} (dev-loops ${await version(toolchainRoot)}), and the work-order identity code may differ; rerun from the same directory with \`${env}node ${shellQuote(resolveScriptPath(script, emitterRoot))} ${args}\` (refusal rule WORK-ORDER-CODE-TREE-SKEW)`;
     }
   } catch { /* best effort: the plain refusal stands */ }
@@ -185,7 +185,7 @@ export async function codeTreeSkewNote({ execution, tmpRoots, script, args = "",
 // The recovery of a context that no index entry or emitted unit backs (a crash between the emission steps, or a replacement by a later emission), and of an emitted worker context whose stored bytes no longer match its receipt or order (materialization_mismatch).
 const REEMIT_RECOVERY = "re-emit the context with its emitter, then dispatch the new pointer";
 
-const defaultTmpRoot = (cwd: string | undefined) =>{ try { return resolveGateArtifactTmpRoot(cwd!); } catch { return "(unresolved)"; } }; // cast: an unset cwd fails inside the try.
+const defaultTmpRoot = (cwd: string | undefined) => { try { return resolveGateArtifactTmpRoot(cwd!); } catch { return "(unresolved)"; } }; // cast: an unset cwd fails inside the try.
 
 /** The one `{ workOrderRef, workOrderDigest }` the execution index holds for `execution` across `tmpRoots`. */
 async function resolveExecutionIndex(execution: string, tmpRoots: readonly string[], cwd: string | undefined) {
@@ -218,14 +218,16 @@ async function resolveExecutionIndex(execution: string, tmpRoots: readonly strin
  *   { locate({ ref, digest, execution, cwd, tmpRoots }) -> Promise<located|null>, validate(workOrder) -> string|null }
  * where `located` is { workOrder, workOrderDigest, executionIdentity,
  * materializationPath, materializationHash, subject, stale?: string } for the
- * canonical emitted unit that holds `ref`. The ref's leading `<role>:` selects
- * the adapter; the located work order's header `role` must name the same role.
+ * canonical emitted unit that holds `ref`, or only { stale } for a superseded ref.
+ * The ref's leading `<role>:` selects the adapter; the located work order's header `role` must name the same role.
  */
-/** The emitted unit that an adapter locates; `workOrder` is its parsed JSON. */
-export interface LocatedUnit { workOrder: any; workOrderDigest: string; executionIdentity: string; materializationPath: string; materializationHash: string; subject: unknown; stale?: string }
+/** The emitted unit that an adapter locates; `workOrder` is its parsed JSON. A null identity or hash matches no execution and no bytes. */
+export interface LocatedUnit { workOrder: any; workOrderDigest: string; executionIdentity: string | null; materializationPath: string; materializationHash: string | null; subject: unknown; stale?: string }
+/** A superseded ref with no unit of its own; the judge adapter adds the newest plan path. */
+export interface StaleUnit { stale: string; newestPlanPath?: string }
 export interface RoleAdapter {
   /** `query` is `{ ref, digest, execution, cwd, tmpRoots, pull? }`; each adapter reads the keys it needs. */
-  locate(query: any): Promise<LocatedUnit | null | undefined>;
+  locate(query: any): Promise<LocatedUnit | StaleUnit | null | undefined>;
   validate(workOrder: any): string | null | undefined;
 }
 export const WORK_ORDER_ROLES = new Map<string, RoleAdapter>();
@@ -267,7 +269,8 @@ export async function pullWorkOrder({ ref, digest, execution, cwd, tmpRoots, rec
   const adapter = WORK_ORDER_ROLES.get(role);
   if (!adapter) throw new WorkOrderRefusal("unknown_role", `work-order role ${JSON.stringify(role)} has no registered adapter`);
   // cast: a caller passes `ref` with its `digest`, and the index path above sets both.
-  const unit = await adapter.locate({ ref, digest, execution, cwd, tmpRoots, pull: true });
+  // cast (`as LocatedUnit`): a stale-only unit holds `stale`, which the first test below refuses before any other field is read.
+  const unit = await adapter.locate({ ref, digest, execution, cwd, tmpRoots, pull: true }) as LocatedUnit | null | undefined;
   // Stale first: a retired or superseded round never retargets onto the newest unit.
   if (unit?.stale) throw new WorkOrderRefusal("stale_dispatch", `${unit.stale}; never retarget to the newest round, reconcile and re-dispatch the current lawful unit`);
   if (!unit || unit.workOrderDigest !== digest) throw new WorkOrderRefusal("dispatch_reference_mismatch", `ref/digest ${ref} ${digest} matches no canonical emitted unit; re-dispatch the SAME unit with its canonical compact reference`, true, REEMIT_RECOVERY);
@@ -366,7 +369,8 @@ export async function verifyExecutionReceipts({ execution, cwd, tmpRoots, receip
   if (!check.ok) return check;
   // A verified hand-back also names the target of its work order, so the caller can tie the packet to it. A unit that no longer resolves was superseded by a later emission (A11): its hand-back is refused.
   // cast: a receipt of `role` passed, so a pull found the adapter of `role`; the entry that runs this check registers it.
-  const unit = await WORK_ORDER_ROLES.get(role)!.locate({ ref: workOrderRef, digest, execution, cwd, tmpRoots });
+  // cast (`as LocatedUnit`): the callers pass the coordinator or a worker role, and those adapters locate a full unit or none.
+  const unit = await WORK_ORDER_ROLES.get(role)!.locate({ ref: workOrderRef, digest, execution, cwd, tmpRoots }) as LocatedUnit | null | undefined;
   if (!unit) throw new WorkOrderRefusal("dispatch_reference_mismatch", `execution ${execution} names ${workOrderRef}, which a later emission superseded or whose unit is gone; its hand-back is not accepted`, true, REEMIT_RECOVERY);
   if (workOrderDigest(unit.workOrder) !== digest || check.receipt.templateDigest !== unit.workOrder?.roleTemplate?.digest) {
     return { ok: false, reason: "template_receipt_mismatch", recovery: `re-emit the context of ${execution} and pull both receipts for the new pointer` };
@@ -397,7 +401,7 @@ export async function verifyPulledResult({ resultPath, ...receiptQuery }: Receip
   if (writtenMs === null) return { ok: false, reason: "result_missing", receipt: check.receipt };
   // Both mtimes come from the same filesystem clock, so a coarse mtime never refuses a post-pull result.
   // The execution is pulled once both receipts exist, so the result must postdate the later of the two.
-  const mtimeOf = (file: string) =>stat(file).then((stats) => stats.mtimeMs, () => null);
+  const mtimeOf = (file: string) => stat(file).then((stats) => stats.mtimeMs, () => null);
   const { receiptTmpRoot, workOrderRef, executionIdentity } = receiptQuery;
   const contextMs = await mtimeOf(pullReceiptPath(receiptTmpRoot, workOrderRef, executionIdentity));
   const pulledMs = contextMs === null ? null : Math.max(contextMs, await mtimeOf(templateReceiptPath(receiptTmpRoot, workOrderRef, executionIdentity)) ?? 0);

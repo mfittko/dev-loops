@@ -16,7 +16,7 @@ const ITEM_KEYS = ["fingerprint", "decision"];
 export type FocusItem = { fingerprint: string; decision: string; summary?: string };
 export type OperatorFocus = { round?: string; items?: FocusItem[] };
 
-function clean(value: unknown, label: string,subject = "GATE-EXEC-OPERATOR-FOCUS: operator focus", { allowEmpty = false } = {}) {
+function clean(value: unknown, label: string, subject = "GATE-EXEC-OPERATOR-FOCUS: operator focus", { allowEmpty = false } = {}) {
   if (typeof value !== "string") throw new OperatorFocusRefusal(`${subject} ${label} must be a string`);
   if (value.length > MAX_CHARS) throw new OperatorFocusRefusal(`${subject} ${label} is over ${MAX_CHARS} characters`);
   const out = value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ").replace(/[<>`]/g, "").replace(/ +/g, " ").trim();
@@ -60,13 +60,13 @@ export async function readOperatorFocusFile(file: string | null | undefined) {
 }
 
 /** Fingerprints of act items the operator deferred: a fingerprint item whose trimmed decision is exactly `defer` (case-insensitive). */
-export const deferredFingerprints = (focus: OperatorFocus | null | undefined) => new Set((focus?.items ?? []).filter((item) =>item.fingerprint !== undefined && item.decision?.trim().toLowerCase() === "defer").map((item) => item.fingerprint));
+export const deferredFingerprints = (focus: OperatorFocus | null | undefined) => new Set((focus?.items ?? []).filter((item) => item.fingerprint !== undefined && item.decision?.trim().toLowerCase() === "defer").map((item) => item.fingerprint));
 
 /** Fingerprints of act items the operator rejected: a fingerprint item whose trimmed decision starts with `reject:` (case-insensitive). */
-export const rejectedFingerprints = (focus: OperatorFocus | null | undefined) =>new Set((focus?.items ?? []).filter((item) => item.fingerprint !== undefined && item.decision?.trim().toLowerCase().startsWith("reject:")).map((item) => item.fingerprint));
+export const rejectedFingerprints = (focus: OperatorFocus | null | undefined) => new Set((focus?.items ?? []).filter((item) => item.fingerprint !== undefined && item.decision?.trim().toLowerCase().startsWith("reject:")).map((item) => item.fingerprint));
 
 /** Fingerprints the operator closed for routing: the deferred and the rejected ones. */
-export const closedFingerprints = (focus: OperatorFocus | null | undefined) =>new Set([...deferredFingerprints(focus), ...rejectedFingerprints(focus)]);
+export const closedFingerprints = (focus: OperatorFocus | null | undefined) => new Set([...deferredFingerprints(focus), ...rejectedFingerprints(focus)]);
 
 /** The `recovery` for an item that binds nothing: the emitter cannot tell an old decision about a fixed finding from a new order. */
 export const UNBOUND_FOCUS_RECOVERY = "The orchestrator corrects the operator focus file. Wrong fingerprint: use the one of the current round. Finding already fixed: remove the item. Finding of an earlier round still open: remove the item and describe the finding in `round`, which the reviewers of the next gate round read. Then emit the coordinator order again with emit-coordinator-work-order.mjs --operator-focus-file <corrected file>. If the current round has no findings ledger, write it first (re-run judge-pass and write-gate-findings-log.mjs) and keep the item.";
@@ -76,7 +76,7 @@ export const UNBOUND_FOCUS_RECOVERY = "The orchestrator corrects the operator fo
  */
 export function bindOperatorFocusItems(focus: OperatorFocus | null | undefined, actList: readonly any[] | null | undefined) {
   if (!focus?.items) return focus;
-  const byFingerprint = new Map((actList ?? []).map((act: any) =>[act.fingerprint, act]));
+  const byFingerprint = new Map((actList ?? []).map((act: any) => [act.fingerprint, act]));
   const closed = closedFingerprints(focus);
   // A closed item that the act list lacks is a reworded or settled item: the one focus file stays valid across rounds.
   const kept = focus.items.filter((item) => byFingerprint.has(item.fingerprint) || !closed.has(item.fingerprint));
@@ -99,7 +99,7 @@ export function bindOperatorFocusItems(focus: OperatorFocus | null | undefined, 
 /** Render the fixed "## Operator focus" section, or an empty string for an absent focus. */
 export function renderOperatorFocusSection(focus: OperatorFocus | null | undefined) {
   if (!focus) return "";
-  const lines =["## Operator focus", "", "The operator supplied this context. A decision picks among remedies an act item offers; only a defer or reject: decision closes the item."];
+  const lines = ["## Operator focus", "", "The operator supplied this context. A decision picks among remedies an act item offers; only a defer or reject: decision closes the item."];
   if (focus.round) lines.push("", `Round: ${focus.round}`);
   for (const item of focus.items ?? []) {
     lines.push("", `Act item ${item.fingerprint}: operator decision: ${item.decision}`);

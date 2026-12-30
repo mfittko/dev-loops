@@ -11,7 +11,6 @@ import { sanitizeScopeSegment } from "./_dispatch-units.mts";
 import { HUMAN_SPEC_DECISION_OUTCOME } from "@dev-loops/core/loop/spec-authority";
 import { buildGateArtifactPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath } from "./_gate-artifact-paths.mts";
 
-// Only a missing path is absent. Any other error (EACCES, ENOTDIR, EIO) could hide a verdict or a live round, so it propagates and the caller fails closed.
 /** One emitted reviewer unit of a round. */
 interface RoundUnit { scope: string; angles: string[] }
 interface RoundKey { repo: string; pr: number | string; gate: string; headSha: unknown; tmpRoot: string }
@@ -19,6 +18,7 @@ interface RoundKey { repo: string; pr: number | string; gate: string; headSha: u
 type RetireOutcome = { noop?: boolean; retirementDir?: string; retired?: unknown; sentinels?: unknown; dispatchPromptRecords?: unknown[]; findingsDirRetired?: unknown };
 type Retire = (args: Record<string, unknown>) => Promise<RetireOutcome>;
 
+// Only a missing path is absent. Any other error (EACCES, ENOTDIR, EIO) could hide a verdict or a live round, so it propagates and the caller fails closed.
 const exists = (file: string) => access(file).then(() => true, (err) => {
   if (err?.code === "ENOENT") return false;
   throw err;
@@ -45,7 +45,7 @@ export async function isFinishedArtifact({ file, sentinelFile, wantHead, sameAng
 }
 
 // The first 12 hex chars of a `sha256:<hex>` digest.
-const shortDigest = (digest: unknown) =>String(digest).replace(/^sha256:/, "").slice(0, 12);
+const shortDigest = (digest: unknown) => String(digest).replace(/^sha256:/, "").slice(0, 12);
 
 /**
  * The runnable retire-gate-round command for one round: the launcher, the full head, a fixed reason and every path
@@ -92,7 +92,7 @@ export async function retireStaleRound(args: StaleRoundArgs) {
   }
 }
 
-const angleKey = (angle: unknown) =>baseAngleName(String(angle)).toLowerCase();
+const angleKey = (angle: unknown) => baseAngleName(String(angle)).toLowerCase();
 
 /**
  * `{ priorBody, itemAngles }` of a posted ledger whose round is superseded by a PR-body edit (issue 3604): the ledger has at least one open act item,
@@ -236,10 +236,9 @@ async function retireStaleRoundProbed({ repo, pr, gate, headSha, tmpRoot, verdic
   }
   let result: RetireOutcome = { noop: true };
   let recordsResult: RetireOutcome | null = null;
-  // cast (each call below): retire-gate-round types neither its arguments nor its result yet, and each call passes the keys it reads.
-  // cast (`as unknown as Retire`): the command has no option types yet; its slice adds them.
+  // cast (`as unknown as Retire`, each call below): retire-gate-round types neither its arguments nor its result yet; its slice adds them. Each call passes the keys it reads.
   if (await exists(tmpRoot)) {
-    result = await (retireGateRound as unknown as Retire)({// the findings dir may live under another root than the sentinels
+    result = await (retireGateRound as unknown as Retire)({ // the findings dir may live under another root than the sentinels
       gate, headSha: head, tmpRoot, repo, pr, reason, ...findingsOpt, ...scopedOpt,
     });
     // The dispatch records follow --tmp-root, so a distinct records root retires them in a second audited move.
@@ -250,8 +249,8 @@ async function retireStaleRoundProbed({ repo, pr, gate, headSha, tmpRoot, verdic
   }
   if (result.noop && !recordsResult) return { retiredRound: null, bodyOnlyScopes };
   const base = result.noop ? recordsResult! : result; // cast: a noop `result` reaches this line only with a `recordsResult`.
-  // cast (the two `!` below): a result that moved a round carries its retirement directory and record list.
-  return { bodyOnlyScopes, retiredRound: { retirementDir: path.resolve(base.retirementDir!), retired: result.retired, sentinels: result.sentinels, dispatchPromptRecords: [...result.dispatchPromptRecords!,...(recordsResult?.dispatchPromptRecords ?? [])], findingsDirRetired: result.findingsDirRetired } };
+  // cast (the two `!` below): a result that moved a round carries its retirement directory; every result, also a no-op, carries the record list.
+  return { bodyOnlyScopes, retiredRound: { retirementDir: path.resolve(base.retirementDir!), retired: result.retired, sentinels: result.sentinels, dispatchPromptRecords: [...result.dispatchPromptRecords!, ...(recordsResult?.dispatchPromptRecords ?? [])], findingsDirRetired: result.findingsDirRetired } };
 }
 
 /**
@@ -273,10 +272,10 @@ async function findSpecDecisionStop({ repo, pr, gate, head, verdictRoots, specDi
       const planTime = (await stat(planFile)).mtimeMs;
       for (const file of roundFiles) if ((await stat(file)).mtimeMs >= planTime) return null;
       const pinnedDigest = plan?.workOrder?.authority?.specDigest;
-      const outputRef = plan?.workOrder?.outputRefs?.find((ref: unknown) =>path.basename(String(ref)) === "spec-authority-verdict.json");
+      const outputRef = plan?.workOrder?.outputRefs?.find((ref: unknown) => path.basename(String(ref)) === "spec-authority-verdict.json");
       if (typeof pinnedDigest !== "string" || specDigests.includes(pinnedDigest) || typeof outputRef !== "string") continue;
       const verdict = JSON.parse(await readFile(outputRef, "utf8"));
-      if (verdict.decisions.some((d: any) =>d?.outcome === HUMAN_SPEC_DECISION_OUTCOME)) return { pinnedDigest };
+      if (verdict.decisions.some((d: any) => d?.outcome === HUMAN_SPEC_DECISION_OUTCOME)) return { pinnedDigest };
     } catch { /* a missing or unreadable plan or verdict in this root proves nothing */ }
   }
   return null;
@@ -328,7 +327,7 @@ export async function findUnfinishedSentinels({ repo, pr, gate, tmpRoot, finding
     const consumed = angles.length > 0 && fanin !== null && angles.every((angle) => fanin.angles.has(sanitizeScopeSegment(angle)))
       && fanin.writtenMs >= (await stat(path.join(tmpRoot, name))).mtimeMs;
     const finished = consumed || (angles.length > 0 && (await Promise.all(angles.map((angle) => isFinishedArtifact({
-      file: path.join(findingsDir, `${sanitizeScopeSegment(angle)}.json`), sentinelFile: path.join(tmpRoot, name), wantHead: head, sameAngle: (a: string) =>sanitizeScopeSegment(a) === sanitizeScopeSegment(angle),
+      file: path.join(findingsDir, `${sanitizeScopeSegment(angle)}.json`), sentinelFile: path.join(tmpRoot, name), wantHead: head, sameAngle: (a: string) => sanitizeScopeSegment(a) === sanitizeScopeSegment(angle),
     })))).every(Boolean));
     if (!finished) unfinished.push(name);
   }

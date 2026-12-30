@@ -19,7 +19,7 @@ export const PRE_PR_REVIEW_MISSING = "pre_pr_review_missing";
 export const RECORD_COMMAND = "dev-loops loop pre-pr-review --verdict <clean|findings_fixed> --disposition <none|all_applied|rationale_recorded> (--body-file <file> --issue <n> | --no-linked-issue) [--rationale-file <file>, required with rationale_recorded]";
 
 const git = (cwd: string, args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: gitEnvNoDirOverrides() }).trim();
-const recordDir = (cwd: string) =>path.join(resolveGateArtifactTmpRoot(cwd), "pre-pr-review");
+const recordDir = (cwd: string) => path.join(resolveGateArtifactTmpRoot(cwd), "pre-pr-review");
 // ponytail: an unkeyed digest stops accidental hand-built files, not a determined forger; add a signing key if that matters
 const integrityOf = ({ head, verdict, disposition }: { head: string; verdict: string; disposition: string }) =>
   createHash("sha256").update(`dev-loops/pre-pr-review/v1\n${head}\n${verdict}\n${disposition}`).digest("hex");
@@ -60,7 +60,7 @@ export function writePrePrReviewRecord({ cwd = process.cwd(), verdict, dispositi
  */
 export async function validatePrePrReview({ cwd = process.cwd(), head: wanted, base, rules }: { cwd?: string; head?: string | null; base?: string | null; rules?: any } = {}) {
   const missing = (detail: string) => ({ ok: false, code: PRE_PR_REVIEW_MISSING, detail: `${detail} (PRE-PR-BEFORE-FIRST-PUSH). Record the review with: ${RECORD_COMMAND}` });
-  const resolve = (ref: string) =>{ try { return git(cwd, ["rev-parse", "--verify", `${ref}^{commit}`]); } catch { return null; } };
+  const resolve = (ref: string) => { try { return git(cwd, ["rev-parse", "--verify", `${ref}^{commit}`]); } catch { return null; } };
   let branch = wanted;
   if (!branch) { try { branch = git(cwd, ["symbolic-ref", "HEAD"]).replace(/^refs\/heads\//u, ""); } catch { /* detached HEAD: compare HEAD only */ } }
   const heads = (branch ? [resolve(`refs/heads/${branch}`), resolve(`refs/remotes/origin/${branch}`)] : [resolve("HEAD")]).filter(Boolean);
@@ -93,5 +93,4 @@ export async function validatePrePrReview({ cwd = process.cwd(), head: wanted, b
       if (changed.every(docsTest)) return { ok: true, head, reviewedHead: record.head };
     } catch { /* not an ancestor, or git failed: not usable */ }
   }
-  return missing(`no pre-pr-review record covers branch head ${head.slice(0, 7)} (a record for an older head counts only when later changes touch docs and tests only)`); // cast (`head`): the filtered list is not empty.
-}
+  return missing(`no pre-pr-review record covers branch head ${head.slice(0, 7)} (a record for an older head counts only when later changes touch docs and tests only)`);}

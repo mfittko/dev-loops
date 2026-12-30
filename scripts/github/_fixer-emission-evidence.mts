@@ -12,10 +12,10 @@ const refuse = (reason: string) => { throw new Error(`fixer emission evidence: $
 const same = (a: Stats | null | undefined, b: Stats | null | undefined) => a?.dev === b?.dev && a?.ino === b?.ino;
 const unchanged = (a: Stats | null | undefined, b: Stats | null | undefined) => same(a, b) && a?.size === b?.size && a?.mtimeMs === b?.mtimeMs && a?.ctimeMs === b?.ctimeMs;
 const optionalStat = (file: string) => lstat(file).catch((error) => { if (error.code === "ENOENT") return null; throw error; });
-const systemPath = (file: string) =>process.platform === "darwin" ? file.replace(/^\/(var|tmp)(?=\/|$)/, "/private/$1") : file;
+const systemPath = (file: string) => process.platform === "darwin" ? file.replace(/^\/(var|tmp)(?=\/|$)/, "/private/$1") : file;
 
 // The renderer always ends the prompt with the complete Work order JSON block.
-const originalPlanArchivePath = (dir: string, executionIdentity: string) =>path.join(dir, executionIdentity, "original-fixer-emit-plan.json");
+const originalPlanArchivePath = (dir: string, executionIdentity: string) => path.join(dir, executionIdentity, "original-fixer-emit-plan.json");
 
 export const promptEndsWithWorkOrder =(prompt: Buffer, order: unknown) => {
   const suffix = Buffer.from(`## Work order\n\n\`\`\`json\n${JSON.stringify(order, null, 2)}\n\`\`\`\n`);
@@ -31,8 +31,7 @@ export async function authenticateOriginalPlan({ plan, canonical, receiptTmpRoot
     || workOrderRef !== `fixer:${order.target?.repo}#${order.target?.pr}:${order.headSha}:${executionIdentity}`
     || canonical !== path.join(emissionTmpRoot, "gate-fixer", repoSlugFor(order.target.repo), `pr-${order.target.pr}`, "fixer-emit-plan.json")) refuse("original identity or semantic digest mismatch");
   const prompt = await read(path.join(path.dirname(canonical), "work-orders", `${executionIdentity}.md`));
-  // cast: `materializationHash` hashes bytes as well as a string (both `materializationHash` calls here).
-  if (materializationHash(prompt as unknown as string) !== plan.materializationHash) refuse("original historical materialization hash mismatch");
+  if (materializationHash(prompt) !== plan.materializationHash) refuse("original historical materialization hash mismatch");
   if (!promptEndsWithWorkOrder(prompt, order)) refuse("historical complete Work order JSON suffix differs");
   const receiptBytes = await read(pullReceiptPath(receiptTmpRoot, workOrderRef, executionIdentity)).catch((error) => { if (error.code === "ENOENT") return null; throw error; });
   if (!receiptBytes && !requireReceipt) return order;
@@ -48,8 +47,7 @@ export async function authenticateOriginalPlan({ plan, canonical, receiptTmpRoot
   if (subject?.repo !== order.target.repo || subject.pr !== order.target.pr || subject.headSha !== order.headSha
     || subject.branch !== order.mutationAuthority?.branch || subject.phase !== order.phase
     || typeof subject.planPath !== "string" || await realpath(subject.planPath) !== systemPath(canonical)) refuse("original receipt subject is not the original canonical plan");
-  // cast: `materializationHash` hashes the bytes and the text alike.
-  if (materializationHash(prompt as unknown as string) !== pulled.receipt.materializationHash) refuse("original historical materialization hash mismatch");
+  if (materializationHash(prompt) !== pulled.receipt.materializationHash) refuse("original historical materialization hash mismatch");
   return order;
 }
 

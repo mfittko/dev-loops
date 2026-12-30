@@ -17,7 +17,6 @@ import { computeBaseMergeCarry } from "./classify-base-merge-carry.mts";
 import { normalizeFullHeadSha } from "../lib/head-sha.mts";
 
 const MAX_ENTRIES = 20;
-// The record stores a digest of the classifier evidence, never the raw blob and path lists.
 /** An issue comment as the GitHub API returns it. */
 type IssueComment = { id?: number | string; body?: string };
 /** One entry of the carried-heads record. */
@@ -26,7 +25,8 @@ type CarriedHead = { gate: string; originHead: string; headSha: string; decision
 type GateMarker = { visible?: unknown; verdict?: unknown; contractComplete?: unknown; headSha?: string; converged?: { fixerCommit?: string } | null };
 type RunJson = (args: string[]) => any;
 
-export const evidenceDigest = (evidence: unknown) =>createHash("sha256").update(JSON.stringify(evidence)).digest("hex");
+// The record stores a digest of the classifier evidence, never the raw blob and path lists.
+export const evidenceDigest = (evidence: unknown) => createHash("sha256").update(JSON.stringify(evidence)).digest("hex");
 const RECORD_RE = /<!-- dev-loops:carried-heads:v1 (\{.*\}) -->/s;
 
 export function renderCarriedHeadsBody(entries: unknown[]) {
@@ -40,19 +40,19 @@ function recordComment(comments: IssueComment[]): { comment: IssueComment | null
     if (!match) continue;
     try {
       const parsed = JSON.parse(match[1]!); // cast: the group of `RECORD_RE` always matches.
-      if (Array.isArray(parsed?.entries)) return { comment: comments[i]!, entries: parsed.entries.filter((e: unknown) =>e && typeof e === "object") };
+      if (Array.isArray(parsed?.entries)) return { comment: comments[i]!, entries: parsed.entries.filter((e: unknown) => e && typeof e === "object") };
     } catch { /* ponytail: an unparseable record is no record (fail closed) */ }
   }
   return { comment: null, entries: [] };
 }
 
-export const parseCarriedHeads = (comments: IssueComment[]) =>recordComment(comments).entries;
+export const parseCarriedHeads = (comments: IssueComment[]) => recordComment(comments).entries;
 
 // Only the known string fields survive: an existing record cannot smuggle arbitrary text into the new body.
-const pick = (e: any) =>Object.fromEntries(["gate", "originHead", "headSha", "decision", "evidenceDigest"].map((k) => [k, typeof e[k] === "string" ? e[k] : ""]));
+const pick = (e: any) => Object.fromEntries(["gate", "originHead", "headSha", "decision", "evidenceDigest"].map((k) => [k, typeof e[k] === "string" ? e[k] : ""]));
 
 // Byte equality with the writer's output, so any visible text added or changed by a person fails it.
-export const isCarriedHeadsRecordBody = (body: string) =>renderCarriedHeadsBody(parseCarriedHeads([{ body }]).map(pick)) === body;
+export const isCarriedHeadsRecordBody = (body: string) => renderCarriedHeadsBody(parseCarriedHeads([{ body }]).map(pick)) === body;
 
 async function upsertCarriedHead({ repo, pr, comments, entry }: { repo: string; pr: number | string; comments: IssueComment[]; entry: CarriedHead }, runJson: RunJson) {
   const { comment, entries } = recordComment(comments);
@@ -70,7 +70,7 @@ async function upsertCarriedHead({ repo, pr, comments, entry }: { repo: string; 
 
 // A converged draft_gate record stands for its fixer commit, so that commit is the origin head; every other marker and gate keeps its own head.
 const convergedFixerOf = (marker: GateMarker | null | undefined, gate: string) => (gate === "draft_gate" ? marker?.converged?.fixerCommit : undefined);
-const originHeadOf = (marker: GateMarker | null | undefined, gate: string) =>convergedFixerOf(marker, gate) || marker?.headSha;
+const originHeadOf = (marker: GateMarker | null | undefined, gate: string) => convergedFixerOf(marker, gate) || marker?.headSha;
 
 // The candidate shape under which carryGateMarker may carry (baseRef aside).
 export function isCarryCandidate(marker: GateMarker | null | undefined, currentHeadSha: string | null | undefined, gate: string) {
@@ -83,7 +83,7 @@ export function isCarryCandidate(marker: GateMarker | null | undefined, currentH
  * @returns {Promise<object>} the marker, rewritten to the current head with `carriedFrom` when
  * the verdict carries, else the marker unchanged.
  */
-export async function carryGateMarker(marker: any,{ gate, currentHeadSha, baseRef, repoRoot, recorded = [], record = null }: { gate: string; currentHeadSha: string; baseRef?: string | null; repoRoot: string; recorded?: any[]; record?: ((entry: CarriedHead) => Promise<void>) | null }) {
+export async function carryGateMarker(marker: any, { gate, currentHeadSha, baseRef, repoRoot, recorded = [], record = null }: { gate: string; currentHeadSha: string; baseRef?: string | null; repoRoot: string; recorded?: any[]; record?: ((entry: CarriedHead) => Promise<void>) | null }) {
   const origin = originHeadOf(marker, gate)!; // cast: a carry candidate has a full origin head; `isCarryCandidate` below returns first otherwise.
   if (!isCarryCandidate(marker, currentHeadSha, gate) || !baseRef) return marker;
   const evidence = await computeBaseMergeCarry({ prevHead: origin, headSha: currentHeadSha, baseRef, repoRoot });
@@ -124,7 +124,7 @@ export async function fixerEmitCarryAccepts({ originHead, headSha, baseRef, repo
  * carried-heads record. `runJson(args)` runs gh and parses JSON. `comments` is the issue-comment
  * list (pass a copy: a successful record appends to it).
  */
-export async function carryFromPostedVerdict(candidate: any,{ gate, repo, pr, currentHeadSha, repoRoot, env, runJson, comments, record = false }: { gate: string; repo: string; pr: number | string; currentHeadSha: string; repoRoot: string; env?: NodeJS.ProcessEnv; runJson: RunJson; comments: IssueComment[]; record?: boolean }) {
+export async function carryFromPostedVerdict(candidate: any, { gate, repo, pr, currentHeadSha, repoRoot, env, runJson, comments, record = false }: { gate: string; repo: string; pr: number | string; currentHeadSha: string; repoRoot: string; env?: NodeJS.ProcessEnv; runJson: RunJson; comments: IssueComment[]; record?: boolean }) {
   if (!isCarryCandidate(candidate, currentHeadSha, gate)) return candidate;
   let view = null;
   try {
@@ -136,6 +136,6 @@ export async function carryFromPostedVerdict(candidate: any,{ gate, repo, pr, cu
   return carryGateMarker(candidate, {
     gate, currentHeadSha, repoRoot, baseRef: name ? `origin/${name}` : null,
     recorded: parseCarriedHeads(comments),
-    record: record ? (entry: CarriedHead) =>upsertCarriedHead({ repo, pr, comments, entry }, runJson) : null,
+    record: record ? (entry: CarriedHead) => upsertCarriedHead({ repo, pr, comments, entry }, runJson) : null,
   });
 }

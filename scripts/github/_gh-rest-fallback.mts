@@ -48,7 +48,7 @@ export async function restGetPaginatedJson(path: string, env: NodeJS.ProcessEnv 
   const all: any[] = [];
   let url: string | null = `${GITHUB_API_BASE}/${path}`;
   while (url) {
-    const res: Response = await fetchImpl(url,{ headers: authHeaders(env) });
+    const res: Response = await fetchImpl(url, { headers: authHeaders(env) });
     if (!res.ok) {
       throw new Error(`GitHub REST fallback GET ${url} failed: ${res.status} ${res.statusText}`);
     }
@@ -72,7 +72,7 @@ export async function restFetchPrView(repo: string, pr: number | string, env: No
     baseRefOid: typeof data?.base?.sha === "string" ? data.base.sha : null,
     baseRefName: typeof data?.base?.ref === "string" ? data.base.ref : null,
     labels: Array.isArray(data?.labels)
-      ? data.labels.map((label: any) =>(typeof label?.name === "string" ? label.name : label))
+      ? data.labels.map((label: any) => (typeof label?.name === "string" ? label.name : label))
       : [],
   };
 }

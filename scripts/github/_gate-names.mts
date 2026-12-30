@@ -44,7 +44,7 @@ const GATE_VERDICTS_SET = new Set(GATE_VERDICTS);
 // gate-id-derived scope validates on the first attempt and keys to the same
 // canonical sentinel as its already-hyphenated twin. This is the single source
 // of the underscore→hyphen scope normalization; gateScopePrefix reuses it.
-export const canonicalizeScope = (scope: unknown) =>String(scope).replace(/_/g, "-");
+export const canonicalizeScope = (scope: unknown) => String(scope).replace(/_/g, "-");
 
 // Sentinel scopes spell the gate with dashes (draft-gate-<angle>); this is the
 // one place that derives the dashed scope prefix from a gate name.

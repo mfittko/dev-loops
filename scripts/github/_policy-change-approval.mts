@@ -14,14 +14,14 @@ export const STANDING_AUTHORIZATIONS_TRIGGER = "standing-authorizations-change";
 type AdrTripwire = { triggers?: { type?: string }[] } | null | undefined;
 
 export const policyChangeApprovalRequired = (adrTripwire: AdrTripwire) =>
-  Array.isArray(adrTripwire?.triggers) && adrTripwire.triggers.some((t) =>t.type === STANDING_AUTHORIZATIONS_TRIGGER);
+  Array.isArray(adrTripwire?.triggers) && adrTripwire.triggers.some((t) => t.type === STANDING_AUTHORIZATIONS_TRIGGER);
 
 /**
  * @returns {Promise<{ required: boolean, satisfied: boolean, approvedBy?: string, via?: string|null, reason?: string|null, codexRecovery?: string }>}
  */
 export async function verifyPolicyChangeApproval({ repo, pr, headSha, adrTripwire }: { repo: string; pr: number | string; headSha: string; adrTripwire: AdrTripwire }, { env, ghCommand = "gh", runChild }: NonNullable<Parameters<typeof ghJson>[1]> = {}) {
   if (!policyChangeApprovalRequired(adrTripwire)) return { required: false, satisfied: true };
-  const read = (suffix: string) =>ghJson(["api", "--paginate", "--slurp", `repos/${repo}/${suffix}?per_page=100`], { env, ghCommand, runChild });
+  const read = (suffix: string) => ghJson(["api", "--paginate", "--slurp", `repos/${repo}/${suffix}?per_page=100`], { env, ghCommand, runChild });
   // GitHub logins are case-insensitive: take the canonical owner login from the API, not the --repo spelling.
   const approvedBy = (await ghJson(["api", `repos/${repo}`], { env, ghCommand, runChild }))?.owner?.login ?? repo.split("/")[0];
   const reviews = flattenPaginatedSlurp(await read(`pulls/${pr}/reviews`));

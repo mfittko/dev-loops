@@ -12,7 +12,7 @@ const CARRIED_FROM_HEAD_RE = /^[0-9a-f]{7,64}$/i;
 // seam (resolveFanoutDispatch's carriedAngles option). Each caller supplies
 // its own error via makeError; the element predicate and the trim live only
 // here. Assumes an array (each caller establishes iterability first).
-export function normalizeCarriedAngleElements(elements: unknown[], makeError: () => Error): any {
+export function normalizeCarriedAngleElements(elements: unknown[], makeError: () => Error): string[] {
   if (elements.some((a) => typeof a !== "string" || a.trim().length === 0)) {
     throw makeError();
   }
@@ -92,7 +92,7 @@ export function validateCarryForwardPlanShape(raw: any): any {
 // the complete resolver proof to the emitter's resolved angles instead.
 export function validateZeroUnitCarryProof(raw: unknown, angles: string[]) {
   const entries = validateCarryForwardPlanShape(structuredClone(raw));
-  const names = entries.map((entry: any) =>entry.angle);
+  const names = entries.map((entry: any) => entry.angle);
   if (names.length === 0 || new Set(names).size !== names.length
       || names.length !== angles.length || new Set(angles).size !== angles.length
       || angles.some((angle) => !names.includes(angle))) {

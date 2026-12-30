@@ -11,12 +11,12 @@ export const SLICE_LINKAGE_SENTENCE = `${SLICE_LINKAGE_RULE_ID}: a slice PR that
 const reopenLines = (nonGoals: unknown) => (Array.isArray(nonGoals) ? nonGoals : []).map(String).filter((text) => /\bre-?open(?:s|ed|ing)?\b/i.test(text) && !/\b(?:do\s+not|don't|never|not|cannot|can't)\s+re-?open/i.test(text) && /#\d+|\bissues?\s+\d+|(?<!\bADR\s)\b\d{3,}\b/i.test(text));
 export const hasReopenLine = (nonGoals: unknown) => reopenLines(nonGoals).length > 0;
 // The issue numbers the reopen lines name.
-export const reopenIssueNumbers = (nonGoals: unknown) =>[...new Set(reopenLines(nonGoals).flatMap((text) => [...text.matchAll(/#(\d+)|\bissues?\s+(\d+)|(?<!\bADR\s)\b(\d{3,})\b/gi)].map((m) => Number(m[1] ?? m[2] ?? m[3]))))];
+export const reopenIssueNumbers = (nonGoals: unknown) => [...new Set(reopenLines(nonGoals).flatMap((text) => [...text.matchAll(/#(\d+)|\bissues?\s+(\d+)|(?<!\bADR\s)\b(\d{3,})\b/gi)].map((m) => Number(m[1] ?? m[2] ?? m[3]))))];
 
 // The Non-goals of a PR body; the reopen line lives there when the spec comes from the linked issue.
 const prBodyNonGoals = (body: unknown) => resolvePrDescriptionSpec(String(body ?? "")).spec?.nonGoals;
 // True when a Non-goals reopen line of the PR body names `issue`: the PR is a non-last slice of it. The gate release and merge-pr share this test (ADR 4122).
-export const prBodyReopensIssue = (body: unknown, issue: number) =>reopenIssueNumbers(prBodyNonGoals(body)).includes(issue);
+export const prBodyReopensIssue = (body: unknown, issue: number) => reopenIssueNumbers(prBodyNonGoals(body)).includes(issue);
 
 const KW = String.raw`(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)`;
 // An issue reference: N, #N, owner/repo#N or an issue URL; the number is capture group 1 of its pattern.

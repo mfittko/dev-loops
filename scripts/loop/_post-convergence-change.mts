@@ -18,8 +18,7 @@ import { COMPARE_FILES_PAGE_CAP, decideDeltaFiles, readCompare, type ComparePayl
 // The latest review comes from the canonical selector, so this probe compares
 // from the same review that carried convergence and the body resolver use.
 export function getLatestSubmittedCopilotReviewHeadSha(reviews: unknown) {
-  // cast: the selector takes a non-array value as an empty list.
-  const latest = resolveLatestCopilotReview({ reviews } as Parameters<typeof resolveLatestCopilotReview>[0]).review; // cast: the core function tests for an array.
+  const latest = resolveLatestCopilotReview({ reviews }).review;
   const sha = extractReviewCommitSha(latest);
   return typeof sha === "string" && sha.trim().length > 0 ? sha.trim() : null;
 }

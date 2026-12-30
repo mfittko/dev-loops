@@ -82,7 +82,7 @@ export function prBodyReadSuffix(digest: string) {
 }
 
 // The sticky baseline lives in its own file beside the context, so the failure path that removes the context file keeps it.
-export const buildPrBodyBaselinePath = (input: GateRoundPath) =>buildGateArtifactPath({ ...input, suffix: ".pr-body-baseline" });
+export const buildPrBodyBaselinePath = (input: GateRoundPath) => buildGateArtifactPath({ ...input, suffix: ".pr-body-baseline" });
 
 // Deterministic path for the FULL diff captured alongside the gate context
 // artifact. Mirrors buildGateContextPath but with a `.diff` extension so
@@ -198,13 +198,12 @@ export function buildGateRequestPlanPath({ repo, pr, gate, headSha, tmpRoot = "t
 // vocabulary + canonical-form check): this ledger also keys the pseudo-gate
 // `fixer-disposition`, and its readers derive only the DIRECTORY from the
 // sample path, so a safe non-hex headSha label must still resolve.
-export function buildLogPath({ repo, pr, gate, headSha, tmpRoot }: GateRoundPath) {
+export function buildLogPath({ repo, pr, gate, headSha, tmpRoot }: GateRoundPath & { tmpRoot: string }) {
   const repoSlug = repoSlugFor(repo);
   const safePr = assertSafeSegment("pr", pr);
   const safeGate = assertSafeSegment("gate", gate);
   const safeSha = assertSafeSegment("head-sha", headSha);
-  return path.join(tmpRoot!, "gate-findings", // cast: `path.join` refuses a missing root.
-repoSlug, `pr-${safePr}`, `${safeGate}-${safeSha}.json`);
+  return path.join(tmpRoot, "gate-findings", repoSlug, `pr-${safePr}`, `${safeGate}-${safeSha}.json`);
 }
 
 // Open human-decision record of one gate round: judge-pass writes it on the partial and the stop path; write-gate-findings-log and upsert-checkpoint-verdict read the PR directory.

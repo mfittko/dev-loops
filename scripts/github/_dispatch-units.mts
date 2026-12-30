@@ -6,10 +6,10 @@ import { createHash } from "node:crypto";
 import { resolveReviewerUnitBound } from "@dev-loops/core/loop/reviewer-unit-bound";
 import { gateScopePrefix } from "./_gate-names.mts";
 
-/** The set of configured fanout group names (non-empty strings only). */
 /** One resolved reviewer unit; `group` is set after expansion. */
 export interface DispatchUnit { name: string; angles: string[]; group?: string | null }
 
+/** The set of configured fanout group names (non-empty strings only). */
 export function configuredFanoutGroupNames(config: any) {
   return new Set<string>((config?.gates?.fanout?.groups ?? []).map((g: any) => g?.name).filter((n: unknown) => typeof n === "string" && n.length > 0));
 }
@@ -166,7 +166,7 @@ export function expandDispatchUnits(units: DispatchUnit[] | null | undefined, co
   return out;
 }
 
-const byName = (a: { name: string }, b: { name: string }) =>(a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+const byName = (a: { name: string }, b: { name: string }) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 
 const PACKED_UNIT_PREFIX = "packed:sha256:";
 const PACKED_UNIT_NAME_RE = /^packed:sha256:[0-9a-f]{64}$/;

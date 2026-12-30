@@ -32,7 +32,7 @@ function isExitSignalForClaim(entry: CoordinationState["exitSignals"][number], a
   return active?.runId && normalizeRunIdForSignal(entry?.runId) === active.runId
     && Date.parse(entry.at!) >= Date.parse(active.claimedAt!); // cast: `Date.parse` gives NaN for null, and the comparison is false.
 }
-function findStaleRunnerMatch(state: ClaimState | null | undefined,{ now, maxAgeMs }: { now: number; maxAgeMs: number }) {
+function findStaleRunnerMatch(state: ClaimState | null | undefined, { now, maxAgeMs }: { now: number; maxAgeMs: number }) {
   if (!state || !state.activeRun) return null;
   const active = state.activeRun;
   if (!active.runId) return null;
@@ -140,7 +140,7 @@ export async function detectStaleRunner({ repo, pr, now = Date.now(), maxAgeMs, 
   };
 }
 /** Pure live/stale verdict for the active claim, with a reason naming the owner run. */
-export function describeRunnerLiveness(state: ClaimState | null | undefined,{ now = Date.now(), maxAgeMs = resolveStaleRunnerMaxAgeMs() } = {}) {
+export function describeRunnerLiveness(state: ClaimState | null | undefined, { now = Date.now(), maxAgeMs = resolveStaleRunnerMaxAgeMs() } = {}) {
   const active = state?.activeRun;
   if (!active?.runId) return { stale: false, staleReason: "no active owner" };
   // cast: an active run implies a state.

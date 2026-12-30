@@ -104,7 +104,7 @@ export function listWorktreeEntries(cwd: string, { gitCommand = "git", timeout, 
   });
   return listing.split(/\n\s*\n/u).map((block) => {
     const lines = block.split("\n");
-    const field = (key: string) =>lines.find((l) => l.startsWith(`${key} `))?.slice(key.length + 1);
+    const field = (key: string) => lines.find((l) => l.startsWith(`${key} `))?.slice(key.length + 1);
     return { path: field("worktree"), head: field("HEAD"), branch: field("branch") };
   }).filter((e) => e.path);
 }
@@ -140,7 +140,7 @@ export function assertTmpRootOutsideLinkedWorktree(absTmpRoot: string, repoRoot:
 
 export function resolveLedgerCheckouts(cwd: string, { gitCommand = "git" } = {}) {
   const roots: string[] = [];
-  const add = (p: unknown) =>{ if (typeof p === "string" && p.length > 0 && !roots.includes(p)) roots.push(p); };
+  const add = (p: unknown) => { if (typeof p === "string" && p.length > 0 && !roots.includes(p)) roots.push(p); };
   add(resolveRepoRoot(cwd, { gitCommand }));
   if (!existsSync(path.join(cwd, ".git")) && existsSync(path.join(cwd, ".devloops"))) {
     return roots;
@@ -180,13 +180,13 @@ export function isOtherDevLoopsCheckout(dir: string, toolchainRoot = TOOLCHAIN_R
  * `toolchainRoot`, else null (ADR 0117). Running one checkout's script against another dev-loops
  * checkout mixes two toolchains; the launcher flag runs the target checkout's own script instead.
  */
-export function toolchainRootMismatch(repoRoot: string, script: string,{ toolchainRoot = TOOLCHAIN_ROOT } = {}) {
+export function toolchainRootMismatch(repoRoot: string, script: string, { toolchainRoot = TOOLCHAIN_ROOT } = {}) {
   if (!isOtherDevLoopsCheckout(repoRoot, toolchainRoot)) return null;
   return `toolchain_root_mismatch: --repo-root ${repoRoot} is a dev-loops checkout other than this script's toolchain root ${toolchainRoot}; run \`dev-loops-run --repo-root ${repoRoot} ${script} ...\` instead`;
 }
 
 const TOOLCHAIN_PATH_RE = /^(?:scripts|packages|cli)\//u;
-const gitOut = (cwd: string, args: string[]) =>execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: gitEnvNoDirOverrides() }).trim();
+const gitOut = (cwd: string, args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: gitEnvNoDirOverrides() }).trim();
 
 /**
  * Which toolchain answers for an open self-hosting PR (ADR 0117, issue 3139): `{ root, headSha, selfHosting, refusal }`.
@@ -197,7 +197,7 @@ const gitOut = (cwd: string, args: string[]) =>execFileSync("git", args, { cwd, 
 export function evaluateToolchainAuthority({ repo, pr, prState, prHeadSha, changedFiles }: { repo: string; pr: number | string; prState?: string | null; prHeadSha?: string | null; changedFiles?: string[] | null }, { toolchainRoot = TOOLCHAIN_ROOT, git = gitOut, originSlug = detectRepoSlug, worktrees = listWorktreeEntries } = {}) {
   const none = { root: toolchainRoot, headSha: null, selfHosting: false, refusal: null };
   if (!isDevLoopsCheckout(toolchainRoot) || String(prState ?? "").toUpperCase() !== "OPEN" || !repoSlugEquals(originSlug(toolchainRoot), repo)) return none;
-  if (!(changedFiles ?? []).some((file: string) =>TOOLCHAIN_PATH_RE.test(file))) return none;
+  if (!(changedFiles ?? []).some((file: string) => TOOLCHAIN_PATH_RE.test(file))) return none;
   let headSha = null;
   try {
     // An installed package nested in a consumer repository resolves git to that repository: only a root that is its own git top level is a checkout.

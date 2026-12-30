@@ -36,7 +36,6 @@ export async function loadReviewerEvidence({ repo, pr, reviewerLogin, reviewerIn
     const text = await readFile(reviewerInputPath, "utf8");
     snapshot = normalizeReviewerSnapshot(parseJsonText(text));
   } else {
-    // cast: the detector has no option types yet; its slice adds them.
     snapshot = await autoDetectReviewerSnapshot({ repo, pr, reviewerLogin } as Parameters<typeof autoDetectReviewerSnapshot>[0], { env, ghCommand });
   }
   return { snapshot, interpretation: interpretReviewerLoopState(snapshot) };

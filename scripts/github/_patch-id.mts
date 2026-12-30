@@ -11,7 +11,7 @@ export interface PinnedDiff {
 }
 
 // Every inherited GIT_* key can redirect or reshape a git call (GIT_LITERAL_PATHSPECS empties a `:(literal)` diff).
-export const scrubGitEnv = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith("GIT_")));
+export const scrubGitEnv = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith("GIT_")));
 
 /**
  * Run `use({ diff, git })` against the diff of `base...head` with pinned options, so the output is a function of the commits only.
@@ -22,7 +22,7 @@ export function withPinnedDiff<T>({ base, head, repoRoot, timeout = 120_000 }: {
   let scratch: string | null = null;
   try {
     const env = { ...scrubGitEnv(process.env), GIT_ATTR_NOSYSTEM: "1", GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: os.devNull, GIT_ADVICE: "0", GIT_TERMINAL_PROMPT: "0" };
-    const inRepo = (args: string[]) =>execFileSync("git", args, { cwd: repoRoot, env, timeout, encoding: "utf8", stdio: "pipe" }).trim();
+    const inRepo = (args: string[]) => execFileSync("git", args, { cwd: repoRoot, env, timeout, encoding: "utf8", stdio: "pipe" }).trim();
     const [baseSha, headSha] = [base, head].map((rev) => inRepo(["rev-parse", "--verify", `${rev}^{commit}`]));
     // Resolved in the checkout because only it knows a shallow boundary; no merge base throws.
     const mergeBase = inRepo(["merge-base", baseSha, headSha]);

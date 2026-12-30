@@ -43,7 +43,7 @@ async function write(file: string, record: unknown) {
 }
 
 const count = (v: unknown): number => (Number.isInteger(v) && (v as number) >= 0 ? (v as number) : 0); // cast: an integer is a number.
-const isHead = (value: unknown): value is string =>typeof value === "string" && value.length > 0;
+const isHead = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 
 // shortcut: this does an unlocked read-modify-write, so two concurrent writers for one PR can lose an increment; the loss undercounts and delays copilot_unavailable. add a lock if that matters.
 // Counts one accepted-but-unobservable request on `headSha`; a different head restarts the count.

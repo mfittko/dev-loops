@@ -10,10 +10,10 @@ function assertSafeRepoSlug(repo: string) {
     lowercase: true,
   });
 }
-export function defaultStateFilePath(runId: string,cwd = process.cwd()) {
+export function defaultStateFilePath(runId: string, cwd = process.cwd()) {
   return path.join(cwd, ".pi", "steering", `${runId}.json`);
 }
-export function defaultStateFilePathForTarget({ repo, pr }: { repo: string; pr: number | string },cwd = process.cwd()) {
+export function defaultStateFilePathForTarget({ repo, pr }: { repo: string; pr: number | string }, cwd = process.cwd()) {
   const { owner, name } = assertSafeRepoSlug(repo);
   return path.join(cwd, ".pi", "steering", owner, name, `pr-${pr}.json`);
 }
@@ -80,7 +80,7 @@ export async function loadStateFile(filePath: string) {
   }
 }
 async function sleep(ms: number) {
-  await new Promise<void>((resolve) =>setTimeout(resolve, ms));
+  await new Promise<void>((resolve) => setTimeout(resolve, ms));
 }
 async function readLockMetadata(lockPath: string) {
   try {

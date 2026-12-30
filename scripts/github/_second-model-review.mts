@@ -24,11 +24,11 @@ export const secondModelResultPath = ({ tmpRoot, repo, pr, headSha }: { tmpRoot:
 };
 
 // Marks a same-head reuse for the verdict line, so the pinned result bytes never change.
-export const secondModelReusedPath = (resultPath: string) =>resultPath.replace(/\.json$/, ".reused");
+export const secondModelReusedPath = (resultPath: string) => resultPath.replace(/\.json$/, ".reused");
 
 // One line, no bare issue id (the post guard refuses it), no comment delimiter (so no dev-loops marker), no summon token.
-const neutralize = (text: string) =>sanitizeCopilotSummonTokens(neutralizeBareIssuePrIds(text).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").replaceAll("<!--", "&lt;!--").replaceAll("-->", "--&gt;")).trim();
-const boundedText = (value: unknown, max: number) =>(typeof value === "string" && value.length <= max ? neutralize(value) || null : null);
+const neutralize = (text: string) => sanitizeCopilotSummonTokens(neutralizeBareIssuePrIds(text).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").replaceAll("<!--", "&lt;!--").replaceAll("-->", "--&gt;")).trim();
+const boundedText = (value: unknown, max: number) => (typeof value === "string" && value.length <= max ? neutralize(value) || null : null);
 
 /** The reviewer's raw stdout as bounded, neutralized findings, or null when it is malformed or oversized. A verdict field is dropped. */
 export function parseReviewerOutput(stdout: string) {
@@ -45,7 +45,7 @@ export function parseReviewerOutput(stdout: string) {
     const file = boundedText(raw?.file, MAX_FILE);
     const line = raw?.line ?? null;
     if (!VALID_SEVERITIES.has(reportedSeverity) || !summary || !trigger || !file || !(line === null || (Number.isInteger(line) && line > 0))) return null;
-    findings.push({ reportedSeverity, summary,trigger, file, ...(line === null ? {} : { line }) } as (typeof findings)[number]); // cast: the test above refuses an unknown severity.
+    findings.push({ reportedSeverity, summary, trigger, file, ...(line === null ? {} : { line }) } as (typeof findings)[number]); // cast: the test above refuses an unknown severity.
   }
   return findings;
 }

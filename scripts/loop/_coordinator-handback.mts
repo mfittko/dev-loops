@@ -56,7 +56,7 @@ export function validateCoordinatorHandback(handback: any) {
   }
   const questions = handback.openQuestions;
   if (questions !== undefined) {
-    const valid = Array.isArray(questions) && questions.every((q: any) =>typeof q?.question === "string" && q.question.trim() !== "" && OPERATOR_QUESTION_SCOPES.includes(q.scope));
+    const valid = Array.isArray(questions) && questions.every((q: any) => typeof q?.question === "string" && q.question.trim() !== "" && OPERATOR_QUESTION_SCOPES.includes(q.scope));
     if (!valid) {
       return { ok: false, refusal: "question_not_operator_scope", message: "Hand-back refused: openQuestions must be an array of { question, scope } with a non-empty question and a scope from OPERATOR_QUESTION_SCOPES (required by MAIN-AGENT-OPERATOR-QUESTION-SCOPE).", recovery: OPEN_QUESTIONS_RECOVERY };
     }

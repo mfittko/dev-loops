@@ -43,7 +43,7 @@ export function writeProposalDiffFile({ diffFile, diffBytes }: { diffFile: strin
 }
 
 // The main checkout holds the diff file, because the ask hook reads it there. An inherited GIT_DIR would name another repository.
-const mainCheckoutOf = (repoRoot: string) =>path.dirname(execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
+const mainCheckoutOf = (repoRoot: string) => path.dirname(execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
   cwd: repoRoot, env: scrubGitEnv(process.env), encoding: "utf8", timeout: GIT_TIMEOUT_MS, stdio: ["ignore", "pipe", "pipe"],
 }).trim());
 

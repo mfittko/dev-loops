@@ -25,7 +25,7 @@ export function deriveRoundCause({ prior, headSha, prBodySha256, baseOnly, sameH
   if (prior && baseOnly) return "base_refresh";
   if (sameHeadRerun) return sameHeadRerun;
   if (!prior) return "first";
-  return Array.isArray(prior.findings) && prior.findings.some((f: any) =>f?.judgeDisposition === "act") ? "developer_findings" : "other_head_move";
+  return Array.isArray(prior.findings) && prior.findings.some((f: any) => f?.judgeDisposition === "act") ? "developer_findings" : "other_head_move";
 }
 
 async function readLedger(file: string, warn: Warn) {
@@ -38,9 +38,9 @@ async function readLedger(file: string, warn: Warn) {
   }
 }
 
-const isOwnLedger = (log: any, { repo, gate, pr, head }: { repo: string; gate: string; pr: number | string; head: string }) =>Boolean(log) && String(log.repo).toLowerCase() === String(repo).toLowerCase() && String(log.gate) === gate && Number(log.pr) === Number(pr) && String(log.headSha).toLowerCase() === head;
+const isOwnLedger = (log: any, { repo, gate, pr, head }: { repo: string; gate: string; pr: number | string; head: string }) => Boolean(log) && String(log.repo).toLowerCase() === String(repo).toLowerCase() && String(log.gate) === gate && Number(log.pr) === Number(pr) && String(log.headSha).toLowerCase() === head;
 // A record without a finite time counts only when no bound applies.
-const inWindow = (ms: number, sinceMs: number, untilMs: number) =>(Number.isFinite(ms) ? ms >= sinceMs && ms <= untilMs : sinceMs <= 0 && untilMs === Infinity);
+const inWindow = (ms: number, sinceMs: number, untilMs: number) => (Number.isFinite(ms) ? ms >= sinceMs && ms <= untilMs : sinceMs <= 0 && untilMs === Infinity);
 
 /**
  * The same-head rerun evidence the writer and the round-causes report share: "system_rerun" for a finished blocked round or a whole-round retirement at this head,
@@ -94,7 +94,7 @@ export async function findSameHeadRerun({ repoRoot, repo, pr, gate, headSha, tmp
 export async function resolveRoundCause(options: RoundOptions, { repoRoot, baseOnlyMerge = isBaseMergeRound }: { repoRoot: string; baseOnlyMerge?: typeof isBaseMergeRound }) {
   const { repo, pr, gate, headSha, tmpRoot, roundIdentity, prBodySha256 } = options;
   const warnings: string[] = [];
-  const skipped = (message: string) =>{ if (!warnings.includes(message)) warnings.push(message); };
+  const skipped = (message: string) => { if (!warnings.includes(message)) warnings.push(message); };
   const head = String(headSha).toLowerCase();
   const root = tmpRoot || resolveGateArtifactTmpRoot(repoRoot);
   const liveFile = path.resolve(repoRoot, buildLogPath({ repo, pr, gate, headSha, tmpRoot: root }));

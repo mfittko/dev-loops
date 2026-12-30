@@ -79,7 +79,7 @@ export const registerRoleTemplate = (role: string, build: TemplateBuilder) => RO
 export const roleTemplateBuilder = (role: string) => ROLE_TEMPLATES.get(role);
 
 /** Drop the builder of `role`, so a test restores the registry it changed. */
-export const unregisterRoleTemplate = (role: string) =>ROLE_TEMPLATES.delete(role);
+export const unregisterRoleTemplate = (role: string) => ROLE_TEMPLATES.delete(role);
 
 /**
  * The own block of the rule marked at 1-based `line`. A marker with text after it on its line (a list item or table row)
@@ -193,14 +193,14 @@ export function buildSourceTemplate(role: string, { docsDir = DEFAULT_DOCS_DIR }
     // A rule that the source names only inside keyed sections is inlined inside those sections, so a pull prints it only for those keys.
     const sectionRe = new RegExp(`${SECTION_OPEN}([\\s\\S]*?)${SECTION_CLOSE}\\n?`, "g");
     const unkeyed = new Set(ruleIdsIn(body.replace(sectionRe, "")));
-    const keysOf = (id: string) =>[...new Set([...body.matchAll(sectionRe)].filter((match) => ruleIdsIn(match[2]!).includes(id)).flatMap((match) => match[1]!.split("|")))].sort().join("|"); // cast: the first group of the marker pattern always matches.
+    const keysOf = (id: string) => [...new Set([...body.matchAll(sectionRe)].filter((match) => ruleIdsIn(match[2]!).includes(id)).flatMap((match) => match[1]!.split("|")))].sort().join("|"); // cast: the first group of the marker pattern always matches.
     const rules = dir === "docs" || gate ? [] : ruleIdsIn(body).filter((id) => defs.has(id) && !cited.has(id))
       .map((id) => defs.get(id)!).filter((def) => !refiner || def.file !== "templates/refiner.md"); // cast: the filter above keeps defined ids.
     const entry = (def: { id: string; body: string }) => `### ${def.id}\n\n${def.body.trim()}`;
     const inlined = rules.length === 0 ? "" : `\n\n## Rules${rules.map((def) => `\n\n${unkeyed.has(def.id) ? entry(def) : `<!-- section: ${keysOf(def.id)} -->\n${entry(def)}\n<!-- /section -->`}`).join("")}`;
     const gapClasses = refiner && dir !== "docs"
       // cast: the `## ` pin of this heading refuses the build before `render` reads the section of a real docs directory.
-      ? extractSection(readFileSync(path.join(docsDir, grill), "utf8"), grillHeading)!.split(/\r?\n/).filter((line) =>line.startsWith("|")).join("\n")
+      ? extractSection(readFileSync(path.join(docsDir, grill), "utf8"), grillHeading)!.split(/\r?\n/).filter((line) => line.startsWith("|")).join("\n")
       : "";
     const refinement = refiner && dir !== "docs" ? `\n\n## Grill gap classes\n\n${gapClasses}\n\n## Spec-lint findings\n\n${SPEC_LINT_FINDING_KINDS}` : "";
     return `# ${role} role template\n\n${TEMPLATE_WORKER_RULES}\n\n${body}${refinement}${inlined}\n`;
@@ -258,7 +258,7 @@ function implementationAngleKeys(role: string, text: string, keys: string[], sel
   // The prompt ceiling applies to angle sections. The separately required role procedure stays intact.
   const procedureBytes = Buffer.byteLength(filterTemplateSections(text, keys));
   const angleBytes = (selected: string[]) => Buffer.byteLength(filterTemplateSections(text, selected)) - procedureBytes;
-  const fits = (selected: string[]) =>angleBytes(selected) <= REVIEWER_WORK_ORDER_MAX_BYTES;
+  const fits = (selected: string[]) => angleBytes(selected) <= REVIEWER_WORK_ORDER_MAX_BYTES;
   if (fits([...keys, ...full])) return [...keys, ...full];
   let selected = [...keys, ...names.map((angle) => `criteria:${encodeURIComponent(angle)}`), "angle-lookup"];
   if (!fits(selected)) {
@@ -285,7 +285,7 @@ registerRoleTemplate("review", ({ config } = {}) => {
 });
 
 /** The keyed section a harness adds to a pull: only Codex has harness-specific rule text, so Claude and Pi select none. */
-export const harnessKeys = (harness: string | null | undefined) =>(harness === "codex" ? ["harness:codex"] : []);
+export const harnessKeys = (harness: string | null | undefined) => (harness === "codex" ? ["harness:codex"] : []);
 
 /** The named steps of each role: the values a required read's `before` takes (ADR 2482, item 6). */
 export const ROLE_STEPS: Readonly<Record<string, string[]>> = Object.freeze({
@@ -297,9 +297,9 @@ export const ROLE_STEPS: Readonly<Record<string, string[]>> = Object.freeze({
  * The emitter-side read rule (ADR 2482, item 6): every required read names the step it must be read before, no path sits in both
  * lists and every suggested path resolves against `root`. Throws a WorkOrderRefusal named `invalid_context_reads`.
  */
-export function assertContextReads(role: string | undefined,{ requiredReads = [], suggestedReads = [] }: { requiredReads?: { path: string; before?: string }[]; suggestedReads?: { path: string }[] }, root = process.cwd()) {
+export function assertContextReads(role: string | undefined, { requiredReads = [], suggestedReads = [] }: { requiredReads?: { path: string; before?: string }[]; suggestedReads?: { path: string }[] }, root = process.cwd()) {
   const steps = ROLE_STEPS[role!] ?? []; // cast: a missing role has no steps.
-  const refuse = (message: string) =>{ throw new WorkOrderRefusal("invalid_context_reads", `${role} context: ${message}`, false, "operator: correct the context's requiredReads and suggestedReads (a `before` step of the role, no shared path, resolvable suggested paths), then re-run the emitter"); };
+  const refuse = (message: string) => { throw new WorkOrderRefusal("invalid_context_reads", `${role} context: ${message}`, false, "operator: correct the context's requiredReads and suggestedReads (a `before` step of the role, no shared path, resolvable suggested paths), then re-run the emitter"); };
   const unplaced = requiredReads.find((read) => !steps.includes(read?.before!)); // cast: a missing `before` is in no list.
   if (unplaced) refuse(`required read ${JSON.stringify(unplaced.path)} needs a \`before\` step of ${steps.join(", ")}`);
   const required = new Set(requiredReads.map((read) => read.path));
@@ -324,7 +324,7 @@ function assertSectionMarkers(role: string, text: string, keys: string[] = []) {
 }
 
 /** The marker and key check of a pin's stored template against `pin.keys`, for an emitter that adds keys to a pin after `pinRoleTemplate` (one unit's keys of a round). */
-export const assertPinnedKeys = (pin: { role: string; path: string; keys?: string[] }) =>assertSectionMarkers(pin.role, readFileSync(pin.path, "utf8"), pin.keys);
+export const assertPinnedKeys = (pin: { role: string; path: string; keys?: string[] }) => assertSectionMarkers(pin.role, readFileSync(pin.path, "utf8"), pin.keys);
 
 /**
  * Build the template of `role`, store it content-addressed at `<tmpRoot>/role-templates/<role>-<digest>.md` and return the
@@ -340,7 +340,6 @@ export async function pinRoleTemplate({ role, tmpRoot, keys, config, angleSelect
   if (!build) throw new WorkOrderRefusal("role_template_missing", `role ${role} has no template source yet`, false, `operator: dispatch one of the roles with a template (${[...ROLE_TEMPLATES.keys()].join(", ")}), or register a template source for ${role}`);
   const built = build({ config });
   if (!built.ok) throw new WorkOrderRefusal(built.reason, built.error, false, built.recovery);
-  // cast (`role!`): `roleTemplateBuilder` above refuses a missing role.
   if (angleSelection) keys = implementationAngleKeys(role!, built.text, keys ?? [], angleSelection);
   assertSectionMarkers(role!, built.text, keys);
   const digest = materializationHash(built.text);

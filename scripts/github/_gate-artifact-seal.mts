@@ -14,7 +14,7 @@ import path from "node:path";
 
 export const OUT_OF_BAND_WRITE = "gate_artifact_out_of_band_write";
 const sealPath = (file: string) => `${file}.seal`;
-const digest = (text: string) =>createHash("sha256").update(text).digest("hex");
+const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 
 const LOCK_STALE_MS = 30_000;
 const LOCK_WAIT_MS = 60_000;
@@ -30,7 +30,7 @@ async function withLock<T>(file: string, fn: () => Promise<T>): Promise<T> {
       const age = Date.now() - (await stat(lock).then((s) => s.mtimeMs, () => Date.now()));
       if (age > LOCK_STALE_MS) { await rm(lock, { recursive: true, force: true }); continue; }
       if (Date.now() > deadline) throw new Error(`timed out waiting for the write lock ${lock}`);
-      await new Promise<void>((resolve) =>setTimeout(resolve, 10));
+      await new Promise<void>((resolve) => setTimeout(resolve, 10));
     }
   }
   try { return await fn(); } finally { await rm(lock, { recursive: true, force: true }); }
@@ -49,7 +49,7 @@ export async function writeSealed(file: string, text: string, { expectedLive }: 
   });
 }
 
-export async function readSealed(file: string,{ requireSeal = false } = {}) {
+export async function readSealed(file: string, { requireSeal = false } = {}) {
   const text = await readFile(file, "utf8");
   let seal;
   try { seal = (await readFile(sealPath(file), "utf8")).trim().toLowerCase(); } catch (error: any) {

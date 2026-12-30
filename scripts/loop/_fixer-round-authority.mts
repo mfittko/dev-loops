@@ -63,7 +63,7 @@ export async function decideFixerRoundAuthority({ gate, headSha, guardFile, guar
     const ciRedRoute = Boolean(ciActFile) && blockedBy?.length === 1 && blockedBy[0] === "ci";
     if (blockedBy?.length > 0 && !blockedBy.includes("findings") && !ciRedRoute) {
       // RECOVERY-COMMAND-REQUIRED: the merge approval of a size_budget cause is the operator's step, so it carries the `operator: ` marker.
-      const steps = blockedBy.map((cause) => `${cause === "size_budget" ? "operator: " : ""}${BLOCKED_BY_OPERATOR_STEPS[cause as keyof typeof BLOCKED_BY_OPERATOR_STEPS]}`).join("; "); // cast: an unknown cause prints as undefined.
+      const steps = blockedBy.map((cause) => `${cause === "size_budget" ? "operator: " : ""}${BLOCKED_BY_OPERATOR_STEPS[cause as keyof typeof BLOCKED_BY_OPERATOR_STEPS]}`).join("; "); // cast: the marker parser keeps known causes only, and the test above excludes `findings`.
       throw new WorkOrderRefusal("blocked_without_findings", `blocked_without_findings (GATE-COMMENT-BLOCKED-BY): the posted ${gate} verdict is blocked by ${blockedBy.join(", ")} with no findings; no fixer order follows it. Next step: ${steps}`, false, steps);
     }
     // The act list of a round past the cap reaches the fixer; an item of the security floor, or any item of a round past the ceiling, needs an operator focus decision by fingerprint.
@@ -89,8 +89,8 @@ export async function decideFixerRoundAuthority({ gate, headSha, guardFile, guar
       // Rounds cap+1 and cap+2 reach the fixer with no focus file, except an act item of the security floor; the act list of a round past cap+2 needs a decision for each item.
       const decided = new Set((operatorFocusRaw?.items ?? []).filter((item: any) => item.decision !== undefined).map((item: any) => item.fingerprint));
       // The act list keeps one finding per cluster, so a security high behind a non-security representative is read from the ledger's act members of the same cluster.
-      const isFloorItem = (f: any) =>pastCapBlockers([f], { round: preRounds, cap: preCap }).length > 0;
-      const needsDecision = (f: any) =>decideCapRound({ round: preRounds, cap: preCap }).reason === "round_cap_reached" || isFloorItem(f)
+      const isFloorItem = (f: any) => pastCapBlockers([f], { round: preRounds, cap: preCap }).length > 0;
+      const needsDecision = (f: any) => decideCapRound({ round: preRounds, cap: preCap }).reason === "round_cap_reached" || isFloorItem(f)
         || (Number.isInteger(f.clusterId) && ledgerFindings.some((l) => l.clusterId === f.clusterId && l.judgeDisposition === "act" && isFloorItem(l)));
       const undecided = guardParsed.filter((f) => needsDecision(f) && !decided.has(f.fingerprint)).map((f) => `${f.fingerprint} ${JSON.stringify(f.summary)}`);
       if (undecided.length > 0) throw new WorkOrderRefusal("round_cap_reached", `round_cap_reached (GATE-EXEC-CAP-BRAKES): act list ${guardFile} belongs to a ${gate} round past the cap (${preCap}) whose items go to the operator (a security high, or any item past round ${preCap + 2}). Pass --operator-focus-file with an item holding a decision for each fingerprint: ${undecided.join("; ")}`);

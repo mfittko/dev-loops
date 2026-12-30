@@ -75,7 +75,6 @@ export async function resolveFindingsInput(options: { findings?: string; finding
     }
     flagLabel = "--findings";
   }
-  // cast (`flagLabel`): each branch above that does not throw sets it.
   const { findings: payload, ...passThrough } = unwrapFindingsPayload(parsed);
   return { findings: validate(payload, flagLabel), ...passThrough };
 }

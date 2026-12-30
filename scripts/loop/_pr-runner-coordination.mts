@@ -57,7 +57,7 @@ export interface RunnerResult {
 }
 /** The fields of a claim that the liveness readers use. */
 export type ClaimState = Pick<CoordinationState, "activeRun"> & { exitSignals?: ExitSignal[] };
-type Liveness ={ now?: string; maxAgeMs?: number; env?: NodeJS.ProcessEnv };
+type Liveness = { now?: string; maxAgeMs?: number; env?: NodeJS.ProcessEnv };
 /** The target options of one ownership call; `repo` and `pr` are validated at run time. */
 type TargetOptions = { repo?: string; pr?: number | string; cwd?: string; filePath?: string | null };
 type RunOptions = TargetOptions & { runId?: string | null; now?: string };
@@ -112,7 +112,7 @@ async function loadRunnerStateFile(filePath: string) {
     throw new Error(`Failed to read runner coordination state file '${filePath}': ${message}`);
   }
 }
-async function saveRunnerStateFile(filePath: string, state: any) {
+async function saveRunnerStateFile(filePath: string, state: CoordinationState) {
   try {
     const capped = Array.isArray(state.history) && state.history.length > RUNNER_COORDINATION_HISTORY_LIMIT
       ? { ...state, history: state.history.slice(-RUNNER_COORDINATION_HISTORY_LIMIT) }
@@ -324,20 +324,20 @@ export function normalizeRunnerCoordinationState(raw: any, { repo, pr }: { repo?
     exitSignals: normalizeExitSignals(raw.exitSignals),
   };
 }
-function ownerLiveness(state: ClaimState,{ now, maxAgeMs, env }: Liveness = {}) {
+function ownerLiveness(state: ClaimState, { now, maxAgeMs, env }: Liveness = {}) {
   return describeRunnerLiveness(state, {
     now: Number.isFinite(Date.parse(now!)) ? Date.parse(now!) : Date.now(), // cast: `Date.parse` gives NaN for an unset value.
     maxAgeMs: resolveStaleRunnerMaxAgeMs({ staleRunnerMaxAgeMs: maxAgeMs }, env),
   });
 }
 // Owner and caller are two Claude Code session ids of one worktree: a second session, or one lane whose session id changed.
-function otherSessionRemedy(state: ClaimState,repo: string, pr: number, runId: string, liveness: Liveness = {}) {
+function otherSessionRemedy(state: ClaimState, repo: string, pr: number, runId: string, liveness: Liveness = {}) {
   const ownerRunId = state.activeRun!.runId; // cast: each caller tests for an active run first.
   if (!isOtherSessionOfLane(ownerRunId, runId) || ownerLiveness(state, liveness).stale) return "";
   return ` The owner is another Claude Code session id of this worktree. If the operator confirms that the other session has ended, or if an earlier accepted loop startup --claim of your own lane reported run ${ownerRunId}, run pr-runner-coordination.mjs release --repo ${shellQuote(repo)} --pr ${pr} --run-id ${shellQuote(ownerRunId)}, then loop startup --claim. Otherwise stop: your lane does not own the PR.`;
 }
 // Foreign-owner refusals name whether the owner is live and the agent-runnable remedy.
-export function ownerVerdictSuffix(state: ClaimState,repo: string, pr: number, runId: string, liveness: Liveness = {}) {
+export function ownerVerdictSuffix(state: ClaimState, repo: string, pr: number, runId: string, liveness: Liveness = {}) {
   const { stale, staleReason } = ownerLiveness(state, liveness);
   return stale
     ? ` ${staleReason}. Run: pr-runner-coordination.mjs takeover --repo ${shellQuote(repo)} --pr ${pr} --run-id ${shellQuote(runId)}.`
@@ -1046,7 +1046,7 @@ export async function ensureAsyncRunnerOwnership({
   if (asserted.ok && asserted.status === "no_owner_record") {
     return claimRunnerOwnership({ repo, pr, runId, cwd, mode: "claim" });
   }
-  if (asserted.error !==RUNNER_OWNERSHIP_ERROR.OWNERSHIP_MISSING) {
+  if (asserted.error !== RUNNER_OWNERSHIP_ERROR.OWNERSHIP_MISSING) {
     // A competing run holds the claim. With supersedeStale (handoff), a
     // confirmed-dead owner — its run has a recorded exit signal, or its claim
     // has gone stale past the max-age window — is taken over so the next
@@ -1094,7 +1094,7 @@ export async function ensureAsyncRunnerOwnership({
  * null, because claimRunnerOwnership refuses a non-string member as malformed.
  */
 export function pinObservedClaim(activeRun: { runId?: unknown; claimedAt?: unknown; updatedAt?: unknown } | null | undefined) {
-  const str = (value: unknown) =>(typeof value === "string" ? value : null);
+  const str = (value: unknown) => (typeof value === "string" ? value : null);
   return {
     expectPreviousRunId: str(activeRun?.runId),
     expectPreviousClaim: { claimedAt: str(activeRun?.claimedAt), updatedAt: str(activeRun?.updatedAt) },

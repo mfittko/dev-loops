@@ -11,7 +11,7 @@ import { fetchIssueBody } from "./detect-issue-refinement-artifact.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
 
 // `git diff baseline..head`; with `ownPaths` the cumulative diff limited to those paths.
-const rangeCommand = (flags: string[], baseline: string, head: string, ownPaths?: string[] | null) => ["diff", ...flags, `${baseline}..${head}`, ...(ownPaths ? ["--", ...ownPaths.map((file) =>`:(top,literal)${file}`)] : [])];
+const rangeCommand = (flags: string[], baseline: string, head: string, ownPaths?: string[] | null) => ["diff", ...flags, `${baseline}..${head}`, ...(ownPaths ? ["--", ...ownPaths.map((file) => `:(top,literal)${file}`)] : [])];
 
 // Tracked-file hits of the sentences and identifiers the range removed, grepped at the candidate head.
 // A git failure throws (fail closed), including a missing baseline or head object. The diff and grep
@@ -21,7 +21,7 @@ export function gitStaleSurfaceHits(worktreeArg: string, baseline: string, head:
   const top = spawnSync("git", ["-C", worktreeArg, "rev-parse", "--show-toplevel"], { encoding: "utf8", env: gitEnvNoDirOverrides() });
   if (top.status !== 0 || !top.stdout.trim()) throw new Error(`git rev-parse --show-toplevel failed in ${worktreeArg}: ${top.stderr.trim()}; the stale-surface check cannot locate the repository`);
   const worktree = top.stdout.trim();
-  const git = (...args: string[]) =>spawnSync("git", ["-C", worktree, "-c", "core.quotePath=false", ...args], { encoding: "utf8", env: gitEnvNoDirOverrides(), maxBuffer: 64 * 1024 * 1024 });
+  const git = (...args: string[]) => spawnSync("git", ["-C", worktree, "-c", "core.quotePath=false", ...args], { encoding: "utf8", env: gitEnvNoDirOverrides(), maxBuffer: 64 * 1024 * 1024 });
   for (const rev of [baseline, head]) {
     const exists = git("cat-file", "-e", `${rev}^{commit}`);
     if (exists.status !== 0) throw new Error(`git cat-file ${rev} failed in ${worktree}: ${exists.stderr.trim()}; the stale-surface check cannot read the delta range`);
@@ -43,7 +43,7 @@ export function gitStaleSurfaceHits(worktreeArg: string, baseline: string, head:
   return collectStaleSurface({ diffText: diff.stdout, grep });
 }
 
-const git = (cwd: string, args: string[]) =>execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: gitEnvNoDirOverrides() }).trim();
+const git = (cwd: string, args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: gitEnvNoDirOverrides() }).trim();
 
 function readIssueBodyFromGitHub({ cwd, issue }: { cwd: string; issue?: number | string }) {
   const repo = detectRepoSlug(cwd);

@@ -60,7 +60,7 @@ export function parseDecisionWatch(value: string): DecisionTarget {
 async function readFreshDecision({ repo, pr, operation, headSha, patchId, owner }: DecisionTarget, read: (args: string[]) => any, env: NodeJS.ProcessEnv, {
   filterComments = filterAskApprovalComments, verifyApproval = verifyFreshHumanApproval,
 }: Parameters<ReadDecision>[3]) {
-  const list = async (suffix: string) =>flattenPaginatedSlurp(await read(
+  const list = async (suffix: string) => flattenPaginatedSlurp(await read(
     ["api", "--paginate", "--slurp", `repos/${repo}/${suffix}?per_page=100`],
   ));
   const apiReviews = await list(`pulls/${pr}/reviews`);
@@ -68,7 +68,7 @@ async function readFreshDecision({ repo, pr, operation, headSha, patchId, owner 
   const allComments = await list(`issues/${pr}/comments`);
   const filtered = filterComments({ comments: allComments, repo, pr, currentHeadSha: headSha, currentPatchId: patchId, env });
   if (!filtered.codexRecovery) throw new Error("The consuming reader no longer reports signed enforcement in Codex.");
-  const comments = filtered.comments.map((comment: any) =>({ login: comment?.user?.login, type: comment?.user?.type, body: comment?.body }));
+  const comments = filtered.comments.map((comment: any) => ({ login: comment?.user?.login, type: comment?.user?.type, body: comment?.body }));
   const decision = verifyApproval({ approvedBy: owner, currentHeadSha: headSha, currentPatchId: patchId, reviews, comments });
   return { satisfied: decision.satisfied, reason: filtered.refusals.join(" "), recovery: filtered.codexRecovery };
 }
@@ -87,7 +87,7 @@ export async function watchSignedDecision(target: DecisionTarget, {
   const remaining = () => watchStartedAtMs + timeoutMs - now();
   const preflight = "Re-run startup and the applicable preflight on current PR facts before proceeding.";
   let latest: Decision | undefined;
-  const timeout = (detail?: string) =>({
+  const timeout = (detail?: string) => ({
     status: "timeout",
     reason: [
       `No accepted evidence from ${owner} was observable for PR #${pr} at ${headSha} before the approval wait ended.`,
