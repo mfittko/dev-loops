@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, test } from "bun:test";
-import { main as mergeMain } from "../../scripts/github/merge-pr.mjs";
+import { main as mergeMain } from "../../scripts/github/merge-pr.mts";
 import { runCli as handoff } from "../../scripts/loop/copilot-pr-handoff.mts";
 import { readCopilotReviewObservable } from "../../scripts/loop/_copilot-review-request-status.mts";
 import { readSignificantChange } from "../../scripts/loop/_post-convergence-change.mts";

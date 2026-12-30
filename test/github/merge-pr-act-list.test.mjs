@@ -1,6 +1,6 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
-import { mergePr } from "../../scripts/github/merge-pr.mjs";
+import { mergePr } from "../../scripts/github/merge-pr.mts";
 import { buildPreMergeGateCheck } from "../../scripts/github/detect-checkpoint-evidence.mts";
 
 // Merge refuses a current-head pre_approval_gate ledger whose judge act list

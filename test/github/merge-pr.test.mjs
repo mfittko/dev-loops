@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { parseDecisionWatch } from "../../scripts/github/_signed-decision-handoff.mts";
 import { recordUnobservableRequest } from "../../scripts/loop/_unobservable-review-request-record.mts";
 import { fetchHeadDeclaredKeys } from "../../scripts/github/fetch-head-declared-keys.mts";
-import { boundedHeadKeysExec, mergePr, parseMergePrCliArgs, main, defaultReadMergeDiff, defaultIsAncestor, defaultComputePatchId, defaultFetchPrHead, buildDetectEvidenceArgv, defaultPostMergeComment } from "../../scripts/github/merge-pr.mjs";
+import { boundedHeadKeysExec, mergePr, parseMergePrCliArgs, main, defaultReadMergeDiff, defaultIsAncestor, defaultComputePatchId, defaultFetchPrHead, buildDetectEvidenceArgv, defaultPostMergeComment } from "../../scripts/github/merge-pr.mts";
 import * as askMergeApproval from "@dev-loops/core/github/ask-merge-approval";
 import { extractYesAnswer, buildApprovalQuestion, writeApprovalRecord, buildApprovalComment } from "@dev-loops/core/github/ask-merge-approval";
 import { runChild, shellQuote } from "../../scripts/_cli-primitives.mts";
@@ -1662,7 +1662,7 @@ test("a record naming a later older-commit review does not clear a current-head 
 
 test("merge-pr default evidence probe shells the same detect-checkpoint-evidence script as gate-evidence CI", async () => {
   const { readFile } = await import("node:fs/promises");
-  const source = await readFile(new URL("../../scripts/github/merge-pr.mjs", import.meta.url), "utf8");
+  const source = await readFile(new URL("../../scripts/github/merge-pr.mts", import.meta.url), "utf8");
   assert.match(source, /new URL\("\.\/detect-checkpoint-evidence\.mts", import\.meta\.url\)/u);
 });
 

@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { mergePr, main, runDeferralFollowUp } from "../../scripts/github/merge-pr.mjs";
+import { mergePr, main, runDeferralFollowUp } from "../../scripts/github/merge-pr.mts";
 import { captureStream, initGitFixture, useGhBridge, writeGhStub } from "../_helpers.mjs";
 import { NATIVE_PI_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
 import { boardRunChild } from "../projects/_fixtures.mjs";

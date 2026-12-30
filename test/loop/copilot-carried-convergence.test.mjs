@@ -17,7 +17,7 @@ import { makeGhMock as makeGhMockRaw, runIdFreeEnv, trustGhEntries, useGhBridge 
 const makeGhMock = (entries, options) => makeGhMockRaw(trustGhEntries(entries), options);
 import { performCopilotReviewRequest } from "../../scripts/github/request-copilot-review.mts";
 import { resolveDraftGateAdjustedRoundCount } from "../../scripts/github/_gate-finding-surface.mts";
-import { mergePr } from "../../scripts/github/merge-pr.mjs";
+import { mergePr } from "../../scripts/github/merge-pr.mts";
 import { detectPrGateCoordinationState, loadPrGateCoordinationContext } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
 import { runHandoff } from "../../scripts/loop/copilot-pr-handoff.mts";
 import { autoDetectSnapshot } from "../../scripts/loop/detect-copilot-loop-state.mts";
