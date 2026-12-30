@@ -374,7 +374,7 @@ async function stampDeferredDisposition({ repo, commentId, judgeDisposition, iss
 // (selectFoldedFileableEntries); on a linked spec issue target they share the
 // round's batched deferral comment with the fileable thread targets (a PR
 // target posts no comment).
-async function runDispositionPass({ repo, pr, gate, headSha, tmpRoot, repoRoot, round, threads, snapshot, login, findings = [], foldedEntries = [], trackerProvider, allowedRefs = [] }: PassArgs & { foldedEntries?: ReturnType<typeof selectFoldedFileableEntries>; trackerProvider: Json }, { env, ghCommand, runChild }: Gh) {
+async function runDispositionPass({ repo, pr, gate, headSha, tmpRoot, repoRoot, round, threads, snapshot, login, findings = [], foldedEntries = [], trackerProvider, allowedRefs = [] }: PassArgs & { foldedEntries?: ReturnType<typeof selectFoldedFileableEntries>; trackerProvider: string | null },{ env, ghCommand, runChild }: Gh) {
   // GATE-EXEC-THREAD-DISPOSITION: Before stamping, detect any contract-violating disposition=deferred
   // stamps already present on gate-authored threads (a subagent bypass).
   await detectContractViolatingDeferredStamps(threads, login, findings, { repo, pr, gate, headSha, tmpRoot, repoRoot });
@@ -623,7 +623,7 @@ const NO_EVIDENCE_ONLY_RATIONALE_TEXT = "the judge recorded no rationale text fo
 
 // One close loop for the close passes below: select(thread, marker) returns the evidence to close with (falsy leaves the thread open),
 // message(marker, summary, evidence, thread) builds the reply (null leaves the thread open), and label names the pass in a commentId failure.
-// summary() throws on a body with no parseable summary, so a message calls it only when its reply quotes it.
+// summary() throws on a body with no parseable summary, so a message calls it when its reply quotes it or its close requires one.
 async function runActClosePass<E>(
   { label, repo, pr, threads, snapshot, login, allowedRefs = [], close = replyAndMaybeResolve }: { label: string; repo: string; pr: number; threads: ReviewThread[]; snapshot: Json; login: string; allowedRefs?: string[]; close?: (target: CloseTarget, runtime: Gh) => Promise<unknown> },
   { env, ghCommand, runChild }: Gh,
@@ -835,7 +835,7 @@ async function verifyPreApprovalActs(options: VerifyOptions, gh: Gh, repoRoot: s
   const unreadableFailures: Failure[] = [];
   const rerun = `--verify-pre-approval --repo ${repo} --pr ${pr} --head-sha ${headSha}${ledger ? ` --ledger ${shellQuote(ledgerPath)}` : ""}${options.tmpRoot ? ` --tmp-root ${shellQuote(options.tmpRoot)}` : ""}`;
   const selectors = new Map<string, Json[]>();
-  const record = (threadId: string, { fp, angle }: Member, reason:keyof typeof VERIFICATION_RECOVERY) => {
+  const record = (threadId: string, { fp, angle }: Member, reason: keyof typeof VERIFICATION_RECOVERY) => {
     unverified.push({ threadId, fingerprint: fp, angle, reason, recovery: VERIFICATION_RECOVERY[reason] });
   };
   const planned = new Map<string, Json>(evidence?.receipt.threads.map((entry: Json) => [entry.id, entry]));
@@ -849,7 +849,7 @@ async function verifyPreApprovalActs(options: VerifyOptions, gh: Gh, repoRoot: s
     const current = thread.author === login && marker && marker.severity !== "question" && marker.disposition !== "deferred"
       ? fixedActThreadMembers(thread.body, marker) : [];
     if (saved && (saved.reviewId !== review?.id || saved.round !== marker?.round
-        || JSON.stringify(saved.members.map(({ priorHead, ...member }: Json) => member))!== JSON.stringify(current))) {
+        || JSON.stringify(saved.members.map(({ priorHead, ...member }: Json) => member)) !== JSON.stringify(current))) {
       for (const member of saved.members) record(thread.threadId, member, "thread_changed");
       continue;
     }
@@ -934,10 +934,12 @@ async function verifyPreApprovalActs(options: VerifyOptions, gh: Gh, repoRoot: s
     { label: "draft pre-approval verification", repo, pr, threads, snapshot, login, close },
     gh,
     (thread) => selectors.get(thread.threadId),
-    (marker, _summary, members) =>
-      `<!-- dev-loops:verified-pre-approval ${headSha} ${ledger!.prBodySha256 /* cast: a selector needs evidence, which needs a ledger */} ${marker.fp} -->\n`
-      + `Verified at draft head ${headSha}. The scoped review did not raise these findings again:\n`
-      + members.map(({ fp, angle, priorHead }) => `- ${fp} (${angle}), judged act in pre-approval at ${priorHead}.`).join("\n"),
+    (marker, summary, members) => {
+      summary(); // The reply does not quote it, but a thread with no parseable summary stays open.
+      return `<!-- dev-loops:verified-pre-approval ${headSha} ${ledger!.prBodySha256 /* cast: a selector needs evidence, which needs a ledger */} ${marker.fp} -->\n`
+        + `Verified at draft head ${headSha}. The scoped review did not raise these findings again:\n`
+        + members.map(({ fp, angle, priorHead }) => `- ${fp} (${angle}), judged act in pre-approval at ${priorHead}.`).join("\n");
+    },
   );
   for (const { threadId } of dispositionFailures) {
     if (unverified.some((item) => item.threadId === threadId)) continue;
@@ -1003,7 +1005,7 @@ async function runPrBodyActClosePass({ repo, pr, gate, headSha, round, threads, 
           throw new Error(liveFailure);
         }
       }
-      if (unchangedDigests.includes(liveNeutralDigest!)) return null; // cast (and `liveDigest!` below): the live read above set both digests or threw.
+      if (unchangedDigests.includes(liveNeutralDigest!)) return null; // cast: the live read above set both digests or threw.
       // Null means the body edit is not applied yet (a tick or the release rewrite alone is not the remedy).
       const was = [...new Set(recorded)].map((d) => d.slice(0, 12)).join(", ");
       return `${GATE_REJECT_CLOSE_REPLY_PREFIX}round ${round}, fingerprint ${marker.fp}, severity ${marker.severity}, angle ${marker.angle}): Examined on merits: "${summary()}" was accepted by the judge with a PR-body remedy, and the PR body changed after the verdict (digest ${was} to ${liveDigest.slice(0, 12)}), so no file change applies.`;

@@ -11,7 +11,7 @@ import path from "node:path";
 import { classifyBaseMergeCarry } from "@dev-loops/core/loop/base-merge-verdict-carry";
 
 type GitResult = { code: number | null; stdout: Buffer; stderr: string };
-export type RunGit = (args: string[], options: { repoRoot?: string }) => Promise<GitResult>;
+type RunGit = (args: string[], options: { repoRoot?: string }) => Promise<GitResult>;
 
 // Pinned raw-byte git runner: the child env is built ONLY from this allowlist, so no ambient GIT_*, HOME, XDG_* or LANG reaches git.
 // stdout stays a Buffer; stderr is a string.

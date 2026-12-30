@@ -2584,12 +2584,15 @@ test("draft verification plans both member angles and closes only after fresh co
     "truncated-newer-log": "prior_act_unverified", "invalid-newer-log": "prior_act_unverified",
     "malformed-member": "prior_act_unverified", "edited-after-reply": "thread_changed",
     "short-member": "prior_act_unverified", "truncated-member": "prior_act_unverified", "edited-before-reply": "thread_changed",
+    "no-summary": "close_failed",
   };
   // A dispatch plan of another PR, repository, head or round still refuses — "older-emission" above already covers the round case.
   const rejectedEvidence = ["standalone-review", "older-emission", "known-findings", "prior-dispositions", "wrong-repo-plan", "wrong-pr-plan", "wrong-head-plan"];
   for (const mode of ["plan", "close", "other-file", "resolved", "resolved-before-reply", "existing-reply", "duplicate", "string-pr", ...rejectedEvidence, ...Object.keys(expectedReasons)]) {
     const original = root.comments.nodes[0].body;
-    const plannedRoot = mode === "lost-marker" ? threadNode({
+    const plannedRoot = mode === "no-summary" ? threadNode({
+      id: "THREAD_D", commentId: 6004, body: original.split("\n").filter((line) => line.startsWith("<!--")).join("\n"),
+    }) : mode === "lost-marker" ? threadNode({
       id: "THREAD_D", commentId: 6004, body: buildFindingMarker({ fp: markers[1].fp, severity: "medium", angle: "pr-checklist", round: 1 }),
     }) : mode.endsWith("-member") ? threadNode({
       id: "THREAD_D", commentId: 6004, body: mode === "malformed-member"
@@ -2628,7 +2631,7 @@ test("draft verification plans both member angles and closes only after fresh co
       findings,
     });
     const closeBoth = ["close", "other-file", "resolved-before-reply", "existing-reply", "duplicate", "string-pr"].includes(mode);
-    const closeSeparate = closeBoth || mode.startsWith("lost-") || mode.endsWith("-member") || expectedReasons[mode] === "finding_recurred" || ["missing-angle", "carried", "edited-after-reply", "edited-before-reply"].includes(mode);
+    const closeSeparate = closeBoth || mode.startsWith("lost-") || mode.endsWith("-member") || expectedReasons[mode] === "finding_recurred" || ["missing-angle", "carried", "edited-after-reply", "edited-before-reply", "no-summary"].includes(mode);
     const edited = structuredClone(root);
     edited.comments.nodes[0].body += "\nchanged";
     const reply = `<!-- dev-loops:verified-pre-approval ${headSha} ${evidence.prBodySha256} ${markers[0].fp} -->\n`

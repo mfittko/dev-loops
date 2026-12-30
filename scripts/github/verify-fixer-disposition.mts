@@ -464,7 +464,7 @@ function buildLiveThreads(parsed: Json) {
 
 // Historical coordinates belong to the authenticated root, never the live (possibly shifted) line.
 // ADR 0330: X to H holding only a proven base-only merge leaves a thread site unchanged; the check runs at most once per call.
-export async function assertDescendantThreadSites({ repo, pr, candidateHead, headSha, handoff, parsed, repoRoot, baseRef, baseOnlyMergeCarries = fixerEmitCarryAccepts }: Json, { env, runChild }: Json) {
+export async function assertDescendantThreadSites({ repo, pr, candidateHead, headSha, handoff, parsed, repoRoot, baseRef, baseOnlyMergeCarries = fixerEmitCarryAccepts }: Json, { env, runChild }: Pick<Runtime, "env"> & { runChild: typeof defaultRunChild }) {
   const gitEnv = { ...gitEnvNoDirOverrides(env), GIT_DIFF_OPTS: undefined };
   const quietGit = (...args: string[]) => runChild("git", ["-C", repoRoot, "--literal-pathspecs", ...args], gitEnv, undefined, { timeoutMs: 60_000 }).catch(() => ({ code: 1, stdout: "" }));
   let carry: Promise<boolean> | null = null;

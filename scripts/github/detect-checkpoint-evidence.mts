@@ -481,7 +481,7 @@ function anyFreshHumanApproval({ repo, pr, currentHeadSha, currentPatchId = null
  * (merge-time) and upsert-checkpoint-verdict.mjs (post-time) both call this
  * against the same `gate` descriptor so the two can never drift apart.
  */
-export function evaluateInlineFanoutMode(gate: Json, fanoutEnforcement: Json) {
+export function evaluateInlineFanoutMode(gate: Pick<GateEntry, "name" | "executionMode" | "inlineReason" | "scopeUnderThreshold" | "lightTrack" | "scopeCause">, fanoutEnforcement: Pick<FanoutEnforcement, "lightMode" | "hasFullLabel">) {
   // Light-mode acceptance: fail CLOSED unless every condition below
   // holds. Any non-light inline verdict falls through to the rejection below.
   const lightAccepted =
@@ -959,7 +959,7 @@ async function readActListInAny(checkouts: string[], ledgerPath: string, readLed
     // canonical severity, or a non-empty angle, or carries a disposition outside the
     // canonical set is malformed, not judged.
     if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.findings)
-      || parsed.findings.some((f: Json) => !f ||typeof f !== "object" || Array.isArray(f) || typeof f.summary !== "string" || f.summary.trim().length === 0
+      || parsed.findings.some((f: Json) => !f || typeof f !== "object" || Array.isArray(f) || typeof f.summary !== "string" || f.summary.trim().length === 0
         || !VALID_SEVERITIES.has(normalizeSeverity(f.severity)) || typeof f.angle !== "string" || f.angle.trim().length === 0
         || (f.judgeDisposition != null && !JUDGE_DISPOSITIONS.includes(f.judgeDisposition)))) {
       unreadable ??= { path: full };
@@ -1162,11 +1162,13 @@ async function loadPolicyConfig(repoRoot: string, baseRefName: string | null | u
   const ref = `origin/${baseRefName}`;
   const source = readHeadDevloopsSource(repoRoot, ref);
   const defaults = readHeadDevloopsSource(repoRoot, ref, ".pi/dev-loop/defaults");
-  const loaded: Json = source.ok && defaults.ok
+  const loaded: { config?: Config; errors: ConfigLoadError[]; checkoutVersion?: string | null } = source.ok && defaults.ok
     ? await loadDevLoopConfig({ repoRoot, devloopsOverride: { raw: source.raw, path: source.path }, defaultsOverride: { raw: defaults.raw, path: defaults.path } })
-    : { errors: [{ message: `${source.ok ? ".pi/dev-loop/defaults" : ".devloops"} could not be read`, layer: source.ok ? "defaults" : "devloops" }] };
+    // Cast: this fallback error has no file path, and no reader of it takes one.
+    : { errors: [{ message: `${source.ok ? ".pi/dev-loop/defaults" : ".devloops"} could not be read`, layer: source.ok ? "defaults" : "devloops" } as ConfigLoadError] };
   // The base recovery cannot clear an error of the toolchain's extension defaults, so that keeps its own message.
-  if (!(loaded.errors ?? []).some((e: ConfigLoadError) => e.layer !== "extensionDefaults")) return assertConfigLoaded(loaded).config;
+  // Cast: a load with no error comes from loadDevLoopConfig, which sets config.
+  if (!(loaded.errors ?? []).some((e: ConfigLoadError) => e.layer !== "extensionDefaults")) return assertConfigLoaded(loaded).config!;
   // Cast: the line above returns when the load has no error, so a failure exists here.
   const failure = configLoadFailure(loaded)!;
   throw new ConfigLoadFailedError({

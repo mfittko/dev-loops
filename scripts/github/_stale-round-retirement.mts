@@ -17,7 +17,7 @@ interface RoundUnit { scope: string; angles: string[] }
 interface RoundKey { repo: string; pr: number | string; gate: string; headSha: unknown; tmpRoot: string }
 /** The fields of a retirement result that the automatic retirement reads; a skipped retirement is `{ noop: true }`. */
 type RetireOutcome = Partial<Awaited<ReturnType<typeof retireGateRound>>>;
-export interface RetireGateRoundArgs {
+interface RetireGateRoundArgs {
   gate: string;
   headSha: string;
   reason: string;
@@ -315,7 +315,7 @@ export function buildFullEmissionRecovery({ repo, pr, gate, headSha, tmpRoot }: 
 }
 
 /**
- * Retire the undispatched or finished round of one gate at one head, through retire-gate-round's logic, so a rebuilt
+ * Retire the undispatched or finished round of one gate at one head, through `retireGateRound`, so a rebuilt
  * context or a re-emission mints a fresh round (GATE-EXEC-ROUND-RETIREMENT). A round with a posted verdict (a findings
  * log at that head) is never retired, except a round whose open act items are all `remedyKind: pr_body` and whose PR body digest changed (issue 3604): it retires through the scoped body-reading retirement when the caller passes a non-empty `bodyReadingUnits` list and `currentPrBodySha256`; it also retires each of the caller's `units` that holds an angle of an open PR-body act item. A whole-round call (`wholeRound`) also retires such a round without a `bodyReadingUnits` list and reruns every unit, and retires a posted round whose recorded spec digest differs from the loaded digests. Any other posted round gets a refusal with a `recovery` field. So does a round
  * with a live sentinel (no valid artifact for its unit newer than it): its reviewer may still be running. An error other
