@@ -12,6 +12,7 @@ import {
   detectSubagentAvailability,
 } from "@dev-loops/core/loop/worktree-guard";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
+import { WORKTREE_LIST_FAILED, WORKTREE_REFUSALS } from "./_worktree-refusals.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 const DEVLOOPS_PREFLIGHT_BYPASS_VAR = "DEVLOOPS_PREFLIGHT_BYPASS";
 const USAGE = `Usage:
@@ -88,7 +89,7 @@ function checkWorktreeIsolation({ cwd, env, gitCommand = "git" }) {
     return {
       ok: false,
       error: "worktree_list_failed",
-      guidance: "Could not run `git worktree list`. Verify the repository is a valid git working directory.",
+      guidance: WORKTREE_LIST_FAILED.preFlight,
     };
   }
   const mainWorktreePath = parseMainWorktreePath(worktreeListOutput);
@@ -100,35 +101,11 @@ function checkWorktreeIsolation({ cwd, env, gitCommand = "git" }) {
   // Shared decision, site-local guidance keyed on the classifier's `detail`.
   // tmp/worktrees stays the default and recommended location; an outside
   // checkout is admitted only when the real core-isolation invariant holds.
-  const ensureWorktree = `  ${renderCliText("node <dev-loops-package-root>/cli/index.mjs loop ensure-worktree --repo-root <main> --issue <n>", { env })}\n`;
-  const GUIDANCE = {
-    main_checkout:
-      `Current directory appears to be the main git checkout (${mainWorktreePath}).\n` +
-      "Local implementation requires worktree isolation. Create a worktree:\n" +
-      ensureWorktree +
-      "  (creates+provisions tmp/worktrees/dev-loops/<kind>-<n> from origin/main)\n" +
-      "Then re-run from the worktree directory.",
-    outside_not_isolated:
-      "Local implementation requires worktree isolation, but this checkout is outside tmp/worktrees/ and its node_modules/@dev-loops/core does not resolve to its own packages/core. Create a worktree:\n" +
-      ensureWorktree +
-      "  (creates+provisions tmp/worktrees/dev-loops/<kind>-<n> from origin/main)\n" +
-      "Then re-run from the worktree directory.",
-    fake_worktree:
-      "Current directory is under tmp/worktrees/ but is not a real git worktree.\n" +
-      "Create a worktree with:\n" +
-      ensureWorktree +
-      "  (creates+provisions tmp/worktrees/dev-loops/<kind>-<n> from origin/main)\n" +
-      "Then re-run from the worktree directory.",
-    core_escapes:
-      "Worktree isolation violation: node_modules/@dev-loops/core resolves OUTSIDE this worktree's own packages/core (WORKTREE-DEPS-ISOLATED / WORKTREE-CREATE-PROVISION). " +
-      "A worktree must resolve its own packages/core, not the main checkout's. Re-provision the worktree with:\n" +
-      ensureWorktree +
-      "Then re-run from the worktree directory.",
-  };
+  const ensure = renderCliText("node <dev-loops-package-root>/cli/index.mjs loop ensure-worktree --repo-root <main> --issue <n>", { env });
   return {
     ok: false,
     error: decision.error,
-    guidance: GUIDANCE[decision.detail],
+    guidance: WORKTREE_REFUSALS[decision.detail as keyof typeof WORKTREE_REFUSALS]?.preFlight({ mainPath: mainWorktreePath, ensure }),
     mainWorktreePath: mainWorktreePath ?? undefined,
   };
 }

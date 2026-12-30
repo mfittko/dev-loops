@@ -76,7 +76,7 @@
   "scripts/loop/judge-pass.mts": 77,
   "scripts/loop/match-copilot-threads-to-gate-findings.mts": 28,
   "scripts/loop/pre-commit-branch-guard.mts": 9,
-  "scripts/loop/pre-flight-gate.mts": 21,
+  "scripts/loop/pre-flight-gate.mts": 20,
   "scripts/loop/pre-pr-ready-gate.mts": 21,
   "scripts/loop/pre-write-remote-freshness-guard.mts": 38,
   "scripts/loop/resolve-gate-dispatch.mts": 7,
