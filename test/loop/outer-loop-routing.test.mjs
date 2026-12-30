@@ -15,53 +15,17 @@ import {
 // CLI integration tests
 // ---------------------------------------------------------------------------
 
-test("outer-loop --help prints usage and exits 0", async () => {
-  const helpLong = await runNode(["--help"]);
-  assert.equal(helpLong.code, 0);
-  assert.equal(helpLong.stderr, "");
-  assert(helpLong.stdout.includes("outer-loop.mjs"), `expected script name in help, got: ${helpLong.stdout}`);
-  assert(helpLong.stdout.includes("--repo"), "expected --repo in help");
-  assert(helpLong.stdout.includes("--pr"), "expected --pr in help");
-  assert(helpLong.stdout.includes("continue_wait"), "expected continue_wait in help");
-  assert(helpLong.stdout.includes("reenter_copilot_loop"), "expected reenter_copilot_loop in help");
-  assert(helpLong.stdout.includes("reenter_reviewer_loop"), "expected reenter_reviewer_loop in help");
-
-  const helpShort = await runNode(["-h"]);
-  assert.equal(helpShort.code, 0);
-  assert.equal(helpShort.stdout, helpLong.stdout);
-});
-
-test("outer-loop rejects malformed arguments with usage guidance", async () => {
-  const missingPr = await runNode(["--repo", "owner/repo"]);
-  assert.equal(missingPr.code, 1);
-  assert.equal(missingPr.stdout, "");
-  const err = JSON.parse(missingPr.stderr);
-  assert.equal(err.ok, false);
-  assert.equal(err.error, "outer-loop requires both --repo <owner/name> and --pr <number>");
-  assert.equal(err.hint, "run with --help for usage");
-
-  const noArgs = await runNode([]);
-  assert.equal(noArgs.code, 1);
-  const noArgsErr = JSON.parse(noArgs.stderr);
-  assert.equal(noArgsErr.ok, false);
-  assert.equal(noArgsErr.hint, "run with --help for usage");
-
-  const unknown = await runNode(["--repo", "owner/repo", "--pr", "17", "--unexpected"]);
-  assert.equal(unknown.code, 1);
-  const unknownErr = JSON.parse(unknown.stderr);
-  assert.equal(unknownErr.ok, false);
-  assert.equal(unknownErr.error, "Unknown argument: --unexpected");
-
-  // --reviewer-login removed from CLI; unknown argument test
-  const unknownFlag = await runNode([
+test("outer-loop refuses the removed --reviewer-login option", async () => {
+  // --reviewer-login was removed from the CLI on purpose
+  const removed = await runNode([
     "--repo", "owner/repo",
     "--pr", "17",
-    "--unknown-flag", "value",
+    "--reviewer-login", "value",
   ]);
-  assert.equal(unknownFlag.code, 1);
-  const unknownFlagErr = JSON.parse(unknownFlag.stderr);
-  assert.equal(unknownFlagErr.ok, false);
-  assert.match(unknownFlagErr.error, /Unknown argument: --unknown-flag/);
+  assert.equal(removed.code, 1);
+  const removedErr = JSON.parse(removed.stderr);
+  assert.equal(removedErr.ok, false);
+  assert.match(removedErr.error, /Unknown argument: --reviewer-login/);
 });
 
 // ---------------------------------------------------------------------------

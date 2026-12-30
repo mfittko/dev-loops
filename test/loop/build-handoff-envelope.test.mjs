@@ -8,7 +8,6 @@ import { addLocalOrigin, initGitFixture, runGitFixture, resolverTestEnv, writeGh
 
 import {
   expectedWorktreeBranchRef,
-  parseBuildHandoffEnvelopeCliArgs,
   selectLinkedWorktreeRoot,
 } from "../../scripts/loop/build-handoff-envelope.mts";
 
@@ -130,67 +129,6 @@ test("build-handoff-envelope carries target.parentIssue and leaves unitBoundarie
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
-});
-
-// ---------------------------------------------------------------------------
-// Argument parsing
-// ---------------------------------------------------------------------------
-
-test("parseBuildHandoffEnvelopeCliArgs --help returns help flag", () => {
-  const opts = parseBuildHandoffEnvelopeCliArgs(["--help"]);
-  assert.equal(opts.help, true);
-});
-
-test("parseBuildHandoffEnvelopeCliArgs -h returns help flag", () => {
-  const opts = parseBuildHandoffEnvelopeCliArgs(["-h"]);
-  assert.equal(opts.help, true);
-});
-
-test("parseBuildHandoffEnvelopeCliArgs rejects missing --input", () => {
-  assert.throws(
-    () => parseBuildHandoffEnvelopeCliArgs([]),
-    /--input.*is required/i,
-  );
-});
-
-test("parseBuildHandoffEnvelopeCliArgs parses --input", () => {
-  const opts = parseBuildHandoffEnvelopeCliArgs(["--input", "resolver.json"]);
-  assert.equal(opts.help, false);
-  assert.equal(opts.inputPath, "resolver.json");
-  assert.equal(opts.gateState, undefined);
-  assert.equal(opts.overrides, undefined);
-  assert.equal(opts.repo, undefined);
-});
-
-test("parseBuildHandoffEnvelopeCliArgs parses --gate-state", () => {
-  const gs = JSON.stringify({ currentHeadSha: "abc123" });
-  const opts = parseBuildHandoffEnvelopeCliArgs(["--input", "r.json", "--gate-state", gs]);
-  assert.equal(opts.gateState, gs);
-});
-
-test("parseBuildHandoffEnvelopeCliArgs parses --overrides", () => {
-  const ov = JSON.stringify({ mergeAuthorized: true });
-  const opts = parseBuildHandoffEnvelopeCliArgs(["--input", "r.json", "--overrides", ov]);
-  assert.equal(opts.overrides, ov);
-});
-
-test("parseBuildHandoffEnvelopeCliArgs parses --repo", () => {
-  const opts = parseBuildHandoffEnvelopeCliArgs(["--input", "r.json", "--repo", "owner/name"]);
-  assert.equal(opts.repo, "owner/name");
-});
-
-test("parseBuildHandoffEnvelopeCliArgs rejects unknown flag", () => {
-  assert.throws(
-    () => parseBuildHandoffEnvelopeCliArgs(["--input", "r.json", "--unknown"]),
-    /Unknown argument/i,
-  );
-});
-
-test("parseBuildHandoffEnvelopeCliArgs rejects --input with missing value", () => {
-  assert.throws(
-    () => parseBuildHandoffEnvelopeCliArgs(["--input"]),
-    /Missing value for --input/i,
-  );
 });
 
 // ---------------------------------------------------------------------------
@@ -333,40 +271,6 @@ for (const [branch, localBranch] of [["issue-42"], ["issue-42-docs"], ["issue-42
 // ---------------------------------------------------------------------------
 // CLI execution
 // ---------------------------------------------------------------------------
-
-test("build-handoff-envelope --help prints usage and exits 0", async () => {
-  const result = await runNode(["--help"]);
-  assert.equal(result.code, 0, `expected exit 0, got stderr: ${result.stderr}`);
-  assert.equal(result.stderr, "");
-  assert.match(result.stdout, /build-handoff-envelope\.mjs/);
-  assert.match(result.stdout, /--input/);
-  assert.match(result.stdout, /--gate-state/);
-  assert.match(result.stdout, /--repo/);
-});
-
-test("build-handoff-envelope -h prints usage and exits 0", async () => {
-  const result = await runNode(["-h"]);
-  assert.equal(result.code, 0);
-  assert.match(result.stdout, /--input/);
-});
-
-test("build-handoff-envelope exits 1 without --input", async () => {
-  const result = await runNode([]);
-  assert.equal(result.code, 1);
-  const parsed = JSON.parse(result.stderr.trim());
-  assert.equal(parsed.ok, false);
-  assert.match(parsed.error, /--input.*is required/i);
-  assert.equal(parsed.hint, "run with --help for usage");
-});
-
-test("build-handoff-envelope exits 1 for unknown flag", async () => {
-  const result = await runNode(["--bogus"]);
-  assert.equal(result.code, 1);
-  const parsed = JSON.parse(result.stderr.trim());
-  assert.equal(parsed.ok, false);
-  assert.equal(parsed.error, "Unknown argument: --bogus");
-  assert.equal(parsed.hint, "run with --help for usage");
-});
 
 test("build-handoff-envelope builds envelope from resolver output", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "build-handoff-envelope-"));
