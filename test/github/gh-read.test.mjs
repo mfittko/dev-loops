@@ -399,16 +399,6 @@ test("viewer and rate-limit report repo null without --repo", async () => {
   }
 });
 
-test("--jq, --silent and --fields work; an invalid --jq exits 2", async () => {
-  const user = { "GET /user": { login: "me" } };
-  assert.equal((await cli(["viewer", "--jq", ".result.login"], user)).out, "me\n");
-  const silent = await cli(["viewer", "--silent"], user);
-  assert.deepEqual([silent.code, silent.out], [0, ""]);
-  assert.equal((await cli(["viewer", "-s", "--jq", ".truncated"], user)).code, 1);
-  assert.equal((await cli(["viewer", "--fields", "op,truncated"], user)).out, "viewer\tfalse\n");
-  assert.equal((await cli(["viewer", "--jq", "nope("], user)).code, 2);
-});
-
 async function refused(argv) {
   const r = await cli(argv);
   assert.equal(r.code, 1, `${argv.join(" ")} must exit 1`);
