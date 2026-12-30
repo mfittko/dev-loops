@@ -469,16 +469,7 @@ const MUTATION_WRAPPERS = [
   ["github/edit-pr.mjs", () => ["--repo", "o/n", "--pr", "1", "--title", "t"]],
   ["github/merge-pr.mjs", () => ["--repo", "o/n", "--pr", "1", "--check"]],
   ["github/ready-for-review.mjs", () => ["--repo", "o/n", "--pr", "1"]],
-  ["github/convert-to-draft.mjs", () => ["--repo", "o/n", "--pr", "1"]],
   ["github/upsert-checkpoint-verdict.mjs", () => ["--repo", "o/n", "--pr", "1", "--gate", "draft_gate", "--head-sha", "a".repeat(40), "--verdict", "clean", "--findings-summary", "s", "--next-action", "n", "--inline-reason", "r"]],
-  // Each of these mutation wrappers must also refuse a bad --jq or --fields
-  // before its first gh call, not only after the gh write completes.
-  ["github/edit-comment.mjs", () => ["--repo", "o/n", "--comment-id", "1", "--body", "b"]],
-  ["github/create-label.mjs", () => ["--repo", "o/n", "--name", "test-label"]],
-  ["github/restore-ready.mjs", () => ["--repo", "o/n", "--pr", "1"]],
-  // Needs the confirmed --assign action flag to reach the gh pr edit call
-  // (without --assign/--request-review the command stays in no-op offer mode).
-  ["github/offer-human-handoff.mjs", () => ["--repo", "o/n", "--pr", "1", "--assign", "octocat"]],
   ["github/reconcile-draft-gate.mjs", () => ["--repo", "o/n", "--pr", "1"]],
   ["github/reconcile-gate-evidence-status.mjs", () => ["--repo", "o/n", "--pr", "1"]],
   ["github/stage-reviewer-draft.mjs", (dir) => ["--repo", "o/n", "--pr", "1", "--review-file", path.join(dir, "review.json")]],

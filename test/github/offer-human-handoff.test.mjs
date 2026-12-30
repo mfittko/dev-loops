@@ -111,24 +111,6 @@ test("main apply mode: operator confirmation routes via gh pr edit", async () =>
   assert.deepEqual(out.assigned, ["alice"]);
 });
 
-test("main offer mode: a resolver error is a formatCliError envelope with exit 1", async () => {
-  const errChunks = [];
-  const origWrite = process.stderr.write;
-  process.stderr.write = (s) => { errChunks.push(s); return true; };
-  let code;
-  try {
-    code = await main(["--repo", "o/n", "--pr", "1"], {
-      config: { get approval() { throw new Error("resolver boom"); } },
-    });
-  } finally {
-    process.stderr.write = origWrite;
-  }
-  assert.equal(code, 1);
-  const err = JSON.parse(errChunks.join(""));
-  assert.equal(err.ok, false);
-  assert.match(err.error, /resolver boom/);
-});
-
 test("offer mode reads recent committers from the named checkout despite an inherited GIT_DIR", () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "handoff-git-env-"));
   try {

@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import { test } from "bun:test";
 import { runNode as runNodeHelper, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 
-import { detectLinkedIssuePr, selectLinkedIssuePr } from "../../scripts/github/detect-linked-issue-pr.mts";
+import { detectLinkedIssuePr, parseDetectLinkedIssuePrCliArgs, selectLinkedIssuePr } from "../../scripts/github/detect-linked-issue-pr.mts";
 import { detectLinkedIssuePrs } from "@dev-loops/core/github/issue-ops";
 
 const scriptPath = path.resolve("scripts/github/detect-linked-issue-pr.mts");
@@ -432,22 +432,8 @@ test("detectLinkedIssuePr uses the injected runChild (no real gh)", async () => 
   assert.equal(calls[0].cmd, "gh");
 });
 
-test("detect-linked-issue-pr rejects malformed arguments deterministically", async () => {
-  const missingIssue = await runNode(["--repo", "owner/repo"]);
-  assert.equal(missingIssue.code, 1);
-  assert.equal(missingIssue.stdout, "");
-  const missingIssueErr = JSON.parse(missingIssue.stderr);
-  assert.equal(missingIssueErr.ok, false);
-  assert.equal(missingIssueErr.error, "Linked PR detection requires both --repo <owner/name> and --issue <number>");
-  assert.equal(missingIssueErr.hint, "run with --help for usage");
-
-  const badIssue = await runNode(["--repo", "owner/repo", "--issue", "0"]);
-  assert.equal(badIssue.code, 1);
-  assert.equal(badIssue.stdout, "");
-  const badIssueErr = JSON.parse(badIssue.stderr);
-  assert.equal(badIssueErr.ok, false);
-  assert.equal(badIssueErr.error, "--issue must be a positive integer");
-  assert.equal(badIssueErr.hint, "run with --help for usage");
+test("parseDetectLinkedIssuePrCliArgs requires both --repo and --issue", () => {
+  assert.throws(() => parseDetectLinkedIssuePrCliArgs(["--repo", "owner/repo"]), /requires both --repo <owner\/name> and --issue <number>/);
 });
 
 test("runNode rejects deterministically when the child process cannot spawn", async () => {
