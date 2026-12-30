@@ -16,7 +16,7 @@ import { forecastWlocs, lintSizeForecast } from "@dev-loops/core/loop/size-forec
 import { indexDecisionRecords } from "../../scripts/lib/decision-records.mts";
 import { lintSimplestDesign, lintSpec, lintStateRecoveryRows, runCli as specLint } from "../../scripts/loop/spec-lint.mts";
 
-const main = (argv, io) => exitCodeOf(() => specLint(argv, io));
+const main = exitCodeOf(specLint);
 
 const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
 const tempDirs = [];

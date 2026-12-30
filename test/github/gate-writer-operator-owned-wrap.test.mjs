@@ -23,7 +23,7 @@ import { runCli as commentIssueCommand } from "../../scripts/github/comment-issu
 import { captureStream, exitCodeOf, makeGhStub } from "../_helpers.mjs";
 import { sanitizeCopilotSummonTokens } from "../../packages/core/src/github/copilot-helpers.mts";
 
-const runCommentIssue = (argv, io) => exitCodeOf(() => commentIssueCommand(argv, io));
+const runCommentIssue = exitCodeOf(commentIssueCommand);
 
 const SHA = "a".repeat(40);
 

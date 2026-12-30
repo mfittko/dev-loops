@@ -105,7 +105,7 @@ describe("gate diff path text", () => {
 
   it("the refinement audit and the freshness guard list each path", async () => {
     let stdout = "";
-    const code = await exitCodeOf(() => runRefinementAudit(["--root", repoRoot, "--paths", "scripts,docs"], { stdout: { write: (chunk) => { stdout += chunk; } } }));
+    const code = await exitCodeOf(runRefinementAudit)(["--root", repoRoot, "--paths", "scripts,docs"], { stdout: { write: (chunk) => { stdout += chunk; } } });
     assert.equal(code, 0);
     const tracked = TABLE.map(([, head]) => head).filter((head) => /^(?:scripts|docs)\//u.test(head ?? "")).sort();
     assert.deepEqual(JSON.parse(stdout).auditedFiles.map((file) => file.path).sort(), tracked);

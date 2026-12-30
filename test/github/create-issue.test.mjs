@@ -10,7 +10,7 @@ import { parseListIssuesCliArgs } from "../../scripts/github/list-issues.mts";
 import { captureStream, exitCodeOf, makeGhStub, useGhBridge } from "../_helpers.mjs";
 import { fakeGitHubFetch } from "../_github-fake.mjs";
 
-const runCli = (argv, io) => exitCodeOf(() => command(argv, io));
+const runCli = exitCodeOf(command);
 
 function stubGh({ code = 0, stdout, stderr = "", list = { stdout: "[]" } } = {}) {
   const create = { code, stdout: code === 0 ? (stdout ?? "https://github.com/o/n/issues/42\n") : "", stderr };

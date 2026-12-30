@@ -385,6 +385,18 @@ export function captureStream() {
   return { write: (s) => { data += s; }, get: () => data };
 }
 
+// The exit code that a `runCli` of the command runner leaves on the process; the caller's own code stays.
+export const exitCodeOf = (runCli) => async (argv, io) => {
+  const saved = process.exitCode;
+  process.exitCode = 0;
+  try {
+    await runCli(argv, io);
+    return process.exitCode ?? 0;
+  } finally {
+    process.exitCode = saved ?? 0;
+  }
+};
+
 // In-memory `run(cmd, args)` stub for scripts/github/*.mjs unit tests that
 // inject a two-arg `run` (not makeGhMock's four-arg `runChild`, and without
 // makeGhMock's PATH-stub-parity exit-code-on-overflow contract or its
@@ -498,18 +510,6 @@ export function runGitFixture(cwd, args) {
     throw new Error(`git ${args.join(" ")} failed (${result.status}): ${result.stderr}`);
   }
   return result.stdout.trim();
-}
-
-/** The exit code that an in-process command on the runner set; the caller's own code stays. */
-export async function exitCodeOf(run) {
-  const saved = process.exitCode;
-  process.exitCode = 0;
-  try {
-    await run();
-    return process.exitCode ?? 0;
-  } finally {
-    process.exitCode = saved ?? 0;
-  }
 }
 
 /**

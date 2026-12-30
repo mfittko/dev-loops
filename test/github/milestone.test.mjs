@@ -4,7 +4,7 @@ import { test } from "bun:test";
 import { runCli as command } from "../../scripts/github/milestone.mts";
 import { captureStream, exitCodeOf, makeGhStub } from "../_helpers.mjs";
 
-const runCli = (argv, io) => exitCodeOf(() => command(argv, io));
+const runCli = exitCodeOf(command);
 
 const MILESTONE = { number: 4, title: "v1.3.0", state: "open", due_on: "2026-12-31T00:00:00Z", description: "d", html_url: "https://github.com/o/n/milestone/4" };
 const SHAPED = { number: 4, title: "v1.3.0", state: "open", dueOn: "2026-12-31T00:00:00Z", description: "d", url: "https://github.com/o/n/milestone/4" };

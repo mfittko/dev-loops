@@ -111,7 +111,7 @@ test("freshness guard exits non-zero with usage when --branch is missing", async
 // The refusal line of a failed run, with the exit code that the runner set.
 async function failedRun(args, io) {
   let errText = "";
-  const code = await exitCodeOf(() => runCli(args, { stdout: { write: () => {} }, stderr: { write: (chunk) => { errText += chunk; } }, ...io }));
+  const code = await exitCodeOf(runCli)(args, { stdout: { write: () => {} }, stderr: { write: (chunk) => { errText += chunk; } }, ...io });
   assert.equal(code, 1);
   return JSON.parse(errText);
 }

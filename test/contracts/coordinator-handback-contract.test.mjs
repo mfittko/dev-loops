@@ -111,7 +111,7 @@ test("issue 3778 ac:3 every missing_fields refusal carries a recovery naming the
   }
 });
 
-const handback = (argv, io) => exitCodeOf(() => handbackCli(argv, io));
+const handback = exitCodeOf(handbackCli);
 
 test("issue 3778 ac:4 the contract rule and the usage text state the pre-PR decision stop", async () => {
   assert.match(await rule(), /pre-PR decision stop[^.]*omits `pr` and `head`/);

@@ -34,7 +34,7 @@ Optional:
   --repo <slug>  Repository slug (auto-detected from git remote when omitted)
 
 ${JQ_OUTPUT_USAGE}
-(A valid filter changes only the --json output. A wrong --jq or --fields exits 2 with or without --json.)
+(A valid filter and --silent change only the --json output. A wrong --jq or --fields exits 2 with or without --json.)
 
 Exit codes:
   0  Success

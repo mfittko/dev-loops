@@ -33,7 +33,7 @@ async function handback({ packet = PACKET, target = { repo: "o/n", issue: 41 }, 
     useGhBridge(runChild);
     const stdout = sink();
     const stderr = sink();
-    const code = await exitCodeOf(() => runCli(["--packet", file, "--execution", "c1-aaaaaaaa", ...argv], { stdout, stderr, cwd: dir, boardBudgetMs: budgetMs, ...(stub ? { runChild } : {}), verifyReceipts: async () => ({ ok: true, target }) }));
+    const code = await exitCodeOf(runCli)(["--packet", file, "--execution", "c1-aaaaaaaa", ...argv], { stdout, stderr, cwd: dir, boardBudgetMs: budgetMs, ...(stub ? { runChild } : {}), verifyReceipts: async () => ({ ok: true, target }) });
     const moves = calls.filter((args) => args.some((arg) => arg.includes("updateProjectV2ItemFieldValue"))).length;
     return { code, stdout: stdout.text, lines: stderr.text.split("\n").filter(Boolean), board, calls, budgets, moves, file };
   } finally {

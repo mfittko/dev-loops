@@ -15,7 +15,7 @@ import { detectGrillProvenance, detectSpecChangedSinceGrill } from "@dev-loops/c
 import { captureStream, exitCodeOf, makeGhStub, useGhBridge, writeGhStub } from "../_helpers.mjs";
 import { boardRunChild } from "../projects/_fixtures.mjs";
 
-const runCli = (argv, io) => exitCodeOf(() => command(argv, io));
+const runCli = exitCodeOf(command);
 
 const COMMENT_URL = "https://github.com/o/n/issues/7#issuecomment-123";
 

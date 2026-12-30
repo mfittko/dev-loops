@@ -12,8 +12,8 @@ import { BRIDGE_IMPORT, captureStream, exitCodeOf, makeGhStub, useGhBridge } fro
 import { githubAnswer } from "../_github-fake.mjs";
 import { editIssue as coreEditIssue } from "@dev-loops/core/github/issue-ops";
 
-const runCli = (argv, io) => exitCodeOf(() => editCommand(argv, io));
-const commentRunCli = (argv, io) => exitCodeOf(() => commentCommand(argv, io));
+const runCli = exitCodeOf(editCommand);
+const commentRunCli = exitCodeOf(commentCommand);
 
 function stubGh({ code = 0, stderr = "" } = {}) {
   const stub = makeGhStub([{ code, stdout: code === 0 ? "https://github.com/o/n/issues/17\n" : "", stderr }], { repeatLastOnOverflow: true });

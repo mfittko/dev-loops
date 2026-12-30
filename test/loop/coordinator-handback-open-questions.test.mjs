@@ -63,7 +63,7 @@ test("the CLI exits 1 on question_not_operator_scope and the usage names openQue
     const file = path.join(dir, "packet.json");
     await writeFile(file, JSON.stringify({ ...good, openQuestions: [{ question: "File it?", scope: "nope" }] }));
     const stdout = sink();
-    assert.equal(await exitCodeOf(() => runCli(["--packet", file, "--execution", "c1-aaaaaaaa"], { stdout, stderr: sink(), verifyReceipts: async () => ({ ok: true }) })), 1);
+    assert.equal(await exitCodeOf(runCli)(["--packet", file, "--execution", "c1-aaaaaaaa"], { stdout, stderr: sink(), verifyReceipts: async () => ({ ok: true }) }), 1);
     assert.equal(JSON.parse(stdout.text).refusal, "question_not_operator_scope");
     const help = sink();
     await runCli(["--help"], { stdout: help, stderr: sink() });
