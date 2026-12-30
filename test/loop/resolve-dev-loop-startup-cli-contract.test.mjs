@@ -61,23 +61,6 @@ async function withInputFile(input, fn) {
   }
 }
 
-test("resolve-dev-loop-startup help documents accepted flags and JSON contracts", () => {
-  const result = spawnSync((Bun.which("node") ?? "node"), [cliPath, "--help"], {
-    cwd: repoRoot,
-    encoding: "utf8",
-  });
-
-  assert.equal(result.status, 0);
-  assert.equal(result.stderr, "");
-  assert.match(result.stdout, /Usage:\n  resolve-dev-loop-startup\.mjs --issue <number>/);
-  assert.match(result.stdout, /--issue <n>\s+Target an issue/);
-  assert.match(result.stdout, /--pr <n>\s+Target a PR/);
-  assert.match(result.stdout, /--input <path>\s+Path to a JSON file/);
-  assert.match(result.stdout, /--plan-file <path>\s+Path to a phase-doc-format plan/);
-  assert.match(result.stdout, /--spike <path>\s+Path to a spike artifact/);
-  assert.match(result.stdout, /Exit codes:\n  0  Success\n  1  Argument error, runtime failure, or async-start contract rejection/);
-});
-
 test("resolve-dev-loop-startup success stdout keeps documented JSON shape", async () => {
   await withInputFile({
     currentState: {

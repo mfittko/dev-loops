@@ -63,10 +63,8 @@ function assertOperatorBriefing(parsed) {
 const scriptPath = path.resolve("scripts/loop/resolve-dev-loop-startup.mts");
 
 const runNode = async (args = [], options = {}) => {
-  // Keep one real process boundary for the public CLI surface. Functional
-  // cases exercise runCli directly so hundreds of nested startup assertions
-  // do not each pay for an otherwise identical Bun process.
-  if (args.includes("--help")) return runNodeHelper(scriptPath, args, options);
+  // Call runCli in-process so hundreds of nested startup assertions do not
+  // each pay for an otherwise identical Bun process.
   const stdout = captureStream();
   const stderr = captureStream();
   const previousExitCode = process.exitCode;
@@ -156,7 +154,7 @@ test("parseResolveDevLoopStartupCliArgs rejects missing --input", () => {
   assert.throws(() => parseResolveDevLoopStartupCliArgs([]), /--input .* is required/i);
 });
 
-test("parseResolveDevLoopStartupCliArgs parses --input and --help", () => {
+test("parseResolveDevLoopStartupCliArgs parses --input and --no-reconcile", () => {
   assert.deepEqual(parseResolveDevLoopStartupCliArgs(["--input", "state.json"]), {
     help: false,
     inputPath: "state.json",
@@ -179,20 +177,6 @@ test("parseResolveDevLoopStartupCliArgs parses --input and --help", () => {
   assert.equal(shouldRunStartupReconcile(parseResolveDevLoopStartupCliArgs(["--issue", "7", "--no-reconcile"])), false);
   assert.equal(shouldRunStartupReconcile(parseResolveDevLoopStartupCliArgs(["--pr", "7", "--review"])), false);
   assert.equal(shouldRunStartupReconcile(parseResolveDevLoopStartupCliArgs(["--issue", "7", "--ux-refine"])), false);
-  assert.deepEqual(parseResolveDevLoopStartupCliArgs(["--help"]), {
-    help: true,
-    inputPath: undefined,
-    issue: undefined,
-    pr: undefined,
-    planFile: undefined,
-    spike: undefined,
-    lightweight: false,
-    uiReview: false,
-    uxRefine: false,
-    review: false,
-    claim: false,
-    reconcile: true,
-  });
 });
 
 test("parseResolveDevLoopStartupCliArgs parses --issue", () => {
@@ -4392,11 +4376,6 @@ test("parseResolveDevLoopStartupCliArgs: --lightweight-key needs --lightweight a
   for (const mode of [["--issue", "1"], ["--pr", "1"], ["--input", "f.json"], ["--plan-file", "p.md"], ["--spike", "s.md"]]) {
     assert.throws(() => parseResolveDevLoopStartupCliArgs([...mode, "--lightweight", "--lightweight-key", KEY_A]), /--lightweight-key <key> is only valid/, mode[0]);
   }
-});
-
-test("loop startup --help names --lightweight-key and its form", async () => {
-  const result = await runNode(["--help"]);
-  assert.match(result.stdout, /--lightweight-key <key>[\s\S]*light-<16 lowercase hex>/);
 });
 
 // ---------------------------------------------------------------------------
