@@ -19,6 +19,8 @@ import { evaluateCommentDiscipline } from "../../scripts/loop/check-comment-disc
 import { evaluateSpawnTimeout } from "../../scripts/loop/check-spawn-timeout.mts";
 import { detectMergeBaseChangedFiles, detectWorkingTreeChangedFiles } from "../../scripts/loop/detect-change-scope.mts";
 import { parseNameStatus } from "../../scripts/loop/check-adr-tripwire.mts";
+import { checkBaseFreshness } from "../../scripts/loop/pre-write-remote-freshness-guard.mts";
+import { runCli as runRefinementAudit } from "../../scripts/loop/run-refinement-audit.mts";
 import { runGitFixture } from "../_helpers.mjs";
 
 // [label, path at head, path at base (rename or deletion), why the filtered diff excludes it]
@@ -99,6 +101,30 @@ describe("gate diff path text", () => {
     const ends = TABLE.flatMap(([, head, base]) => [head, base]).filter(Boolean).sort();
     assert.deepEqual(detectMergeBaseChangedFiles({ base: "base", head: "HEAD", cwd: repoRoot }).files.sort(), ends);
     assert.deepEqual(detectWorkingTreeChangedFiles({ base: "base", cwd: repoRoot }).files.sort(), ends);
+  });
+
+  it("the refinement audit and the freshness guard list each path", async () => {
+    let stdout = "";
+    const exitCode = process.exitCode;
+    await runRefinementAudit(["--root", repoRoot, "--paths", "scripts,docs"], { stdout: { write: (chunk) => { stdout += chunk; } } });
+    process.exitCode = exitCode ?? 0;
+    const tracked = ["scripts", "docs"].flatMap((dir) => git("ls-files", "--", dir).split("\n").map((line) => line.trim()));
+    assert.deepEqual(JSON.parse(stdout).auditedFiles.map((file) => file.path), tracked);
+
+    // A branch at the base content lacks the head commit, so every changed path is a foreign file.
+    const clone = await mkdtemp(path.join(os.tmpdir(), "gate-diff-stale-"));
+    try {
+      gitIn(clone, "clone", "-q", repoRoot, ".");
+      gitIn(clone, "checkout", "-q", "-b", "topic", "origin/base");
+      await put("topic.txt", "topic\n", clone);
+      gitIn(clone, "add", "-A");
+      gitIn(clone, "commit", "-q", "-m", "topic");
+      const freshness = await checkBaseFreshness({ base: "main", cwd: clone, trusted: true });
+      const foreign = gitIn(clone, "diff", "--name-only", "origin/main..HEAD").split("\n").map((line) => line.trim()).filter((line) => line && line !== "topic.txt");
+      assert.deepEqual(freshness.foreignFiles, foreign);
+    } finally {
+      await rm(clone, { recursive: true, force: true });
+    }
   });
 
   it("keeps a trailing space on the last name-status row", () => {
