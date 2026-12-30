@@ -165,6 +165,11 @@ test("editComment: rejects an empty --body", async () => {
   await assert.rejects(() => editComment({ repo: "o/n", commentId: 7, body: "   " }, { run }), /--body must not be empty/);
 });
 
+test("editComment: refuses neither body nor bodyFile before a GitHub call", async () => {
+  const run = async () => assert.fail("no GitHub call expected");
+  await assert.rejects(() => editComment({ repo: "o/n", commentId: 7 }, { run }), /--body must not be empty/);
+});
+
 test("editComment: refuses a body containing a raw issue/PR id (guard, #1731)", async () => {
   const { run } = stubGh([]);
   await assert.rejects(

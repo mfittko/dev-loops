@@ -103,6 +103,7 @@ Contract:
 
 Detect whether an issue already has an open linked PR in the same repository.
 `--help` lists the inputs, the output shape and the error form.
+Malformed arguments and failed GitHub calls exit non-zero.
 
 Contract:
 - queries issue timeline linked-PR events (`CONNECTED_EVENT`, `CROSS_REFERENCED_EVENT`)

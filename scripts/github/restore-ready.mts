@@ -55,7 +55,7 @@ const SHELL: CommandShell<RestoreOptions, Awaited<ReturnType<typeof restoreReady
   parse: parseRestoreReadyCliArgs,
   formatArgumentError: formatHintedError,
   ...TRUST_REFUSAL,
-  formatError: (error) =>(error instanceof CommentTrustConfigError ? TRUST_REFUSAL.formatError(error) : formatHintedError(error)),
+  formatError: (error) => (error instanceof CommentTrustConfigError ? TRUST_REFUSAL.formatError(error) : formatHintedError(error)),
   loadTrust: (_options, { cwd }) => loadCommentTrustConfig({ repoRoot: cwd }),
   operate: (options, { env, ghCommand, cwd }) => restoreReady(options, { env, ghCommand, repoRoot: cwd }),
   strictPaths: false,

@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
-import "../_cli-primitives.mts"; // loads config/gh-settings for the gh throttle
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { parseCommandArgs } from "@dev-loops/core/cli/primitives";
 import { listIssues as coreListIssues } from "@dev-loops/core/github/issue-ops";

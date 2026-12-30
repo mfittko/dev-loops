@@ -112,11 +112,11 @@ export function parseEditCommentCliArgs(argv: string[]): EditOptions {
 }
 
 async function resolveBody(options: EditTarget) {
-  if (options.bodyFile === undefined && options.body?.trim().length === 0) {
+  if (options.bodyFile === undefined && !options.body?.trim()) {
     throw new Error("--body must not be empty");
   }
   // allowStdin: `--body-file -` reads stdin (fd 0), mirroring edit-issue.mjs.
-  // `!`: the parser requires --body or --body-file, so the body is a string.
+  // `!`: the guard above leaves a body or a body file, so the body is a string.
   return (await resolveBodyOrFile({ body: options.body, bodyFile: options.bodyFile, allowStdin: true, allowEmptyBody: options.allowEmptyBody }))!;
 }
 
