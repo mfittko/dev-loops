@@ -26,6 +26,7 @@ async function readRaw(file: string, onUnread?: () => void) {
     const parsed = parseJsonText(await readFile(file, "utf8"));
     return parsed && typeof parsed === "object" ? (parsed as any) : null;
   } catch (error) {
+    // cast: fs and parse errors are Error objects; only a missing file carries ENOENT.
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") onUnread?.();
     return null;
   }

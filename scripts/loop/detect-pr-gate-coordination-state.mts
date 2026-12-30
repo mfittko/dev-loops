@@ -1216,7 +1216,8 @@ export async function onlyStaleGateRoundThreadsOpen({ threadsPayload, repo, pr, 
       if (readable.length === 0 && startsUnreadable(body)) continue;
       if (!marker || parseFindingMarker(readable[0]?.[0])?.severity === "question") return false;
       for (const [, fp] of readable) {
-        if (!(await isStaleJudgeActFingerprint({ repo, pr, gate, headSha: currentHeadSha, tmpRoot, repoRoot, fp }))) return false;
+        let unread = false;
+        if (!(await isStaleJudgeActFingerprint({ repo, pr, gate, headSha: currentHeadSha, tmpRoot, repoRoot, fp, onUnread: () => { unread = true; } }))) return unread ? NOT_READ : false;
       }
     }
     return true;
@@ -1228,7 +1229,8 @@ export async function onlyStaleGateRoundThreadsOpen({ threadsPayload, repo, pr, 
 async function hasPriorPreApprovalCodeActThreads({ threadsPayload, repo, pr, currentHeadSha, runtime }: ThreadScan) {
   const login = await loginOf(runtime);
   const repoRoot = runtime.repoRoot ?? resolveRepoRoot(process.cwd());
-  const lookup = { repo, pr, repoRoot, tmpRoot: resolveGateArtifactTmpRoot(repoRoot), headSha: currentHeadSha };
+  let unread = false;
+  const lookup = { repo, pr, repoRoot, tmpRoot: resolveGateArtifactTmpRoot(repoRoot), headSha: currentHeadSha, onUnread: () => { unread = true; } };
   for (const thread of threadsPayload) {
     const root = thread?.comments?.nodes?.[0];
     if (thread?.isResolved || root?.author?.login !== login) continue;
@@ -1239,7 +1241,7 @@ async function hasPriorPreApprovalCodeActThreads({ threadsPayload, repo, pr, cur
       if (await priorPreApprovalCodeAct({ ...lookup, ...member, review: root.pullRequestReview, round: marker.round } as Parameters<typeof priorPreApprovalCodeAct>[0])) return true;
     }
   }
-  return false;
+  return unread ? NOT_READ : false;
 }
 
 /** One live thread read: the generic and the gate-authored unresolved counts. */
@@ -1408,6 +1410,7 @@ export async function loadPrGateCoordinationContext(options: DetectTarget, baseR
   }
   // A readOnly reader (the loop board) reads many PRs from one checkout, so its unmerged files belong to none of them.
   const conflictFiles = runtime.readOnly ? [] : await fetchLocalConflictFiles(runtime);
+  let resolvedGateThreadsUnread = false;
   if (gateEvidence.currentHeadSha !== currentHeadSha) {
     throw new Error(`PR head changed while loading gate coordination facts for ${options.repo}#${options.pr}; refuse to evaluate mixed-head gate state.`);
   }
@@ -1505,8 +1508,9 @@ export async function loadPrGateCoordinationContext(options: DetectTarget, baseR
     // Resolved gate-authored threads (root author is the gate login) with their reply times; resolveDraftOpenActList binds them to the current head's round.
     // The login lookup runs only when a resolved thread carries a finding marker.
     resolvedGateThreads: threadsPayload.some((node) => node?.isResolved && parseFindingMarker(node?.comments?.nodes?.[0]?.body))
-      ? resolvedGateThreadsOf(threadsPayload, await loginOf(runtime).catch(() => null))
+      ? resolvedGateThreadsOf(threadsPayload, await loginOf(runtime).catch(() => { resolvedGateThreadsUnread = true; return null; }))
       : [],
+    resolvedGateThreadsUnread,
     // A count below 0 is a failed read, so neither thread fact was read.
     hasPriorPreApprovalCodeActThreads: isDraft && unresolvedGateThreadCount < 0 ? NOT_READ : isDraft && unresolvedGateThreadCount > 0
       && gateEvidence.draftGateMarker?.visible && gateEvidence.draftGateMarker.verdict === "clean"
@@ -1633,7 +1637,7 @@ export function declineClosedActFps(context: Json, logs: Json[], items: Json[]) 
  * `blockers` are the GATE-EXEC-SOFT-CAP blockers (those past the round cap, plus the blocked items of a body-only list at any round; below the cap every other act item goes to the fixer), or the `pending_human_decision` blockers above.
  * A hand-edited sealed ledger throws OUT_OF_BAND_WRITE.
  */
-export async function resolveDraftOpenActList(context: Json, { repoRoot, cap, operatorCleared = false, deferred = new Set(), gate = "draft_gate", baseMergeRound = isBaseMergeRound, baseOnlyMerge = ({ fromHead, head, mainRef, repoRoot: root }) => fixerEmitCarryAccepts({ originHead: fromHead, headSha: head, baseRef: mainRef, repoRoot: root }) }: { repoRoot: string; cap: number; operatorCleared?: boolean; deferred?: Set<string>; gate?: string; baseMergeRound?: typeof isBaseMergeRound; baseOnlyMerge?: BaseOnlyMerge }) {
+export async function resolveDraftOpenActList(context: Json, { repoRoot, cap, operatorCleared = false, deferred = new Set(), gate = "draft_gate", baseMergeRound = isBaseMergeRound, baseOnlyMerge = ({ fromHead, head, mainRef, repoRoot: root }) => fixerEmitCarryAccepts({ originHead: fromHead, headSha: head, baseRef: mainRef, repoRoot: root }), onUnread }: { repoRoot: string; cap: number; operatorCleared?: boolean; deferred?: Set<string>; gate?: string; baseMergeRound?: typeof isBaseMergeRound; baseOnlyMerge?: BaseOnlyMerge; onUnread?: () => void }) {
   const head = String(context.currentHeadSha ?? "").trim().toLowerCase();
   if (!/^[0-9a-f]{40,64}$/.test(head)) return null;
   const options = { repo: context.repo, pr: context.pr, gate, headSha: head };
@@ -1670,9 +1674,9 @@ export async function resolveDraftOpenActList(context: Json, { repoRoot, cap, op
   const pendingCount = allOpen.filter((f) => f.pendingHumanDecision).length;
   // A ready PR can have actionable findings even when no inline thread exists.
   if (gate === "pre_approval_gate") {
-    if (open.length === 0 && pendingCount > 0) return pendingDecision(log, head, await countCapRounds(options, { repoRoot, prBase: baseRefName, includeLiveCurrentHead: true }) - 1, pendingCount);
+    if (open.length === 0 && pendingCount > 0) return pendingDecision(log, head, await countCapRounds(options, { repoRoot, prBase: baseRefName, includeLiveCurrentHead: true, onUnread }) - 1, pendingCount);
     if (open.length === 0) return allDeferred ? { headSha: head, openActCount: 0, deferredAll: true, ...(operatorClosed ? { operatorClosed: true } : {}), blockers: [] } : null;
-    const round = await countCapRounds(options, { repoRoot, prBase: baseRefName, includeLiveCurrentHead: true }) - 1;
+    const round = await countCapRounds(options, { repoRoot, prBase: baseRefName, includeLiveCurrentHead: true, onUnread }) - 1;
     const blockers = isPastRoundCap(round, cap) ? routingBlockers(round) : [];
     const severities = open.flatMap((f: Json) => Array.isArray(f.clusterSeverities) && f.clusterSeverities.length ? f.clusterSeverities : [f.severity]);
     if (!blockers.length && (open.every(isDeltaBodyItem) || severities.every((s: Json) => normalizeSeverity(s) === "nit"))) return null;
@@ -1690,14 +1694,14 @@ export async function resolveDraftOpenActList(context: Json, { repoRoot, cap, op
       const merge = { fromHead: from, head, mainRef: `origin/${baseRefName}`, repoRoot };
       const baseOnly = await baseOnlyMerge(merge);
       // Issue 3691: an operator-decided list is carried across any merges-only round, a conflicted merge included; the past-cap return below keeps the carry to heads past the cap.
-      if ((baseOnly && priorOpen.every(isDeltaBodyItem)) || (operatorCleared && await baseMergeRound(merge))) { log = prior; open = priorOpen; ledgerHead = from; break; }
+      if ((baseOnly && priorOpen.every(isDeltaBodyItem)) || (operatorCleared && await baseMergeRound({ ...merge, onUnread }))) { log = prior; open = priorOpen; ledgerHead = from; break; }
       if (baseOnly) break;
     }
   }
-  if (open.length === 0 && pendingCount > 0) return pendingDecision(log, head, await countCapRounds(options, { repoRoot, prBase: baseRefName, includeLiveCurrentHead: true }) - 1, pendingCount);
+  if (open.length === 0 && pendingCount > 0) return pendingDecision(log, head, await countCapRounds(options, { repoRoot, prBase: baseRefName, includeLiveCurrentHead: true, onUnread }) - 1, pendingCount);
   if (open.length === 0) return allDeferred && ledgerHead === head ? { headSha: head, openActCount: 0, deferredAll: true, ...(operatorClosed ? { operatorClosed: true } : {}), blockers: [] } : null;
   // countCapRounds (countCompletedRounds without the base-merge-forced rounds) counts the round being posted, so the live ledger's round is one less; a base-merge-forced round never counts, as in the poster and the emitter.
-  const round = await countCapRounds({ ...options, headSha: ledgerHead }, { repoRoot, prBase: baseRefName, includeLiveCurrentHead: true }) - 1;
+  const round = await countCapRounds({ ...options, headSha: ledgerHead }, { repoRoot, prBase: baseRefName, includeLiveCurrentHead: true, onUnread }) - 1;
   // The emitter refuses an all-PR-body act list (delta_body_only_act_set): its only exit is the ADR 0271 body-only converged post at every round up to the cap (ADR 0332); past the ceiling (cap+2) the earlier routing holds.
   const pastCeiling = decideCapRound({ round, cap }).reason === "round_cap_reached";
   // A body-only list beside a pending decision is never `bodyOnly`.
@@ -1740,14 +1744,16 @@ export async function resolveLowOnlyDraftExit(context: Json, { repoRoot, deferre
 /**
  * Issue 3604: whether the gate whose round is posted at the current head (draft_gate while the PR is draft, else pre_approval_gate) holds a round of only PR-body act items
  * that read an older PR body than the live one. That round retires automatically and the body-only rerun follows, so the gate round is the next action
- * (GATE-EXEC-ROUND-RETIREMENT, GATE-EXEC-BODY-ONLY-RERUN). A probe that throws is NOT_READ: the earlier routing stays.
+ * (GATE-EXEC-ROUND-RETIREMENT, GATE-EXEC-BODY-ONLY-RERUN). A probe that throws, or a "no" after an unreadable gate context, is NOT_READ: the earlier routing stays.
  */
 export async function resolveBodyOnlyRetire(context: Json, { repoRoot, config = null }: { repoRoot: string; config?: Json }): Promise<boolean | typeof NOT_READ> {
   const head = String(context.currentHeadSha ?? "").trim().toLowerCase();
   if (!/^[0-9a-f]{40,64}$/.test(head) || typeof context.prData?.body !== "string") return false;
   const gate = context.prData.isDraft === true ? "draft_gate" : "pre_approval_gate";
   // The one probe the context writer uses: the latest round at the head, live or retained (the crash-resume state, AC5).
-  return isBodyOnlyRerun({ repo: context.repo, pr: context.pr, gate, headSha: head }, { repoRoot, bodySha256: prBodySha256(context.prData.body), config }).catch((): typeof NOT_READ => NOT_READ);
+  let unread = false;
+  return isBodyOnlyRerun({ repo: context.repo, pr: context.pr, gate, headSha: head }, { repoRoot, bodySha256: prBodySha256(context.prData.body), config, onUnread: () => { unread = true; } })
+    .then((retire) => retire || (unread ? NOT_READ : false), (): typeof NOT_READ => NOT_READ);
 }
 
 /**
@@ -1756,7 +1762,7 @@ export async function resolveBodyOnlyRetire(context: Json, { repoRoot, config = 
  * It also carries the growth numbers: `forecastWloc` of the linked issue now (null with no linked issue or forecast line) and `wholeLogicLoc` of the head.
  * It adds `operatorCleared: true` when an operator focus decision covers every act fingerprint of that round (see operatorClearsCapStop), which routes past the stop.
  */
-export async function resolveCapBrakes(context: Json, { repoRoot, config, operatorFocusFile, evaluateSize = evaluatePrSizeBudget, refreshBase }: { repoRoot: string; config?: Json; operatorFocusFile?: string; evaluateSize?: typeof evaluatePrSizeBudget; refreshBase: (base: string, head: string) => Promise<{ ok: boolean; error?: string; message?: string; recovery?: string }> }) {
+export async function resolveCapBrakes(context: Json, { repoRoot, config, operatorFocusFile, evaluateSize = evaluatePrSizeBudget, refreshBase, onUnread }: { repoRoot: string; config?: Json; operatorFocusFile?: string; evaluateSize?: typeof evaluatePrSizeBudget; onUnread?: () => void; refreshBase: (base: string, head: string) => Promise<{ ok: boolean; error?: string; message?: string; recovery?: string }> }) {
   const head = String(context.currentHeadSha ?? "").trim().toLowerCase();
   if (!/^[0-9a-f]{40,64}$/.test(head)) return null;
   const gate = context.prData?.isDraft === true ? "draft_gate" : "pre_approval_gate";
@@ -1767,7 +1773,7 @@ export async function resolveCapBrakes(context: Json, { repoRoot, config, operat
   // Issue 3691: a head with no ledger of its own that follows the latest round head by merges only (a conflicted merge included) is that round, not a new one.
   const lastHead = String(last.headSha).trim().toLowerCase();
   const prBase = context.prData?.baseRefName;
-  if (lastHead !== head && !(prBase && await isBaseMergeRound({ fromHead: lastHead, head, mainRef: `origin/${prBase}`, repoRoot }))) return null;
+  if (lastHead !== head && !(prBase && await isBaseMergeRound({ fromHead: lastHead, head, mainRef: `origin/${prBase}`, repoRoot, onUnread }))) return null;
   const open = listOpenActItems(last.findings);
   if (open.length === 0) return null;
   const forecastWloc = context.refinementArtifact?.forecastWloc ?? null;
@@ -2029,9 +2035,11 @@ export async function detectPrGateCoordinationState(options: DetectTarget, baseR
   }) : [];
   const checkFreshness = runtime.checkBaseFreshness ?? checkBaseFreshness;
   const refreshBase = (base: string, head: string) => checkFreshness({ base, head, cwd: repoRoot, env: runtime.env ?? process.env, trusted: true }).catch(() => ({ ok: false, error: "base_fetch_failed", recovery: "retry the detector; fix the network or git remote access if the fetch keeps failing" }));
-  const capBrakes = await resolveCapBrakes(context, { repoRoot, config, operatorFocusFile, evaluateSize: runtime.evaluateSize, refreshBase }).catch((error) => { if (error?.code === OUT_OF_BAND_WRITE) throw error; capBrakesError = error; capBrakesUnread = true; return null; });
+  const capBrakes = await resolveCapBrakes(context, { repoRoot, config, operatorFocusFile, evaluateSize: runtime.evaluateSize, refreshBase, onUnread: () => { capBrakesUnread = true; } }).catch((error) => { if (error?.code === OUT_OF_BAND_WRITE) throw error; capBrakesError = error; capBrakesUnread = true; return null; });
+  // A failed login lookup leaves the declined set empty, so an empty answer that depends on it was not read.
+  let actListUnread = context.resolvedGateThreadsUnread;
   const draftOpenActList = typeof isDraft === "boolean"
-    ? await resolveDraftOpenActList(context, { repoRoot, cap, operatorCleared: capBrakes?.operatorCleared === true, deferred, gate }).catch((error) => { if (error?.code === OUT_OF_BAND_WRITE) throw error; return NOT_READ; })
+    ? await resolveDraftOpenActList(context, { repoRoot, cap, operatorCleared: capBrakes?.operatorCleared === true, deferred, gate, onUnread: () => { actListUnread = true; } }).catch((error) => { if (error?.code === OUT_OF_BAND_WRITE) throw error; return NOT_READ; })
     : NOT_READ;
   const bodyOnlyRetire = await resolveBodyOnlyRetire(context, { repoRoot, config });
   const lowOnlyExit = await resolveLowOnlyDraftExit(context, { repoRoot, deferred, runtime }).catch((error): typeof NOT_READ => { if (error?.code === OUT_OF_BAND_WRITE) throw error; return NOT_READ; });
@@ -2061,11 +2069,12 @@ export async function detectPrGateCoordinationState(options: DetectTarget, baseR
     draftRefusedItems: roundUnread ? NOT_READ : items ?? NOT_READ,
     roundGrant: roundUnread ? NOT_READ : roundGrant,
     preApprovalRefusal: roundUnread ? NOT_READ : !isDraft && refused ? { spent, items: items ?? [] } : null,
-    draftOpenActList: draftOpenActList ?? (ledgerUnread ? NOT_READ : null),
+    draftOpenActList: draftOpenActList ?? (ledgerUnread || actListUnread ? NOT_READ : null),
     bodyOnlyRetire: bodyOnlyRetire || (ledgerUnread ? NOT_READ : false),
-    lowOnlyExit: lowOnlyExit ?? (ledgerUnread ? NOT_READ : null),
+    lowOnlyExit: lowOnlyExit ?? (ledgerUnread || context.resolvedGateThreadsUnread ? NOT_READ : null),
     operatorFocus: deferred.size > 0,
-    capBrakes: capBrakesUnread ? NOT_READ : capBrakes,
+    // A read fact keeps its value: only an absent one turns into "not read".
+    capBrakes: capBrakes ?? (capBrakesUnread ? NOT_READ : null),
   }));
   // Copilot review request guard: when Copilot has reviewed the PR but no
   // formal review request was made, block pre-approval gate entry. Only

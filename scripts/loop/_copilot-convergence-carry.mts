@@ -382,7 +382,7 @@ export async function resolvePostConvergenceReviewSuppressed({
   const refused = (reason: string) => ({ carried: false as const, reason });
   if (copilotReviewRequestStatus !== "none") return refused("a Copilot review request is outstanding on the current head");
   if (typeof unresolvedThreadCount === "number" && unresolvedThreadCount !== 0) return refused(`${unresolvedThreadCount} unresolved review thread(s) remain`);
-  const marker = await readSuppressionMarker({ repo, pr, headSha: currentHeadSha }, { checkpointDir: runtime.checkpointDir });
+  const marker = await readSuppressionMarker({ repo, pr, headSha: currentHeadSha }, { checkpointDir: runtime.checkpointDir, onUnread: runtime.onUnread });
   if (!marker || marker.headSha !== currentHeadSha) return refused("no operator suppression marker for the current head");
   const liveLastReviewedHeadSha = getLastCopilotReviewHeadSha(prData);
   if (!liveLastReviewedHeadSha || liveLastReviewedHeadSha !== marker.lastReviewedHeadSha) {
