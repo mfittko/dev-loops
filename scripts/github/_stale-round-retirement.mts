@@ -5,7 +5,7 @@ import { shellQuote } from "@dev-loops/core/cli/primitives";
 import { baseAngleName, listOpenActItems, validateAngleResult } from "@dev-loops/core/loop/gate-fanin";
 import { isDeltaBodyItem } from "@dev-loops/core/loop/fixer-disposition";
 import { claimRetainedRound, nextRetainedPath, readSealed } from "./_gate-artifact-seal.mts";
-import { CHECKPOINT_SENTINEL_PREFIX } from "./verify-fresh-review-context.mts";
+import { CHECKPOINT_SENTINEL_PREFIX } from "../lib/checkpoint-sentinel.mts";
 import { GATE_NAMES, gateScopePrefix } from "./_gate-names.mts";
 import { sanitizeScopeSegment } from "./_dispatch-units.mts";
 import { HUMAN_SPEC_DECISION_OUTCOME } from "@dev-loops/core/loop/spec-authority";

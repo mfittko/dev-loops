@@ -17,7 +17,7 @@ import {
 } from "../../scripts/github/_work-order-protocol.mts";
 import { ROLE_STEPS, assertContextReads, assertPinnedKeys, buildSourceTemplate, pinRoleTemplate, registerRoleTemplate, roleTemplateBuilder, ruleBlock, ruleIdsIn } from "../../scripts/github/_role-template.mts";
 import { runCli as validateHandback } from "../../scripts/loop/validate-coordinator-handback.mts";
-import { main as pullMain } from "../../scripts/github/pull-work-order.mts"; // registers the review role; its imports register the judge, fixer and coordinator roles
+import { runCli as pullCli } from "../../scripts/github/pull-work-order.mts"; // registers the review role; its imports register the judge, fixer and coordinator roles
 import { main as emitFanout } from "../../scripts/github/emit-fanout-dispatch.mts";
 import { materializeCoordinatorWorkOrder, runCli as emitCoordinator } from "../../scripts/loop/emit-coordinator-work-order.mts";
 import { runCli as emitGateCoordinator } from "../../scripts/loop/emit-gate-coordinator-work-order.mts";
@@ -25,9 +25,11 @@ import { runCli as emitWorker } from "../../scripts/loop/emit-worker-work-order.
 import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mts";
 import { FIXER_CONTRACTS, emitFixerWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mts";
 import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mts";
-import { ensureTrustConfigCheckout, initGitFixture, runInProcess } from "../_helpers.mjs";
+import { ensureTrustConfigCheckout, initGitFixture, runForCode, runInProcess } from "../_helpers.mjs";
 import { seedJudgeSources } from "../loop/_judge-delivery-fixture.mjs";
 import { resolveBunTestTimeoutMs } from "../../scripts/run-bun-test.mts";
+
+const pullMain = (argv, io) => runForCode(pullCli, argv, io);
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 const PULL = path.join(REPO_ROOT, "scripts/github/pull-work-order.mts");
