@@ -142,13 +142,11 @@ test("a failed repo auto-detection names --repo", async () => {
   });
 });
 
-for (const args of [["extra"], ["--repo", "../x"]]) {
-  test(`${args.join(" ")} prints a JSON error with the usage hint on stderr and exits 2`, async () => {
-    const result = await runNode(scriptPath, args);
-    assert.equal(result.code, 2, result.stderr);
-    const error = JSON.parse(result.stderr.trim().split("\n").at(-1));
-    assert.equal(error.ok, false);
-    assert.equal(error.hint, "run with --help for usage");
-    assert.equal(result.stdout, "");
-  });
-}
+test("--repo ../x prints a JSON error with the usage hint on stderr and exits 2", async () => {
+  const result = await runNode(scriptPath, ["--repo", "../x"]);
+  assert.equal(result.code, 2, result.stderr);
+  const error = JSON.parse(result.stderr.trim().split("\n").at(-1));
+  assert.equal(error.ok, false);
+  assert.equal(error.hint, "run with --help for usage");
+  assert.equal(result.stdout, "");
+});

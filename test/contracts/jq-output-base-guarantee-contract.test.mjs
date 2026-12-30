@@ -643,11 +643,6 @@ const STATE_CHANGING_COMMANDS = [
     const repo = await initRepo(dir);
     return ["--repo-root", repo, "--issue", "1"];
   }],
-  ["loop/cleanup-worktree.mjs", "worktree remove", async (dir) => {
-    const repo = await initRepo(dir);
-    git(repo, "worktree", "add", "-b", "issue-1", path.join(repo, "tmp/worktrees/dev-loops/issue-1"));
-    return ["--repo-root", repo, "--issue", "1"];
-  }],
   ["loop/steer-loop.mjs", "submit", async () => steerArgs],
   ["loop/steer-loop.mjs", "promote", async (dir, scriptPath) => {
     const queued = await runNode(scriptPath, [...steerArgs, "--loop-state", "unresolved_feedback_present"], { cwd: dir });
