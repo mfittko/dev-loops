@@ -75,7 +75,7 @@ const ORPHAN_ALLOWLIST = new Map([
   ["scripts/efficiency/lane-tokens.mjs", "standalone — one-line lane token report the orchestrator runs per MAIN-AGENT-STATUS-REPLY (issue #4172); a CLI subcommand is a non-goal"],
   ["scripts/github/audit-gate-evidence.mjs", "standalone — post-drive gate-evidence audit step (issue #1729), agent-invoked to scan both verdict surfaces"],
   ["scripts/github/audit-review-marker-presence.mjs", "standalone — advisory review-marker presence check, optionally agent-run per skills/review/SKILL.md"],
-  ["scripts/github/emit-reviewer-blocked.mjs","standalone — reviewer blocked-result emitter, agent-invoked from the review role template (ADR 2482)"],
+  ["scripts/github/emit-reviewer-blocked.mjs", "standalone — reviewer blocked-result emitter, agent-invoked from the review role template (ADR 2482)"],
   ["scripts/github/manage-sub-issues.mjs", "standalone — agent/operator sub-issue tree command (documented in scripts/README)"],
   ["scripts/github/withdraw-copilot-review-request.mjs", "standalone — Copilot review withdrawal step, agent-invoked"],
   ["scripts/github/wait-issue-comment.mjs", "standalone — comment wait of the discussion role, agent-invoked from agents/discussion.agent.md"],
