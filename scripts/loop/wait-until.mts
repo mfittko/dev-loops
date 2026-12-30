@@ -7,7 +7,7 @@
  */
 import { spawn as spawnChild } from "node:child_process";
 import { isDirectCliRun } from "../_core-helpers.mts";
-import { runCommandCli } from "../lib/jq-output.mts";
+import { runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { WAIT_CAP_MS, capWait, pendingFields, resolveTimeoutMs, scriptCommand, shellWord } from "../lib/timeout-flag.mts";
 
 export const RECHECK_INTERVAL_MS = 2000;
@@ -24,13 +24,42 @@ For a local condition only. PR, CI and Copilot waits keep their capped probes.
 Outcomes (JSON on stdout): met (exit 0, with attempts), timeout (exit 2, with attempts and lastExitCode), pending (exit 2). Invalid input: ok false, exit 1.
   --timeout <seconds>  0 for one immediate check`;
 
-const usageError = (message) => Object.assign(new Error(message), {
+const usageError = (message: string) => Object.assign(new Error(message), {
   code: "wait_until_usage",
   recovery: `Run \`dev-loops-run --repo-root <checkout> scripts/loop/${USAGE_LINE}\`; the probe argv follows a literal \`--\`.`,
 });
 
-/** @returns {{ help: true } | { timeoutMs: number, probe: string[] }} */
-export function parseWaitUntilArgs(argv) {
+interface ParsedArgs {
+  help?: boolean;
+  timeoutMs?: number;
+  probe?: string[];
+}
+
+interface SpawnOptions {
+  stdio: "ignore";
+  shell: boolean;
+  timeout: number;
+  killSignal: NodeJS.Signals;
+}
+
+interface ProbeRun {
+  status: number | null;
+  error?: Error & { code?: string };
+}
+
+interface Outcome {
+  ok: boolean;
+  outcome?: keyof typeof EXIT;
+  attempts?: number;
+  elapsedMs?: number;
+  lastExitCode?: number | null;
+  error?: string;
+  code?: string;
+  recovery?: string;
+  reissue?: string;
+}
+
+export function parseWaitUntilArgs(argv: string[]): ParsedArgs {
   if (argv.length === 1 && (argv[0] === "--help" || argv[0] === "-h")) return { help: true };
   const sep = argv.indexOf("--");
   if (sep < 0) throw usageError("missing `--` before the probe command");
@@ -44,7 +73,7 @@ export function parseWaitUntilArgs(argv) {
   try {
     timeoutMs = resolveTimeoutMs({ timeout: value });
   } catch (error) {
-    throw usageError(error.message);
+    throw usageError(error instanceof Error ? error.message : String(error));
   }
   // The outer call runs under the `dev-loops-run` allow rule, so the probe must be a `dev-loops-run` call too.
   if (probe[0] !== "dev-loops-run") {
@@ -57,14 +86,15 @@ export function parseWaitUntilArgs(argv) {
  * Runs one probe in its own process group and kills the whole group (launcher and its script) at `options.timeout` or when the probe closes.
  * Resolves `{ status, error? }` like spawnSync: `status` is null after the deadline kill.
  */
-export function runProbe(command, args, options) {
+export function runProbe(command: string, args: string[], options: SpawnOptions): Promise<ProbeRun> {
   return new Promise((resolve) => {
     // `detached` makes the child a process-group leader, so `-pid` reaches every descendant.
     const child = spawnChild(command, args, { stdio: options.stdio, shell: options.shell, detached: true });
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
-      try { process.kill(-child.pid, options.killSignal); } catch { /* the group already exited */ }
+      // `!`: a timer only runs while the child exists, and a failed start resolves on "error".
+      try { process.kill(-child.pid!, options.killSignal); } catch { /* the group already exited */ }
     }, options.timeout);
     child.on("error", (error) => { clearTimeout(timer); resolve({ status: null, error }); });
     child.on("close", (status) => {
@@ -76,7 +106,15 @@ export function runProbe(command, args, options) {
   });
 }
 
-export async function waitUntil({ probe, timeoutMs, now = Date.now, delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), spawn = runProbe }) {
+interface Wait {
+  probe: string[];
+  timeoutMs: number;
+  now?: () => number;
+  delay?: (ms: number) => Promise<unknown>;
+  spawn?: (command: string, args: string[], options: SpawnOptions) => ProbeRun | Promise<ProbeRun>;
+}
+
+export async function waitUntil({ probe, timeoutMs, now = Date.now, delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), spawn = runProbe }: Wait): Promise<Outcome> {
   const started = now();
   let attempts = 0;
   for (;;) {
@@ -92,8 +130,16 @@ export async function waitUntil({ probe, timeoutMs, now = Date.now, delay = (ms)
   }
 }
 
+interface Options extends OutputOptions, ParsedArgs {
+  refused?: unknown;
+}
+
+interface Seams {
+  wait?: typeof waitUntil;
+}
+
 // A refused input is a result on stdout, so the parse keeps its error for the operation.
-function parse(argv) {
+function parse(argv: string[]): Options {
   try {
     return parseWaitUntilArgs(argv);
   } catch (error) {
@@ -101,32 +147,37 @@ function parse(argv) {
   }
 }
 
-async function operate(options, { wait = waitUntil }) {
-  let result;
+async function operate(options: Options, { wait = waitUntil }: Seams): Promise<Outcome> {
+  let result: Outcome;
   try {
     if (options.refused) throw options.refused;
     // `!`: parseWaitUntilArgs throws without exactly one `--timeout`, so the value is set here.
     const { timeoutMs, remainingMs } = capWait(options.timeoutMs!);
-    result = await wait({ probe: options.probe, timeoutMs });
+    // `!`: a parse without a refusal has the probe.
+    const probe = options.probe!;
+    result = await wait({ probe, timeoutMs });
     if (result.outcome === "timeout" && remainingMs > 0) {
       // The re-issue keeps the probe after `--`, so the remaining --timeout goes ahead of it.
       const { reissue, ...pending } = pendingFields({ remainingMs, command: scriptCommand(import.meta.url), argv: [] });
-      result = { ...result, ...pending, reissue: `${reissue} -- ${options.probe.map(shellWord).join(" ")}` };
+      result = { ...result, ...pending, reissue: `${reissue} -- ${probe.map(shellWord).join(" ")}` } as Outcome;
     }
   } catch (error) {
-    result = { ok: false, error: error instanceof Error ? error.message : String(error), ...(typeof error?.code === "string" ? { code: error.code } : {}), recovery: typeof error?.recovery === "string" ? error.recovery : undefined };
+    // cast: the errors above add code and recovery to an Error.
+    const { code, recovery } = (error ?? {}) as { code?: unknown; recovery?: unknown };
+    result = { ok: false, error: error instanceof Error ? error.message : String(error), ...(typeof code === "string" ? { code } : {}), recovery: typeof recovery === "string" ? recovery : undefined };
   }
   return result;
 }
 
-const SHELL = {
+const SHELL: CommandShell<Options, Outcome, Seams> = {
   usage: `${USAGE}\n`,
   parse,
   operate,
-  exitCode: (result) => (result.ok ? EXIT[result.outcome] : 1),
+  // `!`: an ok result has an outcome.
+  exitCode: (result) => (result.ok ? EXIT[result.outcome!] : 1),
 };
 
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

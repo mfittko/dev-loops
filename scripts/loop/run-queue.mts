@@ -12,7 +12,8 @@
 import { parsePositiveInteger } from "@dev-loops/core/cli/primitives";
 import { parseCommandArgs } from "../_cli-primitives.mts";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { runCommandCli } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+import { runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
   dev-loops queue run --repo <owner/name> [--merge-authorized] [--parallel [--max-parallel <n>]] [--redispatch-max-retries <n>]
@@ -29,7 +30,13 @@ const RESULT = {
   results: [],
 };
 
-const OPTIONS = {
+interface Options extends OutputOptions {
+  repo?: string;
+  redispatchMaxRetries?: string;
+  maxParallel?: string;
+}
+
+const OPTIONS: Record<string, OptionSpec> = {
   help: { type: "boolean", short: "h", inline: "refuse" },
   repo: { type: "string" },
   "merge-authorized": { type: "boolean", inline: "refuse" },
@@ -40,8 +47,8 @@ const OPTIONS = {
 
 const REPO_REQUIRED = "Error: --repo <owner/name> is required";
 
-function parse(argv) {
-  const options = parseCommandArgs(argv, OPTIONS, null, { positionalLabel: null });
+function parse(argv: string[]) {
+  const options = parseCommandArgs<Options>(argv, OPTIONS, null, { positionalLabel: null });
   if (options.help) return options;
   if (options.redispatchMaxRetries !== undefined) parsePositiveInteger(options.redispatchMaxRetries, "--redispatch-max-retries");
   if (options.maxParallel !== undefined) parsePositiveInteger(options.maxParallel, "--max-parallel");
@@ -49,16 +56,16 @@ function parse(argv) {
   return options;
 }
 
-const SHELL = {
+const SHELL: CommandShell<Options, typeof RESULT> = {
   usage: `${USAGE}\n`,
   parse,
   // The missing --repo has its own plain-text line.
-  formatArgumentError: (error) => (error.message === REPO_REQUIRED ? REPO_REQUIRED : formatCliError(error)),
+  formatArgumentError: (error) => (error instanceof Error && error.message === REPO_REQUIRED ? REPO_REQUIRED : formatCliError(error)),
   operate: () => RESULT,
   render: (result) => `${JSON.stringify(result, null, 2)}\n`,
 };
 
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

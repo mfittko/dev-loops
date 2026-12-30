@@ -30,7 +30,8 @@ import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
 import { loadDevLoopConfig, resolvePostMergeActions } from "@dev-loops/core/config";
 import { runPostMergeActions } from "@dev-loops/core/loop/run-post-merge-actions";
 import { parseMainWorktreePath } from "@dev-loops/core/loop/worktree-guard";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
   run-post-merge-actions.mjs --repo-root <p> [--pr <n>]
@@ -56,7 +57,7 @@ const parseError = (message: string) => buildParseError(USAGE)(message);
 
 type Options = { help: boolean; repoRoot?: string; pr?: number; jq?: string; silent?: boolean; fields?: string };
 
-const OPTIONS = { ...COMMAND_OPTIONS, "repo-root": { type: "string" }, pr: { type: "string" } };
+const OPTIONS: Record<string, OptionSpec> ={ ...COMMAND_OPTIONS, "repo-root": { type: "string" }, pr: { type: "string" } };
 
 function parsePositiveInt(value: string, flag: string) {
   const n = Number(value);
@@ -65,8 +66,8 @@ function parsePositiveInt(value: string, flag: string) {
 }
 
 export function parseRunPostMergeActionsCliArgs(argv: string[]) {
-  const { pr, ...parsed } = parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null });
-  const options: Options = { help: false, ...parsed, ...(pr === undefined ? {} : { pr: parsePositiveInt(pr, "--pr") }) };
+  const { pr, ...parsed } = parseCommandArgs<Omit<Options, "pr"> & { pr?: string }>(argv,OPTIONS, parseError, { positionalLabel: null });
+  const options: Options = { ...parsed, help: parsed.help ?? false,...(pr === undefined ? {} : { pr: parsePositiveInt(pr, "--pr") }) };
   if (options.help) return options;
   if (!options.repoRoot) throw parseError("Missing required --repo-root");
   return options;
@@ -140,7 +141,7 @@ function exec(command: string, { cwd, timeoutMs }: { cwd: string; timeoutMs: num
   });
 }
 
-async function operate(options: Options, { stderr }) {
+async function operate(options: Options, { stderr }: CommandContext) {
   const mainCheckout = resolveMainCheckout(options.repoRoot as string);
   const { config } = await loadDevLoopConfig({ repoRoot: mainCheckout });
   const actions = resolvePostMergeActions(config);
@@ -157,7 +158,7 @@ async function operate(options: Options, { stderr }) {
   );
 }
 
-const SHELL = {
+const SHELL: CommandShell<Options, Awaited<ReturnType<typeof operate>>> = {
   usage: `${USAGE}\n`,
   parse: parseRunPostMergeActionsCliArgs,
   operate,
@@ -166,7 +167,7 @@ const SHELL = {
   strictPaths: false,
 };
 
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

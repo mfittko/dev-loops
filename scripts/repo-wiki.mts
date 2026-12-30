@@ -13,7 +13,7 @@ import { parseArgs } from "node:util";
 
 import { isDirectCliRun } from "@dev-loops/core/cli/helpers";
 import { gitEnvNoDirOverrides } from "./loop/_repo-root-resolver.mts";
-import { runCommandCli } from "./lib/jq-output.mts";
+import { runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "./lib/jq-output.mts";
 
 // Pinned to the latest published release at the time this slice was opened.
 export const REPO_WIKI_NPM_PACKAGE = "@mfittko/repo-wiki";
@@ -244,7 +244,15 @@ export async function runRepoWiki(argv: string[], projectRoot: string = projectD
 }
 
 // Every argument, --help too, goes to repo-wiki, which writes to the inherited streams.
-const SHELL = {
+interface Options extends OutputOptions {
+  argv: string[];
+}
+
+interface Seams {
+  runNpx?: RunNpx;
+}
+
+const SHELL: CommandShell<Options, Awaited<ReturnType<typeof runRepoWiki>>, Seams> = {
   usage: "",
   parse: (argv) => ({ argv }),
   operate: ({ argv }, { runNpx }) => runRepoWiki(argv, undefined, { runNpx }),
@@ -253,7 +261,7 @@ const SHELL = {
   exitCode: (result) => (result.ok ? 0 : result.status),
 };
 
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

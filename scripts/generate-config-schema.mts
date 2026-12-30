@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { FileConfigSchema } from "@dev-loops/core/config";
 import { isDirectCliRun } from "./_core-helpers.mts";
-import { runCommandCli } from "./lib/jq-output.mts";
+import { runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "./lib/jq-output.mts";
 
 const schemaPath = () => path.join(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -104,7 +104,11 @@ export function renderConfigJsonSchema(): string {
 
 const USAGE = "Usage: node scripts/generate-config-schema.mjs [--check] [--help]";
 
-function parse(args: string[]) {
+interface Options extends OutputOptions {
+  check?: boolean;
+}
+
+function parse(args: string[]): Options {
   if (args.includes("--help")) return { help: true };
   // A mistyped flag must not fall through to the rewrite path.
   const unknown = args.find((arg) => arg !== "--check");
@@ -113,7 +117,7 @@ function parse(args: string[]) {
 }
 
 /** Returns the status line; a stale file throws. */
-async function operate({ check }) {
+async function operate({ check }: Options) {
   const target = schemaPath();
   const rendered = renderConfigJsonSchema();
   const relative = path.relative(process.cwd(), target);
@@ -137,7 +141,7 @@ async function operate({ check }) {
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-const SHELL = {
+const SHELL: CommandShell<Options, string> = {
   usage: `${USAGE}\n`,
   parse,
   operate,
@@ -146,7 +150,7 @@ const SHELL = {
   render: (line) => `${line}\n`,
 };
 
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

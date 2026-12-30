@@ -4,7 +4,7 @@ import { matchesGlob } from "@dev-loops/core/analysis/diff-analyzer";
 
 import { parseCommandArgs } from "../_cli-primitives.mts";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 
 export const COMMON_EXACT_PATHS = Object.freeze([
   ".github/workflows/ci.yml",
@@ -33,21 +33,21 @@ Classify changed files for the presentation and article Playwright CI jobs and t
 ${JQ_OUTPUT_USAGE}`;
 const parseError = (message: string) => buildParseError(USAGE)(message);
 
-function normalizePath(filePath) {
+function normalizePath(filePath: unknown) {
   return String(filePath ?? "").trim().replace(/^\.\/+/u, "");
 }
 
 // A list entry `x.m*s` names a source file under both extensions.
-function isCommon(path) {
+function isCommon(path: string) {
   return COMMON_EXACT_PATHS.some((pattern) => matchesGlob(path, pattern)) || COMMON_PREFIXES.some((prefix) => path.startsWith(prefix));
 }
 
-function isSingleHtml(path, directory) {
+function isSingleHtml(path: string, directory: string) {
   if (!path.startsWith(`${directory}/`) || !path.endsWith(".html")) return false;
   return !path.slice(directory.length + 1).includes("/");
 }
 
-export function classifyRenderedArtifactCiChanges(changedPaths = []) {
+export function classifyRenderedArtifactCiChanges(changedPaths: string[] = []) {
   const paths = [...new Set(changedPaths.map(normalizePath).filter(Boolean))].sort();
   const presentationPaths = paths.filter((path) => isCommon(path) || isSingleHtml(path, "docs/presentations") || /^test\/playwright\/[^/]*-deck\.spec\.mjs$/u.test(path));
   const articlePaths = paths.filter((path) => isCommon(path) || path === "test/playwright/harness/simulator-harness.mjs" || isSingleHtml(path, "docs/articles") || /^docs\/articles\/assets\/simulator(?:-overview-model|-model|-shared)\.mjs$/u.test(path) || /^test\/playwright\/[^/]*-article\.spec\.mjs$/u.test(path));
@@ -62,13 +62,17 @@ export function classifyRenderedArtifactCiChanges(changedPaths = []) {
   };
 }
 
-function parse(argv) {
-  const options = parseCommandArgs(argv, COMMAND_OPTIONS, parseError, { allowPositionals: true });
+interface Options extends OutputOptions {
+  _positional: string[];
+}
+
+function parse(argv: string[]) {
+  const options = parseCommandArgs<Options>(argv, COMMAND_OPTIONS, parseError, { allowPositionals: true });
   if (!options.help && options._positional.length !== 1) throw parseError("expected exactly one changed-files path");
   return options;
 }
 
-async function operate({ _positional: [file] }, { env }) {
+async function operate({ _positional: [file] }: Options, { env }: CommandContext) {
   const rawPaths = await readFile(file, "utf8");
   const result = classifyRenderedArtifactCiChanges(rawPaths.split(/\r?\n/u));
   if (env.GITHUB_OUTPUT) {
@@ -77,9 +81,9 @@ async function operate({ _positional: [file] }, { env }) {
   return { ok: true, ...result };
 }
 
-const SHELL = { usage: HELP, parse, operate, formatError: formatCliError, strictPaths: false };
+const SHELL: CommandShell<Options, object> = { usage: HELP, parse, operate, formatError: formatCliError, strictPaths: false };
 
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

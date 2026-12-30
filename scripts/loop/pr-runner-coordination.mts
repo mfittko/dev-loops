@@ -4,7 +4,8 @@ import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helper
 import { parseCommandArgs, parsePrNumber } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { resolveRunId as resolveEnvRunId } from "@dev-loops/core/loop/run-context";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import {
   assertRunnerOwnership,
   buildConflict,
@@ -42,18 +43,53 @@ Exit codes:
   0  Success / clean stop-compatible result
   1  Argument error or coordination conflict`.trim();
 const parseError = (message: string) => buildParseError(USAGE)(message);
-const OPTIONS = {
+type Target = { repo: string; pr: number };
+
+/** `command`, `repo` and `pr` are set unless `help` is. */
+interface Options extends OutputOptions, Target {
+  command: string;
+  runId?: string;
+  requireExisting?: boolean;
+}
+
+interface Parsed extends OutputOptions {
+  repo?: string;
+  pr?: string;
+  runId?: string;
+  requireExisting?: boolean;
+}
+
+interface Result {
+  ok: boolean;
+}
+
+interface Seams {
+  cwd?: string;
+}
+
+// The coordination library has no types for its input objects, so each call names them here.
+type Coordination<R = Promise<Result>> = (input: Record<string, unknown>) => R;
+type Loaded = { filePath: string; state: { target: Target; activeRun: { runId: string } | null; exitSignals: unknown } | null };
+const assertOwnership = assertRunnerOwnership as unknown as Coordination;
+const claimOwnership = claimRunnerOwnership as unknown as Coordination;
+const handoffOwnership = handoffRunnerOwnership as unknown as Coordination;
+const releaseOwnership = releaseRunnerOwnership as unknown as Coordination;
+const loadState = loadRunnerCoordinationState as unknown as Coordination<Promise<Loaded>>;
+const conflict = buildConflict as unknown as Coordination<Result>;
+
+const OPTIONS: Record<string, OptionSpec> = {
   ...COMMAND_OPTIONS,
   repo: { type: "string" },
   pr: { type: "string" },
   "run-id": { type: "string" },
   "require-existing": { type: "boolean", inline: "ignore" },
 };
-function parseCliArgs(argv) {
+function parseCliArgs(argv: string[]): Options {
   const [command, ...args] = argv;
-  if (command === undefined || command === "--help" || command === "-h") return { help: true };
-  const { repo, pr, runId, ...parsed } = parseCommandArgs(args, OPTIONS, parseError, { positionalLabel: null });
-  if (parsed.help) return { help: true };
+  // cast: a help call reads no other field.
+  if (command === undefined || command === "--help" || command === "-h") return { help: true } as Options;
+  const { repo, pr, runId, ...parsed } = parseCommandArgs<Parsed>(args, OPTIONS, parseError, { positionalLabel: null });
+  if (parsed.help) return { help: true } as Options;
   const options = { requireExisting: false, ...parsed, command, repo: repo?.trim(), pr: pr === undefined ? undefined : parsePrNumber(pr, parseError), runId: runId?.trim() };
   const validCommands = new Set(["status", "claim", "takeover", "assert", "release", "handoff"]);
   if (!validCommands.has(options.command)) {
@@ -67,16 +103,17 @@ function parseCliArgs(argv) {
   } catch (error) {
     throw parseError(error instanceof Error ? error.message : String(error));
   }
-  return options;
+  // cast: the check above sets repo and pr.
+  return options as Options;
 }
-function resolveRunId(explicitRunId, env, cwd) {
+function resolveRunId(explicitRunId: string | undefined, env: NodeJS.ProcessEnv, cwd: string) {
   return typeof explicitRunId === "string" && explicitRunId.trim().length > 0
     ? explicitRunId.trim()
     : resolveEnvRunId(env, { cwd });
 }
-export async function runPrRunnerCoordination(options, { env = process.env, cwd = process.cwd() } = {}) {
+export async function runPrRunnerCoordination(options: Options, { env = process.env, cwd = process.cwd() }: { env?: NodeJS.ProcessEnv; cwd?: string } = {}): Promise<Result> {
   if (options.command === "status") {
-    const { filePath, state } = await loadRunnerCoordinationState({ repo: options.repo, pr: options.pr, cwd });
+    const { filePath, state } = await loadState({ repo: options.repo, pr: options.pr, cwd });
     const { stale, staleReason } = describeRunnerLiveness(state, { maxAgeMs: resolveStaleRunnerMaxAgeMs({}, env) });
     return {
       ok: true,
@@ -87,44 +124,45 @@ export async function runPrRunnerCoordination(options, { env = process.env, cwd 
       state,
       stale,
       staleReason,
-    };
+    } as Result;
   }
   if (options.command === "handoff") {
-    return handoffRunnerOwnership({ repo: options.repo, pr: options.pr, runId: options.runId, env, cwd });
+    return handoffOwnership({ repo: options.repo, pr: options.pr, runId: options.runId, env, cwd });
   }
   const runId = resolveRunId(options.runId, env, cwd);
   const maxAgeMs = resolveStaleRunnerMaxAgeMs({}, env);
   if (options.command === "claim") {
-    return claimRunnerOwnership({ repo: options.repo, pr: options.pr, runId, mode: "claim", cwd, maxAgeMs });
+    return claimOwnership({ repo: options.repo, pr: options.pr, runId, mode: "claim", cwd, maxAgeMs });
   }
   if (options.command === "takeover") {
     // A missing run id is refused before the liveness pre-check, so the error does not depend on owner state.
     if (!runId) {
-      return claimRunnerOwnership({ repo: options.repo, pr: options.pr, runId, mode: "takeover", cwd });
+      return claimOwnership({ repo: options.repo, pr: options.pr, runId, mode: "takeover", cwd });
     }
     // Refuse a live non-stale foreign owner before any write (no history entry).
-    const { state, filePath } = await loadRunnerCoordinationState({ repo: options.repo, pr: options.pr, cwd });
+    const { state, filePath } = await loadState({ repo: options.repo, pr: options.pr, cwd });
     const active = state?.activeRun;
     const { stale, staleReason } = describeRunnerLiveness(state, { maxAgeMs });
     if (active && active.runId !== runId && !stale) {
-      return buildConflict({
+      // `!`: an active run comes from a state.
+      return conflict({
         error: "active_run_exists",
-        repo: state.target.repo,
-        pr: state.target.pr,
+        repo: state!.target.repo,
+        pr: state!.target.pr,
         runId,
         activeRun: active,
         filePath,
-        exitSignals: state.exitSignals,
+        exitSignals: state!.exitSignals,
         message: `Takeover refused: ${staleReason}. Wait for it or ask the operator.`,
       });
     }
     // No owner at the pre-read: claim mode refuses an owner that appears before the locked write.
     if (!active) {
-      return claimRunnerOwnership({ repo: options.repo, pr: options.pr, runId, mode: "claim", cwd, maxAgeMs });
+      return claimOwnership({ repo: options.repo, pr: options.pr, runId, mode: "claim", cwd, maxAgeMs });
     }
     // The observed owner (foreign or own) is pinned (run id and generation; a missing timestamp pins as null)
     // so a heartbeat or a new claim before the locked write is not displaced.
-    return claimRunnerOwnership({
+    return claimOwnership({
       repo: options.repo,
       pr: options.pr,
       runId,
@@ -135,7 +173,7 @@ export async function runPrRunnerCoordination(options, { env = process.env, cwd 
     });
   }
   if (options.command === "assert") {
-    return assertRunnerOwnership({
+    return assertOwnership({
       repo: options.repo,
       pr: options.pr,
       runId,
@@ -145,13 +183,15 @@ export async function runPrRunnerCoordination(options, { env = process.env, cwd 
     });
   }
   if (options.command === "release") {
-    return releaseRunnerOwnership({ repo: options.repo, pr: options.pr, runId, cwd });
+    return releaseOwnership({ repo: options.repo, pr: options.pr, runId, cwd });
   }
   throw new Error(`Unhandled runner coordination command: ${options.command}`);
 }
-const formatError = (error) => formatCliError(error, { usage: USAGE });
+const formatError = (error: unknown) => formatCliError(error, { usage: USAGE });
 
-const SHELL = {
+const refusedResult = (error: unknown) => (error as { result?: Result }).result;
+
+const SHELL: CommandShell<Options, Result, Seams> = {
   usage: `${USAGE}\n`,
   parse: parseCliArgs,
   operate: async (options, { env, cwd }) => {
@@ -161,11 +201,11 @@ const SHELL = {
     return result;
   },
   formatArgumentError: formatError,
-  formatError: (error) => (error.result ? JSON.stringify(error.result) : formatError(error)),
+  formatError: (error) => (refusedResult(error) ? JSON.stringify(refusedResult(error)) : formatError(error)),
   strictPaths: false,
 };
 
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

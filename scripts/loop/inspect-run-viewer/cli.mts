@@ -53,7 +53,7 @@ export function parseInspectRunViewerCliArgs(argv: string[]) {
     restart: false,
   };
 
-  const { host, port, copilotInput, reviewerInput, ...parsed } = parseCommandArgs(argv, {
+  const { host, port, copilotInput, reviewerInput, ...parsed } = parseCommandArgs<{ help?: boolean; repo?: string; host?: string; port?: string; allowNonLocalhost?: boolean; restart?: boolean; steeringStateFile?: string; copilotInput?: string; reviewerInput?: string }>(argv, {
     help: { type: "boolean", short: "h", inline: "refuse" },
     repo: { type: "string" },
     host: { type: "string" },

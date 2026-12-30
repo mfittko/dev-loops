@@ -3,7 +3,8 @@ import { parseCommandArgs, parsePrNumber } from "../_cli-primitives.mts";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { inspectRun } from "./_inspect-run.mts";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mts";
 const USAGE = `Usage: inspect-run.mjs --repo <owner/name> --pr <number>
 Read-only run inspection for the Copilot PR outer-loop family.
@@ -58,7 +59,24 @@ Exit codes:
   3  Comment trust config refused (stderr JSON with a state field)`.trim();
 const parseError = (message: string) => buildParseError(USAGE)(message);
 
-const OPTIONS = {
+interface Parsed extends OutputOptions {
+  repo?: string;
+  pr?: string;
+  steeringStateFile?: string;
+  copilotInput?: string;
+  reviewerInput?: string;
+}
+
+interface Options extends OutputOptions {
+  help: boolean;
+  repo?: string;
+  pr?: number;
+  steeringStateFile?: string;
+  copilotInputPath?: string;
+  reviewerInputPath?: string;
+}
+
+const OPTIONS: Record<string, OptionSpec> = {
   ...COMMAND_OPTIONS,
   repo: { type: "string" },
   pr: { type: "string" },
@@ -67,8 +85,8 @@ const OPTIONS = {
   "reviewer-input": { type: "string" },
 };
 
-export function parseInspectRunCliArgs(argv: string[]) {
-  const { repo, pr, copilotInput, reviewerInput, ...parsed } = parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null });
+export function parseInspectRunCliArgs(argv: string[]): Options {
+  const { repo, pr, copilotInput, reviewerInput, ...parsed } = parseCommandArgs<Parsed>(argv, OPTIONS, parseError, { positionalLabel: null });
   const options = {
     help: false,
     ...parsed,
@@ -89,7 +107,7 @@ export function parseInspectRunCliArgs(argv: string[]) {
   }
   return options;
 }
-const SHELL = {
+const SHELL: CommandShell<Options, object> = {
   usage: `${USAGE}\n`,
   parse: parseInspectRunCliArgs,
   // The parser requires both outside `--help`.
@@ -99,7 +117,7 @@ const SHELL = {
   strictPaths: false,
 };
 
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

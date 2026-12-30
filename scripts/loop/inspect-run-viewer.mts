@@ -10,7 +10,7 @@ import {
 } from "./inspect-run-viewer/listener.mts";
 import { createInspectRunViewerServer, restartExistingPortListener } from "./inspect-run-viewer/server.mts";
 import { renderInspectRunViewerHtml } from "./inspect-run-viewer/rendering.mts";
-import { runCommandCli } from "../lib/jq-output.mts";
+import { runCommandCli, type CommandIo, type CommandShell } from "../lib/jq-output.mts";
 function normalizeRestartCapabilityError(error: unknown) {
   if (!isMissingLsofError(error)) {
     return error;
@@ -96,7 +96,14 @@ export function installServerTeardown(
 
   return teardown;
 }
-async function operate(options, { restartExistingPortListenerImpl = restartExistingPortListener }) {
+type Options = ReturnType<typeof parseInspectRunViewerCliArgs>;
+
+interface Seams {
+  restartExistingPortListenerImpl?: (port: number) => unknown;
+  loadTrustConfig?: () => unknown;
+}
+
+async function operate(options: Options, { restartExistingPortListenerImpl = restartExistingPortListener }: Seams) {
   if (options.restart) {
     try {
       await restartExistingPortListenerImpl(options.port);
@@ -119,7 +126,7 @@ async function operate(options, { restartExistingPortListenerImpl = restartExist
   };
 }
 
-const SHELL = {
+const SHELL: CommandShell<Options, object, Seams> = {
   usage: `${USAGE}\n`,
   parse: parseInspectRunViewerCliArgs,
   operate,
@@ -128,7 +135,7 @@ const SHELL = {
   formatError: formatCliError,
 };
 
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

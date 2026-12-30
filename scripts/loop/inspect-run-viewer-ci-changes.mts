@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { appendFile, readFile } from "node:fs/promises";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { parseCommandArgs } from "../_cli-primitives.mts";
 import { matchesGlob } from "@dev-loops/core/analysis/diff-analyzer";
 export const INSPECT_RUN_VIEWER_RELEVANT_EXACT_PATHS = Object.freeze([
@@ -70,15 +70,19 @@ export function classifyInspectRunViewerCiChanges(changedPaths: string[] = []) {
     relevantPaths,
   };
 }
-function parse(argv) {
-  const options = parseCommandArgs(argv, COMMAND_OPTIONS, parseError, { allowPositionals: true });
+interface Options extends OutputOptions {
+  _positional: string[];
+}
+
+function parse(argv: string[]) {
+  const options = parseCommandArgs<Options>(argv, COMMAND_OPTIONS, parseError, { allowPositionals: true });
   if (!options.help && options._positional.length !== 1) {
     throw parseError("inspect-run-viewer-ci-changes requires exactly one changed-files path argument");
   }
   return options;
 }
 
-async function operate({ _positional: [file] }, { env }) {
+async function operate({ _positional: [file] }: Options, { env }: CommandContext) {
   const rawPaths = await readFile(file, "utf8");
   const result = classifyInspectRunViewerCiChanges(rawPaths.split(/\r?\n/u));
   if (env.GITHUB_OUTPUT) {
@@ -87,9 +91,9 @@ async function operate({ _positional: [file] }, { env }) {
   return { ok: true, ...result };
 }
 
-const SHELL = { usage: HELP, parse, operate, formatError: formatCliError, strictPaths: false };
+const SHELL: CommandShell<Options, object> = { usage: HELP, parse, operate, formatError: formatCliError, strictPaths: false };
 
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
