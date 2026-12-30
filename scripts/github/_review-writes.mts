@@ -46,7 +46,7 @@ type AllowedRefs = Parameters<typeof guardCommentBodyNoIssuePrIds>[1] extends { 
  * the target number and whether it came from the closing relationship.
  */
 export async function resolveDeferralCommentTarget(
-  { repo, pr, trackerProvider = "github" }: Target & { trackerProvider?: string },
+  { repo, pr, trackerProvider = "github" }: Target & { trackerProvider?: string | null },
   { env = process.env, ghCommand = "gh", run = defaultRunChild }: Partial<RunRuntime> = {},
 ) {
   const prTarget = { target: pr, fromClosing: false };
@@ -155,7 +155,7 @@ async function fetchDeferralRecord(
  * `commentIssue` defaults to the sanctioned core wrapper, never a raw `gh`.
  */
 export async function commentDeferredFindings(
-  { repo, pr, entries, trackerProvider = "github" }: Target & { entries: DeferredEntry[]; trackerProvider?: string },
+  { repo, pr, entries, trackerProvider = "github" }: Target & { entries: DeferredEntry[]; trackerProvider?: string | null },
   { env = process.env, ghCommand = "gh", run = defaultRunChild, commentIssue = coreCommentIssue }: Partial<RunRuntime> & { commentIssue?: (...args: any[]) => Promise<unknown> } = {},
 ) {
   if (!Array.isArray(entries) || entries.length === 0) {

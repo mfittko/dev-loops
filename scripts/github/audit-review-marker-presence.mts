@@ -69,11 +69,14 @@ Exit codes:
 ${JQ_OUTPUT_USAGE}
 `.trim();
 
-function parseError(message) {
+type AuditOptions = { repo: string; pr: number; headSha: string | null; findingsLedger: string | null; jq?: string; silent?: boolean; fields?: string; help?: undefined };
+type Runtime = { env?: NodeJS.ProcessEnv; ghCommand?: string; runChild?: typeof defaultRunChild };
+
+function parseError(message: string) {
   return Object.assign(new Error(message), { usage: USAGE });
 }
 
-export function parseAuditReviewMarkerPresenceCliArgs(argv) {
+export function parseAuditReviewMarkerPresenceCliArgs(argv: string[]): { help: true } | AuditOptions {
   const { values, tokens } = parseArgs({
     args: [...argv],
     options: {
@@ -93,7 +96,8 @@ export function parseAuditReviewMarkerPresenceCliArgs(argv) {
   if (!values.repo) throw parseError("Missing required argument: --repo <owner/name>");
   const repo = values.repo.trim();
   parseRepoSlug(repo);
-  const pr = parsePrNumber(values.pr, parseError);
+  // cast: parsePrNumber refuses a missing value.
+  const pr = parsePrNumber(values.pr as string, parseError);
   let headSha = null;
   if (typeof values["head-sha"] === "string" && values["head-sha"].trim().length > 0) {
     headSha = normalizeFullHeadSha(values["head-sha"]);
@@ -104,9 +108,10 @@ export function parseAuditReviewMarkerPresenceCliArgs(argv) {
   const findingsLedger = typeof values["findings-ledger"] === "string" && values["findings-ledger"].trim().length > 0
     ? values["findings-ledger"].trim()
     : null;
-  const out = { repo, pr, headSha, findingsLedger };
+  const out: AuditOptions = { repo, pr, headSha, findingsLedger };
   for (const token of tokens) {
-    if (matchJqOutputToken(token, values, (t) => requireTokenValue(t, parseError))) continue;
+    // cast: matchJqOutputToken matches by name, so a token without a name matches nothing.
+    if (matchJqOutputToken(token as Parameters<typeof matchJqOutputToken>[0], values, (t) => requireTokenValue(t, parseError))) continue;
   }
   if (values.jq) out.jq = values.jq;
   if (values.silent) out.silent = true;
@@ -114,9 +119,9 @@ export function parseAuditReviewMarkerPresenceCliArgs(argv) {
   return out;
 }
 
-const prReviewCommentsApiArgs = (repo, pr) => ["api", "--paginate", "--slurp", `repos/${repo}/pulls/${pr}/comments?per_page=100`];
+const prReviewCommentsApiArgs = (repo: string, pr: number) => ["api", "--paginate", "--slurp", `repos/${repo}/pulls/${pr}/comments?per_page=100`];
 
-async function fetchInlineCommentCountForReview({ repo, pr, reviewId }, { env, ghCommand, runChild }) {
+async function fetchInlineCommentCountForReview({ repo, pr, reviewId }: { repo: string; pr: number; reviewId: unknown }, { env, ghCommand, runChild }: Runtime) {
   const payload = await runGhJson(prReviewCommentsApiArgs(repo, pr), { env, ghCommand, runChild });
   const comments = flattenPaginatedSlurp(payload);
   return comments.filter((c) => c && typeof c === "object" && c.pull_request_review_id === reviewId).length;
@@ -126,8 +131,8 @@ async function fetchInlineCommentCountForReview({ repo, pr, reviewId }, { env, g
 // direction — mirrors audit-gate-evidence.mjs's abbreviated-head tolerance):
 // a re-run on the same head produces a later, higher-numbered round, and that
 // is the round this check should evaluate.
-function findLatestReviewGateMarker(reviews, headSha) {
-  let best = null;
+function findLatestReviewGateMarker(reviews: any[], headSha: string) {
+  let best: { reviewId: unknown; round: number } | null = null;
   for (const r of reviews) {
     if (typeof r.body !== "string") continue;
     const header = parseReviewHeaderMarker(r.body, REVIEW_ONLY);
@@ -142,7 +147,7 @@ function findLatestReviewGateMarker(reviews, headSha) {
   return best;
 }
 
-export async function auditReviewMarkerPresence(options, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
+export async function auditReviewMarkerPresence(options: AuditOptions, { env = process.env, ghCommand = "gh", runChild = defaultRunChild }: Runtime = {}) {
   const { repo, pr } = options;
   const currentHeadSha = options.headSha ?? (await readPrHeadSha({ repo, pr }, { env }));
   const reviews = await listPrReviews({ repo, pr }, { env, ghCommand, runChild });
@@ -180,13 +185,13 @@ export async function auditReviewMarkerPresence(options, { env = process.env, gh
       locatableFindingsCount = ledger.findings.filter(hasLocatableShape).length;
       if (markerFound && locatableFindingsCount > 0) {
         inlineCommentCount = await fetchInlineCommentCountForReview(
-          { repo, pr, reviewId: found.reviewId },
+          { repo, pr, reviewId: found!.reviewId }, // cast: `markerFound` means `found` is set.
           { env, ghCommand, runChild },
         );
         if (inlineCommentCount === 0) {
           warnings.push(
             `Ledger "${options.findingsLedger}" reports ${locatableFindingsCount} locatable finding(s), ` +
-            `but the marked review (id ${found.reviewId}) carries no inline comments.`,
+            `but the marked review (id ${found!.reviewId}) carries no inline comments.`, // cast: `markerFound` means `found` is set.
           );
         }
       }
@@ -209,10 +214,10 @@ export async function auditReviewMarkerPresence(options, { env = process.env, gh
 }
 
 async function main() {
-  let options;
+  let options: ReturnType<typeof parseAuditReviewMarkerPresenceCliArgs>;
   try {
     options = parseAuditReviewMarkerPresenceCliArgs(process.argv.slice(2));
-  } catch (err) {
+  } catch (err: any) {
     console.error(err.usage ? err.message : formatCliError(err));
     if (err.usage) console.error(err.usage);
     process.exit(err.usage ? 1 : 2);

@@ -1,22 +1,274 @@
-import { access, readdir, readFile, stat } from "node:fs/promises";
+import type { Dirent } from "node:fs";
+import { access, lstat, mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { shellQuote } from "@dev-loops/core/cli/primitives";
 import { baseAngleName, listOpenActItems, validateAngleResult } from "@dev-loops/core/loop/gate-fanin";
 import { isDeltaBodyItem } from "@dev-loops/core/loop/fixer-disposition";
 import { claimRetainedRound, nextRetainedPath, readSealed } from "./_gate-artifact-seal.mts";
-import { readEmitPlan, retireGateRound } from "./retire-gate-round.mts";
 import { CHECKPOINT_SENTINEL_PREFIX } from "./verify-fresh-review-context.mts";
-import { gateScopePrefix } from "./_gate-names.mts";
+import { GATE_NAMES, gateScopePrefix } from "./_gate-names.mts";
 import { sanitizeScopeSegment } from "./_dispatch-units.mts";
 import { HUMAN_SPEC_DECISION_OUTCOME } from "@dev-loops/core/loop/spec-authority";
-import { buildGateArtifactPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath } from "./_gate-artifact-paths.mts";
+import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mts";
+import { buildGateArtifactPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath } from "./_gate-artifact-paths.mts";
 
 /** One emitted reviewer unit of a round. */
 interface RoundUnit { scope: string; angles: string[] }
 interface RoundKey { repo: string; pr: number | string; gate: string; headSha: unknown; tmpRoot: string }
-/** The fields of a retire-gate-round result that this module reads. */
-type RetireOutcome = { noop?: boolean; retirementDir?: string; retired?: unknown; sentinels?: unknown; dispatchPromptRecords?: unknown[]; findingsDirRetired?: unknown };
-type Retire = (args: Record<string, unknown>) => Promise<RetireOutcome>;
+/** The fields of a retirement result that the automatic retirement reads; a skipped retirement is `{ noop: true }`. */
+type RetireOutcome = Partial<Awaited<ReturnType<typeof retireGateRound>>>;
+interface RetireGateRoundArgs {
+  gate: string;
+  headSha: string;
+  reason: string;
+  findingsDir?: string | null;
+  repo?: string | null;
+  pr?: number | string | null;
+  noFindingsArtifacts?: boolean;
+  tmpRoot?: string;
+  scopes?: string[] | null;
+  findingsFiles?: string[];
+  roundId?: string | null;
+}
+
+const VALID_GATES = new Set(GATE_NAMES);
+
+/** The persisted emit plan, or the sidecar that survives its removal at the start of an emission; null when neither parses. The live plan wins over the sidecar. */
+export async function readEmitPlan(key: Parameters<typeof buildGateEmitPlanPath>[0]): Promise<any> {
+  const planPath = buildGateEmitPlanPath(key);
+  for (const file of [planPath, `${planPath}.prior`]) {
+    try {
+      return JSON.parse(await readFile(file, "utf8"));
+    } catch { /* try the sidecar, then treat the unit as live */ }
+  }
+  return null;
+}
+
+/** A refusal that the CLI prints as { ok: false, refusal, error, recovery }. */
+function roundMismatch({ roundId, repo, pr, recordedId }: { roundId: string; repo: string; pr: number | string; recordedId: string | null }) {
+  // cast: the two refusal fields are set on the next lines.
+  const error = new Error(`round_mismatch: --round-id ${JSON.stringify(roundId)} is not the emitted round of this gate and head (${recordedId === null ? "no readable keyed emit plan" : `the keyed emit plan records ${JSON.stringify(recordedId)}`}) — refusing a retirement of a round this command was not built for`) as Error & { refusal?: string; recovery?: string };
+  error.refusal = "round_mismatch";
+  error.recovery = `Run \`loop gate-coordination --repo ${repo} --pr ${pr}\` to re-read the round`;
+  return error;
+}
+
+/** The retirementDir of the first non-partial record at this head that retired this gate and roundId; null when none. An unreadable record proves nothing. */
+async function findRoundRetirement({ tmpRoot, headSha, gate, roundId }: { tmpRoot: string; headSha: string; gate: string; roundId: string }) {
+  const retiredRoot = path.join(tmpRoot, "retired-gate-rounds", headSha);
+  const names = (await readdir(retiredRoot).catch((err) => {
+    if (err.code === "ENOENT") return [];
+    throw err;
+  })).map((name) => /^round-(\d+)$/.exec(name)).filter(Boolean).sort((a, b) => Number(a![1]) - Number(b![1])); // cast (the two `!` here and `RegExpExecArray[]` below): `filter(Boolean)` dropped the null matches.
+  for (const [name] of names as RegExpExecArray[]) {
+    try {
+      const record = JSON.parse(await readFile(path.join(retiredRoot, name, "retirement.json"), "utf8"));
+      if (record.gate === gate && record.roundId === roundId && record.partial === false) return path.join(retiredRoot, name);
+    } catch { /* a missing or malformed record is no proof of a retirement */ }
+  }
+  return null;
+}
+
+/**
+ * Programmatic narrowing (no CLI flag): `scopes` limits the sentinel and dispatch-record match to exactly
+ * those gate-prefixed scopes, and `findingsFiles` moves just those artifact files into
+ * `<retirementDir>/findings-artifacts/`. Both are used by the body-only rebuild to retire completed units only.
+ */
+export async function retireGateRound({ gate, headSha, reason, findingsDir = null, repo = null, pr = null, noFindingsArtifacts = false, tmpRoot = "tmp", scopes = null, findingsFiles = [], roundId = null }: RetireGateRoundArgs) {
+  // Function-boundary re-validation, same rule as the CLI parser: a direct
+  // programmatic caller must not bypass the full-SHA and audited-reason
+  // guardrails.
+  if (!VALID_GATES.has(gate)) {
+    throw new Error(`Unknown gate ${JSON.stringify(gate)} — must be draft_gate or pre_approval_gate`);
+  }
+  if (typeof headSha !== "string" || !FULL_HEAD_SHA_RE.test(headSha.toLowerCase())) {
+    throw new Error(`headSha must be the FULL 40- or 64-char hex head SHA, got ${JSON.stringify(headSha)}`);
+  }
+  // Normalize for artifact filename matches: names embed the lowercase
+  // rev-parse output, so uppercase input must not silently retire nothing.
+  headSha = headSha.trim().toLowerCase();
+  if (typeof reason !== "string" || reason.trim().length === 0) {
+    throw new Error("reason must be a non-empty string — retirement is explicit and audited");
+  }
+  // The live plan (or its sidecar) under tmpRoot wins over every retained copy: the round this command was built for is the one the plan records now.
+  if (roundId !== null) {
+    if (!repo || !pr) throw new Error("roundId requires repo and pr — they key the emit plan that holds the round");
+    const recordedId = (await readEmitPlan({ repo, pr, gate, headSha, tmpRoot }))?.roundId;
+    if (recordedId !== roundId) throw roundMismatch({ roundId, repo, pr, recordedId: typeof recordedId === "string" ? recordedId : null });
+    // A repeat of a finished retirement is a no-op even though its --findings-dir moved with the first run.
+    const done = await findRoundRetirement({ tmpRoot, headSha, gate, roundId });
+    if (done !== null) return { ok: true, gate, headSha, retired: 0, sentinels: [], dispatchPromptRecords: [], findingsDirRetired: false, retirementDir: done, noop: true };
+  }
+  const scopePrefix = gateScopePrefix(gate);
+  const namePrefix = `${CHECKPOINT_SENTINEL_PREFIX}${scopePrefix}`;
+  const dispatchNamePrefix = `checkpoint-dispatch-prompt-${scopePrefix}`;
+  const suffix = `-${headSha}.json`;
+  const scopeNames = scopes === null ? null : new Set(scopes.flatMap((scope) => [`${CHECKPOINT_SENTINEL_PREFIX}${scope}${suffix}`, `checkpoint-dispatch-prompt-${scope}${suffix}`]));
+  const inScope = (name: string) => scopeNames === null || scopeNames.has(name);
+  let entries: Dirent[] = [];
+  try {
+    entries = await readdir(tmpRoot, { withFileTypes: true });
+  } catch (err: any) {
+    if (err.code !== "ENOENT") throw err;
+    // A missing tmp root means the caller pointed retirement at the wrong
+    // place: nothing sentinel-shaped could ever live there, so "retired: 0"
+    // would be the vacuous success the full-SHA guard exists to prevent.
+    throw new Error(`tmp root ${JSON.stringify(tmpRoot)} is not an existing directory — refusing a retirement that would vacuously succeed`);
+  }
+  const sentinels = entries
+    .filter((e) => e.isFile() && e.name.startsWith(namePrefix) && e.name.endsWith(suffix) && inScope(e.name))
+    .map((e) => e.name)
+    .sort();
+  // Dispatch-only records must retire even when no sentinel survives. Match
+  // names independently; malformed JSON is still evidence to preserve unchanged.
+  const dispatchPromptRecords = entries
+    .filter((e) => e.isFile() && e.name.startsWith(dispatchNamePrefix) && e.name.endsWith(suffix) && inScope(e.name))
+    .map((e) => e.name)
+    .sort();
+
+  let findingsDirPresent = false;
+  if (findingsDir !== null) {
+    let stats = null;
+    try {
+      stats = await lstat(findingsDir);
+    } catch (err: any) {
+      if (err.code !== "ENOENT") throw err;
+    }
+    // Fail closed on a typo: an explicitly named findings dir that does not
+    // exist as a directory would otherwise read as "nothing to retire" while
+    // the real artifacts stay live and mix into the next round's fan-in.
+    // lstat, not stat: a symlink must not smuggle an unrelated directory
+    // through the guard (rename would move the link target's namespace entry,
+    // not what the link points at — the guard and the move must agree).
+    if (stats === null || !stats.isDirectory()) {
+      throw new Error(`--findings-dir ${JSON.stringify(findingsDir)} is not an existing directory (symlinks are rejected) — refusing a retirement that would silently leave the round's artifacts live`);
+    }
+    // The findings dir must be THIS round's: sanctioned round-artifact
+    // directories are keyed by the full head SHA in their basename. Without
+    // this, any existing directory could be silently relocated under an
+    // ok:true report.
+    if (!path.basename(findingsDir).includes(headSha)) {
+      throw new Error(`--findings-dir ${JSON.stringify(findingsDir)} does not name head ${headSha} in its basename — refusing to retire a directory that is not this round's artifacts`);
+    }
+    findingsDirPresent = true;
+  }
+
+  // When no --findings-dir is named and the caller did not opt out
+  // with --no-findings-artifacts, refuse if the canonical per-angle findings
+  // directory for this gate+head exists — its artifacts would stay LIVE at
+  // this head and pass the consolidate-fanin --head-sha stamp guard into the
+  // next round's fan-in. The canonical path is the one write-gate-context.mjs
+  // / consolidate-fanin.mjs use (buildGateReviewsDir), so producer and
+  // consumer agree. Placed before the no-op return so orphaned artifacts (a
+  // dir with no surviving sentinels) are still caught.
+  if (!findingsDirPresent && !noFindingsArtifacts) {
+    if (!repo || !pr) {
+      throw new Error(
+        `retiring ${gate} at head ${headSha} without --findings-dir requires --repo and --pr to check the canonical artifacts directory, or --no-findings-artifacts to explicitly opt out (a stale artifact would pass the head-stamp guard into the next round's fan-in)`,
+      );
+    }
+    const canonicalDir = buildGateReviewsDir({ repo, pr, gate, headSha, tmpRoot });
+    let canonStats = null;
+    try {
+      canonStats = await lstat(canonicalDir);
+    } catch (err: any) {
+      if (err.code !== "ENOENT") throw err;
+    }
+    if (canonStats !== null && canonStats.isDirectory()) {
+      throw new Error(
+        `canonical findings-artifacts directory ${JSON.stringify(canonicalDir)} exists for ${gate} at head ${headSha} — pass --findings-dir ${JSON.stringify(canonicalDir)} to retire it, or --no-findings-artifacts to explicitly leave it live`,
+      );
+    }
+  }
+
+  if (sentinels.length === 0 && dispatchPromptRecords.length === 0 && !findingsDirPresent && findingsFiles.length === 0) {
+    return { ok: true, gate, headSha, retired: 0, sentinels: [], dispatchPromptRecords: [], findingsDirRetired: false, retirementDir: null, noop: true };
+  }
+
+  // One retirement directory per invocation. The sequence number is MAX-based
+  // (never count-based: a deleted round must not make the next retirement
+  // reuse its number) and the mkdir is EXCLUSIVE with a bump-and-retry, so a
+  // concurrent invocation can never clobber another retirement's audit record.
+  const retiredRoot = path.join(tmpRoot, "retired-gate-rounds", headSha);
+  await mkdir(retiredRoot, { recursive: true });
+  const existing = await readdir(retiredRoot);
+  const numbers = existing.map((name) => /^round-(\d+)$/.exec(name)).filter(Boolean).map((m) => Number(m![1])); // cast: `filter(Boolean)` dropped the null matches.
+  let seq = (numbers.length > 0 ? Math.max(...numbers) : 0) + 1;
+  let retirementDir: string;
+  for (;;) {
+    retirementDir = path.join(retiredRoot, `round-${seq}`);
+    try {
+      await mkdir(retirementDir);
+      break;
+    } catch (err: any) {
+      if (err.code !== "EEXIST") throw err;
+      seq += 1;
+    }
+  }
+
+  const moved: string[] = [];
+  const movedDispatchPromptRecords: string[] = [];
+  const movedFindingsFiles: string[] = [];
+  let findingsDirRetired = false;
+  // `partial` is an explicit flag, never derived from counts alone: a failed
+  // findings-dir move after every record moved is still a PARTIAL retirement
+  // and must be recorded as one.
+  const writeRecord = async (partial: boolean) => {
+    const record = {
+      gate,
+      headSha,
+      reason,
+      retiredAt: new Date().toISOString(),
+      sentinels: moved,
+      dispatchPromptRecords: movedDispatchPromptRecords,
+      findingsDir: findingsDirPresent ? findingsDir : null,
+      findingsDirRetired,
+      ...(roundId === null ? {} : { roundId }),
+      ...(scopes === null ? {} : { scopes }),
+      ...(findingsFiles.length > 0 ? { findingsFiles: movedFindingsFiles } : {}),
+      partial,
+    };
+    await writeFile(path.join(retirementDir, "retirement.json"), JSON.stringify(record, null, 2) + "\n", "utf8");
+  };
+  try {
+    // Findings files move first: a failure then leaves a sentinel without its
+    // artifact, which the body-only in-flight check refuses.
+    if (findingsFiles.length > 0) {
+      const movedFilesDir = path.join(retirementDir, "findings-artifacts");
+      await mkdir(movedFilesDir, { recursive: true });
+      for (const file of findingsFiles) {
+        await rename(file, path.join(movedFilesDir, path.basename(file)));
+        movedFindingsFiles.push(file);
+      }
+    }
+    for (const name of sentinels) {
+      await rename(path.join(tmpRoot, name), path.join(retirementDir, name));
+      moved.push(name);
+    }
+    for (const name of dispatchPromptRecords) {
+      await rename(path.join(tmpRoot, name), path.join(retirementDir, name));
+      movedDispatchPromptRecords.push(name);
+    }
+    if (findingsDirPresent) {
+      // cast: `findingsDirPresent` is true only for a named `findingsDir`.
+      await rename(findingsDir as string, path.join(retirementDir, "findings-artifacts"));
+      findingsDirRetired = true;
+    }
+    await writeRecord(false);
+    return { ok: true, gate, headSha, retired: moved.length, sentinels: moved, dispatchPromptRecords: movedDispatchPromptRecords, findingsDirRetired, retirementDir, noop: false };
+  } catch (err) {
+    // Partial retirement: report what already moved and where it lives, and
+    // still write the audit record with the partial state — an unaudited
+    // half-retired round would be worse than the failure itself.
+    await writeRecord(true).catch(() => {});
+    // cast: the three partial-state fields are set on the next lines.
+    const error = new Error(`${err instanceof Error ? err.message : String(err)} — partial retirement: ${moved.length}/${sentinels.length} sentinel(s) and ${movedDispatchPromptRecords.length}/${dispatchPromptRecords.length} dispatch-prompt record(s) and ${movedFindingsFiles.length}/${findingsFiles.length} findings file(s) already moved to ${retirementDir}`) as Error & { partiallyRetired?: string[]; partiallyRetiredDispatchPromptRecords?: string[]; retirementDir?: string };
+    error.partiallyRetired = moved;
+    error.partiallyRetiredDispatchPromptRecords = movedDispatchPromptRecords;
+    error.retirementDir = retirementDir;
+    throw error;
+  }
+}
 
 // Only a missing path is absent. Any other error (EACCES, ENOTDIR, EIO) could hide a verdict or a live round, so it propagates and the caller fails closed.
 const exists = (file: string) => access(file).then(() => true, (err) => {
@@ -63,7 +315,7 @@ export function buildFullEmissionRecovery({ repo, pr, gate, headSha, tmpRoot }: 
 }
 
 /**
- * Retire the undispatched or finished round of one gate at one head, through retire-gate-round's logic, so a rebuilt
+ * Retire the undispatched or finished round of one gate at one head, through `retireGateRound`, so a rebuilt
  * context or a re-emission mints a fresh round (GATE-EXEC-ROUND-RETIREMENT). A round with a posted verdict (a findings
  * log at that head) is never retired, except a round whose open act items are all `remedyKind: pr_body` and whose PR body digest changed (issue 3604): it retires through the scoped body-reading retirement when the caller passes a non-empty `bodyReadingUnits` list and `currentPrBodySha256`; it also retires each of the caller's `units` that holds an angle of an open PR-body act item. A whole-round call (`wholeRound`) also retires such a round without a `bodyReadingUnits` list and reruns every unit, and retires a posted round whose recorded spec digest differs from the loaded digests. Any other posted round gets a refusal with a `recovery` field. So does a round
  * with a live sentinel (no valid artifact for its unit newer than it): its reviewer may still be running. An error other
@@ -236,16 +488,15 @@ async function retireStaleRoundProbed({ repo, pr, gate, headSha, tmpRoot, verdic
   }
   let result: RetireOutcome = { noop: true };
   let recordsResult: RetireOutcome | null = null;
-  // cast (`as unknown as Retire`, each call below): retire-gate-round types neither its arguments nor its result yet; its slice adds them. Each call passes the keys it reads.
   if (await exists(tmpRoot)) {
-    result = await (retireGateRound as unknown as Retire)({ // the findings dir may live under another root than the sentinels
+    result = await retireGateRound({ // the findings dir may live under another root than the sentinels
       gate, headSha: head, tmpRoot, repo, pr, reason, ...findingsOpt, ...scopedOpt,
     });
     // The dispatch records follow --tmp-root, so a distinct records root retires them in a second audited move.
-    if (distinctRecords) recordsResult = await (retireGateRound as unknown as Retire)({ gate, headSha: head, tmpRoot: recordsTmpRoot, reason, noFindingsArtifacts: true, ...scopedOpt });
+    if (distinctRecords) recordsResult = await retireGateRound({ gate, headSha: head, tmpRoot: recordsTmpRoot, reason, noFindingsArtifacts: true, ...scopedOpt });
   } else if (distinctRecords || hasFindings) {
     // The sentinel root is missing, so it holds no sentinels and retireGateRound would refuse it; retire the records and findings through the roots that hold them.
-    result = await (retireGateRound as unknown as Retire)({ gate, headSha: head, tmpRoot: distinctRecords ? recordsTmpRoot : findingsTmpRoot, repo, pr, reason, ...findingsOpt, ...scopedOpt });
+    result = await retireGateRound({ gate, headSha: head, tmpRoot: distinctRecords ? recordsTmpRoot : findingsTmpRoot, repo, pr, reason, ...findingsOpt, ...scopedOpt });
   }
   if (result.noop && !recordsResult) return { retiredRound: null, bodyOnlyScopes };
   const base = result.noop ? recordsResult! : result; // cast: a noop `result` reaches this line only with a `recordsResult`.

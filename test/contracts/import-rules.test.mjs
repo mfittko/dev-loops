@@ -379,10 +379,6 @@ const LISTED = {
   "library-command": {
     "ctx-angles": ["scripts/loop/_self-check-items.mts -> scripts/github/write-gate-context.mts"],
     "detector-split": ["scripts/github/_draft-transition.mts -> scripts/loop/detect-pr-gate-coordination-state.mts"],
-    "types-evidence": [
-      "scripts/github/_carried-verdict.mts -> scripts/github/classify-base-merge-carry.mts",
-      "scripts/github/_stale-round-retirement.mts -> scripts/github/retire-gate-round.mts",
-    ],
     "types-dispatch": ["scripts/github/_stale-round-retirement.mts -> scripts/github/verify-fresh-review-context.mts"],
     "runner-review": [
       "scripts/github/_review-thread-mutations.mts -> scripts/github/capture-review-threads.mts",
@@ -436,10 +432,10 @@ const LISTED = {
       ["packages/core/src/loop/worktree-guard.mjs", 3],
       "scripts/controller/probes/u3-main-thread.mts",
       ["scripts/controller/probes/u6-claim-block.mts", 6],
+      "scripts/github/_base-merge-carry.mts",
       ["scripts/github/merge-pr.mts", 2],
       "scripts/github/_operator-path-commits.mts",
       ["scripts/github/_patch-id.mts", 4],
-      "scripts/github/classify-base-merge-carry.mts",
       "scripts/loop/emit-fixer-work-order.mts",
       "scripts/release/assert-gh-wire-release.mts",
       "scripts/release/build-packages.mts",
