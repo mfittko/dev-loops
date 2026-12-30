@@ -3,17 +3,16 @@ import { parseArgs } from "node:util";
 import { execFile, execFileSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { defaultComputePatchId, scrubGitEnv } from "./_patch-id.mts";
-import { runPostMergeSteps } from "./_merge-post-steps.mts";
+import { runPostMergeSteps, type PostMergeSteps } from "./_merge-post-steps.mts";
 import { cleanupWorktree } from "../loop/cleanup-worktree.mts";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildParseError, isDirectCliRun } from "@dev-loops/core/cli/helpers";
-import { parsePrNumber, requireTokenValue, runChild as defaultRunChild, shellQuote } from "@dev-loops/core/cli/primitives";
+import { parsePrNumber, requireTokenValue, shellQuote } from "@dev-loops/core/cli/primitives";
 import { formatCliError } from "../lib/format-cli-error.mts";
 import { classifyMergeability } from "@dev-loops/core/loop/copilot-loop-state";
 import { detectRepoSlug, parseRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
-import { flattenPaginatedSlurp, ghJson as defaultGhJson } from "@dev-loops/core/github/gh";
-import { loadDevLoopConfig, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveEffectiveMergeAuthorizedFromLoad, resolveHumanMergeOnly, resolveWorkflowConfig } from "@dev-loops/core/config";
+import { loadDevLoopConfig, resolveEffectiveCopilotRoundCap, resolveEffectiveMergeAuthorizedFromLoad, resolveHumanMergeOnly, resolveWorkflowConfig } from "@dev-loops/core/config";
 import { countUnresolvedHumanChangesRequested } from "@dev-loops/core/loop/size-budget-merge-gate";
 import { readFile } from "node:fs/promises";
 import { resolveLedgerCheckouts, resolveMainWorktreeRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
@@ -26,7 +25,6 @@ import {
   resolveCiGreenFromRollup,
   isValidGithubLogin,
   COPILOT_CONVERGENCE_STATE,
-  COPILOT_ABSENT_REVIEW_DISPOSITION,
   MERGE_CLASS,
   toReviewFact,
   projectSubmittedReviewFacts,
@@ -34,13 +32,11 @@ import {
 import { consumeMergeOwnerGrant, filterAskApprovalComments } from "@dev-loops/core/github/ask-merge-approval";
 import { isClaudeHarness, NATIVE_PI_SESSION_MARKER, resolveNativeCodexContext } from "@dev-loops/core/loop/run-context";
 import { buildDecisionHandoff } from "./_signed-decision-handoff.mts";
-import { isCopilotLogin, summarizeCopilotReviews, resolveDraftGateRoundResetMs } from "@dev-loops/core/github/copilot-helpers";
-import { readCopilotReviewObservable } from "../loop/_copilot-review-request-status.mts";
-import { getLastCopilotReview, getLastCopilotReviewHeadSha, resolveCarriedConvergence } from "../loop/_copilot-convergence-carry.mts";
+import { summarizeCopilotReviews } from "@dev-loops/core/github/copilot-helpers";
 import { resolveCurrentHeadBodyFeedback } from "./_copilot-body-disposition.mts";
-import { readSignificantChange } from "../loop/_post-convergence-change.mts";
+import { resolveCopilotAbsentReviewDisposition, resolveLaterCopilotReviewRefusal, toSharedReviewShape } from "./_merge-copilot-disposition.mts";
+import { gateEvidenceRunRecovery, resolveGateEvidenceRunRefusal, GATE_EVIDENCE_POLL_MS, GATE_EVIDENCE_TIMEOUT_MS, type GateRunRefusal } from "./_merge-evidence-run.mts";
 import { detectInternalOnly } from "../loop/detect-internal-only-pr.mts";
-import { readRequestNotObservable } from "../loop/_unobservable-review-request-record.mts";
 import { assertGithubWriteStubbedInTestMode } from "@dev-loops/core/github/test-mode-write-guard";
 import { readHeadDevloopsSource } from "./detect-checkpoint-evidence.mts";
 import { detectStableRelease } from "./_merge-stable-release.mts";
@@ -52,12 +48,12 @@ import { hasSpikePrMarker, spikePrRefusal } from "./_spike-pr-marker.mts";
 import { resolveOperatorPathRefusal } from "./_operator-path-commits.mts";
 import { scanDiffText } from "@dev-loops/core/security/secret-scan";
 import { fetchHeadDeclaredKeys as unboundedFetchHeadDeclaredKeys } from "./fetch-head-declared-keys.mts";
-import { ghAsync } from "@dev-loops/core/github/gh-call-log";
+import { commentIssue, keepSameRepoClosingRefs } from "@dev-loops/core/github/issue-ops";
+import { listIssueComments, listRestPrReviews, viewPr } from "@dev-loops/core/github/pr-reads";
 import { mergePullRequest } from "@dev-loops/core/github/pr-writes";
 import { promisify } from "node:util";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
 import { isDeferralCommentFromPr, resolveTrustedEvidencePredicate } from "./_finding-markers.mts";
-import { keepSameRepoClosingRefs } from "@dev-loops/core/github/issue-ops";
 import { closingRefs, prBodyReopensIssue } from "../loop/_slice-linkage.mts";
 import { readOperatorFocusFile, rejectedFingerprints } from "../loop/_operator-focus.mts";
 
@@ -66,23 +62,19 @@ const VALID_METHODS = new Set(["squash", "merge", "rebase"]);
 const HEAD_KEYS_FETCH_TIMEOUT_MS = 60_000;
 const execFileAsync = promisify(execFile);
 
-// A timeout kills the child and throws; the fetcher turns that into [] (fail closed).
-export const boundedHeadKeysExec = async (file: string, args: string[], timeout = HEAD_KEYS_FETCH_TIMEOUT_MS) => {
-  const options = { encoding: "buffer" as const, maxBuffer: 1024 * 1024, timeout };
-  return (await (file === "gh" ? ghAsync(args, options as Payload) : execFileAsync(file, args, options))).stdout;
-};
+// A timeout kills the child (`unzip`) and throws; the fetcher turns that into [] (fail closed).
+export const boundedHeadKeysExec = async (file: string, args: string[], timeout = HEAD_KEYS_FETCH_TIMEOUT_MS) =>
+  (await execFileAsync(file, args, { encoding: "buffer" as const, maxBuffer: 1024 * 1024, timeout })).stdout;
 type Env = NodeJS.ProcessEnv;
-type RunChild = typeof defaultRunChild;
-type GhJson = typeof defaultGhJson;
 /** A GitHub payload that each reader checks field by field. */
 type Payload = any;
-interface Gh { env: Env; ghCommand: string; runChild: RunChild }
-interface Runtime extends Gh { ghJson: GhJson; recoveries: Set<string> }
-interface DispositionRun extends Runtime { detectInternalOnlyPr: typeof detectInternalOnly; checkpointDir?: string }
-interface PrRead { repo: string; pr: number; currentHeadSha: string }
 interface Refusal { reason: string; recovery?: string }
-interface GateRunRefusal { kind: "failed" | "active" | "head_changed"; runId?: number; conclusion?: string; detail: string }
-interface AbsentDisposition { kind: string; headSha: string; carriedConvergence?: object }
+/** One failed precondition. The recovery joins the reason only in an output. */
+interface Failure extends Refusal { precondition: string }
+const failure = (precondition: string, { reason, recovery }: Refusal): Failure => ({ precondition, reason, recovery });
+const withRecovery = ({ reason, recovery }: Refusal) => (recovery ? `${reason}; ${recovery}` : reason);
+const shown = (failed: Failure) => ({ precondition: failed.precondition, reason: withRecovery(failed) });
+const PR_VIEW_FIELDS = "mergeable,mergeStateStatus,title,headRefOid,headRefName,baseRefOid,baseRefName,isDraft,state,body,url,statusCheckRollup,closingIssuesReferences";
 export interface MergePrOptions {
   help?: boolean;
   repo: string;
@@ -240,8 +232,9 @@ Preconditions (each refuses with a machine-readable reason naming the failing on
   fails. Exits: remove and rotate the credential, or add a same-line
   "secret-scan:allow <reason>" marker for a public value.
   operator_path_commit reuses that fetch. It passes when origin/<base>...<head>
-  changes neither this script, scripts/github/_merge-post-steps.mjs nor a
-  .claude/hooks/ path, when a signed hook diff
+  changes none of this script, scripts/github/_merge-post-steps.mjs,
+  scripts/github/_merge-evidence-run.mjs, scripts/github/_merge-copilot-disposition.mjs
+  and .claude/hooks/, when a signed hook diff
   record holds the sha256 of that diff (HOOK-DIFF-ASK-APPROVAL), or, on a
   machine without the hook key, when a fresh operator approval of the merge
   exists (a standing authorization does not count). Otherwise it writes the
@@ -456,127 +449,6 @@ function defaultDetectEvidence({ repo, pr, env, cwd, baseRefName, readOnly, patc
   });
 }
 
-// Resolve the sanctioned disposition that lets a head WITHOUT a current-head
-// Copilot review converge, in order: the Copilot gate is disabled (cap 0);
-// converged-once (the loop's shared predicate finds the
-// latest Copilot review converged on an earlier head, whatever the delta);
-// the round cap is exhausted (round-cap clean fallback); Copilot is unavailable (the
-// per-head unobservable-request record reached its threshold and no review is
-// outstanding: copilot_unavailable); last, an internal-only PR
-// (the loop's reviewMode internal_only, which skips the Copilot cycle) maps
-// to copilot_gate_disabled. Returns `{ kind, headSha }` pinned to the current
-// head, plus `carriedConvergence` (the source review and its commit) for
-// converged_once, or null (copilot_convergence then
-// refuses).
-async function resolveCopilotAbsentReviewDisposition({ repo, pr, currentHeadSha, rawReviews, config, draftGate, lightweight, baseRefName, repoRoot }: PrRead & { rawReviews: Payload[]; config: Payload; draftGate: Payload; lightweight: boolean; baseRefName: string; repoRoot: string }, runtime: DispositionRun): Promise<AbsentDisposition | null> {
-  const pinned = (kind: string): AbsentDisposition =>({ kind, headSha: currentHeadSha });
-  const cap = resolveEffectiveCopilotRoundCap(config ?? { version: 1 }, { lightweight });
-  if (cap === 0) return pinned(COPILOT_ABSENT_REVIEW_DISPOSITION.COPILOT_GATE_DISABLED);
-  const reviews = toSharedReviewShape(rawReviews);
-  // A missing draftGate means no round reset (the permissive direction); it only occurs when evidence is unreadable, which already fails gate_evidence.
-  const { completedCopilotReviewRounds } = summarizeCopilotReviews(reviews, {
-    headSha: currentHeadSha,
-    draftGateResetAtMs: resolveDraftGateRoundResetMs({ draftGate, currentHeadSha }),
-  });
-  // The request status is checked separately, with merge-side fail-closed reads.
-  const carried = await resolveCarriedConvergence(
-    { repo, pr, currentHeadSha, prData: { reviews }, copilotReviewRequestStatus: "none", copilotReviewRoundCount: completedCopilotReviewRounds, effectiveCap: cap },
-    runtime,
-  );
-  if (carried.carried && !(await isCopilotReviewOutstanding({ repo, pr, currentHeadSha, rawReviews }, runtime))) {
-    const { source, sourceReviewId, sourceHeadSha, bodyDisposition } = carried as Payload;
-    return { ...pinned(COPILOT_ABSENT_REVIEW_DISPOSITION.CONVERGED_ONCE), carriedConvergence: { source, sourceReviewId, sourceHeadSha, bodyDisposition } };
-  }
-  const lastReviewedHead = getLastCopilotReviewHeadSha({ reviews });
-  const lastReviewConverged = lastReviewedHead !== null && lastReviewedHead !== currentHeadSha
-    && evaluateCopilotConvergence({ currentHeadSha: lastReviewedHead, reviews }).state === COPILOT_CONVERGENCE_STATE.CURRENT_HEAD_CLEAN;
-  // ADR 0012: at the cap, a significant change after a converged review opens a
-  // new cycle regardless of the spent cap. A fix pushed after a findings review
-  // keeps the fallback.
-  if (completedCopilotReviewRounds >= cap
-    && (!lastReviewConverged || !(await hasSignificantChangeSinceLastReview({ repo, pr, currentHeadSha, reviews, rules: resolveClassifyRules(config) }, runtime)))) {
-    return pinned(COPILOT_ABSENT_REVIEW_DISPOSITION.ROUND_CAP_CLEAN_FALLBACK);
-  }
-  // Copilot accepted review requests on this head, or on an earlier head carried
-  // to it across a base-only merge, that never became observable (the loop's
-  // copilot_unavailable); no review can ever land on it. A request
-  // that became observable later is a normal round, so an outstanding review refuses.
-  if (await readRequestNotObservable({ repo, pr, headSha: currentHeadSha, baseRef: baseRefName ? `origin/${baseRefName}` : null, repoRoot }, { checkpointDir: runtime.checkpointDir } as Payload)
-    && !(await isCopilotReviewOutstanding({ repo, pr, currentHeadSha, rawReviews }, runtime))) {
-    return pinned(COPILOT_ABSENT_REVIEW_DISPOSITION.COPILOT_UNAVAILABLE);
-  }
-  return (await isInternalOnlyPr({ repo, pr, patterns: config?.internalPathPatterns }, runtime)) ? pinned(COPILOT_ABSENT_REVIEW_DISPOSITION.COPILOT_GATE_DISABLED) : null;
-}
-
-// Returns a copilot_convergence refusal reason when a current-head Copilot
-// review exists but the latest submitted Copilot review sits on an earlier
-// commit and is not converged by the shared predicate, or is converged while a
-// Copilot review is outstanding on the current head; null otherwise.
-async function resolveLaterCopilotReviewRefusal({ repo, pr, currentHeadSha, rawReviews, rawConvergenceState, effectiveCap, draftGate }: PrRead & { rawReviews: Payload[]; rawConvergenceState: string | null; effectiveCap: number; draftGate: Payload }, runtime: Runtime) {
-  if (rawConvergenceState === null || rawConvergenceState === COPILOT_CONVERGENCE_STATE.NO_CURRENT_HEAD_REVIEW) return null;
-  const prData = { reviews: toSharedReviewShape(rawReviews) };
-  const latestHead = getLastCopilotReviewHeadSha(prData);
-  if (latestHead === null || latestHead === currentHeadSha) return null;
-  const carried = await resolveCarriedConvergence({ repo, pr, currentHeadSha, prData, copilotReviewRequestStatus: "none", copilotReviewRoundCount: summarizeCopilotReviews(prData.reviews, { headSha: currentHeadSha, draftGateResetAtMs: resolveDraftGateRoundResetMs({ draftGate, currentHeadSha }) }).completedCopilotReviewRounds, effectiveCap }, runtime);
-  const later = `a later Copilot review ${getLastCopilotReview(prData)?.id ?? "(unknown id)"} on an earlier commit (${latestHead})`;
-  if (!carried.carried) return `${later} is not converged and supersedes the current-head review: ${carried.reason}`;
-  // The carry reads the request status as "none"; check it here with the fail-closed reads.
-  return (await isCopilotReviewOutstanding({ repo, pr, currentHeadSha, rawReviews }, runtime))
-    ? `${later} is converged, but a Copilot review is outstanding on the current head`
-    : null;
-}
-
-// The shared loop helpers read the GraphQL review shape (`id` is the review's
-// node id, the id a copilot-body-disposition record names).
-function toSharedReviewShape(rawReviews: Payload[]) {
-  return rawReviews.map((r) => ({ ...r, author: { login: r.login }, submittedAt: r.submitted_at }));
-}
-
-// The loop's round-cap new-cycle rule. An unreadable delta counts as significant (fail closed),
-// and its recovery joins the refusal.
-async function hasSignificantChangeSinceLastReview({ repo, pr, currentHeadSha, reviews, rules }: PrRead & { reviews: unknown[]; rules?: unknown }, { env, ghCommand, runChild, recoveries }: Runtime) {
-  const read = await readSignificantChange({ repo, pr, currentHeadSha, reviews, rules }, { env, ghCommand, runChild });
-  if (read.answer === "unreadable") recoveries.add(read.recovery);
-  return read.answer !== "no";
-}
-
-// A PENDING Copilot review on the current head or a live Copilot review request
-// means a review is outstanding. REST goes blind once a request turns into an
-// in-progress review, so the GraphQL reviewRequests/review-node probe is also
-// consulted. That probe is fail-soft (an error reads as "not observed"); here an
-// unobservable GraphQL state or any read failure counts as outstanding.
-async function isCopilotReviewOutstanding({ repo, pr, currentHeadSha, rawReviews }: PrRead & { rawReviews: Payload[] }, { env, ghCommand, runChild, ghJson, recoveries }: Runtime) {
-  if (rawReviews.some((r) => isCopilotLogin(r.login) && String(r.state).toUpperCase() === "PENDING" && r.commit_id === currentHeadSha)) return true;
-  try {
-    const requested: Payload = await ghJson(["api", `repos/${repo}/pulls/${pr}/requested_reviewers`], { env, ghCommand, runChild });
-    if (!Array.isArray(requested?.users) || requested.users.some((u: Payload) =>isCopilotLogin(u?.login))) return true;
-  } catch {
-    recoveries.add(`re-run this command after \`gh api repos/${repo}/pulls/${pr}/requested_reviewers\` answers`);
-    return true;
-  }
-  const seen = await readCopilotReviewObservable({ repo, pr, headSha: currentHeadSha }, { env, ghCommand, runChild });
-  if (seen.answer === "unreadable") recoveries.add(seen.recovery);
-  return seen.answer !== "no";
-}
-
-// Internal-only needs two agreeing verdicts: the detector's own verdict (the
-// rule the loop uses to skip Copilot) AND a match against the
-// internalPathPatterns of the config merge-pr loaded for its own repo root.
-// A disagreement, no patterns, an invalid pattern, no files, or a detection
-// error fails closed.
-async function isInternalOnlyPr({ repo, pr, patterns }: { repo: string; pr: number; patterns?: string[] }, { env, ghCommand, runChild, detectInternalOnlyPr }: DispositionRun) {
-  if (!Array.isArray(patterns) || patterns.length === 0) return false;
-  try {
-    const matchers = patterns.map((p) => new RegExp(p));
-    const result = await detectInternalOnlyPr({ repo, pr }, { env, ghCommand, runChild });
-    if (result?.ok !== true || result.internalOnly !== true) return false;
-    const files = Array.isArray(result.files) ? result.files : [];
-    return files.length > 0 && files.every((f: string) =>matchers.some((r) => r.test(f)));
-  } catch {
-    return false;
-  }
-}
-
 export const defaultFetchPrHead = ({ pr, baseRefName, repoRoot }: { pr: number; baseRefName: string; repoRoot: string }, exec?: Parameters<typeof defaultFetchOrigin>[2]) => {
   // An explicit destination refspec updates the checked ref even when remote.origin.fetch excludes the base.
   defaultFetchOrigin(`+refs/heads/${baseRefName}:refs/remotes/origin/${baseRefName}`, { repoRoot }, exec);
@@ -602,7 +474,7 @@ async function resolveAdrTripwireRefusal({ baseRefName, body, headSha, repoRoot,
 }
 
 export function defaultReadMergeDiff({ base, head, repoRoot }: Refs) {
-  return execFileSync("git", ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "-U1000000", `${base}...${head}`], { cwd: repoRoot, env: scrubGitEnv(process.env) as Env, encoding: "utf8", maxBuffer: 512 * 1024 * 1024 });
+  return execFileSync("git", ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "-U1000000", `${base}...${head}`], { cwd: repoRoot, env: scrubGitEnv(process.env) as Env, encoding: "utf8", maxBuffer: 512 * 1024 * 1024, timeout: 120_000 });
 }
 
 const SECRET_SCAN_EXITS = 'remove the credential and rotate it, or add a same-line "secret-scan:allow <reason>" marker for a public value';
@@ -622,7 +494,7 @@ async function resolveSecretScanRefusal({ baseRefName, headSha, repoRoot, readMe
 
 export function defaultIsAncestor({ base, head, repoRoot }: Refs) {
   try {
-    execFileSync("git", ["merge-base", "--is-ancestor", base, head], { cwd: repoRoot, env: scrubGitEnv(process.env) as Env, stdio: "ignore" });
+    execFileSync("git", ["merge-base", "--is-ancestor", base, head], { cwd: repoRoot, env: scrubGitEnv(process.env) as Env, stdio: "ignore", timeout: 30_000 });
     return true;
   } catch (error) {
     if ((error as { status?: number })?.status === 1) return false;
@@ -670,9 +542,6 @@ const LATE_CHECKS: [string, (facts: LateFacts) => Refusal | null | Promise<Refus
   ["base_not_integrated", resolveBaseNotIntegratedRefusal],
 ];
 
-const withRecovery = ({ reason, recovery }: Refusal) =>(recovery ? `${reason}; ${recovery}` : reason);
-
-
 // merge.requireCi:false (MERGE-PRECOND-REQUIRED item 2): the identity and pass checks of the artifact reuse in
 // resolve-validation. The lane worktree writes the file, so every linked checkout is read and one passing copy is enough.
 async function hasPassingValidationArtifact({ repo, pr, headSha, cwd }: { repo: string; pr: number; headSha: string; cwd: string }) {
@@ -710,111 +579,26 @@ export function buildMergeRecordComment({ approvalVia, approvedBy, headSha, merg
 }
 
 const POST_MERGE_COMMENT_TIMEOUT_MS = 60_000;
-export async function defaultPostMergeComment({ repo, pr, body, env, ghCommand, runChild, timeoutMs = POST_MERGE_COMMENT_TIMEOUT_MS }: Gh & { repo: string; pr: number; body: string; timeoutMs?: number }) {
-  // runChild kills the gh child at the bound, so a hung request cannot keep the CLI alive.
-  const result = await runChild(ghCommand, ["pr", "comment", String(pr), "--repo", repo, "--body", body], env, undefined, { timeoutMs });
-  if (!result || result.code !== 0) throw new Error(String(result?.stderr ?? "").trim() || (result?.timedOut ? "gh pr comment timed out" : "gh pr comment returned no result"));
-}
-
-const GATE_EVIDENCE_WORKFLOW = "gate-evidence.yml";
-const GATE_EVIDENCE_POLL_MS = 15_000;
-// 540 s: the caller's tool timeout (the Bash tool allows 600 s at most) must cover the wait plus the rest of the merge.
-const GATE_EVIDENCE_TIMEOUT_MS = 540_000;
-const GATE_EVIDENCE_MIN_READ_MS = 5_000;
-const GATE_EVIDENCE_OK_CONCLUSIONS = new Set(["success", "neutral", "skipped"]);
-
-// Reads the Gate evidence runs of the head with one `gh run list` per poll and waits (wall-clock deadline) while any run is
-// queued or in progress. A cancelled run never decides: cancellation order follows concurrency-group join order and
-// createdAt ties at one second, so only the newest (highest id) NON-cancelled completed run can refuse. When every run is
-// cancelled or none exists there is no refusal. A refusal of kind `failed` is one the caller drops when the
-// head's `gate-evidence` commit status is `success` (reconcile reports already-success; a failed detector job or a
-// cancelled newer run can sit next to a success status). A run that concluded success can still have posted a failure
-// status: branch protection blocks it at `gh pr merge`.
-// shortcut: issue_comment-triggered runs carry the default-branch SHA, so `--commit <head>` never lists them and they are
-// not waited on; upgrade by listing without --commit only if that read stays one call per poll.
-// `check` reads once and never sleeps. Each `gh run list` child is killed at the remaining deadline, so a hung read ends in a
-// timeout refusal. Returns { refusal: { kind: "failed"|"active", runId?, conclusion?, detail }|null, waited: boolean }.
-async function resolveGateEvidenceRunRefusal({ repo, pr, headSha, check }: { repo: string; pr: number; headSha: string; check: boolean }, { env, ghCommand, runChild, ghJson, sleep, now, intervalMs, timeoutMs, stderr }: Gh & { ghJson: GhJson; sleep: (ms: number) => Promise<unknown>; now: () => number; intervalMs: number; timeoutMs: number; stderr?: Payload }): Promise<{ refusal: GateRunRefusal | null; waited: boolean }> {
-  const deadline = now() + timeoutMs;
-  const readRuns = async () => {
-    let runs;
-    try {
-      runs = await ghJson(
-        ["run", "list", "--repo", repo, "--workflow", GATE_EVIDENCE_WORKFLOW, "--commit", headSha, "--limit", "100", "--json", "databaseId,status,conclusion"],
-        // The last poll starts at the deadline, so it keeps a usable bound (never longer than the whole wait).
-        { env, ghCommand, runChild, label: "gh run list", timeoutMs: Math.max(deadline - now(), Math.min(GATE_EVIDENCE_MIN_READ_MS, timeoutMs)) },
-      );
-    } catch (error: Payload) {
-      // A repo without the workflow has no Gate evidence run to wait for; every other error stays fail-closed.
-      if (/HTTP 404: workflow .* not found on the default branch/.test(String(error?.message ?? ""))) return null;
-      if (error?.code === "GH_TIMEOUT") return GATE_EVIDENCE_READ_TIMED_OUT;
-      throw error;
-    }
-    if (!Array.isArray(runs)) throw new Error("gh run list returned a non-array payload");
-    return runs;
-  };
-  const newestFirst = (a: Payload, b: Payload) =>Number(b?.databaseId) - Number(a?.databaseId);
-  let waited = false;
-  let lastActiveId = null;
-  for (;;) {
-    const runs = await readRuns();
-    if (runs === null) return { refusal: null, waited };
-    if (runs === GATE_EVIDENCE_READ_TIMED_OUT) {
-      return { refusal: { kind: "active", runId: lastActiveId ?? undefined, detail: `the Gate evidence run read for head ${headSha} timed out after ${Math.round(timeoutMs / 1000)}s${lastActiveId === null ? "" : ` (last active run ${lastActiveId})`}` }, waited };
-    }
-    // A missing status counts as active-unknown: it waits until the deadline, then refuses with that status named.
-    const active = runs.filter((r) => r?.status !== "completed").sort(newestFirst)[0];
-    if (active === undefined) {
-      const decided = runs.filter((r) => r?.conclusion !== "cancelled").sort(newestFirst)[0];
-      if (decided === undefined || GATE_EVIDENCE_OK_CONCLUSIONS.has(decided.conclusion)) return { refusal: null, waited };
-      return { refusal: { kind: "failed", runId: decided.databaseId, conclusion: decided.conclusion ?? "unknown", detail: `the newest non-cancelled Gate evidence run ${decided.databaseId} for head ${headSha} completed as ${decided.conclusion ?? "unknown"}` }, waited };
-    }
-    lastActiveId = active.databaseId;
-    const status = typeof active.status === "string" && active.status.length > 0 ? active.status : "an unknown status";
-    // Refuse when the next poll would start after the deadline, so a read with latency never runs past the wait.
-    if (check || now() + intervalMs > deadline) {
-      return { refusal: { kind: "active", runId: active.databaseId, detail: `Gate evidence run ${active.databaseId} for head ${headSha} is still ${status}${check ? " (--check does not wait)" : ` after ${Math.round(timeoutMs / 1000)}s`}` }, waited };
-    }
-    if (!waited) stderr?.write?.(`merge-pr: waiting for Gate evidence run ${active.databaseId} (up to ${Math.round(timeoutMs / 1000)}s)\n`);
-    waited = true;
-    await sleep(intervalMs);
-  }
-}
-
-const GATE_EVIDENCE_READ_TIMED_OUT = Symbol("gate-evidence-read-timed-out");
-
-// The one next action of a gate_evidence_run refusal; the refusal reason and the `recovery` field carry this same text.
-// `statusState` is the head's `gate-evidence` commit status: reconcile takes the run id only from that status, so with none
-// it has no run to re-fire and the refusal names the failed run itself.
-function gateEvidenceRunRecovery(refusal: GateRunRefusal, { repo, pr, statusState }: { repo: string; pr: number; statusState: string }) {
-  if (refusal.kind === "head_changed") return "call merge-pr again to re-gate the new head";
-  if (refusal.kind === "active") return refusal.runId === undefined ? "call merge-pr again" : "wait for it to complete, then call merge-pr again";
-  if (statusState === "none") {
-    // GitHub rejects a rerun of a startup_failure run, and the approve endpoint covers public-fork runs only.
-    const newRun = "start a new run with a gate-verdict event for the head (the lost-run recovery in skills/docs/merge-preconditions.md)";
-    let act = `rerun it with \`gh run rerun ${refusal.runId} --repo ${repo}\``;
-    if (refusal.conclusion === "startup_failure") act = `the run cannot be rerun, so ${newRun}`;
-    else if (refusal.conclusion === "action_required") act = `approve a public-fork run with \`gh api -X POST repos/${repo}/actions/runs/${refusal.runId}/approve\`, or otherwise ${newRun}`;
-    return `${act}, then call merge-pr again (the head has no gate-evidence status, so reconcile has no run to re-fire)`;
-  }
-  return `run \`dev-loops-run --repo-root <checkout> scripts/github/reconcile-gate-evidence-status.mjs --repo ${repo} --pr ${pr}\` (it re-fires the run when the evidence is satisfied; when it reports evidence-not-satisfied-fail-closed, run merge-pr with --check and fix the other failures it lists), then call merge-pr again`;
+export async function defaultPostMergeComment({ repo, pr, body, env, timeoutMs = POST_MERGE_COMMENT_TIMEOUT_MS }: { repo: string; pr: number; body: string; env: Env; timeoutMs?: number }) {
+  // The signal aborts the request at the bound, so a hung request cannot keep the CLI alive.
+  await commentIssue({ repo, issue: pr, body }, { env, signal: AbortSignal.timeout(timeoutMs) });
 }
 
 // ADR 3892 as amended by ADR 4122, merge-preconditions.md item 17: a same-repository closing issue that holds a trusted deferral comment from this PR, while the PR body has a Non-goals reopen line naming it (a non-last slice that must not close it).
 // A last slice (no reopen line) keeps its closing reference; the post-merge deferralFollowUp step records the deferred findings on the release issue.
-// Returns the refusal reason, or null.
-async function resolveDeferralTargetClosingRefusal({ options, prView }: { options: MergePrOptions; prView: Payload }, { env, ghCommand, runChild, ghJson }: Gh & { ghJson: GhJson }) {
+// Returns the failure, or null.
+async function resolveDeferralTargetClosingRefusal({ options, prView }: { options: MergePrOptions; prView: Payload }, env: Env): Promise<Failure | null> {
   const issues = (keepSameRepoClosingRefs(prView, options.repo).closingIssuesReferences ?? []).map((ref: Payload) =>ref?.number).filter(Number.isInteger);
   for (const issue of issues) {
     if (!prBodyReopensIssue(prView?.body, issue)) continue;
-    const comments = flattenPaginatedSlurp(await ghJson(
-      ["api", "--paginate", "--slurp", `repos/${options.repo}/issues/${issue}/comments?per_page=100`],
-      { env, ghCommand, runChild },
-    ));
-    const isTrusted = await resolveTrustedEvidencePredicate(comments, { env, ghCommand, runChild });
+    const comments = await listIssueComments({ repo: options.repo, pr: issue }, { env }) as Payload[];
+    const isTrusted = await resolveTrustedEvidencePredicate(comments, { env });
     if (!comments.filter(isTrusted).some((comment) => isDeferralCommentFromPr(comment?.body, { repo: options.repo, pr: options.pr }))) continue;
     const bodyCloses = closingRefs(prView?.body, options.repo).some((ref) => ref.repo === "" && ref.number === issue);
-    return `issue ${issue} still closes with this PR and holds a deferral comment from it (source: ${bodyCloses ? "the PR body" : "a manual issue link"}); recovery: ${bodyCloses ? `replace the closing reference with "Refs #${issue} [slice: <id>]" through edit-pr.mjs` : "remove the manual issue link"}, then run merge-pr again`;
+    return failure("deferral_target_closing", {
+      reason: `issue ${issue} still closes with this PR and holds a deferral comment from it (source: ${bodyCloses ? "the PR body" : "a manual issue link"})`,
+      recovery: `recovery: ${bodyCloses ? `replace the closing reference with "Refs #${issue} [slice: <id>]" through edit-pr.mjs` : "remove the manual issue link"}, then run merge-pr again`,
+    });
   }
   return null;
 }
@@ -839,13 +623,40 @@ function resolveMergeOwnerRefusal(options: MergePrOptions, { env, now, consumeGr
   return { reason: "no fresh main-session merge grant matches this command", recovery: MERGE_OWNER_RECOVERY };
 }
 
-export async function mergePr(options: MergePrOptions, runtime: Payload = {}): Promise<Payload> {
+/** The test seams of the merge. No GitHub client and no `gh` program: every GitHub call is a typed operation. */
+export interface MergePrRuntime {
+  env?: Env;
+  cwd?: string;
+  detectEvidence?: typeof defaultDetectEvidence;
+  fetchHeadDeclaredKeys?: typeof defaultFetchHeadDeclaredKeys;
+  loadConfig?: typeof loadDevLoopConfig;
+  readDevloopsSource?: typeof readHeadDevloopsSource;
+  detectInternalOnlyPr?: typeof detectInternalOnly;
+  resolvePendingRetrospectives?: typeof defaultResolvePendingRetrospectives;
+  postMergeSteps?: Partial<PostMergeSteps>;
+  stderr?: { write: (text: string) => unknown };
+  stdout?: { write: (text: string) => unknown };
+  fetchPrHead?: typeof defaultFetchPrHead;
+  detectOriginSlug?: typeof detectRepoSlug;
+  evaluateAdrTripwire?: typeof defaultEvaluateAdrTripwire;
+  readMergeDiff?: typeof defaultReadMergeDiff;
+  checkOperatorPathCommits?: typeof resolveOperatorPathRefusal;
+  isAncestor?: typeof defaultIsAncestor;
+  mergeBase?: Parameters<typeof detectStableRelease>[0]["mergeBase"];
+  computePatchId?: typeof defaultComputePatchId;
+  postMergeComment?: typeof defaultPostMergeComment;
+  checkpointDir?: string;
+  sleep?: (ms: number) => Promise<unknown>;
+  now?: () => number;
+  gateEvidenceWait?: { intervalMs?: number; timeoutMs?: number };
+  consumeGrant?: typeof consumeMergeOwnerGrant;
+  resolveCodexContext?: typeof resolveNativeCodexContext;
+}
+
+export async function mergePr(options: MergePrOptions, runtime: MergePrRuntime = {}): Promise<Payload> {
   const {
     env = process.env,
-    ghCommand = "gh",
     cwd = process.cwd(),
-    ghJson = defaultGhJson,
-    runChild = defaultRunChild,
     detectEvidence = defaultDetectEvidence,
     fetchHeadDeclaredKeys = defaultFetchHeadDeclaredKeys,
     loadConfig = loadDevLoopConfig,
@@ -870,16 +681,16 @@ export async function mergePr(options: MergePrOptions, runtime: Payload = {}): P
     // The default consume reads process.env, where the approval-directory test override never applies.
     consumeGrant = consumeMergeOwnerGrant,
     resolveCodexContext = resolveNativeCodexContext,
-  } = runtime as Payload;
+  } = runtime;
 
-  assertGithubWriteStubbedInTestMode(runChild, "pr merge", { env });
+  assertGithubWriteStubbedInTestMode(undefined, "pr merge", { env });
 
   // The one builder of a refusal; `main` prints `mergePrFailure` and the message.
   const mergeRefusal = (message: string, fields: object) =>Object.assign(new Error(message), { mergePrFailure: { ok: false, merged: false, repo: options.repo, pr: options.pr, ...fields } });
-  // The recovery is its own field and joins the reason only in the message.
-  const preconditionRefusal = (precondition: string, { reason, recovery }: Refusal, fields: object) =>mergeRefusal(
-    `Merge preconditions not satisfied: ${precondition} (${withRecovery({ reason, recovery })})`,
-    { ...fields, failures: [{ precondition, reason }], ...(recovery ? { recovery } : {}) },
+  // The recovery is its own field. It joins the reason in the message, and in the entry only when `entry` says so.
+  const preconditionRefusal = (failed: Failure, fields: object, entry = { precondition: failed.precondition, reason: failed.reason }) => mergeRefusal(
+    `Merge preconditions not satisfied: ${failed.precondition} (${withRecovery(failed)})`,
+    { ...fields, failures: [entry], ...(failed.recovery ? { recovery: failed.recovery } : {}) },
   );
 
   // ADR 4242: the focus file is read first, also under --check, so a bad file refuses before any read or merge write.
@@ -905,10 +716,7 @@ export async function mergePr(options: MergePrOptions, runtime: Payload = {}): P
     });
   }
 
-  const readPrView = () => ghJson(
-    ["pr", "view", String(options.pr), "--repo", options.repo, "--json", "mergeable,mergeStateStatus,title,headRefOid,headRefName,baseRefOid,baseRefName,isDraft,state,body,url,statusCheckRollup,closingIssuesReferences"],
-    { env, ghCommand, runChild },
-  );
+  const readPrView = async (): Promise<Payload> => (await viewPr({ repo: options.repo, pr: options.pr, fields: PR_VIEW_FIELDS }, { env })).pr;
   const headOf = (view: Payload): string => {
     const sha = typeof view?.headRefOid === "string" && view.headRefOid.trim().length > 0 ? view.headRefOid.trim() : null;
     if (!sha) throw new Error("Invalid gh pr view payload: missing headRefOid");
@@ -922,7 +730,7 @@ export async function mergePr(options: MergePrOptions, runtime: Payload = {}): P
   const spikeResult = () => {
     if (!hasSpikePrMarker(prView?.body)) return null;
     const reason = spikePrRefusal(options.pr);
-    const refusal = preconditionRefusal("spike_pr", { reason }, headFields());
+    const refusal = preconditionRefusal(failure("spike_pr", { reason }), headFields());
     // --check exits 0 with the check-shaped result whenever the preconditions could be evaluated.
     if (options.check) return { ...refusal.mergePrFailure, check: true };
     throw refusal;
@@ -946,7 +754,7 @@ export async function mergePr(options: MergePrOptions, runtime: Payload = {}): P
     if (!baseSource?.ok || !defaultsSource?.ok) {
       throw mergeRefusal(`merge refused: the base .devloops or .pi/dev-loop/defaults could not be read from origin/${baseName} — run \`git fetch origin ${baseName}\` or fix the base .devloops or .pi/dev-loop/defaults, then call merge-pr again`, { ...headFields(), configError: true, recovery: `git fetch origin ${baseName}` });
     }
-    configLoad = await loadConfig({ repoRoot: repoRootForConfig, devloopsOverride: { raw: baseSource.raw, path: baseSource.path }, defaultsOverride: { raw: defaultsSource.raw, path: defaultsSource.path } });
+    configLoad = await loadConfig({ repoRoot: repoRootForConfig, devloopsOverride: { raw: baseSource.raw, path: baseSource.path }, defaultsOverride: { raw: defaultsSource.raw, path: defaultsSource.path } } as Parameters<typeof loadDevLoopConfig>[0]);
 
     // Fail closed on a config load/validation error: an unreadable `.devloops` is
     // the very file that would declare humanMergeOnly and drive fan-out-evidence
@@ -971,7 +779,7 @@ export async function mergePr(options: MergePrOptions, runtime: Payload = {}): P
   // --check records the run state as a failure instead of refusing; a real run refuses before any other read.
   const gateRun = await resolveGateEvidenceRunRefusal(
     { repo: options.repo, pr: options.pr, headSha: currentHeadSha, check: options.check === true },
-    { env, ghCommand, runChild, ghJson, sleep, now, stderr, intervalMs: gateEvidenceWait.intervalMs ?? GATE_EVIDENCE_POLL_MS, timeoutMs: gateEvidenceWait.timeoutMs ?? GATE_EVIDENCE_TIMEOUT_MS },
+    { env, sleep, now, stderr, intervalMs: gateEvidenceWait.intervalMs ?? GATE_EVIDENCE_POLL_MS, timeoutMs: gateEvidenceWait.timeoutMs ?? GATE_EVIDENCE_TIMEOUT_MS },
   );
   let gateRefusal: GateRunRefusal | null = gateRun.refusal;
   // The facts read before the run list are stale after a wait, and a failed run is judged against a `gate-evidence` status read after the list.
@@ -990,30 +798,21 @@ export async function mergePr(options: MergePrOptions, runtime: Payload = {}): P
   // A failed run does not refuse while the head's `gate-evidence` commit status is `success` (reconcile reports already-success).
   if (gateRefusal?.kind === "failed" && gateEvidenceStatus === "success") gateRefusal = null;
   const gateRunRecovery = gateRefusal === null ? null : gateEvidenceRunRecovery(gateRefusal, { repo: options.repo, pr: options.pr, statusState: gateEvidenceStatus });
-  const gateRunReason = gateRefusal === null ? null : `${gateRefusal.detail}; ${gateRunRecovery}`;
-  if (gateRunReason !== null && !options.check) {
-    // The reason already ends in the recovery, which the field repeats.
-    throw mergeRefusal(`Merge preconditions not satisfied: gate_evidence_run (${gateRunReason})`, {
-      ...headFields(), failures: [{ precondition: "gate_evidence_run", reason: gateRunReason }], recovery: gateRunRecovery,
-    });
-  }
+  const gateRunFailure = gateRefusal === null ? null : failure("gate_evidence_run", { reason: gateRefusal.detail, recovery: gateRunRecovery! });
+  // The entry holds the joined text, and the recovery field repeats the recovery.
+  if (gateRunFailure !== null && !options.check) throw preconditionRefusal(gateRunFailure, headFields(), shown(gateRunFailure));
 
   const baseRefName = typeof prView?.baseRefName === "string" ? prView.baseRefName.trim() : "";
   const repoRoot = resolveRepoRoot(cwd);
   const refuseBaseNotIntegrated = (reason: string, classFields: object) => {
-    throw preconditionRefusal("base_not_integrated", { reason }, { ...headFields(), ...classFields });
+    throw preconditionRefusal(failure("base_not_integrated", { reason }), { ...headFields(), ...classFields });
   };
-  const apiReviews = flattenPaginatedSlurp(await ghJson(
-    ["api", "--paginate", "--slurp", `repos/${options.repo}/pulls/${options.pr}/reviews?per_page=100`],
-    { env, ghCommand, runChild },
-  ));
+  const apiReviews = await listRestPrReviews({ repo: options.repo, pr: options.pr }, { env }) as Payload[];
   const rawReviews = apiReviews.map(toReviewFact);
   // The approval gate sees only submitted reviews, as gate evidence does: a PENDING draft never shadows an earlier APPROVED review.
   const submittedReviews = projectSubmittedReviewFacts(apiReviews);
-  const comments = flattenPaginatedSlurp(await ghJson(
-    ["api", "--paginate", "--slurp", `repos/${options.repo}/issues/${options.pr}/comments?per_page=100`],
-    { env, ghCommand, runChild },
-  )).map((c: Payload) => ({ login:c?.user?.login ?? null, body: c?.body ?? "", type: c?.user?.type ?? null }));
+  const comments = (await listIssueComments({ repo: options.repo, pr: options.pr }, { env }) as Payload[])
+    .map((c: Payload) => ({ login: c?.user?.login ?? null, body: c?.body ?? "", type: c?.user?.type ?? null }));
 
   // The only base + PR-head fetch of the merge; the ADR tripwire, the secret scan and the ancestry check reuse it.
   const fetchReason = resolveBaseFetchRefusal({ options, baseRefName, headSha: currentHeadSha, repoRoot, fetchPrHead, detectOriginSlug });
@@ -1073,7 +872,7 @@ export async function mergePr(options: MergePrOptions, runtime: Payload = {}): P
   const copilotAbsentReviewDisposition = rawConvergenceState === COPILOT_CONVERGENCE_STATE.NO_CURRENT_HEAD_REVIEW
     ? await resolveCopilotAbsentReviewDisposition(
       { repo: options.repo, pr: options.pr, currentHeadSha, rawReviews, config: configLoad?.config, draftGate: evidence.draftGate, lightweight, baseRefName, repoRoot },
-      { env, ghCommand, runChild, ghJson, detectInternalOnlyPr, checkpointDir, recoveries },
+      { env, detectInternalOnlyPr, checkpointDir, recoveries },
     )
     : null;
   // A current-head body finding clears through the same trusted
@@ -1086,7 +885,7 @@ export async function mergePr(options: MergePrOptions, runtime: Payload = {}): P
       pr: options.pr,
       headSha: currentHeadSha,
       reviewSummary: summarizeCopilotReviews(toSharedReviewShape(rawReviews), { headSha: currentHeadSha }),
-    }, { env, ghCommand, runChild, cwd } as Payload)).bodyDisposition
+    }, { env, cwd })).bodyDisposition
     : null;
   // The latest review decides: when a current-head review exists but the
   // latest submitted Copilot review sits on an earlier commit (Copilot reviewed
@@ -1095,7 +894,7 @@ export async function mergePr(options: MergePrOptions, runtime: Payload = {}): P
   // the current head has its own review, so no delta is carried.
   const copilotLaterReviewRefusal = await resolveLaterCopilotReviewRefusal(
     { repo: options.repo, pr: options.pr, currentHeadSha, rawReviews, rawConvergenceState, draftGate: evidence.draftGate, effectiveCap: resolveEffectiveCopilotRoundCap(configLoad?.config ?? { version: 1 }, { lightweight }) },
-    { env, ghCommand, runChild, ghJson, recoveries },
+    { env, detectInternalOnlyPr, checkpointDir, recoveries },
   );
 
   // A hook-marked approval comment counts only with a matching harness record (MERGE-ASK-APPROVAL, ADR 0315). An unmarked operator line passes through only when this machine holds no hook key (Pi path); once the key exists every approve-merge line needs its record (H1).
@@ -1131,7 +930,8 @@ export async function mergePr(options: MergePrOptions, runtime: Payload = {}): P
     copilotLaterReviewRefusal,
     // Null when workflow.requireRetrospective is unset/false: nothing is read then.
     retrospective: resolveWorkflowConfig(configLoad?.config, "requireRetrospective") === true
-      ? resolvePendingRetrospectives({ config: configLoad.config, cwd, env })
+      // The verdict reads the pending list only; the reader types `recordedState` with a null.
+      ? resolvePendingRetrospectives({ config: configLoad.config, cwd, env }) as Payload
       : null,
   });
 
@@ -1165,6 +965,7 @@ export async function mergePr(options: MergePrOptions, runtime: Payload = {}): P
       mergeClass: approval.mergeClass, recovery: approval.codexRecovery,
     });
   }
+  // The verdict entries are already in their output shape.
   const convergenceNotes = [lightweightNote, ...recoveries].filter(Boolean);
   const failures = preconditionFailures.map((f) => (f.precondition === "copilot_convergence"
     ? { ...f, reason: [f.reason, ...convergenceNotes].join(". ") }
@@ -1176,7 +977,7 @@ export async function mergePr(options: MergePrOptions, runtime: Payload = {}): P
       ...(approval.approvalHandoff ? { approvalHandoff: approval.approvalHandoff } : {}) };
   // --check collects this failure with the rest; a real run raises it after the verdict so an escalated refusal names the approval.
   if (fetchReason !== null && !options.check) refuseBaseNotIntegrated(fetchReason, refusalClassFields);
-  const deferralClosingReason = await resolveDeferralTargetClosingRefusal({ options, prView }, { env, ghCommand, runChild, ghJson });
+  const deferralClosing = await resolveDeferralTargetClosingRefusal({ options, prView }, env);
 
   const lateFacts: LateFacts = {
     baseRefName, headSha: currentHeadSha, repoRoot, env, body: typeof prView?.body === "string" ? prView.body : "",
@@ -1192,17 +993,18 @@ export async function mergePr(options: MergePrOptions, runtime: Payload = {}): P
     // Read-only: the same remaining steps run, and every failure is collected instead of stopping at the first.
     // The sentinel approver is not a failure: the report names the approval path instead.
     const checkFailures = failures.filter((f) => !(f.precondition === "human_approver" && approverAssumed));
-    if (gateRunReason !== null) checkFailures.push({ precondition: "gate_evidence_run", reason: gateRunReason });
+    const report = (failed: Failure) => checkFailures.push(shown(failed));
+    if (gateRunFailure !== null) report(gateRunFailure);
     // GitHub blocks the merge (required check or ruleset) even when the CI projection is green; --check cannot know which rule, so it must not report ok.
-    if (classifyMergeability({ mergeStateStatus: prView?.mergeStateStatus }) === "blocked") checkFailures.push({ precondition: "merge_state_blocked", reason: "GitHub reports mergeStateStatus BLOCKED (a required check or ruleset is unmet)" });
-    if (deferralClosingReason !== null) checkFailures.push({ precondition: "deferral_target_closing", reason: deferralClosingReason });
-    if (humanMergeOnly) checkFailures.push({ precondition: "human_merge_only", reason: "autonomy.humanMergeOnly is set — merge is a human-only action; the agent hands off and does not run the merge" });
+    if (classifyMergeability({ mergeStateStatus: prView?.mergeStateStatus }) === "blocked") report(failure("merge_state_blocked", { reason: "GitHub reports mergeStateStatus BLOCKED (a required check or ruleset is unmet)" }));
+    if (deferralClosing !== null) report(deferralClosing);
+    if (humanMergeOnly) report(failure("human_merge_only", { reason: "autonomy.humanMergeOnly is set — merge is a human-only action; the agent hands off and does not run the merge" }));
     if (fetchReason !== null) {
-      checkFailures.push({ precondition: "base_not_integrated", reason: fetchReason });
+      report(failure("base_not_integrated", { reason: fetchReason }));
     } else {
       for (const [precondition, check] of LATE_CHECKS) {
         const refused = await check(lateFacts);
-        if (refused !== null) checkFailures.push({ precondition, reason: withRecovery(refused) });
+        if (refused !== null) report(failure(precondition, refused));
       }
     }
     return {
@@ -1238,17 +1040,11 @@ export async function mergePr(options: MergePrOptions, runtime: Payload = {}): P
     });
   }
 
-  if (deferralClosingReason !== null) {
-    throw mergeRefusal(`Merge preconditions not satisfied: deferral_target_closing (${deferralClosingReason})`, {
-      ...headFields(),
-      mergeClass: verdict.mergeClass, failures: [{ precondition: "deferral_target_closing", reason: deferralClosingReason }],
-      recovery: "replace the PR body closing reference with \"Refs #<issue> [slice: <id>]\" through edit-pr.mjs, or remove the manual issue link, then run merge-pr again",
-    });
-  }
+  if (deferralClosing !== null) throw preconditionRefusal(deferralClosing, { ...headFields(), mergeClass: verdict.mergeClass }, shown(deferralClosing));
 
   for (const [precondition, check] of LATE_CHECKS) {
     const refused = await check(lateFacts);
-    if (refused !== null) throw preconditionRefusal(precondition, refused, { ...headFields(), mergeClass: verdict.mergeClass });
+    if (refused !== null) throw preconditionRefusal(failure(precondition, refused), { ...headFields(), mergeClass: verdict.mergeClass });
   }
   // The id must still match origin/<base> after the earlier steps.
   // Any patch-id in play (the detector accepts any trusted login's marker, so a head match by the named approver does not exempt it).
@@ -1268,7 +1064,7 @@ export async function mergePr(options: MergePrOptions, runtime: Payload = {}): P
 
   // All preconditions satisfied — perform the merge. NEVER a tag or publish.
   // The write carries the head every precondition was checked against, so a push in between merges nothing.
-  const outcome = await mergePullRequest({ repo: options.repo, pr: options.pr, method: options.method, sha: currentHeadSha }, { env, runChild });
+  const outcome = await mergePullRequest({ repo: options.repo, pr: options.pr, method: options.method, sha: currentHeadSha }, { env });
   if (outcome.result === "unknown") {
     // `merged: null`: GitHub may have merged, and the read after the lost answer did not show it.
     const recovery = `read the state of PR #${options.pr}; when it is not MERGED, run merge-pr again`;
@@ -1293,7 +1089,7 @@ export async function mergePr(options: MergePrOptions, runtime: Payload = {}): P
   // Merge record on the PR: fail-soft, never changes ok, merged or the exit code.
   try {
     await postMergeComment({
-      repo: options.repo, pr: options.pr, env, ghCommand, runChild,
+      repo: options.repo, pr: options.pr, env,
       body: buildMergeRecordComment({ approvalVia: verdict.approvalVia, approvedBy: options.humanApprovedBy, headSha: currentHeadSha, mergeClass: verdict.mergeClass }),
     });
   } catch (error) {
@@ -1302,7 +1098,7 @@ export async function mergePr(options: MergePrOptions, runtime: Payload = {}): P
   const headRefName = typeof prView?.headRefName === "string" && prView.headRefName.trim().length > 0 ? prView.headRefName.trim() : null;
   const closingIssues = (keepSameRepoClosingRefs(prView, options.repo)?.closingIssuesReferences ?? []).map((ref: Payload) =>ref?.number).filter(Number.isInteger);
   const postMerge = await runPostMergeSteps(
-    { mainCheckout: resolveMainWorktreeRoot(cwd), cwd, repo: options.repo, pr: options.pr, branch: headRefName, headSha: currentHeadSha, closingIssues, env, ghCommand, ghJson, runChild, rejected, cleanupWorktree },
+    { mainCheckout: resolveMainWorktreeRoot(cwd), cwd, repo: options.repo, pr: options.pr, branch: headRefName, headSha: currentHeadSha, closingIssues, env, rejected, cleanupWorktree },
     postMergeSteps,
   );
 
@@ -1329,7 +1125,7 @@ export async function mergePr(options: MergePrOptions, runtime: Payload = {}): P
   };
 }
 
-export async function main(argv = process.argv.slice(2), runtime: Payload = {}) {
+export async function main(argv = process.argv.slice(2), runtime: MergePrRuntime = {}) {
   const stdout = runtime.stdout ?? process.stdout;
   const stderr = runtime.stderr ?? process.stderr;
   let options: MergePrOptions;

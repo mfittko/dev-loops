@@ -5,7 +5,7 @@
 import {
   getCommitComparison, getPullRequest, getPullRequestCheckRollup, getPullRequestHeadSha, getRequestedReviewers,
   listCommitCheckRuns, listCommitCheckSuites, listCommitStatuses, listCommitWorkflowRuns, listTimelineEvents,
-  downloadArtifactZip, getPullRequestChecks, listRepositoryArtifacts, createGitHubClient, listPullRequestFiles,
+  downloadArtifactZip, getPullRequestChecks, listRepositoryArtifacts, createGitHubClient, listPullRequestFiles, listWorkflowFileRuns, getViewer, queryPullRequest,
 } from "./ci-issue-transport.mts";
 import { isRateLimitError } from "./gh.mts";
 import { counted, open } from "./issue-reads.mts";
@@ -154,4 +154,21 @@ export async function readReviewRequests({ repo, pr }: Target, runtime: ReadRunt
 export async function listCommitRuns({ repo, commit }: { repo: string; commit: string }, runtime: Runtime = {}) {
   const { client, target } = await open(repo, runtime);
   return listCommitWorkflowRuns(client, { ...target, ref: commit, limit: 100 });
+}
+
+/** The login of the token's user, as `GET /user` answers it. */
+export async function readViewer({ env = process.env, client, signal }: ReadRuntime = {}): Promise<any> {
+  return getViewer(client ?? await createGitHubClient({ env, signal }));
+}
+
+/** The `pullRequest` node that a caller's query over `owner`, `name` and `pr` selects. The query must select no comment or review text. */
+export async function queryPrNode({ repo, pr, query }: Target & { query: string }, runtime: ReadRuntime = {}): Promise<any> {
+  const { client, target } = await counted(repo, runtime);
+  return queryPullRequest(client, { ...target, pr: Number(pr), query });
+}
+
+/** The runs of one workflow file for a commit (at most 100), in the field names of `gh run list --json`. */
+export async function readWorkflowFileRuns({ repo, workflow, headSha }: { repo: string; workflow: string; headSha: string }, runtime: ReadRuntime = {}) {
+  const { client, target } = await counted(repo, runtime);
+  return listWorkflowFileRuns(client, { ...target, workflow, ref: headSha });
 }

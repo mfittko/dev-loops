@@ -10,7 +10,7 @@
   "scripts/github/_fixer-emission-evidence.mts": 46,
   "scripts/github/_gate-artifact-paths.mts": 75,
   "scripts/github/_gate-artifact-seal.mts": 13,
-  "scripts/github/_gate-finding-surface.mts": 218,
+  "scripts/github/_gate-finding-surface.mts": 216,
   "scripts/github/_gate-finding-text.mts": 44,
   "scripts/github/_gate-light-track-grant.mts": 21,
   "scripts/github/_gate-names.mts": 5,

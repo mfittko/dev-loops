@@ -567,7 +567,7 @@ export async function listPrReviews({ repo, pr }, { env, ghCommand, runChild }) 
  * whose read failed — so an audit consumer never overclaims a silently
  * failed review read, while every other caller keeps the fail-open default.
  */
-export async function fetchGateEvidenceComments({ repo, pr }, { env, ghCommand, runChild = defaultRunChild, reportSurfaces = false } = {}) {
+export async function fetchGateEvidenceComments({ repo, pr }, { env, ghCommand, runChild, reportSurfaces = false }: { env?: NodeJS.ProcessEnv; ghCommand?: string; runChild?: typeof defaultRunChild; reportSurfaces?: boolean } = {}) {
   const rawComments = await listIssueComments({ repo, pr }, { env, ghCommand, runChild });
   const surfaces = [];
   let reviewSurfaceRead = false;

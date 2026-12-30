@@ -206,12 +206,12 @@ test("the diff file holds a protected file with a decomposed Unicode name next t
   assert.match(diff, /^\+decomposed-content$/mu);
 });
 
-test("the module of the post-merge steps asks for the same hook diff approval as the merge command", () => {
+test.each(["_merge-post-steps", "_merge-evidence-run", "_merge-copilot-disposition"])("the module %s of the merge command asks for the same hook diff approval as the merge command", (name) => {
   const repo = makeRepo();
-  repo.write("scripts/github/_merge-post-steps.mts", "step\n");
+  repo.write(`scripts/github/${name}.mts`, "step\n");
   repo.commit("fix(x): y");
   const refusal = repo.check();
-  assert.match(refusal.reason, /"scripts\/github\/_merge-post-steps\.mts"/);
+  assert.ok(refusal.reason.includes(`"scripts/github/${name}.mts"`), refusal.reason);
   assert.ok(factsOf(refusal));
 });
 

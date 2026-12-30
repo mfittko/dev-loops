@@ -157,6 +157,21 @@ function ghCommandOf(url, { query = "", variables = {} }) {
       },
     };
   }
+  const fileRuns = path.match(/^repos\/(.+)\/actions\/workflows\/([^/]+)\/runs$/u);
+  if (fileRuns) {
+    return {
+      args: ["run", "list", "--repo", fileRuns[1], "--workflow", fileRuns[2], "--commit", url.searchParams.get("head_sha"), "--limit", "100", "--json", "databaseId,status,conclusion"],
+      // A repository without the workflow file answers 404.
+      failStatus: (message) => (message.includes("HTTP 404") ? 404 : 422),
+      answer: (stdout) => {
+        const rows = parsed(stdout);
+        return Array.isArray(rows) ? { workflow_runs: rows.map((row) => ({ id: row.databaseId, status: row.status ?? null, conclusion: row.conclusion ?? null })) } : {};
+      },
+    };
+  }
+  if (/^repos\/.+\/issues$/u.test(path) && url.searchParams.has("milestone")) {
+    return { args: ["api", "--paginate", "--slurp", `${path}?milestone=${url.searchParams.get("milestone")}&state=open&per_page=100`], answer: (stdout) => (parsed(stdout) ?? []).flat() };
+  }
   if (/^repos\/.+\/compare\/[^/]+$/u.test(path)) return { args: ["api", decodeURIComponent(path)], answer: (stdout) => parsed(stdout) ?? {} };
   if (/^repos\/.+\/pulls\/\d+\/requested_reviewers$/u.test(path)) return { args: ["api", path], answer: (stdout) => parsed(stdout) ?? {} };
   if (/^repos\/.+\/issues\/\d+\/timeline$/u.test(path)) {
@@ -251,6 +266,12 @@ function ghCommandOf(url, { query = "", variables = {} }) {
         const contexts = pageOf(Array.isArray(statusCheckRollup) ? statusCheckRollup.map(contextNode) : []);
         return { data: { repository: { pullRequest: { ...node, files: pageOf(files ?? []), commits: { nodes: [{ commit: { statusCheckRollup: { contexts } } }] } } } } };
       },
+    };
+  }
+  if (query.includes("reviews(last: 20)")) {
+    return {
+      args: ["api", "graphql", "--field", `owner=${variables.owner}`, "--field", `name=${variables.name}`, "--field", `pr=${variables.pr}`, "--field", `query=${query}`],
+      answer: (stdout) => parsed(stdout) ?? {},
     };
   }
   if (query.includes("statusCheckRollup")) {

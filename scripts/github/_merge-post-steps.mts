@@ -3,14 +3,15 @@ import { exec, execFile, execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { flattenPaginatedSlurp, type ghJson as GhJson } from "@dev-loops/core/github/gh";
+import { runChild } from "@dev-loops/core/cli/primitives";
 import { commentIssue } from "@dev-loops/core/github/issue-ops";
+import { viewIssue } from "@dev-loops/core/github/issue-reads";
+import { listIssueComments, readOpenMilestoneIssues } from "@dev-loops/core/github/pr-reads";
 import { repoSlugEquals } from "@dev-loops/core/github/repo-slug";
 import { gitEnvNoDirOverrides } from "@dev-loops/core/loop/git-env";
 import { MAIN_CHECKOUT_FF_MERGE_TIMEOUT_MS, POST_MERGE_ACTIONS_TIMEOUT_MS, syncMainCheckout } from "@dev-loops/core/loop/main-checkout-ff";
 import { LOGICAL_COLUMN, loadStateColumnMap, syncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
-import type { runChild as RunChild } from "../_cli-primitives.mts";
 import { DEFERRED_SUMMARY_MARKER, LISTED_FINGERPRINT_RE, isDeferralCommentFromPr, resolveTrustedEvidencePredicate } from "./_finding-markers.mts";
 
 /** What each step gets. A rerun for a merged pull request passes the same values. */
@@ -23,9 +24,6 @@ export interface PostMergeContext {
   headSha: string;
   closingIssues: number[];
   env: NodeJS.ProcessEnv;
-  ghCommand?: string;
-  ghJson: typeof GhJson;
-  runChild: typeof RunChild;
   rejected?: Set<string>;
   /** `cleanupWorktree` of the cleanup command; a library must not import a command. */
   cleanupWorktree: (options: { repoRoot: string; branch: string; headSha: string; protectedPaths: string[]; deleteMergedBranch: boolean }) => unknown;
@@ -91,7 +89,7 @@ function defaultPostMergeActions({ mainCheckout, pr, env }: PostMergeContext) {
 // Accepted residual (operator decision, 2026-12-12): a gh call that waits for a gh-throttle slot can
 // start after the deadline; it then runs for at most the time that was left when it was called.
 const BOARD_MOVE_TIMEOUT_MS = 60_000;
-async function defaultBoardMove({ mainCheckout, repo, pr, closingIssues, env, runChild }: PostMergeContext) {
+async function defaultBoardMove({ mainCheckout, repo, pr, closingIssues, env }: PostMergeContext) {
   const done = loadStateColumnMap(mainCheckout).columnNames[LOGICAL_COLUMN.DONE]!;
   const deadline = Date.now() + BOARD_MOVE_TIMEOUT_MS;
   const timedRunChild = (command: string, args: string[], childEnv?: NodeJS.ProcessEnv, stdinText?: string, opts?: object) => {
@@ -121,7 +119,7 @@ const DEFERRAL_RESOLVED_MARKER = "<!-- dev-loops:deferral-resolved -->";
 interface IssueComment { body: string; created_at?: string }
 
 export async function runDeferralFollowUp(
-  { repo, pr, closingIssues, env, ghCommand = "gh", runChild, ghJson, rejected = new Set() }: Pick<PostMergeContext, "repo" | "pr" | "closingIssues" | "env" | "ghCommand" | "runChild" | "ghJson" | "rejected">,
+  { repo, pr, closingIssues, env, rejected = new Set() }: Pick<PostMergeContext, "repo" | "pr" | "closingIssues" | "env" | "rejected">,
 ): Promise<FollowUpResult> {
   const skipped = (reason: string, recovery: string | null = null): FollowUpResult => ({ ok: true, releaseIssue: null, comment: null, reason: `skipped: ${reason}`, recovery });
   let droppedRejected = false;
@@ -132,8 +130,8 @@ export async function runDeferralFollowUp(
   try {
     const bullets: string[] = [];
     for (const candidate of closingIssues) {
-      const comments = flattenPaginatedSlurp(await ghJson(["api", "--paginate", "--slurp", `repos/${repo}/issues/${candidate}/comments?per_page=100`], { env, ghCommand, runChild }));
-      const isTrusted = await resolveTrustedEvidencePredicate(comments, { env, ghCommand, runChild });
+      const comments = await listIssueComments({ repo, pr: candidate }, { env }) as any[];
+      const isTrusted = await resolveTrustedEvidencePredicate(comments, { env });
       const trusted: IssueComment[] = comments.filter((entry) => isTrusted(entry) && typeof entry?.body === "string");
       if (!trusted.some((entry) => isDeferralCommentFromPr(entry.body, { repo, pr }))) continue;
       issue = candidate;
@@ -160,19 +158,19 @@ export async function runDeferralFollowUp(
     if (bullets.length === 0 && droppedRejected) return skipped(`the operator rejected every remaining deferred finding on issue ${issue}`);
     if (bullets.length === 0) return skipped(`no deferred finding on issue ${issue} is newer than its last follow-up link comment`);
 
-    const milestone = ((await ghJson(["api", `repos/${repo}/issues/${issue}`], { env, ghCommand, runChild })) as { milestone?: { number: number; title?: string } } | null)?.milestone;
+    const milestone = (await viewIssue({ repo, issue, fields: "milestone" }, { env })).issue?.milestone as { number: number; title?: string } | null;
     const manual = (target: string) => `post the deferral bullets of issue ${issue} on ${target} with scripts/github/comment-issue.mjs (first line ${FOLLOW_UP_MARKER}), then post the link comment on issue ${issue} (first line ${FOLLOW_UP_LINK_MARKER}); the combined retro also reads them on issue ${issue}`;
     if (!milestone?.title) return skipped(`issue ${issue} has no milestone`, manual("the release issue of milestone <title>"));
     const title = `Release ${milestone.title}`;
-    const open = flattenPaginatedSlurp(await ghJson(["api", "--paginate", "--slurp", `repos/${repo}/issues?milestone=${milestone.number}&state=open&per_page=100`], { env, ghCommand, runChild }));
+    const open = await readOpenMilestoneIssues({ repo, milestone: milestone.number }, { env });
     const matches = open.filter((entry) => !entry?.pull_request && entry?.title === title);
     if (matches.length !== 1) return skipped(`milestone ${milestone.title} holds ${matches.length} open issues titled "${title}"`, manual(`the release issue of milestone ${milestone.title}`));
     const release: number = matches[0].number;
     releaseIssue = release;
     const prUrl = `https://github.com/${repo}/pull/${pr}`;
     const issueUrl = `https://github.com/${repo}/issues/${issue}`;
-    ({ commentUrl: comment } = await commentIssue({ repo, issue: release, body: [FOLLOW_UP_MARKER, `Deferred gate findings from ${prUrl}, which closed ${issueUrl}:`, "", ...bullets].join("\n") }, { env, ghCommand, run: runChild }));
-    await commentIssue({ repo, issue, body: `${FOLLOW_UP_LINK_MARKER}\nDeferred gate findings recorded on ${comment} when ${prUrl} closed this issue.` }, { env, ghCommand, run: runChild });
+    ({ commentUrl: comment } = await commentIssue({ repo, issue: release, body: [FOLLOW_UP_MARKER, `Deferred gate findings from ${prUrl}, which closed ${issueUrl}:`, "", ...bullets].join("\n") }, { env }));
+    await commentIssue({ repo, issue, body: `${FOLLOW_UP_LINK_MARKER}\nDeferred gate findings recorded on ${comment} when ${prUrl} closed this issue.` }, { env });
     return { ok: true, releaseIssue, comment, reason: null, recovery: null };
   } catch (error) {
     // A failed post can still have landed, so a resolved release issue is checked before a manual repost.
@@ -213,7 +211,7 @@ function originMismatchReason({ mainCheckout, repo, env }: PostMergeContext) {
   try {
     const url = execFileSync("git", ["config", "--get", "remote.origin.url"], {
       cwd: mainCheckout, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
-      env: gitEnvNoDirOverrides(env),
+      env: gitEnvNoDirOverrides(env), timeout: 30_000,
     }).trim();
     const seg = url.match(/([^/:]+)\/([^/]+?)(?:\.git)?\/?$/);
     slug = seg ? `${seg[1]}/${seg[2]}` : null;

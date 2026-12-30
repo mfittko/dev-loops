@@ -23,6 +23,26 @@ export function useGhBridge(runChild) {
   return runChild;
 }
 
+// The fake GitHub of a merge case: `runtime.ghJson` holds the pull request, its comments, reviews, review requests,
+// Gate evidence runs, closing issues and milestone issues; `runtime.runChild` answers every other `gh` call. Both are read
+// at each call, so a test can replace them. `mergePr` takes neither.
+export function useMergeFake(runtime) {
+  useGhBridge(async (command, args, env, stdin) => {
+    const line = args.join(" ");
+    const fixture = (args[0] === "run" && args[1] === "list") || (args[0] === "issue" && args[1] === "view")
+      || (args[0] === "pr" && args[1] === "view" && /headRefOid|statusCheckRollup|closingIssuesReferences/.test(line))
+      || (args[0] === "api" && !args.includes("--jq") && /\/(requested_reviewers|pulls\/\d+\/reviews|issues\/\d+\/comments|issues\?milestone=\d+&[^ ]*)(\?| |$)/.test(line));
+    if (!fixture) return runtime.runChild(command, args, env, stdin);
+    // A thrown fixture read is a failed `gh` answer: its text picks the status that GitHub would send.
+    try {
+      return { code: 0, stdout: JSON.stringify(await runtime.ghJson(args)), stderr: "" };
+    } catch (error) {
+      return { code: 1, stdout: "", stderr: error.message };
+    }
+  });
+  return runtime;
+}
+
 // The import line of `useGhBridge` for a driver script that a test writes and starts.
 export const BRIDGE_IMPORT = `import { useGhBridge } from ${JSON.stringify(import.meta.url)};\n`;
 

@@ -1683,7 +1683,7 @@ async function main() {
         if (markerOnlyGateThreadCount === 0) {
           unresolvedGateThreadCount = 0;
         } else {
-          const login = await resolveAuthenticatedLogin({ env: process.env });
+          const login = await resolveAuthenticatedLogin({ env: process.env, ghCommand: "gh" });
           unresolvedGateThreadCount = countUnresolvedGateAuthoredThreadsFromRawNodes(threadsPayload, login);
         }
       } catch {

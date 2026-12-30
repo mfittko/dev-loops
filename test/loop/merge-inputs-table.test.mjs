@@ -9,7 +9,7 @@ import { main as mergeMain } from "../../scripts/github/merge-pr.mts";
 import { runCli as handoff } from "../../scripts/loop/copilot-pr-handoff.mts";
 import { readCopilotReviewObservable } from "../../scripts/loop/_copilot-review-request-status.mts";
 import { readSignificantChange } from "../../scripts/loop/_post-convergence-change.mts";
-import { captureStream, makeGhMock, resolverTestEnv, runGitFixture, runMain, runNode, trustGhEntries, useGhBridge, withReviewRequestDefaults, writeGhStub } from "../_helpers.mjs";
+import { captureStream, makeGhMock, resolverTestEnv, runGitFixture, runMain, runNode, trustGhEntries, useGhBridge, useMergeFake, withReviewRequestDefaults, writeGhStub } from "../_helpers.mjs";
 
 const STARTUP = path.resolve("scripts/loop/resolve-dev-loop-startup.mts");
 const HEAD = "3f8a1c9d2b7e4a6f0c5d8e1b3a7f2c9d5e8b1a4c";
@@ -70,7 +70,7 @@ const CONVERGED_AT_CAP = [review(MID_HEAD, "### 🟡 Changes recommended", 1), r
 
 async function mergeCheck({ env, reviews = [], maxCopilotRounds = 0, compare, graphql, unresolvedThread = false, retrospective = false }) {
   const writes = [];
-  const view = { mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", title: "feat: x", headRefOid: HEAD, baseRefName: "main", url: "https://github.com/mfittko/dev-loops/pull/5", statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }] };
+  const view = { mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", title: "feat: x", headRefOid: HEAD, headRefName: "", baseRefName: "main", baseRefOid: OLD_HEAD, isDraft: false, state: "OPEN", body: "", closingIssuesReferences: [], url: "https://github.com/mfittko/dev-loops/pull/5", statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }] };
   const threads = unresolvedThread
     ? [{ id: "T1", isResolved: false, comments: { pageInfo: { hasNextPage: false }, nodes: [{ author: { login: COPILOT }, body: "x", pullRequestReview: { id: "PRR_2" } }] } }]
     : [];
@@ -85,11 +85,10 @@ async function mergeCheck({ env, reviews = [], maxCopilotRounds = 0, compare, gr
     if (args.includes("--slurp")) return { stdout: "[[]]\n", stderr: "", code: 0 };
     return { stdout: "", stderr: "", code: 0 };
   };
-  useGhBridge(runChild);
   const stdout = captureStream();
-  const code = await mergeMain(["--repo", "mfittko/dev-loops", "--pr", "5", "--check", "--standing-authorization"], {
+  const runtime = {
     stdout,
-    env: { ...env, DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: path.join(dir, "no-approval-key") },
+    env: { ...env, GH_TOKEN: "t", DEV_LOOPS_GH_STUB: "1", DEVLOOPS_APPROVAL_TEST_MODE: "1",DEVLOOPS_APPROVAL_DIR: path.join(dir, "no-approval-key") },
     ghJson: async (args) => {
       if (args.join(" ").includes("/requested_reviewers")) return { users: [], teams: [] };
       if (args.join(" ").includes("/pulls/")) return reviews;
@@ -113,7 +112,9 @@ async function mergeCheck({ env, reviews = [], maxCopilotRounds = 0, compare, gr
     readDevloopsSource: () => ({ ok: true, raw: null, path: ".devloops" }),
     loadConfig: async () => ({ config: { autonomy: { humanMergeOnly: false }, refinement: { maxCopilotRounds }, workflow: { requireRetrospective: retrospective } }, errors: [] }),
     cwd: dir,
-  });
+  };
+  useMergeFake(runtime);
+  const code = await mergeMain(["--repo", "mfittko/dev-loops", "--pr", "5", "--check", "--standing-authorization"], runtime);
   const output = JSON.parse(stdout.get());
   return { code, result: { ok: output.ok, failures: output.failures, disposition: output.copilotDisposition }, writes };
 }

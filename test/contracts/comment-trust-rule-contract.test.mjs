@@ -80,7 +80,9 @@ test("every entry script that reads trust-filtered text loads the trust config",
 // _copilot-body-disposition reads comment rows and filters them with isTrustedRestComment.
 // verify-fixer-disposition reads only the coordinates of a thread root that the trust-filtered thread snapshot names.
 // The gate detector passes review text only to summarizeCopilotReviews, which keeps the sanctioned Copilot reviewer.
-const PR_READS_IMPORTERS = ["github/view-pr", "github/capture-review-threads", "github/list-review-threads", "github/post-gate-findings", "github/_gate-finding-surface", "github/_review-threads-read",
+// merge-pr filters approval comments with filterAskApprovalComments and the approver, and closing-issue comments with
+// resolveTrustedEvidencePredicate; _merge-post-steps filters closing-issue comments with the same predicate.
+const PR_READS_IMPORTERS = ["github/view-pr", "github/merge-pr", "github/_merge-post-steps","github/capture-review-threads", "github/list-review-threads", "github/post-gate-findings", "github/_gate-finding-surface", "github/_review-threads-read",
   "github/_copilot-body-disposition", "github/verify-fixer-disposition", "loop/detect-pr-gate-coordination-state"]
   .map((name) => `scripts/${name}.mjs`);
 const RAW_THREAD_NAMES = ["fetchGithubReviewThreadsPayload", "REVIEW_THREADS_QUERY", "LIST_REVIEW_THREADS_QUERY", "readReviewThreads"];

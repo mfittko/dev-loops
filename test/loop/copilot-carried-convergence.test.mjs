@@ -824,9 +824,10 @@ async function runMerge(fixture, { threads = [], delta = DOCS_DELTA, prOwn = del
   const ok = (value) => ({ code: 0, stdout: typeof value === "string" ? value : JSON.stringify(value), stderr: "" });
   const runChild = async (_cmd, args) => {
     const joined = args.join(" ");
-    if (args[0] === "pr" && args[1] === "view" && joined.includes("mergeable")) {
-      return ok({ mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", title: "feat: converged-once", headRefOid: HEAD, baseRefName: "main", url: "https://example.test/pr", statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }] });
+    if (args[0] === "pr" && args[1] === "view" && /headRefOid|closingIssuesReferences/.test(joined)) {
+      return ok({ mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", title: "feat: converged-once", headRefOid: HEAD, headRefName: "", baseRefName: "main", baseRefOid: PRIOR, isDraft: false, state: "OPEN", body: "", closingIssuesReferences: [], url: "https://example.test/pr", statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }] });
     }
+    if (args[0] === "issue" && args[1] === "comment") return ok("");
     if (args[0] === "pr" && args[1] === "view" && joined.includes("baseRefName")) return ok("main\n");
     if (args[0] === "pr" && args[1] === "view" && joined.includes("mergeCommit")) return ok({ mergeCommit: { oid: FIX }, state: "MERGED" });
     if (args[0] === "pr" && args[1] === "merge") return ok("");
@@ -845,9 +846,7 @@ async function runMerge(fixture, { threads = [], delta = DOCS_DELTA, prOwn = del
   useGhBridge(runChild);
   try {
     return await mergePr({ repo: REPO, pr: PR, humanApprovedBy: "maintainer", method: "squash", stableRelease: false, standingAuthorization: true }, {
-      env: {},
-      ghCommand: "gh",
-      runChild,
+      env: { GH_TOKEN: "t", DEV_LOOPS_GH_STUB: "1" },
       detectEvidence: async () => ({ ok: true, sizeOutcome: "pass", touchesT1: false, failures: [], currentHeadSha: HEAD, draftGate: null }),
       fetchHeadDeclaredKeys: async () => [],
       fetchPrHead: () => {},

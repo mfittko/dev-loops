@@ -53,14 +53,20 @@ export interface CarryRuntime {
   repoRoot?: string;
 }
 
-// The compare read of the significant change. merge-pr reads it through its `runChild`, so it keeps the
-// `gh` call. A failed call, a non-zero exit and output that is
-// no JSON give `payload: null`; a thrown call is also returned in `thrown`.
+// The compare read of the significant change. Without a caller runner it is the typed read. A failed call,
+// a non-zero exit and output that is no JSON give `payload: null`; a thrown call is also returned in `thrown`.
 export async function readCompare(
   { repo, base, head }: DeltaTarget,
-  { env = process.env, ghCommand = "gh", runChild = defaultRunChild }: CarryRuntime = {},
+  { env = process.env, ghCommand = "gh", runChild }: CarryRuntime = {},
 ): Promise<{ path: string; payload: ComparePayload | null; thrown?: unknown }> {
   const path = `repos/${repo}/compare/${base}...${head}`;
+  if (!runChild) {
+    try {
+      return { path, payload: await compareCommits({ repo, base, head }, { env, signal: AbortSignal.timeout(60_000) }) };
+    } catch (thrown) {
+      return { path, payload: null, thrown };
+    }
+  }
   let result;
   try {
     result = await runChild(ghCommand, ["api", path], env, undefined, { timeoutMs: 60_000 });
@@ -216,7 +222,7 @@ export function hasCurrentHeadCopilotReview(prData: any, currentHeadSha: string)
 // PR reviews, as every checkpoint consumer does). An unreadable comment stream
 // or PR-review stream returns null (fail closed; finishCarry refuses with
 // copilot_reviews_unreadable).
-async function isCopilotGatePassed({ repo, pr }: PrTarget, { env = process.env, ghCommand = "gh", runChild = defaultRunChild }: CarryRuntime = {}) {
+async function isCopilotGatePassed({ repo, pr }: PrTarget, { env = process.env, ghCommand, runChild }: CarryRuntime = {}) {
   try {
     // _gate-finding-surface is untyped as yet; it takes `env` and `ghCommand` through this runtime.
     const { comments, surfaces } = await fetchGateEvidenceComments({ repo, pr }, { env, ghCommand, runChild, reportSurfaces: true } as { reportSurfaces: boolean }) as { comments: any[]; surfaces: string[] };
