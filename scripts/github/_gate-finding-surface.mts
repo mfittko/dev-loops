@@ -733,7 +733,8 @@ export function countUnresolvedGateAuthoredThreadsFromRawNodes(rawNodes, login =
  */
 async function fetchUnresolvedGateThreadState({ repo, pr }, gh) {
   const login = await resolveAuthenticatedLogin(gh);
-  const threads = await fetchAllReviewThreads({ repo, pr }, gh);
+  // Full bodies: a listing excerpt can cut a marker of a merged comment, which would then read as unreadable.
+  const threads = await fetchAllReviewThreads({ repo, pr }, { ...gh, bodyMax: Infinity });
   return {
     count: countUnresolvedGateAuthoredThreads(threads, login),
     breakdown: countUnresolvedGateAuthoredThreadsBySeverity(threads, login),

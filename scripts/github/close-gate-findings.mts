@@ -2,7 +2,7 @@
 import { parseArgs } from "node:util";
 import { randomUUID } from "node:crypto";
 import { isSameDefect } from "./_gate-finding-text.mts";
-import { parseAllowedRefsCsv, parsePrNumber, requireTokenValue } from "../_cli-primitives.mts";
+import { parseAllowedRefsCsv, parsePrNumber, requireTokenValue, shellQuote } from "../_cli-primitives.mts";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 import { listIssueComments, escapeProse } from "./post-gate-findings.mts";
@@ -823,7 +823,7 @@ async function verifyPreApprovalActs(options, gh, repoRoot) {
   const plannedThreads = [];
   const unverified = [];
   const unreadableFailures = [];
-  const rerun = `--verify-pre-approval --repo ${repo} --pr ${pr} --head-sha ${headSha}${ledger ? ` --ledger ${ledgerPath}` : ""}${options.tmpRoot ? ` --tmp-root ${options.tmpRoot}` : ""}`;
+  const rerun = `--verify-pre-approval --repo ${repo} --pr ${pr} --head-sha ${headSha}${ledger ? ` --ledger ${shellQuote(ledgerPath)}` : ""}${options.tmpRoot ? ` --tmp-root ${shellQuote(options.tmpRoot)}` : ""}`;
   const selectors = new Map();
   const record = (threadId, { fp, angle }, reason) => {
     unverified.push({ threadId, fingerprint: fp, angle, reason, recovery: VERIFICATION_RECOVERY[reason] });
@@ -1248,7 +1248,7 @@ export async function closeGateFindings(options, { env = process.env, ghCommand 
   // A marker that cannot be read never counts as a closed finding, so no pass replies to or resolves its thread.
   const unreadableFailures: Array<Record<string, any>> = [];
   // The rerun must decide with the same inputs as this pass.
-  const rerun = `--ledger ${options.ledgerPath}${options.operatorFocusFile !== undefined ? ` --operator-focus-file ${options.operatorFocusFile}` : ""}${options.tmpRoot ? ` --tmp-root ${options.tmpRoot}` : ""}${options.allowedRefs?.length ? ` --allowed-refs ${options.allowedRefs.join(",")}` : ""}`;
+  const rerun = `--ledger ${shellQuote(options.ledgerPath)}${options.operatorFocusFile !== undefined ? ` --operator-focus-file ${shellQuote(options.operatorFocusFile)}` : ""}${options.tmpRoot ? ` --tmp-root ${shellQuote(options.tmpRoot)}` : ""}${options.allowedRefs?.length ? ` --allowed-refs ${options.allowedRefs.join(",")}` : ""}`;
   // The command reads the file, so dispositions that only options.findings holds must be written to it first.
   const beforeRerun = options.findings?.some((finding: Record<string, any>, index: number) => finding.judgeDisposition && !ledger.findings[index]?.judgeDisposition)
     ? "write the findings log again with `write-gate-findings-log.mjs --judge-verdict <path>` and pass its output path as `--ledger`, "

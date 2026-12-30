@@ -6766,6 +6766,19 @@ describe("onlyStaleGateRoundThreadsOpen", () => {
     assert.equal(await staleCase([ACT_AT_A], { threads: [unreadable] }), true);
   });
 
+  // The ledger rejects the finding, so a marker that counts gives false and a skipped thread gives true.
+  it.each([
+    ["no judge comment", "round=1 -->", false],
+    ["a known judge word", "round=1 --><!-- dev-loops:judge act -->", false],
+    ["round=0", "round=0 -->", true],
+    ["an unknown judge word", "round=1 --><!-- dev-loops:judge rejct -->", true],
+  ])("a marker with %s", async (_form, tail, skipped) => {
+    const thread = threadNode();
+    thread.comments.nodes[0].body = thread.comments.nodes[0].body.replace(/round=1 -->(<!-- dev-loops:judge [a-z]+ -->)?/, tail);
+    const reject = [{ ...FINDING, judgeDisposition: "reject", judgeRationale: "no" }];
+    assert.equal(await staleCase([{ ...ACT_AT_A, findings: reject }], { threads: [thread] }), skipped);
+  });
+
   it("checks the readable finding of a merged thread beside an unreadable marker", async () => {
     const merged = threadNode();
     merged.comments.nodes[0].body += "\n<!-- dev-loops:finding bbbbbbbbbbbbbbbb severity=low angle=perf -->";

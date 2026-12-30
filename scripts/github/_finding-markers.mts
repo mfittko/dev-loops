@@ -45,7 +45,7 @@ export function parseFindingMarker(text: unknown) {
 }
 
 // Readable: a round of at least 1, and a judge comment behind the marker, if one is there, holds one known word.
-function readableFindingMarkers(text: string) {
+export function readableFindingMarkers(text: string) {
   return [...text.matchAll(new RegExp(FINDING_MARKER_RE.source, "gm"))].filter((match) => {
     const round = Number(match[4]);
     if (!Number.isSafeInteger(round) || round < 1) return false;

@@ -51,7 +51,7 @@ import { workOrderDigest } from "../github/_work-order-protocol.mts";
 import { checkLowOnlyDraftExit, loadDeliveredHandoff, verifyFixerDisposition } from "../github/verify-fixer-disposition.mts";
 import { fetchGithubReviewThreadsPayload } from "../github/capture-review-threads.mts";
 import { countUnresolvedGateAuthoredThreadsFromRawNodes, declineClosedFingerprints, fingerprintFinding, isStaleJudgeActFingerprint, priorPreApprovalCodeAct } from "../github/_gate-finding-surface.mts";
-import { fixedActThreadMembers, isDeferredGateThread, parseFindingMarker, resolvedGateThreadsOf, unreadableFindingMarkers } from "../github/_finding-markers.mts";
+import { fixedActThreadMembers, isDeferredGateThread, parseFindingMarker, readableFindingMarkers, resolvedGateThreadsOf, unreadableFindingMarkers } from "../github/_finding-markers.mts";
 import { resolveAuthenticatedLogin } from "../github/_viewer-login.mts";
 import { detectPostConvergenceSignificantChange } from "./_post-convergence-change.mts";
 import { detectCheckpointEvidence } from "../github/detect-checkpoint-evidence.mts";
@@ -1114,9 +1114,10 @@ export async function onlyStaleGateRoundThreadsOpen({ threadsPayload, repo, pr, 
       const body = typeof node.comments.nodes[0].body === "string" ? node.comments.nodes[0].body : "";
       const marker = parseFindingMarker(body);
       // No fixer can close a thread without a readable marker, so it must not hold the round: the clean post names the comment.
-      if (!marker && unreadableFindingMarkers(body).length > 0) continue;
+      const readable = readableFindingMarkers(body);
+      if (readable.length === 0 && unreadableFindingMarkers(body).length > 0) continue;
       if (!marker || marker.severity === "question") return false;
-      for (const { fp } of fixedActThreadMembers(body, marker).filter((member) => !member.malformed)) {
+      for (const [, fp] of readable) {
         if (!(await isStaleJudgeActFingerprint({ repo, pr, gate, headSha: currentHeadSha, tmpRoot, repoRoot, fp }))) return false;
       }
     }

@@ -763,7 +763,7 @@ export function renderAngleVerdictDigest(angles: Loose[]): string {
 }
 // The aggregate line for every LOCATABLE finding this round carried:
 // a locatable finding's full text lives ENTIRELY on its own inline PR review
-// comment (_gate-finding-surface.mjs's renderInlineCommentBody) — this line
+// comment (_finding-rendering.mts's renderInlineCommentBody) — this line
 // never restates or per-row references it, only the count/severity
 // breakdown/touched-angle pointer. `locatableFindings` is the raw ledger
 // finding shape (severity, angle, summary, ...), read only for its severity

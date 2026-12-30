@@ -274,6 +274,7 @@ const PURE = [
   "scripts/github/_finding-rendering.mts",
   "scripts/lib/head-sha.mts",
   "packages/core/src/loop/finding.mts",
+  "packages/core/src/github/gate-verdict-comment.mts",
 ];
 const EFFECT_MODULES = /^(?:node:)?(?:child_process|cluster|dgram|dns|fs|http|http2|https|net|os|perf_hooks|process|readline|sqlite|tls|worker_threads)(?:\/|$)|^bun(?::|$)|^@octokit\//u;
 

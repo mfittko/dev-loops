@@ -11,6 +11,7 @@ import {
   closeGateFindings,
   parseCloseGateFindingsCliArgs,
 } from "../../scripts/github/close-gate-findings.mts";
+import { shellQuote } from "../../scripts/_cli-primitives.mts";
 import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
 import { renderInlineCommentBody } from "../../scripts/github/_finding-rendering.mts";
 import { buildDeferredFindingsComment } from "../../scripts/github/_finding-markers.mts";
@@ -397,14 +398,14 @@ test("closeGateFindings leaves a thread with an unreadable finding marker open a
     // The read calls only: a reply or a resolve would overflow the stub.
     roundEntries({ issueComments: [{ id: 1, body: verdictBody("pre_approval_gate") }], threads: [threadNode({ id: "t1", commentId: 501, body })] }),
     async ({ env, ghCommand, runChild, repoRoot }) => {
-      const operatorFocusFile = path.join(repoRoot, "focus.json");
+      const operatorFocusFile = path.join(repoRoot, "my focus.json");
       await writeFile(operatorFocusFile, JSON.stringify({ items: [{ fingerprint: "bbbbbbbbbbbbbbbb", decision: "defer" }] }), "utf8");
       const tmpRoot = path.join(repoRoot, "tmp");
       const result = await closeGateFindings({ ledgerPath, operatorFocusFile, tmpRoot, allowedRefs: [12, 34] }, { env, ghCommand, runChild, repoRoot });
       assert.equal(result.unresolvedGateThreadCount, 1);
       assert.deepEqual(result.dispositionFailures.map((f) => f.commentId), [501]);
       assert.match(result.dispositionFailures[0].error, /review comment 501 .*fingerprint aaaaaaaaaaaaaaaa/);
-      assert.ok(result.dispositionFailures[0].error.includes(`close-gate-findings.mjs --ledger ${ledgerPath} --operator-focus-file ${operatorFocusFile} --tmp-root ${tmpRoot} --allowed-refs 12,34\``));
+      assert.ok(result.dispositionFailures[0].error.includes(`close-gate-findings.mjs --ledger ${shellQuote(ledgerPath)} --operator-focus-file '${operatorFocusFile}' --tmp-root ${shellQuote(tmpRoot)} --allowed-refs 12,34\``));
       assert.doesNotMatch(result.dispositionFailures[0].error, /write-gate-findings-log/);
     },
   ));
@@ -436,11 +437,11 @@ test.each([
   await withGhStub(
     [stateEntry, userEntry(), threadsEntry([thread]), threadsEntry([thread])],
     async ({ env, ghCommand, runChild, repoRoot }) => {
-      const args = ["--verify-pre-approval", "--repo", REPO, "--pr", String(PR), "--head-sha", HEAD_SHA, "--tmp-root", path.join(repoRoot, "tmp")];
+      const args = ["--verify-pre-approval", "--repo", REPO, "--pr", String(PR), "--head-sha", HEAD_SHA, "--tmp-root", path.join(repoRoot, "my tmp")];
       const result = await closeGateFindings(parseCloseGateFindingsCliArgs(args), { env, ghCommand, runChild, repoRoot });
       assert.deepEqual(result.dispositionFailures.map((f) => f.commentId), [501]);
       assert.match(result.dispositionFailures[0].error, /review comment 501 .*close-gate-findings\.mjs --verify-pre-approval --repo /);
-      assert.ok(result.dispositionFailures[0].error.includes(` --tmp-root ${path.join(repoRoot, "tmp")}\``));
+      assert.ok(result.dispositionFailures[0].error.includes(` --tmp-root '${path.join(repoRoot, "my tmp")}'\``));
     },
   );
 });
