@@ -4,7 +4,8 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
 import { renderPiAgent } from "../../scripts/lib/pi-agent-render.mts";
-import { loadDevLoopConfig, resolveConductorSettings, resolveGateConfig, resolveRoleModel } from "@dev-loops/core/config";
+import { loadDevLoopConfig, resolveGateConfig } from "@dev-loops/core/config";
+import { resolveConductorSettings, resolveRoleModel } from "@dev-loops/core/config/role-routing";
 import { resolveGateAngleContract, resolveGateTier } from "@dev-loops/core/loop/gate-dispatch-policy";
 
 // ---------------------------------------------------------------------------

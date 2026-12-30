@@ -17,7 +17,8 @@
  */
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs, runChild, shellQuote } from "../_cli-primitives.mts";
-import { loadDevLoopConfig, resolveUiReviewRunRecipe } from "@dev-loops/core/config";
+import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { resolveUiReviewRunRecipe } from "@dev-loops/core/config/ui-review-recipes";
 import { teardown } from "@dev-loops/core/loop/ui-review-teardown";
 import { cleanupWorktree } from "./cleanup-worktree.mts";
 import { readDestructiveAck, readResultJson } from "./_ui-review-helpers.mts";

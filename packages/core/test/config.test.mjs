@@ -13,16 +13,13 @@ import {
   BUILT_IN_DEFAULTS,
   BLOCKING_SEVERITY_SPELLINGS,
   DEFAULT_LABEL_ALLOWLIST,
-  assertLabelsAllowed,
-  loadLabelAllowlist,
-  resolveLabelAllowlist,
 } from "../src/config/config.mts";
+import { assertLabelsAllowed, loadLabelAllowlist, resolveLabelAllowlist } from "../src/config/label-allowlist.mts";
+import { resolveConductorModel, resolveConductorSettings, resolveReviewerRole, resolveRoleModel, resolveRoleSettings } from "../src/config/role-routing.mts";
+import { resolveBaseBranch } from "../../../scripts/lib/git-delta.mts";
 import { backoffMaxConcurrent, LEGACY_SEVERITY_ALIASES } from "../src/loop/gate-fanin.mts";
 import { NEUTRAL_RUN_ID_VAR, RUN_ID_MARKERS } from "../src/loop/run-context.mjs";
 import {
-  resolveConductorModel,
-  resolveConductorSettings,
-  resolveRoleSettings,
   resolveAutonomyStopAt,
   resolveHumanMergeOnly,
   resolveEffectiveMergeAuthorized,
@@ -32,7 +29,6 @@ import {
   resolveGateConfig,
   loadDevLoopConfig,
   resolveRejectForeignAngles,
-  resolveReviewerRole,
   resolveWorkflowConfig,
   resolveIssuelessEnabled,
   resolveGateAngleScope,
@@ -41,8 +37,6 @@ import {
   resolveRequireFanoutProvenance,
   FANOUT_PROVENANCE_MIN_REVIEWERS,
   resolveGatePostFindingsComments,
-  resolveRoleModel,
-  resolveBaseBranch,
   resolveTrackerProvider,
   resolveTrackerBoard,
   resolvePostMergeActions,
@@ -4003,6 +3997,7 @@ describe("touchesRiskPath (risk-path denylist floor)", () => {
     assert.equal(touchesRiskPath(["scripts/github/_verdict-body.mts"]), true);
     assert.equal(touchesRiskPath(["scripts/lib/git-delta.mjs"]), true);
     assert.equal(touchesRiskPath(["packages/core/src/loop/finding.mts"]), true);
+    assert.deepEqual(["role-routing", "label-allowlist", "ui-review-recipes"].map((m) => touchesRiskPath([`packages/core/src/config/${m}.mts`])), [true, true, true]);
   });
 
   test("a security/auth-named path trips the floor", () => {

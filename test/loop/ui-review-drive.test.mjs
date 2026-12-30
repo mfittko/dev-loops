@@ -17,7 +17,7 @@ import {
   isErrorResponseStatus,
   PAGE_ERROR_STACK_MAX_CHARS,
 } from "@dev-loops/core/loop/ui-review-drive";
-import { resolveUiReviewDriveRecipe, DEFAULT_SERVER_LOG_EXCEPTION_PATTERN } from "@dev-loops/core/config";
+import { resolveUiReviewDriveRecipe, DEFAULT_SERVER_LOG_EXCEPTION_PATTERN } from "@dev-loops/core/config/ui-review-recipes";
 import {
   parseUiReviewDriveCliArgs,
   attachPageListeners,
