@@ -69,14 +69,14 @@ function renderStateDiagram(edges: readonly (readonly string[])[], states: reado
   return lines.join('\n');
 }
 
-type GateRow = (typeof PUBLIC_DEV_LOOP_GATE_CONTRACT)[number];
-
 // The public dev-loop gate contract as a router → gates flowchart hub: one edge
 // per row, labelled with routeKind; each gate node shows gate id + strategy.
 // Gates carry their own routeKind, so color by it (route→act, wait→wait,
 // stop/needs_reconcile→stop) instead of the name heuristic — e.g.
 // waiting_for_merge_authorization names "waiting" but its routeKind is stop.
 // Terminal-named gates (stop_done_terminal) still classify as term.
+type GateRow = (typeof PUBLIC_DEV_LOOP_GATE_CONTRACT)[number];
+
 function gateClass(row: GateRow) {
   if (TERM.test(row.gate)) return 'term';
   if (row.routeKind === 'route') return 'act';

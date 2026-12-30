@@ -231,6 +231,10 @@ async function isCopilotGatePassed({ repo, pr }: PrTarget, { env = process.env, 
   }
 }
 
+// The shared tail of both carry paths, run after the delta carries: zero
+// unresolved threads, then the body-only condition on the prior review.
+// `prData` supplies the prior review through resolveLatestCopilotReview, so a
+// timestamp tie with two body-blocking latest reviews refuses to carry.
 interface CarryFacts extends PrTarget {
   currentHeadSha: string;
   prData: any;
@@ -238,10 +242,6 @@ interface CarryFacts extends PrTarget {
   reviewThreads?: any[];
 }
 
-// The shared tail of both carry paths, run after the delta carries: zero
-// unresolved threads, then the body-only condition on the prior review.
-// `prData` supplies the prior review through resolveLatestCopilotReview, so a
-// timestamp tie with two body-blocking latest reviews refuses to carry.
 async function finishCarry(
   { repo, pr, currentHeadSha, prData, sourceHeadSha, delta, source, unresolvedThreadCount, reviewThreads, belowCap = false }: CarryFacts & { sourceHeadSha: string; delta: { reason: string }; source: "converged_once" | "marker"; belowCap?: boolean },
   runtime?: CarryRuntime,

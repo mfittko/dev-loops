@@ -2,8 +2,6 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { gitEnvNoDirOverrides } from "./repo-root.mts";
 
-type Exec = (file: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }) => Promise<{ stdout: string }>;
-
 /**
  * Injectable git client shared by the two base-ref-dependent documentation
  * validators (validate-changelog-completeness.mjs, validate-decision-records.mjs)
@@ -12,6 +10,8 @@ type Exec = (file: string, args: string[], options: { cwd: string; env: NodeJS.P
  * options (delimiter / directory) and only the changelog validator calls
  * logSubjects.
  */
+type Exec = (file: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }) => Promise<{ stdout: string }>;
+
 export function createGitClient(root: string, exec: Exec = promisify(execFile)) {
   const run = (args: string[]) => exec("git", args, { cwd: root, env: gitEnvNoDirOverrides() });
   return {
