@@ -287,11 +287,6 @@ function summarizeRequestWatchContract({
   };
 }
 const parseError = (message: string) => buildParseError(USAGE)(message);
-function rejectRemovedFlag(token: string) {
-  throw parseError(
-    `${token} has been removed. Copilot re-requests are managed internally. Omit the flag.`,
-  );
-}
 const OPTIONS: Record<string, OptionSpec> = {
   ...COMMAND_OPTIONS,
   repo: { type: "string" },
@@ -299,16 +294,13 @@ const OPTIONS: Record<string, OptionSpec> = {
   "watch-status": { type: "string" },
   lightweight: { type: "boolean", inline: "ignore" },
   "codex-reviewer-spawn-unavailable": { type: "boolean", inline: "ignore" },
-  // The removed flag keeps its own refusal.
-  "force-rerequest-review": { type: "boolean", inline: "ignore" },
 };
 /** `repo` and `pr` are set unless `help` is. */
 export function parseHandoffCliArgs(argv: string[], { cwd = process.cwd() } = {}): Args {
-  const { forceRerequestReview, pr, repo, ...args } = parseCommandArgs<Partial<Omit<Args, "pr">> & { pr?: string; forceRerequestReview?: boolean }>(argv, OPTIONS, parseError, { positionalLabel: null, flagPattern: /^--/u });
+  const { pr, repo, ...args } = parseCommandArgs<Partial<Omit<Args, "pr">> & { pr?: string }>(argv, OPTIONS, parseError, { positionalLabel: null, flagPattern: /^--/u });
   // cast: the checks below give `repo` and `pr` their values or throw.
   const options = { help: false, repo, pr: undefined, watchStatus: undefined, lightweight: false, jq: undefined, silent: false, ...args } as unknown as Args;
   if (options.help) return options;
-  if (forceRerequestReview) rejectRemovedFlag("--force-rerequest-review");
   if (repo !== undefined) options.repo = repo.trim();
   if (pr !== undefined) options.pr = parsePrNumber(pr, parseError);
   if (options.watchStatus !== undefined) {

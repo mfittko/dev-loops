@@ -70,12 +70,6 @@ Exit codes:
   2  Invalid --jq filter
   3  Comment trust config refused (stderr JSON with a state field)`.trim();
 const parseError = (message: string) => buildParseError(USAGE)(message);
-function rejectRemovedFlag(token: string) {
-  throw parseError(
-    `${token} has been removed. Copilot re-requests and probe-only mode are managed internally. Omit the flag.`,
-  );
-}
-
 type Env = NodeJS.ProcessEnv;
 type RunChild = typeof defaultRunChild;
 type CountedRunChild = RunChild & { countCalls?: (count: number) => void };
@@ -313,18 +307,13 @@ const OPTIONS: Record<string, OptionSpec> = {
   concise: { type: "boolean", inline: "ignore" },
   summary: { type: "boolean", inline: "ignore" },
   "approval-watch": { type: "string" },
-  // The removed flags keep their own refusal.
-  "force-rerequest-review": { type: "boolean", inline: "ignore" },
-  "probe-only": { type: "boolean", inline: "ignore" },
 };
 /** `repo` and `pr` are set unless `help` is. */
 export function parseWatchCycleCliArgs(argv: string[]): Args {
-  const { summary, forceRerequestReview, probeOnly, pr, approvalWatch, ...args } = parseCommandArgs<Partial<Omit<Args, "pr" | "approvalWatch">> & { pr?: string; approvalWatch?: string; summary?: boolean; forceRerequestReview?: boolean; probeOnly?: boolean }>(argv, OPTIONS, parseError, { positionalLabel: null, flagPattern: /^--/u });
+  const { summary, pr, approvalWatch, ...args } = parseCommandArgs<Partial<Omit<Args, "pr" | "approvalWatch">> & { pr?: string; approvalWatch?: string; summary?: boolean }>(argv, OPTIONS, parseError, { positionalLabel: null, flagPattern: /^--/u });
   // cast: the two checks below give `repo` and `pr` their values or throw.
   const options = { help: false, repo: undefined, pr: undefined, jq: undefined, silent: false, ...args, concise: Boolean(args.concise || summary) } as unknown as Args;
   if (options.help) return options;
-  if (forceRerequestReview) rejectRemovedFlag("--force-rerequest-review");
-  if (probeOnly) rejectRemovedFlag("--probe-only");
   options.repo = (options.repo as string | undefined)?.trim()!;
   if (pr !== undefined) options.pr = parsePrNumber(pr, parseError);
   if (approvalWatch !== undefined) {
