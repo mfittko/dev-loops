@@ -157,6 +157,8 @@ const DIFFERENCES = {
   // manage-sub-issues also names the `recovery` key of a failed write.
   ...Object.fromEntries([
     ["resolve-tracker-local-spec", ["--help"], (help) => help],
+    ["detect-linked-issue-pr", ["--help"], (help) => help],
+    ["convert-to-draft", ["--help"], (help) => help],
     ["manage-sub-issues", ["--help", "list --help", "add --help", "reorder --help", "verify --help"],
       (help) => help.replace('gh/runtime failures:\n    { "ok": false, "error": "..." }', 'gh/runtime failures:\n    { "ok": false, "error": "...", "recovery"?: "..." }')],
   ].flatMap(([script, calls, runtime]) => calls.map((args) => [`scripts/github/${script}.mjs ${args}`, {

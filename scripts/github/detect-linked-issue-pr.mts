@@ -7,7 +7,7 @@ import {
   selectLinkedIssuePr,
   detectLinkedIssuePr,
 } from "@dev-loops/core/github/issue-ops";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE,runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 export { selectLinkedIssuePr, detectLinkedIssuePr };
 const USAGE = `Usage: detect-linked-issue-pr.mjs --repo <owner/name> --issue <number>
 Detect whether an issue already has an open linked pull request in the same repository.
@@ -36,7 +36,7 @@ priorClosedUnmergedPrNumber, and priorClosedUnmergedPrUrl reflecting any same-re
 linked PR that was closed without merging.
 Error output (stderr, JSON):
   Argument/usage errors:
-    { "ok": false, "error": "...", "usage": "..." }
+    ${JQ_OUTPUT_ERROR_ENVELOPE}
   gh/runtime failures:
     { "ok": false, "error": "..." }
 ${JQ_OUTPUT_USAGE}`.trim();

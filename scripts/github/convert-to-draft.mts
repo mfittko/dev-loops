@@ -4,7 +4,7 @@ import { parsePrNumber, runChild as defaultRunChild } from "../_cli-primitives.m
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { parseCommandArgs } from "@dev-loops/core/cli/primitives";
 import { convertPrToDraft } from "./_draft-transition.mts";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE,runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 
 const USAGE = `Usage: convert-to-draft.mjs --repo <owner/name> --pr <number>
 Sanctioned wrapper for the ready->draft transition. Converts a ready PR to
@@ -17,7 +17,7 @@ Required:
 Output (stdout, JSON):
   { "ok": true, "action": "converted"|"already_draft", "alreadyDraft": false, "repo": "owner/repo", "pr": 17, "isDraft": true }
 Error output (stderr, JSON):
-  { "ok": false, "error": "...", "usage": "..." }
+  ${JQ_OUTPUT_ERROR_ENVELOPE}
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success — PR is now (or already was) draft
