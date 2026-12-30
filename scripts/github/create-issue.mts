@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { named, parseCommandArgs, runChild, shellQuote } from "../_cli-primitives.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { detectRepoSlug, parseRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
@@ -74,7 +74,7 @@ Exit codes:
   0  Success
   1  Argument error, label allowlist refusal, config load failure or gh failure
   2  Invalid --jq filter`.trim();
-const parseError = (message: string) => Object.assign(new Error(message), { usage: USAGE });
+const parseError = (message: string) => buildParseError(USAGE)(message);
 // Matches the common stdin-device path spellings — /dev/stdin, /dev/fd/N,
 // and /proc/self/fd/N (the bare "-" is rejected separately below).
 const STDIN_DEVICE_PATH_PATTERN = /^(?:\/dev\/stdin|\/dev\/fd\/\d+|\/proc\/self\/fd\/\d+)$/u;

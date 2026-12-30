@@ -503,7 +503,7 @@ test("runCli: a board call that never answers hits the deadline, exits 0 with it
   }
 });
 
-test("runCli: a failed card read is not repeated, so no retry wait outlasts the board deadline", async () => {
+test("runCli: a failed card read is not repeated", async () => {
   const dir = await mkdtemp(join(tmpdir(), "comment-issue-retry-"));
   try {
     await writeFile(join(dir, ".devloops"), "version: 1\ntracker:\n  board:\n    number: 7\n");

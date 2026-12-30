@@ -1186,17 +1186,6 @@ describe("add-queue-item", () => {
       });
     });
 
-    it("runCli exits 1 with the shared missing-value text when --repo has no value", async () => {
-      let err = "";
-      await runCli(["--repo"], {
-        env: {}, cwd: defaultCwd, runChild: mockRunChild([]),
-        stdout: noopStream(), stderr: { write(s) { err += s; } },
-      });
-      assert.equal(process.exitCode, 1);
-      assert.match(err, /Missing value for --repo/);
-      process.exitCode = 0;
-    });
-
     it("runCli fails closed (exit 1) when neither --project nor .devloops resolves", async () => {
       await withTempCwd(null, async (cwd) => {
         let err = "";

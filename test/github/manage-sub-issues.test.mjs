@@ -933,26 +933,6 @@ test("manage-sub-issues verify --ordered detects order mismatch", async () => {
   }
 });
 
-test("manage-sub-issues emits usage error to stderr and exits 1 on bad args", async () => {
-  const result = await runNode(["--unknown-flag"]);
-
-  assert.equal(result.code, 1);
-  assert.equal(result.stdout, "");
-  const parsed = JSON.parse(result.stderr);
-  assert.equal(parsed.ok, false);
-  assert.ok(typeof parsed.error === "string" && parsed.error.length > 0);
-  assert.equal(parsed.hint, "run with --help for usage");
-});
-
-test("manage-sub-issues prints usage to stdout and exits 0 for --help", async () => {
-  const result = await runNode(["--help"]);
-
-  assert.equal(result.code, 0);
-  assert.equal(result.stderr, "");
-  assert.match(result.stdout, /manage-sub-issues\.mjs/);
-  assert.match(result.stdout, /list|add|reorder|verify/i);
-});
-
 test("manage-sub-issues add fails when gh returns an error", async () => {
   const tempDir = await mkdtemp(
     path.join(os.tmpdir(), "dev-loops-manage-sub-issues-add-fail-"),

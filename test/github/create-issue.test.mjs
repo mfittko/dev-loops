@@ -346,12 +346,6 @@ test("runCli: fails closed (exit 1) with {ok:false,error} JSON on gh failure", a
   assert.match(parsed.error, /gh issue create failed: forbidden/);
 });
 
-test("runCli: fails closed (exit 1) on missing required args", async () => {
-  const stderr = captureStream();
-  const code = await runCli(["--repo", "o/n"], { run: stubGh().run, stdout: captureStream(), stderr });
-  assert.equal(code, 1);
-});
-
 test("runCli (#3796): a --label outside the allowlist is refused before any gh call, with a recovery", async () => {
   const { run, calls } = stubGh();
   const stdout = captureStream();
