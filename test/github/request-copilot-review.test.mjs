@@ -414,11 +414,12 @@ for (const [answer, read, recoveryEnd] of [
   ["not readable", { exitCode: 1, stderr: "rate limited\n" }, /` after `gh api repos\/owner\/repo\/pulls\/17\/requested_reviewers` answers$/],
 ]) {
   test(`request-copilot-review throws before the re-request POST when the failed removal leaves the request ${answer}`, async () => {
-    const entries = failedRemovalEntries();
-    entries[4] = read;
+    const entries = [...failedRemovalEntries().slice(0, 4), read, read, read, read];
+    const delays = [];
     await assert.rejects(
-      () => runInProcess(["--repo", "owner/repo", "--pr", "17"], entries),
+      () => runInProcess(["--repo", "owner/repo", "--pr", "17"], entries, { delayImpl: async (ms) => delays.push(ms) }),
       (error) => {
+        assert.deepEqual(delays, [5000, 10000, 15000]);
         assert.match(error.message, /delete denied/);
         assert.match(error.recovery, /^re-run `dev-loops-run --repo-root \S+ scripts\/github\/request-copilot-review\.mjs --repo owner\/repo --pr 17`/);
         assert.match(error.recovery, recoveryEnd);

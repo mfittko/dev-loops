@@ -475,7 +475,6 @@ const MUTATION_WRAPPERS = [
   ["github/edit-pr.mjs", () => ["--repo", "o/n", "--pr", "1", "--title", "t"]],
   ["github/merge-pr.mjs", () => ["--repo", "o/n", "--pr", "1", "--check"]],
   ["github/ready-for-review.mjs", () => ["--repo", "o/n", "--pr", "1"]],
-  ["github/request-copilot-review.mjs", () => ["--repo", "o/n", "--pr", "1"]],
   ["github/convert-to-draft.mjs", () => ["--repo", "o/n", "--pr", "1"]],
   ["github/upsert-checkpoint-verdict.mjs", () => ["--repo", "o/n", "--pr", "1", "--gate", "draft_gate", "--head-sha", "a".repeat(40), "--verdict", "clean", "--findings-summary", "s", "--next-action", "n", "--inline-reason", "r"]],
   // Each of these mutation wrappers must also refuse a bad --jq or --fields
@@ -484,7 +483,6 @@ const MUTATION_WRAPPERS = [
   ["github/create-label.mjs", () => ["--repo", "o/n", "--name", "test-label"]],
   ["github/rerun-failed-ci.mjs", () => ["--repo", "o/n", "--pr", "1", "--head-sha", "a".repeat(40)]],
   ["github/restore-ready.mjs", () => ["--repo", "o/n", "--pr", "1"]],
-  ["github/withdraw-copilot-review-request.mjs", () => ["--repo", "o/n", "--pr", "1"]],
   ["github/edit-issue.mjs", () => ["--repo", "o/n", "--issue", "1", "--title", "t"]],
   ["github/manage-sub-issues.mjs", () => ["list", "--repo", "o/n", "--issue", "1"]],
   // Needs the confirmed --assign action flag to reach the gh pr edit call

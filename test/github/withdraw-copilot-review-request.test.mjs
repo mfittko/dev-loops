@@ -253,7 +253,7 @@ describe("withdraw-copilot-review-request", () => {
     it("surfaces a failing removal as an error rather than reporting success", async () => {
       const gh = ghStub({ copilotRequested: true, reviews: SUBMITTED_COPILOT_REVIEW, threads: [], removeFails: true });
       await assert.rejects(
-        () => main({ repo: "o/n", pr: 10 }, { env: {}, repoRoot: REPO_ROOT, runChild: gh.runChild }),
+        () => main({ repo: "o/n", pr: 10 }, { env: {}, repoRoot: REPO_ROOT, runChild: gh.runChild, delayImpl: async () => {} }),
         /gh command failed/,
       );
     });
@@ -550,7 +550,18 @@ describe("withdraw-copilot-review-request", () => {
           removeFails: true,
           removeApplied: true,
         });
-        const result = await main({ repo: "o/n", pr: 10 }, { env: {}, repoRoot: REPO_ROOT, runChild: gh.runChild, checkpointDir });
+        let stale = false;
+        const staleOnce = useGhBridge(async (cmd, argv) => {
+          if (stale && argv.some((a) => String(a).includes("requested_reviewers"))) {
+            stale = false;
+            return { code: 0, stdout: JSON.stringify({ users: [{ login: "copilot-pull-request-reviewer[bot]" }], teams: [] }), stderr: "" };
+          }
+          stale ||= argv.includes("DELETE");
+          return gh.runChild(cmd, argv);
+        });
+        const delays = [];
+        const result = await main({ repo: "o/n", pr: 10 }, { env: {}, repoRoot: REPO_ROOT, runChild: staleOnce, checkpointDir, delayImpl: async (ms) => delays.push(ms) });
+        assert.deepEqual(delays, [5000]);
         assert.equal(result.status, "withdrawn");
         assert.equal((await readSuppressionMarker({ repo: "o/n", pr: 10 }, { checkpointDir }))?.headSha, "newsha");
       });
