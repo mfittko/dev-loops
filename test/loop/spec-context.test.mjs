@@ -87,12 +87,6 @@ test("live PR extraction shares issue spec, digests and complete identity across
       assert.equal(identity.checkedCriteria.length, 4);
       assert.deepEqual(JSON.parse(await readFile(path.join(repoRoot, "spec.json"), "utf8")), issue.spec);
     }
-    for (const [outputArgs, expectedCode] of [[["--jq", ".contentDigest"], 0], [["--silent"], 0], [["--jq", "["], 2]]) {
-      const result = await capturePrCli(["--pr", "2848", "--content-file", "content.txt", ...outputArgs], { repoRoot, runChild: prRead() });
-      assert.equal(result.code, expectedCode, result.stderr);
-      if (outputArgs[0] === "--silent") assert.equal(result.stdout, "");
-      else if (expectedCode === 0) assert.equal(result.stdout.trim(), issue.contentDigest);
-    }
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }

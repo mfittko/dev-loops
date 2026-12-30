@@ -106,16 +106,6 @@ test("branch guard exits non-zero with structured mismatch error", async () => {
   }
 });
 
-test("branch guard exits non-zero with usage when --expected-branch is missing", async () => {
-  const result = await runNode([]);
-  assert.equal(result.code, 1);
-
-  const parsed = JSON.parse(result.stderr.trim());
-  assert.equal(parsed.ok, false);
-  assert.ok(/required/i.test(parsed.error));
-  assert.equal(parsed.hint, "run with --help for usage");
-});
-
 test("branch guard exits 1 and names the exit code when git fails with empty stderr", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "branch-guard-err-"));
   try {

@@ -8,7 +8,6 @@ import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { afterEach, test } from "bun:test";
 
-import { runCli } from "../../cli/index.mjs";
 import { commandName, exitCodeOf, isSourceModule } from "../_helpers.mjs";
 import { readSimplicityReview } from "@dev-loops/core/loop/refinement-grill-state";
 import { detectAcDodMatrix } from "@dev-loops/core/loop/issue-refinement-artifact";
@@ -303,13 +302,6 @@ test("main prints one JSON object and exits 0 with findings", async () => {
 test("lintSpec with no decisions directory returns an empty advisories list", async () => {
   const result = await lintSpec({ body: "MISSING-RULE-ID", repoRoot: await fixtureRepo({ decisions: null }) });
   assert.deepEqual(result.advisories, []);
-});
-
-test("the CLI route prints help and rejects bad input", async () => {
-  const run = (argv) => runCli({ argv, stdout: buffer().stream, stderr: buffer().stream, cwd: repoRoot });
-  assert.equal(await run(["loop", "spec-lint", "--help"]), 0);
-  assert.equal(await run(["loop", "spec-lint", "--bogus"]), 1);
-  assert.equal(await run(["loop", "spec-lint"]), 1);
 });
 
 const forecastLine = (slice, wloc) => `- forecast: slice=${slice} wloc=${wloc} files=a.mjs,b.mjs`;

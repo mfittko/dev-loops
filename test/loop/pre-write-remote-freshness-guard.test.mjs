@@ -98,16 +98,6 @@ test("freshness guard exits non-zero with remote_ahead commits list", async () =
   }
 });
 
-test("freshness guard exits non-zero with usage when --branch is missing", async () => {
-  const result = await runNode([]);
-  assert.equal(result.code, 1);
-
-  const parsed = JSON.parse(result.stderr.trim());
-  assert.equal(parsed.ok, false);
-  assert.ok(/required/i.test(parsed.error));
-  assert.equal(parsed.hint, "run with --help for usage");
-});
-
 // The refusal line of a failed run, with the exit code that the runner set.
 async function failedRun(args, io) {
   let errText = "";

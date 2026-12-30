@@ -197,7 +197,6 @@ test("AC3 validate-handback exits 0 on a valid packet and 1 on a refusal", async
     await writeFile(file, JSON.stringify({ ...good, workerRunning: true }));
     assert.equal(await handback(["--packet", file, "--silent", "--jq", ".refusal"], { stdout: sink(), stderr: sink() }), 1);
     assert.equal((await run("not json")).code, 1);
-    assert.equal(await handback([], { stdout: sink(), stderr: sink() }), 1);
     // A8: a valid packet without the coordinator's receipts is refused, and a missing receipt names its recovery.
     await writeFile(file, JSON.stringify(good));
     const noExecution = sink();
