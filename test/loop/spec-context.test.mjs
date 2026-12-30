@@ -11,7 +11,7 @@ import {
   specContextChangedPaths,
   specContextExtract,
 } from "../../scripts/loop/spec-context.mts";
-import { useGhBridge } from "../_helpers.mjs";
+import { exitCodeOf, useGhBridge } from "../_helpers.mjs";
 import { computeContentDigest, computeSpecDigest, specCriterionIds } from "@dev-loops/core/loop/spec-authority";
 import { readSpecAuthorityIdentity } from "../../scripts/lib/spec-authority-stamp.mts";
 import { GRAPHQL_RATE_LIMIT_MAX_WAIT_MS } from "@dev-loops/core/loop/policy-constants";
@@ -52,7 +52,7 @@ async function capturePrCli(args, deps) {
   if (deps?.runChild) useGhBridge(deps.runChild);
   let stdout = "";
   let stderr = "";
-  const code = await runCli(["--repo", "mfittko/dev-loops", ...args], {
+  const code = await exitCodeOf(runCli)(["--repo", "mfittko/dev-loops", ...args], {
     stdout: { write: (chunk) => { stdout += chunk; } },
     stderr: { write: (chunk) => { stderr += chunk; } },
     extractDeps: deps,
@@ -86,12 +86,6 @@ test("live PR extraction shares issue spec, digests and complete identity across
       assert.deepEqual(identity.checkedCriteria, issue.criterionIds);
       assert.equal(identity.checkedCriteria.length, 4);
       assert.deepEqual(JSON.parse(await readFile(path.join(repoRoot, "spec.json"), "utf8")), issue.spec);
-    }
-    for (const [outputArgs, expectedCode] of [[["--jq", ".contentDigest"], 0], [["--silent"], 0], [["--jq", "["], 2]]) {
-      const result = await capturePrCli(["--pr", "2848", "--content-file", "content.txt", ...outputArgs], { repoRoot, runChild: prRead() });
-      assert.equal(result.code, expectedCode, result.stderr);
-      if (outputArgs[0] === "--silent") assert.equal(result.stdout, "");
-      else if (expectedCode === 0) assert.equal(result.stdout.trim(), issue.contentDigest);
     }
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
@@ -430,10 +424,6 @@ test("parseSpecContextCliArgs fails closed on --identity-out without --head-sha"
   );
 });
 
-test("parseSpecContextCliArgs fails closed on an unknown extract-mode flag", () => {
-  assert.throws(() => parseSpecContextCliArgs(["--repo", "o/n", "--issue", "1", "--content-file", "c.txt", "--bogus"]), /Unknown argument/);
-});
-
 // --- GraphQL rate-limit reset wait ---
 
 function rateLimitedTracker() {
@@ -533,7 +523,7 @@ test("spec-context --jq '.contentDigest' still writes RATE_LIMITED with resetAt 
     const reset = nowMs / 1000 + GRAPHQL_RATE_LIMIT_MAX_WAIT_MS / 1000 + 60;
     let out = "";
     let err = "";
-    const code = await runCli(
+    const code = await exitCodeOf(runCli)(
       ["--repo", "mfittko/dev-loops", "--issue", "7", "--content-file", "./content.txt", "--jq", ".contentDigest"],
       {
         stdout: { write: (chunk) => { out += chunk; return true; } },

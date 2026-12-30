@@ -12,12 +12,12 @@
  * when any invariant is missing.
  */
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
-import { parsePositiveInteger, parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mts";
+import { parseCommandArgs, parsePositiveInteger, parsePrNumber, runChild } from "../_cli-primitives.mts";
 import { loadInputPayload } from "./detect-issue-refinement-artifact.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { parseArgs } from "node:util";
 import { validatePrBodySpec } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 
 const USAGE = `Usage:
   validate-pr-body-spec.mjs --repo <owner/name> --pr <number> [--expected-issue <n>]
@@ -60,66 +60,31 @@ Error output (stderr, JSON):
   { "ok": false, "error": "...", "usage": "..." }
 ${JQ_OUTPUT_USAGE}`.trim();
 
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => buildParseError(USAGE)(message);
 
-export function parseValidatePrBodySpecCliArgs(argv) {
-  const options = {
-    help: false,
-    repo: undefined,
-    pr: undefined,
-    input: undefined,
-    expectedIssue: undefined,
-    noIssue: false,
-  };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      pr: { type: "string" },
-      input: { type: "string" },
-      "expected-issue": { type: "string" },
-      "no-issue": { type: "boolean" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePrNumber(requireTokenValue(token, parseError), parseError);
-      continue;
-    }
-    if (token.name === "input") {
-      options.input = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "expected-issue") {
-      options.expectedIssue = parsePositiveInteger(requireTokenValue(token, parseError), "--expected-issue", parseError);
-      continue;
-    }
-    if (token.name === "no-issue") {
-      options.noIssue = true;
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+interface Options extends OutputOptions {
+  repo?: string;
+  pr?: number;
+  input?: string;
+  expectedIssue?: number;
+  noIssue?: boolean;
+}
+
+const OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  repo: { type: "string" },
+  pr: { type: "string" },
+  input: { type: "string" },
+  "expected-issue": { type: "string" },
+  "no-issue": { type: "boolean", inline: "ignore" },
+};
+
+export function parseValidatePrBodySpecCliArgs(argv: readonly string[]): Options {
+  const args = parseCommandArgs<OutputOptions & { repo?: string; pr?: string; input?: string; expectedIssue?: string; noIssue?: boolean }>(argv, OPTIONS, parseError, { flagPattern: /^--/u, positionalLabel: null });
+  const options: Options = { help: false, noIssue: false, ...args, repo: args.repo?.trim(), input: args.input?.trim(), pr: undefined, expectedIssue: undefined };
+  if (options.help) return options;
+  if (args.pr !== undefined) options.pr = parsePrNumber(args.pr, parseError);
+  if (args.expectedIssue !== undefined) options.expectedIssue = parsePositiveInteger(args.expectedIssue, "--expected-issue", parseError);
   if (options.noIssue && Number.isInteger(options.expectedIssue)) {
     throw parseError("--no-issue is mutually exclusive with --expected-issue; provide exactly one issue-linkage mode");
   }
@@ -137,7 +102,7 @@ export function parseValidatePrBodySpecCliArgs(argv) {
   return options;
 }
 
-async function fetchPrBody({ repo, pr }, { env = process.env, ghCommand = "gh" } = {}) {
+async function fetchPrBody({ repo, pr }: { repo: string; pr: number }, { env = process.env, ghCommand = "gh" } = {}) {
   const result = await runChild(
     ghCommand,
     ["pr", "view", String(pr), "--repo", repo, "--json", "body"],
@@ -154,7 +119,7 @@ async function fetchPrBody({ repo, pr }, { env = process.env, ghCommand = "gh" }
   return typeof payload.body === "string" ? payload.body : "";
 }
 
-export async function validatePrBodySpecFromOptions(options, { env = process.env, ghCommand = "gh" } = {}) {
+export async function validatePrBodySpecFromOptions(options: Options, { env = process.env, ghCommand = "gh" } = {}) {
   if (typeof options.input === "string" && options.input.length > 0) {
     const payload = await loadInputPayload(options.input);
     const body = typeof payload.body === "string" ? payload.body : "";
@@ -163,7 +128,8 @@ export async function validatePrBodySpecFromOptions(options, { env = process.env
     return { ...validatePrBodySpec({ body, expectedIssue: options.expectedIssue ?? null, issueLess: options.noIssue }), repo, pr };
   }
   parseRepoSlug(options.repo);
-  const body = await fetchPrBody({ repo: options.repo, pr: options.pr }, { env, ghCommand });
+  // casts: the parser requires both without --input.
+  const body = await fetchPrBody({ repo: options.repo as string, pr: options.pr as number }, { env, ghCommand });
   return {
     ...validatePrBodySpec({ body, expectedIssue: options.expectedIssue ?? null, issueLess: options.noIssue }),
     repo: options.repo,
@@ -171,34 +137,19 @@ export async function validatePrBodySpecFromOptions(options, { env = process.env
   };
 }
 
-export async function runCli(
-  argv = process.argv.slice(2),
-  { stdout = process.stdout, stderr = process.stderr, env = process.env, ghCommand = "gh" } = {},
-) {
-  let options;
-  try {
-    options = parseValidatePrBodySpecCliArgs(argv);
-  } catch (error) {
-    stderr.write(`${formatCliError(error, { usage: USAGE })}\n`);
-    return 1;
-  }
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return 0;
-  }
-  try {
-    const result = await validatePrBodySpecFromOptions(options, { env, ghCommand });
-    // Fail closed: a body missing any invariant maps result.ok=false to exit 1.
-    return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
-  } catch (error) {
-    stderr.write(`${formatCliError(error)}\n`);
-    return 1;
-  }
+// Fail closed: a body that misses an invariant has result.ok=false, which exits 1.
+const SHELL: CommandShell<Options, Awaited<ReturnType<typeof validatePrBodySpecFromOptions>>> = {
+  usage: `${USAGE}\n`,
+  parse: parseValidatePrBodySpecCliArgs,
+  operate: (options, { env, ghCommand }) => validatePrBodySpecFromOptions(options, { env, ghCommand }),
+  formatError: (error) => formatCliError(error),
+  strictPaths: false,
+};
+
+async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  const code = await runCli();
-  if (code !== 0) {
-    process.exitCode = code;
-  }
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

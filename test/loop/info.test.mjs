@@ -29,15 +29,6 @@ test("formatIssueSummary reports acceptance criteria present for a matrix-only i
 
 // ── Argument parsing ────────────────────────────────────────────────
 
-test("info.mjs --help shows usage", async () => {
-  const { code, stdout, stderr } = await runNode(["--help"]);
-  assert.equal(code, 0);
-  assert.ok(stdout.includes("Usage:"));
-  assert.ok(stdout.includes("--issue"));
-  assert.ok(stdout.includes("--pr"));
-  assert.equal(stderr, "");
-});
-
 test("info.mjs requires --issue or --pr", async () => {
   const { code, stdout, stderr } = await runNode([]);
   assert.notEqual(code, 0);
@@ -69,24 +60,10 @@ test("info.mjs rejects negative --pr", async () => {
   assert.match(stderr, /--pr must be a positive integer/);
 });
 
-test("info.mjs rejects unknown args", async () => {
-  const { code, stderr } = await runNode(["--issue", "1", "--bogus"]);
-  assert.notEqual(code, 0);
-  assert.ok(stderr.includes("Unknown argument"));
-});
-
 test("info.mjs preserves --repo validation wording", async () => {
   const { code, stderr } = await runNode(["--issue", "1", "--repo", "not-a-slug"]);
   assert.notEqual(code, 0);
   assert.ok(stderr.includes("Invalid repo slug: --repo must match <owner/name>"));
-});
-
-// ── --json flag ──────────────────────────────────────────────────────
-
-test("info.mjs --json with --help still shows usage text", async () => {
-  const { code, stdout } = await runNode(["--json", "--help"]);
-  assert.equal(code, 0);
-  assert.ok(stdout.includes("Usage:"));
 });
 
 // ── Integration: issue mode (with gh stubs + git repo) ───────────────

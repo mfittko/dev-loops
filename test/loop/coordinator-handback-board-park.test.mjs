@@ -5,7 +5,7 @@ import path from "node:path";
 import { runCli } from "../../scripts/loop/validate-coordinator-handback.mts";
 import { assert, test } from "../imported-assets-helpers.mjs";
 import { boardRunChild } from "../projects/_fixtures.mjs";
-import { useGhBridge } from "../_helpers.mjs";
+import { exitCodeOf, useGhBridge } from "../_helpers.mjs";
 
 const sink = () => ({ text: "", write(chunk) { this.text += String(chunk); return true; } });
 const PACKET = { pr: 7, head: "0123456789abcdef0123456789abcdef01234567", nextAction: "await_final_human_approval", workerRunning: false };
@@ -33,7 +33,7 @@ async function handback({ packet = PACKET, target = { repo: "o/n", issue: 41 }, 
     useGhBridge(runChild);
     const stdout = sink();
     const stderr = sink();
-    const code = await runCli({ argv: ["--packet", file, "--execution", "c1-aaaaaaaa", ...argv], stdout, stderr, cwd: dir, boardBudgetMs: budgetMs, ...(stub ? { runChild } : {}), verifyReceipts: async () => ({ ok: true, target }) });
+    const code = await exitCodeOf(runCli)(["--packet", file, "--execution", "c1-aaaaaaaa", ...argv], { stdout, stderr, cwd: dir, boardBudgetMs: budgetMs, ...(stub ? { runChild } : {}), verifyReceipts: async () => ({ ok: true, target }) });
     const moves = calls.filter((args) => args.some((arg) => arg.includes("updateProjectV2ItemFieldValue"))).length;
     return { code, stdout: stdout.text, lines: stderr.text.split("\n").filter(Boolean), board, calls, budgets, moves, file };
   } finally {
@@ -180,6 +180,6 @@ test("a packet path with a newline stays on the one accepted line", async () => 
 
 test("the usage text names the board move, both stderr lines and the unchanged exit codes", async () => {
   const stdout = sink();
-  await runCli({ argv: ["--help"], stdout, stderr: sink() });
+  await runCli(["--help"], { stdout, stderr: sink() });
   for (const text of ["queue.statusColumns.on_hold", "await_final_human_approval", "report_blocked", "openQuestions", "handback: accepted nextAction=", "handback: board move of item", "never changes stdout or the exit code"]) assert.ok(stdout.text.includes(text), text);
 });

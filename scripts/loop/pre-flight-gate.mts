@@ -1,10 +1,8 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { requireTokenValue } from "../_cli-primitives.mts";
-import { createPiAdapter } from "@dev-loops/core/harness";
+import { parseCommandArgs } from "../_cli-primitives.mts";
 import { renderCliText } from "@dev-loops/core/loop/cli-command";
-import { parseArgs } from "node:util";
 import {
   parseMainWorktreePath,
   parseAllWorktreePaths,
@@ -13,7 +11,8 @@ import {
 } from "@dev-loops/core/loop/worktree-guard";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
 import { WORKTREE_LIST_FAILED, WORKTREE_REFUSALS } from "./_worktree-refusals.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, ONE_DASH_OUTPUT_OPTIONS, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 const DEVLOOPS_PREFLIGHT_BYPASS_VAR = "DEVLOOPS_PREFLIGHT_BYPASS";
 const USAGE = `Usage:
   pre-flight-gate.mjs [--expected-branch <name>] [--check-subagents]
@@ -33,50 +32,34 @@ Bypass:
   DEVLOOPS_PREFLIGHT_BYPASS=1   Skip all checks (for development/testing only).
 
 ${JQ_OUTPUT_USAGE}`.trim();
-const parseError = buildParseError(USAGE);
-export function parsePreFlightGateCliArgs(argv) {
-  const options = {
-    help: false,
-    expectedBranch: undefined,
-    checkSubagents: false,
-  };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      "expected-branch": { type: "string" },
-      "check-subagents": { type: "boolean" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "expected-branch") {
-      options.expectedBranch = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (token.name === "check-subagents") {
-      options.checkSubagents = true;
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
-  return options;
+const parseError = (message: string) => buildParseError(USAGE)(message);
+
+interface Options extends OutputOptions {
+  expectedBranch?: string;
+  checkSubagents?: boolean;
 }
-function checkWorktreeIsolation({ cwd, env, gitCommand = "git" }) {
+
+interface Seams {
+  cwd?: string;
+  gitCommand?: string;
+}
+
+const OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  ...ONE_DASH_OUTPUT_OPTIONS,
+  "expected-branch": { type: "string" },
+  "check-subagents": { type: "boolean", inline: "ignore" },
+};
+export function parsePreFlightGateCliArgs(argv: readonly string[]): Options {
+  return { help: false, expectedBranch: undefined, checkSubagents: false, ...parseCommandArgs<Options>(argv, OPTIONS, parseError, { positionalLabel: null }) };
+}
+interface Checkout {
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  gitCommand?: string;
+}
+
+function checkWorktreeIsolation({ cwd, env, gitCommand = "git" }: Checkout) {
   let worktreeListOutput;
   try {
     worktreeListOutput = execFileSync(gitCommand, ["worktree", "list"], {
@@ -109,7 +92,7 @@ function checkWorktreeIsolation({ cwd, env, gitCommand = "git" }) {
     mainWorktreePath: mainWorktreePath ?? undefined,
   };
 }
-function checkBranchIdentity({ cwd, env, expectedBranch, gitCommand = "git" }) {
+function checkBranchIdentity({ cwd, env, expectedBranch, gitCommand = "git" }: Checkout & { expectedBranch?: string }) {
   if (!expectedBranch) {
     return { ok: true, status: "skipped" };
   }
@@ -139,42 +122,23 @@ function checkBranchIdentity({ cwd, env, expectedBranch, gitCommand = "git" }) {
   }
   return { ok: true, status: "matched", branch: currentBranch };
 }
-function checkSubagentAvailability({ env, checkSubagents }) {
+function checkSubagentAvailability({ env, checkSubagents }: { env: NodeJS.ProcessEnv; checkSubagents?: boolean }) {
   if (!checkSubagents) {
     return { ok: true, status: "skipped" };
   }
   const available = detectSubagentAvailability({ env });
   return { ok: true, status: available ? "available" : "unavailable" };
 }
-export async function runCli(
-  argv = process.argv.slice(2),
-  {
-    stdout = process.stdout,
-    stderr = process.stderr,
-    adapter = createPiAdapter(),
-    cwd,
-    env,
-    gitCommand = "git",
-  } = {},
-) {
-  const effectiveCwd = cwd ?? adapter.getCwd();
-  const effectiveEnv = env ?? adapter.getEnv();
-  const options = parsePreFlightGateCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return { ok: true, help: true };
-  }
+async function operate(options: Options, { env: effectiveEnv, cwd: effectiveCwd = process.cwd(), gitCommand = "git" }: CommandContext & Seams) {
   if ((effectiveEnv[DEVLOOPS_PREFLIGHT_BYPASS_VAR] ?? "").trim() === "1") {
-    const payload = {
+    return {
       ok: true,
       checks: { worktree: true, branch: "skipped", subagents: "skipped" },
       summary: "pre-flight gate bypassed via DEVLOOPS_PREFLIGHT_BYPASS=1",
     };
-    process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
-    return payload;
   }
   const checks = { worktree: false, branch: "skipped", subagents: "skipped" };
-  const errors = [];
+  const errors: { check: string; error: string | undefined; guidance: string | undefined }[] = [];
   const worktreeResult = checkWorktreeIsolation({ cwd: effectiveCwd, env: effectiveEnv, gitCommand });
   checks.worktree = worktreeResult.ok;
   if (!worktreeResult.ok) {
@@ -204,28 +168,34 @@ export async function runCli(
   });
   checks.subagents = subagentResult.status;
   if (errors.length > 0) {
-    const payload = {
+    return {
       ok: false,
       error: errors[0].error,
       checks,
       guidance: errors.map((e) => e.guidance).join("\n\n"),
       errors,
     };
-    process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: stderr, stderr });
-    return payload;
   }
-  const payload = {
+  return {
     ok: true,
     checks,
     summary: "all checks passed",
   };
-  process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
-  return payload;
 }
-if (isDirectCliRun(import.meta.url)) {
-  runCli()
-    .catch((error) => {
-      process.stderr.write(`${formatCliError(error)}\n`);
-      process.exitCode = 1;
-    });
+
+const SHELL: CommandShell<Options, Awaited<ReturnType<typeof operate>>, Seams> = {
+  usage: `${USAGE}\n`,
+  parse: parsePreFlightGateCliArgs,
+  operate,
+  outputToStderr: (result) => !result.ok,
+  formatError: (error) => formatCliError(error),
+  strictPaths: false,
+};
+
+async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };
