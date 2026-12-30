@@ -436,7 +436,6 @@ const LISTED = {
   pure: {
     "shell-end": ["packages/core/src/github/comment-trust.mts holds trustConfig"],  },
   "git-env": {
-    merge: [["scripts/github/merge-pr.mts", 2]],
     "none named": [
       // Hand-written hooks import only Node modules and their own hook files.
       [".claude/hooks/_fixer-grants.mjs", 2],
@@ -450,6 +449,7 @@ const LISTED = {
       ["packages/core/src/loop/worktree-guard.mjs", 3],
       "scripts/controller/probes/u3-main-thread.mts",
       ["scripts/controller/probes/u6-claim-block.mts", 6],
+      ["scripts/github/merge-pr.mts", 2],
       "scripts/github/_operator-path-commits.mts",
       ["scripts/github/_patch-id.mts", 4],
       "scripts/github/classify-base-merge-carry.mts",
@@ -504,9 +504,6 @@ const LISTED = {
     ],
     "surface-rounds": ["scripts/github/post-gate-findings.mts -> ./_gate-finding-text.mts"],
     "poster-rest": ["scripts/github/upsert-checkpoint-verdict.mts -> ./_verdict-body.mts"],
-    merge: [
-      "scripts/github/merge-pr.mts -> ./_patch-id.mts",
-    ],
     "size-decision": ["scripts/loop/check-size-budget.mts -> @dev-loops/core/analysis/diff-analyzer"],
     "none named": [
       "extension/index.ts -> ./sync-packaged-agents.ts",

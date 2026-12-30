@@ -20,8 +20,9 @@ export interface EvidenceRunRuntime {
   stderr?: { write?: (text: string) => unknown };
 }
 
-// The runs, "none" for a repo without the workflow (nothing to wait for), or "timed_out". Every other error is thrown (fail closed).
-async function readRuns({ repo, headSha }: { repo: string; headSha: string }, env: NodeJS.ProcessEnv, timeoutMs: number): Promise<Run[] | "none" | "timed_out"> {
+// The runs, "none" for a repo without the workflow (nothing to wait for), "timed_out" (the deadline passed) or
+// "request_timed_out" (the client's own limit for one request ended the read). Every other error is thrown (fail closed).
+async function readRuns({ repo, headSha }: { repo: string; headSha: string }, env: NodeJS.ProcessEnv, timeoutMs: number): Promise<Run[] | "none" | "timed_out" | "request_timed_out"> {
   const signal = AbortSignal.timeout(timeoutMs);
   // The client can outlast its signal in a retry delay, so the read is raced against it.
   const aborted = new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
@@ -29,6 +30,7 @@ async function readRuns({ repo, headSha }: { repo: string; headSha: string }, en
     return await Promise.race([readWorkflowFileRuns({ repo, workflow: GATE_EVIDENCE_WORKFLOW, headSha }, { env, signal }), aborted]);
   } catch (error) {
     if (signal.aborted) return "timed_out";
+    if ((error as { cause?: { name?: string } }).cause?.name === "TimeoutError") return "request_timed_out";
     if ((error as { status?: number }).status === 404) return "none";
     throw error;
   }
@@ -43,10 +45,10 @@ async function readRuns({ repo, headSha }: { repo: string; headSha: string }, en
 // status: branch protection blocks it at the merge write.
 // shortcut: issue_comment-triggered runs carry the default-branch SHA, so a read by head never lists them and they are
 // not waited on; upgrade by listing without the head only if that read stays one call per poll.
-// `check` reads once and never sleeps. Each read is aborted at the remaining deadline, so a hung read ends in a
-// timeout refusal.
+// `check` reads once and never sleeps. Each read ends at the remaining deadline or at the client's 60 s request limit,
+// so a hung read ends in a timeout refusal.
 export async function resolveGateEvidenceRunRefusal(
-  { repo, pr: _pr, headSha, check }: { repo: string; pr: number; headSha: string; check: boolean },
+  { repo, headSha, check }: { repo: string; headSha: string; check: boolean },
   { env, sleep, now, intervalMs, timeoutMs, stderr }: EvidenceRunRuntime,
 ): Promise<{ refusal: GateRunRefusal | null; waited: boolean; noWorkflow?: true }> {
   const deadline = now() + timeoutMs;
@@ -57,8 +59,9 @@ export async function resolveGateEvidenceRunRefusal(
     // The last poll starts at the deadline, so it keeps a usable bound (never longer than the whole wait).
     const runs = await readRuns({ repo, headSha }, env, Math.max(deadline - now(), Math.min(GATE_EVIDENCE_MIN_READ_MS, timeoutMs)));
     if (runs === "none") return { refusal: null, waited, noWorkflow: true };
-    if (runs === "timed_out") {
-      return { refusal: { kind: "active", runId: lastActiveId ?? undefined, detail: `the Gate evidence run read for head ${headSha} timed out after ${Math.round(timeoutMs / 1000)}s${lastActiveId === null ? "" : ` (last active run ${lastActiveId})`}` }, waited };
+    if (runs === "timed_out" || runs === "request_timed_out") {
+      const limit = runs === "timed_out" ? `after ${Math.round(timeoutMs / 1000)}s` : "at the 60 s request limit";
+      return { refusal: { kind: "active", runId: lastActiveId ?? undefined, detail: `the Gate evidence run read for head ${headSha} timed out ${limit}${lastActiveId === null ? "" : ` (last active run ${lastActiveId})`}` }, waited };
     }
     // A missing status counts as active-unknown: it waits until the deadline, then refuses with that status named.
     const active = runs.filter((r) => r.status !== "completed").sort(newestFirst)[0];

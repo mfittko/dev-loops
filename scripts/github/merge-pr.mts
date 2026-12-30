@@ -497,8 +497,6 @@ export function defaultIsAncestor({ base, head, repoRoot }: Refs) {
   }
 }
 
-export { defaultComputePatchId };
-
 const couldNotVerify = (baseRefName: string, error: unknown) =>`could not verify that the head contains origin/${baseRefName || "<base>"}: ${error instanceof Error ? error.message : String(error)}`;
 
 // The single base + PR-head fetch of the merge. Returns a base_not_integrated refusal reason, or null.
@@ -774,7 +772,7 @@ export async function mergePr(options: MergePrOptions, runtime: MergePrRuntime =
   // The wait comes right after the first head read and the local checks, so every GitHub read below is taken after it (a wait can last minutes).
   // --check records the run state as a failure instead of refusing; a real run refuses before any other read.
   const gateRun = await resolveGateEvidenceRunRefusal(
-    { repo: options.repo, pr: options.pr, headSha: currentHeadSha, check: options.check === true },
+    { repo: options.repo, headSha: currentHeadSha, check: options.check === true },
     { env, sleep, now, stderr, intervalMs: gateEvidenceWait.intervalMs ?? GATE_EVIDENCE_POLL_MS, timeoutMs: gateEvidenceWait.timeoutMs ?? GATE_EVIDENCE_TIMEOUT_MS },
   );
   let gateRefusal: GateRunRefusal | null = gateRun.refusal;
@@ -1068,14 +1066,17 @@ export async function mergePr(options: MergePrOptions, runtime: MergePrRuntime =
 
   // The REST merge lets a token that may bypass a branch rule merge past it, so the state is read again directly before the write.
   // Only a clean state merges; a failed or incomplete read refuses.
-  let mergeState: Payload = null;
   let mergeStateError = "";
-  try {
-    mergeState = (await viewPr({ repo: options.repo, pr: options.pr, fields: "mergeable,mergeStateStatus" }, { env })).pr;
-  } catch (error) {
-    mergeStateError = `: ${error instanceof Error ? error.message : String(error)}`;
-  }
-  const mergeability = mergeState?.mergeStateStatus ? classifyMergeability(mergeState) : "unknown";
+  const readMergeability = async () => {
+    let mergeState: Payload = null;
+    try {
+      mergeState = (await viewPr({ repo: options.repo, pr: options.pr, fields: "mergeable,mergeStateStatus" }, { env })).pr;
+    } catch (error) {
+      mergeStateError = `: ${error instanceof Error ? error.message : String(error)}`;
+    }
+    return mergeState?.mergeStateStatus ? classifyMergeability(mergeState) : "unknown";
+  };
+  const mergeability = await readMergeability();
   if (mergeability !== "clean") {
     const baseRefresh = `run \`dev-loops-run --repo-root <lane worktree> scripts/loop/refresh-pr-base.mjs --repo ${options.repo} --pr ${options.pr}\`, pass the gate round at the new head, then run merge-pr again`;
     const [precondition, refusal]: [string, Refusal] = mergeability === "blocked"
@@ -1095,7 +1096,8 @@ export async function mergePr(options: MergePrOptions, runtime: MergePrRuntime =
     let recovery;
     if (outcome.reason === "conflict") recovery = "run merge-pr again; it reads the head and the gates again";
     // GitHub answers a protection rule with 405; 401, 403 and 451 are no statement about a required check.
-    else if ((outcome.error as { status?: number }).status === 405) recovery = gateEvidenceRecovery();
+    // A 405 has other causes too, so the recovery is named only when the state now reads blocked.
+    else if ((outcome.error as { status?: number }).status === 405 && gateEvidenceRecovery() && await readMergeability() === "blocked") recovery = gateEvidenceRecovery();
     throw mergeRefusal(`the merge of PR #${options.pr} was refused: ${withRecovery({ reason: outcome.error.message, recovery })}`, { ...headFields(), ...(recovery ? { recovery } : {}) });
   }
   // Only `confirmed` counts as merged.

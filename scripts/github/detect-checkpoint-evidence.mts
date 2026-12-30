@@ -1603,6 +1603,7 @@ async function main() {
         if (markerOnlyGateThreadCount === 0) {
           unresolvedGateThreadCount = 0;
         } else {
+          // ghCommand keeps this read on the `gh` program; without it the typed client answers.
           const login = await resolveAuthenticatedLogin({ env: process.env, ghCommand: "gh" });
           unresolvedGateThreadCount = countUnresolvedGateAuthoredThreadsFromRawNodes(threadsPayload, login);
         }

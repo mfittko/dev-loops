@@ -3,7 +3,6 @@ import { exec, execFile, execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { runChild } from "@dev-loops/core/cli/primitives";
 import { commentIssue } from "@dev-loops/core/github/issue-ops";
 import { viewIssue } from "@dev-loops/core/github/issue-reads";
 import { listIssueComments, readOpenMilestoneIssues } from "@dev-loops/core/github/pr-reads";
@@ -83,25 +82,15 @@ function defaultPostMergeActions({ mainCheckout, pr, env }: PostMergeContext) {
 // Moves each same-repo closing issue, or the PR when it closes none, to the Done column. syncBoardStatus
 // is fail-open: a board failure comes back as a skipped result with its reason and is never thrown. A
 // missed move is repaired by the next startup self-heal or `queue reconcile`, which read the merged state
-// from GitHub, so no record of it is kept. The step has one 60 s deadline: each gh call is killed at
-// the time left, and no call starts after the deadline, so a hung Projects call cannot keep the CLI
-// alive. Every backoff retry is refused, because its wait plus its timeout would end at or after the deadline.
-// Accepted residual (operator decision, 2026-12-12): a gh call that waits for a gh-throttle slot can
-// start after the deadline; it then runs for at most the time that was left when it was called.
+// from GitHub, so no record of it is kept. All moves share one 60 s deadline, so a hung Projects call
+// cannot keep the CLI alive.
 const BOARD_MOVE_TIMEOUT_MS = 60_000;
 async function defaultBoardMove({ mainCheckout, repo, pr, closingIssues, env }: PostMergeContext) {
   const done = loadStateColumnMap(mainCheckout).columnNames[LOGICAL_COLUMN.DONE]!;
-  const deadline = Date.now() + BOARD_MOVE_TIMEOUT_MS;
-  const timedRunChild = (command: string, args: string[], childEnv?: NodeJS.ProcessEnv, stdinText?: string, opts?: object) => {
-    if (Date.now() >= deadline) throw new Error(`board move deadline of ${BOARD_MOVE_TIMEOUT_MS} ms passed`);
-    const timeoutMs = Math.max(1, deadline - Date.now());
-    // The gh backoff waits at least 30 s and a retry reuses this timeout, so every retry would end at or after the deadline.
-    const sleep = () => Promise.reject(new Error(`gh rate limit or transport failure: the backoff retry would end after the board move deadline of ${BOARD_MOVE_TIMEOUT_MS} ms`));
-    return runChild(command, args, childEnv, stdinText, { ...opts, sleep, timeoutMs });
-  };
+  const signal = AbortSignal.timeout(BOARD_MOVE_TIMEOUT_MS);
   const results = [];
   for (const target of closingIssues.length > 0 ? closingIssues : [pr]) {
-    results.push({ target, ...await syncBoardStatus(repo, mainCheckout, target, done, env, { runChild: timedRunChild, log: () => {} }) });
+    results.push({ target, ...await syncBoardStatus(repo, mainCheckout, target, done, env, { signal, log: () => {} }) });
   }
   return { ok: true, results };
 }
