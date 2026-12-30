@@ -21,7 +21,7 @@ import { WAIT_CAP_MS, capWait, pendingFields, resolveTimeoutMs, scriptCommand } 
 import { isDirectCliRun } from "../_core-helpers.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mts";
 import { unitDelivery } from "../github/_work-order-protocol.mts";
-import { CHECKPOINT_SENTINEL_PREFIX } from "../github/verify-fresh-review-context.mts";
+import { CHECKPOINT_SENTINEL_PREFIX } from "../lib/checkpoint-sentinel.mts";
 import { ANY_SCOPE, findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement";
 import { resolveGateArtifactTmpRoot } from "./_repo-root-resolver.mts";
 import { ensureAsyncRunnerOwnership } from "./_pr-runner-coordination.mts";
