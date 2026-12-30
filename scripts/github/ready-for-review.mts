@@ -12,7 +12,8 @@ import { evaluateAdrTripwire } from "../loop/_adr-tripwire.mts";
 import { verifyPolicyChangeApproval, policyChangeApprovalRefusal } from "./_policy-change-approval.mts";
 import { evaluateCommentDiscipline as realEvaluateCommentDiscipline } from "../loop/check-comment-discipline.mts";
 import { extractSliceRef, validateTrackerBackedPrBodySpec } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { hasSpikePrMarker, spikePrRefusal } from "./_spike-pr-marker.mts";
 import { loadCommentTrustConfig, TRUST_REFUSAL } from "./_comment-trust-config.mts";
 import { buildDecisionHandoff } from "./_signed-decision-handoff.mts";
@@ -53,15 +54,36 @@ Also refuses a PR whose body carries the \`dev-loops:spike-pr no-merge\` marker
 line (ADR 0293); no waiver surface exists.
 
 ${JQ_OUTPUT_USAGE}`;
-const parseError = (message) => buildParseError(USAGE)(message);
-const OPTIONS = { ...COMMAND_OPTIONS, repo: { type: "string" }, pr: { type: "string" } };
+const parseError = (message: string) => buildParseError(USAGE)(message);
+const OPTIONS: Record<string, OptionSpec> = { ...COMMAND_OPTIONS, repo: { type: "string" }, pr: { type: "string" } };
+
+/** A parsed call: the parser refused a missing repo or number. */
+type ReadyRequest = OutputOptions & { repo: string; pr: number };
+interface Seams {
+  repoRoot?: string;
+  runChild?: typeof runChild;
+  evaluatePrSizeBudget?: typeof realEvaluatePrSizeBudget;
+  evaluateAdrTripwire?: typeof evaluateAdrTripwire;
+  verifyPolicyChangeApproval?: typeof verifyPolicyChangeApproval;
+  evaluateCommentDiscipline?: typeof realEvaluateCommentDiscipline;
+  coordinationSnapshotRoot?: string;
+}
+interface Gh {
+  env: NodeJS.ProcessEnv;
+  ghCommand: string;
+  runChild: typeof runChild;
+}
+type Check = { bucket?: unknown; state?: unknown };
+type Breakdown = { question?: number; nit?: number; other?: number; unreadable?: unknown[] };
 const PR_VIEW_QUERY = `query($owner:String!, $name:String!, $number:Int!) { repository(owner:$owner, name:$name) { pullRequest(number:$number) { id, isDraft, headRefOid, baseRefOid, baseRefName, state, mergeStateStatus, title, body, closingIssuesReferences(first:10){ nodes{ number } } } } }`;
 
-export function parseReadyForReviewCliArgs(argv) {
-  const { repo, pr, help, ...rest } = parseCommandArgs(argv, OPTIONS, parseError, { flagPattern: /^--/u, positionalLabel: null });
-  const opts = { help: false, repo: undefined, pr: undefined, ...rest };
+export function parseReadyForReviewCliArgs(argv: readonly string[]): ReadyRequest {
+  const { repo, pr, help, ...rest } =
+    parseCommandArgs<OutputOptions & { repo?: string; pr?: string }>(argv, OPTIONS, parseError, { flagPattern: /^--/u, positionalLabel: null });
+  // `as`: a help run has no repo and number, and the runner reads only `help` from it.
+  const opts = { repo: undefined, pr: undefined, ...rest, help: false } as unknown as ReadyRequest;
   if (help) return { ...opts, help };
-  opts.repo = repo?.trim();
+  opts.repo = repo?.trim() as string;
   if (pr !== undefined) opts.pr = parsePrNumber(pr, parseError);
   if (!opts.repo || opts.pr === undefined) throw parseError("ready-for-review requires --repo and --pr");
   parseRepoSlug(opts.repo);
@@ -77,7 +99,7 @@ export function parseReadyForReviewCliArgs(argv) {
 // `question` bucket splits from every other gate-authored severity because
 // the two need genuinely different remedies. Exported for direct assertion
 // (the refusal text is asserted per blocking reason).
-export function describeUnresolvedGateThreadReasons(breakdown, fallbackCount) {
+export function describeUnresolvedGateThreadReasons(breakdown: Breakdown | null | undefined, fallbackCount: number) {
   const question = breakdown?.question ?? 0;
   const nit = breakdown?.nit ?? 0;
   const other = breakdown?.other ?? 0;
@@ -125,18 +147,18 @@ export function describeUnresolvedGateThreadReasons(breakdown, fallbackCount) {
   return reasons.join("; ");
 }
 
-async function fetchPrState({ repo, pr }, { env, ghCommand, runChild: runChildImpl }) {
+async function fetchPrState({ repo, pr }: { repo: string; pr: number }, { env, ghCommand, runChild: runChildImpl }: Gh) {
   const [owner, name] = repo.split("/");
   const r = await runGhJson(["api", "graphql", "-f", `query=${PR_VIEW_QUERY}`, "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${pr}`], { env, ghCommand, runChild: runChildImpl });
   const d = r?.data?.repository?.pullRequest;
   if (!d) throw new Error(`Could not fetch PR #${pr}`);
   const closingIssues = (d.closingIssuesReferences?.nodes ?? [])
-    .map((n) => n?.number)
-    .filter((n) => Number.isInteger(n) && n > 0);
+    .map((n: { number?: number } | null) => n?.number)
+    .filter((n: unknown): n is number => Number.isInteger(n) && (n as number) > 0);
   return { id: d.id, isDraft: d.isDraft === true, headRefOid: typeof d.headRefOid === "string" ? d.headRefOid.trim() : null, baseRefOid: d.baseRefOid, baseRefName: typeof d.baseRefName === "string" ? d.baseRefName.trim() : null, state: typeof d.state === "string" ? d.state.trim() : null, mergeStateStatus: typeof d.mergeStateStatus === "string" ? d.mergeStateStatus.trim() : null, title: typeof d.title === "string" ? d.title : null, body: typeof d.body === "string" ? d.body : "", closingIssues };
 }
 
-export function normalizeCheckBucket(check = {}) {
+export function normalizeCheckBucket(check: Check = {}) {
   const bucket = typeof check.bucket === "string" ? check.bucket.trim().toLowerCase() : "";
   if (bucket) return bucket;
   const state = typeof check.state === "string" ? check.state.trim().toLowerCase() : "";
@@ -148,7 +170,7 @@ export function normalizeCheckBucket(check = {}) {
   return state || "unknown";
 }
 
-export async function fetchCiStatus({ repo, pr }, { env, ghCommand, runChild: runChildImpl }) {
+export async function fetchCiStatus({ repo, pr }: { repo: string; pr: number }, { env, ghCommand, runChild: runChildImpl }: Gh) {
   const result = await runChildImpl(ghCommand, ["pr", "checks", String(pr), "--repo", repo, "--json", "bucket,state,name,workflow"], env);
   if (result.code !== 0 && result.code !== 1 && result.code !== 8) throw new Error(`gh pr checks failed`);
   const stdout = result.stdout.trim();
@@ -163,7 +185,7 @@ export async function fetchCiStatus({ repo, pr }, { env, ghCommand, runChild: ru
 // `skipCiPrecondition` is a runtime-only seam (no CLI flag on this script):
 // restore-ready.mjs calls readyForReview() directly with it set, so the CI
 // precondition can never be skipped through this script's own CLI surface.
-export async function readyForReview(options, { env = process.env, ghCommand = "gh", repoRoot = process.cwd(), runChild: runChildImpl = runChild, evaluatePrSizeBudget = realEvaluatePrSizeBudget, evaluateAdrTripwire: evaluateAdrTripwireFn = evaluateAdrTripwire, verifyPolicyChangeApproval: verifyPolicyChangeApprovalFn = verifyPolicyChangeApproval, evaluateCommentDiscipline: evaluateCommentDisciplineFn = realEvaluateCommentDiscipline, skipCiPrecondition = false, coordinationSnapshotRoot } = {}) {
+export async function readyForReview(options: { repo: string; pr: number }, { env = process.env, ghCommand = "gh", repoRoot = process.cwd(), runChild: runChildImpl = runChild, evaluatePrSizeBudget = realEvaluatePrSizeBudget, evaluateAdrTripwire: evaluateAdrTripwireFn = evaluateAdrTripwire, verifyPolicyChangeApproval: verifyPolicyChangeApprovalFn = verifyPolicyChangeApproval, evaluateCommentDiscipline: evaluateCommentDisciplineFn = realEvaluateCommentDiscipline, skipCiPrecondition = false, coordinationSnapshotRoot }: Seams & { env?: NodeJS.ProcessEnv; ghCommand?: string; skipCiPrecondition?: boolean } = {}) {
   const { config } = await loadDevLoopConfigStrict({ repoRoot });
   const draftGateConfig = resolveGateConfig(config, "draft");
   const requireCi = draftGateConfig?.requireCi !== false && skipCiPrecondition !== true;
@@ -223,22 +245,22 @@ export async function readyForReview(options, { env = process.env, ghCommand = "
   });
   if (adrTripwire.outcome === "block") {
     const blocked = new Error(`PR #${options.pr} blocked by the ADR tripwire: ${adrTripwire.reasons.join("; ")}`);
-    blocked.recovery = `Per ADR-OVER-WAIVER (skills/docs/decision-record-contract.md), add a docs/decisions/NNNN-*.md record to the PR, or get an operator adr-tripwire:allow line for a deliberate no-ADR case; then run ${skipCiPrecondition === true ? "node <dev-loops-package-root>/scripts/github/restore-ready.mjs" : "node <dev-loops-package-root>/cli/index.mjs pr ready-for-review"} --repo ${options.repo} --pr ${options.pr}`;
-    throw blocked;
+    const recovery = `Per ADR-OVER-WAIVER (skills/docs/decision-record-contract.md), add a docs/decisions/NNNN-*.md record to the PR, or get an operator adr-tripwire:allow line for a deliberate no-ADR case; then run ${skipCiPrecondition === true ? "node <dev-loops-package-root>/scripts/github/restore-ready.mjs" : "node <dev-loops-package-root>/cli/index.mjs pr ready-for-review"} --repo ${options.repo} --pr ${options.pr}`;
+    throw Object.assign(blocked, { recovery });
   }
   // A PR that changes the .devloops standingAuthorizations block also needs a
   // fresh head-pinned human approval, even with its decision record present.
-  const policyApproval = await verifyPolicyChangeApprovalFn(
+  const policyApproval: { satisfied: boolean; approvedBy?: string; reason?: string | null; codexRecovery?: string } = await verifyPolicyChangeApprovalFn(
     { repo: options.repo, pr: options.pr, headSha, adrTripwire },
     { env, ghCommand, runChild: runChildImpl },
   );
   if (!policyApproval.satisfied) {
     const error = new Error(policyChangeApprovalRefusal({ pr: options.pr, headSha, approval: policyApproval }));
     if (policyApproval.codexRecovery) {
-      error.approvalHandoff = buildDecisionHandoff({
+      Object.assign(error, { approvalHandoff: buildDecisionHandoff({
         repo: options.repo, pr: options.pr, operation: "ready", headSha, baseSha: prState.baseRefOid,
         owner: policyApproval.approvedBy, title: prState.title, sizeClass: sizeBudget.outcome, recovery: policyApproval.codexRecovery,
-      });
+      }) });
     }
     throw error;
   }
@@ -266,7 +288,7 @@ export async function readyForReview(options, { env = process.env, ghCommand = "
     ? validateTrackerBackedPrBodySpec({ body: prState.body, closingIssues: specIssues })
     : null;
   if (prBodySpec && !prBodySpec.ok) {
-    throw Object.assign(new Error(`PR #${options.pr} ${prState.closingIssues.length > 0 ? "closes" : "links"} ${specIssues.map((n) => `#${n}`).join(", ")} but its own body fails the PR-description contract (validate-pr-body-spec: ${prBodySpec.errors.map((e) => e.code).join(", ")}); the PR body must independently carry Acceptance criteria + Definition of done checklists, an explicit Non-goals section, and a Closes #N/Fixes #N reference (or a Refs #N [slice: <id>] line).`), { recovery: PR_BODY_SPEC_RECOVERY });
+    throw Object.assign(new Error(`PR #${options.pr} ${prState.closingIssues.length > 0 ? "closes" : "links"} ${specIssues.map((n: number) => `#${n}`).join(", ")} but its own body fails the PR-description contract (validate-pr-body-spec: ${prBodySpec.errors.map((e: { code: string }) => e.code).join(", ")}); the PR body must independently carry Acceptance criteria + Definition of done checklists, an explicit Non-goals section, and a Closes #N/Fixes #N reference (or a Refs #N [slice: <id>] line).`), { recovery: PR_BODY_SPEC_RECOVERY });
   }
   // restore-ready's seam (skipCiPrecondition) skipped CI, so the marker
   // verdict read above is the ONLY evidence the head is still clean; re-read
@@ -283,22 +305,25 @@ export async function readyForReview(options, { env = process.env, ghCommand = "
   return { ok: true, action: "marked_ready", repo: options.repo, pr: options.pr, headSha, draftGateSatisfied: gateHeadClean && gate.unresolvedGateThreadCount === 0, unresolvedGateThreadCount: gate.unresolvedGateThreadCount, sizeBudget, adrTripwire, prBodySpec };
 }
 
-const SHELL = {
+const SHELL: CommandShell<ReadyRequest, Awaited<ReturnType<typeof readyForReview>>, Seams> = {
   ...TRUST_REFUSAL,
   loadTrust: () => loadCommentTrustConfig(),
   usage: `${USAGE}\n`,
   parse: parseReadyForReviewCliArgs,
   operate: (options, context) => readyForReview(options, context),
-  formatError: (error) => (error?.approvalHandoff
-    ? JSON.stringify({
-      ok: false, error: error.message, approvalHandoff: error.approvalHandoff,
-      recovery: "Follow the instructions in approvalHandoff.text, then retry the ready preflight.",
-    })
-    : TRUST_REFUSAL.formatError(error)),
+  formatError: (error) => {
+    const { approvalHandoff, message } = (error ?? {}) as { approvalHandoff?: unknown; message?: string };
+    return approvalHandoff
+      ? JSON.stringify({
+        ok: false, error: message, approvalHandoff,
+        recovery: "Follow the instructions in approvalHandoff.text, then retry the ready preflight.",
+      })
+      : TRUST_REFUSAL.formatError(error);
+  },
   strictPaths: false,
 };
 
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

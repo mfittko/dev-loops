@@ -36,7 +36,7 @@ import { SPIKE_PR_MARKER, hasSpikePrMarker } from "./_spike-pr-marker.mts";
 import { viewIssue } from "./view-issue.mts";
 import { SECOND_MODEL_LABEL } from "./_second-model-review.mts";
 import { sandboxFetchRecovery } from "../loop/pre-write-remote-freshness-guard.mts";
-import { runCommandCli, type CommandIo, type CommandShell } from "../lib/jq-output.mts";
+import { runCommandCli, type CommandIo, type CommandShell, type Sink } from "../lib/jq-output.mts";
 const USAGE = `Usage: create-pr.mjs [options]
 Canonical PR-creation wrapper around \`gh pr create\`. Every PR opened through this
 tool is ALWAYS a draft and is self-assigned by default. Never call raw \`gh pr create\`.
@@ -143,7 +143,7 @@ const ALLOW_CROSS_ISSUE_FLAG_PATTERN = /^--allow-cross-issue(?:=(.*))?$/iu;
 // Resolve the current git branch so the closing reference can be checked
 // against the issue the branch was cut for when `--issue` is omitted. Injectable
 // via runtime for tests; returns null when the branch cannot be resolved.
-function resolveCurrentBranch({ cwd = process.cwd(), env = process.env } = {}) {
+function resolveCurrentBranch({ cwd = process.cwd(), env = process.env }: { cwd?: string; env?: NodeJS.ProcessEnv } = {}) {
   try {
     return execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
       cwd,
@@ -164,7 +164,7 @@ function resolveCurrentBranch({ cwd = process.cwd(), env = process.env } = {}) {
 // fails closed instead of silently skipping. The git directory overrides are
 // stripped from the probe env, mirroring evaluateCommentDiscipline, so an
 // inherited override can never point the probe at the wrong repo.
-function isResolvableRef(ref, { cwd, env }) {
+function isResolvableRef(ref: string, { cwd, env }: { cwd: string; env: NodeJS.ProcessEnv }) {
   const gitEnv = gitEnvNoDirOverrides(env);
   let isWorkTree;
   try {
@@ -175,7 +175,7 @@ function isResolvableRef(ref, { cwd, env }) {
       stdio: ["ignore", "pipe", "ignore"],
     }).trim();
   } catch (err) {
-    if (err.code === "ENOENT") {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
       throw err;
     }
     return false; // not a git work tree: documented skip case
@@ -191,7 +191,7 @@ function isResolvableRef(ref, { cwd, env }) {
     });
     return true;
   } catch (err) {
-    if (err.status === 1) {
+    if ((err as { status?: number }).status === 1) {
       return false; // ref genuinely absent: documented skip case
     }
     throw err; // malformed ref, I/O error, missing git: fail closed
@@ -223,13 +223,13 @@ const DEFAULT_ASSIGNEE = "@me";
 // CLOSED (throws) rather than silently substituting "" (which used to let a
 // broken/blank --body-file open a body-less PR unnoticed). `--allow-empty-body`
 // overrides the empty, whitespace-only and `null` refusals.
-async function resolveBody(args, allowEmptyBody = false) {
+async function resolveBody(args: string[], allowEmptyBody = false): Promise<string | null> {
   const { body, bodyFile } = scanPrFlags(args);
   if (body !== null) {
-    return resolveBodyOrFile({ body, allowEmptyBody });
+    return (await resolveBodyOrFile({ body, allowEmptyBody })) ?? null;
   }
   if (bodyFile !== null) {
-    return resolveBodyOrFile({ bodyFile, allowStdin: false, allowEmptyBody });
+    return (await resolveBodyOrFile({ bodyFile, allowStdin: false, allowEmptyBody })) ?? null;
   }
   return null; // no --body/--body-file given
 }
@@ -239,7 +239,7 @@ async function resolveBody(args, allowEmptyBody = false) {
 // with `-b`/`-F` (for example `--title -bump`) is never read as the body.
 // `sourced` is true when gh sources the body itself (--fill*, --template, --editor, --web, -f, -T, -e, -w),
 // so its marker lines cannot be checked here.
-const SCAN_OPTIONS = {
+const SCAN_OPTIONS: Record<string, { type: "string" | "boolean"; short?: string }> = {
   assignee: { type: "string", short: "a" }, base: { type: "string", short: "B" }, body: { type: "string", short: "b" },
   "body-file": { type: "string", short: "F" }, head: { type: "string", short: "H" }, label: { type: "string", short: "l" },
   milestone: { type: "string", short: "m" }, project: { type: "string", short: "p" }, recover: { type: "string" },
@@ -251,10 +251,20 @@ const SCAN_OPTIONS = {
   editor: { type: "boolean", short: "e" },
   web: { type: "boolean", short: "w" },
 };
-function scanPrFlags(args) {
-  const found = { body: null, bodyFile: null, title: null, head: null, base: null, sourced: false, editorOrWeb: false };
+interface PrFlags {
+  body: string | null;
+  bodyFile: string | null;
+  title: string | null;
+  head: string | null;
+  base: string | null;
+  sourced: boolean;
+  editorOrWeb: boolean;
+}
+function scanPrFlags(args: string[]) {
+  const found: PrFlags = { body: null, bodyFile: null, title: null, head: null, base: null, sourced: false, editorOrWeb: false };
   const { tokens } = parseArgs({ args, options: SCAN_OPTIONS, strict: false, allowPositionals: true, tokens: true });
-  for (const token of tokens) {
+  // `!`: `tokens: true` returns them.
+  for (const token of tokens!) {
     if (token.kind !== "option") continue;
     if (["fill", "fill-verbose", "fill-first", "template", "recover", "editor", "web"].includes(token.name)) found.sourced = true;
     if (token.name === "editor" || token.name === "web") found.editorOrWeb = true;
@@ -270,7 +280,7 @@ function scanPrFlags(args) {
   return found;
 }
 // The option table of the command: the `gh pr create` flags, the wrapper's own, and those refused with their own reason.
-const OPTIONS = {
+const OPTIONS: typeof SCAN_OPTIONS = {
   ...SCAN_OPTIONS,
   draft: { type: "boolean", short: "d" }, "no-maintainer-edit": { type: "boolean" }, "dry-run": { type: "boolean" },
   issue: { type: "string" }, "spike-file": { type: "string" }, "allow-replacement-pr": { type: "string" },
@@ -279,9 +289,9 @@ const OPTIONS = {
 };
 const REFUSED_BY_OWN_RULE = ["ready", "recover", "editor", "web"];
 // gh is replaced by no client that could refuse an unknown flag, so the command refuses it before any read or write.
-function assertSupportedOptions(argv) {
+function assertSupportedOptions(argv: readonly string[]) {
   const { tokens } = parseArgs({ args: [...argv], options: OPTIONS, strict: false, allowPositionals: true, tokens: true });
-  for (const token of tokens) {
+  for (const token of tokens!) {
     if (token.kind === "option" && Object.hasOwn(OPTIONS, token.name)) continue;
     const given = token.kind === "option" ? token.rawName : token.kind === "positional" ? token.value : "--";
     const supported = Object.keys(OPTIONS).filter((name) => !REFUSED_BY_OWN_RULE.includes(name)).map((name) => `--${name}`).join(", ");
@@ -294,10 +304,10 @@ function assertSupportedOptions(argv) {
 // Rewrites every `--body-file`/`-F` occurrence (space, `=`, attached and
 // bundled short forms) into one inline `--body <text>`, so gh writes exactly
 // the bytes the waiver guard checked instead of re-reading the path.
-function inlineBodyFile(args, text) {
+function inlineBodyFile(args: string[], text: string) {
   const { tokens } = parseArgs({ args, options: SCAN_OPTIONS, strict: false, allowPositionals: true, tokens: true });
-  const next = [...args];
-  for (const token of tokens) {
+  const next: Array<string | null> = [...args];
+  for (const token of tokens!) {
     if (token.kind !== "option" || token.name !== "body-file") continue;
     const arg = args[token.index];
     if (arg.startsWith("--")) next[token.index] = null;
@@ -307,19 +317,19 @@ function inlineBodyFile(args, text) {
     }
     if (!token.inlineValue) next[token.index + 1] = null;
   }
-  return [...next.filter((arg) => arg !== null), "--body", text];
+  return [...next.filter((arg): arg is string => arg !== null), "--body", text];
 }
 // A plain string value for a single-value flag, in both the space form
 // (`--repo owner/name`) and the inline form (`--repo=owner/name`); unlike
 // resolveBody, never reads a file. Returns null when the flag is absent.
-function getFlagValue(args, flagPattern) {
+function getFlagValue(args: string[], flagPattern: RegExp) {
   const idx = args.findIndex((token) => flagPattern.test(token));
   if (idx === -1) return null;
   const eq = args[idx].indexOf("=");
   if (eq !== -1) return args[idx].slice(eq + 1);
   return idx + 1 < args.length ? args[idx + 1] : null;
 }
-function parsePrNumberFromOutput(stdout) {
+function parsePrNumberFromOutput(stdout: string) {
   const match = PR_URL_NUMBER_PATTERN.exec(stdout ?? "");
   return match ? Number(match[1]) : null;
 }
@@ -331,9 +341,19 @@ function parsePrNumberFromOutput(stdout) {
 // orchestrator-owned per sanctioned-commands.mjs. Never throws: an
 // unconfigured board, missing --repo, unparsed item number, or enqueue
 // failure are all non-fatal no-ops reported in the returned shape.
-export async function enqueueBoardItem({ repo, itemNumber, column, cwd, env, runChild, signal }) {
+type AddArgs = Parameters<typeof addQueueItemMain>[0];
+interface BoardTarget {
+  repo?: string | null;
+  cwd: string;
+  env?: NodeJS.ProcessEnv;
+  runChild?: typeof _runChild;
+}
+export type BoardResult =
+  | { enqueued: false; reason: string }
+  | { enqueued: true; reason?: undefined; itemId: string; issueNumber?: number | null; prNumber?: number | null; status?: string; alreadyPresent?: boolean; placement?: { ok: boolean; reason?: string } };
+export async function enqueueBoardItem({ repo, itemNumber, column, cwd, env, runChild, signal }: BoardTarget & { itemNumber: number | null; column?: AddArgs["column"]; signal?: AbortSignal }): Promise<BoardResult> {
   if (!repo) return { enqueued: false, reason: "repo-not-specified" };
-  if (!Number.isInteger(itemNumber) || itemNumber < 1) return { enqueued: false, reason: "item-number-not-parsed" };
+  if (itemNumber === null || !Number.isInteger(itemNumber) || itemNumber < 1) return { enqueued: false, reason: "item-number-not-parsed" };
   const settings = resolveSettings(cwd);
   if (!settings?.project && !settings?.title) {
     return { enqueued: false, reason: "no-board-configured" };
@@ -342,11 +362,11 @@ export async function enqueueBoardItem({ repo, itemNumber, column, cwd, env, run
   if (columnError) {
     return { enqueued: false, reason: `config-error: ${columnError}` };
   }
-  const args = { repo, item: itemNumber };
+  const args: AddArgs = { repo, item: itemNumber };
   applyDevloopsBoard(args, cwd);
   args.column = column ?? { logical: LOGICAL_COLUMN.IN_PROGRESS };
   try {
-    const result = await addQueueItemMain(args, { env, runChild, cwd, signal });
+    const result: Awaited<ReturnType<typeof addQueueItemMain>> & { placement?: { ok: boolean; reason?: string } } = await addQueueItemMain(args, { env, runChild, cwd, signal });
     const { itemId, issueNumber, prNumber, status, alreadyPresent } = result.item;
     return { enqueued: true, itemId, issueNumber, prNumber, status, alreadyPresent, ...(result.placement ? { placement: result.placement } : {}) };
   } catch (err) {
@@ -357,10 +377,10 @@ export async function enqueueBoardItem({ repo, itemNumber, column, cwd, env, run
 // Back-compat alias: issue-less lightweight PRs enqueue into In Progress. Keeps
 // the historical return contract (prNumber + no issueNumber) so existing
 // consumers of the lightweight-PR board note stay unchanged.
-export async function enqueueIssuelessLightweightPr({ repo, prNumber, cwd, env, runChild }) {
-  if (!Number.isInteger(prNumber) || prNumber < 1) return { enqueued: false, reason: "pr-number-not-parsed" };
+export async function enqueueIssuelessLightweightPr({ repo, prNumber, cwd, env, runChild }: BoardTarget & { prNumber: number | null }) {
+  if (prNumber === null || !Number.isInteger(prNumber) || prNumber < 1) return { enqueued: false, reason: "pr-number-not-parsed" };
   const board = await enqueueBoardItem({ repo, itemNumber: prNumber, cwd, env, runChild });
-  if (board.reason === "item-number-not-parsed") board.reason = "pr-number-not-parsed";
+  if (!board.enqueued && board.reason === "item-number-not-parsed") board.reason = "pr-number-not-parsed";
   if (board.enqueued) {
     const { itemId, prNumber: n, status, alreadyPresent } = board;
     return { enqueued: true, itemId, prNumber: n, status, alreadyPresent };
@@ -378,7 +398,12 @@ export async function enqueueIssuelessLightweightPr({ repo, prNumber, cwd, env, 
 // Return value: `{ refusal: string | null, replaced?: number }` — `refusal`
 // non-null refuses with that reason (null = allow); `replaced` records the
 // prior PR number when a replacement override was honored.
-export async function resolveLinkedPrGuard({ repo, issue, allowReplacementPr, body = null, runtime = {} }) {
+interface GhSeams {
+  env?: NodeJS.ProcessEnv;
+  ghCommand?: string;
+  runChild?: typeof _runChild;
+}
+export async function resolveLinkedPrGuard({ repo, issue, allowReplacementPr, body = null, runtime = {} }: { repo: string | null; issue: number; allowReplacementPr: number | null; body?: string | null; runtime?: GhSeams }): Promise<{ refusal: string | null; replaced?: number }> {
   // A slice PR names its issue on a slice line, so sibling slice PRs are expected.
   // A requested replacement is never swallowed by the skip.
   const slice = extractSliceRef(body);
@@ -400,12 +425,12 @@ export async function resolveLinkedPrGuard({ repo, issue, allowReplacementPr, bo
     return { refusal: null };
   }
   if (allowReplacementPr !== null && Number(allowReplacementPr) === Number(linked.prNumber)) {
-    return { refusal: null, replaced: linked.prNumber };
+    return { refusal: null, replaced: allowReplacementPr };
   }
   return { refusal: `FACADE-LINKED-PR-SINGLE-ARTIFACT: issue #${issue} already has an open linked PR #${linked.prNumber} (${linked.prUrl}) — refusing to open a duplicate. Pass --allow-replacement-pr ${linked.prNumber} to record a deliberate replacement.` };
 }
 
-export function buildCreatePrArgs(argv, { baseDefault = null } = {}) {
+export function buildCreatePrArgs(argv: readonly string[], { baseDefault = null }: { baseDefault?: string | null } = {}) {
   const args = [...argv];
   if (args.includes("--help") || args.includes("-h")) {
     return {
@@ -417,8 +442,8 @@ export function buildCreatePrArgs(argv, { baseDefault = null } = {}) {
     throw parseError("create-pr rejects --ready; open the PR as draft first, then run `scripts/github/ready-for-review.mjs` after the draft gate is satisfied");
   }
   const draftTokens = args.filter((token) => DRAFT_FLAG_PATTERN.test(token));
-  const lastDraftToken = draftTokens.length > 0 ? draftTokens.at(-1) : null;
-  const lastDraftSuppliesDraft = lastDraftToken !== null && booleanFlagValue(lastDraftToken === "--draft" ? undefined : lastDraftToken.slice("--draft=".length));
+  const lastDraftToken = draftTokens.at(-1) ?? null;
+  const lastDraftSuppliesDraft = lastDraftToken !== null &&booleanFlagValue(lastDraftToken === "--draft" ? undefined : lastDraftToken.slice("--draft=".length));
   const hasAssignee = args.some((token) => ASSIGNEE_FLAG_PATTERN.test(token));
   // Inject the resolved base default only when the caller gave no explicit
   // `--base`/`-B` — an explicit base always wins and is forwarded unchanged, so
@@ -451,7 +476,7 @@ export function buildCreatePrArgs(argv, { baseDefault = null } = {}) {
 // .git/.devloops short-circuit) so config is read from the worktree root even
 // when create-pr is invoked from a subdirectory. Never throws — a missing or
 // malformed config degrades to auto-detect via resolveBaseBranch.
-export async function resolveBaseDefault(cwd, { loadConfig = loadDevLoopConfig } = {}) {
+export async function resolveBaseDefault(cwd: string, { loadConfig = loadDevLoopConfig }: { loadConfig?: typeof loadDevLoopConfig } = {}) {
   let config = null;
   try {
     ({ config } = await loadConfig({ repoRoot: resolveRepoRoot(cwd) }));
@@ -460,17 +485,35 @@ export async function resolveBaseDefault(cwd, { loadConfig = loadDevLoopConfig }
   }
   return resolveBaseBranch(config, { cwd });
 }
-export async function createPr(argv, runtime) {
+interface Seams {
+  cwd?: string;
+  runChild?: typeof _runChild;
+  loadConfig?: typeof loadDevLoopConfig;
+  validatePrePrReview?: typeof validatePrePrReview;
+  evaluateEarlySurface?: EarlySurface;
+}
+type CreateRuntime = Seams & GhSeams & { stdout: Sink; stderr: Sink };
+type EarlySurface = (input: { baseRefName: string; head: string; prBody: string; repoRoot: string; evaluateAdrTripwireFn: typeof evaluateAdrTripwire; evaluatePrSizeBudgetFn: typeof evaluatePrSizeBudget }) => unknown;
+/** The fields of the open PR list that the read-back asks for. */
+interface ListedPr {
+  number?: number;
+  url?: string;
+  baseRefName?: string;
+  headRepositoryOwner?: { login?: string };
+  isCrossRepository?: boolean;
+}
+export async function createPr(argv: string[], runtime: CreateRuntime) {
   // Last occurrence wins, same as the --draft handling in buildCreatePrArgs.
   // Each boolean flag: bare enables, `=false`/`=0` disables, last occurrence wins. --allow-cross-issue and
   // --allow-empty-body refuse a space-form value, which would BOTH leak the stray token to `gh` AND (bare
   // token present) wrongly enable the flag, a fail-open on the guard's own escape hatch.
-  const booleanFlags = {};
-  for (const [name, pattern, refuseSpaceValue] of [
+  const booleanFlags: Record<string, boolean> = {};
+  const wrapperSwitches: Array<[string, RegExp, boolean]> = [
     ["lightweight", LIGHTWEIGHT_FLAG_PATTERN, false],
     ["allow-cross-issue", ALLOW_CROSS_ISSUE_FLAG_PATTERN, true],
     ["allow-empty-body", ALLOW_EMPTY_BODY_FLAG_PATTERN, true],
-  ]) {
+  ];
+  for (const [name, pattern, refuseSpaceValue] of wrapperSwitches) {
     const flag = `--${name}`;
     const bareIdx = refuseSpaceValue ? argv.findIndex((token) => token === flag) : -1;
     const next = bareIdx === -1 ? undefined : argv[bareIdx + 1];
@@ -493,7 +536,7 @@ export async function createPr(argv, runtime) {
     // the MUST on a malformed invocation is the exact gap this PR closes.
     // Route through the shared parseIssueNumber primitive so the
     // positive-integer rule lives in one place (@dev-loops/core/cli/primitives).
-    issue = parseIssueNumber(issueRaw, parseError);
+    issue = parseIssueNumber(issueRaw ?? "", parseError);
   }
   // --allow-replacement-pr <prior> records a deliberate replacement of
   // an existing open linked PR (must match the detected prior PR number).
@@ -558,7 +601,8 @@ export async function createPr(argv, runtime) {
   const baseDefault = hasBase
     ? null
     : await resolveBaseDefault(runtime.cwd ?? process.cwd(), runtime);
-  let { ghArgs } = buildCreatePrArgs(forwardedArgv, { baseDefault });
+  // `!`: the arguments are null only for --help, which never reaches createPr.
+  let ghArgs: string[] = buildCreatePrArgs(forwardedArgv, { baseDefault }).ghArgs!;
   if (sources.body !== null && sources.bodyFile !== null) {
     throw parseError("--body and --body-file are mutually exclusive; pass only one");
   }
@@ -570,7 +614,8 @@ export async function createPr(argv, runtime) {
     throw parseError("ADR-TRIPWIRE-STANDING-WAIVER: --fill/--fill-verbose/--fill-first/--template/--recover/--editor/--web source the body outside this wrapper, so a waiver line cannot be ruled out; pass --body or --body-file instead");
   }
   if (sources.bodyFile !== null) {
-    ({ ghArgs } = buildCreatePrArgs(inlineBodyFile(forwardedArgv, body), { baseDefault }));
+    // `!`: a --body-file resolves to text or refuses.
+    ghArgs = buildCreatePrArgs(inlineBodyFile(forwardedArgv, body!), { baseDefault }).ghArgs!;
   }
   // No body source: pass an explicit empty body so gh never prompts for one.
   if (body === null) ghArgs = [...ghArgs, "--body", ""];
@@ -596,7 +641,7 @@ export async function createPr(argv, runtime) {
   // there is nothing to enforce (issue-less lightweight PRs intentionally
   // carry no closing keyword).
   if (issue !== null) {
-    const closingNumber = extractClosingIssueNumber(body) ?? extractLoneRefsIssue(body);
+    const closingNumber = extractClosingIssueNumber(body) ?? extractLoneRefsIssue(body ?? "");
     if (closingNumber === null) {
       throw parseError(`--issue ${issue} requires a closing reference (Closes #${issue}, Fixes #${issue} or Refs #${issue} [slice: <id>]) in --body/--body-file, but none was found — a closing keyword is what makes GitHub auto-close the linked issue on merge`);
     }
@@ -638,7 +683,7 @@ export async function createPr(argv, runtime) {
     const headFlag = sources.head;
     const headRef = headFlag ? headFlag.trim().replace(/^[^:]*:/u, "") : undefined;
     const baseRef = hasBase ? sources.base : baseDefault;
-    const review = await (runtime.validatePrePrReview ?? validatePrePrReview)({
+    const review: { ok: boolean; code?: string; detail?: string } = await (runtime.validatePrePrReview ?? validatePrePrReview)({
       cwd: runtime.cwd ?? process.cwd(),
       head: headRef || undefined,
       base: typeof baseRef === "string" && baseRef.trim() ? baseRef.trim().replace(/^origin\//u, "") : undefined,
@@ -677,7 +722,8 @@ export async function createPr(argv, runtime) {
     try {
       execFileSync("git", ["fetch", "--", "origin", `+refs/heads/${bareBase}:refs/remotes/origin/${bareBase}`], { cwd: diffCwd, env: { ...diffEnv, LC_ALL: "C", LANGUAGE: "C" }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
     } catch (error) {
-      throw Object.assign(parseError(`${BASE_FETCH_FAILED_BEFORE_PR}: cannot fetch origin ${bareBase}: ${error.message}`), { code: BASE_FETCH_FAILED_BEFORE_PR, recovery: sandboxFetchRecovery(String(error.stderr)) });
+      const { message, stderr } = error as Error & { stderr?: unknown };
+      throw Object.assign(parseError(`${BASE_FETCH_FAILED_BEFORE_PR}: cannot fetch origin ${bareBase}: ${message}`), { code: BASE_FETCH_FAILED_BEFORE_PR, recovery: sandboxFetchRecovery(String(stderr)) });
     }
     if (isResolvableRef(`origin/${bareBase}`, { cwd: diffCwd, env: diffEnv })) {
       const headFlagValue = sources.head;
@@ -701,12 +747,12 @@ export async function createPr(argv, runtime) {
       if (commentDiscipline.outcome === "block") {
         warnings.push(`comment discipline flagged before PR creation (LOCAL-COMMENT-DISCIPLINE): ${commentDiscipline.reasons.join("; ")}. The ready flip refuses until fixed. Recovery: ${COMMENT_DISCIPLINE_RECOVERY}`);
       }
-      const oid = (ref) => execFileSync("git", ["rev-parse", "--verify", `${ref}^{commit}`], {
+      const oid = (ref: string) =>execFileSync("git", ["rev-parse", "--verify", `${ref}^{commit}`], {
         cwd: diffCwd, env: diffEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
       }).trim();
       if (oid(resolvedHead) === oid("HEAD")) {
         const diagnostics = [];
-        const log = { log: (...args) => diagnostics.push(args.join(" ")), error: (...args) => diagnostics.push(args.join(" ")) };
+        const log = { log: (...args: unknown[]) => diagnostics.push(args.join(" ")), error: (...args: unknown[]) => diagnostics.push(args.join(" ")) };
         const env = { ...diffEnv };
         const title = sources.title;
         if (title === null) delete env.DEVLOOPS_PR_TITLE;
@@ -714,10 +760,12 @@ export async function createPr(argv, runtime) {
         let code;
         try {
           const root = resolveRepoRoot(diffCwd);
-          const git = createGitClient(root, (command, args, options) => promisify(execFile)(command, args, { ...options, env }));
+          // `as`: the client calls only this one form of the overloaded execFile.
+          const exec = (command: string, args: string[], options: object) => promisify(execFile)(command, args, { ...options, env });
+          const git = createGitClient(root, exec as Parameters<typeof createGitClient>[1]);
           code = await validateChangelog({ root, base: `origin/${bareBase}`, env, log, git, requireHeadInputs: true });
         } catch (error) {
-          diagnostics.push(error.message);
+          diagnostics.push((error as Error).message);
           code = 1;
         }
         if (code !== 0) {
@@ -761,7 +809,7 @@ export async function createPr(argv, runtime) {
         { env: runtime.env, ghCommand: runtime.ghCommand, runChild: runtime.runChild },
       );
     } catch (error) {
-      throw parseError(error.message);
+      throw parseError((error as Error).message);
     }
     if (rendered !== body) {
       // The render adds issue-authored text: rerun the closing reference guard on the body that reaches gh.
@@ -811,9 +859,9 @@ export async function createPr(argv, runtime) {
   if (issue !== null) {
     try {
       const { issue: view } = await viewIssue({ repo: getFlagValue(forwardedArgv, REPO_FLAG_PATTERN), issue, fields: "labels" }, { env: runtime.env, signal: AbortSignal.timeout(ISSUE_LABEL_READ_TIMEOUT_MS) });
-      if (view.labels.some((label) => label.name === SECOND_MODEL_LABEL)) ghArgs = [...ghArgs, "--label", SECOND_MODEL_LABEL];
+      if (view.labels.some((label: { name?: string }) => label.name === SECOND_MODEL_LABEL)) ghArgs = [...ghArgs, "--label", SECOND_MODEL_LABEL];
     } catch (error) {
-      warnings.push(`could not read the labels of issue ${issue} (${error.message}); creating the PR without ${SECOND_MODEL_LABEL}. Only the operator adds that label.`);
+      warnings.push(`could not read the labels of issue ${issue} (${(error as Error).message}); creating the PR without ${SECOND_MODEL_LABEL}. Only the operator adds that label.`);
     }
   }
   // Emit the skip notice only after every later wrapper check passed, so a refusal keeps stderr JSON-only.
@@ -828,14 +876,14 @@ export async function createPr(argv, runtime) {
     // `gh pr list --head` ignores the owner: keep only PRs from the expected head owner (same-repo when no prefix).
     const headOwner = sources.head?.includes(":") ? sources.head.trim().split(":")[0] : "";
     const wantBase = typeof baseForDiff === "string" ? baseForDiff.trim().replace(/^origin\//u, "") : "";
-    let found = [];
+    let found: ListedPr[] = [];
     let cause = branch ? "" : "the head branch could not be derived";
     if (branch) {
       try {
         const list = await (runtime.runChild ?? _runChild)("gh", ["pr", "list", ...(repo ? ["--repo", repo] : []), "--head", branch, "--state", "open", "--json", "number,url,baseRefName,headRepositoryOwner,isCrossRepository"], gitEnvNoDirOverrides(runtime.env ?? process.env));
         if (list.code !== 0) cause = "the open PR list could not be read";
         else {
-          found = JSON.parse(list.stdout).filter((pr) => (!wantBase || pr.baseRefName === wantBase)
+          found = (JSON.parse(list.stdout) as ListedPr[]).filter((pr) => (!wantBase || pr.baseRefName === wantBase)
             && (headOwner ? pr.headRepositoryOwner?.login === headOwner : pr.isCrossRepository === false));
           if (found.length !== 1) cause = found.length === 0 ? "no open PR was found" : `found ${found.length} open PRs`;
         }
@@ -860,7 +908,8 @@ export async function createPr(argv, runtime) {
   // ADR-TRIPWIRE-EARLY-SURFACE: report the tripwire and size budget once the PR
   // exists. Advisory only: a block never refuses creation.
   if (code === 0 && typeof baseForDiff === "string" && baseForDiff.trim().length > 0) {
-    const earlySurface = await (runtime.evaluateEarlySurface ?? evaluateEarlySurface)({
+    const surface: EarlySurface = runtime.evaluateEarlySurface ?? evaluateEarlySurface;
+    const earlySurface = await surface({
       baseRefName: baseForDiff.trim().replace(/^origin\//u, ""),
       head: resolvedHead,
       prBody: body ?? "",
@@ -888,12 +937,13 @@ export async function createPr(argv, runtime) {
   return code;
 }
 // Preserve typed preflight refusals; formatCliError forwards config_load_failed alone.
-function formatRefusal(error) {
+function formatRefusal(error: unknown) {
   const envelope = JSON.parse(formatCliError(error));
-  if ([PRE_PR_REVIEW_MISSING, HEAD_UNRESOLVABLE, BASE_FETCH_FAILED_BEFORE_PR].includes(error?.code)) envelope.code = error.code;
+  const code = (error as { code?: string } | null)?.code ?? "";
+  if ([PRE_PR_REVIEW_MISSING, HEAD_UNRESOLVABLE, BASE_FETCH_FAILED_BEFORE_PR].includes(code)) envelope.code = code;
   return JSON.stringify(envelope);
 }
-const SHELL: CommandShell<{ help: boolean; argv: string[] }, number> = {
+const SHELL: CommandShell<{ help: boolean; argv: string[] }, number, Seams> = {
   usage: `${USAGE}\n`,
   // --help/-h wins over every wrapper check, so a valueless --issue beside it is no refusal.
   parse: (argv) => ({ help: argv.includes("--help") || argv.includes("-h"), argv }),
@@ -902,9 +952,9 @@ const SHELL: CommandShell<{ help: boolean; argv: string[] }, number> = {
   render: () => "",
   exitCode: (code) => code,
   formatError: formatRefusal,
-  errorExit: (error) => (error?.unsupportedOption ? 2 : 1),
+  errorExit: (error) => ((error as { unsupportedOption?: boolean } | null)?.unsupportedOption ? 2 : 1),
 };
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

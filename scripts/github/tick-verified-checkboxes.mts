@@ -12,7 +12,8 @@ import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
 import { named, parseCommandArgs, parseIssueNumber, parsePrNumber, runChild } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { CHECKBOX_ROW_RE } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { COMMAND_OPTIONS, JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+import { COMMAND_OPTIONS, JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { editPr } from "./edit-pr.mts";
 import { viewPr } from "./view-pr.mts";
 import { editIssue } from "./edit-issue.mts";
@@ -45,9 +46,38 @@ Exit codes:
   0  Success
   1  Argument error or gh failure
   2  Invalid --jq filter`.trim();
-const parseError = (message) => buildParseError(USAGE)(message);
+const parseError = (message: string) => buildParseError(USAGE)(message);
 
-const OPTIONS = {
+interface TickOptions extends OutputOptions {
+  repo?: string;
+  pr?: number;
+  issue?: number;
+  verified: string[];
+  dryRun?: boolean;
+}
+/** A parsed call: the parser refused a missing repo. */
+type TickRequest = TickOptions & { repo: string };
+type Parsed = Omit<Partial<TickOptions>, "pr" | "issue"> & { pr?: string; issue?: string };
+interface Seams {
+  run?: typeof runChild;
+  editPr?: typeof editPr;
+  editIssue?: typeof editIssue;
+  fetchIssueBody?: typeof fetchIssueBody;
+}
+interface Ticked {
+  ok: true;
+  pr?: number;
+  flipped?: string[];
+  unmatched?: string[];
+  edited?: boolean;
+  issue?: number;
+  issueFlipped?: string[];
+  issueUnmatched?: string[];
+  issueEdited?: boolean;
+}
+type LineInScope = (index: number, label: string) => boolean;
+
+const OPTIONS: Record<string, OptionSpec> = {
   ...COMMAND_OPTIONS,
   repo: { type: "string" },
   pr: { type: "string" },
@@ -65,12 +95,12 @@ const OPTIONS = {
 // Returns { body, flipped, unmatched } where flipped = labels changed this call
 // and unmatched = verified labels absent from the body's checklist. An optional
 // `lineInScope(index, label)` limits the flip to the lines it accepts; the CLI omits it.
-export function tickVerifiedCheckboxes(body, verifiedLabels, lineInScope = () => true) {
+export function tickVerifiedCheckboxes(body: string, verifiedLabels: readonly string[] | undefined, lineInScope: LineInScope = () => true) {
   const verified = new Set(
     (verifiedLabels ?? []).map((l) => String(l).trim()).filter((l) => l.length > 0),
   );
-  const flipped = [];
-  const found = new Set();
+  const flipped: string[] = [];
+  const found = new Set<string>();
   const lines = String(body).split("\n");
   const nextLines = lines.map((line, index) => {
     const m = line.match(CHECKBOX_ROW_RE);
@@ -88,12 +118,13 @@ export function tickVerifiedCheckboxes(body, verifiedLabels, lineInScope = () =>
   return { body: nextLines.join("\n"), flipped, unmatched };
 }
 
-export function parseTickVerifiedCliArgs(argv) {
+export function parseTickVerifiedCliArgs(argv: readonly string[]): TickRequest {
   const { repo, pr, issue, verified = [], dryRun = false, help, jq, silent = false, ...rest } =
-    parseCommandArgs(argv, OPTIONS, parseError, { flagPattern: /^--/u, positionalLabel: null });
-  const options = { help: false, repo: undefined, pr: undefined, issue: undefined, verified: [], dryRun, jq, silent, ...rest };
+    parseCommandArgs<Parsed>(argv, OPTIONS, parseError, { flagPattern: /^--/u, positionalLabel: null });
+  // `as`: a help run has no repo, and the runner reads only `help` from it.
+  const options = { repo: undefined, pr: undefined, issue: undefined, verified: [], dryRun, jq, silent, ...rest, help: false } as unknown as TickRequest;
   if (help) return { ...options, help };
-  options.repo = repo?.trim();
+  options.repo = repo?.trim() as string;
   if (pr !== undefined) options.pr = parsePrNumber(pr, parseError);
   if (issue !== undefined) options.issue = parseIssueNumber(issue, parseError);
   options.verified = verified.map((label) => named(label, "--verified", "label", parseError));
@@ -119,7 +150,7 @@ export function parseTickVerifiedCliArgs(argv) {
 // and issue targets here and by upsert-checkpoint-verdict's pre_approval_gate
 // tick, so the temp-file write/cleanup lives in one place. `body` is the ticked
 // body (equal to `currentBody` when nothing flipped).
-export async function applyTick(currentBody, verified, dryRun, writeEdited, lineInScope) {
+export async function applyTick(currentBody: string, verified: readonly string[], dryRun: boolean | undefined, writeEdited: (bodyFile: string, tickAuthority: { allowTick: true }) => unknown, lineInScope?: LineInScope) {
   const { body: nextBody, flipped, unmatched } = tickVerifiedCheckboxes(currentBody, verified, lineInScope);
   if (flipped.length === 0 || dryRun) {
     return { body: nextBody, flipped, unmatched, edited: false };
@@ -141,7 +172,7 @@ export async function applyTick(currentBody, verified, dryRun, writeEdited, line
 }
 
 export async function tickCheckboxes(
-  options,
+  options: TickRequest,
   {
     env = process.env,
     ghCommand = "gh",
@@ -149,16 +180,17 @@ export async function tickCheckboxes(
     editPr: edit = editPr,
     editIssue: editIss = editIssue,
     fetchIssueBody: fetchBody = fetchIssueBody,
-  } = {},
+  }: Seams & { env?: NodeJS.ProcessEnv; ghCommand?: string } = {},
 ) {
-  const result = { ok: true };
+  const result: Ticked = { ok: true };
   // Order: PR body read, issue tick, second PR body read, PR write. A failed first read then
   // writes nothing, and editIssue() can refuse on ownership before any PR write. The second
   // read (combined runs only) keeps a PR body edit made during the issue tick.
   // Reuse view-pr.mjs, the one PR read.
   const readPrBody = async () => {
     const { pr } = await viewPr(
-      { repo: options.repo, pr: options.pr, fields: "body" },
+      // `!`: the calls below run only with a PR number.
+      { repo: options.repo, pr: options.pr!, fields: "body" },
       { env },
     );
     return typeof pr.body === "string" ? pr.body : "";
@@ -187,7 +219,7 @@ export async function tickCheckboxes(
       try {
         currentPrBody = await readPrBody();
       } catch (error) {
-        throw new Error(`The PR body read failed after the issue ${options.issue} tick: ${error?.message ?? error}; rerun the same command to tick the PR body`);
+        throw new Error(`The PR body read failed after the issue ${options.issue} tick: ${(error as Partial<Error>)?.message ?? error}; rerun the same command to tick the PR body`);
       }
     }
     const r = await applyTick(currentPrBody, options.verified, options.dryRun, (bodyFile, tickAuthority) =>
@@ -204,14 +236,14 @@ export async function tickCheckboxes(
   return result;
 }
 
-const SHELL = {
+const SHELL: CommandShell<TickRequest, Ticked, Seams> = {
   usage: `${USAGE}\n`,
   parse: parseTickVerifiedCliArgs,
   operate: (options, { env, ghCommand, run, editPr: edit }) => tickCheckboxes(options, { env, ghCommand, run, editPr: edit }),
   strictPaths: false,
 };
 
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

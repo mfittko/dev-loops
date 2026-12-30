@@ -8,8 +8,9 @@ import {
   resolveExpectedIssueFromPrContext,
 } from "@dev-loops/core/github/closing-ref-guard";
 import { renderPrBodyFromIssue } from "../loop/detect-issue-refinement-artifact.mts";
-import { resolveBody, writePrEdit } from "./_pr-body-write.mts";
-import { COMMAND_OPTIONS, JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
+import { resolveBody, writePrEdit, type PrContext, type PrEditOptions, type PrEditRuntime } from "./_pr-body-write.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+import { COMMAND_OPTIONS, JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 
 const USAGE = `Usage: edit-pr.mjs --repo <owner/name> --pr <number> [--title <t>] [--body <b> | --body-file <path>] [--add-assignee <u>] [--remove-assignee <u>] [--milestone <m>] [--base <branch>]
 Edit PR title/body/assignees/milestone/base. Thin wrapper over \`gh pr edit\` — use this
@@ -92,11 +93,25 @@ Exit codes:
   0  Success
   1  Argument error or gh failure
   2  Invalid --jq filter`.trim();
-const parseError = (message) => buildParseError(USAGE)(message);
+const parseError = (message: string) => buildParseError(USAGE)(message);
+
+type EditOptions = PrEditOptions & OutputOptions & { addAssignees: string[]; removeAssignees: string[] };
+/** A parsed call: the parser refused a missing repo or number. */
+type EditRequest = EditOptions & { repo: string; pr: number };
+interface Parsed extends Omit<Partial<EditOptions>, "pr" | "milestone" | "base"> {
+  pr?: string;
+  addAssignee?: string[];
+  removeAssignee?: string[];
+  milestone?: string | null;
+  base?: string | null;
+}
+interface Seams {
+  run?: typeof runChild;
+}
 
 // A boolean guard switch: only a bare flag, `=true` or `=1` enables, so `=false` can never open the guard.
-const SWITCH = { type: "boolean", read: booleanFlagValue };
-const OPTIONS = {
+const SWITCH: OptionSpec = { type: "boolean", read: booleanFlagValue };
+const OPTIONS: Record<string, OptionSpec> = {
   ...COMMAND_OPTIONS,
   repo: { type: "string" },
   pr: { type: "string" },
@@ -115,15 +130,16 @@ const OPTIONS = {
   "allow-empty-body": SWITCH,
 };
 
-export function parseEditPrCliArgs(argv) {
+export function parseEditPrCliArgs(argv: readonly string[]): EditRequest {
   const { repo, pr, title, body, bodyFile, addAssignee = [], removeAssignee = [], milestone, base, help, jq, silent = false, ...rest } =
-    parseCommandArgs(argv, OPTIONS, parseError, { flagPattern: /^--/u, positionalLabel: null });
+    parseCommandArgs<Parsed>(argv, OPTIONS, parseError, { flagPattern: /^--/u, positionalLabel: null });
+  // `as`: a help run has no repo and number, and the runner reads only `help` from it.
   const options = {
-    help: false, repo: undefined, pr: undefined, title: undefined, body: undefined, bodyFile: undefined, addAssignees: [], removeAssignees: [], milestone: undefined, base: undefined,
-    enforceGrill: false, allowCrossIssue: false, allowUntick: false, syncChecklists: false, allowEmptyBody: false, jq, silent, ...rest,
-  };
+    repo: undefined, pr: undefined, title: undefined, body: undefined, bodyFile: undefined, addAssignees: [], removeAssignees: [], milestone: undefined, base: undefined,
+    enforceGrill: false, allowCrossIssue: false, allowUntick: false, syncChecklists: false, allowEmptyBody: false, jq, silent, ...rest, help: false,
+  } as unknown as EditRequest;
   if (help) return { ...options, help };
-  options.repo = repo?.trim();
+  options.repo = repo?.trim() as string;
   if (pr !== undefined) options.pr = parsePrNumber(pr, parseError);
   if (title !== undefined) {
     if (title.trim().length === 0) throw parseError("--title must not be empty or whitespace-only");
@@ -177,13 +193,13 @@ export function parseEditPrCliArgs(argv) {
 
 const SLICE_RECOVERY = "add or fix the Slice cell with `issue edit`, or fix the `[slice: <id>]` line with `edit-pr` (a `pr-<N>` slice id renders every row)";
 
-export async function editPr(options, runtime = {}) {
+export async function editPr(options: PrEditOptions, runtime: PrEditRuntime = {}) {
   const { env = process.env, ghCommand = "gh", run = runChild } = runtime;
   // The write module takes text, so the file is read here.
   if (options.bodyFile !== undefined) options = { ...options, body: await resolveBody(options), bodyFile: undefined };
   // --sync-checklists: the body to write is the live PR body with its checklist sections re-rendered from the
   // live issue matrix; it then passes every body guard of writePrEdit, the untick guard included.
-  const syncBody = async (current, readPrContext) => {
+  const syncBody = async (current: PrEditOptions, readPrContext: () => Promise<PrContext | null>) => {
     const ctx = await readPrContext();
     if (ctx === null || typeof ctx.body !== "string") {
       throw new Error(`--sync-checklists cannot read the body of PR #${current.pr} (gh pr view failed), so the checklists cannot be re-rendered — refusing on ambiguity (fail closed).`);
@@ -200,7 +216,9 @@ export async function editPr(options, runtime = {}) {
   return writePrEdit(options, { ...runtime, syncBody });
 }
 
-async function operate(options, { env, ghCommand, run = runChild }) {
+type Edited = Awaited<ReturnType<typeof writePrEdit>>;
+
+async function operate(options: EditRequest, { env, ghCommand, run = runChild }: CommandContext & Seams) {
   // A tracker-backed body gets the same checklist render as `pr create`, before every body guard and the write.
   if (options.body !== undefined || options.bodyFile !== undefined) {
     const prBody = await resolveBody(options);
@@ -214,15 +232,18 @@ async function operate(options, { env, ghCommand, run = runChild }) {
   return editPr(options, { env, ghCommand, run });
 }
 
-const SHELL = {
+const SHELL: CommandShell<EditRequest, Edited, Seams> = {
   usage: `${USAGE}\n`,
   parse: parseEditPrCliArgs,
   operate,
-  formatError: (error) => JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error), ...(typeof error?.recovery === "string" ? { recovery: error.recovery } : {}) }),
+  formatError: (error) => {
+    const { recovery } = (error ?? {}) as { recovery?: unknown };
+    return JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error), ...(typeof recovery === "string" ? { recovery } : {}) });
+  },
   strictPaths: false,
 };
 
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
