@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { buildParseError, formatCliError, isCopilotLogin, isDirectCliRun, normalizeTimestamp, parseJsonText } from "../_core-helpers.mts";
 import { isGateMachineArtifactBody } from "@dev-loops/core/github/gate-verdict-comment";
-import { resolveDraftGateAdjustedRoundCount as sharedDraftGateAdjustedRoundCount } from "../github/_gate-finding-surface.mts";
+import { resolveDraftGateAdjustedRoundCount as sharedDraftGateAdjustedRoundCount } from "../github/_round-ledger.mts";
 import { isCarriedHeadsRecordBody } from "../github/_carried-verdict.mts";
 import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { detectPostConvergenceSignificantChange } from "./_post-convergence-change.mts";

@@ -27,7 +27,7 @@ import { CI_ACT_RETRY, Refusal, admitFixerItems, admitFixerSources } from "./_fi
 import { decideFixerRoundAuthority } from "./_fixer-round-authority.mts";
 import { buildLogPath, mapGateToConfigKey, repoSlugFor } from "../github/_gate-artifact-paths.mts";
 import { GATE_NAMES, LIFECYCLE_GATES } from "../github/_gate-names.mts";
-import { readGateFindingsLedger } from "../github/_gate-finding-surface.mts";
+import { readGateFindingsLedger } from "../github/_round-ledger.mts";
 import { renderRequiredReadLine } from "../github/_gate-context-reader.mts";
 import { countCapRounds, isBaseMergeRound, readClosedPriorRoundLogs } from "../github/_gate-rounds.mts";
 import { closureFromHeadOf, resolveCapRound, resolveDraftRoundCap } from "../github/_gate-round-cap.mts";
@@ -36,7 +36,8 @@ import { fixerEmitCarryAccepts } from "../github/_carried-verdict.mts";
 import { assertTmpRootOutsideLinkedWorktree, gitEnvNoDirOverrides, listWorktreeEntries, resolveGateArtifactTmpRoot, resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { authenticateOriginalPlan, beginFixerEmission } from "../github/_fixer-emission-evidence.mts";
 import { flattenPaginatedSlurp } from "../github/post-gate-findings.mts";
-import { listRestPrReviews, normalizePrReviewsPayload } from "../github/_gate-finding-surface.mts";
+import { normalizePrReviewsPayload } from "../github/_round-ledger.mts";
+import { listRestPrReviews } from "../github/_gate-finding-surface.mts";
 import { resolveTrustedEvidencePredicate } from "../github/_finding-markers.mts";
 import { summarizeGateReviewCommentMarkers } from "@dev-loops/core/github/gate-verdict-comment";
 import { isSanctionedCopilotReviewerLogin, isTrustedAssociation, isTrustedRestComment } from "@dev-loops/core/github/comment-trust";

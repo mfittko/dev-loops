@@ -28,7 +28,7 @@ export const GATE_NAMES = [...LIFECYCLE_GATES, REVIEW_GATE];
 
 // Canonical gate-verdict vocabulary — the single source of truth shared by
 // every gate-review script that parses/validates a --verdict or ledger
-// overallVerdict value (upsert-checkpoint-verdict.mjs, _gate-finding-surface.mjs,
+// overallVerdict value (upsert-checkpoint-verdict.mjs, _round-ledger.mjs,
 // write-gate-findings-log.mjs), so the three can never drift.
 export const GATE_VERDICTS = ["clean", "findings_present", "blocked"];
 

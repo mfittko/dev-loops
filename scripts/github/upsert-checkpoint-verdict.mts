@@ -62,7 +62,7 @@ import {
   submitPendingReview,
   updateGateReview,
 } from "./_gate-finding-surface.mts";
-import { fetchAllReviewThreadsWithSkips } from "./list-review-threads.mts";
+import { fetchAllReviewThreadsWithSkips } from "./_review-threads-read.mts";
 import { replyAndMaybeResolve } from "./_review-thread-mutations.mts";
 import { checkLowOnlyDraftExit } from "./verify-fixer-disposition.mts";
 import { closeGateFindings } from "./close-gate-findings.mts";

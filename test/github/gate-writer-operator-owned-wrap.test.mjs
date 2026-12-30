@@ -14,7 +14,9 @@ import { resolveApprovalState } from "../../scripts/release/verify-release-appro
 import { renderFindingLine } from "../../scripts/github/_gate-finding-surface.mts";
 import { renderInlineCommentBody } from "../../scripts/github/_finding-rendering.mts";
 import { buildDeferredFindingsComment } from "../../scripts/github/_finding-markers.mts";
-import { escapeProse, sanitizeInline, parseFindings, renderBoundedFindingsCommentBody } from "../../scripts/github/post-gate-findings.mts";
+import { escapeProse, sanitizeInline } from "../../scripts/github/_gate-finding-text.mts";
+import { renderBoundedFindingsCommentBody } from "../../scripts/github/_comment-text.mts";
+import { parseFindings } from "../../scripts/github/post-gate-findings.mts";
 import { buildMeritRationale } from "../../scripts/github/close-gate-findings.mts";
 import { parseUpsertCheckpointVerdictCliArgs } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import { runCli as runCommentIssue } from "../../scripts/github/comment-issue.mts";

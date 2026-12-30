@@ -16,7 +16,7 @@ import {
   findOwnPendingReview,
   submitPendingReview,
   updateGateReview,
-} from "./_gate-finding-surface.mts";
+} from "./_review-writes.mts";
 import { readReviewLedgerLine } from "./_finding-markers.mts";
 import { REVIEW_LEDGER_VALUE_RE, wrapHumanReviewBody } from "./_verdict-body.mts";
 import { resolveGateArtifactTmpRoot, resolveMainWorktreeRoot } from "../loop/_repo-root-resolver.mts";
@@ -29,7 +29,7 @@ type MakeError = (message: string) => Error;
 // The `review` gate's submit-mode vocabulary, scoped to --gate review only.
 // Mapped to the GitHub create-review `event` value in
 // resolveReviewSubmitEvent below: "pending" maps to a falsy value so
-// createGateReview (_gate-finding-surface.mjs) omits `event` from the payload
+// createGateReview (_review-writes.mjs) omits `event` from the payload
 // entirely, leaving the review PENDING (author-only draft). `discard` deletes
 // the caller's own pending review; like approve/request-changes it is a
 // deliberate destructive choice, so it stays OUT of HEADLESS_ALLOWED and

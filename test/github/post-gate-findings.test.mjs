@@ -12,12 +12,10 @@ import {
   buildFindingsMarker,
   findMarkedComment,
   GITHUB_COMMENT_MAX_CHARS,
-  parseFindings,
-  parsePostGateFindingsCliArgs,
-  postGateFindings,
   renderBoundedFindingsCommentBody,
   renderFindingsCommentBody,
-} from "../../scripts/github/post-gate-findings.mts";
+} from "../../scripts/github/_comment-text.mts";
+import { parseFindings, parsePostGateFindingsCliArgs, postGateFindings } from "../../scripts/github/post-gate-findings.mts";
 
 // #1592: several fixtures below deliberately keep pre-rename severity
 // spellings ("must-fix"/"worth-fixing-now"/"nice-to-have") as INPUT — this is
