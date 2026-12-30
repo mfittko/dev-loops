@@ -213,14 +213,6 @@ async function resolveExecutionIndex(execution: string, tmpRoots: readonly strin
   return found;
 }
 
-/**
- * Role registry. A role adapter is
- *   { locate({ ref, digest, execution, cwd, tmpRoots }) -> Promise<located|null>, validate(workOrder) -> string|null }
- * where `located` is { workOrder, workOrderDigest, executionIdentity,
- * materializationPath, materializationHash, subject, stale?: string } for the
- * canonical emitted unit that holds `ref`, or only { stale } for a superseded ref.
- * The ref's leading `<role>:` selects the adapter; the located work order's header `role` must name the same role.
- */
 /** The emitted unit that an adapter locates; `workOrder` is its parsed JSON. A null identity or hash matches no execution and no bytes. */
 export interface LocatedUnit { workOrder: any; workOrderDigest: string; executionIdentity: string | null; materializationPath: string; materializationHash: string | null; subject: unknown; stale?: string }
 /** A superseded ref with no unit of its own; the judge adapter adds the newest plan path. */
@@ -230,6 +222,15 @@ export interface RoleAdapter {
   locate(query: any): Promise<LocatedUnit | StaleUnit | null | undefined>;
   validate(workOrder: any): string | null | undefined;
 }
+
+/**
+ * Role registry. A role adapter is
+ *   { locate({ ref, digest, execution, cwd, tmpRoots }) -> Promise<located|null>, validate(workOrder) -> string|null }
+ * where `located` is { workOrder, workOrderDigest, executionIdentity,
+ * materializationPath, materializationHash, subject, stale?: string } for the
+ * canonical emitted unit that holds `ref`, or only { stale } for a superseded ref.
+ * The ref's leading `<role>:` selects the adapter; the located work order's header `role` must name the same role.
+ */
 export const WORK_ORDER_ROLES = new Map<string, RoleAdapter>();
 export const registerWorkOrderRole = (role: string, adapter: RoleAdapter) => WORK_ORDER_ROLES.set(role, adapter);
 

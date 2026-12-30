@@ -93,4 +93,5 @@ export async function validatePrePrReview({ cwd = process.cwd(), head: wanted, b
       if (changed.every(docsTest)) return { ok: true, head, reviewedHead: record.head };
     } catch { /* not an ancestor, or git failed: not usable */ }
   }
-  return missing(`no pre-pr-review record covers branch head ${head.slice(0, 7)} (a record for an older head counts only when later changes touch docs and tests only)`);}
+  return missing(`no pre-pr-review record covers branch head ${head.slice(0, 7)} (a record for an older head counts only when later changes touch docs and tests only)`);
+}

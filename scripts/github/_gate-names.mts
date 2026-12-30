@@ -48,7 +48,7 @@ export const canonicalizeScope = (scope: unknown) => String(scope).replace(/_/g,
 
 // Sentinel scopes spell the gate with dashes (draft-gate-<angle>); this is the
 // one place that derives the dashed scope prefix from a gate name.
-export const gateScopePrefix = (gate: string) =>`${canonicalizeScope(gate)}-`;
+export const gateScopePrefix = (gate: string) => `${canonicalizeScope(gate)}-`;
 
 // The one normalizeGate/normalizeVerdict/normalizeHeadSha implementation,
 // shared by every CLI (--gate/--verdict/--head-sha parsing) and ledger reader

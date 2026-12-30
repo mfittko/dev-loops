@@ -220,7 +220,7 @@ function configuredAngleNames(config: any): string[] {
   return [...new Set(names.filter((name) => typeof name === "string" && name !== ""))].sort() as string[]; // cast: the filter keeps strings only.
 }
 
-const angleSection = (key: string, heading: string, body: string) =>`\n<!-- section: ${key} -->\n${heading}\n${body}\n<!-- /section -->\n`;
+const angleSection = (key: string, heading: string, body: string) => `\n<!-- section: ${key} -->\n${heading}\n${body}\n<!-- /section -->\n`;
 
 function reviewAngleSections(config: any) {
   return configuredAngleNames(config).flatMap((angle) => {

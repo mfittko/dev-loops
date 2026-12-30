@@ -35,11 +35,11 @@ function dropPnpmModulesLink(dir: string) {
   if (lstatSync(modules, { throwIfNoEntry: false })?.isSymbolicLink()) unlinkSync(modules);
 }
 
-// Fail-soft frozen install in a worktree without its own node_modules so it never resolves packages from the main
-// checkout's stale node_modules. No lifecycle script and no .pnpmfile.cjs of the checked-out content runs.
 /** The result of one dependency install. */
 export type InstallResult = { ok: boolean; ran?: boolean; reason?: string; exitCode?: number | null };
 
+// Fail-soft frozen install in a worktree without its own node_modules so it never resolves packages from the main
+// checkout's stale node_modules. No lifecycle script and no .pnpmfile.cjs of the checked-out content runs.
 export function defaultInstallDeps(cwd: string): InstallResult {
   const pnpm = findLockfile(cwd) === "pnpm-lock.yaml";
   let bin = process.env.BUN_BIN || "bun";

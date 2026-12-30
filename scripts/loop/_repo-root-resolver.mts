@@ -168,7 +168,7 @@ export function isDevLoopsCheckout(dir: string) {
   }
 }
 
-const real = (p: string) => { try{ return realpathSync(p); } catch { return path.resolve(p); } };
+const real = (p: string) => { try { return realpathSync(p); } catch { return path.resolve(p); } };
 
 /** True when `dir` is a dev-loops source checkout whose real path differs from `toolchainRoot`'s. */
 export function isOtherDevLoopsCheckout(dir: string, toolchainRoot = TOOLCHAIN_ROOT) {

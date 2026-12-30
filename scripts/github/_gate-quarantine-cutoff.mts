@@ -8,13 +8,13 @@ import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { repoSlugFor } from "./_gate-artifact-paths.mts";
 
+type QuarantineKey = { repo: string; pr: number | string; gate: string; tmpRoot?: string };
+
 /**
  * Latest quarantinedAt (ms) recorded for this PR+gate under the tmp root, or null.
  * A rolled_back record means no quarantine happened, so it sets no cutoff; pending,
  * partial and complete count, because a crash mid-move must still hold.
  */
-type QuarantineKey = { repo: string; pr: number | string; gate: string; tmpRoot?: string };
-
 export async function latestQuarantineMs({ repo, pr, gate, tmpRoot }: QuarantineKey) {
   let latest = null;
   for (const record of await readQuarantineRecords({ repo, pr, gate, tmpRoot })) {

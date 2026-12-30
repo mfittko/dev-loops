@@ -61,7 +61,7 @@ export function resolveOperatorPathRefusal({ base, head, repoRoot, repo, pr, app
     if (paths.length === 0) return null;
     if (bytes?.length === 0) throw new Error("the diff of the listed protected paths is empty");
     const listed = `operator-owned paths in ${base}...${head}: ${paths.map(quote).join(", ")}`;
-    if (bytes === null || !isUtf8(bytes) || CONTROL_RE.test(bytes.toString("utf8")) || paths.some((p: string) => CONTROL_RE.test(p)|| /[\t\n]/.test(p))) {
+    if (bytes === null || !isUtf8(bytes) || CONTROL_RE.test(bytes.toString("utf8")) || paths.some((p: string) => CONTROL_RE.test(p) ||/[\t\n]/.test(p))) {
       return { reason: `${listed}; the hook diff is not valid UTF-8 or holds a control or invisible format character that the operator cannot see`, recovery: OPERATOR_PATH_CONTROL_RECOVERY };
     }
     const digest = createHash("sha256").update(bytes).digest("hex");

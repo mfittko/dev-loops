@@ -54,7 +54,7 @@ export function parseDecisionWatch(value: string): DecisionTarget {
       || (operation === "ready" && patchId)) {
     throw new Error("Use the approval watch value from the current gate preflight.");
   }
-  return { repo, pr, operation, headSha, baseSha, owner, patchId } as { repo: string; pr: number; operation: string; headSha: string; baseSha: string; owner: string; patchId: typeof patchId }; // cast: the test above refuses a missing part.
+  return { repo, pr, operation, headSha, baseSha, owner, patchId } as DecisionTarget; // cast: the test above refuses a missing part.
 }
 
 async function readFreshDecision({ repo, pr, operation, headSha, patchId, owner }: DecisionTarget, read: (args: string[]) => any, env: NodeJS.ProcessEnv, {
