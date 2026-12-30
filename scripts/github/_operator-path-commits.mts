@@ -19,7 +19,7 @@ const GIT_TIMEOUT_MS = 30_000;
 const CONTROL_RE = /(?![\t\n])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
 
 // Unicode case folding (`iu`): a case variant checks out into the same file on a case-insensitive file system.
-const PROTECTED_RE = /^(?:scripts\/github\/merge-pr\.m[jt]s$|\.claude\/hooks(?:\/|$))/iu;
+const PROTECTED_RE = /^(?:scripts\/github\/(?:merge-pr|_merge-post-steps)\.m[jt]s$|\.claude\/hooks(?:\/|$))/iu;
 
 /** The protected paths of the net diff and its bytes; `bytes` is null when a path is not UTF-8 and cannot be named to git. */
 function readHookDiff({ base, head, repoRoot }) {

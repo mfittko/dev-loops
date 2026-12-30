@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
-import { exec, execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
-import { defaultComputePatchId } from "./_patch-id.mts";
-import { tmpdir } from "node:os";
+import { defaultComputePatchId, scrubGitEnv } from "./_patch-id.mts";
+import { runPostMergeSteps } from "./_merge-post-steps.mts";
+import { cleanupWorktree } from "../loop/cleanup-worktree.mts";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildParseError, formatCliError, isCopilotLogin, isDirectCliRun } from "../_core-helpers.mts";
@@ -16,9 +17,6 @@ import { readFile } from "node:fs/promises";
 import { resolveLedgerCheckouts, resolveMainWorktreeRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { buildGateArtifactPath } from "./_gate-artifact-paths.mts";
 import { deriveLoopCiStatusFromRollup, resolveNamedContextState, LOOP_DERIVED_CI_CHECK_NAME } from "@dev-loops/core/loop/copilot-ci-status";
-import { cleanupWorktree } from "../loop/cleanup-worktree.mts";
-import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
-import { syncMainCheckout, MAIN_CHECKOUT_FF_MERGE_TIMEOUT_MS, POST_MERGE_ACTIONS_TIMEOUT_MS } from "@dev-loops/core/loop/main-checkout-ff";
 import {
   evaluateMergePreconditions,
   projectMergeApproval,
@@ -56,11 +54,10 @@ import { fetchHeadDeclaredKeys as unboundedFetchHeadDeclaredKeys } from "./fetch
 import { ghAsync } from "@dev-loops/core/github/gh-call-log";
 import { promisify } from "node:util";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
-import { DEFERRED_SUMMARY_MARKER, LISTED_FINGERPRINT_RE, isDeferralCommentFromPr, resolveTrustedEvidencePredicate } from "./_finding-markers.mts";
-import { commentIssue as coreCommentIssue, keepSameRepoClosingRefs } from "@dev-loops/core/github/issue-ops";
+import { isDeferralCommentFromPr, resolveTrustedEvidencePredicate } from "./_finding-markers.mts";
+import { keepSameRepoClosingRefs } from "@dev-loops/core/github/issue-ops";
 import { closingRefs, prBodyReopensIssue } from "../loop/_slice-linkage.mts";
 import { readOperatorFocusFile, rejectedFingerprints } from "../loop/_operator-focus.mts";
-import { LOGICAL_COLUMN, loadStateColumnMap, syncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
 
 const VALID_METHODS = new Set(["squash", "merge", "rebase"]);
 
@@ -214,7 +211,8 @@ Preconditions (each refuses with a machine-readable reason naming the failing on
   fails. Exits: remove and rotate the credential, or add a same-line
   "secret-scan:allow <reason>" marker for a public value.
   operator_path_commit reuses that fetch. It passes when origin/<base>...<head>
-  changes neither this script nor a .claude/hooks/ path, when a signed hook diff
+  changes neither this script, scripts/github/_merge-post-steps.mjs nor a
+  .claude/hooks/ path, when a signed hook diff
   record holds the sha256 of that diff (HOOK-DIFF-ASK-APPROVAL), or, on a
   machine without the hook key, when a fresh operator approval of the merge
   exists (a standing authorization does not count). Otherwise it writes the
@@ -658,11 +656,6 @@ const LATE_CHECKS = [
 
 const withRecovery = ({ reason, recovery }) => (recovery ? `${reason}; ${recovery}` : reason);
 
-const POST_MERGE_ACTIONS_PATH = fileURLToPath(new URL("../loop/run-post-merge-actions.mts", import.meta.url));
-const SELF_PATH = fileURLToPath(import.meta.url);
-
-// Every post-merge git call targets the main checkout the origin check validated.
-const scrubGitEnv = (env) => ({ ...env, GIT_DIR: undefined, GIT_WORK_TREE: undefined });
 
 // merge.requireCi:false (MERGE-PRECOND-REQUIRED item 2): the identity and pass checks of the artifact reuse in
 // resolve-validation. The lane worktree writes the file, so every linked checkout is read and one passing copy is enough.
@@ -688,212 +681,6 @@ async function resolveCiFact({ rollup, config, repo, pr, headSha, baseRefName, c
   const command = `dev-loops-run --repo-root <checkout> cli/index.mjs gate resolve-validation --profile auto --repo ${repo} --pr ${pr} --gate pre_approval_gate --head-sha ${headSha} --base ${shellQuote(baseRefName)}`;
   const reason = `${ciGreen.reason}; merge.requireCi is false and no passing local validation artifact exists for head ${headSha}; recovery: in a clean worktree at the head, run \`${command}\`, with validation.mode: local on the default branch, then call merge-pr again`;
   return { ciGreen: { ...ciGreen, reason }, waived: false };
-}
-
-async function defaultFastForward({ mainCheckout, env }) {
-  const run = (command) => new Promise((resolve) => {
-    exec(command, { cwd: mainCheckout, env: scrubGitEnv(env), timeout: MAIN_CHECKOUT_FF_MERGE_TIMEOUT_MS }, (error, stdout, stderr) => {
-      resolve(error ? { ok: false, reason: String(stderr || error.message).trim() } : { ok: true, stdout });
-    });
-  });
-  return syncMainCheckout(mainCheckout, run);
-}
-
-function defaultWorktreeCleanup({ mainCheckout, cwd, branch, headSha }) {
-  if (!branch) return { ok: true, removed: null, reason: "skipped: the merged PR reported no head branch" };
-  return cleanupWorktree({ repoRoot: mainCheckout, branch, headSha, protectedPaths: [cwd, SELF_PATH], deleteMergedBranch: true });
-}
-
-// The runner prints nothing when the repo declares no postMerge.actions, so
-// empty stdout is an empty result. A non-zero exit with a JSON result (a
-// failed action) is still that result.
-function defaultPostMergeActions({ mainCheckout, pr, env }) {
-  return new Promise((resolve) => {
-    execFile(
-      process.execPath,
-      [POST_MERGE_ACTIONS_PATH, "--repo-root", mainCheckout, "--pr", String(pr)],
-      { cwd: mainCheckout, env: scrubGitEnv(env), timeout: POST_MERGE_ACTIONS_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 },
-      (error, stdout, stderr) => {
-        if (!stdout.trim()) {
-          resolve(error ? { ok: false, results: [], reason: String(stderr || error.message).trim() } : { ok: true, results: [] });
-          return;
-        }
-        try {
-          resolve(JSON.parse(stdout));
-        } catch {
-          resolve({ ok: false, results: [], reason: `unreadable post-merge actions output: ${stdout.trim().slice(0, 200)}` });
-        }
-      },
-    );
-  });
-}
-
-// Moves each same-repo closing issue, or the PR when it closes none, to the Done column. syncBoardStatus
-// is fail-open: a board failure comes back as a skipped result with its reason and is never thrown. A
-// missed move is repaired by the next startup self-heal or `queue reconcile`, which read the merged state
-// from GitHub, so no record of it is kept. The step has one 60 s deadline: each gh call is killed at
-// the time left, and no call starts after the deadline, so a hung Projects call cannot keep the CLI
-// alive. Every backoff retry is refused, because its wait plus its timeout would end at or after the deadline.
-// Accepted residual (operator decision, 2026-12-12): a gh call that waits for a gh-throttle slot can
-// start after the deadline; it then runs for at most the time that was left when it was called.
-const BOARD_MOVE_TIMEOUT_MS = 60_000;
-async function defaultBoardMove({ mainCheckout, repo, pr, closingIssues, env, runChild }) {
-  const done = loadStateColumnMap(mainCheckout).columnNames[LOGICAL_COLUMN.DONE];
-  const deadline = Date.now() + BOARD_MOVE_TIMEOUT_MS;
-  const timedRunChild = (command, args, childEnv, stdinText, opts) => {
-    if (Date.now() >= deadline) throw new Error(`board move deadline of ${BOARD_MOVE_TIMEOUT_MS} ms passed`);
-    const timeoutMs = Math.max(1, deadline - Date.now());
-    // The gh backoff waits at least 30 s and a retry reuses this timeout, so every retry would end at or after the deadline.
-    const sleep = () => Promise.reject(new Error(`gh rate limit or transport failure: the backoff retry would end after the board move deadline of ${BOARD_MOVE_TIMEOUT_MS} ms`));
-    return runChild(command, args, childEnv, stdinText, { ...opts, sleep, timeoutMs });
-  };
-  const results = [];
-  for (const target of closingIssues.length > 0 ? closingIssues : [pr]) {
-    results.push({ target, ...await syncBoardStatus(repo, mainCheckout, target, done, env, { runChild: timedRunChild, log: () => {} }) });
-  }
-  return { ok: true, results };
-}
-
-const FOLLOW_UP_LINK_MARKER = "<!-- dev-loops:deferral-follow-up-link -->";
-const FOLLOW_UP_MARKER = "<!-- dev-loops:deferral-follow-up -->";
-// ADR 4122, ADR 4362: the last slice PR closes its issue at merge, so the deferred gate findings that sit on that issue are recorded on the release issue of its milestone.
-// Issue N is the closing issue holding a trusted deferral comment from this PR. The bullets are the trusted deferral bullets on N posted after the newest trusted link comment, deduplicated by fingerprint.
-// The release issue is the one open issue (not a PR) in N's milestone titled exactly `Release <milestone title>`.
-// The link comment on N is the replacement record: it ends the bullet window, so a reopened issue that closes again records no duplicate. A failure after the release-issue comment keeps it and names it in the recovery.
-// ADR 4242: `rejected` holds the fingerprints the operator rejected in the focus file passed to merge-pr; their bullets are not recorded.
-// ADR 4137: a trusted `deferral-resolved` comment on the closing issue names deferred findings that a later change fixed; their bullets are not recorded.
-const DEFERRAL_RESOLVED_MARKER = "<!-- dev-loops:deferral-resolved -->";
-export async function runDeferralFollowUp({ repo, pr, closingIssues, env, ghCommand = "gh", runChild, ghJson, rejected = new Set() }) {
-  const skipped = (reason, recovery = null) => ({ ok: true, releaseIssue: null, comment: null, reason: `skipped: ${reason}`, recovery });
-  let droppedRejected = false;
-  let droppedResolved = false;
-  let releaseIssue = null;
-  let comment = null;
-  let issue = null;
-  try {
-    const bullets = [];
-    for (const candidate of closingIssues) {
-      const comments = flattenPaginatedSlurp(await ghJson(["api", "--paginate", "--slurp", `repos/${repo}/issues/${candidate}/comments?per_page=100`], { env, ghCommand, runChild }));
-      const isTrusted = await resolveTrustedEvidencePredicate(comments, { env, ghCommand, runChild });
-      const trusted = comments.filter((comment) => isTrusted(comment) && typeof comment?.body === "string");
-      if (!trusted.some((comment) => isDeferralCommentFromPr(comment.body, { repo, pr }))) continue;
-      issue = candidate;
-      const cutoff = Math.max(0, ...trusted.filter((comment) => comment.body.startsWith(FOLLOW_UP_LINK_MARKER)).map((comment) => Date.parse(comment.created_at) || 0));
-      const windowed = trusted.filter((c) => (Date.parse(c.created_at) || 0) > cutoff);
-      const resolved = new Set(windowed.filter((c) => c.body.startsWith(DEFERRAL_RESOLVED_MARKER)).flatMap((c) => [...c.body.matchAll(LISTED_FINGERPRINT_RE)].map((m) => m[1])));
-      const seen = new Set();
-      for (const comment of windowed.filter((c) => c.body.startsWith(DEFERRED_SUMMARY_MARKER))) {
-        // A bullet runs from its fingerprint line to the next bullet or the end of the comment, so a multi-line summary stays whole.
-        const matches = [...comment.body.matchAll(LISTED_FINGERPRINT_RE)];
-        matches.forEach((match, i) => {
-          if (seen.has(match[1])) return;
-          seen.add(match[1]);
-          if (resolved.has(match[1])) { droppedResolved = true; return; }
-          if (rejected.has(match[1])) { droppedRejected = true; return; }
-          bullets.push(comment.body.slice(match.index, matches[i + 1]?.index).trimEnd());
-        });
-      }
-      break;
-    }
-    if (issue === null) return skipped("no closing issue holds a trusted deferral comment from this PR");
-    if (bullets.length === 0 && droppedResolved) return skipped(`every remaining deferred finding on issue ${issue} is resolved or rejected by the operator`);
-    if (bullets.length === 0 && droppedRejected) return skipped(`the operator rejected every remaining deferred finding on issue ${issue}`);
-    if (bullets.length === 0) return skipped(`no deferred finding on issue ${issue} is newer than its last follow-up link comment`);
-
-    const milestone = (await ghJson(["api", `repos/${repo}/issues/${issue}`], { env, ghCommand, runChild }))?.milestone;
-    const manual = (target) => `post the deferral bullets of issue ${issue} on ${target} with scripts/github/comment-issue.mjs (first line ${FOLLOW_UP_MARKER}), then post the link comment on issue ${issue} (first line ${FOLLOW_UP_LINK_MARKER}); the combined retro also reads them on issue ${issue}`;
-    if (!milestone?.title) return skipped(`issue ${issue} has no milestone`, manual("the release issue of milestone <title>"));
-    const title = `Release ${milestone.title}`;
-    const open = flattenPaginatedSlurp(await ghJson(["api", "--paginate", "--slurp", `repos/${repo}/issues?milestone=${milestone.number}&state=open&per_page=100`], { env, ghCommand, runChild }));
-    const matches = open.filter((entry) => !entry?.pull_request && entry?.title === title);
-    if (matches.length !== 1) return skipped(`milestone ${milestone.title} holds ${matches.length} open issues titled "${title}"`, manual(`the release issue of milestone ${milestone.title}`));
-    releaseIssue = matches[0].number;
-    const prUrl = `https://github.com/${repo}/pull/${pr}`;
-    const issueUrl = `https://github.com/${repo}/issues/${issue}`;
-    ({ commentUrl: comment } = await coreCommentIssue({ repo, issue: releaseIssue, body: [FOLLOW_UP_MARKER, `Deferred gate findings from ${prUrl}, which closed ${issueUrl}:`, "", ...bullets].join("\n") }, { env, ghCommand, run: runChild }));
-    await coreCommentIssue({ repo, issue, body: `${FOLLOW_UP_LINK_MARKER}\nDeferred gate findings recorded on ${comment} when ${prUrl} closed this issue.` }, { env, ghCommand, run: runChild });
-    return { ok: true, releaseIssue, comment, reason: null, recovery: null };
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    // A failed post can still have landed, so a resolved release issue is checked before a manual repost.
-    const check = releaseIssue === null ? "" : `check release issue ${releaseIssue} for a ${FOLLOW_UP_MARKER} comment that names https://github.com/${repo}/pull/${pr}; if none exists, `;
-    const link = releaseIssue === null ? ", then" : "; in both cases";
-    const recovery = comment === null
-      ? `${check}post the deferral bullets of issue ${issue ?? "<closing issue>"} on the release issue ${releaseIssue ?? "<release issue>"} with scripts/github/comment-issue.mjs (first line ${FOLLOW_UP_MARKER})${link} post the link comment on issue ${issue ?? "<closing issue>"} (first line ${FOLLOW_UP_LINK_MARKER})`
-      : `the release-issue comment ${comment} exists; post the link comment on issue ${issue} (first line ${FOLLOW_UP_LINK_MARKER})`;
-    return { ok: false, releaseIssue, comment, reason, recovery };
-  }
-}
-
-const DEFAULT_POST_MERGE_STEPS = {
-  fastForward: defaultFastForward,
-  worktreeCleanup: defaultWorktreeCleanup,
-  deferralFollowUp: (context) => runDeferralFollowUp(context),
-  board: defaultBoardMove,
-  actions: defaultPostMergeActions,
-};
-
-// Result shape of a skipped (ok true) or thrown (ok false) step.
-const STEP_RESULT = {
-  fastForward: (reason) => ({ status: "skipped", reason }),
-  worktreeCleanup: (reason, ok) => ({ ok, removed: null, reason }),
-  deferralFollowUp: (reason, ok) => ({ ok, releaseIssue: null, comment: null, reason, recovery: null }),
-  board: (reason, ok) => ({ ok, results: [], reason }),
-  actions: (reason, ok) => ({ ok, results: [], reason }),
-};
-
-// The configured origin URL, read before any insteadOf rewrite, names the repo.
-// Only its trailing owner/name path is compared, so SSH host aliases and
-// GitHub Enterprise hosts match too.
-function originMismatchReason({ mainCheckout, repo, env }) {
-  let slug = null;
-  try {
-    const url = execFileSync("git", ["config", "--get", "remote.origin.url"], {
-      cwd: mainCheckout, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
-      env: scrubGitEnv(env),
-    }).trim();
-    const seg = url.match(/([^/:]+)\/([^/]+?)(?:\.git)?\/?$/);
-    slug = seg ? `${seg[1]}/${seg[2]}` : null;
-  } catch { /* no origin or not a git repo: slug stays null */ }
-  if (slug === null) return `skipped: the main checkout ${mainCheckout} has no readable origin remote to match --repo ${repo}`;
-  if (!repoSlugEquals(slug, repo)) return `skipped: the main checkout ${mainCheckout} has origin ${slug}, not --repo ${repo}`;
-  return null;
-}
-
-// In test mode the default steps only touch a main checkout under the OS tmp dir.
-function testModeSkipReason(mainCheckout) {
-  if (process.env.NODE_ENV !== "test") return null;
-  const tmp = realpathNearestExisting(tmpdir());
-  if (realpathNearestExisting(mainCheckout).startsWith(tmp + path.sep)) return null;
-  return `skipped: test mode and the main checkout ${mainCheckout} is outside ${tmp}`;
-}
-
-// Post-merge steps, in the harness hooks' order: fast-forward the main
-// checkout, remove the merged branch's linked worktree, record the deferred
-// findings on the release issue (ADR 4122, ADR 4362), move the board card to
-// Done, run the repo's postMerge.actions. Each step receives { mainCheckout, cwd,
-// repo, pr, branch, headSha, closingIssues, env, ghCommand, ghJson, runChild, rejected } and resolves its own result; a thrown step is recorded as a
-// failed result, so every step is fail-soft and independent of the others.
-// No step runs when the main checkout's origin is not --repo. In test mode a
-// default (non-injected) step also refuses a main checkout outside the tmp dir.
-async function runPostMergeSteps(context, injected = {}) {
-  const steps = { ...DEFAULT_POST_MERGE_STEPS, ...injected };
-  const originSkip = originMismatchReason(context);
-  const testModeSkip = testModeSkipReason(context.mainCheckout);
-  const result = {};
-  for (const name of ["fastForward", "worktreeCleanup", "deferralFollowUp", "board", "actions"]) {
-    const skip = originSkip ?? (name in injected ? null : testModeSkip);
-    if (skip !== null) {
-      result[name] = STEP_RESULT[name](skip, true);
-      continue;
-    }
-    try {
-      result[name] = await steps[name](context);
-    } catch (error) {
-      result[name] = STEP_RESULT[name](error instanceof Error ? error.message : String(error), false);
-    }
-  }
-  return result;
 }
 
 // The approval the merge needs or used: a standing authorization, a human APPROVED review, or the
@@ -1530,7 +1317,7 @@ export async function mergePr(options, runtime = {}) {
   const headRefName = typeof prView?.headRefName === "string" && prView.headRefName.trim().length > 0 ? prView.headRefName.trim() : null;
   const closingIssues = (keepSameRepoClosingRefs(prView, options.repo)?.closingIssuesReferences ?? []).map((ref) => ref?.number).filter(Number.isInteger);
   const postMerge = await runPostMergeSteps(
-    { mainCheckout: resolveMainWorktreeRoot(cwd), cwd, repo: options.repo, pr: options.pr, branch: headRefName, headSha: currentHeadSha, closingIssues, env, ghCommand, ghJson, runChild, rejected },
+    { mainCheckout: resolveMainWorktreeRoot(cwd), cwd, repo: options.repo, pr: options.pr, branch: headRefName, headSha: currentHeadSha, closingIssues, env, ghCommand, ghJson, runChild, rejected, cleanupWorktree },
     postMergeSteps,
   );
 

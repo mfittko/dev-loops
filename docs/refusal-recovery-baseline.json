@@ -1,5 +1,6 @@
 {
   "scripts/github/_comment-trust-config.mjs": 1,
+  "scripts/github/_merge-post-steps.mjs": 3,
   "scripts/github/_minimize-superseded-verdicts.mjs": 1,
   "scripts/github/_work-order-protocol.mjs": 2,
   "scripts/github/build-adjacent-bundle.mjs": 4,
@@ -8,7 +9,7 @@
   "scripts/github/edit-comment.mjs": 1,
   "scripts/github/edit-pr.mjs": 1,
   "scripts/github/emit-reviewer-blocked.mjs": 1,
-  "scripts/github/merge-pr.mjs": 11,
+  "scripts/github/merge-pr.mjs": 2,
   "scripts/github/observe-head-ci.mjs": 2,
   "scripts/github/pull-work-order.mjs": 1,
   "scripts/github/quarantine-gate-findings-log.mjs": 1,

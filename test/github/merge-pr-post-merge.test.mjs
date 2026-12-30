@@ -4,7 +4,9 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { mergePr, main, runDeferralFollowUp } from "../../scripts/github/merge-pr.mts";
+import { mergePr, main } from "../../scripts/github/merge-pr.mts";
+import { runDeferralFollowUp, runPostMergeSteps } from "../../scripts/github/_merge-post-steps.mts";
+import { cleanupWorktree } from "../../scripts/loop/cleanup-worktree.mts";
 import { captureStream, initGitFixture, useGhBridge, writeGhStub } from "../_helpers.mjs";
 import { NATIVE_PI_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
 import { boardRunChild } from "../projects/_fixtures.mjs";
@@ -243,6 +245,23 @@ test("AC6: a thrown step records its reason, later steps still run, and the CLI 
     actions: { ok: false, results: [], reason: "actions exploded" },
   });
 }));
+
+for (const failed of ["fastForward", "worktreeCleanup", "deferralFollowUp", "board", "actions"]) {
+  test(`the steps run again for a merged pull request after a failure at ${failed}`, withRepo({}, async (repo) => {
+    const context = {
+      mainCheckout: repo.mainCheckout, cwd: repo.mainCheckout, repo: OPTIONS.repo, pr: OPTIONS.pr, branch: BRANCH,
+      headSha: git(repo.worktree, ["rev-parse", "HEAD"]), closingIssues: [],
+      env: { ...process.env }, ghJson: async () => [], runChild: async () => ({ stdout: "", stderr: "", code: 0 }), cleanupWorktree,
+    };
+    const first = await runPostMergeSteps(context, { [failed]: async () => { throw new Error("boom"); } });
+    assert.equal(first[failed].reason, "boom");
+    const second = await runPostMergeSteps(context);
+    assert.equal(second.fastForward.status, "fast_forwarded");
+    assert.deepEqual([second.worktreeCleanup.ok, second.deferralFollowUp.ok, second.board.ok, second.actions.ok], [true, true, true, true]);
+    assert.equal(existsSync(repo.worktree), false);
+    assert.equal(localMain(repo), originMain(repo));
+  }));
+}
 
 test("the steps run in the hooks' order against the main checkout with the head branch", withRepo({}, async (repo) => {
   const calls = [];

@@ -206,6 +206,15 @@ test("the diff file holds a protected file with a decomposed Unicode name next t
   assert.match(diff, /^\+decomposed-content$/mu);
 });
 
+test("the module of the post-merge steps asks for the same hook diff approval as the merge command", () => {
+  const repo = makeRepo();
+  repo.write("scripts/github/_merge-post-steps.mts", "step\n");
+  repo.commit("fix(x): y");
+  const refusal = repo.check();
+  assert.match(refusal.reason, /"scripts\/github\/_merge-post-steps\.mts"/);
+  assert.ok(factsOf(refusal));
+});
+
 test("a path that only resembles a protected path stays unprotected", () => {
   const repo = makeRepo();
   for (const file of [".claude/hoo\u212A\u017F-old/a.mjs", "scripts/github/merge-pr.mj\u017Fx", ".claude/ho\u00F6ks/a.mjs"]) commitName(repo, file);
