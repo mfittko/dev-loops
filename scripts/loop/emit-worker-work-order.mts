@@ -25,7 +25,8 @@ import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckout
 import "./emit-coordinator-work-order.mts";
 import { buildImplementationBrief } from "./implementation-brief.mts";
 import { readImplementationAngleDiff, resolveImplementationAngles } from "./_self-check-items.mts";
-import { forecastPaths, lintSpec } from "./spec-lint.mts";
+import { forecastPaths } from "@dev-loops/core/loop/size-forecast";
+import { lintSpec } from "./spec-lint.mts";
 
 const pickLint = ({ findings, advisories }) => ({ findings, advisories });
 

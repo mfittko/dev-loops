@@ -36,7 +36,7 @@ test("the draft cap exit rule is deleted and GATE-EXEC-CAP-BRAKES names its defa
   const brakes = contract.split("<!-- rule: GATE-EXEC-CAP-BRAKES -->")[1].split("\n")[1];
   assert.ok(brakes.includes("(N, default 2, `0` disables the ceiling)"));
   assert.ok(brakes.includes("`- forecast:`"));
-  assert.ok((await read("skills/docs/required-rules.json")).includes("forecastWlocs in spec-lint.mjs"), "the growth-read detail lives in the enforcementNote");
+  assert.ok((await read("skills/docs/required-rules.json")).includes("forecastWlocs of @dev-loops/core/loop/size-forecast"), "the growth-read detail lives in the enforcementNote");
 });
 
 test("GATE-EXEC-ROUND-CAP-THREAD-ROUTE names the stale-thread state", async () => {

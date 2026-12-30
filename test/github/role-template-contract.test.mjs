@@ -25,7 +25,7 @@ import { runCli as emitWorker } from "../../scripts/loop/emit-worker-work-order.
 import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mts";
 import { FIXER_CONTRACTS, emitFixerWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mts";
 import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mts";
-import { ensureTrustConfigCheckout, initGitFixture, runForCode, runInProcess } from "../_helpers.mjs";
+import { ensureTrustConfigCheckout, exitCodeOf, initGitFixture, runForCode, runInProcess } from "../_helpers.mjs";
 import { seedJudgeSources } from "../loop/_judge-delivery-fixture.mjs";
 import { resolveBunTestTimeoutMs } from "../../scripts/run-bun-test.mts";
 
@@ -49,7 +49,7 @@ const ENTRIES = new Map(Object.entries({
   "loop/emit-coordinator-work-order": exitOneOnThrow((argv) => emitCoordinator(argv)),
   "loop/emit-gate-coordinator-work-order": exitOneOnThrow((argv) => emitGateCoordinator(argv)),
   "loop/emit-worker-work-order": exitOneOnThrow((argv) => emitWorker(argv)),
-  "loop/validate-coordinator-handback": exitOneOnThrow((argv) => validateHandback({ argv })),
+  "loop/validate-coordinator-handback": (argv) => exitCodeOf(validateHandback)(argv),
 }).map(([name, entry]) => [path.join(REPO_ROOT, "scripts", `${name}.mts`), entry]));
 const run = async (script, args, cwd) => {
   const entry = ENTRIES.get(script);
@@ -873,7 +873,7 @@ test("a fresh coordinator entry emits a context with a target and no handoff, an
     await writeFile(packet, JSON.stringify({ pr: 7, head: "a".repeat(40), nextAction: "await_final_human_approval", workerRunning: false }));
     const accept = async (execution) => {
       const out = [];
-      const code = await validateHandback({ argv: ["--packet", packet, "--execution", execution], stdout: { write: (chunk) => out.push(chunk) }, stderr: { write() {} },
+      const code = await exitCodeOf(validateHandback)(["--packet", packet, "--execution", execution], { stdout: { write: (chunk) => out.push(chunk) }, stderr: { write() {} },
         verifyReceipts: async (identity) => { const check = await verifyExecutionReceipts({ execution: identity, cwd: root, tmpRoots: [path.join(root, "tmp")], receiptTmpRoot: path.join(root, "tmp"), role: "coordinator" }); return check.ok ? { ok: true } : check; } });
       return { code, result: JSON.parse(out.join("")) };
     };
@@ -885,7 +885,7 @@ test("a fresh coordinator entry emits a context with a target and no handoff, an
     assert.equal(template.stdout.includes("## Codex bootstrap"), false);
     assert.deepEqual(await accept(unit.executionIdentity), { code: 0, result: { ok: true } });
     // An execution that nobody emitted names no receipts.
-    const unknown = await validateHandback({ argv: ["--packet", packet, "--execution", "c1-deadbeef"], stdout: { write() {} }, stderr: { write() {} }, verifyReceipts: async () => ({ ok: false, reason: "receipt_missing", recovery: "pull the context" }) });
+    const unknown = await exitCodeOf(validateHandback)(["--packet", packet, "--execution", "c1-deadbeef"], { stdout: { write() {} }, stderr: { write() {} }, verifyReceipts: async () => ({ ok: false, reason: "receipt_missing", recovery: "pull the context" }) });
     assert.equal(unknown, 1);
     // A target that names no issue or pull request refuses before any write.
     const bad = await run(path.join(REPO_ROOT, "scripts/loop/emit-coordinator-work-order.mts"), ["--entry", "fresh", "--harness", "claude", "--repo", "o/r", "--tmp-root", path.join(root, "tmp")], root);
@@ -903,7 +903,7 @@ test("a coordinator hand-back whose pull request differs from the pull request o
       const packet = path.join(root, `packet-${pr}.json`);
       await writeFile(packet, JSON.stringify({ pr, head: "a".repeat(40), nextAction: "await_final_human_approval", workerRunning: false }));
       const out = [];
-      const code = await validateHandback({ argv: ["--packet", packet, "--execution", unit.executionIdentity], stdout: { write: (chunk) => out.push(chunk) }, stderr: { write() {} },
+      const code = await exitCodeOf(validateHandback)(["--packet", packet, "--execution", unit.executionIdentity], { stdout: { write: (chunk) => out.push(chunk) }, stderr: { write() {} },
         verifyReceipts: async (identity) => { const check = await verifyExecutionReceipts({ execution: identity, cwd: root, tmpRoots: [path.join(root, "tmp")], receiptTmpRoot: path.join(root, "tmp"), role: "coordinator" }); return check.ok ? { ok: true, target: check.target } : check; } });
       return { code, result: JSON.parse(out.join("")) };
     };

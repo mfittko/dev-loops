@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { requireTokenValue, runChild } from "../_cli-primitives.mts";
-import { parseArgs } from "node:util";
+import { parseCommandArgs, runChild } from "../_cli-primitives.mts";
 import {
   isUnderWorktreePath, parseMainWorktreePath, isMainCheckout,
 } from "@dev-loops/core/loop/worktree-guard";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, ONE_DASH_OUTPUT_OPTIONS, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 
 const USAGE = `Usage:
   pre-commit-branch-guard.mjs --expected-branch <name> [--require-worktree] [--block-main-checkout]
@@ -15,89 +15,86 @@ Verify the current git branch identity and/or worktree isolation before local co
 
 ${JQ_OUTPUT_USAGE}`;
 
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => buildParseError(USAGE)(message);
 
-export function parseBranchGuardCliArgs(argv) {
-  const options = { help: false, expectedBranch: undefined, requireWorktree: false, blockMainCheckout: false };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      "expected-branch": { type: "string" },
-      "require-worktree": { type: "boolean" },
-      "block-main-checkout": { type: "boolean" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") { options.help = true; return options; }
-    if (token.name === "expected-branch") { options.expectedBranch = requireTokenValue(token, parseError, { flagPattern: /^-/u }); continue; }
-    if (token.name === "require-worktree") { options.requireWorktree = true; continue; }
-    if (token.name === "block-main-checkout") { options.blockMainCheckout = true; continue; }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
-  if (options.expectedBranch === undefined) { throw parseError("--expected-branch <name> is required"); }
+interface Options extends OutputOptions {
+  expectedBranch?: string;
+  requireWorktree?: boolean;
+  blockMainCheckout?: boolean;
+}
+
+interface Seams {
+  cwd?: string;
+  gitCommand?: string;
+}
+
+const OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  ...ONE_DASH_OUTPUT_OPTIONS,
+  "expected-branch": { type: "string" },
+  "require-worktree": { type: "boolean", inline: "ignore" },
+  "block-main-checkout": { type: "boolean", inline: "ignore" },
+};
+
+export function parseBranchGuardCliArgs(argv: readonly string[]): Options {
+  const options: Options = { help: false, expectedBranch: undefined, requireWorktree: false, blockMainCheckout: false, ...parseCommandArgs<Options>(argv, OPTIONS, parseError, { positionalLabel: null }) };
+  if (!options.help && options.expectedBranch === undefined) { throw parseError("--expected-branch <name> is required"); }
   return options;
 }
 
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, cwd = process.cwd(), env = process.env, gitCommand = "git" } = {}) {
-  const options = parseBranchGuardCliArgs(argv);
-  if (options.help) { stdout.write(`${USAGE}\n`); return { ok: true, help: true }; }
-
-  const emit = (payload, target) => {
-    process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: target, stderr });
-    return payload;
-  };
-
-  const git = async (args) => {
+async function operate(options: Options, { env, cwd = process.cwd(), gitCommand = "git" }: CommandContext & Seams) {
+  const git = async (args: string[]) => {
     const result = await runChild(gitCommand, args, gitEnvNoDirOverrides(env), undefined, { cwd });
     if (result.code !== 0) throw new Error(result.stderr.trim() || `${gitCommand} exited with code ${result.code}`);
     return result.stdout;
   };
   const currentBranch = (await git(["branch", "--show-current"])).trim();
   if (currentBranch !== options.expectedBranch) {
-    return emit({ ok: false, error: "branch_mismatch", current: currentBranch, expected: options.expectedBranch }, stderr);
+    return { ok: false, error: "branch_mismatch", current: currentBranch, expected: options.expectedBranch };
   }
 
-  let worktreeOk = null, mainCheckoutBlocked = null;
+  let worktreeOk: boolean | null = null, mainCheckoutBlocked: boolean | null = null;
   if (options.requireWorktree || options.blockMainCheckout) {
-    let mainWorktreePath = null;
+    let mainWorktreePath: string | null = null;
     if (options.blockMainCheckout) {
       try { mainWorktreePath = parseMainWorktreePath(await git(["worktree", "list"])); } catch (error) {
-        return emit({
+        return {
           ok: false,
           error: "worktree_list_failed",
-          detail: error.message,
+          detail: (error as Error).message,
           recovery: "Run the guard again from the PR worktree once `git worktree list` succeeds.",
-        }, stderr);
+        };
       }
     }
     if (options.requireWorktree) {
       worktreeOk = isUnderWorktreePath(cwd);
-      if (!worktreeOk) { return emit({ ok: false, error: "not_in_worktree", cwd, requiredPrefix: "tmp/worktrees/" }, stderr); }
+      if (!worktreeOk) { return { ok: false, error: "not_in_worktree", cwd, requiredPrefix: "tmp/worktrees/" }; }
     }
     if (options.blockMainCheckout) {
       const isMain = isMainCheckout(cwd, mainWorktreePath);
       mainCheckoutBlocked = !(isMain && !isUnderWorktreePath(cwd));
-      if (!mainCheckoutBlocked) { return emit({ ok: false, error: "main_checkout_blocked", cwd, mainWorktree: mainWorktreePath }, stderr); }
+      if (!mainCheckoutBlocked) { return { ok: false, error: "main_checkout_blocked", cwd, mainWorktree: mainWorktreePath }; }
     }
     if (!options.requireWorktree) worktreeOk = null;
     if (!options.blockMainCheckout) mainCheckoutBlocked = null;
   }
 
-  return emit({ ok: true, branch: currentBranch, matched: true, worktreeOk, mainCheckoutBlocked }, stdout);
+  return { ok: true, branch: currentBranch, matched: true, worktreeOk, mainCheckoutBlocked };
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => { process.stderr.write(`${formatCliError(error)}\n`); process.exitCode = 1; });
+const SHELL: CommandShell<Options, Awaited<ReturnType<typeof operate>>, Seams> = {
+  usage: `${USAGE}\n`,
+  parse: parseBranchGuardCliArgs,
+  operate,
+  outputToStderr: (result) => !result.ok,
+  formatError: (error) => formatCliError(error),
+  strictPaths: false,
+};
+
+async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

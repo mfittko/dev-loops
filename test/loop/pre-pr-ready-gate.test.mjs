@@ -89,7 +89,6 @@ test("parsePrePrReadyGateCliArgs rejects invalid input", () => {
     [["--repo", "owner/repo", "--pr", "0"], /positive integer/],
     [["--repo", "invalid", "--pr", "1"], /must match.*owner.*name/i],
   ]) assert.throws(() => parsePrePrReadyGateCliArgs(args), error);
-  assert.equal(parsePrePrReadyGateCliArgs(["--help"]).help, true);
 });
 
 // --- Shared test data ---

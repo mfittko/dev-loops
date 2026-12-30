@@ -2,11 +2,44 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { parsePositiveInteger, requireTokenValue, runChild } from "../_cli-primitives.mts";
-import { parseArgs } from "node:util";
+import { parseCommandArgs, parsePositiveInteger, runChild } from "../_cli-primitives.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
-async function runGit(command, args, env, cwd) {
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, ONE_DASH_OUTPUT_OPTIONS, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+interface Git {
+  repoRoot: string;
+  env: NodeJS.ProcessEnv;
+  gitCommand: string;
+}
+
+interface Audited {
+  path: string;
+  text: string;
+  lineCount: number;
+  branchTokenCount: number;
+  thinWrapperCandidate: boolean;
+}
+
+interface Skipped {
+  path: string;
+  lineCount: null;
+  branchTokenCount: null;
+  duplicateBlockMatches: number;
+  thinWrapperCandidate: boolean;
+  skipped: boolean;
+  skipReason: string;
+  skipDetail?: string;
+}
+
+interface Finding {
+  id: string;
+  priority: string;
+  path: string;
+  summary: string;
+  evidence: object;
+}
+
+async function runGit(command: string, args: string[], env: NodeJS.ProcessEnv, cwd: string) {
   const result = await runChild(command, args, gitEnvNoDirOverrides(env), undefined, { cwd });
   if (result.code !== 0) throw new Error(result.stderr.trim() || `${command} exited with code ${result.code}`);
   return result.stdout;
@@ -45,101 +78,60 @@ Failure behavior (stderr, JSON, exit 1):
   - findings are not a process failure; findings still return exit 0
 
 ${JQ_OUTPUT_USAGE}`.trim();
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => buildParseError(USAGE)(message);
 const BRANCH_TOKEN_PATTERN = /\b(?:if|else|switch|case|for|while|catch|finally|break|continue)\b|&&|\|\||\?(?![?.])/gu;
 const PRIORITY_ORDER = new Map([
   ["high", 0],
   ["medium", 1],
   ["low", 2],
 ]);
-export function parseRefinementAuditCliArgs(argv) {
-  const options = {
+interface Options extends OutputOptions {
+  paths?: string;
+  pathsFile?: string;
+  root?: string;
+  output?: string;
+  maxLines: number;
+  duplicateWindowLines: number;
+  branchThreshold: number;
+  thinWrapperMaxLines: number;
+}
+
+interface Seams {
+  cwd?: string;
+  gitCommand?: string;
+}
+
+// A threshold with one leading dash reaches its own integer refusal.
+const THRESHOLD: OptionSpec = { type: "string", flagPattern: /^--/u };
+const OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  ...ONE_DASH_OUTPUT_OPTIONS,
+  paths: { type: "string" },
+  "paths-file": { type: "string" },
+  root: { type: "string" },
+  "max-lines": THRESHOLD,
+  "duplicate-window-lines": THRESHOLD,
+  "branch-threshold": THRESHOLD,
+  "thin-wrapper-max-lines": THRESHOLD,
+  output: { type: "string" },
+};
+
+export function parseRefinementAuditCliArgs(argv: readonly string[]): Options {
+  const args = parseCommandArgs<OutputOptions & Partial<Record<"paths" | "pathsFile" | "root" | "output" | "maxLines" | "duplicateWindowLines" | "branchThreshold" | "thinWrapperMaxLines", string>>>(argv, OPTIONS, parseError, { positionalLabel: null });
+  const threshold = (value: string | undefined, flag: string, fallback: number) => (value === undefined || args.help ? fallback : parsePositiveInteger(value, flag, parseError));
+  const options: Options = {
     help: false,
     paths: undefined,
     pathsFile: undefined,
     root: undefined,
-    maxLines: DEFAULT_MAX_LINES,
-    duplicateWindowLines: DEFAULT_DUPLICATE_WINDOW_LINES,
-    branchThreshold: DEFAULT_BRANCH_THRESHOLD,
-    thinWrapperMaxLines: DEFAULT_THIN_WRAPPER_MAX_LINES,
     output: undefined,
+    ...args,
+    maxLines: threshold(args.maxLines, "--max-lines", DEFAULT_MAX_LINES),
+    duplicateWindowLines: threshold(args.duplicateWindowLines, "--duplicate-window-lines", DEFAULT_DUPLICATE_WINDOW_LINES),
+    branchThreshold: threshold(args.branchThreshold, "--branch-threshold", DEFAULT_BRANCH_THRESHOLD),
+    thinWrapperMaxLines: threshold(args.thinWrapperMaxLines, "--thin-wrapper-max-lines", DEFAULT_THIN_WRAPPER_MAX_LINES),
   };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      paths: { type: "string" },
-      "paths-file": { type: "string" },
-      root: { type: "string" },
-      "max-lines": { type: "string" },
-      "duplicate-window-lines": { type: "string" },
-      "branch-threshold": { type: "string" },
-      "thin-wrapper-max-lines": { type: "string" },
-      output: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "paths") {
-      options.paths = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (token.name === "paths-file") {
-      options.pathsFile = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (token.name === "root") {
-      options.root = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (token.name === "max-lines") {
-      options.maxLines = parsePositiveInteger(requireTokenValue(token, parseError), "--max-lines", parseError);
-      continue;
-    }
-    if (token.name === "duplicate-window-lines") {
-      options.duplicateWindowLines = parsePositiveInteger(
-        requireTokenValue(token, parseError),
-        "--duplicate-window-lines",
-        parseError,
-      );
-      continue;
-    }
-    if (token.name === "branch-threshold") {
-      options.branchThreshold = parsePositiveInteger(
-        requireTokenValue(token, parseError),
-        "--branch-threshold",
-        parseError,
-      );
-      continue;
-    }
-    if (token.name === "thin-wrapper-max-lines") {
-      options.thinWrapperMaxLines = parsePositiveInteger(
-        requireTokenValue(token, parseError),
-        "--thin-wrapper-max-lines",
-        parseError,
-      );
-      continue;
-    }
-    if (token.name === "output") {
-      options.output = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+  if (options.help) return options;
   if (options.paths !== undefined && options.pathsFile !== undefined) {
     throw parseError("Specify exactly one of --paths or --paths-file");
   }
@@ -148,10 +140,10 @@ export function parseRefinementAuditCliArgs(argv) {
   }
   return options;
 }
-function toPosixPath(value) {
+function toPosixPath(value: string) {
   return value.split(path.sep).join("/");
 }
-function countLines(text) {
+function countLines(text: string) {
   if (text.length === 0) {
     return 0;
   }
@@ -161,24 +153,25 @@ function countLines(text) {
   }
   return lines.length;
 }
-function countBranchTokens(text) {
+function countBranchTokens(text: string) {
   const matches = text.match(BRANCH_TOKEN_PATTERN);
   return Array.isArray(matches) ? matches.length : 0;
 }
-function splitConfiguredPaths(raw) {
+function splitConfiguredPaths(raw: string) {
   return raw.split(",").map((entry) => entry.trim());
 }
-function assertNoBlankPaths(entries) {
+function assertNoBlankPaths(entries: string[]) {
   if (entries.length === 0 || entries.some((entry) => entry.length === 0)) {
     throw parseError("Audit paths must be non-empty; blank paths are not allowed");
   }
   return entries;
 }
-async function loadConfiguredPaths(options, cwd) {
+async function loadConfiguredPaths(options: Options, cwd: string) {
   if (options.paths !== undefined) {
     return assertNoBlankPaths(splitConfiguredPaths(options.paths));
   }
-  const filePath = path.resolve(cwd, options.pathsFile);
+  // cast: the parser requires one of --paths and --paths-file.
+  const filePath = path.resolve(cwd, options.pathsFile as string);
   let raw;
   try {
     raw = await readFile(filePath, "utf8");
@@ -194,7 +187,7 @@ async function loadConfiguredPaths(options, cwd) {
   }
   return assertNoBlankPaths(entries.map((entry) => entry.trim()));
 }
-async function resolveRepoRoot(options, { cwd, env, gitCommand }) {
+async function resolveRepoRoot(options: Options, { cwd, env, gitCommand }: { cwd: string; env: NodeJS.ProcessEnv; gitCommand: string }) {
   if (typeof options.root === "string") {
     return path.resolve(cwd, options.root);
   }
@@ -205,7 +198,7 @@ async function resolveRepoRoot(options, { cwd, env, gitCommand }) {
   }
   return repoRoot;
 }
-function normalizeRequestedPath(requestedPath, repoRoot) {
+function normalizeRequestedPath(requestedPath: string, repoRoot: string) {
   const resolvedPath = path.isAbsolute(requestedPath)
     ? path.normalize(requestedPath)
     : path.resolve(repoRoot, requestedPath);
@@ -218,10 +211,10 @@ function normalizeRequestedPath(requestedPath, repoRoot) {
   }
   return toPosixPath(relativePath);
 }
-async function expandTrackedFiles(requestedPaths, { repoRoot, env, gitCommand }) {
-  const normalizedRequestedPaths = [];
+async function expandTrackedFiles(requestedPaths: string[], { repoRoot, env, gitCommand }: Git) {
+  const normalizedRequestedPaths: string[] = [];
   const seenRequestedPaths = new Set();
-  const expandedTrackedFiles = [];
+  const expandedTrackedFiles: string[] = [];
   const seenTrackedFiles = new Set();
   for (const requestedPath of requestedPaths) {
     const normalizedPath = normalizeRequestedPath(requestedPath, repoRoot);
@@ -229,11 +222,9 @@ async function expandTrackedFiles(requestedPaths, { repoRoot, env, gitCommand })
       seenRequestedPaths.add(normalizedPath);
       normalizedRequestedPaths.push(normalizedPath);
     }
-    const stdout = await runGit(gitCommand, ["ls-files", "--", normalizedPath], env, repoRoot);
-    const trackedFiles = stdout
-      .split(/\r?\n/u)
-      .map((entry) => entry.trim())
-      .filter((entry) => entry.length > 0);
+    // `-z` gives each name as it is, without the C quoting of the line output.
+    const stdout = await runGit(gitCommand, ["ls-files", "-z", "--", normalizedPath], env, repoRoot);
+    const trackedFiles = stdout.split("\0").filter(Boolean);
     for (const trackedFile of trackedFiles) {
       const normalizedTrackedFile = toPosixPath(trackedFile);
       if (!seenTrackedFiles.has(normalizedTrackedFile)) {
@@ -247,19 +238,19 @@ async function expandTrackedFiles(requestedPaths, { repoRoot, env, gitCommand })
     expandedTrackedFiles,
   };
 }
-function isBinaryBuffer(buffer) {
+function isBinaryBuffer(buffer: Buffer) {
   return buffer.includes(0);
 }
-function normalizeDuplicateLine(line) {
+function normalizeDuplicateLine(line: string) {
   return line.replace(/\s+/gu, " ").trim();
 }
-function shouldConsiderDuplicateWindow(lines) {
+function shouldConsiderDuplicateWindow(lines: string[]) {
   const normalizedLines = lines.map(normalizeDuplicateLine);
   const joined = normalizedLines.join("\n").trim();
   const linesWithWordChars = normalizedLines.filter((line) => /[A-Za-z0-9]/u.test(line));
   return joined.length >= 20 && linesWithWordChars.length >= 2;
 }
-function collectDuplicateBlockCounts(auditableRecords, duplicateWindowLines) {
+function collectDuplicateBlockCounts(auditableRecords: Audited[], duplicateWindowLines: number) {
   const occurrences = new Map();
   for (const record of auditableRecords) {
     const lines = record.text.split(/\r?\n/u);
@@ -288,7 +279,7 @@ function collectDuplicateBlockCounts(auditableRecords, duplicateWindowLines) {
   }
   return duplicateCountsByPath;
 }
-function isCommentLine(line) {
+function isCommentLine(line: string) {
   return line.startsWith("#")
     || line.startsWith("//")
     || line.startsWith("/*")
@@ -297,7 +288,7 @@ function isCommentLine(line) {
     || line.startsWith("*	")
     || line.startsWith("*/");
 }
-function isWrapperLikeLine(line) {
+function isWrapperLikeLine(line: string) {
   return [
     /^import\s.+\sfrom\s+["'][^"']+["'];?$/u,
     /^export\s+\*\s+from\s+["'][^"']+["'];?$/u,
@@ -307,7 +298,7 @@ function isWrapperLikeLine(line) {
     /^export\s+default\s+[A-Za-z_$][\w$]*;?$/u,
   ].some((pattern) => pattern.test(line));
 }
-function detectThinWrapperCandidate(text, { lineCount, branchTokenCount, thinWrapperMaxLines }) {
+function detectThinWrapperCandidate(text: string, { lineCount, branchTokenCount, thinWrapperMaxLines }: { lineCount: number; branchTokenCount: number; thinWrapperMaxLines: number }) {
   if (lineCount === 0 || lineCount > thinWrapperMaxLines || branchTokenCount > 0) {
     return false;
   }
@@ -320,7 +311,7 @@ function detectThinWrapperCandidate(text, { lineCount, branchTokenCount, thinWra
   }
   return meaningfulLines.every(isWrapperLikeLine);
 }
-function compareFindings(left, right) {
+function compareFindings(left: Finding, right: Finding) {
   const priorityDelta = (PRIORITY_ORDER.get(left.priority) ?? 99) - (PRIORITY_ORDER.get(right.priority) ?? 99);
   if (priorityDelta !== 0) {
     return priorityDelta;
@@ -331,7 +322,7 @@ function compareFindings(left, right) {
   }
   return left.id.localeCompare(right.id);
 }
-function summarizeFollowUpReason(finding) {
+function summarizeFollowUpReason(finding: Finding) {
   switch (finding.id) {
     case "oversized_file":
       return "Trim or split only if the current refinement scope explicitly chooses to; keep the audit as planning input, not rewrite authorization.";
@@ -345,8 +336,8 @@ function summarizeFollowUpReason(finding) {
       return finding.summary;
   }
 }
-function buildFindings(auditableRecords, duplicateCountsByPath, thresholds) {
-  const findings = [];
+function buildFindings(auditableRecords: Audited[], duplicateCountsByPath: Map<string, number>, thresholds: Pick<Options, "maxLines" | "duplicateWindowLines" | "branchThreshold" | "thinWrapperMaxLines">) {
+  const findings: Finding[] = [];
   for (const record of auditableRecords) {
     if (record.lineCount > thresholds.maxLines) {
       findings.push({
@@ -391,8 +382,8 @@ function buildFindings(auditableRecords, duplicateCountsByPath, thresholds) {
   }
   return findings.sort(compareFindings);
 }
-function buildHighestValueFollowUpCandidates(findings) {
-  const candidates = [];
+function buildHighestValueFollowUpCandidates(findings: Finding[]) {
+  const candidates: { path: string; reason: string }[] = [];
   const seenPaths = new Set();
   for (const finding of findings) {
     if (seenPaths.has(finding.path)) {
@@ -406,9 +397,9 @@ function buildHighestValueFollowUpCandidates(findings) {
   }
   return candidates;
 }
-async function auditTrackedFiles(trackedFiles, options, { repoRoot }) {
-  const auditableRecords = [];
-  const skippedRecords = [];
+async function auditTrackedFiles(trackedFiles: string[], options: Options, { repoRoot }: { repoRoot: string }) {
+  const auditableRecords: Audited[] = [];
+  const skippedRecords: Skipped[] = [];
   for (const trackedFile of trackedFiles) {
     const absolutePath = path.join(repoRoot, trackedFile);
     try {
@@ -449,7 +440,7 @@ async function auditTrackedFiles(trackedFiles, options, { repoRoot }) {
         thinWrapperCandidate: false,
         skipped: true,
         skipReason: "unreadable_file",
-        skipDetail: error instanceof Error ? error.code ?? error.message : String(error),
+        skipDetail: error instanceof Error ? (error as NodeJS.ErrnoException).code ?? error.message : String(error),
       });
     }
   }
@@ -464,7 +455,7 @@ async function auditTrackedFiles(trackedFiles, options, { repoRoot }) {
     thinWrapperMaxLines: options.thinWrapperMaxLines,
   });
   const followUpCandidates = buildHighestValueFollowUpCandidates(findings);
-  const auditedFileByPath = new Map();
+  const auditedFileByPath = new Map<string, object>();
   for (const record of auditableRecords) {
     auditedFileByPath.set(record.path, {
       path: record.path,
@@ -485,21 +476,7 @@ async function auditTrackedFiles(trackedFiles, options, { repoRoot }) {
     highestValueFollowUpCandidates: followUpCandidates,
   };
 }
-export async function runCli(
-  argv = process.argv.slice(2),
-  {
-    stdout = process.stdout,
-    stderr = process.stderr,
-    cwd = process.cwd(),
-    env = process.env,
-    gitCommand = "git",
-  } = {},
-) {
-  const options = parseRefinementAuditCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return { ok: true, help: true };
-  }
+async function operate(options: Options, { env, cwd = process.cwd(), gitCommand = "git" }: CommandContext & Seams) {
   const repoRoot = await resolveRepoRoot(options, { cwd, env, gitCommand });
   const configuredPaths = await loadConfiguredPaths(options, cwd);
   const { normalizedRequestedPaths, expandedTrackedFiles } = await expandTrackedFiles(configuredPaths, {
@@ -528,13 +505,21 @@ export async function runCli(
     await mkdir(path.dirname(outputPath), { recursive: true });
     await writeFile(outputPath, `${JSON.stringify(payload)}\n`, "utf8");
   }
-  process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
   return payload;
 }
-if (isDirectCliRun(import.meta.url)) {
-  runCli()
-    .catch((error) => {
-      process.stderr.write(`${formatCliError(error)}\n`);
-      process.exitCode = 1;
-    });
+
+const SHELL: CommandShell<Options, Awaited<ReturnType<typeof operate>>, Seams> = {
+  usage: `${USAGE}\n`,
+  parse: parseRefinementAuditCliArgs,
+  operate,
+  formatError: (error) => formatCliError(error),
+  strictPaths: false,
+};
+
+async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };
