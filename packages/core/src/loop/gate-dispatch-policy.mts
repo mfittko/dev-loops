@@ -3,7 +3,8 @@
  */
 import { isDeepStrictEqual } from "node:util";
 import { classifyFile, isDevLoopConfigSourcePath, matchesGlob } from "../analysis/diff-analyzer.mts";
-import { BUILTIN_PERSONAS, GATE_KEYS, isPlainObject, resolveClassifyRules, resolveGateConfig } from "../config/config.mts";
+import { GATE_KEYS, isPlainObject, resolveClassifyRules, resolveGateConfig } from "../config/config.mts";
+import { BUILTIN_PERSONAS } from "../config/role-routing.mts";
 import type { ConfigInput, DevLoopConfig } from "../config/config.mts";
 import { normalizeSeverity } from "./gate-fanin.mts";
 import { isClaudeHarness } from "./run-context.mjs";
@@ -105,6 +106,9 @@ export const RISK_PATH_DENYLIST_DEFAULT = Object.freeze([
   // any path named gate/review anywhere under scripts/ or packages/core/src/loop.
   // `x.m*s` names a source file under both extensions.
   "packages/core/src/config/config.m*s",
+  "packages/core/src/config/role-routing.m*s",
+  "packages/core/src/config/label-allowlist.m*s",
+  "packages/core/src/config/ui-review-recipes.m*s",
   "packages/core/src/config/extension-defaults.yaml",
   "scripts/loop/check-size-budget.m*s",
   "scripts/loop/check-adr-tripwire.m*s",

@@ -6,7 +6,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, test } from "bun:test";
 
-import { DevLoopConfigSchema, FileConfigSchema, resolveExtraToolsGuidance, resolveRoleExtraTools, resolveRoleModel } from "../src/config/config.mts";
+import { DevLoopConfigSchema, FileConfigSchema, resolveExtraToolsGuidance, resolveRoleExtraTools } from "../src/config/config.mts";
+import { resolveRoleModel } from "../src/config/role-routing.mts";
 import { buildAgentOverrides, buildClaudeLaunch, buildHeadlessClaudeInvocation, detectSessionMcpServers } from "../src/claude/headless-entry.mts";
 import { decideAgentDispatch } from "../src/claude/hook-decisions.mjs";
 import { buildDispatchPointer } from "../../../scripts/github/_work-order-protocol.mts";

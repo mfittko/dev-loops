@@ -3,7 +3,7 @@ import process from "node:process";
 import { isDirectCliRun } from "../_core-helpers.mts";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { resolveGateConfig } from "@dev-loops/core/config";
-import { resolveReviewerRole } from "@dev-loops/core/config";
+import { resolveReviewerRole } from "@dev-loops/core/config/role-routing";
 import { resolveGateAngles } from "@dev-loops/core/loop/gate-dispatch-policy";
 async function run({ stdout = process.stdout, repoRoot = process.cwd() } = {}) {
   const { config } = await loadDevLoopConfig({ repoRoot });
