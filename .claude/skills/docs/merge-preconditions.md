@@ -154,7 +154,7 @@ The orchestrator passes the operator focus file of the PR's gate rounds, when on
   `escalate`/`block`), or **T1-touching** merge is escalated: a standing
   authorization does NOT satisfy it — a fresh per-merge operator approval is required.
   Under signed Claude enforcement, escalations require a signed Claude ask under `MERGE-ASK-APPROVAL` for comment approval. All independent checks still apply, including size approval when required.
-- **Head-pinned.** The merge mutation passes `--match-head-commit <headSha>`, so a push
+- **Head-pinned.** The merge write carries the checked head SHA, so a push
   between the precondition reads and the merge fails closed. The gate-evidence head must
   also match the checked head, and CI-green excludes the separately-validated
   `gate-evidence` check.
