@@ -134,11 +134,24 @@ const DIFFERENCES = {
   },
 };
 
+// The help texts that differ from the record. The probe refuses a wrong output filter before it polls, so it lists exit 2.
+// Withdraw writes the suppression marker before the removal and deletes it when nothing was withdrawn.
+// A withdrawal failure of the request command names the next command in "recovery".
+const HELP_CHANGES = {
+  "scripts/github/probe-copilot-review.mjs": (help) => help.replace("\n  3  Comment trust", "\n  2  Invalid --jq filter\n  3  Comment trust"),
+  "scripts/github/request-copilot-review.mjs": (help) => help.replace('{ "ok": false, "error": "..." }', '{ "ok": false, "error": "...", "recovery"?: "..." }'),
+  "scripts/github/withdraw-copilot-review-request.mjs": (help) => help.replace("On success\nthis also writes", "Before the\nremoval this writes")
+    .replace("invalidates the marker.", "invalidates the marker. When the request is still\nthere afterwards, the marker is deleted. When it is not readable, the marker\nstays."),
+};
+for (const name of Object.keys(HELP_CHANGES)) DIFFERENCES[`${name} --help`] = { stdout: "<help>\n" };
+
 // The exit codes that differ from the record: the validators ignored a wrong option and now refuse it.
 const CODES = {
   "scripts/docs/validate-changelog-completeness.mjs --no-such-option": 1,
   "scripts/docs/validate-decision-records.mjs --no-such-option": 1,
   "scripts/docs/validate-rule-ownership.mjs --no-such-option": 1,
+  // The workflow linter ignored a wrong option and ran; it now refuses it.
+  "scripts/github/lint-workflows.mjs --no-such-option": 1,
 };
 
 // The changed lines of a recorded help text. `loop startup` (issue 4625) describes the read-only form and writes the assignee after every refusal and the PR runner claim.
@@ -213,7 +226,8 @@ test("each converted command gives the recorded exit code and output in the proc
           assert.equal(process.exitCode, CODES[`${name} ${args}`] ?? recorded.code, `${name} ${args}`);
           continue;
         }
-        const help = currentHelp(name, commands[name]["--help"].stdout.trimEnd());
+        const recordedHelp = commands[name]["--help"].stdout.trimEnd();
+        const help = currentHelp(name, HELP_CHANGES[name]?.(recordedHelp) ?? recordedHelp);
         const difference = DIFFERENCES[`${name} ${args}`] ?? (args === "--help" && Object.hasOwn(HELP_DIFFERENCES, name) ? { stdout: currentHelp(name, recorded.stdout) } : undefined);
         assert.deepEqual({ code: process.exitCode, ...output }, converted(recorded, difference, help), `${name} ${args}`);
       }

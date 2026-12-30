@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 import { setTimeout as delay } from "node:timers/promises";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { parseArgs } from "node:util";
-import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { parseCommandArgs, parsePrNumber, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { listCommitRuns, readPrHead } from "@dev-loops/core/github/ci-reads";
 import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { WAIT_CAP_MS, capWait, parseBaselineSha, pendingFields, resolveTimeoutMs, scriptCommand } from "../lib/timeout-flag.mts";
-import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import {
   normalizeHeadScopedCiContract,
   LOOP_DERIVED_CI_CHECK_NAMES,
@@ -18,7 +18,7 @@ import {
 } from "@dev-loops/core/loop/policy-constants";
 import { ensureAsyncRunnerOwnership } from "../loop/_pr-runner-coordination.mts";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
-import { hasUnfinishedActionsSuite, observeHeadCiSignals } from "./observe-head-ci.mts";
+import { hasUnfinishedActionsSuite, observeHeadCiSignals, type CountedRunChild } from "./observe-head-ci.mts";
 import { rerunCommand } from "./rerun-failed-ci.mts";
 import { waitWithHeartbeat } from "./_watch-heartbeat.mts";
 const USAGE = `Usage: probe-ci-status.mjs --repo <owner/name> (--pr <number> | --commit <oid>) [--timeout <seconds>] [--poll-interval-ms <n>]
@@ -103,88 +103,84 @@ Exit codes:
   0  Success
   1  Argument error or gh failure
   2  Invalid --jq filter`.trim();
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => buildParseError(USAGE)(message);
 
-export function parseCiWatchCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      pr: { type: "string" },
-      commit: { type: "string" },
-      timeout: { type: "string" },
-      "poll-interval-ms": { type: "string" },
-      "baseline-sha": { type: "string" },
-      "stall-started-at-ms": { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  const options = {
-    help: false,
-    repo: undefined,
-    pr: undefined,
-    commit: undefined,
-    pollIntervalMs: DEFAULT_POLL_INTERVAL_MS,
-    timeoutMs: COPILOT_REVIEW_WAIT_TIMEOUT_MS,
-  };
-  const rawTimeout = {};
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePrNumber(requireTokenValue(token, parseError), parseError);
-      continue;
-    }
-    if (token.name === "commit") {
-      const commit = requireTokenValue(token, parseError).trim();
-      if (commit.length === 0) {
-        throw parseError("--commit must not be empty or whitespace-only");
-      }
-      options.commit = commit;
-      continue;
-    }
-    if (token.name === "timeout") {
-      rawTimeout.timeout = requireTokenValue(token, parseError);
-      continue;
-    }
-    if (token.name === "poll-interval-ms") {
-      options.pollIntervalMs = parsePositiveMs(requireTokenValue(token, parseError), "--poll-interval-ms");
-      continue;
-    }
-    // Internal: a re-issued capped wait carries the first call's baseline head and stall start.
-    if (token.name === "baseline-sha") {
-      options.baselineSha = parseBaselineSha(requireTokenValue(token, parseError), parseError);
-      continue;
-    }
-    if (token.name === "stall-started-at-ms") {
-      options.stallStartedAtMs = parsePositiveMs(requireTokenValue(token, parseError), "--stall-started-at-ms");
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
+interface Parsed extends OutputOptions {
+  repo?: string;
+  pr?: string;
+  commit?: string;
+  timeout?: string;
+  pollIntervalMs?: string;
+  baselineSha?: string;
+  stallStartedAtMs?: string;
+}
+
+interface WatchTarget {
+  repo: string;
+  timeoutMs: number;
+  pollIntervalMs: number;
+}
+
+/** The options of the PR-scoped watch. */
+interface PrWatchOptions extends WatchTarget {
+  pr?: number;
+  baselineSha?: string;
+  stallStartedAtMs?: number | null;
+  stallBailMs?: number;
+}
+
+interface Options extends OutputOptions, PrWatchOptions {
+  commit?: string;
+}
+
+/** The claim refresh that a heartbeat of a wait runs. */
+export type EnsureOwnership = (request: { repo: string; pr?: number; env: NodeJS.ProcessEnv; cwd: string; claimIfMissing: boolean; requireExisting: boolean }) => unknown;
+
+interface Seams {
+  delayImpl?: (ms: number) => Promise<unknown>;
+  now?: () => number;
+  ensureOwnershipImpl?: EnsureOwnership;
+  runChild?: CountedRunChild;
+  headsNeverCheckless?: boolean;
+}
+
+interface ReadRuntime {
+  env: NodeJS.ProcessEnv;
+  ghCommand: string;
+  runChild?: CountedRunChild;
+}
+
+const OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  repo: { type: "string" },
+  pr: { type: "string" },
+  commit: { type: "string" },
+  timeout: { type: "string" },
+  "poll-interval-ms": { type: "string" },
+  "baseline-sha": { type: "string" },
+  "stall-started-at-ms": { type: "string" },
+};
+
+export function parseCiWatchCliArgs(argv: readonly string[]): Options {
+  const { repo, pr, commit, timeout, pollIntervalMs, baselineSha, stallStartedAtMs, ...rest } = parseCommandArgs<Parsed>(argv, OPTIONS, parseError, { positionalLabel: null, flagPattern: /^--/u });
+  const options: Options = { help: false, pollIntervalMs: DEFAULT_POLL_INTERVAL_MS, timeoutMs: COPILOT_REVIEW_WAIT_TIMEOUT_MS, ...rest, repo: repo?.trim() ?? "" };
+  // The runner reads only `help` of a help call.
+  if (options.help) return options;
+  if (pr !== undefined) options.pr = parsePrNumber(pr, parseError);
+  if (commit !== undefined) {
+    options.commit = commit.trim();
+    if (options.commit.length === 0) throw parseError("--commit must not be empty or whitespace-only");
   }
+  if (pollIntervalMs !== undefined) options.pollIntervalMs = parsePositiveMs(pollIntervalMs, "--poll-interval-ms");
+  // Internal: a re-issued capped wait carries the first call's baseline head and stall start.
+  if (baselineSha !== undefined) options.baselineSha = parseBaselineSha(baselineSha, parseError);
+  if (stallStartedAtMs !== undefined) options.stallStartedAtMs = parsePositiveMs(stallStartedAtMs, "--stall-started-at-ms");
   try {
-    options.timeoutMs = resolveTimeoutMs(rawTimeout) ?? options.timeoutMs;
+    options.timeoutMs = resolveTimeoutMs({ timeout }) ?? options.timeoutMs;
   } catch (error) {
     throw parseError(error instanceof Error ? error.message : String(error));
   }
-  if (options.repo === undefined || (options.pr === undefined && options.commit === undefined)) {
+  if (repo === undefined || (options.pr === undefined && options.commit === undefined)) {
     throw parseError("Watching CI requires --repo <owner/name> and either --pr <number> or --commit <oid>");
   }
   if (options.pr !== undefined && options.commit !== undefined) {
@@ -198,7 +194,7 @@ export function parseCiWatchCliArgs(argv) {
   return options;
 }
 
-function parsePositiveMs(raw, flag) {
+function parsePositiveMs(raw: string, flag: string) {
   const value = Number(raw);
   if (!Number.isInteger(value) || value <= 0) {
     throw parseError(`${flag} must be a positive integer`);
@@ -206,17 +202,17 @@ function parsePositiveMs(raw, flag) {
   return value;
 }
 
-function extractPrVisibleCheckNames(statusCheckRollup) {
+function extractPrVisibleCheckNames(statusCheckRollup: ({ name?: unknown; context?: unknown } | null)[]) {
   return statusCheckRollup
     .map((entry) => entry?.name || entry?.context)
-    .filter((name) => typeof name === "string" && name.length > 0);
+    .filter((name): name is string => typeof name === "string" && name.length > 0);
 }
 
 // A null rollup (REST fallback) keeps prVisibleCheckNames null (expected checks unknown), so
 // every non-loop check-run counts and a check-less head stays pending.
-async function fetchPrHeadSha({ repo, pr }, { env, runChild }) {
+async function fetchPrHeadSha({ repo, pr }: { repo: string; pr?: number }, { env, runChild }: ReadRuntime) {
   runChild?.countCalls?.(1);
-  const { headSha, statusCheckRollup } = await readPrHead({ repo, pr }, { env });
+  const { headSha, statusCheckRollup } = await readPrHead({ repo, pr: Number(pr) }, { env });
   // A null rollup means the REST fallback sent a second request.
   if (statusCheckRollup === null) runChild?.countCalls?.(1);
   return { headSha, prVisibleCheckNames: statusCheckRollup === null ? null : extractPrVisibleCheckNames(statusCheckRollup) };
@@ -235,8 +231,8 @@ async function fetchPrHeadSha({ repo, pr }, { env, runChild }) {
  * @returns {{ ciStatus: "success"|"failure"|"pending"|"none", noChecks: boolean, fetchError: boolean, failedChecks: Array<{ name: string, conclusion?: string }>, excludedFailureDetails: Array<string>, checkStateMismatches: Array<object> }}
  */
 async function fetchHeadCiState(
-  { repo, headSha, prVisibleCheckNames },
-  { env, ghCommand, runChild = defaultRunChild },
+  { repo, headSha, prVisibleCheckNames }: { repo: string; headSha: string; prVisibleCheckNames: string[] | null },
+  { env, ghCommand, runChild = defaultRunChild }: ReadRuntime,
 ) {
   const { checkRuns, statuses } = await observeHeadCiSignals(
     { repo, headSha, prVisibleCheckNames },
@@ -308,7 +304,7 @@ async function fetchHeadCiState(
     statusesCount === 0 &&
     // null = expected checks unknown (every REST head read leaves them unknown): stay pending.
     prVisibleCheckNames !== null &&
-    !(nonLoopDerivedPrVisibleNames?.length > 0);
+    !nonLoopDerivedPrVisibleNames?.length;
   // Zero-allocation stall (#1631): at least one real check-run, ALL of them
   // still `queued` (no runner allocated / no job picked up), and no other
   // provider actively progressing — the stall qualifies only when the
@@ -329,7 +325,7 @@ async function fetchHeadCiState(
   };
 }
 
-function buildAttemptBudget(timeoutMs, pollIntervalMs) {
+function buildAttemptBudget(timeoutMs: number, pollIntervalMs: number) {
   if (timeoutMs === 0) {
     return 1;
   }
@@ -340,7 +336,7 @@ function buildAttemptBudget(timeoutMs, pollIntervalMs) {
 
 // Attempt 1 polls immediately (t=0); attempt N waits (N-1)*pollIntervalMs from
 // the watch start, capped by the total timeout budget.
-function buildPollDelayMs(watchStartedAtMs, timeoutMs, pollIntervalMs, attempt, nowMs) {
+function buildPollDelayMs(watchStartedAtMs: number, timeoutMs: number, pollIntervalMs: number, attempt: number, nowMs: number) {
   if (timeoutMs === 0 || attempt <= 1) {
     return 0;
   }
@@ -348,7 +344,10 @@ function buildPollDelayMs(watchStartedAtMs, timeoutMs, pollIntervalMs, attempt, 
   return Math.max(0, scheduledAtMs - nowMs);
 }
 
-function settledResult(state, { settled, status, recovery }) {
+type Poll = Awaited<ReturnType<typeof fetchHeadCiState>> & { headSha: string; attempts?: number };
+
+// `status` stays `any` until run-watch-cycle is typed: it passes it to a parameter that infers `null`.
+function settledResult(state: Poll, { settled, status, recovery }: { settled: boolean; status: any; recovery?: string }) {
   return {
     ok: true,
     status,
@@ -356,7 +355,7 @@ function settledResult(state, { settled, status, recovery }) {
     ciStatus: state.ciStatus,
     failedChecks: state.failedChecks,
     excludedFailureDetails: state.excludedFailureDetails ?? [],
-    ...(state.checkStateMismatches?.length > 0 ? { checkStateMismatches: state.checkStateMismatches } : {}),
+    ...(state.checkStateMismatches.length > 0 ? { checkStateMismatches: state.checkStateMismatches } : {}),
     ...(recovery ? { recovery } : {}),
     headSha: state.headSha,
     attempts: state.attempts,
@@ -388,7 +387,7 @@ export const ZERO_ALLOCATION_STALL_BAIL_MS = 300_000; // ~5 minutes
  *   holds such a head while an Actions suite is unfinished.
  * - fetchError / expected-but-unreported checks → pending (keep polling).
  */
-function terminalStatusFor({ ciStatus, noChecks }, consecutiveNoChecks, graceFloor, headsNeverCheckless) {
+function terminalStatusFor({ ciStatus, noChecks }: { ciStatus: string; noChecks: boolean }, consecutiveNoChecks: number, graceFloor: number, headsNeverCheckless: boolean) {
   if (ciStatus === "failure") return "failure";
   if (ciStatus === "success") return "success";
   // `ci.headsNeverCheckless`: a head with no run yet is never green; keep polling to the budget.
@@ -397,7 +396,7 @@ function terminalStatusFor({ ciStatus, noChecks }, consecutiveNoChecks, graceFlo
 }
 
 export async function watchCiStatus(
-  options,
+  options: PrWatchOptions,
   {
     env = process.env,
     ghCommand = "gh",
@@ -408,6 +407,11 @@ export async function watchCiStatus(
     onBaseline = undefined,
     onStall = undefined,
     headsNeverCheckless = undefined,
+  }: Seams & {
+    env?: NodeJS.ProcessEnv;
+    ghCommand?: string;
+    onBaseline?: (sha: string) => void;
+    onStall?: (startedAtMs: number | null) => void;
   } = {},
 ) {
   const leaseCwd = resolveRepoRoot(process.cwd());
@@ -437,7 +441,7 @@ export async function watchCiStatus(
   // options.stallStartedAtMs resumes the stall clock of a capped call (the cap is under the bail budget).
   let stallStartedAtMs = options.stallStartedAtMs ?? null;
   // Attempt 1 always polls, so the budget-exhausted return below always has a last poll.
-  let lastPoll = null;
+  let lastPoll: Poll | null = null;
   for (let attempt = 1; attempt <= attemptBudget; attempt += 1) {
     // Attempt 1 polls at t=0 (CI may already be terminal); sleep only between
     // subsequent polls so the watcher never burns a full interval before its
@@ -537,7 +541,8 @@ export async function watchCiStatus(
   // Budget exhausted while still pending: report the last poll. A zero-timeout
   // single check reports the live "pending" state; a real watch budget reports "timeout".
   // A mismatch owned by an Actions run names one bounded recovery; the check itself stays pending ("PR wait check-state mismatch diagnostic" in skills/docs/copilot-ci-status-contract.md).
-  const mismatchRunId = lastPoll.checkStateMismatches?.find((entry) => entry.runId)?.runId;
+  if (!lastPoll) throw new Error("the watch made no poll");
+  const mismatchRunId = lastPoll.checkStateMismatches.find((entry) => entry.runId)?.runId;
   return settledResult({ ...lastPoll, attempts: attemptBudget }, {
     settled: false,
     status: options.timeoutMs === 0 ? "pending" : "timeout",
@@ -577,8 +582,8 @@ const FAILURE_RUN_CONCLUSIONS = new Set([
  *
  * @returns {{ ciStatus: "success"|"failure"|"pending", failedRuns: Array<{ name: string, conclusion: string }>, runCount: number }}
  */
-async function fetchCommitCiState({ repo, commit }, { env, ghCommand }) {
-  const runs = await listCommitRuns({ repo, commit }, { env, ghCommand });
+async function fetchCommitCiState({ repo, commit }: { repo: string; commit: string }, { env }: { env: NodeJS.ProcessEnv }) {
+  const runs = await listCommitRuns({ repo, commit }, { env });
   const failedRuns = runs
     .filter((run) => FAILURE_RUN_CONCLUSIONS.has(run?.conclusion))
     .map((run) => ({ name: typeof run?.name === "string" ? run.name : "unknown", conclusion: run.conclusion }));
@@ -594,7 +599,7 @@ async function fetchCommitCiState({ repo, commit }, { env, ghCommand }) {
   return { ciStatus, failedRuns, runCount: runs.length };
 }
 
-function commitSettledResult(commit, state, { settled, status, attempts }) {
+function commitSettledResult(commit: string, state: Awaited<ReturnType<typeof fetchCommitCiState>>, { settled, status, attempts }: { settled: boolean; status: string; attempts: number }) {
   return {
     ok: true,
     status,
@@ -608,12 +613,12 @@ function commitSettledResult(commit, state, { settled, status, attempts }) {
 }
 
 export async function watchCommitCiStatus(
-  options,
-  { env = process.env, ghCommand = "gh", delayImpl = delay, now = Date.now } = {},
+  options: WatchTarget & { commit: string },
+  { env = process.env, delayImpl = delay, now = Date.now }: Seams & { env?: NodeJS.ProcessEnv } = {},
 ) {
   const attemptBudget = buildAttemptBudget(options.timeoutMs, options.pollIntervalMs);
   const watchStartedAtMs = now();
-  let lastState = null;
+  let lastState: Awaited<ReturnType<typeof fetchCommitCiState>> | null = null;
   for (let attempt = 1; attempt <= attemptBudget; attempt += 1) {
     if (attempt > 1) {
       if (options.timeoutMs > 0 && now() - watchStartedAtMs > options.timeoutMs) { break; }
@@ -631,9 +636,10 @@ export async function watchCommitCiStatus(
         timeoutMs: options.timeoutMs,
         now,
         delayImpl,
+        onHeartbeat: undefined,
       });
     }
-    lastState = await fetchCommitCiState({ repo: options.repo, commit: options.commit }, { env, ghCommand });
+    lastState = await fetchCommitCiState({ repo: options.repo, commit: options.commit }, { env });
     if (lastState.ciStatus === "failure" || lastState.ciStatus === "success") {
       return commitSettledResult(options.commit, lastState, {
         settled: true,
@@ -642,6 +648,7 @@ export async function watchCommitCiStatus(
       });
     }
   }
+  if (!lastState) throw new Error("the watch made no poll");
   return commitSettledResult(options.commit, lastState, {
     settled: false,
     status: options.timeoutMs === 0 ? "pending" : "timeout",
@@ -649,29 +656,16 @@ export async function watchCommitCiStatus(
   });
 }
 
-export async function runCli(
-  argv = process.argv.slice(2),
-  {
-    stdout = process.stdout,
-    stderr = process.stderr,
-    env = process.env,
-    ghCommand = "gh",
-    ...watchDeps
-  } = {},
-) {
-  const requested = parseCiWatchCliArgs(argv);
-  if (requested.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
+async function watchCi(requested: Options & { argv: string[] }, { env, ghCommand, stderr, ...watchDeps }: CommandContext & Seams) {
   // GATE-EXEC-BOUNDED-WAIT-CAP: one call waits at most the cap; a longer request returns a pending result.
   const { timeoutMs, remainingMs } = capWait(requested.timeoutMs);
   // Only a capped call clamps: a poll interval above the cap would leave one poll per call, so the no-checks grace never accrues.
   const options = { ...requested, timeoutMs, pollIntervalMs: remainingMs > 0 ? Math.min(requested.pollIntervalMs, timeoutMs) : requested.pollIntervalMs };
   const startedAtMs = (watchDeps.now ?? Date.now)();
-  const carry = { "--baseline-sha": options.baselineSha, "--stall-started-at-ms": options.stallStartedAtMs };
-  let result = options.commit !== undefined
-    ? await watchCommitCiStatus(options, { env, ghCommand, ...watchDeps })
+  const carry: Record<string, string | number | null | undefined> = { "--baseline-sha": options.baselineSha, "--stall-started-at-ms": options.stallStartedAtMs };
+  const { commit } = options;
+  const result = commit !== undefined
+    ? await watchCommitCiStatus({ ...options, commit }, { env, ...watchDeps })
     : await watchCiStatus(options, {
       env,
       ghCommand,
@@ -682,14 +676,23 @@ export async function runCli(
   const leftMs = remainingMs > 0 ? requested.timeoutMs - ((watchDeps.now ?? Date.now)() - startedAtMs) : 0;
   if (result.status === "timeout" && leftMs > 0) {
     // The re-issue deducts actual elapsed time, not the cap: a default-poll slice ends before the cap.
-    result = { ...result, ...pendingFields({ remainingMs: leftMs, command: scriptCommand(import.meta.url), argv, carry: options.commit !== undefined ? {} : carry }) };
+    return { ...result, ...pendingFields({ remainingMs: leftMs, command: scriptCommand(import.meta.url), argv: requested.argv, carry: commit !== undefined ? {} : carry }) };
   }
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
+  return result;
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
+const SHELL: CommandShell<Options & { argv: string[] }, Awaited<ReturnType<typeof watchCi>>, Seams> = {
+  usage: `${USAGE}\n`,
+  parse: (argv) => ({ ...parseCiWatchCliArgs(argv), argv }),
+  operate: watchCi,
+  formatError: formatCliError,
+  strictPaths: false,
+};
+
+async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

@@ -8,10 +8,32 @@ import {
 } from "@dev-loops/core/loop/copilot-ci-status";
 import { readHeadCheckSuites, readHeadCi } from "@dev-loops/core/github/ci-reads";
 
+// The fields of a REST check run and commit status that the signals read.
+interface CheckRun {
+  name?: string;
+  status?: string;
+  conclusion?: string | null;
+  completed_at?: string | null;
+  details_url?: unknown;
+}
+
+interface CommitStatusRow {
+  state?: unknown;
+  context?: unknown;
+}
+
+/** A `runChild` of a caller that counts its GitHub calls. */
+export type CountedRunChild = typeof defaultRunChild & { countCalls?: (count: number) => void };
+
+interface ReadRuntime {
+  env?: NodeJS.ProcessEnv;
+  ghCommand?: string;
+  runChild?: CountedRunChild;
+}
+
 // Failing commit-status contexts (state "failure"/"error"), e.g. CircleCI which
 // reports through the status API rather than as check-runs.
-function extractFailedStatusContexts(statuses) {
-  if (!Array.isArray(statuses)) return [];
+function extractFailedStatusContexts(statuses: CommitStatusRow[]) {
   return statuses
     .filter((s) => {
       const state = typeof s?.state === "string" ? s.state.toLowerCase() : "";
@@ -25,7 +47,7 @@ function extractFailedStatusContexts(statuses) {
 
 function invalidCheckRuns() {
   return {
-    ok: false,
+    ok: false as const,
     rawCount: null,
     nonLoopDerivedCount: null,
     loopDerivedFailureDetails: [],
@@ -38,7 +60,7 @@ function invalidCheckRuns() {
 
 function invalidStatuses() {
   return {
-    ok: false,
+    ok: false as const,
     rawCount: null,
     nonLoopDerivedCount: null,
     commitStatus: null,
@@ -48,7 +70,7 @@ function invalidStatuses() {
 }
 
 // `{ runId }` from an Actions job URL (/actions/runs/<run>/job/<job>), else `{}` (a check Actions does not own).
-function actionsRunId(detailsUrl) {
+function actionsRunId(detailsUrl: unknown): { runId?: number } {
   const match = /\/actions\/runs\/([1-9]\d*)\/job\/\d+$/.exec(typeof detailsUrl === "string" ? detailsUrl : "");
   return match ? { runId: Number(match[1]) } : {};
 }
@@ -60,7 +82,7 @@ function actionsRunId(detailsUrl) {
 // wait never blocks on the loop's own derived signal; PR-visible filtering,
 // full-set, and hidden ("excluded") signals are computed so each caller can
 // retain its own projection. A failed read is `ok: false` (never fabricated empty).
-function parseHeadCheckRuns(checkRuns, prVisibleCheckNames) {
+function parseHeadCheckRuns(checkRuns: CheckRun[] | null, prVisibleCheckNames: string[] | null | undefined) {
   if (!checkRuns) return invalidCheckRuns();
 
   // A cancelled run with a same-name run that is not cancelled (a duplicate
@@ -76,7 +98,7 @@ function parseHeadCheckRuns(checkRuns, prVisibleCheckNames) {
     summarizeHeadScopedCheckRunsSignal({ check_runs: loopDerivedRuns }).status === "failure"
       ? [LOOP_DERIVED_CI_CHECK_NAME]
       : [];
-  const visibleSet = prVisibleCheckNames?.length > 0 ? new Set(prVisibleCheckNames) : null;
+  const visibleSet = prVisibleCheckNames?.length ? new Set(prVisibleCheckNames) : null;
   const visibleRuns = visibleSet
     ? nonLoopDerivedRuns.filter((run) => !run.name || visibleSet.has(run.name))
     : nonLoopDerivedRuns;
@@ -84,7 +106,7 @@ function parseHeadCheckRuns(checkRuns, prVisibleCheckNames) {
     ? nonLoopDerivedRuns.filter((run) => run.name && !visibleSet.has(run.name))
     : [];
   return {
-    ok: true,
+    ok: true as const,
     rawCount: checkRuns.length,
     nonLoopDerivedCount: nonLoopDerivedRuns.length,
     loopDerivedFailureDetails,
@@ -110,7 +132,7 @@ function parseHeadCheckRuns(checkRuns, prVisibleCheckNames) {
 
 // Turn one head's commit statuses (null: failed read) into raw, lossless signals. The same
 // gate-evidence loop-derived exclusion is mirrored for the commit-status API.
-function parseHeadCommitStatuses(allStatuses) {
+function parseHeadCommitStatuses(allStatuses: CommitStatusRow[] | null) {
   if (!allStatuses) return invalidStatuses();
 
   const { matched: loopDerivedStatuses, rest: nonLoopDerivedStatuses } =
@@ -120,7 +142,7 @@ function parseHeadCommitStatuses(allStatuses) {
       ? [LOOP_DERIVED_CI_CHECK_NAME]
       : [];
   return {
-    ok: true,
+    ok: true as const,
     rawCount: allStatuses.length,
     nonLoopDerivedCount: nonLoopDerivedStatuses.length,
     commitStatus: normalizeHeadScopedCommitStatus({ statuses: nonLoopDerivedStatuses }),
@@ -132,10 +154,10 @@ function parseHeadCommitStatuses(allStatuses) {
 // A workflow run has a `github-actions` check suite before its first job creates a check run.
 // Suites of other apps stay `queued` when the app reports nothing, so they are ignored.
 // A failed or unparseable read counts as unfinished: it must never settle a head green.
-export async function hasUnfinishedActionsSuite({ repo, headSha }, { env, runChild = defaultRunChild }) {
-  runChild?.countCalls?.(1);
+export async function hasUnfinishedActionsSuite({ repo, headSha }: { repo: string; headSha: string }, { env, runChild = defaultRunChild }: ReadRuntime) {
+  runChild.countCalls?.(1);
   const suites = await readHeadCheckSuites({ repo, headSha }, { env });
-  return suites === null || suites.some((suite) => suite?.app?.slug === "github-actions" && suite.status !== "completed");
+  return suites === null || suites.some((suite: { app?: { slug?: string }; status?: string } | null) => suite?.app?.slug === "github-actions" && suite.status !== "completed");
 }
 
 /**
@@ -161,11 +183,11 @@ export async function hasUnfinishedActionsSuite({ repo, headSha }, { env, runChi
  * }}
  */
 export async function observeHeadCiSignals(
-  { repo, headSha, prVisibleCheckNames },
-  { env, runChild = defaultRunChild },
+  { repo, headSha, prVisibleCheckNames }: { repo: string; headSha: string; prVisibleCheckNames?: string[] | null },
+  { env, runChild = defaultRunChild }: ReadRuntime,
 ) {
   // The reads start no child. A caller that counts its GitHub calls hangs `countCalls` on its `runChild`.
-  runChild?.countCalls?.(2);
+  runChild.countCalls?.(2);
   const { checkRuns, statuses } = await readHeadCi({ repo, headSha }, { env });
   return {
     checkRuns: parseHeadCheckRuns(checkRuns, prVisibleCheckNames),
