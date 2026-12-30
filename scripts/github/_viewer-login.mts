@@ -1,3 +1,4 @@
+import "@dev-loops/core/config/gh-settings"; // gh throttle pacing for this gh read
 import { ghJson } from "@dev-loops/core/github/gh";
 
 type GhRuntime = NonNullable<Parameters<typeof ghJson>[1]>;
