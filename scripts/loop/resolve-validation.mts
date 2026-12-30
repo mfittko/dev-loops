@@ -1,12 +1,10 @@
 #!/usr/bin/env node
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, realpathSync, rmSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import { parse as parseYaml } from "yaml";
-
-import { ValidationConfig, resolveValidationConfig } from "@dev-loops/core/config";
+import { ValidationConfig, readDevloopsFile, resolveValidationConfig } from "@dev-loops/core/config";
 import { resolveTargetedValidation, selectAutoValidation } from "@dev-loops/core/loop/validation-classify";
 import { LOOP_DERIVED_CI_CHECK_NAMES, deriveLoopCiStatusFromRollup, partitionEntriesByCheckName } from "@dev-loops/core/loop/copilot-ci-status";
 
@@ -21,7 +19,6 @@ import { JQ_OUTPUT_USAGE, preflightFieldsSpec, preflightJqFilter, runCommandCli,
 import { buildValidationArtifact, classifyPackageSuites, defaultReadPrTitle, parseRunGateValidationCliArgs, readPackageScripts, stripAnsi } from "./run-gate-validation.mts";
 import { gitEnvNoDirOverrides, resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { staleBaseReason } from "./pre-write-remote-freshness-guard.mts";
-import { DEVLOOPS_CONFIG_PATHS } from "../lib/gate-config-sources.mts";
 import { readDefaultBranchConfig } from "./standing-authorization.mts";
 
 const USAGE = `Usage: dev-loops gate resolve-validation --profile <auto|targeted|full-repository> --repo <owner/name> --pr <number> --gate <gate> --head-sha <full SHA> [--suite <script>]... [--tmp-root <dir>] [--base <branch>]\nTargeted profile requires at least one explicit --suite. Profile auto selects the profile and suites from the changed paths and takes no --suite.\n--base names the PR base: the stale-base check and the changed-path diff use origin/<branch>. Without it they use origin/HEAD.\n${JQ_OUTPUT_USAGE}`;
@@ -163,11 +160,10 @@ const NOT_CONFIGURED_WARNING = "validation not performed: no validation is confi
 // wins), so both sides of the comparison read the same layer: the merged loader
 // config also carries `.pi/dev-loop/defaults.*`, which the base side never sees.
 export function readCheckoutValidation(repoRoot: string) {
-  const name = DEVLOOPS_CONFIG_PATHS.find((candidate) => existsSync(path.join(repoRoot, candidate)));
   let raw;
   try {
-    raw = name ? ((name.endsWith(".json") ? JSON.parse : parseYaml) as (text: string) => { validation?: unknown } | null)(readFileSync(path.join(repoRoot, name), "utf8"))?.validation : undefined;
-  } catch { return { reason: `checkout ${name} does not parse` }; }
+    raw = readDevloopsFile(repoRoot)?.validation;
+  } catch (error) { return { reason: `checkout settings do not parse: ${(error as Error).message}` }; }
   const parsed = ValidationConfig.optional().safeParse(raw);
   if (!parsed.success) return { reason: "checkout validation config is malformed" };
   return { validation: resolveValidationConfig({ validation: parsed.data }) };

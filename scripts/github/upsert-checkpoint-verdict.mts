@@ -4,7 +4,7 @@ import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import { wrapOperatorOwnedPhrases } from "@dev-loops/core/github/operator-owned-lines";
-import { loadDevLoopConfig, resolveEffectiveCopilotRoundCap, resolveGateConfig, resolveRefinementConfig, resolveRejectForeignAngles, resolveRequireFanoutEvidence } from "@dev-loops/core/config";
+import { ConfigLoadFailedError, configLoadFailure, loadDevLoopConfig, resolveEffectiveCopilotRoundCap, resolveGateConfig, resolveRefinementConfig, resolveRejectForeignAngles, resolveRequireFanoutEvidence } from "@dev-loops/core/config";
 import { GATE_FULL_LABEL, resolveGateAngleContract, resolveLightMode } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { BLOCKED_BY_OPERATOR_STEPS, GATE_CONFIG_KEY, baseAngleName, checkFanoutAngleCoverage, freshAngleNames, composeReviewVerdict, isFullyJudged, isOpenActItem, isPastRoundCap, JUDGE_DISPOSITIONS, listOpenActItems, normalizeSeverity, normalizeSeverityCounts, pastCapBlockers, provenanceConsistencyError, resolveFindingFile } from "@dev-loops/core/loop/gate-fanin";
 import { composeBodyOnlyConvergedDraftGate, composeLowOnlyConvergedMarker, convergedActItemKey } from "@dev-loops/core/loop/fixer-disposition";
@@ -2217,9 +2217,11 @@ async function postCheckpointVerdict(options: Loose, { env = process.env, ghComm
   // must not be the one place a schema-invalid config still resolves gate
   // config and posts. Checked before any GitHub read so the refusal is
   // immediate and side-effect free.
-  const { config, errors: configErrors } = await loadDevLoopConfig({ repoRoot });
-  if (Array.isArray(configErrors) && configErrors.length > 0) {
-    throw new Error(`This worktree's config (repoRoot ${JSON.stringify(repoRoot)}) could not be fully loaded/validated; refusing to post a gate verdict: ${JSON.stringify(configErrors)}`);
+  const loaded = await loadDevLoopConfig({ repoRoot });
+  const { config } = loaded;
+  const failure = configLoadFailure(loaded);
+  if (failure) {
+    throw new Error(`This worktree's config (repoRoot ${JSON.stringify(repoRoot)}) could not be fully loaded/validated; refusing to post a gate verdict: ${new ConfigLoadFailedError(failure).message}`);
   }
   // Root cause 1: allow resurrected sessions to claim ownership when the previous
   // run's coordination record is stale. Without this, a new run ID is rejected even

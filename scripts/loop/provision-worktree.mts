@@ -35,7 +35,7 @@ import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs } from "../_cli-primitives.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
-import { assertConfigLoaded, loadDevLoopConfig, resolveWorktreeConfig } from "@dev-loops/core/config";
+import { assertConfigLoaded, ConfigLoadFailedError, configLoadFailure, loadDevLoopConfig, resolveWorktreeConfig } from "@dev-loops/core/config";
 import { resolveRoleModel } from "@dev-loops/core/config/role-routing";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
@@ -338,8 +338,11 @@ export async function provisionWorktree({ worktreePath, repoRoot }: { worktreePa
       } else {
         const { renderProjectAgents } = await import("../lib/pi-agent-render.mts");
         // The worktree branch may change Pi model/role mapping: pin from the worktree's own config, not the main checkout's.
-        const { config: dstConfig, errors: dstErrors } = await loadConfig({ repoRoot: dst });
-        const dstSafeConfig = dstErrors && dstErrors.length > 0 ? null : dstConfig;
+        // It goes on with a broken file, because the lane that repairs the file needs its worktree.
+        const dstLoad = await loadConfig({ repoRoot: dst });
+        const failure = configLoadFailure(dstLoad);
+        if (failure) logWarn(`worktree settings are broken, so .pi/agents pins no model: ${new ConfigLoadFailedError(failure).message}`);
+        const dstSafeConfig = failure ? null : dstLoad.config;
         renderProjectAgents(dst, path.join(dst, "agents"), (role) => resolveRoleModel(dstSafeConfig, { role, harness: "pi" }));
         actions.push({ entry: ".pi/agents", mode: "render", dest: path.join(dst, ".pi", "agents") });
       }

@@ -6,9 +6,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
-// Each command's answer for four states of the settings file: broken, doubled (a broken bare file
-// beside a valid `.devloops.yaml`), empty and missing. A cell is the exit status, plus `R` when the
-// output refuses the settings file, plus `g` when the command reached `gh`, which fails on every call.
+// Each command's answer for five states of the settings file: broken, doubled (a broken bare file
+// beside a valid `.devloops.yaml`), empty, missing and invalid (parses, fails the file schema). A cell
+// is the exit status, plus `R` when the output refuses the settings file, plus `g` when the command
+// reached `gh`, which fails on every call.
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const SHA = "a".repeat(40);
 const STATES = {
@@ -16,18 +17,27 @@ const STATES = {
   doubled: { ".devloops": "gates: [", ".devloops.yaml": "version: 1\n" },
   empty: { ".devloops": "" },
   missing: {},
+  invalid: { ".devloops": "version: 1\nqueue:\n  statusColumns:\n    done: 5\n" },
 };
 // A refusal names the file and the repair.
 const REFUSAL = /^(?=[\s\S]*\.devloops)(?=[\s\S]*Fix or remove)/u;
+const PLAN = [
+  "# Plan", "", "## Status", "Draft.", "", "## Objective", "Do the thing.", "", "## In scope", "- the slice", "",
+  "## Explicit non-goals", "- no rewrite", "", "## Acceptance criteria", "", "- It works.", "", "## Definition of done", "", "- Tests pass.", "",
+].join("\n");
 
 const BOARD = ["--repo", "o/r", "--project", "1"];
 const COMMANDS = [
   ["github/comment-issue", ["--repo", "o/r", "--issue", "1", "--body", "## 🔬 Grill / refinement results"]],
+  ["github/create-issue", ["--repo", "o/r", "--title", "t", "--body", "b"]],
   ["github/close-gate-findings", ["--ledger", "ledger.json"]],
   ["loop/spec-context", ["--repo", "o/r", "--issue", "1", "--content-file", "content.md"]],
   ["loop/ui-review-drive", ["--repo-root", ".", "--app-url", "http://127.0.0.1:1", "--output-dir", "tmp/out"]],
+  ["loop/visual-grill-capture", ["--repo-root", ".", "--app-url", "http://127.0.0.1:1", "--output-dir", "tmp/out", "--descriptor", "{\"name\":\"s\",\"steps\":[{\"action\":\"goto\",\"url\":\"http://127.0.0.1:1/\"}]}"]],
   ["loop/emit-worker-work-order", ["--role", "developer", "--harness", "claude", "--repo", "o/r", "--issue", "1", "--instruction-file", "instruction.json"]],
   ["loop/record-pre-pr-review", ["--scan", "--no-linked-issue"]],
+  // `HEAD` needs a clean tree at that commit, so the harness commits the files for this row.
+  ["loop/resolve-validation", ["--profile", "targeted", "--suite", "test", "--repo", "o/r", "--pr", "1", "--gate", "draft_gate", "--head-sha", "HEAD"]],
   ["loop/provision-worktree", ["--worktree-path", "tmp/wt", "--repo-root", "."]],
   ["loop/ensure-worktree", ["--repo-root", ".", "--slug", "y"]],
   ["loop/run-post-merge-actions", ["--repo-root", "."]],
@@ -40,6 +50,7 @@ const COMMANDS = [
   ["github/resolve-tracker-local-spec", ["--repo", "o/r", "--issue", "1"]],
   ["github/post-gate-findings", ["--repo", "o/r", "--pr", "1", "--gate", "draft_gate", "--head-sha", SHA, "--findings", "[]"]],
   ["github/create-pr", ["--repo", "o/r", "--base", "main", "--head", "x", "--title", "t", "--body", "b"]],
+  ["refine/promote-plan", ["--plan-file", "plan.md"]],
   ["projects/add-queue-item", [...BOARD, "--item", "1"]],
   ["projects/move-queue-item", [...BOARD, "--item", "1", "--to-column", "Done"]],
   ["projects/reorder-queue-item", [...BOARD, "--item", "1"]],
@@ -56,7 +67,7 @@ function answer(script, args, files) {
   const dir = mkdtempSync(path.join(os.tmpdir(), "settings-answers-"));
   try {
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
-    const git = (...argv) => spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...argv], { cwd: dir, env, timeout: 30_000 });
+    const git = (...argv) => spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...argv], { cwd: dir, env, encoding: "utf8", timeout: 30_000 });
     git("init", "-q", "-b", "main");
     git("commit", "-q", "--allow-empty", "-m", "base");
     git("remote", "add", "origin", dir);
@@ -66,13 +77,23 @@ function answer(script, args, files) {
     git("commit", "-q", "--allow-empty", "-m", "work");
     const ledger = { repo: "o/r", pr: 1, gate: "draft_gate", headSha: SHA, findings: [] };
     writeFileSync(path.join(dir, "ledger.json"), JSON.stringify(ledger));
-    writeFileSync(path.join(dir, "instruction.json"), JSON.stringify({ commands: ["true"] }));
+    writeFileSync(path.join(dir, "instruction.json"), JSON.stringify({ correction: "x" }));
+    writeFileSync(path.join(dir, "plan.md"), PLAN);
     mkdirSync(path.join(dir, "bin"));
     const ghCalled = path.join(dir, "bin", "called");
     writeFileSync(path.join(dir, "bin", "gh"), `#!/bin/sh\n: > '${ghCalled}'\necho 'gh stub' >&2\nexit 1\n`);
     chmodSync(path.join(dir, "bin", "gh"), 0o755);
     for (const [name, text] of Object.entries(files)) writeFileSync(path.join(dir, name), text);
-    const run = spawnSync(process.execPath, [path.join(repoRoot, "scripts", `${script}.mts`), ...args], {
+    let argv = args;
+    if (args.includes("HEAD")) {
+      git("add", "-A");
+      git("commit", "-q", "-m", "files");
+      // The run writes runtime files under HOME, which is `dir`.
+      writeFileSync(path.join(dir, ".git", "info", "exclude"), "*\n");
+      const head = git("rev-parse", "HEAD").stdout.trim();
+      argv = args.map((arg) => (arg === "HEAD" ? head : arg));
+    }
+    const run = spawnSync(process.execPath, [path.join(repoRoot, "scripts", `${script}.mts`), ...argv], {
       cwd: dir,
       encoding: "utf8",
       timeout: 30_000,
@@ -84,39 +105,45 @@ function answer(script, args, files) {
   }
 }
 
-// broken, doubled, empty, missing. A repaired file answers as `missing` does: no settings refusal.
+// broken, doubled, empty, missing, invalid. A repaired file answers as `missing` does: no settings refusal.
 const EXPECTED = {
-  "github/close-gate-findings": "1 1 1 1",
-  "github/comment-issue": "1R 1R 1R 1g",
-  "github/create-pr": "1R 1R 1R 1",
-  "github/offer-human-handoff": "1R 1R 1R 0",
-  "github/post-gate-findings": "1R 1R 1R 0",
-  "github/resolve-handoff-candidates": "1R 1R 1R 0",
-  "github/resolve-tracker-local-spec": "1R 1R 1R 1g",
-  "loop/detect-change-scope": "1R 1R 1R 0",
-  "loop/emit-worker-work-order": "1R 1R 1R 1",
-  "loop/ensure-worktree": "1R 1R 1R 0",
-  "loop/outer-loop": "1R 1R 1R 1",
-  "loop/print-gates": "0 0 0 0",
-  "loop/provision-worktree": "1R 1R 1R 0",
-  "loop/record-pre-pr-review": "1R 1R 1R 0",
-  "loop/resolve-human-merge-only": "0 0 0 0",
-  "loop/run-post-merge-actions": "1R 1R 1R 0",
-  "loop/spec-context": "1R 1R 1R 1g",
-  "loop/ui-review-drive": "1R 1R 1R 1",
-  "projects/add-queue-item": "2R 2R 2R 2g",
-  "projects/archive-done-items": "2R 2R 2R 2g",
-  "projects/ensure-queue-board": "2R 2R 2R 2g",
-  "projects/list-parked-unrefined-items": "2R 2R 2R 2g",
-  "projects/list-queue-items": "2R 2R 2R 2g",
-  "projects/move-queue-item": "2R 2R 2R 2g",
-  "projects/reconcile-queue": "2R 2R 2R 2g",
-  "projects/remove-queue-item": "2R 2R 2R 2g",
-  "projects/reorder-queue-item": "2R 2R 2R 2g",
-  "projects/resolve-active-board-item": "2R 2R 2R 2g",
+  "github/close-gate-findings": "1 1 1 1 1",
+  "github/comment-issue": "1R 1R 1R 1g 1R",
+  "github/create-issue": "1R 1R 1R 1 1R",
+  "github/create-pr": "1R 1R 1R 1 1R",
+  "github/offer-human-handoff": "1R 1R 1R 0 1R",
+  "github/post-gate-findings": "1R 1R 1R 0 1R",
+  "github/resolve-handoff-candidates": "1R 1R 1R 0 1R",
+  "github/resolve-tracker-local-spec": "1R 1R 1R 1g 1R",
+  "loop/detect-change-scope": "1R 1R 1R 0 1R",
+  // A schema error refuses after the issue read, so the `gh` stub answers first here.
+  "loop/emit-worker-work-order": "1R 1R 1R 1g 1g",
+  "loop/ensure-worktree": "1R 1R 1R 0 1R",
+  "loop/outer-loop": "1R 1R 1R 1 1R",
+  "loop/print-gates": "0 0 0 0 0",
+  "loop/provision-worktree": "1R 1R 1R 0 1R",
+  "loop/record-pre-pr-review": "1R 1R 1R 0 1R",
+  "loop/resolve-human-merge-only": "0 0 0 0 0",
+  // The checkout reader reads the `validation` block alone, so a schema error elsewhere passes it.
+  "loop/resolve-validation": "1R 1R 1R 1g 1g",
+  "loop/run-post-merge-actions": "1R 1R 1R 0 1R",
+  "loop/spec-context": "1R 1R 1R 1g 1R",
+  "loop/ui-review-drive": "1R 1R 1R 1 1R",
+  "loop/visual-grill-capture": "1R 1R 1R 1 1R",
+  "projects/add-queue-item": "2R 2R 2R 2g 2R",
+  "projects/archive-done-items": "2R 2R 2R 2g 2R",
+  "projects/ensure-queue-board": "2R 2R 2R 2g 2R",
+  "projects/list-parked-unrefined-items": "2R 2R 2R 2g 2R",
+  "projects/list-queue-items": "2R 2R 2R 2g 2R",
+  "projects/move-queue-item": "2R 2R 2R 2g 2R",
+  "projects/reconcile-queue": "2R 2R 2R 2g 2R",
+  "projects/remove-queue-item": "2R 2R 2R 2g 2R",
+  "projects/reorder-queue-item": "2R 2R 2R 2g 2R",
+  "projects/resolve-active-board-item": "2R 2R 2R 2g 2R",
+  "refine/promote-plan": "1R 1R 1R 1 1R",
 };
 
-test("each command's answer for a broken, doubled, empty and missing settings file", () => {
+test("each command's answer for a bad or missing settings file", () => {
   const actual = Object.fromEntries(COMMANDS.map(([script, args]) => [script, Object.values(STATES).map((files) => answer(script, args, files)).join(" ")]));
   assert.deepEqual(actual, EXPECTED);
 }, 240_000);

@@ -6,7 +6,7 @@
 // (the only enforcement path for the actor-independent human-merge invariant) is caught here.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
@@ -51,3 +51,14 @@ for (const humanMergeOnly of [true, false]) {
     });
   });
 }
+
+test("resolve-human-merge-only prints true when the load has errors, over a lower layer that sets false", async () => {
+  await withTempDir(async (fixture) => {
+    await mkdir(path.join(fixture, ".pi", "dev-loop"), { recursive: true });
+    await writeFile(path.join(fixture, ".pi", "dev-loop", "defaults.yaml"), "version: 1\nautonomy:\n  humanMergeOnly: false\n");
+    await writeFile(path.join(fixture, ".devloops"), "autonomy: [");
+    const r = spawnSync((Bun.which("node") ?? "node"), [scriptPath], { cwd: fixture, encoding: "utf8", timeout: 30_000, env: { ...gitEnvNoDirOverrides(), GIT_INDEX_FILE: undefined } });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, "true\n");
+  });
+});

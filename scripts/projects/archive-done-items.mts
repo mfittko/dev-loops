@@ -222,7 +222,7 @@ async function operate(args: Args, { env, cwd = process.cwd() }: CommandContext 
   // Resolve board + threshold defaults from .devloops when the flags are absent.
   // Precedence: explicit --project flag > tracker.board.number/title.
   //             explicit --older-than flag > queue.archiveOlderThanDays > 7d.
-  applyDevloopsBoard(args, cwd, undefined);
+  await applyDevloopsBoard(args, cwd, undefined);
   const settings = resolveSettings(cwd);
   if (args.olderThan === undefined && settings && "olderThanDays" in settings && settings.olderThanDays) {
     args.olderThanDefault = `${settings.olderThanDays}d`;

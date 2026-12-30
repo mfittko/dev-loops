@@ -67,7 +67,7 @@ import { verifyBriefingPrefixesForHead } from "../github/verify-briefing-prefixe
 import { isDispatchPromptRecordEntry, verifyDispatchPromptLayoutForHead } from "../github/verify-dispatch-prompt-layout.mts";
 import { unitDelivery } from "../github/_work-order-protocol.mts";
 import { resolveGateArtifactTmpRoot, toolchainRootMismatch } from "./_repo-root-resolver.mts";
-import { loadDevLoopConfig, resolveGateConfig } from "@dev-loops/core/config";
+import { ConfigLoadFailedError, configLoadFailure, loadDevLoopConfig, resolveGateConfig } from "@dev-loops/core/config";
 import { resolveGateAngleContract } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { angleReviewSurface } from "@dev-loops/core/loop/gate-carry-forward";
 import { FANIN_SYNTHETIC_ANGLES, SEVERITY_ORDER, VALID_SEVERITIES, baseAngleName, checkFanoutAngleCoverage, checkResolvedAngleEvidence, consolidateFanin,countDistinctReviewers, normalizeSeverity, toFindingsLogShape, VERIFIED_ITEMS_ANGLES } from "@dev-loops/core/loop/gate-fanin";
@@ -1409,14 +1409,16 @@ export async function consolidateGateFanin(options) {
     if (!rootStat?.isDirectory()) {
       throw new Error(`--repo-root ${JSON.stringify(repoRoot)} is not an existing directory`);
     }
-    const { config, errors } = await loadDevLoopConfig({ repoRoot });
+    const loaded = await loadDevLoopConfig({ repoRoot });
+    const { config } = loaded;
     // loadDevLoopConfig never throws: on a parse/validation failure it still
     // returns `config` merged from the shipped defaults, silently replacing
     // this worktree's real gates.<gate>.blockCleanOnFindingSeverities with
     // ["high"]. Since --gate was given specifically to honor that config, a
     // failed load must fail closed here.
-    if (Array.isArray(errors) && errors.length > 0) {
-      throw new Error(`--gate ${options.gate} was given but this worktree's config (--repo-root ${JSON.stringify(repoRoot)}) could not be fully loaded/validated: ${JSON.stringify(errors)}`);
+    const failure = configLoadFailure(loaded);
+    if (failure) {
+      throw new Error(`--gate ${options.gate} was given but this worktree's config (--repo-root ${JSON.stringify(repoRoot)}) could not be fully loaded/validated: ${new ConfigLoadFailedError(failure).message}`);
     }
     // "review" has no config section of its own; its computed verdict reuses
     // pre_approval_gate's configured blocking severities (the stricter gate's

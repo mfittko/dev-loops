@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
-import { chooseConfigFile } from "../config/config.mts";
+import { chooseConfigFile, loadDevLoopConfigStrict } from "../config/config.mts";
 import type { ItemRef, ProjectRef, ProjectSelector } from "./board-access.mts";
 
 export type { ItemRef, ProjectRef, ProjectSelector };
@@ -41,11 +41,14 @@ export function readDevloopsSettings(repoRoot: string): DevloopsSettings {
   }
 }
 
-// `readDevloopsSettings` for a command that must not write on a broken settings file.
-function requireDevloopsSettings(repoRoot: string, config = readDevloopsSettings(repoRoot)): DevloopsSettings {
-  if (config.error === undefined) return config;
-  const recovery = "Fix or remove the named settings file, then run the command again.";
-  throw Object.assign(new Error(`invalid settings file: ${config.error}. ${recovery}`), { code: "CONFIG_ERROR", recovery });
+// The loader's verdict (parse, file schema, every layer) for a command that must not write on a broken settings file.
+async function requireDevloopsSettings(repoRoot: string): Promise<void> {
+  try {
+    await loadDevLoopConfigStrict({ repoRoot });
+  } catch (err) {
+    // The queue commands map CONFIG_ERROR to exit 2.
+    throw Object.assign(err as Error, { code: "CONFIG_ERROR" });
+  }
 }
 
 // Read a `tracker.board` selector: { project } for a positive integer number,
@@ -174,10 +177,10 @@ function resolveProjectSelector(args: { project?: unknown; projectTitle?: unknow
 // Apply .devloops board settings when --project was not passed. Precedence:
 // explicit --project flag > tracker.board.number/tracker.board.title. Mutates args.
 // A broken settings file refuses, with --project too.
-function applyDevloopsBoard(args: { project?: unknown; projectTitle?: unknown }, cwd: string, config?: DevloopsSettings | null) {
-  const loaded = requireDevloopsSettings(cwd, config ?? undefined);
+async function applyDevloopsBoard(args: { project?: unknown; projectTitle?: unknown }, cwd: string, config?: DevloopsSettings | null) {
+  await requireDevloopsSettings(cwd);
   if (args.project === undefined) {
-    const settings = boardSelector(loaded.tracker?.board);
+    const settings = boardSelector((config ?? readDevloopsSettings(cwd)).tracker?.board);
     if (settings?.project) args.project = String(settings.project);
     else if (settings?.title) args.projectTitle = settings.title;
   }

@@ -46,7 +46,8 @@ Behavior:
     \`.devloops\` targets that branch instead of \`gh\`'s repository-default fallback;
     an unset \`workflow.baseBranch\` resolves to the auto-detected default branch
     (unchanged targeting). An explicit \`--base\`/\`-B\` always wins and is forwarded
-    unchanged. Resolution never throws (a missing/malformed config auto-detects).
+    unchanged. A missing settings file auto-detects; a broken one refuses the
+    create, with or without \`--base\`.
   - defaults \`--assignee @me\` when no assignee is given (self-assigned by default)
   - honors an explicit \`--assignee <login>\` / \`-a <login>\` when supplied (no default injected)
   - rejects \`--ready\` before invoking \`gh\`
@@ -318,9 +319,9 @@ export async function enqueueBoardItem({ repo, itemNumber, column, cwd, env, run
     return { enqueued: false, reason: `config-error: ${columnError}` };
   }
   const args = { repo, item: itemNumber };
-  applyDevloopsBoard(args, cwd);
   args.column = column ?? columnNames[LOGICAL_COLUMN.IN_PROGRESS];
   try {
+    await applyDevloopsBoard(args, cwd);
     const result = await addQueueItemMain(args, { env, runChild, cwd, signal });
     const { itemId, issueNumber, prNumber, status, alreadyPresent } = result.item;
     return { enqueued: true, itemId, issueNumber, prNumber, status, alreadyPresent, ...(result.placement ? { placement: result.placement } : {}) };

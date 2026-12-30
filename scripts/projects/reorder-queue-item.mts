@@ -402,7 +402,7 @@ async function main(args: Args, { env = process.env, cwd = process.cwd() }: { en
 
 async function operate(args: Args, { env, cwd = process.cwd() }: CommandContext & Seams) {
   // Resolve the board from .devloops when --project is absent.
-  applyDevloopsBoard(args, cwd, undefined);
+  await applyDevloopsBoard(args, cwd, undefined);
   return main(args, { env, cwd });
 }
 

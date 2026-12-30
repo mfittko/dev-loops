@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, symlink, writeFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
@@ -120,6 +120,24 @@ test("assertConfigLoaded passes a clean load and throws a typed error otherwise"
       assert.match(err.message, /futureKnob/);
       return true;
     });
+  });
+});
+
+test("a parent that is not a directory refuses under the base path, never a guessed variant", async () => {
+  await withRepo("version: 1\n", async (dir) => {
+    await writeFile(path.join(dir, ".pi"), "");
+    const load = await loadDevLoopConfig({ repoRoot: dir });
+    assert.deepEqual(load.errors.map((e) => e.path), [path.join(dir, ".pi", "dev-loop", "defaults")]);
+  });
+});
+
+test("a dangling settings symlink refuses and names the link", async () => {
+  await withRepo("version: 1\n", async (dir) => {
+    await rm(path.join(dir, ".devloops"));
+    await symlink(path.join(dir, "gone"), path.join(dir, ".devloops"));
+    await writeFile(path.join(dir, ".devloops.yaml"), "version: 1\n");
+    const load = await loadDevLoopConfig({ repoRoot: dir });
+    assert.deepEqual(load.errors.map((e) => [e.path, e.message]), [[path.join(dir, ".devloops"), ".devloops: Cannot read config file: broken symlink"]]);
   });
 });
 

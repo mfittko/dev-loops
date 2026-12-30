@@ -395,7 +395,7 @@ async function main(args: Args, { env = process.env, cwd = null }: { env?: NodeJ
 
 async function operate(args: Args, { env, cwd = process.cwd() }: CommandContext & Seams) {
   // Settings-based fallback for --project and --title
-  requireDevloopsSettings(cwd);
+  await requireDevloopsSettings(cwd);
   const settings = resolveSettings(cwd);
   if (args.project === undefined && settings && "project" in settings && settings.project) {
     args.project = settings.project as number;

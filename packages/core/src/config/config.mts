@@ -1772,7 +1772,13 @@ async function findConfigFile(basePaths: string | string[]): Promise<{ path: str
   };
 
   for (const basePath of candidates) {
-    const found = chooseConfigFile(basePath);
+    let found;
+    try {
+      found = chooseConfigFile(basePath);
+    } catch (err: any) {
+      // The variant is unknown, so the refusal names the base path, never a guessed file.
+      throw configError(`Cannot read config file: ${err.message}`, err.code, basePath);
+    }
     if (!found) continue;
     const raw = await read(found);
     // `null`: the chosen entry is a dangling symlink.
@@ -1807,23 +1813,31 @@ export async function selectConfigSource(basePath: string, read: (filePath: stri
 }
 
 /**
+ * The chosen `.devloops` file of `repoRoot`, parsed without a schema check; null
+ * when none exists. A broken file throws {@link ConfigLoadFailedError}.
+ */
+export function readDevloopsFile(repoRoot: string): RawConfig | null {
+  let filePath = path.join(repoRoot, ".devloops");
+  try {
+    const found = chooseConfigFile(filePath);
+    if (!found) return null;
+    filePath = found;
+    return parseConfigContent(readFileSync(filePath, "utf8"), filePath);
+  } catch (err: any) {
+    // `!`: one error always makes a failure
+    throw new ConfigLoadFailedError(configLoadFailure({ errors: [{ path: filePath, message: `${path.basename(filePath)}: ${err.message}`, layer: "devloops" }] })!);
+  }
+}
+
+/**
  * `validation.paths` of the chosen `.devloops` file in `repoRoot`. A broken file
  * throws {@link ConfigLoadFailedError}; a `validation` key that fails the schema
  * yields no rules, so every path needs full validation.
  */
 export function readValidationPaths(repoRoot: string): z.infer<typeof ValidationConfig>["paths"] & object {
   if (typeof repoRoot !== "string" || repoRoot === "") throw new TypeError("readValidationPaths requires an explicit repoRoot");
-  let filePath = path.join(repoRoot, ".devloops");
-  let data;
-  try {
-    const found = chooseConfigFile(filePath);
-    if (!found) return [];
-    filePath = found;
-    data = parseConfigContent(readFileSync(filePath, "utf8"), filePath);
-  } catch (err: any) {
-    // `!`: one error always makes a failure
-    throw new ConfigLoadFailedError(configLoadFailure({ errors: [{ path: filePath, message: `${path.basename(filePath)}: ${err.message}`, layer: "devloops" }] })!);
-  }
+  const data = readDevloopsFile(repoRoot);
+  if (!data) return [];
   const parsed = ValidationConfig.safeParse(data.validation);
   return parsed.success ? parsed.data.paths ?? [] : [];
 }

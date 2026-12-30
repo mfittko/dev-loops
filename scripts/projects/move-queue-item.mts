@@ -81,9 +81,9 @@ function parseCliArgs(argv: readonly string[]): MoveOptions {
 const SHELL: CommandShell<MoveOptions, unknown, Seams> = {
   usage: USAGE,
   parse: parseCliArgs,
-  operate: (args, { env, cwd = process.cwd() }) => {
+  operate: async (args, { env, cwd = process.cwd() }) => {
     // Resolve the board from .devloops when --project is absent.
-    applyDevloopsBoard(args, cwd);
+    await applyDevloopsBoard(args, cwd);
     return main(args, { env, cwd });
   },
   formatError: formatCodedError,

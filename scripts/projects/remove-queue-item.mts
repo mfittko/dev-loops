@@ -91,7 +91,7 @@ export async function main(args: Args, { env = process.env }: { env?: NodeJS.Pro
 }
 
 async function operate(args: Args, { env, cwd = process.cwd() }: CommandContext & Seams) {
-  applyDevloopsBoard(args, cwd, undefined);
+  await applyDevloopsBoard(args, cwd, undefined);
   return main(args, { env });
 }
 

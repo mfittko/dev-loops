@@ -323,9 +323,9 @@ async function main(args: AddOptions, { env = process.env, runChild, cwd = proce
 const SHELL: CommandShell<AddOptions, unknown, Seams> = {
   usage: USAGE,
   parse: parseCliArgs,
-  operate: (args, { env, runChild, cwd = process.cwd() }) => {
+  operate: async (args, { env, runChild, cwd = process.cwd() }) => {
     // Resolve the board from .devloops when --project is absent.
-    applyDevloopsBoard(args, cwd);
+    await applyDevloopsBoard(args, cwd);
     return main(args, { env, runChild, cwd });
   },
   formatError: formatCodedError,

@@ -8,6 +8,7 @@ import { statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { assertLabelsAllowed, loadLabelAllowlist } from "@dev-loops/core/config/label-allowlist";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
+import { requireDevloopsSettings } from "@dev-loops/core/projects/resolve-project";
 import { enqueueBoardItem } from "./create-pr.mts";
 import {
   COMMAND_OPTIONS,
@@ -171,6 +172,9 @@ function duplicateCandidates(title: string, issues: IssueTitle[]) {
 }
 
 async function createAndReport(options: CreateIssueOptions, { env, ghCommand, run = runChild, stderr, cwd = process.cwd(), detectOriginSlug = detectRepoSlug, loadAllowlist }: CommandContext & Seams) {
+  // The board add after the create reads the settings, so a broken file refuses first.
+  // With a label, the allowlist load in createIssue refuses with its own recovery.
+  if (options.labels.length === 0) await requireDevloopsSettings(resolveRepoRoot(cwd));
   const result = await createIssue(options, { env, ghCommand, run, cwd, loadAllowlist });
 
   const issueNumber = Number.isInteger(result.issueNumber) ? result.issueNumber : null;

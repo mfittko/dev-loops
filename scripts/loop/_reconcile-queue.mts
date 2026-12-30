@@ -153,18 +153,13 @@ export async function main(args: ReconcileRequest, { env = process.env, runChild
   validateProjectsRepo(args.repo);
   // The check above accepts only a slug.
   const repoSlug = args.repo!;
-  if (args.project !== undefined) requireDevloopsSettings(cwd);
-  else {
+  await requireDevloopsSettings(cwd);
+  if (args.project === undefined) {
     const config = readDevloopsSettings(cwd);
-    const { tracker, error, trackerError } = config;
-    const configError = error ?? trackerError;
-    if (configError && args.projectTitle === undefined) {
-      throw Object.assign(new Error(`config read/parse error: ${configError}. Fix or remove the named settings file, then run the command again.`), { code: "INVALID_PROJECT" });
-    }
-    if (tracker?.board === undefined && args.projectTitle === undefined) {
+    if (config.tracker?.board === undefined && args.projectTitle === undefined) {
       return { ok: true, moved: 0, unchanged: 0, reconciled: [] };
     }
-    applyDevloopsBoard(args, cwd, config);
+    await applyDevloopsBoard(args, cwd, config);
   }
 
   const list = await (listItems ?? ((a, o) => listQueueItems(a, o)))(

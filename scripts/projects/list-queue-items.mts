@@ -143,7 +143,7 @@ async function operate(args: Args, { env, cwd = process.cwd() }: CommandContext 
   }
 
   // Resolve the board from .devloops when --project is absent.
-  applyDevloopsBoard(args, cwd, undefined);
+  await applyDevloopsBoard(args, cwd, undefined);
 
   // `repo` is set above.
   return main({ ...args, repo: args.repo! }, { env, cwd });

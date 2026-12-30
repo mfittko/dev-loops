@@ -606,8 +606,12 @@ test("provisionWorktree: pins .pi/agents models from the worktree's config, not 
     writeFileSync(path.join(fx.worktreePath, "package.json"), JSON.stringify({ name: "dev-loops" }));
     mkdirSync(path.join(fx.worktreePath, "agents"));
     writeFileSync(path.join(fx.worktreePath, "agents", "x.agent.md"), "---\nname: x\ndescription: x\ntools: read\n---\nbody\n");
-    await provisionWorktree({ worktreePath: fx.worktreePath, repoRoot: fx.repoRoot });
+    const clean = await provisionWorktree({ worktreePath: fx.worktreePath, repoRoot: fx.repoRoot });
     assert.match(readFileSync(path.join(fx.worktreePath, ".pi", "agents", "x.agent.md"), "utf8"), /^model: "worktree\/model"$/m);
+    writeFileSync(path.join(fx.worktreePath, ".devloops"), "gates: [");
+    const broken = await provisionWorktree({ worktreePath: fx.worktreePath, repoRoot: fx.repoRoot });
+    assert.equal(broken.summary.warnings, clean.summary.warnings + 1);
+    assert.doesNotMatch(readFileSync(path.join(fx.worktreePath, ".pi", "agents", "x.agent.md"), "utf8"), /^model:/m);
   } finally {
     fx.cleanup();
   }

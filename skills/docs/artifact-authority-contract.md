@@ -149,10 +149,10 @@ The shipped default posture is therefore local-planning (epic #947, decision #7)
 | `scripts/loop/detect-change-scope.mjs` | Fail closed: `config_load_failed` |
 | `scripts/github/post-gate-findings.mjs` | Fail closed: `config_load_failed` |
 | `scripts/github/close-gate-findings.mjs` | Fail closed: `config_load_failed` |
-| `scripts/loop/provision-worktree.mjs` | Fail closed: `config_load_failed` before any copy or link |
+| `scripts/loop/provision-worktree.mjs` | Fail closed: `config_load_failed` before any copy or link. A broken file in the provisioned worktree goes on, because the lane that repairs it needs the worktree: a warning names the file and `.pi/agents` pins no model |
 | `scripts/loop/ensure-worktree.mjs` | Fail closed: `config_load_failed` before the worktree exists |
 | `scripts/loop/outer-loop.mjs` | Fail closed: `config_load_failed` |
-| `scripts/loop/resolve-human-merge-only.mjs` | Report read (`loadSettingsForReport`): prints the value of the layers that load, because the Bash gate hook needs an answer |
+| `scripts/loop/resolve-human-merge-only.mjs` | Report read (`loadSettingsForReport`): the Bash gate hook needs an answer, so a load error prints `true` and STOP-HUMAN-MERGE-001 holds |
 | `scripts/github/create-pr.mjs` | Fail closed: `config_load_failed` before the create |
 | `scripts/loop/record-pre-pr-review.mjs` | Fail closed: `config_load_failed` |
 | `scripts/github/offer-human-handoff.mjs` | Fail closed: `config_load_failed` |

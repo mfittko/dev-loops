@@ -19,7 +19,7 @@ import {
   dedupeActListByCluster,
   projectClusterDisposition,
 } from "@dev-loops/core/loop/finding-cluster";
-import { loadDevLoopConfig, resolveGateConfig, resolveTrackerProvider } from "@dev-loops/core/config";
+import { ConfigLoadFailedError, configLoadFailure, loadDevLoopConfig, resolveGateConfig, resolveTrackerProvider } from "@dev-loops/core/config";
 import {
   HUMAN_DECISION_RECOVERY,
   SPEC_AUTHORITY_OUTCOMES,
@@ -798,10 +798,12 @@ async function writeApprovalsRecord(approvalsPath, specAuthority, roundClean) {
  * degraded to the ["high"] default, mirroring consolidate-fanin.mjs.
  */
 async function resolveGateSettings(options, resolvedRoot) {
-  const { config, errors } = await loadDevLoopConfig({ repoRoot: resolvedRoot });
-  if (Array.isArray(errors) && errors.length > 0) {
+  const loaded = await loadDevLoopConfig({ repoRoot: resolvedRoot });
+  const { config } = loaded;
+  const failure = configLoadFailure(loaded);
+  if (failure) {
     throw new Error(
-      `--gate ${options.gate} config (repo-root ${JSON.stringify(resolvedRoot)}) could not be fully loaded/validated: ${JSON.stringify(errors)}`,
+      `--gate ${options.gate} config (repo-root ${JSON.stringify(resolvedRoot)}) could not be fully loaded/validated: ${new ConfigLoadFailedError(failure).message}`,
     );
   }
   // Resolve the gate's config section via the owned GATE_CONFIG_KEY map (the
