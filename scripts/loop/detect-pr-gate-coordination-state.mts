@@ -50,8 +50,10 @@ import { buildContainmentMap, isCommitContainedByHead } from "../github/_commit-
 import { workOrderDigest } from "../github/_work-order-protocol.mts";
 import { checkLowOnlyDraftExit, loadDeliveredHandoff, verifyFixerDisposition } from "../github/verify-fixer-disposition.mts";
 import { fetchGithubReviewThreadsPayload } from "../github/capture-review-threads.mts";
-import { collectFingerprints, isDeferredGateThread, countUnresolvedGateAuthoredThreadsFromRawNodes, declineClosedFingerprints, fingerprintFinding, fixedActThreadMembers, isStaleJudgeActFingerprint, parseFindingMarker, priorPreApprovalCodeAct, resolvedGateThreadsOf } from "../github/_gate-finding-surface.mts";
-import { resolveAuthenticatedLogin } from "../github/post-gate-findings.mts";
+import { countUnresolvedGateAuthoredThreadsFromRawNodes, declineClosedFingerprints, isStaleJudgeActFingerprint, priorPreApprovalCodeAct } from "../github/_round-ledger.mts";
+import { fingerprintFinding } from "../github/_gate-finding-text.mts";
+import { fixedActThreadMembers, isDeferredGateThread, parseFindingMarker, readableFindingMarkers, resolvedGateThreadsOf, startsUnreadable } from "../github/_finding-markers.mts";
+import { resolveAuthenticatedLogin } from "../github/_viewer-login.mts";
 import { detectPostConvergenceSignificantChange } from "./_post-convergence-change.mts";
 import { detectCheckpointEvidence } from "../github/detect-checkpoint-evidence.mts";
 import { evaluateCopilotConvergence } from "@dev-loops/core/loop/merge-approval";
@@ -1095,7 +1097,8 @@ const countUnresolvedGateThreads = async (threadsPayload, runtime) => (await cou
 // recording round ran at a head other than the current head with a PR commit after it (a base merge alone does not count), read from
 // the ledgers of the gate whose round the route runs (the same ledgers that round's fixed-act close reads). A question, an ambiguous ledger, a failed read or a pre_approval_gate
 // clean or findings-present verdict already posted at the current head (a blocked verdict does not count) fails closed to false, which keeps the fixer route. A round whose ledger exists
-// but whose verdict is not yet posted does not block the route, so the poster can enter the gate.
+// but whose verdict is not yet posted does not block the route, so the poster can enter the gate. A thread that starts with an
+// unreadable finding marker and holds no readable one does not block it either.
 export async function onlyStaleGateRoundThreadsOpen({ threadsPayload, repo, pr, currentHeadSha, preApprovalGate, runtime }) {
   const gate = "pre_approval_gate";
   try {
@@ -1111,10 +1114,11 @@ export async function onlyStaleGateRoundThreadsOpen({ threadsPayload, repo, pr, 
     for (const node of open) {
       const body = typeof node.comments.nodes[0].body === "string" ? node.comments.nodes[0].body : "";
       const marker = parseFindingMarker(body);
-      if (!marker || marker.severity === "question") return false;
-      const fps = new Set([marker.fp]);
-      collectFingerprints(body, fps);
-      for (const fp of fps) {
+      // No fixer can close a thread that starts with an unreadable marker and holds no readable one, so it must not hold the round: the clean post names the comment.
+      const readable = readableFindingMarkers(body);
+      if (readable.length === 0 && startsUnreadable(body)) continue;
+      if (!marker || parseFindingMarker(readable[0]?.[0])?.severity === "question") return false;
+      for (const [, fp] of readable) {
         if (!(await isStaleJudgeActFingerprint({ repo, pr, gate, headSha: currentHeadSha, tmpRoot, repoRoot, fp }))) return false;
       }
     }

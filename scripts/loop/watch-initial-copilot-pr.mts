@@ -293,7 +293,7 @@ export async function watchInitialCopilotPr(
     }
     if (
       detection.state === LINKED_PR_STATE.COPILOT_SESSION_ACTIVE
-      && Number.isInteger(detection.sessionRunId)
+      && detection.sessionRunId !== null && Number.isInteger(detection.sessionRunId)
     ) {
       const watchResult = await watchCopilotRunUntilCompleteImpl(
         {

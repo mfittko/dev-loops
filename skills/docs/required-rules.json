@@ -392,7 +392,7 @@
     {
       "id": "GATE-COMMENT-BLOCKED-BY",
       "enforcement": "runtime",
-      "enforcementNote": "Enforced by upsert-checkpoint-verdict.mjs (composeBlockedBy, the Blocked by line, deriveEffectiveNextAction), summarizeGateReviewCommentMarkers in packages/core/src/github/copilot-helpers.mts (parse) and _fixer-round-authority.mjs (blocked_without_findings, called by emit-fixer-work-order.mjs); the rule body in gate-review-comment-contract.md owns the clauses"
+      "enforcementNote": "Enforced by upsert-checkpoint-verdict.mjs (composeBlockedBy, the Blocked by line, deriveEffectiveNextAction), summarizeGateReviewCommentMarkers in packages/core/src/github/gate-verdict-comment.mts (parse) and _fixer-round-authority.mjs (blocked_without_findings, called by emit-fixer-work-order.mjs); the rule body in gate-review-comment-contract.md owns the clauses"
     },
     {
       "id": "GATE-COMMENT-VERDICT-VALUES",

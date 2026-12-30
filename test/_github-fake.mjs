@@ -340,6 +340,15 @@ function ghCommandOf(url, { query = "", variables = {} }) {
       },
     };
   }
+  if (query.includes("pullRequests(first:")) {
+    return {
+      args: ["pr", "list", "--repo", repo, "--state", variables.states[0].toLowerCase(), "--limit", String(variables.first), "--json", "number"],
+      answer: (stdout) => {
+        const rows = parsed(stdout);
+        return { data: { repository: { pullRequests: Array.isArray(rows) ? pageOf(rows) : null } } };
+      },
+    };
+  }
   if (query.includes("search(type:ISSUE_ADVANCED") || query.includes("issues(first:")) {
     const q = variables.q ?? "";
     const state = variables.q === undefined ? (variables.states.length > 1 ? "all" : variables.states[0].toLowerCase()) : q.match(/state:(\w+)/u)?.[1] ?? "all";

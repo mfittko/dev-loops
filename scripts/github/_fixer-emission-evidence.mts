@@ -1,27 +1,29 @@
 import { spawnSync } from "node:child_process";
 import { constants } from "node:fs";
+import type { Stats } from "node:fs";
 import os from "node:os";
 import { lstat, mkdir, open, readFile, realpath, unlink } from "node:fs/promises";
+import type { FileHandle } from "node:fs/promises";
 import path from "node:path";
 import { repoSlugFor } from "./_gate-artifact-paths.mts";
 import { executionIndexPath, materializationHash, pullReceiptPath, verifyPullReceipt, workOrderDigest } from "./_work-order-protocol.mts";
 
-const refuse = (reason) => { throw new Error(`fixer emission evidence: ${reason}`); };
-const same = (a, b) => a?.dev === b?.dev && a?.ino === b?.ino;
-const unchanged = (a, b) => same(a, b) && a?.size === b?.size && a?.mtimeMs === b?.mtimeMs && a?.ctimeMs === b?.ctimeMs;
-const optionalStat = (file) => lstat(file).catch((error) => { if (error.code === "ENOENT") return null; throw error; });
-const systemPath = (file) => process.platform === "darwin" ? file.replace(/^\/(var|tmp)(?=\/|$)/, "/private/$1") : file;
+const refuse = (reason: string) => { throw new Error(`fixer emission evidence: ${reason}`); };
+const same = (a: Stats | null | undefined, b: Stats | null | undefined) => a?.dev === b?.dev && a?.ino === b?.ino;
+const unchanged = (a: Stats | null | undefined, b: Stats | null | undefined) => same(a, b) && a?.size === b?.size && a?.mtimeMs === b?.mtimeMs && a?.ctimeMs === b?.ctimeMs;
+const optionalStat = (file: string) => lstat(file).catch((error) => { if (error.code === "ENOENT") return null; throw error; });
+const systemPath = (file: string) => process.platform === "darwin" ? file.replace(/^\/(var|tmp)(?=\/|$)/, "/private/$1") : file;
 
 // The renderer always ends the prompt with the complete Work order JSON block.
-const originalPlanArchivePath = (dir, executionIdentity) => path.join(dir, executionIdentity, "original-fixer-emit-plan.json");
+const originalPlanArchivePath = (dir: string, executionIdentity: string) => path.join(dir, executionIdentity, "original-fixer-emit-plan.json");
 
-export const promptEndsWithWorkOrder =(prompt, order) => {
+export const promptEndsWithWorkOrder =(prompt: Buffer, order: unknown) => {
   const suffix = Buffer.from(`## Work order\n\n\`\`\`json\n${JSON.stringify(order, null, 2)}\n\`\`\`\n`);
   return prompt.subarray(-suffix.length).equals(suffix);
 };
 
 // Historical prose is authenticated by its actual pull, never by the current renderer.
-export async function authenticateOriginalPlan({ plan, canonical, receiptTmpRoot, emissionTmpRoot = receiptTmpRoot, requireReceipt = false, requireTemplate = true, read = readFile }) {
+export async function authenticateOriginalPlan({ plan, canonical, receiptTmpRoot, emissionTmpRoot = receiptTmpRoot, requireReceipt = false, requireTemplate = true, read = readFile }: { plan: any; canonical: string; receiptTmpRoot: string; emissionTmpRoot?: string; requireReceipt?: boolean; requireTemplate?: boolean; read?: (file: string) => Promise<Buffer> }) {
   const order = plan.workOrder;
   const { executionIdentity, workOrderRef, workOrderDigest: digest } = plan;
   if (!/^f\d+-[a-f0-9]{8}$/.test(executionIdentity ?? "") || order?.role !== "fixer"
@@ -50,30 +52,31 @@ export async function authenticateOriginalPlan({ plan, canonical, receiptTmpRoot
 }
 
 const LOCK_IDENTITY = /^f\d+-[a-f0-9]{8}$/;
-const lockHeld = (message, recovery) => Object.assign(new Error(message), { refusal: "emission_lock_held", recovery });
-const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code !== "ESRCH"; } };
+const lockHeld = (message: string, recovery: string) => Object.assign(new Error(message), { refusal: "emission_lock_held", recovery });
+const pidAlive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (error: any) { return error.code !== "ESRCH"; } };
 // Pids of processes holding the file open, or null when lsof cannot run (exit 1 with no output and no stderr means no holder; exit 1 with stderr is a status error).
-const lockHolders = (lockPath, env) => {
+const lockHolders = (lockPath: string, env: NodeJS.ProcessEnv) => {
   const run = spawnSync("lsof", ["-t", "--", lockPath], { encoding: "utf8", env, timeout: 10_000 });
-  return run.error || ![0, 1].includes(run.status) || (run.status === 1 && run.stderr) ? null : run.stdout.split("\n").filter(Boolean);
+  // cast: a null status is not in the list.
+  return run.error || ![0, 1].includes(run.status!) || (run.status === 1 && run.stderr) ? null : run.stdout.split("\n").filter(Boolean);
 };
 
 // Takes the lock, reclaiming a dead or (with the flag) unheld owner's lock first. Returns the handle and the reclaimed owner.
-async function takeLock(dir, lockPath, { executionIdentity, reclaimStaleLock, env }) {
+async function takeLock(dir: string, lockPath: string, { executionIdentity, reclaimStaleLock, env }: { executionIdentity: string; reclaimStaleLock: boolean; env: NodeJS.ProcessEnv }): Promise<{ lock: FileHandle; staleLockReclaimed?: { owner: any } }> {
   const record = { pid: process.pid, host: os.hostname(), startedAt: new Date().toISOString(), executionIdentity };
   const create = async () => {
     const handle = await open(lockPath, "wx");
-    try { await handle.writeFile(`${JSON.stringify(record)}\n`); } catch (error) {
+    try { await handle.writeFile(`${JSON.stringify(record)}\n`); } catch (error: any) {
       await handle.close();
       await unlink(lockPath).catch(() => {});
       throw error;
     }
     return handle;
   };
-  try { return { lock: await create() }; } catch (error) { if (error.code !== "EEXIST") throw error; }
+  try { return { lock: await create() }; } catch (error: any) { if (error.code !== "EEXIST") throw error; }
   const nonFile = () => lockHeld(`emission lock ${lockPath} is not a regular file`, `operator: remove the non-file at ${lockPath} and re-run the emit command`);
   // A finishing owner or a concurrent reclaimer after the first EEXIST is a typed refusal; a non-file at the lock path is a persistent operator refusal.
-  try { return await reclaim(); } catch (error) {
+  try { return await reclaim(); } catch (error: any) {
     if (["EISDIR", "ELOOP"].includes(error.code)) throw nonFile();
     if (["ENOENT", "EEXIST"].includes(error.code)) throw lockHeld(`emission lock ${lockPath} changed during the reclaim check`, "re-run the same emit command");
     throw error;
@@ -108,10 +111,10 @@ async function takeLock(dir, lockPath, { executionIdentity, reclaimStaleLock, en
 }
 
 // This lock coordinates current emitters only; obsolete tools do not participate.
-export async function beginFixerEmission(dir, { executionIdentity, reclaimStaleLock = false, env = process.env } = {}) {
-  const directories = new Map();
-  const files = new Map();
-  async function directory(target, create = true) {
+export async function beginFixerEmission(dir: string, { executionIdentity, reclaimStaleLock = false, env = process.env }: { executionIdentity?: string; reclaimStaleLock?: boolean; env?: NodeJS.ProcessEnv } = {}) {
+  const directories = new Map<string, Stats>();
+  const files = new Map<string, Stats | null>();
+  async function directory(target: string, create = true): Promise<void> {
     // macOS system aliases are stable; mutable evidence ancestry must stay lexical.
     target = systemPath(target);
     if (directories.has(target)) {
@@ -127,9 +130,9 @@ export async function beginFixerEmission(dir, { executionIdentity, reclaimStaleL
   }
   await directory(dir);
   const lockPath = path.join(dir, ".fixer-emission.lock");
-  const { lock, staleLockReclaimed } = await takeLock(dir, lockPath, { executionIdentity, reclaimStaleLock, env });
+  const { lock, staleLockReclaimed } = await takeLock(dir, lockPath, { executionIdentity, reclaimStaleLock, env } as Parameters<typeof takeLock>[2]); // cast: the one caller passes its execution identity.
   const owned = await lock.stat();
-  async function read(file) {
+  async function read(file: string) {
     await directory(path.dirname(file), false);
     const before = await optionalStat(file);
     if (files.has(file) && (files.get(file) ? !unchanged(files.get(file), before) : before !== null)) refuse(`changed source identity: ${file}`);
@@ -147,38 +150,40 @@ export async function beginFixerEmission(dir, { executionIdentity, reclaimStaleL
   return {
     read,
     staleLockReclaimed,
-    async preserve(canonical, emissionTmpRoot, receiptTmpRoot) {
+    async preserve(canonical: string, emissionTmpRoot: string, receiptTmpRoot: string) {
       const bytes = await read(canonical);
       if (!bytes) return;
-      const plan = JSON.parse(bytes);
+      const plan = JSON.parse(bytes as unknown as string); // cast: `JSON.parse` reads the bytes as text.
       // A retained plan from a retired phase is superseded by the new emission, never authenticated.
       const order = plan.workOrder;
       if (order && typeof order === "object" && order.role === "fixer" && typeof order.phase === "string" && order.phase !== "full") return;
       const report = path.join(dir, plan.executionIdentity, "fixer-disposition.json");
       if (plan.promptPath !== path.join(dir, "work-orders", `${plan.executionIdentity}.md`)
         || plan.workOrder?.outputRefs?.length !== 1 || plan.workOrder.outputRefs[0] !== report) refuse("original evidence paths are not execution-derived");
-      await authenticateOriginalPlan({ plan, canonical, emissionTmpRoot, receiptTmpRoot, requireTemplate: plan.workOrder.roleTemplate !== undefined, read: async (file) => {
+      await authenticateOriginalPlan({ plan, canonical, emissionTmpRoot, receiptTmpRoot, requireTemplate: plan.workOrder.roleTemplate !== undefined, read: async (file: string) => {
         const bytes = await read(file);
         if (!bytes) throw Object.assign(new Error(`missing ${file}`), { code: "ENOENT" });
         return bytes;
       } });
-      for (const file of [report, executionIndexPath(emissionTmpRoot, plan.executionIdentity), ...plan.workOrder.requiredReads.map((entry) => entry.path)]) await read(file);
+      for (const file of [report, executionIndexPath(emissionTmpRoot, plan.executionIdentity), ...plan.workOrder.requiredReads.map((entry: any) => entry.path)]) await read(file);
       await this.write(originalPlanArchivePath(dir, plan.executionIdentity), bytes);
     },
-    async write(file, bytes) {
+    async write(file: string, bytes: Buffer | string) {
       await directory(path.dirname(file));
       try {
         const handle = await open(file, "wx");
         try { await handle.writeFile(bytes); } finally { await handle.close(); }
-      } catch (error) { if (error.code !== "EEXIST") throw error; }
+      } catch (error: any) { if (error.code !== "EEXIST") throw error; }
       const actual = await read(file);
-      if (!actual?.equals(Buffer.from(bytes))) refuse(`archive or work order already exists with different content: ${file}`);
+      // cast: `Buffer.from` takes a string or a buffer.
+      if (!actual?.equals(Buffer.from(bytes as string))) refuse(`archive or work order already exists with different content: ${file}`);
     },
     async recheck() {
       for (const [file, before] of directories) if (!same(before, await optionalStat(file))) refuse(`changed directory identity: ${file}`);
+      // cast (`after!`): `unchanged` is true only for an existing `after`.
       for (const [file, before] of files) {
         const after = await optionalStat(file);
-        if (before ? !unchanged(before, after) || after.nlink !== 1 : after !== null) refuse(`changed source identity: ${file}`);
+        if (before ? !unchanged(before, after) || after!.nlink !== 1 : after !== null) refuse(`changed source identity: ${file}`);
       }
       if (!same(owned, await optionalStat(lockPath))) refuse("emission lock ownership changed");
     },

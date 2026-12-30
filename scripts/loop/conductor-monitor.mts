@@ -1,15 +1,15 @@
 #!/usr/bin/env node
-import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mts";
-import { requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { loadCommentTrustConfig, TRUST_REFUSAL } from "../github/_comment-trust-config.mts";
+import { parseCommandArgs, runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { loadDevLoopConfig, resolveRefinement } from "@dev-loops/core/config";
-import { autoDetectSnapshot } from "./detect-copilot-loop-state.mts";
+import { autoDetectSnapshot } from "./_copilot-loop-snapshot.mts";
 import { interpretLoopState, summarizeLoopInterpretation } from "@dev-loops/core/loop/copilot-loop-state";
 import { listOpenPrs } from "./_loop-pr-aggregation.mts";
 import { resolveRepoRoot } from "./_repo-root-resolver.mts";
-import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 const USAGE = `Usage: conductor-monitor.mjs --repo <owner/name>
 Aggregate Copilot-loop status across all open PRs in one repo.
 Required:
@@ -67,45 +67,40 @@ Exit codes:
   1  Argument error, gh failure, or indeterminate PR status
   2  Invalid --jq filter
   3  Comment trust config refused (stderr JSON with a state field)`.trim();
-const parseError = buildParseError(USAGE);
+const OPTIONS: Record<string, OptionSpec> = { ...COMMAND_OPTIONS, repo: { type: "string" } };
 
-function parseCliArgs(argv) {
-  const options = {
-    help: false,
-    repo: undefined,
-  };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+interface Options extends OutputOptions {
+  repo: string;
+}
+
+interface Pr {
+  number: number;
+  title: string;
+  url: string;
+  isDraft: boolean;
+  headRefName: string;
+  authorLogin: string;
+}
+
+type Snapshot = Awaited<ReturnType<typeof autoDetectSnapshot>>;
+type Interpretation = ReturnType<typeof interpretLoopState>;
+type Report = ReturnType<typeof buildPrReport>;
+
+interface Io {
+  env?: NodeJS.ProcessEnv;
+  ghCommand?: string;
+  runChild?: typeof defaultRunChild;
+  repoRoot?: string;
+}
+
+function parseCliArgs(argv: string[]) {
+  const parseError = buildParseError(USAGE);
+  const options = parseCommandArgs<Options>(argv, OPTIONS, parseError, { positionalLabel: null });
+  if (options.help) return options;
   if (options.repo === undefined) {
     throw parseError("conductor-monitor requires --repo <owner/name>");
   }
+  options.repo = options.repo.trim();
   try {
     parseRepoSlug(options.repo);
   } catch (error) {
@@ -113,7 +108,7 @@ function parseCliArgs(argv) {
   }
   return options;
 }
-function summarizePrDisposition(loopDisposition) {
+function summarizePrDisposition(loopDisposition: string): { bucket: "waiting" | "needsAttention" | "blocked" | "done"; needsAttention: boolean } {
   switch (loopDisposition) {
     case "pending":
       return { bucket: "waiting", needsAttention: false };
@@ -129,7 +124,7 @@ function summarizePrDisposition(loopDisposition) {
       return { bucket: "needsAttention", needsAttention: true };
   }
 }
-function buildPrReport(pr, interpretation, interpretationSummary, snapshot) {
+function buildPrReport(pr: Pr, interpretation: Interpretation, interpretationSummary: ReturnType<typeof summarizeLoopInterpretation>, snapshot: Snapshot) {
   const disposition = summarizePrDisposition(interpretationSummary.loopDisposition);
   return {
     number: pr.number,
@@ -154,17 +149,17 @@ function buildPrReport(pr, interpretation, interpretationSummary, snapshot) {
     },
   };
 }
-async function buildPrReports(prs, { repo, env, ghCommand, runChild, refinementConfig }) {
-  const reports = [];
+async function buildPrReports(prs: Pr[], { repo, env, ghCommand, runChild, refinementConfig }: Io & { repo: string; refinementConfig: ReturnType<typeof resolveRefinement> }) {
+  const reports: Report[] = [];
   for (const pr of prs) {
-    const snapshot = await autoDetectSnapshot({ repo, pr: pr.number }, { env, ghCommand, runChild });
+    const snapshot = await autoDetectSnapshot({ repo, pr: pr.number, draftGateResetAtMs: undefined, checkpointDir: undefined }, { env, ghCommand, runChild });
     const interpretation = interpretLoopState(snapshot, refinementConfig);
     const interpretationSummary = summarizeLoopInterpretation(interpretation);
     reports.push(buildPrReport(pr, interpretation, interpretationSummary, snapshot));
   }
   return reports;
 }
-function buildQueueSummary(reports) {
+function buildQueueSummary(reports: Report[]) {
   return reports.reduce((accumulator, pr) => {
     accumulator[pr.bucket] += 1;
     return accumulator;
@@ -175,7 +170,7 @@ function buildQueueSummary(reports) {
     done: 0,
   });
 }
-function buildBaseResult(repo, reports) {
+function buildBaseResult(repo: string, reports: Report[]) {
   const summary = buildQueueSummary(reports);
   const needsAttentionCount = summary.needsAttention + summary.blocked;
   const queueStatus = reports.length === 0
@@ -193,13 +188,13 @@ function buildBaseResult(repo, reports) {
   };
 }
 export async function runConductorMonitor(
-  { repo },
+  { repo }: { repo: string },
   {
     env = process.env,
     ghCommand = "gh",
     runChild = defaultRunChild,
     repoRoot = process.cwd(),
-  } = {},
+  }: Io = {},
 ) {
   const prs = await listOpenPrs({ repo }, { env, ghCommand, runChild });
   if (prs.length === 0) {
@@ -209,26 +204,15 @@ export async function runConductorMonitor(
   const reports = await buildPrReports(prs, { repo, env, ghCommand, runChild, refinementConfig: resolveRefinement(config) });
   return buildBaseResult(repo, reports);
 }
-export async function runCli(
-  argv = process.argv.slice(2),
-  { stdout = process.stdout, stderr = process.stderr, env = process.env, ghCommand = "gh", cwd = process.cwd() } = {},
-) {
-  const options = parseCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
-  const result = await runConductorMonitor(options, {
-    env,
-    ghCommand,
-    repoRoot: cwd,
-  });
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
+const SHELL: CommandShell<Options, Awaited<ReturnType<typeof runConductorMonitor>>, { cwd?: string }> = {
+  ...TRUST_REFUSAL,
+  loadTrust: () => loadCommentTrustConfig(),
+  usage: `${USAGE}\n`,
+  parse: parseCliArgs,
+  operate: (options, { env, ghCommand, cwd = process.cwd() }) => runConductorMonitor(options, { env, ghCommand, repoRoot: cwd }),
+  strictPaths: false,
+};
+export async function runCli(argv: string[], io?: CommandIo & { cwd?: string }) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
-if (isDirectCliRun(import.meta.url)) {
-  loadCommentTrustConfigOrExit(undefined, () => parseCliArgs(process.argv.slice(2)).help);
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

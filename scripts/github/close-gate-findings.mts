@@ -2,34 +2,29 @@
 import { parseArgs } from "node:util";
 import { randomUUID } from "node:crypto";
 import { isSameDefect } from "./_gate-finding-text.mts";
-import { parseAllowedRefsCsv, parsePrNumber, requireTokenValue } from "../_cli-primitives.mts";
+import { parseAllowedRefsCsv, parsePrNumber, requireTokenValue, shellQuote } from "../_cli-primitives.mts";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
-import { listIssueComments, resolveAuthenticatedLogin, escapeProse } from "./post-gate-findings.mts";
+import { listIssueComments } from "./post-gate-findings.mts";
+import { resolveAuthenticatedLogin } from "./_viewer-login.mts";
 import { ghJson as runGhJson } from "@dev-loops/core/github/gh";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { normalizeFullHeadSha } from "../lib/head-sha.mts";
 import {
-  FINDING_MARKER_RE,
   countUnresolvedGateAuthoredThreads,
-  collectFingerprints,
-  commentDeferredFindings,
   fetchThreadsWithFullBodies,
   findJudgeDispositionForFingerprint,
-  fingerprintFinding,
-  isBelowInlineFloor,
-  isDeferredAtRound,
-  filterTrustedRoundInputs,
-  fixedActThreadMembers,
-  isFileableDeferral,
   isStaleJudgeActFingerprint,
   listPrReviews,
-  parseFindingMarker,
-  parseRenderedJudgeDisposition,
   priorPreApprovalCodeAct,
   readGateFindingsLedger,
   resolveGateRound,
-} from "./_gate-finding-surface.mts";
+} from "./_round-ledger.mts";
+import { commentDeferredFindings, isBelowInlineFloor } from "./_review-writes.mts";
+import { escapeProse, fingerprintFinding, isDeferredAtRound } from "./_gate-finding-text.mts";
+import { isFileableDeferral } from "./_gate-finding-surface.mts";
+import { FINDING_MARKER_RE, collectFingerprints, filterTrustedRoundInputs, fixedActThreadMembers, parseFindingMarker, unreadableFindingMarkers } from "./_finding-markers.mts";
+import { extractFindingSummary, parseRenderedJudgeDisposition } from "./_finding-rendering.mts";
 import { assertReplyTargetFromSnapshot, replyAndMaybeResolve, validateReplyTarget } from "./_review-thread-mutations.mts";
 import { resolveThread } from "@dev-loops/core/github/pr-writes";
 import { resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mts";
@@ -37,7 +32,7 @@ import { loadDevLoopConfig, resolveGateConfig, resolveTrackerProvider } from "@d
 import { GATE_CONFIG_KEY, isOpenActItem, provenanceConsistencyError, resolveFindingFile } from "@dev-loops/core/loop/gate-fanin";
 import { neutralizeBareIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import { isDeltaBodyItem, isLowOnlyActItem } from "@dev-loops/core/loop/fixer-disposition";
-import { parseGateReviewCommentBody } from "@dev-loops/core/github/copilot-helpers";
+import { parseGateReviewCommentBody } from "@dev-loops/core/github/gate-verdict-comment";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
 import { loadDraftFixDelivery } from "./verify-fixer-disposition.mts";
 import { closedFingerprints, readOperatorFocusFile } from "../loop/_operator-focus.mts";
@@ -63,7 +58,8 @@ comments). Its only other comment is ONE batched deferral comment per tool run
 on a linked spec issue target (below; none on a PR target). Here, every unresolved gate-authored finding thread is reconciled
 against the current round. A thread whose finding the judge disposed \`act\`
 (current ledger first; on no match, the prior local ledgers, then the thread's
-rendered judge suffix; an ambiguous result at either ledger tier, meaning
+\`dev-loops:judge\` marker comment, or its rendered judge text for a comment of
+an earlier version; an ambiguous result at either ledger tier, meaning
 current-ledger duplicate-fingerprint entries that disagree or prior ledgers
 that disagree, also skips) is never
 selected, at any severity and round (ADR 0089): it gets no
@@ -80,11 +76,12 @@ input to the judge, and an unjudged or ambiguous thread stays open. A question a
 stands as defer (issue 3723) and closes through the deferral close; a question thread is also
 closed here by the reject-close (ADR 0088) when the judge's own
 disposition for that finding was \`reject\`, answered or not (resolved current-ledger-first, then a prior local findings-log
-ledger for the same PR/gate, then the \` — judge: reject\` suffix already
-rendered on the thread's own posted comment as a last resort — see
+ledger for the same PR/gate, then the \`dev-loops:judge\` marker comment on the
+thread's own posted comment as a last resort, with the rendered \`judge: reject\`
+text as its fallback for a comment of an earlier version — see
 resolveJudgeRejection). The closing reply cites the judge's rejection
-rationale when known, or a generic on-the-merits note when only the rendered
-disposition token survived. A medium, low or nit defect thread the judge rejected
+rationale when known, or a generic on-the-merits note when only the
+disposition token on the comment survived. A medium, low or nit defect thread the judge rejected
 (same lookup) is closed the same way with no answer reply required; its reply
 carries an Examined on merits rationale naming the summary and the judge
 rationale (ADR 0144). A judge-rejected high is never closed here. This never stamps disposition=deferred and never
@@ -148,7 +145,7 @@ Output (stdout, JSON):
     "unresolvedGateThreadCount": <gate-authored threads still unresolved after the defer, reject-close, evidence-only, PR-body act, fixed-act and converged closes; the gate-close assertion (fetchDraftGateEvidence / ready-for-review) refuses ready-for-review while non-zero (#1585); folded findings (#2263) never create a thread, so they never enter this count>,
     "foldedFiled": <#2263: folded (below gates.<gate>.inlineSeverityFloor) non-nit findings the judge disposed defer, newly listed in the deferral comment this pass, from the ledger directly (they carry no thread of their own); on a PR target no comment is posted and it counts the folded entries recorded in the verdict body's Details block under any group (Deferred, Rejected or Not judged; only a Deferred-group marker carries issue=<pr>); a nit is never filed>,
     "followUpIssueNumber"?: <the deferral target number (the linked spec issue the comment goes to, or the PR itself, which gets no comment); present when the round had a fileable thread target OR a fileable folded finding>,
-    "dispositionFailures"?: [ { "commentId": ..., "threadId": "...", "severity": "...", "angle": "...", "error": "..." } ] <present only when a target's reply could not be built/posted, or a PR-body act candidate's recorded or live PR body digest could not be read (body_read_unrecorded, body_read_failed), or git could not read the commit range after the act head (the error names the fetch recovery); that thread stays unresolved rather than deadlocking the batch (#1882)> }
+    "dispositionFailures"?: [ { "commentId": ..., "threadId": "...", "severity": "...", "angle": "...", "error": "..." } ] <present only when a gate thread holds a finding marker that cannot be read (severity null; --verify-pre-approval reports it here too), a target's reply could not be built/posted, or a PR-body act candidate's recorded or live PR body digest could not be read (body_read_unrecorded, body_read_failed), or git could not read the commit range after the act head (the error names the fetch recovery); that thread stays unresolved rather than deadlocking the batch (#1882)> }
 
 ${JQ_OUTPUT_USAGE}
 Exit codes:
@@ -224,22 +221,6 @@ function dispositionMessage({ fp, severity, angle, round, repo, pr, issueNumber,
 }
 
 
-// A severity/round rule only selects an eligible disposition boundary, not a
-// per-finding reason to close, so every resolve-without-fix reply must record
-// the rendered finding summary rather than a bare severity label (GATE-EXEC-THREAD-DISPOSITION).
-function extractFindingSummary(body) {
-  // The fixed inline layout carries the summary on its `**Problem:**` line, the human layout on its bold lead line;
-  // a body posted before that layout keeps the single-line form.
-  const match = typeof body === "string"
-    ? (body.match(/^\*\*Problem:\*\*\s+(.+)$/mu) ?? body.match(/^\S+ \*\*(?:High \(blocking\)|Medium|Low|Nit|Question):\*\*[ \t]+(.+)$/mu) ?? body.match(/^\*\*[^*\n]+\*\*\s+\(`[^`\n]+`\):\s+(.+)$/mu) ?? body.match(/^(?:\*\*)?(?:blocking|suggestion|nit|question):(?:\*\*)?\s+(.+)$/mu))
-    : null;
-  const summary = match?.[1]?.replace(/\s+— judge:.*$/u, "").trim();
-  if (!summary) {
-    throw new Error("GATE-EXEC-THREAD-DISPOSITION violation: selected finding has no parseable finding summary; refuse severity-only closure");
-  }
-  return summary;
-}
-
 // A judge rationale as one reply sentence: prose-escaped, bare issue/PR ids neutralized, trailing periods and spaces stripped.
 const rationaleProse = (text) => escapeProse(neutralizeBareIssuePrIds(text)).replace(/[.\s]+$/u, "");
 
@@ -266,8 +247,9 @@ export function buildMeritRationale({ body, judgeReason, judgeRationale }) {
 // close resolves it, or a judge rerun at the current head changes the
 // disposition. It gets no stamp, reply, or resolve. The disposition comes
 // from the current ledger first. On no current-ledger match, the prior local
-// ledgers and then the thread's rendered ` — judge: <disposition>` suffix
-// decide (a posted finding is suppressed from later ledgers). An ambiguous
+// ledgers and then the thread's `dev-loops:judge` marker comment (its rendered
+// text for a comment of an earlier version) decide (a posted finding is
+// suppressed from later ledgers). An ambiguous
 // prior-ledger result also skips the thread (fail closed).
 //
 // Fingerprints are not unique per ledger (two angles can share one), so the
@@ -521,13 +503,14 @@ function findingFingerprintMatches(finding, fp) {
 // Tiered judge-disposition/rationale lookup for a reject-close candidate's
 // fingerprint: (1) the CURRENT round's own ledger findings (cheapest, already
 // in memory); (2) a PRIOR round's local findings-log ledger file for the SAME
-// repo/pr/gate (findJudgeDispositionForFingerprint, _gate-finding-surface.mjs
+// repo/pr/gate (findJudgeDispositionForFingerprint, _round-ledger.mjs
 // — the judge may have rejected the finding several rounds ago); (3) the
-// ` — judge: <disposition>` suffix already rendered on the thread's own
-// posted comment (parseRenderedJudgeDisposition), which survives a fresh
-// worktree/clone with no local ledger history but carries no rationale text.
+// `dev-loops:judge` marker comment on the thread's own posted comment, or its
+// rendered text (parseRenderedJudgeDisposition) for a comment of an earlier
+// version, which survives a fresh worktree/clone with no local ledger history
+// but carries no rationale text.
 // Every tier is tried in this order because judgeRationale — needed for the
-// closing reply's citation — lives ONLY in the ledger, never in the rendered
+// closing reply's citation — lives ONLY in the ledger, never in the posted
 // comment; tier 3 alone would always find the disposition but never the
 // rationale.
 //
@@ -589,7 +572,8 @@ async function resolveJudgeRejection({ fp, threadBody, findings, repo, pr, gate,
   if (prior) return prior;
   // The rendered suffix ends the line that carries the reviewer's untrusted summary, so it never authorizes a defer (ledger evidence only).
   if (!allowRendered) return null;
-  const rendered = parseRenderedJudgeDisposition(threadBody);
+  // The marker carries the disposition; a comment of an earlier version holds it only in its rendered text.
+  const rendered = parseFindingMarker(threadBody)?.judge ?? parseRenderedJudgeDisposition(threadBody);
   return rendered ? { disposition: rendered, rationale: null, reason: null } : null;
 }
 
@@ -755,6 +739,16 @@ const VERIFICATION_RECOVERY = {
   thread_changed: "Plan a new verification round for the current review threads.",
 };
 
+// The failure entry of an open gate thread that holds an unreadable finding marker, else null. `rerun` is the command of this pass.
+function unreadableFailure(thread: { isResolved?: boolean; author?: string | null; body?: unknown; commentId?: unknown; threadId?: string }, login: string, rerun: string, beforeRerun = "") {
+  const unreadable = thread.isResolved || thread.author !== login ? [] : unreadableFindingMarkers(thread.body);
+  if (unreadable.length === 0) return null;
+  return {
+    commentId: thread.commentId, threadId: thread.threadId, severity: null, angle: unreadable[0].angle,
+    error: `review comment ${thread.commentId} holds a finding marker that cannot be read (fingerprint ${unreadable.map((m) => m.fp ?? "unknown").join(", ")}), so its finding does not count as closed. Recovery: correct that marker line in the comment on GitHub, ${beforeRerun}then run \`close-gate-findings.mjs ${rerun}\` again.`,
+  };
+}
+
 async function readVerificationEvidence(target, ledger, repoRoot) {
   const error = "Run a fresh verification round with write-gate-context --verify-pre-approval and supply its current review ledger.";
   const receiptPath = path.resolve(repoRoot, buildPreApprovalVerificationPath(target));
@@ -826,6 +820,8 @@ async function verifyPreApprovalActs(options, gh, repoRoot) {
   const angles = new Set();
   const plannedThreads = [];
   const unverified = [];
+  const unreadableFailures = [];
+  const rerun = `--verify-pre-approval --repo ${repo} --pr ${pr} --head-sha ${headSha}${ledger ? ` --ledger ${shellQuote(ledgerPath)}` : ""}${options.tmpRoot ? ` --tmp-root ${shellQuote(options.tmpRoot)}` : ""}`;
   const selectors = new Map();
   const record = (threadId, { fp, angle }, reason) => {
     unverified.push({ threadId, fingerprint: fp, angle, reason, recovery: VERIFICATION_RECOVERY[reason] });
@@ -833,6 +829,8 @@ async function verifyPreApprovalActs(options, gh, repoRoot) {
   const planned = new Map(evidence?.receipt.threads.map((entry) => [entry.id, entry]));
   for (const thread of threads) {
     if (thread.isResolved) continue;
+    const failure = unreadableFailure(thread, login, rerun);
+    if (failure) unreadableFailures.push(failure);
     const saved = planned.get(thread.threadId);
     const review = snapshot.rootReviews.get(thread.threadId);
     const marker = parseFindingMarker(thread.body);
@@ -929,10 +927,11 @@ async function verifyPreApprovalActs(options, gh, repoRoot) {
     if (unverified.some((item) => item.threadId === threadId)) continue;
     for (const member of selectors.get(threadId)) record(threadId, member, "close_failed");
   }
+  const failures = [...unreadableFailures, ...dispositionFailures];
   return {
     ok: true, repo, pr, headSha, angles: [...angles].sort(),
     fixedActClosed: closed, unresolvedGateThreadCount: countUnresolvedGateAuthoredThreads(threads, login) - closed,
-    unverified, ...(dispositionFailures.length > 0 ? { dispositionFailures } : {}),
+    unverified, ...(failures.length > 0 ? { dispositionFailures: failures } : {}),
   };
 }
 
@@ -1243,7 +1242,21 @@ export async function closeGateFindings(options, { env = process.env, ghCommand 
   // so their fileable subset joins the thread pass's batched deferral comment
   // on a linked spec issue target only. A PR target, including the
   // unvalidated-config fallback (no tracker named), posts no comment.
-  const { threads, snapshot } = await fetchThreadsWithFullBodies({ repo, pr }, gh);
+  const { threads: allThreads, snapshot } = await fetchThreadsWithFullBodies({ repo, pr }, gh);
+  // A marker that cannot be read never counts as a closed finding, so no pass replies to or resolves its thread.
+  const unreadableFailures: Array<Record<string, any>> = [];
+  // The rerun must decide with the same inputs as this pass.
+  const rerun = `--ledger ${shellQuote(options.ledgerPath)}${options.operatorFocusFile !== undefined ? ` --operator-focus-file ${shellQuote(options.operatorFocusFile)}` : ""}${options.tmpRoot ? ` --tmp-root ${shellQuote(options.tmpRoot)}` : ""}${options.allowedRefs?.length ? ` --allowed-refs ${options.allowedRefs.join(",")}` : ""}`;
+  // The command reads the file, so dispositions that only options.findings holds must be written to it first.
+  const beforeRerun = options.findings?.some((finding: Record<string, any>, index: number) => finding.judgeDisposition && !ledger.findings[index]?.judgeDisposition)
+    ? "write the findings log again with `write-gate-findings-log.mjs --judge-verdict <path>` and pass its output path as `--ledger`, "
+    : "";
+  const threads = allThreads.filter((thread) => {
+    const failure = unreadableFailure(thread, login, rerun, beforeRerun);
+    if (!failure) return true;
+    unreadableFailures.push(failure);
+    return false;
+  });
   const foldedEntries = selectFoldedFileableEntries({ findings, floor: inlineSeverityFloor });
   const trackerProvider = errors.length > 0 ? null : resolveTrackerProvider(config);
   const { deferredResolved, foldedFiled, followUpIssueNumber, closingRelationship, dispositionFailures } = await runDispositionPass(
@@ -1294,8 +1307,8 @@ export async function closeGateFindings(options, { env = process.env, ghCommand 
     { repo, pr, gate, headSha, round, threads, snapshot, login, findings, records, closed: operatorClosed, repoRoot, allowedRefs: options.allowedRefs ?? [] },
     gh,
   );
-  const unresolvedGateThreadCount = countUnresolvedGateAuthoredThreads(threads, login) - deferredResolved - rejectClosed - evidenceOnlyClosed - prBodyActClosed - fixedActClosed - convergedActClosed;
-  const combinedDispositionFailures = [...(dispositionFailures ?? []), ...(rejectCloseFailures ?? []), ...evidenceOnlyFailures, ...prBodyActFailures, ...fixedActFailures, ...convergedFailures];
+  const unresolvedGateThreadCount = countUnresolvedGateAuthoredThreads(allThreads, login) - deferredResolved - rejectClosed - evidenceOnlyClosed - prBodyActClosed - fixedActClosed - convergedActClosed;
+  const combinedDispositionFailures = [...unreadableFailures, ...(dispositionFailures ?? []), ...(rejectCloseFailures ?? []), ...evidenceOnlyFailures, ...prBodyActFailures, ...fixedActFailures, ...convergedFailures];
 
   const result = { ok: true, repo, pr, gate, headSha, round, deferredResolved, rejectClosed, evidenceOnlyClosed, prBodyActClosed, fixedActClosed, unresolvedGateThreadCount, foldedFiled };
   if (convergedActClosed > 0) result.convergedActClosed = convergedActClosed;

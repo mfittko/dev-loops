@@ -10,7 +10,7 @@ import { rethrowParseArgsError, shellQuote } from "@dev-loops/core/cli/primitive
 import { neutralizeBareIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import { VALID_SEVERITIES, normalizeSeverity, validateJudgeVerdict } from "@dev-loops/core/loop/gate-fanin";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { escapeProse } from "../github/post-gate-findings.mts";
+import { escapeProse } from "../github/_gate-finding-text.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mts";
 import { WorkOrderRefusal, materializationHash, verifyPulledResult, workOrderDigest } from "../github/_work-order-protocol.mts";
 import { locateJudgeUnit, renderWorkOrder } from "./emit-judge-work-order.mts";
