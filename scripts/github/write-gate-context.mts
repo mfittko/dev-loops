@@ -132,9 +132,6 @@ type CaptureThread = {
 };
 type Capture = { threads: CaptureThread[]; comments: CaptureComment[] };
 type EarlierItem = { threadId: string; isResolved: boolean; summary?: string; comments: { author: string; body: string }[] };
-type GitResult = { code: number; stdout: string; stderr: string; signal?: string | null };
-type GitRunner = (args: string[], options: { repoRoot: string; timeout: number }) => Promise<GitResult>;
-const runGitTyped = runGitCommand as unknown as GitRunner;
 
 // The parsed CLI options, plus what `main` and `writeGateContext` add to them.
 type GateContextOptions = {
@@ -715,8 +712,7 @@ export async function unionMustRerunAngles(resolvedAngles: string[], { repo, pr,
   const configured = (["draft", "preApproval", "spike"] as const).flatMap((g) => (Array.isArray(config?.gates?.[g]?.angles) ? config.gates[g].angles : []))
     .map((a) => (typeof a === "string" ? a : a?.name)).filter((n) => typeof n === "string");
   // An angle whose every config entry is `enabled: false` stays undispatched, except `threat-model` (ADR 0195) and an open act item. The match is case-insensitive, like `same`.
-  const findEntry = findAngleEntry as unknown as (config: Config | undefined, name: string) => { enabled?: boolean } | undefined;
-  const isDisabled = (n: string) => { const own = configured.filter((c) => same(c, n)).map((c) => findEntry(config, c)); return own.length > 0 && own.every((e) => e?.enabled === false); };
+  const isDisabled = (n: string) => { const own = configured.filter((c) => same(c, n)).map((c) => findAngleEntry(config, c)); return own.length > 0 && own.every((e) => e?.enabled === false); };
   // A sibling name (`<angle>-delta-at-<sha>`) maps to its base angle; the synthetic `copilot-body` and `adversarial` are no reviewers.
   const known = new Set(resolvedAngles.map((a) => a.trim().toLowerCase()));
   // A disabled angle still reruns when the latest closed round of this gate holds an open act item of it (issue 3817), so the fixed-act close can resolve its thread. A read failure keeps the skip.
@@ -1450,9 +1446,9 @@ export function resolvePriorDispositions({ logs, rerunningAngles }: { logs: (Rou
 }
 
 /** The delta's start tree: `fromHead` merged with the current base, so what a base merge brought is not in the closure diff. A conflicted merge-tree, or a failed one (exit 128 or older git), keeps `fromHead`, so the diff then holds base hunks (an over-count). */
-export async function closureDeltaFrom({ fromHead, headSha, prBase, repoRoot, runGit = runGitTyped }: { fromHead: string; headSha: string; prBase: string; repoRoot: string; runGit?: GitRunner }) {
+export async function closureDeltaFrom({ fromHead, headSha, prBase, repoRoot, runGit = runGitCommand }: { fromHead: string; headSha: string; prBase: string; repoRoot: string; runGit?: typeof runGitCommand }) {
   const mergedBase = await runGit(["merge-base", headSha, `origin/${prBase}`], { repoRoot, timeout: 30_000 });
-  const virtual = mergedBase.code === 0 ? await runGit(["merge-tree", "--write-tree", "--no-messages", fromHead, mergedBase.stdout.trim()], { repoRoot, timeout: 30_000 }) : { code: 128 } as GitResult;
+  const virtual = mergedBase.code === 0 ? await runGit(["merge-tree", "--write-tree", "--no-messages", fromHead, mergedBase.stdout.trim()], { repoRoot, timeout: 30_000 }) : { code: 128 } as Awaited<ReturnType<typeof runGitCommand>>;
   return { conflicted: virtual.code === 1 && !virtual.signal, merged: virtual.code === 0, from: virtual.code === 0 ? virtual.stdout.split("\n")[0].trim() || fromHead : fromHead };
 }
 
@@ -1614,7 +1610,7 @@ export async function resolveReviewFollowUp({ repoRoot, prBase, latest, reviewAn
   if (own.changedFiles.length === 0) return { reason: "delta_empty" };
   // A name that is not valid UTF-8 no longer matches its file as a literal pathspec, so the bundle would drop it silently: compare the exact names (-z) and fall back to the full round on a mismatch.
   const known = new Set(own.incrementalFiles);
-  const exact = await runGitTyped(["diff", "--no-ext-diff", "--ignore-submodules=none", "--no-renames", "--name-only", "-z", fromHead, "HEAD"], { repoRoot, timeout: 30_000 }).catch(() => null);
+  const exact = await runGitCommand(["diff", "--no-ext-diff", "--ignore-submodules=none", "--no-renames", "--name-only", "-z", fromHead, "HEAD"], { repoRoot, timeout: 30_000 }).catch(() => null);
   if (!exact || exact.code !== 0) return { reason: "delta_not_computable" };
   if (exact.stdout.split("\0").some((name) => name && (name.includes("�") || !known.has(name)))) return { reason: "delta_not_computable" };
   // The kept entries hold rename destinations only; the source joins the pathspec so git still pairs the rename in the bundle diff.
@@ -1785,7 +1781,7 @@ export function resolveFanoutDispatch(config: Config | null, configGate: string,
   // resolved model, into units of at most the tier's bound. This replaces the
   // single-wave packing below; verification re-derives the unpacked base units.
   // An applied tier still packs under `sequential: true`; only the wave scheduler serializes the units.
-  let tierDecision: { tier?: SizeTier | null; reason: string } = resolveFanoutSizeTier(config, singleWave ? configGate : "review", { sizeOutcome, changedFiles, hasFullLabel: fullLabel } as { hasFullLabel: boolean });
+  let tierDecision: { tier?: SizeTier | null; reason: string } = resolveFanoutSizeTier(config, singleWave ? configGate : "review", { sizeOutcome, changedFiles, hasFullLabel: fullLabel });
   // A same-head rebuild without size evidence reuses the recorded applied tier, so the membership wave 1 dispatched on stays round-stable; any other reason re-derives.
   let reusedTier = false;
   if (tierDecision.reason === "size_outcome_unavailable" || tierDecision.reason === "changed_files_unavailable") {
@@ -3540,7 +3536,7 @@ export async function main(
         closureTwoDot = true;
       }
       // The scoped round diffs from diffFrom (the previous round head, or its closureDeltaFrom merge with the base; AC3), restricted to the PR-own paths; other rounds diff from the PR base.
-      diff = captureDiffFromBase(diffFrom, { repoRoot, paths: closurePaths as never[] | undefined, twoDot: closureTwoDot });
+      diff = captureDiffFromBase(diffFrom, { repoRoot, paths: closurePaths, twoDot: closureTwoDot });
       if (followUp?.fromHead && !diff.nameStatusOutput.trim()) {
         // The delta holds no PR-own change after all (a base change merged into a PR-own file): a full round on the full PR diff.
         followUp = { reason: "delta_empty" };
