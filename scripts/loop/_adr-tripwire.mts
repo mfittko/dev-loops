@@ -1,55 +1,29 @@
 /**
  * The ADR tripwire that check-adr-tripwire.mjs runs and that the PR commands import.
  *
- * Fail-closed ADR tripwire for decision-shaped PRs. A lazy
- * tripwire, not an ADR-worthiness classifier: it detects a few
- * high-signal mechanical surfaces and requires an ADR (or an explicit
- * waiver) alongside them, converting the advisory-first remainder of
- * `ADR-WORTHY-PERSIST` into a fail-closed gate for exactly those cases.
- * A contract-doc edit is not a trigger (ADR 3782).
+ * Fail-closed gate for the mechanical cases of `ADR-WORTHY-PERSIST`
+ * (skills/docs/decision-record-contract.md); not an ADR-worthiness classifier.
+ * A contract-doc edit alone is not a trigger.
  *
  * Trigger classes (any one trips the check):
- *  1. gate-config: the shared gate defaults
- *     `packages/core/src/config/extension-defaults.yaml` except angle prose and comments.
- *  2. rule-modality reversal: the same `<!-- rule: ID -->` marker whose
- *     RFC-2119 modality family (MUST/SHALL vs SHOULD vs MAY) changed between
- *     the base and head content of a changed `skills/docs/*.md` file. A
- *     changed rule-bearing file whose base+head content cannot BOTH be read
- *     fails closed (unresolvable-rule-scan) rather than silently passing.
- *  3. devloops-proportionality: a changed devloops config source
- *     (the `.devloops` family or `.pi/dev-loop/defaults.*`) whose
- *     GATE-EXEC-PROPORTIONALITY fields (`localImplementation.lightMode.`
- *     `maxFiles`/`maxLines`/`riskPaths`, `gates.fanout.sizeTiers`,
- *     `gates.size.tiers.t3`, `gates.draft.tiers`, `gates.preApproval.tiers`)
- *     differ between base and head — added,
- *     modified, or removed. These fields set review rigor for this repo, so
- *     ANY change (looser OR stricter) is decision-shaped. A changed devloops
- *     config source whose base+head content cannot BOTH be parsed as YAML
- *     fails closed (unresolvable-devloops-scan) rather than silently passing.
- *  4. standing-authorizations-change: the `standingAuthorizations` block of a
- *     changed devloops config source differs between base and head. Only a
- *     docs/decisions record satisfies it; no waiver applies.
- *  5. adr-trigger-path: a changed path (old or new side) matches a
- *     `decisions.triggerPaths` glob of the effective head `.devloops` family
- *     file (ADR 4125).
- *  6. adr-trigger-paths-removed: a changed `.devloops` family drops a glob that
- *     the merge-base list holds.
- *
- * A leftover `adr-tripwire:allow standing-authorization ...` line never
- * waives: it is an invalid marker, like a bare one.
+ *  1. gate-config: shared gate defaults, except angle prose and comments.
+ *  2. rule-modality reversal: a `<!-- rule: ID -->` marker in `skills/docs/*.md`
+ *     changes its RFC-2119 family or is removed.
+ *  3. devloops-proportionality: any change (looser or stricter) to a
+ *     GATE-EXEC-PROPORTIONALITY field of a devloops config source.
+ *  4. standing-authorizations-change: the effective `standingAuthorizations` block.
+ *  5. adr-trigger-path: a changed path (either side) matches a head
+ *     `decisions.triggerPaths` glob.
+ *  6. adr-trigger-paths-removed: a merge-base glob is dropped.
+ * Unreadable or unparsable content in classes 2 and 3 fails closed.
  *
  * Satisfaction: the diff adds or updates a `docs/decisions/NNNN-*.md` record,
- * or the PR body carries a one-line waiver marker
- * `adr-tripwire:allow <reason>` (mirroring `secret-scan:allow`'s
- * marker-plus-reason shape). The waiver is body-derived, so both enforcement
- * paths (ready-for-review.mjs and the raw `gh pr ready` hook,
- * pre-pr-ready-gate.mjs) honor it without any flag surface — the reason lives
- * durably in the same PR description a reviewer already reads.
+ * or the PR body holds `adr-tripwire:allow <reason>`. A bare marker, or a
+ * `standing-authorization` reason, is invalid. Class 4 accepts only a record.
+ * The waiver is body-derived, so ready-for-review.mjs and pre-pr-ready-gate.mjs
+ * honor it without a flag.
  *
- * Pure computation (no git I/O) lives in `computeAdrTripwire`; the git-side
- * wrapper is `evaluateAdrTripwire`, mirroring `evaluatePrSizeBudget` in
- * check-size-budget.mjs. The existing ADR-shape validator
- * (`scripts/docs/validate-decision-records.mjs`) is deliberately untouched.
+ * `computeAdrTripwire` is pure; `evaluateAdrTripwire` does the git I/O.
  */
 import { execFileSync } from "node:child_process";
 import { isDeepStrictEqual } from "node:util";
