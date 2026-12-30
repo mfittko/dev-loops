@@ -28,7 +28,7 @@ import {
   resolveCopilotBodyDisposition,
   resolveLatestCopilotReview,
 } from "../../scripts/github/_copilot-body-disposition.mts";
-import { fetchDeltaChangedFiles, hasCurrentHeadCopilotReview, isBelowCopilotRoundCap, resolveCarriedConvergence, resolvePostConvergenceReviewSuppressed } from "../../scripts/loop/_copilot-convergence-carry.mts";
+import { decideDeltaFiles, readCompare, hasCurrentHeadCopilotReview, isBelowCopilotRoundCap, resolveCarriedConvergence, resolvePostConvergenceReviewSuppressed } from "../../scripts/loop/_copilot-convergence-carry.mts";
 import { writeSuppressionMarker } from "../../scripts/loop/_post-convergence-review-suppression.mts";
 import { summarizeCopilotReviews } from "@dev-loops/core/github/copilot-helpers";
 import { interpretLoopState } from "@dev-loops/core/loop/copilot-loop-state";
@@ -772,7 +772,8 @@ test("resolveCarriedConvergence refuses a docs-only carry when the review-thread
   assert.deepEqual(carried, { carried: false, reason: "the review-thread list is unavailable" });
 });
 
-describe("fetchDeltaChangedFiles fails closed on a malformed compare payload", () => {
+describe("decideDeltaFiles over readCompare fails closed on a malformed compare payload", () => {
+  const fetchDeltaChangedFiles = async (target, runtime) => decideDeltaFiles((await readCompare(target, runtime)).payload);
   const fetchFor = (payload) => fetchDeltaChangedFiles(
     { repo: REPO, base: PRIOR, head: HEAD },
     { env: {}, ghCommand: "gh", runChild: async () => ({ code: 0, stdout: line(payload) }) },

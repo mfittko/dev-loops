@@ -53,8 +53,8 @@ export interface CarryRuntime {
   repoRoot?: string;
 }
 
-// The compare read that merge-pr replays through its `runChild`, so it keeps the `gh` call. It serves
-// fetchDeltaChangedFiles and the significant change. A failed call, a non-zero exit and output that is
+// The compare read of the significant change. merge-pr reads it through its `runChild`, so it keeps the
+// `gh` call. A failed call, a non-zero exit and output that is
 // no JSON give `payload: null`; a thrown call is also returned in `thrown`.
 export async function readCompare(
   { repo, base, head }: DeltaTarget,
@@ -114,11 +114,6 @@ export async function readDeltaChangedFiles({ repo, base, head }: DeltaTarget, {
   } catch {
     return null;
   }
-}
-
-// The same rules over the answer of readCompare. merge-pr replays a captured answer through it.
-export async function fetchDeltaChangedFiles(target: DeltaTarget, runtime: CarryRuntime = {}) {
-  return decideDeltaFiles((await readCompare(target, runtime)).payload);
 }
 
 // The PR's base branch name, for the base-relative convergence reduction.

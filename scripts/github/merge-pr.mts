@@ -33,10 +33,10 @@ import { consumeMergeOwnerGrant, filterAskApprovalComments } from "@dev-loops/co
 import { isClaudeHarness, NATIVE_PI_SESSION_MARKER, resolveNativeCodexContext } from "@dev-loops/core/loop/run-context";
 import { buildDecisionHandoff } from "./_signed-decision-handoff.mts";
 import { summarizeCopilotReviews, resolveDraftGateRoundResetMs } from "@dev-loops/core/github/copilot-helpers";
-import { isCopilotReviewObservableViaGraphql } from "./request-copilot-review.mts";
-import { getLastCopilotReview, getLastCopilotReviewHeadSha, fetchDeltaChangedFiles, resolveCarriedConvergence } from "../loop/_copilot-convergence-carry.mts";
+import { readCopilotReviewObservable } from "../loop/_copilot-review-request-status.mts";
+import { getLastCopilotReview, getLastCopilotReviewHeadSha, resolveCarriedConvergence } from "../loop/_copilot-convergence-carry.mts";
 import { resolveCurrentHeadBodyFeedback } from "./_copilot-body-disposition.mts";
-import { detectPostConvergenceSignificantChange } from "../loop/_post-convergence-change.mts";
+import { readSignificantChange } from "../loop/_post-convergence-change.mts";
 import { detectInternalOnly } from "../loop/detect-internal-only-pr.mts";
 import { readRequestNotObservable } from "../loop/_unobservable-review-request-record.mts";
 import { assertGithubWriteStubbedInTestMode } from "@dev-loops/core/github/test-mode-write-guard";
@@ -503,29 +503,12 @@ function toSharedReviewShape(rawReviews) {
   return rawReviews.map((r) => ({ ...r, author: { login: r.login }, submittedAt: r.submitted_at }));
 }
 
-// The loop's round-cap new-cycle rule, reusing its shared significance helper.
-// That helper fails open on an unreadable compare; here an untrusted delta
-// counts as significant (fail closed). Trust follows the shared compare
-// contract of fetchDeltaChangedFiles (linear "ahead", no rename/copy, below the
-// files page cap, a files array whose every entry names a file), replayed
-// over the helper's own compare result.
-async function hasSignificantChangeSinceLastReview({ repo, pr, currentHeadSha, reviews, rules }, { env, ghCommand, runChild }) {
-  let compareReadable = false;
-  const probe = async (cmd, args, childEnv) => {
-    const result = await runChild(cmd, args, childEnv);
-    compareReadable = (await fetchDeltaChangedFiles({ repo, base: "", head: currentHeadSha }, { env, ghCommand, runChild: async () => result })) !== null;
-    return result;
-  };
-  try {
-    const significant = await detectPostConvergenceSignificantChange(
-      // ponytail: changedFiles only feeds the helper's "PR has files" guard; a PR at merge has files.
-      { repo, pr, currentHeadSha, reviews, changedFiles: [currentHeadSha], roundCapReached: true, regularCopilotRounds: true, rules },
-      { env, ghCommand, runChild: probe },
-    );
-    return significant || !compareReadable;
-  } catch {
-    return true;
-  }
+// The loop's round-cap new-cycle rule. An unreadable delta counts as significant (fail closed),
+// and its recovery joins the refusal.
+async function hasSignificantChangeSinceLastReview({ repo, pr, currentHeadSha, reviews, rules }, { env, ghCommand, runChild, recoveries }) {
+  const read = await readSignificantChange({ repo, pr, currentHeadSha, reviews, rules }, { env, ghCommand, runChild });
+  if (read.answer === "unreadable") recoveries.add(read.recovery);
+  return read.answer !== "no";
 }
 
 // A PENDING Copilot review on the current head or a live Copilot review request
@@ -533,25 +516,18 @@ async function hasSignificantChangeSinceLastReview({ repo, pr, currentHeadSha, r
 // in-progress review, so the GraphQL reviewRequests/review-node probe is also
 // consulted. That probe is fail-soft (an error reads as "not observed"); here an
 // unobservable GraphQL state or any read failure counts as outstanding.
-async function isCopilotReviewOutstanding({ repo, pr, currentHeadSha, rawReviews }, { env, ghCommand, runChild, ghJson }) {
+async function isCopilotReviewOutstanding({ repo, pr, currentHeadSha, rawReviews }, { env, ghCommand, runChild, ghJson, recoveries }) {
   if (rawReviews.some((r) => isCopilotLogin(r.login) && String(r.state).toUpperCase() === "PENDING" && r.commit_id === currentHeadSha)) return true;
   try {
     const requested = await ghJson(["api", `repos/${repo}/pulls/${pr}/requested_reviewers`], { env, ghCommand, runChild });
     if (!Array.isArray(requested?.users) || requested.users.some((u) => isCopilotLogin(u?.login))) return true;
-    let observable = false;
-    const probe = async (cmd, args, childEnv) => {
-      const result = await runChild(cmd, args, childEnv);
-      try {
-        const pull = JSON.parse(result.stdout)?.data?.repository?.pullRequest;
-        observable = result.code === 0 && Array.isArray(pull?.reviewRequests?.nodes) && Array.isArray(pull?.reviews?.nodes);
-      } catch { observable = false; }
-      return result;
-    };
-    const seen = await isCopilotReviewObservableViaGraphql({ repo, pr, headSha: currentHeadSha }, { env, ghCommand, runChild: probe });
-    return seen || !observable;
   } catch {
+    recoveries.add(`re-run this command after \`gh api repos/${repo}/pulls/${pr}/requested_reviewers\` answers`);
     return true;
   }
+  const seen = await readCopilotReviewObservable({ repo, pr, headSha: currentHeadSha }, { env, ghCommand, runChild });
+  if (seen.answer === "unreadable") recoveries.add(seen.recovery);
+  return seen.answer !== "no";
 }
 
 // Internal-only needs two agreeing verdicts: the detector's own verdict (the
@@ -1055,10 +1031,12 @@ export async function mergePr(options, runtime = {}) {
   // Only a head without a current-head Copilot review needs a sanctioned
   // disposition, so the extra config/compare work runs only then.
   const rawConvergenceState = evaluateCopilotConvergence({ currentHeadSha, reviews: rawReviews }).state;
+  // The next command after an unreadable review request or compare; it joins the copilot_convergence refusal.
+  const recoveries = new Set();
   const copilotAbsentReviewDisposition = rawConvergenceState === COPILOT_CONVERGENCE_STATE.NO_CURRENT_HEAD_REVIEW
     ? await resolveCopilotAbsentReviewDisposition(
       { repo: options.repo, pr: options.pr, currentHeadSha, rawReviews, config: configLoad?.config, draftGate: evidence.draftGate, lightweight, baseRefName, repoRoot },
-      { env, ghCommand, runChild, ghJson, detectInternalOnlyPr, checkpointDir },
+      { env, ghCommand, runChild, ghJson, detectInternalOnlyPr, checkpointDir, recoveries },
     )
     : null;
   // A current-head body finding clears through the same trusted
@@ -1080,7 +1058,7 @@ export async function mergePr(options, runtime = {}) {
   // the current head has its own review, so no delta is carried.
   const copilotLaterReviewRefusal = await resolveLaterCopilotReviewRefusal(
     { repo: options.repo, pr: options.pr, currentHeadSha, rawReviews, rawConvergenceState, draftGate: evidence.draftGate, effectiveCap: resolveEffectiveCopilotRoundCap(configLoad?.config ?? { version: 1 }, { lightweight }) },
-    { env, ghCommand, runChild, ghJson },
+    { env, ghCommand, runChild, ghJson, recoveries },
   );
 
   // A hook-marked approval comment counts only with a matching harness record (MERGE-ASK-APPROVAL, ADR 0315). An unmarked operator line passes through only when this machine holds no hook key (Pi path); once the key exists every approve-merge line needs its record (H1).
@@ -1148,11 +1126,10 @@ export async function mergePr(options, runtime = {}) {
       mergeClass: approval.mergeClass, recovery: approval.codexRecovery,
     });
   }
-  const failures = lightweightNote
-    ? preconditionFailures.map((f) => (f.precondition === "copilot_convergence"
-      ? { ...f, reason: `${f.reason}. ${lightweightNote}` }
-      : f))
-    : preconditionFailures;
+  const convergenceNotes = [lightweightNote, ...recoveries].filter(Boolean);
+  const failures = preconditionFailures.map((f) => (f.precondition === "copilot_convergence"
+    ? { ...f, reason: [f.reason, ...convergenceNotes].join(". ") }
+    : f));
   // Escalated with no head-pinned approval: name the class, the exact approval line and the size class.
   const refusalClassFields = verdict.mergeClass === MERGE_CLASS.ESCALATED
     ? approval

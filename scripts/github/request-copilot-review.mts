@@ -266,7 +266,6 @@ async function checkReviewObservablyInProgress(options, runtime, before) {
 }
 
 // Fail-soft boolean form for the request verification, where this signal only ever ADDS a success path.
-// merge-pr imports it from here until the merge command reads the three answers itself.
 export async function isCopilotReviewObservableViaGraphql(target, runtime) {
   return (await readCopilotReviewObservable(target, runtime)).answer === "yes";
 }
