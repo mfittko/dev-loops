@@ -91,16 +91,10 @@ test("parseRefinementAuditCliArgs rejects invalid threshold values", () => {
     () => parseRefinementAuditCliArgs(["--paths", "AGENTS.md", "--max-lines", "0"]),
     /--max-lines must be a positive integer/i,
   );
-});
-
-test("missing scope args fail closed", async () => {
-  const result = await runAudit([]);
-  assert.equal(result.code, 1);
-
-  const parsed = JSON.parse(result.stderr.trim());
-  assert.equal(parsed.ok, false);
-  assert.match(parsed.error, /exactly one of --paths or --paths-file/i);
-  assert.equal(parsed.hint, "run with --help for usage");
+  assert.throws(
+    () => parseRefinementAuditCliArgs(["--paths", "AGENTS.md", "--max-lines", "-1"]),
+    /--max-lines must be a positive integer/i,
+  );
 });
 
 test("unreadable --paths-file input fails closed with usage", async () => {

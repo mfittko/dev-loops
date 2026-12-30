@@ -26,7 +26,8 @@ import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, outputStatus, runCommandCli, 
 import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { buildImplementationBrief } from "./implementation-brief.mts";
 import { readImplementationAngleDiff, resolveImplementationAngles } from "./_self-check-items.mts";
-import { forecastPaths, lintSpec } from "./spec-lint.mts";
+import { forecastPaths } from "@dev-loops/core/loop/size-forecast";
+import { lintSpec } from "./spec-lint.mts";
 
 const pickLint = ({ findings, advisories }: { findings: unknown; advisories: unknown }) => ({ findings, advisories });
 
