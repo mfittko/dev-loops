@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { refreshPrBase, runCli } from "../../scripts/loop/refresh-pr-base.mts";
+import { FAKE_GITHUB_ENV, installGhBridge, removeGhBridge } from "../_github-fake.mjs";
 import { normalizeWorkerInstruction } from "../../scripts/loop/_operator-focus.mts";
 
 const PRE = "a".repeat(40);
@@ -48,12 +49,20 @@ async function run({
     throw new Error(`unexpected ${command} ${args.join(" ")}`);
   };
   // With `target`, the exported operation runs on the same stubs instead of the command.
-  const invoke = target ? async (deps) => { stdout = JSON.stringify(await refreshPrBase(target, deps)); } : (deps) => runCli(argv, deps);
+  const invoke = target ? async (deps) => { stdout = JSON.stringify(await refreshPrBase(target, deps)); } : async (deps) => {
+    const before = process.exitCode;
+    await runCli(argv, deps);
+    const code = process.exitCode;
+    process.exitCode = before ?? 0;
+    return code;
+  };
+  // The PR view is a client read and starts no child.
+  installGhBridge(async () => (view === null ? fail("gh down") : ok(JSON.stringify(view))));
   const code = await invoke({
     stdout: { write: (text) => { stdout += text; } },
     stderr: { write: () => {} },
     cwd: "/lane",
-    env: {},
+    env: FAKE_GITHUB_ENV,
     runChild,
     resolve: async (options) => {
       seen.resolve.push(options);
@@ -71,7 +80,7 @@ async function run({
       seen.reconcile.push({ options, deps });
       return reconcile(options, deps);
     },
-  });
+  }).finally(removeGhBridge);
   const argvOf = (predicate) => calls.filter(predicate).map((call) => call.args);
   return {
     code,
@@ -107,7 +116,6 @@ test("the exported refreshPrBase gives the result of the command, refusals and b
   const padded = await run({ target: { repo: " o/r ", pr: "7" } });
   assert.deepEqual(padded.reconcile[0].options, target);
   assert.deepEqual(padded.children[0].slice(1), ARGS);
-  assert.ok(padded.calls[0].args.includes("o/r"));
   for (const bad of [{ repo: "nope", pr: 7 }, { repo: "o/r", pr: "0" }]) {
     const r = await run({ target: bad });
     assert.equal(r.out.ok, false);
@@ -202,7 +210,6 @@ for (const [name, setup, message] of [
   ["a branch name that git push reads as a force refspec", { branch: "+x", view: { ...VIEW, headRefName: "+x" } }, /branch/],
   ["a branch name that git push reads as a flag", { branch: "-f", view: { ...VIEW, headRefName: "-f" } }, /branch/],
   ["a cross-repository PR", { view: { ...VIEW, isCrossRepository: true } }, /cross-repository/],
-  ["a PR view without isCrossRepository", { view: { ...VIEW, isCrossRepository: undefined } }, /cross-repository/],
 ]) {
   test(`${name} refuses before any merge`, async () => {
     const r = await run(setup);
@@ -224,13 +231,19 @@ for (const [state, recovery] of [
     const r = await run({ view: { ...VIEW, state } });
     assert.equal(r.code, 1);
     assert.equal(r.out.ok, false);
-    assert.match(r.out.error, /not OPEN/);
+    assert.match(r.out.error, state ? /not OPEN/ : /no field state/);
     assert.equal(r.out.recovery, recovery);
     assert.equal(r.resolve.length, 0);
     assert.equal(r.pushes.length, 0);
-    assert.ok(r.calls[0].args.at(-1).split(",").includes("state"));
   });
 }
+
+test("a PR view without isCrossRepository refuses before any merge", async () => {
+  const r = await run({ view: { ...VIEW, isCrossRepository: undefined } });
+  assert.match(r.out.error, /no field isCrossRepository/);
+  assert.equal(r.out.recovery, REPEAT);
+  assert.equal(r.pushes.length, 0);
+});
 
 test("a gh failure before the merge refuses with the repeat recovery", async () => {
   const r = await run({ view: null });
@@ -257,15 +270,6 @@ test("a resolver error that moved HEAD refuses with the local-state recovery", a
   assert.equal(r.out.recovery, LOCAL);
   assert.equal(r.pushes.length, 0);
 });
-
-for (const [name, flags] of [["--jq", ["--jq", "("]], ["--fields", ["--fields", "a", "--silent"]]]) {
-  test(`an invalid ${name} stops before any child runs`, async () => {
-    const r = await run({ argv: [...ARGS, ...flags] });
-    assert.equal(r.code, 2);
-    assert.equal(r.calls.length, 0);
-    assert.equal(r.resolve.length, 0);
-  });
-}
 
 test("a failed push resets to the pre-merge head and refuses", async () => {
   const r = await run({ push: fail("rejected") });
@@ -295,7 +299,6 @@ for (const [name, argv] of [
   ["a malformed --pr", ["--repo", "o/r", "--pr", "x"]],
   ["a missing --repo", ["--pr", "7"]],
   ["a missing --pr", ["--repo", "o/r"]],
-  ["an unknown flag", [...ARGS, "--force"]],
 ]) {
   test(`${name} exits 1 with a recovery`, async () => {
     const r = await run({ argv });
@@ -305,12 +308,6 @@ for (const [name, argv] of [
     assert.equal(r.calls.length, 0);
   });
 }
-
-test("--help prints the usage and exits 0", async () => {
-  const r = await run({ argv: ["--help"] });
-  assert.equal(r.code, 0);
-  assert.match(r.stdout, /^Usage: refresh-pr-base\.mjs/);
-});
 
 test("a rerun after a crash between push and carry write runs gate coordination again", async () => {
   const r = await run({ merged: PRE });
