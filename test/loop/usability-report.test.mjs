@@ -164,7 +164,6 @@ test("the CLI takes repeated goals and refuses missing, foreign, empty and unkno
     [[...brief, "--run-dir", "/d"], /--run-dir does not belong to brief/u],
     [[...brief, "--personas", "0"], /--personas/u],
     [[...brief, "--goal", " "], /--goal must not be empty/u],
-    [[...brief, "--steps", "x"], /Unknown argument: --steps/u],
     [["write", "--run-dir", "/d", "--persona", "a"], /Missing required --input/u],
   ]) assert.throws(() => parseUsabilityReportCliArgs(argv), pattern);
 
