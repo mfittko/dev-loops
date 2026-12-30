@@ -80,19 +80,24 @@ test("every entry script that reads trust-filtered text loads the trust config",
 // _copilot-body-disposition reads comment rows and filters them with isTrustedRestComment.
 // verify-fixer-disposition reads only the coordinates of a thread root that the trust-filtered thread snapshot names.
 // The gate detector passes review text only to summarizeCopilotReviews, which keeps the sanctioned Copilot reviewer.
+// outer-loop reads only headRefName and headRefOid of the PR, which hold no comment text.
 // copilot-pr-handoff reads PR comments and previews only those that pass isTrustedRestComment.
 const PR_READS_IMPORTERS = ["github/view-pr", "github/capture-review-threads", "github/post-gate-findings", "github/_gate-finding-surface", "github/_review-threads-read", "github/_round-ledger", "github/_review-writes",
-  "github/_copilot-body-disposition", "github/verify-fixer-disposition", "loop/detect-pr-gate-coordination-state", "loop/copilot-pr-handoff"]
+  "github/_copilot-body-disposition", "github/verify-fixer-disposition", "loop/detect-pr-gate-coordination-state", "loop/outer-loop", "loop/copilot-pr-handoff"]
   .map((name) => `scripts/${name}.mjs`);
 const RAW_THREAD_NAMES = ["fetchGithubReviewThreadsPayload", "REVIEW_THREADS_QUERY", "LIST_REVIEW_THREADS_QUERY", "readReviewThreads"];
 const THREAD_FILTERS = ["parseReviewThreads", "parseUnresolvedThreadBodies", "isTrustedGraphqlComment"];
 
-// The diagnose command reads the PR diff, which holds no comment text. It may import these two names and no other.
-const DIFF_READ_NAMES = ["createGitHubClient", "getPullRequestDiff"];
-const isDiffReadImport = (file, node) => commandName(file) === commandName("scripts/loop/ui-review-diagnose.mjs")
+// The diagnose command reads the PR diff and the board lists PR numbers. Neither read holds comment text.
+// Each file may import these names and no other.
+const REST_READ_NAMES = new Map([
+  ["scripts/loop/ui-review-diagnose.mjs", ["createGitHubClient", "getPullRequestDiff"]],
+  ["scripts/loop/loop-board.mjs", ["createGitHubClient", "listPullRequests"]],
+].map(([file, names]) => [commandName(file), names]));
+const isExemptReadImport = (file, node) => REST_READ_NAMES.has(commandName(file))
   && ts.isImportDeclaration(node) && !node.importClause?.name
   && !!node.importClause?.namedBindings && ts.isNamedImports(node.importClause.namedBindings)
-  && node.importClause.namedBindings.elements.every((e) => DIFF_READ_NAMES.includes((e.propertyName ?? e.name).text));
+  && node.importClause.namedBindings.elements.every((e) => REST_READ_NAMES.get(commandName(file)).includes((e.propertyName ?? e.name).text));
 
 function rawReadViolations(file, source) {
   if (commandName(file) === commandName("packages/core/src/github/pr-reads.mts")) return [];
@@ -101,7 +106,7 @@ function rawReadViolations(file, source) {
   let importsRestReads = false;
   const visit = (node) => {
     if (ts.isStringLiteralLike(node) && /\/pr-reads(\.m[jt]s)?$/.test(node.text)) importsPrReads = true;
-    if (ts.isStringLiteralLike(node) && /\/rest-reads(\.m[jt]s)?$/.test(node.text) && !isDiffReadImport(file, node.parent)) importsRestReads = true;
+    if (ts.isStringLiteralLike(node) && /\/rest-reads(\.m[jt]s)?$/.test(node.text) && !isExemptReadImport(file, node.parent)) importsRestReads = true;
     // An imported filter is no use of it, so filter names count only outside import and export clauses.
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
       for (const name of node.getText().match(/\w+/g)) if (RAW_THREAD_NAMES.includes(name)) used.add(name);
@@ -147,6 +152,9 @@ test("source text that breaks a raw-read rule is reported", () => {
   for (const clause of ["{ listIssueCommentsPage }", "{ listIssueCommentsPage as getPullRequestDiff }", "* as reads"]) {
     assert.equal(rawReadViolations(diagnose, `import ${clause} ${from}`).length, 1, clause);
   }
+  const board = "scripts/loop/loop-board.mts";
+  assert.deepEqual(rawReadViolations(board, `import { createGitHubClient, listPullRequests } ${from}`), []);
+  assert.equal(rawReadViolations(board, `import { getPullRequestDiff } ${from}`).length, 1);
   assert.deepEqual(rawReadViolations("scripts/github/gh-read.mjs", 'import { listIssueCommentsPage } from "@dev-loops/core/github/rest-reads";'), []);
   assert.deepEqual(rawReadViolations(file, 'import { REVIEW_THREADS_QUERY } from "y"; parseReviewThreads(REVIEW_THREADS_QUERY);'), []);
 });
