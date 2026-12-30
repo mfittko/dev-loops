@@ -35,7 +35,7 @@ import {
 import { isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs, shellQuote } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE,runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 const SUBMIT_USAGE = `Usage:
   steer-loop.mjs submit --repo <owner/name> --pr <number>
     --kind stop_at_next_safe_gate --directive <text> --seq <n>
@@ -63,7 +63,7 @@ Optional:
 Output (stdout, JSON):
   { "ok": true, "acknowledgement": { ... }, "result": { ... }, "steeringState": { ... } }
 Error output (stderr, JSON):
-  { "ok": false, "error": "...", "hint": "..." }
+  ${JQ_OUTPUT_ERROR_ENVELOPE}
 
 ${JQ_OUTPUT_USAGE}`.trim();
 const STATUS_USAGE = `Usage:
@@ -79,7 +79,7 @@ Optional:
 Output (stdout, JSON):
   { "ok": true, "status": { ... } }
 Error output (stderr, JSON):
-  { "ok": false, "error": "...", "hint": "..." }
+  ${JQ_OUTPUT_ERROR_ENVELOPE}
 
 ${JQ_OUTPUT_USAGE}`.trim();
 const PROMOTE_USAGE = `Usage:
@@ -99,7 +99,7 @@ Optional:
 Output (stdout, JSON):
   { "ok": true, "promotedCount": <n>, "promoted": [ ... ], "steeringState": { ... } }
 Error output (stderr, JSON):
-  { "ok": false, "error": "...", "hint": "..." }
+  ${JQ_OUTPUT_ERROR_ENVELOPE}
 
 ${JQ_OUTPUT_USAGE}`.trim();
 const TOP_USAGE = `Usage:

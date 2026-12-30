@@ -137,7 +137,7 @@ const DIFFERENCES = {
   },
   // The record holds a `usage` field of the error line that the command does not print.
   ...Object.fromEntries(["submit", "status", "promote"].map((sub) => [`scripts/loop/steer-loop.mjs ${sub} --help`, {
-    stdout: JSON.parse(text).commands["scripts/loop/steer-loop.mjs"][`${sub} --help`].stdout.replace('"error": "...", "usage": "..."', '"error": "...", "hint": "..."'),
+    stdout: JSON.parse(text).commands["scripts/loop/steer-loop.mjs"][`${sub} --help`].stdout.replace('"error": "...", "usage": "..."', '"error": "...", "recovery"?: "...", "hint"?: "..."'),
   }])),
 };
 

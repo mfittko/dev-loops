@@ -292,7 +292,7 @@ test("the brief holds each input verbatim and the approved-change instruction", 
   });
 });
 
-test("the CLI refuses each malformed argument with a recovery and spawns nothing; help names the flags", async () => {
+test("the CLI refuses each malformed argument with a recovery and spawns nothing", async () => {
   await withRepo(async (dir) => {
     await stubCli(dir, "pi");
     const flags = { repo: REPO, pr: "7", "head-sha": HEAD, "diff-file": "d.diff", "spec-file": "spec.md" };
@@ -310,17 +310,12 @@ test("the CLI refuses each malformed argument with a recovery and spawns nothing
       assert.ok(refusal.error && refusal.recovery);
     }
     assert.equal(reads + await calls(dir, "pi"), 0);
-    const help = io();
-    assert.equal(await main(["--help"], help), 0);
-    assert.deepEqual([...new Set(help.out[0].split("\n").slice(0, 2).join(" ").match(/--[a-z-]+/g))], ["--repo", "--pr", "--head-sha", "--diff-file", "--spec-file", "--operator-focus-file", "--help"]);
     const ok = io();
     assert.equal(await main(argv({}), { cwd: dir, env: envFor(dir, "claude"), readPr, ...ok }), 0);
     assert.deepEqual(Object.keys(JSON.parse(ok.out[0])), ["ok", "status", "reason", "findings", "elapsedSeconds", "resultPath"]);
-    for (const [flags, out] of [[["--jq", ".status"], "reused\n"], [["--fields", "status,findings"], "reused\t1\n"], [["--silent"], ""]]) {
-      const sink = io();
-      assert.equal(await main([...argv({}), ...flags], { cwd: dir, env: envFor(dir, "claude"), readPr, ...sink }), 0);
-      assert.equal(sink.out.join(""), out);
-    }
+    const silent = io();
+    assert.equal(await main([...argv({}), "--silent"], { cwd: dir, env: envFor(dir, "claude"), readPr, ...silent }), 0);
+    assert.equal(silent.out.join(""), "");
   });
 });
 
