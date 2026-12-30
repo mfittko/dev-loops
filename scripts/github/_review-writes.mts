@@ -16,7 +16,7 @@ import { listIssueComments, prReviewsApiArgs } from "@dev-loops/core/github/pr-r
 import { resolveAuthenticatedLogin } from "./_viewer-login.mts";
 import { BALANCED_CODE_SPAN_RE } from "./_gate-finding-text.mts";
 import { REVIEW_DETAILS_OPEN, unwrapReviewDetails } from "./_verdict-body.mts";
-import { DEFERRED_SUMMARY_MARKER, LISTED_FINGERPRINT_RE, buildDeferredFindingsComment, isDeferralCommentFromPr, resolveTrustedEvidencePredicate } from "./_finding-markers.mts";
+import { DEFERRED_SUMMARY_MARKER, LISTED_FINGERPRINT_RE, buildDeferredFindingsComment, isDeferralCommentFromPr, resolveTrustedEvidencePredicate, type DeferredEntry } from "./_finding-markers.mts";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 
 type Gh = { env?: NodeJS.ProcessEnv; ghCommand?: string; runChild?: typeof defaultRunChild };
@@ -24,7 +24,6 @@ type RunRuntime = { env: NodeJS.ProcessEnv; ghCommand: string; run: typeof defau
 type Target = { repo: string; pr: number };
 type ReviewTarget = Target & { reviewId: number | string };
 type AllowedRefs = Parameters<typeof guardCommentBodyNoIssuePrIds>[1] extends { allowedRefs?: infer R } | undefined ? R : never;
-export type DeferredEntry = { fingerprint: string; severity: string; angle: string; summary: string };
 
 // ---------------------------------------------------------------------------
 // Deferral comment target for deferred findings (GATE-EXEC-DEFERRAL-RECORD)
@@ -174,7 +173,7 @@ export async function commentDeferredFindings(
   // lists the same fingerprints does not satisfy merge-pr's source-line check, so a source-only comment (no bullets) is posted.
   if (fresh.length > 0 || (fromClosing && !fromPr)) {
     await commentIssue(
-      { repo, issue: target, body: buildDeferredFindingsComment({ repo, pr, entries: fresh } as Parameters<typeof buildDeferredFindingsComment>[0]) },
+      { repo, issue: target, body: buildDeferredFindingsComment({ repo, pr, entries: fresh }) },
       { env, ghCommand, run },
     );
   }
