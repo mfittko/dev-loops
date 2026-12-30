@@ -922,7 +922,7 @@ export async function mergePr(options: MergePrOptions, runtime: MergePrRuntime =
     // Null when workflow.requireRetrospective is unset/false: nothing is read then.
     retrospective: resolveWorkflowConfig(configLoad?.config, "requireRetrospective") === true
       // The verdict reads the pending list only; the reader types `recordedState` with a null.
-      ? resolvePendingRetrospectives({ config: configLoad.config, cwd, env }) as Payload
+      ? await resolvePendingRetrospectives({ config: configLoad.config, cwd, env }) as Payload
       : null,
   });
 
