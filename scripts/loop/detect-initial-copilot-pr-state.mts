@@ -53,7 +53,7 @@ export const LINKED_PR_STATE = Object.freeze({
   WAITING_FOR_INITIAL_COPILOT_IMPLEMENTATION: "waiting_for_initial_copilot_implementation",
   LINKED_PR_READY_FOR_FOLLOWUP: "linked_pr_ready_for_followup",
 });
-const INITIAL_COPILOT_PR_FACTS_QUERY = [
+const INITIAL_COPILOT_PR_FACTS_QUERY_LINES = [
   "query($owner:String!, $name:String!, $pr:Int!) {",
   "  repository(owner:$owner, name:$name) {",
   "    pullRequest(number:$pr) {",
@@ -79,7 +79,8 @@ const INITIAL_COPILOT_PR_FACTS_QUERY = [
   "    }",
   "  }",
   "}",
-].join("\n");
+];
+const INITIAL_COPILOT_PR_FACTS_QUERY = INITIAL_COPILOT_PR_FACTS_QUERY_LINES.join("\n");
 interface Options extends OutputOptions {
   repo?: string;
   issue?: number | string;
