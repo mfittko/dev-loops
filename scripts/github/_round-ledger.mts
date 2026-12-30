@@ -11,10 +11,7 @@ import { JUDGE_DISPOSITIONS, VALID_SEVERITIES, normalizeSeverity } from "@dev-lo
 import { flattenPaginatedSlurp, ghJson } from "@dev-loops/core/github/gh";
 import { listIssueComments, listRestPrReviews, prReviewsApiArgs } from "@dev-loops/core/github/pr-reads";
 import { runChild as defaultRunChild } from "../_cli-primitives.mts";
-import {
-  resolveDraftGateRoundResetMs,
-  summarizeCopilotReviews,
-} from "../_core-helpers.mts";
+import { resolveDraftGateRoundResetMs } from "../_core-helpers.mts";
 import { runGitCommand } from "../lib/git-delta.mts";
 import { normalizeFullHeadSha } from "../lib/head-sha.mts";
 import { resolveAuthenticatedLogin } from "./_viewer-login.mts";
@@ -316,14 +313,6 @@ export async function resolveDraftGateResetMs({ repo, pr, currentHeadSha }: Targ
   } catch {
     return null;
   }
-}
-
-/** The draft-gate-adjusted Copilot round count (AC5) of the request cap check. No reset returns the raw count. */
-export async function resolveDraftGateAdjustedRoundCount({ repo, pr, currentHeadSha, reviews, rawCount }: Target & { currentHeadSha?: string | null; reviews?: any[] | null; rawCount: number }, runtime?: Gh) {
-  if (!Number.isInteger(rawCount)) return rawCount;
-  const draftGateResetAtMs = await resolveDraftGateResetMs({ repo, pr, currentHeadSha }, runtime);
-  if (draftGateResetAtMs == null) return rawCount;
-  return summarizeCopilotReviews(reviews ?? [], { headSha: currentHeadSha!.trim(), draftGateResetAtMs }).completedCopilotReviewRounds;
 }
 
 // ---------------------------------------------------------------------------

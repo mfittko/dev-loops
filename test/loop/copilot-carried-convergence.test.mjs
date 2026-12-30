@@ -16,7 +16,7 @@ import { makeGhMock as makeGhMockRaw, runIdFreeEnv, trustGhEntries, useGhBridge 
 // Gate-formatted fixture comments need a maintainer identity (ADR 0248).
 const makeGhMock = (entries, options) => makeGhMockRaw(trustGhEntries(entries), options);
 import { performCopilotReviewRequest } from "../../scripts/github/request-copilot-review.mts";
-import { resolveDraftGateAdjustedRoundCount } from "../../scripts/github/_round-ledger.mts";
+import { resolveDraftGateResetMs } from "../../scripts/github/_round-ledger.mts";
 import { mergePr } from "../../scripts/github/merge-pr.mts";
 import { detectPrGateCoordinationState, loadPrGateCoordinationContext } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
 import { runHandoff } from "../../scripts/loop/copilot-pr-handoff.mts";
@@ -1416,14 +1416,13 @@ describe("COPILOT-STATE-CONVERGED-BELOW-CAP: below the round cap an unclean revi
   });
 });
 
-describe("the draft-gate-adjusted round count is one shared derivation (AC5)", () => {
-  it("an unavailable head returns the raw count from the shared helper without a gate read", async () => {
+describe("the draft-gate round reset is one shared derivation (AC5)", () => {
+  it("an unavailable head is no reset from the shared helper without a gate read", async () => {
     const { runChild, calls } = makeGhMock([]);
     const runtime = { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild };
-    const reviews = [{ id: "PRR_1", author: { login: COPILOT }, state: "COMMENTED", body: "", commit: { oid: PRIOR }, submittedAt: "2026-09-22T10:00:00Z" }];
-    const args = { repo: REPO, pr: PR, currentHeadSha: null, reviews, rawCount: 5 };
-    assert.equal(await resolveDraftGateAdjustedRoundCount(args, runtime), 5);
-    assert.equal(await resolveDraftGateAdjustedRoundCount({ ...args, currentHeadSha: "  " }, runtime), 5);
+    const args = { repo: REPO, pr: PR, currentHeadSha: null };
+    assert.equal(await resolveDraftGateResetMs(args, runtime), null);
+    assert.equal(await resolveDraftGateResetMs({ ...args, currentHeadSha: "  " }, runtime), null);
     assert.equal(calls.length, 0);
   });
 });

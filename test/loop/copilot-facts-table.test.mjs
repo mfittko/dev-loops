@@ -34,8 +34,9 @@ const thread = (body) => ({
 });
 
 // One fake GitHub for every command: each read answers from the row, and each write is recorded.
-function fakeGh({ reviews = [review(OLD_HEAD, 1)], threads = [], files = ["src/a.mjs"], checkRuns = [], unreadable = false, draftGateHead = HEAD, ciUnreadable = false, commentsUnreadable = false, firstFileReadFails = false, compareFiles = [{ filename: "src/a.mjs", status: "modified" }] }, writes) {
+function fakeGh({ reviews = [review(OLD_HEAD, 1)], threads = [], files = ["src/a.mjs"], checkRuns = [], unreadable = false, draftGateHead = HEAD, ciUnreadable = false, commentsUnreadable = false, firstFileReadFails = false, laterGateReadsFail = false, compareFiles = [{ filename: "src/a.mjs", status: "modified" }] }, writes) {
   let fileReads = 0;
+  let gateReads = 0;
   const draftGate = {
     id: 21, user: { login: "fixture-maintainer", type: "User" }, author_association: "MEMBER", html_url: "https://example.test/comment/21",
     created_at: "2026-01-03T00:00:00Z", updated_at: "2026-01-03T00:00:00Z",
@@ -65,6 +66,7 @@ function fakeGh({ reviews = [review(OLD_HEAD, 1)], threads = [], files = ["src/a
     if (line.includes("requested_reviewers")) return ok({ users: writes.length ? [{ login: "Copilot" }] : [], teams: [] });
     const failed = { code: 1, stdout: "", stderr: "HTTP 502" };
     if ((ciUnreadable && (line.includes("/check-runs") || line.includes("/status"))) || (commentsUnreadable && /issues\/5\/comments/.test(line))) return failed;
+    if (laterGateReadsFail && /issues\/5\/comments\?per_page=100/.test(line) && gateReads++ > 0) return failed;
     // `gh pr view --json files` stops at 100 files; the paged read (`pr diff` here) lists them all.
     if (args[0] === "pr" && args[1] === "view" && args.includes(".files[].path")) return ok(files.slice(0, 100).join("\n"));
     if (args[0] === "pr" && args[1] === "view") return ok(view);
@@ -133,6 +135,7 @@ const ROWS = {
   "draft gate passed again after a review": { draftGateHead: OLD_HEAD, cap: 2, reviews: [review(OLD_HEAD, 1), review(OLD_HEAD, 2), review(OLD_HEAD, 4)] },
   "failed run behind a clean review of the head": { checkRuns: FAILED_RUN, reviews: [review(OLD_HEAD, 1), review(HEAD, 2)] },
   "draft gate passed again before the clean review of the head": { draftGateHead: OLD_HEAD, cap: 2, checkRuns: PASSED_RUN, reviews: [review(OLD_HEAD, 1), review(OLD_HEAD, 2), review(HEAD, 4)] },
+  "body finding before the round reset": { draftGateHead: OLD_HEAD, checkRuns: PASSED_RUN, reviews: [review(HEAD, 2, "### 🟡 Changes recommended")] },
   "second CI read fails": { ciUnreadable: true, reviews: [review(OLD_HEAD, 1), review(HEAD, 2)] },
   "two error reviews before the round reset": { draftGateHead: OLD_HEAD, checkRuns: PASSED_RUN, reviews: [review(HEAD, 1, ERROR_BODY), review(HEAD, 2, ERROR_BODY)] },
   "internal-only change after the round cap": {
@@ -211,6 +214,13 @@ const EXPECTED = {
     request: [0, ["suppressed_same_head_clean", null], []],
     detector: [0, ["request_copilot_review", "post_draft_external_review", "ready_to_rerequest_review"], []],
   },
+  "body finding before the round reset": {
+    // Before the round reset: unresolved_feedback_present.
+    "loop-state": [0, ["ready_to_rerequest_review", "success", null, 0], []],
+    handoff: [0, ["watch", "waiting_for_copilot_review", "success", null, 0, "requested"], POST],
+    request: REQUESTED,
+    detector: [0, ["rerequest_copilot_review", "post_draft_external_review", "ready_to_rerequest_review"], []],
+  },
   // The request command and the detector keep the rollup status; the loop state reads no status.
   "second CI read fails": {
     "loop-state": [0, ["waiting_for_ci", "none", null, 2], []],
@@ -242,6 +252,11 @@ test("a file after the first 100 keeps the Copilot review in the hand-off, the r
   assert.deepEqual(await observe("handoff", row), [0, ["watch", "waiting_for_copilot_review", "success", null, 0, "requested"], POST]);
   assert.deepEqual(await observe("request", row), REQUESTED);
   assert.deepEqual(await observe("detector", row), [0, ["request_copilot_review", "post_draft_external_review", "pr_ready_no_feedback"], []]);
+});
+
+test("the request command reads the round reset once, so a later failed gate read changes nothing", async () => {
+  const row = { ...ROWS["draft gate passed again before the clean review of the head"], laterGateReadsFail: true };
+  assert.deepEqual(await observe("request", row), [0, ["suppressed_same_head_clean", null], []]);
 });
 
 test("the hand-off routes a suppressed_internal_only request to the direct gate", async () => {

@@ -456,14 +456,11 @@ test("request-copilot-review keeps the error-review re-request inside the round 
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: "[[]]\n" },
       EMPTY_REVIEW_STREAM_ENTRY,
       { assertArgs: GRAPHQL_ARGS, stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}\n' },
-      // The facts read applies the round reset to the error reviews too.
-      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: "[[]]\n" },
-      EMPTY_REVIEW_STREAM_ENTRY,
       timelineEntry,
     ], { repoRoot: tempDir });
 
     assert.equal(result.status, "round_cap_reached");
-    assert.equal(calls.length, 9);
+    assert.equal(calls.length, 7);
     assert.ok(!calls.some((c) => c.args.includes("DELETE") || c.args.includes("POST")));
   } finally {
     await rm(tempDir, { recursive: true, force: true });
@@ -1795,9 +1792,6 @@ test("request-copilot-review returns round_cap_reached when cap is exhausted wit
       // An unresolved thread keeps the converged-once carry from suppressing the cap refusal (read twice: carry, then cap eligibility).
       { assertArgs: ["api", "graphql"], stdout: UNRESOLVED_THREAD_GRAPHQL },
       { assertArgs: ["api", "graphql"], stdout: UNRESOLVED_THREAD_GRAPHQL },
-      // The round reset of the cap-eligibility facts.
-      EMPTY_COMMENT_STREAM_ENTRY,
-      EMPTY_REVIEW_STREAM_ENTRY,
     ]);
 
   assert.deepEqual(result, {
@@ -1815,8 +1809,6 @@ test("request-copilot-review returns round_cap_reached when cap is exhausted wit
     EMPTY_COMMENT_STREAM_ENTRY.assertArgs,
     EMPTY_REVIEW_STREAM_ENTRY.assertArgs,
     GRAPHQL_ARGS, GRAPHQL_ARGS,
-    EMPTY_COMMENT_STREAM_ENTRY.assertArgs,
-    EMPTY_REVIEW_STREAM_ENTRY.assertArgs,
   ]);
 });
 

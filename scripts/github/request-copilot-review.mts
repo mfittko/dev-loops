@@ -13,7 +13,7 @@ import { ghJson } from "@dev-loops/core/github/gh";
 import { readIssueCommentRows } from "@dev-loops/core/github/pr-reads";
 import { resolveFixerDispositionInput } from "../loop/detect-pr-gate-coordination-state.mts";
 import { fetchGithubReviewThreadsPayload } from "./capture-review-threads.mts";
-import { resolveDraftGateAdjustedRoundCount } from "./_round-ledger.mts";
+import { resolveDraftGateResetMs } from "./_round-ledger.mts";
 import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment-trust";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { buildSnapshotFromPrFacts, interpretLoopState } from "@dev-loops/core/loop/copilot-loop-state";
@@ -201,16 +201,6 @@ async function fetchCopilotReviewIds({ repo, pr }: PrTarget, { env = process.env
   ));
 }
 
-// Re-derives the completed round count with the draft-gate round reset applied
-// so it agrees with detect-pr-gate-coordination-state: a clean
-// draft_gate re-pass on an earlier head resets the count, excluding pre-reset
-// reviews from the cap. The cap check calls this only once the raw count hits
-// the cap. Best-effort: a fetch failure falls back to the raw count, never
-// disabling the cap.
-function resolveDraftGateAdjustedRounds(options: PrTarget, { env, ghCommand, runChild }: Runtime, before: ReviewState): Promise<number> {
-  return resolveDraftGateAdjustedRoundCount({ repo: options.repo, pr: options.pr, currentHeadSha: before?.prData?.headRefOid, reviews: before?.prData?.reviews, rawCount: before.completedCopilotReviewRounds ?? 0 }, { env, ghCommand, runChild });
-}
-
 // Review-surface presence: Copilot is present when it is a requested reviewer
 // OR has submitted any review on this PR — never decided by assignee
 // membership. A reviewer-configured repo (`copilot-pull-request-reviewer[bot]`)
@@ -248,21 +238,23 @@ async function fetchCopilotReviewState(options: PrTarget, runtime: Runtime) {
 }
 type ReviewState = Awaited<ReturnType<typeof fetchCopilotReviewState>>;
 type RefinementConfig = ReturnType<typeof resolveRefinement>;
+/** The draft-gate round reset of this request, read at most once so that its decisions agree. `null` is no reset. */
+type DraftGateReset = () => Promise<number | null>;
 // The loop interpretation both convergence detectors read: live threads and the reconciled request status, folded into one snapshot.
-async function interpretCurrentHead(options: PrTarget, runtime: Runtime, priorReviewState: Partial<ReviewState>, refinementConfig: RefinementConfig | {}) {
+async function interpretCurrentHead(options: PrTarget, runtime: Runtime, draftGateReset: DraftGateReset, priorReviewState: Partial<ReviewState>, refinementConfig: RefinementConfig | {}) {
   const { requested = false, prData = null } = priorReviewState;
   const parsedThreads = parseReviewThreads(await fetchGithubReviewThreadsPayload(
     { repo: options.repo, pr: options.pr },
     runtime,
   ));
   const { facts } = await readCopilotFacts(
-    { repo: options.repo, pr: options.pr, prData, parsedThreads, copilotRequested: requested },
+    { repo: options.repo, pr: options.pr, prData, parsedThreads, copilotRequested: requested, draftGateResetAtMs: await draftGateReset() },
     { currentHeadCi: "keep_rollup" },
     runtime,
   );
   return interpretLoopState(buildSnapshotFromPrFacts(facts), refinementConfig);
 }
-async function detectSameHeadCleanConvergence(options: RequestInput, runtime: Runtime, priorReviewState: Partial<ReviewState> = {}, refinementConfig: RefinementConfig | {} = {}) {
+async function detectSameHeadCleanConvergence(options: RequestInput, runtime: Runtime, draftGateReset: DraftGateReset, priorReviewState:Partial<ReviewState> = {}, refinementConfig: RefinementConfig | {} = {}) {
   const {
     prData = null,
     hasPendingReviewOnCurrentHead = false,
@@ -275,7 +267,7 @@ async function detectSameHeadCleanConvergence(options: RequestInput, runtime: Ru
     return false;
   }
   try {
-    return (await interpretCurrentHead(options, runtime, priorReviewState, refinementConfig)).sameHeadCleanConverged;
+    return (await interpretCurrentHead(options, runtime, draftGateReset, priorReviewState, refinementConfig)).sameHeadCleanConverged;
   } catch (error) {
     if (runtime?.env?.DEVLOOPS_DEBUG === "1") {
       const detail = error instanceof Error ? error.message : String(error);
@@ -284,12 +276,12 @@ async function detectSameHeadCleanConvergence(options: RequestInput, runtime: Ru
     return false;
   }
 }
-async function detectRoundCapAutoRerequestEligibility(options: PrTarget, runtime: Runtime, priorReviewState: Partial<ReviewState> = {}, refinementConfig: RefinementConfig | {} = {}) {
+async function detectRoundCapAutoRerequestEligibility(options: PrTarget, runtime: Runtime, draftGateReset: DraftGateReset, priorReviewState:Partial<ReviewState> = {}, refinementConfig: RefinementConfig | {} = {}) {
   if ((priorReviewState.prData ?? null) === null) {
     return false;
   }
   try {
-    const interpretation = await interpretCurrentHead(options, runtime, priorReviewState, refinementConfig);
+    const interpretation = await interpretCurrentHead(options, runtime, draftGateReset, priorReviewState, refinementConfig);
     return interpretation.state === "ready_to_rerequest_review" && interpretation.autoRerequestEligible === true;
   } catch (error) {
     if (runtime?.env?.DEVLOOPS_DEBUG === "1") {
@@ -467,6 +459,8 @@ async function performRequest(
   const currentHeadSha = typeof before.prData?.headRefOid === "string" && before.prData.headRefOid.trim().length > 0
     ? before.prData.headRefOid.trim()
     : null;
+  let resetRead: ReturnType<DraftGateReset> | undefined;
+  const draftGateReset: DraftGateReset = () => (resetRead ??= resolveDraftGateResetMs({ repo: options.repo, pr: options.pr, currentHeadSha }, runtime));
   // GATE-EXEC-FIXER-DISPOSITION-BOUNDARY: the same shared input the gate coordination detector reads.
   // Live thread reads are deferred until an applicable full plan or checkpoint needs evidence.
   const fixerDisposition = currentHeadSha
@@ -534,7 +528,7 @@ async function performRequest(
   // when the raw count has reached the cap, re-derive it with the draft-gate round
   // reset applied. A clean draft_gate re-pass on an earlier head resets the count, so
   // a post-reset PR that detect reports as under-cap must NOT be refused here as
-  // cap-reached. Only query checkpoint evidence on this (at/over-cap) path.
+  // cap-reached.
   // A requested_reviewers entry can linger after Copilot answered with an error
   // review (ADR 0114). Settle it before the cap checks so the same-head retry
   // stays inside the round cap.
@@ -551,7 +545,10 @@ async function performRequest(
   if (completedRounds >= maxRounds
       && !requestOutstanding
       && !before.hasPendingReviewOnCurrentHead) {
-    completedRounds = await resolveDraftGateAdjustedRounds(options, runtime, before);
+    const draftGateResetAtMs = await draftGateReset();
+    if (draftGateResetAtMs !== null) {
+      completedRounds = summarizeCopilotReviews(before.prData?.reviews ?? [], { headSha: currentHeadSha, draftGateResetAtMs }).completedCopilotReviewRounds;
+    }
   }
   if (completedRounds >= maxRounds
       && !requestOutstanding
@@ -575,6 +572,7 @@ async function performRequest(
       const roundCapAutoRerequest = await detectRoundCapAutoRerequestEligibility(
         options,
         runtime,
+        draftGateReset,
         before,
         refinementConfig,
       );
@@ -624,6 +622,7 @@ async function performRequest(
   const sameHeadCleanConverged = await detectSameHeadCleanConvergence(
     options,
     runtime,
+    draftGateReset,
     before,
     refinementConfig,
   );
@@ -684,8 +683,7 @@ async function performRequest(
     });
   }
   // Internal-only files need no Copilot review, as in the hand-off. --force-rerequest-review still requests.
-  // A failed file read requests, as the hand-off and the checkpoint poster do.
-  // No runChild or ghCommand: the verdict takes the paged file read, because the `gh` form stops at 100 files.
+  // A failed file read requests, as in the hand-off.
   if (!options.forceRerequestReview
     && (options.internalOnly ?? (await detectInternalOnly(options, { env }).catch(() => null))?.internalOnly) === true) {
     return ({
