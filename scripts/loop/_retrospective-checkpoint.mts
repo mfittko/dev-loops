@@ -157,7 +157,8 @@ const UNVERIFIABLE_NEWER_MERGE: Readonly<NewerMerge> = Object.freeze({ stale: tr
  * A best-effort `git fetch origin <baseBranch>` runs first so the ordinary
  * case (a commit merged after this checkout last fetched) resolves correctly;
  * the fetch failing is not fatal on its own — an already-current local
- * `origin/<baseBranch>` still answers correctly without it.
+ * `origin/<baseBranch>` still answers correctly without it. `fetch: false`
+ * (a read-only start) skips the fetch and reads the present remote refs.
  *
  * Returns `stale: true` (fail closed) when `mergeCommit` cannot be resolved against
  * `origin/<baseBranch>` at all — unfetched, a shallow clone missing the
@@ -179,6 +180,7 @@ export function inspectNewerMergeSinceCheckpoint({
   repo = null,
   env = process.env,
   resolveCommitPullRequests = resolveCommitPullRequestsFromGitHub,
+  fetch = true,
 }: {
   mergeCommit: string;
   baseBranch: string;
@@ -186,9 +188,10 @@ export function inspectNewerMergeSinceCheckpoint({
   repo?: string | null;
   env?: NodeJS.ProcessEnv;
   resolveCommitPullRequests?: (query: AssociationQuery) => unknown;
+  fetch?: boolean;
 }): NewerMerge {
   try {
-    execFileSync("git", ["fetch", "origin", baseBranch], {
+    if (fetch) execFileSync("git", ["fetch", "origin", baseBranch], {
       cwd,
       env: gitEnvNoDirOverrides(),
       stdio: ["ignore", "pipe", "pipe"],
@@ -276,11 +279,6 @@ export function inspectNewerMergeSinceCheckpoint({
   return { stale: false, pending: null, reason: null };
 }
 
-/** Boolean form of {@link inspectNewerMergeSinceCheckpoint}. */
-export function resolveHasNewerMergeSinceCheckpoint(params: Parameters<typeof inspectNewerMergeSinceCheckpoint>[0]) {
-  return inspectNewerMergeSinceCheckpoint(params).stale;
-}
-
 /**
  * The one shared retrospective-checkpoint evaluator (RETRO-GATE-FAIL-CLOSED).
  * Startup and merge-pr both call it, so the two gates read the same record
@@ -296,7 +294,8 @@ export function resolveHasNewerMergeSinceCheckpoint(params: Parameters<typeof in
  * `unreadable`/`malformed` for a broken file, or null when it is absent; `checkpointState` is the
  * mapped state after the recency check.
  */
-export function resolvePendingRetrospectives({ config, cwd, env = process.env, resolveHasNewerMerge = inspectNewerMergeSinceCheckpoint }: {
+export function resolvePendingRetrospectives({ config, cwd, env = process.env, resolveHasNewerMerge = inspectNewerMergeSinceCheckpoint, fetch = true }: {
+  fetch?: boolean;
   config: Parameters<typeof resolveWorkflowConfig>[0];
   cwd: string;
   env?: NodeJS.ProcessEnv;
@@ -338,6 +337,7 @@ export function resolvePendingRetrospectives({ config, cwd, env = process.env, r
           cwd,
           repo: currentRepo,
           env,
+          fetch,
         });
         // Injected seams may still return a bare boolean.
         staleness = typeof inspected === "boolean"

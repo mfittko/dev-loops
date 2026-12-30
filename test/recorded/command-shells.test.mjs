@@ -102,6 +102,35 @@ const CODES = {
   "scripts/docs/validate-rule-ownership.mjs --no-such-option": 1,
 };
 
+// The changed lines of a recorded help text. `loop startup` (issue 4625) describes the read-only form and writes the assignee last.
+const HELP_DIFFERENCES = {
+  "scripts/loop/resolve-dev-loop-startup.mjs": [
+    [
+      "                 assign the current user (the only GitHub write of --claim itself; open targets only; it also writes the local run-context file), then start. The board claim",
+      "                 start and assign the current user (the only GitHub write of --claim itself; open targets only; it also writes the local run-context file). The assignee is written last, after every refusal and the PR runner claim: a refused start writes none, and a failed write releases the runner claim. The board claim",
+    ],
+    [
+      `  --no-reconcile Skip the board claim that runs before the bundle and the
+                 best-effort board self-heal that normally runs after
+                 the bundle is emitted. For read-only callers (e.g. the inspect
+                 viewer's handoff-envelope preview): the self-heal is a write
+                 path, and its in-flight gh fan-out keeps the process alive long
+                 after the bundle is on stdout.`,
+      `  --no-reconcile Read-only start, as is the inspection form (DEVLOOPS_OWNERSHIP_BYPASS=1),
+                 when --claim is absent: it changes no file, no GitHub state and
+                 no claim. It writes no lane heartbeat, runs no board claim and no
+                 board self-heal and runs no git fetch (the retrospective check
+                 reads the present remote refs). For read-only callers (e.g. the
+                 inspect viewer's handoff-envelope preview). With --claim the
+                 start is a normal one without the board claim and self-heal.`,
+    ],
+  ],
+};
+const currentHelp = (name, recorded) => (HELP_DIFFERENCES[name] ?? []).reduce((text, [before, after]) => {
+  assert.ok(text.includes(before), `${name}: the record holds no such help lines`);
+  return text.replace(before, () => after);
+}, recorded);
+
 // `<help>` in the record stands for the help text of the command. A difference is the stderr text, or the streams it changes.
 function converted({ code, stdout, stderr }, difference, help) {
   const changed = typeof difference === "string" ? { stderr: difference } : difference ?? {};
@@ -144,8 +173,9 @@ test("each converted command gives the recorded exit code and output in the proc
           assert.equal(process.exitCode, CODES[`${name} ${args}`] ?? recorded.code, `${name} ${args}`);
           continue;
         }
-        const help = commands[name]["--help"].stdout.trimEnd();
-        assert.deepEqual({ code: process.exitCode, ...output }, converted(recorded, DIFFERENCES[`${name} ${args}`], help), `${name} ${args}`);
+        const help = currentHelp(name, commands[name]["--help"].stdout.trimEnd());
+        const difference = DIFFERENCES[`${name} ${args}`] ?? (args === "--help" && Object.hasOwn(HELP_DIFFERENCES, name) ? { stdout: currentHelp(name, recorded.stdout) } : undefined);
+        assert.deepEqual({ code: process.exitCode, ...output }, converted(recorded, difference, help), `${name} ${args}`);
       }
     }
   } finally {

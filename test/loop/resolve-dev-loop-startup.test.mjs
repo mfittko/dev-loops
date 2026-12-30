@@ -20,7 +20,6 @@ import {
   parseResolveDevLoopStartupCliArgs,
   summarizeCanonicalState,
   resolveIssuelessLightweightEligibility,
-  resolveHasNewerMergeSinceCheckpoint,
   inspectNewerMergeSinceCheckpoint,
   STRATEGY_OWNERSHIP_GATE,
   ownershipGateAppliesToStrategy,
@@ -4425,6 +4424,8 @@ function unrelatedLocalInput() {
     loopState: "active",
   };
 }
+
+const resolveHasNewerMergeSinceCheckpoint = (params) => inspectNewerMergeSinceCheckpoint(params).stale;
 
 // Stub standing in for the real git-ancestry-backed resolveHasNewerMergeSinceCheckpoint.
 function fixedHasNewerMerge(value) {
