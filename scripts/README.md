@@ -93,14 +93,7 @@ Failure behavior:
 
 ### `scripts/github/request-copilot-review.mjs`
 
-Request Copilot review on a PR and verify the request deterministically.
-
-Required:
-- `--repo <owner/name>`
-- `--pr <number>`
-
-Optional:
-- `--force-rerequest-review` — bypass the round cap when new commits exist since the last Copilot review. Refused with `no_changes_since_last_review` when the PR head has not changed since the last review, below the cap as well as at it. Normal requests now automatically re-open at round cap when the head changed, all prior feedback is resolved, and current GitHub CI is green.
+Request Copilot review on a PR and verify the request deterministically. `--help` lists the options, the statuses, the output and the exit codes.
 
 Contract:
 - checks `requested_reviewers` first so an existing Copilot request is detected without mutating PR state again
@@ -114,18 +107,6 @@ Contract:
 - a fail-soft GraphQL cross-check (`gh api graphql`) is additionally consulted once, right after the initial post-request read: it observes an active `reviewRequests` entry for the Copilot bot login and/or a Copilot review node in any state (including PENDING) at the current head — surfaces the two REST reads above can miss (#1980). A GraphQL error is treated as "not observed," never a throw
 - when the POST already returned exit 0 but nothing is observable via REST or GraphQL within the bounded verification window, the helper reports `requested` with an eventually-consistent `detail` below 2 unobservable requests on the head and `copilot_unavailable` at 2 or more (gate coordination then continues to `pre_approval_gate` without Copilot); the helper does not throw (#1980); a genuine 422 is still classified `unavailable`
 - normalizes known repository/tooling limitations into a machine-readable `unavailable` result instead of forcing callers to parse ad hoc stderr
-
-Success output shape:
-- `{ "ok": true, "status": "requested"|"already-requested"|"unavailable"|"copilot_unavailable"|"suppressed_same_head_clean"|"blocked_by_copilot_comment"|"round_cap_reached"|"no_changes_since_last_review"|"suppressed_post_convergence"|"suppressed_draft", "repo": "owner/name", "pr": 17, "reviewer": "Copilot", ... }`
-- An incomplete fixer disposition never blocks a request (`GATE-EXEC-FIXER-DISPOSITION-BOUNDARY` is advisory, ADR 0155); the result carries `fixerDispositionWarning` on any status except `suppressed_draft` and `blocked_by_copilot_comment`.
-- `copilot_unavailable`: 2 requests on this head were accepted but never observable (`request_not_observable`); continue to `pre_approval_gate` without Copilot
-- `unavailable` also includes a `detail` string with the normalized GitHub/CLI limitation
-- `round_cap_reached` includes `completedRounds` and `maxRounds` fields
-- `suppressed_post_convergence` is the converged-once suppression (ADR 0090): the latest Copilot review converged on an earlier head, zero review threads are unresolved, and no request is outstanding, so no fresh round is opened below the cap, at the cap, or under `--force-rerequest-review`, whatever the delta. An operator suppression marker also returns this status. The round-cap return carries `completedRounds` and `maxRounds`; the below-cap return omits both fields
-- `no_changes_since_last_review` is returned by `--force-rerequest-review` when the PR head SHA has not changed since the last Copilot review
-
-Failure behavior:
-- malformed arguments and unexpected `gh` failures emit `{ "ok": false, "error": "..." }` on stderr and exit non-zero
 
 ### `scripts/github/detect-linked-issue-pr.mjs`
 
@@ -287,26 +268,13 @@ For new GitHub mutation helpers in this repo, do not stop at fixture-only confid
 
 ### `scripts/github/probe-copilot-review.mjs`
 
-Watch for fresh Copilot-authored review activity on a PR.
-
-Required:
-- `--repo <owner/name>`
-- `--pr <number>`
-
-Optional:
-- `--timeout <seconds>` (non-negative number, fractions allowed; default `1800`, i.e. 30 minutes)
+Watch for fresh Copilot-authored review activity on a PR. `--help` lists the options, the output shape, the failure forms and the exit codes.
 
 Contract:
 - captures a baseline snapshot, then performs a bounded number of follow-up polls
 - returns `changed` for any fresh Copilot-authored review-thread comments, PR review summaries, or PR issue comments that were not present in the baseline snapshot
 - ignores fresh non-Copilot review activity across those same surfaces
 - `--timeout 0` performs a single immediate recheck and returns `idle` if unchanged
-
-Success output shape:
-- `{ "ok": true, "status": "changed"|"timeout"|"idle"|"no_review_pending", "repo": "owner/name", "pr": 17, "attempts": 1, "newComments": [...], "newReviews": [...], "newIssueComments": [...] }`
-
-Failure behavior:
-- malformed arguments and `gh` failures emit `{ "ok": false, "error": "..." }` on stderr and exit non-zero
 
 ### `scripts/github/wait-issue-comment.mjs`
 

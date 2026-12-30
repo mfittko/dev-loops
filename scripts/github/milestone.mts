@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
+import { isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs, parsePositiveInteger, runChild } from "../_cli-primitives.mts";
 import { unknownArgumentError, type OptionSpec } from "@dev-loops/core/cli/primitives";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
@@ -44,7 +44,7 @@ Exit codes:
   0  Success
   1  Argument error, refusal or gh failure
   2  Invalid --jq filter`.trim();
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => Object.assign(new Error(message), { usage: USAGE });
 
 const OPTIONS: Record<string, OptionSpec> = {
   ...COMMAND_OPTIONS,

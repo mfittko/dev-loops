@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs, parseIssueNumber, parseAllowedRefsCsv, runChild } from "../_cli-primitives.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
@@ -9,7 +9,7 @@ import { labelToLevel, resolvePriorities } from "@dev-loops/core/config";
 import { readDevloopsSettings } from "@dev-loops/core/projects/resolve-project";
 import { openBoard } from "@dev-loops/core/projects/projects-access";
 import { resolveColumnRef } from "@dev-loops/core/projects/board-columns";
-import { resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
+import { resolveRuntimeHarness } from "@dev-loops/core/loop/harness-detect";
 import { fetchSpecChangeFacts, interpretRefinementGrillState, GRILL_STATE } from "@dev-loops/core/loop/refinement-grill-state";
 import { buildGrillFactsSnapshot } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { LOGICAL_COLUMN, loadBoardConfig, loadStateColumnMap, syncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
@@ -103,7 +103,7 @@ Exit codes:
   0  Success
   1  Argument error, ownership refusal or gh failure
   2  Invalid --jq filter`.trim();
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => Object.assign(new Error(message), { usage: USAGE });
 
 const OPTIONS: Record<string, OptionSpec> = {
   ...COMMAND_OPTIONS,

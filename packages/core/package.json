@@ -92,6 +92,7 @@
     "./loop/review-operation": "./src/loop/review-operation.mts",
     "./loop/review-round-cap": "./src/loop/review-round-cap.mts",
     "./loop/reviewer-loop-state": "./src/loop/reviewer-loop-state.mts",
+    "./loop/harness-detect": "./src/loop/harness-detect.mjs",
     "./loop/run-context": "./src/loop/run-context.mjs",
     "./loop/run-inspection": "./src/loop/run-inspection.mts",
     "./loop/run-post-merge-actions": "./src/loop/run-post-merge-actions.mts",

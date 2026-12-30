@@ -367,8 +367,8 @@ test("every emitResult call in a --fields-accepting script passes fields (or the
       missing.push(`${relPath}: ${call.replace(/\s+/g, " ").slice(0, 100)}`);
     }
   }
-  // The floor drops as commands move to runCommandCli, which makes the one call for them.
-  assert.ok(checkedCalls > 90, `expected over 90 discovered emitResult calls, got ${checkedCalls}`);
+  // A guard against a scan that finds nothing; the count falls as commands move to the runner.
+  assert.ok(checkedCalls > 80, `expected over 80 discovered emitResult calls, got ${checkedCalls}`);
   assert.deepEqual(missing, [], `emitResult call(s) drop options.fields; add fields: options.fields:\n  ${missing.join("\n  ")}`);
 });
 
@@ -471,7 +471,6 @@ const MUTATION_WRAPPERS = [
   ["github/edit-pr.mjs", () => ["--repo", "o/n", "--pr", "1", "--title", "t"]],
   ["github/merge-pr.mjs", () => ["--repo", "o/n", "--pr", "1", "--check"]],
   ["github/ready-for-review.mjs", () => ["--repo", "o/n", "--pr", "1"]],
-  ["github/request-copilot-review.mjs", () => ["--repo", "o/n", "--pr", "1"]],
   ["github/convert-to-draft.mjs", () => ["--repo", "o/n", "--pr", "1"]],
   ["github/upsert-checkpoint-verdict.mjs", () => ["--repo", "o/n", "--pr", "1", "--gate", "draft_gate", "--head-sha", "a".repeat(40), "--verdict", "clean", "--findings-summary", "s", "--next-action", "n", "--inline-reason", "r"]],
   // Each of these mutation wrappers must also refuse a bad --jq or --fields
@@ -479,7 +478,6 @@ const MUTATION_WRAPPERS = [
   ["github/edit-comment.mjs", () => ["--repo", "o/n", "--comment-id", "1", "--body", "b"]],
   ["github/create-label.mjs", () => ["--repo", "o/n", "--name", "test-label"]],
   ["github/restore-ready.mjs", () => ["--repo", "o/n", "--pr", "1"]],
-  ["github/withdraw-copilot-review-request.mjs", () => ["--repo", "o/n", "--pr", "1"]],
   // Needs the confirmed --assign action flag to reach the gh pr edit call
   // (without --assign/--request-review the command stays in no-op offer mode).
   ["github/offer-human-handoff.mjs", () => ["--repo", "o/n", "--pr", "1", "--assign", "octocat"]],

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { booleanFlagValue, named, parseCommandArgs,parseIssueNumber, resolveBodyOrFile, runChild } from "../_cli-primitives.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
@@ -94,7 +94,7 @@ Exit codes:
   0  Success
   1  Argument error, label allowlist or ownership refusal, config load failure or gh failure
   2  Invalid --jq filter`.trim();
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => Object.assign(new Error(message), { usage: USAGE });
 
 const FLAG: OptionSpec = { type: "boolean", read: booleanFlagValue };
 const LIST: OptionSpec = { type: "string", multiple: true };
