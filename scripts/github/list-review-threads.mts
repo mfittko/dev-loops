@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { parseCliTokens, parsePrNumber } from "@dev-loops/core/cli/primitives";
 import { LIST_REVIEW_THREADS_QUERY, readReviewThreads } from "@dev-loops/core/github/pr-reads";
@@ -59,7 +59,7 @@ Exit codes:
   2  Invalid --jq filter
   3  Comment trust config refused (stderr JSON with a state field)`.trim();
 
-const parseError = (message: string) => Object.assign(new Error(message), { usage: USAGE });
+const parseError = (message: string) => buildParseError(USAGE)(message);
 
 interface ListOptions extends OutputOptions {
   help: boolean;

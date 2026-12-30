@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { setTimeout as delay } from "node:timers/promises";
-import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCliTokens, parseIssueNumber, parsePositiveInteger } from "@dev-loops/core/cli/primitives";
 import { listIssueComments } from "@dev-loops/core/github/pr-reads";
 import { isTrustedRestComment } from "@dev-loops/core/github/comment-trust";
@@ -31,7 +31,7 @@ Exit codes:
   0  Success
   1  Argument error or gh failure
   3  Comment trust config refused (stderr JSON with a state field)`;
-const parseError = (message: string) => Object.assign(new Error(message), { usage: USAGE });
+const parseError = (message: string) => buildParseError(USAGE)(message);
 
 interface WaitOptions extends OutputOptions {
   help: boolean;
@@ -93,7 +93,10 @@ export function parseWaitIssueCommentArgs(argv: string[]) {
   return options;
 }
 
-/** Every page of the issue's comments, with `boundMs` as the deadline of the whole read. A passed deadline throws `GH_TIMEOUT`. */
+/**
+ * Every page of the issue's comments. The answer comes at `boundMs` at the latest; a passed deadline throws
+ * `GH_TIMEOUT`. A pending retry delay is not cancelled and can keep the process open for some seconds.
+ */
 async function readComments({ repo, issue }: WaitOptions, env: NodeJS.ProcessEnv, boundMs: number, { client, deadline = AbortSignal.timeout }: Seams): Promise<RestComment[]> {
   const timedOut = () => Object.assign(new Error(`gh command failed: timed out after ${boundMs}ms`), { code: "GH_TIMEOUT" });
   if (boundMs <= 0) throw timedOut();
@@ -121,7 +124,8 @@ async function operate(options: WaitOptions, { env, client, deadline: deadlineSi
   const { timeoutMs, remainingMs: cappedMs } = capWait(options.timeoutMs);
   const start = now();
   const deadline = start + timeoutMs;
-  // A later read ends before the harness's 180 s foreground limit (GATE-EXEC-BOUNDED-WAIT-CAP).
+  // A later read answers before the harness's 180 s foreground limit (GATE-EXEC-BOUNDED-WAIT-CAP);
+  // a pending retry delay can keep the process open for some seconds after the answer.
   const readTimeLeft = () => start + WAIT_CAP_MS + 5_000 - now();
   let read = await readNewComments(options, env, READ_TIMEOUT_MS, seams);
   while (read.comments.length === 0 && now() < deadline) {

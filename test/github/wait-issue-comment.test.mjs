@@ -85,11 +85,15 @@ test("a budget above 170 seconds returns pending with a reissue that keeps the i
   assert.match(result.reissue, /scripts\/github\/wait-issue-comment\.mjs --repo o\/r --issue 7 --last-read-id 5 --own-ids 6,8 --timeout 1030$/);
 });
 
-/** Seams of a command whose read number `at` fails; with `killed` its deadline has passed. */
-async function failingRead(at, status, { killed = false } = {}) {
+/**
+ * Seams of a command whose read number `at` fails with `status`. With "killed" its deadline has passed and the
+ * fake answers a new comment, so only a read that stops on the signal drops it.
+ */
+async function failingRead(at, status) {
+  const killed = status === "killed";
   let reads = 0;
   let clock = 0;
-  const { client } = await github(() => (++reads === at ? githubAnswer({ message: "refused" }, status) : []));
+  const { client } = await github(() => (++reads !== at ? [] : killed ? [comment(2, "a")] : githubAnswer({ message: "refused" }, status)));
   return {
     client,
     deadline: () => (killed && reads + 1 === at ? AbortSignal.abort() : new AbortController().signal),
@@ -101,7 +105,7 @@ async function failingRead(at, status, { killed = false } = {}) {
 test("a last read killed at its bound keeps the previous result and returns pending with the reissue", async () => {
   let out = "";
   await wait([...BASE, "--timeout", "1200"], {
-    ...(await failingRead(4, 404, { killed: true })),
+    ...(await failingRead(4, "killed")),
     stdout: { write: (chunk) => { out += chunk; } },
   });
   const result = JSON.parse(out);
@@ -147,13 +151,13 @@ test("a failed GitHub read throws", async () => {
 
 test("a GitHub read killed at its bound reports the timeout", async () => {
   await assert.rejects(
-    wait([...BASE, "--timeout", "0"], await failingRead(1, 404, { killed: true })),
+    wait([...BASE, "--timeout", "0"], await failingRead(1, "killed")),
     /gh command failed: timed out after 60000ms/,
   );
 });
 
 test("a killed final read with no reissue throws", async () => {
-  await assert.rejects(wait([...BASE, "--timeout", "90"], await failingRead(3, 404, { killed: true })), /gh command failed: timed out after/);
+  await assert.rejects(wait([...BASE, "--timeout", "90"], await failingRead(3, "killed")), /gh command failed: timed out after/);
 });
 
 test("a later read that fails with another error throws", async () => {
