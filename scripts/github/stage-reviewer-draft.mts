@@ -56,7 +56,16 @@ export function parseStageDraftCliArgs(argv: readonly string[]): StageDraftOptio
   parseRepoSlug(options.repo);
   return options;
 }
-function parseDraftReviewResponse(payload: any) {
+interface DraftReviewResponse {
+  id?: unknown;
+  html_url?: unknown;
+  _links?: { html?: { href?: unknown } };
+  state?: unknown;
+  commit_id?: unknown;
+}
+function parseDraftReviewResponse(response: unknown) {
+  // `as`: every field is checked below.
+  const payload = response as DraftReviewResponse | null | undefined;
   const reviewId = payload?.id;
   const reviewUrl = typeof payload?.html_url === "string"
     ? payload.html_url
@@ -70,7 +79,8 @@ function parseDraftReviewResponse(payload: any) {
   }
   return { reviewId, reviewUrl, state, commitSha };
 }
-async function postDraftReview({ repo, pr, reviewPayload }: { repo: string; pr: number; reviewPayload: any }, env: NodeJS.ProcessEnv) {
+type ReviewPayload = ReturnType<typeof buildDraftReviewPayload> & { commit_id: string };
+async function postDraftReview({ repo, pr, reviewPayload }: { repo: string; pr: number; reviewPayload: ReviewPayload }, env: NodeJS.ProcessEnv) {
   // ISSUE/PR-ID GUARD (#1731): a staged review body must never emit a raw
   // issue/PR id (fail-closed unless explicitly allowlisted), mirroring the
   // guarded gate-review write helpers.
@@ -91,8 +101,8 @@ async function writeLocalState(pathname: string | undefined, fragment: ReturnTyp
     if (parsed && typeof parsed === "object") {
       current = parsed;
     }
-  } catch (error: any) {
-    if (error && error.code !== "ENOENT") {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
       throw error;
     }
   }
@@ -120,7 +130,7 @@ async function operate(options: StageDraftOptions, { env }: CommandContext) {
   if (!reviewPayload.commit_id) {
     throw new Error("Merged review payload must include headSha so the pending review is pinned to a commit");
   }
-  const draftReview = parseDraftReviewResponse(await postDraftReview({ repo, pr, reviewPayload }, env));
+  const draftReview = parseDraftReviewResponse(await postDraftReview({ repo, pr, reviewPayload: { ...reviewPayload, commit_id: reviewPayload.commit_id } }, env));
   const localStatePath = await writeLocalState(options.localStateOutput, draftReview);
   return {
     ok: true,

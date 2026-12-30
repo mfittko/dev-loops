@@ -6,11 +6,12 @@ import { test } from "bun:test";
 
 import { validatePrePrReview, writePrePrReviewRecord } from "../../scripts/loop/_pre-pr-review-record.mts";
 import { runCli as recordCli } from "../../scripts/loop/record-pre-pr-review.mts";
-import { main as createPr } from "../../scripts/github/create-pr.mts";
+import { createPr as createPrRaw } from "../../scripts/github/create-pr.mts";
 import { compileClassifyRules } from "@dev-loops/core/analysis/diff-analyzer";
 import { runGitFixture, runNode } from "../_helpers.mjs";
 
 const git = (cwd, ...args) => runGitFixture(cwd, args);
+const createPr = (argv, runtime) => createPrRaw(argv, { stdout: process.stdout, stderr: process.stderr, ...runtime });
 // Returns the exit code that the command set, and restores the test runner's own.
 const runCli = async (argv, io) => {
   const previous = process.exitCode;

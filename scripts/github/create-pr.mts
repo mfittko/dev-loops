@@ -92,7 +92,7 @@ Behavior:
   - on a tracker-backed PR (a closing reference or a \`Refs #N [slice: <id>]\` line), reads the issue (a tracker-backed create without \`--repo\` is refused; rerun with \`--repo <owner/name>\`) and replaces or inserts the \`## Acceptance criteria\` and \`## Definition of done\` sections and the issue's \`Merge conditions, outside the checklist:\` line in the body from the issue's AC / DoD matrix before the PR-body spec check; a \`Slice\` column limits the rows to the PR's \`[slice: <id>]\` line, and a \`Refs\` slice PR on a matrix with no \`Slice\` column, or any slice PR whose id no \`Slice\` cell names, is refused before any write, and a \`pr-<N>\` slice id renders every row (recovery: add or fix the \`Slice\` cell with \`issue edit\`, or fix the \`[slice: <id>]\` line in the \`--body-file\` and rerun)
   - with \`--issue <n>\`, adds \`--label gate:adversarial\` when that issue carries the label; a failed label read warns and creates the PR without it
   - forwards these \`gh pr create\` options unchanged: \`--title\`/\`-t\`, \`--body\`/\`-b\`, \`--body-file\`/\`-F\` (sent as \`--body\`), \`--base\`/\`-B\`, \`--head\`/\`-H\`, \`--repo\`/\`-R\`, \`--assignee\`/\`-a\`, \`--label\`/\`-l\`, \`--milestone\`/\`-m\`, \`--project\`/\`-p\`, \`--reviewer\`/\`-r\`, \`--draft\`/\`-d\`, \`--fill\`/\`-f\`, \`--fill-verbose\`, \`--fill-first\`, \`--template\`/\`-T\`, \`--no-maintainer-edit\`, \`--dry-run\`
-  - refuses every other option or positional argument with exit code 2 before any read or write; the message names the supported options
+  - refuses every other option or positional argument with exit code 2 before any GitHub call or write; the message names the supported options
   - preserves the underlying \`gh pr create\` stdout, stderr, and exit code
   - \`--spike-file <findings.md>\` (a spike findings file with Question, Approach and Findings) stamps a no-merge marker in the PR body and keeps the size line advisory; ready-for-review and merge-pr refuse the PR; only this flag binds the marker, and pr create without it and pr edit refuse a body that adds it (ADR 0293)
   - fetches only \`origin <base>\` before the changelog check; refuses with \`base_fetch_failed_before_pr\` on fetch failure (with a \`recovery\` field when the Codex sandbox denies the FETCH_HEAD write of a linked worktree)
@@ -292,8 +292,9 @@ const REFUSED_BY_OWN_RULE = ["ready", "recover", "editor", "web"];
 function assertSupportedOptions(argv: readonly string[]) {
   const { tokens } = parseArgs({ args: [...argv], options: OPTIONS, strict: false, allowPositionals: true, tokens: true });
   for (const token of tokens!) {
-    if (token.kind === "option" && Object.hasOwn(OPTIONS, token.name)) continue;
-    const given = token.kind === "option" ? token.rawName : token.kind === "positional" ? token.value : "--";
+    // A bare --help/-h never gets here, so a help token here is a form the command does not read.
+    if (token.kind === "option" && token.name !== "help" && Object.hasOwn(OPTIONS, token.name)) continue;
+    const given = token.kind === "option" ? (token.rawName === "--help" ? argv[token.index] : token.rawName) : token.kind === "positional" ? token.value : "--";
     const supported = Object.keys(OPTIONS).filter((name) => !REFUSED_BY_OWN_RULE.includes(name)).map((name) => `--${name}`).join(", ");
     throw Object.assign(parseError(`Unknown argument: ${given} (supported options: ${supported})`), {
       recovery: `Rerun without ${given} and any value given with it; run the script with --help to list the accepted flags.`,
@@ -443,7 +444,7 @@ export function buildCreatePrArgs(argv: readonly string[], { baseDefault = null 
   }
   const draftTokens = args.filter((token) => DRAFT_FLAG_PATTERN.test(token));
   const lastDraftToken = draftTokens.at(-1) ?? null;
-  const lastDraftSuppliesDraft = lastDraftToken !== null &&booleanFlagValue(lastDraftToken === "--draft" ? undefined : lastDraftToken.slice("--draft=".length));
+  const lastDraftSuppliesDraft = lastDraftToken !== null && booleanFlagValue(lastDraftToken === "--draft" ? undefined : lastDraftToken.slice("--draft=".length));
   const hasAssignee = args.some((token) => ASSIGNEE_FLAG_PATTERN.test(token));
   // Inject the resolved base default only when the caller gave no explicit
   // `--base`/`-B` — an explicit base always wins and is forwarded unchanged, so
@@ -747,7 +748,7 @@ export async function createPr(argv: string[], runtime: CreateRuntime) {
       if (commentDiscipline.outcome === "block") {
         warnings.push(`comment discipline flagged before PR creation (LOCAL-COMMENT-DISCIPLINE): ${commentDiscipline.reasons.join("; ")}. The ready flip refuses until fixed. Recovery: ${COMMENT_DISCIPLINE_RECOVERY}`);
       }
-      const oid = (ref: string) =>execFileSync("git", ["rev-parse", "--verify", `${ref}^{commit}`], {
+      const oid = (ref: string) => execFileSync("git", ["rev-parse", "--verify", `${ref}^{commit}`], {
         cwd: diffCwd, env: diffEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
       }).trim();
       if (oid(resolvedHead) === oid("HEAD")) {

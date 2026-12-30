@@ -3012,6 +3012,7 @@ for (const [name, args, given] of [
   ["an unknown option", ["--no-such-option"], "--no-such-option"],
   ["a misspelled option", ["--titel", "t"], "--titel"],
   ["a positional argument", ["extra"], "extra"],
+  ["an inline help value", ["--help=true"], "--help=true"],
   ["the output filter it does not have", ["--jq", ".url"], "--jq"],
 ]) {
   test(`create-pr refuses ${name} with exit 2 before any GitHub call`, async () => {

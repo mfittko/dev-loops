@@ -131,6 +131,7 @@ export async function writePrEdit(
   { env = process.env, ghCommand = "gh", run = runChild, fetchPrContext = defaultFetchPrContext, currentBody, allowTick = false, syncBody }: PrEditRuntime & { syncBody?: (options: PrEditOptions, readPrContext: () => Promise<PrContext | null>) => Promise<string> } = {},
 ) {
   assertGithubWriteStubbedInTestMode(run, "pr edit/close", { env });
+  if (options.bodyFile !== undefined) throw new Error("writePrEdit does not read bodyFile: read the file first and pass its text as body");
   // ADR-TRIPWIRE-STANDING-WAIVER: a body edit may not add, change or remove an
   // `adr-tripwire:allow` line. `currentBody` lets a caller
   // that just read the body (checkbox ticking) skip the baseline fetch.
