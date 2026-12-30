@@ -3198,3 +3198,45 @@ test("usage text lists merge_owner_required and the null approvalPath of a signe
   assert.match(stdout.get(), /merge_owner_required \(/);
   assert.match(stdout.get(), /Under signed enforcement in Codex, approvalPath is\s+also null/);
 });
+
+// The late checks, per check and per path: the recorded failure and recovery of each.
+const LATE = [
+  ["adr_tripwire", (runtime) => { runtime.evaluateAdrTripwire = async () => ({ outcome: "block", reasons: ["no record"] }); },
+    `the ADR tripwire blocks at head ${HEAD}: no record`],
+  ["secret_scan", (runtime) => { runtime.readMergeDiff = () => { throw new Error("git diff exploded"); }; },
+    'the secret scan could not run: git diff exploded; remove the credential and rotate it, or add a same-line "secret-scan:allow <reason>" marker for a public value'],
+  ["operator_path_commit", (runtime) => { runtime.checkOperatorPathCommits = () => ({ reason: "owned paths", recovery: "ask the operator" }); },
+    "owned paths", "ask the operator"],
+  ["base_not_integrated", (runtime) => { runtime.isAncestor = () => false; },
+    `head ${HEAD} does not contain origin/main (GATE-EXEC-BASE-REFRESH); merge origin/main into the branch, push, and re-run the gate round at the new head`],
+];
+const lateRefusal = (precondition, reason, recovery) => ({
+  error: `Merge preconditions not satisfied: ${precondition} (${recovery ? `${reason}; ${recovery}` : reason})`,
+  ok: false, merged: false, repo: "mfittko/dev-loops", pr: 5, headSha: HEAD, approvedBy: "mfittko", mergeClass: "drain",
+  failures: [{ precondition, reason }], ...(recovery ? { recovery } : {}),
+});
+const lateRuntime = (rows) => {
+  const { runtime, calls } = makeRuntime();
+  for (const [, fail] of rows) fail(runtime);
+  return { runtime, calls };
+};
+
+test.each(LATE)("late check %s: --check and the merge name the same failure and recovery", async (precondition) => {
+  const row = LATE.filter((entry) => entry[0] === precondition);
+  const [, , reason, recovery] = row[0];
+  const checked = await mergePr(baseOptions({ check: true }), lateRuntime(row).runtime);
+  assert.deepEqual(checked.failures, [{ precondition, reason: recovery ? `${reason}; ${recovery}` : reason }]);
+  const { runtime, calls } = lateRuntime(row);
+  const error = await mergePr(baseOptions(), runtime).catch((e) => e);
+  assert.deepEqual({ error: error.message, ...error.mergePrFailure }, lateRefusal(precondition, reason, recovery));
+  assert.equal(mergeCalls(calls).length, 0);
+});
+
+test("late checks: --check lists all four in order and the merge stops at each first one", async () => {
+  const checked = await mergePr(baseOptions({ check: true }), lateRuntime(LATE).runtime);
+  assert.deepEqual(checked.failures.map((f) => f.precondition), LATE.map((row) => row[0]));
+  for (let first = 0; first < LATE.length; first += 1) {
+    const error = await mergePr(baseOptions(), lateRuntime(LATE.slice(first)).runtime).catch((e) => e);
+    assert.equal(error.mergePrFailure.failures[0].precondition, LATE[first][0]);
+  }
+});
