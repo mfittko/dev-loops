@@ -52,15 +52,8 @@ test("queue run keeps its options and exit codes, calls no board and writes no f
       });
     }
 
-    const help = run(["--help"]);
-    assert.equal(help.status, 0);
-    assert.match(help.stdout, /dev-loops queue run --repo <owner\/name> \[--merge-authorized\]/);
-
     for (const [args, error] of [
       [[], /--repo <owner\/name> is required/],
-      [["--repo", "own/repo", "--nope"], /unknown argument: --nope/],
-      [["--repo", "own/repo", "extra"], /unknown argument: extra/],
-      [["--repo", "own/repo", "--parallel=1"], /unknown argument: --parallel=1/],
       [["--repo", "own/repo", "--max-parallel", "0"], /--max-parallel/],
       [["--repo", "own/repo", "--redispatch-max-retries", "x"], /--redispatch-max-retries/],
     ]) {

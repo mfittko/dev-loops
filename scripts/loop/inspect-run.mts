@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-import { parsePrNumber, requireTokenValue } from "../_cli-primitives.mts";
+import { parseCommandArgs, parsePrNumber } from "../_cli-primitives.mts";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { inspectRun } from "./_inspect-run.mts";
-import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mts";
 const USAGE = `Usage: inspect-run.mjs --repo <owner/name> --pr <number>
 Read-only run inspection for the Copilot PR outer-loop family.
@@ -57,75 +57,44 @@ Exit codes:
   1  Argument error or unexpected runtime failure
   2  Invalid --jq filter
   3  Comment trust config refused (stderr JSON with a state field)`.trim();
-const parseError = buildParseError(USAGE);
-export function parseInspectRunCliArgs(argv: string[]) {
-  const options: {
-    help: boolean;
-    repo?: string;
-    pr?: number;
-    steeringStateFile?: string;
-    copilotInputPath?: string;
-    reviewerInputPath?: string;
-    jq?: string;
-    silent?: boolean;
-    fields?: string;
-  } = {
+const parseError = (message: string) => buildParseError(USAGE)(message);
+
+interface Parsed extends OutputOptions {
+  repo?: string;
+  pr?: string;
+  steeringStateFile?: string;
+  copilotInput?: string;
+  reviewerInput?: string;
+}
+
+interface Options extends OutputOptions {
+  help: boolean;
+  repo?: string;
+  pr?: number;
+  steeringStateFile?: string;
+  copilotInputPath?: string;
+  reviewerInputPath?: string;
+}
+
+const OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  repo: { type: "string" },
+  pr: { type: "string" },
+  "steering-state-file": { type: "string" },
+  "copilot-input": { type: "string" },
+  "reviewer-input": { type: "string" },
+};
+
+export function parseInspectRunCliArgs(argv: string[]): Options {
+  const { repo, pr, copilotInput, reviewerInput, ...parsed } = parseCommandArgs<Parsed>(argv, OPTIONS, parseError, { positionalLabel: null });
+  const options = {
     help: false,
-    repo: undefined,
-    pr: undefined,
-    steeringStateFile: undefined,
-    copilotInputPath: undefined,
-    reviewerInputPath: undefined,
+    ...parsed,
+    repo: repo?.trim(),
+    pr: pr === undefined ? undefined : parsePrNumber(pr, parseError),
+    copilotInputPath: copilotInput,
+    reviewerInputPath: reviewerInput,
   };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      pr: { type: "string" },
-      "steering-state-file": { type: "string" },
-      "copilot-input": { type: "string" },
-      "reviewer-input": { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePrNumber(requireTokenValue(token, parseError), parseError);
-      continue;
-    }
-    if (token.name === "steering-state-file") {
-      options.steeringStateFile = requireTokenValue(token, parseError);
-      continue;
-    }
-    if (token.name === "copilot-input") {
-      options.copilotInputPath = requireTokenValue(token, parseError);
-      continue;
-    }
-    if (token.name === "reviewer-input") {
-      options.reviewerInputPath = requireTokenValue(token, parseError);
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
   if (!options.help) {
     if (options.repo === undefined || options.pr === undefined) {
       throw parseError("inspect-run requires both --repo <owner/name> and --pr <number>");
@@ -138,28 +107,17 @@ export function parseInspectRunCliArgs(argv: string[]) {
   }
   return options;
 }
-export async function runCli(
-  argv = process.argv.slice(2),
-  {
-    stdout = process.stdout,
-    stderr = process.stderr,
-    env = process.env,
-    ghCommand = "gh",
-  } = {},
-) {
-  const options = parseInspectRunCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
+const SHELL: CommandShell<Options, object> = {
+  usage: `${USAGE}\n`,
+  parse: parseInspectRunCliArgs,
   // The parser requires both outside `--help`.
-  const snapshot = await inspectRun({ ...options, repo: options.repo!, pr: options.pr! }, { env, ghCommand });
-  process.exitCode = emitResult(snapshot, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
+  operate: (options, { env, ghCommand }) => inspectRun({ ...options, repo: options.repo!, pr: options.pr! }, { env, ghCommand }),
+  loadTrust: () => loadCommentTrustConfigOrExit(undefined),
+  formatError: formatCliError,
+  strictPaths: false,
+};
+
+export async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
-if (isDirectCliRun(import.meta.url)) {
-  loadCommentTrustConfigOrExit(undefined, () => parseInspectRunCliArgs(process.argv.slice(2)).help);
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
