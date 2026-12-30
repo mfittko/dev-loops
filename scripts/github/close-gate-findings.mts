@@ -283,7 +283,7 @@ function currentLedgerActOrAmbiguous(findings: Json[], fp: string) {
   return currentMatches.some(isOpenActItem) || dispositions.size > 1;
 }
 
-async function selectDispositionTargets(threads: ReviewThread[], login: string, findings: Json[], lookup: Lookup) {
+async function selectDispositionTargets(threads: ReviewThread[], login: string, findings: Json[] = [], lookup: Lookup = {} as Lookup) { // cast: every caller passes a lookup.
   const targets: DispositionTarget[] = [];
   for (const thread of threads) {
     if (thread.isResolved) continue;

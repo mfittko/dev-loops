@@ -1074,7 +1074,8 @@ export async function writeGateFindingsLog(options: LogOptions, { repoRoot = pro
   }
   // The inline reviewer's entries enter the ledger here; a fan-out round's were checked at fan-in.
   // The round's context (`verifiedItemLabels`, pre_approval_gate only) is the copy that wins; a context without it keeps the check off.
-  if (executionMode === "inline_single_agent" && verifiedItems && verifiedItems.length > 0) {
+  // cast: `undefined > 0` is false, so a missing list skips the check.
+  if (executionMode === "inline_single_agent" && verifiedItems?.length! > 0) {
     const labels = (await readGateContext(roundKey, { repoRoot }))?.verifiedItemLabels;
     const entries = Array.isArray(labels) ? findUnknownVerifiedItems(verifiedItems, labels) : [];
     if (entries.length > 0) {
