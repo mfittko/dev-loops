@@ -68,20 +68,23 @@ test("every entry script that reads trust-filtered text loads the trust config",
   const isEntry = (f) => /\b(isDirectCliRun|isDirectRun)\b/.test(sources.get(f));
   const entries = files.filter((f) => !isHelper(f) && isEntry(f) && reads(f));
   assert.ok(entries.length > 0);
-  const missing = entries.filter((f) => !/\bloadCommentTrustConfig(?:OrExit)?\(/.test(sources.get(f))).map((f) => path.relative(root, f));
+  // A command on runCommandCli loads through the spread of TRUST_SHELL, whose loadTrust calls loadCommentTrustConfig.
+  const loadsTrust = (src) => /\bloadCommentTrustConfig(?:OrExit)?\(|\.\.\.TRUST_SHELL\b/.test(src);
+  assert.equal(loadsTrust("const SHELL = { usage, parse, operate };\nisTrustedRestComment(row);"), false);
+  const missing = entries.filter((f) => !loadsTrust(sources.get(f))).map((f) => path.relative(root, f));
   assert.deepEqual(missing, []);
   // Entries that only import path, loader or resolver bindings from a reader entry make no trust read themselves.
   const nonReaders = ["github/pull-work-order.mjs", "loop/resolve-dev-loop-startup.mjs", "loop/build-handoff-envelope.mjs"];
-  assert.deepEqual(nonReaders.filter((rel) => /\bloadCommentTrustConfig(?:OrExit)?\(/.test(sources.get(path.join(root, rel)))), []);
-
+  assert.deepEqual(nonReaders.filter((rel) => loadsTrust(sources.get(path.join(root, rel)))), []);
 });
 
 // The reads in github/pr-reads and github/rest-reads are raw. These two checks keep a gate script from using them without the filter.
 // _copilot-body-disposition reads comment rows and filters them with isTrustedRestComment.
 // verify-fixer-disposition reads only the coordinates of a thread root that the trust-filtered thread snapshot names.
 // The gate detector passes review text only to summarizeCopilotReviews, which keeps the sanctioned Copilot reviewer.
+// request-copilot-review tests comment rows of every author but the Copilot reviewer for a bare summon and emits only their ids.
 const PR_READS_IMPORTERS = ["github/view-pr", "github/capture-review-threads", "github/list-review-threads", "github/post-gate-findings", "github/_gate-finding-surface", "github/_review-threads-read",
-  "github/_copilot-body-disposition", "github/verify-fixer-disposition", "loop/detect-pr-gate-coordination-state"]
+  "github/_copilot-body-disposition", "github/verify-fixer-disposition", "loop/detect-pr-gate-coordination-state", "github/request-copilot-review"]
   .map((name) => `scripts/${name}.mjs`);
 const RAW_THREAD_NAMES = ["fetchGithubReviewThreadsPayload", "REVIEW_THREADS_QUERY", "LIST_REVIEW_THREADS_QUERY", "readReviewThreads"];
 const THREAD_FILTERS = ["parseReviewThreads", "parseUnresolvedThreadBodies", "isTrustedGraphqlComment"];
