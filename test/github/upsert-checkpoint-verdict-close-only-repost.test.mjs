@@ -29,7 +29,7 @@ const deferred = { severity: "medium", angle: "perf", summary: "n+1 query", judg
 const open = { severity: "medium", angle: "correctness", summary: "unchecked input", judgeDisposition: "act", judgeRationale: "fix it", remedyKind: "code" };
 
 // Runs the real entry point against a stubbed gh. `markers` lists the gates whose clean verdict comment sits at HEAD.
-async function repost({ gate, draft, markers, ledgerGate = gate, ledgerHead = HEAD, verdict = "clean", findings = [deferred, open], ledgerVerdict = findings.some((f) => f.judgeDisposition === "act") ? "findings_present" : "clean", ledgerBody, omitLedger = false, shippedConfig = false, ledgerMode = "fanout_fanin", labels = [] } ) {
+async function repost({ gate, draft, markers, ledgerGate = gate, ledgerHead = HEAD, verdict = "clean", findings = [deferred, open], ledgerVerdict = findings.some((f) => f.judgeDisposition === "act") ? "findings_present" : "clean", ledgerBody, omitLedger = false, shippedConfig = false, ledgerMode = "fanout_fanin", labels = [], threads, hook } ) {
   const gitStubDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-repost-gitstub-"));
   const root = await mkdtemp(path.join(os.tmpdir(), "dev-loops-repost-repo-"));
   const originalPath = process.env.PATH;
@@ -49,13 +49,15 @@ async function repost({ gate, draft, markers, ledgerGate = gate, ledgerHead = HE
       await writeFile(validation, JSON.stringify({ headSha: HEAD, status: "passed", allPassed: true }), "utf8");
     }
     await writeFile(ledger, ledgerBody ?? JSON.stringify({ repo: REPO, pr: PR, gate: ledgerGate, headSha: ledgerHead, verdict: ledgerVerdict, overallVerdict: ledgerVerdict, executionMode: ledgerMode, provenance: { distinctReviewers: 4, perAngle: ["pr-description", "holistic", "kiss", "yagni"].map((angle) => ({ angle, reviewer: `r-${angle}` })) }, loggedAt: "2026-12-07T00:00:00.000Z", findings }), "utf8");
-    const nodes = [threadNode("T-def", 801, deferred, "defer"), threadNode("T-open", 802, open, "act")];
+    const nodes = threads ?? [threadNode("T-def", 801, deferred, "defer"), threadNode("T-open", 802, open, "act")];
     const comments = markers.map((g) => ({ id: g === "draft_gate" ? 1 : 2, body: renderGateReviewCommentBody({ gate: g, headSha: HEAD, verdict: "clean", findingsSummary: "no issues found", nextAction: "proceed" }), author_association: "MEMBER", user: { login: "maintainer", type: "User" } }));
     const calls = [];
     const prJson = JSON.stringify({ number: PR, state: "OPEN", isDraft: draft, headRefOid: HEAD, body: DEFAULT_TEST_PR_BODY, closingIssuesReferences: [], reviews: [], statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }] }) + "\n";
-    const runChild = async (cmd, args = []) => {
+    const runChild = async (cmd, args = [], _env, stdin = "") => {
       const a = args.join(" ");
       calls.push(a);
+      const hooked = hook?.(a, String(stdin ?? ""));
+      if (hooked) return hooked;
       if (cmd === "git") return { code: 0, stdout: "", stderr: "" };
       if (a.includes("api user")) return { code: 0, stdout: '{"login":"gate-bot"}\n', stderr: "" };
       if (a.includes("resolveReviewThread")) {
@@ -171,6 +173,50 @@ test("4216: under gate:full a fan-out ledger over an inline pre_approval_gate ma
   assert.match(error?.message ?? "", /Cannot enter pre_approval_gate.*close-only repost refused: the full-review verdict is not posted yet; post it after the block named above clears/);
   assert.equal(reviewWrites(calls).length, 0);
   assert.equal(nodes.find((n) => n.id === "T-def").isResolved, false);
+});
+
+test("a post that stops after its first write is completed by the next call at the same head, and no text is posted twice", async () => {
+  // The fake GitHub keeps what each write posts, so the second call reads the state that the first one left.
+  const threads = [threadNode("T-def", 801, deferred, "defer")];
+  const reviews = [];
+  const issueComments = [];
+  const writes = [];
+  let stopAfterFirstWrite = true;
+  const ok = (value) => ({ code: 0, stdout: `${typeof value === "string" ? value : JSON.stringify(value)}\n`, stderr: "" });
+  const hook = (a, stdin) => {
+    const kind = a.includes("resolveReviewThread") ? "resolve"
+      : a.includes("/replies") ? "reply"
+      : a.startsWith("issue comment") ? "deferral comment"
+      : /-X (POST|PUT)/.test(a) && a.includes(`pulls/${PR}/reviews`) ? `review ${/-X (\w+)/.exec(a)[1]}`
+      : null;
+    if (kind === null) {
+      if (a.includes("--slurp") && a.includes(`pulls/${PR}/reviews`)) return ok([reviews]);
+      if (a.includes("--slurp") && a.includes("issues/9500/comments")) return ok([issueComments]);
+      return null;
+    }
+    if (stopAfterFirstWrite && writes.length > 0) return { code: 1, stdout: "", stderr: "crash" };
+    const text = kind === "resolve" ? "" : JSON.parse(stdin || "{}").body ?? a;
+    writes.push({ kind, text });
+    if (kind === "resolve") return null;
+    if (kind === "review POST") reviews.push({ id: 101, state: "COMMENTED", body: text, commit_id: HEAD, submitted_at: "2026-12-08T00:00:00.000Z", user: { login: "gate-bot", type: "User" }, author_association: "MEMBER" });
+    if (kind === "deferral comment") issueComments.push({ id: 7, body: text, user: { login: "gate-bot", type: "User" }, author_association: "MEMBER" });
+    return kind === "reply" ? ok({ id: 9001, html_url: "https://github.com/owner/repo/pull/17#discussion_r9001" })
+      : kind === "deferral comment" ? ok("https://github.com/owner/repo/issues/9500#issuecomment-1")
+      : ok({ id: 101, html_url: "https://github.com/owner/repo/pull/17#pullrequestreview-101" });
+  };
+  const call = () => repost({ gate: "draft_gate", draft: true, markers: [], findings: [deferred], shippedConfig: true, threads, hook });
+
+  const first = await call();
+  assert.deepEqual(writes.map((w) => w.kind), ["review POST"], first.error?.message);
+  assert.equal(threads[0].isResolved, false);
+
+  stopAfterFirstWrite = false;
+  const second = await call();
+  assert.equal(second.error, undefined, second.error?.message);
+  assert.deepEqual(writes.map((w) => w.kind), ["review POST", "deferral comment", "reply", "resolve"]);
+  assert.equal(threads[0].isResolved, true);
+  const posted = writes.filter((w) => w.kind !== "resolve").map((w) => w.text);
+  assert.equal(new Set(posted).size, posted.length);
 });
 
 test("4216: under gate:full an inline ledger over an inline pre_approval_gate marker keeps the close-only noop", async () => {
