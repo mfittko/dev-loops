@@ -879,14 +879,14 @@ export async function loadDraftFixDelivery({ repo, pr, reviewedHeadSha, fixedHea
  * reviewed PR-body read. Returns `{ ok: true }`, with `unchangedBodyShas` when a PR-body item is accepted, or `{ ok: false, refusal, reason }`.
  */
 export async function checkLowOnlyDraftExit(
-  { repo, pr, reviewedHeadSha, fixedHeadSha, findings, actItems, specDigest }: { repo: string; pr: number; reviewedHeadSha: string; fixedHeadSha: string; findings: Json[]; actItems: Json[]; specDigest: Parameters<typeof refuseOpenHumanDecision>[2] },
+  { repo, pr, reviewedHeadSha, fixedHeadSha, findings, actItems, specDigest }: { repo: string; pr: number; reviewedHeadSha: string; fixedHeadSha: string; findings: Json; actItems: Json[]; specDigest: Parameters<typeof refuseOpenHumanDecision>[2] },
   { repoRoot, runtime = {}, bodyRead = {}, focusFlag = "" }: { repoRoot: string; runtime?: Runtime; bodyRead?: { findingsLedger?: string; contextTmpRoot?: string }; focusFlag?: string },
 ) {
   const no = (refusal: string, reason: string) =>({ ok: false, refusal, reason, recovery: `run \`loop gate-coordination --repo ${repo} --pr ${pr}${focusFlag}\` and run the next draft_gate round it names` });
   const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
   if (actItems.length === 0) return no("no_accepted_finding", "the round holds no accepted finding");
   if (!isFullyJudged(findings)) return no("unjudged_round", "the round's ledger is not fully judged");
-  if (findings.some((f) => f.pendingHumanDecision)) return no("pending_human_decision", "a human decision is pending on the round");
+  if (findings.some((f: Json) => f.pendingHumanDecision)) return no("pending_human_decision", "a human decision is pending on the round");
   const round = { repo, pr, gate: "draft_gate", headSha: reviewedHeadSha };
   try {
     for (const tmpRoot of new Set([undefined, ledgerTmpRoot(bodyRead.findingsLedger)])) {
