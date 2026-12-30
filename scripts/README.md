@@ -344,10 +344,6 @@ Failure behavior:
 
 Wait for a new comment of a trusted author on a GitHub issue (the `discussion` role). `--help` lists the flags and the output shape.
 
-### `scripts/loop/watch-initial-copilot-pr.mjs`
-
-Takes `--timeout <seconds>` with a persistent-wait floor: a non-zero value must be at least `3600` (`0` = a single immediate check). A shorter value fails closed.
-
 ### `scripts/loop/detect-initial-copilot-pr-state.mjs`
 
 Detect the post-assignment issue-to-linked-PR seam for Copilot handoff.
