@@ -1892,6 +1892,19 @@ test("defaultIsAncestor answers true, false, and throws on a bad ref in a real r
   assert.equal(defaultIsAncestor({ base: side, head: side, repoRoot: dir }), true);
   assert.equal(defaultIsAncestor({ base: side, head: first, repoRoot: dir }), false);
   assert.throws(() => defaultIsAncestor({ base: "no-such-ref", head: side, repoRoot: dir }));
+  // The rows of the gitEnvNoDirOverrides table: an inherited one does not redirect the merge reads.
+  const reads = () => [defaultIsAncestor({ base: first, head: side, repoRoot: dir }), defaultReadMergeDiff({ base: first, head: side, repoRoot: dir }), defaultComputePatchId({ base: first, head: side, repoRoot: dir })];
+  const clean = reads();
+  assert.ok(clean[2]);
+  for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"]) {
+    const saved = process.env[key];
+    process.env[key] = join(dir, "no-such");
+    try {
+      assert.deepEqual(reads(), clean, key);
+    } finally {
+      if (saved === undefined) delete process.env[key]; else process.env[key] = saved;
+    }
+  }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
