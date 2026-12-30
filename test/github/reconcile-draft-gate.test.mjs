@@ -433,10 +433,6 @@ test("reconcile-draft-gate skips CI checks when config disables draft requireCi"
         assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"],
         stdout: '[]\n',
       },
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "files"],
-        stdout: "src/index.ts\n",
-      },
       // Best-effort untrusted-skip-note reads (ADR 0247); nothing skipped, no note.
       { assertArgs: ["api", "user"], stdout: '{"login":"gate-bot"}\n' },
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: "[]\n" },
@@ -466,7 +462,7 @@ test("reconcile-draft-gate skips CI checks when config disables draft requireCi"
       commentId: 301,
       commentUrl: "https://github.com/owner/repo/pull/17#pullrequestreview-301",
     });
-    assert.equal(await readGhCallCount(tempDir), 17);
+    assert.equal(await readGhCallCount(tempDir), 16);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -524,10 +520,6 @@ test("reconcile-draft-gate skips the draft conversion mutation when the PR is al
         assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"],
         stdout: '[]\n',
       },
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "files"],
-        stdout: "src/index.ts\n",
-      },
       // Best-effort untrusted-skip-note reads (ADR 0247); nothing skipped, no note.
       { assertArgs: ["api", "user"], stdout: '{"login":"gate-bot"}\n' },
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: "[]\n" },
@@ -558,7 +550,7 @@ test("reconcile-draft-gate skips the draft conversion mutation when the PR is al
       commentId: 201,
       commentUrl: "https://github.com/owner/repo/pull/17#pullrequestreview-201",
     });
-    assert.equal(await readGhCallCount(tempDir), 17);
+    assert.equal(await readGhCallCount(tempDir), 16);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -616,10 +608,6 @@ test("reconcile-draft-gate does not mark ready when upsert throws and the PR was
         assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"],
         stdout: '[]\n',
       },
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "files"],
-        stdout: "src/index.ts\n",
-      },
       // Best-effort untrusted-skip-note reads (ADR 0247); nothing skipped, no note.
       { assertArgs: ["api", "user"], stdout: '{"login":"gate-bot"}\n' },
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: "[]\n" },
@@ -636,7 +624,7 @@ test("reconcile-draft-gate does not mark ready when upsert throws and the PR was
     assert.equal(result.code, 1);
     assert.equal(result.stdout, "");
     assert.match(JSON.parse(result.stderr).error, /boom/);
-    assert.equal(await readGhCallCount(tempDir), 16);
+    assert.equal(await readGhCallCount(tempDir), 15);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -699,10 +687,6 @@ test("reconcile-draft-gate marks the PR ready again if gate-comment upsert throw
         assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"],
         stdout: '[]\n',
       },
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "files"],
-        stdout: "src/index.ts\n",
-      },
       // Best-effort untrusted-skip-note reads (ADR 0247); nothing skipped, no note.
       { assertArgs: ["api", "user"], stdout: '{"login":"gate-bot"}\n' },
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: "[]\n" },
@@ -723,7 +707,7 @@ test("reconcile-draft-gate marks the PR ready again if gate-comment upsert throw
     assert.equal(result.code, 1);
     assert.equal(result.stdout, "");
     assert.match(JSON.parse(result.stderr).error, /boom/);
-    assert.equal(await readGhCallCount(tempDir), 18);
+    assert.equal(await readGhCallCount(tempDir), 17);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -747,7 +731,6 @@ function cleanReconcileEntries() {
     { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid"], stdout: '{"headRefOid":"abc123456789"}\n' },
     { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: "[]\n" },
     { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: "[]\n" },
-    { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "files"], stdout: "src/index.ts\n" },
     { assertArgs: ["api", "user"], stdout: '{"login":"gate-bot"}\n' },
     { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: "[]\n" },
     { assertArgs: ["api", "graphql"], stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}\n' },
@@ -830,10 +813,6 @@ test("reconcile-draft-gate converts to draft, posts clean evidence, and marks re
         assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"],
         stdout: '[]\n',
       },
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "files"],
-        stdout: "src/index.ts\n",
-      },
       // Best-effort untrusted-skip-note reads (ADR 0247); nothing skipped, no note.
       { assertArgs: ["api", "user"], stdout: '{"login":"gate-bot"}\n' },
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: "[]\n" },
@@ -868,7 +847,7 @@ test("reconcile-draft-gate converts to draft, posts clean evidence, and marks re
       commentId: 101,
       commentUrl: "https://github.com/owner/repo/pull/17#pullrequestreview-101",
     });
-    assert.equal(await readGhCallCount(tempDir), 18);
+    assert.equal(await readGhCallCount(tempDir), 17);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -943,10 +922,6 @@ test("reconcile-draft-gate refuses a non-light-mode PR with actionable fan-out g
         assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"],
         stdout: '[]\n',
       },
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "files"],
-        stdout: "src/index.ts\n",
-      },
       // Rollback: a refused post must not strand the PR in draft. No POST
       // entry is given at all — an unexpected review post would consume THIS
       // entry instead, fail argument validation, and surface a different
@@ -978,7 +953,7 @@ test("reconcile-draft-gate refuses a non-light-mode PR with actionable fan-out g
     assert.doesNotMatch(payload.error, /gh pr edit/);
     // Every staged entry (including the rollback `pr ready`) was consumed —
     // proves the rollback ran and no extra/POST call happened.
-    assert.equal(await readGhCallCount(tempDir), 14);
+    assert.equal(await readGhCallCount(tempDir), 13);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -1085,10 +1060,6 @@ test("reconcile-draft-gate succeeds for a light-mode under-threshold PR under ac
         assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"],
         stdout: "[]\n",
       },
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "files"],
-        stdout: "src/index.ts\n",
-      },
       // Post-time light-facts fetch (enforcePostTimeFanoutMode): the real base
       // commit SHA + no gate:full label, so the merge-gate re-verify re-derives the
       // under-threshold scope and the inline verdict is ACCEPTED.
@@ -1133,13 +1104,12 @@ test("reconcile-draft-gate succeeds for a light-mode under-threshold PR under ac
     });
     // Call count is non-deterministic: the post-update comment-verification
     // re-fetch may add 0 (CI) or 2 (local under load) extra gh calls on top of
-    // the 19 deterministic calls (3 initial evidence + 1 CI + 2 draft-convert +
-    // 7 coordination context + 1 light-facts fetch + 3 untrusted-skip-note
-    // reads + 1 POST + 1 ready). Assert the closed set {19, 21} so the optional
-    // verification path does not flake the test and an extra or missing call
-    // still fails it.
+    // the 18 deterministic calls (3 initial evidence + 1 CI + 2 draft-convert +
+    // 7 coordination context + 3 untrusted-skip-note reads + 1 POST + 1 ready).
+    // Assert the closed set {18, 20} so the optional verification path does not
+    // flake the test and an extra or missing call still fails it.
     const callCount = await readGhCallCount(tempDir);
-    assert.ok(callCount === 19 || callCount === 21, `expected 19 or 21 gh calls, got ${callCount}`);
+    assert.ok(callCount === 18 || callCount === 20, `expected 18 or 20 gh calls, got ${callCount}`);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }

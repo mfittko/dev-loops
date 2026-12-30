@@ -18,7 +18,7 @@ export { BLOCKED_ON, PR_CHECKPOINT_ACTION };
 type Json = Record<string, any>;
 
 /** The value of a fact that the caller did not read. The evaluator treats it as absent. */
-export const NOT_READ = "not read";
+export const NOT_READ = "not read" as const;
 type Fact<T> = T | typeof NOT_READ;
 
 /**
