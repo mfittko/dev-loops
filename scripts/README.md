@@ -72,12 +72,12 @@ Contract:
 - injects exactly one `--draft` when the caller did not already supply it (draft is the only mode)
 - self-assigns by default (defaults `--assignee @me` when no `--assignee` is provided); honors an explicit `--assignee <login>` when one is given
 - rejects `--ready` before invoking `gh`; use `gh pr ready` later after draft-gate approval
-- forwards the supported `gh pr create` options unchanged and in order, and refuses every other option or positional argument with exit 2 before any GitHub call or write; the message names the supported options
+- forwards the supported `gh pr create` options unchanged and in order, and refuses an unknown option or a positional argument with exit 2 before any GitHub call or write (the message names the supported options); `--ready`, `--recover`, `--editor`, `--web` and `--template` are refused with exit 1
 - preserves the underlying `gh pr create` stdout (the PR URL line comes first), stderr, and exit code; after a successful create it then prints, when a base resolves, one JSON line `{"adrTripwire":...,"sizeBudget":...}` (advisory, never refuses the created PR), and on the lightweight issue-less path or a lightweight create with no body a further `{"board":...}` line
 - stays intentionally narrow: this is the prevention layer for draft-first creation, while `scripts/github/reconcile-draft-gate.mjs` remains the separate recovery path for already-open non-draft PRs — that recovery only completes for a PR under the light-mode threshold (it posts an inline verdict); a larger PR must convert to draft and run the real fan-out gate instead
 
 Failure behavior:
-- wrapper-owned validation failures emit `{ "ok": false, "error": "...", "recovery"?: "...", "hint"?: "..." }` on stderr and exit non-zero
+- wrapper-owned validation failures emit `{ "ok": false, "error": "...", "code"?: "...", "recovery"?: "...", "hint"?: "..." }` on stderr and exit non-zero
 - when `gh pr create` itself exits non-zero, this wrapper preserves the original stdout/stderr and propagates the same exit code
 
 ### `scripts/github/request-copilot-review.mjs`
