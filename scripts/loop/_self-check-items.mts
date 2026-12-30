@@ -13,7 +13,7 @@ const CONTENT_TRIGGERS = {
 };
 
 /** Snapshot the same committed scope and size input as the gate, at the order's pinned head. */
-export async function readImplementationAngleDiff(config, { repoRoot, baseRefName, head }) {
+export async function readImplementationAngleDiff(config: any, { repoRoot, baseRefName, head }: { repoRoot: string; baseRefName?: string | null; head: string }) {
   const env = gitEnvNoDirOverrides();
   const branch = baseRefName ?? resolveBaseBranch(config, { cwd: repoRoot, env, timeout: 10_000 });
   for (const prefix of ["refs/remotes/origin/", "refs/heads/"]) {
@@ -26,7 +26,7 @@ export async function readImplementationAngleDiff(config, { repoRoot, baseRefNam
     const base = probe.stdout.trim();
     let diff;
     try { diff = captureDiffFromBase(base, { repoRoot, head }); }
-    catch (error) {
+    catch (error: any) {
       throw new WorkOrderRefusal("implementation_diff_unavailable", error.message, false, "fetch the base and head into the authorized checkout, then emit the work order again");
     }
     return diff.nameStatusOutput.trim() ? { diff, sizeOutcome: await readSizeOutcome({ base, repoRoot, head }), checkFloors: true } : {};
@@ -35,17 +35,20 @@ export async function readImplementationAngleDiff(config, { repoRoot, baseRefNam
   return {};
 }
 
+type HeadFacts = Parameters<typeof resolveHeadAngles>[2];
+
 /** The gate's two angle sets, with content-dependent criteria called out when scope is forecast. */
-export async function resolveImplementationAngles(config, { diff, plannedPaths = [], seamInput, ...facts }, repoRoot) {
+export async function resolveImplementationAngles(config: any, { diff, plannedPaths = [], seamInput, ...facts }: Omit<HeadFacts, "seamInput"> & { plannedPaths?: string[]; seamInput?: Partial<HeadFacts["seamInput"]> }, repoRoot: string) {
   const angleDiff = diff ?? { nameStatusOutput: plannedPaths.map((file) => `M\t${file}`).join("\n") };
-  const [draft, preApproval] = await Promise.all(["draft_gate", "pre_approval_gate"].map(async (gate) =>
-    (await resolveHeadAngles(config, gate, { ...facts, diff: angleDiff, seamInput: { ...seamInput, gate } }, repoRoot)).recommendedAngles ?? []));
+  const [draft, preApproval] = await Promise.all(["draft_gate", "pre_approval_gate"].map(async (gate): Promise<string[]> =>
+    // cast: a planned change can have no PR; `seamFirstRoundFor` catches the failed read and returns true.
+    (await resolveHeadAngles(config, gate, { ...facts, diff: angleDiff, seamInput: { ...seamInput, gate } as HeadFacts["seamInput"] }, repoRoot)).recommendedAngles ?? []));
   const selection = { draft_gate: draft, pre_approval_gate: preApproval };
   if (diff) return selection;
 
-  const selected = new Set([...draft, ...preApproval]);
-  const conditional = new Map();
-  const add = (angle, category) => {
+  const selected = new Set([...draft!, ...preApproval!]); // cast: `Promise.all` keeps both entries.
+  const conditional = new Map<string, string[]>();
+  const add = (angle: string, category: string) => {
     if (!selected.has(angle)) conditional.set(angle, [...new Set([...(conditional.get(angle) ?? []), category])]);
   };
   // These categories require hunk content. File-kind and prose triggers are already in the path-only resolver input.
@@ -66,7 +69,8 @@ export async function resolveImplementationAngles(config, { diff, plannedPaths =
   return {
     ...selection,
     conditional: [...conditional.keys()].sort().map((angle) => ({
-      angle, triggers: conditional.get(angle).map((category) => `${category}: ${CONTENT_TRIGGERS[category]}`),
+      // cast: the keys come from the map, and each category is a key of `CONTENT_TRIGGERS`.
+      angle, triggers: conditional.get(angle)!.map((category) => `${category}: ${CONTENT_TRIGGERS[category as keyof typeof CONTENT_TRIGGERS]}`),
     })),
   };
 }

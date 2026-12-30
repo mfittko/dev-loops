@@ -1678,12 +1678,13 @@ export function withClaimRunContext(result: StartupResult, { claim, env, cwd, re
 async function withPrRunnerClaim(result: StartupResult, { pr, repo, cwd }: { pr?: number; repo: string | null; cwd: string }): Promise<StartupResult> {
   const runId = result?.runContext?.runId;
   if (pr === undefined || typeof runId !== "string") return result;
-  // A variable, not a literal: the untyped runner-coordination module types only its defaulted keys.
-  const request = { repo, pr, runId, cwd };
+  // cast: the claim refuses a null repo itself.
+  const request = { repo, pr, runId, cwd } as { repo: string; pr: number; runId: string; cwd: string };
   const claim = await claimRunnerOwnership(request);
   if (claim.ok) return { ...result, runnerClaim: { status: claim.status, runId } };
   if (claim.error !== RUNNER_OWNERSHIP_ERROR.ACTIVE_RUN_EXISTS) throw new Error(claim.message);
-  return { ...buildNeedsReconcileStartupResult(result.bundle ?? {}, claim.message, result.bundle?.pendingRetrospectives), reason: claim.error };
+  // cast: each refusal of the claim sets a message.
+  return { ...buildNeedsReconcileStartupResult(result.bundle ?? {}, claim.message as string, result.bundle?.pendingRetrospectives), reason: claim.error };
 }
 function resolveBoardRoot(cwd: string) {
   try {

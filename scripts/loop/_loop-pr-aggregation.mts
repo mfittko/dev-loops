@@ -5,7 +5,7 @@ import { parseJsonText } from "../_core-helpers.mts";
 
 export const OPEN_PR_LIST_LIMIT = 1000;
 
-export async function listOpenPrs({ repo }, { env, ghCommand, runChild = defaultRunChild }) {
+export async function listOpenPrs({ repo }: { repo: string }, { env, ghCommand, runChild = defaultRunChild }: { env?: NodeJS.ProcessEnv; ghCommand: string; runChild?: typeof defaultRunChild }) {
   const result = await runChild(
     ghCommand,
     [
