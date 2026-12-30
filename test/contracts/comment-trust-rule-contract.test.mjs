@@ -81,8 +81,9 @@ test("every entry script that reads trust-filtered text loads the trust config",
 // verify-fixer-disposition reads only the coordinates of a thread root that the trust-filtered thread snapshot names.
 // The gate detector passes review text only to summarizeCopilotReviews, which keeps the sanctioned Copilot reviewer.
 // outer-loop reads only headRefName and headRefOid of the PR, which hold no comment text.
+// copilot-pr-handoff reads PR comments and previews only those that pass isTrustedRestComment.
 const PR_READS_IMPORTERS = ["github/view-pr", "github/capture-review-threads", "github/list-review-threads", "github/post-gate-findings", "github/_gate-finding-surface", "github/_review-threads-read",
-  "github/_copilot-body-disposition", "github/verify-fixer-disposition", "loop/detect-pr-gate-coordination-state", "loop/outer-loop"]
+  "github/_copilot-body-disposition", "github/verify-fixer-disposition", "loop/detect-pr-gate-coordination-state", "loop/outer-loop", "loop/copilot-pr-handoff"]
   .map((name) => `scripts/${name}.mjs`);
 const RAW_THREAD_NAMES = ["fetchGithubReviewThreadsPayload", "REVIEW_THREADS_QUERY", "LIST_REVIEW_THREADS_QUERY", "readReviewThreads"];
 const THREAD_FILTERS = ["parseReviewThreads", "parseUnresolvedThreadBodies", "isTrustedGraphqlComment"];

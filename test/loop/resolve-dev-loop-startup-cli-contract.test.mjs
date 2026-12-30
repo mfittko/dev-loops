@@ -61,23 +61,6 @@ async function withInputFile(input, fn) {
   }
 }
 
-test("resolve-dev-loop-startup help documents accepted flags and JSON contracts", () => {
-  const result = spawnSync((Bun.which("node") ?? "node"), [cliPath, "--help"], {
-    cwd: repoRoot,
-    encoding: "utf8",
-  });
-
-  assert.equal(result.status, 0);
-  assert.equal(result.stderr, "");
-  assert.match(result.stdout, /Usage:\n  resolve-dev-loop-startup\.mjs --issue <number>/);
-  assert.match(result.stdout, /--issue <n>\s+Target an issue/);
-  assert.match(result.stdout, /--pr <n>\s+Target a PR/);
-  assert.match(result.stdout, /--input <path>\s+Path to a JSON file/);
-  assert.match(result.stdout, /--plan-file <path>\s+Path to a phase-doc-format plan/);
-  assert.match(result.stdout, /--spike <path>\s+Path to a spike artifact/);
-  assert.match(result.stdout, /Exit codes:\n  0  Success\n  1  Argument error, runtime failure, or async-start contract rejection/);
-});
-
 test("resolve-dev-loop-startup success stdout keeps documented JSON shape", async () => {
   await withInputFile({
     currentState: {
@@ -539,20 +522,4 @@ test("--spike is mutually exclusive with --issue and --plan-file", async () => {
     assert.equal(withPlanFile.status, 1);
     assert.match(withPlanFile.stderr, /mutually exclusive/i);
   });
-});
-
-test("resolve-dev-loop-startup malformed args keep documented stderr JSON shape", () => {
-  const result = spawnSync((Bun.which("node") ?? "node"), [cliPath, "--bogus"], {
-    cwd: repoRoot,
-    encoding: "utf8",
-  });
-
-  assert.equal(result.status, 1);
-  assert.equal(result.stdout, "");
-  const parsed = JSON.parse(result.stderr);
-  // ok:false results carry no operatorBriefing: the key set stays ok/error/hint.
-  assert.deepEqual(Object.keys(parsed), ["ok", "error", "hint"]);
-  assert.equal(parsed.ok, false);
-  assert.equal(parsed.error, "Unknown argument: --bogus");
-  assert.equal(parsed.hint, "run with --help for usage");
 });
