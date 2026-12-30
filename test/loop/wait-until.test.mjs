@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 import { SUBCOMMAND_ROUTES } from "../../scripts/lib/command-routes.mts";
-import { main, parseWaitUntilArgs, waitUntil } from "../../scripts/loop/wait-until.mts";
+import { parseWaitUntilArgs, runCli, waitUntil } from "../../scripts/loop/wait-until.mts";
 
 const SCRIPT = fileURLToPath(new URL("../../scripts/loop/wait-until.mts", import.meta.url));
 const NODE = process.execPath;
@@ -122,16 +122,10 @@ test("a probe that cannot start is an error with a recovery, not a timeout", asy
   );
 });
 
-// Runs main with an injected wait, returning the printed JSON and the exit code; process.exitCode is reset.
+// Runs the command with an injected wait, returning the printed JSON and the exit code; process.exitCode is reset.
 async function runMain(argv, result) {
   const chunks = [];
-  const write = process.stdout.write;
-  process.stdout.write = (chunk) => { chunks.push(String(chunk)); return true; };
-  try {
-    await main(argv, { wait: async ({ timeoutMs }) => ({ ok: true, attempts: 2, elapsedMs: timeoutMs, ...result }) });
-  } finally {
-    process.stdout.write = write;
-  }
+  await runCli(argv, { stdout: { write: (chunk) => { chunks.push(String(chunk)); } }, wait: async ({ timeoutMs }) => ({ ok: true, attempts: 2, elapsedMs: timeoutMs, ...result }) });
   const code = process.exitCode;
   process.exitCode = 0;
   return { code, json: JSON.parse(chunks.join("")) };

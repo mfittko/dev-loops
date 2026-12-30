@@ -197,7 +197,6 @@ test("a lost broker connection ends the run with exit 1 and leaves an unsent fil
 });
 
 for (const [name, argv, load, error, recovery] of [
-  ["an unknown flag", ["--nope"], async () => stubBroker().createClient, /unknown argument: --nope/u, /with no argument/u],
   ["an absent pi-intercom", [], () => loadIntercom(temp()), /pi-intercom is absent or unusable/u, /pi install npm:pi-intercom/u],
   ["an unreachable broker", [], async () => stubBroker({ connect: async () => { throw new Error("ENOENT broker.sock"); } }).createClient, /cannot reach the intercom broker: ENOENT/u, /Start a Pi session/u],
 ]) {

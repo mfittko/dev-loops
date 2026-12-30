@@ -1,11 +1,10 @@
 #!/usr/bin/env node
 import process from "node:process";
-import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { parsePrNumber, requireTokenValue } from "../_cli-primitives.mts";
+import { parseCommandArgs, parsePrNumber } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { resolveRunId as resolveEnvRunId } from "@dev-loops/core/loop/run-context";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 import {
   assertRunnerOwnership,
   buildConflict,
@@ -42,69 +41,20 @@ ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success / clean stop-compatible result
   1  Argument error or coordination conflict`.trim();
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => buildParseError(USAGE)(message);
+const OPTIONS = {
+  ...COMMAND_OPTIONS,
+  repo: { type: "string" },
+  pr: { type: "string" },
+  "run-id": { type: "string" },
+  "require-existing": { type: "boolean", inline: "ignore" },
+};
 function parseCliArgs(argv) {
-  const args = [...argv];
-  const options = {
-    help: false,
-    command: null,
-    repo: undefined,
-    pr: undefined,
-    runId: undefined,
-    requireExisting: false,
-    jq: undefined,
-    silent: false,
-  };
-  const command = args.shift();
-  if (command === undefined || command === "--help" || command === "-h") {
-    options.help = true;
-    return options;
-  }
-  options.command = command;
-  const { tokens } = parseArgs({
-    args,
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      pr: { type: "string" },
-      "run-id": { type: "string" },
-      "require-existing": { type: "boolean" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePrNumber(requireTokenValue(token, parseError), parseError);
-      continue;
-    }
-    if (token.name === "run-id") {
-      options.runId = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "require-existing") {
-      options.requireExisting = true;
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+  const [command, ...args] = argv;
+  if (command === undefined || command === "--help" || command === "-h") return { help: true };
+  const { repo, pr, runId, ...parsed } = parseCommandArgs(args, OPTIONS, parseError, { positionalLabel: null });
+  if (parsed.help) return { help: true };
+  const options = { requireExisting: false, ...parsed, command, repo: repo?.trim(), pr: pr === undefined ? undefined : parsePrNumber(pr, parseError), runId: runId?.trim() };
   const validCommands = new Set(["status", "claim", "takeover", "assert", "release", "handoff"]);
   if (!validCommands.has(options.command)) {
     throw parseError(`Unknown subcommand: ${options.command}`);
@@ -199,28 +149,23 @@ export async function runPrRunnerCoordination(options, { env = process.env, cwd 
   }
   throw new Error(`Unhandled runner coordination command: ${options.command}`);
 }
-async function main() {
-  try {
-    const options = parseCliArgs(process.argv.slice(2));
-    if (options.help) {
-      console.log(USAGE);
-      return;
-    }
-    const result = await runPrRunnerCoordination(options, { env: process.env });
-    if (!result.ok) {
-      // Preserve the established stderr-on-failure contract when not filtering.
-      if (options.jq === undefined && !options.silent) {
-        console.error(JSON.stringify(result));
-        process.exitCode = 1;
-        return;
-      }
-    }
-    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
-  } catch (error) {
-    console.error(formatCliError(error, { usage: USAGE }));
-    process.exitCode = 1;
-  }
+const formatError = (error) => formatCliError(error, { usage: USAGE });
+
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: parseCliArgs,
+  operate: async (options, { env, cwd }) => {
+    const result = await runPrRunnerCoordination(options, { env, cwd });
+    // Without --jq or --silent, a refusal is the result line on stderr.
+    if (!result.ok && options.jq === undefined && !options.silent) throw Object.assign(new Error("coordination refused"), { result });
+    return result;
+  },
+  formatArgumentError: formatError,
+  formatError: (error) => (error.result ? JSON.stringify(error.result) : formatError(error)),
+  strictPaths: false,
+};
+
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
-if (isDirectCliRun(import.meta.url)) {
-  await main();
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

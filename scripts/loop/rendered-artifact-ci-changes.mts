@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 import { appendFile, readFile } from "node:fs/promises";
-import { parseArgs } from "node:util";
 import { matchesGlob } from "@dev-loops/core/analysis/diff-analyzer";
 
+import { parseCommandArgs } from "../_cli-primitives.mts";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 
 export const COMMON_EXACT_PATHS = Object.freeze([
   ".github/workflows/ci.yml",
@@ -31,7 +31,7 @@ const HELP = `${USAGE}
 Classify changed files for the presentation and article Playwright CI jobs and the gh-wire CI job.
 
 ${JQ_OUTPUT_USAGE}`;
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => buildParseError(USAGE)(message);
 
 function normalizePath(filePath) {
   return String(filePath ?? "").trim().replace(/^\.\/+/u, "");
@@ -62,30 +62,25 @@ export function classifyRenderedArtifactCiChanges(changedPaths = []) {
   };
 }
 
-export async function runCli(argv = process.argv.slice(2), { env = process.env, stdout = process.stdout, stderr = process.stderr } = {}) {
-  const { values, positionals } = parseArgs({
-    args: [...argv],
-    options: { help: { type: "boolean", short: "h" }, ...JQ_OUTPUT_PARSE_OPTIONS },
-    allowPositionals: true,
-    strict: false,
-  });
-  if (values.help) {
-    stdout.write(HELP);
-    return;
-  }
-  if (positionals.length !== 1) throw parseError("expected exactly one changed-files path");
-  const rawPaths = await readFile(positionals[0], "utf8");
+function parse(argv) {
+  const options = parseCommandArgs(argv, COMMAND_OPTIONS, parseError, { allowPositionals: true });
+  if (!options.help && options._positional.length !== 1) throw parseError("expected exactly one changed-files path");
+  return options;
+}
+
+async function operate({ _positional: [file] }, { env }) {
+  const rawPaths = await readFile(file, "utf8");
   const result = classifyRenderedArtifactCiChanges(rawPaths.split(/\r?\n/u));
   if (env.GITHUB_OUTPUT) {
     await appendFile(env.GITHUB_OUTPUT, `presentations=${result.presentations}\narticles=${result.articles}\ngh_wire=${result.ghWire}\n`, "utf8");
   }
-  process.exitCode = emitResult({ ok: true, ...result }, { jq: values.jq, silent: values.silent, fields: values.fields, stdout, stderr });
-  return result;
+  return { ok: true, ...result };
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
+const SHELL = { usage: HELP, parse, operate, formatError: formatCliError, strictPaths: false };
+
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

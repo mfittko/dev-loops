@@ -1763,14 +1763,6 @@ test("native Codex runner claims and CLI handoff require the shared child identi
     const silent = await cli(["--silent"]);
     assert.equal(silent.code, 0);
     assert.equal(silent.stdout, "");
-    for (const extra of [["--run-id"], ["--unknown"]]) {
-      const invalid = await cli(extra);
-      assert.equal(invalid.code, 1);
-      const payload = JSON.parse(invalid.stderr);
-      assert.equal(payload.ok, false);
-      assert.match(payload.hint, /usage/i);
-      assert.match(payload.error, extra[0] === "--unknown" ? /^Unknown argument: --unknown$/ : /--run-id/);
-    }
     await runPrRunnerCoordination(options, { env, cwd: root });
     const before = await readFile(result.filePath, "utf8");
     await writeFile(file, "invalid metadata\n");

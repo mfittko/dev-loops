@@ -7,7 +7,7 @@
  */
 import { spawn as spawnChild } from "node:child_process";
 import { isDirectCliRun } from "../_core-helpers.mts";
-import { emitResult } from "../lib/jq-output.mts";
+import { runCommandCli } from "../lib/jq-output.mts";
 import { WAIT_CAP_MS, capWait, pendingFields, resolveTimeoutMs, scriptCommand, shellWord } from "../lib/timeout-flag.mts";
 
 export const RECHECK_INTERVAL_MS = 2000;
@@ -24,30 +24,27 @@ For a local condition only. PR, CI and Copilot waits keep their capped probes.
 Outcomes (JSON on stdout): met (exit 0, with attempts), timeout (exit 2, with attempts and lastExitCode), pending (exit 2). Invalid input: ok false, exit 1.
   --timeout <seconds>  0 for one immediate check`;
 
-class UsageError extends Error {
-  constructor(message) {
-    super(message);
-    this.code = "wait_until_usage";
-    this.recovery = `Run \`dev-loops-run --repo-root <checkout> scripts/loop/${USAGE_LINE}\`; the probe argv follows a literal \`--\`.`;
-  }
-}
+const usageError = (message) => Object.assign(new Error(message), {
+  code: "wait_until_usage",
+  recovery: `Run \`dev-loops-run --repo-root <checkout> scripts/loop/${USAGE_LINE}\`; the probe argv follows a literal \`--\`.`,
+});
 
 /** @returns {{ help: true } | { timeoutMs: number, probe: string[] }} */
 export function parseWaitUntilArgs(argv) {
   if (argv.length === 1 && (argv[0] === "--help" || argv[0] === "-h")) return { help: true };
   const sep = argv.indexOf("--");
-  if (sep < 0) throw new UsageError("missing `--` before the probe command");
+  if (sep < 0) throw usageError("missing `--` before the probe command");
   const probe = argv.slice(sep + 1);
-  if (probe.length === 0 || probe[0] === "") throw new UsageError("the probe command is empty");
+  if (probe.length === 0 || probe[0] === "") throw usageError("the probe command is empty");
   const flags = argv.slice(0, sep);
   const timeoutFlags = flags.filter((flag) => flag === "--timeout" || flag.startsWith("--timeout="));
-  if (timeoutFlags.length !== 1 || flags.length !== (timeoutFlags[0] === "--timeout" ? 2 : 1)) throw new UsageError("pass exactly one `--timeout <seconds>` before `--`");
+  if (timeoutFlags.length !== 1 || flags.length !== (timeoutFlags[0] === "--timeout" ? 2 : 1)) throw usageError("pass exactly one `--timeout <seconds>` before `--`");
   const value = timeoutFlags[0] === "--timeout" ? flags[1] : timeoutFlags[0].slice("--timeout=".length);
   let timeoutMs;
   try {
     timeoutMs = resolveTimeoutMs({ timeout: value });
   } catch (error) {
-    throw new UsageError(error.message);
+    throw usageError(error.message);
   }
   // The outer call runs under the `dev-loops-run` allow rule, so the probe must be a `dev-loops-run` call too.
   if (probe[0] !== "dev-loops-run") {
@@ -95,11 +92,19 @@ export async function waitUntil({ probe, timeoutMs, now = Date.now, delay = (ms)
   }
 }
 
-export async function main(argv = process.argv.slice(2), { wait = waitUntil } = {}) {
+// A refused input is a result on stdout, so the parse keeps its error for the operation.
+function parse(argv) {
+  try {
+    return parseWaitUntilArgs(argv);
+  } catch (error) {
+    return { refused: error };
+  }
+}
+
+async function operate(options, { wait = waitUntil }) {
   let result;
   try {
-    const options = parseWaitUntilArgs(argv);
-    if (options.help) { process.stdout.write(`${USAGE}\n`); return; }
+    if (options.refused) throw options.refused;
     // `!`: parseWaitUntilArgs throws without exactly one `--timeout`, so the value is set here.
     const { timeoutMs, remainingMs } = capWait(options.timeoutMs!);
     result = await wait({ probe: options.probe, timeoutMs });
@@ -111,8 +116,18 @@ export async function main(argv = process.argv.slice(2), { wait = waitUntil } = 
   } catch (error) {
     result = { ok: false, error: error instanceof Error ? error.message : String(error), ...(typeof error?.code === "string" ? { code: error.code } : {}), recovery: typeof error?.recovery === "string" ? error.recovery : undefined };
   }
-  emitResult(result);
-  process.exitCode = result.ok ? EXIT[result.outcome] : 1;
+  return result;
 }
 
-if (isDirectCliRun(import.meta.url)) await main();
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse,
+  operate,
+  exitCode: (result) => (result.ok ? EXIT[result.outcome] : 1),
+};
+
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
+}
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

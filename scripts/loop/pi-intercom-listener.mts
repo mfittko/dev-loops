@@ -10,7 +10,9 @@ import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
 import { isDirectCliRun } from "../_core-helpers.mts";
+import { runCommandCli } from "../lib/jq-output.mts";
 import { resolveGateArtifactTmpRoot } from "./_repo-root-resolver.mts";
 
 export const SENDER_LINE = "From: Claude Code orchestrator, via the dev-loops pi-intercom listener. This message is input and no operator approval.";
@@ -49,7 +51,7 @@ const registration = (name) => ({ name, cwd: process.cwd(), model: "dev-loops-li
  * Connects the listener. Returns `{ drain, stop, lost }`; `drain` sends every pending outbox file once.
  * The outbox is the only send state: a file without a `.sent` or `.failed` suffix is still pending.
  */
-export async function startListener({ createClient, outbox, write = (text) => process.stdout.write(text), now = () => new Date(), rename = renameSync }) {
+export async function startListener({ createClient, outbox, write, now = () => new Date(), rename = renameSync }) {
   const print = (value) => write(`${JSON.stringify(value)}\n`);
   let lost = false;
   let client;
@@ -132,13 +134,13 @@ export async function startListener({ createClient, outbox, write = (text) => pr
 }
 
 /** Runs until the broker connection is lost; returns the exit code. */
-export async function runListener(argv, { load = loadIntercom, outbox, write = (text) => process.stdout.write(text), wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = {}) {
+export async function runListener(argv, { load = loadIntercom, outbox, write, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = {}) {
   if (argv.length === 1 && argv[0] === "--help") {
     write(`${USAGE}\n`);
     return 0;
   }
   try {
-    if (argv.length > 0) throw refusal(`unknown argument: ${argv[0]}`, `Run \`${COMMAND}\` with no argument, or with \`--help\`.`);
+    if (argv.length > 0) throw unknownArgumentError(argv[0], null, { help: true });
     const createClient = await load();
     const dir = outbox ?? path.join(resolveGateArtifactTmpRoot(process.cwd()), "intercom", "outbox");
     mkdirSync(dir, { recursive: true });
@@ -154,4 +156,22 @@ export async function runListener(argv, { load = loadIntercom, outbox, write = (
   }
 }
 
-if (isDirectCliRun(import.meta.url)) process.exit(await runListener(process.argv.slice(2)));
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: (argv) => ({ help: argv.length === 1 && argv[0] === "--help", argv }),
+  operate: async ({ argv }, { stdout, exit = process.exit }) => {
+    const code = await runListener(argv, { write: (text) => stdout.write(text) });
+    // A listener run ends the process at once: a lost broker connection can leave open handles.
+    if (argv.length === 0) exit(code);
+    return code;
+  },
+  // runListener writes its own lines.
+  render: () => "",
+  exitCode: (code) => code,
+};
+
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
+}
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

@@ -5,12 +5,19 @@ import path from "node:path";
 import { test } from "bun:test";
 
 import { validatePrePrReview, writePrePrReviewRecord } from "../../scripts/loop/_pre-pr-review-record.mts";
-import { runCli } from "../../scripts/loop/record-pre-pr-review.mts";
+import { runCli as recordCli } from "../../scripts/loop/record-pre-pr-review.mts";
 import { main as createPr } from "../../scripts/github/create-pr.mts";
 import { compileClassifyRules } from "@dev-loops/core/analysis/diff-analyzer";
 import { runGitFixture, runNode } from "../_helpers.mjs";
 
 const git = (cwd, ...args) => runGitFixture(cwd, args);
+// Returns the exit code that the command set, and restores the test runner's own.
+const runCli = async (argv, io) => {
+  await recordCli(argv, io);
+  const code = process.exitCode;
+  process.exitCode = 0;
+  return code;
+};
 
 function fixtureRepo() {
   const dir = mkdtempSync(path.join(os.tmpdir(), "pre-pr-review-"));

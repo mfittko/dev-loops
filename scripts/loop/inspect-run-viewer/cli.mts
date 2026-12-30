@@ -1,7 +1,6 @@
 import { USAGE } from "./constants.mts";
 import { DEFAULT_HOST, DEFAULT_PORT, normalizeCliRepoOption, parseInspectRunViewerCliError } from "./listener.mts";
-import { parseArgs } from "node:util";
-import { requireTokenValue } from "../../_cli-primitives.mts";
+import { parseCommandArgs } from "../../_cli-primitives.mts";
 
 function parsePort(rawPort: string) {
   if (!/^\d+$/.test(rawPort)) {
@@ -54,70 +53,22 @@ export function parseInspectRunViewerCliArgs(argv: string[]) {
     restart: false,
   };
 
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      host: { type: "string" },
-      port: { type: "string" },
-      "allow-non-localhost": { type: "boolean" },
-      restart: { type: "boolean" },
-      "steering-state-file": { type: "string" },
-      "copilot-input": { type: "string" },
-      "reviewer-input": { type: "string" },
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseInspectRunViewerCliError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseInspectRunViewerCliError);
-      continue;
-    }
-    if (token.name === "host") {
-      options.host = parseHost(requireTokenValue(token, parseInspectRunViewerCliError));
-      continue;
-    }
-    if (token.name === "port") {
-      options.port = parsePort(requireTokenValue(token, parseInspectRunViewerCliError));
-      continue;
-    }
-    if (token.name === "allow-non-localhost") {
-      options.allowNonLocalhost = true;
-      continue;
-    }
-    if (token.name === "restart") {
-      options.restart = true;
-      continue;
-    }
-    if (token.name === "steering-state-file") {
-      options.steeringStateFile = requireTokenValue(token, parseInspectRunViewerCliError);
-      continue;
-    }
-    if (token.name === "copilot-input") {
-      options.copilotInputPath = requireTokenValue(token, parseInspectRunViewerCliError);
-      continue;
-    }
-    if (token.name === "reviewer-input") {
-      options.reviewerInputPath = requireTokenValue(token, parseInspectRunViewerCliError);
-      continue;
-    }
-    throw parseInspectRunViewerCliError(`Unknown argument: ${token.rawName}`);
-  }
+  const { host, port, copilotInput, reviewerInput, ...parsed } = parseCommandArgs(argv, {
+    help: { type: "boolean", short: "h", inline: "refuse" },
+    repo: { type: "string" },
+    host: { type: "string" },
+    port: { type: "string" },
+    "allow-non-localhost": { type: "boolean", inline: "ignore" },
+    restart: { type: "boolean", inline: "ignore" },
+    "steering-state-file": { type: "string" },
+    "copilot-input": { type: "string" },
+    "reviewer-input": { type: "string" },
+  }, parseInspectRunViewerCliError, { positionalLabel: null });
+  Object.assign(options, parsed, { copilotInputPath: copilotInput, reviewerInputPath: reviewerInput });
 
   if (!options.help) {
+    if (host !== undefined) options.host = parseHost(host);
+    if (port !== undefined) options.port = parsePort(port);
     options.repo = options.repo === undefined ? undefined : normalizeCliRepoOption(options.repo);
     if (!options.allowNonLocalhost && !isLoopbackHost(options.host)) {
       throw parseInspectRunViewerCliError("--host must stay on localhost/loopback unless --allow-non-localhost is set");
