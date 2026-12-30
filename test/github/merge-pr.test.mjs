@@ -1489,7 +1489,7 @@ test("a lost answer of the merge is confirmed by the read of the pull request, a
     const result = await mergePr(baseOptions(), runtime).catch((error) => error.mergePrFailure);
     assert.equal(result.merged, merged);
     assert.equal(calls.postMerge.length > 0, merged === true);
-    if (merged === null) assert.match(result.recovery, /read the state of PR #5.*when it is MERGED.*deferred findings.*run-post-merge-actions\.mjs --repo-root <main checkout> --pr 5.*cleanup-worktree\.mjs/);
+    if (merged === null) assert.match(result.recovery, /read the state of PR #5.*when it is MERGED.*fast-forward the main checkout.*Post-merge.*merge-preconditions\.md.*deferred findings.*run-post-merge-actions\.mjs --repo-root <main checkout> --pr 5.*cleanup-worktree\.mjs/);
   }
 });
 

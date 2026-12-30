@@ -1115,7 +1115,7 @@ export async function mergePr(options: MergePrOptions, runtime: MergePrRuntime =
     // `merged: null`: GitHub may have merged, and the read after the lost answer did not show it.
     const branch = typeof prView?.headRefName === "string" && prView.headRefName ? shellQuote(prView.headRefName) : "<head branch>";
     const tool = "dev-loops-run --repo-root <main checkout> scripts/loop/";
-    const recovery = `read the state of PR #${options.pr}; when it is not MERGED, run merge-pr again; when it is MERGED, run the later steps by hand: post the deferred findings of its closing issue on the release issue with scripts/github/comment-issue.mjs (deferral follow-up), run \`${tool}run-post-merge-actions.mjs --repo-root <main checkout> --pr ${options.pr}\`, then run \`${tool}cleanup-worktree.mjs --repo-root <main checkout> --branch ${branch} --head-sha ${currentHeadSha}\``;
+    const recovery = `read the state of PR #${options.pr}; when it is not MERGED, run merge-pr again; when it is MERGED, run the later steps by hand: fast-forward the main checkout (commands in the Post-merge section of skills/docs/merge-preconditions.md), post the deferred findings of its closing issue on the release issue with scripts/github/comment-issue.mjs (deferral follow-up), run \`${tool}run-post-merge-actions.mjs --repo-root <main checkout> --pr ${options.pr}\`, then run \`${tool}cleanup-worktree.mjs --repo-root <main checkout> --branch ${branch} --head-sha ${currentHeadSha}\``;
     const detail = "error" in outcome ? outcome.error.message : `the write answered ${outcome.result}`;
     throw mergeRefusal(`the merge of PR #${options.pr} is unknown: ${detail}; ${recovery}`, { ...headFields(), merged: null, recovery });
   }
