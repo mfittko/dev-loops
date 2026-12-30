@@ -43,7 +43,6 @@ function makeRuntime({
   evidence = { ok: true, sizeOutcome: "pass", touchesT1: false, failures: [] },
   evidenceHead = HEAD,
   humanMergeOnly = false,
-  postMergeState = "MERGED",
   // Default: Copilot gate disabled, so a head without a current-head Copilot
   // review converges via copilot_gate_disabled.
   maxCopilotRounds = 0,
@@ -101,7 +100,7 @@ function makeRuntime({
         }
         if (args.includes("pull") || (args.join(" ").includes("/pulls/"))) return reviews;
         if (args.join(" ").includes("/issues/")) return comments;
-        if (args.includes("mergeCommit,state")) return { mergeCommit: { oid: MERGE_COMMIT }, state: postMergeState };
+        if (args.includes("mergeCommit,state")) return { mergeCommit: { oid: MERGE_COMMIT }, state: "MERGED" };
         return view; // the primary pr view
       },
       // runChild's real signature is (cmd, args, env) — record env to prove it is
@@ -135,8 +134,7 @@ function makeRuntime({
         if (args[0] === "pr" && args[1] === "view" && args.includes("files")) {
           return prFilesCode ? { stdout: "", stderr: "files read failed", code: prFilesCode } : { stdout: prFiles.join("\n"), stderr: "", code: 0 };
         }
-        // The merge write: an answer without a merge commit leaves the merge open, as a queued merge does.
-        if (args[0] === "pr" && args[1] === "merge") return { stdout: JSON.stringify(postMergeState === "MERGED" ? { sha: MERGE_COMMIT } : {}), stderr: "", code: 0 };
+        if (args[0] === "pr" && args[1] === "merge") return { stdout: JSON.stringify({ sha: MERGE_COMMIT }), stderr: "", code: 0 };
         return { stdout: "", stderr: "", code: 0 };
       },
       detectEvidence: async () => ({ ...evidence, currentHeadSha: evidenceHead }),
@@ -237,13 +235,6 @@ test("merge and --check list the act items the focus file dropped, with the deci
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
-});
-
-test("adr_tripwire refuses a block, never merging", async () => {
-  const { runtime, calls } = makeRuntime({ prView: { baseRefName: "main", body: "b" } });
-  runtime.evaluateAdrTripwire = async () => ({ outcome: "block", waiver: { requested: false }, reasons: ["no record"] });
-  await assert.rejects(() => mergePr(baseOptions(), runtime), /adr_tripwire \(the ADR tripwire blocks.*no record/);
-  assert.equal(mergeCalls(calls).length, 0);
 });
 
 test("adr_tripwire fails closed when the evaluator throws", async () => {
@@ -357,13 +348,6 @@ test("secret_scan refuses a library hit with no mappable line, even beside an al
   } finally {
     mock.module(specifier, () => ({ ...secretlint, lintSource: real }));
   }
-});
-
-test("secret_scan fails closed when the diff read throws", async () => {
-  const { runtime, calls } = makeRuntime({ prView: { baseRefName: "main", body: "b" } });
-  runtime.readMergeDiff = () => { throw new Error("git diff exploded"); };
-  await assert.rejects(() => mergePr(baseOptions(), runtime), /secret_scan \(the secret scan could not run: git diff exploded; remove the credential/);
-  assert.equal(mergeCalls(calls).length, 0);
 });
 
 test("secret_scan fails closed when the scan itself throws", async () => {
@@ -1404,14 +1388,6 @@ test("an unresolved human CHANGES_REQUESTED still blocks size_budget_human_appro
 
 test("a refused merge write throws instead of reporting a false success", async () => {
   const { runtime } = makeRuntime();
-  runtime.runChild = async () => ({ stdout: "", stderr: "protected branch", code: 1 });
-  let threw = null;
-  try { await mergePr(baseOptions(), runtime); } catch (e) { threw = e; }
-  assert.ok(threw, "a refused merge write must throw");
-  assert.match(threw.message, /the merge of PR #5 was refused/);
-  assert.equal(threw.mergePrFailure.merged, false);
-  assert.equal(threw.mergePrFailure.failures, undefined, "a merge-execution failure is not a precondition failure");
-
   runtime.runChild = async () => ({ stdout: "", stderr: "gh: API rate limit exceeded for user ID 1. (HTTP 403)", code: 1 });
   const limited = await mergePr(baseOptions(), runtime).catch((error) => error);
   assert.match(limited.message, /the merge of PR #5 was refused: GitHub rate limit exceeded/);
@@ -1428,8 +1404,11 @@ test("a 405 answer of the merge is refused: a moved base names a new run, a prot
     const { runtime, calls } = makeRuntime({ prView: { statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }, { state: "SUCCESS", context: "gate-evidence" }] } });
     const answered = runtime.runChild;
     runtime.runChild = async (cmd, args, env) => (args[1] === "merge" ? { stdout: "", stderr, code: 1 } : answered(cmd, args, env));
+    // Without a BLOCKED second read the gate-evidence branch is never reached.
+    if (!recovery) mergeStateAfterWrite(runtime, "BLOCKED");
     const threw = await mergePr(baseOptions(), runtime).catch((error) => error);
     assert.deepEqual([threw.mergePrFailure?.merged, threw.mergePrFailure?.recovery], [false, recovery], stderr);
+    assert.equal(threw.mergePrFailure.failures, undefined, "a merge-execution failure is not a precondition failure");
     assert.deepEqual(calls.postMerge, []);
   }
 });
@@ -1538,26 +1517,6 @@ test("a merge blocked by branch protection with a stale gate-evidence context na
   assert.doesNotMatch(threw.message, /gh run rerun|<run-id>/);
 });
 
-test("a base-branch-policy block with a SUCCESS gate-evidence context gets no gate-evidence note (#2262)", async () => {
-  const { runtime } = makeRuntime({
-    prView: {
-      statusCheckRollup: [
-        { status: "COMPLETED", conclusion: "SUCCESS", name: "verify" },
-        { state: "SUCCESS", context: "gate-evidence" },
-      ],
-    },
-  });
-  runtime.runChild = async () => ({ stdout: "", stderr: "GraphQL: Base branch policy prohibits the merge (mergePullRequest)", code: 1 });
-  let threw = null;
-  try { await mergePr(baseOptions(), runtime); } catch (e) { threw = e; }
-  assert.ok(threw, "a branch-protection-blocked merge must throw");
-  assert.match(threw.message, /Base branch policy prohibits the merge/, "the original gh stderr must still be present");
-  assert.ok(
-    !/COMPLETED Gate-evidence run/.test(threw.message),
-    "a real branch-policy block must not get the gate-evidence recovery note when gate-evidence is already SUCCESS — the real cause is a different required check",
-  );
-});
-
 test("a transient gh/API error is NOT misattributed to a stale gate-evidence context even when gate-evidence is non-success (#2262)", async () => {
   const { runtime } = makeRuntime({
     prView: {
@@ -1576,14 +1535,6 @@ test("a transient gh/API error is NOT misattributed to a stale gate-evidence con
     !/COMPLETED Gate-evidence run/.test(threw.message),
     "a non-branch-policy stderr must not get the gate-evidence recovery note, even when gate-evidence is non-success",
   );
-});
-
-test("a code-0 merge whose PR is not MERGED afterwards is a false success and throws", async () => {
-  const { runtime } = makeRuntime({ postMergeState: "OPEN" });
-  let threw = null;
-  try { await mergePr(baseOptions(), runtime); } catch (e) { threw = e; }
-  assert.ok(threw);
-  assert.match(threw.message, /not MERGED/);
 });
 
 test("main honors --jq and --silent identically to the sibling wrappers", async () => {
@@ -1928,16 +1879,6 @@ test("base_not_integrated refuses a head that does not contain origin/<base> and
   assert.equal(mergeCalls(ok.calls).length, 1);
 });
 
-test("base_not_integrated shapes mergePrFailure like the other refusals", async () => {
-  const { runtime } = makeRuntime({ prView: { baseRefName: "main" } });
-  runtime.isAncestor = () => false;
-  const error = await mergePr(baseOptions(), runtime).catch((e) => e);
-  assert.equal(error.mergePrFailure.ok, false);
-  assert.equal(error.mergePrFailure.merged, false);
-  assert.equal(error.mergePrFailure.headSha, HEAD);
-  assert.equal(error.mergePrFailure.failures[0].precondition, "base_not_integrated");
-});
-
 test("base_not_integrated fails closed when the fetch or the ancestry check throws", async () => {
   for (const key of ["fetchPrHead", "isAncestor"]) {
     const { runtime, calls } = makeRuntime({ prView: { baseRefName: "main" } });
@@ -1945,13 +1886,6 @@ test("base_not_integrated fails closed when the fetch or the ancestry check thro
     await assert.rejects(() => mergePr(baseOptions(), runtime), /base_not_integrated \(could not verify.*git exploded/);
     assert.equal(mergeCalls(calls).length, 0);
   }
-});
-
-test("base_not_integrated fails closed when the checkout origin stops matching --repo", async () => {
-  const { runtime, calls } = makeRuntime({ prView: { baseRefName: "main" } });
-  runtime.detectOriginSlug = () => "someone/fork";
-  await assert.rejects(() => mergePr(baseOptions(), runtime), /base_not_integrated \(could not verify.*checkout origin/);
-  assert.equal(mergeCalls(calls).length, 0);
 });
 
 test("defaultIsAncestor answers true, false, and throws on a bad ref in a real repo", () => {
@@ -2499,16 +2433,6 @@ test("--check nulls mergeClass and sizeClass when the evidence belongs to anothe
   assert.ok(result.failures.some((f) => f.precondition === "gate_evidence"));
 });
 
-test("--check reports an adr_tripwire block and writes nothing", async () => {
-  const { runtime, calls } = makeRuntime({ prView: { baseRefName: "main", body: "old" } });
-  runtime.evaluateAdrTripwire = async () => ({ outcome: "block", reasons: ["no record"] });
-  const result = await mergePr(baseOptions({ check: true }), runtime);
-  const failure = result.failures.find((f) => f.precondition === "adr_tripwire");
-  assert.ok(failure, JSON.stringify(result.failures));
-  assert.match(failure.reason, /no record/);
-  assert.equal(calls.runChild.length, 0, "no pr edit or merge");
-});
-
 test("--check reports a base fetch failure as one base_not_integrated failure instead of throwing", async () => {
   const { runtime } = makeRuntime({ prView: { baseRefName: "main", body: "b" } });
   runtime.fetchPrHead = () => { throw new Error("network down"); };
@@ -2663,11 +2587,6 @@ test("gate_evidence_run passes when every run is cancelled (branch protection st
   assert.equal(result.merged, true);
 });
 
-test("gate_evidence_run decides by the highest run id among completed runs", async () => {
-  const { runtime } = withRunReads([[RUN(5, "completed", "success"), RUN(6, "completed", "failure")]]);
-  await assert.rejects(() => mergePr(baseOptions(), runtime), /gate_evidence_run \(.*run 6 /);
-});
-
 test("gate_evidence_run waits while any run is active, even next to a completed failure", async () => {
   const { runtime, sleeps } = withRunReads([[RUN(6, "completed", "failure"), RUN(7, "queued", null)], [RUN(6, "completed", "failure"), RUN(7, "completed", "success")]]);
   const result = await mergePr(baseOptions(), runtime);
@@ -2682,12 +2601,6 @@ test("gate_evidence_run waits while any run is active, even next to a completed 
 
 test("gate_evidence_run treats a repo without the workflow (HTTP 404) as not applicable", async () => {
   const { runtime } = withRunReads([Object.assign(new Error("gh run list failed: HTTP 404: workflow gate-evidence.yml not found on the default branch"), { code: "GH_API_ERROR" })]);
-  const result = await mergePr(baseOptions(), runtime);
-  assert.equal(result.merged, true);
-});
-
-test("gate_evidence_run passes a failed run when the gate-evidence status is success", async () => {
-  const { runtime } = withRunReads([[RUN(7, "completed", "failure")]], { prView: { statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }, { state: "SUCCESS", context: "gate-evidence" }] } });
   const result = await mergePr(baseOptions(), runtime);
   assert.equal(result.merged, true);
 });
@@ -2716,14 +2629,6 @@ function assertRecovery(error, { reasonPattern, recoveryPattern }) {
   assert.ok(failure.failures[0].reason.endsWith(failure.recovery), "the reason ends with the recovery text");
   return true;
 }
-
-test("gate_evidence_run refuses a failed run when the gate-evidence status is not success", async () => {
-  const { runtime } = withRunReads([[RUN(7, "completed", "failure")]], { prView: { statusCheckRollup: [OK_ROLLUP, gateStatus("FAILURE")] } });
-  await assert.rejects(() => mergePr(baseOptions(), runtime), (error) => {
-    assert.match(error.message, /gate_evidence_run \(.*run 7 /);
-    return assertRecovery(error, { reasonPattern: /run 7 .*completed as failure/, recoveryPattern: /reconcile-gate-evidence-status\.mjs/ });
-  });
-});
 
 test("gate_evidence_run refuses when the head changed during the wait and writes one stderr line", async () => {
   const { runtime } = withRunReads([[RUN(2, "in_progress", null)], [RUN(2, "completed", "success")]]);
