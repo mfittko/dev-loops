@@ -25,7 +25,6 @@ import {
 } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import {
   normalizeStructuredFindings,
-  renderAngleVerdictDigest,
   renderGateReviewCommentBody,
   renderStructuredFindings,
   summarizeCheckpointVerdictText,
@@ -6388,19 +6387,6 @@ test("upsert-checkpoint-verdict --findings-json renders structured per-angle fin
     assert.equal(out.action, "created");
     assert.equal(out.executionMode, "fanout_fanin");
   }, { prefix: "dev-loops-upsert-findings-json-" });
-});
-
-test("renderStructuredFindings/renderAngleVerdictDigest: both exported renderers produce the identical body-only list, never a table (#1942 'both renderers' AC)", () => {
-  const sections = [
-    { angle: "coverage", verdict: "clean", findings: [], unparseable: [] },
-    { angle: "correctness", verdict: "findings_present", findings: [{ severity: "high", summary: "off-by-one", file: "a.mjs", line: 7 }], unparseable: [] },
-  ];
-  const viaStructured = renderStructuredFindings(sections);
-  const viaDigest = renderAngleVerdictDigest(sections);
-  assert.equal(viaDigest, viaStructured, "renderAngleVerdictDigest must render the same body-only list as renderStructuredFindings");
-  assert.doesNotMatch(viaStructured, /\|/, "never a markdown table");
-  assert.match(viaStructured, /^- 🔴 high — off-by-one _`a\.mjs:7`_ _\(correctness\)_$/m);
-  assert.match(viaStructured, /\*\*Clean \(1\):\*\* coverage/);
 });
 
 test("renderStructuredFindings: emoji legend pins every severity marker, with the severity word (#1942)", () => {
