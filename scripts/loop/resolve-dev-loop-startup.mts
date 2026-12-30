@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { resolveAuthoritativeStartupResumeBundle } from "@dev-loops/core/loop/public-dev-loop-routing";
 import { GH_CALL_TIMEOUT_MS, ghJson, inspectNewerMergeSinceCheckpoint, resolvePendingRetrospectives } from "./_retrospective-checkpoint.mts";
 // merge-pr and the tests read these three from here until the merge command imports the library.
-export { inspectNewerMergeSinceCheckpoint, resolveHasNewerMergeSinceCheckpoint, resolvePendingRetrospectives } from "./_retrospective-checkpoint.mts";
+export { inspectNewerMergeSinceCheckpoint, resolveHasNewerMergeSinceCheckpoint } from "./_retrospective-checkpoint.mts";
 import { ensureLaneRunContext, refreshRunContextHeartbeat, resolveNativeCodexContext, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { resolveWorktreePath } from "@dev-loops/core/loop/handoff-envelope";
 import { gitEnvNoDirOverrides, listWorktreeEntries } from "./_repo-root-resolver.mts";

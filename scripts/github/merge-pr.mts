@@ -7,10 +7,12 @@ import { runPostMergeSteps } from "./_merge-post-steps.mts";
 import { cleanupWorktree } from "../loop/cleanup-worktree.mts";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildParseError, formatCliError, isCopilotLogin, isDirectCliRun } from "../_core-helpers.mts";
-import { parsePrNumber, requireTokenValue, runChild as defaultRunChild, shellQuote } from "../_cli-primitives.mts";
+import { buildParseError, isDirectCliRun } from "@dev-loops/core/cli/helpers";
+import { parsePrNumber, requireTokenValue, runChild as defaultRunChild, shellQuote } from "@dev-loops/core/cli/primitives";
+import { formatCliError } from "../lib/format-cli-error.mts";
+import { classifyMergeability } from "@dev-loops/core/loop/copilot-loop-state";
 import { detectRepoSlug, parseRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
-import { ghJson as defaultGhJson } from "@dev-loops/core/github/gh";
+import { flattenPaginatedSlurp, ghJson as defaultGhJson } from "@dev-loops/core/github/gh";
 import { loadDevLoopConfig, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveEffectiveMergeAuthorizedFromLoad, resolveHumanMergeOnly, resolveWorkflowConfig } from "@dev-loops/core/config";
 import { countUnresolvedHumanChangesRequested } from "@dev-loops/core/loop/size-budget-merge-gate";
 import { readFile } from "node:fs/promises";
@@ -32,7 +34,7 @@ import {
 import { consumeMergeOwnerGrant, filterAskApprovalComments } from "@dev-loops/core/github/ask-merge-approval";
 import { isClaudeHarness, NATIVE_PI_SESSION_MARKER, resolveNativeCodexContext } from "@dev-loops/core/loop/run-context";
 import { buildDecisionHandoff } from "./_signed-decision-handoff.mts";
-import { summarizeCopilotReviews, resolveDraftGateRoundResetMs } from "@dev-loops/core/github/copilot-helpers";
+import { isCopilotLogin, summarizeCopilotReviews, resolveDraftGateRoundResetMs } from "@dev-loops/core/github/copilot-helpers";
 import { readCopilotReviewObservable } from "../loop/_copilot-review-request-status.mts";
 import { getLastCopilotReview, getLastCopilotReviewHeadSha, resolveCarriedConvergence } from "../loop/_copilot-convergence-carry.mts";
 import { resolveCurrentHeadBodyFeedback } from "./_copilot-body-disposition.mts";
@@ -40,10 +42,9 @@ import { readSignificantChange } from "../loop/_post-convergence-change.mts";
 import { detectInternalOnly } from "../loop/detect-internal-only-pr.mts";
 import { readRequestNotObservable } from "../loop/_unobservable-review-request-record.mts";
 import { assertGithubWriteStubbedInTestMode } from "@dev-loops/core/github/test-mode-write-guard";
-import { flattenPaginatedSlurp } from "./post-gate-findings.mts";
 import { readHeadDevloopsSource } from "./detect-checkpoint-evidence.mts";
 import { detectStableRelease } from "./_merge-stable-release.mts";
-import { resolvePendingRetrospectives as defaultResolvePendingRetrospectives } from "../loop/resolve-dev-loop-startup.mts";
+import { resolvePendingRetrospectives as defaultResolvePendingRetrospectives } from "../loop/_retrospective-checkpoint.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 import { evaluateAdrTripwire as defaultEvaluateAdrTripwire } from "../loop/check-adr-tripwire.mts";
 import { defaultFetchOrigin } from "../loop/standing-authorization.mts";
@@ -1155,7 +1156,7 @@ export async function mergePr(options, runtime = {}) {
     const checkFailures = failures.filter((f) => !(f.precondition === "human_approver" && approverAssumed));
     if (gateRunReason !== null) checkFailures.push({ precondition: "gate_evidence_run", reason: gateRunReason });
     // GitHub blocks the merge (required check or ruleset) even when the CI projection is green; --check cannot know which rule, so it must not report ok.
-    if (prView?.mergeStateStatus === "BLOCKED") checkFailures.push({ precondition: "merge_state_blocked", reason: "GitHub reports mergeStateStatus BLOCKED (a required check or ruleset is unmet)" });
+    if (classifyMergeability({ mergeStateStatus: prView?.mergeStateStatus }) === "blocked") checkFailures.push({ precondition: "merge_state_blocked", reason: "GitHub reports mergeStateStatus BLOCKED (a required check or ruleset is unmet)" });
     if (deferralClosingReason !== null) checkFailures.push({ precondition: "deferral_target_closing", reason: deferralClosingReason });
     if (humanMergeOnly) checkFailures.push({ precondition: "human_merge_only", reason: "autonomy.humanMergeOnly is set — merge is a human-only action; the agent hands off and does not run the merge" });
     if (fetchReason !== null) {

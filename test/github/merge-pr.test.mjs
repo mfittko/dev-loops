@@ -1701,7 +1701,8 @@ test("merge-pr default evidence probe shells the same detect-checkpoint-evidence
 // ---- retrospective_checkpoint precondition (#2488) ----
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { buildResolveDevLoopStartupResult, resolvePendingRetrospectives } from "../../scripts/loop/resolve-dev-loop-startup.mts";
+import { buildResolveDevLoopStartupResult } from "../../scripts/loop/resolve-dev-loop-startup.mts";
+import { resolvePendingRetrospectives } from "../../scripts/loop/_retrospective-checkpoint.mts";
 import { initGitFixture, resolverTestEnv, runGitFixture } from "../_helpers.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
