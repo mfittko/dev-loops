@@ -50,7 +50,6 @@
   "scripts/loop/resolve-pr-conflicts.mjs": 1,
   "scripts/loop/resolve-validation.mjs": 2,
   "scripts/loop/run-gate-validation.mjs": 1,
-  "scripts/loop/run-queue.mjs": 1,
   "scripts/loop/run-watch-cycle.mjs": 4,
   "scripts/loop/spec-context.mjs": 2,
   "scripts/loop/standing-authorization.mjs": 1,

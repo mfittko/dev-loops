@@ -33,12 +33,12 @@ import { execFileSync } from "node:child_process";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { requireTokenValue } from "../_cli-primitives.mts";
+import { parseCommandArgs } from "../_cli-primitives.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
-import { parseArgs } from "node:util";
 import { loadDevLoopConfig, resolveWorktreeConfig } from "@dev-loops/core/config";
 import { resolveRoleModel } from "@dev-loops/core/config/role-routing";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
   provision-worktree.mjs --worktree-path <p> --repo-root <p>
@@ -57,40 +57,30 @@ Output (stdout, JSON):
 
 ${JQ_OUTPUT_USAGE}`.trim();
 
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => buildParseError(USAGE)(message);
 
-export function parseProvisionWorktreeCliArgs(argv) {
-  const options = { help: false, worktreePath: undefined, repoRoot: undefined };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      "worktree-path": { type: "string" },
-      "repo-root": { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
-    if (token.kind !== "option") continue;
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "worktree-path") {
-      options.worktreePath = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (token.name === "repo-root") {
-      options.repoRoot = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+interface Options extends OutputOptions {
+  worktreePath?: string;
+  repoRoot?: string;
+}
+
+interface Action {
+  mode: string;
+  reason?: string;
+  entry?: string;
+  src?: string;
+  dest?: string;
+}
+
+type Warn = (message: string) => void;
+
+const errorText = (error: unknown) => (error instanceof Error && error.message) || String(error);
+
+const OPTIONS: Record<string, OptionSpec> = { ...COMMAND_OPTIONS, "worktree-path": { type: "string" }, "repo-root": { type: "string" } };
+
+export function parseProvisionWorktreeCliArgs(argv: string[]): Options {
+  const options = { help: false, ...parseCommandArgs<Options>(argv, OPTIONS, parseError, { positionalLabel: null }) };
+  if (options.help) return options;
   if (!options.worktreePath) throw parseError("Missing required --worktree-path");
   if (!options.repoRoot) throw parseError("Missing required --repo-root");
   return options;
@@ -101,11 +91,11 @@ export function parseProvisionWorktreeCliArgs(argv) {
  * inside repoRoot. Returns `{ matches: string[], traversal: string[] }`.
  * `traversal` holds matches that escaped repoRoot (rejected by caller).
  */
-async function expandEntry(entry, repoRoot) {
-  const matches = [];
-  const traversal = [];
+async function expandEntry(entry: string, repoRoot: string) {
+  const matches: string[] = [];
+  const traversal: string[] = [];
   const isGlob = /[*?[\]{}]/.test(entry);
-  const inside = (abs) => abs === repoRoot || abs.startsWith(repoRoot + path.sep);
+  const inside = (abs: string) => abs === repoRoot || abs.startsWith(repoRoot + path.sep);
 
   if (isGlob) {
     // native fsp.glob (Node >=22) — expand against the main checkout.
@@ -120,7 +110,7 @@ async function expandEntry(entry, repoRoot) {
   return { matches, traversal };
 }
 
-async function pathExists(p) {
+async function pathExists(p: string) {
   try {
     await fsp.lstat(p);
     return true;
@@ -137,7 +127,7 @@ async function pathExists(p) {
  * provisioning loop below, mirroring the existing {mode:"reject", reason:"traversal"}
  * shape with a distinct reason so the failure is attributable.
  */
-function isUnderNodeModules(abs, root) {
+function isUnderNodeModules(abs: string, root: string) {
   // Reject only sources that resolve under THIS repo's node_modules (root/
   // node_modules), never a node_modules component in an ancestor dir: a repos
   // installed under a path named node_modules (e.g. /work/node_modules/dev-
@@ -157,7 +147,7 @@ function isUnderNodeModules(abs, root) {
  * source is genuinely inside repoRoot. Non-existent source → treat as inside
  * (the copy/link helpers handle missing sources with their own warning).
  */
-async function realpathInside(src, repoRoot) {
+async function realpathInside(src: string, repoRoot: string) {
   let real;
   try {
     real = await fsp.realpath(src);
@@ -169,7 +159,7 @@ async function realpathInside(src, repoRoot) {
 }
 
 /** Copy: idempotent skip when dest already exists (worktree reuse). */
-async function provisionCopy(src, dest, logWarn) {
+async function provisionCopy(src: string, dest: string, logWarn: Warn) {
   if (!(await pathExists(src))) {
     logWarn(`copyOnInit source missing, skipping: ${src}`);
     return { mode: "skip", reason: "source-missing", src, dest };
@@ -181,7 +171,7 @@ async function provisionCopy(src, dest, logWarn) {
 }
 
 /** Symlink: absolute link into the main checkout. Idempotent when correct. */
-async function provisionLink(src, dest, logWarn) {
+async function provisionLink(src: string, dest: string, logWarn: Warn) {
   if (!(await pathExists(src))) {
     logWarn(`linkOnInit source missing, skipping: ${src}`);
     return { mode: "skip", reason: "source-missing", src, dest };
@@ -207,7 +197,7 @@ async function provisionLink(src, dest, logWarn) {
  * (never clobbered). node_modules is gitignored repo-wide, so this link is
  * always untracked.
  */
-async function ensureWorkspaceLink(worktreePath, name, logWarn) {
+async function ensureWorkspaceLink(worktreePath: string, name: string, logWarn: Warn) {
   const pkgDir = path.join(worktreePath, "packages", name);
   const scopeDir = path.join(worktreePath, "node_modules", "@dev-loops");
   const linkPath = path.join(scopeDir, name);
@@ -238,12 +228,12 @@ async function ensureWorkspaceLink(worktreePath, name, logWarn) {
   return { mode: "link", src: pkgDir, dest: linkPath };
 }
 
-export async function provisionWorktree({ worktreePath, repoRoot }, { loadConfig = loadDevLoopConfig } = {}) {
+export async function provisionWorktree({ worktreePath, repoRoot }: { worktreePath: string; repoRoot: string }, { loadConfig = loadDevLoopConfig } = {}) {
   const root = path.resolve(repoRoot);
   const dst = path.resolve(worktreePath);
-  const actions = [];
-  const warnings = [];
-  const logWarn = (msg) => {
+  const actions: Action[] = [];
+  const warnings: string[] = [];
+  const logWarn: Warn = (msg) => {
     warnings.push(msg);
     process.stderr.write(`[provision-worktree] WARN ${msg}\n`);
   };
@@ -298,7 +288,7 @@ export async function provisionWorktree({ worktreePath, repoRoot }, { loadConfig
             : await provisionLink(src, dest, logWarn);
           actions.push({ entry, ...res });
         } catch (err) {
-          const msg = (err && err.message) ? err.message : String(err);
+          const msg = errorText(err);
           logWarn(`${kind} failed, skipping: ${src} → ${dest}: ${msg}`);
           actions.push({ entry, mode: "skip", reason: `${kind}-failed: ${msg}`, src, dest });
         }
@@ -315,7 +305,7 @@ export async function provisionWorktree({ worktreePath, repoRoot }, { loadConfig
       const selfLink = await ensureWorkspaceLink(dst, name, logWarn);
       actions.push({ entry, ...selfLink });
     } catch (err) {
-      const msg = (err && err.message) ? err.message : String(err);
+      const msg = errorText(err);
       logWarn(`workspace self-link failed, skipping: ${msg}`);
       actions.push({
         entry,
@@ -361,7 +351,7 @@ export async function provisionWorktree({ worktreePath, repoRoot }, { loadConfig
       }
     }
   } catch (err) {
-    const msg = (err && err.message) ? err.message : String(err);
+    const msg = errorText(err);
     logWarn(`pi agent render failed, skipping: ${msg}`);
     actions.push({ entry: ".pi/agents", mode: "skip", reason: `render-failed: ${msg}` });
   }
@@ -376,19 +366,17 @@ export async function provisionWorktree({ worktreePath, repoRoot }, { loadConfig
   return { ok: true, actions, summary };
 }
 
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr } = {}) {
-  const options = parseProvisionWorktreeCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
-  const result = await provisionWorktree(options);
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
+const SHELL: CommandShell<Options, object> = {
+  usage: `${USAGE}\n`,
+  parse: parseProvisionWorktreeCliArgs,
+  // `!`: the parser requires both outside `--help`.
+  operate: (options) => provisionWorktree({ worktreePath: options.worktreePath!, repoRoot: options.repoRoot! }),
+  formatError: formatCliError,
+  strictPaths: false,
+};
+
+export async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

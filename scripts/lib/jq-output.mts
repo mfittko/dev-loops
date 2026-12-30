@@ -63,6 +63,7 @@ export interface CommandContext {
   ghCommand: string;
   run: unknown;
   stderr: Sink;
+  stdout: Sink;
   trust?: unknown;
 }
 
@@ -403,8 +404,9 @@ export function formatCodedError(error: unknown) {
 // operation. The values of the table:
 //   usage          printed verbatim on --help
 //   parse          argv -> options; a throw is an argument error, printed by formatCliError
-//   operate        (options, { env, ghCommand, run, stderr, trust?, ...seams }) -> result;
-//                  stderr takes progress lines and the error of a failed cleanup after a complete result
+//   operate        (options, { env, ghCommand, run, stderr, stdout, trust?, ...seams }) -> result;
+//                  stderr takes progress lines and the error of a failed cleanup after a complete result;
+//                  stdout takes the line stream of a long-running command
 //   argumentExit   exit code of an argument error (default 1)
 //   formatArgumentError  the line of an argument error, for a command with a plain-text form
 //   outputToStderr (result) -> true writes the emitted result, or the rendered
@@ -444,7 +446,7 @@ export async function runCommandCli<O extends OutputOptions, R, S extends object
   if (refused !== undefined) return refused;
   let result;
   // The rest of `io` holds the seams of the command.
-  const context = { env, ghCommand, run, stderr, ...seams } as CommandContext & S;
+  const context = { env, ghCommand, run, stderr, stdout, ...seams } as CommandContext & S;
   try {
     if (loadTrust) context.trust = await loadTrust(options, context);
     result = await operate(options, context);

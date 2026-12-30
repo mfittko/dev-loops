@@ -9,7 +9,7 @@ import { readDefaultBranchConfig } from "../loop/standing-authorization.mts";
 export const TRUST_CONFIG_REFUSED_EXIT = 3;
 
 export class CommentTrustConfigError extends Error {
-  declare state: string;
+  state: string;
 
   constructor(state: string, detail: string) {
     super(`comment trust config: ${state}: ${detail}`);
