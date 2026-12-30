@@ -217,7 +217,7 @@ export function buildNonLocatableFindingMarker(finding: Loose, { round, issue }:
   // true) so a later reader (the folded-filing pass, close-gate-findings.mjs)
   // can decide fileability without re-reading the ephemeral ledger. Backward
   // compatible: omitted when false/absent, exactly like renderInlineCommentBody.
-  return buildFindingMarker({ fp, severity, angle: finding.angle, round, operatorVisible: finding.operatorVisible === true, disposition, issue });
+  return buildFindingMarker({ fp, severity, angle: finding.angle, round, operatorVisible: finding.operatorVisible === true, disposition, issue, judge: finding.judgeDisposition });
 }
 
 const FOLD_GROUPS = ["Deferred", "Rejected", "Not judged"];
@@ -763,7 +763,7 @@ export function renderAngleVerdictDigest(angles: Loose[]): string {
 }
 // The aggregate line for every LOCATABLE finding this round carried:
 // a locatable finding's full text lives ENTIRELY on its own inline PR review
-// comment (_gate-finding-surface.mjs's renderInlineCommentBody) — this line
+// comment (_finding-rendering.mts's renderInlineCommentBody) — this line
 // never restates or per-row references it, only the count/severity
 // breakdown/touched-angle pointer. `locatableFindings` is the raw ledger
 // finding shape (severity, angle, summary, ...), read only for its severity
@@ -846,7 +846,7 @@ function renderExecutionModeLine(executionMode: unknown, inlineReason: unknown):
 // — a caller that never ran the size-budget check keeps the exact body shape
 // it has always had). Each field is its own line, matching the existing
 // one-field-per-line convention, so parseGateReviewCommentFields's per-line
-// label matching (copilot-helpers.mts) round-trips them. The parser still reads
+// label matching (gate-verdict-comment.mts) round-trips them. The parser still reads
 // a `**Size-budget waiver:**` line on an old verdict; this renderer never writes one.
 //
 // All-or-nothing: `sizeOutcome` alone is not enough. A caller that leaves
@@ -928,17 +928,6 @@ export function withSpecChangeLine(body: string, specChange: Loose | null | unde
 const MAX_EARLIER_ITEMS_WITH_EVIDENCE = 25;
 // The `loggedAt` values the review-ledger and round-started lines can carry.
 export const REVIEW_LEDGER_VALUE_RE = /^[0-9T:.+\-Z]+$/;
-// Scoped to gate "review" ONLY — deliberately narrower than
-// _gate-finding-surface.mjs's own REVIEW_HEADER_RE (draft_gate/
-// pre_approval_gate only), so a reader of it can never be mistaken for, or
-// mistakenly widen, that gate's own round bookkeeping.
-export const REVIEW_GATE_MARKER_RE = /^<!--\s*dev-loops:gate-findings-review\s+review\s+([0-9a-f]{7,64})\s+round=(\d+)\s*-->/m;
-const REVIEW_LEDGER_LINE_RE = /^\r?\n<!-- dev-loops:review-ledger ([0-9T:.+\-Z]+) -->(?:\r?\n|$)/;
-// The ledger line counts only directly after the header marker, so quoted finding text cannot forge it.
-export function readReviewLedgerLine(body: string): { marker: string | undefined; ledger: string | undefined } {
-  const header = REVIEW_GATE_MARKER_RE.exec(body);
-  return { marker: header?.[1], ledger: header ? REVIEW_LEDGER_LINE_RE.exec(body.slice(header.index + header[0].length))?.[1] : undefined };
-}
 export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, findingsSummary, nextAction, blockCleanOnFindingSeverities, executionMode, inlineReason, sizeOutcome, sizeTouchesT1, converged, structuredFindings, findingsSeverityCounts, gateEvidenceNote, round, nonLocatableFindings, locatableFindings, foldedFindings, reviewVerdict, gateBlockers, closureFromHead, pr, judgeSpecSource, judgeUnavailableReason, staleBaseNote, judgeSkippedNoFindings, blockedBy, foldRejected = false, priorItems = [], followUpFromHead, ledgerLoggedAt, roundStartedAt, secondModelLine, specChange }: Loose): string {
   const lines = [
     `### Gate review: \`${gate}\``,

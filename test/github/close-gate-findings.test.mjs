@@ -11,7 +11,10 @@ import {
   closeGateFindings,
   parseCloseGateFindingsCliArgs,
 } from "../../scripts/github/close-gate-findings.mts";
-import { buildDeferredFindingsComment, buildFindingMarker, fingerprintFinding, renderInlineCommentBody } from "../../scripts/github/_gate-finding-surface.mts";
+import { shellQuote } from "../../scripts/_cli-primitives.mts";
+import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
+import { renderInlineCommentBody } from "../../scripts/github/_finding-rendering.mts";
+import { buildDeferredFindingsComment } from "../../scripts/github/_finding-markers.mts";
 import { releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mts";
 import { writeFixerDelivery } from "../_fixer-delivery.mjs";
 import { buildGateArtifactPath, buildGateEmitPlanPath, buildPreApprovalVerificationPath, prBodyReadSuffix } from "../../scripts/github/_gate-artifact-paths.mts";
@@ -387,6 +390,60 @@ test("closeGateFindings posts no review and no comment of its own: a round with 
       });
     },
   ));
+});
+
+test("closeGateFindings leaves a thread with an unreadable finding marker open and names the comment and the next command", async () => {
+  const body = "<!-- dev-loops:finding aaaaaaaaaaaaaaaa severity=low angle=dry -->\n**Problem:** x";
+  await withLedgerFile(makeLedger(), (ledgerPath) => withGhStub(
+    // The read calls only: a reply or a resolve would overflow the stub.
+    roundEntries({ issueComments: [{ id: 1, body: verdictBody("pre_approval_gate") }], threads: [threadNode({ id: "t1", commentId: 501, body })] }),
+    async ({ env, ghCommand, runChild, repoRoot }) => {
+      const operatorFocusFile = path.join(repoRoot, "my focus.json");
+      await writeFile(operatorFocusFile, JSON.stringify({ items: [{ fingerprint: "bbbbbbbbbbbbbbbb", decision: "defer" }] }), "utf8");
+      const tmpRoot = path.join(repoRoot, "tmp");
+      const result = await closeGateFindings({ ledgerPath, operatorFocusFile, tmpRoot, allowedRefs: [12, 34] }, { env, ghCommand, runChild, repoRoot });
+      assert.equal(result.unresolvedGateThreadCount, 1);
+      assert.deepEqual(result.dispositionFailures.map((f) => f.commentId), [501]);
+      assert.match(result.dispositionFailures[0].error, /review comment 501 .*fingerprint aaaaaaaaaaaaaaaa/);
+      assert.ok(result.dispositionFailures[0].error.includes(`close-gate-findings.mjs --ledger ${shellQuote(ledgerPath)} --operator-focus-file '${operatorFocusFile}' --tmp-root ${shellQuote(tmpRoot)} --allowed-refs 12,34\``));
+      assert.doesNotMatch(result.dispositionFailures[0].error, /write-gate-findings-log/);
+    },
+  ));
+  // Dispositions passed in memory over a file without them: the rerun reads the file, so the recovery writes it first.
+  const unjudged = { fingerprint: "bbbbbbbbbbbbbbbb", severity: "low", angle: "dry", summary: "x" };
+  await withLedgerFile(makeLedger({ findings: [unjudged] }), (ledgerPath) => withGhStub(
+    roundEntries({ issueComments: [{ id: 1, body: verdictBody("pre_approval_gate") }], threads: [threadNode({ id: "t1", commentId: 501, body })] }),
+    async (gh) => {
+      const result = await closeGateFindings({ ledgerPath, findings: [{ ...unjudged, judgeDisposition: "reject" }], tmpRoot: path.join(gh.repoRoot, "tmp") }, gh);
+      assert.match(result.dispositionFailures[0].error, /write-gate-findings-log\.mjs --judge-verdict <path>` and pass its output path as `--ledger`, then run `close-gate-findings\.mjs/);
+    },
+  ));
+  // Equal unjudged findings in memory and in the file (an inline round): no judge verdict exists to write.
+  await withLedgerFile(makeLedger({ findings: [unjudged] }), (ledgerPath) => withGhStub(
+    roundEntries({ issueComments: [{ id: 1, body: verdictBody("pre_approval_gate") }], threads: [threadNode({ id: "t1", commentId: 501, body })] }),
+    async (gh) => {
+      const result = await closeGateFindings({ ledgerPath, findings: [unjudged], tmpRoot: path.join(gh.repoRoot, "tmp") }, gh);
+      assert.doesNotMatch(result.dispositionFailures[0].error, /write-gate-findings-log/);
+    },
+  ));
+});
+
+test.each([
+  ["only an unreadable finding marker", "<!-- dev-loops:finding aaaaaaaaaaaaaaaa severity=low angle=dry -->\n**Problem:** x"],
+  ["a readable and an unreadable finding marker", "<!-- dev-loops:finding bbbbbbbbbbbbbbbb severity=low angle=dry round=1 -->\n<!-- dev-loops:finding aaaaaaaaaaaaaaaa severity=low angle=dry -->\n**Problem:** x"],
+])("--verify-pre-approval names a thread with %s", async (_row, body) => {
+  const thread = threadNode({ id: "t1", commentId: 501, body });
+  const stateEntry = { assertArgs: ["pr", "view", String(PR), "--repo", REPO, "--json", "headRefOid,isDraft,state,body"], stdout: JSON.stringify({ headRefOid: HEAD_SHA, isDraft: true, state: "OPEN", body: "Reviewed PR" }) };
+  await withGhStub(
+    [stateEntry, userEntry(), threadsEntry([thread]), threadsEntry([thread])],
+    async ({ env, ghCommand, runChild, repoRoot }) => {
+      const args = ["--verify-pre-approval", "--repo", REPO, "--pr", String(PR), "--head-sha", HEAD_SHA, "--tmp-root", path.join(repoRoot, "my tmp")];
+      const result = await closeGateFindings(parseCloseGateFindingsCliArgs(args), { env, ghCommand, runChild, repoRoot });
+      assert.deepEqual(result.dispositionFailures.map((f) => f.commentId), [501]);
+      assert.match(result.dispositionFailures[0].error, /review comment 501 .*close-gate-findings\.mjs --verify-pre-approval --repo /);
+      assert.ok(result.dispositionFailures[0].error.includes(` --tmp-root '${path.join(repoRoot, "my tmp")}'\``));
+    },
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -1111,31 +1168,36 @@ test("an answered question the judge did NOT reject (act) stays open (only a jud
 // ledger file exists (a fresh worktree/clone) — the pass falls back to the
 // ` — judge: reject` suffix already rendered on the thread's own posted
 // comment, with a generic (non-ledger) rationale in the closing reply.
-test("a judge-rejected question with NO ledger match anywhere is still reject-closed via the rendered suffix (tier 3)", async () => {
-  const questionBody = `${buildFindingMarker({ fp: "d381d381d381d381", severity: "question", angle: "scope", round: 1 })}\n**question** (\`scope\`): why this approach? — judge: reject`;
-  const thread = threadNode({
-    id: "THREAD_Q_RENDERED",
-    commentId: 6274,
-    body: questionBody,
-    replies: [{ body: "Answered: see the PR description.", author: "operator" }],
-  });
-  await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [] }), (ledgerPath) => withGhStub(
-    [
-      ...roundEntries({ threads: [thread] }),
-      {
-        assertArgs: ["api", "-X", "POST", `repos/${REPO}/pulls/${PR}/comments/6274/replies`, "--input", "-"],
-        assertStdinIncludes: ["no rationale text is recorded"],
-        stdout: `${JSON.stringify({ id: 7274, html_url: `https://github.com/${REPO}/pull/${PR}#discussion_r7274` })}\n`,
+// The bodies are literals, so the earlier layout stays covered when the builder changes.
+for (const [layout, questionBody] of [
+  ["an earlier commit's comment", "<!-- dev-loops:finding d381d381d381d381 severity=question angle=scope round=1 -->\n**question** (`scope`): why this approach? — judge: reject"],
+  ["the judge marker alone", "<!-- dev-loops:finding d381d381d381d381 severity=question angle=scope round=1 --><!-- dev-loops:judge reject -->\n**question** (`scope`): why this approach?"],
+]) {
+  test(`a judge-rejected question with NO ledger match anywhere is still reject-closed from ${layout} (tier 3)`, async () => {
+    const thread = threadNode({
+      id: "THREAD_Q_RENDERED",
+      commentId: 6274,
+      body: questionBody,
+      replies: [{ body: "Answered: see the PR description.", author: "operator" }],
+    });
+    await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [] }), (ledgerPath) => withGhStub(
+      [
+        ...roundEntries({ threads: [thread] }),
+        {
+          assertArgs: ["api", "-X", "POST", `repos/${REPO}/pulls/${PR}/comments/6274/replies`, "--input", "-"],
+          assertStdinIncludes: ["no rationale text is recorded"],
+          stdout: `${JSON.stringify({ id: 7274, html_url: `https://github.com/${REPO}/pull/${PR}#discussion_r7274` })}\n`,
+        },
+        resolveThreadEntry("THREAD_Q_RENDERED"),
+      ],
+      async ({ env, ghCommand, runChild, repoRoot }) => {
+        const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
+        assert.equal(result.rejectClosed, 1);
+        assert.equal(result.unresolvedGateThreadCount, 0);
       },
-      resolveThreadEntry("THREAD_Q_RENDERED"),
-    ],
-    async ({ env, ghCommand, runChild, repoRoot }) => {
-      const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
-      assert.equal(result.rejectClosed, 1);
-      assert.equal(result.unresolvedGateThreadCount, 0);
-    },
-  ));
-});
+    ));
+  });
+}
 
 // Tier 2: absent from the current ledger, but a PRIOR round's local
 // findings-log ledger file (same repo/pr/gate) still carries the finding's
@@ -2624,7 +2686,8 @@ test("draft verification plans both member angles and closes only after fresh co
       }
       const result = await closeGateFindings(parseCloseGateFindingsCliArgs(args), runtime);
       assert.equal(result.fixedActClosed, closeBoth ? 2 : closeSeparate ? 1 : 0, mode);
-      const count = mode === "duplicate" ? 4 : mode === "lost-marker" ? 1 : 2;
+      // An unreadable marker (lost-marker) never counts as closed.
+      const count = mode === "duplicate" ? 4 : 2;
       assert.equal(result.unresolvedGateThreadCount, mode === "resolved" ? 0 : count - result.fixedActClosed, mode);
       if (mode === "duplicate") assert.deepEqual(receipt.threads.map(({ id }) => id), ["THREAD_D", "THREAD_E"]);
       if (mode.startsWith("lost-")) {
@@ -2829,7 +2892,7 @@ test("the fixed-act close leaves a merged thread open for a malformed checklist 
     await fixedActCase({ threads: [threadNode({ id: "THREAD_D", commentId: 6004, body })] }, {
       closes: false, assert(result) {
         closesWith(0).assert(result);
-        assert.deepEqual(result.dispositionFailures ?? [], []);
+        assert.deepEqual(result.dispositionFailures.map((failure) => failure.commentId), [6004]);
       },
     });
   }

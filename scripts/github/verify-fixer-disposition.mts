@@ -12,7 +12,7 @@ import { loadKnownRuleIds } from "../lib/known-rule-ids.mts";
 import { buildLogPath } from "./write-gate-findings-log.mts";
 import { listRestPrReviews } from "./_gate-finding-surface.mts";
 import { isTrustedDispositionAuthor, readReviewBodyMarkers, readReviewMarkerCommits } from "./_copilot-body-disposition.mts";
-import { resolveAuthenticatedLogin } from "./post-gate-findings.mts";
+import { resolveAuthenticatedLogin } from "./_viewer-login.mts";
 import { assertTmpRootOutsideLinkedWorktree, gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { captureParsedReviewThreads, replyAndMaybeResolve } from "./_review-thread-mutations.mts";
 import { resolveThread } from "@dev-loops/core/github/pr-writes";

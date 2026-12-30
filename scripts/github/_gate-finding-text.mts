@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto";
 import { neutralizeBareIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import { wrapOperatorOwnedPhrases } from "@dev-loops/core/github/operator-owned-lines";
-import { normalizeSeverity, resolveFindingFile, severityRank } from "@dev-loops/core/loop/gate-fanin";
+import { JUDGE_DISPOSITIONS, normalizeSeverity, resolveFindingFile, severityRank } from "@dev-loops/core/loop/gate-fanin";
 
 // Per-field caps in characters. The problem cap is the summary bound. The
 // recommendation has its own bound. The durable ledger keeps the full text.
@@ -266,7 +266,7 @@ export function escapeProse(value) {
 }
 
 // Entity-encode the two literal delimiters this repo's own machine-artifact
-// markers open/close on (`<!--`/`-->`, see copilot-helpers.mts's
+// markers open/close on (`<!--`/`-->`, see gate-verdict-comment.mts's
 // GATE_MACHINE_ARTIFACT_MARKER_RE) so a free-text field can never quote one
 // at column 0 of a rendered verdict comment and be mistaken for a genuine
 // machine artifact by the shared comment summarizers. This covers the
@@ -278,7 +278,7 @@ export function encodeMachineArtifactMarkerDelimiters(value) {
 }
 // Blockquote-prefix every continuation line (2nd line onward) of a newline-preserving
 // free-text field (currently only --findings-file content) before it is spliced into
-// the rendered comment body. copilot-helpers.mts's stripGateCommentMarkdown strips
+// the rendered comment body. gate-verdict-comment.mts's stripGateCommentMarkdown strips
 // `#`/`**` but NOT a leading "> ", so a reviewer-controlled line inside the free
 // text — e.g. "Next action: <spoof>" at column 0 — can never reach column 0 of its
 // own logical line and match a field regex. Applied AFTER
@@ -384,7 +384,7 @@ export function isDeferredAtRound(judgeDisposition) {
 // `disposition` is optional: pass "deferred" only when the finding is disposed
 // as deferred at render time (a body-filed finding, which never gets its own
 // resolvable thread, must be stamped up front). FINDING_MARKER_RE
-// (_gate-finding-surface.mjs) only accepts the literal `deferred` here, so throw at the one place the
+// (_finding-markers.mjs) only accepts the literal `deferred` here, so throw at the one place the
 // marker is built rather than let a producer and reader disagree.
 const VALID_MARKER_DISPOSITIONS = new Set(["deferred"]);
 
@@ -403,7 +403,8 @@ const VALID_MARKER_DISPOSITIONS = new Set(["deferred"]);
 // infers visibility from a finding's own text. It is a marker annotation only:
 // it never sets a disposition, and a deferral is filed only when the judge
 // disposed `defer`.
-export function buildFindingMarker({ fp, severity, angle, round, operatorVisible, disposition, issue }) {
+// `judge` is the judge disposition of the finding (FINDING_MARKER_RE, _finding-markers.mts, reads it).
+export function buildFindingMarker({ fp, severity, angle, round, operatorVisible, disposition, issue, judge }: Record<string, any>) {
   if (operatorVisible !== undefined && typeof operatorVisible !== "boolean") {
     throw new Error(`buildFindingMarker: operatorVisible must be a boolean (or omitted), got ${JSON.stringify(operatorVisible)}`);
   }
@@ -416,7 +417,7 @@ export function buildFindingMarker({ fp, severity, angle, round, operatorVisible
   const operatorVisibleField = operatorVisible === true ? " ov=1" : "";
   const dispositionField = disposition ? ` disposition=${slugForMarker(disposition)}` : "";
   const issueField = issue !== undefined ? ` issue=${issue}` : "";
-  return `<!-- dev-loops:finding ${fp} severity=${slugForMarker(severity)} angle=${slugForMarker(angle)} round=${round}${operatorVisibleField}${dispositionField}${issueField} -->`;
+  return `<!-- dev-loops:finding ${fp} severity=${slugForMarker(severity)} angle=${slugForMarker(angle)} round=${round}${operatorVisibleField}${dispositionField}${issueField} -->${JUDGE_DISPOSITIONS.includes(judge) ? `<!-- dev-loops:judge ${judge} -->` : ""}`;
 }
 
 // 16-hex sha256 over path + normalized summary. Line is deliberately excluded
