@@ -130,7 +130,7 @@ async function emitOrder(options: Options, { cwd = process.cwd(), env, stderr }:
     await writeFile(path.join(dir, `context-${executionIdentity}.md`), render(workOrder, executionIdentity));
     const dispatchPrompt = await publishExecution({ tmpRoot, identity });
     const dispatchPayload = { ...buildDispatchPayload({ role: ROLE, harness, prompt: dispatchPrompt, cwd: checkout, executionIdentity, model }), ...nativeOverrides };
-    // The record follows a successful publish, so a failed emission supersedes nothing (the runner checks the output selectors before this operation).
+    // The record follows a successful publish, so a failed publish supersedes nothing. The runner checks only selector syntax and conflicts before this operation: an unknown or non-scalar field name is refused only at the output, after the record is replaced.
     const pending = path.join(dir, `current-${executionIdentity}.json`);
     await writeFile(pending, `${JSON.stringify({ ...identity, workOrder })}\n`);
     await rename(pending, path.join(dir, "current.json"));

@@ -176,6 +176,8 @@ const HELP_CHANGES = {
   "scripts/github/request-copilot-review.mjs": (help) => help.replace('{ "ok": false, "error": "..." }', '{ "ok": false, "error": "...", "recovery"?: "..." }'),
   "scripts/github/withdraw-copilot-review-request.mjs": (help) => help.replace("On success\nthis also writes", "Before the\nremoval this writes")
     .replace("invalidates the marker.", "invalidates the marker. When the request is still\nthere afterwards, the marker is deleted. When it is not readable, the marker\nstays."),
+  "scripts/loop/emit-coordinator-work-order.mjs": (help) => help.replace("A failure ignores --fields and --jq.", "A malformed or conflicting --fields/--jq selector exits 2 before the command runs. A failure ignores a well-formed selector.")
+    .replace("usage on success output.", "usage (before the command runs, or on success output)."),
 };
 for (const name of Object.keys(HELP_CHANGES)) DIFFERENCES[`${name} --help`] = { stdout: "<help>\n" };
 

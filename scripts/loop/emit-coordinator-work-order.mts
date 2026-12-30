@@ -10,7 +10,6 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { fileURLToPath } from "node:url";
 import { buildCoordinatorWorkOrder, buildFreshCoordinatorWorkOrder } from "@dev-loops/core/loop/coordinator-work-order";
 import { assertConfigLoaded, loadDevLoopConfig } from "@dev-loops/core/config";
 import { resolveConductorDispatch, resolveRoleModel } from "@dev-loops/core/config/role-routing";
@@ -19,7 +18,7 @@ import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { WorkOrderRefusal, assertDispatchAdapter, buildDispatchPayload, materializationHash, publishExecution } from "../github/_work-order-protocol.mts";
-import { currentPath, orderPath, renderCoordinatorWorkOrder, unitDir } from "../github/_coordinator-work-order.mts";
+import { TOOLCHAIN_ROOT, currentPath, orderPath,renderCoordinatorWorkOrder, unitDir } from "../github/_coordinator-work-order.mts";
 import { assertContextReads, pinRoleTemplate } from "../github/_role-template.mts";
 import { repoSlugFor } from "../github/_gate-artifact-paths.mts";
 import { assertTmpRootOutsideLinkedWorktree, gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "./_repo-root-resolver.mts";
@@ -44,15 +43,12 @@ After the exact pull, verify/read codexBootstrap
 contracts from the emitting toolchain before scoped work. Native dispatch has no cwd argument.
 ${JQ_OUTPUT_USAGE}
 Stdout: {ok:true,workOrder,workOrderDigest} on success, {ok:false,refusal?,error,detail?,recovery?} on failure (refusal is unsupported_adapter, invalid_entry or pr_not_open for a refused emit) (nothing under --silent).
-A failure ignores --fields and --jq.
-Exit codes: 0 emitted, 1 refused or runtime failure, 2 invalid --jq/--fields usage on success output.`;
+A malformed or conflicting --fields/--jq selector exits 2 before the command runs. A failure ignores a well-formed selector.
+Exit codes: 0 emitted, 1 refused or runtime failure, 2 invalid --jq/--fields usage (before the command runs, or on success output).`;
 
 const ENTRIES = ["queue", "direct", "fresh"];
 const FRESH_ONLY_OPTIONS = ["issue", "pr", "spike", "plan-file", "review", "ui-review", "ux-refine", "lightweight", "lightweight-text", "auto"] as const;
 const HELP_RECOVERY = "run `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --help` and re-run the emitter with one of its forms";
-
-// The emitting toolchain is the one that holds this command. A function, so that nothing runs on import.
-const toolchainRoot = () => realpathSync(fileURLToPath(new URL("../../", import.meta.url)));
 
 type Startup = { uxRefine?: boolean; lightweightKey?: string; spike?: string; planFile?: string };
 
@@ -73,19 +69,17 @@ export function buildCoordinatorDispatchPayload({ harness, dispatchPrompt, cwd, 
 /** Pin each repository-relative handoff read to its bytes in the emitting toolchain (ADR 2482), or undefined when a path is not a plain relative one (the builder refuses it by name). */
 async function pinHandoffReads(paths: unknown) {
   if (!Array.isArray(paths) || paths.some((rel) => typeof rel !== "string" || path.isAbsolute(rel) || path.normalize(rel).startsWith(".."))) return undefined;
-  const root = toolchainRoot();
   return Promise.all(paths.map(async (rel) => {
-    const bytes = await readFile(path.join(root, rel)).catch(() => null);
-    if (bytes === null) throw new WorkOrderRefusal("required_read_unreadable", `handoff required read ${rel} is not readable under the emitting toolchain ${root}`, false, `operator: restore ${rel} in the emitting toolchain or drop it from the handoff required reads, then re-run the emitter`);
+    const bytes = await readFile(path.join(TOOLCHAIN_ROOT, rel)).catch(() => null);
+    if (bytes === null) throw new WorkOrderRefusal("required_read_unreadable", `handoff required read ${rel} is not readable under the emitting toolchain ${TOOLCHAIN_ROOT}`, false, `operator: restore ${rel} in the emitting toolchain or drop it from the handoff required reads, then re-run the emitter`);
     return { kind: "handoff-read", path: rel, sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length, required: true, before: "coordinate" };
   }));
 }
 
 // Emitter-owned data keeps the renderer compatible with a native child's inherited checkout.
 function codexBootstrap(cwd: string) {
-  const root = toolchainRoot();
   const contracts = ["agents/dev-loop.agent.md", "skills/docs/copilot-loop-operations.md", "skills/docs/main-agent-contract.md"].map((relativePath) => {
-    const absolutePath = path.join(root, relativePath);
+    const absolutePath = path.join(TOOLCHAIN_ROOT, relativePath);
     if (realpathSync(absolutePath) !== absolutePath || !statSync(absolutePath).isFile()) throw new Error(`Codex bootstrap contract is not a regular emitting-toolchain file: ${absolutePath}`);
     const bytes = readFileSync(absolutePath);
     if (!bytes.length) throw new Error(`Codex bootstrap contract is empty: ${absolutePath}`);
@@ -95,7 +89,7 @@ function codexBootstrap(cwd: string) {
   const git = (...args: string[]) => execFileSync("git", ["-C", processCwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: gitEnvNoDirOverrides() }).trim();
   const repositoryRoot = realpathSync(git("rev-parse", "--show-toplevel"));
   return {
-    version: 1, toolchainRoot: root, contracts,
+    version: 1, toolchainRoot: TOOLCHAIN_ROOT, contracts,
     cwd: { processCwd, repositoryRoot, branch: git("branch", "--show-current") },
   };
 }
@@ -123,7 +117,7 @@ export async function materializeCoordinatorWorkOrder({ workOrder, workOrderDige
   // The plan holds no execution identity: a resume re-emits identical bytes.
   await writeAtomic(planPath, `${JSON.stringify({ workOrderRef: identity.workOrderRef, workOrderDigest, workOrder }, null, 2)}\n`);
   const dispatchPrompt = await publishExecution({ tmpRoot, identity });
-  // The record follows a successful publish, so a failed emission supersedes nothing.
+  // The record follows a successful publish, so a failed publish supersedes nothing. The runner checks only selector syntax and conflicts before the operation: an unknown or non-scalar field name is refused only at the output, after the record is replaced.
   await writeAtomic(currentPath(tmpRoot, repo, n), `${JSON.stringify({ workOrderRef: identity.workOrderRef })}\n`);
   return { ...identity, dispatchPrompt, planPath };
 }
@@ -141,7 +135,7 @@ interface Options extends OutputOptions {
   error?: unknown;
 }
 
-// One failure shape: {ok:false,refusal?,error,recovery?} on stdout unless --silent; --fields and --jq never apply to a failure.
+// One failure shape: {ok:false,refusal?,error,recovery?} on stdout unless --silent. A malformed or conflicting selector exits 2 before the command runs; a failure ignores a well-formed selector.
 type Result = { ok: boolean; [key: string]: unknown };
 
 // A parser error returns as a value, so that the operation prints the one failure shape.
