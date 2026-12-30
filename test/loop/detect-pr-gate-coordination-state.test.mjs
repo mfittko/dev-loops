@@ -649,7 +649,7 @@ test("#2381: a DRAFT PR with a clean draft_gate marker but ONE unresolved gate-a
 
     // detect-checkpoint-evidence.mjs's own gate-authored thread count
     // (countUnresolvedGateAuthoredThreadsFromRawNodes, imported unchanged
-    // from _gate-finding-surface.mjs — the same exported function
+    // from _round-ledger.mjs — the same exported function
     // detect-checkpoint-evidence.mjs itself calls) reports the same count 1
     // for this fixture's raw thread nodes, without invoking or changing
     // detect-checkpoint-evidence.mjs itself.

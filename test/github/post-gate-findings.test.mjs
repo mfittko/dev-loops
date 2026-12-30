@@ -1802,7 +1802,7 @@ test("renderFindingsCommentBody omits judge suffix when judgeDisposition absent 
 
 // #1731 guard-refusal: the findings comment create/update write helpers must
 // refuse a rendered body carrying a raw issue/PR id BEFORE posting. Pin the
-// guard wiring in createComment/updateComment (post-gate-findings.mjs 750/760).
+// guard wiring in createComment/updateComment (_comment-text.mjs).
 test("postGateFindings refuses a findings body containing a raw issue/PR id (guard fires before POST)", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "post-gate-findings-guard-"));
   const repoRoot = await optedInRepoRoot();

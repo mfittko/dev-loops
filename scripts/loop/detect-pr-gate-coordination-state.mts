@@ -1097,8 +1097,8 @@ const countUnresolvedGateThreads = async (threadsPayload, runtime) => (await cou
 // recording round ran at a head other than the current head with a PR commit after it (a base merge alone does not count), read from
 // the ledgers of the gate whose round the route runs (the same ledgers that round's fixed-act close reads). A question, an ambiguous ledger, a failed read or a pre_approval_gate
 // clean or findings-present verdict already posted at the current head (a blocked verdict does not count) fails closed to false, which keeps the fixer route. A round whose ledger exists
-// but whose verdict is not yet posted does not block the route, so the poster can enter the gate. A thread without a readable
-// finding marker does not block it either; beside a readable marker, each readable one is still checked.
+// but whose verdict is not yet posted does not block the route, so the poster can enter the gate. A thread that starts with an
+// unreadable finding marker and holds no readable one does not block it either.
 export async function onlyStaleGateRoundThreadsOpen({ threadsPayload, repo, pr, currentHeadSha, preApprovalGate, runtime }) {
   const gate = "pre_approval_gate";
   try {

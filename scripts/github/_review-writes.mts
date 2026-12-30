@@ -219,18 +219,6 @@ export function isBelowInlineFloor(severity: string, floor: string) {
   return si > fi;
 }
 
-// Every content line after the marker is blockquoted: load-bearing. The
-// evidence checker's marker parser strips markdown headers/bold but not a
-// leading "> ", so no finding line can ever match its own line-start
-// gate:/head sha:/verdict:/summary: field regex — these blocks share a body
-// with the genuine verdict fields.
-//
-// A body-filed finding never gets a resolvable thread. Its marker carries
-// disposition=deferred only when the judge disposed its cluster `defer`;
-// severity and round never stamp it.
-//
-// The marker of such a finding (GATE-COMMENT-SINGLE-SURFACE) is buildNonLocatableFindingMarker in _verdict-body.mts.
-
 // Verdict-body visibility (GATE-COMMENT-INLINE-SEVERITY-FLOOR): a finding the
 // judge disposed `act`, a `question`, an unrecognized severity, one at a blocking severity, a deferred `medium`, or
 // a rejected finding of a safety-floor angle, is always visible. A

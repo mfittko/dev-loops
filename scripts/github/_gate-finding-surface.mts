@@ -1,6 +1,5 @@
 /**
- * The re-exports that upsert-checkpoint-verdict.mjs and write-gate-context.mjs still read from here. A gate round has
- * exactly ONE visible surface; _round-ledger.mts reads it and _review-writes.mts writes it. New code imports the owner.
+ * The re-exports that are left until slice gate-table. New code imports the owner.
  */
 import { buildFindingMarker, fingerprintFinding, isDeferredAtRound, renderFindingLine } from "./_gate-finding-text.mts";
 import { REVIEW_DETAILS_OPEN, buildNonLocatableFindingMarker, buildReviewHeaderMarker, renderVerdictDetailsBlock, unwrapReviewDetails } from "./_verdict-body.mts";
