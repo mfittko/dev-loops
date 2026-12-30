@@ -81,6 +81,10 @@ const ROWS = [
     await mkdir(path.join(lane, ".pi"));
     await symlink(path.join(root, "elsewhere.json"), path.join(lane, ".pi", "dev-loop-run-context.json"));
   } }],
+  ["refused: run-context path is not a regular file", PR, prEntries(), { setup: async ({ lane }) => {
+    await mkdir(path.join(lane, ".pi", "dev-loop-run-context.json"), { recursive: true });
+  } }],
+  ["refused: --claim on a closed issue", ISSUE, [{ assertArgs: ["issue", "view", "511", "state"], ...answer({ state: "CLOSED" }) }, ...issueEntries()]],
   ["refused: runner claim state unreadable", PR, prEntries(), { setup: async ({ root }) => {
     const state = path.join(root, ".pi", "runner-coordination", REPO);
     await mkdir(state, { recursive: true });
@@ -260,6 +264,9 @@ const EXPECTED = {
   "refused: assignee write fails on --issue": row(1, false, null, null, "Issue #511 could not be claimed (gh issue edit failed: HTTP ", ["issue edit 511"], true),
   "read-only PR start through --no-reconcile": row(0, true, "resolved", "copilot_pr_followup", "PR #740 is an open, ready PR owned by this loop: a valid sta"),
   "refused: run-context symlink": stopped("`loop startup --claim` refused: run-context path <root>/tmp/"),
+  // runContext is the directory that the setup put at the file path.
+  "refused: run-context path is not a regular file": row(1, false, null, null, "run-context path <root>/tmp/worktrees/dev-loops/pr-740/.pi/d", [], true),
+  "refused: --claim on a closed issue": refused("Issue #511 is not claimed by any contributor and --claim was"),
   "refused: runner claim state unreadable": row(1, false, null, null, "Failed to acquire runner coordination state lock for '<root>", [], true, "unreadable"),
   "refused: git worktree list failed": stopped("worktree but git worktree list failed. Verify the repository"),
   "refused: checkout outside tmp/worktrees not isolated": stopped("worktree. Current directory is outside tmp/worktrees/ and it"),
