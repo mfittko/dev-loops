@@ -8,7 +8,7 @@
 import { parseJsonText } from "./gh.mts";
 import { counted } from "./issue-reads.mts";
 import type { Runtime as ReadRuntime } from "./issue-reads.mts";
-import { getPullRequest, getPullRequestGateFacts, getReviewComment, isPrViewField, listAllIssueComments, listIssueCommentRows, listPullRequestReviews, listReviewThreads } from "./rest-reads.mts";
+import { getPullRequest, getPullRequestGateFacts, getReviewComment, isPrViewField, listAllIssueComments, listIssueCommentRows, listPullRequestReviews, listReviewThreads, listOpenMilestoneIssues } from "./rest-reads.mts";
 import { runChild as defaultRunChild } from "./run-child.mts";
 
 interface PrTarget {
@@ -204,4 +204,10 @@ export const prReviewsApiArgs = (repo: string, pr: number | string) => ["api", "
 export async function listRestPrReviews({ repo, pr }: PrTarget, runtime: Runtime = {}) {
   const { client, target } = await counted(repo, runtime);
   return listPullRequestReviews(client, { ...target, pr: Number(pr) });
+}
+
+/** Every open issue and pull request of one milestone. */
+export async function readOpenMilestoneIssues({ repo, milestone }: { repo: string; milestone: number }, runtime: ReadRuntime = {}): Promise<any[]> {
+  const { client, target } = await counted(repo, runtime);
+  return listOpenMilestoneIssues(client, { ...target, milestone });
 }

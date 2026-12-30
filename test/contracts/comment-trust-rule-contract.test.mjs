@@ -52,7 +52,7 @@ test("every entry script that reads trust-filtered text loads the trust config",
   const readsDirect = (src) => /\b(isTrustedCommentAuthor|isTrustedGraphqlComment|isTrustedRestComment|parseReviewThreads|fetchAllReviewThreads(?:WithSkips)?|parseUnresolvedThreadBodies)\b/.test(src.replace(/^export \{[\s\S]*?\} from .*$/gm, ""));
   const isHelper = (f) => path.basename(f).startsWith("_");
   // shortcut: bindings imported from another entry module that never reach a trust read (paths, loaders, resolvers); add one here when an entry imports a pure helper, upgrade to a per-binding read analysis when the list grows.
-  const NON_READING_ENTRY_BINDINGS = new Set(["fixerPlanPath","locateFixerUnit", "loadRefinementArtifact", "resolveLinkedIssuesFromPr", "buildGateEmitPlanPath", "assertPlanSourceHasNoThreads", "deletePrGateCoordinationSnapshot", "readHeadDevloopsSource"]);
+  const NON_READING_ENTRY_BINDINGS = new Set(["fixerPlanPath","locateFixerUnit", "loadRefinementArtifact", "resolveLinkedIssuesFromPr", "buildGateEmitPlanPath", "assertPlanSourceHasNoThreads", "deletePrGateCoordinationSnapshot"]);
   const reads = (f, seen = new Set()) => {
     if (seen.has(f)) return false;
     seen.add(f);
@@ -80,10 +80,12 @@ test("every entry script that reads trust-filtered text loads the trust config",
 // _copilot-body-disposition and wait-issue-comment read comment rows and filter them with isTrustedRestComment.
 // verify-fixer-disposition reads only the coordinates of a thread root that the trust-filtered thread snapshot names.
 // The gate detector passes review text only to summarizeCopilotReviews, which keeps the sanctioned Copilot reviewer.
+// merge-pr filters approval comments with filterAskApprovalComments and the approver, and closing-issue comments with
+// resolveTrustedEvidencePredicate; _merge-post-steps filters closing-issue comments with the same predicate.
 // outer-loop reads only headRefName and headRefOid of the PR, which hold no comment text.
 // copilot-pr-handoff reads PR comments and previews only those that pass isTrustedRestComment.
 // request-copilot-review tests comment rows of every author but the Copilot reviewer for a bare summon and emits only their ids.
-const PR_READS_IMPORTERS = ["github/view-pr", "github/capture-review-threads", "github/post-gate-findings", "github/_gate-finding-surface", "github/_review-threads-read", "github/_round-ledger", "github/_review-writes",
+const PR_READS_IMPORTERS = ["github/view-pr", "github/merge-pr", "github/_merge-post-steps", "github/capture-review-threads", "github/post-gate-findings", "github/_gate-finding-surface", "github/_review-threads-read", "github/_round-ledger", "github/_review-writes",
   "github/_copilot-body-disposition", "github/verify-fixer-disposition", "github/wait-issue-comment", "loop/detect-pr-gate-coordination-state", "loop/outer-loop", "loop/copilot-pr-handoff", "github/request-copilot-review"]
   .map((name) => `scripts/${name}.mjs`);
 const RAW_THREAD_NAMES = ["fetchGithubReviewThreadsPayload", "REVIEW_THREADS_QUERY", "LIST_REVIEW_THREADS_QUERY", "readReviewThreads"];

@@ -516,7 +516,9 @@ export function evaluateMergePreconditions({
           ? `PR #${entry.pr} (merge commit ${entry.mergeCommit})`
           : `an unidentified earlier merge (reason ${entry?.reason ?? "unknown"}, recorded checkpoint state ${retrospective.recordedState ?? "unknown"})`
       ));
-      failures.push({ precondition: "retrospective_checkpoint", reason: `earlier merge has no complete or skipped retrospective checkpoint: ${named.join("; ")}; run the retrospective or record its discharge before merging` });
+      // The lookup of newer merges failed: there may be nothing to discharge, so a second read decides.
+      const again = pending.some((entry) => entry?.reason === "ancestry_or_association_unverifiable") ? "; the lookup of newer merges failed, so run merge-pr --check again" : "";
+      failures.push({ precondition: "retrospective_checkpoint", reason: `earlier merge has no complete or skipped retrospective checkpoint: ${named.join("; ")}; run the retrospective or record its discharge before merging${again}` });
     }
   }
 

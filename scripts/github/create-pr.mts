@@ -23,7 +23,7 @@ import { detectLinkedIssuePr } from "./detect-linked-issue-pr.mts";
 import { evaluateCommentDiscipline } from "../loop/check-comment-discipline.mts";
 import { COMMENT_DISCIPLINE_RECOVERY, PR_BODY_SPEC_RECOVERY } from "./ready-for-review.mts";
 import { evaluateEarlySurface } from "../loop/early-surface-checks.mts";
-import { evaluateAdrTripwire } from "../loop/check-adr-tripwire.mts";
+import { evaluateAdrTripwire } from "../loop/_adr-tripwire.mts";
 import { evaluatePrSizeBudget } from "../loop/check-size-budget.mts";
 import { PRE_PR_REVIEW_MISSING, validatePrePrReview } from "../loop/_pre-pr-review-record.mts";
 import { waiverLineChangeRefusal } from "../loop/adr-waiver-markers.mts";

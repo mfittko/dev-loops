@@ -15,7 +15,7 @@ import type { WriteRuntime } from "./issue-writes.mts";
 import { runChild as defaultRunChild } from "./run-child.mts";
 import { assertGithubWriteStubbedInTestMode } from "./test-mode-write-guard.mts";
 import {
-  convertPullRequestToDraft as sendDraft, createPendingReview, editPullRequest as sendEdit, markPullRequestReady as sendReady, replyToReviewComment,
+  convertPullRequestToDraft as sendDraft, createPendingReview, editPullRequest as sendEdit, markPullRequestReady as sendReady, mergePullRequest as sendMerge, replyToReviewComment,
   rerunWorkflowRun as sendRerun, resolveReviewThread, setPullRequestState, unresolveReviewThread, unwrapWrite,
 } from "./write-transport.mts";
 
@@ -116,6 +116,15 @@ export async function markPullRequestReady({ repo, pr }: PrTarget, runtime: Writ
   const { client, target } = await openPr("pr ready", { repo, pr }, runtime);
   const label = `Failed to mark PR #${pr} ready`;
   unwrapWrite(await sendReady(client, target).catch(named(label)), label, readFirst(repo, pr));
+}
+
+/**
+ * Merge the head `sha` and no other. The outcome is returned and not thrown, so the caller keeps its own policy:
+ * `confirmed` with the merge commit, `rejected` with a typed reason, or `unknown`.
+ */
+export async function mergePullRequest({ repo, pr, method, sha }: PrTarget & { method: "merge" | "squash" | "rebase"; sha: string }, runtime: WriteRuntime = {}) {
+  const { client, target } = await openPr("pr merge", { repo, pr }, runtime);
+  return sendMerge(client, { ...target, method, sha });
 }
 
 export async function postReply({ repo, pr, commentId, body }: PrTarget & { commentId: number | string; body: string }, runtime: WriteRuntime = {}) {
