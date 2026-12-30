@@ -54,6 +54,9 @@ test("parseReplyResolveThreadsCliArgs sets defaults and parses optional flags", 
       messageMap: undefined,
       disposition: "fixed",
       resolve: false,
+      jq: undefined,
+      silent: false,
+      fields: undefined,
     },
   );
 
@@ -68,6 +71,9 @@ test("parseReplyResolveThreadsCliArgs sets defaults and parses optional flags", 
       messageMap: undefined,
       disposition: "fixed",
       resolve: true,
+      jq: undefined,
+      silent: false,
+      fields: undefined,
     },
   );
 
@@ -82,6 +88,9 @@ test("parseReplyResolveThreadsCliArgs sets defaults and parses optional flags", 
       messageMap: "tmp/map.json",
       disposition: undefined,
       resolve: false,
+      jq: undefined,
+      silent: false,
+      fields: undefined,
     },
   );
 });

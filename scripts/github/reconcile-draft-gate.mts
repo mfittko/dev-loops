@@ -171,7 +171,7 @@ export async function reconcileDraftGate(options: CliOptions, { env = process.en
   const { config } = await loadDevLoopConfigStrict({ repoRoot });
   const draftGateConfig = resolveGateConfig(config, "draft");
   const initialEvidence = await detectCheckpointEvidence(
-    { repo: options.repo, pr: options.pr },
+    { repo: options.repo!, pr: options.pr! }, // the parser requires both
     { env, ghCommand, runChild, cwd: repoRoot, requireViewer: true }
   );
   const headSha = initialEvidence.currentHeadSha;

@@ -119,6 +119,7 @@ export function parseReconcileCliArgs(argv: string[]): CliOptions | { help: true
   } catch (err) {
     throw parseError(`Invalid --repo: ${err instanceof Error ? err.message : String(err)}`);
   }
+  // cast: parsePrNumber refuses a missing value.
   const pr = parsePrNumber(values.pr as string, parseError);
   const out: CliOptions = { repo, pr, dryRun: values["dry-run"] === true };
   for (const token of tokens) {
@@ -242,6 +243,7 @@ export async function reconcileGateEvidenceStatus(options: { repo: string; pr: n
     return { ...base, refired: false, dryRun: dryRun === true };
   }
 
+  // cast: resolveGateEvidenceStatusReconcile returns `refire` only with a run id.
   await rerunWorkflowRun({ repo, runId: decision.runId as string }, { ...api(runtime), runChild });
   return { ...base, refired: true };
 }
@@ -251,6 +253,7 @@ async function main() {
   try {
     options = parseReconcileCliArgs(process.argv.slice(2));
   } catch (error) {
+    // cast: the parser throws Error objects, and `usage` is optional.
     const err = error as Error & { usage?: string };
     console.error(err.usage ? err.message : formatCliError(err));
     if (err.usage) console.error(err.usage);

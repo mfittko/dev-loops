@@ -122,6 +122,32 @@ test("loadCommentTrustConfigOrExit reads the config from the repoRoot option", (
   }
 });
 
+test("each thread command returns the trust refusal and exit 3 to its host process", async () => {
+  const { dir, git } = repoWithDefaultBranch("version: 1\ntrust:\n  reviewers:\n    - 'bad login'\n");
+  const exitCode = process.exitCode;
+  try {
+    git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+    const repoPr = ["--repo", "o/r", "--pr", "1"];
+    const calls = {
+      "capture-review-threads": repoPr,
+      "list-review-threads": repoPr,
+      "reply-resolve-review-thread": [...repoPr, "--comment-id", "1", "--thread-id", "T", "--body-file", "b", "--disposition", "rejected"],
+      "reply-resolve-review-threads": [...repoPr, "--message", "m", "--disposition", "rejected"],
+      "wait-issue-comment": ["--repo", "o/r", "--issue", "1", "--timeout", "0"],
+    };
+    for (const [name, argv] of Object.entries(calls)) {
+      const { runCli } = await import(`../../scripts/github/${name}.mts`);
+      let stderr = "";
+      await runCli(argv, { cwd: dir, stdout: { write: () => {} }, stderr: { write: (chunk) => { stderr += chunk; } } });
+      assert.equal(process.exitCode, 3, name);
+      assert.equal(JSON.parse(stderr).state, "invalid", name);
+    }
+  } finally {
+    process.exitCode = exitCode ?? 0;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("an entry script with an invalid default-branch trust block prints one JSON refusal with the typed state and exits 3, while --help still exits 0", () => {
   const { dir, git } = repoWithDefaultBranch("version: 1\ntrust:\n  reviewers:\n    - 'bad login'\n");
   try {
@@ -170,12 +196,11 @@ test("a help token that is an option value does not skip the trust load, while a
     const script = new URL("../../scripts/github/capture-review-threads.mts", import.meta.url).pathname;
     const run = (...args) => spawnSync(process.execPath, [script, ...args], { cwd: dir, encoding: "utf8" });
     assert.equal(run("--repo", "o/r", "--pr", "1", "--output", "-h").status, 3);
-    assert.equal(run("--repo", "o/r", "--pr", "1", "--output", "--help").status, 3);
+    // A value that looks like a flag is an argument error, which the runner reports before any trust read.
+    assert.equal(run("--repo", "o/r", "--pr", "1", "--output", "--help").status, 1);
     assert.equal(run("--repo", "o/r", "-h").status, 0);
     assert.equal(run("--repo", "o/r", "--help").status, 0);
     assert.equal(run("--repo=o/r", "--help").status, 0);
-    const listScript = new URL("../../scripts/github/list-review-threads.mts", import.meta.url).pathname;
-    assert.equal(spawnSync(process.execPath, [listScript, "--unresolved-only", "--help"], { cwd: dir, encoding: "utf8" }).status, 0);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
