@@ -155,7 +155,7 @@ function collapseWhitespace(value) {
 }
 
 // Entity-encode the two literal delimiters a machine-artifact marker opens/closes
-// on (see packages/core/src/github/copilot-helpers.mts's isGateMachineArtifactBody)
+// on (see packages/core/src/github/gate-verdict-comment.mts's isGateMachineArtifactBody)
 // so a free-text field can never quote one at column 0 of a rendered verdict comment
 // and get the whole comment mistaken for a machine artifact by the shared summarizers.
 // Hand-copied from scripts/github/_gate-finding-text.mjs's

@@ -4,7 +4,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { buildDeferredFindingsComment, commentDeferredFindings } from "../../scripts/github/_gate-finding-surface.mts";
+import { commentDeferredFindings } from "../../scripts/github/_gate-finding-surface.mts";
+import { buildDeferredFindingsComment } from "../../scripts/github/_finding-markers.mts";
 import { trustCommentFixtures, writeGhStub } from "../_helpers.mjs";
 
 // AC4 regression for issue #2216: the PR-2215 incident path let an unstubbed

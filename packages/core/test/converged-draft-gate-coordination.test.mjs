@@ -6,7 +6,7 @@ import {
   parseGateReviewCommentMarkerBody,
   summarizeGateReviewCommentMarkers,
   summarizeGateReviewComments,
-} from "../src/github/copilot-helpers.mts";
+} from "../src/github/gate-verdict-comment.mts";
 import { DISPOSITION, STATE } from "../src/loop/copilot-loop-state.mts";
 import { evaluatePrGateCoordination, PR_CHECKPOINT_ACTION } from "../src/loop/pr-gate-coordination.mts";
 

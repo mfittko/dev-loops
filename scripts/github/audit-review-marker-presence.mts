@@ -31,7 +31,7 @@ import { readPrHeadSha } from "@dev-loops/core/github/ci-reads";
 import { normalizeFullHeadSha } from "../lib/head-sha.mts";
 import { listPrReviews, readGateFindingsLedger } from "./_gate-finding-surface.mts";
 import { flattenPaginatedSlurp } from "./post-gate-findings.mts";
-import { REVIEW_GATE_MARKER_RE } from "./_verdict-body.mts";
+import { REVIEW_ONLY, parseReviewHeaderMarker } from "./_finding-markers.mts";
 import { ghJson as runGhJson } from "@dev-loops/core/github/gh";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 import { hasLocatableShape } from "@dev-loops/core/loop/gate-fanin";
@@ -130,11 +130,11 @@ function findLatestReviewGateMarker(reviews, headSha) {
   let best = null;
   for (const r of reviews) {
     if (typeof r.body !== "string") continue;
-    const match = r.body.match(REVIEW_GATE_MARKER_RE);
-    if (!match) continue;
-    const markerHeadSha = match[1];
+    const header = parseReviewHeaderMarker(r.body, REVIEW_ONLY);
+    if (!header) continue;
+    const markerHeadSha = header.headSha;
     if (!headSha.startsWith(markerHeadSha) && !markerHeadSha.startsWith(headSha)) continue;
-    const round = Number(match[2]);
+    const round = header.round;
     if (!best || round > best.round) {
       best = { reviewId: r.id, round };
     }
