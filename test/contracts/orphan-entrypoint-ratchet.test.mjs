@@ -67,10 +67,11 @@ const SKIP_DIR_NAMES = new Set(["node_modules", ".git", "vendor", "site", "tmp",
 // Re-sync by running the test with a deliberately-added/removed entry, or by
 // wiring/deleting a script and removing its line here.
 const ORPHAN_ALLOWLIST = new Map([
-  ["scripts/loop/check-refusal-recovery.mjs", "standalone — RECOVERY-COMMAND-REQUIRED ratchet; its test runs it and a contributor runs it locally to lower the baseline"],
+  ["scripts/loop/check-adr-tripwire.mjs", "standalone — command form of the ADR tripwire, agent-invoked per skills/dev-loop/SKILL.md; code imports scripts/loop/_adr-tripwire.mts"],
+  ["scripts/loop/detect-internal-only-pr.mjs", "standalone — command form of the internal-only detector, documented only in the command catalog; no skill or code runs it; code imports scripts/loop/_internal-only.mts"],
+  ["scripts/loop/check-refusal-recovery.mjs","standalone — RECOVERY-COMMAND-REQUIRED ratchet; its test runs it and a contributor runs it locally to lower the baseline"],
   ["scripts/loop/detect-tracker-pr-state.mjs", "standalone — tracker-to-PR sync state detector, agent-invoked per skills/docs/tracker-first-loop-state.md"],
   ["scripts/loop/ask-second-refiner.mjs", "standalone — second refiner call of challenge mode (GRILL-SECOND-REFINER in skills/loop-grill/SKILL.md)"],
-  ["scripts/loop/refresh-pr-base.mjs", "standalone — clean base refresh, run by the developer refresh order per agents/templates/developer.md"],
   ["scripts/loop/verify-worker-handback.mjs", "standalone — the coordinator runs this verifier before accepting worker output per agents/templates/coordinator.md"],
   ["scripts/efficiency/lane-tokens.mjs", "standalone — one-line lane token report the orchestrator runs per MAIN-AGENT-STATUS-REPLY (issue #4172); a CLI subcommand is a non-goal"],
   ["scripts/github/classify-base-merge-carry.mjs", "standalone — writes the base-merge carry evidence record of GATE-EXEC-BASE-MERGE-VERDICT-CARRY; the other readers recompute it through _base-merge-carry"],

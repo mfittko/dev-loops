@@ -11,7 +11,7 @@ const defaultMergeBase = ({ base, head, repoRoot }: { base: string; head: string
  * changes that version's CHANGELOG.md section. A failed merge-base, read or
  * parse returns true, which raises the merge class.
  *
- * @param {{ repoRoot: string, base: string, head: string, readSource: typeof import("./detect-checkpoint-evidence.mts").readHeadDevloopsSource, mergeBase?: typeof defaultMergeBase }} input
+ * @param {{ repoRoot: string, base: string, head: string, readSource: typeof import("./_devloops-source.mts").readHeadDevloopsSource, mergeBase?: typeof defaultMergeBase }} input
  */
 export function detectStableRelease({ repoRoot, base, head, readSource, mergeBase = defaultMergeBase }: { repoRoot: string; base: string; head: string; readSource: (repoRoot: string, ref: string, file: string) => { ok: boolean; raw?: string | null }; mergeBase?: typeof defaultMergeBase }) {
   try {
