@@ -37,17 +37,17 @@ export function loadCommentTrustConfig(options = {}) {
   return parsed.data;
 }
 
+const refusalLine = (error: CommentTrustConfigError) => JSON.stringify({ ok: false, error: error.message, state: error.state });
+
 export function writeCommentTrustRefusal(error, stderr) {
-  stderr.write(`${JSON.stringify({ ok: false, error: error.message, state: error.state })}\n`);
+  stderr.write(`${refusalLine(error)}\n`);
   return TRUST_CONFIG_REFUSED_EXIT;
 }
 
 /** The runCommandCli values of a command that reads comments: the trust load, and its refusal as the error line and exit code. */
 export const TRUST_SHELL = {
   loadTrust: () => loadCommentTrustConfig(),
-  formatError: (error: unknown) => (error instanceof CommentTrustConfigError
-    ? JSON.stringify({ ok: false, error: error.message, state: error.state })
-    : formatCliError(error)),
+  formatError: (error: unknown) => (error instanceof CommentTrustConfigError ? refusalLine(error) : formatCliError(error)),
   errorExit: (error: unknown) => (error instanceof CommentTrustConfigError ? TRUST_CONFIG_REFUSED_EXIT : 1),
 };
 

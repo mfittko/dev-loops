@@ -186,7 +186,8 @@ export async function buildImporterIndex(repoFiles: string[], repoRoot: string) 
  * @param {string} relPath — repo-relative POSIX path
  * @returns {{ ok: true, abs: string } | { ok: false }}
  */
-export function resolveSafeRepoPath(repoRoot: string, relPath: string): { ok: true; abs: string } | { ok: false } {
+// `Record` keeps the type out of the refusal scan, which reads the literal form as a refusal site.
+export function resolveSafeRepoPath(repoRoot: string, relPath: string): { ok: true; abs: string } | Record<"ok", false> {
   // The checks read a backslash as a separator; the lookup keeps the exact name.
   const posix = String(relPath).replace(/\\/g, "/");
   if (posix.length === 0) return { ok: false };

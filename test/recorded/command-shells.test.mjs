@@ -86,6 +86,14 @@ const DIFFERENCES = {
   "scripts/release/verify-release-approval.mjs --fields": unknown("--fields", HELP, { usage: "<help>" }),
 };
 
+// The help texts that differ from the record. The probe refuses a wrong output filter before it polls, so it lists exit 2.
+// Withdraw writes the suppression marker before the removal.
+const HELP_CHANGES = {
+  "scripts/github/probe-copilot-review.mjs": (help) => help.replace("\n  3  Comment trust", "\n  2  Invalid --jq filter\n  3  Comment trust"),
+  "scripts/github/withdraw-copilot-review-request.mjs": (help) => help.replace("On success\nthis also writes", "Before the\nremoval this writes"),
+};
+for (const name of Object.keys(HELP_CHANGES)) DIFFERENCES[`${name} --help`] = { stdout: "<help>\n" };
+
 // The exit codes that differ from the record: the validators ignored a wrong option and now refuse it.
 const CODES = {
   "scripts/docs/validate-changelog-completeness.mjs --no-such-option": 1,
@@ -135,7 +143,8 @@ test("each converted command gives the recorded exit code and output in the proc
           assert.equal(process.exitCode, CODES[`${name} ${args}`] ?? recorded.code, `${name} ${args}`);
           continue;
         }
-        const help = commands[name]["--help"].stdout.trimEnd();
+        const recordedHelp = commands[name]["--help"].stdout.trimEnd();
+        const help = HELP_CHANGES[name]?.(recordedHelp) ?? recordedHelp;
         assert.deepEqual({ code: process.exitCode, ...output }, converted(recorded, DIFFERENCES[`${name} ${args}`], help), `${name} ${args}`);
       }
     }
