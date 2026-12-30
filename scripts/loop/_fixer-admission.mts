@@ -15,7 +15,7 @@ import { OperatorFocusRefusal, UNBOUND_FOCUS_RECOVERY, bindOperatorFocusItems, c
 export class Refusal extends Error {
   declare refusal?: string;
   declare recovery?: string;
-  constructor(message: string, refusal?: string, recovery?: string) { super(message);if (refusal) this.refusal = refusal; if (recovery) this.recovery = recovery; }
+  constructor(message: string, refusal?: string, recovery?: string) { super(message); if (refusal) this.refusal = refusal; if (recovery) this.recovery = recovery; }
 }
 
 export const CI_ACT_RETRY = "Re-run dev-loops-run scripts/loop/emit-fixer-work-order.mjs --repo <owner/name> --pr <n> --head-sha <sha> --harness <claude|pi|codex> --phase full --ci-file <wait-pr-checks JSON> --act-list-file <judge-pass --out> --gate <gate> with valid inputs (issue 3420).";

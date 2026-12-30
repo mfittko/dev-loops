@@ -173,7 +173,7 @@ type CloseResult = { [key: string]: unknown; ok: true; unresolvedGateThreadCount
 type DispositionTarget = { threadId: string; commentId: number; severity: string; angle: string; fp: string; judgeDisposition: string; judgeReason: string | null; judgeRationale: string | null; body: string };
 type MeritInput = { body?: unknown; judgeReason?: string | null; judgeRationale?: string | null };
 type PassArgs = Lookup & { round: number; threads: ReviewThread[]; snapshot: Json; login: string; findings: Json[]; allowedRefs?: string[] };
-type CloseTarget = Parameters<typeof replyAndMaybeResolve>[0];
+type CloseTarget = Parameters<typeof replyAndMaybeResolve>[0] & { threadId: string };
 type CloseOptions = { help?: boolean; ledgerPath?: string; tmpRoot?: string; allowedRefs: string[]; verifyPreApproval?: boolean; repo?: string; pr?: number; headSha?: string | null; operatorFocusFile?: string; findings?: Json[]; jq?: string; silent?: boolean; fields?: string };
 type VerifyOptions = CloseOptions & { repo: string; pr: number; headSha: string };
 
