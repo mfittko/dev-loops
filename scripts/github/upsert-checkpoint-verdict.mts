@@ -33,7 +33,7 @@ import { assertRunnerOwnership, claimRunnerOwnership, pinObservedClaim } from ".
 import { detectStaleRunner } from "../loop/_stale-runner-detection.mts";
 import { checkBaseFreshness as defaultCheckBaseFreshness, staleBaseReason } from "../loop/pre-write-remote-freshness-guard.mts";
 import { fixerEmitCarryAccepts } from "./_carried-verdict.mts";
-import { detectInternalOnly } from "../loop/detect-internal-only-pr.mts";
+import { detectInternalOnly } from "../loop/_internal-only.mts";
 import { FULL_HEAD_SHA_ERROR, normalizeFullHeadSha } from "../lib/head-sha.mts";
 import { convertPrToDraft, markPrReady } from "./_draft-transition.mts";
 import { listIssueComments } from "./post-gate-findings.mts";
@@ -122,7 +122,7 @@ import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
 import { spawnSync } from "node:child_process";
 import { shellQuote } from "@dev-loops/core/cli/primitives";
 import { isBaseOnlyMergeSince } from "../lib/git-delta.mts";
-import { defaultFetchOrigin } from "../loop/standing-authorization.mts";
+import { defaultFetchOrigin } from "../loop/_fetch-origin.mts";
 
 /** Parsed options, a context, a ledger or a finding: loose data that each function checks where it reads it. */
 type Loose = Record<string, any>;

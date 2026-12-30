@@ -10,7 +10,6 @@
   "packages/core/src/loop/run-context.mjs",
   "packages/core/src/loop/work-order-digest.mjs",
   "packages/core/src/loop/worktree-guard.mjs",
-  "scripts/github/merge-pr.mjs",
   "scripts/loop/inspect-run-viewer/browser.mjs",
   "scripts/rename-to-ts.mjs"
 ]
