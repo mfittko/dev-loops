@@ -202,7 +202,7 @@ A THIRD gate, `review` (`GATE_NAMES`, `scripts/github/_gate-names.mjs`), is a st
 on-demand review pass with no lifecycle obligation ([Review skill](../review/SKILL.md)). It posts
 through the same single-surface poster and required-fields shape, but is a NON-EVIDENCE gate.
 `review` IS a recognized gate name in the gate-comment header vocabulary
-(`@dev-loops/core/github/copilot-helpers`). A `review` header makes the parser return
+(`@dev-loops/core/github/gate-verdict-comment`). A `review` header makes the parser return
 non-evidence immediately, with or without `--findings-ledger` or the gate-findings-review marker.
 The parser takes the gate name only from a labeled gate field line and the head SHA only from a
 labeled head-SHA field line. It never scans free text for either. A `review` comment

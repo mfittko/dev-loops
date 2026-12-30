@@ -4501,7 +4501,7 @@ test("detect-checkpoint-evidence: a reviews-read failure blocks an escalated siz
 // exactly why the dev-loops-internal evidence guard must stay unaffected by
 // the review's `state`/`event`: the guard is the authoritative `review`
 // header recognized by parseGateReviewCommentFields
-// (@dev-loops/core/github/copilot-helpers), which reads only the comment
+// (@dev-loops/core/github/gate-verdict-comment), which reads only the comment
 // BODY, never the review's submitted GitHub event/state. This test proves
 // that holds end to end through the real detect-checkpoint-evidence CLI, on
 // a review payload shaped exactly like GitHub's response to a submitted
