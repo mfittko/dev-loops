@@ -204,7 +204,7 @@ async function listSubIssues(repo: string, issue: number, { env }: GhIo) {
 // The database id that the sub-issue writes take. gh-wire has no read that gives it, so this stays on `gh`.
 async function getIssueId(repo: string, issueNumber: number, { env, ghCommand }: Required<GhIo>) {
   const path = `repos/${repo}/issues/${issueNumber}`;
-  const result = await runChild(ghCommand, ["api", path], env);
+  const result = await runChild(ghCommand, ["api", path], env, undefined, { timeoutMs: 30_000 });
   if (result.code !== 0) {
     throw new Error(`gh api command failed for ${path}: ${result.stderr.trim() || `exit code ${result.code}`}`);
   }
