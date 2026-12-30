@@ -6,7 +6,7 @@ import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-
 import { wrapOperatorOwnedPhrases } from "@dev-loops/core/github/operator-owned-lines";
 import { loadDevLoopConfig, resolveEffectiveCopilotRoundCap, resolveGateConfig, resolveRefinementConfig, resolveRejectForeignAngles, resolveRequireFanoutEvidence } from "@dev-loops/core/config";
 import { GATE_FULL_LABEL, resolveGateAngleContract, resolveLightMode } from "@dev-loops/core/loop/gate-dispatch-policy";
-import { BLOCKED_BY_OPERATOR_STEPS, GATE_CONFIG_KEY,baseAngleName, checkFanoutAngleCoverage, freshAngleNames, composeReviewVerdict, isFullyJudged, isOpenActItem, isPastRoundCap, JUDGE_DISPOSITIONS, listOpenActItems, normalizeSeverity, normalizeSeverityCounts, pastCapBlockers, provenanceConsistencyError, resolveFindingFile } from "@dev-loops/core/loop/gate-fanin";
+import { BLOCKED_BY_OPERATOR_STEPS, GATE_CONFIG_KEY, baseAngleName, checkFanoutAngleCoverage, freshAngleNames, composeReviewVerdict, isFullyJudged, isOpenActItem, isPastRoundCap, JUDGE_DISPOSITIONS, listOpenActItems, normalizeSeverity, normalizeSeverityCounts, pastCapBlockers, provenanceConsistencyError, resolveFindingFile } from "@dev-loops/core/loop/gate-fanin";
 import { composeBodyOnlyConvergedDraftGate, composeLowOnlyConvergedMarker, convergedActItemKey } from "@dev-loops/core/loop/fixer-disposition";
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
@@ -1461,11 +1461,7 @@ export function buildCoordinationEvaluatorInput({
   operatorClosedGateThreadsOnly = false,
 }: Loose): GateCoordinationFacts {
   return {
-    ...buildSharedEvaluatorInput({ context: coordinationContext, maxCopilotRounds, draftGateConfig, preApprovalGateConfig }),
-    // GATE-EXEC-OPERATOR-FOCUS: computed by the poster from its own focus file; the detector never sets it.
-    operatorClosedGateThreadsOnly: operatorClosedGateThreadsOnly === true,
-    reviewMode: reviewMode ?? null,
-    // The facts that the poster does not read.
+    // The facts that the poster does not read. They stand before the spread, so a fact that the shared builder later adds is a type error (TS2783).
     prTitle: NOT_READ,
     mergeStateStatus: NOT_READ,
     mergeable: NOT_READ,
@@ -1491,6 +1487,10 @@ export function buildCoordinationEvaluatorInput({
     bodyOnlyRetire: NOT_READ,
     lowOnlyExit: NOT_READ,
     operatorFocus: NOT_READ,
+    ...buildSharedEvaluatorInput({ context: coordinationContext, maxCopilotRounds, draftGateConfig, preApprovalGateConfig }),
+    // GATE-EXEC-OPERATOR-FOCUS: computed by the poster from its own focus file; the detector never sets it.
+    operatorClosedGateThreadsOnly: operatorClosedGateThreadsOnly === true,
+    reviewMode: reviewMode ?? null,
   };
 }
 
@@ -1832,7 +1832,7 @@ function ledgerPassesAngleCoverage(ledger: Loose, config: Loose | null, gate: Ga
 // Non-throwing angle-less, mandatory-angle and foreign-angle checks over
 // per-angle entries (ledger provenance or --findings-json).
 function anglesPassCoverage(entries: any[], config: Loose | null, gate: Gate) {
-  if (entries.some((e) =>!e || typeof e !== "object" || typeof e.angle !== "string" || e.angle.trim().length === 0)) return false;
+  if (entries.some((e) => !e || typeof e !== "object" || typeof e.angle !== "string" || e.angle.trim().length === 0)) return false;
   const { missingMandatory, foreignAngles } = checkFanoutAngleCoverage(entries, resolveGateAngleContract(config, GATE_CONFIG_KEY[gate]));
   return missingMandatory.length === 0 && (foreignAngles.length === 0 || !resolveRejectForeignAngles(config));
 }
@@ -1887,7 +1887,7 @@ async function tickReviewerVerifiedItems({ repo, pr, verifiedItems: allVerified,
       // Each row carries its checklist scope, so a concurrent heading edit that moves rows into or out of AC/DoD also refuses.
       const checkboxRows = (b: string) => {
         const scopes = checklistLineScopes(b);
-        return b.split(/\r?\n/u).flatMap((l, i) =>CHECKBOX_ROW_RE.test(l) ? [`${scopes[i]}\u0000${l.trim()}`] : []);
+        return b.split(/\r?\n/u).flatMap((l, i) => CHECKBOX_ROW_RE.test(l) ? [`${scopes[i]}\u0000${l.trim()}`] : []);
       };
       const dryRows = checkboxRows(result.body);
       pendingWrites.push(async (preview = false) => {
@@ -1923,7 +1923,7 @@ async function tickReviewerVerifiedItems({ repo, pr, verifiedItems: allVerified,
     ? bodySpec
     : { acceptanceCriteria: [], definitionOfDone: [] };
   const categories: Record<string, { spec: string[]; unchecked: string[] }> = {
-    ac:{ spec: pinnedSpec.acceptanceCriteria, unchecked: artifact?.prBodyUncheckedAcItems ?? [] },
+    ac: { spec: pinnedSpec.acceptanceCriteria, unchecked: artifact?.prBodyUncheckedAcItems ?? [] },
     dod: { spec: pinnedSpec.definitionOfDone, unchecked: artifact?.prBodyUncheckedDodItems ?? [] },
   };
   // Skips are scoped to the criterion's category: an AC id never suppresses a same-text DoD row.
@@ -1996,10 +1996,10 @@ export function composeCheckpointVerdict({ reviewVerdict, blockers = [] }: Loose
 // CI causes, and a blocked round with any other blocker or an open act item names `findings`. A blocked round with no other cause names `findings` as well.
 export function composeBlockedBy({ verdict, blockers = [], hasActItems = false, sizeOutcome = null, ciStatus = null }: Loose) {
   if (verdict !== "blocked") return [];
-  const unticked = blockers.some((b: Loose) =>PRE_APPROVAL_BLOCKER_SOURCES.some(([, kind]) => kind === b.kind));
+  const unticked = blockers.some((b: Loose) => PRE_APPROVAL_BLOCKER_SOURCES.some(([, kind]) => kind === b.kind));
   const size = ["escalate", "block"].includes(sizeOutcome);
   const ci = ["failure", "pending"].includes(ciStatus);
-  const findings = hasActItems || blockers.some((b: Loose) =>!PRE_APPROVAL_BLOCKER_SOURCES.some(([, kind]) => kind === b.kind)) || !(unticked || size || ci);
+  const findings = hasActItems || blockers.some((b: Loose) => !PRE_APPROVAL_BLOCKER_SOURCES.some(([, kind]) => kind === b.kind)) || !(unticked || size || ci);
   return [...(findings ? ["findings"] : []), ...(unticked ? ["unticked_checkboxes"] : []), ...(size ? ["size_budget"] : []), ...(ci ? ["ci"] : [])];
 }
 
@@ -2286,13 +2286,13 @@ async function postCheckpointVerdict(options: Loose, { env = process.env, ghComm
   // GATE-EXEC-OPERATOR-FOCUS: an act item the operator deferred or rejected is closed for routing, so it does not guard a clean verdict. The focus file is read once.
   const deferred = closedFingerprints(await readOperatorFocusFile(options.operatorFocusFile));
   // An act item the coordinator declined for this head's round is closed the same way (GATE-EXEC-THREAD-DISPOSITION), read through the detector's helper.
-  const declinedActFps = async (findings: Loose[]): Promise<Set<unknown>> =>(coordinationContext?.resolvedGateThreads?.length
+  const declinedActFps = async (findings: Loose[]): Promise<Set<unknown>> => (coordinationContext?.resolvedGateThreads?.length
     // A converged post runs while the PR head is the fixer commit: the declined round is the one of the posted head.
     ? declineClosedActFps({ ...coordinationContext, currentHeadSha: canonicalHeadSha }, await readClosedPriorRoundLogs({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: canonicalHeadSha, tmpRoot: ledgerTmpRoot(options.findingsLedger) }, { repoRoot, includeLiveCurrentHead: true }), listOpenActItems([...(preloadedFindingsLedger?.findings ?? []), ...findings]))
     : new Set());
   // The low-only post: the accepted findings come from the ledger of A, and the delivered fix is read here, never taken from the input.
   const refuseLowOnlyExit = async (actItems: Loose[], ledgerFindings: Loose[]) => {
-    const refuse = (message: string, recovery: string) =>Object.assign(new Error(`${message} (GATE-EXEC-NO-DEAD-END)`), { recovery });
+    const refuse = (message: string, recovery: string) => Object.assign(new Error(`${message} (GATE-EXEC-NO-DEAD-END)`), { recovery });
     // gate-coordination reads operator closures only from this flag.
     const focusFlag = options.operatorFocusFile === undefined ? "" : ` --operator-focus-file ${shellQuote(options.operatorFocusFile)}`;
     const coordinate = `run \`loop gate-coordination --repo ${options.repo} --pr ${options.pr}${focusFlag}\``;
@@ -2311,7 +2311,7 @@ async function postCheckpointVerdict(options: Loose, { env = process.env, ghComm
   };
   const guardedActItems = async (findings: Loose[]): Promise<Loose[]> => {
     const declined = await declinedActFps(findings);
-    const notDeferred = (items: Loose[]) =>items.filter((f) => !deferred.has(fingerprintFinding(f)) && !declined.has(fingerprintFinding(f)));
+    const notDeferred = (items: Loose[]) => items.filter((f) => !deferred.has(fingerprintFinding(f)) && !declined.has(fingerprintFinding(f)));
     // A converged round's act items are the union of A's ledger and the passed (judge-enriched) findings, so a caller cannot list a subset.
     // The ledger is required unconditionally; a missing or unreadable one already refused when it was loaded (naming the path and error).
     if (convergedInput && !preloadedFindingsLedger) {
@@ -2388,7 +2388,7 @@ async function postCheckpointVerdict(options: Loose, { env = process.env, ghComm
       const prev = coordinationContext.prData ?? {};
       const live = await runGhJson(["pr", "view", String(options.pr), "--repo", options.repo, "--json", "headRefOid,isDraft,state,mergeable,mergeStateStatus,body,closingIssuesReferences,statusCheckRollup"], { env, ghCommand, runChild });
       const upper = (value: unknown) => String(value ?? "").toUpperCase();
-      const issueNumbers = (refs: unknown) => (Array.isArray(refs) ? refs : []).map((ref) =>Number(ref?.number)).sort((a, b) => a - b).join(",");
+      const issueNumbers = (refs: unknown) => (Array.isArray(refs) ? refs : []).map((ref) => Number(ref?.number)).sort((a, b) => a - b).join(",");
       let freshEvidence: any = null;
       if (String(live?.headRefOid ?? "").toLowerCase() === snapshotHead && Boolean(live?.isDraft) === Boolean(prev.isDraft)
         && upper(live?.state) === upper(prev.state) && upper(live?.mergeable) === upper(prev.mergeable) && upper(live?.mergeStateStatus) === upper(prev.mergeStateStatus) && (live?.body ?? "") === (prev.body ?? "")
@@ -2842,7 +2842,7 @@ async function postCheckpointVerdict(options: Loose, { env = process.env, ghComm
       if (!options.findingsLedger && options.verdict === "findings_present") options.verdict = "clean";
     }
     else if (structuredFindings && toolingDropped && !options.findingsLedger && options.verdict === "findings_present"
-      && structuredFindings.every((a: Loose) =>a.findings.length === 0 && !(Array.isArray(a.unparseable) && a.unparseable.length > 0))) {
+      && structuredFindings.every((a: Loose) => a.findings.length === 0 && !(Array.isArray(a.unparseable) && a.unparseable.length > 0))) {
       // Only clean angle sections remain (the roster stays): nothing is left to read, so a no-ledger findings_present posts as clean. A blocked verdict is untouched.
       options.verdict = "clean";
     }
@@ -2898,7 +2898,7 @@ async function postCheckpointVerdict(options: Loose, { env = process.env, ghComm
     enrichedActItems = actItems;
     // An unjudged JSON finding that duplicates a judged ledger finding (same fingerprint: first file plus normalized summary) is dropped, so fan-in's unjudged --out cannot un-judge the round.
     const judgedLedgerFingerprints = new Set((preloadedFindingsLedger?.findings ?? []).filter((lf: Loose) => lf?.judgeDisposition).map((lf: Loose) => fingerprintFinding(lf)));
-    const isJudgedLedgerDuplicate = (f: Loose) =>!f.judgeDisposition && judgedLedgerFingerprints.has(fingerprintFinding(f));
+    const isJudgedLedgerDuplicate = (f: Loose) => !f.judgeDisposition && judgedLedgerFingerprints.has(fingerprintFinding(f));
     jsonUnactedFindings = flatFindings.filter((f) => !isOpenActItem(f) && !isJudgedLedgerDuplicate(f));
     if (options.verdict === "clean" && (await guardedActItems(actItems)).length > 0) {
       throw new Error(`--verdict "clean" for ${options.gate} @ ${canonicalHeadSha} contradicts ${actItems.length} open judge act item(s) in --findings-json "${options.findingsJson}" (GATE-COMMENT-VERDICT-VALUES, skills/docs/gate-review-comment-contract.md; ADR 0089): ${actItems.map((f) => `[${f.severity}] ${f.summary}`).join("; ")}. Post "findings_present" or fix the act items first.`);
@@ -3316,7 +3316,7 @@ async function postCheckpointVerdict(options: Loose, { env = process.env, ghComm
   // AFTER the mandatory-angle coverage checks above so their more specific
   // "coverage proof" message wins when both would fire.
   if (postTimeFanoutEnforcement?.required && (options.executionMode ?? DEFAULT_EXECUTION_MODE) === "fanout_fanin") {
-    const postingGate = postTimeFanoutEnforcement.gates.find((gateResult: Loose) =>gateResult.name === options.gate);
+    const postingGate = postTimeFanoutEnforcement.gates.find((gateResult: Loose) => gateResult.name === options.gate);
     if (postingGate && !postingGate.ledgerExists) {
       throw new Error(
         `Cannot post a fanout_fanin verdict for ${options.repo}#${options.pr} ${options.gate}: `
@@ -3394,7 +3394,7 @@ async function postCheckpointVerdict(options: Loose, { env = process.env, ghComm
   // A non-clean round with nothing to fix and no gate blocker must not say "fix". Something to fix is a visible finding
   // that is act, unjudged or high, among all ledger findings, also those an earlier round posted.
   if (findingSurface && options.nextAction === "stay draft and fix"
-    && !roundLedger.findings.some((f: Loose) =>(!f.judgeDisposition || f.judgeDisposition === "act" || normalizeSeverity(f.severity) === "high")
+    && !roundLedger.findings.some((f: Loose) => (!f.judgeDisposition || f.judgeDisposition === "act" || normalizeSeverity(f.severity) === "high")
       && isVisibleFinding(f, { floor: activeGateConfig.inlineSeverityFloor, blockingSeverities: activeGateConfig.blockCleanOnFindingSeverities ?? [] }))
     // A judge act item (ledger, or --findings-json over an unjudged ledger) keeps the verdict non-clean.
     && listOpenActItems([...(preloadedFindingsLedger?.findings ?? []), ...enrichedActItems]).length === 0
@@ -3440,7 +3440,7 @@ async function postCheckpointVerdict(options: Loose, { env = process.env, ghComm
   });
   const inlineClusters = new Set((findingSurface?.locatable ?? []).map((f) => f.clusterId).filter(Number.isInteger));
   // The visible human part lists a deferred medium after the collapsed findings, its place before it became body-visible.
-  const deferredMedium = (f: Loose) =>f.judgeDisposition === "defer" && normalizeSeverity(f.severity) === "medium";
+  const deferredMedium = (f: Loose) => f.judgeDisposition === "defer" && normalizeSeverity(f.severity) === "medium";
   const desiredBody = humanMode
     ? `${renderHumanReviewPart(findingSurface ? [...findingSurface.nonLocatable.filter((f) => !deferredMedium(f)), ...findingSurface.folded, ...findingSurface.nonLocatable.filter(deferredMedium)].filter((f) => !inlineClusters.has(f.clusterId)) : flattenAnglesForBodyList(structuredFindings ?? []).filter((f) => !f.unparseable), { repo: options.repo, headSha: canonicalHeadSha })}\n\n${REVIEW_DETAILS_OPEN}${mechanicalBody}${REVIEW_DETAILS_CLOSE}\n`
     : mechanicalBody;
@@ -3453,16 +3453,16 @@ async function postCheckpointVerdict(options: Loose, { env = process.env, ghComm
   // The inline comments render here so every human-mode vocabulary refusal precedes the preview and every write.
   const inlineFindings = findingSurface ? mergeSameDefectFindings(findingSurface.locatable) : [];
   // The judge's wording shows only on a comment that is the sole inline comment of its judged cluster: one judge text would otherwise repeat at every line.
-  const membersOf = (finding: Loose): Loose[] =>[finding, ...(finding.mergedFindings ?? [])];
+  const membersOf = (finding: Loose): Loose[] => [finding, ...(finding.mergedFindings ?? [])];
   const inlineClusterComments = new Map();
   for (const finding of inlineFindings) {
     for (const id of new Set(membersOf(finding).map((m) => m.clusterId))) inlineClusterComments.set(id, (inlineClusterComments.get(id) ?? 0) + 1);
   }
-  const hasJudgeWording = (finding: Loose) =>Boolean(humanMode) && Number.isInteger(finding.clusterId)
+  const hasJudgeWording = (finding: Loose) => Boolean(humanMode) && Number.isInteger(finding.clusterId)
     && membersOf(finding).every((m) => m.clusterId === finding.clusterId && m.judgeDisposition)
     && inlineClusterComments.get(finding.clusterId) === 1
     && [finding.judgeDetail, finding.judgeFix].every((text) => typeof text === "string" && text.trim().length > 0);
-  const renderInline = (finding: Loose) =>renderInlineCommentBody(finding, {
+  const renderInline = (finding: Loose) => renderInlineCommentBody(finding, {
     round: findingSurface!.round,
     humanLead: Boolean(humanMode),
     judgeWording: hasJudgeWording(finding),
