@@ -167,7 +167,11 @@ const DIFFERENCES = {
 // A withdrawal failure of the request command names the next command in "recovery".
 const HELP_CHANGES = {
   "scripts/github/probe-copilot-review.mjs": (help) => help.replace("\n  3  Comment trust", "\n  2  Invalid --jq filter\n  3  Comment trust"),
-  "scripts/github/request-copilot-review.mjs": (help) => help.replace('{ "ok": false, "error": "..." }', '{ "ok": false, "error": "...", "recovery"?: "..." }'),
+  // The request command also has the status for internal-only files (issue 4625).
+  "scripts/github/request-copilot-review.mjs": (help) => help.replace('{ "ok": false, "error": "..." }', '{ "ok": false, "error": "...", "recovery"?: "..." }')
+    .replace('|"suppressed_draft",', '|"suppressed_draft"|"suppressed_internal_only",')
+    .replace("marked ready for review\n", "marked ready for review\n  suppressed_internal_only      Every changed file matches internalPathPatterns; no request is made. Run pre_approval_gate.\n                                --force-rerequest-review still requests\n")
+    .replace("suppressed_draft. Without", "suppressed_draft/suppressed_internal_only. Without"),
   "scripts/github/withdraw-copilot-review-request.mjs": (help) => help.replace("On success\nthis also writes", "Before the\nremoval this writes")
     .replace("invalidates the marker.", "invalidates the marker. When the request is still\nthere afterwards, the marker is deleted. When it is not readable, the marker\nstays."),
 };

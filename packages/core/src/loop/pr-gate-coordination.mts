@@ -851,7 +851,7 @@ function applyUnsettledCopilotReviewEntryGuard(input: ReadFacts, result: GateRes
     copilotUnavailable: input.copilotRequestNotObservable === true && copilotReviewRequestStatus === "none" && !copilotReviewOnCurrentHead,
     postConvergenceReviewSuppressed: input.postConvergenceReviewSuppressed === true,
     copilotReviewRequestStatus,
-    copilotReviewRoundCount: input.copilotReviewRoundCount,
+    copilotReviewRoundCount,
     sameHeadCleanConverged,
     roundCapCleanFallback,
     postConvergenceSignificantChange: input.postConvergenceSignificantChange === true,
