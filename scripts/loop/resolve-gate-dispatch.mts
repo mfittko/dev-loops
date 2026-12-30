@@ -137,6 +137,7 @@ async function resolveDispatch(opts: Options, { env, run: runner, stderr }: Comm
       opts.hasFullLabel = fullLabel;
       adversarial = opts.gate === "draft" && secondModelLabel === true;
       if (error) {
+        // cast: a caught value; the optional read falls back to the value itself.
         stderr.write(
           `[resolve-gate-dispatch] warning: could not read PR labels to check for ${GATE_FULL_LABEL} (${(error as Error)?.message ?? error}); failing closed to full_fanout.\n`,
         );

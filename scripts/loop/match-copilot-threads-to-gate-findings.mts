@@ -192,6 +192,7 @@ export function matchThreads(threads: Thread[], { index, skipped = 0 }: { index:
       shouldHaveCaughtAngles: matched ? [] : CLASS_ANGLES[klass],
     };
   });
+  // cast: empty tallies that the loop below fills.
   const summary = { total: results.length, copilotOnly: 0, byClass: {} as Record<string, number>, byAngle: {} as Record<string, number>, skippedRoundFiles: skipped };
   for (const r of results) {
     if (r.matched) continue;
