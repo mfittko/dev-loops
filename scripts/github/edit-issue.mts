@@ -7,7 +7,7 @@ import { assertIssuePromotable, assertWritableBody, editIssue as coreEditIssue, 
 import { detectGrillEmbedHeading } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { assertLabelsAllowed, loadLabelAllowlist } from "@dev-loops/core/config/label-allowlist";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
-import { assertBodyWriteAllowed } from "./edit-pr.mts";
+import { assertBodyWriteAllowed } from "./_pr-body-write.mts";
 import {
   COMMAND_OPTIONS,
   JQ_OUTPUT_ERROR_ENVELOPE,

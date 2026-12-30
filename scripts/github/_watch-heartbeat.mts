@@ -15,8 +15,8 @@ export const WATCH_HEARTBEAT_MS = 45_000; // 45 seconds
  * and can never abort the watch loop.
  */
 export async function waitWithHeartbeat(
-  pollDelayMs,
-  { attempt, attemptBudget, watchStartedAtMs, timeoutMs, now, delayImpl, onHeartbeat },
+  pollDelayMs: number,
+  { attempt, attemptBudget, watchStartedAtMs, timeoutMs, now, delayImpl, onHeartbeat }: { attempt: number; attemptBudget: number; watchStartedAtMs: number; timeoutMs: number; now: () => number; delayImpl: (ms: number) => Promise<unknown>; onHeartbeat?: () => unknown },
 ) {
   let remainingMs = pollDelayMs;
   while (remainingMs > 0) {

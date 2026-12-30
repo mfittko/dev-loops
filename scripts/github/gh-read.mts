@@ -9,8 +9,9 @@ import {
 } from "@dev-loops/core/github/rest-reads";
 import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
 import { requireTokenValue } from "../_cli-primitives.mts";
+import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
 import { isBranchName } from "../lib/anchor-base-ref.mts";
-import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, matchJqOutputToken, runCommandCli } from "../lib/jq-output.mts";
+import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, matchJqOutputToken, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { SANCTIONED_COMMANDS } from "../loop/sanctioned-commands.mts";
 
 const DEFAULT_LIMIT = 100;
@@ -20,37 +21,87 @@ const GET_ONLY_FLAGS = new Set(["X", "method", "f", "F", "field", "raw-field", "
 
 // Each validator returns true for an accepted value.
 const CONTROL = /[\u0000-\u001f\u007f]/u;
-const id = (v) => /^[1-9]\d*$/u.test(v);
-const sha = (v) => /^[0-9a-f]{7,40}$/u.test(v);
+const id = (v: string) => /^[1-9]\d*$/u.test(v);
+const sha = (v: string) => /^[0-9a-f]{7,40}$/u.test(v);
 // A leading "." in any component is refused: "." as a path segment would reach another endpoint.
-const ref = (v) => isBranchName(v, { allowSlash: true }) && !CONTROL.test(v) && !v.endsWith("/") && !v.endsWith(".lock")
+const ref = (v: string) => isBranchName(v, { allowSlash: true }) && !CONTROL.test(v) && !v.endsWith("/") && !v.endsWith(".lock")
   && !v.split("/").some((part) => part.startsWith("."));
-const text = (v) => v.trim() !== "" && !CONTROL.test(v);
+const text = (v: string) => v.trim() !== "" && !CONTROL.test(v);
 // Each term keeps the caller's quotes. A whole-quoted phrase loses its colons, so it is not read as a qualifier.
-const phrase = (w) => {
+const phrase = (w: string) => {
   const inner = w.slice(1, -1).replaceAll(":", " ").trim();
   return inner && `"${inner}"`;
 };
-const words = (q) => (q.match(/(?:[^\s"]|"[^"]*")+/gu) ?? [])
+const words = (q: string): string[] => (q.match(/(?:[^\s"]|"[^"]*")+/gu) ?? [])
   .map((w) => (/^"[^"]*"$/u.test(w) ? phrase(w) : w)).filter(Boolean);
-const query = (v) => text(v) && v.split('"').length % 2 === 1 && words(v).length > 0;
-const oneOf = (...values) => (v) => values.includes(v);
-const fieldList = (v) => /^[A-Za-z]+(,[A-Za-z]+)*$/u.test(v);
+const query = (v: string) => text(v) && v.split('"').length % 2 === 1 && words(v).length > 0;
+const prState = (v: string) => ["open", "closed", "merged", "all"].includes(v);
+const milestoneState = (v: string) => ["open", "closed", "all"].includes(v);
+const affiliationValue = (v: string) => ["all", "direct", "outside"].includes(v);
+const fieldList = (v: string) => /^[A-Za-z]+(,[A-Za-z]+)*$/u.test(v);
 const flag = null; // boolean op flag
 
 // A read never prints a credential: repository objects carry this token at any depth.
-const dropTokens = (data) => JSON.parse(JSON.stringify(data, (key, value) => (key === "temp_clone_token" ? undefined : value)));
+const dropTokens = (data: unknown): unknown => JSON.parse(JSON.stringify(data, (key, value: unknown) => (key === "temp_clone_token" ? undefined : value)));
+
+type Client = Awaited<ReturnType<typeof createGitHubClient>>;
+
+interface Target {
+  owner: string;
+  repo: string;
+}
+
+interface PageTarget extends Target {
+  page: number;
+  perPage: number;
+}
+
+/** The parsed call: the common options and the values of the op flags. */
+interface Options extends OutputOptions {
+  op: string;
+  repo?: string;
+  limit: number;
+  state?: "open" | "closed" | "merged" | "all";
+  search?: string;
+  head?: string;
+  base?: string;
+  json?: string;
+  pr?: string;
+  "name-only"?: boolean;
+  issue?: string;
+  "comment-id"?: string;
+  branch?: string;
+  workflow?: string;
+  commit?: string;
+  run?: string;
+  query?: string;
+  tag?: string;
+  affiliation?: string;
+  ruleset?: string;
+}
+
+interface Op {
+  flags: Record<string, ((value: string) => boolean) | null>;
+  required?: readonly (keyof Options)[];
+  repoOptional?: boolean;
+  key?: string;
+  cutAt?: number;
+  row?: (row: unknown) => unknown;
+  one?: (client: Client, target: Target, options: Options) => unknown;
+  rows?: (client: Client, target: Target, options: Options, limit: number) => Promise<unknown[]>;
+  page?: (client: Client, target: PageTarget, options: Options) => Promise<unknown>;
+}
 
 // One row per op, the closed allowlist. `page` reads one page of a paged result, `rows` reads a list up
 // to its limit, `one` reads one value, `required` names the mandatory op flags. Each gets the client,
 // the target `{ owner, repo, ...page }` and the parsed options.
-const OPS = Object.freeze({
-  "pr-list": { flags: { state: oneOf("open", "closed", "merged", "all"), search: text, head: ref, base: ref, json: fieldList },
+const OPS: Readonly<Record<string, Op>> = Object.freeze({
+  "pr-list": { flags: { state: prState, search: text, head: ref, base: ref, json: fieldList },
     rows: (c, t, o, limit) => listPullRequests(c, { ...t, state: o.state, search: o.search, head: o.head, base: o.base, fields: (o.json ?? PR_FIELDS).split(","), limit }) },
   // --name-only reads the file list, which GitHub ends at 3000 files; the full diff has lower limits.
   "pr-diff": { flags: { pr: id, "name-only": flag }, required: ["pr"], cutAt: 3000,
     one: async (c, t, o) => (o["name-only"]
-      ? (await allPages((page) => listPullRequestFiles(c, { ...t, ...page, pr: Number(o.pr) }))).map((file) => file.filename)
+      ? (await allPages((page) => listPullRequestFiles(c, { ...t, ...page, pr: Number(o.pr) }))).map((file) => Object(file).filename)
       : { diff: await getPullRequestDiff(c, { ...t, pr: Number(o.pr) }) }) },
   "pr-commits": { flags: { pr: id }, required: ["pr"], page: (c, t, o) => listPullRequestCommits(c, { ...t, pr: Number(o.pr) }) },
   comments: { flags: { issue: id }, required: ["issue"], page: (c, t, o) => listIssueCommentsPage(c, { ...t, issue: Number(o.issue) }) },
@@ -60,15 +111,18 @@ const OPS = Object.freeze({
     rows: (c, t, o, limit) => listWorkflowRuns(c, { ...t, branch: o.branch, commit: o.commit, workflow: o.workflow, limit }) },
   run: { flags: { run: id }, required: ["run"], one: (c, t, o) => getWorkflowRun(c, { ...t, runId: Number(o.run) }) },
   "run-jobs": { key: "jobs", flags: { run: id }, required: ["run"], page: (c, t, o) => listRunJobsPage(c, { ...t, runId: Number(o.run) }) },
-  "search-issues": { flags: { query }, required: ["query"], rows: (c, t, o, limit) => searchIssues(c, { ...t, terms: words(o.query), limit }) },
-  milestones: { flags: { state: oneOf("open", "closed", "all") }, page: (c, t, o) => listMilestonesPage(c, { ...t, state: o.state }) },
+  "search-issues": { flags: { query }, required: ["query"], rows: (c, t, o, limit) => searchIssues(c, { ...t, terms: words(String(o.query)), limit }) },
+  milestones: { flags: { state: milestoneState }, page: (c, t, o) => listMilestonesPage(c, { ...t, state: o.state }) },
   labels: { flags: {}, page: (c, t) => listLabelsPage(c, t) },
-  release: { flags: { tag: ref }, required: ["tag"], one: (c, t, o) => getRelease(c, { ...t, tag: o.tag }) },
+  release: { flags: { tag: ref }, required: ["tag"], one: (c, t, o) => getRelease(c, { ...t, tag: String(o.tag) }) },
   repo: { flags: {}, one: (c, t) => getRepository(c, t) },
-  collaborators: { flags: { affiliation: oneOf("all", "direct", "outside") },
+  collaborators: { flags: { affiliation: affiliationValue },
     page: (c, t, o) => listCollaboratorsPage(c, { ...t, affiliation: o.affiliation }),
-    row: ({ login, role_name, permissions }) => ({ login, role_name, permissions }) },
-  "branch-protection": { flags: { branch: ref }, required: ["branch"], one: (c, t, o) => getBranchProtection(c, { ...t, branch: o.branch }) },
+    row: (collaborator) => {
+      const { login, role_name, permissions }: { login?: unknown; role_name?: unknown; permissions?: unknown } = Object(collaborator);
+      return { login, role_name, permissions };
+    } },
+  "branch-protection": { flags: { branch: ref }, required: ["branch"], one: (c, t, o) => getBranchProtection(c, { ...t, branch: String(o.branch) }) },
   rulesets: { flags: { ruleset: id }, page: (c, t) => listRulesetsPage(c, t),
     one: (c, t, o) => (o.ruleset === undefined ? undefined : getRuleset(c, { ...t, rulesetId: Number(o.ruleset) })) },
   viewer: { flags: {}, repoOptional: true, one: (c) => getViewer(c) },
@@ -111,41 +165,43 @@ Exit codes:
   0  Success
   1  Argument error or GitHub failure
   2  Invalid --jq filter, or a --jq path that matches no field`;
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => buildParseError(USAGE)(message);
 
-const OPTIONS = {
+// Built on each parse: a top-level initializer of a command calls nothing.
+const optionTable = (): Record<string, { type: "string" | "boolean"; short?: string }> => ({
   help: { type: "boolean", short: "h" },
   repo: { type: "string" },
   limit: { type: "string" },
   ...JQ_OUTPUT_PARSE_OPTIONS,
   ...Object.fromEntries(Object.values(OPS).flatMap((op) => Object.entries(op.flags))
     .map(([name, valid]) => [name, { type: valid === flag ? "boolean" : "string" }])),
-};
+});
 
-function getOnlyError(rawName) {
+function getOnlyError(rawName: string) {
   const writers = [...Object.values(SANCTIONED_COMMANDS.edits), ...Object.values(SANCTIONED_COMMANDS.lifecycle)];
   return Object.assign(parseError(`gh-read.mjs is GET-only; ${rawName} is not accepted`), {
     recovery: `Run the write through its wrapper: ${writers.join(", ")}`,
   });
 }
 
-export function parseGhReadCliArgs(argv) {
+export function parseGhReadCliArgs(argv: readonly string[]): Options {
+  const OPTIONS = optionTable();
   const { tokens } = parseArgs({ args: [...argv], options: OPTIONS, allowPositionals: true, strict: false, tokens: true });
   const flags = tokens.filter((t) => t.kind === "option");
   // Write flags before help: the attached value of a short flag (-fbody=hello) expands into a group holding "h".
   const write = flags.find((t) => GET_ONLY_FLAGS.has(t.name));
   if (write) throw getOnlyError(write.rawName);
-  if (flags.some((t) => t.name === "help")) return { help: true };
+  if (flags.some((t) => t.name === "help")) return { help: true, op: "", limit: DEFAULT_LIMIT };
   // Unknown flags first: parseArgs leaves their value behind as a positional.
   for (const t of flags) {
-    if (!Object.hasOwn(OPTIONS, t.name)) throw parseError(`Unknown argument: ${t.rawName}`);
+    if (!Object.hasOwn(OPTIONS, t.name)) throw unknownArgumentError(t.rawName, parseError, { help: true });
   }
   const [op, extra] = tokens.filter((t) => t.kind === "positional").map((t) => t.value);
   if (op === undefined || !Object.hasOwn(OPS, op)) throw parseError(`Unknown op: ${op ?? "<none>"}`);
-  if (extra !== undefined) throw parseError(`Unknown argument: ${extra}`);
+  if (extra !== undefined) throw unknownArgumentError(extra, parseError, { help: true });
   const row = OPS[op];
-  const options = { help: false, op, repo: undefined, limit: DEFAULT_LIMIT, silent: false };
-  const value = (t) => requireTokenValue(t, parseError);
+  const options: Options = { help: false, op, repo: undefined, limit: DEFAULT_LIMIT, silent: false };
+  const value = (t: { value?: string; rawName?: string }) => requireTokenValue(t, parseError);
   for (const t of flags) {
     if (matchJqOutputToken(t, options, value)) continue;
     if (t.name === "repo") {
@@ -158,13 +214,13 @@ export function parseGhReadCliArgs(argv) {
       throw parseError(`${t.rawName} does not belong to op ${op}`);
     } else if (row.flags[t.name] === flag) {
       if (t.value !== undefined) throw parseError(`${t.rawName} takes no value`);
-      options[t.name] = true;
+      Object.assign(options, { [t.name]: true });
     } else {
       // An empty value reaches the validator, which names the flag.
       // A separate "--x" token is the next flag, so value() refuses it.
       const raw = typeof t.value === "string" && (t.inlineValue || !t.value.startsWith("--")) ? t.value : value(t);
-      if (!row.flags[t.name](raw)) throw parseError(`Invalid ${t.rawName} value: ${JSON.stringify(raw)}`);
-      options[t.name] = raw;
+      if (!row.flags[t.name]?.(raw)) throw parseError(`Invalid ${t.rawName} value: ${JSON.stringify(raw)}`);
+      Object.assign(options, { [t.name]: raw });
     }
   }
   for (const name of row.required ?? []) {
@@ -176,7 +232,7 @@ export function parseGhReadCliArgs(argv) {
     try {
       parseRepoSlug(options.repo);
     } catch (error) {
-      throw parseError(error.message);
+      throw parseError(error instanceof Error ? error.message : String(error));
     }
     // The slug goes into a REST path, so only GitHub's own name characters pass.
     if (!/^[\w.-]+\/[\w.-]+$/u.test(options.repo)) throw parseError("--repo must match <owner/name>");
@@ -185,43 +241,56 @@ export function parseGhReadCliArgs(argv) {
 }
 
 // The pages of one list, until a short page or more than `limit` rows.
-async function allPages(read, { key, limit = Infinity, op = "pr-diff" } = {}) {
-  const rows = [];
+async function allPages(read: (page: { page: number; perPage: number }) => unknown, { key, limit = Infinity, op = "pr-diff" }: { key?: string; limit?: number; op?: string } = {}) {
+  const rows: unknown[] = [];
   for (let page = 1; ; page += 1) {
     const data = await read({ page, perPage: 100 });
-    const batch = key ? data?.[key] : data;
+    const batch: unknown = key ? Object(data)[key] : data;
     if (!Array.isArray(batch)) throw new Error(`Unexpected GitHub response for ${op}: not a list`);
     rows.push(...batch);
     if (batch.length < 100 || rows.length > limit) return rows;
   }
 }
 
-export async function ghRead(options, { env = process.env, fetch, retryBaseMs } = {}) {
+interface Runtime {
+  env?: NodeJS.ProcessEnv;
+  fetch?: typeof fetch;
+  retryBaseMs?: number;
+}
+
+export async function ghRead(options: Options, { env = process.env, fetch, retryBaseMs }: Runtime = {}) {
   const row = OPS[options.op];
-  const envelope = (result, truncated = false) => ({ ok: true, op: options.op, repo: options.repo ?? null, result: dropTokens(result), truncated });
-  const cut = (rows) => envelope(rows.slice(0, options.limit).map(row.row ?? ((r) => r)), rows.length > options.limit);
-  const target = options.repo === undefined ? {} : parseRepoSlug(options.repo);
-  const repoTarget = { owner: target.owner, repo: target.name };
+  const envelope = (result: unknown, truncated = false) => ({ ok: true, op: options.op, repo: options.repo ?? null, result: dropTokens(result), truncated });
+  const cut = (rows: unknown[]) => envelope(rows.slice(0, options.limit).map(row.row ?? ((r) => r)), rows.length > options.limit);
+  // Only an op with an optional repository runs without one, and it reads no target.
+  const slug = options.repo === undefined ? undefined : parseRepoSlug(options.repo);
+  const repoTarget = { owner: slug?.owner ?? "", repo: slug?.name ?? "" };
   try {
     const client = await createGitHubClient({ env, fetch, retryBaseMs });
     const single = row.one?.(client, repoTarget, options);
     if (single !== undefined) {
       const result = await single;
-      return envelope(result, result?.length >= row.cutAt);
+      return envelope(result, row.cutAt !== undefined && Array.isArray(result) && result.length >= row.cutAt);
     }
     if (row.rows) return cut(await row.rows(client, repoTarget, options, options.limit + 1));
-    return cut(await allPages((page) => row.page(client, { ...repoTarget, ...page }, options), { key: row.key, limit: options.limit, op: options.op }));
-  } catch (error) {
+    const { page: readPage } = row;
+    if (!readPage) throw new Error(`op ${options.op} has no read`);
+    return cut(await allPages((page) => readPage(client, { ...repoTarget, ...page }, options), { key: row.key, limit: options.limit, op: options.op }));
+  } catch (caught) {
+    // cast: any thrown value; only the fields of an Octokit error are read.
+    const error = caught as Error & { status?: number; response?: unknown; code?: string };
     // An Octokit error holds the status beside the message. Without an answer, the status is not GitHub's.
     if (error.status && error.response && !error.code) throw new Error(`GitHub request failed (HTTP ${error.status}): ${error.message}`);
     throw error;
   }
 }
 
-export async function runCli(argv = process.argv.slice(2), io = {}) {
-  return runCommandCli({ parse: parseGhReadCliArgs, operate: ghRead, usage: `${USAGE}\n` }, argv, io);
+const SHELL: CommandShell<Options, Awaited<ReturnType<typeof ghRead>>, Runtime> = { parse: parseGhReadCliArgs, operate: ghRead, usage: `${USAGE}\n` };
+
+async function runCli(argv: string[], io?: CommandIo & Runtime) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().then((code) => { process.exitCode = code; });
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

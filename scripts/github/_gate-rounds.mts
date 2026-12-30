@@ -308,7 +308,7 @@ export const isCleanCapRound = (capRound?: { log?: RoundLog & { verdict?: unknow
  * and silently skipping the guard.
  * @returns {Promise<Set<string>>} lowercased full SHAs of prior findings-logs
  */
-export async function listPriorFindingsLogHeads({ repo, pr, gate, headSha, tmpRoot }: RoundQuery): Promise<Set<string>> {
+export async function listPriorFindingsLogHeads({ repo, pr, gate, headSha, tmpRoot }: RoundQuery & { tmpRoot: string }): Promise<Set<string>> {
   const dir = path.dirname(buildLogPath({ repo, pr, gate, headSha, tmpRoot }));
   const want = String(headSha).trim().toLowerCase();
   const prefix = `${gate}-`;

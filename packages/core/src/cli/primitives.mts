@@ -25,6 +25,7 @@ import { parseRepoSlug } from "../github/repo-slug.mts";
  * - `read` on a boolean: which inline values mean true (default: every value but `false`).
  * - `blank: "omit"`: an empty or whitespace value counts as absent.
  * - `blank: "raw"`: no value check at all, so the command judges an empty value; a missing value is null.
+ * - `optional`: a missing value is the empty string and no value is checked here; the command judges it.
  *
  * Returns a Map of canonical option name -> value (last-wins for repeats, which
  * matches the legacy while/shift loops that simply reassigned on each match).
@@ -82,8 +83,8 @@ export function parseCliTokens(
 
     const value = token.value;
     if (spec.blank === "omit" && !(typeof value === "string" && value.trim())) continue;
-    if (spec.blank === "raw") {
-      values.set(token.name, value ?? null);
+    if (spec.blank === "raw" || spec.optional) {
+      values.set(token.name, value ?? (spec.optional ? "" : null));
       continue;
     }
     if (typeof value !== "string" || value.length === 0 || flagPattern.test(value)) {
@@ -113,6 +114,7 @@ export interface OptionSpec {
   inline?: "refuse" | "ignore";
   read?: (value: string) => boolean;
   blank?: "omit" | "raw";
+  optional?: boolean;
 }
 
 /** Builds the error of a refused argument; null builds a plain Error. */

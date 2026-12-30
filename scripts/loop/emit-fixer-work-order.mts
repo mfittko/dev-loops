@@ -27,7 +27,7 @@ import { CI_ACT_RETRY, Refusal, admitFixerItems, admitFixerSources } from "./_fi
 import { decideFixerRoundAuthority } from "./_fixer-round-authority.mts";
 import { buildLogPath, mapGateToConfigKey, repoSlugFor } from "../github/_gate-artifact-paths.mts";
 import { GATE_NAMES, LIFECYCLE_GATES } from "../github/_gate-names.mts";
-import { readGateFindingsLedger } from "../github/_gate-finding-surface.mts";
+import { readGateFindingsLedger } from "../github/_round-ledger.mts";
 import { renderRequiredReadLine } from "../github/_gate-context-reader.mts";
 import { countCapRounds, isBaseMergeRound, readClosedPriorRoundLogs } from "../github/_gate-rounds.mts";
 import { closureFromHeadOf, resolveCapRound, resolveDraftRoundCap } from "../github/_gate-round-cap.mts";
@@ -36,8 +36,10 @@ import { fixerEmitCarryAccepts } from "../github/_carried-verdict.mts";
 import { assertTmpRootOutsideLinkedWorktree, gitEnvNoDirOverrides, listWorktreeEntries, resolveGateArtifactTmpRoot, resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { authenticateOriginalPlan, beginFixerEmission } from "../github/_fixer-emission-evidence.mts";
 import { flattenPaginatedSlurp } from "../github/post-gate-findings.mts";
-import { listRestPrReviews, normalizePrReviewsPayload, resolveTrustedEvidencePredicate } from "../github/_gate-finding-surface.mts";
-import { summarizeGateReviewCommentMarkers } from "@dev-loops/core/github/copilot-helpers";
+import { normalizePrReviewsPayload } from "../github/_round-ledger.mts";
+import { listRestPrReviews } from "../github/_gate-finding-surface.mts";
+import { resolveTrustedEvidencePredicate } from "../github/_finding-markers.mts";
+import { summarizeGateReviewCommentMarkers } from "@dev-loops/core/github/gate-verdict-comment";
 import { isSanctionedCopilotReviewerLogin, isTrustedAssociation, isTrustedRestComment } from "@dev-loops/core/github/comment-trust";
 import { shellQuote } from "../_cli-primitives.mts";
 import { resolveLatestCopilotReview } from "../github/_copilot-body-disposition.mts";
@@ -379,8 +381,8 @@ async function emitPlan({
       const causes = headRun ? await failedCauseJobs({ repo, runId: headRun.databaseId }, runtime).catch(() => null) : null;
       // The candidate may be another workflow's red run while the CI run is green: when none of its failed jobs is a ci-file check or a smoke job, the ci file is stale.
       const ciNames = new Set([...ci.failedChecks.map((check) => check?.name), ...SMOKE_JOB_NAMES]);
-      if (causes?.length > 0 && !causes.some((job) => ciNames.has(job.name))) throw new Refusal(`CI run ${headRun.databaseId} has no failed job named in ci file ${ciFile}, so the file is stale; ${next}`, undefined, `dev-loops-run scripts/github/wait-pr-checks.mjs --repo ${repo} --pr ${pr}`);
-      const run = causes && isRerunnableAttempt(headRun.attempt) && await isSmokeTimeoutOnlyRun({ repo, runId: headRun.databaseId, causes }, runtime).catch(() => false) ? headRun : null;
+      if (causes?.length && !causes.some((job) => ciNames.has(job.name))) throw new Refusal(`CI run ${headRun?.databaseId} has no failed job named in ci file ${ciFile}, so the file is stale; ${next}`, undefined, `dev-loops-run scripts/github/wait-pr-checks.mjs --repo ${repo} --pr ${pr}`);
+      const run = headRun && causes && isRerunnableAttempt(headRun.attempt) && await isSmokeTimeoutOnlyRun({ repo, runId: headRun.databaseId, causes }, runtime).catch(() => false) ? headRun : null;
       if (run) throw new Refusal(`every failed job of CI run ${run.databaseId} attempt ${run.attempt} is a timed-out smoke job: a hang, not a code defect, so emit no fixer; run scripts/github/rerun-failed-ci.mjs --repo ${repo} --pr ${pr} --head-sha ${headSha} --run-id ${run.databaseId}, then wait for CI again`, undefined, rerunCommand({ repo, pr, headSha }, run.databaseId));
     }
     },

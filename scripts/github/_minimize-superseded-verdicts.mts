@@ -16,11 +16,12 @@
  * Split into a pure selector (network-free, unit-tested) and a thin IO runner.
  */
 
+import { parseReviewHeaderMarker } from "./_finding-markers.mts";
+
 // The round-bearing marker `renderGateReviewCommentBody` embeds, and the visible
 // header a bare (round-less) verdict post carries. Either identifies a gate
 // verdict review and its reviewed head.
-const REVIEW_MARKER_RE = /<!--\s*dev-loops:gate-findings-review\s+(draft_gate|pre_approval_gate)\s+([0-9a-f]{7,64})\s+round=\d+\s*-->/;
-const HEADER_GATE_RE = /###\s*Gate review:\s*`(draft_gate|pre_approval_gate)`/;
+const HEADER_GATE_RE = /^###\s*Gate review:\s*`(draft_gate|pre_approval_gate)`/m;
 const HEADER_HEAD_RE = /\*\*Reviewed head SHA:\*\*\s*`([0-9a-f]{7,64})`/;
 
 // A cap so a pathological round history cannot fan out into an unbounded
@@ -39,9 +40,9 @@ export function parseGateReviewHeadAndGate(body) {
   if (typeof body !== "string" || body.length === 0) {
     return null;
   }
-  const marker = REVIEW_MARKER_RE.exec(body);
+  const marker = parseReviewHeaderMarker(body);
   if (marker) {
-    return { gate: marker[1], headSha: marker[2] };
+    return { gate: marker.gate, headSha: marker.headSha };
   }
   const gate = HEADER_GATE_RE.exec(body)?.[1];
   const head = HEADER_HEAD_RE.exec(body)?.[1];

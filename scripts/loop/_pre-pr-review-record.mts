@@ -18,13 +18,13 @@ export const PRE_PR_REVIEW_DISPOSITIONS = Object.freeze(["none", "all_applied", 
 export const PRE_PR_REVIEW_MISSING = "pre_pr_review_missing";
 export const RECORD_COMMAND = "dev-loops loop pre-pr-review --verdict <clean|findings_fixed> --disposition <none|all_applied|rationale_recorded> (--body-file <file> --issue <n> | --no-linked-issue) [--rationale-file <file>, required with rationale_recorded]";
 
-const git = (cwd, args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: gitEnvNoDirOverrides() }).trim();
-const recordDir = (cwd) => path.join(resolveGateArtifactTmpRoot(cwd), "pre-pr-review");
+const git = (cwd: string, args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: gitEnvNoDirOverrides() }).trim();
+const recordDir = (cwd: string) => path.join(resolveGateArtifactTmpRoot(cwd), "pre-pr-review");
 // ponytail: an unkeyed digest stops accidental hand-built files, not a determined forger; add a signing key if that matters
-const integrityOf = ({ head, verdict, disposition }) =>
+const integrityOf = ({ head, verdict, disposition }: { head: string; verdict: string; disposition: string }) =>
   createHash("sha256").update(`dev-loops/pre-pr-review/v1\n${head}\n${verdict}\n${disposition}`).digest("hex");
 
-function parseValid(file) {
+function parseValid(file: string) {
   try {
     const r = JSON.parse(readFileSync(file, "utf8"));
     if (r?.head && PRE_PR_REVIEW_VERDICTS.includes(r.verdict) && PRE_PR_REVIEW_DISPOSITIONS.includes(r.disposition) && r.integrity === integrityOf(r)) return r;
@@ -33,12 +33,12 @@ function parseValid(file) {
 }
 
 /** Write the record for the current git HEAD of `cwd`. Returns the record and its path. */
-export function writePrePrReviewRecord({ cwd = process.cwd(), verdict, disposition, rationale, expectedHead }) {
-  if (!PRE_PR_REVIEW_VERDICTS.includes(verdict)) throw new Error(`--verdict must be one of ${PRE_PR_REVIEW_VERDICTS.join(", ")}`);
-  if (!PRE_PR_REVIEW_DISPOSITIONS.includes(disposition)) throw new Error(`--disposition must be one of ${PRE_PR_REVIEW_DISPOSITIONS.join(", ")}`);
+export function writePrePrReviewRecord({ cwd = process.cwd(), verdict, disposition, rationale, expectedHead }: { cwd?: string; verdict?: string; disposition?: string; rationale?: string; expectedHead?: string }) {
+  if (!PRE_PR_REVIEW_VERDICTS.includes(verdict!)) throw new Error(`--verdict must be one of ${PRE_PR_REVIEW_VERDICTS.join(", ")}`); // cast: a missing value is in no list.
+  if (!PRE_PR_REVIEW_DISPOSITIONS.includes(disposition!)) throw new Error(`--disposition must be one of ${PRE_PR_REVIEW_DISPOSITIONS.join(", ")}`);
   const head = git(cwd, ["rev-parse", "HEAD"]);
   if (expectedHead && head !== expectedHead) throw Object.assign(new Error(`HEAD moved from ${expectedHead} to ${head} after the stale-surface scan`), { recovery: "rerun dev-loops loop pre-pr-review with the same flags once HEAD no longer moves, so the scan and the record cover the same head" });
-  const record = { head, verdict, disposition, ...(rationale ? { rationale } : {}), integrity: integrityOf({ head, verdict, disposition }) };
+  const record = { head, verdict, disposition, ...(rationale ? { rationale } : {}), integrity: integrityOf({ head, verdict, disposition } as Parameters<typeof integrityOf>[0]) }; // cast: both passed the list tests.
   const file = path.join(recordDir(cwd), `${head}.json`);
   mkdirSync(path.dirname(file), { recursive: true });
   const temp = `${file}.tmp-${process.pid}`;
@@ -58,20 +58,20 @@ export function writePrePrReviewRecord({ cwd = process.cwd(), verdict, dispositi
  * and skill prose under `skills/` always needs one. Returns `{ ok: true }` or
  * `{ ok: false, code: "pre_pr_review_missing", detail }`.
  */
-export async function validatePrePrReview({ cwd = process.cwd(), head: wanted, base, rules } = {}) {
-  const missing = (detail) => ({ ok: false, code: PRE_PR_REVIEW_MISSING, detail: `${detail} (PRE-PR-BEFORE-FIRST-PUSH). Record the review with: ${RECORD_COMMAND}` });
-  const resolve = (ref) => { try { return git(cwd, ["rev-parse", "--verify", `${ref}^{commit}`]); } catch { return null; } };
+export async function validatePrePrReview({ cwd = process.cwd(), head: wanted, base, rules }: { cwd?: string; head?: string | null; base?: string | null; rules?: any } = {}) {
+  const missing = (detail: string) => ({ ok: false, code: PRE_PR_REVIEW_MISSING, detail: `${detail} (PRE-PR-BEFORE-FIRST-PUSH). Record the review with: ${RECORD_COMMAND}` });
+  const resolve = (ref: string) => { try { return git(cwd, ["rev-parse", "--verify", `${ref}^{commit}`]); } catch { return null; } };
   let branch = wanted;
   if (!branch) { try { branch = git(cwd, ["symbolic-ref", "HEAD"]).replace(/^refs\/heads\//u, ""); } catch { /* detached HEAD: compare HEAD only */ } }
   const heads = (branch ? [resolve(`refs/heads/${branch}`), resolve(`refs/remotes/origin/${branch}`)] : [resolve("HEAD")]).filter(Boolean);
   if (!heads.length) return missing(`cannot resolve the branch head ${branch ?? "HEAD"} from git; run git fetch origin and retry`);
   if (new Set(heads).size > 1) return missing(`local ${branch} and origin/${branch} name different commits, so the PR content is not the reviewed local head`);
-  const [head] = heads;
+  const [head] = heads as string[]; // cast: the filter above drops null.
   const direct = parseValid(path.join(recordDir(cwd), `${head}.json`));
   if (direct && direct.head === head) return { ok: true, head };
   if (rules === undefined) rules = resolveClassifyRules((await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(cwd) })).config);
-  const docsTest = (f) => ["docs", "test"].includes(classifyFile(f, rules));
-  let reachable = null;
+  const docsTest = (f: string) => ["docs", "test"].includes(classifyFile(f, rules));
+  let reachable: Set<string> | null = null;
   for (const ref of base ? [`origin/${base}`, base] : []) {
     try {
       const set = new Set(git(cwd, ["rev-list", `${ref}..${head}`]).split("\n").filter(Boolean));
@@ -82,7 +82,7 @@ export async function validatePrePrReview({ cwd = process.cwd(), head: wanted, b
       break;
     } catch { /* base ref unresolvable: try the next */ }
   }
-  let names = [];
+  let names: string[] = [];
   try { names = readdirSync(recordDir(cwd)).filter((n) => /^(?:[0-9a-f]{40}|[0-9a-f]{64})\.json$/u.test(n)); } catch { /* no records */ }
   for (const name of names) {
     const record = parseValid(path.join(recordDir(cwd), name));

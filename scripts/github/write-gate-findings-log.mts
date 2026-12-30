@@ -37,7 +37,8 @@ import { assertTmpRootOutsideLinkedWorktree, resolveGateArtifactTmpRoot } from "
 import { rejectClosingRefRemoval } from "../loop/_slice-linkage.mts";
 import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildHumanDecisionPath, buildLogPath } from "./_gate-artifact-paths.mts";
 import { GATE_NAMES, normalizeGate, normalizeVerdict } from "./_gate-names.mts";
-import { fingerprintFinding, normalizePriorItems } from "./_gate-finding-surface.mts";
+import { normalizePriorItems } from "./_round-ledger.mts";
+import { fingerprintFinding } from "./_gate-finding-text.mts";
 import { MAX_GATE_COMMENT_TEXT_LENGTH } from "./_gate-finding-text.mts";
 import { resolveRoundCause } from "./_round-cause.mts";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";

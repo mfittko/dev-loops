@@ -2,7 +2,7 @@
 import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mts";
 import { spawnRecorded } from "@dev-loops/core/github/gh-call-log";
 import { isUnpaced, takeGhSlot } from "@dev-loops/core/github/gh-throttle";
-import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { parseCommandArgs, parsePrNumber, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
 import { DEV_LOOP_CONTRACT_TRACE_CLASSIFICATION } from "@dev-loops/core/loop/public-dev-loop-routing";
@@ -17,20 +17,16 @@ import { ensureAsyncRunnerOwnership, recordWatchClaim as defaultRecordWatchClaim
 import { resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { resolveStaleRunnerMaxAgeMs } from "./_stale-runner-detection.mts";
 import { resolveRunId, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
-import { ghJson } from "@dev-loops/core/github/gh";
+import { viewPr } from "../github/view-pr.mts";
 import { spawnWatch } from "./watch-initial-copilot-pr.mts";
 import { assertNoOverlappingObserver, resolveWatchOwnership } from "@dev-loops/core/loop/watcher-exclusivity";
 import { buildExecutionUnitRecord } from "@dev-loops/core/loop/execution-record";
-import { parseArgs } from "node:util";
 import {
   EXTERNAL_HEALTHY_WAIT_TIMEOUT_POLICY,
   enforceExternalHealthyWaitTimeout,
 } from "@dev-loops/core/loop/timeout-policy";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
-const REMOVED_FLAGS = new Set([
-  "--force-rerequest-review",
-  "--probe-only",
-]);
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 const USAGE = `Usage: run-watch-cycle.mjs --repo <owner/name> --pr <number>
 Run one deterministic Copilot wait-cycle boundary.
 Required:
@@ -73,29 +69,116 @@ Exit codes:
   1  Argument error or runtime failure
   2  Invalid --jq filter
   3  Comment trust config refused (stderr JSON with a state field)`.trim();
-const parseError = buildParseError(USAGE);
-function rejectRemovedFlag(token) {
-  throw parseError(
-    `${token} has been removed. Copilot re-requests and probe-only mode are managed internally. Omit the flag.`,
-  );
+const parseError = (message: string) => buildParseError(USAGE)(message);
+type Env = NodeJS.ProcessEnv;
+type RunChild = typeof defaultRunChild;
+type CountedRunChild = RunChild & { countCalls?: (count: number) => void };
+type Handoff = Awaited<ReturnType<typeof runHandoff>>;
+interface WatchOwner { runId: string; target: string; head: string; waitKind: string; updatedAt?: unknown }
+interface Gate {
+  engaged: boolean;
+  ok: boolean;
+  reason?: string;
+  detail?: unknown;
+  prohibition?: unknown;
+  verdict?: object;
+  owner?: WatchOwner;
+  target?: string;
+  waitKind?: string;
 }
-async function fetchPrHeadBranch({ repo, pr }, { env, ghCommand, runChild = defaultRunChild }) {
-  const payload = await ghJson(["pr", "view", String(pr), "--repo", repo, "--json", "headRefName"], { env, ghCommand, runChild });
+type GateExclusivity = (waitKind: string, head: string | null) => Promise<Gate>;
+
+interface Args extends OutputOptions {
+  repo: string;
+  pr: number;
+  concise: boolean;
+  approvalWatch?: ReturnType<typeof parseDecisionWatch>;
+}
+
+/** What a watcher reports; each field can be absent. */
+interface WatchResult {
+  ok?: boolean;
+  status?: string;
+  settled?: boolean;
+  headSha?: unknown;
+  newReviews?: CommentBody[];
+  newComments?: CommentBody[];
+  newIssueComments?: CommentBody[];
+}
+
+interface CommentBody { body?: unknown }
+
+interface WatchArgs {
+  repo?: string;
+  pr?: number;
+  pollIntervalMs: number;
+  timeoutMs: number;
+}
+
+interface CycleResult {
+  ok: boolean;
+  state?: string;
+  snapshot?: Handoff["snapshot"];
+  handoffAction?: string;
+  allowedTransitions?: unknown;
+  nextAction?: string;
+  roundCapCleanEligible?: boolean;
+  loopDisposition?: string;
+  cycleDisposition?: string;
+  terminal?: boolean;
+  requestWatchContract?: unknown;
+  reviewRequestStatus?: string;
+  watchArgs?: WatchArgs;
+  watchTimeoutPolicy?: { classification: string };
+  watcherExclusivity?: object;
+  executionRecord?: ReturnType<typeof buildWatchCycleExecutionRecord>;
+  ciWatchArgs?: WatchArgs;
+  ciWatch?: WatchResult;
+  watchStatus?: string;
+  watch?: WatchResult;
+  sessionActivity?: { activity?: string; runId?: number | null };
+  contractTrace?: object;
+  repo?: string;
+  pr?: number;
+  recovery?: string;
+  approval?: object;
+}
+
+/** The seams of one cycle; a test replaces them. */
+interface CycleSeams {
+  env?: Env;
+  ghCommand?: string;
+  runChild?: RunChild;
+  runHandoffImpl?: typeof runHandoff;
+  watchCopilotReviewImpl?: typeof watchCopilotReview;
+  watchCiStatusImpl?: typeof watchCiStatus;
+  detectCopilotSessionActivityImpl?: typeof detectCopilotSessionActivity;
+  fetchPrHeadBranchImpl?: typeof fetchPrHeadBranch;
+  watchWorkflowRunImpl?: typeof watchWorkflowRun;
+  ensureOwnershipImpl?: typeof ensureAsyncRunnerOwnership;
+  recordWatchClaimImpl?: typeof defaultRecordWatchClaim;
+  detectSessionActivity?: boolean;
+  spawnImpl?: typeof spawnRecorded;
+  cwd?: string;
+}
+
+async function fetchPrHeadBranch({ repo, pr }: { repo: string; pr: number }, { env, runChild = defaultRunChild }: { env: Env; runChild?: RunChild }) {
+  const { pr: payload } = await viewPr({ repo, pr, fields: "headRefName" }, { env, runChild });
   if (typeof payload.headRefName !== "string" || payload.headRefName.trim().length === 0) {
     throw new Error("Missing required PR facts: headRefName");
   }
   return payload.headRefName.trim();
 }
 export async function watchWorkflowRun(
-  { repo, runId, timeoutMs = null },
-  deps,
+  { repo, runId, timeoutMs = null }: { repo: string; runId: number; timeoutMs?: number | null },
+  deps: { env: Env; ghCommand: string; spawnImpl?: typeof spawnRecorded; setTimeoutImpl?: typeof setTimeout; clearTimeoutImpl?: typeof clearTimeout },
 ) {
   const { env, ghCommand } = deps;
   // No await for an attested stub: spawn must stay synchronous with the call.
   if (ghCommand === "gh" && !isUnpaced(env)) await takeGhSlot({ env });
   return spawnWatch({ repo, runId, timeoutMs }, deps);
 }
-function determineWatchTimeout(defaultTimeoutMs) {
+function determineWatchTimeout(defaultTimeoutMs: number) {
   return enforceExternalHealthyWaitTimeout({
     timeoutMs: defaultTimeoutMs,
     contextLabel: "Copilot review wait",
@@ -111,6 +194,16 @@ function buildWatchCycleContractTrace({
   workflowRunWatch = null,
   ciWatchArgs = null,
   ciWatchStatus = null,
+}: {
+  handoff: Handoff;
+  watchArgs?: WatchArgs | null;
+  watchTimeoutPolicy?: { classification: string } | null;
+  watchStatus?: string;
+  cycleDisposition?: string;
+  sessionActivity?: CycleResult["sessionActivity"] | null;
+  workflowRunWatch?: object | null;
+  ciWatchArgs?: WatchArgs | null;
+  ciWatchStatus?: string | null;
 }) {
   // The CI-watch branch (waiting_for_ci) routes through probe-ci-status.mjs even
   // though handoff.action !== "watch". It is an observational wait, so it mirrors
@@ -184,13 +277,14 @@ function buildWatchCycleContractTrace({
 // heartbeat the claim ages to stale across a single watch and the next step is
 // refused. Refresh the lease on entry, on a periodic interval below
 // the stale window, and once more on return so the resuming runner has a fresh claim.
-async function runWatchHoldingLease(watchFactory, { repo, pr, env, cwd, ensureOwnershipImpl }) {
+async function runWatchHoldingLease<T>(watchFactory: () => T, { repo, pr, env, cwd, ensureOwnershipImpl }: { repo: string; pr: number; env: Env; cwd: string; ensureOwnershipImpl: typeof ensureAsyncRunnerOwnership }) {
   const heartbeat = async () => {
     try {
       // claimIfMissing:true self-heals a missing record but never stomps a live
       // competitor (assertRunnerOwnership refuses to write on OWNERSHIP_LOST), so
       // fail-closed competitor semantics are preserved.
-      await ensureOwnershipImpl({ repo, pr, env, cwd, claimIfMissing: true, requireExisting: false });
+      const claim = { repo, pr, env, cwd, claimIfMissing: true, requireExisting: false };
+      await ensureOwnershipImpl(claim);
     } catch {
       // best-effort: a heartbeat failure must never affect the watch
     }
@@ -206,66 +300,40 @@ async function runWatchHoldingLease(watchFactory, { repo, pr, env, cwd, ensureOw
     await heartbeat();
   }
 }
-export function parseWatchCycleCliArgs(argv) {
-  const options = {
-    help: false,
-    repo: undefined,
-    pr: undefined,
-    concise: false,
-    jq: undefined,
-    silent: false,
-  };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      pr: { type: "string" },
-      concise: { type: "boolean" },
-      summary: { type: "boolean" },
-      "approval-watch": { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
+const OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  repo: { type: "string" },
+  pr: { type: "string" },
+  concise: { type: "boolean", inline: "ignore" },
+  summary: { type: "boolean", inline: "ignore" },
+  "approval-watch": { type: "string" },
+};
+/** A removed flag stays out of OPTIONS, which holds only flags that --help names, and keeps its own refusal. */
+function parseTokens(argv: string[]) {
+  try {
+    return parseCommandArgs<Partial<Omit<Args, "pr" | "approvalWatch">> & { pr?: string; approvalWatch?: string; summary?: boolean }>(argv, OPTIONS, parseError, { positionalLabel: null, flagPattern: /^--/u });
+  } catch (error) {
+    const removed = /^Unknown argument: (--force-rerequest-review|--probe-only)$/u.exec((error as Error).message)?.[1];
+    if (removed) {
+      throw parseError(`${removed} has been removed. Copilot re-requests and probe-only mode are managed internally. Omit the flag.`);
     }
-    if (token.kind !== "option") {
-      continue;
+    throw error;
+  }
+}
+/** `repo` and `pr` are set unless `help` is. */
+export function parseWatchCycleCliArgs(argv: string[]): Args {
+  const { summary, pr, approvalWatch, ...args } = parseTokens(argv);
+  // cast: the two checks below give `repo` and `pr` their values or throw.
+  const options = { help: false, repo: undefined, pr: undefined, jq: undefined, silent: false, ...args, concise: Boolean(args.concise || summary) } as unknown as Args;
+  if (options.help) return options;
+  options.repo = (options.repo as string | undefined)?.trim()!;
+  if (pr !== undefined) options.pr = parsePrNumber(pr, parseError);
+  if (approvalWatch !== undefined) {
+    try {
+      options.approvalWatch = parseDecisionWatch(approvalWatch);
+    } catch (error) {
+      throw parseError((error as Error).message);
     }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (REMOVED_FLAGS.has(token.rawName)) {
-      rejectRemovedFlag(token.rawName);
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePrNumber(requireTokenValue(token, parseError), parseError);
-      continue;
-    }
-    if (token.name === "concise" || token.name === "summary") {
-      options.concise = true;
-      continue;
-    }
-    if (token.name === "approval-watch") {
-      try {
-        options.approvalWatch = parseDecisionWatch(requireTokenValue(token, parseError));
-      } catch (error) {
-        throw parseError(error.message);
-      }
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
   }
   if (options.repo === undefined || options.pr === undefined) {
     throw parseError("run-watch-cycle requires both --repo <owner/name> and --pr <number>");
@@ -288,9 +356,9 @@ export function parseWatchCycleCliArgs(argv) {
 // (`assertNoOverlappingObserver`). A blocked verdict never authorizes a second
 // observer — the coordinator waits on the owner's evidence instead.
 async function gateWatcherExclusivity(
-  { repo, pr, head, waitKind, env, cwd },
-  { recordWatchClaimImpl = defaultRecordWatchClaim, nowMs = Date.now(), staleAfterMs } = {},
-) {
+  { repo, pr, head, waitKind, env, cwd }: { repo: string; pr: number; head: string | null; waitKind: string; env: Env; cwd: string },
+  { recordWatchClaimImpl = defaultRecordWatchClaim, nowMs = Date.now(), staleAfterMs }: { recordWatchClaimImpl?: typeof defaultRecordWatchClaim; nowMs?: number; staleAfterMs?: number } = {},
+): Promise<Gate> {
   const runId = resolveRunId(env, { cwd });
   if (runId === null) {
     if (resolveRuntimeHarness(env) === "codex") {
@@ -302,7 +370,8 @@ async function gateWatcherExclusivity(
   if (typeof head !== "string" || head.trim().length === 0) {
     return { engaged: true, ok: false, reason: "missing_head", target, waitKind };
   }
-  const claim = await recordWatchClaimImpl({ repo, pr, runId, head: head.trim(), waitKind, cwd });
+  const request = { repo, pr, runId, head: head.trim(), waitKind, cwd };
+  const claim = await recordWatchClaimImpl(request);
   if (!claim.ok) {
     // Not the boundary owner — a watcher here would be a second observer.
     let prohibition = null;
@@ -320,7 +389,9 @@ async function gateWatcherExclusivity(
     now: nowMs,
     staleAfterMs,
   });
-  return { engaged: true, ok: verdict.ok, reason: verdict.ok ? verdict.status : verdict.reason, verdict, owner, target, waitKind };
+  // cast: the untyped resolver gives `status` on success and `reason` else.
+  const outcome = verdict as { status?: string; reason?: string };
+  return { engaged: true, ok: verdict.ok, reason: verdict.ok ? outcome.status : outcome.reason, verdict, owner, target, waitKind };
 }
 // Map an observed CI watcher result to the resolver's transition status, or
 // null when the observation does not correspond to a resolver transition. A
@@ -332,7 +403,7 @@ async function gateWatcherExclusivity(
 // would fall back to the pre-watch owned head and fabricate a validated
 // advance; `workflow_run` is gated pre-watch but its watch result carries no
 // transition. Neither is handled here.
-function watchResultToTransitionStatus(watchResult) {
+function watchResultToTransitionStatus(watchResult: WatchResult | null | undefined) {
   // A watcher result is only a valid observation when ok === true. A malformed
   // result (e.g. { ok:false, status:"success", settled:true }) must never map
   // to a transition (fail-closed: non-advancing, not a silent success).
@@ -356,7 +427,14 @@ function watchResultToTransitionStatus(watchResult) {
 // the resolver blocks — current-head validation, re-baseline instead of
 // advancing. Returns null when the gate did not engage (single-runner) or the
 // observation has no resolver transition.
-function resolveWatchTransitionVerdict({ gate, waitKind, watchResult, nowMs, staleAfterMs }) {
+interface TransitionInput {
+  gate: Gate | null;
+  waitKind: string;
+  watchResult: WatchResult | null | undefined;
+  nowMs: number;
+  staleAfterMs?: number;
+}
+function resolveWatchTransitionVerdict({ gate, waitKind, watchResult, nowMs, staleAfterMs }: TransitionInput) {
   if (!gate?.engaged || !gate.ok || !gate.owner) return null;
   const transitionStatus = watchResultToTransitionStatus(watchResult);
   if (transitionStatus === null) return null;
@@ -386,7 +464,7 @@ function resolveWatchTransitionVerdict({ gate, waitKind, watchResult, nowMs, sta
 // (which calls recordWatchClaimImpl, fail-closed if this run no longer owns
 // the boundary) before resolving the transition verdict, so a takeover/lease
 // loss during the wait always blocks the advance.
-async function resolvePostWatchTransition({ waitKind, watchResult, gate, gateExclusivityImpl, nowMs, staleAfterMs }) {
+async function resolvePostWatchTransition({ waitKind, watchResult, gate, gateExclusivityImpl, nowMs, staleAfterMs }: TransitionInput & { gateExclusivityImpl: GateExclusivity }) {
   if (!gate?.engaged || !gate.ok || !gate.owner) return null;
   const transitionStatus = watchResultToTransitionStatus(watchResult);
   if (transitionStatus === null) return null;
@@ -409,7 +487,7 @@ async function resolvePostWatchTransition({ waitKind, watchResult, gate, gateExc
 // watchTimeoutPolicy is populated (that path's handoff action is "stop"), so
 // this always ensures the coordinator's healthy-wait/escalation timeout
 // policy is present on a blocked result rather than silently absent.
-function attachWatcherExclusivityBlock(result, gate) {
+function attachWatcherExclusivityBlock(result: CycleResult, gate: Omit<Gate, "engaged" | "ok">) {
   if (result.watchTimeoutPolicy === undefined) {
     result.watchTimeoutPolicy = EXTERNAL_HEALTHY_WAIT_TIMEOUT_POLICY;
   }
@@ -437,7 +515,7 @@ export function buildWatchCycleExecutionRecord({
   harness = "pi",
   localToolTimeMs,
   toolCalls,
-}) {
+}: { owner?: { runId?: string } | null; cycleDisposition?: string; headSha: string; harness?: string; localToolTimeMs?: number; toolCalls?: number }) {
   const noModelTurnReason = "watch cycle performs no model turn; no provider tokens consumed";
   return buildExecutionUnitRecord({
     harness,
@@ -460,7 +538,7 @@ export function buildWatchCycleExecutionRecord({
   });
 }
 export async function runWatchCycle(
-  options,
+  options: Args,
   {
     env = process.env,
     ghCommand = "gh",
@@ -476,12 +554,12 @@ export async function runWatchCycle(
     detectSessionActivity = false,
     spawnImpl = spawnRecorded,
     cwd = process.cwd(),
-  } = {},
-) {
+  }: CycleSeams = {},
+): Promise<CycleResult> {
   const leaseCwd = resolveRepoRoot(cwd);
   const nowMs = Date.now();
   const exclusivityStaleAfterMs = resolveStaleRunnerMaxAgeMs({}, env);
-  const gateExclusivity = (waitKind, head) => gateWatcherExclusivity(
+  const gateExclusivity: GateExclusivity = (waitKind, head) => gateWatcherExclusivity(
     { repo: options.repo, pr: options.pr, head, waitKind, env, cwd: leaseCwd },
     { recordWatchClaimImpl, nowMs, staleAfterMs: exclusivityStaleAfterMs },
   );
@@ -491,30 +569,33 @@ export async function runWatchCycle(
     if (!repoSlugEquals(repo, approvalWatch.repo) || pr !== approvalWatch.pr) {
       throw new Error(`The approval handoff belongs to ${approvalWatch.repo}#${approvalWatch.pr}. Use that PR or re-run the preflight for ${repo}#${pr}.`);
     }
-    const blocked = (gate) => {
+    const blocked = (gate: Omit<Gate, "engaged" | "ok">) => {
       const recovery = "Use the existing lane owner or re-run startup to reconcile ownership before watching.";
       return attachWatcherExclusivityBlock({
         ok: false, repo, pr, recovery,
         approval: { status: "blocked", reason: gate.detail ?? gate.reason, recovery },
       }, gate);
     };
-    const ownership = await ensureOwnershipImpl({ repo, pr, env, cwd: leaseCwd });
+    // A variable, not a literal: the untyped runner-coordination module types only its defaulted keys.
+    const lane = { repo, pr, env, cwd: leaseCwd };
+    const ownership = await ensureOwnershipImpl(lane);
     if (!ownership.ok) return blocked({ reason: ownership.error, detail: ownership.message, target: `${repo}#${pr}`, waitKind: "approval" });
     const gate = await gateExclusivity("approval", approvalWatch.headSha);
     if (!gate.ok) return blocked(gate);
-    const approval = await watchSignedDecision(approvalWatch, { env, ghCommand, runChild });
-    return { ok: approval.status !== "blocked", repo, pr, approval };
+    const watchSeams = { env, ghCommand, runChild };
+    const approval = await watchSignedDecision(approvalWatch, watchSeams);
+    return { ok: (approval as { status?: string }).status !== "blocked", repo, pr, approval };
   }
   // Counts the actual gh/network calls this cycle issues through the shared
   // runChild seam — buildWatchCycleExecutionRecord's toolCalls must report
   // the real count, never a hardcoded telemetry zero.
   let toolCallCount = 0;
-  const countedRunChild = (...args) => {
+  const countedRunChild: CountedRunChild = (...args: Parameters<RunChild>) => {
     toolCallCount += 1;
     return runChild(...args);
   };
   // The CI, thread, comment and review reads go through the client and start no child, so they report their own count here.
-  countedRunChild.countCalls = (count) => {
+  countedRunChild.countCalls = (count: number) => {
     toolCallCount += count;
   };
   // watchWorkflowRun spawns `gh run watch` directly (it needs a persistent
@@ -523,7 +604,7 @@ export async function runWatchCycle(
   // spawnImpl seam instead of countedRunChild. Same toolCallCount, same
   // buildWatchCycleExecutionRecord read below — this spawn must not be
   // under-reported just because it uses a different seam.
-  const countedSpawn = (...args) => {
+  const countedSpawn = (...args: Parameters<typeof spawnRecorded>) => {
     toolCallCount += 1;
     return spawnImpl(...args);
   };
@@ -534,7 +615,7 @@ export async function runWatchCycle(
   // Sourced from the existing run-context harness-detection seam, not a new
   // per-harness branch in this loop.
   const harness = resolveRuntimeHarness(env);
-  const result = {
+  const result: CycleResult = {
     ok: true,
     handoffAction: handoff.action,
     state: handoff.state,
@@ -560,7 +641,7 @@ export async function runWatchCycle(
   }
   // Best-effort telemetry attach: a malformed/absent head must never break
   // the cycle itself, only the (optional) record.
-  const attachExecutionRecord = (owner) => {
+  const attachExecutionRecord = (owner: WatchOwner | null) => {
     if (!headSha) return;
     try {
       result.executionRecord = buildWatchCycleExecutionRecord({
@@ -644,11 +725,11 @@ export async function runWatchCycle(
     result.watchTimeoutPolicy = EXTERNAL_HEALTHY_WAIT_TIMEOUT_POLICY;
   }
   const persistentWatchTimeoutMs = determineWatchTimeout(
-    handoff.watchArgs.timeoutMs,
+    handoff.watchArgs!.timeoutMs,
   );
   let workflowRunWatch = null;
   if (detectSessionActivity) {
-    const headBranch = await fetchPrHeadBranchImpl({ repo: options.repo, pr: options.pr }, { env, ghCommand, runChild: countedRunChild });
+    const headBranch = await fetchPrHeadBranchImpl({ repo: options.repo, pr: options.pr }, { env, runChild: countedRunChild });
     const session = await detectCopilotSessionActivityImpl(
       {
         repo: options.repo,
@@ -671,7 +752,8 @@ export async function runWatchCycle(
         () => watchWorkflowRunImpl(
           {
             repo: options.repo,
-            runId: session.runId,
+            // cast: Number.isInteger above excludes null.
+            runId: session.runId as number,
             timeoutMs: persistentWatchTimeoutMs,
           },
           { env, ghCommand, spawnImpl: countedSpawn },
@@ -682,7 +764,7 @@ export async function runWatchCycle(
         attempted: true,
         timeoutMs: persistentWatchTimeoutMs,
         runId: session.runId,
-        status: workflowWatchResult?.status ?? "unknown",
+        status: (workflowWatchResult as { status?: string } | undefined)?.status ?? "unknown",
       };
     }
   }
@@ -693,7 +775,7 @@ export async function runWatchCycle(
     return result;
   }
   const watchOptions = {
-    ...handoff.watchArgs,
+    ...handoff.watchArgs!,
     timeoutMs: persistentWatchTimeoutMs,
   };
   const watch = await watchCopilotReviewImpl(watchOptions, { env, ghCommand, runChild: countedRunChild });
@@ -735,7 +817,7 @@ export async function runWatchCycle(
 // next action, AND the current round's new Copilot comment bodies (from the
 // embedded watch probe result). This is the field set the loop needs to read
 // without parsing the full JSON blob.
-export function formatWatchCycleConcise(result) {
+export function formatWatchCycleConcise(result: CycleResult) {
   const snapshot = result.snapshot ?? {};
   const lines = [
     `Watch cycle: PR #${snapshot.prNumber ?? "?"}`,
@@ -757,7 +839,7 @@ export function formatWatchCycleConcise(result) {
     ...(watch.newReviews ?? []).map((r) => ({ kind: "review", body: r.body })),
     ...(watch.newComments ?? []).map((c) => ({ kind: "threadComment", body: c.body })),
     ...(watch.newIssueComments ?? []).map((c) => ({ kind: "issueComment", body: c.body })),
-  ].filter((entry) => typeof entry.body === "string" && entry.body.trim().length > 0);
+  ].filter((entry): entry is { kind: string; body: string } => typeof entry.body === "string" && entry.body.trim().length > 0);
   if (bodies.length > 0) {
     lines.push("  new Copilot comment bodies this round:");
     for (const entry of bodies) {
@@ -770,44 +852,24 @@ export function formatWatchCycleConcise(result) {
   }
   return lines.join("\n");
 }
-export async function runCli(
-  argv = process.argv.slice(2),
-  {
-    stdout = process.stdout,
-    env = process.env,
-    ghCommand = "gh",
-    runChild = defaultRunChild,
-    runHandoffImpl = runHandoff,
-    watchCopilotReviewImpl = watchCopilotReview,
-  } = {},
-) {
-  const options = parseWatchCycleCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
-  const result = await runWatchCycle(options, {
-    env,
-    ghCommand,
-    runChild,
-    runHandoffImpl,
-    watchCopilotReviewImpl,
-    detectSessionActivity: true,
-  });
-  if (options.concise && !options.approvalWatch && options.jq === undefined && !options.silent) {
-    stdout.write(`${formatWatchCycleConcise(result)}\n`);
-    return result.ok === false ? 1 : 0;
-  }
-  return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout });
+interface CliSeams extends CycleSeams {
+  loadTrustConfig?: () => unknown;
 }
-if (isDirectCliRun(import.meta.url)) {
-  loadCommentTrustConfigOrExit(undefined, () => parseWatchCycleCliArgs(process.argv.slice(2)).help);
-  runCli().then((code) => {
-    if (typeof code === "number") {
-      process.exitCode = code;
-    }
-  }).catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
+const SHELL: CommandShell<Args, CycleResult, CliSeams> = {
+  usage: `${USAGE}\n`,
+  parse: parseWatchCycleCliArgs,
+  strictPaths: false,
+  formatError: formatCliError,
+  loadTrust: (_options, { loadTrustConfig = () => loadCommentTrustConfigOrExit(undefined) }) => loadTrustConfig(),
+  operate: (options, { env, ghCommand, runChild = defaultRunChild, runHandoffImpl = runHandoff, watchCopilotReviewImpl = watchCopilotReview }) =>
+    runWatchCycle(options, { env, ghCommand, runChild, runHandoffImpl, watchCopilotReviewImpl, detectSessionActivity: true }),
+  render: (result, options) => (options.concise && !options.approvalWatch && options.jq === undefined && !options.silent
+    ? `${formatWatchCycleConcise(result)}\n`
+    : undefined),
+  // The concise summary of a refused cycle still exits 1; under --silent the code is the predicate.
+  exitCode: (result, options, code) => (!options.silent && code === 0 && result.ok === false ? 1 : code),
+};
+export async function runCli(argv: string[], io?: CommandIo & CliSeams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

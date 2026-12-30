@@ -2,12 +2,12 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { takeGhSlot } from "@dev-loops/core/github/gh-throttle";
 import { withSecondaryLimitBackoff } from "@dev-loops/core/github/gh";
-import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { parseIssueNumber, requireTokenValue } from "../_cli-primitives.mts";
+import { parseCommandArgs, parseIssueNumber } from "../_cli-primitives.mts";
 import { spawnRecorded } from "@dev-loops/core/github/gh-call-log";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { detectInitialCopilotPrState, LINKED_PR_STATE } from "./detect-initial-copilot-pr-state.mts";
 import { WAIT_CAP_MS, capWait, pendingFields, resolveTimeoutMs, scriptCommand } from "../lib/timeout-flag.mts";
 import { enforcePersistentInternalWaitTimeout, PERSISTENT_INTERNAL_WAIT_TIMEOUT_POLICY } from "@dev-loops/core/loop/timeout-policy";
@@ -15,9 +15,6 @@ import {
   DEFAULT_POLL_INTERVAL_MS,
   COPILOT_FIRST_DURABLE_WAIT_TIMEOUT_MS,
 } from "@dev-loops/core/loop/policy-constants";
-const REMOVED_FLAGS = new Set([
-  "--poll-interval-ms",
-]);
 const USAGE = `Usage: watch-initial-copilot-pr.mjs --repo <owner/name> --issue <number> [--timeout <seconds>]
 Wait for the Copilot-first bootstrap-only draft PR to become substantive.
 Polls detect-initial-copilot-pr-state in a durable loop until the linked PR
@@ -59,35 +56,58 @@ Exit codes:
   0  Success (ready_for_followup, timed_out, and prior_linked_pr_closed_unmerged are all ok:true)
   1  Argument error or gh failure
   2  Invalid --jq filter`.trim();
-const parseError = buildParseError(USAGE);
-function rejectRemovedFlag(token) {
-  throw parseError(
-    `${token} has been removed. The poll interval is a centralized policy constant. Omit the flag.`,
-  );
+// The poll interval flag has its own refusal.
+const parseError = (message: string) => buildParseError(USAGE)(message === "Unknown argument: --poll-interval-ms"
+  ? "--poll-interval-ms has been removed. The poll interval is a centralized policy constant. Omit the flag."
+  : message);
+
+interface WatchResult {
+  status: string;
 }
+
+interface SpawnRequest {
+  repo: string;
+  runId: number;
+  timeoutMs?: number | null;
+}
+
+interface SpawnDeps {
+  env: NodeJS.ProcessEnv;
+  ghCommand: string;
+  spawnImpl?: typeof spawnRecorded;
+  setTimeoutImpl?: typeof setTimeout;
+  clearTimeoutImpl?: typeof clearTimeout;
+}
+
 export async function watchCopilotRunUntilComplete(
-  { repo, runId, timeoutMs = null },
-  { env = process.env, ghCommand = "gh", spawn: spawnImpl = spawnWatch, now = Date.now, sleep } = {},
-) {
+  { repo, runId, timeoutMs = null }: SpawnRequest,
+  { env = process.env, ghCommand = "gh", spawn: spawnImpl = spawnWatch, now = Date.now, sleep }: {
+    env?: NodeJS.ProcessEnv;
+    ghCommand?: string;
+    spawn?: (request: SpawnRequest, deps: SpawnDeps) => Promise<WatchResult>;
+    now?: () => number;
+    sleep?: (ms: number) => Promise<unknown>;
+  } = {},
+): Promise<WatchResult> {
   // One deadline for all attempts: a retry after the backoff gets the remaining budget, never a fresh timeoutMs.
-  const deadline = Number.isInteger(timeoutMs) && timeoutMs >= 0 ? now() + timeoutMs : null;
+  const deadline = typeof timeoutMs === "number" && Number.isInteger(timeoutMs) && timeoutMs >= 0 ? now() + timeoutMs : null;
   let attempts = 0;
-  let first = null;
+  const first: { value?: WatchResult; error?: unknown } = {};
   const attempt = async () => {
     attempts += 1;
     const remaining = deadline === null ? timeoutMs : deadline - now();
     // Budget spent during the backoff: replay the first settled outcome unchanged (a thrown error or a resolved failed result), so a transport failure is never reported as RATE_LIMITED or as success.
-    if (attempts > 1 && deadline !== null && remaining <= 0) {
-      if ("error" in first) throw first.error;
+    if (attempts > 1 && deadline !== null && typeof remaining === "number" && remaining <= 0) {
+      if (first.value === undefined) throw first.error;
       return first.value;
     }
     if (ghCommand === "gh") await takeGhSlot({ env });
     try {
       const value = await spawnImpl({ repo, runId, timeoutMs: remaining }, { env, ghCommand });
-      if (attempts === 1) first = { value };
+      if (attempts === 1) first.value = value;
       return value;
     } catch (error) {
-      if (attempts === 1) first = { error };
+      if (attempts === 1) first.error = error;
       throw error;
     }
   };
@@ -95,16 +115,16 @@ export async function watchCopilotRunUntilComplete(
 }
 // The one bounded `gh run watch` child. A spawn error rejects after `close`; the spawn is synchronous with the call.
 export function spawnWatch(
-  { repo, runId, timeoutMs },
+  { repo, runId, timeoutMs }: SpawnRequest,
   {
     env,
     ghCommand,
     spawnImpl = spawnRecorded,
     setTimeoutImpl = setTimeout,
     clearTimeoutImpl = clearTimeout,
-  },
+  }: SpawnDeps,
 ) {
-  return new Promise((resolve, reject) => {
+  return new Promise<WatchResult>((resolve, reject) => {
     const child = spawnImpl(
       ghCommand,
       ["run", "watch", String(runId), "--repo", repo],
@@ -112,12 +132,12 @@ export function spawnWatch(
     );
     let stderr = "";
     let timedOut = false;
-    let spawnError = null;
-    let timeoutId = null;
-    child.stderr.on("data", (chunk) => {
+    let spawnError: Error | null = null;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    child.stderr?.on("data", (chunk) => {
       stderr += String(chunk);
     });
-    if (Number.isInteger(timeoutMs) && timeoutMs >= 0) {
+    if (typeof timeoutMs === "number" && Number.isInteger(timeoutMs) && timeoutMs >= 0) {
       timeoutId = setTimeoutImpl(() => {
         timedOut = true;
         child.kill("SIGTERM");
@@ -147,64 +167,38 @@ export function spawnWatch(
     });
   });
 }
-export function parseWatchInitialCopilotPrCliArgs(argv) {
-  const options = {
-    help: false,
-    repo: undefined,
-    issue: undefined,
-    pollIntervalMs: DEFAULT_POLL_INTERVAL_MS,
-    timeoutMs: COPILOT_FIRST_DURABLE_WAIT_TIMEOUT_MS,
-  };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      issue: { type: "string" },
-      timeout: { type: "string" },
-      resumed: { type: "boolean" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  const rawTimeout = {};
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (REMOVED_FLAGS.has(token.rawName)) {
-      rejectRemovedFlag(token.rawName);
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "issue") {
-      options.issue = parseIssueNumber(requireTokenValue(token, parseError), parseError);
-      continue;
-    }
-    if (token.name === "timeout") {
-      rawTimeout.timeout = requireTokenValue(token, parseError);
-      continue;
-    }
-    if (token.name === "resumed") {
-      // Internal: a re-issued capped wait carries the remaining budget, which the floor applies to only on the first call.
-      options.resumed = true;
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
-  if (options.repo === undefined || options.issue === undefined) {
+const OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  repo: { type: "string" },
+  issue: { type: "string" },
+  timeout: { type: "string" },
+  // Internal: a re-issued capped wait carries the remaining budget, which the floor applies to only on the first call.
+  resumed: { type: "boolean", inline: "ignore" },
+};
+
+interface Options extends OutputOptions {
+  repo: string;
+  issue: number;
+  pollIntervalMs: number;
+  timeoutMs: number;
+  resumed?: boolean;
+}
+
+interface Parsed extends OutputOptions {
+  repo?: string;
+  issue?: string;
+  timeout?: string;
+  resumed?: boolean;
+}
+
+export function parseWatchInitialCopilotPrCliArgs(argv: readonly string[]): Options {
+  const parsed = parseCommandArgs<Parsed>(argv, OPTIONS, parseError, { positionalLabel: null, flagPattern: /^--/u });
+  const { timeout, repo, issue, ...rest } = parsed;
+  const options: Options = { help: false, pollIntervalMs: DEFAULT_POLL_INTERVAL_MS, timeoutMs: COPILOT_FIRST_DURABLE_WAIT_TIMEOUT_MS, ...rest, repo: repo?.trim() ?? "", issue: 0 };
+  // The runner reads only `help` of a help call.
+  if (parsed.help) return options;
+  if (issue !== undefined) options.issue = parseIssueNumber(issue, parseError);
+  if (repo === undefined || issue === undefined) {
     throw parseError("watch-initial-copilot-pr requires both --repo <owner/name> and --issue <number>");
   }
   try {
@@ -213,7 +207,7 @@ export function parseWatchInitialCopilotPrCliArgs(argv) {
     throw parseError(error instanceof Error ? error.message : String(error));
   }
   try {
-    options.timeoutMs = resolveTimeoutMs(rawTimeout) ?? options.timeoutMs;
+    options.timeoutMs = resolveTimeoutMs({ timeout }) ?? options.timeoutMs;
     if (options.resumed) return options;
     if (options.timeoutMs !== 0 && options.timeoutMs < PERSISTENT_INTERNAL_WAIT_TIMEOUT_POLICY.minimumTimeoutMs) {
       throw new Error(`--timeout must be 0 or at least ${PERSISTENT_INTERNAL_WAIT_TIMEOUT_POLICY.minimumTimeoutMs / 1000} seconds for persistent waits`);
@@ -229,8 +223,15 @@ export function parseWatchInitialCopilotPrCliArgs(argv) {
   }
   return options;
 }
+interface Seams {
+  delayImpl?: (ms: number) => Promise<unknown>;
+  nowMs?: () => number;
+  detectInitialCopilotPrStateImpl?: typeof detectInitialCopilotPrState;
+  watchCopilotRunUntilCompleteImpl?: typeof watchCopilotRunUntilComplete;
+}
+
 export async function watchInitialCopilotPr(
-  options,
+  options: Pick<Options, "repo" | "issue" | "pollIntervalMs" | "timeoutMs" | "resumed">,
   {
     env = process.env,
     ghCommand = "gh",
@@ -239,7 +240,7 @@ export async function watchInitialCopilotPr(
     detectInitialCopilotPrStateImpl = detectInitialCopilotPrState,
     watchCopilotRunUntilCompleteImpl = watchCopilotRunUntilComplete,
     capMs = Infinity,
-  } = {},
+  }: Seams & { env?: NodeJS.ProcessEnv; ghCommand?: string; capMs?: number } = {},
 ) {
   const effectiveTimeoutMs = options.timeoutMs === 0
     ? 0
@@ -292,7 +293,7 @@ export async function watchInitialCopilotPr(
     }
     if (
       detection.state === LINKED_PR_STATE.COPILOT_SESSION_ACTIVE
-      && Number.isInteger(detection.sessionRunId)
+      && detection.sessionRunId !== null && Number.isInteger(detection.sessionRunId)
     ) {
       const watchResult = await watchCopilotRunUntilCompleteImpl(
         {
@@ -322,26 +323,28 @@ export async function watchInitialCopilotPr(
     }
   }
 }
-export async function runCli(
-  argv = process.argv.slice(2),
-  { stdout = process.stdout, stderr = process.stderr, env = process.env, ghCommand = "gh", ...watchDeps } = {},
-) {
-  const options = parseWatchInitialCopilotPrCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
+async function watchInitial(options: Options & { argv: string[] }, { env, ghCommand, ...watchDeps }: CommandContext & Seams) {
   // GATE-EXEC-BOUNDED-WAIT-CAP: the persistent-wait policy floor applies to the first call's request; one call waits at most the cap.
   const { timeoutMs, remainingMs } = capWait(options.timeoutMs);
-  let result = await watchInitialCopilotPr(options, { env, ghCommand, capMs: timeoutMs, ...watchDeps });
+  const result = await watchInitialCopilotPr(options, { env, ghCommand, capMs: timeoutMs, ...watchDeps });
   if (result.status === "timed_out" && remainingMs > 0) {
-    result = { ...result, ...pendingFields({ remainingMs, command: scriptCommand(import.meta.url), argv, carry: { "--resumed": true } }) };
+    return { ...result, ...pendingFields({ remainingMs, command: scriptCommand(import.meta.url), argv: options.argv, carry: { "--resumed": true } }) };
   }
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
+  return result;
 }
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
+
+const SHELL: CommandShell<Options & { argv: string[] }, Awaited<ReturnType<typeof watchInitial>>, Seams> = {
+  usage: `${USAGE}\n`,
+  parse: (argv) => ({ ...parseWatchInitialCopilotPrCliArgs(argv), argv }),
+  operate: watchInitial,
+  formatError: formatCliError,
+  strictPaths: false,
+};
+
+async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

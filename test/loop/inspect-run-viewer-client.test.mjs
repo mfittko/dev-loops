@@ -580,6 +580,10 @@ test("parseInspectRunViewerCliArgs normalizes repo values and rejects malformed 
     () => parseInspectRunViewerCliArgs(["--repo", "owner/repo", "--host", "   "]),
     /--host must not be empty/i,
   );
+
+  for (const token of ["--allow-non-localhost=false", "--allow-non-localhost=true", "--restart=false"]) {
+    assert.throws(() => parseInspectRunViewerCliArgs(["--host", "0.0.0.0", token]), /Unknown argument/, token);
+  }
 });
 
 test("restartExistingPortListener is a no-op when nothing is listening", async () => {
@@ -766,25 +770,22 @@ test("formatInspectRunViewerUrl formats IPv4 and IPv6 hosts for copy-pasteable o
   assert.equal(formatInspectRunViewerUrl("0.0.0.0", 4311), "http://0.0.0.0:4311");
 });
 test("runCli explains missing lsof when --restart is requested", async () => {
-  await assert.rejects(
-    () => runCli([
-      "--repo",
-      "owner/repo",
-      "--restart",
-    ], {
-      stdout: { write() {} },
-      restartExistingPortListenerImpl: async () => {
-        const error = new Error("spawn lsof ENOENT");
-        error.code = "ENOENT";
-        error.path = "lsof";
-        throw error;
-      },
-    }),
-    (error) => {
-      assert.match(error.message, /--restart requires lsof\/POSIX support/i);
-      assert.equal(typeof error.usage, "string");
-      assert.match(error.usage, /--restart/);
-      return true;
+  let stderr = "";
+  const exitCode = process.exitCode;
+  await runCli(["--repo", "owner/repo", "--restart"], {
+    stdout: { write() {} },
+    stderr: { write: (chunk) => { stderr += chunk; } },
+    loadTrustConfig: () => {},
+    restartExistingPortListenerImpl: async () => {
+      const error = new Error("spawn lsof ENOENT");
+      error.code = "ENOENT";
+      error.path = "lsof";
+      throw error;
     },
-  );
+  });
+  assert.equal(process.exitCode, 1);
+  process.exitCode = exitCode ?? 0;
+  const line = JSON.parse(stderr);
+  assert.match(line.error, /--restart requires lsof\/POSIX support/i);
+  assert.equal(line.hint, "run with --help for usage");
 });

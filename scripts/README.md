@@ -312,26 +312,13 @@ Failure behavior:
 
 Wait for a new comment of a trusted author on a GitHub issue (the `discussion` role). `--help` lists the flags and the output shape.
 
-### `scripts/loop/watch-initial-copilot-pr.mjs`
-
-Takes `--timeout <seconds>` with a persistent-wait floor: a non-zero value must be at least `3600` (`0` = a single immediate check). A shorter value fails closed.
-
 ### `scripts/loop/detect-initial-copilot-pr-state.mjs`
 
 Detect the post-assignment issue-to-linked-PR seam for Copilot handoff.
 
-Required:
-- `--repo <owner/name>`
-- `--issue <number>`
-
 Contract:
 - uses `scripts/github/detect-linked-issue-pr.mjs` as the authoritative linked-PR selector
-- returns exactly one deterministic state:
-  - `no_linked_pr`
-  - `prior_linked_pr_closed_unmerged`
-  - `copilot_session_active`
-  - `waiting_for_initial_copilot_implementation`
-  - `linked_pr_ready_for_followup`
+- returns exactly one deterministic state
 - uses `scripts/loop/detect-copilot-session-activity.mjs` on the linked PR head branch for Copilot-authored draft PRs
 - while `activity=active`, emits `copilot_session_active` regardless of commit/file-count heuristics
 - approval-gated `action_required` Copilot/Actions runs are treated as observational (non-active) for this bootstrap seam
@@ -347,15 +334,9 @@ Contract:
   - exactly 0 changed files
 - fails closed with explicit error output when required PR facts cannot be fetched
 
-Success output shape:
-- `{ "ok": true, "repo": "owner/name", "issue": 59, "state": "...", "prNumber": 79|null, "prUrl": "..."|null, "headBranch": "..."|null, "authorLogin": "Copilot"|null, "isDraft": true|false|null, "changedFiles": 0|null, "commitCount": 1|null, "soleCommitHeadline": "Initial plan"|null, "sessionActivity": "active"|"concluded"|"idle"|null, "sessionRunId": 123|null, "sessionRunName": "..."|null, "sessionRunStatus": "..."|null, "sessionRunConclusion": string|null, "sessionRunCreatedAt": "..."|null, "sessionConfidence": "high"|null }`
-
 ### `scripts/loop/conductor-monitor.mjs`
 
 Aggregate the current Copilot-loop status for every open PR in one repository.
-
-Required:
-- `--repo <owner/name>`
 
 Contract:
 - lists all open PRs via `gh pr list --state open --limit 1000` to avoid GitHub CLI default truncation
@@ -364,45 +345,18 @@ Contract:
 - reports `queue_complete` when the open-PR queue is empty
 - keeps the current implementation human-in-the-loop; fully autonomous monitor ownership is a follow-up slice
 
-Success output shape:
-- `{ "ok": true, "repo": "owner/name", "checkedAt": "...", "prCount": 2, "queueStatus": "queue_complete"|"monitoring"|"attention_needed", "needsAttentionCount": 0, "summary": { "waiting": 0, "needsAttention": 0, "blocked": 0, "done": 0 }, "prs": [...] }`
-
-Failure behavior:
-- malformed arguments and unexpected `gh` failures emit `{ "ok": false, "error": "..." }` on stderr and exit non-zero
-
 ### `scripts/loop/detect-copilot-session-activity.mjs`
 
 Detect deterministic Copilot workflow session activity on a branch.
 
-Required:
-- `--repo <owner/name>`
-- `--branch <name>`
-
-Optional:
-- `--limit <positive-integer>` (default `20`)
-
 Contract:
 - uses `gh run list --branch <branch>` as the primary signal
 - pattern-matches known Copilot run names (`Copilot coding for issue`, `Addressing comment on PR`, `Addressing review on PR`)
-- classifies activity as:
-  - `active` when a matching run is currently in progress
-  - `concluded` when the most recent matching run is completed
-  - `concluded` (non-blocking observational) when a matching run is approval-gated in `action_required`; the payload still preserves the raw `runStatus` / `runConclusion` strings for debugging
-  - `idle` when no matching runs are found
-
-Failure behavior:
-- malformed arguments and unexpected `gh` failures emit `{ "ok": false, "error": "..." }` on stderr and exit non-zero
+- an approval-gated (`action_required`) run keeps the raw `runStatus` / `runConclusion` strings in the payload for debugging
 
 ### `scripts/loop/copilot-pr-handoff.mjs`
 
-Thin high-level helper for the common Copilot PR follow-up handoff path.
-
-Required:
-- `--repo <owner/name>`
-- `--pr <number>`
-
-Optional:
-- `--watch-status <changed|timeout|idle>` — refresh deterministic state after a prior watcher observation; this readback mode never requests review again, but it resolves the request tool's converged-once carry, so it never reads `ready_to_rerequest_review` where the request tool would return `suppressed_post_convergence` (the carry is reported as `carriedConvergence`; when the carry facts are unavailable it keeps the state and reports `carryUnverified: "carry facts unavailable"`)
+Thin high-level helper for the common Copilot PR follow-up handoff path. Run it with `--help` for options, output shape and exit codes.
 
 Contract:
 - this helper is the source of truth for normal request/re-request/watch routing on Copilot PR follow-up
@@ -411,41 +365,25 @@ Contract:
 - watch refresh (`--watch-status`) is observational-only; rely on refreshed `loopDisposition` + `terminal` to decide whether to continue or stop
 - explicit stop/blocked routing is machine-readable via `action: "stop"` plus `requestWatchContract.stopState`
 - when `DEVLOOPS_RUN_ID` is set to a non-empty value, the helper enforces one-runner-per-PR ownership and returns `runnerOwnership` details when a conflicting or displaced run must stop
-
-Success output shape:
-- `{ "ok": true, "action": "watch"|"fix"|"stop", "state": "...", "allowedTransitions": [...], "nextAction": "...", "snapshot": {...}, "reviewRequestStatus"?: "...", "fixerDispositionWarning"?: { "warning": "...", "incomplete": [...] }, "watchStatus"?: "...", "autoRerequestEligible": true|false, "sameHeadCleanConverged": true|false, "loopDisposition": "...", "terminal": true|false, "requestWatchContract": { "action": "...", "nextAction": "...", "requestStatus": "requested"|"already-requested"|"unavailable"|"failed"|"none", "routingState": "copilot_request_confirmed_waiting"|"ready_state_needs_copilot_request"|"draft_reset_requires_ready_state_reentry"|"non_ready_state", "watchEntryConfirmed": true|false, "watchArgs": { ... }|null, "stopState"?: "unavailable"|"blocked"|"draft_requires_ready_state_reentry"|"no_automatic_next_step" }, "watchTimeoutPolicy"?: { "classification": "external_healthy_wait", "minimumTimeoutMs": 1800000, "defaultTimeoutMs": 1800000 }, "watchArgs"?: { ... }, "runnerRelease"?: { "status": "...", "remedy"?: "..." } }`
 - `runnerRelease` (`{ "status": "...", "remedy"?: "..." }`) is emitted on every terminal result except the runner-ownership conflict stop, where the run holds no claim; a `skipped_no_async_run_id` status carries a `remedy`
-
-Failure behavior:
-- malformed arguments and unexpected `gh` failures emit `{ "ok": false, "error": "..." }` on stderr and exit non-zero
-- exception to the `gh` failure rule above: an unusable compare answer prints one plain-text line on stderr, before any JSON error, and does not change the exit code
 
 ### `scripts/loop/pr-runner-coordination.mjs`
 
-Durable one-runner-per-PR coordination helper.
-
 Subcommands:
-- `status` — inspect current ownership record for one PR; also emits `stale` (boolean) and `staleReason` (string) for the active owner
+- `status` — inspect current ownership record for one PR
 - `claim` — claim ownership when no active runner exists; otherwise fail closed with machine-readable conflict details
 - `takeover` — explicit replacement path that records prior/new run ids. It reads liveness first and refuses a live non-stale foreign owner with `active_run_exists` (exit 1, JSON on stderr, no state write). It pins the stale claim it read (owner run id and claim generation), so an owner that heartbeats before the locked write is not displaced. It reads no detector verdict, so its `taken_over` result carries no `recovery` field. A missing run id gives `run_id_required` regardless of owner state
 - `assert` — verify the current run still owns the PR; `--require-existing` fails closed when async pre-merge ownership proof is missing
 - `release` — clear ownership when the active run is done
 - `handoff` — atomically record the verified owner's exit signal and clear its claim
 
-Explicit completion handoff (routed form: `dev-loops loop runner-coordination handoff ...`):
-- `handoff --repo <owner/name> --pr <number> [--run-id <id>]` uses the verified runtime
-  identity when one exists (resolution order: `DEVLOOPS_RUN_ID`, the Pi run id variable, the native Pi
-  synthesis, then the linked worktree's `.pi/dev-loop-run-context.json`, never read in the main
-  checkout; or a verified native Codex child session);
-  a mismatching `--run-id` is `ownership_lost`. With no verified id, `--run-id <the id used at
-  claim>` is the identity and releases the claim only when it equals the active owner. Native
-  Codex still requires its verified thread identity; an explicit `--run-id` alone is refused
-  with `run_id_required`. With neither id, `run_id_required` names the remedy.
+Explicit completion handoff:
+- Native Codex still requires its verified thread identity; an explicit `--run-id` alone is refused
+  with `run_id_required`. With neither a verified id nor `--run-id`, `run_id_required` names the remedy.
 - Returns `handoff_recorded`, or `handoff_noop` without a state write when no active owner
   remains. Both exit 0 with JSON stdout containing `repo`, `pr`, `runId`, `activeRun: null`,
   `previousRun`, `exitSignals` and `filePath`. Unverified identity (`run_id_required`) or
   mismatched/foreign ownership (`ownership_lost`) exits 1 with JSON stderr and no state write.
-  Existing `--jq`/`--silent` output filtering applies.
 - This command is explicit; existing automatic release paths do not write new exit signals.
   A coordinator that owns a PR but will not reach a terminal stop runs it before returning its
   handback and records the returned status there. The coordinator must verify required children are
@@ -529,12 +467,7 @@ Agent-level stall probe (#1669). Detects whether a dev-loop child has stalled �
 N minutes with no pending supervisor request — without falsely bailing a sanctioned long watch (an
 active tool call that heartbeats its runner claim).
 
-Required: `--repo <owner/name>`
-
-Optional: `--pr <n>` (read sanctioned-watch heartbeat from runner-coordination state), `--status <path>`
-(until `status.json` `lastActivityAt`/`lastUpdate`), `--session <path>` (session.jsonl mtime when no
-`--status`), `--threshold-min <n>` (default 5), `--pending-request`, `--pending-marker <path>`,
-`--run-id <id>`, `--cwd <path>`, `--last-action <text>`.
+The `--status` turn signal is the `lastActivityAt` / `lastUpdate` field of `status.json`.
 
 Verdict statuses: `stalled` | `not_stalled` | `no_evidence`. Emits a structured verdict plus a
 recovery brief for a fresh-context dispatch. Pure detector lives in
@@ -543,11 +476,7 @@ recovery brief for a fresh-context dispatch. Pure detector lives in
 
 ### `scripts/loop/run-watch-cycle.mjs`
 
-Deterministic handoff → watch helper for one Copilot wait-cycle boundary.
-
-Required:
-- `--repo <owner/name>`
-- `--pr <number>`
+Deterministic handoff → watch helper for one Copilot wait-cycle boundary. Run it with `--help` for options, output shape and exit codes.
 
 Contract:
 - runs `copilot-pr-handoff.mjs` first and preserves its current state / next action / watch args
@@ -564,13 +493,6 @@ Contract:
 - reserves zero-timeout `idle` probes for explicit status/reattach checks; normal async waiting should use the emitted non-zero watch timeout
 - returns `cycleDisposition: "needs_followup"` when fresh Copilot activity appears or handoff already routed directly to `fix`
 - returns `cycleDisposition: "terminal"` only when handoff routed to `stop`
-
-Success output shape:
-- `{ "ok": true, "handoffAction": "watch"|"fix"|"stop", "state": "...", "allowedTransitions": [...], "nextAction": "...", "snapshot": {...}, "reviewRequestStatus"?: "...", "watchArgs"?: { ... }, "watchTimeoutPolicy"?: { "classification": "external_healthy_wait", "minimumTimeoutMs": 1800000, "defaultTimeoutMs": 1800000 }, "watchStatus"?: "changed"|"timeout"|"idle"|"no_review_pending", "watch"?: { ... }, "loopDisposition": "pending"|"unresolved_feedback"|"clean_converged"|"blocked"|"action_required"|"done", "cycleDisposition": "pending"|"needs_followup"|"terminal", "terminal": true|false }`
-
-Failure behavior:
-- malformed arguments and unexpected `gh` failures emit `{ "ok": false, "error": "..." }` on stderr and exit non-zero
-- exception to the `gh` failure rule above: an unusable compare answer prints one plain-text line on stderr, before any JSON error, and does not change the exit code
 
 ### `scripts/loop/detect-copilot-loop-state.mjs`
 
@@ -592,13 +514,6 @@ Two modes:
   prior `scripts/github/request-copilot-review.mjs` run, which can report `unavailable` or
   `failed` statuses that are not observable from static GitHub state alone.
 
-Optional (auto-detect mode only):
-- `--review-request-status <requested|already-requested|unavailable|none|failed>`
-  Override the Copilot review-request status with a known prior result. Skips the
-  `requested_reviewers` API call and injects the provided value directly into the snapshot.
-  Use when the caller already ran `request-copilot-review.mjs` and wants to inject its output
-  status without re-probing the reviewers endpoint.
-
 Snapshot schema (`--input` mode or `snapshot` field in success output):
 - `prExists` {boolean} — whether a PR was found
 - `prNumber` {number|null} — PR number if prExists, otherwise null
@@ -615,8 +530,7 @@ Snapshot schema (`--input` mode or `snapshot` field in success output):
   from [Copilot CI Status Contract](../skills/docs/copilot-ci-status-contract.md); `none` means no usable readiness signal yet
 - `agentFixStatus` {"applied"|null} — agent-provided: "applied" when code has been fixed
 
-Success output shape:
-- `{ "ok": true, "snapshot": { ... }, "state": "...", "allowedTransitions": [...], "nextAction": "...", "autoRerequestEligible": true|false, "sameHeadCleanConverged": true|false, "loopDisposition": "...", "terminal": true|false }`
+Success output fields:
 - `state` is one of the stable state names defined in [Copilot Loop State Graph](../skills/docs/copilot-loop-state-graph.md)
 - `allowedTransitions` is the list of states reachable from `state`
 - `nextAction` is a human-readable recommended next step
@@ -624,9 +538,6 @@ Success output shape:
 - `sameHeadCleanConverged` is `true` when the current head has clean convergence (a submitted Copilot review, zero unresolved and actionable threads, and CI not blocked), suppressing automatic same-head re-request
 - `loopDisposition` is the high-level refreshed classification: `pending`, `unresolved_feedback`, `clean_converged`, `blocked`, `action_required`, or `done`
 - `terminal` is `true` only for clean-converged, blocked, or done states; watcher timeout/idle must be treated as non-terminal until a refreshed detector output proves `terminal=true`
-
-Failure behavior:
-- Malformed arguments, unexpected `gh` failures, and review-thread detection failures emit `{ "ok": false, "error": "..." }` on stderr and exit non-zero
 
 Key behavioral guarantees:
 - When `unresolvedThreadCount > 0`, the state is always in the fix/reply-resolve family — never `waiting_for_copilot_review` or any wait state
@@ -794,30 +705,7 @@ transitions, a recommended next action, and the canonical reverse-sync action.
 This helper is intentionally snapshot-only: tracker-adapter lookups and live
 GitHub discovery remain outside this CLI.
 
-Required:
-- `--input <path>`
-
-Snapshot schema (`--input` JSON):
-- `trackerItemExists` {boolean} — whether a tracker work item was found
-- `trackerItemId` {string|null} — tracker item identifier if present
-- `prExists` {boolean} — whether a PR exists for the tracker item
-- `prNumber` {number|null} — PR number if known; `prNumber` with `prExists=false` is contradictory and blocked
-- `prDraft` {boolean} — whether the PR is still draft
-- `prMerged` {boolean} — whether the PR has been merged
-- `prClosed` {boolean} — whether the PR is closed on GitHub (merged PRs are also closed); `pr_closed_unmerged` is derived from `prClosed && !prMerged`
-
-Unlike the Copilot/reviewer loop snapshots, this tracker snapshot uses `prClosed` for the raw GitHub closed state. Merged PRs therefore set both `prMerged=true` and `prClosed=true`, while `pr_closed_unmerged` is derived from `prClosed && !prMerged`.
-
-This snapshot surface is intentionally limited to tracker identity plus PR lifecycle facts. It does not encode tracker-native workflow readiness/blocking/done state; higher-level callers must combine tracker-owned state separately when deciding whether opening a PR is appropriate.
-
-Success output shape:
-- `{ "ok": true, "snapshot": { ... }, "state": "...", "allowedTransitions": [...], "nextAction": "...", "reverseSyncAction": "..." }`
-
-Failure behavior:
-- malformed arguments emit `{ "ok": false, "error": "...", "usage": "..." }`
-  on stderr and exit non-zero
-- unreadable input files, invalid JSON, and invalid snapshot objects emit
-  `{ "ok": false, "error": "..." }` on stderr and exit non-zero
+A snapshot with a `prNumber` and `prExists=false` is contradictory and blocked.
 
 ### `scripts/loop/detect-reviewer-loop-state.mjs`
 
@@ -838,12 +726,8 @@ Two modes:
 - **Snapshot interpretation**: `--input <path>`
   Reads a pre-built snapshot JSON and interprets it without any `gh` calls.
 
-Optional (auto-detect mode only):
-- `--review-requested <true|false>`
-  Override review-request detection with a known prior result.
-- `--local-state <path>`
-  Inject local reviewer-loop metadata (planning/run/merge/draft-notification status) used for
-  deterministic planning/running/merge-ready and draft lifecycle transitions.
+The `--local-state` metadata holds planning, run, merge and draft-notification status. It drives the
+deterministic planning/running/merge-ready and draft lifecycle transitions.
 
 Success output shape:
 - `{ "ok": true, "snapshot": { ... }, "state": "...", "allowedTransitions": [...], "nextAction": "..." }`
@@ -860,15 +744,6 @@ Thin deterministic outer-loop wrapper for the Copilot PR remediation path. It co
 the existing Copilot and reviewer inner-loop detectors into one machine-readable outer
 action so bounded external waits remain owned by the same remediation family instead of
 looking like terminal run endpoints.
-
-Required:
-- `--repo <owner/name>`
-- `--pr <number>`
-
-Optional:
-- `--checkpoint-dir <path>`
-- `--copilot-input <path>`
-- `--reviewer-input <path>`
 
 Reviewer-scope contract:
 - reviewer scope is auto-resolved from the PR's requested reviewers (aggregate all-reviewer scope
@@ -896,26 +771,10 @@ Contract:
 - supports snapshot-input mode for deterministic gh-free testing
 
 Success output shape:
-- `{ "ok": true, "outerAction": "...", "copilotState": "...", "reviewerState": "...", "reviewerScope": { "mode": "all_reviewers"|"single_reviewer", "reviewerLogin": "..."|null }, "reason"?: "...", "branchIdentity"?: { ... }, "conductorRouting": { "routingOutcome": "...", "outerAction": "...", "stopReason": null|"...", "handoffEnvelope": { ... } }, "checkpoint": { ... } }`
-
-Failure behavior:
-- malformed arguments emit `{ "ok": false, "error": "...", "usage": "..." }` on stderr and exit non-zero
-- unexpected `gh` or `git` failures emit `{ "ok": false, "error": "..." }` on stderr and exit non-zero
+- `reviewerScope.mode` is `all_reviewers` or `single_reviewer`
+- `branchIdentity` is optional
 
 ### `scripts/loop/inspect-run.mjs`
-
-Read-only inspection entrypoint for one explicit Copilot PR outer-loop target.
-It composes current inner-loop facts into one JSON snapshot without attaching to
-an active worker or mutating local/runtime state.
-
-Required:
-- `--repo <owner/name>`
-- `--pr <number>`
-
-Optional:
-- `--steering-state-file <path>`
-- `--copilot-input <path>`
-- `--reviewer-input <path>` — pre-built reviewer snapshot JSON; skips live reviewer detection
 
 Contract:
 - is strictly read-only: it does not write checkpoints, mutate GitHub state, or create local artifacts
@@ -939,14 +798,7 @@ Contract:
 Success output shape:
 - `{ "ok": true, "schemaVersion": 1, "target": { "repo": "...", "pr": 17 }, "runId": "pr-17", "inspectedAt": "...", "activeStateFamily": "copilot-pr-outer-loop", "outerState": "...", "allowedTransitions"?: [...], "outerAction": "...", "activeFamilyState": "...", "statusClass": "...", "needsAttention": false, "sourceMode": "...", "trust": "...", "evidence": { ... }, "markers": { ... }, "loopIterations": { "available": true|false, ... }, "layers": { "reviewer": { "currentState": "...", "scope": { "mode": "all_reviewers"|"single_reviewer", "reviewerLogin": "..."|null }, ... }, ... } }`
 
-Failure behavior:
-- malformed arguments emit `{ "ok": false, "error": "..." }` on stderr and exit non-zero
-- unexpected runtime failures emit `{ "ok": false, "error": "..." }` on stderr and exit non-zero
-
 ### `scripts/loop/inspect-run-viewer.mjs`
-
-Owned read-only local/operator inspection dashboard layered on `inspect-run`.
-`inspect-run` remains authoritative for inspection/status state; the viewer owns local inbox discovery and read-only presentation/prioritization.
 
 Local lifecycle UX is driven from two operator surfaces that share one executor and one managed-instance record — the Pi extension's `/dev-loops inspect <action>` and the shell CLI's `dev-loops inspect <action>`:
 - `open [--repo <owner/name>]`
@@ -963,20 +815,11 @@ Ownership split for this slice:
 - when a repo-scoped command reuses an inbox-first managed viewer, the surfaced URL may include `?scope=<owner/name>` to pre-scope the inbox without replacing the managed instance
 - viewer script still owns HTTP server behavior, rendering, inbox/query behavior, and snapshot loading
 
-Optional:
-- `--repo <owner/name>` (repo-scope the inbox; otherwise the viewer starts in inbox-first mode)
-- `--host <host>` (default: `127.0.0.1`; non-loopback binds require `--allow-non-localhost`)
-- `--port <port>` (default: `4311`)
-- `--allow-non-localhost` (explicit opt-in for non-loopback binds such as `0.0.0.0` or LAN IPs)
-- `--restart` (manual/debug convenience only; requires `lsof` / POSIX support and `ps`; sends `SIGTERM` only to an earlier inspect-run viewer on that port. When another program listens there, or a listener's command line cannot be read, it signals no process and fails; stop that program or choose another `--port`)
-- `--steering-state-file <path>` (pass-through to `inspect-run`)
-- `--copilot-input <path>` (pass-through to `inspect-run`)
-- `--reviewer-input <path>` (pass-through to `inspect-run`)
+`--restart` failure: when another program listens on the port, or a listener's command line cannot be read, it signals no process and fails; stop that program or choose another `--port`.
 
 Contract:
 - current-slice posture: kept/promoted as an explicitly owned local/operator inspection dashboard (not a second public workflow entrypoint)
 - read-only: no GitHub mutations, no checkpoint writes, no steering writes, no worker attachment
-- ownership boundary: `inspect-run` owns authoritative inspection/status state; viewer owns local inbox discovery plus read-only operator presentation/prioritization
 - extension-managed lifecycle remains loopback-first and local-only; no remote/public hosting support
 - the script fallback still requires explicit `--allow-non-localhost` opt-in for non-loopback binds; do not expose inspection state on the network by default
 - GitHub-first launch boundary: repo scope is optional and PR selection happens through the viewer URL/query state, not a CLI `--pr` flag

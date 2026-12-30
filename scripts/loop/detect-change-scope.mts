@@ -1,13 +1,33 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
 import process from "node:process";
-import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { requireTokenValue } from "../_cli-primitives.mts";
+import { parseCommandArgs } from "../_cli-primitives.mts";
 import { DIFF_ISOLATION_FLAGS } from "../lib/git-delta.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
 import { isScopeCountExcluded, isVersionOnlyManifestChange } from "@dev-loops/core/loop/gate-dispatch-policy";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+import type { CommandIo, CommandShell, OutputOptions } from "../lib/jq-output.mts";
+
+interface Options extends OutputOptions {
+  base?: string;
+  head?: string;
+}
+
+/** The refs of one diff and the checkout that it runs in. */
+interface DiffTarget {
+  base?: string | null;
+  head?: string | null;
+  cwd?: string | null;
+}
+
+interface Scope {
+  ok: boolean;
+  filesChanged: number;
+  linesChanged: number;
+  error?: string;
+}
 
 const USAGE = `Usage: detect-change-scope.mjs [--base <ref>] [--head <ref>]
 Detect change scope from git diff (base...head when both are set). The counts and eligibleForLightMode are informational;
@@ -27,46 +47,15 @@ Exit codes:
   2   Invalid --jq filter
 `;
 
-const parseError = buildParseError(USAGE);
+const OPTIONS: Record<string, OptionSpec> = { ...COMMAND_OPTIONS, base: { type: "string" }, head: { type: "string" } };
 
-function parseCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      base: { type: "string" },
-      head: { type: "string" },
-      help: { type: "boolean", short: "h" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-
-  const opts = { base: null, head: null };
-  for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
-    if (token.kind !== "option") continue;
-    if (token.name === "help") {
-      if (token.value !== undefined) {
-        throw parseError(`unknown argument: ${token.rawName}=${token.value}`);
-      }
-      process.stdout.write(USAGE);
-      process.exit(0);
-    }
-    if (token.name === "base" || token.name === "head") {
-      opts[token.name] = requireTokenValue(token, parseError);
-      continue;
-    }
-    if (matchJqOutputToken(token, opts, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
-  return opts;
+function parseCliArgs(argv: string[]): Options {
+  return parseCommandArgs<Options>(argv, OPTIONS, buildParseError(USAGE), { positionalLabel: null });
 }
 // Parses `git diff --numstat -z`, skipping SCOPE_COUNT_EXCLUDE_GLOBS paths. A
 // rename record is `a\td\t\0old\0new\0` and is skipped only when both paths are
 // excluded (fail closed). Binary `-\t-` counts as one file with zero lines.
-export function parseGitNumstat(output) {
+export function parseGitNumstat(output: string) {
   const tokens = output.split("\0");
   let filesChanged = 0;
   let linesChanged = 0;
@@ -86,7 +75,7 @@ export function parseGitNumstat(output) {
 // an inherited GIT_DIR/GIT_WORK_TREE would otherwise resolve this diff against a
 // DIFFERENT repo than `cwd`, letting a poisoned env under-report scope and
 // fail-OPEN the light-mode size cap this function feeds.
-function detectScope({ base, head, cwd } = {}) {
+function detectScope({ base, head, cwd }: DiffTarget = {}): Scope {
   let diffArgs = [...DIFF_ISOLATION_FLAGS, "diff", "--no-ext-diff", "--numstat", "-z"];
   if (base && head) {
     diffArgs.push(`${base}...${head}`);
@@ -103,7 +92,7 @@ function detectScope({ base, head, cwd } = {}) {
   }
   return { ok: true, ...parseGitNumstat(output) };
 }
-function isEligibleForLightMode(scope, threshold) {
+function isEligibleForLightMode(scope: Pick<Scope, "filesChanged" | "linesChanged">, threshold: { maxFiles: number; maxLines: number }) {
   return scope.filesChanged <= threshold.maxFiles && scope.linesChanged <= threshold.maxLines;
 }
 /**
@@ -119,7 +108,7 @@ function isEligibleForLightMode(scope, threshold) {
  * poisoned env could return a clean path list and fail-OPEN the risk-path
  * floor this function feeds.
  */
-function detectMergeBaseChangedFiles({ base, head, cwd } = {}) {
+function detectMergeBaseChangedFiles({ base, head, cwd }: DiffTarget = {}) {
   if (!base || !head) {
     return { ok: false, files: null, error: "base and head are required for merge-base changed-files detection" };
   }
@@ -144,9 +133,9 @@ function detectMergeBaseChangedFiles({ base, head, cwd } = {}) {
  * deleted, renamed or symlinked manifest, or any failed read leaves that file out
  * (no exemption); a failed diff returns `[]`.
  */
-function detectVersionOnlyManifests({ base, head, cwd } = {}) {
+function detectVersionOnlyManifests({ base, head, cwd }: DiffTarget = {}) {
   if (!base || !head) return [];
-  const git = (args) => execFileSync("git", [...DIFF_ISOLATION_FLAGS, ...args], {
+  const git = (args: string[]) => execFileSync("git", [...DIFF_ISOLATION_FLAGS, ...args], {
     encoding: "utf8", maxBuffer: 10_000_000, timeout: 30_000, cwd: cwd || undefined, env: gitEnvNoDirOverrides(),
   });
   let tokens;
@@ -170,8 +159,7 @@ function detectVersionOnlyManifests({ base, head, cwd } = {}) {
   }
   return exempt;
 }
-async function main() {
-  const opts = parseCliArgs(process.argv.slice(2));
+async function operate(opts: Options) {
   const scope = detectScope(opts);
   let threshold = { maxFiles: 3, maxLines: 200 };
   let eligible = false;
@@ -189,27 +177,32 @@ async function main() {
     }
   } catch {
   }
-  // This tool always exits 0 on a parsed run (scope.ok:false only reflects a git
-  // diff failure inside the payload, never the process outcome) — force ok:true
-  // as emitResult's default so --jq/--silent compose without changing that.
-  process.exitCode = emitResult(
-    { ...scope, eligibleForLightMode: eligible, threshold },
-    { jq: opts.jq, silent: opts.silent, fields: opts.fields, ok: true },
-  );
+  return { ...scope, eligibleForLightMode: eligible, threshold };
 }
-if (isDirectCliRun(import.meta.url)) {
-  main().catch((err) => {
-    process.stderr.write(`${formatCliError(err, { usage: USAGE })}\n`);
-    process.exitCode = 1;
-  });
+
+const SHELL: CommandShell<Options, Awaited<ReturnType<typeof operate>>> = {
+  usage: USAGE,
+  parse: parseCliArgs,
+  operate,
+  formatError: (error) => formatCliError(error, { usage: USAGE }),
+  // A parsed run exits 0 also when the git diff failed (`ok: false` in the result). Only a falsy --jq with --silent exits 1.
+  exitCode: (result, options, code) => (result.ok === false && code === 1 && !(options.jq !== undefined && options.silent) ? 0 : code),
+  strictPaths: false,
+};
+
+async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
 // Changed paths from `base` to the working tree (committed plus uncommitted), isolated like the merge-base reader.
-function detectWorkingTreeChangedFiles({ base, cwd } = {}) {
+function detectWorkingTreeChangedFiles({ base, cwd }: DiffTarget = {}) {
   let output;
   try {
     output = execFileSync(
       "git",
-      [...DIFF_ISOLATION_FLAGS, "diff", "--no-ext-diff", "--name-only", "-z", "--no-renames", base],
+      // cast: a missing base fails the git start, which returns the error below.
+      [...DIFF_ISOLATION_FLAGS, "diff", "--no-ext-diff", "--name-only", "-z", "--no-renames", base as string],
       { encoding: "utf8", maxBuffer: 10_000_000, cwd: cwd || undefined, env: gitEnvNoDirOverrides() },
     );
   } catch (err) {
@@ -218,4 +211,4 @@ function detectWorkingTreeChangedFiles({ base, cwd } = {}) {
   return { ok: true, files: output.split("\0").filter((l) => l.length > 0) };
 }
 
-export { detectScope, detectMergeBaseChangedFiles, detectVersionOnlyManifests, detectWorkingTreeChangedFiles, isEligibleForLightMode };
+export { runCli, detectScope, detectMergeBaseChangedFiles, detectVersionOnlyManifests, detectWorkingTreeChangedFiles, isEligibleForLightMode };

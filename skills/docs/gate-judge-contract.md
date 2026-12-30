@@ -214,7 +214,7 @@ severity-only disposition or silently skipping spec authority for a wired gate. 
 `judge-pass` is also where a judge `defer` is recorded (`GATE-EXEC-DEFERRAL-RECORD`): every
 `defer`-disposed finding gets a stable `fingerprint`, and the round's defers go as ONE batched
 comment on the deferral comment target via `commentDeferredFindings`
-(`scripts/github/_gate-finding-surface.mjs`). The target is the PR's linked spec issue when
+(`scripts/github/_review-writes.mjs`). The target is the PR's linked spec issue when
 `tracker.provider` resolves to `github` and the PR has exactly one closing issue reference (with no closing reference, a lone `Refs #N [slice: <id>]` line names issue N);
 otherwise it is the PR itself, and a PR target posts no comment (a folded finding is recorded by its Details
 marker in the Deferred group, which carries `issue=<pr>`; a finding without a thread by its visible body entry and marker; a stamped thread by its thread marker plus resolving reply). `judge-pass` never creates an issue and never writes a tracker
