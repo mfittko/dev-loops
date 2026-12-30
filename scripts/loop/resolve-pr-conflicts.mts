@@ -13,7 +13,8 @@ import { readBaseValidation } from "./resolve-validation.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
 import { booleanFlagValue, parseCommandArgs } from "../_cli-primitives.mts";
 import { DEPS_STAMP, INSTALL_ENV_HINT, commandEnv, defaultInstallDeps, installEnv, refreshDepsIfChanged } from "./_worktree-deps.mts";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 
 const USAGE = `Usage: resolve-pr-conflicts.mjs [--base <branch>] [--repo-root <dir>] [--no-verify] [--push] [--json]
 
@@ -69,18 +70,57 @@ Exit codes:
   1  Argument error, git failure, or UNRESOLVABLE conflict (fail closed)
   2  Invalid --jq filter or --fields list (a syntax error changes nothing)`.trim();
 
-const parseError = (message) => buildParseError(USAGE)(message);
+const parseError = (message: string) => buildParseError(USAGE)(message);
+
+type Env = NodeJS.ProcessEnv;
+interface RunResult { code: number | null; stdout: string; stderr: string }
+interface RunOptions { cwd?: string; env?: Env; timeoutMs?: number }
+type Run = (command: string, args: string[], options?: RunOptions) => Promise<RunResult>;
+type InstallDeps = (cwd: string) => unknown;
+type Regenerate = (file: string, argv: string[], options: { cwd: string; env: Env }) => Promise<RunResult>;
+
+interface Options extends OutputOptions {
+  base: string | null;
+  repoRoot: string;
+  verify: boolean;
+  push: boolean;
+  json: boolean;
+}
+
+interface Resolution {
+  ok: true;
+  action: "clean_merge" | "resolved";
+  base: string;
+  resolvedFiles: string[];
+  pushed: boolean;
+  verified?: boolean;
+  deps?: ReturnType<typeof refreshDepsIfChanged>;
+}
+
+interface Failure { ok: false; error: string; conflictFiles?: string[] }
+
+/** The error of a refused merge: the conflicted paths, and the mark of a failed verification. */
+type MergeError = Error & { conflictFiles?: string[]; verifyFailed?: boolean };
+
+interface Seams {
+  runVerification?: Run;
+  installDeps?: InstallDeps;
+  readBase?: typeof readBaseValidation;
+  regenerateLockfile?: Regenerate;
+}
+
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 const SAFE_RESOLVABLE_PATH = "CHANGELOG.md";
 
 // The lockfile name alone decides the package manager; each command reconciles the base lockfile with the merged package.json.
-const LOCKFILE_COMMANDS = {
+const LOCKFILE_COMMANDS: Record<string, string[]> = {
   "package-lock.json": ["npm", "install", "--package-lock-only", "--ignore-scripts"],
   "pnpm-lock.yaml": ["pnpm", "install", "--lockfile-only", "--ignore-scripts"],
   "bun.lock": ["bun", "install", "--ignore-scripts"],
   "yarn.lock": ["yarn", "install"],
 };
-const isLockfile = (file) => Object.hasOwn(LOCKFILE_COMMANDS, file);
+const isLockfile = (file: string) =>Object.hasOwn(LOCKFILE_COMMANDS, file);
 
 const REGENERATE_TIMEOUT_MS = 300_000;
 const PARSE_CHECK_TIMEOUT_MS = 30_000;
@@ -88,7 +128,7 @@ const PARSE_CHECK_TIMEOUT_MS = 30_000;
 // Syntax that needs a transformation (`enum`, runtime `namespace`, parameter properties) is valid and stays unchecked.
 const MTS_PARSE_ARGS = ["--experimental-vm-modules", "--no-warnings", "-e", 'const { SourceTextModule } = require("node:vm"); let code; try { code = require("node:module").stripTypeScriptTypes(require("node:fs").readFileSync(process.argv[1], "utf8")); } catch (error) { if (error.code === "ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX") process.exit(0); throw error; } new SourceTextModule(code);', "--"];
 
-async function defaultRegenerateLockfile(file, argv, { cwd, env }) {
+async function defaultRegenerateLockfile(_file: string, argv: string[], { cwd, env }: { cwd: string; env: Env }) {
   return run(argv[0], argv.slice(1), { cwd, env, timeoutMs: REGENERATE_TIMEOUT_MS });
 }
 
@@ -101,7 +141,7 @@ const BOT_IDENTITY = [
   "-c", "user.email=dev-loops[bot]@users.noreply.github.com",
 ];
 
-const OPTIONS = {
+const OPTIONS: Record<string, OptionSpec> = {
   ...COMMAND_OPTIONS,
   base: { type: "string" },
   "repo-root": { type: "string" },
@@ -110,8 +150,8 @@ const OPTIONS = {
   json: { type: "boolean", inline: "ignore" },
 };
 
-export function parseResolvePrConflictsCliArgs(argv) {
-  const { base, repoRoot, noVerify, ...rest } = parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null });
+export function parseResolvePrConflictsCliArgs(argv: string[]): Options {
+  const { base, repoRoot, noVerify, ...rest } = parseCommandArgs<Partial<Options> & { noVerify?: boolean }>(argv, OPTIONS, parseError, { positionalLabel: null });
   return {
     help: false,
     base: base?.trim() || null,
@@ -123,33 +163,34 @@ export function parseResolvePrConflictsCliArgs(argv) {
   };
 }
 
-function run(command, args, { cwd, env = process.env, timeoutMs } = {}) {
+function run(command: string, args: string[], { cwd, env = process.env, timeoutMs }: RunOptions = {}): Promise<RunResult> {
   const attempt = async () => {
     if (command === "gh") await takeGhSlot({ env, cwd });
     return spawnChild(command, args, { cwd, env: command === "git" ? gitEnvNoDirOverrides(env) : env, timeoutMs });
   };
   return command === "gh" ? withSecondaryLimitBackoff(attempt) : attempt();
 }
-function spawnChild(command, args, { cwd, env, timeoutMs }) {
+function spawnChild(command: string, args: string[], { cwd, env, timeoutMs }: RunOptions): Promise<RunResult> {
   return new Promise((resolve, reject) => {
     const child = spawnRecorded(command, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     let timedOut = false;
     const timer = timeoutMs ? setTimeout(() => { timedOut = true; child.kill("SIGKILL"); }, timeoutMs) : null;
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => { stdout += String(chunk); });
-    child.stderr.on("data", (chunk) => { stderr += String(chunk); });
-    child.on("error", (error) => { clearTimeout(timer); reject(error); });
+    // `!`: both streams are pipes.
+    child.stdout!.setEncoding("utf8");
+    child.stderr!.setEncoding("utf8");
+    child.stdout!.on("data", (chunk) => { stdout += String(chunk); });
+    child.stderr!.on("data", (chunk) => { stderr += String(chunk); });
+    child.on("error", (error) => { clearTimeout(timer ?? undefined); reject(error); });
     child.on("close", (code) => {
-      clearTimeout(timer);
+      clearTimeout(timer ?? undefined);
       resolve({ code: timedOut ? null : code, stdout, stderr: timedOut ? `${stderr}timed out after ${timeoutMs}ms` : stderr });
     });
   });
 }
 
-async function listUnmergedFiles({ cwd, env }) {
+async function listUnmergedFiles({ cwd, env }: { cwd: string; env: Env }) {
   const result = await run("git", ["diff", "--name-only", "--diff-filter=U"], { cwd, env });
   if (result.code !== 0) {
     return [];
@@ -194,11 +235,12 @@ async function listUnmergedFiles({ cwd, env }) {
  * same-named heading. Blocks with no `### ` heading collapse to plain
  * ours-then-theirs concatenation (unchanged behavior).
  */
-export function mergeKeepBothSubsections(ours, theirs) {
-  const splitSubsections = (lines) => {
-    const preamble = [];
-    const sections = [];
-    let current = null;
+export function mergeKeepBothSubsections(ours: string[], theirs: string[]) {
+  type Section = { heading: string; body: string[] };
+  const splitSubsections = (lines: string[]) => {
+    const preamble: string[] = [];
+    const sections: Section[] = [];
+    let current: Section | null = null;
     for (const line of lines) {
       if (/^###\s/.test(line)) {
         current = { heading: line, body: [] };
@@ -215,8 +257,8 @@ export function mergeKeepBothSubsections(ours, theirs) {
   const a = splitSubsections(ours);
   const b = splitSubsections(theirs);
   const out = [...a.preamble, ...b.preamble];
-  const merged = [];
-  const byHeading = new Map();
+  const merged: Section[] = [];
+  const byHeading = new Map<string, Section>();
   for (const section of [...a.sections, ...b.sections]) {
     const key = section.heading.trim();
     const existing = byHeading.get(key);
@@ -241,9 +283,9 @@ export function mergeKeepBothSubsections(ours, theirs) {
   return out;
 }
 
-export function resolveAdditiveChangelog(content) {
+export function resolveAdditiveChangelog(content: string): { safe: false; reason: string; content?: undefined } | { safe: true; content: string; reason?: undefined } {
   const lines = content.split("\n");
-  const out = [];
+  const out: string[] = [];
   let i = 0;
   let resolvedAnyHunk = false;
 
@@ -255,9 +297,9 @@ export function resolveAdditiveChangelog(content) {
       continue;
     }
     // Conflict hunk: <<<<<<< ours ... ||||||| base ... ======= ... >>>>>>> theirs
-    const ours = [];
-    const base = [];
-    const theirs = [];
+    const ours: string[] = [];
+    const base: string[] = [];
+    const theirs: string[] = [];
     i += 1; // skip <<<<<<<
     while (i < lines.length && !lines[i].startsWith("|||||||") && !lines[i].startsWith("=======")) {
       ours.push(lines[i]);
@@ -305,11 +347,11 @@ export function resolveAdditiveChangelog(content) {
   return { safe: true, content: out.join("\n") };
 }
 
-async function abortMerge({ cwd, env }) {
+async function abortMerge({ cwd, env }: { cwd: string; env: Env }) {
   await run("git", ["merge", "--abort"], { cwd, env });
 }
 
-export async function resolvePrConflicts(options, { env: callerEnv = process.env, runVerification = run, installDeps = defaultInstallDeps, readBase = readBaseValidation, regenerateLockfile = defaultRegenerateLockfile } = {}) {
+export async function resolvePrConflicts(options: { base?: string | null; repoRoot: string; verify?: boolean; push?: boolean }, { env: callerEnv = process.env, runVerification = run, installDeps = defaultInstallDeps, readBase = readBaseValidation, regenerateLockfile = defaultRegenerateLockfile }: Seams & { env?: Env } = {}): Promise<Resolution> {
   // Every child of this merge acts on options.repoRoot, never on an inherited repository.
   const env = gitEnvNoDirOverrides(callerEnv);
   // Root lockfile paths are root-relative, so every git and regenerate call runs at the toplevel.
@@ -362,7 +404,7 @@ export async function resolvePrConflicts(options, { env: callerEnv = process.env
   const baselineDirty = new Set(baselineDiff.stdout.split("\0").filter(Boolean));
   const merge = await run("git", [...identity, "-c", "merge.conflictStyle=diff3", "merge", "--no-edit", `origin/${base}`], { cwd, env });
   if (merge.code === 0) {
-    const result = { ok: true, action: "clean_merge", base, resolvedFiles: [], pushed: false };
+    const result: Resolution = { ok: true, action: "clean_merge", base, resolvedFiles: [], pushed: false };
     await afterResolve(result, options, { cwd, env, runVerification, installDeps, readBase, preMergeHead });
     return result;
   }
@@ -374,9 +416,9 @@ export async function resolvePrConflicts(options, { env: callerEnv = process.env
     throw new Error(`git merge origin/${base} failed without resolvable conflicts: ${merge.stderr.trim() || `exit ${merge.code}`}`);
   }
 
-  const failMerge = async (message) => {
+  const failMerge = async (message: string): Promise<never> => {
     await abortMerge({ cwd, env });
-    const err = new Error(message);
+    const err: MergeError = new Error(message);
     err.conflictFiles = conflictFiles;
     throw err;
   };
@@ -421,14 +463,14 @@ export async function resolvePrConflicts(options, { env: callerEnv = process.env
       try {
         rmSync(path.join(cwd, DEPS_STAMP), { force: true });
       } catch (error) {
-        await failMerge(`Removing the deps stamp failed: ${error?.message ?? error}; merge aborted, branch unchanged.`);
+        await failMerge(`Removing the deps stamp failed: ${messageOf(error)}; merge aborted, branch unchanged.`);
       }
     }
     let regen;
     try {
-      regen = await regenerateLockfile(file, LOCKFILE_COMMANDS[file], { cwd, env: installEnv(env) });
+      regen = await regenerateLockfile(file, LOCKFILE_COMMANDS[file], { cwd, env: installEnv(env) as Env });
     } catch (error) {
-      await failMerge(`Lockfile regeneration (${cmdText}) could not start: ${error?.message ?? error}; merge aborted, branch unchanged. Install the tool or resolve ${file} manually.${INSTALL_ENV_HINT}`);
+      return failMerge(`Lockfile regeneration (${cmdText}) could not start: ${messageOf(error)}; merge aborted, branch unchanged. Install the tool or resolve ${file} manually.${INSTALL_ENV_HINT}`);
     }
     if (regen.code !== 0) {
       await failMerge(`Lockfile regeneration (${cmdText}) failed: ${regen.stderr.trim() || regen.stdout.trim() || `exit ${regen.code}`}; merge aborted, branch unchanged. Re-run after fixing the install, or resolve ${file} manually.${INSTALL_ENV_HINT}`);
@@ -438,7 +480,7 @@ export async function resolvePrConflicts(options, { env: callerEnv = process.env
   }
 
   if (changelogContent !== null) {
-    await writeFile(changelogPath, changelogContent, "utf8");
+    await writeFile(changelogPath, changelogContent!, "utf8");
     const add = await run("git", ["add", SAFE_RESOLVABLE_PATH], { cwd, env });
     if (add.code !== 0) await failMerge(`git add ${SAFE_RESOLVABLE_PATH} failed: ${add.stderr.trim() || `exit ${add.code}`}`);
   }
@@ -452,7 +494,7 @@ export async function resolvePrConflicts(options, { env: callerEnv = process.env
     const restoreNote = restore && restore.code !== 0
       ? ` Restoring ${dirtyPaths.join(", ")} failed: ${restore.stderr.trim() || `exit ${restore.code}`}; the working tree is not clean.`
       : "";
-    const err = new Error(
+    const err: MergeError = new Error(
       dirty.code !== 0
         ? `git diff failed after lockfile regeneration: ${dirty.stderr.trim() || `exit ${dirty.code}`}; merge aborted, branch unchanged.`
         : restoreNote
@@ -468,18 +510,18 @@ export async function resolvePrConflicts(options, { env: callerEnv = process.env
     throw new Error(`git commit (merge) failed: ${commit.stderr.trim() || `exit ${commit.code}`}`);
   }
 
-  const result = { ok: true, action: "resolved", base, resolvedFiles: conflictFiles, pushed: false };
+  const result: Resolution = { ok: true, action: "resolved", base, resolvedFiles: conflictFiles, pushed: false };
   await afterResolve(result, options, { cwd, env, runVerification, installDeps, readBase, preMergeHead });
   return result;
 }
 
-async function afterResolve(result, options, { cwd, env, runVerification, installDeps, readBase, preMergeHead }) {
+async function afterResolve(result: Resolution, options: { verify?: boolean; push?: boolean }, { cwd, env, runVerification, installDeps, readBase, preMergeHead }: { cwd: string; env: Env; runVerification: Run; installDeps: InstallDeps; readBase: typeof readBaseValidation; preMergeHead: string }) {
   // The merge may have pulled in a new dependency; install before verification or a later commit hook runs against stale node_modules.
   const deps = refreshDepsIfChanged(cwd, installDeps);
   if (deps.ran) result.deps = deps;
   if (options.verify) {
     result.verified = false;
-    const failVerify = async (message) => {
+    const failVerify = async (message: string): Promise<never> => {
       // Drop the unverified merge commit so a re-run repeats the merge and the verification.
       const reset = await run("git", ["reset", "--keep", preMergeHead], { cwd, env });
       let full = `${message}; merge rolled back, branch unchanged`;
@@ -487,7 +529,7 @@ async function afterResolve(result, options, { cwd, env, runVerification, instal
         const current = (await run("git", ["rev-parse", "HEAD"], { cwd, env })).stdout.trim();
         full = `${message}; ${reset.stderr.trim() || `git reset exit ${reset.code}`}; rollback failed; HEAD left at ${current}`;
       }
-      const err = new Error(full);
+      const err: MergeError = new Error(full);
       err.verifyFailed = true;
       throw err;
     };
@@ -504,10 +546,10 @@ async function afterResolve(result, options, { cwd, env, runVerification, instal
         if (base.reason) await failVerify(`Post-resolve verification refused: ${base.reason}`);
         // Only the base block runs; the checkout's own validation block is never read.
         // A full-repository profile (unmapped file) runs nothing here.
-        const selected = resolveTargetedValidation(result.resolvedFiles, base.validation.paths);
+        const selected = resolveTargetedValidation(result.resolvedFiles, base.validation!.paths);
         if (selected.profile === "targeted") {
           for (const command of selected.commands) {
-            const verify = await runVerification("sh", ["-c", command], { cwd, env: commandEnv(env) });
+            const verify = await runVerification("sh", ["-c", command], { cwd, env: commandEnv(env) as Env });
             if (verify.code !== 0) await failVerify(`Post-resolve verification (${command}) failed: ${verify.stderr.trim() || verify.stdout.trim() || `exit ${verify.code}`}`);
           }
           result.verified = true;
@@ -515,8 +557,8 @@ async function afterResolve(result, options, { cwd, env, runVerification, instal
       }
     } catch (error) {
       // A thrown diff, parse, base read or spawn error must still drop the unverified merge commit.
-      if (error.verifyFailed) throw error;
-      await failVerify(`Post-resolve verification error: ${error.message}`);
+      if ((error as MergeError).verifyFailed) throw error;
+      await failVerify(`Post-resolve verification error: ${(error as Error).message}`);
     }
   }
   if (options.push) {
@@ -528,7 +570,7 @@ async function afterResolve(result, options, { cwd, env, runVerification, instal
   }
 }
 
-const SHELL = {
+const SHELL: CommandShell<Options, Resolution | Failure> = {
   usage: `${USAGE}\n`,
   parse: parseResolvePrConflictsCliArgs,
   strictPaths: false,
@@ -537,9 +579,10 @@ const SHELL = {
     try {
       return await resolvePrConflicts(options, { env });
     } catch (error) {
-      const payload = { ok: false, error: error instanceof Error ? error.message : String(error) };
-      if (Array.isArray(error?.conflictFiles)) {
-        payload.conflictFiles = error.conflictFiles;
+      const payload: Failure = { ok: false, error: messageOf(error) };
+      const conflictFiles = (error as MergeError | null | undefined)?.conflictFiles;
+      if (Array.isArray(conflictFiles)) {
+        payload.conflictFiles = conflictFiles;
       }
       return payload;
     }
@@ -550,7 +593,7 @@ const SHELL = {
     : `${result.action} (base ${result.base}${result.resolvedFiles.length ? `, resolved ${result.resolvedFiles.join(", ")}` : ""}${result.pushed ? ", pushed" : ""})\n`),
 };
 
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
