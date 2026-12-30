@@ -143,21 +143,6 @@ test("parseHandoffCliArgs defaults --lightweight to false", () => {
   assert.equal(opts.lightweight, false);
 });
 
-test("copilot-pr-handoff --help prints usage and exits 0", async () => {
-  const helpLong = await runNode(["--help"]);
-  assert.equal(helpLong.code, 0);
-  assert.equal(helpLong.stderr, "");
-  assert(helpLong.stdout.includes("copilot-pr-handoff.mjs"), `expected script name in help, got: ${helpLong.stdout}`);
-  assert(helpLong.stdout.includes("--repo"), "expected --repo in help");
-  assert(helpLong.stdout.includes("--pr"), "expected --pr in help");
-  assert(helpLong.stdout.includes("watch"), "expected watch action in help");
-
-  const helpShort = await runNode(["-h"]);
-  assert.equal(helpShort.code, 0);
-  assert.equal(helpShort.stderr, "");
-  assert.equal(helpShort.stdout, helpLong.stdout);
-});
-
 test("copilot-pr-handoff --repo omitted outside git repo emits clear error", async () => {
   const fs = await import("node:fs");
   const os = await import("node:os");

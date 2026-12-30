@@ -5,7 +5,7 @@ import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs, parsePrNumber, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { reconcileGateEvidenceStatus } from "../github/reconcile-gate-evidence-status.mts";
-import { viewPr } from "@dev-loops/core/github/pr-reads";
+import { viewPr } from "../github/view-pr.mts";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";

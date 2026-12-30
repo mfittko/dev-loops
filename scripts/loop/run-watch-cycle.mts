@@ -17,7 +17,7 @@ import { ensureAsyncRunnerOwnership, recordWatchClaim as defaultRecordWatchClaim
 import { resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { resolveStaleRunnerMaxAgeMs } from "./_stale-runner-detection.mts";
 import { resolveRunId, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
-import { viewPr } from "@dev-loops/core/github/pr-reads";
+import { viewPr } from "../github/view-pr.mts";
 import { spawnWatch } from "./watch-initial-copilot-pr.mts";
 import { assertNoOverlappingObserver, resolveWatchOwnership } from "@dev-loops/core/loop/watcher-exclusivity";
 import { buildExecutionUnitRecord } from "@dev-loops/core/loop/execution-record";

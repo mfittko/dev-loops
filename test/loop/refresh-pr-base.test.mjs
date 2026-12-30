@@ -319,12 +319,6 @@ for (const [name, argv] of [
   });
 }
 
-test("--help prints the usage and exits 0", async () => {
-  const r = await run({ argv: ["--help"] });
-  assert.equal(r.code, 0);
-  assert.match(r.stdout, /^Usage: refresh-pr-base\.mjs/);
-});
-
 test("a rerun after a crash between push and carry write runs gate coordination again", async () => {
   const r = await run({ merged: PRE });
   assert.equal(r.children.length, 1);

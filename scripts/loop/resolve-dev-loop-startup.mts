@@ -14,7 +14,8 @@ import { shellWord } from "../lib/timeout-flag.mts";
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
 import { isPlainBranchName, parseCommandArgs, parsePositiveInteger, runChild as liveRunChild } from "../_cli-primitives.mts";
 import { execFileSync } from "node:child_process";
-import { ghSync } from "@dev-loops/core/github/gh-call-log";
+import { viewPr } from "../github/view-pr.mts";
+import { editPullRequest } from "@dev-loops/core/github/pr-writes";
 import { assertGithubWriteStubbedInTestMode } from "@dev-loops/core/github/test-mode-write-guard";
 import {
   parseMainWorktreePath,
@@ -34,7 +35,7 @@ import {
   classifyOwnership,
   ownershipNeedsViewerLogin,
 } from "@dev-loops/core/github/ownership-helpers";
-import { buildIssueParentGhArgs, keepSameRepoClosingRefs, parseIssueParent, selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
+import { buildIssueParentGhArgs, editIssue, keepSameRepoClosingRefs, parseIssueParent, selectPrClosingIssue, viewIssue } from "@dev-loops/core/github/issue-ops";
 import { claimRunnerOwnership, RUNNER_OWNERSHIP_ERROR } from "./_pr-runner-coordination.mts";
 import { resolveLinkedIssuesFromPr } from "./detect-pr-gate-coordination-state.mts";
 import { closingRefs } from "./_slice-linkage.mts";
@@ -517,8 +518,12 @@ function refuseOpenDesignSpike(body: string | undefined, { repo, issue, repoRoot
     { spike: file }, recovery);
 }
 // The issue body for the design spike check. A failed read throws; only the offline phase-docs start catches it, warns and starts.
-function readIssueBody({ repo, issue, repoRoot, env }: IssueRead) {
-  return ghJson(["issue", "view", String(issue), "--repo", repo, "--json", "body"], repoRoot, env).body;
+async function readIssueBody({ repo, issue, env }: IssueRead) {
+  return (await readIssue(repo, issue!, "body", env)).body;
+}
+const ghRuntime = (env: Env) => ({ env, signal: AbortSignal.timeout(GH_CALL_TIMEOUT_MS) });
+async function readIssue(repo: string, issue: number | string, fields: string, env: Env) {
+  return (await viewIssue({ repo, issue, fields }, ghRuntime(env))).issue;
 }
 // Printed recoveries name dev-loops-run only under Claude; other harnesses get the registered dev-loops bin.
 function cliLauncher(root: string, env: Env) {
@@ -594,7 +599,7 @@ function resolveOwnershipState(assignees: Assignees, cwd: string, env: Env) {
 // names the foreign assignee(s); unassigned names the exact claim command so
 // the caller can self-heal (claim, then re-run) instead of guessing, or, with
 // the in-process --claim (open targets only), claims once and proceeds.
-function enforceOwnershipGate(ownership: ReturnType<typeof classifyOwnership>, { describeArtifact, claimCommand, claimArgs, claim, claimRequested = false, cwd, env, reviewRouteHint = "" }: { describeArtifact: string; claimCommand: string; claimArgs: string[]; claim: boolean; claimRequested?: boolean; cwd: string; env: Env; reviewRouteHint?: string }) {
+async function enforceOwnershipGate(ownership: ReturnType<typeof classifyOwnership>, { describeArtifact, claimCommand, addViewerAsAssignee, claim, claimRequested = false, env, reviewRouteHint = "" }: { describeArtifact: string; claimCommand: string; addViewerAsAssignee: () => Promise<unknown>; claim: boolean; claimRequested?: boolean; env: Env; reviewRouteHint?: string }) {
   if (ownership.state === OWNERSHIP_STATE.ASSIGNED_TO_OTHER) {
     throw new Error(
       `${describeArtifact} is assigned to ${ownership.foreignLogins.join(", ")}, not the current viewer; fail closed — do not start. Have the owner unassign it, or pick a different item.${reviewRouteHint}`,
@@ -606,7 +611,7 @@ function enforceOwnershipGate(ownership: ReturnType<typeof classifyOwnership>, {
       // Outside the try so the guard's error is not rewrapped as "could not be claimed".
       assertGithubWriteStubbedInTestMode(null, "startup claim", { env });
       try {
-        ghSync(claimArgs, { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: GH_CALL_TIMEOUT_MS });
+        await addViewerAsAssignee();
       } catch (err) {
         throw new Error(`${describeArtifact} could not be claimed (${err instanceof Error ? err.message : String(err)}); fail closed — do not start.`);
       }
@@ -716,7 +721,7 @@ interface AutoInput {
   expectedIssue?: number;
   env?: Env;
 }
-export function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targetPreference, inputSource, uiReview = false, uxRefine = false, review = false, claim = false, expectedIssue, env = process.env }: AutoInput): StartupInput {
+export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targetPreference, inputSource, uiReview = false, uxRefine = false, review = false, claim = false, expectedIssue, env = process.env }: AutoInput): Promise<StartupInput> {
   // `!`: the PR path runs only without an issue, and then the call selects a PR.
   const pr = selectedPr!;
   // The viewer-login memo exists to dedupe gh calls WITHIN one resolution
@@ -745,7 +750,7 @@ export function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targetPrefe
       let body;
       const spikeWarnings = [];
       try {
-        body = readIssueBody({ repo, issue, repoRoot, env });
+        body = await readIssueBody({ repo, issue, repoRoot, env });
       } catch (error) {
         spikeWarnings.push(`designSpike: issue #${issue} could not be read, so no open design spike was checked: ${(error as Failure | null)?.message ?? error}`);
       }
@@ -791,7 +796,7 @@ export function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targetPrefe
     }
     if (linkagePayload?.hasOpenLinkedPr) {
       // Checked before the PR route, which never reads the line.
-      refuseOpenDesignSpike(readIssueBody({ repo, issue, repoRoot, env }), { repo, issue, repoRoot, env });
+      refuseOpenDesignSpike(await readIssueBody({ repo, issue, repoRoot, env }), { repo, issue, repoRoot, env });
       // The linked PR is found via timeline events; the PR route checks its
       // own closing issue against `expectedIssue` before any claim write.
       return buildAutoResolvedInput({ pr: linkagePayload.prNumber, cwd: repoRoot,
@@ -848,7 +853,7 @@ export function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targetPrefe
     let assignees = [];
     let assigneesRead = false;
     try {
-      const assigneesJson = ghJson(["issue", "view", String(issue), "--repo", repo, "--json", "assignees"], repoRoot, env);
+      const assigneesJson = await readIssue(repo, issue, "assignees", env);
       assignees = assigneesJson.assignees || [];
       assigneesRead = true;
     } catch {
@@ -911,20 +916,19 @@ export function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targetPrefe
         // Claim only after a successful assignees read that showed no assignee.
         if (claim && assigneesRead && routingOwnership.state === OWNERSHIP_STATE.UNASSIGNED) {
           try {
-            claimNow = ghJson(["issue", "view", String(issue), "--repo", repo, "--json", "state"], repoRoot, env).state === "OPEN";
+            claimNow = (await readIssue(repo, issue, "state", env)).state === "OPEN";
           } catch {
             // Unreadable state: fall through to the existing refusal.
           }
         }
         // Plain review is PR-only, so issue ownership errors intentionally do
         // not suggest the review selector.
-        enforceOwnershipGate(ownership, {
+        await enforceOwnershipGate(ownership, {
           describeArtifact: `Issue #${issue}`,
           claimCommand: `dev-loops-run scripts/github/edit-issue.mjs --repo ${repo} --issue ${issue} --add-assignee @me`,
-          claimArgs: ["issue", "edit", String(issue), "--repo", repo, "--add-assignee", "@me"],
+          addViewerAsAssignee: () => editIssue({ repo, issue, addAssignees: ["@me"] }, ghRuntime(env)),
           claim: claimNow,
           claimRequested: claim,
-          cwd: repoRoot,
           env,
         });
       }
@@ -948,11 +952,7 @@ export function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targetPrefe
   };
   try {
     // Closing references to another repository never bind a target or feed the ownership guard.
-    prJson = keepSameRepoClosingRefs(ghJson(
-      ["pr", "view", String(pr), "--repo", repo, "--json", "author,state,mergedAt,assignees,closingIssuesReferences,body,isDraft"],
-      repoRoot,
-      env,
-    ), repo);
+    prJson = keepSameRepoClosingRefs((await viewPr({ repo, pr, fields: "author,state,mergedAt,assignees,closingIssuesReferences,body,isDraft" }, ghRuntime(env))).pr, repo);
     artifactState = prJson.mergedAt ? "merged" : mapGhState(prJson.state);
     prAssignees = prJson.assignees || [];
     prDraft = prJson.isDraft === true;
@@ -1032,11 +1032,11 @@ export function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targetPrefe
       // viewer-login resolution entirely. Read-only; with --claim it runs
       // BEFORE the claim write so a refusal leaves no assignment behind.
       const claimNow = claim && prRead && prOwnership.state === OWNERSHIP_STATE.UNASSIGNED;
-      const checkLinkedIssues = ({ strict = false } = {}) => {
+      const checkLinkedIssues = async ({ strict = false } = {}) => {
         for (const linkedIssueNumber of prOwnership.state === OWNERSHIP_STATE.ASSIGNED_TO_COPILOT ? [] : linkedIssueNumbers) {
           let linkedIssueAssignees;
           try {
-            const linkedIssueJson = ghJson(["issue", "view", String(linkedIssueNumber), "--repo", repo, "--json", "assignees"], repoRoot, env);
+            const linkedIssueJson = await readIssue(repo, linkedIssueNumber, "assignees", env);
             linkedIssueAssignees = linkedIssueJson.assignees || [];
           } catch {
             // Warn-on-failure posture, same as other reads: an unreadable linked
@@ -1065,21 +1065,20 @@ export function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targetPrefe
         }
       };
       if (claimNow) {
-        checkLinkedIssues({ strict: true });
+        await checkLinkedIssues({ strict: true });
         checkClosingRefAgreement();
       }
-      enforceOwnershipGate(prOwnership, {
+      await enforceOwnershipGate(prOwnership, {
         describeArtifact: `PR #${pr}`,
         claimCommand: `dev-loops-run scripts/github/edit-pr.mjs --repo ${repo} --pr ${pr} --add-assignee @me`,
-        claimArgs: ["pr", "edit", String(pr), "--repo", repo, "--add-assignee", "@me"],
+        addViewerAsAssignee: () => editPullRequest({ repo, pr, addAssignees: ["@me"] }, ghRuntime(env)),
         claim: claimNow,
         claimRequested: claim,
-        cwd: repoRoot,
         env,
         reviewRouteHint,
       });
       if (!claimNow) {
-        checkLinkedIssues();
+        await checkLinkedIssues();
         checkClosingRefAgreement();
       }
       ownershipGatePassed = true;
@@ -1816,7 +1815,7 @@ async function operate(options: Args, context: CommandContext & Seams): Promise<
     }
     input = parsed;
   } else if (options.issue !== undefined) {
-    input = buildAutoResolvedInput({
+    input = await buildAutoResolvedInput({
       issue: options.issue,
       cwd: sessionCwd,
       targetPreference,
@@ -1834,7 +1833,7 @@ async function operate(options: Args, context: CommandContext & Seams): Promise<
     // --lightweight used ALONE (no other mode flag): issue-less PR-first.
     input = buildLightweightIssuelessInput({ config: devLoopConfig, cwd: repoRoot, base: options.base, key: options.lightweightKey });
   } else {
-    input = buildAutoResolvedInput({
+    input = await buildAutoResolvedInput({
       pr: options.pr,
       cwd: sessionCwd,
       targetPreference,
