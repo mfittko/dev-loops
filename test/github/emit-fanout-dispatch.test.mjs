@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
-import { initGitFixture, runInProcess, seedFaninProvenance, spawnSyncTrusted as spawnSync } from "../_helpers.mjs";
+import { initGitFixture, runForCode, runInProcess, seedFaninProvenance, spawnSyncTrusted as spawnSync } from "../_helpers.mjs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
@@ -26,12 +26,15 @@ import { verifyEmitPlanProvenance, writeGateFindingsLog } from "../../scripts/gi
 import { PROHIBITED_REVIEWER_OPERATIONS, REVIEWER_UNIT_BUDGET, REVIEWER_UNIT_MAX_ANGLES } from "@dev-loops/core/loop/reviewer-unit-bound";
 import { VALID_SCOPE_RE } from "../../scripts/github/record-dispatch-prompt-layout.mts";
 import { verifyDispatchPromptLayoutForHead } from "../../scripts/github/verify-dispatch-prompt-layout.mts";
-import { CHECKPOINT_SENTINEL_PREFIX } from "../../scripts/github/verify-fresh-review-context.mts";
+import { CHECKPOINT_SENTINEL_PREFIX } from "../../scripts/lib/checkpoint-sentinel.mts";
 import { verifyBriefingPrefixesForHead } from "../../scripts/github/verify-briefing-prefixes.mts";
 import { createHash } from "node:crypto";
-import { main as pullMain } from "../../scripts/github/pull-work-order.mts";
-import { main as priorHeadsMain } from "../../scripts/loop/gate-prior-heads.mts";
+import { runCli as pullCli } from "../../scripts/github/pull-work-order.mts";
+import { runCli as priorHeadsCli } from "../../scripts/loop/gate-prior-heads.mts";
 import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mts";
+
+const pullMain = (argv, io) => runForCode(pullCli, argv, io);
+const priorHeadsMain = (argv, io) => runForCode(priorHeadsCli, argv, io);
 import { executionIndexPath, filterTemplateSections, pullReceiptPath, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mts";
 
 // The angle sections a unit's pinned template prints (ADR 2482): the persona and focus prompt of each angle of the unit.

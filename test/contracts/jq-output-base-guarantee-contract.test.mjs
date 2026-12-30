@@ -367,8 +367,8 @@ test("every emitResult call in a --fields-accepting script passes fields (or the
       missing.push(`${relPath}: ${call.replace(/\s+/g, " ").slice(0, 100)}`);
     }
   }
-  // A guard against a scan that finds nothing; the count falls as commands move to the runner.
-  assert.ok(checkedCalls > 60, `expected over 60 discovered emitResult calls, got ${checkedCalls}`);
+  // A guard against a scan that finds too little. The tree has 56 calls: a command that moves to the runner lowers this bound with it.
+  assert.ok(checkedCalls > 55, `expected over 55 discovered emitResult calls, got ${checkedCalls}`);
   assert.deepEqual(missing, [], `emitResult call(s) drop options.fields; add fields: options.fields:\n  ${missing.join("\n  ")}`);
 });
 
