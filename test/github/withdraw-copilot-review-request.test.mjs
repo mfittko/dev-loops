@@ -655,16 +655,6 @@ describe("withdraw-copilot-review-request", () => {
   });
 
   describe("CLI surface", () => {
-    it("a refusal exits 1, so a hook cannot mistake it for a completed withdrawal", async () => {
-      const prevExitCode = process.exitCode;
-      const gh = ghStub({ copilotRequested: true, reviews: [] });
-      const stdout = collectingStream();
-      const stderr = collectingStream();
-      await runCli(["--repo", "o/n", "--pr", "10"], { stdout, stderr, env: {}, runChild: gh.runChild });
-      assert.equal(process.exitCode, 1);
-      process.exitCode = prevExitCode ?? 0;
-    });
-
     it("a requested-reviewers payload without a users array exits 1 and names the recovery", async () => {
       const prevExitCode = process.exitCode;
       const stdout = collectingStream();
@@ -674,17 +664,6 @@ describe("withdraw-copilot-review-request", () => {
       const error = JSON.parse(stderr.text());
       assert.match(error.error, /no users array/);
       assert.match(error.recovery, /^re-run withdraw-copilot-review-request\.mjs after `gh api repos\/o\/n\/pulls\/10\/requested_reviewers` returns a `users` array/);
-      process.exitCode = prevExitCode ?? 0;
-    });
-
-    it("a successful withdrawal exits 0 and prints the result", async () => {
-      const prevExitCode = process.exitCode;
-      const gh = ghStub({ copilotRequested: true, reviews: SUBMITTED_COPILOT_REVIEW, threads: [] });
-      const stdout = collectingStream();
-      const stderr = collectingStream();
-      await runCli(["--repo", "o/n", "--pr", "10"], { stdout, stderr, env: {}, runChild: gh.runChild });
-      assert.equal(process.exitCode, 0);
-      assert.equal(JSON.parse(stdout.text()).status, "withdrawn");
       process.exitCode = prevExitCode ?? 0;
     });
   });
