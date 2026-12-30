@@ -49,16 +49,19 @@
 // integrate-only base move that the carry predicate accepts still refuses here.
 // Any code/test/config/CI or unclassifiable delta, a non-linear advance, or an
 // unavailable compare REFUSES exactly like the round-cap check does — this tool
-// never widens what counts as "provably docs-only". On success it also writes
+// never widens what counts as "provably docs-only". Before the removal it writes
 // an operator-authorized suppression marker (scripts/loop/_post-convergence-
 // review-suppression.mjs), scoped to this EXACT head, so request-copilot-
 // review.mjs recognizes the same head as already-settled instead of
 // re-requesting — reusing the existing post-convergence suppression status
 // (`suppressed_post_convergence`) rather than inventing a parallel mechanism. Any further push
-// invalidates the marker (new head no longer matches).
+// invalidates the marker (new head no longer matches). A request that is still there, after a
+// failed removal too, deletes the marker; a "not readable" read-back keeps it.
+import { rm } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
-import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { isDirectCliRun } from "../_core-helpers.mts";
+import { parsePrNumber, runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { parseCommandArgs, type OptionSpec } from "@dev-loops/core/cli/primitives";
 // SUBMITTED_REVIEW_STATES is shared with the loop-state reader on purpose:
 // whitelisting (not `!== "PENDING"`) fails a missing, null, lowercase or
 // newly-invented state closed, and one copy cannot drift from the gate's.
@@ -68,22 +71,13 @@ import { parseReviewThreads } from "@dev-loops/core/github/review-threads";
 import { fetchGithubReviewThreadsPayload } from "./capture-review-threads.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { ghJson } from "@dev-loops/core/github/gh";
-import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { loadDevLoopConfigStrict, resolveClassifyRules } from "@dev-loops/core/config";
 import { classifyDeltaSinceLastReview, getLastCopilotReviewHeadSha } from "../loop/_copilot-convergence-carry.mts";
 import { writeSuppressionMarker } from "../loop/_post-convergence-review-suppression.mts";
-import { fetchCopilotRequested } from "../loop/_copilot-review-request-status.mts";
-import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
-
-// The requested-reviewers read that verifies a `gh pr edit --remove-reviewer`
-// request landed is eventually consistent, mirroring the identical race that
-// request-copilot-review.mjs guards against on its own request path: an
-// immediate read can still see stale (still-requested) state even though the
-// removal already succeeded. Re-read on this fixed backoff before declaring
-// failure — bounded, not open-ended, so a genuine failure still fails closed
-// after ~30s total instead of hanging indefinitely.
-const VERIFICATION_RETRY_DELAYS_MS = [5000, 10000, 15000];
+import { fetchCopilotRequested, withdrawCopilotRequest } from "../loop/_copilot-review-request-status.mts";
+import { loadCommentTrustConfig, TRUST_REFUSAL }from "./_comment-trust-config.mts";
+import { scriptCommand, shellWord } from "../lib/timeout-flag.mts";
 
 const USAGE = `Usage: withdraw-copilot-review-request.mjs --repo <owner/name> --pr <number> [--reason <text>]
 
@@ -107,10 +101,12 @@ requires the delta since Copilot's last submitted review to be provably a pure
 doc/prose bump (the same fail-closed classifier request-copilot-review.mjs
 already trusts at the round cap). A code/test/config/CI or unclassifiable
 delta, a non-linear advance, or an unavailable compare REFUSES — withdrawing
-there would just make the loop re-request Copilot and strand again. On success
-this also writes an operator-authorized suppression marker scoped to that exact
+there would just make the loop re-request Copilot and strand again. Before the
+removal this writes an operator-authorized suppression marker scoped to that exact
 head, so request-copilot-review.mjs recognizes it as already-settled instead of
-re-requesting; any further push invalidates the marker.
+re-requesting; any further push invalidates the marker. When the request is still
+there afterwards, the marker is deleted. When it is not readable, the marker
+stays.
 
 Options:
   --repo <owner/name>     Required.
@@ -143,49 +139,31 @@ Exit codes:
   3 — Comment trust config refused (stderr JSON with a state field)
 `.trim();
 
-function parseCliArgs(argv) {
-  const parseError = (message) => Object.assign(new Error(message), { usage: USAGE });
-  const args = { dryRun: false };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      repo: { type: "string" },
-      pr: { type: "string" },
-      reason: { type: "string" },
-      "dry-run": { type: "boolean" },
-      help: { type: "boolean", short: "h" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
+const OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  repo: { type: "string" },
+  pr: { type: "string" },
+  reason: { type: "string" },
+  "dry-run": { type: "boolean", inline: "ignore" },
+};
 
-  for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unexpected argument: ${token.value}`);
-    if (token.kind !== "option") continue;
-    switch (token.name) {
-      case "help":
-        args.help = true;
-        break;
-      case "dry-run":
-        args.dryRun = true;
-        break;
-      case "repo":
-        args.repo = requireTokenValue(token, parseError);
-        break;
-      case "pr":
-        args.pr = parsePrNumber(requireTokenValue(token, parseError), parseError);
-        break;
-      case "reason":
-        args.reason = requireTokenValue(token, parseError);
-        break;
-      default: {
-        if (matchJqOutputToken(token, args, (t) => requireTokenValue(t, parseError))) break;
-        throw parseError(`Unknown flag: ${token.rawName}`);
-      }
-    }
-  }
+interface Args extends OutputOptions { repo: string; pr: number; reason?: string; dryRun?: boolean }
+interface Seams { runChild?: typeof defaultRunChild; checkpointDir?: string; delayImpl?: (ms: number) => Promise<unknown>; repoRoot?: string }
+interface MainDeps extends Seams { env?: NodeJS.ProcessEnv }
+interface Result {
+  ok: boolean;
+  withdrawn: boolean;
+  status: "withdrawn" | "refused" | "not-requested" | "dry-run";
+  reason: string;
+  operatorReason?: string | null;
+  headAdvanced?: boolean;
+  markerPath?: string;
+}
+
+function parseCliArgs(argv: string[]): Args {
+  const parseError = (message: string) => Object.assign(new Error(message), { usage: USAGE });
+  const parsed = parseCommandArgs<OutputOptions & { repo?: string; pr?: string; reason?: string; dryRun?: boolean }>(argv, OPTIONS, parseError);
+  const args = { dryRun: false, ...parsed, pr: parsed.pr === undefined || parsed.help ? undefined : parsePrNumber(parsed.pr, parseError) };
   if (!args.help) {
     if (!args.repo) throw parseError("--repo is required");
     if (args.pr === undefined) throw parseError("--pr is required");
@@ -195,22 +173,23 @@ function parseCliArgs(argv) {
       throw parseError(err instanceof Error ? err.message : String(err));
     }
   }
-  return args;
+  // cast: a help run reads no repository and no PR number; every other run has both after the checks above.
+  return args as Args;
 }
 
 // The shared helper's recovery names no caller; name this script here.
-async function fetchRequestedWithRecovery(args, opts) {
+async function fetchRequestedWithRecovery(args: Args, opts: { env: NodeJS.ProcessEnv; runChild: typeof defaultRunChild }) {
   try {
     return await fetchCopilotRequested(args, opts);
   } catch (error) {
-    if (typeof error?.recovery === "string") {
+    if (error instanceof Error && "recovery" in error && typeof error.recovery === "string") {
       error.recovery = error.recovery.replace(/^re-run this command/, "re-run withdraw-copilot-review-request.mjs");
     }
     throw error;
   }
 }
 
-async function collectState(args, { env, runChild }) {
+async function collectState(args: Args, { env, runChild }: { env: NodeJS.ProcessEnv; runChild: typeof defaultRunChild }) {
   const copilotRequested = await fetchRequestedWithRecovery(args, { env, runChild });
 
   const pr = await ghJson([
@@ -218,7 +197,7 @@ async function collectState(args, { env, runChild }) {
   ], { env, runChild });
   const reviews = Array.isArray(pr?.reviews) ? pr.reviews : [];
   const submittedCopilotReviews = reviews.filter(
-    (review) => isSanctionedCopilotReviewerLogin(review?.author?.login)
+    (review: any) => isSanctionedCopilotReviewerLogin(review?.author?.login)
       && SUBMITTED_REVIEW_STATES.has(String(review?.state ?? "").toUpperCase())
       && !isCopilotErrorReview(review),
   );
@@ -229,7 +208,7 @@ async function collectState(args, { env, runChild }) {
   // Tolerate both GraphQL commit.oid and REST commit_id shapes, mirroring
   // getLastCopilotReviewHeadSha in _copilot-convergence-carry.mjs.
   const hasSubmittedReviewOnCurrentHead = currentHeadSha !== null
-    && submittedCopilotReviews.some((review) => {
+    && submittedCopilotReviews.some((review: any) => {
       const sha = review?.commit?.oid ?? review?.commit_id;
       return typeof sha === "string" && sha.trim() === currentHeadSha;
     });
@@ -252,7 +231,7 @@ async function collectState(args, { env, runChild }) {
   };
 }
 
-async function main(args, { env = process.env, runChild = defaultRunChild, checkpointDir, delayImpl = delay, repoRoot = process.cwd() } = {}) {
+async function main(args: Args, { env = process.env, runChild = defaultRunChild, checkpointDir, delayImpl = delay, repoRoot = process.cwd() }: MainDeps = {}): Promise<Result> {
   const state = await collectState(args, { env, runChild });
 
   if (!state.copilotRequested) {
@@ -285,7 +264,7 @@ async function main(args, { env = process.env, runChild = defaultRunChild, check
   // what counts as "provably docs-only".
   const headAdvanced = !state.hasSubmittedReviewOnCurrentHead;
   let deltaClassification = null;
-  let lastReviewedHeadSha = null;
+  let lastReviewedHeadSha: string | null = null;
   if (headAdvanced) {
     lastReviewedHeadSha = getLastCopilotReviewHeadSha(state.prData);
     if (!state.currentHeadSha || !lastReviewedHeadSha) {
@@ -321,64 +300,11 @@ async function main(args, { env = process.env, runChild = defaultRunChild, check
     };
   }
 
-  // `gh pr edit --remove-reviewer` is the documented inverse of the
-  // `--add-reviewer "@copilot"` the request path uses, so the reviewer identity
-  // is resolved by gh rather than guessed here. A raw requested_reviewers DELETE
-  // needs the literal login, which is the app-style
-  // `copilot-pull-request-reviewer[bot]`, not `Copilot` — getting that wrong
-  // deletes nothing and still exits 0.
-  const result = await runChild(
-    "gh",
-    ["pr", "edit", String(args.pr), "--repo", args.repo, "--remove-reviewer", "@copilot"],
-    env,
-  );
-  if (result.code !== 0) {
-    throw new Error(`gh command failed: ${result.stderr.trim() || `exit code ${result.code}`}`);
-  }
-  // Post-verify, mirroring the request path: an escape hatch whose whole job is
-  // unsticking a deadlock must never report a withdrawal it did not perform.
-  // Only the request flag matters here — re-reading reviews and threads would
-  // be two more API calls to answer a question neither can change.
-  //
-  // Bounded retry against the read-after-write race documented above: only the
-  // verification READ repeats here, never the `gh pr edit --remove-reviewer`
-  // itself. A transient throw from ANY verification read — the initial
-  // post-edit read included — consumes the next scheduled delay and re-probes
-  // instead of aborting immediately; the error only propagates if the FINAL
-  // read in the window also throws, in which case that last error is what
-  // the caller sees. The generic still-pending message below only requires
-  // that final read to succeed — earlier reads may have thrown and been
-  // recovered by a later successful (but still-pending) probe, which clears
-  // the recorded error.
-  let stillRequested = true;
-  let lastReadError = null;
-  try {
-    stillRequested = await fetchRequestedWithRecovery(args, { env, runChild });
-  } catch (error) {
-    lastReadError = error;
-  }
-  for (let attempt = 0; stillRequested && attempt < VERIFICATION_RETRY_DELAYS_MS.length; attempt += 1) {
-    await delayImpl(VERIFICATION_RETRY_DELAYS_MS[attempt]);
-    try {
-      stillRequested = await fetchRequestedWithRecovery(args, { env, runChild });
-      lastReadError = null;
-    } catch (error) {
-      lastReadError = error;
-    }
-  }
-  if (stillRequested) {
-    if (lastReadError) {
-      throw lastReadError;
-    }
-    throw new Error("Copilot review request is still pending after gh pr edit --remove-reviewer; nothing was withdrawn.");
-  }
-
-  if (headAdvanced) {
-    // Record the operator-authorized suppression marker (see the header
-    // comment): scoped to this exact head, so request-copilot-review.mjs
-    // recognizes it as already-settled instead of re-requesting. Any further
-    // push invalidates it (new head no longer matches).
-    const { filePath: markerPath } = await writeSuppressionMarker(
+  // Record the operator-authorized suppression marker (see the header comment) BEFORE the removal:
+  // after a "not readable" read-back the rerun finds no request and cannot write it any more. A head-advanced
+  // run that reaches this point has a classification; the refusals above return early.
+  const markerPath = deltaClassification
+    ? (await writeSuppressionMarker(
       {
         repo: args.repo,
         pr: args.pr,
@@ -388,7 +314,21 @@ async function main(args, { env = process.env, runChild = defaultRunChild, check
         operatorReason: args.reason ?? null,
       },
       { checkpointDir },
-    );
+    )).filePath
+    : undefined;
+
+  // An escape hatch whose whole job is unsticking a deadlock must never report a withdrawal it did
+  // not perform, so the shared operation reads the request back.
+  const rerun = [scriptCommand(import.meta.url), "--repo", args.repo, "--pr", args.pr, ...(args.reason === undefined ? [] : [`--reason=${shellWord(args.reason)}`])].join(" ");
+  try {
+    await withdrawCopilotRequest(args, { env, runChild, delayImpl, rerun });
+  } catch (error) {
+    // Only "not readable" keeps the marker: every other failure saw the request still listed.
+    if (markerPath && !(error as { requestUnreadable?: boolean }).requestUnreadable) await rm(markerPath, { force: true });
+    throw error;
+  }
+
+  if (deltaClassification) {
     return {
       ok: true,
       withdrawn: true,
@@ -409,39 +349,19 @@ async function main(args, { env = process.env, runChild = defaultRunChild, check
   };
 }
 
-async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, env = process.env, runChild } = {}) {
-  let args;
-  try {
-    args = parseCliArgs(argv);
-  } catch (err) {
-    stderr.write(`${formatCliError(err)}\n`);
-    process.exitCode = 1;
-    return;
-  }
-  if (args.help) {
-    stdout.write(`${USAGE}\n`);
-    process.exitCode = 0;
-    return;
-  }
-  const outputError = preflightFieldsSpec(args.fields, { jq: args.jq, silent: args.silent, stderr }) ?? preflightJqFilter(args.jq, { stderr });
-  if (outputError !== undefined) {
-    process.exitCode = outputError;
-    return;
-  }
-  let result;
-  try {
-    result = await main(args, { env, runChild });
-  } catch (err) {
-    stderr.write(`${formatCliError(err)}\n`);
-    process.exitCode = 1;
-    return;
-  }
-  process.exitCode = emitResult(result, { jq: args.jq, silent: args.silent, fields: args.fields, stdout, stderr });
+const SHELL: CommandShell<Args, Result, Seams> = {
+  ...TRUST_REFUSAL,
+  loadTrust: () => loadCommentTrustConfig(),
+  usage: `${USAGE}\n`,
+  parse: parseCliArgs,
+  operate: (args, { env, runChild, checkpointDir, delayImpl, repoRoot }) => main(args, { env, runChild, checkpointDir, delayImpl, repoRoot }),
+  strictPaths: false,
+};
+
+async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  loadCommentTrustConfigOrExit(undefined, () => parseCliArgs(process.argv.slice(2)).help);
-  runCli(process.argv.slice(2));
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
 
 export { main, parseCliArgs, runCli };

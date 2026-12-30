@@ -139,6 +139,14 @@ test("an entry script with an invalid default-branch trust block prints one JSON
     assert.equal(refusal.ok, false);
     assert.equal(refusal.state, "invalid");
     assert.match(refusal.error, /^comment trust config: invalid: /);
+    // A command on the runner gives the same refusal, and refuses a wrong filter before the trust load and any write.
+    const withdraw = new URL("../../scripts/github/withdraw-copilot-review-request.mts", import.meta.url).pathname;
+    const converted = spawnSync(process.execPath, [withdraw, "--repo", "o/r", "--pr", "1"], { cwd: dir, encoding: "utf8" });
+    assert.equal(converted.status, 3);
+    assert.equal(converted.stderr, run.stderr);
+    const badFilter = spawnSync(process.execPath, [withdraw, "--repo", "o/r", "--pr", "1", "--jq", ".["], { cwd: dir, encoding: "utf8" });
+    assert.equal(badFilter.status, 2);
+    assert.match(badFilter.stderr, /--jq/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -21,7 +21,7 @@ import "@dev-loops/core/config/gh-settings";
 import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment-trust";
 import { queryPrNode, readRequestedReviewers, readReviewRequests } from "@dev-loops/core/github/ci-reads";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { assertGhSuccess, runChild as defaultRunChild } from "../_cli-primitives.mts";
 
 interface PrTarget { repo: string; pr: number | string }
 // A caller that counts its GitHub reads hangs `countCalls` on its `runChild`.
@@ -66,7 +66,7 @@ interface ObservableTarget {
 export interface GhRuntime {
   env?: NodeJS.ProcessEnv;
   ghCommand?: string;
-  runChild?: (command: string, args: string[], env: NodeJS.ProcessEnv) => Promise<{ code: number | null; stdout: string }>;
+  runChild?: (command: string, args: string[], env: NodeJS.ProcessEnv) => Promise<{ code: number | null; stdout: string; stderr: string }>;
 }
 
 interface GraphqlReviewNodes {
@@ -130,6 +130,58 @@ export async function fetchCopilotRequested({ repo, pr }: PrTarget, { env = proc
     });
   }
   return users.some((user: any) => isSanctionedCopilotReviewerLogin(user?.login));
+}
+
+// REST registers and removes the Copilot reviewer only under this exact `[bot]`-suffixed login.
+export const COPILOT_REVIEWER_BOT_LOGIN = "copilot-pull-request-reviewer[bot]";
+// The read-back is eventually consistent: it can list the reviewer right after a removal that succeeded.
+const WITHDRAWAL_READ_DELAYS_MS = [5000, 10000, 15000];
+
+/**
+ * The one withdrawal of a Copilot review request: remove the reviewer once, then read the request back.
+ * Returns when the request is gone. Throws with a `recovery` that names `rerun` when the request is still
+ * there or cannot be read. A failed removal call can follow a removal that GitHub applied, so the same
+ * read-back runs after it: gone returns, listed or unreadable throws the removal error. An error for a
+ * request that cannot be read carries `requestUnreadable`: the removal may have happened.
+ */
+export async function withdrawCopilotRequest(
+  { repo, pr }: PrTarget,
+  { rerun, delayImpl, env = process.env, ghCommand = "gh", runChild = defaultRunChild }: GhRuntime & { rerun: string; delayImpl: (ms: number) => Promise<unknown> },
+): Promise<void> {
+  const unreadableRecovery = `re-run \`${rerun}\` after \`gh api repos/${repo}/pulls/${pr}/requested_reviewers\` answers`;
+  let removalError: Error | undefined;
+  try {
+    assertGhSuccess(await runChild(
+      ghCommand,
+      ["api", `repos/${repo}/pulls/${pr}/requested_reviewers`, "-X", "DELETE", "-f", `reviewers[]=${COPILOT_REVIEWER_BOT_LOGIN}`],
+      env,
+    ));
+  } catch (error) {
+    removalError = error as Error;
+  }
+  for (let attempt = 0; ; attempt += 1) {
+    let unreadable: unknown;
+    try {
+      if (!(await fetchCopilotRequested({ repo, pr }, { env, runChild }))) return;
+    } catch (error) {
+      unreadable = error;
+    }
+    if (attempt < WITHDRAWAL_READ_DELAYS_MS.length) {
+      await delayImpl(WITHDRAWAL_READ_DELAYS_MS[attempt]);
+      continue;
+    }
+    if (unreadable === undefined) {
+      throw Object.assign(removalError ?? new Error("Copilot review request is still there after the withdrawal; nothing was withdrawn."), {
+        recovery: `re-run \`${rerun}\``,
+      });
+    }
+    if (removalError) throw Object.assign(removalError, { recovery: unreadableRecovery, requestUnreadable: true });
+    const detail = unreadable instanceof Error ? unreadable.message : String(unreadable);
+    throw Object.assign(new Error(`Copilot review request is not readable after the withdrawal: ${detail}`), {
+      recovery: unreadableRecovery,
+      requestUnreadable: true,
+    });
+  }
 }
 
 // Latest `review_requested` timeline event timestamp for Copilot, or null when

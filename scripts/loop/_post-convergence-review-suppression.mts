@@ -1,9 +1,11 @@
 // Durable, auditable record of an EXPLICIT operator decision:
-// `withdraw-copilot-review-request.mjs` writes this marker only when it withdrew
-// a stranded Copilot review request on a head that has ADVANCED past Copilot's
-// last submitted review, because the delta since that review is provably a pure
-// doc/prose bump (the review's own thread resolutions, not new reviewable
-// content). Nothing else creates this file — request-copilot-review.mjs and
+// `withdraw-copilot-review-request.mjs` writes this marker only before it
+// removes a stranded Copilot review request on a head that has ADVANCED past
+// Copilot's last submitted review, because the delta since that review is
+// provably a pure doc/prose bump (the review's own thread resolutions, not new
+// reviewable content). The command deletes the marker again when the removal
+// fails or the request is still there; it keeps it when the request is gone or
+// cannot be read back. Nothing else creates this file — request-copilot-review.mjs and
 // detect-pr-gate-coordination-state.mjs only ever READ it, so the suppression it
 // grants is never automatic: it exists only because a human ran the withdrawal.
 //
@@ -61,8 +63,10 @@ function isValidMarker(parsed, { repo, pr }) {
 
 /**
  * Persist the operator-authorized suppression record. Called only from the
- * head-advanced branch of withdraw-copilot-review-request.mjs, after the
- * stranded review request has actually been removed.
+ * head-advanced branch of withdraw-copilot-review-request.mjs, before it
+ * removes the stranded review request, so the marker alone does not prove a
+ * removal. The caller deletes it when the request is still there, and keeps
+ * it when the request is gone or not readable.
  *
  * @param {object} params
  * @param {string} params.repo
@@ -73,8 +77,8 @@ function isValidMarker(parsed, { repo, pr }) {
  * @param {string|null} [params.operatorReason] - the operator's --reason, if given
  */
 export async function writeSuppressionMarker(
-  { repo, pr, headSha, lastReviewedHeadSha, reason, operatorReason = null },
-  { checkpointDir } = {},
+  { repo, pr, headSha, lastReviewedHeadSha, reason, operatorReason = null as string | null },
+  { checkpointDir }: { checkpointDir?: string } = {},
 ) {
   const filePath = buildSuppressionMarkerPath(repo, pr, { checkpointDir });
   await mkdir(path.dirname(filePath), { recursive: true });
