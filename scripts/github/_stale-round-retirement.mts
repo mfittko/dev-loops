@@ -11,8 +11,15 @@ import { sanitizeScopeSegment } from "./_dispatch-units.mts";
 import { HUMAN_SPEC_DECISION_OUTCOME } from "@dev-loops/core/loop/spec-authority";
 import { buildGateArtifactPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath } from "./_gate-artifact-paths.mts";
 
+/** One emitted reviewer unit of a round. */
+interface RoundUnit { scope: string; angles: string[] }
+interface RoundKey { repo: string; pr: number | string; gate: string; headSha: unknown; tmpRoot: string }
+/** The fields of a retire-gate-round result that this module reads. */
+type RetireOutcome = { noop?: boolean; retirementDir?: string; retired?: unknown; sentinels?: unknown; dispatchPromptRecords?: unknown[]; findingsDirRetired?: unknown };
+type Retire = (args: Record<string, unknown>) => Promise<RetireOutcome>;
+
 // Only a missing path is absent. Any other error (EACCES, ENOTDIR, EIO) could hide a verdict or a live round, so it propagates and the caller fails closed.
-const exists = (file) => access(file).then(() => true, (err) => {
+const exists = (file: string) => access(file).then(() => true, (err) => {
   if (err?.code === "ENOENT") return false;
   throw err;
 });
@@ -23,7 +30,7 @@ const FULL_SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
  * and parses as findings JSON that names this head and an accepted angle; a truncated or foreign file is still in flight.
  * `sameAngle(parsedAngle)` decides whether the artifact belongs to the unit. Shared by the body-only rerun in-flight test.
  */
-export async function isFinishedArtifact({ file, sentinelFile, wantHead, sameAngle }) {
+export async function isFinishedArtifact({ file, sentinelFile, wantHead, sameAngle }: { file: string; sentinelFile: string; wantHead: string; sameAngle: (parsedAngle: string) => boolean }) {
   try {
     if ((await stat(file)).mtimeMs < (await stat(sentinelFile)).mtimeMs) return false;
     const parsed = JSON.parse(await readFile(file, "utf8"));
@@ -38,20 +45,20 @@ export async function isFinishedArtifact({ file, sentinelFile, wantHead, sameAng
 }
 
 // The first 12 hex chars of a `sha256:<hex>` digest.
-const shortDigest = (digest) => String(digest).replace(/^sha256:/, "").slice(0, 12);
+const shortDigest = (digest: unknown) => String(digest).replace(/^sha256:/, "").slice(0, 12);
 
 /**
  * The runnable retire-gate-round command for one round: the launcher, the full head, a fixed reason and every path
  * shell-quoted (safe-charset paths stay bare; a checkout path with a space or a `$` stays one literal argument). `findingsDir` null names the round by --repo and --pr.
  */
-export function buildRetireCommand({ gate, headSha, tmpRoot, findingsDir = null, repo, pr, reason, roundId = null }) {
+export function buildRetireCommand({ gate, headSha, tmpRoot, findingsDir = null, repo, pr, reason, roundId = null }: RoundKey & { findingsDir?: string | null; reason: string; roundId?: string | null }) {
   // A bound command (roundId set) always names --repo and --pr: the tool keys the emit plan with them.
   const target = findingsDir ? `--findings-dir ${shellQuote(findingsDir)}${roundId ? ` --repo ${repo} --pr ${pr}` : ""}` : `--repo ${repo} --pr ${pr}`;
   return `dev-loops-run scripts/github/retire-gate-round.mjs --gate ${gate} --head-sha ${headSha} --reason ${shellQuote(reason)} --tmp-root ${shellQuote(tmpRoot)} ${target}${roundId ? ` --round-id ${shellQuote(roundId)}` : ""}`;
 }
 
 /** The recovery sentence that names a full emission for the unposted round at one head. */
-export function buildFullEmissionRecovery({ repo, pr, gate, headSha, tmpRoot }) {
+export function buildFullEmissionRecovery({ repo, pr, gate, headSha, tmpRoot }: Omit<RoundKey, "tmpRoot"> & { tmpRoot?: string | null }) {
   return `run a full emission, dev-loops-run scripts/github/emit-fanout-dispatch.mjs --repo ${repo} --pr ${pr} --gate ${gate} --head-sha ${headSha}${tmpRoot ? ` --tmp-root ${shellQuote(tmpRoot)}` : ""} (with the --ci-file and other flags of the first emission), which retires the unposted round and re-fans it (GATE-EXEC-ROUND-RETIREMENT)`;
 }
 
@@ -75,7 +82,7 @@ export function buildFullEmissionRecovery({ repo, pr, gate, headSha, tmpRoot }) 
  * on the kept round, and every other round returns `{ retiredRound: null }`, so a `specDecisionOnly` call never refuses on an ordinary posted verdict.
  * Returns `{ retiredRound }` (null when nothing was live), `{ retiredRound: null, rejudge }` or `{ refusal: { error, recovery } }`.
  */
-export async function retireStaleRound(args) {
+export async function retireStaleRound(args: StaleRoundArgs) {
   // A probe error proves nothing for a specDecisionOnly caller (an unchanged-byte rebuild never needed the scan, and it moves nothing), so it means no retirement.
   try {
     return await retireStaleRoundProbed(args);
@@ -85,13 +92,13 @@ export async function retireStaleRound(args) {
   }
 }
 
-const angleKey = (angle) => baseAngleName(String(angle)).toLowerCase();
+const angleKey = (angle: unknown) => baseAngleName(String(angle)).toLowerCase();
 
 /**
  * `{ priorBody, itemAngles }` of a posted ledger whose round is superseded by a PR-body edit (issue 3604): the ledger has at least one open act item,
  * every one a PR-body item, and its `prBodySha256` is a digest that differs from `currentPrBodySha256`. `itemAngles` are the angle keys of those items. Null otherwise, and for an unreadable ledger, so every other case keeps the refusal.
  */
-async function readBodyOnlySuperseded(ledgerPath, currentPrBodySha256) {
+async function readBodyOnlySuperseded(ledgerPath: string, currentPrBodySha256: string | null) {
   try {
     const log = JSON.parse(await readSealed(ledgerPath));
     const priorBody = bodyOnlySupersededDigest(log, currentPrBodySha256);
@@ -102,7 +109,7 @@ async function readBodyOnlySuperseded(ledgerPath, currentPrBodySha256) {
 }
 
 /** The ledger's recorded `specAuthority.specDigest` when it is a string outside `loadedDigests`; null for an equal, missing or unreadable digest, so those keep the refusal. */
-async function readStaleSpecDigest(ledgerPath, loadedDigests) {
+async function readStaleSpecDigest(ledgerPath: string, loadedDigests: readonly unknown[]) {
   try {
     const recorded = JSON.parse(await readSealed(ledgerPath))?.specAuthority?.specDigest;
     return typeof recorded === "string" && !loadedDigests.includes(recorded) ? recorded : null;
@@ -112,14 +119,20 @@ async function readStaleSpecDigest(ledgerPath, loadedDigests) {
 }
 
 /** The {@link readBodyOnlySuperseded} condition over a parsed ledger. The context writer, the detector and the retirement all read the condition here. */
-export function bodyOnlySupersededDigest(log, currentPrBodySha256) {
+export function bodyOnlySupersededDigest(log: any, currentPrBodySha256: unknown): string | null {
   if (!/^[0-9a-f]{64}$/.test(String(currentPrBodySha256)) || !/^[0-9a-f]{64}$/.test(String(log?.prBodySha256)) || log.prBodySha256 === currentPrBodySha256) return null;
   const open = listOpenActItems(log.findings);
   return open.length > 0 && open.every(isDeltaBodyItem) ? log.prBodySha256 : null;
 }
 
+type StaleRoundArgs = RoundKey & {
+  verdictRoots?: string[]; findingsTmpRoot?: string; recordsTmpRoot?: string; liveOnly?: boolean;
+  currentSpecDigest?: string | null; otherSpecDigests?: string[]; specDecisionOnly?: boolean; currentPrBodySha256?: string | null;
+  bodyReadingUnits?: RoundUnit[] | null; units?: RoundUnit[]; wholeRound?: boolean;
+};
+
 // `otherSpecDigests` are further digests the spec source could have; the stop needs the pinned digest to differ from all of them and from `currentSpecDigest`.
-async function retireStaleRoundProbed({ repo, pr, gate, headSha, tmpRoot, verdictRoots = [tmpRoot], findingsTmpRoot = tmpRoot, recordsTmpRoot = tmpRoot, liveOnly = false, currentSpecDigest = null, otherSpecDigests = [], specDecisionOnly = false, currentPrBodySha256 = null, bodyReadingUnits = null, units = [], wholeRound = false }) {
+async function retireStaleRoundProbed({ repo, pr, gate, headSha, tmpRoot, verdictRoots = [tmpRoot], findingsTmpRoot = tmpRoot, recordsTmpRoot = tmpRoot, liveOnly = false, currentSpecDigest = null, otherSpecDigests = [], specDecisionOnly = false, currentPrBodySha256 = null, bodyReadingUnits = null, units = [], wholeRound = false }: StaleRoundArgs) {
   const head = String(headSha).trim().toLowerCase();
   if (!FULL_SHA_RE.test(head)) return { retiredRound: null };
   const findingsDir = buildGateReviewsDir({ repo, pr, gate, headSha: head, tmpRoot: findingsTmpRoot });
@@ -148,10 +161,10 @@ async function retireStaleRoundProbed({ repo, pr, gate, headSha, tmpRoot, verdic
   const stopped = currentSpecDigest ? await findSpecDecisionStop({ repo, pr, gate, head, verdictRoots, specDigests: [currentSpecDigest, ...otherSpecDigests], roundFiles }) : null;
   if (specDecisionOnly && !stopped) return { retiredRound: null };
   // A proven stop under specDecisionOnly keeps the round: the judge re-runs on the existing fan-in ledger (ADR 3531).
-  if (specDecisionOnly) return { retiredRound: null, rejudge: { pinnedDigest: stopped.pinnedDigest } };
-  const supersededBodies = [];
-  const supersededSpecs = [];
-  const seenMarkers = new Set();
+  if (specDecisionOnly) return { retiredRound: null, rejudge: { pinnedDigest: stopped!.pinnedDigest } }; // cast: the line above returns without `stopped`.
+  const supersededBodies: { marker: string; priorBody: string; itemAngles: string[] }[] = [];
+  const supersededSpecs: { marker: string; priorSpec: string }[] = [];
+  const seenMarkers = new Set<string>();
   for (const root of verdictRoots) {
     const key = { repo, pr, gate, headSha: head, tmpRoot: root };
     // Only the findings log marks a posted verdict: the verdict comment renders only from it (ADR 0336).
@@ -204,37 +217,40 @@ async function retireStaleRoundProbed({ repo, pr, gate, headSha, tmpRoot, verdic
   const distinctRecords = recordsTmpRoot !== tmpRoot && recordNames.some((n) => n.endsWith(suffix) && n.startsWith(recordPrefix));
   // A body-only round retires only the units that hold a body-reading angle or an angle of an open PR-body act item (GATE-EXEC-BODY-ONLY-RERUN): their sentinels, dispatch records and artifacts move; every other unit keeps its own.
   // `wholeRound` (a prefix change, or a changed PR body that is the spec, reruns every unit) skips the scoping: every sentinel, record and the findings dir move under an unscoped record.
-  let scopedUnits = null;
+  let scopedUnits: RoundUnit[] | null = null;
   if (supersededBodies.length > 0 && !wholeRound) {
     const itemAngles = new Set(supersededBodies.flatMap((body) => body.itemAngles));
     const itemUnits = units.filter((unit) => unit.angles.some((angle) => itemAngles.has(angleKey(angle))));
-    scopedUnits = [...new Map([...bodyReadingUnits, ...itemUnits].map((unit) => [unit.scope, unit])).values()];
+    // cast: a ledger is superseded here only when `wholeRound` or a non-empty `bodyReadingUnits` allowed the read, and `wholeRound` is false.
+    scopedUnits = [...new Map([...bodyReadingUnits!, ...itemUnits].map((unit) => [unit.scope, unit])).values()];
   }
   const bodyOnlyScopes = scopedUnits?.map((unit) => unit.scope) ?? null;
-  let findingsOpt = hasFindings ? { findingsDir } : { noFindingsArtifacts: true };
+  let findingsOpt: { findingsDir?: string; noFindingsArtifacts?: boolean; findingsFiles?: string[] } = hasFindings ? { findingsDir } : { noFindingsArtifacts: true };
   let scopedOpt = {};
   if (bodyOnlyScopes) {
-    const artifacts = scopedUnits.flatMap((unit) => unit.angles).map((angle) => path.join(findingsDir, `${sanitizeScopeSegment(angle) || "angle"}.json`));
-    const findingsFiles = [];
+    const artifacts = scopedUnits!.flatMap((unit) => unit.angles).map((angle) => path.join(findingsDir, `${sanitizeScopeSegment(angle) || "angle"}.json`)); // cast: the scopes come from `scopedUnits`.
+    const findingsFiles: string[] = [];
     for (const file of artifacts) if (await exists(file)) findingsFiles.push(file);
     findingsOpt = { noFindingsArtifacts: true, findingsFiles };
     scopedOpt = { scopes: bodyOnlyScopes };
   }
-  let result = { noop: true };
-  let recordsResult = null;
+  let result: RetireOutcome = { noop: true };
+  let recordsResult: RetireOutcome | null = null;
+  // cast (`as unknown as Retire`, each call below): retire-gate-round types neither its arguments nor its result yet; its slice adds them. Each call passes the keys it reads.
   if (await exists(tmpRoot)) {
-    result = await retireGateRound({ // the findings dir may live under another root than the sentinels
+    result = await (retireGateRound as unknown as Retire)({ // the findings dir may live under another root than the sentinels
       gate, headSha: head, tmpRoot, repo, pr, reason, ...findingsOpt, ...scopedOpt,
     });
     // The dispatch records follow --tmp-root, so a distinct records root retires them in a second audited move.
-    if (distinctRecords) recordsResult = await retireGateRound({ gate, headSha: head, tmpRoot: recordsTmpRoot, reason, noFindingsArtifacts: true, ...scopedOpt });
+    if (distinctRecords) recordsResult = await (retireGateRound as unknown as Retire)({ gate, headSha: head, tmpRoot: recordsTmpRoot, reason, noFindingsArtifacts: true, ...scopedOpt });
   } else if (distinctRecords || hasFindings) {
     // The sentinel root is missing, so it holds no sentinels and retireGateRound would refuse it; retire the records and findings through the roots that hold them.
-    result = await retireGateRound({ gate, headSha: head, tmpRoot: distinctRecords ? recordsTmpRoot : findingsTmpRoot, repo, pr, reason, ...findingsOpt, ...scopedOpt });
+    result = await (retireGateRound as unknown as Retire)({ gate, headSha: head, tmpRoot: distinctRecords ? recordsTmpRoot : findingsTmpRoot, repo, pr, reason, ...findingsOpt, ...scopedOpt });
   }
   if (result.noop && !recordsResult) return { retiredRound: null, bodyOnlyScopes };
-  const base = result.noop ? recordsResult : result;
-  return { bodyOnlyScopes, retiredRound: { retirementDir: path.resolve(base.retirementDir), retired: result.retired, sentinels: result.sentinels, dispatchPromptRecords: [...result.dispatchPromptRecords, ...(recordsResult?.dispatchPromptRecords ?? [])], findingsDirRetired: result.findingsDirRetired } };
+  const base = result.noop ? recordsResult! : result; // cast: a noop `result` reaches this line only with a `recordsResult`.
+  // cast (the two `!` below): a result that moved a round carries its retirement directory; every result, also a no-op, carries the record list.
+  return { bodyOnlyScopes, retiredRound: { retirementDir: path.resolve(base.retirementDir!), retired: result.retired, sentinels: result.sentinels, dispatchPromptRecords: [...result.dispatchPromptRecords!, ...(recordsResult?.dispatchPromptRecords ?? [])], findingsDirRetired: result.findingsDirRetired } };
 }
 
 /**
@@ -244,7 +260,7 @@ async function retireStaleRoundProbed({ repo, pr, gate, headSha, tmpRoot, verdic
  * dispatch record in `roundFiles`: a newer fan-out that has not replaced the plan yet leaves the stopped round's plan stale. Returns `{ pinnedDigest }` or null; any
  * missing or unreadable file is null, so the check never fails open.
  */
-async function findSpecDecisionStop({ repo, pr, gate, head, verdictRoots, specDigests, roundFiles }) {
+async function findSpecDecisionStop({ repo, pr, gate, head, verdictRoots, specDigests, roundFiles }: Omit<RoundKey, "headSha" | "tmpRoot"> & { head: string; verdictRoots: string[]; specDigests: unknown[]; roundFiles: string[] }) {
   for (const root of verdictRoots) {
     if (await exists(buildLogPath({ repo, pr, gate, headSha: head, tmpRoot: root }))) return null;
   }
@@ -256,29 +272,29 @@ async function findSpecDecisionStop({ repo, pr, gate, head, verdictRoots, specDi
       const planTime = (await stat(planFile)).mtimeMs;
       for (const file of roundFiles) if ((await stat(file)).mtimeMs >= planTime) return null;
       const pinnedDigest = plan?.workOrder?.authority?.specDigest;
-      const outputRef = plan?.workOrder?.outputRefs?.find((ref) => path.basename(String(ref)) === "spec-authority-verdict.json");
+      const outputRef = plan?.workOrder?.outputRefs?.find((ref: unknown) => path.basename(String(ref)) === "spec-authority-verdict.json");
       if (typeof pinnedDigest !== "string" || specDigests.includes(pinnedDigest) || typeof outputRef !== "string") continue;
       const verdict = JSON.parse(await readFile(outputRef, "utf8"));
-      if (verdict.decisions.some((d) => d?.outcome === HUMAN_SPEC_DECISION_OUTCOME)) return { pinnedDigest };
+      if (verdict.decisions.some((d: any) => d?.outcome === HUMAN_SPEC_DECISION_OUTCOME)) return { pinnedDigest };
     } catch { /* a missing or unreadable plan or verdict in this root proves nothing */ }
   }
   return null;
 }
 
 // The roundId that binds a retire command to the round the plan records now. Null (the unbound command) when the plan sits under a root other than the command's --tmp-root, because the tool reads the plan under --tmp-root and a bound command would refuse round_mismatch in a loop.
-export async function readBoundRoundId({ repo, pr, gate, headSha, planRoot, tmpRoot }) {
+export async function readBoundRoundId({ repo, pr, gate, headSha, planRoot, tmpRoot }: RoundKey & { planRoot: string }) {
   if (path.resolve(planRoot) !== path.resolve(tmpRoot)) return null;
   const roundId = (await readEmitPlan({ repo, pr, gate, headSha, tmpRoot: planRoot }))?.roundId;
   return typeof roundId === "string" && roundId.trim() !== "" ? roundId : null;
 }
 
 /** The recovery for a round whose reviewers may still run: wait for their findings, re-emit the pending units (a crashed unit with --retry-crashed), and name `operator` before the retire command so no coordinator runs it unattended. */
-export function buildLiveRoundRecovery({ gate, headSha, tmpRoot, findingsDir = null, repo, pr, roundId = null }) {
+export function buildLiveRoundRecovery({ gate, headSha, tmpRoot, findingsDir = null, repo, pr, roundId = null }: RoundKey & { findingsDir?: string | null; roundId?: string | null }) {
   return `wait for the running reviewers to write their findings, then run emit-fanout-dispatch.mjs --pending (it drops the units whose artifacts are newer than the context and whose pull receipt verifies); for a crashed unit, run emit-fanout-dispatch.mjs --pending with --retry-crashed and the unit name; for a rebuilt briefing, operator: run \`${buildRetireCommand({ gate, headSha, tmpRoot, findingsDir, repo, pr, roundId, reason: `operator confirmed the reviewers of ${headSha} are no longer running` })}\``;
 }
 
 // The angles fan-in consumed for one head, with the ledger's write time; an unreadable ledger consumed nothing.
-async function readFaninConsumption({ repo, pr, gate, headSha, tmpRoot }) {
+async function readFaninConsumption({ repo, pr, gate, headSha, tmpRoot }: RoundKey) {
   try {
     const file = buildGateFaninLedgerPath({ repo, pr, gate, headSha, tmpRoot });
     return { angles: new Set(Object.keys(JSON.parse(await readSealed(file)).artifactDigests).map(sanitizeScopeSegment)), writtenMs: (await stat(file)).mtimeMs };
@@ -293,25 +309,25 @@ async function readFaninConsumption({ repo, pr, gate, headSha, tmpRoot }) {
  * finished, so an artifact damaged afterwards leaves the round retirable). A group unit finishes only when every angle the emit plan lists for it has one,
  * so another unit's artifact never counts, and a missing or unreadable plan or a unit absent from it leaves it unfinished.
  */
-export async function findUnfinishedSentinels({ repo, pr, gate, tmpRoot, findingsTmpRoot = tmpRoot, names }) {
+export async function findUnfinishedSentinels({ repo, pr, gate, tmpRoot, findingsTmpRoot = tmpRoot, names }: Omit<RoundKey, "headSha"> & { findingsTmpRoot?: string; names: string[] }) {
   const sentinelPrefix = `${CHECKPOINT_SENTINEL_PREFIX}${gateScopePrefix(gate)}`;
   const plans = new Map(); // the emit plan (or its sidecar) per head, read once and only when a group sentinel needs it
   const unfinished = [];
   for (const name of names) {
-    const head = name.slice(0, -".json".length).split("-").at(-1);
+    const head = name.slice(0, -".json".length).split("-").at(-1)!; // cast: `split` returns at least one part.
     const segment = name.slice(sentinelPrefix.length, -`-${head}.json`.length);
     const findingsDir = buildGateReviewsDir({ repo, pr, gate, headSha: head, tmpRoot: findingsTmpRoot });
     let angles = [segment];
     if (segment.startsWith("group-")) {
       if (!plans.has(head)) plans.set(head, await readEmitPlan({ repo, pr, gate, headSha: head, tmpRoot: findingsTmpRoot }));
-      const unit = plans.get(head)?.units?.find((u) => u?.scope === `${gateScopePrefix(gate)}${segment}`);
+      const unit = plans.get(head)?.units?.find((u: any) => u?.scope === `${gateScopePrefix(gate)}${segment}`);
       angles = Array.isArray(unit?.angles) && unit.angles.length > 0 ? unit.angles.map(String) : [];
     }
     const fanin = await readFaninConsumption({ repo, pr, gate, headSha: head, tmpRoot: findingsTmpRoot });
     const consumed = angles.length > 0 && fanin !== null && angles.every((angle) => fanin.angles.has(sanitizeScopeSegment(angle)))
       && fanin.writtenMs >= (await stat(path.join(tmpRoot, name))).mtimeMs;
     const finished = consumed || (angles.length > 0 && (await Promise.all(angles.map((angle) => isFinishedArtifact({
-      file: path.join(findingsDir, `${sanitizeScopeSegment(angle)}.json`), sentinelFile: path.join(tmpRoot, name), wantHead: head, sameAngle: (a) => sanitizeScopeSegment(a) === sanitizeScopeSegment(angle),
+      file: path.join(findingsDir, `${sanitizeScopeSegment(angle)}.json`), sentinelFile: path.join(tmpRoot, name), wantHead: head, sameAngle: (a: string) => sanitizeScopeSegment(a) === sanitizeScopeSegment(angle),
     })))).every(Boolean));
     if (!finished) unfinished.push(name);
   }

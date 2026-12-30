@@ -67,15 +67,12 @@ interface Seams {
   cwd?: string;
 }
 
-// The coordination library has no types for its input objects, so each call names them here.
-type Coordination<R = Promise<Result>> = (input: Record<string, unknown>) => R;
-type Loaded = { filePath: string; state: { target: Target; activeRun: { runId: string } | null; exitSignals: unknown } | null };
-const assertOwnership = assertRunnerOwnership as unknown as Coordination;
-const claimOwnership = claimRunnerOwnership as unknown as Coordination;
-const handoffOwnership = handoffRunnerOwnership as unknown as Coordination;
-const releaseOwnership = releaseRunnerOwnership as unknown as Coordination;
-const loadState = loadRunnerCoordinationState as unknown as Coordination<Promise<Loaded>>;
-const conflict = buildConflict as unknown as Coordination<Result>;
+const assertOwnership = assertRunnerOwnership;
+const claimOwnership = claimRunnerOwnership;
+const handoffOwnership = handoffRunnerOwnership;
+const releaseOwnership = releaseRunnerOwnership;
+const loadState = loadRunnerCoordinationState;
+const conflict = buildConflict;
 
 const OPTIONS: Record<string, OptionSpec> = {
   ...COMMAND_OPTIONS,
