@@ -22,7 +22,8 @@ import { runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { compareCommits, readPrBaseRefName } from "@dev-loops/core/github/ci-reads";
 import { resolveConvergenceCarryForward } from "@dev-loops/core/loop/gate-carry-forward";
 import { parseReviewThreads } from "@dev-loops/core/github/review-threads";
-import { extractReviewCommitSha, isCopilotErrorReview, summarizeGateReviewCommentMarkers } from "@dev-loops/core/github/copilot-helpers";
+import { extractReviewCommitSha, isCopilotErrorReview } from "@dev-loops/core/github/copilot-helpers";
+import { summarizeGateReviewCommentMarkers } from "@dev-loops/core/github/gate-verdict-comment";
 import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment-trust";
 import { isRoundRefused } from "@dev-loops/core/loop/review-round-cap";
 import { fetchGithubReviewThreadsPayload } from "../github/_review-threads-read.mts";
@@ -32,7 +33,7 @@ import {
   resolveLatestCopilotReview,
   reviewHasOwnThread,
 } from "../github/_copilot-body-disposition.mts";
-import { fetchGateEvidenceComments } from "../github/_gate-finding-surface.mts";
+import { fetchGateEvidenceComments } from "../github/_round-ledger.mts";
 import { readSuppressionMarker } from "./_post-convergence-review-suppression.mts";
 
 // The compare API caps `files` at 300 entries per page; a returned list AT
@@ -222,8 +223,8 @@ export function hasCurrentHeadCopilotReview(prData: any, currentHeadSha: string)
 // copilot_reviews_unreadable).
 async function isCopilotGatePassed({ repo, pr }: PrTarget, { env = process.env, ghCommand = "gh", runChild = defaultRunChild }: CarryRuntime = {}) {
   try {
-    // _gate-finding-surface is untyped as yet; it takes `env` and `ghCommand` through this runtime.
-    const { comments, surfaces } = await fetchGateEvidenceComments({ repo, pr }, { env, ghCommand, runChild, reportSurfaces: true } as { reportSurfaces: boolean }) as { comments: any[]; surfaces: string[] };
+    // With reportSurfaces, the read returns the surfaces it read next to the comments.
+    const { comments, surfaces } = await fetchGateEvidenceComments({ repo, pr }, { env, ghCommand, runChild, reportSurfaces: true }) as { comments: any[]; surfaces: string[] };
     if (!surfaces.includes("review")) return null;
     return (summarizeGateReviewCommentMarkers(comments) as any).pre_approval_gate?.visible === true;
   } catch {

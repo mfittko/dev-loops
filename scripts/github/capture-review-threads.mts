@@ -2,7 +2,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
-  formatCliError,
   isDirectCliRun,
   parseJsonText,
   parseReviewThreads,
@@ -12,7 +11,7 @@ import {
 import { parseCliTokens, parsePrNumber } from "@dev-loops/core/cli/primitives";
 import { REVIEW_THREADS_QUERY } from "@dev-loops/core/github/pr-reads";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
-import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
+import { loadCommentTrustConfig, TRUST_REFUSAL } from "./_comment-trust-config.mts";
 import { fetchGithubReviewThreadsPayload } from "./_review-threads-read.mts";
 export { fetchGithubReviewThreadsPayload, REVIEW_THREADS_QUERY };
 const HELP = `Usage: capture-review-threads.mjs [--input <path> | --repo <owner/name> --pr <number>] [--unresolved --bodies] [--output <path>]
@@ -154,11 +153,11 @@ async function operate(options: CaptureOptions, { env, ghCommand, stdin = proces
   return payload;
 }
 const SHELL: CommandShell<CaptureOptions, Awaited<ReturnType<typeof operate>>, Seams> = {
+  ...TRUST_REFUSAL,
   usage: HELP,
   parse: parseCaptureCliArgs,
   operate,
-  loadTrust: (_options, { cwd }) => loadCommentTrustConfigOrExit({ repoRoot: cwd }),
-  formatError: formatCliError,
+  loadTrust: (_options, { cwd }) => loadCommentTrustConfig({ repoRoot: cwd }),
   strictPaths: false,
 };
 export async function runCli(argv: string[], io?: CommandIo & Seams) {

@@ -6,6 +6,7 @@ import {
   getCommitComparison, getPullRequest, getPullRequestCheckRollup, getPullRequestHeadSha, getRequestedReviewers,
   listCommitCheckRuns, listCommitCheckSuites, listCommitStatuses, listCommitWorkflowRuns, listTimelineEvents,
   downloadArtifactZip, getPullRequestChecks, listRepositoryArtifacts, createGitHubClient, listPullRequestFiles,
+  getRateLimit, getWorkflowRun, listRunJobsPage, listWorkflowRuns,
 } from "./ci-issue-transport.mts";
 import { isRateLimitError } from "./gh.mts";
 import { counted, open } from "./issue-reads.mts";
@@ -148,6 +149,43 @@ export async function readReviewRequests({ repo, pr }: Target, runtime: ReadRunt
   return events
     .filter((event: any) => event?.event === "review_requested")
     .map((event: any) => ({ login: event.requested_reviewer?.login, createdAt: event.created_at }));
+}
+
+/** At most `limit` workflow runs of one commit, in the shape of `gh run list --json`. */
+export async function listCommitRunViews({ repo, commit, limit }: { repo: string; commit: string; limit: number }, runtime: Runtime = {}) {
+  const { client, target } = await open(repo, runtime);
+  return listWorkflowRuns(client, { ...target, commit, limit });
+}
+
+/** One run with its jobs, in the shape of `gh run view --json`. A missing run throws with `status` 404. */
+export async function readRun({ repo, runId }: { repo: string; runId: number | string }, runtime: Runtime = {}) {
+  const { client, target } = await open(repo, runtime);
+  return getWorkflowRun(client, { ...target, runId: Number(runId) });
+}
+
+/** A job of a workflow run; `databaseId` is its job id. */
+export interface RunJob {
+  databaseId: number;
+  name: string;
+  conclusion?: string;
+}
+
+/** Every job of the latest attempt of one run. */
+export async function listRunJobs({ repo, runId }: { repo: string; runId: number | string }, runtime: Runtime = {}): Promise<RunJob[]> {
+  const { client, target } = await open(repo, runtime);
+  const jobs: RunJob[] = [];
+  for (let page = 1; ; page += 1) {
+    const data: unknown = await listRunJobsPage(client, { ...target, runId: Number(runId), page, perPage: 100 });
+    const batch: unknown = Object(data).jobs;
+    if (!Array.isArray(batch)) throw new Error("Unexpected GitHub response for run jobs: not a list");
+    jobs.push(...batch.map((job) => ({ databaseId: job.id, name: job.name, conclusion: job.conclusion })));
+    if (batch.length < 100) return jobs;
+  }
+}
+
+/** The answer of the rate limit API. */
+export async function readRateLimit({ env }: Runtime = {}): Promise<unknown> {
+  return getRateLimit(await createGitHubClient({ env }));
 }
 
 /** The GitHub Actions workflow runs of one commit. 100 entries can mean a cut list. */

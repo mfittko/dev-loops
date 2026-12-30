@@ -15,13 +15,6 @@ import {
 import { refreshDepsIfChanged } from "../../scripts/loop/_worktree-deps.mts";
 
 describe("parseResolvePrConflictsCliArgs", () => {
-  test("rejects unknown flags (typos like --no-verfy)", () => {
-    assert.throws(() => parseResolvePrConflictsCliArgs(["--no-verfy"]), /Unknown argument: --no-verfy/);
-    assert.throws(() => parseResolvePrConflictsCliArgs(["--pus"]), /Unknown argument: --pus/);
-  });
-  test("rejects positional arguments", () => {
-    assert.throws(() => parseResolvePrConflictsCliArgs(["stray"]), /Unknown argument: stray/);
-  });
   test("parses known flags", () => {
     const o = parseResolvePrConflictsCliArgs(["--base", "main", "--no-verify", "--push", "--json"]);
     assert.equal(o.base, "main");

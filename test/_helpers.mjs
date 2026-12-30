@@ -346,14 +346,14 @@ export async function runMain(main, argv, runtime = {}) {
 // the PR comment check (no comments) and internal-only detection (no changed files).
 export function withReviewRequestDefaults(entries, runChild) {
   const declares = (...wanted) => entries.some((entry) => wanted.every((arg) => entry.assertArgs?.includes(arg)));
-  return async (cmd, args = [], ...rest) => {
+  return useGhBridge(async (cmd, args = [], ...rest) => {
     const comments = args[0] === "api" && /\/issues\/\d+\/comments$/u.test(args[1] ?? "") && args.at(-1) === ".[]";
     const files = args[0] === "pr" && args.includes("files") && args.at(-1) === ".files[].path";
     if (cmd === "gh" && ((comments && !declares(args[1], ".[]")) || (files && !declares("files")))) {
       return { code: 0, stdout: "", stderr: "" };
     }
     return runChild(cmd, args, ...rest);
-  };
+  });
 }
 
 // In-memory stdout/stderr sink for CLI-level tests that pass a `{ write, get }`
@@ -610,7 +610,7 @@ export function ensureOriginHead(cwd) {
  */
 export function ensureTrustConfigCheckout(cwd, scriptPath) {
   const source = scriptPath && resolveScriptPath(scriptPath, process.cwd());
-  if (typeof cwd !== "string" || !existsSync(cwd) || (scriptPath && path.basename(scriptPath) !== "index.mjs" && !(existsSync(source) && cacheFs.readFileSync(source, "utf8").includes("loadCommentTrustConfigOrExit(")))) return;
+  if (typeof cwd !== "string" || !existsSync(cwd) || (scriptPath && path.basename(scriptPath) !== "index.mjs" && !(existsSync(source) && /loadCommentTrustConfigOrExit\(|\.\.\.TRUST_REFUSAL/.test(cacheFs.readFileSync(source, "utf8"))))) return;
   const git = (...args) => spawnSync("git", args, { cwd, encoding: "utf8", env: GIT_FIXTURE_ENV });
   if (git("rev-parse", "--git-dir").status !== 0) {
     initGitFixture(cwd, { branch: "main" });

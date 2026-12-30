@@ -1,23 +1,11 @@
 #!/usr/bin/env node
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCliTokens, parsePrNumber } from "@dev-loops/core/cli/primitives";
-import { LIST_REVIEW_THREADS_QUERY, readReviewThreads } from "@dev-loops/core/github/pr-reads";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { isTrustedGraphqlComment, UNTRUSTED_COMMENT_REMEDY } from "@dev-loops/core/github/comment-trust";
 import { authorMatchesFilter } from "./_review-thread-mutations.mts";
+import { fetchAllReviewThreadsWithSkips } from "./_review-threads-read.mts";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
-import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
-
-export { LIST_REVIEW_THREADS_QUERY };
-
-// Bounded excerpt so a listing over many threads stays scannable; full body
-// text is available from capture-review-threads.mjs when actually needed.
-// Exported so callers that must distinguish a genuinely-truncated listing
-// excerpt from a short, complete body that merely happens to end with the
-// same ellipsis glyph (close-gate-findings.mjs's full-body join guard) can
-// probe on length, not just on the trailing glyph.
-export const BODY_EXCERPT_MAX_CHARS = 200;
+import { loadCommentTrustConfig, TRUST_REFUSAL } from "./_comment-trust-config.mts";
 
 const USAGE = `Usage: list-review-threads.mjs --repo <owner/name> --pr <number> [--unresolved-only] [--author <login>]
 List review threads on a pull request with the thread id + first-comment
@@ -69,22 +57,6 @@ interface ListOptions extends OutputOptions {
   author?: string;
 }
 
-interface ThreadComment {
-  databaseId?: number;
-  body?: string | null;
-  author?: { login?: string } | null;
-  pullRequestReview?: { state?: string } | null;
-}
-
-interface ThreadNode {
-  id?: string;
-  isResolved?: boolean;
-  isOutdated?: boolean;
-  path?: string | null;
-  line?: number | null;
-  comments?: { nodes?: ThreadComment[]; pageInfo?: { hasNextPage?: boolean } };
-}
-
 export function parseListReviewThreadsCliArgs(argv: string[]) {
   const { values } = parseCliTokens(argv, {
     ...COMMAND_OPTIONS,
@@ -116,92 +88,6 @@ export function parseListReviewThreadsCliArgs(argv: string[]) {
   return options;
 }
 
-function excerptBody(rawBody: unknown, max = BODY_EXCERPT_MAX_CHARS) {
-  const text = typeof rawBody === "string" ? rawBody.trim() : "";
-  if (text.length <= max) {
-    return text;
-  }
-  return `${text.slice(0, max)}…`;
-}
-
-// ADR 0238: trust is decided here, at ingestion. The listing shows the text of the first
-// TRUSTED comment of a thread; a thread with comments and none trusted is returned as
-// `skipped` (author logins only, no text). commentId and author come from the root
-// comment (ids and logins are not prompt text), so a reply targets a top-level comment.
-// A thread whose comments connection has a next page is not provably all-untrusted:
-// it stays listed (a blocker) with no text.
-function normalizeThreadNode(node: ThreadNode, bodyMax: number) {
-  const comments = Array.isArray(node?.comments?.nodes) ? node.comments.nodes : [];
-  const trustedComment = comments.find((comment) => isTrustedGraphqlComment(comment, { allowCopilot: true })) ?? null;
-  const truncated = node?.comments?.pageInfo?.hasNextPage === true;
-  if (trustedComment === null && comments.length > 0 && !truncated) {
-    const authors = [...new Set(comments.map((comment) => (typeof comment?.author?.login === "string" && comment.author.login.length > 0 ? comment.author.login : "unknown")))];
-    return { skipped: { threadId: typeof node?.id === "string" ? node.id : "", authors, isResolved: Boolean(node?.isResolved), remedy: UNTRUSTED_COMMENT_REMEDY } };
-  }
-  const trustIncomplete = trustedComment === null && comments.length > 0 && truncated;
-  const rootComment = comments[0];
-  const commentId = Number.isFinite(rootComment?.databaseId) ? rootComment?.databaseId ?? null : null;
-  // bodyCommentId is the comment whose text `body` carries: the full-body join keys on it, since
-  // the root may be untrusted (empty body in the snapshot) while a trusted reply supplies the text.
-  const bodyCommentId = Number.isFinite(trustedComment?.databaseId) ? trustedComment?.databaseId ?? null : null;
-  const authorLogin = rootComment?.author?.login;
-  const author = typeof authorLogin === "string" && authorLogin.length > 0 ? authorLogin : null;
-  return {
-    threadId: typeof node?.id === "string" ? node.id : "",
-    trusted: !trustIncomplete, // ADR 0238 marker: consumers refuse a thread file without it
-    ...(trustIncomplete ? { trustIncomplete: true } : {}), // first page all untrusted, more pages exist: a blocker, never a fixer target
-    commentId,
-    bodyCommentId,
-    author,
-    // The viewer's own unsubmitted draft: its finding markers must not suppress findings (gate-review-comment-contract, human-style review).
-    ...(rootComment?.pullRequestReview?.state === "PENDING" ? { pendingDraft: true } : {}),
-    body: excerptBody(trustedComment?.body, bodyMax),
-    isResolved: Boolean(node?.isResolved),
-    isOutdated: Boolean(node?.isOutdated),
-    path: typeof node?.path === "string" ? node.path : null,
-    line: typeof node?.line === "number" ? node.line : null,
-  };
-}
-
-interface ReadTarget {
-  repo: string;
-  pr: number;
-}
-
-interface ReadOptions {
-  env?: NodeJS.ProcessEnv;
-  ghCommand?: string;
-  runChild?: typeof defaultRunChild;
-  bodyMax?: number;
-}
-
-/** Trusted threads only (ADR 0238). Use fetchAllReviewThreadsWithSkips to also read the skipped untrusted threads. */
-export async function fetchAllReviewThreads(target: ReadTarget, options?: ReadOptions) {
-  return (await fetchAllReviewThreadsWithSkips(target, options)).threads;
-}
-
-export async function fetchAllReviewThreadsWithSkips(
-  { repo, pr }: ReadTarget,
-  { env = process.env, ghCommand = "gh", runChild = defaultRunChild, bodyMax = BODY_EXCERPT_MAX_CHARS }: ReadOptions = {},
-) {
-  const nodes = await readReviewThreads({ repo, pr }, {
-    query: LIST_REVIEW_THREADS_QUERY,
-    // 10k threads at 25/page, the same thread ceiling as capture-review-threads.mjs.
-    maxPages: 400,
-    env,
-    ghCommand,
-    runChild,
-  });
-  const threads = [];
-  const skipped = [];
-  for (const node of nodes) {
-    const normalized = normalizeThreadNode(node, bodyMax);
-    if (normalized.skipped) skipped.push(normalized.skipped);
-    else threads.push(normalized);
-  }
-  return { threads, skipped };
-}
-
 export function filterThreads<T extends { isResolved: boolean; author: string | null }>(threads: T[], { unresolvedOnly = false, author }: { unresolvedOnly?: boolean; author?: string } = {}) {
   // "all" is a match-everything sentinel: bypass the author filter entirely so
   // threads with a missing/ghost first-comment author (author null) still list.
@@ -229,11 +115,11 @@ async function operate(options: ListOptions, { env, ghCommand }: CommandContext)
 }
 
 const SHELL: CommandShell<ListOptions, Awaited<ReturnType<typeof operate>>> = {
+  ...TRUST_REFUSAL,
   usage: `${USAGE}\n`,
   parse: parseListReviewThreadsCliArgs,
   operate,
-  loadTrust: (_options, { cwd }) => loadCommentTrustConfigOrExit({ repoRoot: cwd }),
-  formatError: formatCliError,
+  loadTrust: (_options, { cwd }) => loadCommentTrustConfig({ repoRoot: cwd }),
   strictPaths: false,
 };
 

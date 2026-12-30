@@ -10,9 +10,11 @@ import { PassThrough } from "node:stream";
 import {
   formatWatchCycleConcise,
   parseWatchCycleCliArgs,
+  runCli,
   runWatchCycle as runWatchCycleAtCwd,
   watchWorkflowRun,
 } from "../../scripts/loop/run-watch-cycle.mts";
+import { buildDecisionHandoff } from "../../scripts/github/_signed-decision-handoff.mts";
 import { runHandoff } from "../../scripts/loop/copilot-pr-handoff.mts";
 import { EXTERNAL_HEALTHY_WAIT_TIMEOUT_POLICY } from "@dev-loops/core/loop/timeout-policy";
 
@@ -805,6 +807,21 @@ test("run-watch-cycle parses --concise/--summary, --jq, --silent flags", () => {
   assert.equal(parseWatchCycleCliArgs(["--repo", "o/r", "--pr", "1", "--jq", ".state"]).jq, ".state");
   assert.equal(parseWatchCycleCliArgs(["--repo", "o/r", "--pr", "1", "--silent"]).silent, true);
   assert.equal(parseWatchCycleCliArgs(["--repo", "o/r", "--pr", "1", "-s"]).silent, true);
+});
+
+test("run-watch-cycle exit code of a refused cycle is the predicate under --silent", async () => {
+  const { watch } = buildDecisionHandoff({ repo: "o/r", pr: 1, headSha: "a".repeat(40), baseSha: "b".repeat(40), patchId: "c".repeat(40), owner: "owner", operation: "merge" });
+  // A Codex thread with no session metadata: the approval watch is refused (result.ok false).
+  const io = { env: { CODEX_THREAD_ID: "unverified", CODEX_HOME: isolatedCheckout }, stdout: { write() {} }, stderr: { write() {} }, loadTrustConfig: () => ({}) };
+  const exitCodeBefore = process.exitCode;
+  try {
+    for (const [flags, expected] of [[[], 1], [["--silent"], 1], [["--silent", "--jq", "select(.ok == false)"], 0]]) {
+      await runCli(["--repo", "o/r", "--pr", "1", "--approval-watch", watch, ...flags], io);
+      assert.equal(process.exitCode, expected, flags.join(" "));
+    }
+  } finally {
+    process.exitCode = exitCodeBefore ?? 0;
+  }
 });
 
 test("formatWatchCycleConcise surfaces loop state, rounds, threads, CI, round-cap, next action, and new bodies", () => {

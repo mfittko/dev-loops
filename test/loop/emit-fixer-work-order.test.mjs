@@ -11,7 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, setDefaultTimeout, test } from "bun:test";
 import { setCommentTrustConfig } from "@dev-loops/core/github/comment-trust";
-import { summarizeGateReviewCommentMarkers } from "@dev-loops/core/github/copilot-helpers";
+import { summarizeGateReviewCommentMarkers } from "@dev-loops/core/github/gate-verdict-comment";
 import { renderOperatorFocusSection } from "../../scripts/loop/_operator-focus.mts";
 import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
 import { authenticateOriginalPlan, beginFixerEmission } from "../../scripts/github/_fixer-emission-evidence.mts";
@@ -2444,7 +2444,8 @@ test("issue 3251: a smoke-only red head whose failed jobs carry GitHub timeout a
       { assertArgs: ["view", "7"], stdout: JSON.stringify({ jobs: [{ databaseId: 11, name: "viewer-smoke", conclusion: "failure" }, { databaseId: 12, name: "verify", conclusion: "failure" }] }) },
       { assertArgs: ["api"], stdout: JSON.stringify([{ annotation_level: "failure", message: "The action 'Run inspect-run viewer WebKit smoke' has timed out after 10 minutes." }]) },
     ]);
-    const refusalMessage = async (mock) => (await emitCi(fx, { runChild: mock.runChild }, smokeOnly).catch((error) => error)).message;
+    // The reads of the package answer from the bridge, which holds the newest mock only.
+    const refusalMessage = async (mock) => (await emitCi(fx, { runChild: useGhBridge(mock.runChild) }, smokeOnly).catch((error) => error)).message;
     const [first, second] = [await refusalMessage(gh([{ databaseId: 11, name: "viewer-smoke", conclusion: "failure" }], ["The action 'Run inspect-run viewer WebKit smoke' has timed out after 10 minutes."])), await refusalMessage(attempt2)];
     assert.match(first, /attempt 1 is a timed-out smoke job/);
     assert.match(second, /attempt 2 is a timed-out smoke job/);

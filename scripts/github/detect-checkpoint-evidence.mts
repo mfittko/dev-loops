@@ -4,16 +4,14 @@ import {
   buildParseError,
   formatCliError,
   isDirectCliRun,
-  normalizeVerdictSurface,
   parseReviewThreads,
-  summarizeGateReviewCommentMarkers,
-  summarizeGateReviewComments,
 } from "../_core-helpers.mts";
+import { normalizeVerdictSurface, summarizeGateReviewCommentMarkers, summarizeGateReviewComments } from "@dev-loops/core/github/gate-verdict-comment";
 // Historical machine-authored gate artifacts (a standalone findings review, a
 // deferred-summary comment) are excluded from evidence at the
 // true merge point — inside summarizeGateReviewComments/
 // summarizeGateReviewCommentMarkers in packages/core/src/github/
-// copilot-helpers.mts, re-exported here — so every caller of those two
+// gate-verdict-comment.mts — so every caller of those two
 // summarizers (this file, pre-pr-ready-gate.mjs, ready-for-review.mjs,
 // request-copilot-review.mjs) is covered by construction rather than needing
 // its own per-caller filter.
@@ -22,7 +20,8 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { fetchGithubReviewThreadsPayload } from "./capture-review-threads.mts";
-import { countUnresolvedGateAuthoredThreadsFromRawNodes, fingerprintFinding } from "./_gate-finding-surface.mts";
+import { countUnresolvedGateAuthoredThreadsFromRawNodes, normalizePrReviewsPayload } from "./_round-ledger.mts";
+import { fingerprintFinding } from "./_gate-finding-text.mts";
 import { isGhBinaryMissing, restFetchPrView, restGetPaginatedJson } from "./_gh-rest-fallback.mts";
 import { readPrViewOnce } from "./_pr-view-memo.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
@@ -38,8 +37,10 @@ import { evaluatePrSizeBudget } from "../loop/check-size-budget.mts";
 import { buildLogPath } from "./write-gate-findings-log.mts";
 import { buildGateContextPath } from "./_gate-artifact-paths.mts";
 import { REVIEWER_UNIT_MAX_ANGLES, resolveReviewerUnitBound } from "@dev-loops/core/loop/reviewer-unit-bound";
-import { normalizePrReviewsPayload, resolveTrustedEvidencePredicate, prReviewsApiArgs, prReviewsApiPath } from "./_gate-finding-surface.mts";
-import { flattenPaginatedSlurp, resolveAuthenticatedLogin } from "./post-gate-findings.mts";
+import { prReviewsApiArgs, prReviewsApiPath } from "./_gate-finding-surface.mts";
+import { resolveTrustedEvidencePredicate } from "./_finding-markers.mts";
+import { flattenPaginatedSlurp } from "./post-gate-findings.mts";
+import { resolveAuthenticatedLogin } from "./_viewer-login.mts";
 import { ensureAsyncRunnerOwnership } from "../loop/_pr-runner-coordination.mts";
 import { detectStaleRunner } from "../loop/_stale-runner-detection.mts";
 import { carryFromPostedVerdict } from "./_carried-verdict.mts";

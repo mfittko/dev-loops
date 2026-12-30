@@ -39,6 +39,7 @@ const NO_HELP = "use only the flags the script documents";
 const unknown = (flag, next = HELP, extra = {}) =>
   `${JSON.stringify({ ok: false, error: `Unknown argument: ${flag}`, recovery: `Rerun without ${flag} and any value given with it; ${next}.`, ...extra })}\n`;
 const missing = (flag) => `Missing value for ${flag}\n<help>\n`;
+const argumentError = (error) => `${JSON.stringify({ ok: false, error, hint: "run with --help for usage" })}\n`;
 const focusMissing = (flag) => `${JSON.stringify({ ok: false, error: `Missing value for ${flag}`, recovery: "run with --help for the usage" })}\n`;
 
 // The thread commands replace the text of the strict node:util parser, and every parser error names the usage.
@@ -48,6 +49,9 @@ const strictThreadDifferences = (command, options) => Object.fromEntries([
   [`${command} --silent=false`, unknown("--silent=false", HELP, HINT)],
   ...options.map((option) => [`${command} --${option}`, `${JSON.stringify({ ok: false, error: `Missing value for --${option}`, ...HINT })}\n`]),
 ]);
+const USAGE_HINT = "run with --help for usage";
+const hinted = (error) => `${JSON.stringify({ ok: false, error, hint: USAGE_HINT })}\n`;
+const refreshRefusal = (error) => `${JSON.stringify({ ok: false, error, recovery: "fix the arguments and run the script again" })}\n`;
 
 // The listed differences of the recorded stderr, next to the `Unknown flag` text: the shared parser and the one
 // unknown-option text.
@@ -87,6 +91,22 @@ const DIFFERENCES = {
   "scripts/loop/check-retro-tooling.mjs --fields": missing("--fields"),
   ...strictThreadDifferences("scripts/github/reply-resolve-review-thread.mjs", ["repo", "pr", "comment-id", "thread-id", "body-file", "disposition", "allowed-refs", "jq", "fields"]),
   ...strictThreadDifferences("scripts/github/unresolve-review-thread.mjs", ["repo", "pr", "thread-id", "jq", "fields"]),
+  // The board and the checkpoint writer had their own parser texts.
+  "scripts/loop/loop-board.mjs --no-such-option": unknown("--no-such-option", HELP, { hint: "run with --help for usage" }),
+  "scripts/loop/loop-board.mjs --repo": argumentError("Missing value for --repo"),
+  "scripts/loop/loop-board.mjs --jq": argumentError("Missing value for --jq"),
+  "scripts/loop/loop-board.mjs --fields": argumentError("Missing value for --fields"),
+  "scripts/loop/checkpoint-contract.mjs --no-such-option": unknown("--no-such-option", HELP, { hint: "run with --help for usage" }),
+  "scripts/loop/checkpoint-contract.mjs --silent=false": unknown("--silent=false", HELP, { hint: "run with --help for usage" }),
+  ...Object.fromEntries(["state", "notes", "reason", "repo", "pr", "merge-commit", "retro-context", "record-source", "jq", "fields"]
+    .map((flag) => [`scripts/loop/checkpoint-contract.mjs --${flag}`, argumentError(`Missing value for --${flag}`)])),
+  // The base refresh prints an argument refusal as its payload on stdout, now with the shared parser texts.
+  "scripts/loop/refresh-pr-base.mjs --no-such-option": { stdout: refreshRefusal("Unknown argument: --no-such-option") },
+  "scripts/loop/refresh-pr-base.mjs --silent=false": { stdout: refreshRefusal("Unknown argument: --silent=false") },
+  "scripts/loop/refresh-pr-base.mjs --repo": { stdout: refreshRefusal("Missing value for --repo") },
+  "scripts/loop/refresh-pr-base.mjs --pr": { stdout: refreshRefusal("Missing value for --pr") },
+  "scripts/loop/refresh-pr-base.mjs --jq": { stdout: refreshRefusal("Missing value for --jq") },
+  "scripts/loop/refresh-pr-base.mjs --fields": { stdout: refreshRefusal("Missing value for --fields") },
   "scripts/release/assert-gh-wire-release.mjs --no-such-option": "Unknown argument: --no-such-option\n<help>\n",
   "scripts/release/assert-core-dependency-version.mjs --help": "::error::Unknown argument: --help\n",
   "scripts/release/assert-core-dependency-version.mjs --no-such-option": "::error::Unknown argument: --no-such-option\n",
@@ -94,13 +114,53 @@ const DIFFERENCES = {
   "scripts/release/verify-release-approval.mjs --no-such-option": unknown("--no-such-option", HELP, { usage: "<help>" }),
   "scripts/release/verify-release-approval.mjs --silent=false": unknown("--silent=false", HELP, { usage: "<help>" }),
   "scripts/release/verify-release-approval.mjs --fields": unknown("--fields", HELP, { usage: "<help>" }),
+  "scripts/loop/gh-calls.mjs --no-such-option": unknown("--no-such-option", HELP, { hint: USAGE_HINT }),
+  "scripts/loop/gh-calls.mjs --log": hinted("Missing value for --log"),
+  "scripts/loop/gh-calls.mjs --jq": hinted("Missing value for --jq"),
+  "scripts/loop/gh-calls.mjs --fields": hinted("Missing value for --fields"),
+  // The two CI classifiers ignored a wrong option or a filter without its value; they now refuse it.
+  "scripts/loop/inspect-run-viewer-ci-changes.mjs --no-such-option": unknown("--no-such-option", HELP, { hint: USAGE_HINT }),
+  "scripts/loop/inspect-run-viewer-ci-changes.mjs --jq": hinted("Missing value for --jq"),
+  "scripts/loop/inspect-run-viewer-ci-changes.mjs --fields": hinted("Missing value for --fields"),
+  "scripts/loop/rendered-artifact-ci-changes.mjs --no-such-option": unknown("--no-such-option", HELP, { hint: USAGE_HINT }),
+  "scripts/loop/rendered-artifact-ci-changes.mjs --jq": hinted("Missing value for --jq"),
+  "scripts/loop/rendered-artifact-ci-changes.mjs --fields": hinted("Missing value for --fields"),
+  "scripts/loop/pi-intercom-listener.mjs --no-such-option": { stdout: unknown("--no-such-option") },
+  // The record ignored the inline value; the command now refuses it.
+  ...Object.fromEntries(["assert", "claim", "handoff", "release", "status", "takeover"].map((sub) =>
+    [`scripts/loop/pr-runner-coordination.mjs ${sub} --require-existing=false`, unknown("--require-existing=false", HELP, { hint: USAGE_HINT })])),
+  ...Object.fromEntries(["verdict", "disposition", "rationale-file", "base", "body-file", "issue", "jq", "fields"].map((name) =>
+    [`scripts/loop/record-pre-pr-review.mjs --${name}`, `${JSON.stringify({ ok: false, error: `Missing value for --${name}` })}\n`])),
+  ...Object.fromEntries(["--no-such-option", "--merge-authorized=false", "--parallel=false"].map((arg) => [`scripts/loop/run-queue.mjs ${arg}`, unknown(arg)])),
+  ...Object.fromEntries(["repo", "max-parallel", "redispatch-max-retries"].map((name) =>
+    [`scripts/loop/run-queue.mjs --${name}`, `${JSON.stringify({ ok: false, error: `Missing value for --${name}` })}\n`])),
+  // The help text changed on the base after the record: the PR files are read without the gh program.
+  "scripts/loop/run-post-merge-actions.mjs --help": {
+    stdout: JSON.parse(text).commands["scripts/loop/run-post-merge-actions.mjs"]["--help"].stdout.replace(
+      "`gh pr diff --name-only`. Absent scoping bypasses\n                     onlyIfChanged actions (they run unscoped) with a warning.\n",
+      "the file list of the PR. Absent scoping bypasses\n                     onlyIfChanged actions (they run unscoped) with a warning.\n                     The repository is GH_REPO, else the origin remote. In a\n                     fork checkout, set GH_REPO to the base repository.\n",
+    ),
+  },
 };
+
+// The help texts that differ from the record. The probe refuses a wrong output filter before it polls, so it lists exit 2.
+// Withdraw writes the suppression marker before the removal and deletes it when nothing was withdrawn.
+// A withdrawal failure of the request command names the next command in "recovery".
+const HELP_CHANGES = {
+  "scripts/github/probe-copilot-review.mjs": (help) => help.replace("\n  3  Comment trust", "\n  2  Invalid --jq filter\n  3  Comment trust"),
+  "scripts/github/request-copilot-review.mjs": (help) => help.replace('{ "ok": false, "error": "..." }', '{ "ok": false, "error": "...", "recovery"?: "..." }'),
+  "scripts/github/withdraw-copilot-review-request.mjs": (help) => help.replace("On success\nthis also writes", "Before the\nremoval this writes")
+    .replace("invalidates the marker.", "invalidates the marker. When the request is still\nthere afterwards, the marker is deleted. When it is not readable, the marker\nstays."),
+};
+for (const name of Object.keys(HELP_CHANGES)) DIFFERENCES[`${name} --help`] = { stdout: "<help>\n" };
 
 // The exit codes that differ from the record: the validators ignored a wrong option and now refuse it.
 const CODES = {
   "scripts/docs/validate-changelog-completeness.mjs --no-such-option": 1,
   "scripts/docs/validate-decision-records.mjs --no-such-option": 1,
   "scripts/docs/validate-rule-ownership.mjs --no-such-option": 1,
+  // The workflow linter ignored a wrong option and ran; it now refuses it.
+  "scripts/github/lint-workflows.mjs --no-such-option": 1,
 };
 
 // `<help>` in the record stands for the help text of the command. A difference is the stderr text, or the streams it changes.
@@ -108,7 +168,8 @@ function converted({ code, stdout, stderr }, difference, help) {
   const changed = typeof difference === "string" ? { stderr: difference } : difference ?? {};
   return {
     code,
-    stdout: (changed.stdout ?? stdout).replaceAll("<help>", () => help),
+    // A help text that ends a JSON string, before its own newline, is escaped as the rest of the string.
+    stdout: (changed.stdout ?? stdout).replaceAll("<help>\\n\"", () => `${JSON.stringify(help).slice(1, -1)}\\n"`).replaceAll("<help>", () => help),
     // A recorded "Unknown argument" that already names its recovery stays as it is.
     stderr: (changed.stderr ?? stderr.replace(/"error":"Unknown (?:flag|argument): ((?:[^"\\]|\\.)*)"(?!,"recovery")/u, (_match, flag) =>
       `"error":"Unknown argument: ${flag}","recovery":"Rerun without ${flag} and any value given with it; ${HELP}."`))
@@ -145,7 +206,8 @@ test("each converted command gives the recorded exit code and output in the proc
           assert.equal(process.exitCode, CODES[`${name} ${args}`] ?? recorded.code, `${name} ${args}`);
           continue;
         }
-        const help = commands[name]["--help"].stdout.trimEnd();
+        const recordedHelp = commands[name]["--help"].stdout.trimEnd();
+        const help = HELP_CHANGES[name]?.(recordedHelp) ?? recordedHelp;
         assert.deepEqual({ code: process.exitCode, ...output }, converted(recorded, DIFFERENCES[`${name} ${args}`], help), `${name} ${args}`);
       }
     }

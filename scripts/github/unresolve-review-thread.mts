@@ -5,7 +5,8 @@ import { unresolveThread } from "@dev-loops/core/github/pr-writes";
 import { isDirectCliRun } from "@dev-loops/core/cli/helpers";
 import { parseCommandArgs, parsePositiveInteger } from "@dev-loops/core/cli/primitives";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { isCopilotLogin, isGateMachineArtifactBody, matchGateReviewCommentHeader } from "@dev-loops/core/github/copilot-helpers";
+import { isCopilotLogin } from "@dev-loops/core/github/copilot-helpers";
+import { isGateMachineArtifactBody, matchGateReviewCommentHeader } from "@dev-loops/core/github/gate-verdict-comment";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { formatCliError } from "../_core-helpers.mts";
 

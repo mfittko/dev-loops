@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 import { readFile } from "node:fs/promises";
-import { parseArgs } from "node:util";
-import { parsePositiveInteger, requireTokenValue, runChild } from "../_cli-primitives.mts";
+import { parseCommandArgs, parsePositiveInteger, runChild } from "../_cli-primitives.mts";
 import { formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
 import {
   fetchSpecChangeFacts,
@@ -9,7 +8,8 @@ import {
   normalizeGrillSnapshot,
 } from "@dev-loops/core/loop/refinement-grill-state";
 import { buildGrillFactsSnapshot } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { repoLinkedDocResolver } from "./detect-issue-refinement-artifact.mts";
 
 const HELP = `Usage: detect-refinement-grill-state.mjs [--input <path> | --body-file <path> [--surface issue|pr|plan] [--comments-file <path>] [--repo <owner/name> --number <n>]]
@@ -52,72 +52,46 @@ Exit codes:
 
 const VALID_SURFACES = new Set(["issue", "pr", "plan"]);
 
-export function parseDetectGrillCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      input: { type: "string" },
-      "body-file": { type: "string" },
-      surface: { type: "string" },
-      "comments-file": { type: "string" },
-      repo: { type: "string" },
-      number: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  const options = {
-    inputPath: undefined,
-    bodyFilePath: undefined,
-    surface: undefined,
-    commentsFilePath: undefined,
-    help: false,
-  };
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw new Error(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "input") {
-      options.inputPath = requireTokenValue(token);
-      continue;
-    }
-    if (token.name === "body-file") {
-      options.bodyFilePath = requireTokenValue(token);
-      continue;
-    }
-    if (token.name === "surface") {
-      const surface = requireTokenValue(token).trim();
-      if (!VALID_SURFACES.has(surface)) {
-        throw new Error("--surface must be one of: issue, pr, plan");
-      }
-      options.surface = surface;
-      continue;
-    }
-    if (token.name === "comments-file") {
-      options.commentsFilePath = requireTokenValue(token);
-      continue;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token).trim();
-      continue;
-    }
-    if (token.name === "number") {
-      options.number = parsePositiveInteger(requireTokenValue(token), "--number");
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t))) continue;
-    throw new Error(`Unknown argument: ${token.rawName}`);
+type Surface = "issue" | "pr" | "plan";
+
+interface Options extends OutputOptions {
+  inputPath?: string;
+  bodyFilePath?: string;
+  surface?: string;
+  commentsFilePath?: string;
+  repo?: string;
+  number?: number | string;
+}
+
+interface Seams {
+  env?: NodeJS.ProcessEnv;
+  runChild?: typeof runChild;
+  cwd?: string;
+}
+
+const OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  input: { type: "string" },
+  "body-file": { type: "string" },
+  surface: { type: "string" },
+  "comments-file": { type: "string" },
+  repo: { type: "string" },
+  number: { type: "string" },
+};
+
+export function parseDetectGrillCliArgs(argv: string[]): Options {
+  const { input, bodyFile, commentsFile, ...rest } = parseCommandArgs<Options & { input?: string; bodyFile?: string; commentsFile?: string }>(argv, OPTIONS, null, { positionalLabel: null });
+  const options: Options = rest;
+  if (options.help) return options;
+  options.inputPath = input;
+  options.bodyFilePath = bodyFile;
+  options.commentsFilePath = commentsFile;
+  if (options.surface !== undefined) {
+    options.surface = options.surface.trim();
+    if (!VALID_SURFACES.has(options.surface)) throw new Error("--surface must be one of: issue, pr, plan");
   }
+  if (options.repo !== undefined) options.repo = options.repo.trim();
+  if (options.number !== undefined) options.number = parsePositiveInteger(String(options.number), "--number");
   const hasInput = options.inputPath !== undefined;
   const hasBodyFile = options.bodyFilePath !== undefined;
   if (hasInput === hasBodyFile) {
@@ -138,21 +112,16 @@ export function parseDetectGrillCliArgs(argv) {
   return options;
 }
 
-export async function runCli(
-  argv = process.argv.slice(2),
-  { stdout = process.stdout, stderr = process.stderr, runChild: run = runChild, env = process.env, cwd = process.cwd() } = {},
-) {
-  const options = parseDetectGrillCliArgs(argv);
-  if (options.help) { stdout.write(HELP); return; }
-
+async function operate(options: Options, { env, runChild: run = runChild, cwd = process.cwd() }: Seams) {
   let snapshot;
   if (options.inputPath) {
     const text = await readFile(options.inputPath, "utf8");
     snapshot = normalizeGrillSnapshot(parseJsonText(text));
   } else {
-    const body = await readFile(options.bodyFilePath, "utf8");
-    const surface = options.surface ?? "issue";
-    let comments = [];
+    // cast: the parser refuses a call without exactly one of --input and --body-file.
+    const body = await readFile(options.bodyFilePath as string, "utf8");
+    const surface = (options.surface ?? "issue") as Surface;
+    let comments: unknown[] | undefined = [];
     if (options.commentsFilePath) {
       const commentsText = await readFile(options.commentsFilePath, "utf8");
       const parsedComments = parseJsonText(commentsText);
@@ -167,7 +136,7 @@ export async function runCli(
     }
     // --repo/--number read through the same facts reader as startup, so both see the same comment window.
     const facts = options.repo !== undefined
-      ? await fetchSpecChangeFacts({ repo: options.repo, number: options.number, env, runChild: run })
+      ? await fetchSpecChangeFacts({ repo: options.repo, number: options.number as number, env, runChild: run })
       : null;
     if (facts) comments = facts.comments;
     const bodyLastEditedAt = facts?.lastEditedAt ?? null;
@@ -188,21 +157,28 @@ export async function runCli(
   }
 
   const interpretation = interpretRefinementGrillState(snapshot);
-  process.exitCode = emitResult(
-    {
-      ok: true,
-      snapshot,
-      state: interpretation.state,
-      allowedTransitions: interpretation.allowedTransitions,
-      nextAction: interpretation.nextAction,
-      reason: interpretation.reason,
-      detail: interpretation.detail,
-      bypass: interpretation.bypass,
-    },
-    { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr },
-  );
+  return {
+    ok: true,
+    snapshot,
+    state: interpretation.state,
+    allowedTransitions: interpretation.allowedTransitions,
+    nextAction: interpretation.nextAction,
+    reason: interpretation.reason,
+    detail: interpretation.detail,
+    bypass: interpretation.bypass,
+  };
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => { process.stderr.write(`${formatCliError(error)}\n`); process.exitCode = 1; });
+const SHELL: CommandShell<Options, unknown, Seams> = {
+  usage: HELP,
+  parse: parseDetectGrillCliArgs,
+  operate,
+  formatError: formatCliError,
+  strictPaths: false,
+};
+
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

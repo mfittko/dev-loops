@@ -94,7 +94,7 @@ test("success: threads env/ghCommand/run into the operation and emits the verbat
   assert.equal(code, 0);
   assert.deepEqual(JSON.parse(stdout.get().trim()), { ok: true, value: 42 });
   assert.equal(seen.options.marker, "hello");
-  assert.deepEqual(seen.ctx, { env: { A: "1" }, ghCommand: "gh-x", run: "RUN", stderr: process.stderr });
+  assert.deepEqual(seen.ctx, { env: { A: "1" }, ghCommand: "gh-x", run: "RUN", stderr: process.stderr, stdout });
 });
 
 test("outFile also writes the full result to the named path, past --silent; a failed write exits 1", async () => {

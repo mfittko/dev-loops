@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { readFile } from "node:fs/promises";
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCliTokens, parsePrNumber } from "@dev-loops/core/cli/primitives";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import {
@@ -14,7 +14,7 @@ import {
 } from "./_review-thread-mutations.mts";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import type { parseReviewThreads } from "@dev-loops/core/github/review-threads";
-import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
+import { loadCommentTrustConfig, TRUST_REFUSAL } from "./_comment-trust-config.mts";
 const USAGE = `Usage: reply-resolve-review-threads.mjs --repo <owner/name> --pr <number> [--author <login>] (((--message <text> | stdin) --disposition <fixed|deferred|rejected>) | --message-map <path>) [--resolve]
 Reply to all matching unresolved review threads on one PR and optionally resolve them.
 A message source is always required, in one of two mutually exclusive modes:
@@ -339,7 +339,7 @@ function buildPartialProgress({ repo, pr, author, resolve, matchedThreadCount, s
 const hasPartialProgress = (error: unknown): error is Error & { partialProgress: object } =>
   error instanceof Error && "partialProgress" in error && Boolean(error.partialProgress);
 function toCliFailurePayload(error: unknown) {
-  const payload = JSON.parse(formatCliError(error));
+  const payload = JSON.parse(TRUST_REFUSAL.formatError(error));
   if (hasPartialProgress(error)) {
     payload.partialProgress = error.partialProgress;
   }
@@ -445,10 +445,11 @@ async function operate(options: BatchOptions, { env, ghCommand, stdin = process.
   return { ok: true, ...buildPartialProgress({ ...partialBase, results }) };
 }
 const SHELL: CommandShell<BatchOptions, Awaited<ReturnType<typeof operate>>, Seams> = {
+  ...TRUST_REFUSAL,
   usage: `${USAGE}\n`,
   parse: parseReplyResolveThreadsCliArgs,
   operate,
-  loadTrust: (_options, { cwd }) => loadCommentTrustConfigOrExit({ repoRoot: cwd }),
+  loadTrust: (_options, { cwd }) => loadCommentTrustConfig({ repoRoot: cwd }),
   formatError: (error) => JSON.stringify(toCliFailurePayload(error)),
   strictPaths: false,
 };

@@ -12,8 +12,7 @@ import {
   validateResolutionMessage,
 } from "./_review-thread-mutations.mts";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
-import { formatCliError } from "../_core-helpers.mts";
-import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
+import { loadCommentTrustConfig, TRUST_REFUSAL } from "./_comment-trust-config.mts";
 
 export { hasCommitShaReference } from "./_review-thread-mutations.mts";
 
@@ -106,11 +105,11 @@ async function operate(parsed: ReplyOptions, { env, ghCommand }: CommandContext)
 }
 
 const SHELL: CommandShell<ReplyOptions, Awaited<ReturnType<typeof operate>>> = {
+  ...TRUST_REFUSAL,
   usage: `${USAGE}\n`,
   parse: parseCliArgs,
   operate,
-  loadTrust: (_options, { cwd }) => loadCommentTrustConfigOrExit({ repoRoot: cwd }),
-  formatError: formatCliError,
+  loadTrust: (_options, { cwd }) => loadCommentTrustConfig({ repoRoot: cwd }),
   strictPaths: false,
 };
 

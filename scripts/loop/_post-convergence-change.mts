@@ -17,13 +17,13 @@ import { COMPARE_FILES_PAGE_CAP, decideDeltaFiles, readCompare, type ComparePayl
 
 // The latest review comes from the canonical selector, so this probe compares
 // from the same review that carried convergence and the body resolver use.
-export function getLatestSubmittedCopilotReviewHeadSha(reviews) {
+export function getLatestSubmittedCopilotReviewHeadSha(reviews: unknown) {
   const latest = resolveLatestCopilotReview({ reviews }).review;
   const sha = extractReviewCommitSha(latest);
   return typeof sha === "string" && sha.trim().length > 0 ? sha.trim() : null;
 }
 
-export function isTrivialDocumentationOnlyPath(filePath, rules) {
+export function isTrivialDocumentationOnlyPath(filePath: unknown, rules?: any) {
   if (typeof filePath !== "string") return true;
   const trimmed = filePath.trim();
   if (trimmed.length === 0) return true;
@@ -57,7 +57,7 @@ const JS_TS_EXTENSIONS = [".mjs", ".cjs", ".js", ".jsx", ".ts", ".tsx", ".mts", 
 //   - a `/*` opener sitting AFTER code on the same line (`foo(); /* start`) is
 //     not tracked (we return code=true immediately) — follow-up `*` body lines
 //     then read as code → significant, the safe direction.
-function classifyLine(content, inBlock) {
+function classifyLine(content: string, inBlock: boolean) {
   let rest = content;
   let state = inBlock;
   while (true) {
@@ -104,7 +104,7 @@ function classifyLine(content, inBlock) {
 // contains `---`/`+++` file headers, so `+`/`-` prefixes are always content
 // (`+++counter;` is the real added line `++counter;`, not a header).
 // Note: line-scanner heuristic, upgrade to a real tokenizer only if string-literal misreads ever bite.
-export function isCommentOnlyFileChange(file) {
+export function isCommentOnlyFileChange(file: { filename?: unknown; patch?: unknown } | null | undefined) {
   const filename = typeof file?.filename === "string" ? file.filename : "";
   const lower = filename.toLowerCase();
   if (!JS_TS_EXTENSIONS.some((ext) => lower.endsWith(ext))) {
@@ -200,8 +200,8 @@ export async function readSignificantChange(
 }
 
 export async function detectPostConvergenceSignificantChange(
-  { repo, pr, currentHeadSha, reviews, changedFiles, roundCapReached, regularCopilotRounds, rules },
-  { env = process.env, ghCommand = "gh", runChild = defaultRunChild, stderr = process.stderr } = {},
+  { repo, pr, currentHeadSha, reviews, changedFiles, roundCapReached, regularCopilotRounds, rules }: { repo: string; pr: number; currentHeadSha?: string | null; reviews?: unknown; changedFiles?: unknown; roundCapReached?: boolean; regularCopilotRounds?: unknown; rules?: unknown },
+  { env = process.env, ghCommand = "gh", runChild = defaultRunChild, stderr = process.stderr }: Parameters<typeof readCompare>[1] & { stderr?: { write(text: string): unknown } } = {},
 ) {
   if (!roundCapReached || !regularCopilotRounds) {
     return false;

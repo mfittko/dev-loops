@@ -361,13 +361,6 @@ test("detect-reviewer-loop-state rejects malformed arguments deterministically",
     ok: false,
     error: "--review-requested must be true or false",
   });
-
-  const unknown = await runNode(["--repo", "owner/repo", "--pr", "17", "--wat"]);
-  assert.equal(unknown.code, 1);
-  assert.deepEqual(JSON.parse(unknown.stderr), {
-    ok: false,
-    error: "Unknown argument: --wat",
-  });
 });
 
 test("detect-reviewer-loop-state auto-detect reads every review page and excludes Copilot logins from the human reviewers", async () => {

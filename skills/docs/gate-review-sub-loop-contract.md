@@ -47,7 +47,7 @@ The standalone `review` gate (`GATE_NAMES`, `scripts/github/_gate-names.mjs`) ru
 Phases 1, 1.5, 2, 3 and 3.5 with `--gate review`, then stops: no fix, repeat,
 auto-resolve, forbidden-action refusal or CI wait; any PR is eligible. Its Phase 3.5 judge
 follows `REVIEW-GATE-JUDGE-PHASE` in the [Checkpoint Verdict Comment Contract](./gate-review-comment-contract.md#review-gate-judge-phase). Its recognized
-header makes `@dev-loops/core/github/copilot-helpers` return non-evidence, with or without a
+header makes `@dev-loops/core/github/gate-verdict-comment` return non-evidence, with or without a
 findings-ledger marker. Gate name and head SHA come only from labeled field lines. Its separate absence
 from `GATE_CONFIG_KEY` means no draft/preApproval threshold, not the reason it cannot
 satisfy lifecycle evidence. Follow the [Review skill](../review/SKILL.md).

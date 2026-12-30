@@ -7,7 +7,8 @@ import { runNode as runNodeHelper, useGhBridge, writeGhStub as writeGhStubHelper
 import { githubPreloadEnv } from "../_github-fake-preload.mjs";
 import { createGitHubState, installFakeGh } from "../_github-fake.mjs";
 
-import { fetchAllReviewThreads, filterThreads } from "../../scripts/github/list-review-threads.mts";
+import { fetchAllReviewThreads } from "../../scripts/github/_review-threads-read.mts";
+import { filterThreads } from "../../scripts/github/list-review-threads.mts";
 
 const scriptPath = path.resolve("scripts/github/list-review-threads.mts");
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);

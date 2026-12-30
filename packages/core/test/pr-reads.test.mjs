@@ -6,7 +6,7 @@ import { FAKE_GITHUB_ENV, fakeGitHubFetch, githubAnswer } from "../../../test/_g
 import { listIssueComments, listRestPrReviews, readIssueCommentRows, readPrGateFacts, readReviewThreads, viewPr } from "../src/github/pr-reads.mts";
 import { readReviewRequests } from "../src/github/ci-reads.mts";
 import { fetchGithubReviewThreadsPayload } from "../../../scripts/github/capture-review-threads.mts";
-import { fetchAllReviewThreadsWithSkips } from "../../../scripts/github/list-review-threads.mts";
+import { fetchAllReviewThreadsWithSkips } from "../../../scripts/github/_review-threads-read.mts";
 import { parseReviewThreads } from "../src/github/review-threads.mts";
 
 const TARGET = { repo: "o/r", pr: 1 };

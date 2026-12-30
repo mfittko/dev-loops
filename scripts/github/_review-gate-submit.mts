@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { shellQuote } from "@dev-loops/core/cli/primitives";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
-import { parseGateReviewCommentMarkerBody } from "@dev-loops/core/github/copilot-helpers";
+import { parseGateReviewCommentMarkerBody } from "@dev-loops/core/github/gate-verdict-comment";
 import { flattenPaginatedSlurp, ghJson as runGhJson } from "@dev-loops/core/github/gh";
 import { resolveOperationAnglePool } from "@dev-loops/core/loop/review-operation";
 import { buildLogPath } from "./_gate-artifact-paths.mts";
@@ -16,8 +16,9 @@ import {
   findOwnPendingReview,
   submitPendingReview,
   updateGateReview,
-} from "./_gate-finding-surface.mts";
-import { REVIEW_LEDGER_VALUE_RE, readReviewLedgerLine, wrapHumanReviewBody } from "./_verdict-body.mts";
+} from "./_review-writes.mts";
+import { readReviewLedgerLine } from "./_finding-markers.mts";
+import { REVIEW_LEDGER_VALUE_RE, wrapHumanReviewBody } from "./_verdict-body.mts";
 import { resolveGateArtifactTmpRoot, resolveMainWorktreeRoot } from "../loop/_repo-root-resolver.mts";
 
 /** Parsed options, a result or a ledger item: loose data that each function checks where it reads it. */
@@ -28,7 +29,7 @@ type MakeError = (message: string) => Error;
 // The `review` gate's submit-mode vocabulary, scoped to --gate review only.
 // Mapped to the GitHub create-review `event` value in
 // resolveReviewSubmitEvent below: "pending" maps to a falsy value so
-// createGateReview (_gate-finding-surface.mjs) omits `event` from the payload
+// createGateReview (_review-writes.mjs) omits `event` from the payload
 // entirely, leaving the review PENDING (author-only draft). `discard` deletes
 // the caller's own pending review; like approve/request-changes it is a
 // deliberate destructive choice, so it stays OUT of HEADLESS_ALLOWED and

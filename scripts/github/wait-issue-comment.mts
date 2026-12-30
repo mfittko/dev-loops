@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { setTimeout as delay } from "node:timers/promises";
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCliTokens, parseIssueNumber, parsePositiveInteger } from "@dev-loops/core/cli/primitives";
 import { listIssueComments } from "@dev-loops/core/github/pr-reads";
 import { isTrustedRestComment } from "@dev-loops/core/github/comment-trust";
@@ -8,7 +8,7 @@ import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { DEFAULT_POLL_INTERVAL_MS } from "@dev-loops/core/loop/policy-constants";
 import { WAIT_CAP_MS, capWait, pendingFields, resolveTimeoutMs, scriptCommand } from "../lib/timeout-flag.mts";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
-import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
+import { loadCommentTrustConfig, TRUST_REFUSAL } from "./_comment-trust-config.mts";
 
 const USAGE = `Usage: wait-issue-comment.mjs --repo <owner/name> --issue <number> --timeout <seconds> [--last-read-id <id>] [--own-ids <id,id>]
 Wait for a new comment on a GitHub issue. A comment id is the number after "#issuecomment-" in its URL.
@@ -144,11 +144,11 @@ async function operate(options: WaitOptions, { env, client, deadline: deadlineSi
 }
 
 const SHELL: CommandShell<WaitOptions, Awaited<ReturnType<typeof operate>>, Seams> = {
+  ...TRUST_REFUSAL,
   usage: `${USAGE}\n`,
   parse: parseWaitIssueCommentArgs,
   operate,
-  loadTrust: (_options, { cwd, loadTrustConfig = () => loadCommentTrustConfigOrExit({ repoRoot: cwd }) }) => loadTrustConfig(),
-  formatError: formatCliError,
+  loadTrust: (_options, { cwd, loadTrustConfig = () => loadCommentTrustConfig({ repoRoot: cwd }) }) => loadTrustConfig(),
   strictPaths: false,
 };
 
