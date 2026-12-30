@@ -1,11 +1,23 @@
 #!/usr/bin/env node
-import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { isDirectCliRun } from "../_core-helpers.mts";
 import { applyDevloopsBoard, parseItemRef, resolveProjectSelector } from "./_resolve-project.mts";
-import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
-import { requireTokenValue } from "../_cli-primitives.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, formatCodedError, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+import { parseCommandArgs } from "../_cli-primitives.mts";
 import { main as moveItem, type MoveQueueItemOptions } from "@dev-loops/core/projects/move-queue-item";
 import { classifyQueueExitCode, validateProjectsRepo } from "@dev-loops/core/projects/projects-access";
+
+interface MoveOptions extends OutputOptions {
+  repo?: string;
+  project?: string;
+  projectTitle?: string;
+  item?: string;
+  toColumn?: string;
+}
+
+interface Seams {
+  cwd?: string;
+}
 
 /** The command layer of the move: parse the words into the typed request of core. */
 async function main(args: { repo?: string; project?: string; projectTitle?: string; item?: string; toColumn?: string }, options?: MoveQueueItemOptions) {
@@ -51,97 +63,38 @@ Exit codes:
       assigned to another human (ASSIGNED_TO_OTHER)
 `.trim();
 
-function parseCliArgs(argv) {
-  const parseError = (message) => Object.assign(new Error(message), { usage: USAGE });
-  const args = {};
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      repo: { type: "string" },
-      project: { type: "string" },
-      item: { type: "string" },
-      "to-column": { type: "string" },
-      help: { type: "boolean", short: "h" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
+const OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  repo: { type: "string" },
+  project: { type: "string" },
+  item: { type: "string" },
+  "to-column": { type: "string" },
+};
 
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unexpected argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    switch (token.name) {
-      case "help":
-        if (token.value !== undefined) {
-          throw parseError(`Unknown flag: ${token.rawName}=${token.value}`);
-        }
-        args.help = true;
-        break;
-      case "repo":
-        args.repo = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-        break;
-      case "project":
-        args.project = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-        break;
-      case "item":
-        args.item = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-        break;
-      case "to-column":
-        args.toColumn = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-        break;
-      default: {
-        if (matchJqOutputToken(token, args, (t) => requireTokenValue(t, parseError, { flagPattern: /^-/u }))) break;
-        throw parseError(`Unknown flag: ${token.rawName}`);
-      }
-    }
-  }
-  return args;
+function parseCliArgs(argv: readonly string[]): MoveOptions {
+  const parseError = (message: string) => Object.assign(new Error(message), { usage: USAGE });
+  return parseCommandArgs<MoveOptions>(argv, OPTIONS, parseError);
 }
 
 // ── CLI entrypoint ──────────────────────────────────────────────────────
 
-async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, env = process.env, cwd = process.cwd() } = {}) {
-  let args;
-  try {
-    args = parseCliArgs(argv);
-  } catch (err) {
-    stderr.write(`${formatCliError(err)}\n`);
-    process.exitCode = 1;
-    return;
-  }
-  if (args.help) {
-    stdout.write(USAGE);
-    return;
-  }
-  const outputError = preflightFieldsSpec(args.fields, { jq: args.jq, silent: args.silent, stderr }) ?? preflightJqFilter(args.jq, { stderr });
-  if (outputError !== undefined) {
-    process.exitCode = outputError;
-    return;
-  }
+const SHELL: CommandShell<MoveOptions, unknown, Seams> = {
+  usage: USAGE,
+  parse: parseCliArgs,
+  operate: (args, { env, cwd = process.cwd() }) => {
+    // Resolve the board from .devloops when --project is absent.
+    applyDevloopsBoard(args, cwd);
+    return main(args, { env, cwd });
+  },
+  formatError: formatCodedError,
+  errorExit: classifyQueueExitCode,
+  strictPaths: false,
+};
 
-  // Resolve the board from .devloops when --project is absent.
-  applyDevloopsBoard(args, cwd);
-
-  try {
-    const result = await main(args, { env, cwd });
-    process.exitCode = emitResult(result, { jq: args.jq, silent: args.silent, fields: args.fields, stdout, stderr });
-  } catch (err) {
-    stderr.write(JSON.stringify({ ok: false, error: err.message, code: err.code ?? "UNKNOWN" }) + "\n");
-    process.exitCode = classifyQueueExitCode(err);
-  }
+async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli(process.argv.slice(2)).catch((error) => {
-    process.stderr.write(JSON.stringify({ ok: false, error: error.message, code: error.code ?? "UNKNOWN" }) + "\n");
-    process.exitCode = 2;
-  });
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
 
-export { main };
+export { main, runCli };

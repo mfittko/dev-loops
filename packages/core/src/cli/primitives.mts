@@ -24,6 +24,7 @@ import { parseRepoSlug } from "../github/repo-slug.mts";
  * - `inline` on a boolean: "refuse" or "ignore" an inline value such as `=false`; without it the value is read.
  * - `read` on a boolean: which inline values mean true (default: every value but `false`).
  * - `blank: "omit"`: an empty or whitespace value counts as absent.
+ * - `blank: "raw"`: no value check at all, so the command judges an empty value; a missing value is null.
  * - `optional`: a missing value is the empty string and no value is checked here; the command judges it.
  *
  * Returns a Map of canonical option name -> value (last-wins for repeats, which
@@ -82,8 +83,8 @@ export function parseCliTokens(
 
     const value = token.value;
     if (spec.blank === "omit" && !(typeof value === "string" && value.trim())) continue;
-    if (spec.optional) {
-      values.set(token.name, value ?? "");
+    if (spec.blank === "raw" || spec.optional) {
+      values.set(token.name, value ?? (spec.optional ? "" : null));
       continue;
     }
     if (typeof value !== "string" || value.length === 0 || (spec.flagPattern ?? flagPattern).test(value)) {
@@ -112,7 +113,7 @@ export interface OptionSpec {
   repo?: boolean;
   inline?: "refuse" | "ignore";
   read?: (value: string) => boolean;
-  blank?: "omit";
+  blank?: "omit" | "raw";
   optional?: boolean;
   /** Replaces the call's pattern of a refused, flag-like value for this option. */
   flagPattern?: RegExp;
@@ -198,6 +199,13 @@ export function requireTokenValue(token: { value?: string; rawName?: string } | 
     throw toCliError(`Missing value for ${token?.rawName}`, parseError);
   }
   return value;
+}
+
+/** The trimmed value of an option that must name something. */
+export function named(value: string, flag: string, noun: string, parseError: ParseError = null) {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) throw toCliError(`${flag} must be a non-empty ${noun}`, parseError);
+  return trimmed;
 }
 
 export function parsePositiveInteger(value: string, flag: string, parseError: ParseError = null) {

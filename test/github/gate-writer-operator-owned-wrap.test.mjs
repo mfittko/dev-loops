@@ -19,9 +19,11 @@ import { renderBoundedFindingsCommentBody } from "../../scripts/github/_comment-
 import { parseFindings } from "../../scripts/github/post-gate-findings.mts";
 import { buildMeritRationale } from "../../scripts/github/close-gate-findings.mts";
 import { parseUpsertCheckpointVerdictCliArgs } from "../../scripts/github/upsert-checkpoint-verdict.mts";
-import { runCli as runCommentIssue } from "../../scripts/github/comment-issue.mts";
-import { captureStream, makeGhStub } from "../_helpers.mjs";
+import { runCli as commentIssueCommand } from "../../scripts/github/comment-issue.mts";
+import { captureStream, exitCodeOf, makeGhStub } from "../_helpers.mjs";
 import { sanitizeCopilotSummonTokens } from "../../packages/core/src/github/copilot-helpers.mts";
+
+const runCommentIssue = (argv, io) => exitCodeOf(() => commentIssueCommand(argv, io));
 
 const SHA = "a".repeat(40);
 

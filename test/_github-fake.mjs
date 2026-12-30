@@ -143,6 +143,10 @@ function boardCommand(query, variables) {
 function ghCommandOf(url, { query = "", variables = {} }) {
   const path = url.pathname.slice(1);
   if (path === "graphql" && BOARD_QUERY.test(query)) return boardCommand(query, variables);
+  // The stubs print the sub-issues as `--slurp` pages or as one list.
+  if (/^repos\/.+\/issues\/\d+\/sub_issues$/u.test(path)) {
+    return { args: ["api", "--paginate", "--slurp", path], answer: (stdout) => [parsed(stdout) ?? {}].flat(2) };
+  }
   const commit = path.match(/^repos\/.+\/commits\/[^/]+\/(check-runs|status|check-suites)$/u);
   if (commit) {
     const key = { "check-runs": "check_runs", status: "statuses", "check-suites": "check_suites" }[commit[1]];
@@ -452,6 +456,14 @@ function ghWriteOf(method, url, body = {}) {
     ];
     return run(args, (stdout) => ({ html_url: lastLine(stdout), number: Number(lastLine(stdout).match(/\/issues\/(\d+)/u)?.[1]), labels: labelRows(body.labels), assignees: logins(body.assignees), milestone }));
   }
+  if (/^issues\/\d+\/sub_issues(?:\/priority)?$/u.test(rest)) {
+    // A failing stub that prints a status line on stdout, as `gh api -i` does, answers that status with an empty body.
+    const errorAnswer = (stdout) => {
+      const status = stdout?.match(/^HTTP\/[\d.]+ (\d{3})/u)?.[1];
+      return status && new Response("", { status: Number(status), headers: { "content-type": "application/json" } });
+    };
+    return { ...run(["api", "-i", "-X", method, path, ...Object.entries(body).flatMap(([name, value]) => ["-F", `${name}=${value}`])]), errorAnswer };
+  }
   if ((match = rest.match(/^issues\/(\d+)\/comments$/u))) return run(["issue", "comment", match[1], "--repo", repo, "--body", body.body], (stdout) => (parsed(stdout)?.html_url ? parsed(stdout) : { html_url: lastLine(stdout) }));
   if (/^issues\/comments\/\d+$/u.test(rest)) return run(["api", "-X", "PATCH", path, "-f", `body=${body.body}`], (stdout) => parsed(stdout) ?? {});
   if (/^pulls\/\d+\/reviews$/u.test(rest)) {
@@ -519,7 +531,7 @@ export function installGhBridge(runChild) {
         : command?.singleRun && message.includes("HTTP 404") ? 404 : 422);
       const errorBody = result.code === 0 ? undefined : command?.errorAnswer?.(result.stdout);
       const body = result.code === 0 ? command.answer(result.stdout) : undefined;
-      answer = body instanceof Response ? body : result.code === 0 ? githubAnswer(body) : errorBody ? githubAnswer(errorBody) : githubAnswer({ message }, status);
+      answer = errorBody instanceof Response ? errorBody : body instanceof Response ? body : result.code === 0 ? githubAnswer(body) : errorBody ? githubAnswer(errorBody) : githubAnswer({ message }, status);
     }
     return Object.defineProperty(answer, "url", { value: url.href });
   };
