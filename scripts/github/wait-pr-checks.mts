@@ -204,7 +204,7 @@ export function exitCodeForWaitResult(result: WaitResult) {
 }
 
 // An out-of-range time is an invalid Date whose toISOString throws; map it to null.
-const isoOrNull = (ms: number) =>{ const d = new Date(ms); return Number.isNaN(d.getTime()) ? null : d.toISOString(); };
+const isoOrNull = (ms: number) => { const d = new Date(ms); return Number.isNaN(d.getTime()) ? null : d.toISOString(); };
 
 async function waitPrChecks(
   requested: Options & { argv: string[] },
@@ -223,7 +223,7 @@ async function waitPrChecks(
   const { argv } = requested;
   // --no-claim: heartbeats refresh the caller's own claim but never take a missing one.
   const ensureOwnershipImpl = requested.noClaim
-    ? (args: Parameters<EnsureOwnership>[0]) =>ensureOwnershipBase({ ...args, claimIfMissing: false })
+    ? (args: Parameters<EnsureOwnership>[0]) => ensureOwnershipBase({ ...args, claimIfMissing: false })
     : ensureOwnershipBase;
   // One call waits at most the cap (GATE-EXEC-BOUNDED-WAIT-CAP); a longer request returns a pending result.
   const { timeoutMs: cappedMs, remainingMs: capRemainingMs } = capWait(requested.timeoutMs);
@@ -240,7 +240,7 @@ async function waitPrChecks(
   let stallStartedAtMs = options.stallStartedAtMs;
   let pendingRemainingMs: number | undefined; // set by the rate-limit path; otherwise derived from actual elapsed time below
   // Refresh the runner lease during a reset wait, as the watch loop does between polls.
-  const waitResetWithHeartbeat = (ms: number) =>waitWithHeartbeat(ms, {
+  const waitResetWithHeartbeat = (ms: number) => waitWithHeartbeat(ms, {
     attempt: 1, attemptBudget: 1, watchStartedAtMs: startedAt, timeoutMs: options.timeoutMs, now, delayImpl,
     onHeartbeat: () => ensureOwnershipImpl({
       repo: options.repo, pr: options.pr, env, cwd: resolveRepoRoot(process.cwd()), claimIfMissing: true, requireExisting: false,

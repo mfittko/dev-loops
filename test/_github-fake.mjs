@@ -224,7 +224,9 @@ function ghCommandOf(url, { query = "", variables = {} }) {
     return {
       args: ["run", "view", jobs[2], "--repo", jobs[1], "--json", "jobs"],
       answer: (stdout) => {
-        const rows = (parsed(stdout)?.jobs ?? []).map((job) => ({ ...job, id: job.databaseId }));
+        const found = parsed(stdout)?.jobs;
+        if (!Array.isArray(found)) return {};
+        const rows = found.map((job) => ({ ...job, id: job.databaseId }));
         const size = Number(url.searchParams.get("per_page"));
         const start = (Number(url.searchParams.get("page")) - 1) * size;
         return { total_count: rows.length, jobs: rows.slice(start, start + size) };

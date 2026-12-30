@@ -102,10 +102,10 @@ async function ghJson(args: string[], { env = process.env, ghCommand = "gh", run
 }
 
 const RUN_FIELDS = "databaseId,status,conclusion,attempt,headSha,workflowName,workflowDatabaseId";
-export const isGreen = (run: { status: string; conclusion: string }) =>run.status === "completed" && ["success", "skipped", "neutral"].includes(run.conclusion);
+export const isGreen = (run: { status: string; conclusion: string }) => run.status === "completed" && ["success", "skipped", "neutral"].includes(run.conclusion);
 
 // --check-state-mismatch requires --run-id, so its recovery is a fresh wait read, not the run-id-less rerun command.
-const noRun = (what: string, options: Target) =>options.checkStateMismatch
+const noRun = (what: string, options: Target) => options.checkStateMismatch
   ? refuse(`no_run: ${what}; run wait-pr-checks.mjs for a fresh read`, waitRecovery(options))
   : refuse(`no_run: ${what}; drop --run-id to look the run up from the head`, rerunCommand(options));
 
@@ -139,7 +139,7 @@ export async function findHeadCiRun(options: Target, runtime: Runtime = {}): Pro
   return open[0] ?? runs[0];
 }
 
-const ambiguousRun = (options: Target, open: CiRun[]) =>refuse(`ambiguous_run: ${open.length} workflows are not green at head ${options.headSha}: ${open.map((run) => `run ${run.databaseId} (${run.workflowName})`).join(", ")}; pick one with --run-id`, rerunCommand(options, "<run id>"));
+const ambiguousRun = (options: Target, open: CiRun[]) => refuse(`ambiguous_run: ${open.length} workflows are not green at head ${options.headSha}: ${open.map((run) => `run ${run.databaseId} (${run.workflowName})`).join(", ")}; pick one with --run-id`, rerunCommand(options, "<run id>"));
 
 /** The run's failed jobs, the verify aggregator excepted. */
 export async function failedCauseJobs({ repo, runId }: RunTarget, { env }: Runtime = {}): Promise<RunJob[]> {
@@ -164,7 +164,7 @@ const waitRecovery = ({ repo, pr }: Target) => `dev-loops-run scripts/github/wai
 const fixerRecovery = ({ repo, pr, headSha }: Target) => `dev-loops-run scripts/loop/emit-fixer-work-order.mjs --harness <claude|pi|codex> --repo ${repo} --pr ${pr} --head-sha ${headSha} --phase full --ci-file <wait-pr-checks JSON path>`;
 const refuse = (message: string, recovery: string) => Object.assign(new Error(message), { recovery });
 /** This script's own command line for the caller's options; runId names the run to act on. */
-export const rerunCommand = ({ repo, pr, headSha, jobs = [], reason, checkStateMismatch }: Target, runId?: string | number) =>`dev-loops-run scripts/github/rerun-failed-ci.mjs --repo ${repo} --pr ${pr} --head-sha ${headSha}${runId ? ` --run-id ${runId}` : ""}${checkStateMismatch ? " --check-state-mismatch" : ""}${jobs.map((job) => ` --job ${shellQuote(job)}`).join("")}${reason ? ` --reason ${shellQuote(reason)}` : ""}`;
+export const rerunCommand = ({ repo, pr, headSha, jobs = [], reason, checkStateMismatch }: Target, runId?: string | number) => `dev-loops-run scripts/github/rerun-failed-ci.mjs --repo ${repo} --pr ${pr} --head-sha ${headSha}${runId ? ` --run-id ${runId}` : ""}${checkStateMismatch ? " --check-state-mismatch" : ""}${jobs.map((job) => ` --job ${shellQuote(job)}`).join("")}${reason ? ` --reason ${shellQuote(reason)}` : ""}`;
 
 const USAGE = `Usage: rerun-failed-ci.mjs --repo <owner/name> --pr <number> --head-sha <sha> [--run-id <id>] [--job <failed job name> ... --reason <text>] [--check-state-mismatch]
 Sanctioned re-run of the failed jobs of a PR head's completed CI run
