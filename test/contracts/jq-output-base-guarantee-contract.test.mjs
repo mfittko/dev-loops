@@ -367,8 +367,8 @@ test("every emitResult call in a --fields-accepting script passes fields (or the
       missing.push(`${relPath}: ${call.replace(/\s+/g, " ").slice(0, 100)}`);
     }
   }
-  // A guard against a scan that finds too little. The tree has 86 calls: a command that moves to the runner lowers this bound with it.
-  assert.ok(checkedCalls > 85, `expected over 85 discovered emitResult calls, got ${checkedCalls}`);
+  // A guard against a scan that finds too little. The tree has 78 calls: a command that moves to the runner lowers this bound with it.
+  assert.ok(checkedCalls > 77, `expected over 77 discovered emitResult calls, got ${checkedCalls}`);
   assert.deepEqual(missing, [], `emitResult call(s) drop options.fields; add fields: options.fields:\n  ${missing.join("\n  ")}`);
 });
 
@@ -463,8 +463,6 @@ test("projects/sync-item-status.mjs: --fields prints only the requested field", 
 // A mutation wrapper must reject a bad --jq or --fields before its first gh call,
 // so a late output error cannot make a caller retry a post that already happened.
 const MUTATION_WRAPPERS = [
-  ["github/create-issue.mjs", () => ["--repo", "o/n", "--title", "t", "--body", "b"]],
-  ["github/comment-issue.mjs", () => ["--repo", "o/n", "--issue", "1", "--body", "b"]],
   ["github/reply-resolve-review-thread.mjs", (dir) => ["--repo", "o/n", "--pr", "1", "--comment-id", "1", "--thread-id", "T", "--body-file", path.join(dir, "body.md"), "--disposition", "rejected"]],
   ["github/reply-resolve-review-threads.mjs", () => ["--repo", "o/n", "--pr", "1", "--message", "m", "--disposition", "rejected"]],
   ["github/post-gate-findings.mjs", () => ["--repo", "o/n", "--pr", "1", "--gate", "draft_gate", "--head-sha", "abc1234", "--findings", "[]"]],
@@ -480,8 +478,6 @@ const MUTATION_WRAPPERS = [
   ["github/edit-comment.mjs", () => ["--repo", "o/n", "--comment-id", "1", "--body", "b"]],
   ["github/create-label.mjs", () => ["--repo", "o/n", "--name", "test-label"]],
   ["github/restore-ready.mjs", () => ["--repo", "o/n", "--pr", "1"]],
-  ["github/edit-issue.mjs", () => ["--repo", "o/n", "--issue", "1", "--title", "t"]],
-  ["github/manage-sub-issues.mjs", () => ["list", "--repo", "o/n", "--issue", "1"]],
   // Needs the confirmed --assign action flag to reach the gh pr edit call
   // (without --assign/--request-review the command stays in no-op offer mode).
   ["github/offer-human-handoff.mjs", () => ["--repo", "o/n", "--pr", "1", "--assign", "octocat"]],
@@ -492,8 +488,6 @@ const MUTATION_WRAPPERS = [
   // the only await that reads --fixer-plan (verifyFixerDisposition), so no fixer-plan.json
   // fixture is needed here: a bad --jq/--fields never reaches that read.
   ["github/verify-fixer-disposition.mjs", (dir) => ["--repo", "o/n", "--pr", "1", "--head-sha", "a".repeat(40), "--fixer-plan", path.join(dir, "fixer-plan.json")]],
-  ["projects/add-queue-item.mjs", () => ["--repo", "o/n", "--item", "1"]],
-  ["projects/move-queue-item.mjs", () => ["--repo", "o/n", "--item", "1", "--to-column", "Done"]],
   // judge-pass.mjs's main() runs preflightFieldsSpec/preflightJqFilter before judgePassCli is
   // ever called, and --judge-plan is enforced only inside judgePassCli (verifyJudgeDelivery), so
   // this row needs no --judge-plan flag or findings/verdict-file fixtures.

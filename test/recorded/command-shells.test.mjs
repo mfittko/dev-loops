@@ -132,6 +132,18 @@ const DIFFERENCES = {
       "the file list of the PR. Absent scoping bypasses\n                     onlyIfChanged actions (they run unscoped) with a warning.\n                     The repository is GH_REPO, else the origin remote. In a\n                     fork checkout, set GH_REPO to the base repository.\n",
     ),
   },
+  // These help texts named a `usage` key that an argument error does not print.
+  // manage-sub-issues also names the `recovery` key of a failed write.
+  ...Object.fromEntries([
+    ["resolve-tracker-local-spec", ["--help"], (help) => help],
+    ["manage-sub-issues", ["--help", "list --help", "add --help", "reorder --help", "verify --help"],
+      (help) => help.replace('gh/runtime failures:\n    { "ok": false, "error": "..." }', 'gh/runtime failures:\n    { "ok": false, "error": "...", "recovery"?: "..." }')],
+  ].flatMap(([script, calls, runtime]) => calls.map((args) => [`scripts/github/${script}.mjs ${args}`, {
+    stdout: runtime(JSON.parse(text).commands[`scripts/github/${script}.mjs`][args].stdout.replace(
+      '{ "ok": false, "error": "...", "usage": "..." }',
+      '{ "ok": false, "error": "...", "recovery"?: "...", "hint"?: "..." }',
+    )),
+  }]))),
 };
 
 // The help texts that differ from the record. The probe refuses a wrong output filter before it polls, so it lists exit 2.

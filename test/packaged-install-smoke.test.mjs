@@ -44,6 +44,7 @@ function expectedPackList(dir) {
   return tracked
     .filter((file) => file === "package.json" || tops.some((top) => under(file, top)))
     .filter((file) => !excluded.some((top) => under(file, top)))
+    .filter((file) => !file.endsWith(".d.mts")) // a repo-only declaration, which no `files` glob packs
     .map((file) => file.replace(/\.mts$/, ".mjs"))
     .sort();
 }

@@ -396,6 +396,14 @@ export function captureStream() {
   return { write: (s) => { data += s; }, get: () => data };
 }
 
+// The exit code that a `runCli` of the command runner leaves on the process, which is reset afterwards.
+export const exitCodeOf = (runCli) => async (argv, io) => {
+  await runCli(argv, io);
+  const code = process.exitCode;
+  process.exitCode = 0;
+  return code;
+};
+
 // In-memory `run(cmd, args)` stub for scripts/github/*.mjs unit tests that
 // inject a two-arg `run` (not makeGhMock's four-arg `runChild`, and without
 // makeGhMock's PATH-stub-parity exit-code-on-overflow contract or its

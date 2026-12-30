@@ -1,5 +1,5 @@
 import { assertGhSuccess, runChild as defaultRunChild } from "../cli/primitives.mts";
-import { NO_OVERRIDE_BODY_REMEDY, postIssueComment, resolveBodyOrFile, type WriteRuntime } from "./issue-writes.mts";
+import { assertWritableBody, NO_OVERRIDE_BODY_REMEDY, postIssueComment, resolveBodyOrFile, type WriteRuntime } from "./issue-writes.mts";
 import { parseJsonText } from "./review-threads.mts";
 import { parseRepoSlug, repoSlugEquals } from "./repo-slug.mts";
 import { guardCommentBodyNoIssuePrIds } from "./comment-id-guard.mts";
@@ -32,7 +32,7 @@ interface LinkedPrCandidate {
 }
 
 export { open as openRepo, viewIssue, readSubIssues, VIEW_ISSUE_DEFAULT_FIELDS, ISSUE_PARENT_QUERY, buildIssueParentGhArgs } from "./issue-reads.mts";
-export { createIssue, editIssue, assertWritableBody, NO_OVERRIDE_BODY_REMEDY, postIssueComment, updateIssueComment } from "./issue-writes.mts";
+export { createIssue, editIssue, assertWritableBody, NO_OVERRIDE_BODY_REMEDY, postIssueComment, updateIssueComment, addSubIssue, reorderSubIssue } from "./issue-writes.mts";
 
 /**
  * Core `gh issue` operations, extracted from the thin CLI wrappers under
@@ -89,8 +89,10 @@ export function resolveCommentBody(options: { body?: string; bodyFile?: string }
 
 export async function commentIssue(options: any, { env = process.env, run = defaultRunChild, client, signal }: WriteRuntime = {}) {
   assertGithubWriteStubbedInTestMode(run, "issue comment", { env });
-  // cast: a CLI caller passes `body` or `bodyFile`, so the resolver answers a string.
-  const body = await resolveCommentBody(options) as string;
+  // `body` is the text; a caller that takes a file reads it first with resolveCommentBody.
+  const { body } = options;
+  if (typeof body !== "string") throw new Error("issue comment needs a body text");
+  assertWritableBody(body, "--body", false, NO_OVERRIDE_BODY_REMEDY);
   // ISSUE/PR-ID GUARD (#1731): a generated comment body must never emit a raw
   // issue/PR id (fail-closed unless explicitly allowlisted). `allowedRefs` is
   // the ONLY sanctioned escape for a deliberate cross-reference, threaded from
