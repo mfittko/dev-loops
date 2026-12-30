@@ -1,11 +1,10 @@
 #!/usr/bin/env node
 import process from "node:process";
 import { ghSync } from "@dev-loops/core/github/gh-call-log";
-import { parseArgs } from "node:util";
 import { interpretTrackerLoopState } from "@dev-loops/core/loop/tracker-first-loop-state";
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { requireTokenValue } from "../_cli-primitives.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
+import { parseCommandArgs } from "../_cli-primitives.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 
 const USAGE = `Usage: detect-tracker-first-loop-state.mjs --repo <owner/name> --issue <number>
 Detect tracker-first loop state for a GitHub issue.
@@ -21,58 +20,16 @@ Exit codes:
   1   Error
   2   Invalid --jq filter
 `;
-const parseError = buildParseError(USAGE);
-
-function showHelp() {
-  process.stdout.write(USAGE);
-  process.exit(0);
-}
+const OPTIONS = { ...COMMAND_OPTIONS, repo: { type: "string" }, issue: { type: "string" } };
 
 function parseCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      repo: { type: "string" },
-      issue: { type: "string" },
-      help: { type: "boolean", short: "h" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-
-  const opts = { repo: null, issue: null };
-  for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
-    if (token.kind !== "option") continue;
-    if (token.name === "help") {
-      if (token.value !== undefined) {
-        throw parseError(`unknown argument: ${token.rawName}=${token.value}`);
-      }
-      showHelp();
-    }
-    if (token.name === "repo" || token.name === "issue") {
-      opts[token.name] = requireTokenValue(token, parseError);
-      continue;
-    }
-    if (matchJqOutputToken(token, opts, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+  const opts = parseCommandArgs(argv, OPTIONS, buildParseError(USAGE), { positionalLabel: null });
+  // A plain Error: this refusal has no usage hint.
+  if (!opts.help && (!opts.repo || !opts.issue)) throw new Error("--repo and --issue required");
   return opts;
 }
 
-async function main() {
-  const rawOpts = parseCliArgs(process.argv.slice(2));
-  if (!rawOpts.repo || !rawOpts.issue) {
-    process.stderr.write(
-      JSON.stringify({ ok: false, error: "--repo and --issue required" }) + "\n"
-    );
-    process.exitCode = 1;
-    return;
-  }
-  const repo = rawOpts.repo;
-  const issue = rawOpts.issue;
+function detectTrackerState({ repo, issue }) {
   let rawState = "";
   let prContext = null;
   try {
@@ -91,19 +48,20 @@ async function main() {
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    process.stderr.write(
-      JSON.stringify({ ok: false, error: `gh command failed: ${message}` }) + "\n"
-    );
-    process.exitCode = 1;
-    return;
+    throw new Error(`gh command failed: ${message}`);
   }
-  const result = interpretTrackerLoopState({ trackerState: rawState, prContext });
-  process.exitCode = emitResult(result, { jq: rawOpts.jq, silent: rawOpts.silent, fields: rawOpts.fields });
+  return interpretTrackerLoopState({ trackerState: rawState, prContext });
 }
-if (isDirectCliRun(import.meta.url)) {
-  main().catch((err) => {
-    process.stderr.write(`${formatCliError(err, { usage: USAGE })}\n`);
-    process.exitCode = 1;
-  });
+
+const SHELL = {
+  usage: USAGE,
+  parse: parseCliArgs,
+  operate: detectTrackerState,
+  strictPaths: false,
+};
+
+async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
-export { main };
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+export { runCli };

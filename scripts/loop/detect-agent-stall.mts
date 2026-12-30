@@ -20,8 +20,7 @@
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
-import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 import {
   detectAgentStall,
   resolveAgentStallThresholdMs,
@@ -30,8 +29,8 @@ import {
   DEFAULT_AGENT_STALL_THRESHOLD_MS,
 } from "@dev-loops/core/loop/agent-stall";
 import { loadDevLoopConfig, resolveWorkflowConfig } from "@dev-loops/core/config";
-import { buildParseError, formatCliError } from "../_core-helpers.mts";
-import { requireTokenValue } from "../_cli-primitives.mts";
+import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
+import { parseCommandArgs } from "../_cli-primitives.mts";
 import { resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { loadRunnerCoordinationState } from "./_pr-runner-coordination.mts";
 
@@ -60,70 +59,23 @@ Exit codes:
   2   Invalid --jq filter
 `;
 const parseError = (message) => ({ ok: false, error: message, usage: USAGE });
-const usageError = buildParseError(USAGE);
-const STRING_FLAG_KEYS = {
-  repo: "repo",
-  pr: "pr",
-  status: "statusPath",
-  session: "sessionPath",
-  "threshold-min": "thresholdMin",
-  "pending-marker": "pendingMarker",
-  "run-id": "runId",
-  cwd: "cwd",
-  "last-action": "lastAction",
+const OPTIONS = {
+  ...COMMAND_OPTIONS,
+  repo: { type: "string" },
+  pr: { type: "string" },
+  status: { type: "string" },
+  session: { type: "string" },
+  "threshold-min": { type: "string" },
+  // An inline value such as `=false` still marks the request as pending.
+  "pending-request": { type: "boolean", inline: "ignore" },
+  "pending-marker": { type: "string" },
+  "run-id": { type: "string" },
+  cwd: { type: "string" },
+  "last-action": { type: "string" },
 };
 
 function parseCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      repo: { type: "string" },
-      pr: { type: "string" },
-      status: { type: "string" },
-      session: { type: "string" },
-      "threshold-min": { type: "string" },
-      "pending-request": { type: "boolean", default: false },
-      "pending-marker": { type: "string" },
-      "run-id": { type: "string" },
-      cwd: { type: "string" },
-      "last-action": { type: "string" },
-      help: { type: "boolean", short: "h" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-
-  const opts = {
-    repo: null,
-    pr: null,
-    statusPath: null,
-    sessionPath: null,
-    thresholdMin: null,
-    pendingRequest: false,
-    pendingMarker: null,
-    runId: null,
-    cwd: null,
-    lastAction: null,
-  };
-  for (const token of tokens) {
-    if (token.kind === "positional") throw usageError(`Unknown argument: ${token.value}`);
-    if (token.kind !== "option") continue;
-    if (token.name === "help") {
-      if (token.value !== undefined) {
-        throw usageError(`unknown argument: ${token.rawName}=${token.value}`);
-      }
-      process.stdout.write(USAGE);
-      process.exit(0);
-    }
-    if (token.name === "pending-request") { opts.pendingRequest = true; continue; }
-    if (matchJqOutputToken(token, opts, (t) => requireTokenValue(t, usageError))) continue;
-    const key = STRING_FLAG_KEYS[token.name];
-    if (key === undefined) throw usageError(`Unknown argument: ${token.rawName}`);
-    opts[key] = requireTokenValue(token, usageError);
-  }
-  return opts;
+  return parseCommandArgs(argv, OPTIONS, buildParseError(USAGE), { positionalLabel: null });
 }
 
 function coercePositiveInt(text) {
@@ -169,15 +121,15 @@ async function readSessionMtime(sessionPath) {
 async function runDetectAgentStall(options) {
   const {
     repo,
-    pr,
-    statusPath,
-    sessionPath,
+    pr = null,
+    status: statusPath,
+    session: sessionPath,
     thresholdMin,
     pendingRequest,
     pendingMarker,
-    runId,
-    cwd,
-    lastAction,
+    runId = null,
+    cwd = null,
+    lastAction = null,
   } = options;
 
   if (!repo || typeof repo !== "string") {
@@ -275,23 +227,18 @@ async function runDetectAgentStall(options) {
   };
 }
 
-async function main() {
-  let options;
-  try {
-    options = parseCliArgs(process.argv.slice(2));
-  } catch (error) {
-    process.stderr.write(`${formatCliError(error, { usage: USAGE })}\n`);
-    process.exitCode = 1;
-    return;
-  }
-  let result;
-  try {
-    result = await runDetectAgentStall(options);
-  } catch (error) {
-    result = parseError(error instanceof Error ? error.message : String(error));
-  }
-  const code = emitResult(result, { jq: options.jq ?? undefined, silent: options.silent ?? false, fields: options.fields });
-  process.exitCode = code;
+const SHELL = {
+  usage: USAGE,
+  parse: parseCliArgs,
+  // A failed probe is a result on stdout, and not a line on stderr.
+  operate: (options) => runDetectAgentStall(options).catch((error) => parseError(error instanceof Error ? error.message : String(error))),
+  strictPaths: false,
+};
+
+async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
-main();
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

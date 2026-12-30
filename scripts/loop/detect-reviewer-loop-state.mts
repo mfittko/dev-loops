@@ -1,14 +1,13 @@
 #!/usr/bin/env node
 import { readFile } from "node:fs/promises";
-import { parseArgs } from "node:util";
-import { parsePrNumber, requireTokenValue } from "../_cli-primitives.mts";
+import { parseCommandArgs, parsePrNumber } from "../_cli-primitives.mts";
 import { formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import {
   interpretReviewerLoopState,
   normalizeReviewerSnapshot,
 } from "@dev-loops/core/loop/reviewer-loop-state";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 import { autoDetectReviewerSnapshot } from "./_reviewer-loop-snapshot.mts";
 const HELP = `Usage: detect-reviewer-loop-state.mjs [--input <path> | --repo <owner/name> --pr <number>] [--review-requested <true|false>] [--local-state <path>]
 Detect reviewer loop state for a pull request.
@@ -32,67 +31,22 @@ function parseBool(value, flag) {
   if (value === "false") return false;
   throw new Error(`${flag} must be true or false`);
 }
+const OPTIONS = {
+  ...COMMAND_OPTIONS,
+  input: { type: "string" },
+  repo: { type: "string" },
+  pr: { type: "string" },
+  "review-requested": { type: "string" },
+  "local-state": { type: "string" },
+};
 export function parseDetectReviewerCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      input: { type: "string" },
-      repo: { type: "string" },
-      pr: { type: "string" },
-      "review-requested": { type: "string" },
-      "local-state": { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  const options = {
-    inputPath: undefined,
-    repo: undefined,
-    pr: undefined,
-    reviewRequestedOverride: undefined,
-    localStatePath: undefined,
-    help: false,
-  };
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw new Error(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "input") {
-      options.inputPath = requireTokenValue(token);
-      continue;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token).trim();
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePrNumber(requireTokenValue(token));
-      continue;
-    }
-    if (token.name === "review-requested") {
-      options.reviewRequestedOverride = parseBool(
-        requireTokenValue(token),
-        "--review-requested",
-      );
-      continue;
-    }
-    if (token.name === "local-state") {
-      options.localStatePath = requireTokenValue(token);
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t))) continue;
-    throw new Error(`Unknown argument: ${token.rawName}`);
-  }
+  const { input, reviewRequested, localState, ...options } = parseCommandArgs(argv, OPTIONS, null, { positionalLabel: null });
+  if (options.help) return options;
+  options.inputPath = input;
+  options.localStatePath = localState;
+  if (options.repo !== undefined) options.repo = options.repo.trim();
+  if (options.pr !== undefined) options.pr = parsePrNumber(options.pr);
+  if (reviewRequested !== undefined) options.reviewRequestedOverride = parseBool(reviewRequested, "--review-requested");
   if (options.inputPath !== undefined) {
     if (options.repo !== undefined || options.pr !== undefined) {
       throw new Error("Choose exactly one input source: --input <path> or --repo/--pr auto-detect");
@@ -116,12 +70,7 @@ export function parseDetectReviewerCliArgs(argv) {
   }
   return options;
 }
-export async function runCli(
-  argv = process.argv.slice(2),
-  { stdout = process.stdout, stderr = process.stderr, env = process.env, ghCommand = "gh" } = {},
-) {
-  const options = parseDetectReviewerCliArgs(argv);
-  if (options.help) { stdout.write(HELP); return; }
+async function operate(options, { env, ghCommand }) {
   let snapshot;
   if (options.inputPath) {
     const text = await readFile(options.inputPath, "utf8");
@@ -130,11 +79,16 @@ export async function runCli(
     snapshot = await autoDetectReviewerSnapshot(options, { env, ghCommand });
   }
   const interpretation = interpretReviewerLoopState(snapshot);
-  process.exitCode = emitResult(
-    { ok: true, snapshot, state: interpretation.state, allowedTransitions: interpretation.allowedTransitions, nextAction: interpretation.nextAction },
-    { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr },
-  );
+  return { ok: true, snapshot, state: interpretation.state, allowedTransitions: interpretation.allowedTransitions, nextAction: interpretation.nextAction };
 }
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => { process.stderr.write(`${formatCliError(error)}\n`); process.exitCode = 1; });
+const SHELL = {
+  usage: HELP,
+  parse: parseDetectReviewerCliArgs,
+  operate,
+  formatError: formatCliError,
+  strictPaths: false,
+};
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

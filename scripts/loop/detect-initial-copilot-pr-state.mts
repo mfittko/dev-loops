@@ -1,11 +1,10 @@
 #!/usr/bin/env node
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
-import { assertGhSuccess, parseIssueNumber, requireTokenValue, runChild } from "../_cli-primitives.mts";
+import { assertGhSuccess, parseCommandArgs, parseIssueNumber, runChild } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { detectLinkedIssuePr } from "../github/detect-linked-issue-pr.mts";
 import { detectCopilotSessionActivity } from "./detect-copilot-session-activity.mts";
-import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 const USAGE = `Usage: detect-initial-copilot-pr-state.mjs --repo <owner/name> --issue <number>
 Detect whether an assigned issue is still on the bootstrap-only Copilot draft PR
 or has moved into normal linked-PR follow-up.
@@ -53,7 +52,7 @@ export const LINKED_PR_STATE = Object.freeze({
   WAITING_FOR_INITIAL_COPILOT_IMPLEMENTATION: "waiting_for_initial_copilot_implementation",
   LINKED_PR_READY_FOR_FOLLOWUP: "linked_pr_ready_for_followup",
 });
-const INITIAL_COPILOT_PR_FACTS_QUERY = [
+const INITIAL_COPILOT_PR_FACTS_QUERY_LINES = [
   "query($owner:String!, $name:String!, $pr:Int!) {",
   "  repository(owner:$owner, name:$name) {",
   "    pullRequest(number:$pr) {",
@@ -79,48 +78,15 @@ const INITIAL_COPILOT_PR_FACTS_QUERY = [
   "    }",
   "  }",
   "}",
-].join("\n");
-const parseError = buildParseError(USAGE);
+];
+const INITIAL_COPILOT_PR_FACTS_QUERY = INITIAL_COPILOT_PR_FACTS_QUERY_LINES.join("\n");
+const OPTIONS = { ...COMMAND_OPTIONS, repo: { type: "string" }, issue: { type: "string" } };
 export function parseDetectInitialCopilotPrStateCliArgs(argv) {
-  const options = {
-    help: false,
-    repo: undefined,
-    issue: undefined,
-  };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      issue: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "issue") {
-      options.issue = parseIssueNumber(requireTokenValue(token, parseError), parseError);
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+  const parseError = buildParseError(USAGE);
+  const options = parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null });
+  if (options.help) return options;
+  options.repo = options.repo?.trim();
+  if (options.issue !== undefined) options.issue = parseIssueNumber(options.issue, parseError);
   if (options.repo === undefined || options.issue === undefined) {
     throw parseError("detect-initial-copilot-pr-state requires both --repo <owner/name> and --issue <number>");
   }
@@ -312,24 +278,14 @@ export async function detectInitialCopilotPrState({ repo, issue }, { env = proce
     sessionConfidence: sessionActivity?.confidence ?? null,
   };
 }
-export async function runCli(
-  argv = process.argv.slice(2),
-  { stdout = process.stdout, stderr = process.stderr, env = process.env, ghCommand = "gh" } = {},
-) {
-  const options = parseDetectInitialCopilotPrStateCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
-  const result = await detectInitialCopilotPrState(
-    { repo: options.repo, issue: options.issue },
-    { env, ghCommand },
-  );
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: parseDetectInitialCopilotPrStateCliArgs,
+  operate: ({ repo, issue }, { env, ghCommand }) => detectInitialCopilotPrState({ repo, issue }, { env, ghCommand }),
+  formatError: formatCliError,
+  strictPaths: false,
+};
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

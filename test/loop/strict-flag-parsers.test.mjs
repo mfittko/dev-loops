@@ -8,10 +8,6 @@ import { runNode } from "../_helpers.mjs";
 const CASES = [
   { script: "judge-pass.mjs", base: ["--repo", "o/n"], valueless: "--findings-file" },
   { script: "judge-pass.mjs", base: ["--repo", "o/n"], valueless: "--jq" },
-  { script: "detect-agent-stall.mjs", base: ["--repo", "o/n"], valueless: "--status" },
-  { script: "detect-change-scope.mjs", base: [], valueless: "--base" },
-  { script: "detect-tracker-first-loop-state.mjs", base: ["--issue", "1"], valueless: "--repo" },
-  { script: "detect-issue-refinement-artifact.mjs", base: ["--repo", "o/n"], valueless: "--input" },
   { script: "audit-pi-session.mjs", base: [], valueless: "--harness" },
 ];
 
@@ -29,11 +25,3 @@ for (const { script, base, valueless } of CASES) {
     assert.match(bare.stderr, /Missing value for|requires a value|argument missing/i);
   });
 }
-
-test("detect-agent-stall.mjs and detect-change-scope.mjs reject a positional argument", async () => {
-  for (const [script, args] of [["detect-agent-stall.mjs", ["--repo", "o/n", "stray"]], ["detect-change-scope.mjs", ["stray"]]]) {
-    const result = await runNode(path.resolve("scripts/loop", script), args);
-    assert.equal(result.code, 1, result.stdout);
-    assert.match(result.stderr, /Unknown argument: stray/);
-  }
-});

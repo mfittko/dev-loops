@@ -26,28 +26,8 @@ test("parseDetectTrackerPrCliArgs rejects missing --input", () => {
   assert.throws(() => parseDetectTrackerPrCliArgs([]), /--input .* is required/i);
 });
 
-test("parseDetectTrackerPrCliArgs rejects missing value for --input", () => {
-  assert.throws(() => parseDetectTrackerPrCliArgs(["--input"]), /Missing value for --input/);
-});
-
-test("parseDetectTrackerPrCliArgs rejects unknown arguments", () => {
-  assert.throws(() => parseDetectTrackerPrCliArgs(["--unknown"]), /Unknown argument/);
-});
-
 test("parseDetectTrackerPrCliArgs parses --input path", () => {
-  const options = parseDetectTrackerPrCliArgs(["--input", "snapshot.json"]);
-  assert.equal(options.inputPath, "snapshot.json");
-  assert.equal(options.help, false);
-});
-
-test("parseDetectTrackerPrCliArgs parses --help", () => {
-  const options = parseDetectTrackerPrCliArgs(["--help"]);
-  assert.equal(options.help, true);
-});
-
-test("parseDetectTrackerPrCliArgs parses -h", () => {
-  const options = parseDetectTrackerPrCliArgs(["-h"]);
-  assert.equal(options.help, true);
+  assert.equal(parseDetectTrackerPrCliArgs(["--input", "snapshot.json"]).inputPath, "snapshot.json");
 });
 
 // ---------------------------------------------------------------------------

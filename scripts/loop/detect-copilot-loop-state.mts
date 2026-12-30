@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 import { readFile } from "node:fs/promises";
-import { parseArgs } from "node:util";
-import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { parseCommandArgs, parsePrNumber, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import {
   buildParseError,
   formatCliError,
@@ -17,7 +16,7 @@ import {
 } from "@dev-loops/core/loop/copilot-loop-state";
 import { resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { autoDetectSnapshot } from "./_copilot-loop-snapshot.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mts";
 const USAGE = `Usage:
   detect-copilot-loop-state.mjs --repo <owner/name> --pr <number>
@@ -56,59 +55,21 @@ Exit codes:
   1  Argument error, gh failure, or indeterminate state
   2  Invalid --jq filter
   3  Comment trust config refused (stderr JSON with a state field)`.trim();
-const parseError = buildParseError(USAGE);
+const OPTIONS = {
+  ...COMMAND_OPTIONS,
+  input: { type: "string" },
+  repo: { type: "string" },
+  pr: { type: "string" },
+  // An inline value such as `=false` still composes the light-mode cap.
+  lightweight: { type: "boolean", inline: "ignore" },
+};
 export function parseDetectCliArgs(argv) {
-  const options = {
-    help: false,
-    inputPath: undefined,
-    repo: undefined,
-    pr: undefined,
-    lightweight: false,
-  };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      input: { type: "string" },
-      repo: { type: "string" },
-      pr: { type: "string" },
-      lightweight: { type: "boolean" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "input") {
-      options.inputPath = requireTokenValue(token, parseError);
-      continue;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePrNumber(requireTokenValue(token, parseError), parseError);
-      continue;
-    }
-    if (token.name === "lightweight") {
-      options.lightweight = true;
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+  const parseError = buildParseError(USAGE);
+  const { input, ...options } = parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null });
+  if (options.help) return options;
+  options.inputPath = input;
+  if (options.repo !== undefined) options.repo = options.repo.trim();
+  if (options.pr !== undefined) options.pr = parsePrNumber(options.pr, parseError);
   if (options.inputPath !== undefined) {
     if (options.repo !== undefined || options.pr !== undefined) {
       throw parseError("Choose exactly one input source: --input <path> or --repo/--pr auto-detect");
@@ -131,22 +92,7 @@ export function parseDetectCliArgs(argv) {
   }
   return options;
 }
-export async function runCli(
-  argv = process.argv.slice(2),
-  {
-    stdout = process.stdout,
-    stderr = process.stderr,
-    env = process.env,
-    ghCommand = "gh",
-    runChild = defaultRunChild,
-    repoRoot = resolveRepoRoot(process.cwd()),
-  } = {},
-) {
-  const options = parseDetectCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
+async function operate(options, { env, ghCommand, runChild = defaultRunChild, repoRoot = resolveRepoRoot(process.cwd()) }) {
   // Load config first so a GitHub read failure cannot mask config_load_failed.
   const config = await loadDevLoopConfigStrict({ repoRoot });
   let snapshot;
@@ -178,7 +124,7 @@ export async function runCli(
   }
   interpretation = interpretLoopState(interpretationInput, refinementConfig);
   const interpretationSummary = summarizeLoopInterpretation(interpretation);
-  process.exitCode = emitResult({
+  return {
     ok: true,
     snapshot,
     state: interpretation.state,
@@ -189,12 +135,17 @@ export async function runCli(
     copilotUnavailableReason: interpretation.copilotUnavailableReason,
     loopDisposition: interpretationSummary.loopDisposition,
     terminal: interpretationSummary.terminal,
-  }, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
+  };
 }
-if (isDirectCliRun(import.meta.url)) {
-  loadCommentTrustConfigOrExit(undefined, () => parseDetectCliArgs(process.argv.slice(2)).help);
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: parseDetectCliArgs,
+  loadTrust: () => loadCommentTrustConfigOrExit(undefined),
+  operate,
+  formatError: formatCliError,
+  strictPaths: false,
+};
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

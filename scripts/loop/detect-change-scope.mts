@@ -1,10 +1,9 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
 import process from "node:process";
-import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { requireTokenValue } from "../_cli-primitives.mts";
+import { parseCommandArgs } from "../_cli-primitives.mts";
 import { DIFF_ISOLATION_FLAGS } from "../lib/git-delta.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
 import { isScopeCountExcluded, isVersionOnlyManifestChange } from "@dev-loops/core/loop/gate-dispatch-policy";
@@ -27,41 +26,10 @@ Exit codes:
   2   Invalid --jq filter
 `;
 
-const parseError = buildParseError(USAGE);
+const OPTIONS = { ...COMMAND_OPTIONS, base: { type: "string" }, head: { type: "string" } };
 
 function parseCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      base: { type: "string" },
-      head: { type: "string" },
-      help: { type: "boolean", short: "h" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-
-  const opts = { base: null, head: null };
-  for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
-    if (token.kind !== "option") continue;
-    if (token.name === "help") {
-      if (token.value !== undefined) {
-        throw parseError(`unknown argument: ${token.rawName}=${token.value}`);
-      }
-      process.stdout.write(USAGE);
-      process.exit(0);
-    }
-    if (token.name === "base" || token.name === "head") {
-      opts[token.name] = requireTokenValue(token, parseError);
-      continue;
-    }
-    if (matchJqOutputToken(token, opts, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
-  return opts;
+  return parseCommandArgs(argv, OPTIONS, buildParseError(USAGE), { positionalLabel: null });
 }
 // Parses `git diff --numstat -z`, skipping SCOPE_COUNT_EXCLUDE_GLOBS paths. A
 // rename record is `a\td\t\0old\0new\0` and is skipped only when both paths are
@@ -170,8 +138,7 @@ function detectVersionOnlyManifests({ base, head, cwd } = {}) {
   }
   return exempt;
 }
-async function main() {
-  const opts = parseCliArgs(process.argv.slice(2));
+async function operate(opts) {
   const scope = detectScope(opts);
   let threshold = { maxFiles: 3, maxLines: 200 };
   let eligible = false;
@@ -189,20 +156,24 @@ async function main() {
     }
   } catch {
   }
-  // This tool always exits 0 on a parsed run (scope.ok:false only reflects a git
-  // diff failure inside the payload, never the process outcome) — force ok:true
-  // as emitResult's default so --jq/--silent compose without changing that.
-  process.exitCode = emitResult(
-    { ...scope, eligibleForLightMode: eligible, threshold },
-    { jq: opts.jq, silent: opts.silent, fields: opts.fields, ok: true },
-  );
+  return { ...scope, eligibleForLightMode: eligible, threshold };
 }
-if (isDirectCliRun(import.meta.url)) {
-  main().catch((err) => {
-    process.stderr.write(`${formatCliError(err, { usage: USAGE })}\n`);
-    process.exitCode = 1;
-  });
+
+const SHELL = {
+  usage: USAGE,
+  parse: parseCliArgs,
+  operate,
+  formatError: (error) => formatCliError(error, { usage: USAGE }),
+  // A parsed run exits 0 also when the git diff failed (`ok: false` in the result). Only a falsy --jq with --silent exits 1.
+  exitCode: (result, options, code) => (result.ok === false && code === 1 && !(options.jq !== undefined && options.silent) ? 0 : code),
+  strictPaths: false,
+};
+
+async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
 // Changed paths from `base` to the working tree (committed plus uncommitted), isolated like the merge-base reader.
 function detectWorkingTreeChangedFiles({ base, cwd } = {}) {
   let output;
@@ -218,4 +189,4 @@ function detectWorkingTreeChangedFiles({ base, cwd } = {}) {
   return { ok: true, files: output.split("\0").filter((l) => l.length > 0) };
 }
 
-export { detectScope, detectMergeBaseChangedFiles, detectVersionOnlyManifests, detectWorkingTreeChangedFiles, isEligibleForLightMode };
+export { runCli, detectScope,detectMergeBaseChangedFiles, detectVersionOnlyManifests, detectWorkingTreeChangedFiles, isEligibleForLightMode };

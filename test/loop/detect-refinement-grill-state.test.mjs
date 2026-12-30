@@ -16,8 +16,16 @@ function makeCapture() {
 async function runDetect(args) {
   const stdout = makeCapture();
   const stderr = makeCapture();
-  await runCli(args, { stdout, stderr });
-  return { stdout: stdout.text(), stderr: stderr.text() };
+  const previousExitCode = process.exitCode;
+  process.exitCode = 0;
+  try {
+    await runCli(args, { stdout, stderr });
+    // A refusal goes to stderr with exit code 1; the cases below read it as a rejection.
+    if (process.exitCode === 1) throw new Error(JSON.parse(stderr.text()).error);
+    return { stdout: stdout.text(), stderr: stderr.text() };
+  } finally {
+    process.exitCode = previousExitCode ?? 0;
+  }
 }
 
 const REFINED_BODY = [

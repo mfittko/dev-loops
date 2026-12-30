@@ -4,16 +4,15 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
-import { parseIssueNumber, requireTokenValue } from "../_cli-primitives.mts";
+import { parseCommandArgs, parseIssueNumber } from "../_cli-primitives.mts";
 import { fetchIssueBody } from "./_issue-refinement-reader.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { parseArgs } from "node:util";
 import {
   detectIssueRefinementArtifact,
   REFINEMENT_SOURCE,
   renderPrChecklistSections,
 } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 const USAGE = `Usage:
   detect-issue-refinement-artifact.mjs --repo <owner/name> --issue <number>
   detect-issue-refinement-artifact.mjs --input <path>
@@ -40,53 +39,14 @@ Success output (stdout, JSON):
 Error output (stderr, JSON):
   { "ok": false, "error": "...", "usage": "..." }
 ${JQ_OUTPUT_USAGE}`.trim();
-const parseError = buildParseError(USAGE);
+const OPTIONS = { ...COMMAND_OPTIONS, repo: { type: "string" }, issue: { type: "string" }, input: { type: "string" } };
 export function parseDetectIssueRefinementArtifactCliArgs(argv) {
-  const options = {
-    help: false,
-    repo: undefined,
-    issue: undefined,
-    input: undefined,
-  };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      issue: { type: "string" },
-      input: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "issue") {
-      options.issue = parseIssueNumber(requireTokenValue(token, parseError), parseError);
-      continue;
-    }
-    if (token.name === "input") {
-      options.input = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+  const parseError = buildParseError(USAGE);
+  const options = parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null });
+  if (options.help) return options;
+  options.repo = options.repo?.trim();
+  options.input = options.input?.trim();
+  if (options.issue !== undefined) options.issue = parseIssueNumber(options.issue, parseError);
   const hasInput = typeof options.input === "string" && options.input.length > 0;
   const hasRemote = typeof options.repo === "string" && options.repo.length > 0 && Number.isInteger(options.issue);
   if (hasInput === hasRemote) {
@@ -162,32 +122,14 @@ export async function detectIssueRefinementArtifactFromOptions(options, { env = 
   }
   throw new Error("detect-issue-refinement-artifact requires either --input <path> or --repo/--issue");
 }
-export async function runCli(
-  argv = process.argv.slice(2),
-  { stdout = process.stdout, stderr = process.stderr, env = process.env, ghCommand = "gh" } = {},
-) {
-  let options;
-  try {
-    options = parseDetectIssueRefinementArtifactCliArgs(argv);
-  } catch (error) {
-    stderr.write(`${formatCliError(error, { usage: USAGE })}\n`);
-    return 1;
-  }
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return 0;
-  }
-  try {
-    const result = await detectIssueRefinementArtifactFromOptions(options, { env, ghCommand });
-    return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
-  } catch (error) {
-    stderr.write(`${formatCliError(error)}\n`);
-    return 1;
-  }
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: parseDetectIssueRefinementArtifactCliArgs,
+  operate: (options, { env, ghCommand }) => detectIssueRefinementArtifactFromOptions(options, { env, ghCommand }),
+  formatError: formatCliError,
+  strictPaths: false,
+};
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
-if (isDirectCliRun(import.meta.url)) {
-  const code = await runCli();
-  if (code !== 0) {
-    process.exitCode = code;
-  }
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
