@@ -978,7 +978,9 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
     throw startupRefusal("pr_not_open", `PR #${pr} is ${artifactState}; ${what}. Reopen the PR or start a new target.${claim ? " --claim was not applied." : ""}`,
       { state: artifactState }, "operator");
   }
-  if (!review && !uiReview && !prJson?.author?.login) {
+  // A GitHub App prints as `app/<slug>`; a deleted author prints as the bare `app/`.
+  const authorLogin = prJson?.author?.login?.replace?.(/^app\//i, "");
+  if (!review && !uiReview && !authorLogin) {
     throw new Error(`PR #${pr} author could not be read; fail closed — do not guess routing ownership.`);
   }
   const closingIssue = review || uiReview ? null : selectPrClosingIssue(prJson, expectedIssue);
@@ -990,7 +992,7 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
   }
   // A body `Closes #N` stays a foreign-ownership guard only; a lone `Refs #N [slice: <id>]` line also bound the target above.
   linkedIssueNumbers = resolveLinkedIssuesFromPr(prJson);
-  const ownership = isCopilotLogin(prJson?.author?.login?.replace?.(/^app\//i, "")) ? "copilot" : "external_human";
+  const ownership = isCopilotLogin(authorLogin) ? "copilot" : "external_human";
   const resolvedTargetPreference = targetPreference ?? resolveTargetPreference(repoRoot);
   // `--review` and `--ui-review` route the PR to their read-only strategies
   // instead of the author-derived PR follow-up path.

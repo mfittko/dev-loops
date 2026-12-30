@@ -2089,7 +2089,8 @@ for (const author of ["some-human-dev", "app/other-bot", "copilot-swe-agent", "a
 
 for (const [label, facts, error, recovery] of [
   ["multiple closing issues", { closingIssuesReferences: [{ number: 42 }, { number: 7 }, { number: 42 }] }, /multiple closing issues.*#7, #42/, "dev-loops loop startup --issue 7"],
-  ["missing author", { author: { login: "" } }, /author could not be read.*fail closed/],
+  ["missing author", { author: null }, /author could not be read.*fail closed/],
+  ["empty author login", { author: { login: "" } }, /author could not be read.*fail closed/],
 ]) test(`PR startup refuses ambiguous or unreadable authority: ${label}`, async () => {
   await withTempDir(async (tempDir) => {
     await initRepoWithOrigin(tempDir);
