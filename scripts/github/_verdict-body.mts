@@ -727,15 +727,15 @@ export function renderBodyEntryBullets({ nonLocatable, folded, round }: Loose, {
   const lines = [...renderBodyOnlyFindingsList(rows, { repo, headSha }), ...renderVerdictDetailsBlock({ foldedFindings: folded, round, pr }).split("\n")];
   return sanitizeCopilotSummonTokens(lines.join("\n")).split("\n").filter((line: string) => line.startsWith("- "));
 }
-// The no-ledger shape renderStructuredFindings renders: flatten the per-angle sections into one body-only bulleted
-// list (no repo/headSha here — the exported function takes neither, so a
+// The no-ledger shape: flatten the per-angle sections into one body-only bulleted
+// list (no repo/headSha here — this function takes neither, so a
 // file:line renders in the same non-linked italic form it always has), then
 // the trailing clean-angle roster line. The whole block is bounded by
 // MAX_GATE_COMMENT_TEXT_LENGTH and THROWS above it (enforcePostedCommentLimit)
 // — consolidate-fanin.mjs's fitsRenderBudget measures fit by actually
 // rendering a candidate through this function and catching that throw, not by
 // approximating its size.
-function renderStructuredFindingsBlock(angles: Loose[]): string {
+export function renderStructuredFindings(angles: Loose[]): string {
   const lines = renderBodyOnlyFindingsList(flattenAnglesForBodyList(angles));
   const detailsBlock = renderVerdictDetailsBlock({ cleanRosterLine: renderCleanRosterLine(angles) });
   if (detailsBlock) {
@@ -743,14 +743,6 @@ function renderStructuredFindingsBlock(angles: Loose[]): string {
     lines.push(detailsBlock);
   }
   return enforcePostedCommentLimit(lines.join("\n"), MAX_GATE_COMMENT_TEXT_LENGTH, "--findings-json structured findings render");
-}
-// Exported so consolidate-fanin.mjs can measure whether a candidate
-// findingsJson shape actually renders (catching renderStructuredFindingsBlock's
-// length-exceeded throw) instead of approximating its rendered size, and so
-// existing callers/tests that render the full per-angle breakdown keep this
-// name.
-export function renderStructuredFindings(angles: Loose[]): string {
-  return renderStructuredFindingsBlock(angles);
 }
 // The aggregate line for every LOCATABLE finding this round carried:
 // a locatable finding's full text lives ENTIRELY on its own inline PR review

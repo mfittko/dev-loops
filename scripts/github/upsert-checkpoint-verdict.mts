@@ -1461,7 +1461,7 @@ export function buildCoordinationEvaluatorInput({
   operatorClosedGateThreadsOnly = false,
 }: Loose): GateCoordinationFacts {
   return {
-    // The facts that the poster does not read. They stand before the spread, so a fact that the shared builder later adds is a type error (TS2783).
+    // Facts that the poster does not pass to the evaluator. The loaded context holds some of them; they are withheld so that the verdicts stay unchanged. They stand before the spread, so a fact that the shared builder later adds is a type error (TS2783).
     prTitle: NOT_READ,
     mergeStateStatus: NOT_READ,
     mergeable: NOT_READ,
@@ -3360,7 +3360,7 @@ async function postCheckpointVerdict(options: Loose, { env = process.env, ghComm
       ...(operatorOnly.length > 0 ? { operatorOnly } : {}),
       ...(findingsLedgerWarning ? { findingsLedgerWarning } : {}),
     };
-    const pending = await resolvePendingReview({ options, submitMode: reviewSubmitMode, baseResult: previewBase, ledger: preloadedFindingsLedger, humanOpener, readHumanAuthor, reviewAngleNames } as any, gh);
+    const pending = await resolvePendingReview({ options, submitMode: reviewSubmitMode!, baseResult: previewBase, ledger: preloadedFindingsLedger, humanOpener, readHumanAuthor, reviewAngleNames }, gh);
     if (pending.result) return pending.result;
     stalePending = pending.stalePending;
   }
@@ -3489,7 +3489,7 @@ async function postCheckpointVerdict(options: Loose, { env = process.env, ghComm
     guardCommentBodyNoIssuePrIds(body, { ref: "gate review inline finding comment", allowedRefs: options.allowedRefs });
   }
   if (isReviewGate) {
-    const preview = previewFinalReviewBody({ options, submitMode: reviewSubmitMode, body: desiredBody, baseResult: { ...previewBase, ...(operatorOnly.length > 0 ? { operatorOnly } : {}) }, ownSubmitted, comments: reviewComments } as any);
+    const preview = previewFinalReviewBody({ options, submitMode: reviewSubmitMode!, body: desiredBody, baseResult: { ...previewBase, ...(operatorOnly.length > 0 ? { operatorOnly } : {}) }, ownSubmitted, comments: reviewComments });
     if (preview) return preview;
   }
   // SUBMITTED-REVIEW RESOLUTION (review gate): a same-head own SUBMITTED review
