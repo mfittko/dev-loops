@@ -50,6 +50,7 @@ export interface OutputOptions {
 
 /** What a command can inject into the runner; a command adds its own seams to it. */
 export interface CommandIo {
+  cwd?: string;
   stdout?: Sink;
   stderr?: Sink;
   env?: NodeJS.ProcessEnv;
@@ -59,6 +60,7 @@ export interface CommandIo {
 
 /** The second argument of an operation. */
 export interface CommandContext {
+  cwd?: string;
   env: NodeJS.ProcessEnv;
   ghCommand: string;
   run: unknown;
