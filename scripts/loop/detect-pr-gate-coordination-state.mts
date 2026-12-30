@@ -21,7 +21,7 @@ import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment
 import { buildSnapshotFromPrFacts, interpretLoopState, isCopilotRoundCapReached, reopenRoundCapCycle, STATE, summarizeLoopInterpretation } from "@dev-loops/core/loop/copilot-loop-state";
 import { evaluateEarlySurface } from "./early-surface-checks.mts";
 import { evaluatePrSizeBudget } from "./check-size-budget.mts";
-import { evaluateAdrTripwire } from "./check-adr-tripwire.mts";
+import { evaluateAdrTripwire } from "./_adr-tripwire.mts";
 import { forecastWlocs } from "@dev-loops/core/loop/size-forecast";
 import { checkBaseFreshness } from "./pre-write-remote-freshness-guard.mts";
 import { applyFormalRequestGuard, applyStaleBase, buildAdrTripwireField, buildSizeBudgetField, evaluatePrGateCoordination, isRoundCapReachedCleanGrant, PR_CHECKPOINT, PR_CHECKPOINT_ACTION, PRE_APPROVAL_BOUNDARIES, REFINEMENT_ARTIFACT_SPEC_SOURCE } from "@dev-loops/core/loop/pr-gate-coordination";

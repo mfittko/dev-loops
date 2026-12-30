@@ -44,5 +44,5 @@ test("adr_tripwire is listed in the merge preconditions, the sanctioned-wrapper 
   const doc = read("skills/docs/merge-preconditions.md");
   assert.match(doc, /^12\. ✅ ADR tripwire \(`adr_tripwire`\)/mu);
   assert.match(doc, /^- The wrapper includes the `adr_tripwire` precondition/mu);
-  assert.match(read("scripts/github/merge-pr.mjs"), /merge_approval, adr_tripwire,/u);
+  assert.match(read("scripts/github/merge-pr.mts"), /merge_approval, adr_tripwire,/u);
 });

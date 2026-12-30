@@ -18,7 +18,7 @@ import { computeSizeBudget, countCommentChangedLinesByFile, parseNumstatZ } from
 import { evaluateCommentDiscipline } from "../../scripts/loop/check-comment-discipline.mts";
 import { evaluateSpawnTimeout } from "../../scripts/loop/check-spawn-timeout.mts";
 import { detectMergeBaseChangedFiles, detectWorkingTreeChangedFiles } from "../../scripts/loop/detect-change-scope.mts";
-import { parseNameStatus } from "../../scripts/loop/check-adr-tripwire.mts";
+import { parseNameStatus } from "../../scripts/loop/_adr-tripwire.mts";
 import { checkBaseFreshness } from "../../scripts/loop/pre-write-remote-freshness-guard.mts";
 import { runCli as runRefinementAudit } from "../../scripts/loop/run-refinement-audit.mts";
 import { exitCodeOf, runGitFixture } from "../_helpers.mjs";

@@ -17,7 +17,7 @@ import { makeGhMock as makeGhMockRaw, runIdFreeEnv, trustGhEntries, useGhBridge 
 const makeGhMock = (entries, options) => makeGhMockRaw(trustGhEntries(entries), options);
 import { performCopilotReviewRequest } from "../../scripts/github/request-copilot-review.mts";
 import { resolveDraftGateAdjustedRoundCount } from "../../scripts/github/_round-ledger.mts";
-import { mergePr } from "../../scripts/github/merge-pr.mjs";
+import { mergePr } from "../../scripts/github/merge-pr.mts";
 import { detectPrGateCoordinationState, loadPrGateCoordinationContext } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
 import { runHandoff } from "../../scripts/loop/copilot-pr-handoff.mts";
 import { autoDetectSnapshot } from "../../scripts/loop/_copilot-loop-snapshot.mts";
@@ -28,7 +28,7 @@ import {
   resolveCopilotBodyDisposition,
   resolveLatestCopilotReview,
 } from "../../scripts/github/_copilot-body-disposition.mts";
-import { fetchDeltaChangedFiles, hasCurrentHeadCopilotReview, isBelowCopilotRoundCap, resolveCarriedConvergence, resolvePostConvergenceReviewSuppressed } from "../../scripts/loop/_copilot-convergence-carry.mts";
+import { decideDeltaFiles, readCompare, hasCurrentHeadCopilotReview, isBelowCopilotRoundCap, resolveCarriedConvergence, resolvePostConvergenceReviewSuppressed } from "../../scripts/loop/_copilot-convergence-carry.mts";
 import { writeSuppressionMarker } from "../../scripts/loop/_post-convergence-review-suppression.mts";
 import { summarizeCopilotReviews } from "@dev-loops/core/github/copilot-helpers";
 import { interpretLoopState } from "@dev-loops/core/loop/copilot-loop-state";
@@ -772,7 +772,8 @@ test("resolveCarriedConvergence refuses a docs-only carry when the review-thread
   assert.deepEqual(carried, { carried: false, reason: "the review-thread list is unavailable" });
 });
 
-describe("fetchDeltaChangedFiles fails closed on a malformed compare payload", () => {
+describe("decideDeltaFiles over readCompare fails closed on a malformed compare payload", () => {
+  const fetchDeltaChangedFiles = async (target, runtime) => decideDeltaFiles((await readCompare(target, runtime)).payload);
   const fetchFor = (payload) => fetchDeltaChangedFiles(
     { repo: REPO, base: PRIOR, head: HEAD },
     { env: {}, ghCommand: "gh", runChild: async () => ({ code: 0, stdout: line(payload) }) },
@@ -823,12 +824,13 @@ async function runMerge(fixture, { threads = [], delta = DOCS_DELTA, prOwn = del
   const ok = (value) => ({ code: 0, stdout: typeof value === "string" ? value : JSON.stringify(value), stderr: "" });
   const runChild = async (_cmd, args) => {
     const joined = args.join(" ");
-    if (args[0] === "pr" && args[1] === "view" && joined.includes("mergeable")) {
-      return ok({ mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", title: "feat: converged-once", headRefOid: HEAD, baseRefName: "main", url: "https://example.test/pr", statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }] });
+    if (args[0] === "pr" && args[1] === "view" && /headRefOid|mergeStateStatus|closingIssuesReferences/.test(joined)) {
+      return ok({ mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", title: "feat: converged-once", headRefOid: HEAD, headRefName: "", baseRefName: "main", baseRefOid: PRIOR, isDraft: false, state: "OPEN", body: "", closingIssuesReferences: [], url: "https://example.test/pr", statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }] });
     }
+    if (args[0] === "issue" && args[1] === "comment") return ok("");
     if (args[0] === "pr" && args[1] === "view" && joined.includes("baseRefName")) return ok("main\n");
     if (args[0] === "pr" && args[1] === "view" && joined.includes("mergeCommit")) return ok({ mergeCommit: { oid: FIX }, state: "MERGED" });
-    if (args[0] === "pr" && args[1] === "merge") return ok("");
+    if (args[0] === "pr" && args[1] === "merge") return ok({ sha: FIX });
     if (args[0] === "run" && args[1] === "list") return ok([]);
     if (joined.includes(`pulls/${PR}/files`)) return ok([[]]);
     if (joined.includes(`pulls/${PR}/reviews`)) return ok([fixture.reviews.map(toRestReview)]);
@@ -844,9 +846,7 @@ async function runMerge(fixture, { threads = [], delta = DOCS_DELTA, prOwn = del
   useGhBridge(runChild);
   try {
     return await mergePr({ repo: REPO, pr: PR, humanApprovedBy: "maintainer", method: "squash", stableRelease: false, standingAuthorization: true }, {
-      env: {},
-      ghCommand: "gh",
-      runChild,
+      env: { GH_TOKEN: "t", DEV_LOOPS_GH_STUB: "1" },
       detectEvidence: async () => ({ ok: true, sizeOutcome: "pass", touchesT1: false, failures: [], currentHeadSha: HEAD, draftGate: null }),
       fetchHeadDeclaredKeys: async () => [],
       fetchPrHead: () => {},

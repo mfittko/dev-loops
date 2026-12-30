@@ -157,6 +157,21 @@ function ghCommandOf(url, { query = "", variables = {} }) {
       },
     };
   }
+  const fileRuns = path.match(/^repos\/(.+)\/actions\/workflows\/([^/]+)\/runs$/u);
+  if (fileRuns) {
+    return {
+      args: ["run", "list", "--repo", fileRuns[1], "--workflow", fileRuns[2], "--commit", url.searchParams.get("head_sha"), "--limit", "100", "--json", "databaseId,status,conclusion"],
+      // A repository without the workflow file answers 404.
+      failStatus: (message) => (message.includes("HTTP 404") ? 404 : 422),
+      answer: (stdout) => {
+        const rows = parsed(stdout);
+        return Array.isArray(rows) ? { workflow_runs: rows.map((row) => ({ id: row.databaseId, status: row.status ?? null, conclusion: row.conclusion ?? null })) } : {};
+      },
+    };
+  }
+  if (/^repos\/.+\/issues$/u.test(path) && url.searchParams.has("milestone")) {
+    return { args: ["api", "--paginate", "--slurp", `${path}?milestone=${url.searchParams.get("milestone")}&state=open&per_page=100`], answer: (stdout) => (parsed(stdout) ?? []).flat() };
+  }
   if (/^repos\/.+\/compare\/[^/]+$/u.test(path)) return { args: ["api", decodeURIComponent(path)], answer: (stdout) => parsed(stdout) ?? {} };
   if (/^repos\/.+\/pulls\/\d+\/requested_reviewers$/u.test(path)) return { args: ["api", path], answer: (stdout) => parsed(stdout) ?? {} };
   if (/^repos\/.+\/issues\/\d+\/timeline$/u.test(path)) {
@@ -290,6 +305,12 @@ function ghCommandOf(url, { query = "", variables = {} }) {
       },
     };
   }
+  if (query.includes("reviews(last: 20)")) {
+    return {
+      args: ["api", "graphql", "--field", `owner=${variables.owner}`, "--field", `name=${variables.name}`, "--field", `pr=${variables.pr}`, "--field", `query=${query}`],
+      answer: (stdout) => parsed(stdout) ?? {},
+    };
+  }
   if (query.includes("statusCheckRollup")) {
     return {
       args: ["pr", "view", String(variables.pr), "--repo", repo, "--json", "headRefOid,statusCheckRollup"],
@@ -419,6 +440,11 @@ function ghWriteOf(method, url, body = {}) {
   const logins = (names = []) => names.map((login) => ({ login }));
   const labelRows = (names = []) => names.map((name) => ({ name }));
   const milestone = body.milestone ? { number: body.milestone } : null;
+  if ((match = rest.match(/^pulls\/(\d+)\/merge$/u)) && method === "PUT") {
+    // A refused merge is a 405, a moved head a 409, a used-up rate limit a 403, and a lost answer a 500.
+    const failStatus = (message) => (/head branch was modified/iu.test(message) ? 409 : /API rate limit exceeded/u.test(message) ? 403 : /connection reset/iu.test(message) ? 500 : 405);
+    return { ...run(["pr", "merge", match[1], "--repo", repo, `--${body.merge_method}`, "--match-head-commit", body.sha], (stdout) => parsed(stdout) ?? {}), failStatus };
+  }
   if (rest === "issues") {
     const args = [
       "issue", "create", "--repo", repo, "--title", body.title, "--body", body.body,
@@ -489,8 +515,8 @@ export function installGhBridge(runChild) {
       // 422 is a status the client neither repeats nor waits for; a used-up limit on a commit check read is a 403.
       // "Something went wrong" is the answer of GitHub that leaves a write open.
       if (command?.singleRun && result.code === 0) singleRuns.add(command.singleRun);
-      const status = url.pathname.includes("/commits/") && message.includes("API rate limit exceeded") ? 403 : message.includes("Something went wrong") ? 500
-        : command?.singleRun && message.includes("HTTP 404") ? 404 : 422;
+      const status = command?.failStatus?.(message) ?? (url.pathname.includes("/commits/") && message.includes("API rate limit exceeded") ? 403 : message.includes("Something went wrong") ? 500
+        : command?.singleRun && message.includes("HTTP 404") ? 404 : 422);
       const errorBody = result.code === 0 ? undefined : command?.errorAnswer?.(result.stdout);
       const body = result.code === 0 ? command.answer(result.stdout) : undefined;
       answer = body instanceof Response ? body : result.code === 0 ? githubAnswer(body) : errorBody ? githubAnswer(errorBody) : githubAnswer({ message }, status);
@@ -655,9 +681,10 @@ export function answerGh(state, args, stdin) {
     state.pr.state = "MERGED";
     state.pr.mergeCommit = { oid: state.pr.headRefOid };
     state.writes.push({ type: "merge", headSha: state.pr.headRefOid });
-    return "";
+    return { sha: state.pr.mergeCommit.oid };
   }
-  if (args.length === 7 && args.join(" ").startsWith(`pr comment ${state.pr.number} --repo ${state.repo} --body `)) {
+  // `issue comment` on the pull request number is what the typed comment write sends.
+  if (args.length === 7 && ["pr", "issue"].some((group) => args.join(" ").startsWith(`${group} comment ${state.pr.number} --repo ${state.repo} --body `))) {
     state.writes.push({ type: "comment", body: args[6] });
     return `${state.pr.url}#issuecomment-${500 + state.writes.length}\n`;
   }

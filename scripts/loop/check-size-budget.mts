@@ -47,7 +47,7 @@ import { HOOK_BUNDLE_TARGETS } from "../claude/generate-claude-assets.mts";
 import { isCommentLine } from "../lib/comment-line.mts";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { assertPlausibleRef, parseCommandArgs } from "../_cli-primitives.mts";
-import { readHeadDevloopsSource } from "../github/detect-checkpoint-evidence.mts";
+import { readHeadDevloopsSource } from "../github/_devloops-source.mts";
 import { DIFF_ISOLATION_FLAGS } from "../lib/git-delta.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";

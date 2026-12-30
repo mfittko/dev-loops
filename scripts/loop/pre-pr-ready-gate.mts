@@ -10,7 +10,7 @@ import { COMMENT_DISCIPLINE_RECOVERY, PR_BODY_SPEC_RECOVERY, describeUnresolvedG
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { ghJson as runGhJson } from "@dev-loops/core/github/gh";
 import { evaluatePrSizeBudget as realEvaluatePrSizeBudget } from "./check-size-budget.mts";
-import { evaluateAdrTripwire as realEvaluateAdrTripwire } from "./check-adr-tripwire.mts";
+import { evaluateAdrTripwire as realEvaluateAdrTripwire } from "./_adr-tripwire.mts";
 import { verifyPolicyChangeApproval as realVerifyPolicyChangeApproval, policyChangeApprovalRefusal } from "../github/_policy-change-approval.mts";
 import { evaluateCommentDiscipline as realEvaluateCommentDiscipline } from "./check-comment-discipline.mts";
 import { extractSliceRef, validateTrackerBackedPrBodySpec } from "@dev-loops/core/loop/issue-refinement-artifact";
