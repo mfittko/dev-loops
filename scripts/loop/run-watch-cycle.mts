@@ -774,10 +774,11 @@ export async function runWatchCycle(
     attachExecutionRecord(copilotGate.owner ?? null);
     return result;
   }
+  // cast: the handoff emits watchArgs only with a repo and a PR number.
   const watchOptions = {
     ...handoff.watchArgs!,
     timeoutMs: persistentWatchTimeoutMs,
-  };
+  } as WatchArgs & { repo: string; pr: number };
   const watch = await watchCopilotReviewImpl(watchOptions, { env, ghCommand, runChild: countedRunChild });
   result.watchArgs = watchOptions;
   result.watchStatus = watch.status;
