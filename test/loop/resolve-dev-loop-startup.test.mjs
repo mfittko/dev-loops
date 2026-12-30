@@ -5771,7 +5771,7 @@ test("a grill stop names no worktree command when the worktree bypass is set or 
     await initRepoWithOrigin(tempDir);
     const stub = await grillStub(tempDir, { comments: [] });
     const env = { ...stub.env, ...resolverTestEnv({ DEVLOOPS_WORKTREE_BYPASS: "0" }) };
-    const input ={ ...await buildAutoResolvedInput({ issue: 735, cwd: tempDir, targetPreference: "prefer_github_first", env }), issueAssignmentState: "assigned_to_copilot" };
+    const input = { ...await buildAutoResolvedInput({ issue: 735, cwd: tempDir, targetPreference: "prefer_github_first", env }), issueAssignmentState: "assigned_to_copilot" };
     const copilot = buildResolveDevLoopStartupResult(input, { cwd: tempDir, env });
     assert.match(copilot.nextAction, /loop-grill 735 --auto/);
     assert.doesNotMatch(copilot.nextAction, /ensure-worktree/);

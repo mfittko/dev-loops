@@ -603,7 +603,7 @@ export async function runHandoff(options: Args, { env = process.env, ghCommand =
   // A config load error refuses before any ownership claim or gh read.
   const config = await loadDevLoopConfigStrict({ repoRoot: resolvedRepoRoot });
   if (options.codexReviewerSpawnUnavailable === true && resolveRuntimeHarness(env) === "codex") {
-    const read = (script: string, args: string[]) =>JSON.parse(execPreflight(process.execPath,
+    const read = (script: string, args: string[]) => JSON.parse(execPreflight(process.execPath,
       [fileURLToPath(new URL(script, import.meta.url)), ...args],
       { cwd: resolvedRepoRoot, env, encoding: "utf8", timeout: 60_000, maxBuffer: 10 * 1024 * 1024 }));
     const target = ["--repo", options.repo, "--pr", String(options.pr)];
@@ -617,7 +617,7 @@ export async function runHandoff(options: Args, { env = process.env, ghCommand =
       if (pr.headRefOid === route.currentHeadSha) {
         const dispatch = read("./resolve-gate-dispatch.mts", ["--gate", gate === "draft_gate" ? "draft" : "preApproval",
           "--base", `origin/${pr.baseRefName}`, "--head", pr.headRefOid, ...target,
-          ...(pr.labels.some((label: { name: string }) =>label.name.toLowerCase() === "gate:full") ? ["--full-label"] : [])]);
+          ...(pr.labels.some((label: { name: string }) => label.name.toLowerCase() === "gate:full") ? ["--full-label"] : [])]);
         if (dispatch.ok === true && dispatch.mode === "full_fanout") {
           const missingTool = "collaboration.spawn_agent";
           const recovery = `Retry the ordinary PR entry for ${options.repo} PR #${options.pr} in a verified Codex child exposing ${missingTool}; inspect its tools again and omit --codex-reviewer-spawn-unavailable when present.`;

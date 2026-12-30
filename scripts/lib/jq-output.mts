@@ -467,6 +467,11 @@ export async function runCommandCli<O extends OutputOptions, R, S extends object
     stderr.write(`${formatError ? formatError(error) : formatCliError(error)}\n`);
     return 1;
   }
-  await afterOutput?.(context);
-  return exitCode ? exitCode(result, options, code) : code;
+  const finalCode = exitCode ? exitCode(result, options, code) : code;
+  if (afterOutput) {
+    // The exit code holds even when the process ends during the step. The step must not throw: the result is already out.
+    process.exitCode = finalCode;
+    await afterOutput(context);
+  }
+  return finalCode;
 }

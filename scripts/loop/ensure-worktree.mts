@@ -413,7 +413,7 @@ function syncReusedBranchToBase(gitCommand: string, root: string, target: string
     return undefined;
   }
   if (behind === 0) return undefined;
-  const report = (fastForwarded: boolean) =>({ base, behind, ahead, fastForwarded });
+  const report = (fastForwarded: boolean) => ({ base, behind, ahead, fastForwarded });
   if (ahead > 0) return report(false);
   for (const remote of candidates.filter((r) => remoteBranchExists(gitCommand, r, branch, root))) {
     try {

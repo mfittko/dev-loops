@@ -122,7 +122,7 @@ const LOCKFILE_COMMANDS: Record<string, string[]> = {
   "bun.lock": ["bun", "install", "--ignore-scripts"],
   "yarn.lock": ["yarn", "install"],
 };
-const isLockfile = (file: string) =>Object.hasOwn(LOCKFILE_COMMANDS, file);
+const isLockfile = (file: string) => Object.hasOwn(LOCKFILE_COMMANDS, file);
 
 const REGENERATE_TIMEOUT_MS = 300_000;
 const PARSE_CHECK_TIMEOUT_MS = 30_000;

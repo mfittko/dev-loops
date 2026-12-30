@@ -521,7 +521,10 @@ function refuseOpenDesignSpike(body: string | undefined, { repo, issue, repoRoot
 async function readIssueBody({ repo, issue, env }: IssueRead) {
   return (await readIssue(repo, issue!, "body", env)).body;
 }
-const ghRuntime = (env: Env) => ({ env, signal: AbortSignal.timeout(GH_CALL_TIMEOUT_MS) });
+// Each signal also covers the pacing wait and the backoff, and a claim sends several requests.
+const GH_READ_TIMEOUT_MS = 60_000;
+const GH_CLAIM_TIMEOUT_MS = 120_000;
+const ghRuntime = (env: Env, timeoutMs = GH_READ_TIMEOUT_MS) => ({ env, signal: AbortSignal.timeout(timeoutMs) });
 async function readIssue(repo: string, issue: number | string, fields: string, env: Env) {
   return (await viewIssue({ repo, issue, fields }, ghRuntime(env))).issue;
 }
@@ -926,7 +929,7 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
         await enforceOwnershipGate(ownership, {
           describeArtifact: `Issue #${issue}`,
           claimCommand: `dev-loops-run scripts/github/edit-issue.mjs --repo ${repo} --issue ${issue} --add-assignee @me`,
-          addViewerAsAssignee: () => editIssue({ repo, issue, addAssignees: ["@me"] }, ghRuntime(env)),
+          addViewerAsAssignee: () => editIssue({ repo, issue, addAssignees: ["@me"] }, ghRuntime(env, GH_CLAIM_TIMEOUT_MS)),
           claim: claimNow,
           claimRequested: claim,
           env,
@@ -1071,7 +1074,7 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
       await enforceOwnershipGate(prOwnership, {
         describeArtifact: `PR #${pr}`,
         claimCommand: `dev-loops-run scripts/github/edit-pr.mjs --repo ${repo} --pr ${pr} --add-assignee @me`,
-        addViewerAsAssignee: () => editPullRequest({ repo, pr, addAssignees: ["@me"] }, ghRuntime(env)),
+        addViewerAsAssignee: () => editPullRequest({ repo, pr, addAssignees: ["@me"] }, ghRuntime(env, GH_CLAIM_TIMEOUT_MS)),
         claim: claimNow,
         claimRequested: claim,
         env,
@@ -1228,7 +1231,7 @@ const OVER_THRESHOLD_RECOVERY = "On a branch stacked on another local branch, re
  */
 interface Refusal { eligible: boolean; reason?: string; detail?: string; scope?: ReturnType<typeof detectScope>; threshold?: ReturnType<typeof resolveLightMode>; wholeLogicLoc?: number; fileCount?: number }
 function resolveBaseBranchRef(cwd: string, base: string): { ref?: string; refusal?: Refusal } {
-  const git = (args: string[]) =>execFileSync("git", args, { cwd, env: gitEnvNoDirOverrides(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: GH_CALL_TIMEOUT_MS }).trim();
+  const git = (args: string[]) => execFileSync("git", args, { cwd, env: gitEnvNoDirOverrides(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: GH_CALL_TIMEOUT_MS }).trim();
   const invalid = { refusal: { eligible: false, reason: "invalid_base", detail: `--base ${base} is not an existing branch other than the current branch` } };
   try {
     const refs = git(["for-each-ref", "--format=%(refname)", `refs/heads/${base}`, `refs/remotes/${base}`]).split("\n");
@@ -1399,7 +1402,7 @@ export function buildLightweightIssuelessInput({ config, cwd, base, key }: { con
       }
       throw startupRefusal(
         "over_threshold",
-        `--lightweight without --issue (issue-less PR-first) requires the change to stay within the light-mode threshold (maxFiles=${eligibility.threshold!.maxFiles} non-doc files, maxLines=${eligibility.threshold!.maxLines}weighted logic lines); this change is ${eligibility.fileCount ?? "unknown"} non-doc files and ${eligibility.wholeLogicLoc ?? "unknown"} weighted logic lines. Set localImplementation.issueless for any-scope issue-less PR-first, or provide --issue <n>.`,
+        `--lightweight without --issue (issue-less PR-first) requires the change to stay within the light-mode threshold (maxFiles=${eligibility.threshold!.maxFiles} non-doc files, maxLines=${eligibility.threshold!.maxLines} weighted logic lines); this change is ${eligibility.fileCount ?? "unknown"} non-doc files and ${eligibility.wholeLogicLoc ?? "unknown"} weighted logic lines. Set localImplementation.issueless for any-scope issue-less PR-first, or provide --issue <n>.`,
         undefined,
         OVER_THRESHOLD_RECOVERY,
       );
@@ -1428,7 +1431,7 @@ export function buildLightweightIssuelessInput({ config, cwd, base, key }: { con
 // Routing keeps only the target's identity fields; re-attach the informational parent for the envelope.
 function withParentIssue<B extends BundleLike>(bundle: B, parentIssue: number | undefined): B {
   if (parentIssue === undefined || !Number.isInteger(parentIssue) || parentIssue < 1) return bundle;
-  const add = (target: TargetLike | null | undefined) =>(target ? { ...target, parentIssue } : target);
+  const add = (target: TargetLike | null | undefined) => (target ?{ ...target, parentIssue } : target);
   return {
     ...bundle,
     ...(bundle.activeArtifact ? { activeArtifact: add(bundle.activeArtifact) } : {}),
@@ -1454,7 +1457,7 @@ export function summarizeCanonicalState(bundle: BundleLike) {
       : false,
   };
 }
-const worktreeBypassed = (env: Env) =>(env.DEVLOOPS_WORKTREE_BYPASS ?? "").trim() === "1";
+const worktreeBypassed = (env: Env) => (env.DEVLOOPS_WORKTREE_BYPASS ?? "").trim() === "1";
 // Returns the worktree-isolation refusal text, or null when the checkout is admitted.
 function worktreeIsolationRefusal({ cwd, env, issue: rawIssue, baseFlag }: { cwd: string; env: Env; issue: unknown; baseFlag: string }) {
   // --input is untrusted: only a positive integer names a worktree path.
@@ -1737,7 +1740,7 @@ function withIssueLaneCommits(result: StartupResult, { issue, cwd, config, env, 
     const lanePath = resolveWorktreePath({ repoRoot: main.path!, kind: "issue", number: issue });
     const lane = linked.find((entry) => entry.path === lanePath);
     // Git can still list a removed worktree until pruning. Verify its live linked checkout.
-    if (!lane?.branch || !lstatSync(path.join(lane.path!, ".git"),{ throwIfNoEntry: false })?.isFile()) return result;
+    if (!lane?.branch || !lstatSync(path.join(lane.path!, ".git"), { throwIfNoEntry: false })?.isFile()) return result;
     const gitOpts = { cwd: lane.path, env: gitEnv, encoding: "utf8" as const, stdio: ["ignore", "pipe", "pipe"] as ("ignore" | "pipe")[] };
     // The branch can advance after discovery. Compare and report the live checkout's HEAD.
     const [root, common, head, branchRef] = execFileSync("git", ["rev-parse", "--show-toplevel", "--path-format=absolute", "--git-common-dir", "HEAD", "--symbolic-full-name", "HEAD"], { ...gitOpts, timeout }).trim().split("\n");

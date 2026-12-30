@@ -169,7 +169,6 @@ interface CycleSeams {
 }
 
 async function fetchPrHeadBranch({ repo, pr }: { repo: string; pr: number }, { env, runChild = defaultRunChild }: { env: Env; ghCommand: string; runChild?: RunChild }) {
-  (runChild as CountedRunChild).countCalls?.(1);
   const { pr: payload } = await viewPr({ repo, pr, fields: "headRefName" }, { env, runChild });
   if (typeof payload.headRefName !== "string" || payload.headRefName.trim().length === 0) {
     throw new Error("Missing required PR facts: headRefName");
@@ -559,7 +558,7 @@ export async function runWatchCycle(
   const leaseCwd = resolveRepoRoot(cwd);
   const nowMs = Date.now();
   const exclusivityStaleAfterMs = resolveStaleRunnerMaxAgeMs({}, env);
-  const gateExclusivity: GateExclusivity = (waitKind, head) =>gateWatcherExclusivity(
+  const gateExclusivity: GateExclusivity = (waitKind, head) => gateWatcherExclusivity(
     { repo: options.repo, pr: options.pr, head, waitKind, env, cwd: leaseCwd },
     { recordWatchClaimImpl, nowMs, staleAfterMs: exclusivityStaleAfterMs },
   );
@@ -865,8 +864,8 @@ const SHELL: CommandShell<Args, CycleResult, CliSeams> = {
   render: (result, options) => (options.concise && !options.approvalWatch && options.jq === undefined && !options.silent
     ? `${formatWatchCycleConcise(result)}\n`
     : undefined),
-  // The concise summary of a refused cycle still exits 1.
-  exitCode: (result, _options, code) => (code === 0 && result.ok === false ? 1 : code),
+  // The concise summary of a refused cycle still exits 1; under --silent the code is the predicate.
+  exitCode: (result, options, code) => (!options.silent && code === 0 && result.ok === false ? 1 : code),
 };
 export async function runCli(argv: string[], io?: CommandIo & CliSeams) {
   process.exitCode = await runCommandCli(SHELL, argv, io);

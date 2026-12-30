@@ -346,7 +346,7 @@ test("copilot-pr-handoff carries fixerDispositionWarning from its request and pr
     const prView = ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"];
     const requestedReviewers = ["api", "repos/owner/repo/pulls/17/requested_reviewers"];
     const threads = JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { nodes: [{ id: "PRRT_T1", isResolved: false, comments: { nodes: [] } }] } } } } });
-    const withHead =JSON.stringify({ headRefOid: head, reviews: [] });
+    const withHead = JSON.stringify({ headRefOid: head, reviews: [] });
     const { env } = await writeGhStubHelper(repoRoot, [
       { assertArgs: ["pr", "view", "17", "--repo", "owner/repo"], stdout: OPEN_PR + "\n" },
       { assertArgs: requestedReviewers, stdout: '{"users":[],"teams":[]}\n' },
