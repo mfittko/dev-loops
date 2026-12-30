@@ -1114,7 +1114,7 @@ export async function onlyStaleGateRoundThreadsOpen({ threadsPayload, repo, pr, 
     for (const node of open) {
       const body = typeof node.comments.nodes[0].body === "string" ? node.comments.nodes[0].body : "";
       const marker = parseFindingMarker(body);
-      // No fixer can close a thread without a readable marker, so it must not hold the round: the clean post names the comment.
+      // No fixer can close a thread that starts with an unreadable marker and holds no readable one, so it must not hold the round: the clean post names the comment.
       const readable = readableFindingMarkers(body);
       if (readable.length === 0 && startsUnreadable(body)) continue;
       if (!marker || parseFindingMarker(readable[0]?.[0])?.severity === "question") return false;
