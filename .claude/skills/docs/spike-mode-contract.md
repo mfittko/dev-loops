@@ -10,7 +10,7 @@ The spike artifact lives outside the tracker. It is exempt from the production-g
 |---|---|---|
 | Scaffold | `scripts/refine/scaffold-spike-file.mjs --question <text> --out <path>` | A section builder and file writer (in `scripts/refine/_spike-scaffold.mts`); writes a startable artifact with the Recommendation left open |
 | Validate | `scripts/refine/validate-spike-file.mjs` | `validateSpikeFile` / `validateSpikeExplorationSections` (in `scripts/refine/_spike-file-validator.mts`) |
-| Start | `scripts/loop/resolve-dev-loop-startup.mjs --spike <path>` | `buildSpikeInput` (in the script) + `evaluateSpikeIntakeState` (`@dev-loops/core/loop/spike-intake-contract`) |
+| Start | `scripts/loop/resolve-dev-loop-startup.mjs --spike <path>` | `buildSpikeInput` (`scripts/loop/_local-startup-input.mts`) + `evaluateSpikeIntakeState` (`@dev-loops/core/loop/spike-intake-contract`) |
 | Exit | `scripts/refine/exit-spike.mjs` | `evaluateSpikeExit` / `buildGraduatedPlanBody` (`@dev-loops/core/loop/spike-exit-contract`) |
 
 The spike findings artifact carries four authoring sections (`scripts/refine/_spike-file-validator.mts`, `SPIKE_FILE_BASE_SECTIONS`):
@@ -52,7 +52,7 @@ Hand the artifact to startup with `--spike` (mutually exclusive with `--issue`, 
 dev-loops-run scripts/loop/resolve-dev-loop-startup.mjs --spike <spike.md>
 ```
 
-`buildSpikeInput` (`scripts/loop/resolve-dev-loop-startup.mjs`) reads the file read-only — no tracker mutation, no GitHub call, no issue or PR number.
+`buildSpikeInput` (`scripts/loop/_local-startup-input.mts`) reads the file read-only — no tracker mutation, no GitHub call, no issue or PR number.
 
 <!-- rule: SPIKE-STARTUP-SCAFFOLD-GATE -->
 Startup MUST require the exploration scaffold: a missing/unreadable file, or one failing `validateSpikeExplorationSections`, MUST throw, and startup MUST fail closed (exit 1, no readiness bundle). On success it builds a `local_phase` startup input with the resolved spike path as the target `phase` and threads `spikeIntakeState` onto the output. A spike with no Recommendation reports `spike_in_progress`. The spike path is exempt from the worktree-isolation guard because there is no issue to key a worktree on (`planFileExempt: true`).

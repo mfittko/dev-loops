@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveAuthoritativeStartupResumeBundle } from "@dev-loops/core/loop/public-dev-loop-routing";
 import { GH_CALL_TIMEOUT_MS, ghJson, inspectNewerMergeSinceCheckpoint, resolvePendingRetrospectives } from "./_retrospective-checkpoint.mts";
+import { WORKTREE_LIST_FAILED, WORKTREE_REFUSALS } from "./_worktree-refusals.mts";
 import { ensureLaneRunContext, refreshRunContextHeartbeat, resolveNativeCodexContext, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { resolveWorktreePath } from "@dev-loops/core/loop/handoff-envelope";
 import { gitEnvNoDirOverrides, listWorktreeEntries } from "./_repo-root-resolver.mts";
@@ -34,7 +35,7 @@ import {
   ownershipNeedsViewerLogin,
 } from "@dev-loops/core/github/ownership-helpers";
 import { buildIssueParentGhArgs, editIssue, keepSameRepoClosingRefs, parseIssueParent, selectPrClosingIssue, viewIssue } from "@dev-loops/core/github/issue-ops";
-import { claimRunnerOwnership, RUNNER_OWNERSHIP_ERROR } from "./_pr-runner-coordination.mts";
+import { claimRunnerOwnership, releaseRunnerOwnership, RUNNER_OWNERSHIP_ERROR } from "./_pr-runner-coordination.mts";
 import { resolveLinkedIssuesFromPr } from "./detect-pr-gate-coordination-state.mts";
 import { closingRefs } from "./_slice-linkage.mts";
 import { stripFencedCode } from "@dev-loops/core/loop/markdown-sections";
@@ -46,17 +47,7 @@ import { repoLinkedDocResolver } from "./detect-issue-refinement-artifact.mts";
 import { detectScope, detectWorkingTreeChangedFiles } from "./detect-change-scope.mts";
 import { evaluateWorkingTreeSizeBudget } from "./check-size-budget.mts";
 import { createPiAdapter } from "@dev-loops/core/harness";
-import { validatePlanFile } from "../refine/_plan-file-validator.mts";
-import {
-  validateSpikeExplorationSections,
-  SPIKE_FILE_EXIT_MARKER_SECTION,
-} from "../refine/_spike-file-validator.mts";
-import { extractSection } from "../refine/_refine-helpers.mts";
-import {
-  evaluatePlanFileIntakeState,
-  PLAN_FILE_REFINEMENT_SECTIONS,
-} from "@dev-loops/core/loop/plan-file-intake-contract";
-import { evaluateSpikeIntakeState } from "@dev-loops/core/loop/spike-intake-contract";
+import { buildPlanFileInput, buildSpikeInput } from "./_local-startup-input.mts";
 import { buildGrillFactsSnapshot } from "@dev-loops/core/loop/issue-refinement-artifact";
 import {
   GRILL_STATE,
@@ -195,7 +186,7 @@ Required (exactly one):
 Optional modifier:
   --repo <owner/name>  Confirm the resolved repository (case-insensitive); a mismatch exits 1 with a recovery. It never selects another repository.
   --claim        With --issue <n> or --pr <n> only: if the target is open and unassigned,
-                 assign the current user (the only GitHub write of --claim itself; open targets only; it also writes the local run-context file), then start. The board claim runs separately for every started lane in a board-configured repo, with or without --claim. An issue without a clean grill stops first, before any claim write. Pass it
+                 start and assign the current user (the only GitHub write of --claim itself; open targets only; it also writes the local run-context file). The assignee is written last, after every refusal and the PR runner claim: a refused start writes none, and a failed write releases the runner claim. The board claim runs separately for every started lane in a board-configured repo, with or without --claim. An issue without a clean grill stops first, before any claim write. Pass it
                  only when the user explicitly asked to start or continue that
                  exact target. With --pr, an unreadable linked issue refuses
                  the claim. Rejected with --review/--ui-review/--ux-refine/--input/
@@ -254,12 +245,13 @@ Optional modifier:
                  phase-<key> in place of phase-lightweight-issueless. The key
                  has the form light-<16 lowercase hex>; pass
                  startup.lightweightKey from the work order.
-  --no-reconcile Skip the board claim that runs before the bundle and the
-                 best-effort board self-heal that normally runs after
-                 the bundle is emitted. For read-only callers (e.g. the inspect
-                 viewer's handoff-envelope preview): the self-heal is a write
-                 path, and its in-flight gh fan-out keeps the process alive long
-                 after the bundle is on stdout.
+  --no-reconcile Read-only start, as is the inspection form (DEVLOOPS_OWNERSHIP_BYPASS=1),
+                 when --claim is absent: it changes no file, no GitHub state and
+                 no claim. It writes no lane heartbeat, runs no board claim and no
+                 board self-heal and runs no git fetch (the retrospective check
+                 reads the present remote refs). For read-only callers (e.g. the
+                 inspect viewer's handoff-envelope preview). With --claim the
+                 start is a normal one without the board claim and self-heal.
 ${JQ_OUTPUT_USAGE}
 
 Exit codes:
@@ -595,12 +587,17 @@ function resolveOwnershipState(assignees: Assignees, memo: ViewerLoginMemo, cwd:
   const viewerLogin = ownershipNeedsViewerLogin(assignees) ? resolveViewerLogin(memo, cwd, env) : null;
   return classifyOwnership(assignees, viewerLogin);
 }
+/** The start facts that routing never reads. */
+export interface StartFacts {
+  /** The assignee write of --claim. `loop startup` runs it after the last refusal and the PR runner claim. */
+  assign?: () => Promise<void>;
+}
 // Unassigned work is impossible by construction: the startup resolver
 // requires assigned_to_me and fails closed on anything else. assigned_to_other
 // names the foreign assignee(s); unassigned names the exact claim command so
 // the caller can self-heal (claim, then re-run) instead of guessing, or, with
-// the in-process --claim (open targets only), claims once and proceeds.
-async function enforceOwnershipGate(ownership: ReturnType<typeof classifyOwnership>, { describeArtifact, claimCommand, addViewerAsAssignee, claim, claimRequested = false, env, reviewRouteHint = "" }: { describeArtifact: string; claimCommand: string; addViewerAsAssignee: () => Promise<unknown>; claim: boolean; claimRequested?: boolean; env: Env; reviewRouteHint?: string }) {
+// the in-process --claim (open targets only), returns the one assignee write.
+function enforceOwnershipGate(ownership: ReturnType<typeof classifyOwnership>, { describeArtifact, claimCommand, addViewerAsAssignee, claim, claimRequested = false, env, reviewRouteHint = "" }: { describeArtifact: string; claimCommand: string; addViewerAsAssignee: () => Promise<unknown>; claim: boolean; claimRequested?: boolean; env: Env; reviewRouteHint?: string }): StartFacts["assign"] {
   if (ownership.state === OWNERSHIP_STATE.ASSIGNED_TO_OTHER) {
     throw new Error(
       `${describeArtifact} is assigned to ${ownership.foreignLogins.join(", ")}, not the current viewer; fail closed — do not start. Have the owner unassign it, or pick a different item.${reviewRouteHint}`,
@@ -608,15 +605,16 @@ async function enforceOwnershipGate(ownership: ReturnType<typeof classifyOwnersh
   }
   if (ownership.state === OWNERSHIP_STATE.UNASSIGNED) {
     if (claim) {
-      // The only write: add the viewer as assignee, then continue as owner.
-      // Outside the try so the guard's error is not rewrapped as "could not be claimed".
-      assertGithubWriteStubbedInTestMode(null, "startup claim", { env });
-      try {
-        await addViewerAsAssignee();
-      } catch (err) {
-        throw new Error(`${describeArtifact} could not be claimed (${err instanceof Error ? err.message : String(err)}); fail closed — do not start.`);
-      }
-      return;
+      // The only GitHub write of --claim: add the viewer as assignee.
+      return async () => {
+        // Outside the try so the guard's error is not rewrapped as "could not be claimed".
+        assertGithubWriteStubbedInTestMode(null, "startup claim", { env });
+        try {
+          await addViewerAsAssignee();
+        } catch (err) {
+          throw new Error(`${describeArtifact} could not be claimed (${err instanceof Error ? err.message : String(err)}); fail closed — do not start.`);
+        }
+      };
     }
     if (claimRequested) {
       throw new Error(
@@ -721,8 +719,11 @@ interface AutoInput {
   claim?: boolean;
   expectedIssue?: number;
   env?: Env;
+  /** Receives the private start facts; the returned value is the routing input. */
+  startFacts?: StartFacts;
 }
-export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targetPreference, inputSource, uiReview = false, uxRefine = false, review = false, claim = false, expectedIssue, env = process.env }: AutoInput): Promise<StartupInput> {
+// Reads only: it writes nothing, also with `claim`.
+export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targetPreference, inputSource, uiReview = false, uxRefine = false, review = false, claim = false, expectedIssue, env = process.env, startFacts = {} }: AutoInput): Promise<StartupInput> {
   // `!`: the PR path runs only without an issue, and then the call selects a PR.
   const pr = selectedPr!;
   // The viewer-login memo dedupes gh calls WITHIN one resolution (PR +
@@ -800,7 +801,7 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
       // The linked PR is found via timeline events; the PR route checks its
       // own closing issue against `expectedIssue` before any claim write.
       return buildAutoResolvedInput({ pr: linkagePayload.prNumber, cwd: repoRoot,
-        targetPreference: resolvedTargetPreference, inputSource, claim, expectedIssue: issue, env });
+        targetPreference: resolvedTargetPreference, inputSource, claim, expectedIssue: issue, env, startFacts });
     }
     let issueReadinessReason;
     let grillState;
@@ -923,7 +924,7 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
         }
         // Plain review is PR-only, so issue ownership errors intentionally do
         // not suggest the review selector.
-        await enforceOwnershipGate(ownership, {
+        startFacts.assign = enforceOwnershipGate(ownership, {
           describeArtifact: `Issue #${issue}`,
           claimCommand: `dev-loops-run scripts/github/edit-issue.mjs --repo ${repo} --issue ${issue} --add-assignee @me`,
           addViewerAsAssignee: () => editIssue({ repo, issue, addAssignees: ["@me"] }, ghRuntime(env, GH_CLAIM_TIMEOUT_MS)),
@@ -1070,7 +1071,7 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
         await checkLinkedIssues({ strict: true });
         checkClosingRefAgreement();
       }
-      await enforceOwnershipGate(prOwnership, {
+      startFacts.assign = enforceOwnershipGate(prOwnership, {
         describeArtifact: `PR #${pr}`,
         claimCommand: `dev-loops-run scripts/github/edit-pr.mjs --repo ${repo} --pr ${pr} --add-assignee @me`,
         addViewerAsAssignee: () => editPullRequest({ repo, pr, addAssignees: ["@me"] }, ghRuntime(env, GH_CLAIM_TIMEOUT_MS)),
@@ -1103,118 +1104,6 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
     return { ...result, readyStart: buildReadyStart({ repo, pr }) };
   }
   return result;
-}
-/**
- * Read + validate a `--plan-file` path and build a local_phase startup input.
- *
- * Read-only: no tracker mutation, no GitHub calls, no issue/PR number. A
- * missing/unreadable file, or one failing the base-section validator, throws so
- * the CLI fails closed (exit 1, no readiness bundle). The plan-file path is
- * carried as the target `phase` and is exempt from the worktree-isolation guard
- * because there is no issue to key a worktree on before promotion.
- *
- * @returns {object} startup input with a `planFileIntakeState` field threaded onto output
- */
-export function buildPlanFileInput({ planFilePath }: { planFilePath: string }) {
-  const resolvedPath = path.resolve(planFilePath);
-  let markdownText;
-  try {
-    markdownText = readFileSync(resolvedPath, "utf8");
-  } catch (err) {
-    throw new Error(`Plan file is missing or unreadable: ${resolvedPath} (${err instanceof Error ? err.message : String(err)})`);
-  }
-  const validation = validatePlanFile(markdownText);
-  if (!validation.ok) {
-    const codes = validation.errors.map(e => e.code).join(", ");
-    throw new Error(`Plan file failed validation (${resolvedPath}): ${codes}`);
-  }
-  // Refined-vs-needs-refinement: refinement adds Acceptance criteria + Definition
-  // of done on top of the base authoring sections. Detect each via extractSection
-  // (non-null trimmed body == present and non-empty), then classify with the pure
-  // intake evaluator.
-  const [acHeading, dodHeading] = PLAN_FILE_REFINEMENT_SECTIONS;
-  const hasAcceptanceCriteria = extractSection(markdownText, acHeading) ? true : false;
-  const hasDefinitionOfDone = extractSection(markdownText, dodHeading) ? true : false;
-  const { state: planFileIntakeState } = evaluatePlanFileIntakeState({
-    baseSectionsValid: true,
-    hasAcceptanceCriteria,
-    hasDefinitionOfDone,
-  });
-  return {
-    intent: "start_issue_locally",
-    mode: "bounded_handoff",
-    targetPreference: "prefer_local",
-    artifactState: "not_applicable",
-    issueLinkageResolution: "not_applicable",
-    issueReadiness: "not_applicable",
-    issueAssignmentState: "not_applicable",
-    loopState: "implementation_pending",
-    planFileIntakeState,
-    planFileExempt: true,
-    currentState: {
-      target: { kind: "local_phase", issue: null, pr: null, linkedPr: null, branch: null, phase: resolvedPath },
-      ownership: "local",
-      nextActor: "local",
-      status: "active",
-      authorization: "authorized",
-    },
-  };
-}
-/**
- * Read + validate a `--spike` path and build a local_phase startup input for a
- * time-boxed exploratory loop.
- *
- * Read-only: no tracker mutation, no GitHub calls, no issue/PR number — a spike
- * is startable from a local question with no GitHub issue and no production-gate
- * ceremony at entry. A missing/unreadable file, or one missing the exploration
- * scaffold (Question/Approach/Findings), throws so the CLI fails closed (exit 1,
- * no readiness bundle). The Recommendation section is filled in during the spike;
- * its presence flips the intake state to spike_ready_for_exit (the seam phase 2's
- * discard/graduate exits consume). The spike path is carried as the target
- * `phase` and is exempt from the worktree-isolation guard because there is no
- * issue to key a worktree on.
- *
- * @returns {object} startup input with a `spikeIntakeState` field threaded onto output
- */
-export function buildSpikeInput({ spikeFilePath }: { spikeFilePath: string }) {
-  const resolvedPath = path.resolve(spikeFilePath);
-  let markdownText;
-  try {
-    markdownText = readFileSync(resolvedPath, "utf8");
-  } catch (err) {
-    throw new Error(`Spike file is missing or unreadable: ${resolvedPath} (${err instanceof Error ? err.message : String(err)})`);
-  }
-  // Entry gate: the exploration scaffold must be present and non-empty. A
-  // malformed spike artifact fails closed before any intake classification.
-  const validation = validateSpikeExplorationSections(markdownText);
-  if (!validation.ok) {
-    const codes = validation.errors.map(e => e.code).join(", ");
-    throw new Error(`Spike file failed validation (${resolvedPath}): ${codes}`);
-  }
-  const hasRecommendation = extractSection(markdownText, SPIKE_FILE_EXIT_MARKER_SECTION) ? true : false;
-  const { state: spikeIntakeState } = evaluateSpikeIntakeState({
-    baseSectionsValid: true,
-    hasRecommendation,
-  });
-  return {
-    intent: "start_issue_locally",
-    mode: "bounded_handoff",
-    targetPreference: "prefer_local",
-    artifactState: "not_applicable",
-    issueLinkageResolution: "not_applicable",
-    issueReadiness: "not_applicable",
-    issueAssignmentState: "not_applicable",
-    loopState: "implementation_pending",
-    spikeIntakeState,
-    planFileExempt: true,
-    currentState: {
-      target: { kind: "local_phase", issue: null, pr: null, linkedPr: null, branch: null, phase: resolvedPath },
-      ownership: "local",
-      nextActor: "local",
-      status: "active",
-      authorization: "authorized",
-    },
-  };
 }
 // Candidate default-branch refs for issue-less scope measurement, in preference
 // order. origin/HEAD tracks the remote default branch when set; the rest cover
@@ -1470,7 +1359,7 @@ function worktreeIsolationRefusal({ cwd, env, issue: rawIssue, baseFlag }: { cwd
       stdio: ["ignore", "pipe", "pipe"],
     });
   } catch {
-    return "Local implementation requires worktree isolation but git worktree list failed. Verify the repository and re-run from a worktree under tmp/worktrees/.";
+    return WORKTREE_LIST_FAILED.startup;
   }
   const mainPath = parseMainWorktreePath(worktreeOutput);
   const allPaths = parseAllWorktreePaths(worktreeOutput);
@@ -1485,13 +1374,8 @@ function worktreeIsolationRefusal({ cwd, env, issue: rawIssue, baseFlag }: { cwd
   const launcher = cliLauncher(root, env);
   const ensure = `${launcher} loop ensure-worktree --repo-root ${root} --issue ${issue ?? "<n>"}${baseFlag}`;
   const worktreePath = issue && mainPath ? resolveWorktreePath({ repoRoot: mainPath, kind: "issue", number: issue }) : "tmp/worktrees/dev-loops/<kind>-<n>";
-  const texts: Record<string, string> = {
-    main_checkout: `Local implementation requires worktree isolation. Current directory is the main git checkout (${mainPath}). Run \`${ensure}\` to create+provision the worktree at ${worktreePath}, then re-run from there.`,
-    outside_not_isolated: `Local implementation requires worktree isolation. Current directory is outside tmp/worktrees/ and its node_modules/@dev-loops/core does not resolve to its own packages/core. Run \`${ensure}\` to create+provision a worktree at ${worktreePath}, then re-run from there.`,
-    fake_worktree: `Local implementation requires worktree isolation. Current directory is under tmp/worktrees/ but is not listed as a git worktree by \`git worktree list\`. Create a proper worktree with \`${ensure}\` and re-run.`,
-    core_escapes: `Local implementation requires worktree isolation. node_modules/@dev-loops/core in this worktree resolves OUTSIDE its own packages/core (WORKTREE-DEPS-ISOLATED / WORKTREE-CREATE-PROVISION), so it would test the main checkout's core instead of this branch's. Re-provision the worktree with \`${ensure}\` and re-run from there.`,
-  };
-  return texts[decision.detail] ?? `Local implementation requires worktree isolation (${decision.detail}). Run \`${ensure}\` and re-run from there.`;
+  return WORKTREE_REFUSALS[decision.detail as keyof typeof WORKTREE_REFUSALS]?.startup({ mainPath, ensure, worktreePath })
+    ?? `Local implementation requires worktree isolation (${decision.detail}). Run \`${ensure}\` and re-run from there.`;
 }
 interface BuildOptions {
   adapter?: ReturnType<typeof createPiAdapter>;
@@ -1501,6 +1385,8 @@ interface BuildOptions {
   config?: Config;
   claim?: boolean;
   resolveHasNewerMerge?: typeof inspectNewerMergeSinceCheckpoint;
+  /** false for a read-only start: the retrospective check reads the present remote refs. */
+  fetch?: boolean;
 }
 export function buildResolveDevLoopStartupResult(input: StartupInput | null | undefined, {
   adapter = createPiAdapter(),
@@ -1510,6 +1396,7 @@ export function buildResolveDevLoopStartupResult(input: StartupInput | null | un
   config,
   claim = false,
   resolveHasNewerMerge = inspectNewerMergeSinceCheckpoint,
+  fetch = true,
 }: BuildOptions = {}): StartupResult {
   const effectiveEnv = env ?? adapter.getEnv();
   const effectiveCwd = cwd ?? adapter.getCwd();
@@ -1559,6 +1446,7 @@ export function buildResolveDevLoopStartupResult(input: StartupInput | null | un
     cwd: effectiveCwd,
     env: effectiveEnv,
     resolveHasNewerMerge,
+    fetch,
   });
   if (checkpointState !== undefined) {
     input = { ...input, retrospectiveCheckpointState: checkpointState } as StartupInput;
@@ -1686,6 +1574,31 @@ async function withPrRunnerClaim(result: StartupResult, { pr, repo, cwd }: { pr?
   // cast: each refusal of the claim sets a message.
   return { ...buildNeedsReconcileStartupResult(result.bundle ?? {}, claim.message as string, result.bundle?.pendingRetrospectives), reason: claim.error };
 }
+// The assignee write follows every refusal and the PR runner claim; only best-effort board writes come after it.
+// A failed write releases that claim, so the refused start leaves neither.
+async function assignLast(assign: NonNullable<StartFacts["assign"]>, result: StartupResult, { pr, repo, cwd }: { pr?: number; repo: string | null; cwd: string }) {
+  try {
+    await assign();
+  } catch (error) {
+    const runId = (result.runnerClaim as { runId?: string } | undefined)?.runId;
+    if (runId !== undefined) {
+      // cast: a run id here comes from a claim, which refuses a null repo and needs a pr.
+      const request = { repo, pr, runId, cwd } as { repo: string; pr: number; runId: string; cwd: string };
+      let notReleased: string | undefined;
+      try {
+        const released = await releaseRunnerOwnership(request);
+        if (!released.ok) notReleased = (released as Failure).message;
+      } catch (releaseError) {
+        notReleased = (releaseError as Error).message;
+      }
+      // The write failure stays the error; the message only names the claim that is left.
+      if (notReleased !== undefined) {
+        (error as Error).message += ` The PR runner claim of run ${runId} was not released (${notReleased}); re-run \`loop startup --pr ${pr} --claim\` from the same worktree.`;
+      }
+    }
+    throw error;
+  }
+}
 function resolveBoardRoot(cwd: string) {
   try {
     return execFileSync("git", ["rev-parse", "--show-toplevel"], {
@@ -1792,6 +1705,7 @@ async function operate(options: Args, context: CommandContext & Seams): Promise<
     ? "prefer_local"
     : "prefer_github_first";
   const inputSource = normalizeConfigInputSource(devLoopConfig?.inputSource);
+  const startFacts: StartFacts = {};
   let input;
   if (options.spike !== undefined) {
     input = buildSpikeInput({ spikeFilePath: options.spike });
@@ -1826,6 +1740,7 @@ async function operate(options: Args, context: CommandContext & Seams): Promise<
       uxRefine: options.uxRefine,
       claim: options.claim,
       env: adapter.getEnv(),
+      startFacts,
     });
     // --lightweight modifier: the PR body becomes the spec-of-record for
     // this local session — no phase/plan doc minted.
@@ -1844,17 +1759,25 @@ async function operate(options: Args, context: CommandContext & Seams): Promise<
       review: options.review,
       claim: options.claim,
       env: adapter.getEnv(),
+      startFacts,
     });
   }
-  try { refreshRunContextHeartbeat({ env: adapter.getEnv(), cwd: sessionCwd }); } catch { /* best-effort lane heartbeat (#1963) */ }
+  // The read-only form is --no-reconcile or the inspection bypass: no lane heartbeat, no board write and no git fetch. With --claim it is a start.
+  const readOnly = !options.claim && (options.reconcile === false || ownershipGateBypassed(adapter.getEnv()));
+  if (!readOnly) try { refreshRunContextHeartbeat({ env: adapter.getEnv(), cwd: sessionCwd }); } catch { /* best-effort lane heartbeat (#1963) */ }
   let result = withClaimRunContext(buildResolveDevLoopStartupResult(input, {
     asyncStartMode: asyncStartMode as string,
     adapter,
     config: devLoopConfig,
     claim: options.claim,
+    fetch: !readOnly,
   }), { claim: options.claim, env: adapter.getEnv(), cwd: sessionCwd, repoRoot, issue: options.issue, pr: options.pr, baseBranch: input?.issueBaseBranch });
   if (options.claim && result.ok === true) {
     result = await withPrRunnerClaim(result, { pr: options.pr, repo: detectRepoSlug(repoRoot), cwd: sessionCwd });
+  }
+  if (startFacts.assign && result.ok === true && result.bundleKind !== "needs_reconcile") {
+    // The PR of an --issue start that routed to its linked PR takes no runner claim, so `pr` is --pr only.
+    await assignLast(startFacts.assign, result, { pr: options.pr, repo: detectRepoSlug(repoRoot), cwd: sessionCwd });
   }
   if (options.issue !== undefined && !options.uxRefine && input.issueLinkageResolution === "resolved_no_open_pr" && result.bundle?.routeKind === "route") {
     result = withIssueLaneCommits(result, { issue: options.issue, cwd: sessionCwd, config: devLoopConfig, env: adapter.getEnv(), baseBranch: input.issueBaseBranch });
@@ -1873,7 +1796,7 @@ async function operate(options: Args, context: CommandContext & Seams): Promise<
     // One line: collapse the whitespace of a multi-line gh error.
     if (failure !== null) context.stderr.write(`loop startup: board claim for item ${item} failed: ${String(failure ?? "").replace(/\s+/g, " ").trim() || "unknown error"}\n`);
   }
-  if (boardEnabled) context.selfHeal = { root: boardRoot, adapter, runChild };
+  if (boardEnabled && !readOnly) context.selfHeal = { root: boardRoot, adapter, runChild };
   return result;
 }
 // Best-effort startup self-heal — converge the board from live GitHub
