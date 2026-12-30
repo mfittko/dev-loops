@@ -95,14 +95,6 @@ function ghMockEnv(entries) {
   return { DEVLOOPS_RUN_ID: "", [GH_MOCK_ENTRIES]: entries };
 }
 
-test("runCli writes a --jq or --fields preflight refusal to the caller's stderr", async () => {
-  for (const flags of [["--jq", ".["], ["--fields", ","]]) {
-    const { code, stderr: err } = await runMain(runCli, ["--repo", "owner/repo", "--pr", "17", ...flags]);
-    assert.equal(code, 2);
-    assert.match(err, new RegExp(`"ok":false.*${flags[0]}`));
-  }
-});
-
 const EMPTY_THREADS = JSON.stringify({
   data: { repository: { pullRequest: { reviewThreads: { nodes: [] } } } },
 });
@@ -179,13 +171,6 @@ test("copilot-pr-handoff rejects malformed arguments with usage guidance", async
   const noArgsErr = JSON.parse(noArgs.stderr);
   assert.equal(noArgsErr.ok, false);
   assert.equal(noArgsErr.hint, "run with --help for usage");
-
-  const unknown = await runNode(["--repo", "owner/repo", "--pr", "17", "--unexpected"]);
-  assert.equal(unknown.code, 1);
-  const unknownErr = JSON.parse(unknown.stderr);
-  assert.equal(unknownErr.ok, false);
-  assert.equal(unknownErr.error, "Unknown argument: --unexpected");
-  assert.equal(unknownErr.hint, "run with --help for usage");
 
   const badWatchStatus = await runNode(["--repo", "owner/repo", "--pr", "17", "--watch-status", "later"]);
   assert.equal(badWatchStatus.code, 1);

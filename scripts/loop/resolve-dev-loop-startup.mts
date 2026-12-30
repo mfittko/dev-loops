@@ -570,9 +570,9 @@ function buildNeedsReconcileStartupResult(bundle: BundleLike, nextAction: string
 // linked-issue check) may need it. `gh api user` failing means we cannot
 // verify OR claim ownership at all, so it fails closed with its own distinct
 // reason rather than falling back to a default.
-let viewerLoginCache: string | null = null;
-function resolveViewerLogin(cwd: string, env: Env): string {
-  if (viewerLoginCache !== null) return viewerLoginCache;
+type ViewerLoginMemo = { login: string | null };
+function resolveViewerLogin(memo: ViewerLoginMemo, cwd: string, env: Env): string {
+  if (memo.login !== null) return memo.login;
   let login;
   try {
     login = ghJson(["api", "user"], cwd, env)?.login;
@@ -586,15 +586,15 @@ function resolveViewerLogin(cwd: string, env: Env): string {
       "gh api user returned no login; cannot verify or claim single-contributor ownership — fail closed, do not start.",
     );
   }
-  viewerLoginCache = login;
+  memo.login = login;
   return login;
 }
 // Classify assignees against the viewer, resolving the viewer login only when
 // a non-copilot assignee is present (keeps the copilot flow and the genuinely
 // empty-assignees case immune to viewer-login resolution failures).
 type Assignees = Parameters<typeof classifyOwnership>[0];
-function resolveOwnershipState(assignees: Assignees, cwd: string, env: Env) {
-  const viewerLogin = ownershipNeedsViewerLogin(assignees) ? resolveViewerLogin(cwd, env) : null;
+function resolveOwnershipState(assignees: Assignees, memo: ViewerLoginMemo, cwd: string, env: Env) {
+  const viewerLogin = ownershipNeedsViewerLogin(assignees) ? resolveViewerLogin(memo, cwd, env) : null;
   return classifyOwnership(assignees, viewerLogin);
 }
 // Unassigned work is impossible by construction: the startup resolver
@@ -727,10 +727,9 @@ interface AutoInput {
 export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targetPreference, inputSource, uiReview = false, uxRefine = false, review = false, claim = false, expectedIssue, env = process.env }: AutoInput): Promise<StartupInput> {
   // `!`: the PR path runs only without an issue, and then the call selects a PR.
   const pr = selectedPr!;
-  // The viewer-login memo exists to dedupe gh calls WITHIN one resolution
-  // (PR + linked-issue checks); reset it per invocation so a long-lived
-  // process (or test) never reuses a stale login across resolutions.
-  viewerLoginCache = null;
+  // The viewer-login memo dedupes gh calls WITHIN one resolution (PR +
+  // linked-issue checks); it is local so overlapping resolutions never share a login.
+  const viewerLoginMemo: ViewerLoginMemo = { login: null };
   let repoRoot = cwd;
   try {
     repoRoot = execFileSync("git", ["rev-parse", "--show-toplevel"], {
@@ -910,7 +909,7 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
     if (!ownershipGateBypassed(env)) {
       const peekedStrategy = resolveAuthoritativeStartupResumeBundle(result).selectedStrategy ?? "none";
       if (ownershipGateAppliesToStrategy(peekedStrategy)) {
-        const ownership = resolveOwnershipState(assignees, repoRoot, env);
+        const ownership = resolveOwnershipState(assignees, viewerLoginMemo, repoRoot, env);
         // A grill stop keeps the foreign-owner refusal and skips the claim write and the unassigned refusal.
         if (issueReadinessReason && ownership.state !== OWNERSHIP_STATE.ASSIGNED_TO_OTHER) return result;
         // --claim only claims an OPEN issue; the extra state read runs only
@@ -1024,7 +1023,7 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
   if (!ownershipGateBypassed(env)) {
     const peekedStrategy = resolveAuthoritativeStartupResumeBundle(result).selectedStrategy ?? "none";
     if (ownershipGateAppliesToStrategy(peekedStrategy)) {
-      const prOwnership = resolveOwnershipState(prAssignees, repoRoot, env);
+      const prOwnership = resolveOwnershipState(prAssignees, viewerLoginMemo, repoRoot, env);
       const reviewRouteHint = ` For a read-only review that needs no ownership, use: dev-loops loop startup --pr ${pr} --review`;
       // A PR whose linked issue is foreign-owned is foreign too — the issue
       // owner owns the whole loop. This only checks for a FOREIGN linked
@@ -1049,7 +1048,7 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
             }
             continue;
           }
-          const linkedIssueOwnership = resolveOwnershipState(linkedIssueAssignees, repoRoot, env);
+          const linkedIssueOwnership = resolveOwnershipState(linkedIssueAssignees, viewerLoginMemo, repoRoot, env);
           if (linkedIssueOwnership.state === OWNERSHIP_STATE.ASSIGNED_TO_OTHER) {
             throw new Error(
               `PR #${pr}'s linked issue #${linkedIssueNumber} is assigned to ${linkedIssueOwnership.foreignLogins.join(", ")}, not the current viewer; the issue owner owns the whole loop — fail closed, do not continue. Have the owner unassign it, or pick a different item.${reviewRouteHint}`,
@@ -1431,7 +1430,7 @@ export function buildLightweightIssuelessInput({ config, cwd, base, key }: { con
 // Routing keeps only the target's identity fields; re-attach the informational parent for the envelope.
 function withParentIssue<B extends BundleLike>(bundle: B, parentIssue: number | undefined): B {
   if (parentIssue === undefined || !Number.isInteger(parentIssue) || parentIssue < 1) return bundle;
-  const add = (target: TargetLike | null | undefined) => (target ?{ ...target, parentIssue } : target);
+  const add = (target: TargetLike | null | undefined) => (target ? { ...target, parentIssue } : target);
   return {
     ...bundle,
     ...(bundle.activeArtifact ? { activeArtifact: add(bundle.activeArtifact) } : {}),

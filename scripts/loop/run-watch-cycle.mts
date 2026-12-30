@@ -162,7 +162,7 @@ interface CycleSeams {
   cwd?: string;
 }
 
-async function fetchPrHeadBranch({ repo, pr }: { repo: string; pr: number }, { env, runChild = defaultRunChild }: { env: Env; ghCommand: string; runChild?: RunChild }) {
+async function fetchPrHeadBranch({ repo, pr }: { repo: string; pr: number }, { env, runChild = defaultRunChild }: { env: Env; runChild?: RunChild }) {
   const { pr: payload } = await viewPr({ repo, pr, fields: "headRefName" }, { env, runChild });
   if (typeof payload.headRefName !== "string" || payload.headRefName.trim().length === 0) {
     throw new Error("Missing required PR facts: headRefName");
@@ -729,7 +729,7 @@ export async function runWatchCycle(
   );
   let workflowRunWatch = null;
   if (detectSessionActivity) {
-    const headBranch = await fetchPrHeadBranchImpl({ repo: options.repo, pr: options.pr }, { env, ghCommand, runChild: countedRunChild });
+    const headBranch = await fetchPrHeadBranchImpl({ repo: options.repo, pr: options.pr }, { env, runChild: countedRunChild });
     const session = await detectCopilotSessionActivityImpl(
       {
         repo: options.repo,

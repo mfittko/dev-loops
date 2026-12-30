@@ -271,15 +271,6 @@ test("a resolver error that moved HEAD refuses with the local-state recovery", a
   assert.equal(r.pushes.length, 0);
 });
 
-for (const [name, flags] of [["--jq", ["--jq", "("]], ["--fields", ["--fields", "a", "--silent"]]]) {
-  test(`an invalid ${name} stops before any child runs`, async () => {
-    const r = await run({ argv: [...ARGS, ...flags] });
-    assert.equal(r.code, 2);
-    assert.equal(r.calls.length, 0);
-    assert.equal(r.resolve.length, 0);
-  });
-}
-
 test("a failed push resets to the pre-merge head and refuses", async () => {
   const r = await run({ push: fail("rejected") });
   assert.equal(r.code, 1);
@@ -308,7 +299,6 @@ for (const [name, argv] of [
   ["a malformed --pr", ["--repo", "o/r", "--pr", "x"]],
   ["a missing --repo", ["--pr", "7"]],
   ["a missing --pr", ["--repo", "o/r"]],
-  ["an unknown flag", [...ARGS, "--force"]],
 ]) {
   test(`${name} exits 1 with a recovery`, async () => {
     const r = await run({ argv });

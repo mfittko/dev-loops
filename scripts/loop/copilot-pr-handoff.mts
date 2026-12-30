@@ -200,14 +200,6 @@ interface HandoffSeams extends Runtime {
   performReview?: typeof performCopilotReviewRequest;
 }
 
-/** A row of the REST issue comments. */
-interface IssueComment {
-  id?: number;
-  user?: { login?: string; type?: string };
-  created_at?: string;
-  body?: unknown;
-}
-
 interface HumanCommentCheck {
   paused: boolean;
   error?: string;
@@ -356,11 +348,9 @@ function skippedUntrustedField(check: HumanCommentCheck) {
 
 export async function detectRecentHumanComments({ repo, pr, claimedAtMs }: { repo: string; pr: number; claimedAtMs?: number }, { env = process.env, runChild = defaultRunChild }: Runtime = {}): Promise<HumanCommentCheck> {
   try {
-    // Counts the read for a caller that reports its tool calls; the client starts no child.
-    (runChild as { countCalls?: (count: number) => void }).countCalls?.(1);
     let comments: Awaited<ReturnType<typeof listIssueComments>>;
     try {
-      comments = await listIssueComments({ repo, pr }, { env, signal: AbortSignal.timeout(COMMENT_READ_TIMEOUT_MS) });
+      comments = await listIssueComments({ repo, pr }, { env, runChild, signal: AbortSignal.timeout(COMMENT_READ_TIMEOUT_MS) });
     } catch {
       return { paused: false, error: "comment_fetch_failed", detail: "Failed to fetch PR comments; human comment detection unavailable." };
     }
