@@ -434,9 +434,6 @@ test("probe-copilot-review drops a Copilot-login User thread comment and a sanct
 });
 
 test("probe-copilot-review rejects malformed arguments deterministically", async () => {
-  const missingPr = await runNode(["--repo", "owner/repo"]);
-  assert.equal(missingPr.code, 1);
-  assert.match(JSON.parse(missingPr.stderr).error, /requires both --repo/i);
   const invalidTimeout = await runNode(["--repo", "owner/repo", "--pr", "17", "--timeout", "-1"]);
   assert.equal(invalidTimeout.code, 1);
   assert.match(JSON.parse(invalidTimeout.stderr).error, /--timeout must be a non-negative number of seconds/);

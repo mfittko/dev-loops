@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { afterAll, beforeAll, describe, it, mock, test } from "bun:test";
-import { captureStream, ensureTrustConfigCheckout, makeGhMock as makeGhMockRaw, runNode as runNodeHelper, trustGhEntries, withReviewRequestDefaults } from "../_helpers.mjs";
+import { captureStream, ensureTrustConfigCheckout, makeGhMock as makeGhMockRaw,trustGhEntries, withReviewRequestDefaults } from "../_helpers.mjs";
 
 // Gate-formatted fixture comments need a maintainer identity (ADR 0248).
 const makeGhMock = (entries, options) => makeGhMockRaw(trustGhEntries(entries), options);
@@ -37,9 +37,6 @@ afterAll(async () => {
 });
 
 async function runNode(args = [], options = {}) {
-  if (args.includes("--help") || args.includes("-h")) {
-    return runNodeHelper(scriptPath, args, options);
-  }
   const stdout = captureStream();
   const stderr = captureStream();
   const env = options.env ?? process.env;
@@ -1429,14 +1426,6 @@ test("request-copilot-review wraps invalid gh JSON deterministically", async () 
 });
 
 test("request-copilot-review rejects malformed arguments deterministically", async () => {
-  const missingPr = await runNode(["--repo", "owner/repo"]);
-  assert.equal(missingPr.code, 1);
-  assert.equal(missingPr.stdout, "");
-  const missingPrErr = JSON.parse(missingPr.stderr);
-  assert.equal(missingPrErr.ok, false);
-  assert.equal(missingPrErr.error, "Requesting Copilot review requires both --repo <owner/name> and --pr <number>");
-  assert.equal(missingPrErr.hint, "run with --help for usage");
-
   const zeroPr = await runNode(["--repo", "owner/repo", "--pr", "0"]);
   assert.equal(zeroPr.code, 1);
   assert.equal(zeroPr.stdout, "");

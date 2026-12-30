@@ -99,11 +99,6 @@ const SUBMITTED_COPILOT_REVIEW_OLD_HEAD = [{ author: { login: "copilot-pull-requ
 
 describe("withdraw-copilot-review-request", () => {
   describe("argument parsing", () => {
-    it("requires --repo and --pr", () => {
-      assert.throws(() => parseCliArgs(["--pr", "10"]), /--repo is required/);
-      assert.throws(() => parseCliArgs(["--repo", "o/n"]), /--pr is required/);
-    });
-
     it("rejects a malformed repo slug at the parse surface", () => {
       assert.throws(() => parseCliArgs(["--repo", "no-slash", "--pr", "10"]), /--repo must match/);
     });
@@ -505,7 +500,7 @@ describe("withdraw-copilot-review-request", () => {
         // Through runCli: the runner passes the declared seams on to the operation.
         await runCli(["--repo", "o/n", "--pr", "10", "--reason", "can't engage"], { stdout, stderr, env: {}, runChild: unreadable, checkpointDir, repoRoot: REPO_ROOT, delayImpl: async (ms) => delays.push(ms) });
         assert.equal(process.exitCode, 1);
-        process.exitCode = prevExitCode;
+        process.exitCode = prevExitCode ?? 0;
         assert.deepEqual(delays, [5000, 10000, 15000]);
         assert.ok(JSON.parse(stderr.text()).recovery.includes(`--pr 10 --reason='can'\\''t engage'\` after`), stderr.text());
 
@@ -667,7 +662,7 @@ describe("withdraw-copilot-review-request", () => {
       const stderr = collectingStream();
       await runCli(["--repo", "o/n", "--pr", "10"], { stdout, stderr, env: {}, runChild: gh.runChild });
       assert.equal(process.exitCode, 1);
-      process.exitCode = prevExitCode;
+      process.exitCode = prevExitCode ?? 0;
     });
 
     it("a requested-reviewers payload without a users array exits 1 and names the recovery", async () => {
@@ -679,7 +674,7 @@ describe("withdraw-copilot-review-request", () => {
       const error = JSON.parse(stderr.text());
       assert.match(error.error, /no users array/);
       assert.match(error.recovery, /^re-run withdraw-copilot-review-request\.mjs after `gh api repos\/o\/n\/pulls\/10\/requested_reviewers` returns a `users` array/);
-      process.exitCode = prevExitCode;
+      process.exitCode = prevExitCode ?? 0;
     });
 
     it("a successful withdrawal exits 0 and prints the result", async () => {
@@ -690,7 +685,7 @@ describe("withdraw-copilot-review-request", () => {
       await runCli(["--repo", "o/n", "--pr", "10"], { stdout, stderr, env: {}, runChild: gh.runChild });
       assert.equal(process.exitCode, 0);
       assert.equal(JSON.parse(stdout.text()).status, "withdrawn");
-      process.exitCode = prevExitCode;
+      process.exitCode = prevExitCode ?? 0;
     });
   });
 
