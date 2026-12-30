@@ -274,7 +274,8 @@ Merge classes:
 
 Output (stdout, JSON): { ok, merged, mergeCommit, approvedBy, mergeClass, approvalVia, approvalMatch, approveMergeLine, method, repo, pr, headSha, copilotConvergenceState, copilotDisposition, copilotCarriedConvergence, copilotBodyDisposition, droppedActItems, postMerge, ciRequirement }
   A refused merge prints the stderr refusal JSON with merged:false. A refused merge write names a recovery
-  there when it is known (a new run after a moved head or base). merged:null means the answer of the merge
+  there when it is known (a new run after a moved head or base, or after a 405 whose second merge state
+  read fails). merged:null means the answer of the merge
   write was lost and the read of the PR did not show the merge; the recovery is to read the PR state and,
   when it is MERGED, to run the later steps by hand.
   A real run reads the merge state again directly before the write and refuses with no write unless it is
@@ -1094,10 +1095,11 @@ export async function mergePr(options: MergePrOptions, runtime: MergePrRuntime =
   const outcome = await mergePullRequest({ repo: options.repo, pr: options.pr, method: options.method, sha: currentHeadSha }, { env });
   if (outcome.result === "rejected") {
     let recovery;
-    if (outcome.reason === "conflict") recovery = "run merge-pr again; it reads the head and the gates again";
     // GitHub answers a protection rule with 405; 401, 403 and 451 are no statement about a required check.
-    // A 405 has other causes too, so the recovery is named only when the state now reads blocked.
-    else if ((outcome.error as { status?: number }).status === 405 && gateEvidenceRecovery() && await readMergeability() === "blocked") recovery = gateEvidenceRecovery();
+    // A 405 has other causes too, so the gate-evidence recovery is named only when the state now reads blocked.
+    const again = outcome.reason !== "conflict" && (outcome.error as { status?: number }).status === 405 ? await readMergeability() : null;
+    if (outcome.reason === "conflict" || again === "unknown") recovery = "run merge-pr again; it reads the head and the gates again";
+    else if (again === "blocked") recovery = gateEvidenceRecovery();
     throw mergeRefusal(`the merge of PR #${options.pr} was refused: ${withRecovery({ reason: outcome.error.message, recovery })}`, { ...headFields(), ...(recovery ? { recovery } : {}) });
   }
   // Only `confirmed` counts as merged.

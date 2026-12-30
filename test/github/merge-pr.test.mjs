@@ -1454,6 +1454,7 @@ test("a 405 names the gate-evidence recovery only when the repository has the Ga
     [(runtime) => mergeStateAfterWrite(runtime, "BLOCKED"), /reconcile-gate-evidence-status\.mjs/],
     [(runtime) => mergeStateAfterWrite(runtime, "CLEAN"), undefined],
     [(runtime) => { mergeStateAfterWrite(runtime, "BLOCKED"); noWorkflow(runtime); }, undefined],
+    [(runtime) => mergeStateAfterWrite(runtime, undefined), /^run merge-pr again/],
   ]) {
     const { runtime } = makeRuntime({ prView: { statusCheckRollup: STALE_EVIDENCE } });
     const answered = runtime.runChild;
