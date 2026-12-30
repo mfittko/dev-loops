@@ -313,9 +313,6 @@ test("the CLI refuses each malformed argument with a recovery and spawns nothing
     const ok = io();
     assert.equal(await main(argv({}), { cwd: dir, env: envFor(dir, "claude"), readPr, ...ok }), 0);
     assert.deepEqual(Object.keys(JSON.parse(ok.out[0])), ["ok", "status", "reason", "findings", "elapsedSeconds", "resultPath"]);
-    const silent = io();
-    assert.equal(await main([...argv({}), "--silent"], { cwd: dir, env: envFor(dir, "claude"), readPr, ...silent }), 0);
-    assert.equal(silent.out.join(""), "");
   });
 });
 

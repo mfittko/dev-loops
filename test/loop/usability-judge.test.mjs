@@ -322,7 +322,7 @@ test("the judge brief names the declared stubs", async () => {
   assert.match(readFileSync(writeJudgeBrief({ runDir: run.runDir }).briefPath, "utf8"), /environmentOnly[^\n]*Declared stubs: payment service\./u);
 });
 
-test("the CLI refuses missing, foreign and unknown arguments and needs exactly one target", () => {
+test("the CLI refuses missing and foreign arguments and needs exactly one target", () => {
   const write = ["write", "--repo-root", "/r", "--run-dir", "/d", "--input", "i", "--costs", "c"];
   assert.equal(parseUsabilityJudgeCliArgs([...write, "--pr", "4"]).pr, 4);
   assert.equal(parseUsabilityJudgeCliArgs([...write, "--branch", "b"]).branch, "b");

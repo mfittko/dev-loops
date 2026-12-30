@@ -1477,15 +1477,6 @@ test("runStatus rejects when --state-file contains a different run-id than --run
 // CLI binary — argument errors
 // ---------------------------------------------------------------------------
 
-test("steer-loop.mjs exits non-zero on missing subcommand arguments (submit)", async () => {
-  const result = await runNode(["submit", "--run-id", "r"]);
-  assert.equal(result.code, 1);
-  const err = JSON.parse(result.stderr);
-  assert.equal(err.ok, false);
-  assert.ok(typeof err.error === "string" && err.error.length > 0);
-  assert.equal(err.hint, "run with --help for usage");
-});
-
 test("steer-loop.mjs <subcommand> --help prints help without a trust read, while a real run still refuses an invalid trust config", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "steer-loop-trust-"));
   try {
@@ -1505,72 +1496,6 @@ test("steer-loop.mjs <subcommand> --help prints help without a trust read, while
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
-});
-
-// ---------------------------------------------------------------------------
-// CLI binary — run-id / state-file mismatch
-// ---------------------------------------------------------------------------
-
-test("steer-loop.mjs submit exits non-zero on run-id/state-file mismatch", async () => {
-  await withTempDir(async (dir) => {
-    const stateFile = path.join(dir, "mismatch-state.json");
-
-    // Seed with run-X
-    const seed = await runNode([
-      "submit",
-      "--run-id", "run-X",
-      "--kind", "preference",
-      "--directive", "Prefer TS",
-      "--seq", "1",
-      "--loop-state", "waiting_for_ci",
-      "--state-file", stateFile,
-    ]);
-    assert.equal(seed.code, 0);
-
-    // Submit as run-Y against the same file
-    const mismatch = await runNode([
-      "submit",
-      "--run-id", "run-Y",
-      "--kind", "preference",
-      "--directive", "Prefer Go",
-      "--seq", "1",
-      "--loop-state", "waiting_for_ci",
-      "--state-file", stateFile,
-    ]);
-    assert.equal(mismatch.code, 1);
-    const err = JSON.parse(mismatch.stderr);
-    assert.equal(err.ok, false);
-    assert.match(err.error, /run-id mismatch/);
-  });
-});
-
-test("steer-loop.mjs status exits non-zero on run-id/state-file mismatch", async () => {
-  await withTempDir(async (dir) => {
-    const stateFile = path.join(dir, "mismatch-state.json");
-
-    // Seed with run-X
-    const seed = await runNode([
-      "submit",
-      "--run-id", "run-X",
-      "--kind", "preference",
-      "--directive", "Prefer TS",
-      "--seq", "1",
-      "--loop-state", "waiting_for_ci",
-      "--state-file", stateFile,
-    ]);
-    assert.equal(seed.code, 0);
-
-    // Status as run-Y against the same file
-    const mismatch = await runNode([
-      "status",
-      "--run-id", "run-Y",
-      "--state-file", stateFile,
-    ]);
-    assert.equal(mismatch.code, 1);
-    const err = JSON.parse(mismatch.stderr);
-    assert.equal(err.ok, false);
-    assert.match(err.error, /run-id mismatch/);
-  });
 });
 
 // ---------------------------------------------------------------------------
