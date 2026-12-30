@@ -50,6 +50,7 @@ export interface OutputOptions {
 
 /** What a command can inject into the runner; a command adds its own seams to it. */
 export interface CommandIo {
+  cwd?: string;
   stdout?: Sink;
   stderr?: Sink;
   env?: NodeJS.ProcessEnv;
@@ -59,6 +60,7 @@ export interface CommandIo {
 
 /** The second argument of an operation. */
 export interface CommandContext {
+  cwd?: string;
   env: NodeJS.ProcessEnv;
   ghCommand: string;
   run: unknown;
@@ -69,7 +71,7 @@ export interface CommandContext {
 
 /** The table of one command; runCommandCli lists what each value does. */
 export interface CommandShell<O extends OutputOptions, R, S extends object = object> {
-  usage: string;
+  usage: string | ((options: O) => string);
   parse: (argv: string[]) => O;
   operate: (options: O, context: CommandContext & S) => R | Promise<R>;
   argumentExit?: number;
@@ -402,7 +404,7 @@ export function formatCodedError(error: unknown) {
 // operation, the optional load of the trust settings, the output, the error form
 // and the exit code. The command keeps its usage text, its parser and its
 // operation. The values of the table:
-//   usage          printed verbatim on --help
+//   usage          printed verbatim on --help; a function picks the text of a subcommand
 //   parse          argv -> options; a throw is an argument error, printed by formatCliError
 //   operate        (options, { env, ghCommand, run, stderr, stdout, trust?, ...seams }) -> result;
 //                  stderr takes progress lines and the error of a failed cleanup after a complete result;
@@ -439,7 +441,7 @@ export async function runCommandCli<O extends OutputOptions, R, S extends object
     return argumentExit;
   }
   if (options.help) {
-    stdout.write(usage);
+    stdout.write(typeof usage === "function" ? usage(options) : usage);
     return 0;
   }
   const refused = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr }) ?? preflightJqFilter(options.jq, { stderr });

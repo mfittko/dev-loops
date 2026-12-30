@@ -47,18 +47,10 @@ Failure behavior:
 
 ### `scripts/github/capture-review-threads.mjs`
 
-Capture and normalize PR review-thread JSON from all reviewers.
-
-Supported inputs:
-- `--input <path>`
-- stdin JSON
-- live GitHub capture with `--repo <owner/name> --pr <number>`
-
-Optional:
-- `--output <path>` writes the same success JSON emitted on stdout
-- `--unresolved --bodies` (only valid together) selects the fix-loop working-set view: only unresolved threads, each as `{ threadId, path, line, isOutdated, bodies: [...] }` with comment bodies joined in thread order; the `comments[]` array is absent in this mode
+Capture and normalize PR review-thread JSON from all reviewers. `--help` lists the inputs and the flags.
 
 Contract:
+- in the `--unresolved --bodies` view the `comments[]` array is absent
 - live capture loads review threads from all reviewers; no author filter is applied, and pagination walks past 100 threads
 
 Success output shape (default mode):
@@ -69,7 +61,6 @@ Success output shape (default mode):
 
 Failure behavior:
 - malformed arguments, invalid JSON, and `gh` failures emit `{ "ok": false, "error": "..." }` on stderr and exit non-zero
-- live capture is only allowed when both `--repo` and `--pr` are present
 
 ### `scripts/github/create-pr.mjs`
 
@@ -197,15 +188,7 @@ Failure behavior:
 
 ### `scripts/github/reply-resolve-review-thread.mjs`
 
-Reply to a PR review comment and resolve the associated review thread deterministically.
-
-Required:
-- `--repo <owner/name>`
-- `--pr <number>`
-- `--comment-id <number>`
-- `--thread-id <node-id>`
-- `--body-file <path>`
-- `--disposition <fixed|deferred|rejected>` (a missing or invalid flag is refused)
+Reply to a PR review comment and resolve the associated review thread deterministically. `--help` lists the flags.
 
 Contract:
 - a `fixed` reply must contain a full 40-character SHA that is contained in the PR head; otherwise the call is refused before any post or resolve (`fixed_reply_missing_full_sha` prints the head SHA, `fixed_reply_sha_not_in_head`, `fixed_reply_sha_unverifiable` when git could not verify the SHA, for example the head or the SHA is not fetched locally; fail-closed); `deferred` and `rejected` replies are not SHA-checked
@@ -223,21 +206,10 @@ Failure behavior:
 
 ### `scripts/github/reply-resolve-review-threads.mjs`
 
-Reply to all matching unresolved review threads on one PR and optionally resolve them with one bounded note.
-
-Required:
-- `--repo <owner/name>`
-- `--pr <number>`
-
-Optional:
-- `--author <login>` (default `all`)
-- `--message <text>` or stdin: the single shared reply body for every matched thread. Mutually exclusive with `--message-map`
-- `--disposition <fixed|deferred|rejected>`: required with `--message` or stdin; one disposition for every matched thread. Refused together with `--message-map`
-- `--message-map <path>`: a JSON file mapping threadId to `{ "message": <reply body>, "disposition": fixed|deferred|rejected }`, so each thread's resolving reply names the change that fixed it. Every matched thread must have an entry, or the run fails closed listing the unmapped thread ids before any mutation; stdin is never read in this mode. Mutually exclusive with `--message`
-- `--resolve`
+Reply to all matching unresolved review threads on one PR and optionally resolve them with one bounded note. `--help` lists the flags and the output shape.
 
 Contract:
-- captures one authoritative review-thread snapshot via `capture-review-threads.mjs`
+- captures one authoritative review-thread snapshot
 - filters to unresolved threads containing at least one comment by the selected author
 - chooses the newest matching author-authored comment in each matched thread as the REST reply target
 - with `--message-map`, validates full coverage of every matched thread before sending any reply/resolve mutation, and fails closed listing the unmapped thread ids otherwise
@@ -842,10 +814,7 @@ Local WebKit/Playwright smoke path:
 
 Mid-flight operator steering CLI for active dev loops.
 
-Subcommands:
-- `submit` — submit a steering directive to a specific run
-- `promote` — explicitly promote queued steering for a specific run at a known loop state
-- `status` — inspect the current steering state for a run
+Run `steer-loop.mjs --help` for the subcommands and `steer-loop.mjs <subcommand> --help` for the options and output shapes.
 
 Contract:
 - persists steering state to a JSON file (default: `.pi/steering/<owner>/<repo>/pr-<n>.json` for operator-facing `--repo/--pr` mode; `.pi/steering/<run-id>.json` for low-level `--run-id` mode)
@@ -862,12 +831,3 @@ Contract:
 - rejected operator-facing submits leave any trusted durable steering file unchanged; when the
   persisted file is malformed or target-mismatched, the response may include a fresh synthetic
   target-scoped `steeringState` for deterministic readback without trusting broken persisted data
-
-Success output shape:
-- `submit`: `{ "ok": true, "acknowledgement": { ... }, "result": { ... }, "steeringState": { ... } }`
-- `promote`: `{ "ok": true, "promotedCount": <n>, "promoted": [ ... ], "steeringState": { ... } }`
-- `status`: `{ "ok": true, "status": { ... } }`
-
-Failure behavior:
-- argument/usage errors emit `{ "ok": false, "error": "...", "usage": "..." }` on stderr and exit non-zero
-- runtime failures emit `{ "ok": false, "error": "..." }` on stderr and exit non-zero

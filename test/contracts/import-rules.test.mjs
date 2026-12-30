@@ -380,10 +380,6 @@ const LISTED = {
     "ctx-angles": ["scripts/loop/_self-check-items.mts -> scripts/github/write-gate-context.mts"],
     "detector-split": ["scripts/github/_draft-transition.mts -> scripts/loop/detect-pr-gate-coordination-state.mts"],
     "types-dispatch": ["scripts/github/_stale-round-retirement.mts -> scripts/github/verify-fresh-review-context.mts"],
-    "runner-review": [
-      "scripts/github/_review-thread-mutations.mts -> scripts/github/capture-review-threads.mts",
-      "scripts/loop/_copilot-convergence-carry.mts -> scripts/github/capture-review-threads.mts",
-    ],
     "runner-spec": [
       "scripts/github/_role-template.mts -> scripts/loop/spec-lint.mts",
       "scripts/loop/implementation-brief.mts -> scripts/loop/spec-lint.mts",
