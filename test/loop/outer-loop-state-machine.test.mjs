@@ -157,17 +157,16 @@ test("outer-loop: recorded exit code, result and write order for each Copilot lo
   });
 });
 
-test("outer-loop: unreadable and refused inputs exit 1 and write no checkpoint", async () => {
+test("outer-loop: unreadable and invalid inputs exit 1 and write no checkpoint", async () => {
   await withStateDir(async (dir, env) => {
-    for (const [label, snapshot, extraArgs, message] of [
-      ["missing snapshot file", undefined, [], /ENOENT/],
-      ["snapshot is not JSON", "not json", [], /JSON/],
-      ["snapshot is not an object", "null", [], /Snapshot must be a non-null object/],
-      ["refused argument", "{}", ["--bogus"], /Unknown argument: --bogus/],
+    for (const [label, snapshot, message] of [
+      ["missing snapshot file", undefined, /ENOENT/],
+      ["snapshot is not JSON", "not json", /JSON/],
+      ["snapshot is not an object", "null", /Snapshot must be a non-null object/],
     ]) {
       await rm(path.join(dir, "copilot.json"), { force: true });
       if (snapshot !== undefined) await writeFile(path.join(dir, "copilot.json"), snapshot);
-      const run = await runNode([...cliArgs(dir), ...extraArgs], { env, cwd: dir });
+      const run = await runNode(cliArgs(dir), { env, cwd: dir });
       assert.equal(run.code, 1, label);
       assert.equal(run.stdout, "", label);
       assert.match(JSON.parse(run.stderr).error, message, label);

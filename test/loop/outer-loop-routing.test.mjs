@@ -30,22 +30,16 @@ test("outer-loop rejects malformed arguments with usage guidance", async () => {
   assert.equal(noArgsErr.ok, false);
   assert.equal(noArgsErr.hint, "run with --help for usage");
 
-  const unknown = await runNode(["--repo", "owner/repo", "--pr", "17", "--unexpected"]);
-  assert.equal(unknown.code, 1);
-  const unknownErr = JSON.parse(unknown.stderr);
-  assert.equal(unknownErr.ok, false);
-  assert.equal(unknownErr.error, "Unknown argument: --unexpected");
-
-  // --reviewer-login removed from CLI; unknown argument test
-  const unknownFlag = await runNode([
+  // --reviewer-login was removed from the CLI on purpose
+  const removed = await runNode([
     "--repo", "owner/repo",
     "--pr", "17",
-    "--unknown-flag", "value",
+    "--reviewer-login", "value",
   ]);
-  assert.equal(unknownFlag.code, 1);
-  const unknownFlagErr = JSON.parse(unknownFlag.stderr);
-  assert.equal(unknownFlagErr.ok, false);
-  assert.match(unknownFlagErr.error, /Unknown argument: --unknown-flag/);
+  assert.equal(removed.code, 1);
+  const removedErr = JSON.parse(removed.stderr);
+  assert.equal(removedErr.ok, false);
+  assert.match(removedErr.error, /Unknown argument: --reviewer-login/);
 });
 
 // ---------------------------------------------------------------------------

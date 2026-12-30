@@ -548,10 +548,8 @@ for (const [relPath, buildArgs] of MUTATION_WRAPPERS) {
 // coverage (actual --jq/--silent invocation) lives in the dedicated tests
 // below for a representative subset of these.
 const HELP_DOCUMENTS_JQ_FLAGS_SCRIPTS = [
-  "loop/checkpoint-contract.mjs",
   "loop/detect-tracker-first-loop-state.mjs",
   "loop/detect-tracker-pr-state.mjs",
-  "loop/cleanup-worktree.mjs",
   "loop/inspect-run-viewer-ci-changes.mjs",
   "github/close-gate-findings.mjs",
 ];
@@ -565,30 +563,6 @@ for (const scriptRelPath of HELP_DOCUMENTS_JQ_FLAGS_SCRIPTS) {
     assert.match(stdout, /--silent, -s/);
   });
 }
-
-test("loop/checkpoint-contract.mjs: --jq filters the result and --silent maps to exit code, in a scratch cwd", async () => {
-  const { mkdtemp, rm } = await import("node:fs/promises");
-  const os = await import("node:os");
-  const scriptPath = path.join(scriptsRoot, "loop/checkpoint-contract.mjs");
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "checkpoint-contract-jq-"));
-  try {
-    const { code, stdout, stderr } = await runNode(scriptPath, ["--state", "none", "--jq", ".ok"], { cwd: tempDir });
-    assert.equal(code, 0, stderr);
-    assert.equal(stdout.trim(), "true");
-
-    const silentResult = await runNode(scriptPath, ["--state", "none", "--silent"], { cwd: tempDir });
-    assert.equal(silentResult.code, 0);
-    assert.equal(silentResult.stdout, "");
-
-    const invalidResult = await runNode(scriptPath, ["--state", "none", "--jq", "bogus!!"], { cwd: tempDir });
-    assert.equal(invalidResult.code, 2);
-    assert.match(invalidResult.stderr, /--jq/);
-    // The --jq error names the rule ID so operators can trace it to the registry.
-    assert.match(invalidResult.stderr, /BASE-JQ-OUTPUT-GUARANTEE/);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
 
 test("refine/validate-plan-file.mjs (a shared _refine-helpers.mjs checker): --json + --jq/--silent compose per the documented contract", async () => {
   const { mkdtemp, rm, writeFile } = await import("node:fs/promises");

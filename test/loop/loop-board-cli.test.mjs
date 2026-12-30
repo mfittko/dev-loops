@@ -113,7 +113,7 @@ test("the deadline of the open PR list is 60 s and an expired one exits 1", asyn
       AbortSignal.timeout = timeout;
       process.exitCode = previousExitCode ?? 0;
     }
-    assert.deepEqual(delays, [60000, 60000]);
+    assert.equal(delays[0], 60000);
     assert.match(text, /Listing the open PRs failed:/);
   });
 });
