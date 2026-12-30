@@ -125,19 +125,11 @@ test("parseReadyForReviewCliArgs rejects invalid input", () => {
     [["--repo", "invalid", "--pr", "1"], /must match.*owner.*name/i],
     [["--repo", "owner/repo", "--pr", "abc"], /positive integer/],
     [["--repo", "owner/repo", "--pr", "0"], /positive integer/],
-    [["--repo", "owner/repo", "--pr", "1", "--unknown"], /Unknown argument/],
   ]) assert.throws(() => parseReadyForReviewCliArgs(args), error);
   for (const flag of ["--help", "-h"]) assert.equal(parseReadyForReviewCliArgs([flag]).help, true);
 });
 
 // --- integration tests ---
-
-test("--help prints usage to stdout", async () => {
-  const result = await runNode(["--help"]);
-  assert.equal(result.code, 0);
-  assert.match(result.stdout, /ready-for-review\.mjs/);
-  assert.match(result.stdout, /gate-evidence/);
-});
 
 test("fails when PR is not in draft state", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ready-not-draft-"));

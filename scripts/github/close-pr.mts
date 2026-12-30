@@ -1,21 +1,12 @@
 #!/usr/bin/env node
 import { readFile } from "node:fs/promises";
-import { parseArgs } from "node:util";
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { assertGhSuccess, booleanFlagValue, parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mts";
+import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
+import { assertGhSuccess, booleanFlagValue, parseCommandArgs, parsePrNumber, runChild } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { commentIssue } from "@dev-loops/core/github/issue-ops";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import { closePullRequest, reopenPullRequest } from "@dev-loops/core/github/pr-writes";
-import {
-  JQ_OUTPUT_PARSE_OPTIONS,
-  JQ_OUTPUT_ERROR_ENVELOPE,
-  JQ_OUTPUT_USAGE,
-  emitResult,
-  matchJqOutputToken,
-  preflightFieldsSpec,
-  preflightJqFilter,
-} from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 
 const REASONS = ["superseded", "replaced", "abandoned"];
 
@@ -48,7 +39,17 @@ Exit codes:
   0  Success
   1  Argument error, refusal or gh failure
   2  Invalid --jq filter`.trim();
-const parseError = buildParseError(USAGE);
+const parseError = (message) => buildParseError(USAGE)(message);
+
+const OPTIONS = {
+  ...COMMAND_OPTIONS,
+  repo: { type: "string" },
+  pr: { type: "string" },
+  reason: { type: "string" },
+  "comment-file": { type: "string" },
+  "delete-branch": { type: "boolean", read: booleanFlagValue },
+  reopen: { type: "boolean", read: booleanFlagValue },
+};
 
 const PR_QUERY = "query($owner:String!,$name:String!,$number:Int!){viewer{login} repository(owner:$owner,name:$name){defaultBranchRef{name} pullRequest(number:$number){state isCrossRepository headRef{name} timelineItems(last:1,itemTypes:[CLOSED_EVENT]){nodes{... on ClosedEvent{actor{login}}}}}}}";
 const OTHER_PRS_QUERY = "query($owner:String!,$name:String!,$branch:String!){repository(owner:$owner,name:$name){asHead:pullRequests(states:OPEN,headRefName:$branch,first:1){totalCount} asBase:pullRequests(states:OPEN,baseRefName:$branch,first:1){totalCount} parent{upstream:pullRequests(states:OPEN,headRefName:$branch,first:1){totalCount}}}}";
@@ -57,38 +58,11 @@ const DEFAULT_RECOVERY = "Read the PR with scripts/github/view-pr.mjs before ret
 const refusal = (reason, message, recovery) => Object.assign(new Error(message), { reason, recovery });
 
 export function parseClosePrCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      pr: { type: "string" },
-      reason: { type: "string" },
-      "comment-file": { type: "string" },
-      "delete-branch": { type: "boolean" },
-      reopen: { type: "boolean" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  const options = { help: false, repo: undefined, pr: undefined, reason: undefined, commentFile: undefined, deleteBranch: false, reopen: false, jq: undefined, silent: false };
-  for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
-    if (token.kind !== "option") continue;
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo") options.repo = requireTokenValue(token, parseError).trim();
-    else if (token.name === "pr") options.pr = parsePrNumber(requireTokenValue(token, parseError), parseError);
-    else if (token.name === "reason") options.reason = requireTokenValue(token, parseError);
-    else if (token.name === "comment-file") options.commentFile = requireTokenValue(token, parseError);
-    else if (token.name === "delete-branch") options.deleteBranch = booleanFlagValue(token.value);
-    else if (token.name === "reopen") options.reopen = booleanFlagValue(token.value);
-    else if (!matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+  const { repo, pr, help, jq, silent = false, ...rest } = parseCommandArgs(argv, OPTIONS, parseError, { flagPattern: /^--/u, positionalLabel: null });
+  const options = { help: false, repo: undefined, pr: undefined, reason: undefined, commentFile: undefined, deleteBranch: false, reopen: false, jq, silent, ...rest };
+  if (help) return { ...options, help };
+  options.repo = repo?.trim();
+  if (pr !== undefined) options.pr = parsePrNumber(pr, parseError);
   const fail = (message, recovery) => Object.assign(parseError(message), { recovery });
   if (options.repo === undefined || options.pr === undefined) {
     throw fail("Closing a PR requires both --repo <owner/name> and --pr <number>", "Rerun with --repo <owner/name> --pr <number>.");
@@ -190,36 +164,16 @@ export async function closePr(options, { env = process.env, ghCommand = "gh", ru
   return result;
 }
 
-export async function runCli(
-  argv = process.argv.slice(2),
-  { stdout = process.stdout, stderr = process.stderr, env = process.env, ghCommand = "gh", run = runChild } = {},
-) {
-  let options;
-  try {
-    options = parseClosePrCliArgs(argv);
-  } catch (error) {
-    stderr.write(`${formatCliError(error)}\n`);
-    return 1;
-  }
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return 0;
-  }
-  // Validate --jq before any write so a bad filter cannot fail after the PR closed.
-  const jqSyntaxError = preflightJqFilter(options.jq, { stderr });
-  if (jqSyntaxError !== undefined) return jqSyntaxError;
-  const fieldsError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr });
-  if (fieldsError !== undefined) return fieldsError;
-  let result;
-  try {
-    result = await closePr(options, { env, ghCommand, run });
-  } catch (error) {
-    stderr.write(`${JSON.stringify({ ok: false, reason: error?.reason, error: error instanceof Error ? error.message : String(error), recovery: error?.recovery ?? DEFAULT_RECOVERY })}\n`);
-    return 1;
-  }
-  return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: parseClosePrCliArgs,
+  operate: (options, { env, ghCommand, run }) => closePr(options, { env, ghCommand, run }),
+  formatError: (error) => JSON.stringify({ ok: false, reason: error?.reason, error: error instanceof Error ? error.message : String(error), recovery: error?.recovery ?? DEFAULT_RECOVERY }),
+  strictPaths: false,
+};
+
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().then((code) => { process.exitCode = code; });
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

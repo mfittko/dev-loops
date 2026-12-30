@@ -3,9 +3,11 @@ import { test } from "bun:test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { parseRecordCliArgs, recordDecision, runCli } from "../../scripts/github/record-operator-decision.mts";
+import { parseRecordCliArgs, recordDecision, runCli as runCliRaw } from "../../scripts/github/record-operator-decision.mts";
 import { parseDecisionHeader, answerSha256 } from "@dev-loops/core/github/operator-decision-record";
-import { makeGhStub, withTempDir } from "../_helpers.mjs";
+import { exitCodeOf, makeGhStub, withTempDir } from "../_helpers.mjs";
+
+const runCli = exitCodeOf(runCliRaw);
 
 const HEAD = "a".repeat(40);
 const URL = "https://github.com/o/n/issues/7#issuecomment-1";

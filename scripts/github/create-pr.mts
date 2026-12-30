@@ -36,7 +36,8 @@ import { SPIKE_PR_MARKER, hasSpikePrMarker } from "./_spike-pr-marker.mts";
 import { viewIssue } from "./view-issue.mts";
 import { SECOND_MODEL_LABEL } from "./_second-model-review.mts";
 import { sandboxFetchRecovery } from "../loop/pre-write-remote-freshness-guard.mts";
-const USAGE = `Usage: create-pr.mjs [gh pr create args...]
+import { runCommandCli, type CommandIo, type CommandShell } from "../lib/jq-output.mts";
+const USAGE = `Usage: create-pr.mjs [options]
 Canonical PR-creation wrapper around \`gh pr create\`. Every PR opened through this
 tool is ALWAYS a draft and is self-assigned by default. Never call raw \`gh pr create\`.
 Behavior:
@@ -90,7 +91,8 @@ Behavior:
   - refuses an empty, whitespace-only or literal \`null\` \`--body\`/\`--body-file\` (a failed read written back); \`--allow-empty-body\` (boolean: bare or \`=value\`, never a space-separated value; consumed here, never forwarded to \`gh\`) overrides all of these refusals
   - on a tracker-backed PR (a closing reference or a \`Refs #N [slice: <id>]\` line), reads the issue (a tracker-backed create without \`--repo\` is refused; rerun with \`--repo <owner/name>\`) and replaces or inserts the \`## Acceptance criteria\` and \`## Definition of done\` sections and the issue's \`Merge conditions, outside the checklist:\` line in the body from the issue's AC / DoD matrix before the PR-body spec check; a \`Slice\` column limits the rows to the PR's \`[slice: <id>]\` line, and a \`Refs\` slice PR on a matrix with no \`Slice\` column, or any slice PR whose id no \`Slice\` cell names, is refused before any write, and a \`pr-<N>\` slice id renders every row (recovery: add or fix the \`Slice\` cell with \`issue edit\`, or fix the \`[slice: <id>]\` line in the \`--body-file\` and rerun)
   - with \`--issue <n>\`, adds \`--label gate:adversarial\` when that issue carries the label; a failed label read warns and creates the PR without it
-  - forwards every other argument to \`gh pr create\` unchanged
+  - forwards these \`gh pr create\` options unchanged: \`--title\`/\`-t\`, \`--body\`/\`-b\`, \`--body-file\`/\`-F\` (sent as \`--body\`), \`--base\`/\`-B\`, \`--head\`/\`-H\`, \`--repo\`/\`-R\`, \`--assignee\`/\`-a\`, \`--label\`/\`-l\`, \`--milestone\`/\`-m\`, \`--project\`/\`-p\`, \`--reviewer\`/\`-r\`, \`--draft\`/\`-d\`, \`--fill\`/\`-f\`, \`--fill-verbose\`, \`--fill-first\`, \`--template\`/\`-T\`, \`--no-maintainer-edit\`, \`--dry-run\`
+  - refuses every other option or positional argument with exit code 2 before any read or write; the message names the supported options
   - preserves the underlying \`gh pr create\` stdout, stderr, and exit code
   - \`--spike-file <findings.md>\` (a spike findings file with Question, Approach and Findings) stamps a no-merge marker in the PR body and keeps the size line advisory; ready-for-review and merge-pr refuse the PR; only this flag binds the marker, and pr create without it and pr edit refuse a body that adds it (ADR 0293)
   - fetches only \`origin <base>\` before the changelog check; refuses with \`base_fetch_failed_before_pr\` on fetch failure (with a \`recovery\` field when the Codex sandbox denies the FETCH_HEAD write of a linked worktree)
@@ -105,15 +107,16 @@ Examples:
   node <dev-loops-package-root>/scripts/github/create-pr.mjs --repo owner/repo --base main --head feature --title "..." --body-file pr.md
 Notes:
   - Run \`scripts/github/ready-for-review.mjs\` later to leave draft state; this wrapper never opens a ready PR.
-  - Wrapper-owned validation: \`--ready\` (rejected), literal \`--base\` branch names (before fetch), \`--issue\` closing-reference enforcement, the tracker-backed PR-body spec contract (same \`validate-pr-body-spec\` the ready boundary runs — a non-conformant body warns at create and fails closed at the ready flip), and the linked-PR duplicate guard; all other argument validation is left to \`gh pr create\`.
+  - Wrapper-owned validation: the supported option set, \`--ready\` (rejected), literal \`--base\` branch names (before fetch), \`--issue\` closing-reference enforcement, the tracker-backed PR-body spec contract (same \`validate-pr-body-spec\` the ready boundary runs — a non-conformant body warns at create and fails closed at the ready flip), and the linked-PR duplicate guard; the values of the forwarded options are validated by \`gh pr create\`.
   - A tracker-backed PR (a closing issue via \`--issue\`/\`Closes #N\`) must carry the spec-of-record sections (Objective, In scope, Acceptance criteria + Definition of done checklists, explicit Non-goals) or create warns and the ready flip refuses; issue-less \`--lightweight\` PRs carry no closing reference and are exempt. Canonical skeleton: \`skills/dev-loop/templates/pr-body.md\`.
   - \`--issue <n>\` makes the closing reference (or a lone \`Refs #<n> [slice: <id>]\` line) a MUST (refused if missing or mismatched); without \`--issue\` the closing keyword is not enforced.
   - The linked-PR duplicate guard runs for any closing keyword/\`--issue\` and fails closed on ambiguity when the probe cannot run.
 Exit codes:
   0  \`gh pr create\` succeeded
   1  wrapper validation failed or \`gh\` could not be spawned
+  2  unsupported option or positional argument
   N  same non-zero exit code returned by \`gh pr create\``.trim();
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => buildParseError(USAGE)(message);
 const BASE_FETCH_FAILED_BEFORE_PR = "base_fetch_failed_before_pr";
 const ISSUE_LABEL_READ_TIMEOUT_MS = 30_000;
 const READY_FLAG_PATTERN = /^--ready(?:$|=)/u;
@@ -236,12 +239,12 @@ async function resolveBody(args, allowEmptyBody = false) {
 // with `-b`/`-F` (for example `--title -bump`) is never read as the body.
 // `sourced` is true when gh sources the body itself (--fill*, --template, --editor, --web, -f, -T, -e, -w),
 // so its marker lines cannot be checked here.
-const VALUE_FLAGS = {
-  assignee: "a", base: "B", body: "b", "body-file": "F", head: "H", label: "l", milestone: "m",
-  project: "p", recover: undefined, reviewer: "r", repo: "R", template: "T", title: "t",
-};
 const SCAN_OPTIONS = {
-  ...Object.fromEntries(Object.entries(VALUE_FLAGS).map(([name, short]) => [name, { type: "string", ...(short ? { short } : {}) }])),
+  assignee: { type: "string", short: "a" }, base: { type: "string", short: "B" }, body: { type: "string", short: "b" },
+  "body-file": { type: "string", short: "F" }, head: { type: "string", short: "H" }, label: { type: "string", short: "l" },
+  milestone: { type: "string", short: "m" }, project: { type: "string", short: "p" }, recover: { type: "string" },
+  reviewer: { type: "string", short: "r" }, repo: { type: "string", short: "R" }, template: { type: "string", short: "T" },
+  title: { type: "string", short: "t" },
   fill: { type: "boolean", short: "f" },
   "fill-verbose": { type: "boolean" },
   "fill-first": { type: "boolean" },
@@ -265,6 +268,28 @@ function scanPrFlags(args) {
     else if (token.name === "base") found.base = value;
   }
   return found;
+}
+// The option table of the command: the `gh pr create` flags, the wrapper's own, and those refused with their own reason.
+const OPTIONS = {
+  ...SCAN_OPTIONS,
+  draft: { type: "boolean", short: "d" }, "no-maintainer-edit": { type: "boolean" }, "dry-run": { type: "boolean" },
+  issue: { type: "string" }, "spike-file": { type: "string" }, "allow-replacement-pr": { type: "string" },
+  lightweight: { type: "boolean" }, "allow-cross-issue": { type: "boolean" }, "allow-empty-body": { type: "boolean" },
+  ready: { type: "boolean" }, help: { type: "boolean", short: "h" },
+};
+const REFUSED_BY_OWN_RULE = ["ready", "recover", "editor", "web"];
+// gh is replaced by no client that could refuse an unknown flag, so the command refuses it before any read or write.
+function assertSupportedOptions(argv) {
+  const { tokens } = parseArgs({ args: [...argv], options: OPTIONS, strict: false, allowPositionals: true, tokens: true });
+  for (const token of tokens) {
+    if (token.kind === "option" && Object.hasOwn(OPTIONS, token.name)) continue;
+    const given = token.kind === "option" ? token.rawName : token.kind === "positional" ? token.value : "--";
+    const supported = Object.keys(OPTIONS).filter((name) => !REFUSED_BY_OWN_RULE.includes(name)).map((name) => `--${name}`).join(", ");
+    throw Object.assign(parseError(`Unknown argument: ${given} (supported options: ${supported})`), {
+      recovery: `Rerun without ${given} and any value given with it; run the script with --help to list the accepted flags.`,
+      unsupportedOption: true,
+    });
+  }
 }
 // Rewrites every `--body-file`/`-F` occurrence (space, `=`, attached and
 // bundled short forms) into one inline `--body <text>`, so gh writes exactly
@@ -313,13 +338,13 @@ export async function enqueueBoardItem({ repo, itemNumber, column, cwd, env, run
   if (!settings?.project && !settings?.title) {
     return { enqueued: false, reason: "no-board-configured" };
   }
-  const { columnNames, error: columnError } = loadStateColumnMap(cwd);
+  const { error: columnError } = loadStateColumnMap(cwd);
   if (columnError) {
     return { enqueued: false, reason: `config-error: ${columnError}` };
   }
   const args = { repo, item: itemNumber };
   applyDevloopsBoard(args, cwd);
-  args.column = column ?? columnNames[LOGICAL_COLUMN.IN_PROGRESS];
+  args.column = column ?? { logical: LOGICAL_COLUMN.IN_PROGRESS };
   try {
     const result = await addQueueItemMain(args, { env, runChild, cwd, signal });
     const { itemId, issueNumber, prNumber, status, alreadyPresent } = result.item;
@@ -435,14 +460,7 @@ export async function resolveBaseDefault(cwd, { loadConfig = loadDevLoopConfig }
   }
   return resolveBaseBranch(config, { cwd });
 }
-export async function main(argv = process.argv.slice(2), runtime = {}) {
-  // --help/-h short-circuits BEFORE wrapper-owned validation (Copilot
-  // finding): otherwise `--help --issue` (or a valueless `--issue`) would throw
-  // an --issue validation error before help is honored.
-  if (argv.includes("--help") || argv.includes("-h")) {
-    process.stdout.write(`${USAGE}\n`);
-    return 0;
-  }
+export async function createPr(argv, runtime) {
   // Last occurrence wins, same as the --draft handling in buildCreatePrArgs.
   // Each boolean flag: bare enables, `=false`/`=0` disables, last occurrence wins. --allow-cross-issue and
   // --allow-empty-body refuse a space-form value, which would BOTH leak the stray token to `gh` AND (bare
@@ -503,6 +521,7 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
       throw parseError("--spike-file requires a readable spike findings file with non-empty Question, Approach and Findings sections");
     }
   }
+  assertSupportedOptions(argv);
   // Strip --lightweight, --issue, --allow-replacement-pr, and
   // --allow-cross-issue (each with its value in the space form) so none is
   // forwarded to `gh pr create` (which rejects unknown flags).
@@ -539,11 +558,7 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
   const baseDefault = hasBase
     ? null
     : await resolveBaseDefault(runtime.cwd ?? process.cwd(), runtime);
-  let { help, ghArgs } = buildCreatePrArgs(forwardedArgv, { baseDefault });
-  if (help) {
-    process.stdout.write(`${USAGE}\n`);
-    return 0;
-  }
+  let { ghArgs } = buildCreatePrArgs(forwardedArgv, { baseDefault });
   if (sources.body !== null && sources.bodyFile !== null) {
     throw parseError("--body and --body-file are mutually exclusive; pass only one");
   }
@@ -789,7 +804,7 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
       throw parseError(guard.refusal);
     }
     if (guard.replaced) {
-      process.stderr.write(`[create-pr] FACADE-LINKED-PR-SINGLE-ARTIFACT: opening replacement PR, replacing linked PR #${guard.replaced} for issue #${closingIssue}.\n`);
+      runtime.stderr.write(`[create-pr] FACADE-LINKED-PR-SINGLE-ARTIFACT: opening replacement PR, replacing linked PR #${guard.replaced} for issue #${closingIssue}.\n`);
     }
   }
   // The operator's second-model request on the issue carries to its new PR (ADR 4177).
@@ -802,8 +817,8 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
     }
   }
   // Emit the skip notice only after every later wrapper check passed, so a refusal keeps stderr JSON-only.
-  for (const line of skipNotices) process.stderr.write(`[create-pr] ${line}\n`);
-  for (const line of warnings) process.stderr.write(`[create-pr] warning: ${line}\n`);
+  for (const line of skipNotices) runtime.stderr.write(`[create-pr] ${line}\n`);
+  for (const line of warnings) runtime.stderr.write(`[create-pr] warning: ${line}\n`);
   let { code, stdout, stderr } = await spawnCreatePr(ghArgs, runtime, { captureStdout: issueLess });
   // GitHub can land the create and still return "Something went wrong": read the open PRs for the head once
   // before reporting a failure, so the caller never blind-retries into a duplicate PR.
@@ -827,9 +842,9 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
       } catch { cause = "the open PR list could not be read"; }
     }
     if (!cause && typeof found[0].url === "string") {
-      process.stderr.write(`[create-pr] read-back: gh reported an error, but PR #${found[0].number} exists for ${branch}; treating the create as landed.\n`);
+      runtime.stderr.write(`[create-pr] read-back: gh reported an error, but PR #${found[0].number} exists for ${branch}; treating the create as landed.\n`);
       stdout = `${found[0].url}\n`;
-      process.stdout.write(stdout);
+      runtime.stdout.write(stdout);
       code = 0;
     } else {
       // view-pr.mjs reads by number only, so name the found PRs; with none found, the read-back saw no open PR for the branch.
@@ -853,7 +868,7 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
       evaluateAdrTripwireFn: evaluateAdrTripwire,
       evaluatePrSizeBudgetFn: evaluatePrSizeBudget,
     });
-    process.stdout.write(`${JSON.stringify(earlySurface)}\n`);
+    runtime.stdout.write(`${JSON.stringify(earlySurface)}\n`);
   }
   if (lightweight && code === 0 && (issueLess || body === null)) {
     const board = issueLess
@@ -866,21 +881,30 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
         })
       : { enqueued: false, reason: "body-not-provided" };
     if (!board.enqueued) {
-      process.stderr.write(`[create-pr] Board note: PR not enqueued (${board.reason}).\n`);
+      runtime.stderr.write(`[create-pr] Board note: PR not enqueued (${board.reason}).\n`);
     }
-    process.stdout.write(`${JSON.stringify({ board })}\n`);
+    runtime.stdout.write(`${JSON.stringify({ board })}\n`);
   }
   return code;
 }
-if (isDirectCliRun(import.meta.url)) {
-  try {
-    const exitCode = await main();
-    process.exitCode = exitCode;
-  } catch (error) {
-    // Preserve typed preflight refusals; formatCliError forwards config_load_failed alone.
-    const envelope = JSON.parse(formatCliError(error));
-    if ([PRE_PR_REVIEW_MISSING, HEAD_UNRESOLVABLE, BASE_FETCH_FAILED_BEFORE_PR].includes(error?.code)) envelope.code = error.code;
-    process.stderr.write(`${JSON.stringify(envelope)}\n`);
-    process.exitCode = 1;
-  }
+// Preserve typed preflight refusals; formatCliError forwards config_load_failed alone.
+function formatRefusal(error) {
+  const envelope = JSON.parse(formatCliError(error));
+  if ([PRE_PR_REVIEW_MISSING, HEAD_UNRESOLVABLE, BASE_FETCH_FAILED_BEFORE_PR].includes(error?.code)) envelope.code = error.code;
+  return JSON.stringify(envelope);
 }
+const SHELL: CommandShell<{ help: boolean; argv: string[] }, number> = {
+  usage: `${USAGE}\n`,
+  // --help/-h wins over every wrapper check, so a valueless --issue beside it is no refusal.
+  parse: (argv) => ({ help: argv.includes("--help") || argv.includes("-h"), argv }),
+  operate: ({ argv }, context) => createPr(argv, context),
+  // gh and the command write their own lines, so the runner adds none and keeps the exit code of gh.
+  render: () => "",
+  exitCode: (code) => code,
+  formatError: formatRefusal,
+  errorExit: (error) => (error?.unsupportedOption ? 2 : 1),
+};
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
+}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

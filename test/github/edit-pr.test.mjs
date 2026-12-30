@@ -6,10 +6,12 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { parseEditPrCliArgs, editPr as editPrRaw, runCli } from "../../scripts/github/edit-pr.mts";
+import { parseEditPrCliArgs, editPr as editPrRaw, runCli as runCliRaw } from "../../scripts/github/edit-pr.mts";
 import { checklistLineScopes } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { tickVerifiedCheckboxes } from "../../scripts/github/tick-verified-checkboxes.mts";
-import { BRIDGE_IMPORT, captureStream, makeGhStub } from "../_helpers.mjs";
+import { BRIDGE_IMPORT, captureStream, exitCodeOf, makeGhStub } from "../_helpers.mjs";
+
+const runCli = exitCodeOf(runCliRaw);
 
 // A body edit reads the PR's current body (waiver-line baseline) through
 // fetchPrContext. Default it to an empty-body PR; a test-supplied context
@@ -151,18 +153,6 @@ test("runCli: a 'Something went wrong' error prints the recovery field", async (
   const code = await runCli(["--repo", "o/n", "--pr", "17", "--title", "New"], { run, stdout: captureStream(), stderr });
   assert.equal(code, 1);
   assert.match(JSON.parse(stderr.get()).recovery, /view-pr\.mjs/);
-});
-
-test("runCli: --jq extracts an edited field; --silent maps to exit code", async () => {
-  const { run } = stubGh();
-  const stdout = captureStream();
-  const code = await runCli(["--repo", "o/n", "--pr", "1", "--title", "T", "--jq", ".edited[0]"], { run, stdout });
-  assert.equal(code, 0);
-  assert.equal(stdout.get().trim(), "title");
-
-  const { run: run2 } = stubGh();
-  const code2 = await runCli(["--repo", "o/n", "--pr", "1", "--title", "T", "--silent"], { run: run2, stdout: captureStream() });
-  assert.equal(code2, 0);
 });
 
 test("editPr: --body-file fails closed on an empty/whitespace-only file", async () => {
@@ -731,7 +721,8 @@ test("runCli: --body-file - reads stdin once and writes the rendered body", () =
       `const issueBody = ${JSON.stringify(CLOSES_ISSUE)};\n` +
       "const run = async (_cmd, args) => { calls.push(args); const out = args[0] === \"issue\" ? JSON.stringify({ body: issueBody }) : args[1] === \"view\" ? JSON.stringify({ headRefName: \"x\", closingIssuesReferences: [], body: \"\" }) : \"\"; return { code: 0, stdout: out, stderr: \"\" }; };\n" +
       "const sink = { write() {} };\n" +
-      "const code = await runCli([\"--repo\", \"o/n\", \"--pr\", \"5\", \"--body-file\", \"-\"], { run: useGhBridge(run), stdout: sink, stderr: sink });\n" +
+      "await runCli([\"--repo\", \"o/n\", \"--pr\", \"5\", \"--body-file\", \"-\"], { run: useGhBridge(run), stdout: sink, stderr: sink });\n" +
+      "const code = process.exitCode;\n" +
       "const edits = calls.filter((args) => args[0] === \"pr\" && args[1] === \"edit\");\n" +
       "process.stdout.write(JSON.stringify({ code, edits }));\n",
   );

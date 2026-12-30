@@ -7,11 +7,13 @@ import { test } from "bun:test";
 import { runNodeWithPrePrRecord, writeGhStub as writeGhStubHelper, initSizeBudgetFixtureRepo as initBareFixtureRepo, repeatedLinesContent, runGitFixture } from "../_helpers.mjs";
 
 import { detectClosingKeyword, extractClosingIssueNumber } from "@dev-loops/core/github/closing-ref-guard";
-import { buildCreatePrArgs, main as createPrMain, resolveBaseDefault } from "../../scripts/github/create-pr.mts";
+import { buildCreatePrArgs, createPr, resolveBaseDefault } from "../../scripts/github/create-pr.mts";
 import { hasSpikePrMarker } from "../../scripts/github/_spike-pr-marker.mts";
 import { renderPrChecklistSections } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { writePrePrReviewRecord } from "../../scripts/loop/_pre-pr-review-record.mts";
 import { formatCliError } from "../../scripts/lib/format-cli-error.mts";
+
+const createPrMain = (argv, runtime) => createPr(argv, { stdout: process.stdout, stderr: process.stderr, ...runtime });
 
 // Fixtures opt in to the changelog rule (`changelog.required: true`); the default-off cases use `initBareFixtureRepo`.
 const CHANGELOG_OPT_IN = "changelog:\n  required: true\n";
@@ -1408,7 +1410,6 @@ test("create-pr forwards args in order and preserves gh stdout on success", asyn
       "--head", "issue-349-create-pr",
       "--title", "Add canonical wrapper",
       "--body-file", bodyPath,
-      "positional-token",
     ], { env });
 
     assert.equal(result.code, 0);
@@ -1424,7 +1425,6 @@ test("create-pr forwards args in order and preserves gh stdout on success", asyn
       "--base", "main",
       "--head", "issue-349-create-pr",
       "--title", "Add canonical wrapper",
-      "positional-token",
       "--body", conformantBody("Closes #349"),
       "--draft",
       "--body", renderPrChecklistSections({ prBody: conformantBody("Closes #349"), issueBody: JSON.parse(issueViewPayload()).body }),
@@ -3005,6 +3005,28 @@ for (const [name, line, recoverable] of [
     } finally {
       await rm(cwd, { recursive: true, force: true });
     }
+  });
+}
+
+for (const [name, args, given] of [
+  ["an unknown option", ["--no-such-option"], "--no-such-option"],
+  ["a misspelled option", ["--titel", "t"], "--titel"],
+  ["a positional argument", ["extra"], "extra"],
+  ["the output filter it does not have", ["--jq", ".url"], "--jq"],
+]) {
+  test(`create-pr refuses ${name} with exit 2 before any GitHub call`, async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "create-option-refused-"));
+    try {
+      const { env, ghLogPath } = await writeGhStub(dir, []);
+      const result = await runNode(["--repo", "owner/repo", "--base", "main", "--body", "notes", ...args], { env, cwd: dir, noRecord: true });
+      assert.equal(result.code, 2, result.stderr);
+      assert.equal(result.stdout, "");
+      const refusal = JSON.parse(result.stderr);
+      assert.ok(refusal.error.startsWith(`Unknown argument: ${given} (supported options: --`), refusal.error);
+      assert.match(refusal.error, /--title, .*--no-maintainer-edit, .*--spike-file, .*--help\)$/u);
+      assert.equal(refusal.recovery, `Rerun without ${given} and any value given with it; run the script with --help to list the accepted flags.`);
+      assert.deepEqual(await readGhCalls(ghLogPath), []);
+    } finally { await rm(dir, { recursive: true, force: true }); }
   });
 }
 

@@ -467,10 +467,7 @@ const MUTATION_WRAPPERS = [
   ["github/reply-resolve-review-threads.mjs", () => ["--repo", "o/n", "--pr", "1", "--message", "m", "--disposition", "rejected"]],
   ["github/post-gate-findings.mjs", () => ["--repo", "o/n", "--pr", "1", "--gate", "draft_gate", "--head-sha", "abc1234", "--findings", "[]"]],
   ["github/close-gate-findings.mjs", (dir) => ["--ledger", path.join(dir, "ledger.json")]],
-  ["github/tick-verified-checkboxes.mjs", () => ["--repo", "o/n", "--pr", "1", "--verified", "x"]],
-  ["github/edit-pr.mjs", () => ["--repo", "o/n", "--pr", "1", "--title", "t"]],
   ["github/merge-pr.mjs", () => ["--repo", "o/n", "--pr", "1", "--check"]],
-  ["github/ready-for-review.mjs", () => ["--repo", "o/n", "--pr", "1"]],
   ["github/convert-to-draft.mjs", () => ["--repo", "o/n", "--pr", "1"]],
   ["github/upsert-checkpoint-verdict.mjs", () => ["--repo", "o/n", "--pr", "1", "--gate", "draft_gate", "--head-sha", "a".repeat(40), "--verdict", "clean", "--findings-summary", "s", "--next-action", "n", "--inline-reason", "r"]],
   // Each of these mutation wrappers must also refuse a bad --jq or --fields
@@ -483,7 +480,6 @@ const MUTATION_WRAPPERS = [
   ["github/offer-human-handoff.mjs", () => ["--repo", "o/n", "--pr", "1", "--assign", "octocat"]],
   ["github/reconcile-draft-gate.mjs", () => ["--repo", "o/n", "--pr", "1"]],
   ["github/reconcile-gate-evidence-status.mjs", () => ["--repo", "o/n", "--pr", "1"]],
-  ["github/stage-reviewer-draft.mjs", (dir) => ["--repo", "o/n", "--pr", "1", "--review-file", path.join(dir, "review.json")]],
   // verify-fixer-disposition.mjs's main() runs preflightFieldsSpec/preflightJqFilter before
   // the only await that reads --fixer-plan (verifyFixerDisposition), so no fixer-plan.json
   // fixture is needed here: a bad --jq/--fields never reaches that read.

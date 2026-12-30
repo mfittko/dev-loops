@@ -3,11 +3,11 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { stagePendingReview } from "@dev-loops/core/github/pr-writes";
 import { formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
-import { parseArgs } from "node:util";
-import { parsePositiveInteger, requireTokenValue } from "../_cli-primitives.mts";
+import { parseCommandArgs, parsePositiveInteger } from "../_cli-primitives.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { buildDraftReviewPayload } from "@dev-loops/core/loop/reviewer-loop-state";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell } from "../lib/jq-output.mts";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 const HELP = `Usage: stage-reviewer-draft.mjs --repo <owner/name> --pr <number> --review-file <path> [--local-state-output <path>]
 Stage a pending draft review on a GitHub pull request.
@@ -35,58 +35,19 @@ interface StageDraftOptions {
   silent?: boolean;
   fields?: string;
 }
+const OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  repo: { type: "string" },
+  pr: { type: "string" },
+  "review-file": { type: "string" },
+  "local-state-output": { type: "string" },
+};
 export function parseStageDraftCliArgs(argv: readonly string[]): StageDraftOptions {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      pr: { type: "string" },
-      "review-file": { type: "string" },
-      "local-state-output": { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  const options: StageDraftOptions = {
-    repo: undefined,
-    pr: undefined,
-    reviewFile: undefined,
-    localStateOutput: undefined,
-    help: false,
-  };
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw new Error(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token).trim();
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePositiveInteger(requireTokenValue(token), "--pr");
-      continue;
-    }
-    if (token.name === "review-file") {
-      options.reviewFile = requireTokenValue(token);
-      continue;
-    }
-    if (token.name === "local-state-output") {
-      options.localStateOutput = requireTokenValue(token);
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t))) continue;
-    throw new Error(`Unknown argument: ${token.rawName}`);
-  }
+  const { repo, pr, help, ...rest } = parseCommandArgs<Omit<StageDraftOptions, "pr"> & { pr?: string }>(argv, OPTIONS, null, { flagPattern: /^--/u, positionalLabel: null });
+  const options: StageDraftOptions = { repo: undefined, pr: undefined, reviewFile: undefined, localStateOutput: undefined, ...rest, help: false };
+  if (help) return { ...options, help };
+  options.repo = repo?.trim();
+  if (pr !== undefined) options.pr = parsePositiveInteger(pr, "--pr");
   if (!options.repo || !options.pr || !options.reviewFile) {
     throw new Error(
       "Staging a reviewer draft requires --repo <owner/name>, --pr <number>, and --review-file <path>",
@@ -148,24 +109,7 @@ async function writeLocalState(pathname: string | undefined, fragment: ReturnTyp
   await writeFile(pathname, `${JSON.stringify(next, null, 2)}\n`, "utf8");
   return pathname;
 }
-export async function runCli(
-  argv: string[] = process.argv.slice(2),
-  {
-    stdout = process.stdout,
-    stderr = process.stderr,
-    env = process.env,
-  }: { stdout?: NodeJS.WritableStream; stderr?: NodeJS.WritableStream; env?: NodeJS.ProcessEnv } = {},
-) {
-  const options = parseStageDraftCliArgs(argv);
-  if (options.help) {
-    stdout.write(HELP);
-    return;
-  }
-  const outputError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr }) ?? preflightJqFilter(options.jq, { stderr });
-  if (outputError !== undefined) {
-    process.exitCode = outputError;
-    return;
-  }
+async function operate(options: StageDraftOptions, { env }: CommandContext) {
   // The parser refused a missing one above.
   const { repo, pr, reviewFile } = options as Required<Pick<StageDraftOptions, "repo" | "pr" | "reviewFile">>;
   const rawReview = parseJsonText(await readFile(reviewFile, "utf8"));
@@ -178,7 +122,7 @@ export async function runCli(
   }
   const draftReview = parseDraftReviewResponse(await postDraftReview({ repo, pr, reviewPayload }, env));
   const localStatePath = await writeLocalState(options.localStateOutput, draftReview);
-  process.exitCode = emitResult({
+  return {
     ok: true,
     repo,
     pr,
@@ -187,11 +131,16 @@ export async function runCli(
     reviewState: draftReview.state,
     commitSha: draftReview.commitSha,
     localStatePath,
-  }, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
+  };
 }
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
+const SHELL: CommandShell<StageDraftOptions, unknown> = {
+  usage: HELP,
+  parse: parseStageDraftCliArgs,
+  operate,
+  formatError: formatCliError,
+  strictPaths: false,
+};
+export async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

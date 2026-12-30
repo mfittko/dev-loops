@@ -1,7 +1,6 @@
 #!/usr/bin/env node
-import { parseArgs } from "node:util";
-import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
-import { parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mts";
+import { buildParseError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
+import { parseCommandArgs, parsePrNumber, runChild } from "../_cli-primitives.mts";
 import { markPrReady } from "./_draft-transition.mts";
 import { fetchDraftGateEvidence } from "./_round-ledger.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
@@ -13,9 +12,9 @@ import { evaluateAdrTripwire } from "../loop/_adr-tripwire.mts";
 import { verifyPolicyChangeApproval, policyChangeApprovalRefusal } from "./_policy-change-approval.mts";
 import { evaluateCommentDiscipline as realEvaluateCommentDiscipline } from "../loop/check-comment-discipline.mts";
 import { extractSliceRef, validateTrackerBackedPrBodySpec } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 import { hasSpikePrMarker, spikePrRefusal } from "./_spike-pr-marker.mts";
-import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
+import { loadCommentTrustConfig, TRUST_REFUSAL } from "./_comment-trust-config.mts";
 import { buildDecisionHandoff } from "./_signed-decision-handoff.mts";
 
 // The ready flip is the fail-closed point for these two checks (ADR 4129); `pr create` only warns.
@@ -54,32 +53,16 @@ Also refuses a PR whose body carries the \`dev-loops:spike-pr no-merge\` marker
 line (ADR 0293); no waiver surface exists.
 
 ${JQ_OUTPUT_USAGE}`;
-const parseError = buildParseError(USAGE);
+const parseError = (message) => buildParseError(USAGE)(message);
+const OPTIONS = { ...COMMAND_OPTIONS, repo: { type: "string" }, pr: { type: "string" } };
 const PR_VIEW_QUERY = `query($owner:String!, $name:String!, $number:Int!) { repository(owner:$owner, name:$name) { pullRequest(number:$number) { id, isDraft, headRefOid, baseRefOid, baseRefName, state, mergeStateStatus, title, body, closingIssuesReferences(first:10){ nodes{ number } } } } }`;
 
 export function parseReadyForReviewCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      pr: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  const opts = { help: false, repo: undefined, pr: undefined };
-  for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
-    if (token.kind !== "option") continue;
-    if (token.name === "help") { opts.help = true; return opts; }
-    if (token.name === "repo") { opts.repo = requireTokenValue(token, parseError).trim(); continue; }
-    if (token.name === "pr") { opts.pr = parsePrNumber(requireTokenValue(token, parseError), parseError); continue; }
-    if (matchJqOutputToken(token, opts, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+  const { repo, pr, help, ...rest } = parseCommandArgs(argv, OPTIONS, parseError, { flagPattern: /^--/u, positionalLabel: null });
+  const opts = { help: false, repo: undefined, pr: undefined, ...rest };
+  if (help) return { ...opts, help };
+  opts.repo = repo?.trim();
+  if (pr !== undefined) opts.pr = parsePrNumber(pr, parseError);
   if (!opts.repo || opts.pr === undefined) throw parseError("ready-for-review requires --repo and --pr");
   parseRepoSlug(opts.repo);
   return opts;
@@ -300,25 +283,23 @@ export async function readyForReview(options, { env = process.env, ghCommand = "
   return { ok: true, action: "marked_ready", repo: options.repo, pr: options.pr, headSha, draftGateSatisfied: gateHeadClean && gate.unresolvedGateThreadCount === 0, unresolvedGateThreadCount: gate.unresolvedGateThreadCount, sizeBudget, adrTripwire, prBodySpec };
 }
 
-export async function main(argv = process.argv.slice(2), runtime = {}) {
-  const options = parseReadyForReviewCliArgs(argv);
-  if (options.help) { process.stdout.write(`${USAGE}\n`); return 0; }
-  const preflightError = preflightJqFilter(options.jq) ?? preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent });
-  if (preflightError !== undefined) return preflightError;
-  const result = await readyForReview(options, runtime);
-  return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
+const SHELL = {
+  ...TRUST_REFUSAL,
+  loadTrust: () => loadCommentTrustConfig(),
+  usage: `${USAGE}\n`,
+  parse: parseReadyForReviewCliArgs,
+  operate: (options, context) => readyForReview(options, context),
+  formatError: (error) => (error?.approvalHandoff
+    ? JSON.stringify({
+      ok: false, error: error.message, approvalHandoff: error.approvalHandoff,
+      recovery: "Follow the instructions in approvalHandoff.text, then retry the ready preflight.",
+    })
+    : TRUST_REFUSAL.formatError(error)),
+  strictPaths: false,
+};
+
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  loadCommentTrustConfigOrExit(undefined, () => parseReadyForReviewCliArgs(process.argv.slice(2)).help);
-  main().then(c => { process.exitCode = c; }).catch(e => {
-    const failure = e.approvalHandoff
-      ? JSON.stringify({
-        ok: false, error: e.message, approvalHandoff: e.approvalHandoff,
-        recovery: "Follow the instructions in approvalHandoff.text, then retry the ready preflight.",
-      })
-      : formatCliError(e);
-    process.stderr.write(`${failure}\n`);
-    process.exitCode = 1;
-  });
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

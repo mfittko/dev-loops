@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { booleanFlagValue, parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mts";
+import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
+import { booleanFlagValue, named, parseCommandArgs, parsePrNumber, runChild } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import {
   extractClosingIssueNumber,
@@ -9,8 +9,7 @@ import {
 } from "@dev-loops/core/github/closing-ref-guard";
 import { renderPrBodyFromIssue } from "../loop/detect-issue-refinement-artifact.mts";
 import { resolveBody, writePrEdit } from "./_pr-body-write.mts";
-import { parseArgs } from "node:util";
-import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 
 const USAGE = `Usage: edit-pr.mjs --repo <owner/name> --pr <number> [--title <t>] [--body <b> | --body-file <path>] [--add-assignee <u>] [--remove-assignee <u>] [--milestone <m>] [--base <branch>]
 Edit PR title/body/assignees/milestone/base. Thin wrapper over \`gh pr edit\` — use this
@@ -93,159 +92,59 @@ Exit codes:
   0  Success
   1  Argument error or gh failure
   2  Invalid --jq filter`.trim();
-const parseError = buildParseError(USAGE);
+const parseError = (message) => buildParseError(USAGE)(message);
+
+// A boolean guard switch: only a bare flag, `=true` or `=1` enables, so `=false` can never open the guard.
+const SWITCH = { type: "boolean", read: booleanFlagValue };
+const OPTIONS = {
+  ...COMMAND_OPTIONS,
+  repo: { type: "string" },
+  pr: { type: "string" },
+  title: { type: "string" },
+  body: { type: "string" },
+  "body-file": { type: "string" },
+  "add-assignee": { type: "string", multiple: true },
+  "remove-assignee": { type: "string", multiple: true },
+  // "" is a value of --milestone (it clears), and a missing or blank --base has its own text.
+  milestone: { type: "string", blank: "raw" },
+  base: { type: "string", blank: "raw" },
+  "enforce-grill": SWITCH,
+  "allow-cross-issue": SWITCH,
+  "allow-untick": SWITCH,
+  "sync-checklists": SWITCH,
+  "allow-empty-body": SWITCH,
+};
 
 export function parseEditPrCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      pr: { type: "string" },
-      title: { type: "string" },
-      body: { type: "string" },
-      "body-file": { type: "string" },
-      "add-assignee": { type: "string", multiple: true },
-      "remove-assignee": { type: "string", multiple: true },
-      milestone: { type: "string" },
-      base: { type: "string" },
-      "enforce-grill": { type: "boolean" },
-      "allow-cross-issue": { type: "boolean" },
-      "allow-untick": { type: "boolean" },
-      "sync-checklists": { type: "boolean" },
-      "allow-empty-body": { type: "boolean" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
+  const { repo, pr, title, body, bodyFile, addAssignee = [], removeAssignee = [], milestone, base, help, jq, silent = false, ...rest } =
+    parseCommandArgs(argv, OPTIONS, parseError, { flagPattern: /^--/u, positionalLabel: null });
   const options = {
-    help: false,
-    repo: undefined,
-    pr: undefined,
-    title: undefined,
-    body: undefined,
-    bodyFile: undefined,
-    addAssignees: [],
-    removeAssignees: [],
-    milestone: undefined,
-    base: undefined,
-    enforceGrill: false,
-    allowCrossIssue: false,
-    allowUntick: false,
-    syncChecklists: false,
-    allowEmptyBody: false,
-    jq: undefined,
-    silent: false,
+    help: false, repo: undefined, pr: undefined, title: undefined, body: undefined, bodyFile: undefined, addAssignees: [], removeAssignees: [], milestone: undefined, base: undefined,
+    enforceGrill: false, allowCrossIssue: false, allowUntick: false, syncChecklists: false, allowEmptyBody: false, jq, silent, ...rest,
   };
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePrNumber(requireTokenValue(token, parseError), parseError);
-      continue;
-    }
-    if (token.name === "title") {
-      const title = requireTokenValue(token, parseError);
-      if (title.trim().length === 0) {
-        throw parseError("--title must not be empty or whitespace-only");
-      }
-      options.title = title;
-      continue;
-    }
-    if (token.name === "body") {
-      const body = requireTokenValue(token, parseError);
-      if (body.trim().length === 0) {
-        throw parseError("--body must not be empty or whitespace-only");
-      }
-      options.body = body;
-      continue;
-    }
-    if (token.name === "body-file") {
-      const rawPath = requireTokenValue(token, parseError).trim();
-      if (rawPath.length === 0) {
-        throw parseError("--body-file must be a non-empty path");
-      }
-      options.bodyFile = rawPath;
-      continue;
-    }
-    if (token.name === "add-assignee") {
-      const u = requireTokenValue(token, parseError).trim();
-      if (u.length === 0) throw parseError("--add-assignee must be a non-empty login");
-      options.addAssignees.push(u);
-      continue;
-    }
-    if (token.name === "remove-assignee") {
-      const u = requireTokenValue(token, parseError).trim();
-      if (u.length === 0) throw parseError("--remove-assignee must be a non-empty login");
-      options.removeAssignees.push(u);
-      continue;
-    }
-    if (token.name === "milestone") {
-      // Read the raw token value: an empty string is a valid milestone value
-      // (`gh pr edit --milestone ""` clears it), so this deliberately does NOT
-      // go through requireTokenValue (which rejects empty). Guard only a truly
-      // missing value (`--milestone` with no following token). A whitespace-only
-      // value is neither a clear nor a real milestone name — fail closed rather
-      // than forwarding it to gh for a less actionable error.
-      if (typeof token.value !== "string") {
-        throw parseError("--milestone requires a value (use an empty string to clear)");
-      }
-      if (token.value.length > 0 && token.value.trim().length === 0) {
-        throw parseError('--milestone must be a milestone name or "" to clear (whitespace-only is not allowed)');
-      }
-      options.milestone = token.value;
-      continue;
-    }
-    if (token.name === "base") {
-      // Read the raw value (not requireTokenValue, which reports a bare/empty
-      // flag as "Missing value"): a missing, empty, or whitespace-only base is
-      // all one refusal — a base retarget must name a real branch.
-      if (typeof token.value !== "string" || token.value.trim().length === 0) {
-        throw parseError("--base must not be empty or whitespace-only");
-      }
-      options.base = token.value.trim();
-      continue;
-    }
-    if (token.name === "enforce-grill") {
-      options.enforceGrill = booleanFlagValue(token.value);
-      continue;
-    }
-    if (token.name === "allow-empty-body") {
-      options.allowEmptyBody = booleanFlagValue(token.value);
-      continue;
-    }
-    if (token.name === "allow-untick") {
-      options.allowUntick = booleanFlagValue(token.value);
-      continue;
-    }
-    if (token.name === "sync-checklists") {
-      options.syncChecklists = booleanFlagValue(token.value);
-      continue;
-    }
-    if (token.name === "allow-cross-issue") {
-      // Boolean flag: bare enables; parseArgs also accepts `=value` for a
-      // boolean, so honor an explicit `=false`/`=0` (disable) rather than
-      // enabling on mere presence — enabling on `=false` would be a fail-open on
-      // the guard's own escape hatch. Last occurrence wins.
-      options.allowCrossIssue = booleanFlagValue(token.value);
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
+  if (help) return { ...options, help };
+  options.repo = repo?.trim();
+  if (pr !== undefined) options.pr = parsePrNumber(pr, parseError);
+  if (title !== undefined) {
+    if (title.trim().length === 0) throw parseError("--title must not be empty or whitespace-only");
+    options.title = title;
+  }
+  if (body !== undefined) {
+    if (body.trim().length === 0) throw parseError("--body must not be empty or whitespace-only");
+    options.body = body;
+  }
+  if (bodyFile !== undefined) options.bodyFile = named(bodyFile, "--body-file", "path", parseError);
+  options.addAssignees = addAssignee.map((u) => named(u, "--add-assignee", "login", parseError));
+  options.removeAssignees = removeAssignee.map((u) => named(u, "--remove-assignee", "login", parseError));
+  if (milestone !== undefined) {
+    if (milestone === null) throw parseError("--milestone requires a value (use an empty string to clear)");
+    // A whitespace-only value is neither a clear nor a milestone name.
+    if (milestone.length > 0 && milestone.trim().length === 0) throw parseError('--milestone must be a milestone name or "" to clear (whitespace-only is not allowed)');
+    options.milestone = milestone;
+  }
+  if (base !== undefined) {
+    if (base === null || base.trim().length === 0) throw parseError("--base must not be empty or whitespace-only");
+    options.base = base.trim();
   }
   if (options.repo === undefined || options.pr === undefined) {
     throw parseError("Editing a PR requires both --repo <owner/name> and --pr <number>");
@@ -280,6 +179,8 @@ const SLICE_RECOVERY = "add or fix the Slice cell with `issue edit`, or fix the 
 
 export async function editPr(options, runtime = {}) {
   const { env = process.env, ghCommand = "gh", run = runChild } = runtime;
+  // The write module takes text, so the file is read here.
+  if (options.bodyFile !== undefined) options = { ...options, body: await resolveBody(options), bodyFile: undefined };
   // --sync-checklists: the body to write is the live PR body with its checklist sections re-rendered from the
   // live issue matrix; it then passes every body guard of writePrEdit, the untick guard included.
   const syncBody = async (current, readPrContext) => {
@@ -299,43 +200,30 @@ export async function editPr(options, runtime = {}) {
   return writePrEdit(options, { ...runtime, syncBody });
 }
 
-export async function runCli(
-  argv = process.argv.slice(2),
-  { stdout = process.stdout, stderr = process.stderr, env = process.env, ghCommand = "gh", run = runChild } = {},
-) {
-  let options;
-  try {
-    options = parseEditPrCliArgs(argv);
-  } catch (error) {
-    stderr.write(`${formatCliError(error)}\n`);
-    return 1;
+async function operate(options, { env, ghCommand, run = runChild }) {
+  // A tracker-backed body gets the same checklist render as `pr create`, before every body guard and the write.
+  if (options.body !== undefined || options.bodyFile !== undefined) {
+    const prBody = await resolveBody(options);
+    const issue = extractClosingIssueNumber(prBody) ?? extractSliceRef(prBody)?.issue ?? null;
+    const body = issue === null ? prBody : await renderPrBodyFromIssue(
+      { prBody, repo: options.repo, issue, recovery: SLICE_RECOVERY },
+      { env, ghCommand, runChild: run },
+    );
+    options = { ...options, body, bodyFile: undefined };
   }
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return 0;
-  }
-  const preflightError = preflightJqFilter(options.jq, { stderr }) ?? preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr });
-  if (preflightError !== undefined) return preflightError;
-  let result;
-  try {
-    // A tracker-backed body gets the same checklist render as `pr create`, before every body guard and the write.
-    if (options.body !== undefined || options.bodyFile !== undefined) {
-      const prBody = await resolveBody(options);
-      const issue = extractClosingIssueNumber(prBody) ?? extractSliceRef(prBody)?.issue ?? null;
-      const body = issue === null ? prBody : await renderPrBodyFromIssue(
-        { prBody, repo: options.repo, issue, recovery: SLICE_RECOVERY },
-        { env, ghCommand, runChild: run },
-      );
-      options = { ...options, body, bodyFile: undefined };
-    }
-    result = await editPr(options, { env, ghCommand, run });
-  } catch (error) {
-    stderr.write(`${JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error), ...(typeof error?.recovery === "string" ? { recovery: error.recovery } : {}) })}\n`);
-    return 1;
-  }
-  return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
+  return editPr(options, { env, ghCommand, run });
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().then((code) => { process.exitCode = code; });
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: parseEditPrCliArgs,
+  operate,
+  formatError: (error) => JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error), ...(typeof error?.recovery === "string" ? { recovery: error.recovery } : {}) }),
+  strictPaths: false,
+};
+
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

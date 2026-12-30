@@ -8,12 +8,11 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseArgs } from "node:util";
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { parseIssueNumber, parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mts";
+import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
+import { named, parseCommandArgs, parseIssueNumber, parsePrNumber, runChild } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { CHECKBOX_ROW_RE } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 import { editPr } from "./edit-pr.mts";
 import { viewPr } from "./view-pr.mts";
 import { editIssue } from "./edit-issue.mts";
@@ -46,7 +45,17 @@ Exit codes:
   0  Success
   1  Argument error or gh failure
   2  Invalid --jq filter`.trim();
-const parseError = buildParseError(USAGE);
+const parseError = (message) => buildParseError(USAGE)(message);
+
+const OPTIONS = {
+  ...COMMAND_OPTIONS,
+  repo: { type: "string" },
+  pr: { type: "string" },
+  issue: { type: "string" },
+  verified: { type: "string", multiple: true },
+  // Every inline value means a dry run: `--dry-run=false` must not start an edit.
+  "dry-run": { type: "boolean", inline: "ignore" },
+};
 
 // Row grammar: CHECKBOX_ROW_RE in core issue-refinement-artifact.mts (captures indent, quote, marker and `\r` so a flip round-trips byte-for-byte).
 
@@ -80,65 +89,14 @@ export function tickVerifiedCheckboxes(body, verifiedLabels, lineInScope = () =>
 }
 
 export function parseTickVerifiedCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      pr: { type: "string" },
-      issue: { type: "string" },
-      verified: { type: "string", multiple: true },
-      "dry-run": { type: "boolean" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  const options = {
-    help: false,
-    repo: undefined,
-    pr: undefined,
-    issue: undefined,
-    verified: [],
-    dryRun: false,
-    jq: undefined,
-    silent: false,
-  };
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") continue;
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePrNumber(requireTokenValue(token, parseError), parseError);
-      continue;
-    }
-    if (token.name === "issue") {
-      options.issue = parseIssueNumber(requireTokenValue(token, parseError), parseError);
-      continue;
-    }
-    if (token.name === "verified") {
-      const label = requireTokenValue(token, parseError).trim();
-      if (label.length === 0) throw parseError("--verified must be a non-empty label");
-      options.verified.push(label);
-      continue;
-    }
-    if (token.name === "dry-run") {
-      options.dryRun = true;
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+  const { repo, pr, issue, verified = [], dryRun = false, help, jq, silent = false, ...rest } =
+    parseCommandArgs(argv, OPTIONS, parseError, { flagPattern: /^--/u, positionalLabel: null });
+  const options = { help: false, repo: undefined, pr: undefined, issue: undefined, verified: [], dryRun, jq, silent, ...rest };
+  if (help) return { ...options, help };
+  options.repo = repo?.trim();
+  if (pr !== undefined) options.pr = parsePrNumber(pr, parseError);
+  if (issue !== undefined) options.issue = parseIssueNumber(issue, parseError);
+  options.verified = verified.map((label) => named(label, "--verified", "label", parseError));
   if (options.repo === undefined) {
     throw parseError("Ticking checkboxes requires --repo <owner/name>");
   }
@@ -246,33 +204,15 @@ export async function tickCheckboxes(
   return result;
 }
 
-export async function runCli(
-  argv = process.argv.slice(2),
-  { stdout = process.stdout, stderr = process.stderr, env = process.env, ghCommand = "gh", run = runChild, editPr: edit = editPr } = {},
-) {
-  let options;
-  try {
-    options = parseTickVerifiedCliArgs(argv);
-  } catch (error) {
-    stderr.write(`${formatCliError(error)}\n`);
-    return 1;
-  }
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return 0;
-  }
-  const preflightError = preflightJqFilter(options.jq, { stderr }) ?? preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr });
-  if (preflightError !== undefined) return preflightError;
-  let result;
-  try {
-    result = await tickCheckboxes(options, { env, ghCommand, run, editPr: edit });
-  } catch (error) {
-    stderr.write(`${JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) })}\n`);
-    return 1;
-  }
-  return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: parseTickVerifiedCliArgs,
+  operate: (options, { env, ghCommand, run, editPr: edit }) => tickCheckboxes(options, { env, ghCommand, run, editPr: edit }),
+  strictPaths: false,
+};
+
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().then((code) => { process.exitCode = code; });
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

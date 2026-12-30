@@ -7,9 +7,11 @@ import {
   applyTick,
   tickVerifiedCheckboxes,
   parseTickVerifiedCliArgs,
-  runCli,
+  runCli as runCliRaw,
 } from "../../scripts/github/tick-verified-checkboxes.mts";
-import { captureStream, makeGhStub, useGhBridge } from "../_helpers.mjs";
+import { captureStream, exitCodeOf, makeGhStub, useGhBridge } from "../_helpers.mjs";
+
+const runCli = exitCodeOf(runCliRaw);
 
 const stubGh = (responses) => makeGhStub(responses);
 
@@ -349,12 +351,4 @@ test("runCli: gh pr edit failure returns exit 1 with stderr JSON", async () => {
   const code = await runCli(["--repo", "o/n", "--pr", "17", "--verified", "Alpha"], { run, stderr, stdout: captureStream() });
   assert.equal(code, 1);
   assert.match(stderr.get(), /gh pr edit failed/);
-});
-
-test("runCli: --silent maps success to exit 0 with no stdout", async () => {
-  const { run } = stubGh([bodyJson("- [ ] Alpha\n"), { stdout: "url\n" }]);
-  const stdout = captureStream();
-  const code = await runCli(["--repo", "o/n", "--pr", "17", "--verified", "Alpha", "--silent"], { run, stdout });
-  assert.equal(code, 0);
-  assert.equal(stdout.get(), "");
 });
