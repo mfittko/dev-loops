@@ -790,6 +790,7 @@ test("#2381: a login-resolution failure at the detector level fails closed (-1),
 
     const context = await loadPrGateCoordinationContext({ repo: "owner/repo", pr: 10 }, buildMockRuntime(env));
     assert.equal(context.unresolvedGateThreadCount, -1);
+    assert.deepEqual([context.staleGateRoundThreadsOnly, context.hasPriorPreApprovalCodeActThreads], ["not read", "not read"]);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -3336,6 +3337,8 @@ test("buildGateCoordinationEvaluatorInput lists only the inline verdicts that th
   assert.deepEqual(build({ required: false, gates: [] }), []);
   assert.deepEqual(build({ required: true, hasFullLabel: true, gates: [{ name: "draft_gate" }] }), []);
   assert.deepEqual(build(undefined), []);
+  // A failed gate:full label read is not an empty list.
+  assert.equal(build({ required: true, hasFullLabel: false, fullLabelUnread: true, gates }), "not read");
 });
 
 test("buildSharedEvaluatorInput threads every shared context field and fails closed on an absent one", () => {
@@ -3367,6 +3370,8 @@ test("buildSharedEvaluatorInput threads every shared context field and fails clo
     [true, true, "success", 3, 4, true, true, true, "requested", true, true, true],
   );
   assert.equal(build({ ...absent, prData: { state: "MERGED" } }).prMerged, true);
+  const unread = build({ ...absent, staleGateRoundThreadsOnly: "not read", postConvergenceReviewSuppressed: "not read", copilotRequestNotObservableUnread: true });
+  assert.deepEqual([unread.staleGateRoundThreadsOnly, unread.postConvergenceReviewSuppressed, unread.copilotRequestNotObservable], ["not read", "not read", "not read"]);
 });
 
 // #1441: resolvePostConvergenceReviewSuppressed is the real function
@@ -6729,8 +6734,8 @@ describe("onlyStaleGateRoundThreadsOpen", () => {
     assert.equal(await staleCase([ACT_AT_A], { history: ["merge", "fix"] }), true);
   });
 
-  it("is false when git cannot read the range from the act head", async () => {
-    assert.equal(await staleCase([{ ...ACT_AT_A, head: "X" }]), false);
+  it("is not read when git cannot read the range from the act head", async () => {
+    assert.equal(await staleCase([{ ...ACT_AT_A, head: "X" }]), "not read");
   });
 
   it("is false for a question thread", async () => {

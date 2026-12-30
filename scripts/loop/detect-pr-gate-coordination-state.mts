@@ -1192,8 +1192,8 @@ const countUnresolvedGateThreads = async (threadsPayload: Json, runtime: DetectR
 
 // GATE-EXEC-THREAD-DISPOSITION: true when at least one gate-authored thread is open and every one is a judge-act code thread whose
 // recording round ran at a head other than the current head with a PR commit after it (a base merge alone does not count), read from
-// the ledgers of the gate whose round the route runs (the same ledgers that round's fixed-act close reads). A question, an ambiguous ledger, a failed read or a pre_approval_gate
-// clean or findings-present verdict already posted at the current head (a blocked verdict does not count) fails closed to false, which keeps the fixer route. A round whose ledger exists
+// the ledgers of the gate whose round the route runs (the same ledgers that round's fixed-act close reads). A question, an ambiguous ledger or a pre_approval_gate
+// clean or findings-present verdict already posted at the current head (a blocked verdict does not count) gives false, and a failed read gives NOT_READ; both keep the fixer route. A round whose ledger exists
 // but whose verdict is not yet posted does not block the route, so the poster can enter the gate. A thread that starts with an
 // unreadable finding marker and holds no readable one does not block it either.
 export async function onlyStaleGateRoundThreadsOpen({ threadsPayload, repo, pr, currentHeadSha, preApprovalGate, runtime }: ThreadScan & { preApprovalGate?: { visible?: boolean; headSha?: string | null; verdict?: string | null } | null }) {
@@ -1221,7 +1221,7 @@ export async function onlyStaleGateRoundThreadsOpen({ threadsPayload, repo, pr, 
     }
     return true;
   } catch {
-    return false;
+    return NOT_READ;
   }
 }
 
@@ -1382,6 +1382,7 @@ export async function loadPrGateCoordinationContext(options: DetectTarget, baseR
     { repo: options.repo, pr: options.pr, reviewSummary, copilotRequested },
     runtime,
   );
+  let copilotRequestNotObservableUnread = false;
   const snapshot = buildSnapshotFromPrFacts({
     prData,
     prNumber: options.pr,
@@ -1397,7 +1398,7 @@ export async function loadPrGateCoordinationContext(options: DetectTarget, baseR
     copilotPriorHeadBodyFeedbackUnresolved: bodyFeedback.copilotPriorHeadBodyFeedbackUnresolved && !bodyRoutedToJudge,
     copilotRequestNotObservable: await readRequestNotObservable(
       { repo: options.repo, pr: options.pr, headSha: currentHeadSha, baseRef: typeof prData.baseRefName === "string" && prData.baseRefName.trim() ? `origin/${prData.baseRefName.trim()}` : null, repoRoot: runtime.repoRoot ?? resolveRepoRoot(process.cwd()) },
-      { checkpointDir: runtime.checkpointDir, ...(runtime.baseOnlyMerge ? { baseOnlyMerge: runtime.baseOnlyMerge } : {}) },
+      { checkpointDir: runtime.checkpointDir, ...(runtime.baseOnlyMerge ? { baseOnlyMerge: runtime.baseOnlyMerge } : {}), onUnread: () => { copilotRequestNotObservableUnread = true; } },
     ),
   });
   if (snapshot.unresolvedThreadCount > 0
@@ -1468,9 +1469,11 @@ export async function loadPrGateCoordinationContext(options: DetectTarget, baseR
   // ponytail: the carry predicate re-reads the disposition comment stream the
   // body-feedback resolver above already read; share the result if gh call
   // volume matters.
-  const markerCarry = await resolvePostConvergenceReviewSuppressed(suppressionFacts, runtime);
+  let carryUnread = false;
+  const carryRuntime = { ...runtime, onUnread: () => { carryUnread = true; } };
+  const markerCarry = await resolvePostConvergenceReviewSuppressed(suppressionFacts, carryRuntime);
   // The cast names the carried fields; the inferred union of the two resolvers loses them, and they are read only when `carried` is true.
-  const carried = (markerCarry.carried ? markerCarry : await resolveCarriedConvergence(suppressionFacts, runtime)) as { carried: boolean; source?: string; sourceReviewId?: string | null; sourceHeadSha?: string; reason?: string; bodyDisposition?: unknown };
+  const carried = (markerCarry.carried ? markerCarry : await resolveCarriedConvergence(suppressionFacts, carryRuntime)) as { carried: boolean; source?: string; sourceReviewId?: string | null; sourceHeadSha?: string; reason?: string; bodyDisposition?: unknown };
   const carriedConvergence = carried.carried
     ? {
         source: carried.source,
@@ -1480,7 +1483,7 @@ export async function loadPrGateCoordinationContext(options: DetectTarget, baseR
         bodyDisposition: carried.bodyDisposition,
       }
     : null;
-  const postConvergenceReviewSuppressed = carried.carried;
+  const postConvergenceReviewSuppressed = carried.carried || (carryUnread ? NOT_READ : false);
   const fixerDisposition = await resolveFixerDispositionInput(
     { repo: options.repo, pr: options.pr, currentHeadSha, parsedThreads },
     runtime,
@@ -1494,6 +1497,7 @@ export async function loadPrGateCoordinationContext(options: DetectTarget, baseR
     conflictFiles,
     prData,
     snapshot,
+    copilotRequestNotObservableUnread,
     skippedUntrusted: parsedThreads.skippedUntrusted,
     gateEvidence,
     unresolvedGateThreadCount,
@@ -1503,12 +1507,13 @@ export async function loadPrGateCoordinationContext(options: DetectTarget, baseR
     resolvedGateThreads: threadsPayload.some((node) => node?.isResolved && parseFindingMarker(node?.comments?.nodes?.[0]?.body))
       ? resolvedGateThreadsOf(threadsPayload, await loginOf(runtime).catch(() => null))
       : [],
-    hasPriorPreApprovalCodeActThreads: isDraft && unresolvedGateThreadCount > 0
+    // A count below 0 is a failed read, so neither thread fact was read.
+    hasPriorPreApprovalCodeActThreads: isDraft && unresolvedGateThreadCount < 0 ? NOT_READ : isDraft && unresolvedGateThreadCount > 0
       && gateEvidence.draftGateMarker?.visible && gateEvidence.draftGateMarker.verdict === "clean"
       && gateEvidence.draftGateMarker.contractComplete === true
       && Boolean(gateEvidence.draftGateMarker.headSha) && currentHeadSha.startsWith(gateEvidence.draftGateMarker.headSha)
       && await hasPriorPreApprovalCodeActThreads({ threadsPayload, repo: options.repo, pr: options.pr, currentHeadSha, runtime }),
-    staleGateRoundThreadsOnly: unresolvedGateThreadCount > 0 && snapshot.unresolvedThreadCount === unresolvedGateThreadCount
+    staleGateRoundThreadsOnly: unresolvedGateThreadCount < 0 ? NOT_READ : unresolvedGateThreadCount > 0 && snapshot.unresolvedThreadCount === unresolvedGateThreadCount
       && await onlyStaleGateRoundThreadsOpen({ threadsPayload, repo: options.repo, pr: options.pr, currentHeadSha, preApprovalGate: gateEvidence.preApprovalGate, runtime }),
     interpretation,
     disposition,
@@ -1799,6 +1804,9 @@ export async function resolveCapBrakes(context: Json, { repoRoot, config, operat
   return lastHead === head ? facts : null;
 }
 
+// A context field that holds NOT_READ passes through; every other value reads as `=== true`.
+const readBool = (value: unknown): boolean | typeof NOT_READ => value === NOT_READ ? NOT_READ : value === true;
+
 // The evaluator input fields that the detector and the checkpoint poster share; each adds its own after it.
 export function buildSharedEvaluatorInput({ context, maxCopilotRounds, draftGateConfig, preApprovalGateConfig }: Pick<EvaluatorArgs, "context" | "maxCopilotRounds" | "draftGateConfig" | "preApprovalGateConfig">) {
   return {
@@ -1817,7 +1825,7 @@ export function buildSharedEvaluatorInput({ context, maxCopilotRounds, draftGate
     // "zero unresolved threads" (the exhaustion note's own promise) rather
     // than trusting a stale/compound lifecycleState label alone.
     unresolvedThreadCount: context.snapshot?.unresolvedThreadCount ?? null,
-    staleGateRoundThreadsOnly: context.staleGateRoundThreadsOnly === true,
+    staleGateRoundThreadsOnly: readBool(context.staleGateRoundThreadsOnly),
     sameHeadCleanConverged: context.interpretation.sameHeadCleanConverged,
     copilotConvergenceOk: context.copilotBodyConvergence?.ok === true,
     // Current-head Copilot review evidence, fed alongside sameHeadCleanConverged so
@@ -1825,12 +1833,12 @@ export function buildSharedEvaluatorInput({ context, maxCopilotRounds, draftGate
     // (never a raw across-PR copilotReviewRoundCount, which counts prior-head rounds).
     copilotReviewOnCurrentHead: context.snapshot?.copilotReviewOnCurrentHead === true,
     // Without it the evaluator refuses gate entry for an unavailable Copilot that the lifecycle state already reports.
-    copilotRequestNotObservable: context.snapshot?.copilotRequestNotObservable === true,
+    copilotRequestNotObservable: readBool(context.copilotRequestNotObservableUnread === true ? NOT_READ : context.snapshot?.copilotRequestNotObservable),
     // Blocks the evaluator's absent-review round-cap grant.
     copilotPriorHeadBodyFeedbackUnresolved: context.snapshot?.copilotPriorHeadBodyFeedbackUnresolved ?? null,
     // Operator-marker suppression OR carried convergence: see
     // loadPrGateCoordinationContext and _copilot-convergence-carry.mjs.
-    postConvergenceReviewSuppressed: context.postConvergenceReviewSuppressed === true,
+    postConvergenceReviewSuppressed: readBool(context.postConvergenceReviewSuppressed),
     // Independent gate-ENTRY re-check: fed alongside (not derived from)
     // sameHeadCleanConverged, so an outstanding request on the current head refuses
     // RUN_PRE_APPROVAL_GATE even if sameHeadCleanConverged were somehow stale/wrong.
@@ -1898,9 +1906,9 @@ export function buildGateCoordinationEvaluatorInput({
     // evidence.mjs's own unresolved-thread report for the same PR state.
     unresolvedGateThreadCount: context.unresolvedGateThreadCount ?? null,
     unresolvedUndeferredGateThreadCount: context.unresolvedUndeferredGateThreadCount ?? null,
-    hasPriorPreApprovalCodeActThreads: context.hasPriorPreApprovalCodeActThreads === true,
+    hasPriorPreApprovalCodeActThreads: readBool(context.hasPriorPreApprovalCodeActThreads),
     // GATE-EXEC-LIGHT-ESCALATION: the inline verdicts that the merge check refuses for the gate:full label, from the same facts it reads.
-    gateFullInvalidated: context.gateEvidence.fanoutEnforcement?.hasFullLabel === true
+    gateFullInvalidated: context.gateEvidence.fanoutEnforcement?.fullLabelUnread === true ? NOT_READ : context.gateEvidence.fanoutEnforcement?.hasFullLabel === true
       ? context.gateEvidence.fanoutEnforcement.gates.filter((gate: Json) => gate.executionMode === "inline_single_agent").map((gate: Json) => gate.name)
       : [],
     postConvergenceSignificantChange,
@@ -1999,7 +2007,8 @@ export async function detectPrGateCoordinationState(options: DetectTarget, baseR
   const cap = (isDraft ? draftGateConfig : preApprovalGateConfig).maxReviewRounds ?? 0;
   let capBrakesError: any = null;
   let capBrakesUnread = false;
-  let roundUnread = false;
+  // With no boolean isDraft the gate is unknown, so the round facts are not read.
+  let roundUnread = typeof isDraft !== "boolean";
   const round = typeof isDraft === "boolean" && cap > 0
     ? await countCapRounds(review, { repoRoot, prBase: prBaseRefName, includeLiveCurrentHead: true }).catch((error) => {
         if (error?.code === OUT_OF_BAND_WRITE) throw error;
@@ -2026,6 +2035,10 @@ export async function detectPrGateCoordinationState(options: DetectTarget, baseR
     : NOT_READ;
   const bodyOnlyRetire = await resolveBodyOnlyRetire(context, { repoRoot, config });
   const lowOnlyExit = await resolveLowOnlyDraftExit(context, { repoRoot, deferred, runtime }).catch((error): typeof NOT_READ => { if (error?.code === OUT_OF_BAND_WRITE) throw error; return NOT_READ; });
+  // The three probes above skip an unreadable ledger, so their empty answer then comes from a partial read.
+  // An out-of-band edit already threw in resolveCapBrakes.
+  let ledgerUnread = false;
+  if (typeof isDraft === "boolean") await readClosedPriorRoundLogs(review, { repoRoot, includeLiveCurrentHead: true, includeRetainedCurrentHead: true, onUnreadable: () => { ledgerUnread = true; }, onOutOfBand: () => { ledgerUnread = true; } });
   let result: ReturnType<typeof evaluatePrGateCoordination> & Record<string, any> = evaluatePrGateCoordination(buildGateCoordinationEvaluatorInput({
     context: evaluatorContext,
     maxCopilotRounds,
@@ -2048,9 +2061,9 @@ export async function detectPrGateCoordinationState(options: DetectTarget, baseR
     draftRefusedItems: roundUnread ? NOT_READ : items ?? NOT_READ,
     roundGrant: roundUnread ? NOT_READ : roundGrant,
     preApprovalRefusal: roundUnread ? NOT_READ : !isDraft && refused ? { spent, items: items ?? [] } : null,
-    draftOpenActList,
-    bodyOnlyRetire,
-    lowOnlyExit,
+    draftOpenActList: draftOpenActList ?? (ledgerUnread ? NOT_READ : null),
+    bodyOnlyRetire: bodyOnlyRetire || (ledgerUnread ? NOT_READ : false),
+    lowOnlyExit: lowOnlyExit ?? (ledgerUnread ? NOT_READ : null),
     operatorFocus: deferred.size > 0,
     capBrakes: capBrakesUnread ? NOT_READ : capBrakes,
   }));

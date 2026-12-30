@@ -232,7 +232,7 @@ interface GateEntry {
 }
 interface FanoutEnforcement {
   required: boolean; gates: GateEntry[]; requireProvenance?: boolean; rejectForeignAngles?: boolean; lightMode?: boolean;
-  hasFullLabel?: boolean; actList?: Awaited<ReturnType<typeof readActListInAny>>; editedLogs?: string[];
+  hasFullLabel?: boolean; fullLabelUnread?: boolean; actList?: Awaited<ReturnType<typeof readActListInAny>>; editedLogs?: string[];
 }
 export function parseDetectCheckpointEvidenceCliArgs(argv: readonly string[]): CliOptions {
   const { tokens } = parseArgs({
@@ -1484,6 +1484,7 @@ async function gatherCheckpointEvidenceRaw(options: GatherOptions, { env = proce
   // (and every existing caller/test) makes NO extra gh call and stays unchanged.
   let baseRef: string | null = null;
   let hasFullLabel = false;
+  let fullLabelUnread = false;
   const anyInlineVerdict = [draftGateMarker, preApprovalGateMarker].some(
     (marker) => marker.visible && marker.executionMode === "inline_single_agent",
   );
@@ -1499,6 +1500,7 @@ async function gatherCheckpointEvidenceRaw(options: GatherOptions, { env = proce
       hasFullLabel = Array.isArray(lightFacts?.labels)
         && lightFacts.labels.some((label: Json) => (typeof label === "string" ? label : label?.name) === GATE_FULL_LABEL);
     } catch {
+      fullLabelUnread = true;
       // Fail CLOSED: without the label/base facts we cannot safely accept an
       // inline verdict, so leave baseRef null (scope underivable → rejected).
     }
@@ -1541,7 +1543,7 @@ async function gatherCheckpointEvidenceRaw(options: GatherOptions, { env = proce
     // buildPreMergeGateCheck's fail-closed handling is reachable without
     // threading the raw reviews array through it.
     reviewsReadFailed,
-    fanoutEnforcement,
+    fanoutEnforcement: fanoutEnforcement && fullLabelUnread ? { ...fanoutEnforcement, fullLabelUnread } : fanoutEnforcement,
     ...(runnerOwnership.status !== "skipped_no_async_run_id" ? { runnerOwnership } : {}),
     staleRunner: {
       status: staleRunnerDetection.status,

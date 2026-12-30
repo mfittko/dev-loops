@@ -43,7 +43,7 @@ import { resolveLedgerCheckouts } from "../loop/_repo-root-resolver.mts";
 // A review as GraphQL or REST answers it; the two shapes name some fields differently.
 type Review = any;
 interface PrTarget { repo: string; pr: number | string }
-export interface DispositionRuntime { env?: NodeJS.ProcessEnv; cwd?: string; repoRoot?: string; ledgerCheckouts?: string[]; runChild?: any }
+export interface DispositionRuntime { env?: NodeJS.ProcessEnv; cwd?: string; repoRoot?: string; ledgerCheckouts?: string[]; runChild?: any; onUnread?: () => void }
 
 const readComments = (target: PrTarget, { env = process.env, runChild }: DispositionRuntime) => readIssueCommentRows(target, { env, runChild });
 
@@ -179,6 +179,7 @@ export async function resolveCopilotBodyDisposition(
   try {
     markers = await fetchCopilotBodyDispositionMarkers({ repo, pr }, runtime);
   } catch (error) {
+    runtime.onUnread?.();
     return notCleared(`disposition records unreadable: ${error instanceof Error ? error.message : String(error)}`);
   }
   if (preferOperator) {

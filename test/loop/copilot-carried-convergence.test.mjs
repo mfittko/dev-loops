@@ -1429,10 +1429,10 @@ describe("a zero-file Copilot review is not clean (ADR 0237)", () => {
   const ZERO = "Copilot wasn't able to review any files in this pull request.";
   const below = { copilotReviewRoundCount: 1, effectiveCap: 5 };
   const atCap = { copilotReviewRoundCount: 5, effectiveCap: 5 };
-  const carry = async (fixture, extra = {}) => {
+  const carry = async (fixture, extra = {}, runtimeExtra = {}) => {
     const { reviews, shared } = scenario({ delta: CODE_DELTA, priorBody: ZERO, ...fixture });
     const { runtime } = runtimeFor(shared);
-    return resolveCarriedConvergence({ repo: REPO, pr: PR, currentHeadSha: HEAD, prData: { reviews }, copilotReviewRequestStatus: "none", ...extra }, runtime);
+    return resolveCarriedConvergence({ repo: REPO, pr: PR, currentHeadSha: HEAD, prData: { reviews }, copilotReviewRequestStatus: "none", ...extra }, { ...runtime, ...runtimeExtra });
   };
 
   it("below the cap it does not carry and the request tool re-requests", async () => {
@@ -1473,8 +1473,10 @@ describe("a zero-file Copilot review is not clean (ADR 0237)", () => {
 
   it("a failed PR-reviews read with a readable issue-comment stream refuses with copilot_reviews_unreadable", async () => {
     const own = [thread({ isResolved: true, reviewId: "PRR_prior" })];
-    const refused = await carry({ priorBody: YELLOW, threads: own, gatePassedRead: { reviewsFail: true } }, below);
+    let unread = 0;
+    const refused = await carry({ priorBody: YELLOW, threads: own, gatePassedRead: { reviewsFail: true } }, below, { onUnread: () => { unread += 1; } });
     assert.equal(refused.carried, false);
     assert.match(refused.reason, /^copilot_reviews_unreadable/);
+    assert.equal(unread, 1);
   });
 });

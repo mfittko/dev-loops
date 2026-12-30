@@ -21,11 +21,12 @@ export function recordPath(repo: string, pr: number | string, { checkpointDir }:
   return path.join(dir, FILENAME);
 }
 
-async function readRaw(file: string) {
+async function readRaw(file: string, onUnread?: () => void) {
   try {
     const parsed = parseJsonText(await readFile(file, "utf8"));
     return parsed && typeof parsed === "object" ? (parsed as any) : null;
-  } catch {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") onUnread?.();
     return null;
   }
 }
@@ -65,8 +66,8 @@ export async function recordUnobservableRequest({ repo, pr, headSha }: { repo: s
 // True when the record for the current head reaches the request threshold.
 // A record at another head carries over when the current head only integrates `baseRef`
 // into it (Copilot availability does not depend on the merged base content).
-export async function readRequestNotObservable({ repo, pr, headSha, baseRef, repoRoot }: { repo: string; pr: number; headSha?: string | null; baseRef?: string | null; repoRoot: string }, { baseOnlyMerge = fixerEmitCarryAccepts, ...opts }: { baseOnlyMerge?: typeof fixerEmitCarryAccepts; checkpointDir?: string } = {}) {
-  const record = await readRaw(recordPath(repo, pr, opts));
+export async function readRequestNotObservable({ repo, pr, headSha, baseRef, repoRoot }: { repo: string; pr: number; headSha?: string | null; baseRef?: string | null; repoRoot: string }, { baseOnlyMerge = fixerEmitCarryAccepts, onUnread, ...opts }: { baseOnlyMerge?: typeof fixerEmitCarryAccepts; checkpointDir?: string; onUnread?: () => void } = {}) {
+  const record = await readRaw(recordPath(repo, pr, opts), onUnread);
   const reached = (n: unknown) => Number.isInteger(n) && (n as number) >= REQUEST_NOT_OBSERVABLE_THRESHOLD; // cast: an integer is a number.
   if (!record || !isHead(headSha)
     || !reached(record.unobservableRequests)) return false;
@@ -75,6 +76,7 @@ export async function readRequestNotObservable({ repo, pr, headSha, baseRef, rep
   try {
     return (await baseOnlyMerge({ originHead: record.headSha, headSha, baseRef, repoRoot })) === true;
   } catch {
+    onUnread?.();
     return false;
   }
 }
