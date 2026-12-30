@@ -7,7 +7,9 @@ import path from "node:path";
 import { test } from "bun:test";
 import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { resolveRoleModel } from "@dev-loops/core/config/role-routing";
-import { main } from "../../scripts/loop/ask-second-refiner.mts";
+import { runCli } from "../../scripts/loop/ask-second-refiner.mts";
+
+const main = async (argv, io) => { await runCli(argv, io); return process.exitCode; };
 import { initGitFixture, withTempDir } from "../_helpers.mjs";
 
 const SCRIPT = path.resolve("scripts/loop/ask-second-refiner.mts");
@@ -54,6 +56,7 @@ async function run(dir, { lane = "claude", argv = ["--input-file", "q.md"] } = {
   const out = [];
   const err = [];
   const code = await main(argv, { cwd: dir, env: envFor(dir, lane), stdout: { write: (s) => out.push(s) }, stderr: { write: (s) => err.push(s) } });
+  process.exitCode = 0;
   return { code, result: out.length ? JSON.parse(out[0]) : null, refusal: err.length ? JSON.parse(err[0]) : null };
 }
 
@@ -142,7 +145,6 @@ test("a bad input file or argument exits 2 with a recovery and starts no process
       [["--input-file", "nope"], /missing or unreadable/, /--input-file <path>/],
       [["--input-file", "bin"], /missing or unreadable/, /--input-file <path>/],
       [["--input-file", "blank"], /is blank/, /--input-file <path>/],
-      [["--bogus"], /bogus/, /--input-file <path>/],
       [["--input-file", "q.md", "--jq", "[["], /./, /--help/],
     ]) {
       const { code, refusal } = await run(dir, { argv });

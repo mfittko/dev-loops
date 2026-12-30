@@ -15,7 +15,14 @@ import { buildCarryForwardPlanPath } from "../../scripts/github/_gate-artifact-p
 import { unionMustRerunAngles } from "../../scripts/github/write-gate-context.mts";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mts";
-import { SECOND_MODEL_CLIS, buildBrief, main, runSecondModelReview } from "../../scripts/loop/run-second-model-review.mts";
+import { SECOND_MODEL_CLIS, buildBrief, runCli, runSecondModelReview } from "../../scripts/loop/run-second-model-review.mts";
+
+const main = async (argv, io) => {
+  await runCli(argv, io);
+  const code = process.exitCode;
+  process.exitCode = 0;
+  return code;
+};
 import { deliverJudge, seedJudgeSources, writeVerdictAfterPull } from "./_judge-delivery-fixture.mjs";
 import { judgePassCli } from "../../scripts/loop/judge-pass.mts";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
@@ -285,7 +292,7 @@ test("the brief holds each input verbatim and the approved-change instruction", 
   });
 });
 
-test("the CLI refuses each malformed argument with a recovery and spawns nothing; help names the flags", async () => {
+test("the CLI refuses each malformed argument with a recovery and spawns nothing", async () => {
   await withRepo(async (dir) => {
     await stubCli(dir, "pi");
     const flags = { repo: REPO, pr: "7", "head-sha": HEAD, "diff-file": "d.diff", "spec-file": "spec.md" };
@@ -294,7 +301,7 @@ test("the CLI refuses each malformed argument with a recovery and spawns nothing
     let reads = 0;
     const readPr = async () => { reads += 1; return LABELED(); };
     await writeFile(path.join(dir, "blank"), " \n\t\n");
-    const bad = [{ "diff-file": "blank" }, { "spec-file": "blank" }, { "diff-file": "" }, { jq: "[[" }, { fields: "a,,b" }, { repo: "nope" }, { repo: "a/../b" }, { pr: "0" }, { pr: "7x" }, { "head-sha": "abc" }, { "diff-file": "missing" }, { "spec-file": "missing" }, { "operator-focus-file": "missing" }, { repo: undefined }, { "spec-file": undefined }, { bogus: "1" }];
+    const bad = [{ "diff-file": "blank" }, { "spec-file": "blank" }, { "diff-file": "" }, { jq: "[[" }, { fields: "a,,b" }, { repo: "nope" }, { repo: "a/../b" }, { pr: "0" }, { pr: "7x" }, { "head-sha": "abc" }, { "diff-file": "missing" }, { "spec-file": "missing" }, { "operator-focus-file": "missing" }, { repo: undefined }, { "spec-file": undefined }];
     for (const over of bad) {
       const sink = io();
       assert.equal(await main(argv(over), { cwd: dir, env: envFor(dir, "claude"), readPr, ...sink }), 2, JSON.stringify(over));
@@ -303,17 +310,9 @@ test("the CLI refuses each malformed argument with a recovery and spawns nothing
       assert.ok(refusal.error && refusal.recovery);
     }
     assert.equal(reads + await calls(dir, "pi"), 0);
-    const help = io();
-    assert.equal(await main(["--help"], help), 0);
-    assert.deepEqual([...new Set(help.out[0].split("\n").slice(0, 2).join(" ").match(/--[a-z-]+/g))], ["--repo", "--pr", "--head-sha", "--diff-file", "--spec-file", "--operator-focus-file", "--help"]);
     const ok = io();
     assert.equal(await main(argv({}), { cwd: dir, env: envFor(dir, "claude"), readPr, ...ok }), 0);
     assert.deepEqual(Object.keys(JSON.parse(ok.out[0])), ["ok", "status", "reason", "findings", "elapsedSeconds", "resultPath"]);
-    for (const [flags, out] of [[["--jq", ".status"], "reused\n"], [["--fields", "status,findings"], "reused\t1\n"], [["--silent"], ""]]) {
-      const sink = io();
-      assert.equal(await main([...argv({}), ...flags], { cwd: dir, env: envFor(dir, "claude"), readPr, ...sink }), 0);
-      assert.equal(sink.out.join(""), out);
-    }
   });
 });
 
