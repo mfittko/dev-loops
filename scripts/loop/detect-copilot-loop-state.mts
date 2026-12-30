@@ -3,7 +3,6 @@ import { readFile } from "node:fs/promises";
 import { parseCommandArgs, parsePrNumber, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import {
   buildParseError,
-  formatCliError,
   isDirectCliRun,
   parseJsonText,
 } from "../_core-helpers.mts";
@@ -18,7 +17,7 @@ import { resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { autoDetectSnapshot } from "./_copilot-loop-snapshot.mts";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
-import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mts";
+import { loadCommentTrustConfig, TRUST_REFUSAL } from "../github/_comment-trust-config.mts";
 const USAGE = `Usage:
   detect-copilot-loop-state.mjs --repo <owner/name> --pr <number>
   detect-copilot-loop-state.mjs --input <path>
@@ -153,11 +152,11 @@ async function operate(options: Options, { env, ghCommand, runChild = defaultRun
   };
 }
 const SHELL: CommandShell<Options, unknown, Seams> = {
+  ...TRUST_REFUSAL,
+  loadTrust: () => loadCommentTrustConfig(),
   usage: `${USAGE}\n`,
   parse: parseDetectCliArgs,
-  loadTrust: () => loadCommentTrustConfigOrExit(undefined),
   operate,
-  formatError: formatCliError,
   strictPaths: false,
 };
 export async function runCli(argv: string[], io?: CommandIo & Seams) {
