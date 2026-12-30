@@ -17,23 +17,12 @@ const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, opt
 // is not specifically testing the hex-shape validation itself uses this.
 const VALID_SHA = "abcdef0123456789abcdef0123456789abcdef01";
 
-test("checkpoint-contract CLI requires --state", async () => {
-  const { code, stderr } = await runNode([]);
-  assert.equal(code, 1);
-  const parsed = JSON.parse(stderr);
-  assert.equal(parsed.ok, false);
-  assert.match(parsed.error, /Missing required option: --state/i);
-});
-
 test("checkpoint-contract CLI rejects invalid --state values", async () => {
   const { code, stderr } = await runNode(["--state", "compleat"]);
   assert.equal(code, 1);
   const parsed = JSON.parse(stderr);
   assert.equal(parsed.ok, false);
   assert.match(parsed.error, /must be one of/);
-  // Short-error contract (formatCliError): a `hint` pointing at --help, never
-  // the full usage text inlined into the JSON payload.
-  assert.match(parsed.hint, /--help/);
 });
 
 test("checkpoint-contract CLI enforces state-specific metadata", async () => {

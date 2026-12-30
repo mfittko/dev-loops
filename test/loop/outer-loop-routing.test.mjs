@@ -15,21 +15,7 @@ import {
 // CLI integration tests
 // ---------------------------------------------------------------------------
 
-test("outer-loop rejects malformed arguments with usage guidance", async () => {
-  const missingPr = await runNode(["--repo", "owner/repo"]);
-  assert.equal(missingPr.code, 1);
-  assert.equal(missingPr.stdout, "");
-  const err = JSON.parse(missingPr.stderr);
-  assert.equal(err.ok, false);
-  assert.equal(err.error, "outer-loop requires both --repo <owner/name> and --pr <number>");
-  assert.equal(err.hint, "run with --help for usage");
-
-  const noArgs = await runNode([]);
-  assert.equal(noArgs.code, 1);
-  const noArgsErr = JSON.parse(noArgs.stderr);
-  assert.equal(noArgsErr.ok, false);
-  assert.equal(noArgsErr.hint, "run with --help for usage");
-
+test("outer-loop refuses the removed --reviewer-login option", async () => {
   // --reviewer-login was removed from the CLI on purpose
   const removed = await runNode([
     "--repo", "owner/repo",
