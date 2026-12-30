@@ -15,7 +15,14 @@ import { buildCarryForwardPlanPath } from "../../scripts/github/_gate-artifact-p
 import { unionMustRerunAngles } from "../../scripts/github/write-gate-context.mts";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mts";
-import { SECOND_MODEL_CLIS, buildBrief, main, runSecondModelReview } from "../../scripts/loop/run-second-model-review.mts";
+import { SECOND_MODEL_CLIS, buildBrief, runCli, runSecondModelReview } from "../../scripts/loop/run-second-model-review.mts";
+
+const main = async (argv, io) => {
+  await runCli(argv, io);
+  const code = process.exitCode;
+  process.exitCode = 0;
+  return code;
+};
 import { deliverJudge, seedJudgeSources, writeVerdictAfterPull } from "./_judge-delivery-fixture.mjs";
 import { judgePassCli } from "../../scripts/loop/judge-pass.mts";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
@@ -294,7 +301,7 @@ test("the CLI refuses each malformed argument with a recovery and spawns nothing
     let reads = 0;
     const readPr = async () => { reads += 1; return LABELED(); };
     await writeFile(path.join(dir, "blank"), " \n\t\n");
-    const bad = [{ "diff-file": "blank" }, { "spec-file": "blank" }, { "diff-file": "" }, { jq: "[[" }, { fields: "a,,b" }, { repo: "nope" }, { repo: "a/../b" }, { pr: "0" }, { pr: "7x" }, { "head-sha": "abc" }, { "diff-file": "missing" }, { "spec-file": "missing" }, { "operator-focus-file": "missing" }, { repo: undefined }, { "spec-file": undefined }, { bogus: "1" }];
+    const bad = [{ "diff-file": "blank" }, { "spec-file": "blank" }, { "diff-file": "" }, { jq: "[[" }, { fields: "a,,b" }, { repo: "nope" }, { repo: "a/../b" }, { pr: "0" }, { pr: "7x" }, { "head-sha": "abc" }, { "diff-file": "missing" }, { "spec-file": "missing" }, { "operator-focus-file": "missing" }, { repo: undefined }, { "spec-file": undefined }];
     for (const over of bad) {
       const sink = io();
       assert.equal(await main(argv(over), { cwd: dir, env: envFor(dir, "claude"), readPr, ...sink }), 2, JSON.stringify(over));

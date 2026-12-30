@@ -884,10 +884,7 @@ Local WebKit/Playwright smoke path:
 
 Mid-flight operator steering CLI for active dev loops.
 
-Subcommands:
-- `submit` — submit a steering directive to a specific run
-- `promote` — explicitly promote queued steering for a specific run at a known loop state
-- `status` — inspect the current steering state for a run
+Run `steer-loop.mjs <subcommand> --help` for the subcommands, options and output shapes.
 
 Contract:
 - persists steering state to a JSON file (default: `.pi/steering/<owner>/<repo>/pr-<n>.json` for operator-facing `--repo/--pr` mode; `.pi/steering/<run-id>.json` for low-level `--run-id` mode)
@@ -904,12 +901,3 @@ Contract:
 - rejected operator-facing submits leave any trusted durable steering file unchanged; when the
   persisted file is malformed or target-mismatched, the response may include a fresh synthetic
   target-scoped `steeringState` for deterministic readback without trusting broken persisted data
-
-Success output shape:
-- `submit`: `{ "ok": true, "acknowledgement": { ... }, "result": { ... }, "steeringState": { ... } }`
-- `promote`: `{ "ok": true, "promotedCount": <n>, "promoted": [ ... ], "steeringState": { ... } }`
-- `status`: `{ "ok": true, "status": { ... } }`
-
-Failure behavior:
-- argument/usage errors emit `{ "ok": false, "error": "...", "usage": "..." }` on stderr and exit non-zero
-- runtime failures emit `{ "ok": false, "error": "..." }` on stderr and exit non-zero

@@ -333,6 +333,5 @@ test("the CLI refuses missing, foreign and unknown arguments and needs exactly o
     [write.slice(0, 7), /Missing required --costs/u],
     [["brief"], /Missing required --run-dir/u],
     [["brief", "--run-dir", "/d", "--pr", "4"], /--pr does not belong to brief/u],
-    [["brief", "--flow", "f"], /Unknown argument: --flow/u],
   ]) assert.throws(() => parseUsabilityJudgeCliArgs(argv), pattern);
 });

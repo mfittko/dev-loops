@@ -1,0 +1,1 @@
+- The usability, `visual-grill-capture`, `steer` and second-model commands run on the command runner: a wrong `--jq` or `--fields` exits 2, and an unknown option names its recovery (#4622)

@@ -116,6 +116,9 @@ const DIFFERENCES = {
   "scripts/loop/rendered-artifact-ci-changes.mjs --no-such-option": unknown("--no-such-option", HELP, { hint: USAGE_HINT }),
   "scripts/loop/rendered-artifact-ci-changes.mjs --jq": hinted("Missing value for --jq"),
   "scripts/loop/rendered-artifact-ci-changes.mjs --fields": hinted("Missing value for --fields"),
+  // The two model commands took the unknown-option text of the parser of Node; they now name the shared one.
+  "scripts/loop/ask-second-refiner.mjs --no-such-option": unknown("--no-such-option"),
+  "scripts/loop/run-second-model-review.mjs --no-such-option": unknown("--no-such-option"),
   "scripts/loop/pi-intercom-listener.mjs --no-such-option": { stdout: unknown("--no-such-option") },
   // The record ignored the inline value; the command now refuses it.
   ...Object.fromEntries(["assert", "claim", "handoff", "release", "status", "takeover"].map((sub) =>
