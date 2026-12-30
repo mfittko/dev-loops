@@ -740,3 +740,19 @@ test("followUp: every fingerprint rejected posts no release-issue comment and no
   assert.match(result.postMerge.deferralFollowUp.reason, /^skipped: the operator rejected every remaining deferred finding on issue 41/);
   assert.equal(posted(runs).length + linked(runs).length, 0);
 }));
+
+for (const step of ["fastForward", "worktreeCleanup", "deferralFollowUp", "board", "actions"]) {
+  test(`a second run of the later steps after a failed ${step} step completes them`, withRepo({ actions: [{ name: "touch-marker", run: `touch ${MARKER}` }] }, async (repo) => {
+    const context = {
+      mainCheckout: repo.mainCheckout, cwd: process.cwd(), repo: OPTIONS.repo, pr: OPTIONS.pr, branch: BRANCH, headSha: git(repo.worktree, ["rev-parse", "HEAD"]),
+      closingIssues: [], env: process.env, ghJson: async () => [], runChild: async () => ({ code: 0, stdout: "", stderr: "" }), cleanupWorktree,
+    };
+    const first = await runPostMergeSteps(context, { [step]: async () => { throw new Error("step failed"); } });
+    assert.match(first[step].reason, /step failed/);
+    const second = await runPostMergeSteps(context);
+    assert.equal(second.fastForward.status === "fast_forwarded" || second.fastForward.status === "already_up_to_date", true, JSON.stringify(second.fastForward));
+    for (const name of ["worktreeCleanup", "deferralFollowUp", "board", "actions"]) assert.equal(second[name].ok, true, `${name}: ${JSON.stringify(second[name])}`);
+    assert.equal(existsSync(repo.worktree), false);
+    assert.equal(localMain(repo), originMain(repo));
+  }));
+}
