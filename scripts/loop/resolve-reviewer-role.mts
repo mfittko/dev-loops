@@ -41,7 +41,8 @@ import { resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { requireTokenValue } from "../_cli-primitives.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, matchJqOutputToken, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { resolveRepoRoot } from "./_repo-root-resolver.mts";
 
 const USAGE = `Usage: resolve-reviewer-role.mjs --gate <${REVIEW_OPERATIONS.join("|")}> --angle <name> [--harness <pi|claude|codex>]
@@ -127,11 +128,19 @@ Exit codes:
   1  ok: false — config-layer errors present (any selector, role mode included), or angle does not belong to the operation's pool
   2  Argument/runtime error, or invalid --jq filter`;
 
-const parseError = buildParseError(USAGE);
 const HARNESSES = new Set(["pi", "claude", "codex"]);
 
-export function parseResolveReviewerRoleCliArgs(argv, { env = process.env } = {}) {
-  const options = { help: false, gate: null, angle: null, harness: null, conductor: false, role: null };
+interface Options extends OutputOptions {
+  gate: string | null;
+  angle: string | null;
+  harness: string | null;
+  conductor: boolean;
+  role: string | null;
+}
+
+export function parseResolveReviewerRoleCliArgs(argv: readonly string[], { env = process.env } = {}): Options {
+  const parseError = buildParseError(USAGE);
+  const options: Options = { help: false, gate: null, angle: null, harness: null, conductor: false, role: null };
   const { tokens } = parseArgs({
     args: [...argv],
     options: {
@@ -148,7 +157,7 @@ export function parseResolveReviewerRoleCliArgs(argv, { env = process.env } = {}
     tokens: true,
   });
   for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
+    if (token.kind === "positional") throw unknownArgumentError(token.value, parseError, { help: true });
     if (token.kind !== "option") continue;
     if (token.name === "help") { options.help = true; return options; }
     if (token.name === "conductor") { if (token.inlineValue !== undefined) throw parseError("--conductor does not accept a value"); options.conductor = true; continue; }
@@ -157,13 +166,14 @@ export function parseResolveReviewerRoleCliArgs(argv, { env = process.env } = {}
     if (token.name === "role") { options.role = requireTokenValue(token, parseError).trim(); continue; }
     if (token.name === "harness") { options.harness = requireTokenValue(token, parseError).trim(); continue; }
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
+    throw unknownArgumentError(token.rawName, parseError, { help: true });
   }
   if (options.conductor || options.role !== null) {
     if ((options.conductor && options.role !== null) || options.gate !== null || options.angle !== null) throw parseError("--conductor/--role cannot be mixed with each other or --gate or --angle");
     const selector = options.conductor ? "--conductor" : "--role";
     if (options.role === "") throw parseError("--role requires a nonempty name");
-    if (options.harness !== "codex" && !(["claude", "pi"].includes(options.harness) && options.role !== null)) throw parseError(`${selector} requires --harness codex${options.role !== null ? ", claude or pi" : ""}`);
+    // cast: includes reads a null harness as no member.
+    if (options.harness !== "codex" && !(["claude", "pi"].includes(options.harness as string) && options.role !== null)) throw parseError(`${selector} requires --harness codex${options.role !== null ? ", claude or pi" : ""}`);
     return options;
   }
   if (!options.gate) {
@@ -185,37 +195,43 @@ export function parseResolveReviewerRoleCliArgs(argv, { env = process.env } = {}
 }
 
 /** The Agent `model` a Claude or Pi dispatcher passes for a routine role; null means pass none. */
-function resolveAgentRoleModel({ config, errors = [] }, role, harness) {
+function resolveAgentRoleModel({ config, errors = [] }: Awaited<ReturnType<typeof loadDevLoopConfig>>, role: string, harness: string) {
   return { ok: errors.length === 0, role, harness, model: errors.length ? null : resolveRoleModel(config, { role, harness }), configErrors: errors };
 }
 
-export async function runCli(argv = process.argv.slice(2), { repoRoot = resolveRepoRoot(process.cwd()), env = process.env } = {}) {
-  const options = parseResolveReviewerRoleCliArgs(argv, { env });
-  if (options.help) {
-    process.stdout.write(`${USAGE}\n`);
-    return { ok: true, help: true };
-  }
+async function resolveRole(options: Options, repoRoot: string): Promise<{ ok: boolean }> {
   const loadResult = await loadDevLoopConfig({ repoRoot });
-  const result = options.role !== null && options.harness !== "codex" ? resolveAgentRoleModel(loadResult, options.role, options.harness)
-    : options.conductor ? resolveConductorDispatch(loadResult, { harness: options.harness })
-    : options.role !== null ? resolveRoleDispatch(loadResult, { role: options.role, harness: options.harness }) : resolveOperationReviewerRole(loadResult, {
+  // cast: the parser sets a harness in every mode and the gate and angle in angle mode.
+  const harness = options.harness as string;
+  return options.role !== null && harness !== "codex" ? resolveAgentRoleModel(loadResult, options.role, harness)
+    : options.conductor ? resolveConductorDispatch(loadResult, { harness })
+    : options.role !== null ? resolveRoleDispatch(loadResult, { role: options.role, harness }) : resolveOperationReviewerRole(loadResult, {
     operation: options.gate,
     angle: options.angle,
-    harness: options.harness,
-  });
-  const emitted = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
-  // emitResult's --jq + --silent path reports the jq PREDICATE's truthiness
-  // (e.g. `.persona` is a non-empty string even for a non-member/fallback
-  // role), not `result.ok` — that would let a blocked reviewer read exit 0.
-  // The reviewer exit-code boundary is `result.ok`, full stop; only a genuine
-  // emit-time error (invalid --jq/--fields, exit 2) overrides it.
-  process.exitCode = emitted === 2 ? 2 : (result.ok ? 0 : 1);
-  return result;
+    harness,
+  // cast: the parser checks the gate, the angle and the harness.
+  } as Parameters<typeof resolveOperationReviewerRole>[1]);
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error, { usage: USAGE })}\n`);
-    process.exitCode = 2;
-  });
+type Seams = { repoRoot?: string };
+const formatWithUsage = (error: unknown) => formatCliError(error, { usage: USAGE });
+const SHELL: CommandShell<Options, { ok: boolean }, Seams> = {
+  usage: `${USAGE}\n`,
+  // The harness default comes from the process environment.
+  parse: (argv) => parseResolveReviewerRoleCliArgs(argv),
+  operate: (options, { repoRoot = resolveRepoRoot(process.cwd()) }) => resolveRole(options, repoRoot),
+  argumentExit: 2,
+  formatArgumentError: formatWithUsage,
+  formatError: formatWithUsage,
+  errorExit: () => 2,
+  strictPaths: false,
+  // The reviewer exit-code boundary is `result.ok`, also under --silent with --jq (a --jq predicate
+  // of a blocked reviewer must not read exit 0); only an output-filter error (exit 2) overrides it.
+  exitCode: (result, _options, code) => (code === 2 ? 2 : (result.ok ? 0 : 1)),
+};
+
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

@@ -33,8 +33,9 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { compareSemver } from "../lib/semver.mts";
 import { requireTokenValue } from "../_cli-primitives.mts";
+import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mts";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
   resolve-verdict-ledger-source.mjs [--source-root <path>] [--installed-root <path>]
@@ -53,13 +54,11 @@ Optional:
 
 ${JQ_OUTPUT_USAGE}`.trim();
 
-const parseError = buildParseError(USAGE);
-
 // --- Pure version logic (unit-tested) ---
 
 // Split "1.2.3-rc.5" (or "v1.2.3", or "1.2.3") into { core:[1,2,3], pre:"rc.5"|null }.
 // Returns null for anything not parseable as a version core.
-export function splitVersion(value) {
+export function splitVersion(value: unknown) {
   if (typeof value !== "string") return null;
   const base = value.trim().replace(/^v/i, "");
   if (!base) return null;
@@ -72,7 +71,7 @@ export function splitVersion(value) {
 }
 
 // Decide which layout to prefer for verdict/ledger tooling.
-export function resolveVerdictLedgerSource({ installedVersion, sourceVersion }) {
+export function resolveVerdictLedgerSource({ installedVersion, sourceVersion }: { installedVersion?: string | null; sourceVersion?: string | null }) {
   const ip = String(installedVersion ?? "");
   const sp = String(sourceVersion ?? "");
   // compareSemver coerces an unparseable core to 0, so the splitVersion guard keeps "unparseable is never stale".
@@ -91,7 +90,7 @@ export function resolveVerdictLedgerSource({ installedVersion, sourceVersion }) 
 
 // --- Installed package-root detection (bounded candidates, mirrors dev-loop entrypoint) ---
 
-function readVersion(pkgRoot) {
+function readVersion(pkgRoot: string | null) {
   if (!pkgRoot) return null;
   const p = path.join(pkgRoot, "package.json");
   if (!existsSync(p)) return null;
@@ -127,8 +126,14 @@ async function detectInstalledRoot() {
   return null;
 }
 
-function parseResolveVerdictLedgerSourceCliArgs(argv) {
-  const options = { help: false, sourceRoot: undefined, installedRoot: undefined };
+interface Options extends OutputOptions {
+  sourceRoot?: string;
+  installedRoot?: string;
+}
+
+function parseResolveVerdictLedgerSourceCliArgs(argv: readonly string[]): Options {
+  const parseError = buildParseError(USAGE);
+  const options: Options = { help: false, sourceRoot: undefined, installedRoot: undefined };
   const { tokens } = parseArgs({
     args: [...argv],
     options: {
@@ -142,7 +147,7 @@ function parseResolveVerdictLedgerSourceCliArgs(argv) {
     tokens: true,
   });
   for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
+    if (token.kind === "positional") throw unknownArgumentError(token.value, parseError, { help: true });
     if (token.kind !== "option") continue;
     if (token.name === "help") {
       options.help = true;
@@ -159,26 +164,20 @@ function parseResolveVerdictLedgerSourceCliArgs(argv) {
     } else if (token.name === "fields") {
       options.fields = requireTokenValue(token, parseError);
     } else {
-      throw parseError(`Unknown argument: ${token.rawName}`);
+      throw unknownArgumentError(token.rawName, parseError, { help: true });
     }
   }
   return options;
 }
 
-export async function main(argv, io = { stdout: process.stdout, stderr: process.stderr }) {
-  const values = parseResolveVerdictLedgerSourceCliArgs(argv);
-  if (values.help) {
-    io.stdout.write(`${USAGE}\n`);
-    return 0;
-  }
+async function compareSources(values: Options) {
   const sourceRoot =
     values.sourceRoot ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
   const installedRoot = values.installedRoot ?? (await detectInstalledRoot());
   const sourceVersion = readVersion(sourceRoot) ?? "unknown";
   const installedVersion = readVersion(installedRoot) ?? "unknown";
-  let result;
   if (sourceVersion === "unknown" || installedVersion === "unknown") {
-    result = {
+    return {
       ok: true,
       preferredSource: "installed",
       stale: false,
@@ -186,23 +185,22 @@ export async function main(argv, io = { stdout: process.stdout, stderr: process.
       sourceVersion,
       reason: `Could not compare versions (source=${sourceVersion}, installed=${installedVersion}); keep the canonical installed layout.`,
     };
-  } else {
-    result = resolveVerdictLedgerSource({ installedVersion, sourceVersion });
   }
-  return emitResult(result, {
-    jq: values.jq,
-    silent: values.silent,
-    fields: values.fields,
-    stdout: io.stdout,
-    stderr: io.stderr,
-  });
+  return resolveVerdictLedgerSource({ installedVersion, sourceVersion });
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  main(process.argv.slice(2))
-    .then((code) => { process.exitCode = code; })
-    .catch((error) => {
-      process.stderr.write(`${formatCliError(error, { usage: USAGE })}\n`);
-      process.exitCode = 1;
-    });
+const formatWithUsage = (error: unknown) => formatCliError(error, { usage: USAGE });
+const SHELL: CommandShell<Options, unknown> = {
+  usage: `${USAGE}\n`,
+  parse: parseResolveVerdictLedgerSourceCliArgs,
+  operate: compareSources,
+  formatArgumentError: formatWithUsage,
+  formatError: formatWithUsage,
+  strictPaths: false,
+};
+
+export async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

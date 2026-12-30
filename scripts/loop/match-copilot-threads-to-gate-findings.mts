@@ -13,7 +13,8 @@ import { parseArgs } from "node:util";
 
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { requireTokenValue } from "../_cli-primitives.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, matchJqOutputToken, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { buildLogPath } from "../github/_gate-artifact-paths.mts";
 import { COPILOT_AUTHOR, COPILOT_BUCKETS } from "./gate-finding-classes.mts";
 import { resolveGateArtifactTmpRoot } from "./_repo-root-resolver.mts";
@@ -45,10 +46,18 @@ Only draft_gate-<sha>.json and draft_gate-<sha>.round-<N>.json round files are r
 ${JQ_OUTPUT_USAGE}
 `;
 
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => buildParseError(USAGE)(message);
+
+interface Thread {
+  pr: number;
+  path: string;
+  line?: number;
+  body?: unknown;
+}
+type FindingIndex = Map<number, Map<string, { angle: string | null; line: number | null }[]>>;
 
 // Real draft_gate angle names (packages/core/src/config/extension-defaults.yaml), keyed by the class names of COPILOT_BUCKETS.
-export const CLASS_ANGLES = {
+export const CLASS_ANGLES: Record<string, string[]> = {
   "edge-case-input-validation": ["input-validation", "correctness", "state-concurrency", "determinism"],
   "docs-help-description": ["contract-surface", "pr-description", "link-check"],
   tests: ["coverage"],
@@ -56,13 +65,13 @@ export const CLASS_ANGLES = {
 };
 
 // The same bucket table as gate-finding-classes.mjs, so the brief and this report give one class per thread.
-export function classifyThreadBody(body) {
+export function classifyThreadBody(body: unknown) {
   const text = String(body ?? "");
   return COPILOT_BUCKETS.find(([, pattern]) => pattern.test(text))?.[0] ?? "other";
 }
 
-export function parseArgsList(argv) {
-  const options = { help: false, threads: null, repo: null, findingsRoot: null, repoRoot: process.cwd(), jqOutput: {} };
+export function parseArgsList(argv: readonly string[]) {
+  const options: { help: boolean; threads: string | null; repo: string | null; findingsRoot: string | null; repoRoot: string; jqOutput: OutputOptions } = { help: false, threads: null, repo: null, findingsRoot: null, repoRoot: process.cwd(), jqOutput: {} };
   const { tokens } = parseArgs({
     args: [...argv],
     options: {
@@ -78,7 +87,7 @@ export function parseArgsList(argv) {
     tokens: true,
   });
   for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
+    if (token.kind === "positional") throw unknownArgumentError(token.value, parseError, { help: true });
     if (token.kind !== "option") continue;
     if (token.name === "help") { options.help = true; return options; }
     if (token.name === "threads") { options.threads = requireTokenValue(token, parseError); continue; }
@@ -86,7 +95,7 @@ export function parseArgsList(argv) {
     if (token.name === "findings-root") { options.findingsRoot = requireTokenValue(token, parseError); continue; }
     if (token.name === "repo-root") { options.repoRoot = requireTokenValue(token, parseError); continue; }
     if (matchJqOutputToken(token, options.jqOutput, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
+    throw unknownArgumentError(token.rawName, parseError, { help: true });
   }
   if (!options.threads) throw parseError("--threads <jsonl> is required");
   if (!options.findingsRoot) {
@@ -94,18 +103,18 @@ export function parseArgsList(argv) {
     // The main-anchored ledger is the authoritative copy (as in gate-finding-classes.mjs), never a worktree-local tmp/ copy.
     try {
       options.findingsRoot = path.dirname(path.dirname(buildLogPath({ repo: options.repo, pr: 1, gate: "draft_gate", headSha: "x", tmpRoot: resolveGateArtifactTmpRoot(options.repoRoot) })));
-    } catch (error) {
+    } catch (error: any) {
       throw parseError(error.message);
     }
   }
   return options;
 }
 
-export async function readThreads(file) {
+export async function readThreads(file: string): Promise<Thread[]> {
   let raw;
   try {
     raw = await readFile(file, "utf8");
-  } catch (error) {
+  } catch (error: any) {
     throw parseError(`Cannot read --threads file ${file}: ${error.message}`);
   }
   return raw.split("\n").flatMap((line, index) => {
@@ -124,25 +133,25 @@ export async function readThreads(file) {
   });
 }
 
-function findingFiles(finding) {
+function findingFiles(finding: any): string[] {
   const files = Array.isArray(finding?.files) ? finding.files : typeof finding?.file === "string" ? [finding.file] : [];
-  return files.filter((entry) => typeof entry === "string");
+  return files.filter((entry: unknown) => typeof entry === "string");
 }
 
 /** { index, skipped }: index is pr -> Map(path -> [{ angle, line }]) from every draft_gate-*.json round file under <root>/pr-<N>/; skipped counts unreadable or non-object ones. */
-export async function readFindingIndex(root) {
+export async function readFindingIndex(root: string) {
   let dirs;
   try {
     dirs = await readdir(root, { withFileTypes: true });
-  } catch (error) {
+  } catch (error: any) {
     throw parseError(`Cannot read --findings-root ${root}: ${error.message}`);
   }
-  const index = new Map();
+  const index: FindingIndex = new Map();
   let skipped = 0;
   for (const dir of dirs) {
     const match = /^pr-(\d+)$/.exec(dir.name);
     if (!dir.isDirectory() || !match) continue;
-    const byPath = new Map();
+    const byPath: NonNullable<ReturnType<FindingIndex["get"]>> = new Map();
     for (const name of await readdir(path.join(root, dir.name))) {
       if (!/^draft_gate-[0-9a-f]+(?:\.round-\d+)?\.json$/.test(name)) continue; // the ledger writer's names only: derived .consolidated/.act-list/... files are not rounds
       const file = path.join(root, dir.name, name);
@@ -158,7 +167,7 @@ export async function readFindingIndex(root) {
         for (const rawPath of findingFiles(finding)) {
           const filePath = rawPath.trim();
           if (!byPath.has(filePath)) byPath.set(filePath, []);
-          byPath.get(filePath).push({ angle: typeof finding.angle === "string" ? finding.angle : null, line: Number.isInteger(finding.line) ? finding.line : null });
+          byPath.get(filePath)!.push({ angle: typeof finding.angle === "string" ? finding.angle : null, line: Number.isInteger(finding.line) ? finding.line : null });
         }
       }
     }
@@ -167,9 +176,10 @@ export async function readFindingIndex(root) {
   return { index, skipped };
 }
 
-export function matchThreads(threads, { index, skipped = 0 }) {
+export function matchThreads(threads: Thread[], { index, skipped = 0 }: { index: FindingIndex; skipped?: number }) {
   const results = threads.map((thread) => {
-    const near = (index.get(thread.pr)?.get(thread.path.trim()) ?? []).filter((f) => !Number.isInteger(thread.line) || f.line === null || Math.abs(thread.line - f.line) <= LINE_WINDOW);
+    // cast: the integer check guards the thread line.
+    const near = (index.get(thread.pr)?.get(thread.path.trim()) ?? []).filter((f) => !Number.isInteger(thread.line) || f.line === null || Math.abs((thread.line as number) - f.line) <= LINE_WINDOW);
     const matched = near.length > 0;
     const angles = new Set(near.flatMap((f) => (f.angle === null ? [] : [f.angle])));
     const klass = classifyThreadBody(thread.body);
@@ -182,7 +192,7 @@ export function matchThreads(threads, { index, skipped = 0 }) {
       shouldHaveCaughtAngles: matched ? [] : CLASS_ANGLES[klass],
     };
   });
-  const summary = { total: results.length, copilotOnly: 0, byClass: {}, byAngle: {}, skippedRoundFiles: skipped };
+  const summary = { total: results.length, copilotOnly: 0, byClass: {} as Record<string, number>, byAngle: {} as Record<string, number>, skippedRoundFiles: skipped };
   for (const r of results) {
     if (r.matched) continue;
     summary.copilotOnly += 1;
@@ -192,22 +202,27 @@ export function matchThreads(threads, { index, skipped = 0 }) {
   return { threads: results, summary };
 }
 
-export async function runCli(argv = process.argv.slice(2)) {
-  const options = parseArgsList(argv);
-  if (options.help) {
-    process.stdout.write(`${USAGE}\n`);
-    return { ok: true, help: true };
-  }
-  const threads = await readThreads(options.threads);
-  const result = matchThreads(threads, await readFindingIndex(options.findingsRoot));
-  const { jq, silent, fields } = options.jqOutput;
-  process.exitCode = emitResult(result, { jq, silent, fields });
-  return result;
+type Options = OutputOptions & ReturnType<typeof parseArgsList>;
+
+const formatWithUsage = (error: unknown) => formatCliError(error, { usage: USAGE });
+
+const SHELL: CommandShell<Options, unknown> = {
+  usage: `${USAGE}\n`,
+  parse: (argv) => {
+    const options = parseArgsList(argv);
+    return { ...options, ...options.jqOutput };
+  },
+  // cast: the parser requires --threads and a findings root unless --help ends it.
+  operate: async (options) => matchThreads(await readThreads(options.threads as string), await readFindingIndex(options.findingsRoot as string)),
+  argumentExit: 2,
+  formatArgumentError: formatWithUsage,
+  formatError: formatWithUsage,
+  errorExit: () => 2,
+  strictPaths: false,
+};
+
+export async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error, { usage: USAGE })}\n`);
-    process.exitCode = 2;
-  });
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

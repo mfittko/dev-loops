@@ -12,7 +12,7 @@ import { detectMergeBaseChangedFiles, detectScope, detectVersionOnlyManifests, d
 import { evaluatePrSizeBudget } from "./check-size-budget.mts";
 import { readFullLabel } from "../github/write-gate-context.mts";
 import { readLightTrack } from "../github/_gate-light-track-grant.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mts";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 
 const USAGE = `Usage: resolve-gate-dispatch.mjs --gate <draft|preApproval> [--base <ref>] [--head <ref>] [--full-label] [--inline-severities <csv>] [--repo <owner/name> --pr <number>]
@@ -62,7 +62,7 @@ Exit codes:
 const VALID_GATES = new Set(["draft", "preApproval"]);
 
 /** Parse a comma-separated severity list. Returns `undefined` when the flag is absent, otherwise a trimmed array (which may be empty `[]` for empty/whitespace-only input). */
-export function parseSeverities(csv) {
+export function parseSeverities(csv: string | null | undefined) {
   if (csv == null) return undefined;
   const list = String(csv)
     .split(",")
@@ -71,7 +71,17 @@ export function parseSeverities(csv) {
   return list.length > 0 ? list : [];
 }
 
-function parseCliArgs(argv) {
+interface Options extends OutputOptions {
+  repo: string | null;
+  pr: number | null;
+  gate: string;
+  base: string | null;
+  head: string | null;
+  hasFullLabel: boolean;
+  inlineFindingSeverities?: string[];
+}
+
+function parseCliArgs(argv: string[]): Options {
   let values;
   try {
     ({ values } = parseArgs({
@@ -93,10 +103,7 @@ function parseCliArgs(argv) {
   } catch (error) {
     rethrowParseArgsError(error, { help: true });
   }
-  if (values.help) {
-    process.stdout.write(USAGE);
-    process.exit(0);
-  }
+  if (values.help) return { help: true, repo: null, pr: null, gate: "", base: null, head: null, hasFullLabel: false };
   if (!values.gate || !VALID_GATES.has(values.gate)) {
     throw new Error("--gate must be one of: draft, preApproval");
   }
@@ -119,27 +126,19 @@ function parseCliArgs(argv) {
   };
 }
 
-export async function run(argv, { run: runner, env = process.env } = {}) {
-  let opts;
-  try {
-    opts = parseCliArgs(argv);
-  } catch (err) {
-    process.stderr.write(`${formatCliError(err, { usage: USAGE })}\n`);
-    process.exitCode = 1;
-    return;
-  }
-  try {
+async function resolveDispatch(opts: Options, { env, run: runner, stderr }: CommandContext) {
     const { config } = await loadDevLoopConfigStrict({ repoRoot: process.cwd() });
     // The live PR label wins; a failed read fails closed to labelled (readFullLabel).
     // gate:adversarial forces the draft round to fan out, so the judge sees the second-model findings. A failed read is full_fanout already.
     let adversarial = false;
     if (!opts.hasFullLabel && opts.repo != null) {
-      const { fullLabel, secondModelLabel, error } = await readFullLabel({ repo: opts.repo, pr: opts.pr });
+      // cast: the parser passes --repo and --pr together.
+      const { fullLabel, secondModelLabel, error } = await readFullLabel({ repo: opts.repo, pr: opts.pr as number });
       opts.hasFullLabel = fullLabel;
       adversarial = opts.gate === "draft" && secondModelLabel === true;
       if (error) {
-        process.stderr.write(
-          `[resolve-gate-dispatch] warning: could not read PR labels to check for ${GATE_FULL_LABEL} (${error?.message ?? error}); failing closed to full_fanout.\n`,
+        stderr.write(
+          `[resolve-gate-dispatch] warning: could not read PR labels to check for ${GATE_FULL_LABEL} (${(error as Error)?.message ?? error}); failing closed to full_fanout.\n`,
         );
       }
     }
@@ -147,15 +146,14 @@ export async function run(argv, { run: runner, env = process.env } = {}) {
     // Fail CLOSED on unmeasurable scope: a broken/failed diff must route to the
     // full gate, never silently collapse to inline (which would bypass review).
     if (scope.ok === false) {
-      process.exitCode = emitResult({
+      return {
         ok: true,
         gate: opts.gate,
         scope,
         mode: "full_fanout",
         reason: "scope_detection_failed",
         threshold: null,
-      }, { jq: opts.jq, silent: opts.silent, fields: opts.fields });
-      return;
+      };
     }
     const threshold = !opts.hasFullLabel ? resolveLightMode(config) : null;
     // The changed-file list feeds the risk-path floor and the unclassifiable-file
@@ -198,22 +196,24 @@ export async function run(argv, { run: runner, env = process.env } = {}) {
     if (adversarial && decision.mode !== "full_fanout") decision = { ...decision, mode: "full_fanout", reason: "adversarial_label" };
     if (!adversarial && decision.reason === "over_threshold" && opts.repo != null
       && resolveReviewProportionality(config, opts.gate, { ...facts, hasLightTrack: true }).mode === "inline") {
-      lightTrack = await readLightTrack({ repo: opts.repo, pr: opts.pr, boundary: "dispatch", env, runChild: runner });
+      // cast: the parser passes --repo and --pr together, and the runner's `run` seam is a runChild.
+      lightTrack = await readLightTrack({ repo: opts.repo, pr: opts.pr as number, boundary: "dispatch", env, runChild: runner as Parameters<typeof readLightTrack>[0]["runChild"] });
       if (lightTrack.granted) decision = resolveReviewProportionality(config, opts.gate, { ...facts, hasLightTrack: true, lightTrackSource: lightTrack.source });
     }
-    process.exitCode = emitResult(
-      { ok: true, gate: opts.gate, scope, mode: decision.mode, reason: decision.reason, ...(decision.source ? { source: decision.source } : {}), threshold, floors: decision.floors, ...(lightTrack ? { lightTrack } : {}) },
-      { jq: opts.jq, silent: opts.silent, fields: opts.fields },
-    );
-  } catch (err) {
-    process.stderr.write(`${formatCliError(err)}\n`);
-    process.exitCode = 1;
-  }
+    return { ok: true, gate: opts.gate, scope, mode: decision.mode, reason: decision.reason, ...(decision.source ? { source: decision.source } : {}), threshold, floors: decision.floors, ...(lightTrack ? { lightTrack } : {}) };
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  run(process.argv.slice(2)).catch((err) => {
-    process.stderr.write(`${formatCliError(err)}\n`);
-    process.exitCode = 1;
-  });
+const SHELL: CommandShell<Options, unknown> = {
+  usage: USAGE,
+  parse: parseCliArgs,
+  operate: resolveDispatch,
+  formatArgumentError: (error) => formatCliError(error, { usage: USAGE }),
+  formatError: formatCliError,
+  strictPaths: false,
+};
+
+export async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
