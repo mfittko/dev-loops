@@ -303,7 +303,7 @@ export function buildCarryForwardPlan({ log, changedFiles, incrementalFiles = []
   // silently misattribute a carried verdict.
   const duplicateAngle = perAngle
     .map((entry: any): string | null => (entry && typeof entry.angle === "string" ? entry.angle : null))
-    .find((angle: string | null, index: number, all: unknown[]) =>angle !== null && all.indexOf(angle) !== index);
+    .find((angle: string | null, index: number, all: unknown[]) => angle !== null && all.indexOf(angle) !== index);
   if (duplicateAngle !== undefined) {
     throw new Error(`prior gate findings-log records angle ${JSON.stringify(duplicateAngle)} more than once — reviewer attribution is ambiguous (fail-closed)`);
   }
@@ -613,9 +613,9 @@ export async function main(argv = process.argv.slice(2), { repoRoot = process.cw
       }, repoRoot)).recommendedAngles ?? [];
     }
     const fixedAngles = [...alwaysRerun, ...resolvedAngles].map(baseAngleName);
-    const deriveUnits = (angles: string[]) =>resolveFanoutGroups(config, catalogKey, orderAnglesByCatalog([...new Set(angles)], pool)).map((g) => g.angles);
+    const deriveUnits = (angles: string[]) => resolveFanoutGroups(config, catalogKey, orderAnglesByCatalog([...new Set(angles)], pool)).map((g) => g.angles);
     // ADR 3977: the plan stays inside the gate's contract pool, the pool the findings-log writer checks (an empty pool skips the check, as in the writer).
-    const inGatePool = (angle: string) =>checkFanoutAngleCoverage([{ angle }], { pool }).foreignAngles.length === 0;
+    const inGatePool = (angle: string) => checkFanoutAngleCoverage([{ angle }], { pool }).foreignAngles.length === 0;
     const poolPlan = planOverWriterUnits({
       priorAngles: ledgerAngleNames(log.provenance?.perAngle, pool).filter(inGatePool), fixedAngles, deriveUnits,
       buildPlan: (baseUnits) => buildCarryForwardPlan({

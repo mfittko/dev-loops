@@ -1053,6 +1053,25 @@ test("an unanswered, judge-rejected question thread is reply-closed with the rej
   ));
 });
 
+test("a judge-rejected question with no parseable summary still gets its reply and resolve", async () => {
+  const finding = { severity: "question", angle: "scope", summary: "why this approach?", judgeDisposition: "reject", judgeRationale: "Already decided elsewhere." };
+  const fp = fingerprintFinding(finding);
+  const questionBody = `${buildFindingMarker({ fp, severity: "question", angle: "scope", round: 1 })}\nwhy this approach?`;
+  const thread = threadNode({ id: "THREAD_Q_NO_SUMMARY", commentId: 6275, body: questionBody });
+  await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [finding] }), (ledgerPath) => withGhStub(
+    [
+      ...roundEntries({ threads: [thread] }),
+      { ...postReplyEntry(6275, { id: 7275 }), assertStdinIncludes: ["the judge rejected this question"] },
+      resolveThreadEntry("THREAD_Q_NO_SUMMARY"),
+    ],
+    async ({ env, ghCommand, runChild, repoRoot }) => {
+      const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
+      assert.equal(result.rejectClosed, 1);
+      assert.equal(result.dispositionFailures, undefined);
+    },
+  ));
+});
+
 test("a new-label thread summary is the label line, not a column-0 lead inside a suggestion block", () => {
   const body = "<!-- marker -->\n🟡 **Low:** the real summary\n\n```suggestion\nnit: x\n```";
   const rationale = buildMeritRationale({ body, judgeRationale: "r" });

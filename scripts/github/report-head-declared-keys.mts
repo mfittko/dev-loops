@@ -29,7 +29,7 @@ export async function reportHeadDeclaredKeys(headRoot: string) {
     const [mjs, mts] = ["mjs", "mts"].map((ext) => path.join(root, `packages/core/src/config/config.${ext}`));
     const { loadDevLoopConfig } = await import(pathToFileURL(!existsSync(mjs) && existsSync(mts) ? mts : mjs).href);
     const { errors = [] } = await loadDevLoopConfig({ repoRoot: root });
-    if (errors.some((e: any) =>e.layer === "devloops" || e.layer === "merged")) return [];
+    if (errors.some((e: any) => e.layer === "devloops" || e.layer === "merged")) return [];
     const file = ["", ".yaml", ".yml", ".json"].map((ext) => path.join(root, `.devloops${ext}`)).find((p) => existsSync(p));
     if (!file) return [];
     const { parse } = createRequire(path.join(root, "package.json"))("yaml");

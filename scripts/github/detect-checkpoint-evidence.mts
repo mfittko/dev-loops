@@ -29,7 +29,7 @@ import { shellQuote } from "@dev-loops/core/cli/primitives";
 import { ghJson } from "@dev-loops/core/github/gh";
 import { isTrustedAssociation } from "@dev-loops/core/github/comment-trust";
 import type { ConfigLoadError } from "@dev-loops/core/config";
-import { ConfigLoadFailedError,FANOUT_PROVENANCE_MIN_REVIEWERS, assertConfigLoaded, configLoadFailure, loadDevLoopConfig, loadDevLoopConfigStrict, stripConfigKeyPaths, resolveGateConfig, resolveRejectForeignAngles, resolveRequireFanoutEvidence, resolveRequireFanoutProvenance, findAngleEntry, resolveGateAngleScope } from "@dev-loops/core/config";
+import { ConfigLoadFailedError, FANOUT_PROVENANCE_MIN_REVIEWERS, assertConfigLoaded, configLoadFailure, loadDevLoopConfig, loadDevLoopConfigStrict, stripConfigKeyPaths, resolveGateConfig, resolveRejectForeignAngles, resolveRequireFanoutEvidence, resolveRequireFanoutProvenance, findAngleEntry, resolveGateAngleScope } from "@dev-loops/core/config";
 import { resolveReviewerRole } from "@dev-loops/core/config/role-routing";
 import { GATE_FULL_LABEL, resolveFanoutGroups, resolveGateAngleContract, resolveGateDispatchMode, resolveLightMode } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { FANOUT_UNAVAILABLE_MESSAGE, JUDGE_DISPOSITIONS, VALID_SEVERITIES, baseAngleName, checkFanoutAngleCoverage, countFreshDispatchUnits, fanoutReviewerPairingError, freshAngleNames, ledgerAngleNames, listOpenActItems, normalizeSeverity, provenanceConsistencyError, resolveGateAngleCatalogKey } from "@dev-loops/core/loop/gate-fanin";
@@ -974,7 +974,7 @@ async function readActListInAny(checkouts: string[], ledgerPath: string, readLed
     });
     if (!open && items.length > 0) open = { path: full, items };
     // An inline (light-mode) round carries no judge pass, so only a non-inline marker is checked.
-    const unjudgedCount = parsed.findings.filter((f: Json) =>!f?.judgeDisposition).length;
+    const unjudgedCount = parsed.findings.filter((f: Json) => !f?.judgeDisposition).length;
     if (!unjudged && markerExecutionMode !== "inline_single_agent" && unjudgedCount > 0) unjudged = { path: full, count: unjudgedCount };
   }
   return exists ? { ledgerPath, unreadable, open, unjudged, dropped: [...dropped] } : null;
@@ -1133,7 +1133,7 @@ async function resolveAngleLayerConfig({ policyConfig, repoRoot, pr, headSha, he
   // validation it can break) fails closed with config_load_failed; never fall
   // back to the policy config. Errors in the other layers are not the head's
   // concern.
-  const headAttributable = (error: ConfigLoadError) =>error.layer === "devloops" || error.layer === "merged";
+  const headAttributable = (error: ConfigLoadError) => error.layer === "devloops" || error.layer === "merged";
   const headErrors = (loaded.errors ?? []).filter(headAttributable);
   // A PR that adds a config key only its own (newer) schema knows is rejected by
   // this trusted default-branch schema. When every head error is an
@@ -1147,7 +1147,7 @@ async function resolveAngleLayerConfig({ policyConfig, repoRoot, pr, headSha, he
     loaded = await loadDevLoopConfig({
       repoRoot,
       // Cast: a devloops error exists only for a source with content, so raw is not null.
-      devloopsOverride: { raw: stripConfigKeyPaths(source.raw!,source.path, headErrors.flatMap((e) => e.unknownKeys!)), path: source.path },
+      devloopsOverride: { raw: stripConfigKeyPaths(source.raw!, source.path, headErrors.flatMap((e) => e.unknownKeys!)), path: source.path },
     });
     assertConfigLoaded({ ...loaded, errors: (loaded.errors ?? []).filter(headAttributable) });
     return loaded.config;
@@ -1290,7 +1290,7 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
     const { mandatoryAngles, pool } = resolveGateAngleContract(angleConfig, gateKey);
     const { mandatoryAngles: floor, pool: basePool } = resolveGateAngleContract(config, gateKey);
     const differing = (a: Json, b: Json) => Object.keys(a).filter((field) => JSON.stringify(a[field]) !== JSON.stringify(b[field]));
-    const matchName = (name: string) =>baseAngleName(name).toLowerCase();
+    const matchName = (name: string) => baseAngleName(name).toLowerCase();
     // Without a base ref name there is no base config to compare with.
     const weakenedMandatory = !baseRefName ? [] : floor.flatMap((angle) => {
       const base = angleStrength(config, gateKey, angle);
@@ -1400,7 +1400,7 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
       })
       : null;
     const unitAngles = ledgerAngleNames(provenance?.perAngle, angleFields.anglePool ?? []);
-    const resolveUnits = (source: Config) =>resolveFanoutGroups(source, resolveGateAngleCatalogKey(spec.name), unitAngles, { fullLabel: hasFullLabel });
+    const resolveUnits = (source: Config) => resolveFanoutGroups(source, resolveGateAngleCatalogKey(spec.name), unitAngles, { fullLabel: hasFullLabel });
     gates.push({
       name: spec.name,
       executionMode: spec.marker.executionMode ?? null,
@@ -1436,7 +1436,7 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
 // returned object) can re-expose them.
 // Fan-out keeps the origin-head marker for a carried gate so the ledger path stays at the origin head.
 // A converged carry takes the non-carried converged shape: headSha F (the scope head), convergedFromHeadSha A (the ledger head).
-export const carriedFanoutMarker = (candidate: Json, carried: Json) =>(carried.convergedFromHeadSha
+export const carriedFanoutMarker = (candidate: Json, carried: Json) => (carried.convergedFromHeadSha
   ? { ...candidate, headSha: carried.carriedFrom, convergedFromHeadSha: candidate.headSha, carriedFrom: carried.carriedFrom }
   : { ...candidate, carriedFrom: carried.carriedFrom });
 async function gatherCheckpointEvidenceRaw(options: GatherOptions, { env = process.env, ghCommand = "gh", runChild = defaultRunChild, cwd = process.cwd(), recordCarry = false, prViewMemo, requireViewer = false, readOnly = false }: GatherContext = {}) {
@@ -1524,7 +1524,7 @@ async function gatherCheckpointEvidenceRaw(options: GatherOptions, { env = proce
   // Size-budget facts: every review/comment still counts toward blocking
   // (CHANGES_REQUESTED fails closed), but only association-trusted entries can
   // supply the human approval (`trusted`, read by anyFreshHumanApproval).
-  const trustedByAssociation = (c: Json) =>isTrustedAssociation(c?.author_association);
+  const trustedByAssociation = (c: Json) => isTrustedAssociation(c?.author_association);
   const reviewFacts = rawReviews.flatMap((r) => projectSubmittedReviewFacts([r]).map((f) => ({ ...f, trusted: trustedByAssociation(r) })));
   const commentFacts = commentsPayload.map((c) => ({
     login: c?.user?.login ?? null, body: c?.body ?? "", type: c?.user?.type ?? null, trusted: trustedByAssociation(c),
@@ -1575,7 +1575,7 @@ async function gatherCheckpointEvidenceRaw(options: GatherOptions, { env = proce
         ? lightFacts.baseRefOid.trim()
         : null;
       hasFullLabel = Array.isArray(lightFacts?.labels)
-        && lightFacts.labels.some((label: Json) =>(typeof label === "string" ? label : label?.name) === GATE_FULL_LABEL);
+        && lightFacts.labels.some((label: Json) => (typeof label === "string" ? label : label?.name) === GATE_FULL_LABEL);
     } catch {
       // Fail CLOSED: without the label/base facts we cannot safely accept an
       // inline verdict, so leave baseRef null (scope underivable → rejected).

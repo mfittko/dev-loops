@@ -119,7 +119,7 @@ export function parseAuditReviewMarkerPresenceCliArgs(argv: string[]): { help: t
   return out;
 }
 
-const prReviewCommentsApiArgs = (repo: string, pr: number) =>["api", "--paginate", "--slurp", `repos/${repo}/pulls/${pr}/comments?per_page=100`];
+const prReviewCommentsApiArgs = (repo: string, pr: number) => ["api", "--paginate", "--slurp", `repos/${repo}/pulls/${pr}/comments?per_page=100`];
 
 async function fetchInlineCommentCountForReview({ repo, pr, reviewId }: { repo: string; pr: number; reviewId: unknown }, { env, ghCommand, runChild }: Runtime) {
   const payload = await runGhJson(prReviewCommentsApiArgs(repo, pr), { env, ghCommand, runChild });

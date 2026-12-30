@@ -59,7 +59,7 @@ async function findRoundRetirement({ tmpRoot, headSha, gate, roundId }: { tmpRoo
   const names = (await readdir(retiredRoot).catch((err) => {
     if (err.code === "ENOENT") return [];
     throw err;
-  })).map((name) => /^round-(\d+)$/.exec(name)).filter(Boolean).sort((a, b) => Number(a![1]) - Number(b![1])); // cast (the three `!` here): `filter(Boolean)` dropped the null matches.
+  })).map((name) => /^round-(\d+)$/.exec(name)).filter(Boolean).sort((a, b) => Number(a![1]) - Number(b![1])); // cast (the two `!` here and `RegExpExecArray[]` below): `filter(Boolean)` dropped the null matches.
   for (const [name] of names as RegExpExecArray[]) {
     try {
       const record = JSON.parse(await readFile(path.join(retiredRoot, name, "retirement.json"), "utf8"));

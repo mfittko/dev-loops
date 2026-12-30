@@ -891,7 +891,7 @@ export async function refuseOpenHumanDecision(options: { repo: string; pr: numbe
     try {
       const record = JSON.parse(await readFile(path.join(dir, name), "utf8"));
       // A caller with no known digest cannot prove a record inert, so every record stays open.
-      if (specDigest === undefined || record.specDigest === specDigest) open.push(...record.findings.map((f: Json) =>`${record.gate} at ${record.headSha}: ${f.fingerprint} ${f.rationale}`));
+      if (specDigest === undefined || record.specDigest === specDigest) open.push(...record.findings.map((f: Json) => `${record.gate} at ${record.headSha}: ${f.fingerprint} ${f.rationale}`));
     } catch { /* unreadable record: skipped */ }
   }
   if (open.length === 0) return;
@@ -936,7 +936,7 @@ async function readAmendment(amendPath: string) {
   } catch (error: any) {
     throw parseError(`--amend-text cannot read "${amendPath}" as JSON: ${error.message}`);
   }
-  const filled = (value: unknown) =>typeof value === "string" && value.trim().length > 0;
+  const filled = (value: unknown) => typeof value === "string" && value.trim().length > 0;
   if (!filled(input?.amendedBy)) throw parseError("--amend-text requires a non-empty amendedBy string");
   if (!Array.isArray(input.changes) || input.changes.length === 0) throw parseError("--amend-text requires a non-empty changes list");
   input.changes.forEach((change: Json, i: number) => {
@@ -950,7 +950,7 @@ async function readAmendment(amendPath: string) {
 // Changes finding text of the live `review` ledger. The live file is the one copy that wins; the saved original ends
 // in no `.json`, so no ledger scan reads it as a round or as a disposition source.
 async function amendFindingText(options: LogOptions, repoRoot: string) {
-  const refuse = (reason: string, recovery: string) =>Object.assign(new Error(`--amend-text refused: ${reason} Recovery: ${recovery}.`), { recovery });
+  const refuse = (reason: string, recovery: string) => Object.assign(new Error(`--amend-text refused: ${reason} Recovery: ${recovery}.`), { recovery });
   if (options.gate !== "review") {
     throw refuse(`only a review ledger can be amended, not ${options.gate}.`, "rerun with --gate review for a review ledger; a draft_gate or pre_approval_gate ledger is merge evidence and stays as written");
   }
@@ -973,7 +973,7 @@ async function amendFindingText(options: LogOptions, repoRoot: string) {
     const appliedKey = (f: Json, key: string) => JSON.stringify([ledger.findings.indexOf(f), key, from, to]);
     const members: Json[] = ledger.findings.filter((_: Json, i: number) => fingerprints[i] === fingerprint);
     if (members.length === 0) {
-      const listed = ledger.findings.map((f: Json, i: number) =>`${fingerprints[i]} ${f.files?.[0] ?? "-"} ${f.summary}`).join("; ");
+      const listed = ledger.findings.map((f: Json, i: number) => `${fingerprints[i]} ${f.files?.[0] ?? "-"} ${f.summary}`).join("; ");
       throw refuse(`unknown fingerprint ${fingerprint}. The live ledger holds: ${listed}.`, "copy the fingerprint from this list");
     }
     const clusters = new Set(members.map((f) => f.clusterId).filter(Number.isInteger));
@@ -982,7 +982,7 @@ async function amendFindingText(options: LogOptions, repoRoot: string) {
       ...ledger.findings.filter((f: Json) => members.includes(f) || clusters.has(f.clusterId)).flatMap((f: Json): [Json, string][] => AMENDABLE_CLUSTER_FIELDS.map((key) => [f, key])),
     ]
       // QUESTION_DEFER_REASON is compared exactly by the review poster, so it is never amended.
-      .filter(([f, key]) =>!(key === "judgeReason" && f[key] === QUESTION_DEFER_REASON))
+      .filter(([f, key]) => !(key === "judgeReason" && f[key] === QUESTION_DEFER_REASON))
       .filter(([f, key]) => applied.has(appliedKey(f, key)) || (typeof f[key] === "string" && f[key].includes(from)));
     const fromLedger = `copy the text from the ledger at ${logPath}`;
     if (targets.length === 0) throw refuse(`finding ${fingerprint} does not hold the text ${JSON.stringify(from)} in a changeable field; the fixed question reason in judgeReason cannot be amended.`, fromLedger);
@@ -1003,7 +1003,7 @@ async function amendFindingText(options: LogOptions, repoRoot: string) {
   const amendedAt = new Date().toISOString();
   const originalPath = `${logPath}${suffix}`;
   ledger.loggedAt = amendedAt;
-  ledger.amendments = [...(ledger.amendments ?? []), { amendedBy: amendedBy.trim(), amendedAt, originalPath, changes: changes.map(({ fingerprint, from, to }: Json) =>({ fingerprint, from, to })) }];
+  ledger.amendments = [...(ledger.amendments ?? []), { amendedBy: amendedBy.trim(), amendedAt, originalPath, changes: changes.map(({ fingerprint, from, to }: Json) => ({ fingerprint, from, to })) }];
   await writeSealed(fullPath, JSON.stringify(ledger, null, 2) + "\n", { expectedLive: liveText });
   return { ok: true, path: logPath, originalPath, log: ledger };
 }
@@ -1212,7 +1212,7 @@ export async function writeGateFindingsLog(options: LogOptions, { repoRoot = pro
         throw parseError(`GATE-EXEC-COPILOT-BODY-TO-JUDGE: ${candidate} is not valid JSON: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
-    const pinningPlan = readablePlans.find(({ plan }) => plan?.workOrder?.secondModelClusterIds || plan?.workOrder?.requiredReads?.some((read: Json) =>read?.kind === "copilot-body-feedback"));
+    const pinningPlan = readablePlans.find(({ plan }) => plan?.workOrder?.secondModelClusterIds || plan?.workOrder?.requiredReads?.some((read: Json) => read?.kind === "copilot-body-feedback"));
     const { path: judgePlanPath = judgePlanPaths[0], plan: judgePlan = null } = pinningPlan ?? readablePlans[0] ?? {};
     if (inJudgeDir && judgePlan?.roundId !== judgeRoundDir) {
       throw parseError(`GATE-EXEC-COPILOT-BODY-TO-JUDGE: ${judgePlanPath} is missing, unreadable or names another round than ${judgeRoundDir}; re-emit the judge work order`);
@@ -1512,7 +1512,7 @@ async function overlayRejudgeOnLiveLedger(fullPath: string, logPath: string, opt
   const merged = live.findings.map((liveFinding: Json) => {
     const fp = fingerprintFinding(liveFinding);
     // The fingerprint is file and summary only: pair a duplicate by its other fields so the result does not depend on input order (the first same-fingerprint entry names the field change when none matches).
-    const sameFp = (f: Json) =>fingerprintFinding(f) === fp;
+    const sameFp = (f: Json) => fingerprintFinding(f) === fp;
     let at = pool.findIndex((f) => sameFp(f) && isDeepStrictEqual(withoutKind(f), withoutKind(liveFinding)));
     if (at < 0) at = pool.findIndex(sameFp);
     const input = pool.splice(at, 1)[0];
