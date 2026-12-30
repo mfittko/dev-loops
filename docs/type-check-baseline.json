@@ -61,7 +61,6 @@
   "scripts/github/list-issues.mts": 4,
   "scripts/github/list-review-threads.mts": 19,
   "scripts/github/manage-sub-issues.mts": 70,
-  "scripts/github/merge-pr.mts": 259,
   "scripts/github/milestone.mts": 18,
   "scripts/github/observe-head-ci.mts": 17,
   "scripts/github/offer-human-handoff.mts": 32,
