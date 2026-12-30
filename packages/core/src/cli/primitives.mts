@@ -87,7 +87,7 @@ export function parseCliTokens(
       values.set(token.name, value ?? (spec.optional ? "" : null));
       continue;
     }
-    if (typeof value !== "string" || value.length === 0 || flagPattern.test(value)) {
+    if (typeof value !== "string" || value.length === 0 || (spec.flagPattern ?? flagPattern).test(value)) {
       throw toCliError(`Missing value for ${token.rawName}`, parseError);
     }
     const typed = readOptionValue(value, token.rawName, spec, parseError);
@@ -115,6 +115,8 @@ export interface OptionSpec {
   read?: (value: string) => boolean;
   blank?: "omit" | "raw";
   optional?: boolean;
+  /** Replaces the call's pattern of a refused, flag-like value for this option. */
+  flagPattern?: RegExp;
 }
 
 /** Builds the error of a refused argument; null builds a plain Error. */

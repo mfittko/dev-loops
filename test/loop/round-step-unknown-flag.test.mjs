@@ -11,7 +11,6 @@ const ROUND_STEPS = [
   "scripts/loop/resolve-validation.mjs",
   "scripts/loop/resolve-gate-dispatch.mjs",
   "scripts/github/write-gate-context.mjs",
-  "scripts/loop/spec-context.mjs",
   "scripts/github/resolve-angle-carry-forward.mjs",
   "scripts/github/wait-pr-checks.mjs",
   "scripts/github/emit-fanout-dispatch.mjs",

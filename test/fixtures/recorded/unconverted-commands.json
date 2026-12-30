@@ -6,10 +6,8 @@
  "github/stage-reviewer-draft.mjs", "github/tick-verified-checkboxes.mjs", "github/upsert-checkpoint-verdict.mjs", "github/verify-fixer-disposition.mjs", "github/view-issue.mjs", "github/view-pr.mjs", "github/write-gate-context.mjs", "github/write-gate-findings-log.mjs",
  "loop/apply-thread-judge.mjs", "loop/audit-pi-session.mjs", "loop/consolidate-fanin.mjs",
  "loop/detect-pr-gate-coordination-state.mjs",
- "loop/emit-coordinator-work-order.mjs", "loop/emit-fixer-work-order.mjs", "loop/emit-gate-coordinator-work-order.mjs", "loop/emit-judge-work-order.mjs", "loop/emit-worker-work-order.mjs", "loop/info.mjs", "loop/judge-pass.mjs",
- "loop/pre-commit-branch-guard.mjs", "loop/pre-flight-gate.mjs", "loop/pre-pr-ready-gate.mjs", "loop/pre-write-remote-freshness-guard.mjs", "loop/print-gates.mjs",
- "loop/resolve-validation.mjs", "loop/run-gate-validation.mjs", "loop/run-refinement-audit.mjs",
- "loop/spec-context.mjs", "loop/spec-lint.mjs",
- "loop/validate-coordinator-handback.mjs", "loop/validate-pr-body-spec.mjs", "loop/validation-record.mjs", "loop/verify-worker-handback.mjs", "loop/wait-for-gate-units.mjs",
+ "loop/emit-coordinator-work-order.mjs", "loop/emit-fixer-work-order.mjs", "loop/emit-gate-coordinator-work-order.mjs", "loop/emit-judge-work-order.mjs", "loop/emit-worker-work-order.mjs", "loop/judge-pass.mjs",
+ "loop/print-gates.mjs", "loop/run-gate-validation.mjs",
+ "loop/validation-record.mjs", "loop/verify-worker-handback.mjs", "loop/wait-for-gate-units.mjs",
  "rename-to-ts.mjs"
 ]
