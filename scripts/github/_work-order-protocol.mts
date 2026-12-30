@@ -42,21 +42,26 @@ export const TEMPLATE_WORKER_RULES = `## Worker rules
 export const DELIVERY_WAIT_SECONDS = 540;
 
 /** The full-phase fixer join report (ADR 0223): published once per successful step-6 run, last, by verify-fixer-disposition --report-path. */
-export const fixerReportPath = (outputRef) => `${outputRef}.report`;
+export const fixerReportPath = (outputRef: string) => `${outputRef}.report`;
+
+/** The pin of a stored role template in a work order. */
+export interface RoleTemplatePin { role: string; path: string; digest: string; keys?: string[]; root?: string }
+/** The identity of one emitted unit. */
+export interface UnitIdentity { executionIdentity: string; workOrderRef: string; workOrderDigest: string; emitterRoot?: string }
 
 // The compact dispatch envelope, the ONLY text relayed to a worker: a self-describing pull instruction
 // (a lagging agent definition still pulls), never task prose. The execution identity and the checkout root are the only interpolated values; the identity must match EXECUTION_IDENTITY_RE and the safe root check keeps the root inert.
 // The pointer carries the execution identity alone (ADR 0115); the pull resolves the ref and digest through the execution index.
 // With the round's tmp root the pointer names its checkout (`--repo-root`), so a pull from another repository finds the index entry.
 // The safe root check must agree with the hook's isRootPullLineWithIndexEntry (packages/core/src/claude/hook-decisions.mjs): an absolute path of ASCII letters, digits and `. _ / -`, no `..`.
-const isSafeRoot = (root) => /^\/[\w./-]+$/.test(root) && !root.includes("..");
+const isSafeRoot = (root: string) => /^\/[\w./-]+$/.test(root) && !root.includes("..");
 /** The checkout root a pointer names with `--repo-root` for the round's `tmpRoot`, or null when the pointer is the plain launcher. */
-export const pointerRoot = (tmpRoot) => {
+export const pointerRoot = (tmpRoot: string | null | undefined) => {
   const root = tmpRoot && path.basename(tmpRoot) === "tmp" ? path.dirname(tmpRoot) : null;
   return root !== null && isSafeRoot(root) ? root : null;
 };
-const launcherFor = (root) => (root ? `dev-loops-run --repo-root ${root}` : "dev-loops-run");
-export function buildDispatchPointer({ workOrderRef, executionIdentity, tmpRoot }) {
+const launcherFor = (root: string | null | undefined) => (root ? `dev-loops-run --repo-root ${root}` : "dev-loops-run");
+export function buildDispatchPointer({ workOrderRef, executionIdentity, tmpRoot }: { workOrderRef: string; executionIdentity: string; tmpRoot?: string | null }) {
   if (!EXECUTION_IDENTITY_RE.test(executionIdentity)) throw new Error(`execution identity ${JSON.stringify(executionIdentity)} does not match EXECUTION_IDENTITY_RE`);
   const text = `Run \`${launcherFor(pointerRoot(tmpRoot))} scripts/github/pull-work-order.mjs ${executionIdentity}\`; follow its printed work order exactly. Exit 1: report its JSON verbatim, stop.`;
   const bytes = Buffer.byteLength(text);
@@ -69,10 +74,10 @@ export function buildDispatchPointer({ workOrderRef, executionIdentity, tmpRoot 
  * `root` are absolute, so the work-order digest leaves them out). The emitter writes this exact line, so no agent copies an
  * identifier by hand. A render without an execution identity (a unit test of the renderer) names the placeholder.
  */
-export const templatePullLine = (pin, executionIdentity = "<executionIdentity>") => `${launcherFor(pin.root)} scripts/github/pull-work-order.mjs --role ${pin.role} ${executionIdentity}`;
+export const templatePullLine = (pin: Pick<RoleTemplatePin, "role" | "root">, executionIdentity = "<executionIdentity>") => `${launcherFor(pin.root)} scripts/github/pull-work-order.mjs --role ${pin.role} ${executionIdentity}`;
 
 /** The first required read of a context (ADR 2482): the bound template pull line. An order that pins no template renders nothing. */
-export const renderTemplatePullRead = (pin, executionIdentity) => (pin ? `## First required read
+export const renderTemplatePullRead = (pin: Pick<RoleTemplatePin, "role" | "root"> | null | undefined, executionIdentity?: string) => (pin ? `## First required read
 
 Before any other read or step, run \`${templatePullLine(pin, executionIdentity)}\` once and follow the role template it prints together with this context. Run it alone, with no redirect or pipe.
 
@@ -84,25 +89,25 @@ export const SECTION_OPEN = String.raw`<!-- section: (\S+) -->\n`;
 export const SECTION_CLOSE = String.raw`<!-- \/section -->`;
 export const REVIEWER_WORK_ORDER_MAX_BYTES = 30 * 1024;
 const SECTION_RE = new RegExp(`${SECTION_OPEN}([\\s\\S]*?)${SECTION_CLOSE}\\n?`, "g");
-export const filterTemplateSections = (text, keys = []) => text.replace(SECTION_RE, (_, key, body) => (key.split("|").some((alternative) => keys.includes(alternative)) ? body : ""));
+export const filterTemplateSections = (text: string, keys: readonly string[] = []) => text.replace(SECTION_RE, (_, key: string, body: string) => (key.split("|").some((alternative) => keys.includes(alternative)) ? body : ""));
 
 /**
  * Publish one emitted unit (the last step of an emission, after its context is on disk): write its execution index entry
  * and return the compact dispatch pointer.
  */
-export async function publishExecution({ tmpRoot, identity }) {
+export async function publishExecution({ tmpRoot, identity }: { tmpRoot: string; identity: UnitIdentity }) {
   const dispatchPrompt = buildDispatchPointer({ ...identity, tmpRoot });
   await writeExecutionIndex(tmpRoot, identity);
   return dispatchPrompt;
 }
 
 // The one dispatch-adapter table (ADR 2482): each role names the agent a harness launches; a role without an entry has no agent definition.
-const DISPATCH_AGENTS = { review: "review", judge: "judge", fixer: "fixer", coordinator: "dev-loop", "gate-coordinator": "gate-coordinator", ...Object.fromEntries(EMITTED_WORKER_ROLES.map((role) => [role, role])) };
+const DISPATCH_AGENTS: Record<string, string> = { review: "review", judge: "judge", fixer: "fixer", coordinator: "dev-loop", "gate-coordinator": "gate-coordinator", ...Object.fromEntries(EMITTED_WORKER_ROLES.map((role: string) => [role, role])) };
 const IDENTITY_PREFIX_OF = Object.fromEntries(Object.entries(IDENTITY_ROLES).map(([prefix, role]) => [role, prefix]));
 export const DISPATCH_HARNESSES = ["claude", "pi", "codex"];
 
 /** The Claude agent type: repo-local in a dev-loops source checkout, else the plugin's. A launcher-rendered override (DEVLOOPS_AGENT_OVERRIDES) is always bare (ADR 0267). */
-export function claudeAgentType(agent, cwd = process.cwd(), env = process.env) {
+export function claudeAgentType(agent: string, cwd = process.cwd(), env: NodeJS.ProcessEnv = process.env) {
   if ((env.DEVLOOPS_AGENT_OVERRIDES ?? "").split(",").map((name) => name.trim()).includes(agent)) return agent;
   const root = resolveRepoRoot(cwd);
   try {
@@ -112,23 +117,24 @@ export function claudeAgentType(agent, cwd = process.cwd(), env = process.env) {
 }
 
 /** The Claude agent types a gate coordinator dispatches its round children as in `cwd` (the context carries them, so the template names no checkout rule). */
-export const gateChildAgentTypes = (cwd) => ({ review: claudeAgentType("review", cwd), judge: claudeAgentType("judge", cwd) });
+export const gateChildAgentTypes = (cwd?: string) => ({ review: claudeAgentType("review", cwd), judge: claudeAgentType("judge", cwd) });
 
 /** The agent a harness launches for `role`. Any role or harness without an adapter refuses with `unsupported_adapter`, never a prose fallback. */
-export function assertDispatchAdapter(role, harness) {
-  const agent = Object.hasOwn(DISPATCH_AGENTS, role) ? DISPATCH_AGENTS[role] : null;
-  if (!agent || !DISPATCH_HARNESSES.includes(harness)) {
+export function assertDispatchAdapter(role: string | undefined, harness: string | undefined) {
+  // cast (`role!`, `harness!`): a missing value is in no table, so it refuses.
+  const agent = Object.hasOwn(DISPATCH_AGENTS, role!) ? DISPATCH_AGENTS[role!] : null;
+  if (!agent || !DISPATCH_HARNESSES.includes(harness!)) {
     throw new WorkOrderRefusal("unsupported_adapter", `harness ${JSON.stringify(harness)} has no ${role} dispatch adapter; supported: ${agent ? DISPATCH_HARNESSES.join(", ") : "none (the role has no agent definition)"}`, false, agent ? `operator: rerun the emitter with --harness ${DISPATCH_HARNESSES.join(", ")} (one of them)` : `operator: dispatch a role that has an agent definition; the ${role} role has none`);
   }
   return agent;
 }
 
 /** The harness payload for one dispatch pointer. `unit` names the PR in the Claude description, which the agent row hook reads. */
-export function buildDispatchPayload({ role, harness, prompt, cwd = process.cwd(), executionIdentity, model = null as string | null, unit = null }) { // cast: the default alone types `model` as `null`.
-  const agent = assertDispatchAdapter(role, harness);
+export function buildDispatchPayload({ role, harness, prompt, cwd = process.cwd(), executionIdentity, model = null, unit = null }: { role?: string; harness?: string; prompt: string; cwd?: string; executionIdentity?: string; model?: string | null; unit?: string | null }) {
+  const agent = assertDispatchAdapter(role, harness)!; // cast: it returns an agent or throws.
   if (harness === "claude") return { subagent_type: claudeAgentType(agent, cwd), description: `${role} ${unit ?? "work order"}`, prompt, ...(model ? { model } : {}) };
   if (harness === "pi") return { agent, task: prompt, ...(model ? { model } : {}) };
-  const prefix = IDENTITY_PREFIX_OF[role];
+  const prefix = IDENTITY_PREFIX_OF[role!]; // cast: the adapter check above refused a missing role.
   if (typeof executionIdentity !== "string" || !new RegExp(`^${prefix}\\d+-[0-9a-f]{8}$`).test(executionIdentity)) {
     throw new WorkOrderRefusal("invalid_execution_identity", `Codex ${role} execution identity must match ${prefix}<digits>-<8 lowercase hex>`, false, "operator: re-run the emitter for this unit and dispatch the execution identity it prints");
   }
@@ -137,38 +143,39 @@ export function buildDispatchPayload({ role, harness, prompt, cwd = process.cwd(
 }
 
 /** Refuse a dispatch payload that is not exactly the adapter payload for the unit's pointer (same keys, same values). */
-export function assertDispatchPayload({ role, harness, payload, identity, cwd, model = null, tmpRoot, unit = null }) {
+export function assertDispatchPayload({ role, harness, payload, identity, cwd, model = null, tmpRoot, unit = null }: { role: string; harness: string; payload: Record<string, unknown> | null | undefined; identity: UnitIdentity; cwd?: string; model?: string | null; tmpRoot?: string | null; unit?: string | null }) {
   const expected = buildDispatchPayload({ role, harness, prompt: buildDispatchPointer({ ...identity, tmpRoot }), cwd, executionIdentity: identity.executionIdentity, model, unit });
   const keys = Object.keys(expected);
-  if (Object.keys(payload ?? {}).length !== keys.length || keys.some((key) => !Object.hasOwn(payload, key) || payload[key] !== expected[key])) {
+  // cast: `keys` are the own keys of `expected`, and a missing payload fails the length test first.
+  if (Object.keys(payload ?? {}).length !== keys.length || keys.some((key) => !Object.hasOwn(payload!, key) || payload![key] !== (expected as Record<string, unknown>)[key])) {
     throw new WorkOrderRefusal("dispatch_payload_mismatch", `the ${harness} ${role} dispatch must be ${JSON.stringify(expected)} unchanged`);
   }
 }
 
 /** Write one emitted unit's execution index entry (wx); an existing entry with other content refuses the emission. */
-export async function writeExecutionIndex(tmpRoot, { executionIdentity, workOrderRef, workOrderDigest: digest, emitterRoot = TOOLCHAIN_ROOT }) {
+export async function writeExecutionIndex(tmpRoot: string, { executionIdentity, workOrderRef, workOrderDigest: digest, emitterRoot = TOOLCHAIN_ROOT }: UnitIdentity) {
   const file = executionIndexPath(tmpRoot, executionIdentity);
   const text = `${JSON.stringify({ executionIdentity, workOrderRef, workOrderDigest: digest, emitterRoot })}\n`;
   await mkdir(path.dirname(file), { recursive: true });
   try {
     await writeFile(file, text, { flag: "wx" });
-  } catch (err) {
+  } catch (err: any) {
     if (err?.code !== "EEXIST") throw err;
     if (await readFile(file, "utf8") !== text) throw new WorkOrderRefusal("execution_index_collision", `execution index ${file} already names a different unit; emit a new execution identity`);
   }
 }
 
-const real = (p) => realpath(p).catch(() => path.resolve(p));
-const versionOf = async (root) => JSON.parse(await readFile(path.join(root, "package.json"), "utf8")).version ?? "unknown";
+const real = (p: string) => realpath(p).catch(() => path.resolve(p));
+const versionOf = async (root: string) => JSON.parse(await readFile(path.join(root, "package.json"), "utf8")).version ?? "unknown";
 
 /** A sentence naming a code-tree skew (ADR 0232) when `execution`'s index entry was emitted by another toolchain root, else "". Best effort, never throws. */
-export async function codeTreeSkewNote({ execution, tmpRoots, script, args = "", env = "", toolchainRoot = TOOLCHAIN_ROOT }) {
+export async function codeTreeSkewNote({ execution, tmpRoots, script, args = "", env = "", toolchainRoot = TOOLCHAIN_ROOT }: { execution: string; tmpRoots: readonly string[]; script: string; args?: string; env?: string; toolchainRoot?: string }) {
   try {
     for (const tmpRoot of tmpRoots) {
       let emitterRoot = null;
       try { emitterRoot = JSON.parse(await readFile(executionIndexPath(tmpRoot, execution), "utf8")).emitterRoot; } catch { continue; }
       if (typeof emitterRoot !== "string" || await real(emitterRoot) === await real(toolchainRoot)) continue;
-      const version = (root) => versionOf(root).catch(() => "unknown");
+      const version = (root: string) => versionOf(root).catch(() => "unknown");
       return `; code-tree skew: emitted by ${emitterRoot} (dev-loops ${await version(emitterRoot)}), pulled by ${toolchainRoot} (dev-loops ${await version(toolchainRoot)}), and the work-order identity code may differ; rerun from the same directory with \`${env}node ${shellQuote(resolveScriptPath(script, emitterRoot))} ${args}\` (refusal rule WORK-ORDER-CODE-TREE-SKEW)`;
     }
   } catch { /* best effort: the plain refusal stands */ }
@@ -178,10 +185,10 @@ export async function codeTreeSkewNote({ execution, tmpRoots, script, args = "",
 // The recovery of a context that no index entry or emitted unit backs (a crash between the emission steps, or a replacement by a later emission), and of an emitted worker context whose stored bytes no longer match its receipt or order (materialization_mismatch).
 const REEMIT_RECOVERY = "re-emit the context with its emitter, then dispatch the new pointer";
 
-const defaultTmpRoot = (cwd) => { try { return resolveGateArtifactTmpRoot(cwd); } catch { return "(unresolved)"; } };
+const defaultTmpRoot = (cwd: string | undefined) => { try { return resolveGateArtifactTmpRoot(cwd!); } catch { return "(unresolved)"; } }; // cast: an unset cwd fails inside the try.
 
 /** The one `{ workOrderRef, workOrderDigest }` the execution index holds for `execution` across `tmpRoots`. */
-async function resolveExecutionIndex(execution, tmpRoots, cwd) {
+async function resolveExecutionIndex(execution: string, tmpRoots: readonly string[], cwd: string | undefined) {
   let found = null;
   if (EXECUTION_IDENTITY_RE.test(String(execution))) {
     for (const tmpRoot of tmpRoots) {
@@ -206,37 +213,50 @@ async function resolveExecutionIndex(execution, tmpRoots, cwd) {
   return found;
 }
 
+/** The emitted unit that an adapter locates; `workOrder` is its parsed JSON. A null identity or hash matches no execution and no bytes. */
+export interface LocatedUnit { workOrder: any; workOrderDigest: string; executionIdentity: string | null; materializationPath: string; materializationHash: string | null; subject: unknown; stale?: string }
+/** A superseded ref with no unit of its own; the judge adapter adds the newest plan path. */
+export interface StaleUnit { stale: string; newestPlanPath?: string }
+export interface RoleAdapter {
+  /** `query` is `{ ref, digest, execution, cwd, tmpRoots, pull? }`; each adapter reads the keys it needs. */
+  locate(query: any): Promise<LocatedUnit | StaleUnit | null | undefined>;
+  validate(workOrder: any): string | null | undefined;
+}
+
 /**
  * Role registry. A role adapter is
  *   { locate({ ref, digest, execution, cwd, tmpRoots }) -> Promise<located|null>, validate(workOrder) -> string|null }
  * where `located` is { workOrder, workOrderDigest, executionIdentity,
  * materializationPath, materializationHash, subject, stale?: string } for the
- * canonical emitted unit that holds `ref`. The ref's leading `<role>:` selects
- * the adapter; the located work order's header `role` must name the same role.
+ * canonical emitted unit that holds `ref`, or only { stale } for a superseded ref.
+ * The ref's leading `<role>:` selects the adapter; the located work order's header `role` must name the same role.
  */
-export const WORK_ORDER_ROLES = new Map();
-export const registerWorkOrderRole = (role, adapter) => WORK_ORDER_ROLES.set(role, adapter);
+export const WORK_ORDER_ROLES = new Map<string, RoleAdapter>();
+export const registerWorkOrderRole = (role: string, adapter: RoleAdapter) => WORK_ORDER_ROLES.set(role, adapter);
 
 export class WorkOrderRefusal extends Error {
-  constructor(refusal, message, retryable = false, recovery = undefined) { super(message); Object.assign(this, { refusal, retryable, recovery }); }
+  declare refusal: string;
+  declare retryable: boolean;
+  declare recovery: string | undefined;
+  constructor(refusal: string, message: string, retryable = false, recovery: string | undefined = undefined) { super(message); Object.assign(this, { refusal, retryable, recovery }); }
 }
 
 // Every role keys its receipts by ref and execution identity: a ref can repeat across rounds and replacements, so a pull publishes only to its own execution.
-function receiptName(ref, execution) {
+function receiptName(ref: string, execution: string) {
   if (!execution) throw new TypeError(`work-order receipt path needs the execution identity of ${ref}`);
   return `${sha256Hex(`${ref}\n${execution}`)}.json`;
 }
-export const pullReceiptPath = (receiptTmpRoot, ref, execution) => path.join(receiptTmpRoot, "work-order-receipts", receiptName(ref, execution));
+export const pullReceiptPath = (receiptTmpRoot: string, ref: string, execution: string) => path.join(receiptTmpRoot, "work-order-receipts", receiptName(ref, execution));
 
 /** Template receipt location (ADR 2482): a `templates/` subdirectory, so the fixer grant scan of `work-order-receipts/*.json` never reads it. */
-export const templateReceiptPath = (receiptTmpRoot, ref, execution) => path.join(receiptTmpRoot, "work-order-receipts", "templates", receiptName(ref, execution));
+export const templateReceiptPath = (receiptTmpRoot: string, ref: string, execution: string) => path.join(receiptTmpRoot, "work-order-receipts", "templates", receiptName(ref, execution));
 
 /**
  * Verify a compact reference and pull its work order. Without a `ref` (the short pull, ADR 0115)
  * the ref and digest resolve through the execution index. Returns { workOrderText, receipt,
  * receiptPath }; throws WorkOrderRefusal.
  */
-export async function pullWorkOrder({ ref, digest, execution, cwd, tmpRoots, receiptTmpRoot, rerunTmpRoot, templateRole }) {
+export async function pullWorkOrder({ ref, digest, execution, cwd, tmpRoots, receiptTmpRoot, rerunTmpRoot, templateRole }: { ref?: string; digest?: string; execution: string; cwd?: string; tmpRoots: readonly string[]; receiptTmpRoot: string; rerunTmpRoot?: string | null; templateRole?: string }) {
   // The bound template pull names the role of the identity prefix; any other role refuses before the index is read (ADR 2482).
   if (templateRole !== undefined && IDENTITY_ROLES[String(execution)[0]] !== templateRole) {
     const own = IDENTITY_ROLES[String(execution)[0]];
@@ -249,7 +269,9 @@ export async function pullWorkOrder({ ref, digest, execution, cwd, tmpRoots, rec
   if (fromIndex && IDENTITY_ROLES[execution[0]] !== role) throw new WorkOrderRefusal("dispatch_identity_mismatch", `execution ${execution} names role ${IDENTITY_ROLES[execution[0]]}, but its index entry names ref ${ref}`);
   const adapter = WORK_ORDER_ROLES.get(role);
   if (!adapter) throw new WorkOrderRefusal("unknown_role", `work-order role ${JSON.stringify(role)} has no registered adapter`);
-  const unit = await adapter.locate({ ref, digest, execution, cwd, tmpRoots, pull: true });
+  // cast: a caller passes `ref` with its `digest`, and the index path above sets both.
+  // cast (`as LocatedUnit`): a stale-only unit holds `stale`, which the first test below refuses before any other field is read.
+  const unit = await adapter.locate({ ref, digest, execution, cwd, tmpRoots, pull: true }) as LocatedUnit | null | undefined;
   // Stale first: a retired or superseded round never retargets onto the newest unit.
   if (unit?.stale) throw new WorkOrderRefusal("stale_dispatch", `${unit.stale}; never retarget to the newest round, reconcile and re-dispatch the current lawful unit`);
   if (!unit || unit.workOrderDigest !== digest) throw new WorkOrderRefusal("dispatch_reference_mismatch", `ref/digest ${ref} ${digest} matches no canonical emitted unit; re-dispatch the SAME unit with its canonical compact reference`, true, REEMIT_RECOVERY);
@@ -265,11 +287,11 @@ export async function pullWorkOrder({ ref, digest, execution, cwd, tmpRoots, rec
   // The integrity check of the context bytes runs for the template pull too, before it prints anything.
   const workOrderText = await readFile(unit.materializationPath, "utf8").catch(() => null);
   if (workOrderText === null || materializationHash(workOrderText) !== unit.materializationHash) throw new WorkOrderRefusal("local_materialization_integrity_failure", `local work order ${unit.materializationPath} is missing or no longer matches materializationHash while workOrderDigest still reproduces; never re-dispatch a different work order`);
-  if (templateRole !== undefined) return pullPinnedTemplate({ pin, ref, digest, execution, role, receiptTmpRoot });
-  const receiptPath = pullReceiptPath(receiptTmpRoot, ref, execution);
+  if (templateRole !== undefined) return pullPinnedTemplate({ pin, ref, digest, execution, role, receiptTmpRoot } as Parameters<typeof pullPinnedTemplate>[0]); // cast: the digest test above refuses a missing ref or digest.
+  const receiptPath = pullReceiptPath(receiptTmpRoot, ref!, execution); // cast: as at `locate`.
   // A re-pull of the same execution keeps the first receipt, so its mtime stays the first pull.
   // The keep needs an ok receipt, an equal materializationHash and an equal subject: consumers read receipt.subject (the fixer planPath), so a stale subject must be rewritten.
-  const kept = await verifyPullReceipt({ receiptTmpRoot, workOrderRef: ref, workOrderDigest: digest, executionIdentity: execution, role, requireTemplate: false });
+  const kept = await verifyPullReceipt({ receiptTmpRoot, workOrderRef: ref!, workOrderDigest: digest!, executionIdentity: execution, role, requireTemplate: false }); // cast: as at `locate`.
   const templateDigest = pin?.digest;
   if (kept.ok && kept.receipt.materializationHash === unit.materializationHash && JSON.stringify(kept.receipt.subject) === JSON.stringify(unit.subject) && kept.receipt.templateDigest === templateDigest) return { workOrderText, receipt: kept.receipt, receiptPath };
   // A context that pins a template records its digest, so acceptance (verifyPullReceipt) requires the matching template receipt.
@@ -284,7 +306,7 @@ export async function pullWorkOrder({ ref, digest, execution, cwd, tmpRoots, rec
  * worktree redirect or a renderer skew cannot change what the agent reads. Returns the same shape as the
  * context pull with the template bytes as `workOrderText`.
  */
-async function pullPinnedTemplate({ pin, ref, digest, execution, role, receiptTmpRoot }) {
+async function pullPinnedTemplate({ pin, ref, digest, execution, role, receiptTmpRoot }: { pin: RoleTemplatePin | undefined; ref: string; digest: string; execution: string; role: string; receiptTmpRoot: string }) {
   if (!pin) throw new WorkOrderRefusal("role_template_not_pinned", `the context of ${execution} pins no role template`, false, "no template pull is needed: follow the context printed by `dev-loops-run scripts/github/pull-work-order.mjs <executionIdentity>`");
   // The digest leaves `path` out, so only an absolute path of the context's own role is read.
   const text = typeof pin.path === "string" && path.isAbsolute(pin.path) && pin.role === role ? await readFile(pin.path, "utf8").catch(() => null) : null;
@@ -302,6 +324,10 @@ async function pullPinnedTemplate({ pin, ref, digest, execution, role, receiptTm
   return { workOrderText, receipt, receiptPath };
 }
 
+export type ReceiptQuery = { receiptTmpRoot: string; workOrderRef: string; workOrderDigest: string; executionIdentity: string; role: string; requireTemplate?: boolean };
+/** The verdict of a receipt check; `receipt` is parsed JSON, and a refusal carries `reason`. */
+export type ReceiptCheck = { ok: boolean; receipt?: any; reason?: string; recovery?: string; target?: any; lightweightText?: string };
+
 /**
  * Receipt-verification seam for every result consumer (gate fan-in first).
  * Returns { ok: true, receipt } or { ok: false, reason } where reason is one of
@@ -312,7 +338,7 @@ async function pullPinnedTemplate({ pin, ref, digest, execution, role, receiptTm
  * template receipt of the same digest. `requireTemplate: false` is the context pull's own keep check, never an acceptance.
  * A query without `executionIdentity` throws a TypeError.
  */
-export async function verifyPullReceipt({ receiptTmpRoot, workOrderRef, workOrderDigest: digest, executionIdentity, role, requireTemplate = true }) {
+export async function verifyPullReceipt({ receiptTmpRoot, workOrderRef, workOrderDigest: digest, executionIdentity, role, requireTemplate = true }: ReceiptQuery): Promise<ReceiptCheck> {
   const receipt = await readFile(pullReceiptPath(receiptTmpRoot, workOrderRef, executionIdentity), "utf8").then(JSON.parse).catch(() => undefined);
   const recovery = `pull the context of ${executionIdentity}: dev-loops-run scripts/github/pull-work-order.mjs ${executionIdentity}`;
   if (receipt === undefined) return { ok: false, reason: "receipt_missing", recovery };
@@ -338,12 +364,14 @@ export async function verifyPullReceipt({ receiptTmpRoot, workOrderRef, workOrde
  * hold the order's JSON (this binds the absolute paths that workOrderDigest leaves out). The text around the JSON is not rendered
  * again, so a renderer change after the pull does not refuse the hand-back.
  */
-export async function verifyExecutionReceipts({ execution, cwd, tmpRoots, receiptTmpRoot, role }) {
+export async function verifyExecutionReceipts({ execution, cwd, tmpRoots, receiptTmpRoot, role }: { execution: string; cwd?: string; tmpRoots: readonly string[]; receiptTmpRoot: string; role: string }): Promise<ReceiptCheck> {
   const { workOrderRef, workOrderDigest: digest } = await resolveExecutionIndex(execution, tmpRoots, cwd);
   const check = await verifyPullReceipt({ receiptTmpRoot, workOrderRef, workOrderDigest: digest, executionIdentity: execution, role });
   if (!check.ok) return check;
   // A verified hand-back also names the target of its work order, so the caller can tie the packet to it. A unit that no longer resolves was superseded by a later emission (A11): its hand-back is refused.
-  const unit = await WORK_ORDER_ROLES.get(role).locate({ ref: workOrderRef, digest, execution, cwd, tmpRoots });
+  // cast: a receipt of `role` passed, so a pull found the adapter of `role`; the entry that runs this check registers it.
+  // cast (`as LocatedUnit`): the callers pass the coordinator or a worker role, and those adapters locate a full unit or none.
+  const unit = await WORK_ORDER_ROLES.get(role)!.locate({ ref: workOrderRef, digest, execution, cwd, tmpRoots }) as LocatedUnit | null | undefined;
   if (!unit) throw new WorkOrderRefusal("dispatch_reference_mismatch", `execution ${execution} names ${workOrderRef}, which a later emission superseded or whose unit is gone; its hand-back is not accepted`, true, REEMIT_RECOVERY);
   if (workOrderDigest(unit.workOrder) !== digest || check.receipt.templateDigest !== unit.workOrder?.roleTemplate?.digest) {
     return { ok: false, reason: "template_receipt_mismatch", recovery: `re-emit the context of ${execution} and pull both receipts for the new pointer` };
@@ -367,14 +395,14 @@ export async function verifyExecutionReceipts({ execution, cwd, tmpRoots, receip
  * older than the pull (a replayed or prior-execution result), is reason
  * result_missing / result_predates_pull; those two failures still carry the verified receipt.
  */
-export async function verifyPulledResult({ resultPath, ...receiptQuery }) {
+export async function verifyPulledResult({ resultPath, ...receiptQuery }: ReceiptQuery & { resultPath: string }) {
   const check = await verifyPullReceipt(receiptQuery);
   if (!check.ok) return check;
   const writtenMs = await stat(resultPath).then((stats) => stats.mtimeMs, () => null);
   if (writtenMs === null) return { ok: false, reason: "result_missing", receipt: check.receipt };
   // Both mtimes come from the same filesystem clock, so a coarse mtime never refuses a post-pull result.
   // The execution is pulled once both receipts exist, so the result must postdate the later of the two.
-  const mtimeOf = (file) => stat(file).then((stats) => stats.mtimeMs, () => null);
+  const mtimeOf = (file: string) => stat(file).then((stats) => stats.mtimeMs, () => null);
   const { receiptTmpRoot, workOrderRef, executionIdentity } = receiptQuery;
   const contextMs = await mtimeOf(pullReceiptPath(receiptTmpRoot, workOrderRef, executionIdentity));
   const pulledMs = contextMs === null ? null : Math.max(contextMs, await mtimeOf(templateReceiptPath(receiptTmpRoot, workOrderRef, executionIdentity)) ?? 0);

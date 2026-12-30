@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 
 import { isDirectCliRun } from "../_core-helpers.mts";
-import { parsePrNumber, runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { parseCommandArgs, parsePrNumber, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { reconcileGateEvidenceStatus } from "../github/reconcile-gate-evidence-status.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
+import { viewPr } from "../github/view-pr.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
 import { resolvePrConflicts } from "./resolve-pr-conflicts.mts";
 
@@ -26,7 +27,7 @@ Refusal (stdout, JSON), exit 1:
 
 ${JQ_OUTPUT_USAGE}`;
 
-const GATE_COORDINATION_SCRIPT = fileURLToPath(new URL("./detect-pr-gate-coordination-state.mts", import.meta.url));
+const gateCoordinationScript = () => fileURLToPath(new URL("./detect-pr-gate-coordination-state.mts", import.meta.url));
 const CHILD_TIMEOUT_MS = 120_000;
 const GATE_COORDINATION_TIMEOUT_MS = 300_000;
 
@@ -35,48 +36,58 @@ const FIX_ARGS = "fix the arguments and run the script again";
 const REPEAT = `${RERUN}; when the same refusal repeats, dispatch a coordinator`;
 const LOCAL_STATE = "dispatch a coordinator for the lane; its base refresh handles the local state";
 
-const refusal = (error, recovery) => Object.assign(new Error(error), { recovery });
+const refusal = (error: string, recovery: string) => Object.assign(new Error(error), { recovery });
+
+interface Seams {
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  runChild?: typeof defaultRunChild;
+  resolve?: typeof resolvePrConflicts;
+  reconcile?: typeof reconcileGateEvidenceStatus;
+}
 
 /** The command's operation: resolves with the payload the command prints, refusals included. */
-export async function refreshPrBase({ repo, pr } = {}, {
+export async function refreshPrBase({ repo, pr }: { repo?: string; pr?: string | number } = {}, {
   cwd = process.cwd(),
   env = gitEnvNoDirOverrides(),
   runChild = defaultRunChild,
   resolve = resolvePrConflicts,
   reconcile = reconcileGateEvidenceStatus,
-} = {}) {
+}: Seams = {}) {
   let target;
   try {
-    const { owner, name } = parseRepoSlug(repo);
+    const { owner, name } = parseRepoSlug(repo!);
     target = { repo: `${owner}/${name}`, pr: parsePrNumber(String(pr)) };
   } catch (error) {
-    return { ok: false, error: error.message, recovery: FIX_ARGS };
+    return { ok: false, error: (error as Error).message, recovery: FIX_ARGS };
   }
   try {
     return await runBaseRefresh(target, { cwd, env, runChild, resolve, reconcile });
   } catch (error) {
-    return { ok: false, error: error.message, recovery: error.recovery ?? REPEAT };
+    const failure = error as Error & { recovery?: string };
+    return { ok: false, error: failure.message, recovery: failure.recovery ?? REPEAT };
   }
 }
 
-async function runBaseRefresh({ repo, pr }, { cwd, env, runChild, resolve, reconcile }) {
+async function runBaseRefresh({ repo, pr }: { repo: string; pr: number }, { cwd, env, runChild, resolve, reconcile }: Required<Seams>) {
   // The children of this script and of reconcile get the lane cwd and a timeout.
   // The children of resolvePrConflicts keep the bounds of resolve-pr-conflicts.mjs.
-  const child = (command, args, childEnv = env, stdinText, options) =>
-    runChild(command, args, childEnv, stdinText, { cwd, timeoutMs: CHILD_TIMEOUT_MS, ...options })
-      .catch((error) => ({ code: null, stdout: "", stderr: error.message }));
-  const read = async (command, args) => {
+  const child: typeof defaultRunChild = (command, args, childEnv = env, stdinText, options) =>
+    runChild(command, args, command === "git" ? gitEnvNoDirOverrides(childEnv) : childEnv, stdinText, { cwd, timeoutMs: CHILD_TIMEOUT_MS, ...options })
+      .catch((error: Error) => ({ code: null as unknown as number, stdout: "", stderr: error.message }));
+  const read = async (command: string, args: string[]) => {
     const result = await child(command, args);
     if (result.code !== 0) throw refusal(`${command} ${args.join(" ")} failed: ${result.stderr.trim() || `exit ${result.code}`}`, REPEAT);
     return result.stdout.trim();
   };
 
-  const view = JSON.parse(await read("gh", ["pr", "view", String(pr), "--repo", repo, "--json", "headRefOid,headRefName,baseRefName,isCrossRepository,state"]));
+  const { pr: view } = await viewPr({ repo, pr, fields: "headRefOid,headRefName,baseRefName,isCrossRepository,state" }, { env, signal: AbortSignal.timeout(CHILD_TIMEOUT_MS) });
   if (view.state !== "OPEN") {
-    const recovery = {
+    const recoveries: Record<string, string> = {
       CLOSED: `operator: reopen the PR and ${RERUN}, or stop`,
       MERGED: "stop: a merged PR needs no base refresh",
-    }[view.state] ?? REPEAT;
+    };
+    const recovery = recoveries[view.state] ?? REPEAT;
     throw refusal(`the PR state is ${view.state || "missing"}, not OPEN`, recovery);
   }
   // A fork head lives on another remote, so `git push origin` would not update the PR.
@@ -106,9 +117,10 @@ async function runBaseRefresh({ repo, pr }, { cwd, env, runChild, resolve, recon
   try {
     merge = await resolve({ base: view.baseRefName, repoRoot: cwd, verify: true, push: false }, { env });
   } catch (error) {
+    const { message, conflictFiles } = error as Error & { conflictFiles?: string[] };
     const head = await read("git", ["rev-parse", "HEAD"]);
-    if (head !== preMergeHead) throw refusal(`the resolver failed and left HEAD at ${head}: ${error.message}`, LOCAL_STATE);
-    return { ...notPushed, reason: "resolver_error", error: error.message, conflictFiles: error.conflictFiles };
+    if (head !== preMergeHead) throw refusal(`the resolver failed and left HEAD at ${head}: ${message}`, LOCAL_STATE);
+    return { ...notPushed, reason: "resolver_error", error: message, conflictFiles };
   }
   // A resolved conflict records resolution_delta, so a gate must rerun.
   if (merge.action !== "clean_merge") {
@@ -128,7 +140,7 @@ async function runBaseRefresh({ repo, pr }, { cwd, env, runChild, resolve, recon
   // Gate coordination stays the one writer of the carried-heads entry.
   const coordination = await child(
     process.execPath,
-    [GATE_COORDINATION_SCRIPT, "--repo", repo, "--pr", String(pr)],
+    [gateCoordinationScript(), "--repo", repo, "--pr", String(pr)],
     env,
     undefined,
     { timeoutMs: GATE_COORDINATION_TIMEOUT_MS },
@@ -154,41 +166,45 @@ async function runBaseRefresh({ repo, pr }, { cwd, env, runChild, resolve, recon
   try {
     gateEvidence = await reconcile({ repo, pr }, { runChild: child });
   } catch (error) {
-    gateEvidence = { error: error.message };
+    gateEvidence = { error: (error as Error).message };
   }
   return { ok: true, action: "verdict_current", ...pushed, gateEvidence };
 }
 
-export async function runCli(argv, {
-  stdout = process.stdout,
-  stderr = process.stderr,
-  ...deps
-} = {}) {
-  let jq;
-  let silent;
-  let fields;
-  const print = (payload) => emitResult(payload, { jq, silent, fields, stdout, stderr });
-  let options;
-  try {
-    const { values } = parseArgs({
-      args: [...argv],
-      options: { help: { type: "boolean", short: "h" }, repo: { type: "string" }, pr: { type: "string" }, ...JQ_OUTPUT_PARSE_OPTIONS },
-    });
-    ({ jq, silent, fields } = values);
-    if (values.help) {
-      stdout.write(`${USAGE}\n`);
-      return 0;
-    }
-    const outputError = preflightFieldsSpec(fields, { jq, silent, stderr })
-      ?? preflightJqFilter(jq, { stderr });
-    if (outputError !== undefined) return outputError;
-    options = { repo: values.repo, pr: values.pr };
-  } catch (error) {
-    return print({ ok: false, error: error.message, recovery: FIX_ARGS });
-  }
-  return print(await refreshPrBase(options, deps));
+interface Args extends OutputOptions {
+  repo?: string;
+  pr?: string;
+  // `ok: boolean`: check-refusal-recovery counts a type that spells the literal as a refusal site.
+  refusal?: { ok: boolean; error: string; recovery: string };
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  process.exitCode = await runCli(process.argv.slice(2));
+const OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  // A state-changing command: `--silent=<value>` is refused.
+  silent: { ...COMMAND_OPTIONS.silent, inline: "refuse" },
+  repo: { type: "string" },
+  pr: { type: "string" },
+};
+
+// An argument error prints the refusal payload on stdout, so the operation returns it.
+function parse(argv: string[]): Args {
+  try {
+    return parseCommandArgs<Args>(argv, OPTIONS, null, { positionalLabel: null, flagPattern: /^--/u });
+  } catch (error) {
+    return { refusal: { ok: false, error: (error as Error).message, recovery: FIX_ARGS } };
+  }
 }
+
+const SHELL: CommandShell<Args, object, Seams> = {
+  usage: `${USAGE}\n`,
+  parse,
+  strictPaths: false,
+  operate: ({ refusal: refused, repo, pr }, { env, cwd, runChild, resolve, reconcile }) =>
+    refused ?? refreshPrBase({ repo, pr }, { cwd, env: gitEnvNoDirOverrides(env), runChild, resolve, reconcile }),
+};
+
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
+}
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

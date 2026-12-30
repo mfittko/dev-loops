@@ -202,7 +202,7 @@ test.each(HANDOFF_ROWS)("hand-off: compare %s", async (kind, compare, requestEnt
   const { runChild, calls } = makeGhMock(entries, { matchMode: "claims" });
   const env = resolverTestEnv({ DEVLOOPS_RUN_ID: undefined, DEV_LOOPS_GH_STUB: "1" });
   useGhBridge(withReviewRequestDefaults(entries, runChild));
-  const run = await runMain(handoff, ["--repo", "owner/repo", "--pr", "17"], { env, ghCommand: "gh", runChild: withReviewRequestDefaults(entries, runChild), repoRoot: dir });
+  const run = await runMain(handoff, ["--repo", "owner/repo", "--pr", "17"], { env, ghCommand: "gh", runChild: withReviewRequestDefaults(entries, runChild), repoRoot: dir, loadTrustConfig: () => ({}) });
   const output = JSON.parse(run.stdout || run.stderr.split("\n").filter(Boolean).at(-1));
   assert.deepEqual(
     {

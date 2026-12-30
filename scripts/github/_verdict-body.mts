@@ -217,7 +217,7 @@ export function buildNonLocatableFindingMarker(finding: Loose, { round, issue }:
   // true) so a later reader (the folded-filing pass, close-gate-findings.mjs)
   // can decide fileability without re-reading the ephemeral ledger. Backward
   // compatible: omitted when false/absent, exactly like renderInlineCommentBody.
-  return buildFindingMarker({ fp, severity, angle: finding.angle, round, operatorVisible: finding.operatorVisible === true, disposition, issue });
+  return buildFindingMarker({ fp, severity, angle: finding.angle, round, operatorVisible: finding.operatorVisible === true, disposition, issue, judge: finding.judgeDisposition });
 }
 
 const FOLD_GROUPS = ["Deferred", "Rejected", "Not judged"];
@@ -461,7 +461,7 @@ function buildAngleSectionFromNested(raw: Loose): AngleSection {
 function readRawSeverity(f: any): string {
   if (!f || typeof f !== "object") return "";
   if (typeof f.severity === "string" && f.severity.trim().length > 0) {
-    return normalizeSeverity(f.severity.trim());
+    return normalizeSeverity(f.severity.trim()) as string;
   }
   return "";
 }
@@ -727,16 +727,15 @@ export function renderBodyEntryBullets({ nonLocatable, folded, round }: Loose, {
   const lines = [...renderBodyOnlyFindingsList(rows, { repo, headSha }), ...renderVerdictDetailsBlock({ foldedFindings: folded, round, pr }).split("\n")];
   return sanitizeCopilotSummonTokens(lines.join("\n")).split("\n").filter((line: string) => line.startsWith("- "));
 }
-// The no-ledger shape both renderStructuredFindings and renderAngleVerdictDigest
-// render: flatten the per-angle sections into one body-only bulleted
-// list (no repo/headSha here — neither exported function takes them, so a
+// The no-ledger shape: flatten the per-angle sections into one body-only bulleted
+// list (no repo/headSha here — this function takes neither, so a
 // file:line renders in the same non-linked italic form it always has), then
 // the trailing clean-angle roster line. The whole block is bounded by
 // MAX_GATE_COMMENT_TEXT_LENGTH and THROWS above it (enforcePostedCommentLimit)
 // — consolidate-fanin.mjs's fitsRenderBudget measures fit by actually
 // rendering a candidate through this function and catching that throw, not by
 // approximating its size.
-function renderStructuredFindingsBlock(angles: Loose[]): string {
+export function renderStructuredFindings(angles: Loose[]): string {
   const lines = renderBodyOnlyFindingsList(flattenAnglesForBodyList(angles));
   const detailsBlock = renderVerdictDetailsBlock({ cleanRosterLine: renderCleanRosterLine(angles) });
   if (detailsBlock) {
@@ -745,25 +744,9 @@ function renderStructuredFindingsBlock(angles: Loose[]): string {
   }
   return enforcePostedCommentLimit(lines.join("\n"), MAX_GATE_COMMENT_TEXT_LENGTH, "--findings-json structured findings render");
 }
-// Exported so consolidate-fanin.mjs can measure whether a candidate
-// findingsJson shape actually renders (catching renderStructuredFindingsBlock's
-// length-exceeded throw) instead of approximating its rendered size, and so
-// existing callers/tests that render the full per-angle breakdown keep this
-// name. Both this and renderAngleVerdictDigest render the identical body-only
-// list + clean roster — there is no longer a distinct "full" vs
-// "reduced" shape.
-export function renderStructuredFindings(angles: Loose[]): string {
-  return renderStructuredFindingsBlock(angles);
-}
-// Kept as a separate exported name for existing callers (renderGateReviewCommentBody's
-// no-ledger branch) and tests; renders the SAME body-only list + clean roster
-// as renderStructuredFindings.
-export function renderAngleVerdictDigest(angles: Loose[]): string {
-  return renderStructuredFindingsBlock(angles);
-}
 // The aggregate line for every LOCATABLE finding this round carried:
 // a locatable finding's full text lives ENTIRELY on its own inline PR review
-// comment (_gate-finding-surface.mjs's renderInlineCommentBody) — this line
+// comment (_finding-rendering.mts's renderInlineCommentBody) — this line
 // never restates or per-row references it, only the count/severity
 // breakdown/touched-angle pointer. `locatableFindings` is the raw ledger
 // finding shape (severity, angle, summary, ...), read only for its severity
@@ -773,7 +756,7 @@ function buildInlineFindingsAggregateLine(locatableFindings: Loose[]): string {
   const angleOrder: string[] = [];
   const seenAngles = new Set<string>();
   for (const f of locatableFindings) {
-    const sev = normalizeSeverity(typeof f?.severity === "string" ? f.severity : "");
+    const sev = normalizeSeverity(typeof f?.severity === "string" ? f.severity : "") as string;
     counts.set(sev, (counts.get(sev) ?? 0) + 1);
     const angle = typeof f?.angle === "string" ? f.angle.trim() : "";
     if (angle.length > 0 && !seenAngles.has(angle)) {
@@ -814,7 +797,7 @@ export function buildStructuredFindingsDigest(angles: AngleSection[], severityCo
     ? Object.entries(severityCounts).reduce((sum, [key, n]) => {
         // Keys normalize through the legacy alias map so a "defer"-keyed count
         // still sums into the total; unknown/typo'd keys still never inflate it.
-        const sev = normalizeSeverity(key);
+        const sev = normalizeSeverity(key) as string;
         return sum + (SEVERITY_ORDER.includes(sev) && Number.isFinite(n) ? n as number : 0);
       }, 0)
     : null;
@@ -846,7 +829,7 @@ function renderExecutionModeLine(executionMode: unknown, inlineReason: unknown):
 // — a caller that never ran the size-budget check keeps the exact body shape
 // it has always had). Each field is its own line, matching the existing
 // one-field-per-line convention, so parseGateReviewCommentFields's per-line
-// label matching (copilot-helpers.mts) round-trips them. The parser still reads
+// label matching (gate-verdict-comment.mts) round-trips them. The parser still reads
 // a `**Size-budget waiver:**` line on an old verdict; this renderer never writes one.
 //
 // All-or-nothing: `sizeOutcome` alone is not enough. A caller that leaves
@@ -928,17 +911,6 @@ export function withSpecChangeLine(body: string, specChange: Loose | null | unde
 const MAX_EARLIER_ITEMS_WITH_EVIDENCE = 25;
 // The `loggedAt` values the review-ledger and round-started lines can carry.
 export const REVIEW_LEDGER_VALUE_RE = /^[0-9T:.+\-Z]+$/;
-// Scoped to gate "review" ONLY — deliberately narrower than
-// _gate-finding-surface.mjs's own REVIEW_HEADER_RE (draft_gate/
-// pre_approval_gate only), so a reader of it can never be mistaken for, or
-// mistakenly widen, that gate's own round bookkeeping.
-export const REVIEW_GATE_MARKER_RE = /^<!--\s*dev-loops:gate-findings-review\s+review\s+([0-9a-f]{7,64})\s+round=(\d+)\s*-->/m;
-const REVIEW_LEDGER_LINE_RE = /^\r?\n<!-- dev-loops:review-ledger ([0-9T:.+\-Z]+) -->(?:\r?\n|$)/;
-// The ledger line counts only directly after the header marker, so quoted finding text cannot forge it.
-export function readReviewLedgerLine(body: string): { marker: string | undefined; ledger: string | undefined } {
-  const header = REVIEW_GATE_MARKER_RE.exec(body);
-  return { marker: header?.[1], ledger: header ? REVIEW_LEDGER_LINE_RE.exec(body.slice(header.index + header[0].length))?.[1] : undefined };
-}
 export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, findingsSummary, nextAction, blockCleanOnFindingSeverities, executionMode, inlineReason, sizeOutcome, sizeTouchesT1, converged, structuredFindings, findingsSeverityCounts, gateEvidenceNote, round, nonLocatableFindings, locatableFindings, foldedFindings, reviewVerdict, gateBlockers, closureFromHead, pr, judgeSpecSource, judgeUnavailableReason, staleBaseNote, judgeSkippedNoFindings, blockedBy, foldRejected = false, priorItems = [], followUpFromHead, ledgerLoggedAt, roundStartedAt, secondModelLine, specChange }: Loose): string {
   const lines = [
     `### Gate review: \`${gate}\``,
@@ -1027,7 +999,7 @@ export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, find
   //     renders in full as a body-only bulleted list item.
   //   - NO-LEDGER path (`structuredFindings` alone): every finding is
   //     body-only, so the SAME body-only list renderer
-  //     (renderStructuredFindings/renderAngleVerdictDigest) renders them all,
+  //     (renderStructuredFindings) renders them all,
   //     followed by the clean-angle roster.
   // The clean-angle roster (`**Clean (N):**`) is sourced from `structuredFindings`
   // in BOTH paths — the ledger's own flat findings carry no angle-clean

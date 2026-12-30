@@ -8,7 +8,7 @@ import { useGhBridge } from "../_helpers.mjs";
 
 import { carryFromPostedVerdict, carryGateMarker, evidenceDigest, fixerEmitCarryAccepts, isCarriedHeadsRecordBody, parseCarriedHeads, renderCarriedHeadsBody } from "../../scripts/github/_carried-verdict.mts";
 import { computeBaseMergeCarry } from "../../scripts/github/classify-base-merge-carry.mts";
-import { fetchDraftGateEvidence } from "../../scripts/github/_gate-finding-surface.mts";
+import { fetchDraftGateEvidence } from "../../scripts/github/_round-ledger.mts";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import { buildPreMergeGateCheck } from "../../scripts/github/detect-checkpoint-evidence.mts";
 import { auditGateEvidence } from "../../scripts/github/audit-gate-evidence.mts";

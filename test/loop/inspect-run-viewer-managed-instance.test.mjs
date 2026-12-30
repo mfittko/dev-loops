@@ -806,7 +806,7 @@ test('runCli emits github output entries for inspect-run viewer smoke gating', a
       'test/playwright/harness/webkit-smoke-harness.mjs',
     ].join('\n'), 'utf8');
 
-    const result = await runInspectRunViewerCiChangesCli([
+    await runInspectRunViewerCiChangesCli([
       pathsFile,
     ], {
       env: {
@@ -820,12 +820,10 @@ test('runCli emits github output entries for inspect-run viewer smoke gating', a
       },
     });
 
-    assert.equal(result.shouldRun, true);
-    assert.deepEqual(result.relevantPaths, ['playwright.config.mjs', 'test/playwright/harness/webkit-smoke-harness.mjs']);
-
     const payload = JSON.parse(writes.join(''));
     assert.equal(payload.ok, true);
     assert.equal(payload.shouldRun, true);
+    assert.deepEqual(payload.relevantPaths, ['playwright.config.mjs', 'test/playwright/harness/webkit-smoke-harness.mjs']);
 
     const githubOutput = await readFile(githubOutputFile, 'utf8');
     assert.match(githubOutput, /^inspect_run_viewer=true$/m);

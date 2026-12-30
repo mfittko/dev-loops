@@ -2,8 +2,8 @@
 import { PR_CHECKPOINT_ACTION, gateActionsWith } from "@dev-loops/core/loop/gate-actions";
 import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mts";
 
-const FIELD_CHECKS = {
-  pr: (v) => Number.isInteger(v) && v > 0,
+const FIELD_CHECKS: Record<string, (v: unknown) => boolean> = {
+  pr: (v) => Number.isInteger(v) && (v as number) > 0, // cast: an integer is a number.
   head: (v) => typeof v === "string" && FULL_HEAD_SHA_RE.test(v),
   nextAction: (v) => typeof v === "string" && v.trim() !== "",
   workerRunning: (v) => typeof v === "boolean",
@@ -20,7 +20,7 @@ const ROUND_BOUNDARY_STATUSES = ["gate_round_end", "fix_pass_end", "gate_verdict
 // The pre-fan-out CI stop (GATE-EXEC-GATE-COORDINATOR): a wait-pr-checks result that is not settled green at the head stops the round with this observation.
 export const CI_NOT_GREEN_OBSERVATION = "ci_not_green";
 /** Returns null for settled green CI at headSha, else { observation, nextAction: "fix_ci_failure"|"wait_for_ci", ciStatus }. */
-export function preFanoutCiObservation(ci, headSha) {
+export function preFanoutCiObservation(ci: { ok?: boolean; headSha?: string; settled?: boolean; ciStatus?: string } | null | undefined, headSha: string) {
   if (ci?.ok === true && ci.headSha === headSha && ci.settled === true && ci.ciStatus === "success") return null;
   const red = ci?.ciStatus === "failure" && ci.headSha === headSha;
   return { observation: CI_NOT_GREEN_OBSERVATION, nextAction: red ? CI_ROUTE_NEXT_ACTION : PR_CHECKPOINT_ACTION.WAIT_FOR_CI, ciStatus: ci?.ciStatus ?? "unknown" };
@@ -31,10 +31,10 @@ const OPEN_QUESTIONS_RECOVERY = `Answer the question from the contracts, apply t
 const VERDICT_REFUSAL_RECOVERY = `Hand back verdictRefusal { reason: "ci_red", actListPath: <the round's judge-pass act list> } with nextAction "${CI_ROUTE_NEXT_ACTION}"; the fixer order then takes the act list and the CI failure together: dev-loops-run scripts/loop/emit-fixer-work-order.mjs --repo <owner/name> --pr <n> --head-sha <sha> --harness <claude|pi|codex> --phase full --ci-file <wait-pr-checks JSON> --act-list-file <tmp/gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/act-list.json> --gate <gate>.`;
 
 /** Returns {ok:true}, or {ok:false, refusal, message[, missing, recovery]} for a malformed or premature hand-back. */
-export function validateCoordinatorHandback(handback) {
+export function validateCoordinatorHandback(handback: any) {
   const status = typeof handback?.status === "string" ? handback.status.trim() : "";
   const prePrStop = status !== "" && !ROUND_BOUNDARY_STATUSES.includes(status) && handback.pr == null && handback.head == null;
-  const missing = Object.keys(FIELD_CHECKS).filter((key) => !(prePrStop && (key === "pr" || key === "head")) && !FIELD_CHECKS[key](handback?.[key]));
+  const missing = Object.keys(FIELD_CHECKS).filter((key) => !(prePrStop && (key === "pr" || key === "head")) && !FIELD_CHECKS[key]!(handback?.[key])); // cast: the keys come from the table.
   if (missing.length) {
     return {
       ok: false,
@@ -56,7 +56,7 @@ export function validateCoordinatorHandback(handback) {
   }
   const questions = handback.openQuestions;
   if (questions !== undefined) {
-    const valid = Array.isArray(questions) && questions.every((q) => typeof q?.question === "string" && q.question.trim() !== "" && OPERATOR_QUESTION_SCOPES.includes(q.scope));
+    const valid = Array.isArray(questions) && questions.every((q: any) => typeof q?.question === "string" && q.question.trim() !== "" && OPERATOR_QUESTION_SCOPES.includes(q.scope));
     if (!valid) {
       return { ok: false, refusal: "question_not_operator_scope", message: "Hand-back refused: openQuestions must be an array of { question, scope } with a non-empty question and a scope from OPERATOR_QUESTION_SCOPES (required by MAIN-AGENT-OPERATOR-QUESTION-SCOPE).", recovery: OPEN_QUESTIONS_RECOVERY };
     }

@@ -22,6 +22,7 @@
     "./github/ci-reads": "./src/github/ci-reads.mts",
     "./github/comment-trust": "./src/github/comment-trust.mts",
     "./github/copilot-helpers": "./src/github/copilot-helpers.mts",
+    "./github/gate-verdict-comment": "./src/github/gate-verdict-comment.mts",
     "./github/comment-id-guard": "./src/github/comment-id-guard.mts",
     "./github/copilot-body-disposition-marker": "./src/github/copilot-body-disposition-marker.mts",
     "./github/ask-merge-approval": "./src/github/ask-merge-approval.mjs",

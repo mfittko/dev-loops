@@ -367,7 +367,8 @@ test("every emitResult call in a --fields-accepting script passes fields (or the
       missing.push(`${relPath}: ${call.replace(/\s+/g, " ").slice(0, 100)}`);
     }
   }
-  assert.ok(checkedCalls > 100, `expected over 100 discovered emitResult calls, got ${checkedCalls}`);
+  // A guard against a scan that finds nothing; the count falls as commands move to the runner.
+  assert.ok(checkedCalls > 90, `expected over 90 discovered emitResult calls, got ${checkedCalls}`);
   assert.deepEqual(missing, [], `emitResult call(s) drop options.fields; add fields: options.fields:\n  ${missing.join("\n  ")}`);
 });
 
@@ -436,7 +437,7 @@ describe("sync-item-status.mjs (the originally observed gap): --jq/--silent/inva
   });
 });
 
-// --fields reaches the output for a read shell, a loop script and a projects script.
+// --fields reaches the output for a read shell and a projects script.
 test("github/view-issue.mjs: --fields number prints only the number", async () => {
   const { runCli } = await import("../../scripts/github/view-issue.mts");
   const { makeJsonGhStub } = await import("../_helpers.mjs");
@@ -447,11 +448,8 @@ test("github/view-issue.mjs: --fields number prints only the number", async () =
   assert.equal(out.join(""), "1354\n");
 });
 
-test("loop/checkpoint-contract.mjs and projects/sync-item-status.mjs: --fields prints only the requested field", async () => {
+test("projects/sync-item-status.mjs: --fields prints only the requested field", async () => {
   await withTempDir(async (fixtureDir) => {
-    const loop = await runNode(path.join(scriptsRoot, "loop/checkpoint-contract.mjs"), ["--state", "none", "--fields", "ok"], { cwd: fixtureDir });
-    assert.equal(loop.code, 0, loop.stderr);
-    assert.equal(loop.stdout, "true\n");
     const projects = await runNode(
       path.join(scriptsRoot, "projects/sync-item-status.mjs"),
       ["--repo", "owner/repo", "--item", "5", "--to-column", "Done", "--fields", "ok"],
@@ -481,7 +479,6 @@ const MUTATION_WRAPPERS = [
   // before its first gh call, not only after the gh write completes.
   ["github/edit-comment.mjs", () => ["--repo", "o/n", "--comment-id", "1", "--body", "b"]],
   ["github/create-label.mjs", () => ["--repo", "o/n", "--name", "test-label"]],
-  ["github/rerun-failed-ci.mjs", () => ["--repo", "o/n", "--pr", "1", "--head-sha", "a".repeat(40)]],
   ["github/restore-ready.mjs", () => ["--repo", "o/n", "--pr", "1"]],
   ["github/edit-issue.mjs", () => ["--repo", "o/n", "--issue", "1", "--title", "t"]],
   ["github/manage-sub-issues.mjs", () => ["list", "--repo", "o/n", "--issue", "1"]],
@@ -497,12 +494,10 @@ const MUTATION_WRAPPERS = [
   ["github/verify-fixer-disposition.mjs", (dir) => ["--repo", "o/n", "--pr", "1", "--head-sha", "a".repeat(40), "--fixer-plan", path.join(dir, "fixer-plan.json")]],
   ["projects/add-queue-item.mjs", () => ["--repo", "o/n", "--item", "1"]],
   ["projects/move-queue-item.mjs", () => ["--repo", "o/n", "--item", "1", "--to-column", "Done"]],
-  ["loop/copilot-pr-handoff.mjs", () => ["--pr", "1", "--repo", "o/n"]],
   // judge-pass.mjs's main() runs preflightFieldsSpec/preflightJqFilter before judgePassCli is
   // ever called, and --judge-plan is enforced only inside judgePassCli (verifyJudgeDelivery), so
   // this row needs no --judge-plan flag or findings/verdict-file fixtures.
   ["loop/judge-pass.mjs", () => ["--repo", "o/n", "--pr", "1", "--gate", "review", "--head-sha", "a".repeat(40), "--findings-file", "findings.json", "--judge-verdict", "verdict.json"]],
-  ["loop/resolve-dev-loop-startup.mjs", () => ["--issue", "1"]],
   // runCommandCli runs preflightFieldsSpec/preflightJqFilter before ui-review-submit.mjs's only
   // readFileSync of --summary-file, so no summary.md fixture is needed here.
   ["loop/ui-review-submit.mjs", (dir) => ["--pr", "1", "--head", "a".repeat(40), "--review-id", "1", "--author", "octocat", "--repo", "o/n", "--summary-file", path.join(dir, "summary.md")]],
@@ -546,11 +541,6 @@ for (const [relPath, buildArgs] of MUTATION_WRAPPERS) {
 // coverage (actual --jq/--silent invocation) lives in the dedicated tests
 // below for a representative subset of these.
 const HELP_DOCUMENTS_JQ_FLAGS_SCRIPTS = [
-  "loop/checkpoint-contract.mjs",
-  "loop/detect-tracker-first-loop-state.mjs",
-  "loop/detect-tracker-pr-state.mjs",
-  "loop/cleanup-worktree.mjs",
-  "loop/inspect-run-viewer-ci-changes.mjs",
   "github/close-gate-findings.mjs",
 ];
 
@@ -563,30 +553,6 @@ for (const scriptRelPath of HELP_DOCUMENTS_JQ_FLAGS_SCRIPTS) {
     assert.match(stdout, /--silent, -s/);
   });
 }
-
-test("loop/checkpoint-contract.mjs: --jq filters the result and --silent maps to exit code, in a scratch cwd", async () => {
-  const { mkdtemp, rm } = await import("node:fs/promises");
-  const os = await import("node:os");
-  const scriptPath = path.join(scriptsRoot, "loop/checkpoint-contract.mjs");
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "checkpoint-contract-jq-"));
-  try {
-    const { code, stdout, stderr } = await runNode(scriptPath, ["--state", "none", "--jq", ".ok"], { cwd: tempDir });
-    assert.equal(code, 0, stderr);
-    assert.equal(stdout.trim(), "true");
-
-    const silentResult = await runNode(scriptPath, ["--state", "none", "--silent"], { cwd: tempDir });
-    assert.equal(silentResult.code, 0);
-    assert.equal(silentResult.stdout, "");
-
-    const invalidResult = await runNode(scriptPath, ["--state", "none", "--jq", "bogus!!"], { cwd: tempDir });
-    assert.equal(invalidResult.code, 2);
-    assert.match(invalidResult.stderr, /--jq/);
-    // The --jq error names the rule ID so operators can trace it to the registry.
-    assert.match(invalidResult.stderr, /BASE-JQ-OUTPUT-GUARANTEE/);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
 
 test("refine/validate-plan-file.mjs (a shared _refine-helpers.mjs checker): --json + --jq/--silent compose per the documented contract", async () => {
   const { mkdtemp, rm, writeFile } = await import("node:fs/promises");
@@ -668,11 +634,6 @@ const STATE_CHANGING_COMMANDS = [
   }],
   ["loop/ensure-worktree.mjs", "worktree add", async (dir) => {
     const repo = await initRepo(dir);
-    return ["--repo-root", repo, "--issue", "1"];
-  }],
-  ["loop/cleanup-worktree.mjs", "worktree remove", async (dir) => {
-    const repo = await initRepo(dir);
-    git(repo, "worktree", "add", "-b", "issue-1", path.join(repo, "tmp/worktrees/dev-loops/issue-1"));
     return ["--repo-root", repo, "--issue", "1"];
   }],
   ["loop/steer-loop.mjs", "submit", async () => steerArgs],

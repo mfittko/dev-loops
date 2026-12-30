@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 import { SUBCOMMAND_ROUTES } from "../../scripts/lib/command-routes.mts";
-import { main, parseWaitUntilArgs, waitUntil } from "../../scripts/loop/wait-until.mts";
+import { parseWaitUntilArgs, runCli, waitUntil } from "../../scripts/loop/wait-until.mts";
 
 const SCRIPT = fileURLToPath(new URL("../../scripts/loop/wait-until.mts", import.meta.url));
 const NODE = process.execPath;
@@ -122,16 +122,10 @@ test("a probe that cannot start is an error with a recovery, not a timeout", asy
   );
 });
 
-// Runs main with an injected wait, returning the printed JSON and the exit code; process.exitCode is reset.
+// Runs the command with an injected wait, returning the printed JSON and the exit code; process.exitCode is reset.
 async function runMain(argv, result) {
   const chunks = [];
-  const write = process.stdout.write;
-  process.stdout.write = (chunk) => { chunks.push(String(chunk)); return true; };
-  try {
-    await main(argv, { wait: async ({ timeoutMs }) => ({ ok: true, attempts: 2, elapsedMs: timeoutMs, ...result }) });
-  } finally {
-    process.stdout.write = write;
-  }
+  await runCli(argv, { stdout: { write: (chunk) => { chunks.push(String(chunk)); } }, wait: async ({ timeoutMs }) => ({ ok: true, attempts: 2, elapsedMs: timeoutMs, ...result }) });
   const code = process.exitCode;
   process.exitCode = 0;
   return { code, json: JSON.parse(chunks.join("")) };
@@ -188,12 +182,8 @@ test("malformed arguments exit 1 with ok false, an error code and a recovery tha
   }
 });
 
-test("the equals form of --timeout parses and --help prints the usage", () => {
+test("the equals form of --timeout parses and the procedure document names the group kill", () => {
   assert.deepEqual(parseWaitUntilArgs(["--timeout=1.5", "--", "dev-loops-run", "x"]), { timeoutMs: 1500, probe: ["dev-loops-run", "x"] });
-  const cli = spawnSync(NODE, [SCRIPT, "--help"], { encoding: "utf8", timeout: 30_000 });
-  assert.equal(cli.status, 0);
-  assert.match(cli.stdout, /^Usage: wait-until\.mjs --timeout <seconds> -- <command>/u);
-  assert.match(cli.stdout, /process group; the deadline or the probe's exit kills that group/u);
   assert.match(readFileSync(fileURLToPath(new URL("../../skills/docs/wait-watch-procedure.md", import.meta.url)), "utf8"), /process group; the deadline\s+or the probe's exit kills that group/u);
 });
 

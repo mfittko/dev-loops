@@ -357,16 +357,19 @@ test("summarizeGhCallLog rethrows a read error other than ENOENT (EISDIR)", asyn
   });
 });
 
-test("gh-calls CLI prints help and rejects an unknown flag", async () => {
+test("gh-calls CLI help names the log precedence", async () => {
   let out = "";
   await runCli(["--help"], { stdout: { write: (s) => { out += s; } } });
-  assert.match(out, /Usage:/u);
   assert.match(out, /DEVLOOPS_GH_CALL_LOG[^]*absolute[^]*relative value is ignored[^]*--log[^]*precedence/iu);
-  await assert.rejects(runCli(["--bogus"], { stdout: { write() {} } }));
 });
 
 test("gh-calls CLI rejects an empty --log", async () => {
-  for (const bad of ["", "  "]) await assert.rejects(runCli(["--log", bad], { stdout: { write() {} } }));
+  const exitCode = process.exitCode;
+  let err = "";
+  await runCli(["--log", "  "], { stdout: { write() {} }, stderr: { write: (s) => { err += s; } } });
+  assert.equal(process.exitCode, 1);
+  assert.match(err, /--log/u);
+  process.exitCode = exitCode ?? 0;
 });
 
 test("gh-calls CLI resolves a relative --log against cwd", async () => {

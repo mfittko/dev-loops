@@ -610,7 +610,7 @@ export function ensureOriginHead(cwd) {
  */
 export function ensureTrustConfigCheckout(cwd, scriptPath) {
   const source = scriptPath && resolveScriptPath(scriptPath, process.cwd());
-  if (typeof cwd !== "string" || !existsSync(cwd) || (scriptPath && path.basename(scriptPath) !== "index.mjs" && !(existsSync(source) && /loadCommentTrustConfigOrExit\(|\.\.\.TRUST_SHELL\b/u.test(cacheFs.readFileSync(source, "utf8"))))) return;
+  if (typeof cwd !== "string" || !existsSync(cwd) || (scriptPath && path.basename(scriptPath) !== "index.mjs" && !(existsSync(source) && /loadCommentTrustConfigOrExit\(|\.\.\.TRUST_REFUSAL/.test(cacheFs.readFileSync(source, "utf8"))))) return;
   const git = (...args) => spawnSync("git", args, { cwd, encoding: "utf8", env: GIT_FIXTURE_ENV });
   if (git("rev-parse", "--git-dir").status !== 0) {
     initGitFixture(cwd, { branch: "main" });

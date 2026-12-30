@@ -15,7 +15,7 @@ import {
 import { ensureAsyncRunnerOwnership } from "../loop/_pr-runner-coordination.mts";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { waitWithHeartbeat } from "./_watch-heartbeat.mts";
-import { TRUST_SHELL } from "./_comment-trust-config.mts";
+import { loadCommentTrustConfig, TRUST_REFUSAL }from "./_comment-trust-config.mts";
 import { summarizeCopilotReviews } from "@dev-loops/core/github/copilot-helpers";
 import { resolveCopilotReviewRequestStatus } from "../loop/_copilot-review-request-status.mts";
 
@@ -444,7 +444,8 @@ async function main({ argv, ...requested }: ProbeOptions, context: CommandContex
   return { ...result, ...pendingFields({ remainingMs, command: scriptCommand(import.meta.url), argv, carry: { "--baseline-ids": JSON.stringify(ids) } }) };
 }
 const SHELL: CommandShell<ProbeOptions, ProbeResult, WatchDeps> = {
-  ...TRUST_SHELL,
+  ...TRUST_REFUSAL,
+  loadTrust: () => loadCommentTrustConfig(),
   usage: `${USAGE}\n`,
   parse: (argv) => ({ ...parseWatchCliArgs(argv), argv }),
   operate: main,

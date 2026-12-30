@@ -1,37 +1,23 @@
 #!/usr/bin/env node
 import { readFile } from "node:fs/promises";
-import { parseArgs } from "node:util";
-import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { parseCommandArgs, parsePrNumber, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import {
   buildParseError,
-  formatCliError,
-  isCopilotLogin,
   isDirectCliRun,
   parseJsonText,
-  classifyReviewThreadsSignal,
-  parseReviewThreads,
-  summarizeCopilotReviews,
 } from "../_core-helpers.mts";
-import { fetchGithubReviewThreadsPayload } from "../github/capture-review-threads.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { loadDevLoopConfigStrict, resolveEffectiveCopilotRoundCap, resolveRefinement } from "@dev-loops/core/config";
 import {
-  buildSnapshotFromPrFacts,
   interpretLoopState,
   normalizeSnapshot,
   summarizeLoopInterpretation,
 } from "@dev-loops/core/loop/copilot-loop-state";
-import {
-  normalizeHeadScopedCiContract,
-  deriveLoopCiStatusFromRollup,
-} from "@dev-loops/core/loop/copilot-ci-status";
-import { observeHeadCiSignals } from "../github/observe-head-ci.mts";
 import { resolveRepoRoot } from "./_repo-root-resolver.mts";
-import { resolveCopilotReviewRequestStatus } from "./_copilot-review-request-status.mts";
-import { readRequestNotObservable } from "./_unobservable-review-request-record.mts";
-import { resolveCurrentHeadBodyFeedback } from "../github/_copilot-body-disposition.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
-import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mts";
+import { autoDetectSnapshot } from "./_copilot-loop-snapshot.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+import { loadCommentTrustConfig, TRUST_REFUSAL } from "../github/_comment-trust-config.mts";
 const USAGE = `Usage:
   detect-copilot-loop-state.mjs --repo <owner/name> --pr <number>
   detect-copilot-loop-state.mjs --input <path>
@@ -69,59 +55,34 @@ Exit codes:
   1  Argument error, gh failure, or indeterminate state
   2  Invalid --jq filter
   3  Comment trust config refused (stderr JSON with a state field)`.trim();
-const parseError = buildParseError(USAGE);
-export function parseDetectCliArgs(argv) {
-  const options = {
-    help: false,
-    inputPath: undefined,
-    repo: undefined,
-    pr: undefined,
-    lightweight: false,
-  };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      input: { type: "string" },
-      repo: { type: "string" },
-      pr: { type: "string" },
-      lightweight: { type: "boolean" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "input") {
-      options.inputPath = requireTokenValue(token, parseError);
-      continue;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePrNumber(requireTokenValue(token, parseError), parseError);
-      continue;
-    }
-    if (token.name === "lightweight") {
-      options.lightweight = true;
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+interface Options extends OutputOptions {
+  inputPath?: string;
+  repo?: string;
+  pr?: number | string;
+  lightweight?: boolean;
+}
+interface Seams {
+  env?: NodeJS.ProcessEnv;
+  ghCommand?: string;
+  runChild?: typeof defaultRunChild;
+  repoRoot?: string;
+}
+const OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  input: { type: "string" },
+  repo: { type: "string" },
+  pr: { type: "string" },
+  // An inline value such as `=false` still composes the light-mode cap.
+  lightweight: { type: "boolean", inline: "ignore" },
+};
+export function parseDetectCliArgs(argv: string[]): Options {
+  const parseError = buildParseError(USAGE);
+  const { input, ...rest } = parseCommandArgs<Options & { input?: string }>(argv, OPTIONS, parseError, { positionalLabel: null });
+  const options: Options = rest;
+  if (options.help) return options;
+  options.inputPath = input;
+  if (options.repo !== undefined) options.repo = options.repo.trim();
+  if (options.pr !== undefined) options.pr = parsePrNumber(String(options.pr), parseError);
   if (options.inputPath !== undefined) {
     if (options.repo !== undefined || options.pr !== undefined) {
       throw parseError("Choose exactly one input source: --input <path> or --repo/--pr auto-detect");
@@ -135,7 +96,7 @@ export function parseDetectCliArgs(argv) {
       throw parseError("Auto-detect mode requires both --repo <owner/name> and --pr <number>");
     }
     try {
-      parseRepoSlug(options.repo);
+      parseRepoSlug(options.repo as string);
     } catch (error) {
       throw parseError(error instanceof Error ? error.message : String(error));
     }
@@ -144,222 +105,7 @@ export function parseDetectCliArgs(argv) {
   }
   return options;
 }
-async function fetchPrView({ repo, pr }, { env, ghCommand, runChild = defaultRunChild }) {
-  const result = await runChild(
-    ghCommand,
-    ["pr", "view", String(pr), "--repo", repo, "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup,mergeable,mergeStateStatus,baseRefName"],
-    env,
-  );
-  if (result.code !== 0) {
-    const detail = result.stderr.trim() || `exit code ${result.code}`;
-    if (/no pull requests found/i.test(detail) || /could not find pull request/i.test(detail)) {
-      return null;
-    }
-    throw new Error(`gh command failed: ${detail}`);
-  }
-  let payload;
-  try {
-    payload = JSON.parse(result.stdout);
-  } catch {
-    throw new Error(`Invalid JSON from gh: ${result.stdout.trim() || "<empty>"}`);
-  }
-  return payload;
-}
-function extractPrVisibleCheckNames(statusCheckRollup) {
-  if (!Array.isArray(statusCheckRollup)) return [];
-  return statusCheckRollup
-    .map((entry) => entry?.name || entry?.context)
-    .filter((name) => typeof name === "string" && name.length > 0);
-}
-
-async function fetchCurrentHeadCiEvidence({ repo, headSha, prVisibleCheckNames }, { env, ghCommand, runChild = defaultRunChild }) {
-  const { checkRuns, statuses } = await observeHeadCiSignals(
-    { repo, headSha, prVisibleCheckNames },
-    { env, ghCommand, runChild },
-  );
-  // Project the raw check-runs signals into the detector's shape. Unlike the CI
-  // watcher, a failed read (checkRuns.ok === false) reads as a MISSING signal
-  // (null), not a hard pending: the detector may still classify from the one
-  // surviving provider. It surfaces both hidden and loop-derived (gate-evidence)
-  // failures via excludedFailureDetails, and uses the RAW check-run count so a
-  // head whose only checks are hidden/loop-derived is not seen as check-less.
-  const checkRunsSignal = checkRuns.ok
-    ? {
-        ...checkRuns.visibleSignal,
-        unsupportedCompleted: checkRuns.fullSignal.unsupportedCompleted,
-        excludedFailureDetails: [...(checkRuns.excludedSignal.failureDetails ?? []), ...checkRuns.loopDerivedFailureDetails],
-      }
-    : null;
-  const checkRunsCount = checkRuns.ok ? checkRuns.rawCount : null;
-  const commitStatus = statuses.ok ? statuses.commitStatus : null;
-  const statusesCount = statuses.ok ? statuses.rawCount : null;
-  const commitStatusExcludedFailureDetails = statuses.ok ? statuses.excludedFailureDetails : [];
-  if (checkRunsSignal === null && commitStatus === null) {
-    return null;
-  }
-  const mergedStatus = normalizeHeadScopedCiContract({
-    checkRunsStatus: checkRunsSignal?.status ?? "none",
-    commitStatus: commitStatus ?? "none",
-    checkRunsUnsupportedCompleted: checkRunsSignal?.unsupportedCompleted ?? false,
-  }).overallStatus;
-  return {
-    status: mergedStatus,
-    observedZeroSuitesAndStatuses: checkRunsCount === 0 && statusesCount === 0,
-    failureDetails: checkRunsSignal?.failureDetails ?? [],
-    excludedFailureDetails: [
-      ...new Set([...(checkRunsSignal?.excludedFailureDetails ?? []), ...commitStatusExcludedFailureDetails]),
-    ],
-  };
-}
-function hasSubmittedCopilotReviewOffCurrentHead(reviewSummary, currentHeadSha) {
-  if (currentHeadSha == null) {
-    return false;
-  }
-  const reviews = Array.isArray(reviewSummary?.copilotReviews) ? reviewSummary.copilotReviews : [];
-  for (const review of reviews) {
-    const state = typeof review?.state === "string" ? review.state.toUpperCase() : "";
-    if (state === "PENDING") {
-      continue;
-    }
-    const commitSha = typeof review?.commit?.oid === "string"
-      ? review.commit.oid
-      : (typeof review?.commit_id === "string" ? review.commit_id : null);
-    if (commitSha && commitSha !== currentHeadSha) {
-      return true;
-    }
-  }
-  return false;
-}
-
-
-// GitHub returns mergeable/mergeStateStatus as canonical uppercase GraphQL
-// enums, but normalize defensively (trim + uppercase, empty → null) so the
-// pickup preflight's exact string guards can never miss a conflicted state.
-function normalizeMergeEnum(value) {
-  if (typeof value !== "string") return null;
-  const normalized = value.trim().toUpperCase();
-  return normalized.length > 0 ? normalized : null;
-}
-
-export async function autoDetectSnapshot({ repo, pr, draftGateResetAtMs, checkpointDir }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild, cwd } = {}) {
-  const prData = await fetchPrView({ repo, pr }, { env, ghCommand, runChild });
-  if (prData === null) {
-    return normalizeSnapshot({ prExists: false });
-  }
-  const prState = typeof prData.state === "string" ? prData.state.toUpperCase() : "OPEN";
-  const prMerged = prState === "MERGED";
-  const prClosed = prState === "CLOSED";
-  if (prMerged || prClosed) {
-    return normalizeSnapshot({
-      prExists: true,
-      prNumber: typeof prData.number === "number" ? prData.number : pr,
-      prMerged,
-      prClosed,
-    });
-  }
-  const prHeadSha = typeof prData.headRefOid === "string" && prData.headRefOid.trim().length > 0
-    ? prData.headRefOid.trim()
-    : null;
-  const reviewSummary = summarizeCopilotReviews(prData.reviews, { headSha: prHeadSha, draftGateResetAtMs });
-  // Exclude the loop's own gate-evidence check: its conclusion is derived
-  // from the loop's own progress, so it must never block the pre_approval step
-  // that would turn it green.
-  const fallbackDerivation = deriveLoopCiStatusFromRollup(prData.statusCheckRollup);
-  const fallbackCiStatus = fallbackDerivation.status;
-  const copilotReviewRequestStatus = await resolveCopilotReviewRequestStatus(
-    { repo, pr, reviewSummary },
-    { env, runChild },
-  );
-  let unresolvedThreadCount = 0;
-  let actionableThreadCount = 0;
-  let lastCopilotRoundMaxSignal = null;
-  let reviewThreads = [];
-  let skippedUntrusted = [];
-  try {
-    const threadsPayload = await fetchGithubReviewThreadsPayload({ repo, pr }, { env, ghCommand, runChild });
-    const parsed = parseReviewThreads(threadsPayload);
-    unresolvedThreadCount = parsed.summary.unresolvedThreads;
-    actionableThreadCount = parsed.summary.actionableThreads;
-    reviewThreads = parsed.threads;
-    skippedUntrusted = parsed.skippedUntrusted;
-    lastCopilotRoundMaxSignal = classifyReviewThreadsSignal(parsed, isCopilotLogin);
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    throw new Error(`Could not determine review-thread state: ${detail}`);
-  }
-  const shouldRefreshCurrentHeadCi =
-    prHeadSha !== null
-    && fallbackCiStatus === "success"
-    && hasSubmittedCopilotReviewOffCurrentHead(reviewSummary, prHeadSha);
-  const prVisibleCheckNames = extractPrVisibleCheckNames(prData.statusCheckRollup);
-  let currentHeadCiStatus = fallbackCiStatus;
-  let failureDetails = [];
-  let excludedFailureDetails = fallbackDerivation.excludedFailureDetails;
-  if (shouldRefreshCurrentHeadCi) {
-    const refreshed = await fetchCurrentHeadCiEvidence({ repo, headSha: prHeadSha, prVisibleCheckNames }, { env, ghCommand, runChild });
-    currentHeadCiStatus = refreshed?.status ?? "none";
-    failureDetails = refreshed?.failureDetails ?? [];
-    excludedFailureDetails = refreshed?.excludedFailureDetails ?? [];
-  }
-  // Shared with detect-pr-gate-coordination-state.mjs and the request tool: a
-  // trusted copilot-body-disposition record clears the body finding.
-  const bodyFeedback = await resolveCurrentHeadBodyFeedback(
-    { repo, pr, headSha: prHeadSha, reviewSummary, reviewThreads },
-    { env, ghCommand, runChild, cwd },
-  );
-  const snapshot = buildSnapshotFromPrFacts({
-    prData,
-    prNumber: pr,
-    copilotReviewRequestStatus,
-    copilotReviewPresent: reviewSummary.copilotReviewPresent,
-    copilotReviewOnCurrentHead: reviewSummary.hasSubmittedReviewOnCurrentHead,
-    unresolvedThreadCount,
-    actionableThreadCount,
-    copilotReviewRoundCount: reviewSummary.completedCopilotReviewRounds,
-    copilotErrorReviewCountOnCurrentHead: reviewSummary.errorReviewCountOnCurrentHead,
-    lastCopilotRoundMaxSignal,
-    ciStatus: currentHeadCiStatus,
-    failureDetails,
-    excludedFailureDetails,
-    copilotBodyFeedbackUnresolved: bodyFeedback.copilotBodyFeedbackUnresolved,
-    copilotPriorHeadBodyFeedbackUnresolved: bodyFeedback.copilotPriorHeadBodyFeedbackUnresolved,
-    copilotRequestNotObservable: await readRequestNotObservable(
-      { repo, pr, headSha: prHeadSha, baseRef: typeof prData.baseRefName === "string" && prData.baseRefName.trim() ? `origin/${prData.baseRefName.trim()}` : null, repoRoot: cwd ?? resolveRepoRoot(process.cwd()) },
-      { checkpointDir },
-    ),
-  });
-  // Merge-state facts drive the base-integration preflight (never CI-wait on a
-  // CONFLICTING/DIRTY branch — GitHub cannot dispatch CI there). Carried as
-  // passthrough fields the loop interpreter ignores; only the pickup preflight
-  // reads them. Normalize the two enum fields to trimmed-uppercase (empty → null)
-  // so the preflight's exact DIRTY/CONFLICTING/BEHIND matches can never miss a
-  // conflicted state on a casing/whitespace variance and re-open the deadlock.
-  return {
-    ...snapshot,
-    ...(skippedUntrusted.length > 0 ? { skippedUntrusted } : {}),
-    mergeable: normalizeMergeEnum(prData.mergeable),
-    mergeStateStatus: normalizeMergeEnum(prData.mergeStateStatus),
-    baseRefName: typeof prData.baseRefName === "string" && prData.baseRefName.trim().length > 0
-      ? prData.baseRefName.trim()
-      : null,
-  };
-}
-export async function runCli(
-  argv = process.argv.slice(2),
-  {
-    stdout = process.stdout,
-    stderr = process.stderr,
-    env = process.env,
-    ghCommand = "gh",
-    runChild = defaultRunChild,
-    repoRoot = resolveRepoRoot(process.cwd()),
-  } = {},
-) {
-  const options = parseDetectCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
+async function operate(options: Options, { env, ghCommand, runChild = defaultRunChild, repoRoot = resolveRepoRoot(process.cwd()) }: Seams) {
   // Load config first so a GitHub read failure cannot mask config_load_failed.
   const config = await loadDevLoopConfigStrict({ repoRoot });
   let snapshot;
@@ -371,8 +117,9 @@ export async function runCli(
   } else {
     snapshot = await autoDetectSnapshot(
       {
-        repo: options.repo,
-        pr: options.pr,
+        // cast: the parser refuses a call without --input, or without both --repo and --pr.
+        repo: options.repo as string,
+        pr: options.pr as number,
       },
       { env, ghCommand, runChild, cwd: repoRoot },
     );
@@ -391,7 +138,7 @@ export async function runCli(
   }
   interpretation = interpretLoopState(interpretationInput, refinementConfig);
   const interpretationSummary = summarizeLoopInterpretation(interpretation);
-  process.exitCode = emitResult({
+  return {
     ok: true,
     snapshot,
     state: interpretation.state,
@@ -402,12 +149,17 @@ export async function runCli(
     copilotUnavailableReason: interpretation.copilotUnavailableReason,
     loopDisposition: interpretationSummary.loopDisposition,
     terminal: interpretationSummary.terminal,
-  }, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
+  };
 }
-if (isDirectCliRun(import.meta.url)) {
-  loadCommentTrustConfigOrExit(undefined, () => parseDetectCliArgs(process.argv.slice(2)).help);
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
+const SHELL: CommandShell<Options, unknown, Seams> = {
+  ...TRUST_REFUSAL,
+  loadTrust: () => loadCommentTrustConfig(),
+  usage: `${USAGE}\n`,
+  parse: parseDetectCliArgs,
+  operate,
+  strictPaths: false,
+};
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

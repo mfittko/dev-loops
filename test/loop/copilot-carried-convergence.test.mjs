@@ -16,11 +16,11 @@ import { makeGhMock as makeGhMockRaw, runIdFreeEnv, trustGhEntries, useGhBridge 
 // Gate-formatted fixture comments need a maintainer identity (ADR 0248).
 const makeGhMock = (entries, options) => makeGhMockRaw(trustGhEntries(entries), options);
 import { performCopilotReviewRequest } from "../../scripts/github/request-copilot-review.mts";
-import { resolveDraftGateAdjustedRoundCount } from "../../scripts/github/_gate-finding-surface.mts";
+import { resolveDraftGateAdjustedRoundCount } from "../../scripts/github/_round-ledger.mts";
 import { mergePr } from "../../scripts/github/merge-pr.mjs";
 import { detectPrGateCoordinationState, loadPrGateCoordinationContext } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
 import { runHandoff } from "../../scripts/loop/copilot-pr-handoff.mts";
-import { autoDetectSnapshot } from "../../scripts/loop/detect-copilot-loop-state.mts";
+import { autoDetectSnapshot } from "../../scripts/loop/_copilot-loop-snapshot.mts";
 import { buildCoordinationEvaluatorInput } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import {
   isTrustedDispositionAuthor,

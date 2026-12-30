@@ -174,7 +174,7 @@ test("conductor-monitor loads .devloops from the repo root when run from a check
   });
 });
 
-test("conductor-monitor reports gh runtime failures without a usage payload", async () => {
+test("conductor-monitor reports gh runtime failures", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-conductor-monitor-gh-failure-"));
 
   try {
@@ -191,7 +191,6 @@ test("conductor-monitor reports gh runtime failures without a usage payload", as
     const payload = JSON.parse(result.stderr);
     assert.equal(payload.ok, false);
     assert.match(payload.error, /gh command failed/i);
-    assert.equal(Object.hasOwn(payload, "usage"), false);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }

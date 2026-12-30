@@ -1,11 +1,22 @@
 #!/usr/bin/env node
-import { parseArgs } from "node:util";
 import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { assertGhSuccess, parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { assertGhSuccess, parseCommandArgs, parsePrNumber, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+
+interface Options extends OutputOptions {
+  repo?: string;
+  pr?: number | string;
+}
+
+/** The repository and PR number that the parser requires. */
+interface Target {
+  repo: string;
+  pr: number;
+}
 
 const USAGE = `Usage: detect-internal-only-pr.mjs --repo <owner/name> --pr <number>
 Detect whether a PR only touches internal tooling files (scripts, docs, tests, config)
@@ -24,9 +35,7 @@ Exit codes:
   1  Argument error or gh failure
   2  Invalid --jq filter`.trim();
 
-const parseError = buildParseError(USAGE);
-
-function buildPatternMatchers(patterns) {
+function buildPatternMatchers(patterns: string[]) {
   return patterns.map(p => {
     try {
       return new RegExp(p);
@@ -36,46 +45,14 @@ function buildPatternMatchers(patterns) {
   }).filter(r => r !== null);
 }
 
-export function parseCliArgs(argv) {
-  const options = {
-    help: false,
-    repo: undefined,
-    pr: undefined,
-  };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      pr: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePrNumber(requireTokenValue(token, parseError), parseError);
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+const OPTIONS: Record<string, OptionSpec> = { ...COMMAND_OPTIONS, repo: { type: "string" }, pr: { type: "string" } };
+
+export function parseCliArgs(argv: string[]): Options {
+  const parseError = buildParseError(USAGE);
+  const options = parseCommandArgs<Options>(argv, OPTIONS, parseError, { positionalLabel: null });
+  if (options.help) return options;
+  if (options.repo !== undefined) options.repo = options.repo.trim();
+  if (options.pr !== undefined) options.pr = parsePrNumber(String(options.pr), parseError);
   if (options.repo === undefined || options.pr === undefined) {
     throw parseError("detect-internal-only-pr requires both --repo <owner/name> and --pr <number>");
   }
@@ -87,7 +64,7 @@ export function parseCliArgs(argv) {
   return options;
 }
 
-async function fetchPrFiles({ repo, pr }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
+async function fetchPrFiles({ repo, pr }: Target, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
   const result = await runChild(
     ghCommand,
     ["pr", "view", String(pr), "--repo", repo, "--json", "files", "--jq", ".files[].path"],
@@ -106,7 +83,7 @@ async function fetchPrFiles({ repo, pr }, { env = process.env, ghCommand = "gh",
  * - If ANY changed file doesn't match any pattern → internalOnly=false
  * - No blacklist needed — a non-matching file is consumer-facing by definition.
  */
-export async function detectInternalOnly(options, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
+export async function detectInternalOnly(options: Target, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
   // Strict: a broken .devloops throws config_load_failed instead of falling back to the shipped patterns.
   const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(process.cwd()) });
   const matchers = buildPatternMatchers(config.internalPathPatterns ?? []);
@@ -146,29 +123,19 @@ export async function detectInternalOnly(options, { env = process.env, ghCommand
   };
 }
 
-export async function runCli(
-  argv = process.argv.slice(2),
-  {
-    stdout = process.stdout,
-    stderr = process.stderr,
-    env = process.env,
-    ghCommand = "gh",
-  } = {},
-) {
-  const options = parseCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
-  const result = await detectInternalOnly(options, { env, ghCommand });
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
+const SHELL: CommandShell<Options, unknown> = {
+  usage: `${USAGE}\n`,
+  parse: parseCliArgs,
+  // cast: the parser refuses a call without a repository and a PR number.
+  operate: (options, { env, ghCommand }) => detectInternalOnly(options as Target, { env, ghCommand }),
+  formatError: formatCliError,
+  strictPaths: false,
+};
+
+async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
 
-export { buildPatternMatchers };
+export { buildPatternMatchers, runCli };

@@ -5,12 +5,20 @@ import path from "node:path";
 import { test } from "bun:test";
 
 import { validatePrePrReview, writePrePrReviewRecord } from "../../scripts/loop/_pre-pr-review-record.mts";
-import { runCli } from "../../scripts/loop/record-pre-pr-review.mts";
+import { runCli as recordCli } from "../../scripts/loop/record-pre-pr-review.mts";
 import { main as createPr } from "../../scripts/github/create-pr.mts";
 import { compileClassifyRules } from "@dev-loops/core/analysis/diff-analyzer";
 import { runGitFixture, runNode } from "../_helpers.mjs";
 
 const git = (cwd, ...args) => runGitFixture(cwd, args);
+// Returns the exit code that the command set, and restores the test runner's own.
+const runCli = async (argv, io) => {
+  const previous = process.exitCode;
+  await recordCli(argv, io);
+  const code = process.exitCode;
+  process.exitCode = previous ?? 0;
+  return code;
+};
 
 function fixtureRepo() {
   const dir = mkdtempSync(path.join(os.tmpdir(), "pre-pr-review-"));
@@ -117,8 +125,15 @@ test("the CLI writes the record from git HEAD and takes no head argument", async
     assert.equal((await validatePrePrReview({ cwd: dir })).ok, true);
     assert.ok(readdirSync(path.dirname(result.file)).includes(`${result.head}.json`));
     assert.equal(JSON.parse(readFileSync(result.file, "utf8")).verdict, "findings_fixed");
-    let err = "";
-    assert.equal(await runCli(["--head", "abc", "--verdict", "clean", "--disposition", "none"], { cwd: dir, stdout: { write() {} }, stderr: { write: (s) => { err += s; } } }), 1);
+    let refusal = "";
+    assert.equal(await runCli(["--verdict", "clean", "--disposition", "none", "--base", "main", "--no-linked-issue", "--head", "abc"], { cwd: dir, stdout: { write() {} }, stderr: { write: (s) => { refusal += s; } } }), 1);
+    assert.match(refusal, /Unknown argument: --head/);
+    // Read as false, each call would pass: `=false` on a boolean is refused instead.
+    for (const argv of [["--verdict", "clean", "--disposition", "none", "--base", "main", "--no-linked-issue", "--scan=false"], ["--scan", "--base", "main", "--no-linked-issue=false"]]) {
+      let err = "";
+      assert.equal(await runCli(argv, { cwd: dir, stdout: { write() {} }, stderr: { write: (s) => { err += s; } } }), 1);
+      assert.match(err, /Unknown argument: --(scan|no-linked-issue)=false/);
+    }
     assert.equal(await runCli(["--verdict", "bogus", "--disposition", "none", "--base", "main", "--no-linked-issue"], { cwd: dir, stdout: { write() {} }, stderr: { write() {} } }), 1);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

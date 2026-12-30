@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
-import { parsePositiveInteger, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { parseCommandArgs, parsePositiveInteger, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 const USAGE = `Usage: detect-copilot-session-activity.mjs --repo <owner/name> --branch <name> [--limit <number>]
 Detect Copilot GitHub Actions session activity on a branch.
 Required:
@@ -42,53 +42,44 @@ const COPILOT_RUN_NAME_PATTERNS = Object.freeze([
   /^addressing comment on pr\b/i,
   /^addressing review on pr\b/i,
 ]);
-const parseError = buildParseError(USAGE);
-export function parseDetectCopilotSessionActivityCliArgs(argv) {
-  const options = {
-    help: false,
-    repo: undefined,
-    branch: undefined,
-    limit: DEFAULT_LIMIT,
-  };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      branch: { type: "string" },
-      limit: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "branch") {
-      options.branch = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "limit") {
-      options.limit = parsePositiveInteger(requireTokenValue(token, parseError), "--limit", parseError);
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+interface Options extends OutputOptions {
+  repo?: string;
+  branch?: string;
+  limit?: number | string;
+}
+
+/** The branch that the parser requires, and the number of runs to read. */
+interface Target {
+  repo: string;
+  branch: string;
+  limit?: number;
+}
+
+/** The environment and process seams of one read. */
+interface Seams {
+  env?: NodeJS.ProcessEnv;
+  ghCommand?: string;
+  runChild?: typeof defaultRunChild;
+}
+
+/** A Copilot run of the branch, newest first by `createdAtMs`. */
+interface Run {
+  runId: number | null;
+  runName: string;
+  runStatus: string | null;
+  runConclusion: string | null;
+  runCreatedAt: string | null;
+  createdAtMs: number;
+}
+
+const OPTIONS: Record<string, OptionSpec> = { ...COMMAND_OPTIONS, repo: { type: "string" }, branch: { type: "string" }, limit: { type: "string" } };
+export function parseDetectCopilotSessionActivityCliArgs(argv: string[]): Options {
+  const parseError = buildParseError(USAGE);
+  const options = parseCommandArgs<Options>(argv, OPTIONS, parseError, { positionalLabel: null });
+  if (options.help) return options;
+  options.repo = options.repo?.trim();
+  options.branch = options.branch?.trim();
+  options.limit = options.limit === undefined ? DEFAULT_LIMIT : parsePositiveInteger(String(options.limit), "--limit", parseError);
   if (options.repo === undefined || options.branch === undefined || options.branch.length === 0) {
     throw parseError("detect-copilot-session-activity requires both --repo <owner/name> and --branch <name>");
   }
@@ -99,16 +90,18 @@ export function parseDetectCopilotSessionActivityCliArgs(argv) {
   }
   return options;
 }
-function isCopilotRunName(name) {
+function isCopilotRunName(name: unknown) {
   if (typeof name !== "string") {
     return false;
   }
   return COPILOT_RUN_NAME_PATTERNS.some((pattern) => pattern.test(name.trim()));
 }
-function normalizeRun(raw) {
-  if (!raw || typeof raw !== "object") {
+function normalizeRun(input: unknown): Run | null {
+  if (!input || typeof input !== "object") {
     return null;
   }
+  // cast: every field is checked before use.
+  const raw = input as Record<string, unknown>;
   const name = typeof raw.name === "string" ? raw.name : "";
   if (!isCopilotRunName(name)) {
     return null;
@@ -116,7 +109,7 @@ function normalizeRun(raw) {
   const createdAt = typeof raw.createdAt === "string" ? raw.createdAt : null;
   const createdAtMs = createdAt ? Date.parse(createdAt) : Number.NaN;
   return {
-    runId: Number.isInteger(raw.databaseId) ? raw.databaseId : null,
+    runId: Number.isInteger(raw.databaseId) ? raw.databaseId as number : null,
     runName: name,
     runStatus: typeof raw.status === "string" ? raw.status : null,
     runConclusion: typeof raw.conclusion === "string" && raw.conclusion.length > 0 ? raw.conclusion : null,
@@ -124,13 +117,13 @@ function normalizeRun(raw) {
     createdAtMs: Number.isFinite(createdAtMs) ? createdAtMs : Number.NEGATIVE_INFINITY,
   };
 }
-function compareRunsNewestFirst(left, right) {
+function compareRunsNewestFirst(left: Run, right: Run) {
   if (left.createdAtMs !== right.createdAtMs) {
     return right.createdAtMs - left.createdAtMs;
   }
   return (right.runId ?? Number.NEGATIVE_INFINITY) - (left.runId ?? Number.NEGATIVE_INFINITY);
 }
-function toActivityPayload(activity, branch, run = null) {
+function toActivityPayload(activity: "active" | "concluded" | "idle", branch: string, run: Run | null = null) {
   return {
     ok: true,
     activity,
@@ -143,14 +136,14 @@ function toActivityPayload(activity, branch, run = null) {
     confidence: "high",
   };
 }
-function isApprovalGatedActionRequired(run) {
+function isApprovalGatedActionRequired(run: Run) {
   const status = String(run?.runStatus ?? "").trim().toLowerCase();
   const conclusion = String(run?.runConclusion ?? "").trim().toLowerCase();
   return status === "action_required" || conclusion === "action_required";
 }
 export async function detectCopilotSessionActivity(
-  { repo, branch, limit = DEFAULT_LIMIT },
-  { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {},
+  { repo, branch, limit = DEFAULT_LIMIT }: Target,
+  { env = process.env, ghCommand = "gh", runChild = defaultRunChild }: Seams = {},
 ) {
   const result = await runChild(
     ghCommand,
@@ -175,7 +168,7 @@ export async function detectCopilotSessionActivity(
   const payload = parseJsonText(result.stdout);
   const runs = (Array.isArray(payload) ? payload : [])
     .map(normalizeRun)
-    .filter(Boolean)
+    .filter((run): run is Run => run !== null)
     .sort(compareRunsNewestFirst);
   if (runs.length > 0) {
     const latest = runs[0];
@@ -190,21 +183,15 @@ export async function detectCopilotSessionActivity(
   }
   return toActivityPayload("idle", branch);
 }
-export async function runCli(
-  argv = process.argv.slice(2),
-  { stdout = process.stdout, stderr = process.stderr, env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {},
-) {
-  const options = parseDetectCopilotSessionActivityCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
-  const result = await detectCopilotSessionActivity(options, { env, ghCommand, runChild });
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
+const SHELL: CommandShell<Options, unknown, Seams> = {
+  usage: `${USAGE}\n`,
+  parse: parseDetectCopilotSessionActivityCliArgs,
+  // cast: the parser refuses a call without a repository and a branch.
+  operate: (options, { env, ghCommand, runChild }) => detectCopilotSessionActivity(options as Target, { env, ghCommand, runChild }),
+  formatError: formatCliError,
+  strictPaths: false,
+};
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

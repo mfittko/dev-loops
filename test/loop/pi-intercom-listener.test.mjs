@@ -197,7 +197,6 @@ test("a lost broker connection ends the run with exit 1 and leaves an unsent fil
 });
 
 for (const [name, argv, load, error, recovery] of [
-  ["an unknown flag", ["--nope"], async () => stubBroker().createClient, /unknown argument: --nope/u, /with no argument/u],
   ["an absent pi-intercom", [], () => loadIntercom(temp()), /pi-intercom is absent or unusable/u, /pi install npm:pi-intercom/u],
   ["an unreachable broker", [], async () => stubBroker({ connect: async () => { throw new Error("ENOENT broker.sock"); } }).createClient, /cannot reach the intercom broker: ENOENT/u, /Start a Pi session/u],
 ]) {
@@ -233,13 +232,9 @@ test("loadIntercom builds clients from pi-intercom and refuses a module without 
   await assert.rejects(loadIntercom(fakePiRoot("export const other = 1;")),/pi-intercom is absent or unusable: it has no IntercomClient/u);
 });
 
-test("the script prints the usage for --help and refuses a host without pi-intercom", () => {
+test("the script refuses a host without pi-intercom", () => {
   const env = { ...process.env, HOME: temp() };
-  const run = (...args) => spawnSync(process.execPath, [SCRIPT, ...args], { encoding: "utf8", env, timeout: 30_000 });
-  const help = run("--help");
-  assert.equal(help.status, 0);
-  assert.match(help.stdout, /^Usage: pi-intercom-listener\.mjs/u);
-  const refused = run();
+  const refused = spawnSync(process.execPath, [SCRIPT], { encoding: "utf8", env, timeout: 30_000 });
   assert.equal(refused.status, 1);
   assert.match(JSON.parse(refused.stdout).recovery, /pi install npm:pi-intercom/u);
 });

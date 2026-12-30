@@ -76,7 +76,7 @@ import { loadDevLoopConfigStrict, resolveClassifyRules } from "@dev-loops/core/c
 import { classifyDeltaSinceLastReview, getLastCopilotReviewHeadSha } from "../loop/_copilot-convergence-carry.mts";
 import { writeSuppressionMarker } from "../loop/_post-convergence-review-suppression.mts";
 import { fetchCopilotRequested, withdrawCopilotRequest } from "../loop/_copilot-review-request-status.mts";
-import { TRUST_SHELL } from "./_comment-trust-config.mts";
+import { loadCommentTrustConfig, TRUST_REFUSAL }from "./_comment-trust-config.mts";
 import { scriptCommand, shellWord } from "../lib/timeout-flag.mts";
 
 const USAGE = `Usage: withdraw-copilot-review-request.mjs --repo <owner/name> --pr <number> [--reason <text>]
@@ -350,7 +350,8 @@ async function main(args: Args, { env = process.env, runChild = defaultRunChild,
 }
 
 const SHELL: CommandShell<Args, Result, Seams> = {
-  ...TRUST_SHELL,
+  ...TRUST_REFUSAL,
+  loadTrust: () => loadCommentTrustConfig(),
   usage: `${USAGE}\n`,
   parse: parseCliArgs,
   operate: (args, { env, runChild, checkpointDir, delayImpl, repoRoot }) => main(args, { env, runChild, checkpointDir, delayImpl, repoRoot }),

@@ -21,13 +21,14 @@
 import { parseArgs } from "node:util";
 
 import { ghJson } from "@dev-loops/core/github/gh";
-import { formatCliError, isDirectCliRun, summarizeGateReviewCommentMarkers, summarizeGateReviewComments } from "../_core-helpers.mts";
+import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { summarizeGateReviewCommentMarkers, summarizeGateReviewComments } from "@dev-loops/core/github/gate-verdict-comment";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { carryFromPostedVerdict } from "./_carried-verdict.mts";
 import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { readPrHeadSha } from "@dev-loops/core/github/ci-reads";
 import { normalizeFullHeadSha } from "../lib/head-sha.mts";
-import { fetchGateEvidenceComments } from "./_gate-finding-surface.mts";
+import { fetchGateEvidenceComments } from "./_round-ledger.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";

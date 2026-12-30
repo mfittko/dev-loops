@@ -13,7 +13,7 @@ import { ghJson } from "@dev-loops/core/github/gh";
 import { readIssueCommentRows } from "@dev-loops/core/github/pr-reads";
 import { resolveFixerDispositionInput } from "../loop/detect-pr-gate-coordination-state.mts";
 import { fetchGithubReviewThreadsPayload } from "./capture-review-threads.mts";
-import { resolveDraftGateAdjustedRoundCount } from "./_gate-finding-surface.mts";
+import { resolveDraftGateAdjustedRoundCount } from "./_round-ledger.mts";
 import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment-trust";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { buildSnapshotFromPrFacts, interpretLoopState } from "@dev-loops/core/loop/copilot-loop-state";
@@ -23,7 +23,7 @@ import { COPILOT_REVIEWER_BOT_LOGIN, fetchCopilotRequested, readCopilotReviewObs
 import { REQUEST_NOT_OBSERVABLE_THRESHOLD, recordUnobservableRequest } from "../loop/_unobservable-review-request-record.mts";
 import { getLastCopilotReviewHeadSha, resolveCarriedConvergence, resolvePostConvergenceReviewSuppressed } from "../loop/_copilot-convergence-carry.mts";
 import { resolveCurrentHeadBodyFeedback } from "./_copilot-body-disposition.mts";
-import { TRUST_SHELL } from "./_comment-trust-config.mts";
+import { loadCommentTrustConfig, TRUST_REFUSAL }from "./_comment-trust-config.mts";
 import { scriptCommand } from "../lib/timeout-flag.mts";
 const BLOCKED_BY_COPILOT_COMMENT_STATUS = "blocked_by_copilot_comment";
 const SUPPRESSED_SAME_HEAD_CLEAN_STATUS = "suppressed_same_head_clean";
@@ -836,7 +836,8 @@ async function performRequest(
   });
 }
 const SHELL: CommandShell<RequestOptions, RequestResult, Seams> = {
-  ...TRUST_SHELL,
+  ...TRUST_REFUSAL,
+  loadTrust: () => loadCommentTrustConfig(),
   usage: `${USAGE}\n`,
   parse: parseRequestCliArgs,
   operate: (options, { env, ghCommand, runChild, delayImpl, repoRoot }) =>

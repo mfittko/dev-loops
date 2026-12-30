@@ -4,9 +4,11 @@ import { test } from "bun:test";
 import {
   parseFetchCiLogsCliArgs,
   fetchCiLogs,
-  runCli,
+  runCli as entry,
 } from "../../scripts/github/fetch-ci-logs.mts";
-import { captureStream, makeGhStub } from "../_helpers.mjs";
+import { captureStream, makeGhStub, runMain } from "../_helpers.mjs";
+
+const runCli = async (argv, io) => (await runMain(entry, argv, io)).code;
 
 // Stub gh by matching the leading subcommand of each invocation. Each matcher is
 // { match: (args)=>bool, resp: { code, stdout, stderr } }.
@@ -14,8 +16,8 @@ const stubGh = (matchers) => makeGhStub(matchers);
 
 const isPrView = (a) => a[0] === "pr" && a[1] === "view";
 const isRunList = (a) => a[0] === "run" && a[1] === "list";
-const isRunView = (a) => a[0] === "run" && a[1] === "view";
-const isJobs = (a) => a[0] === "api" && a[1].includes("/actions/runs/") && a[1].includes("/jobs");
+const isJobs = (a) => a[0] === "run" && a[1] === "view";
+const jobList = (...jobs) => ({ stdout: JSON.stringify({ jobs: jobs.map(([databaseId, conclusion]) => ({ databaseId, conclusion })) }) });
 const isLog = (a) => a[0] === "api" && a[1].includes("/actions/jobs/") && a[1].endsWith("/logs");
 
 test("parseFetchCiLogsCliArgs: requires repo + pr; defaults tail=200", () => {
@@ -50,7 +52,7 @@ test("fetchCiLogs: returns failing job log tail for a red PR", async () => {
         ]),
       },
     },
-    { match: isJobs, resp: { stdout: JSON.stringify([{ jobs: [{ id: 420, conclusion: "success" }, { id: 421, conclusion: "failure" }] }]) } },
+    { match: isJobs, resp: jobList([420, "success"], [421, "failure"]) },
     { match: (a) => isLog(a) && a[1] === "repos/o/n/actions/jobs/421/logs", resp: { stdout: logBody } },
   ]);
   const result = await fetchCiLogs(
@@ -66,8 +68,8 @@ test("fetchCiLogs: returns failing job log tail for a red PR", async () => {
   assert.equal(result.runs[0].logTail, "line 8\nline 9\nline 10");
   // run list was scoped to the head SHA.
   assert.ok(calls.some((a) => isRunList(a) && a.includes("abc123")));
-  assert.ok(calls.some((a) => isJobs(a) && a[1] === "repos/o/n/actions/runs/42/jobs?per_page=100" && a.includes("--paginate") && a.includes("--slurp")));
-  assert.ok(calls.every((a) => !isRunView(a) && !a.includes("--cache")));
+  assert.ok(calls.some((a) => isJobs(a) && a[2] === "42"));
+  assert.ok(calls.every((a) => !a.includes("--cache")));
   assert.ok(calls.filter(isLog).every((a) => a.includes("--allow-escape-sequences")));
 });
 
@@ -76,7 +78,7 @@ test("fetchCiLogs: CRLF log tail normalizes without a stray trailing \\r", async
   const { run } = stubGh([
     { match: isPrView, resp: { stdout: JSON.stringify({ headRefOid: "crlf01" }) } },
     { match: isRunList, resp: { stdout: JSON.stringify([{ databaseId: 1, name: "ci", conclusion: "failure", status: "completed" }]) } },
-    { match: isJobs, resp: { stdout: JSON.stringify([{ jobs: [{ id: 1, conclusion: "failure" }] }]) } },
+    { match: isJobs, resp: jobList([1, "failure"]) },
     { match: isLog, resp: { stdout: logBody } },
   ]);
   const result = await fetchCiLogs({ repo: "o/n", pr: 5, failedOnly: true, tail: 2 }, { run });
@@ -90,20 +92,22 @@ test("fetchCiLogs: non-failed runs concatenate all jobs across pages", async () 
       match: isRunList,
       resp: { stdout: JSON.stringify([{ databaseId: 7, name: "ci", conclusion: "success", status: "completed" }]) },
     },
-    { match: isJobs, resp: { stdout: JSON.stringify([{ jobs: [{ id: 1, conclusion: "success" }] }, { jobs: [{ id: 2, conclusion: "skipped" }] }]) } },
+    // 101 jobs: the second one is alone on page two.
+    { match: isJobs, resp: jobList([1, "success"], ...Array.from({ length: 99 }, (_, i) => [100 + i, "skipped"]), [2, "skipped"]) },
     { match: (a) => isLog(a) && a[1].includes("/1/"), resp: { stdout: "all good\n" } },
     { match: (a) => isLog(a) && a[1].includes("/2/"), resp: { stdout: "second job" } },
+    { match: isLog, resp: { stdout: "" } },
   ]);
   const result = await fetchCiLogs({ repo: "o/n", pr: 5, failedOnly: false, tail: 200 }, { run });
   assert.equal(result.runs.length, 1);
-  assert.equal(result.runs[0].logTail, "all good\nsecond job");
+  assert.match(result.runs[0].logTail, /^all good\n+second job$/);
 });
 
 test("fetchCiLogs: log fetch failure records an unavailable note, not a throw", async () => {
   const { run } = stubGh([
     { match: isPrView, resp: { stdout: JSON.stringify({ headRefOid: "abc" }) } },
     { match: isRunList, resp: { stdout: JSON.stringify([{ databaseId: 9, name: "ci", conclusion: "failure" }]) } },
-    { match: isJobs, resp: { stdout: JSON.stringify([{ jobs: [{ id: 1, conclusion: "failure" }] }]) } },
+    { match: isJobs, resp: jobList([1, "failure"]) },
     { match: isLog, resp: { code: 1, stderr: "log expired" } },
   ]);
   const result = await fetchCiLogs({ repo: "o/n", pr: 5, failedOnly: true, tail: 10 }, { run });
@@ -114,7 +118,7 @@ test("fetchCiLogs: successful log tail cannot truncate another job's failure not
   const { run } = stubGh([
     { match: isPrView, resp: { stdout: JSON.stringify({ headRefOid: "abc" }) } },
     { match: isRunList, resp: { stdout: JSON.stringify([{ databaseId: 9, name: "ci", conclusion: "failure" }]) } },
-    { match: isJobs, resp: { stdout: JSON.stringify([{ jobs: [{ id: 1, conclusion: "failure" }, { id: 2, conclusion: "failure" }] }]) } },
+    { match: isJobs, resp: jobList([1, "failure"], [2, "failure"]) },
     { match: (a) => isLog(a) && a[1].includes("/1/"), resp: { code: 1, stderr: "log expired" } },
     { match: (a) => isLog(a) && a[1].includes("/2/"), resp: { stdout: "line 1\nline 2\nline 3\n" } },
   ]);
@@ -124,25 +128,11 @@ test("fetchCiLogs: successful log tail cannot truncate another job's failure not
 
 test("fetchCiLogs: throws when pr view yields no head SHA", async () => {
   const { run } = stubGh([{ match: isPrView, resp: { stdout: JSON.stringify({}) } }]);
-  await assert.rejects(() => fetchCiLogs({ repo: "o/n", pr: 5, failedOnly: false, tail: 10 }, { run }), /did not return headRefOid/);
+  await assert.rejects(() => fetchCiLogs({ repo: "o/n", pr: 5, failedOnly: false, tail: 10 }, { run }), /no field headRefOid/);
 });
 
-test("runCli: --jq extracts a failing run's name", async () => {
-  const { run } = stubGh([
-    { match: isPrView, resp: { stdout: JSON.stringify({ headRefOid: "abc" }) } },
-    { match: isRunList, resp: { stdout: JSON.stringify([{ databaseId: 1, name: "ci", conclusion: "failure" }]) } },
-    { match: isJobs, resp: { stdout: JSON.stringify([{ jobs: [{ id: 1, conclusion: "failure" }] }]) } },
-    { match: isLog, resp: { stdout: "boom" } },
-  ]);
-  const stdout = captureStream();
-  const code = await runCli(["--repo", "o/n", "--pr", "5", "--failed-only", "--jq", ".runs[0].name"], { run, stdout });
-  assert.equal(code, 0);
-  assert.equal(stdout.get().trim(), "ci");
-});
-
-// Generic invalid-filter refusal and --silent success mapping are owned by
-// emitResult (test/loop/jq-output.test.mjs); this read wrapper keeps its
-// positive --jq wiring case and the distinct gh-failure exit path.
+// The --jq and --silent rules are owned by the command runner
+// (test/lib/run-read-command-cli.test.mjs); this file keeps the gh-failure exit path.
 
 test("runCli: gh failure returns exit 1", async () => {
   const { run } = stubGh([{ match: isPrView, resp: { code: 1, stderr: "nope" } }]);
