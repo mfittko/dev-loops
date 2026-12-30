@@ -12,12 +12,10 @@ import {
   buildFindingsMarker,
   findMarkedComment,
   GITHUB_COMMENT_MAX_CHARS,
-  parseFindings,
-  parsePostGateFindingsCliArgs,
-  postGateFindings,
   renderBoundedFindingsCommentBody,
   renderFindingsCommentBody,
-} from "../../scripts/github/post-gate-findings.mts";
+} from "../../scripts/github/_comment-text.mts";
+import { parseFindings, parsePostGateFindingsCliArgs, postGateFindings } from "../../scripts/github/post-gate-findings.mts";
 
 // #1592: several fixtures below deliberately keep pre-rename severity
 // spellings ("must-fix"/"worth-fixing-now"/"nice-to-have") as INPUT — this is
@@ -1804,7 +1802,7 @@ test("renderFindingsCommentBody omits judge suffix when judgeDisposition absent 
 
 // #1731 guard-refusal: the findings comment create/update write helpers must
 // refuse a rendered body carrying a raw issue/PR id BEFORE posting. Pin the
-// guard wiring in createComment/updateComment (post-gate-findings.mjs 750/760).
+// guard wiring in createComment/updateComment (_comment-text.mjs).
 test("postGateFindings refuses a findings body containing a raw issue/PR id (guard fires before POST)", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "post-gate-findings-guard-"));
   const repoRoot = await optedInRepoRoot();

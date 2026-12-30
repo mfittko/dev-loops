@@ -18,7 +18,7 @@ import { ghJson } from "@dev-loops/core/github/gh";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import { flattenPaginatedSlurp } from "../github/post-gate-findings.mts";
 import { resolveAuthenticatedLogin } from "../github/_viewer-login.mts";
-import { submitPendingReview } from "../github/_gate-finding-surface.mts";
+import { submitPendingReview } from "../github/_review-writes.mts";
 import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";

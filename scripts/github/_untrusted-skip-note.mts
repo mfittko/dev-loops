@@ -1,7 +1,8 @@
 // ADR 0247: one visible PR note per head when comments from non-maintainers were skipped (ADR 0238, AC4).
 import { ghJson } from "@dev-loops/core/github/gh";
 import { UNTRUSTED_COMMENT_REMEDY } from "@dev-loops/core/github/comment-trust";
-import { findMarkedComment, sanitizeCodeSpan } from "./post-gate-findings.mts";
+import { findMarkedComment } from "./_comment-text.mts";
+import { sanitizeCodeSpan } from "./_gate-finding-text.mts";
 
 /** A skipped review thread of fetchAllReviewThreadsWithSkips. */
 type SkippedThread = { authors?: string[] };

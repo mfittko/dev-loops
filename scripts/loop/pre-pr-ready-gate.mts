@@ -5,7 +5,7 @@ import {
   isDirectCliRun,
 } from "../_core-helpers.mts";
 import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
-import { fetchDraftGateEvidence } from "../github/_gate-finding-surface.mts";
+import { fetchDraftGateEvidence } from "../github/_round-ledger.mts";
 import { COMMENT_DISCIPLINE_RECOVERY, PR_BODY_SPEC_RECOVERY, describeUnresolvedGateThreadReasons, fetchCiStatus } from "../github/ready-for-review.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { ghJson as runGhJson } from "@dev-loops/core/github/gh";

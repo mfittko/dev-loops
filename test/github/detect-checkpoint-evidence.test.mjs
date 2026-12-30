@@ -4521,7 +4521,7 @@ test("detect-checkpoint-evidence: a `review`-gate verdict submitted as an APPROV
       }),
       // Shape of GitHub's response to a SUBMITTED review (state !== "PENDING",
       // a non-empty submitted_at) — exactly what isSubmittedReview
-      // (_gate-finding-surface.mjs) requires before a review enters the
+      // (_round-ledger.mjs) requires before a review enters the
       // evidence-scan comment stream at all, so this fixture is a genuine
       // proof the guard holds even once the review clears that filter.
       state: "APPROVED",

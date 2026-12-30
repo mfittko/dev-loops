@@ -5,26 +5,24 @@ import { isSameDefect } from "./_gate-finding-text.mts";
 import { parseAllowedRefsCsv, parsePrNumber, requireTokenValue, shellQuote } from "../_cli-primitives.mts";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
-import { listIssueComments, escapeProse } from "./post-gate-findings.mts";
+import { listIssueComments } from "./post-gate-findings.mts";
 import { resolveAuthenticatedLogin } from "./_viewer-login.mts";
 import { ghJson as runGhJson } from "@dev-loops/core/github/gh";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { normalizeFullHeadSha } from "../lib/head-sha.mts";
 import {
   countUnresolvedGateAuthoredThreads,
-  commentDeferredFindings,
   fetchThreadsWithFullBodies,
   findJudgeDispositionForFingerprint,
-  fingerprintFinding,
-  isBelowInlineFloor,
-  isDeferredAtRound,
-  isFileableDeferral,
   isStaleJudgeActFingerprint,
   listPrReviews,
   priorPreApprovalCodeAct,
   readGateFindingsLedger,
   resolveGateRound,
-} from "./_gate-finding-surface.mts";
+} from "./_round-ledger.mts";
+import { commentDeferredFindings, isBelowInlineFloor } from "./_review-writes.mts";
+import { escapeProse, fingerprintFinding, isDeferredAtRound } from "./_gate-finding-text.mts";
+import { isFileableDeferral } from "./_gate-finding-surface.mts";
 import { FINDING_MARKER_RE, collectFingerprints, filterTrustedRoundInputs, fixedActThreadMembers, parseFindingMarker, unreadableFindingMarkers } from "./_finding-markers.mts";
 import { extractFindingSummary, parseRenderedJudgeDisposition } from "./_finding-rendering.mts";
 import { assertReplyTargetFromSnapshot, replyAndMaybeResolve, validateReplyTarget } from "./_review-thread-mutations.mts";
@@ -505,7 +503,7 @@ function findingFingerprintMatches(finding, fp) {
 // Tiered judge-disposition/rationale lookup for a reject-close candidate's
 // fingerprint: (1) the CURRENT round's own ledger findings (cheapest, already
 // in memory); (2) a PRIOR round's local findings-log ledger file for the SAME
-// repo/pr/gate (findJudgeDispositionForFingerprint, _gate-finding-surface.mjs
+// repo/pr/gate (findJudgeDispositionForFingerprint, _round-ledger.mjs
 // — the judge may have rejected the finding several rounds ago); (3) the
 // `dev-loops:judge` marker comment on the thread's own posted comment, or its
 // rendered text (parseRenderedJudgeDisposition) for a comment of an earlier

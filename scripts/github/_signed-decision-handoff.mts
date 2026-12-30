@@ -1,10 +1,10 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { filterAskApprovalComments } from "@dev-loops/core/github/ask-merge-approval";
-import { ghJson } from "@dev-loops/core/github/gh";
+import "@dev-loops/core/config/gh-settings"; // gh throttle pacing for these calls
+import { flattenPaginatedSlurp, ghJson } from "@dev-loops/core/github/gh";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { isValidGithubLogin, projectSubmittedReviewFacts, toReviewFact, verifyFreshHumanApproval } from "@dev-loops/core/loop/merge-approval";
 import { normalizeFullHeadSha } from "../lib/head-sha.mts";
-import { flattenPaginatedSlurp } from "./post-gate-findings.mts";
 import { waitWithHeartbeat } from "./_watch-heartbeat.mts";
 
 /** The target of one approval watch. */

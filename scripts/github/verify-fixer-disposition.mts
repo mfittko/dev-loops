@@ -39,7 +39,7 @@ import { fixerEmitCarryAccepts } from "./_carried-verdict.mts";
 import { authenticateOriginalPlan } from "./_fixer-emission-evidence.mts";
 import { repoSlugFor } from "./_gate-artifact-paths.mts";
 import { isFullyJudged } from "@dev-loops/core/loop/gate-fanin";
-import { fingerprintFinding } from "./_gate-finding-surface.mts";
+import { fingerprintFinding } from "./_gate-finding-text.mts";
 import { ledgerTmpRoot, readReleasedBodyDigest, readReviewedBodySha256 } from "./_gate-context-reader.mts";
 import { refuseOpenHumanDecision } from "./write-gate-findings-log.mts";
 import { operatorFocusDigestEntry } from "../loop/_operator-focus.mts";

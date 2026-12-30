@@ -20,8 +20,9 @@ import {
   mergeSameDefectFindings,
   normalizeFindingSummary,
 } from "../../scripts/github/_gate-finding-text.mts";
-import { escapeProse, renderBoundedFindingsCommentBody } from "../../scripts/github/post-gate-findings.mts";
-import { fetchAllReviewThreads } from "../../scripts/github/list-review-threads.mts";
+import { escapeProse } from "../../scripts/github/_gate-finding-text.mts";
+import { renderBoundedFindingsCommentBody } from "../../scripts/github/_comment-text.mts";
+import { fetchAllReviewThreads } from "../../scripts/github/_review-threads-read.mts";
 import { MERGED_THREAD_BODY_MAX, renderStructuredFindings } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import { readFileSync } from "node:fs";
 import { buildMeritRationale } from "../../scripts/github/close-gate-findings.mts";

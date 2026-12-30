@@ -14,7 +14,7 @@ import { assertGhSuccess, parsePrNumber, requireTokenValue, runChild as defaultR
 import { ghJson } from "@dev-loops/core/github/gh";
 import { resolveFixerDispositionInput } from "../loop/detect-pr-gate-coordination-state.mts";
 import { fetchGithubReviewThreadsPayload } from "./capture-review-threads.mts";
-import { resolveDraftGateAdjustedRoundCount } from "./_gate-finding-surface.mts";
+import { resolveDraftGateAdjustedRoundCount } from "./_round-ledger.mts";
 import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment-trust";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { buildSnapshotFromPrFacts, interpretLoopState } from "@dev-loops/core/loop/copilot-loop-state";

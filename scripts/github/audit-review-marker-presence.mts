@@ -29,7 +29,7 @@ import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { readPrHeadSha } from "@dev-loops/core/github/ci-reads";
 import { normalizeFullHeadSha } from "../lib/head-sha.mts";
-import { listPrReviews, readGateFindingsLedger } from "./_gate-finding-surface.mts";
+import { listPrReviews, readGateFindingsLedger } from "./_round-ledger.mts";
 import { flattenPaginatedSlurp } from "./post-gate-findings.mts";
 import { REVIEW_ONLY, parseReviewHeaderMarker } from "./_finding-markers.mts";
 import { ghJson as runGhJson } from "@dev-loops/core/github/gh";

@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 
 import { isGateMachineArtifactBody } from "@dev-loops/core/github/gate-verdict-comment";
+import { commentDeferredFindings } from "../../scripts/github/_review-writes.mts";
 import {
-  commentDeferredFindings,
   countUnresolvedGateAuthoredThreads,
   crossCheckRoundFromReviewBodies,
   declineClosedFingerprints,
-} from "../../scripts/github/_gate-finding-surface.mts";
+} from "../../scripts/github/_round-ledger.mts";
 import {
   buildDeferredFindingsComment,
   collectFingerprints,

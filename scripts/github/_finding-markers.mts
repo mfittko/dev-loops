@@ -186,7 +186,7 @@ export function readReviewLedgerLine(body: string): { marker: string | undefined
 // @dev-loops/core/github/comment-id-guard, the shared implementation this
 // and the fan-in consolidation seam both use.
 
-type DeferredEntry = { fingerprint: string; severity: string; angle: string; summary?: string; refUrl?: string };
+export type DeferredEntry = { fingerprint: string; severity: string; angle: string; summary?: string; refUrl?: string };
 
 function formatDeferredFindingEntry({ fingerprint, severity, angle, summary, refUrl }: DeferredEntry) {
   const detail = typeof summary === "string" && summary.trim().length > 0
