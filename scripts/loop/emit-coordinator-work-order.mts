@@ -237,7 +237,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     const model = values.harness === "claude" || values.harness === "pi" ? resolveRoleModel(dispatchConfig!.config,{ role: "dev-loop", harness: values.harness }) : null;
     const absolute = (p) => (p === undefined || p.trim() === "" ? p : path.resolve(cwd, p)); // a blank path stays blank: the builder refuses it
     const asCount = (text) => (text === undefined ? undefined : /^[1-9]\d*$/.test(text) ? Number(text) : Number.NaN);
-    const envelope = fresh ? null : await buildHandoffEnvelopeCli({ inputPath: values.input, repo: values.repo });
+    const envelope = fresh ? null : await buildHandoffEnvelopeCli({ inputPath: values.input as string, repo: values.repo as string | undefined });
     const bootstrap = values.harness === "codex" ? codexBootstrap(cwd) : undefined;
     const built = fresh
       ? buildFreshCoordinatorWorkOrder({ repo: values.repo, issue: asCount(values.issue), pr: asCount(values.pr), startup: Object.fromEntries([

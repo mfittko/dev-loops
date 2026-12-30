@@ -9,8 +9,33 @@ import { ghCommandFailed } from "@dev-loops/core/github/gh";
 import { ghSync } from "@dev-loops/core/github/gh-call-log";
 import { detectRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
 import { normalizeCheckpointCycleIdentity, resolveCheckpointStateFromArtifact } from "@dev-loops/core/loop/public-dev-loop-routing";
-import { CHECKPOINT_FILE, resolveCheckpointRepoRoot } from "./checkpoint-contract.mts";
-import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
+import { gitEnvNoDirOverrides, resolveMainWorktreeRoot } from "./_repo-root-resolver.mts";
+
+export const CHECKPOINT_FILE = ".pi/dev-loop-retrospective-checkpoint.json";
+
+/**
+ * Resolve the checkpoint file's REPO ROOT — the main git checkout — from any
+ * cwd inside the repo's worktree family (the main checkout, a dev-loop
+ * worktree, or a subdirectory of either).
+ *
+ * `.pi/dev-loop-retrospective-checkpoint.json` is gitignored and lives ONCE
+ * per repo, not once per worktree. Resolving it cwd-relative let a worktree's
+ * write get silently discarded the moment the worktree is removed (e.g. the
+ * post-merge cleanup step) and let the main checkout and a worktree of the
+ * same repo disagree about the checkpoint state depending on which one last
+ * wrote it. The read path in `scripts/loop/_retrospective-checkpoint.mts` uses this exact same
+ * helper so read and write always address one file.
+ *
+ * This is `resolveMainWorktreeRoot`: the main worktree regardless of which
+ * worktree of the same repo `cwd` is inside, ignoring an ambient GIT_DIR, and
+ * `cwd` itself when it is not inside a git repo.
+ *
+ * @param {string} cwd
+ * @returns {string}
+ */
+export function resolveCheckpointRepoRoot(cwd: string) {
+  return resolveMainWorktreeRoot(cwd);
+}
 
 // Bounds every synchronous `gh` call of startup and of this file (including the
 // retrospective-completion query) so a hung/offline `gh` can never block

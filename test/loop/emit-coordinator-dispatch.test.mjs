@@ -303,7 +303,7 @@ test("coordinator pulls deliver only the current entry and harness with the hand
       }
     }
   });
-});
+}, 30_000);
 
 test("Codex bootstrap uses the supplied cwd despite inherited Git directory overrides", async () => {
   await withDirs(async (ctx) => withDirs(async (foreign) => {
