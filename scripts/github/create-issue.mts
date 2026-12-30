@@ -3,7 +3,7 @@ import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helper
 import { requireTokenValue, runChild, shellQuote } from "../_cli-primitives.mts";
 import { detectRepoSlug, parseRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
 import { createIssue as coreCreateIssue, listIssues } from "@dev-loops/core/github/issue-ops";
-import { assertLabelsAllowed, loadLabelAllowlist } from "@dev-loops/core/config";
+import { assertLabelsAllowed, loadLabelAllowlist } from "@dev-loops/core/config/label-allowlist";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { enqueueBoardItem } from "./create-pr.mts";
 import { parseArgs } from "node:util";

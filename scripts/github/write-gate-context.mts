@@ -27,7 +27,8 @@ import { parseArgs } from "node:util";
 import { readSealed } from "./_gate-artifact-seal.mts";
 import { closedFingerprints, readOperatorFocusFile } from "../loop/_operator-focus.mts";
 
-import { GATE_ANGLE_SCOPES, findAngleEntry, loadDevLoopConfigStrict, resolveClassifyRules, resolveGateAngleScope, resolveReviewerRole, resolveRoleModel } from "@dev-loops/core/config";
+import { GATE_ANGLE_SCOPES, findAngleEntry, loadDevLoopConfigStrict, resolveClassifyRules, resolveGateAngleScope } from "@dev-loops/core/config";
+import { resolveReviewerRole, resolveRoleModel } from "@dev-loops/core/config/role-routing";
 import { resolveGateAnglesDynamic } from "@dev-loops/core/loop/gate-angle-selection";
 import { GATE_FULL_LABEL, resolveFanoutGroups, resolveFanoutMaxConcurrent, resolveFanoutSequential, resolveFanoutEffectiveConcurrency, resolveFanoutSizeTier, resolveGateAngleContract, resolveMaxAnglesPerGroup } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { evaluatePrSizeBudget } from "../loop/check-size-budget.mts";

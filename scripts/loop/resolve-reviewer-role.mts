@@ -34,7 +34,8 @@
  */
 import { parseArgs } from "node:util";
 
-import { loadDevLoopConfig, resolveConductorDispatch, resolveRoleDispatch, resolveRoleModel } from "@dev-loops/core/config";
+import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { resolveConductorDispatch, resolveRoleDispatch, resolveRoleModel } from "@dev-loops/core/config/role-routing";
 import { REVIEW_OPERATIONS, resolveOperationReviewerRole } from "@dev-loops/core/loop/review-operation";
 import { resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 

@@ -6,7 +6,8 @@
 import { mkdirSync, readdirSync, statSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { loadDevLoopConfig, resolveUiReviewDriveRecipe } from "@dev-loops/core/config";
+import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { resolveUiReviewDriveRecipe } from "@dev-loops/core/config/ui-review-recipes";
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { captureNamedUiState, defaultRunAxe, launchWebkit, normalizeViewportSegment } from "./ui-review-capture.mts";
 import { authenticate } from "./_ui-review-helpers.mts";

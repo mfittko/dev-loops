@@ -5,6 +5,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 import { decodeGitDiffPathToken } from "@dev-loops/core/analysis/diff-analyzer";
+import type { ConfigInput } from "@dev-loops/core/config";
 import { gitEnvNoDirOverrides } from "./repo-root.mts";
 
 interface GitResult { code: number; signal?: NodeJS.Signals | null; stdout: string; stderr: string }
@@ -463,4 +464,78 @@ export async function isBaseOnlyMergeSince({ fromHead, head, mainRef, repoRoot, 
   if (!changedSinceFromHead) return false;
   for (const file of prOwnAtFromHead) if (!prOwnAtHead.has(file) && changedSinceFromHead.has(file)) return false;
   return true;
+}
+
+interface GitOptions {
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  timeout?: number;
+}
+
+/** Missing refs are expected. A caller-imposed deadline stops the entire search. */
+function tryGit(args: string[], { cwd, env, timeout }: GitOptions) {
+  try {
+    return execFileSync("git", args, { cwd, env: gitEnvNoDirOverrides(env), timeout, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  } catch (error: any) {
+    if (timeout && error.code === "ETIMEDOUT") throw error;
+    return null;
+  }
+}
+
+// Last-resort literal when git auto-detection resolves nothing (e.g. no git
+// repo at cwd).
+const AUTO_DETECT_BASE_BRANCH_FALLBACK = "main";
+
+/**
+ * Auto-detect the repo's default branch (bare name) at `cwd`: prefer the
+ * remote's advertised default (`origin/HEAD`, works for any branch name), else
+ * probe `main`/`master` as a remote-tracking or local ref, else fall back to
+ * the literal "main". Every probe is best-effort; a missing/unreadable repo
+ * degrades to the literal fallback rather than throwing.
+ */
+function autoDetectDefaultBranch(options: GitOptions): string {
+  const originHead = tryGit(["rev-parse", "--abbrev-ref", "origin/HEAD"], options);
+  if (originHead && originHead.startsWith("origin/")) {
+    return originHead.slice("origin/".length);
+  }
+  for (const candidate of ["main", "master"]) {
+    if (tryGit(["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${candidate}`], options) !== null) return candidate;
+    if (tryGit(["rev-parse", "--verify", "--quiet", `refs/heads/${candidate}`], options) !== null) return candidate;
+  }
+  return AUTO_DETECT_BASE_BRANCH_FALLBACK;
+}
+
+/**
+ * Resolve the effective base/integration branch (bare name, never
+ * `origin/`-prefixed) for worktree creation, PR targeting, and merge-base scope
+ * `workflow.baseBranch` is the authoritative override; unset/malformed/
+ * empty falls back to auto-detect (origin/HEAD, else main/master, else "main").
+ * Throws on an explicit probe timeout. Callers own the `origin/` prefix (worktree creation prepends it;
+ * gh/PR base passes the bare name through).
+ *
+ * @returns bare branch name
+ */
+export function resolveBaseBranch(config: ConfigInput, { cwd = process.cwd(), env, timeout }: GitOptions = {}) {
+  const configured = config?.workflow?.baseBranch;
+  if (typeof configured === "string" && configured.trim().length > 0) {
+    // A prefix-only value (e.g. "origin/", "refs/heads/") normalizes to empty —
+    // treat that as unset and fall through to auto-detect, never return "".
+    const bare = normalizeToBareBranch(configured.trim());
+    if (bare.length > 0) return bare;
+  }
+  return autoDetectDefaultBranch({ cwd, env, timeout });
+}
+
+/**
+ * Reduce a configured base value to a BARE branch name. Callers prepend
+ * `origin/` for remote refs, so a configured `origin/main` /
+ * `refs/remotes/origin/main` / `refs/heads/main` must be stripped to `main`
+ * first — otherwise the worktree base double-prefixes to `origin/origin/main`.
+ * A branch name that merely contains a slash (e.g. `spike/vite`) is left intact.
+ */
+export function normalizeToBareBranch(value: string): string {
+  return value
+    .replace(/^refs\/remotes\/origin\//, "")
+    .replace(/^refs\/heads\//, "")
+    .replace(/^origin\//, "");
 }

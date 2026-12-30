@@ -3,7 +3,7 @@ import { execFileSyncRecorded } from "@dev-loops/core/github/gh-call-log";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCliTokens } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { assertLabelsAllowed, loadLabelAllowlist } from "@dev-loops/core/config";
+import { assertLabelsAllowed, loadLabelAllowlist } from "@dev-loops/core/config/label-allowlist";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 

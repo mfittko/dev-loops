@@ -12,7 +12,8 @@ import { ACTION_SHELL, REFINE_OPTIONS, extractSection, isDirectCliRun, type Refi
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { PLAN_FILE_REFINEMENT_SECTIONS } from "@dev-loops/core/loop/plan-file-intake-contract";
 import { SIZE_ESTIMATE_HEADING } from "@dev-loops/core/loop/plan-file-refine-contract";
-import { loadDevLoopConfig, resolveBaseBranch } from "@dev-loops/core/config";
+import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { resolveBaseBranch } from "../lib/git-delta.mts";
 import {
   evaluatePromoteEligibility,
   buildPromotionPrBody,

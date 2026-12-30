@@ -1,7 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { readFileSync, realpathSync } from "node:fs";
 import { normalizeSeverity } from "../loop/gate-fanin.mts";
-import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { fileURLToPath } from "node:url";
@@ -13,7 +12,6 @@ export { CATEGORY_ANGLE_MAP } from "../analysis/change-classifier.mts";
 import { REVIEWER_UNIT_COMBINED_ANGLES_LIMIT, REVIEWER_UNIT_MAX_ANGLES } from "../loop/reviewer-unit-bound.mts";
 import { trimmedOrNull } from "../loop/normalize.mts";
 import { USABILITY_RULES } from "../loop/usability-rule-catalog.mts";
-import { gitEnvNoDirOverrides } from "../loop/git-env.mts";
 
 // ============================================================================
 // Sub-schemas
@@ -28,44 +26,9 @@ const StrategyConfig = z.enum(["local-first", "tracker-first"]).describe("Work-i
 
 const InputSourceConfig = z.enum(["tracker", "phase-docs"]).describe("Where local-first work reads its spec: the tracker issue body, or repo phase docs.");
 
-// Built-in tier aliases: a harness-neutral name (low/high) → a concrete
-// per-harness model id; `null` means "inherit" (no model override, a genuine
-// no-op on that harness). Pi ships null on every built-in tier, so zero-config
-// resolution is a no-op on Pi until an operator sets concrete Pi ids.
+// Built-in tier aliases that validation accepts. They must match the keys of
+// BUILTIN_TIERS in role-routing.mts.
 const BUILTIN_TIER_ALIASES = Object.freeze(["low", "high"]);
-
-// Both Claude tiers resolve to opus: Opus 5.5 is currently the most
-// cost-efficient Claude model per task (fewer turns than sonnet on fixer runs).
-// The low/high split stays so operators can retarget `low` with one line.
-const BUILTIN_TIERS = Object.freeze({
-  low: Object.freeze({ claude: "opus", pi: null }),
-  high: Object.freeze({ claude: "opus", pi: null }),
-});
-
-// Built-in role→tier policy: routine subagents run on the low tier, planning
-// (refiner) and critical review (review, incl. gate fan-out angles via their
-// review persona) run high, and the conductor (dev-loop) inherits (no override).
-const BUILTIN_ROLE_TIERS = Object.freeze({
-  developer: "low",
-  docs: "low",
-  fixer: "low",
-  quality: "low",
-  refiner: "high",
-  review: "high",
-  // The pre-push reviewer (skills/docs/pre-pr-review-contract.md) runs one
-  // fresh-context general-purpose reviewer before the first push. Default tier
-  // is high (strongest): with zero config that resolves to opus on Claude and
-  // null (inherit) on Pi. Operators opt into a concrete strong model per
-  // harness via models.tiers/roleTiers.
-  "pre-push-reviewer": "high",
-  "dev-loop": "inherit",
-  // The gate coordinator also inherits by default; a `roleTiers` entry retargets it.
-  "gate-coordinator": "inherit",
-  // Named here so a gate angle called `discussion` cannot set the model of the role.
-  discussion: "inherit",
-  // The second-model reviewer (ADR 4177) takes the other harness's value of this tier.
-  "adversarial-reviewer": "high",
-});
 
 // A tier alias's per-harness concrete model. Either harness may be a concrete
 // model id or `null` (inherit / no-op on that harness). strictObject rejects
@@ -1178,46 +1141,6 @@ export const DEFAULT_LABEL_ALLOWLIST = Object.freeze([
   "rfc:draft", "rfc:proposed", "rfc:submitted", "rfc:approved",
 ]);
 
-/** The effective label allowlist: the configured `workflow.labelAllowlist`, else the default. */
-export function resolveLabelAllowlist(config: ConfigInput): readonly string[] {
-  return config?.workflow?.labelAllowlist ?? DEFAULT_LABEL_ALLOWLIST;
-}
-
-/** Load the effective label allowlist for a checkout; a config load error throws (CONFIG-LOAD-FAIL-CLOSED). */
-export async function loadLabelAllowlist({ repoRoot }: { repoRoot?: string }) {
-  try {
-    return resolveLabelAllowlist((await loadDevLoopConfigStrict({ repoRoot })).config);
-  } catch (error: any) {
-    if (error?.code !== "config_load_failed") throw error;
-    error.recovery = "fix the .devloops errors named in the message";
-    throw error;
-  }
-}
-
-/**
- * Refuse a label outside `workflow.labelAllowlist`, before any `gh` call.
- * The thrown error carries a `recovery` text (RECOVERY-COMMAND-REQUIRED).
- */
-export function assertLabelsAllowed(labels: string[], allowlist: readonly string[]) {
-  // gh splits label arguments as CSV lists, so a comma or quote would smuggle extra labels past the check.
-  const unsafe = labels.find((label) => /[",]/.test(label));
-  if (unsafe !== undefined) {
-    const error: Error & { recovery?: string } = new Error(`label "${unsafe}" is not allowed; label names with a comma or double quote are unsupported`);
-    error.recovery = "pass one label per flag, without a comma or double quote in the name";
-    throw error;
-  }
-  // GitHub matches label names case-insensitively.
-  const allowed = new Set(allowlist.map((label) => label.toLowerCase()));
-  const refused = labels.find((label) => !allowed.has(label.toLowerCase()));
-  if (refused === undefined) return;
-  const listText = allowlist.length === 0 ? "no labels are allowed" : `allowed labels: ${allowlist.join(", ")}`;
-  const error: Error & { recovery?: string } = new Error(
-    `label "${refused}" is not allowed; ${listText}; the allowlist is the workflow.labelAllowlist key in .devloops`,
-  );
-  error.recovery = `use an allowed label, or operator: add "${refused}" to workflow.labelAllowlist in .devloops (a configured list replaces the default; copy the default labels into it)`;
-  throw error;
-}
-
 export const BUILT_IN_DEFAULTS = Object.freeze({
   version: 1,
   strategy: "local-first",
@@ -1303,34 +1226,8 @@ export const FileConfigSchema = z.strictObject({
 });
 
 // ============================================================================
-// Built-in persona registry — fallback for gate-review angle → reviewer
-// persona resolution. Only the persona name is defined here; prompts and
-// per-angle model overrides live on the angle's own config entry (see
-// resolveReviewerRole).
+// Angle entries
 // ============================================================================
-
-export const BUILTIN_PERSONAS = Object.freeze(new Set([
-  "scope", "coverage", "correctness", "docs", "deep", "dry", "kiss", "srp", "ocp", "lsp", "isp", "dip", "soc", "yagni",
-  "contract-surface", "input-validation", "threat-model", "packaging-runtime", "state-concurrency", "renderer-security",
-  "determinism", "acceptance-criteria", "deslop",
-]));
-
-const DEFAULT_REVIEWER_PERSONA = "default-reviewer";
-
-// ============================================================================
-// Role resolution
-// ============================================================================
-
-export interface RoleResolutionResult {
-  /** Agent persona name to use. */
-  persona: string;
-  /** Effective model (null = use persona default). */
-  model: string | null;
-  /** Focused review instruction for this angle (null when fallback). */
-  prompt: string | null;
-  /** True when no specialized persona was found. */
-  fallback: boolean;
-}
 
 interface AngleEntry {
   name: string;
@@ -1442,128 +1339,6 @@ export function resolveGateAngleScope(config: ConfigInput, gate: string, name: s
   const entries = normalizeAngleEntries(config?.gates?.[gate as GateKey]?.angles); // cast: a name that is no gate reads nothing
   const found = entries.find((e) => e.name === name && e.enabled !== false);
   return found?.scope ?? "full";
-}
-
-/**
- * Resolve a tier alias to its per-harness concrete model, or `null`
- * (`inherit`/unmapped/absent → no override). Deep-merges the alias mapping so
- * a partial config override (e.g. `{ pi: "..." }`) preserves the untouched
- * built-in harness key rather than erasing the whole `{claude,pi}` mapping.
- */
-function resolveTierMapping(config: ConfigInput, tierAlias: string | undefined, harness: "claude" | "pi") {
-  if (!tierAlias || tierAlias === "inherit") return null;
-  // cast: a custom alias reads no built-in mapping
-  const builtinMapping = BUILTIN_TIERS[tierAlias as keyof typeof BUILTIN_TIERS];
-  const configMapping = config?.models?.tiers?.[tierAlias];
-  if (!builtinMapping && !configMapping) return null;
-  const mapping = { ...builtinMapping, ...configMapping };
-  const model = mapping[harness];
-  return trimmedOrNull(model);
-}
-
-// The gate rendering of an angle's `developer-checklist`: the developer brief renders the same entry (issue 3396 ac:4).
-const withChecklist = (prompt: string | null, checklist: string[] | undefined) => {
-  if (!checklist?.length) return prompt;
-  const block = `Checklist (the developer applies the same lines while writing):\n${checklist.map((line: string) => `- ${line}`).join("\n")}`;
-  return typeof prompt === "string" ? `${prompt}\n\n${block}` : block;
-};
-
-/**
- * Resolve a gate angle name to a reviewer persona and model. Resolution:
- * the angle's own configured entry (findAngleEntry), else BUILTIN_PERSONAS,
- * applying any entry `model` override; an unknown angle falls back to the
- * default reviewer (still honoring a `model` override).
- *
- * `angle` is the gate angle / lens name.
- */
-export function resolveReviewerRole(config: ConfigInput, angle: string | null | undefined): RoleResolutionResult {
-  if (angle == null || angle === "") {
-    return {
-      persona: DEFAULT_REVIEWER_PERSONA,
-      model: null,
-      prompt: null,
-      fallback: true,
-    };
-  }
-
-  const entry = findAngleEntry(config, angle);
-  const builtinPersona = BUILTIN_PERSONAS.has(angle) ? (angle === "docs" ? "docs" : "review") : null;
-  const personaName = entry?.persona ?? builtinPersona;
-  const modelOverride = entry?.model ?? null;
-
-  if (personaName) {
-    return {
-      persona: personaName,
-      model: modelOverride || null,
-      prompt: withChecklist(entry?.prompt ?? null, entry?.["developer-checklist"]),
-      fallback: false,
-    };
-  }
-
-  // Unknown angle — fall back to default reviewer, but still apply model override
-  return {
-    persona: DEFAULT_REVIEWER_PERSONA,
-    model: modelOverride || null,
-    prompt: null,
-    fallback: true,
-  };
-}
-
-/**
- * Resolve the concrete model for a subagent role/angle on a given harness, or
- * `null` (inherit → pass no model override).
- *
- * Precedence:
- *   1. `kind: "angle"` (gate review dispatch): the angle's own `model` (Pi only;
- *      the string is harness-specific, so Claude ignores it), else its
- *      `tier`, else (Claude only) the repo's `models.roles.review` or
- *      `models.roleTiers.review`, else the built-in `review` tier; Pi and Codex
- *      skip the repo review fallback. `models.roles[angle]` and `models.roleTiers[angle]`
- *      are never read on this path; per-angle overrides live on `gates.<gate>.angles[]`
- *      (`model`, `tier`) — so a gate review runs at review
- *      quality even when the angle name collides with a routine role (e.g. the
- *      `docs` angle resolves high via `review`, not the `docs` writer's low tier).
- *   2. `kind: "role"`/absent (routine subagent): `models.roles[role]`, else
- *      `models.roleTiers[role]` (or the built-in role tier) mapped through
- *      `models.tiers`; `inherit`/absent/null → null. A non-role name falls back
- *      to its review persona's tier.
- *
- * Callers dispatching a gate angle whose name may collide with a routine role
- * (only `docs` today) MUST pass `kind: "angle"` to avoid the silent downgrade.
- *
- * Codex roles select harness-scoped settings; Codex angles still inherit.
- */
-export function resolveRoleModel(config: ConfigInput, { role, harness, kind, gate }: { role?: string; harness?: string; kind?: "role" | "angle"; gate?: string } = {}): string | null {
-  if (harness === "codex") return kind === "angle" || !role ? null : resolveRoleSettings(config, { role, harness }).model;
-  if (!role || (harness !== "claude" && harness !== "pi")) return null;
-
-  if (kind === "angle") {
-    const entry = findAngleEntry(config, role, gate);
-    // A concrete angle model is a harness-specific string (e.g. a gpt-* id on Pi), so Claude honors only the angle's tier.
-    if (harness === "pi" && typeof entry?.model === "string" && entry.model.length > 0) return entry.model;
-    // Claude only: the repo-level review override (models.roles.review / models.roleTiers.review) is the angle default.
-    const reviewConcrete = harness === "claude" ? config?.models?.roles?.review : undefined;
-    if (entry?.tier === undefined && typeof reviewConcrete === "string" && reviewConcrete.trim().length > 0) return reviewConcrete.trim();
-    const tierAlias = entry?.tier ?? (harness === "claude" ? config?.models?.roleTiers?.review : undefined) ?? BUILTIN_ROLE_TIERS.review;
-    return resolveTierMapping(config, tierAlias, harness);
-  }
-
-  // Concrete per-role override wins outright over any tier (role-keyed only).
-  const concrete = config?.models?.roles?.[role];
-  if (typeof concrete === "string" && concrete.trim().length > 0) {
-    return concrete.trim();
-  }
-
-  // 2. Resolve a tier alias for this role.
-  const roleTiers: Record<string, string | undefined> = { ...BUILTIN_ROLE_TIERS, ...(config?.models?.roleTiers ?? {}) };
-  let tierAlias = roleTiers[role];
-  if (tierAlias === undefined) {
-    // Not a named role — treat as a gate angle and inherit its review
-    // persona's tier (critical angles resolve high via the `review` persona).
-    const { persona } = resolveReviewerRole(config, role);
-    tierAlias = roleTiers[persona];
-  }
-  return resolveTierMapping(config, tierAlias, harness);
 }
 
 // ============================================================================
@@ -2209,63 +1984,6 @@ export function resolveValidationConfig(config: ConfigInput) {
 }
 
 /**
- * Resolve the conductor model override from the merged config, or null when
- * unset (caller falls back to its own default).
- */
-export function resolveConductorModel(config: ConfigInput): string | null {
-  const raw = config?.models?.conductor;
-  if (typeof raw === "string" && raw.trim().length > 0) {
-    return raw.trim();
-  }
-  return null;
-}
-
-interface ExecutionTarget {
-  role?: string;
-  harness?: string;
-}
-
-type BuiltinRole = keyof typeof BUILTIN_ROLE_TIERS;
-
-type DispatchLoad = { config: ConfigInput; errors?: ConfigLoadError[] };
-
-/** Codex selects only its conductor object; legacy concrete model policy stays isolated. */
-export function resolveConductorSettings(config: ConfigInput, { harness }: { harness?: string } = {}) {
-  if (harness !== "codex") throw new Error(`Conductor execution settings require harness codex; got ${JSON.stringify(harness)}`);
-  const settings = config?.models?.harnesses?.codex?.conductor;
-  return { model: settings?.model ?? null, reasoningEffort: settings?.reasoningEffort ?? null };
-}
-
-/** Select one Codex role object, never borrowing omitted fields from its tier. */
-export function resolveRoleSettings(config: ConfigInput, { role, harness }: ExecutionTarget = {}) {
-  if (harness !== "codex" || typeof role !== "string" || !role.trim()) throw new Error("Role execution settings require a nonempty role and harness codex");
-  const codex = config?.models?.harnesses?.codex;
-  const tier = config?.models?.roleTiers?.[role] ?? BUILTIN_ROLE_TIERS[role as BuiltinRole]; // cast: another role reads no built-in tier
-  const settings = codex?.roles?.[role] ?? (tier !== "inherit" ? codex?.tiers?.[tier] : null);
-  return { model: settings?.model ?? null, reasoningEffort: settings?.reasoningEffort ?? null };
-}
-
-export function resolveRoleDispatch(loadResult: DispatchLoad, { role, harness }: ExecutionTarget = {}) {
-  return resolveExecutionDispatch(loadResult, { role, harness });
-}
-
-/** Shared config-only selection for initial native dispatch and emitted coordinators. */
-export function resolveConductorDispatch(loadResult: DispatchLoad, { harness }: { harness?: string } = {}) {
-  return resolveExecutionDispatch(loadResult, { harness });
-}
-
-function resolveExecutionDispatch(loadResult: DispatchLoad, { role, harness }: ExecutionTarget) {
-  const configErrors = loadResult.errors ?? [];
-  const config = configErrors.length ? null : loadResult.config;
-  const settings = role === undefined ? resolveConductorSettings(config, { harness }) : resolveRoleSettings(config, { role, harness });
-  return { ok: configErrors.length === 0, harness, ...(role === undefined ? { kind: "conductor" } : { kind: "role", role }), settings,
-    nativeOverrides: configErrors.length ? {} : {
-      ...(settings.model !== null ? { model: settings.model } : {}),
-      ...(settings.reasoningEffort !== null ? { reasoning_effort: settings.reasoningEffort } : {}),
-    }, configErrors };
-}
-
-/**
  * Resolve the autonomy stop-at list (gates that require operator confirmation)
  * from the merged config. Defaults to `["merge"]` when unset.
  */
@@ -2589,80 +2307,6 @@ export function resolveWorkflowConfig(config: ConfigInput, key: string) {
   throw new Error(`Unknown workflow config key: ${key}`);
 }
 
-interface GitOptions {
-  cwd?: string;
-  env?: NodeJS.ProcessEnv;
-  timeout?: number;
-}
-
-/** Missing refs are expected. A caller-imposed deadline stops the entire search. */
-function tryGit(args: string[], { cwd, env, timeout }: GitOptions) {
-  try {
-    return execFileSync("git", args, { cwd, env: gitEnvNoDirOverrides(env), timeout, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-  } catch (error: any) {
-    if (timeout && error.code === "ETIMEDOUT") throw error;
-    return null;
-  }
-}
-
-// Last-resort literal when git auto-detection resolves nothing (e.g. no git
-// repo at cwd).
-const AUTO_DETECT_BASE_BRANCH_FALLBACK = "main";
-
-/**
- * Auto-detect the repo's default branch (bare name) at `cwd`: prefer the
- * remote's advertised default (`origin/HEAD`, works for any branch name), else
- * probe `main`/`master` as a remote-tracking or local ref, else fall back to
- * the literal "main". Every probe is best-effort; a missing/unreadable repo
- * degrades to the literal fallback rather than throwing.
- */
-function autoDetectDefaultBranch(options: GitOptions): string {
-  const originHead = tryGit(["rev-parse", "--abbrev-ref", "origin/HEAD"], options);
-  if (originHead && originHead.startsWith("origin/")) {
-    return originHead.slice("origin/".length);
-  }
-  for (const candidate of ["main", "master"]) {
-    if (tryGit(["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${candidate}`], options) !== null) return candidate;
-    if (tryGit(["rev-parse", "--verify", "--quiet", `refs/heads/${candidate}`], options) !== null) return candidate;
-  }
-  return AUTO_DETECT_BASE_BRANCH_FALLBACK;
-}
-
-/**
- * Resolve the effective base/integration branch (bare name, never
- * `origin/`-prefixed) for worktree creation, PR targeting, and merge-base scope
- * `workflow.baseBranch` is the authoritative override; unset/malformed/
- * empty falls back to auto-detect (origin/HEAD, else main/master, else "main").
- * Throws on an explicit probe timeout. Callers own the `origin/` prefix (worktree creation prepends it;
- * gh/PR base passes the bare name through).
- *
- * @returns bare branch name
- */
-export function resolveBaseBranch(config: ConfigInput, { cwd = process.cwd(), env, timeout }: GitOptions = {}) {
-  const configured = config?.workflow?.baseBranch;
-  if (typeof configured === "string" && configured.trim().length > 0) {
-    // A prefix-only value (e.g. "origin/", "refs/heads/") normalizes to empty —
-    // treat that as unset and fall through to auto-detect, never return "".
-    const bare = normalizeToBareBranch(configured.trim());
-    if (bare.length > 0) return bare;
-  }
-  return autoDetectDefaultBranch({ cwd, env, timeout });
-}
-
-/**
- * Reduce a configured base value to a BARE branch name. Callers prepend
- * `origin/` for remote refs, so a configured `origin/main` /
- * `refs/remotes/origin/main` / `refs/heads/main` must be stripped to `main`
- * first — otherwise the worktree base double-prefixes to `origin/origin/main`.
- * A branch name that merely contains a slash (e.g. `spike/vite`) is left intact.
- */
-export function normalizeToBareBranch(value: string): string {
-  return value
-    .replace(/^refs\/remotes\/origin\//, "")
-    .replace(/^refs\/heads\//, "")
-    .replace(/^origin\//, "");
-}
-
 /**
  * Resolve the worktree lifecycle config into `{ copyOnInit, linkOnInit }` (split
  * by each entry's `mode`), empty-array defaults when `worktree.entries` is
@@ -2678,50 +2322,6 @@ export function resolveWorktreeConfig(config: ConfigInput): { copyOnInit: string
       .map((e: any) => (typeof e.path === "string" ? e.path.trim() : ""))
       .filter((p: string) => p.length > 0);
   return { copyOnInit: pathsForMode("copy"), linkOnInit: pathsForMode("link") };
-}
-
-/**
- * Default destructive-migration signal: SQL that drops or wipes data, matched
- * (case-insensitive, per line) against the migration STATUS OUTPUT. Only detects
- * destructive intent when the status output is itself SQL-bearing; against a
- * status output of migration ids/filenames it matches nothing and the guard is
- * inert, so such a project MUST override `uiReview.run.migrate.destructivePattern`
- * (or emit the SQL/marker from `statusCommand`).
- */
-export const DEFAULT_DESTRUCTIVE_MIGRATION_PATTERN =
-  "\\b(DROP\\s+(TABLE|COLUMN|DATABASE|SCHEMA)|TRUNCATE|DELETE\\s+FROM|ALTER\\s+TABLE\\s+.*\\bDROP\\b)";
-
-/**
- * Resolve the ui-review provision+boot run recipe. Returns null when no
- * `uiReview.run.command` is declared — a stated stop reason (no app is ever
- * guessed). Numeric probe bounds fall back to defaults defensively for
- * programmatically-built config objects that bypass schema defaulting.
- */
-export function resolveUiReviewRunRecipe(config: ConfigInput) {
-  const run = config?.uiReview?.run;
-  if (!run || typeof run.command !== "string" || run.command.trim().length === 0) return null;
-  if (typeof run.readyUrl !== "string" || run.readyUrl.trim().length === 0) return null;
-  const migrate = run.migrate
-    ? {
-        statusCommand: run.migrate.statusCommand,
-        applyCommand: run.migrate.applyCommand,
-        destructivePattern: run.migrate.destructivePattern ?? DEFAULT_DESTRUCTIVE_MIGRATION_PATTERN,
-      }
-    : null;
-  const rowTeardown =
-    run.rowTeardown && typeof run.rowTeardown.deleteCommand === "string" && run.rowTeardown.deleteCommand.trim().length > 0
-      ? { deleteCommand: run.rowTeardown.deleteCommand.trim() }
-      // deleteCommand wins on an invalid both-keys config, so rows are never claimed removed.
-      : run.rowTeardown?.withWorktree === true ? { withWorktree: true as const } : null;
-  return {
-    command: run.command.trim(),
-    readyUrl: run.readyUrl.trim(),
-    readyTimeoutMs: Number.isInteger(run.readyTimeoutMs) ? run.readyTimeoutMs : 60000,
-    readyIntervalMs: Number.isInteger(run.readyIntervalMs) ? run.readyIntervalMs : 1000,
-    cwd: trimmedOrNull(run.cwd),
-    migrate,
-    rowTeardown,
-  };
 }
 
 /**
@@ -2766,54 +2366,6 @@ export function resolvePostMergeActions(config: ConfigInput) {
       verifyTimeoutMs: Number.isInteger(a.verifyTimeoutMs) ? a.verifyTimeoutMs : POST_MERGE_VERIFY_DEFAULT_TIMEOUT_MS,
       verifyIntervalMs: Number.isInteger(a.verifyIntervalMs) ? a.verifyIntervalMs : POST_MERGE_VERIFY_DEFAULT_INTERVAL_MS,
     }));
-}
-
-/**
- * Default server-log exception signal for the drive stage's log tail. Matched
- * (case-insensitive, per line) against the tailed server-log text. This is a
- * HEURISTIC default tuned for common framework logs (a 5xx status, an
- * uncaught/unhandled marker, an exception/traceback). A project whose log format
- * these miss MUST override `uiReview.serverLogExceptionPattern` to match its own
- * server log — the default cannot detect what its log never prints.
- */
-export const DEFAULT_SERVER_LOG_EXCEPTION_PATTERN =
-  "\\b(5\\d{2}\\b|Internal Server Error|Unhandled|Uncaught|Traceback|Exception|FATAL|\\bERROR\\b)";
-
-/**
- * Resolve the ui-review drive recipe (Stage 2). Returns null when no
- * `uiReview.login` is declared — a stated stop reason (it cannot authenticate,
- * so it drives nothing). The server-log exception pattern falls back to the
- * shipped heuristic default when a `serverLogPath` is set without one.
- */
-export function resolveUiReviewDriveRecipe(config: ConfigInput) {
-  const ui = config?.uiReview;
-  const login = ui?.login;
-  if (!login || typeof login.loginUrl !== "string" || login.loginUrl.trim().length === 0) return null;
-  if (typeof login.submitSelector !== "string" || login.submitSelector.trim().length === 0) return null;
-  if (typeof login.successSelector !== "string" || login.successSelector.trim().length === 0) return null;
-  const serverLogPath = trimmedOrNull(ui!.serverLogPath); // `!`: a `login` exists only inside `uiReview`
-  return {
-    login: {
-      loginUrl: login.loginUrl.trim(),
-      usernameSelector: login.usernameSelector ?? null,
-      usernameValue: login.usernameValue ?? null,
-      passwordSelector: login.passwordSelector ?? null,
-      passwordValue: login.passwordValue ?? null,
-      submitSelector: login.submitSelector.trim(),
-      successSelector: login.successSelector.trim(),
-    },
-    interstitials: Array.isArray(ui!.interstitials)
-      ? ui!.interstitials.map((i) => ({ selector: i.selector }))
-      : [],
-    flows: Array.isArray(ui!.flows) ? ui!.flows : [],
-    caps: ui!.caps ?? {},
-    light: ui!.light ?? null,
-    serverLogPath,
-    serverLogExceptionPattern:
-      typeof ui!.serverLogExceptionPattern === "string" && ui!.serverLogExceptionPattern.trim().length > 0
-        ? ui!.serverLogExceptionPattern.trim()
-        : DEFAULT_SERVER_LOG_EXCEPTION_PATTERN,
-  };
 }
 
 /**
