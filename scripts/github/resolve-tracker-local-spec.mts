@@ -4,7 +4,7 @@ import { parseCommandArgs, parseIssueNumber } from "../_cli-primitives.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { resolveTrackerAdapter } from "@dev-loops/core/tracker";
-import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { COMMAND_OPTIONS, JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE,runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 interface ResolveOptions extends OutputOptions {
   help: boolean;
@@ -157,11 +157,9 @@ export async function resolveTrackerLocalSpec(
   };
 }
 async function resolveFromConfig(options: ResolveOptions, { env, ghCommand }: CommandContext) {
-  // Best-effort config load so `tracker.provider` (default "github") is
-  // honored; a broken/missing config falls back to the built-in github
-  // provider, matching this tool's pre-#1408 behavior exactly.
-  const { config, errors } = await loadDevLoopConfig({ repoRoot: process.cwd() });
-  const tracker = resolveTrackerAdapter(errors.length === 0 ? config : {}, { env, ghCommand });
+  // `tracker.provider` (default "github"); a missing file gives the default.
+  const { config } = await loadDevLoopConfigStrict({ repoRoot: process.cwd() });
+  const tracker = resolveTrackerAdapter(config, { env, ghCommand });
   return resolveTrackerLocalSpec(
     // `!`: the parser requires --repo and --issue, or the issue URL that gives both.
     { repo: options.repo!, issue: options.issue! },

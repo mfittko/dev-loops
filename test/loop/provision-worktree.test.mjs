@@ -191,11 +191,10 @@ test("provision: rejects a source that is a symlink escaping the main checkout",
 // need, not a config-driven copy/link entry — so it still runs.
 // ---------------------------------------------------------------------------
 
-test("provision: config with errors yields zero config-driven actions (fail-closed)", async () => {
+test("provision: config with errors refuses before any copy or link", async () => {
   const fx = makeFixture("version: 1\nworktree:\n  entries:\n    - path: config/app.yml\n      mode: copy\n");
   try {
-    // A real, present source — proves the EMPTY treatment is driven by the
-    // config errors, not by a missing file.
+    // A real, present source: the refusal comes from the config errors.
     mkdirSync(path.join(fx.repoRoot, "config"));
     writeFileSync(path.join(fx.repoRoot, "config/app.yml"), "key: value\n");
 
@@ -204,16 +203,10 @@ test("provision: config with errors yields zero config-driven actions (fail-clos
       errors: [{ field: "worktree.entries", reason: "invalid" }],
     });
 
-    const res = await provisionWorktree(
-      { worktreePath: fx.worktreePath, repoRoot: fx.repoRoot },
-      { loadConfig },
+    await assert.rejects(
+      provisionWorktree({ worktreePath: fx.worktreePath, repoRoot: fx.repoRoot }, { loadConfig }),
+      { code: "config_load_failed" },
     );
-    assert.equal(res.ok, true);
-    // Only the unconditional self-links remain (no agents/ sources in the fixture).
-    assert.deepEqual(res.actions.map((a) => a.entry), ["node_modules/@dev-loops/core", "node_modules/@dev-loops/gh-wire"]);
-    assert.equal(res.summary.copied, 0);
-    assert.equal(res.summary.linked, 0);
-    assert.ok(res.summary.warnings >= 1, "one WARN about the invalid config");
     assert.ok(!existsSync(path.join(fx.worktreePath, "config/app.yml")));
   } finally {
     fx.cleanup();

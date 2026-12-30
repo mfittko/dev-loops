@@ -17,7 +17,8 @@ const STATES = {
   empty: { ".devloops": "" },
   missing: {},
 };
-const REFUSAL = /config_load_failed|CONFIG_ERROR|invalid settings file|invalid \.devloops|config is invalid|could not be loaded|could not resolve \.devloops|config (read\/parse )?error/u;
+// A refusal names the file and the repair.
+const REFUSAL = /^(?=[\s\S]*\.devloops)(?=[\s\S]*Fix or remove)/u;
 
 const BOARD = ["--repo", "o/r", "--project", "1"];
 const COMMANDS = [
@@ -83,36 +84,36 @@ function answer(script, args, files) {
   }
 }
 
-// broken, doubled, empty, missing
+// broken, doubled, empty, missing. A repaired file answers as `missing` does: no settings refusal.
 const EXPECTED = {
   "github/close-gate-findings": "1 1 1 1",
-  "github/comment-issue": "1g 1g 1g 1g",
-  "github/create-pr": "1R 1 1R 1",
-  "github/offer-human-handoff": "0 0 0 0",
-  "github/post-gate-findings": "0 0 0 0",
-  "github/resolve-handoff-candidates": "0 0 0 0",
-  "github/resolve-tracker-local-spec": "1g 1g 1g 1g",
-  "loop/detect-change-scope": "0 0 0 0",
-  "loop/emit-worker-work-order": "1 1 1 1",
-  "loop/ensure-worktree": "0 0 0 0",
-  "loop/outer-loop": "1 1 1 1",
+  "github/comment-issue": "1R 1R 1R 1g",
+  "github/create-pr": "1R 1R 1R 1",
+  "github/offer-human-handoff": "1R 1R 1R 0",
+  "github/post-gate-findings": "1R 1R 1R 0",
+  "github/resolve-handoff-candidates": "1R 1R 1R 0",
+  "github/resolve-tracker-local-spec": "1R 1R 1R 1g",
+  "loop/detect-change-scope": "1R 1R 1R 0",
+  "loop/emit-worker-work-order": "1R 1R 1R 1",
+  "loop/ensure-worktree": "1R 1R 1R 0",
+  "loop/outer-loop": "1R 1R 1R 1",
   "loop/print-gates": "0 0 0 0",
-  "loop/provision-worktree": "0 0 0 0",
-  "loop/record-pre-pr-review": "0 0 0 0",
+  "loop/provision-worktree": "1R 1R 1R 0",
+  "loop/record-pre-pr-review": "1R 1R 1R 0",
   "loop/resolve-human-merge-only": "0 0 0 0",
-  "loop/run-post-merge-actions": "0 0 0 0",
-  "loop/spec-context": "1g 1g 1g 1g",
-  "loop/ui-review-drive": "1 1 1 1",
-  "projects/add-queue-item": "2g 2g 2g 2g",
-  "projects/archive-done-items": "2R 2g 2R 2g",
-  "projects/ensure-queue-board": "2R 2g 2R 2g",
-  "projects/list-parked-unrefined-items": "2g 2g 2g 2g",
-  "projects/list-queue-items": "2g 2g 2g 2g",
-  "projects/move-queue-item": "2g 2g 2g 2g",
-  "projects/reconcile-queue": "2g 2g 2g 2g",
-  "projects/remove-queue-item": "2g 2g 2g 2g",
-  "projects/reorder-queue-item": "2g 2g 2g 2g",
-  "projects/resolve-active-board-item": "2R 2g 2R 2g",
+  "loop/run-post-merge-actions": "1R 1R 1R 0",
+  "loop/spec-context": "1R 1R 1R 1g",
+  "loop/ui-review-drive": "1R 1R 1R 1",
+  "projects/add-queue-item": "2R 2R 2R 2g",
+  "projects/archive-done-items": "2R 2R 2R 2g",
+  "projects/ensure-queue-board": "2R 2R 2R 2g",
+  "projects/list-parked-unrefined-items": "2R 2R 2R 2g",
+  "projects/list-queue-items": "2R 2R 2R 2g",
+  "projects/move-queue-item": "2R 2R 2R 2g",
+  "projects/reconcile-queue": "2R 2R 2R 2g",
+  "projects/remove-queue-item": "2R 2R 2R 2g",
+  "projects/reorder-queue-item": "2R 2R 2R 2g",
+  "projects/resolve-active-board-item": "2R 2R 2R 2g",
 };
 
 test("each command's answer for a broken, doubled, empty and missing settings file", () => {

@@ -122,7 +122,6 @@ it.each([
   ["tracker:\n  board:\n    number: 7\n", undefined, "7"],
   ["tracker:\n  board:\n    title: Configured Board\n", "9", "9"],
   [null, "9", "9"],
-  ["tracker: [", "9", "9"],
 ])("resolves the board for settings %j and explicit project %s", async (settings, project, expected) => {
   const cwd = tmp();
   if (settings !== null) writeFileSync(path.join(cwd, ".devloops"), settings);
@@ -132,6 +131,12 @@ it.each([
     listItems: async (args) => { listArgs.push(args); return { items: [] }; },
   });
   assert.deepEqual(listArgs, [{ repo: "o/r", project: expected, projectTitle: undefined }]);
+});
+
+it("refuses a broken settings file with an explicit project, before any read", async () => {
+  const cwd = tmp();
+  writeFileSync(path.join(cwd, ".devloops"), "tracker: [");
+  await assert.rejects(main({ repo: "o/r", project: "9" }, { cwd, listItems: async () => assert.fail("read the board") }), { code: "CONFIG_ERROR" });
 });
 
 it("uses configured destination columns with an explicit project and malformed tracker settings", async () => {

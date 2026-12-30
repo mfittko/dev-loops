@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { readFileSync, realpathSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { normalizeSeverity } from "../loop/gate-fanin.mts";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
@@ -1539,13 +1539,16 @@ export function configLoadFailure(loadResult: { errors?: ConfigLoadError[]; chec
 // Merged with the class: a class field would change the emitted JavaScript, and Playwright's Babel rejects `declare` fields.
 export interface ConfigLoadFailedError {
   code: string;
+  recovery: string;
   configError: ConfigLoadFailure;
 }
 
 export class ConfigLoadFailedError extends Error {
   constructor(configError: ConfigLoadFailure) {
-    super(`config_load_failed: invalid dev-loops config: ${configError.errors.join("; ")} (CONFIG-LOAD-FAIL-CLOSED)`);
+    const recovery = "Fix or remove the named settings file, then run the command again.";
+    super(`config_load_failed: invalid dev-loops config: ${configError.errors.join("; ")} (CONFIG-LOAD-FAIL-CLOSED). ${recovery}`);
     this.name = "ConfigLoadFailedError";
+    this.recovery = recovery;
     this.code = "config_load_failed";
     this.configError = configError;
   }
@@ -1561,6 +1564,14 @@ export function assertConfigLoaded<T extends Parameters<typeof configLoadFailure
 /** `loadDevLoopConfig` that throws {@link ConfigLoadFailedError} on any config error. */
 export async function loadDevLoopConfigStrict(options: LoadOptions = {}) {
   return assertConfigLoaded(await loadDevLoopConfig(options));
+}
+
+/**
+ * A read that must answer while a settings file is broken: it gives what loads.
+ * Each caller states its reason. Every other command uses {@link loadDevLoopConfigStrict}.
+ */
+export function loadSettingsForReport(options: LoadOptions = {}) {
+  return loadDevLoopConfig(options);
 }
 
 // ============================================================================
@@ -1761,45 +1772,60 @@ async function findConfigFile(basePaths: string | string[]): Promise<{ path: str
   };
 
   for (const basePath of candidates) {
-    const found = await selectConfigSource(basePath, read);
-    if (found) return { path: found.path, data: parseConfigContent(found.raw, found.path) };
+    const found = chooseConfigFile(basePath);
+    if (!found) continue;
+    const raw = await read(found);
+    // `null`: the chosen entry is a dangling symlink.
+    if (raw === null) throw configError("Cannot read config file: broken symlink", "ENOENT", found);
+    return { path: found, data: parseConfigContent(raw, found) };
   }
 
   return { path: candidates[0] + ".yaml", data: null };
 }
 
-/**
- * The single source-selection rule for a config base name: the bare file wins
- * when it parses to a plain object; otherwise (blank, unparseable, non-object,
- * unreadable, absent) fall through to the first existing `.yaml`, `.yml`,
- * `.json` variant, which is final (its parse error is the caller's to report).
- * With no variant, an unusable bare file is returned (a read error is thrown) so
- * the caller surfaces its own error. Shared by {@link findConfigFile} and
- * callers that read the same files from elsewhere, such as a git ref.
- *
- * `read` resolves `null` when the file is absent.
- */
-export async function selectConfigSource(basePath: string, read: (filePath: string) => Promise<string | null>): Promise<{ path: string; raw: string } | null> {
-  let bareRaw: string | null = null;
-  let bareError = null;
-  try {
-    bareRaw = await read(basePath);
-    if (bareRaw !== null) parseConfigContent(bareRaw, basePath);
-  } catch (err) {
-    bareError = err;
-  }
-  if (bareRaw !== null && !bareError) return { path: basePath, raw: bareRaw };
+const CONFIG_VARIANTS = ["", ".yaml", ".yml", ".json"];
 
-  for (const ext of [".yaml", ".yml", ".json"]) {
+// A dangling symlink is an entry, so it is chosen and then refused as unreadable.
+const onDisk = (filePath: string) => lstatSync(filePath, { throwIfNoEntry: false }) !== undefined;
+
+/**
+ * The one rule that chooses a settings file: the first of the bare name, `.yaml`,
+ * `.yml` and `.json` that exists. A broken file is the answer and is refused; a
+ * later variant never replaces it.
+ */
+export function chooseConfigFile(basePath: string, exists: (filePath: string) => boolean = onDisk): string | null {
+  return CONFIG_VARIANTS.map((ext) => basePath + ext).find((filePath) => exists(filePath)) ?? null;
+}
+
+/** {@link chooseConfigFile} for a source with an async read, such as a git ref. `read` resolves `null` when the file is absent. */
+export async function selectConfigSource(basePath: string, read: (filePath: string) => Promise<string | null>): Promise<{ path: string; raw: string } | null> {
+  for (const ext of CONFIG_VARIANTS) {
     const raw = await read(basePath + ext);
     if (raw !== null) return { path: basePath + ext, raw };
   }
-
-  if (bareError) {
-    if (bareRaw !== null) return { path: basePath, raw: bareRaw };
-    throw bareError;
-  }
   return null;
+}
+
+/**
+ * `validation.paths` of the chosen `.devloops` file in `repoRoot`. A broken file
+ * throws {@link ConfigLoadFailedError}; a `validation` key that fails the schema
+ * yields no rules, so every path needs full validation.
+ */
+export function readValidationPaths(repoRoot: string): z.infer<typeof ValidationConfig>["paths"] & object {
+  if (typeof repoRoot !== "string" || repoRoot === "") throw new TypeError("readValidationPaths requires an explicit repoRoot");
+  let filePath = path.join(repoRoot, ".devloops");
+  let data;
+  try {
+    const found = chooseConfigFile(filePath);
+    if (!found) return [];
+    filePath = found;
+    data = parseConfigContent(readFileSync(filePath, "utf8"), filePath);
+  } catch (err: any) {
+    // `!`: one error always makes a failure
+    throw new ConfigLoadFailedError(configLoadFailure({ errors: [{ path: filePath, message: `${path.basename(filePath)}: ${err.message}`, layer: "devloops" }] })!);
+  }
+  const parsed = ValidationConfig.safeParse(data.validation);
+  return parsed.success ? parsed.data.paths ?? [] : [];
 }
 
 function configError(message: string, code: string, filePath: string) {

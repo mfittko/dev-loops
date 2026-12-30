@@ -13,7 +13,7 @@ import {
 } from "@dev-loops/core/github/closing-ref-guard";
 import { booleanFlagValue, parseIssueNumber, resolveBodyOrFile, runChild as _runChild } from "../_cli-primitives.mts";
 import { resolveSettings, applyDevloopsBoard } from "../projects/_resolve-project.mts";
-import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { assertConfigLoaded, loadDevLoopConfig } from "@dev-loops/core/config";
 import { resolveBaseBranch } from "../lib/git-delta.mts";
 import { gitEnvNoDirOverrides, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { main as addQueueItemMain } from "../projects/add-queue-item.mts";
@@ -424,15 +424,10 @@ export function buildCreatePrArgs(argv, { baseDefault = null } = {}) {
 // (normalized to a bare name), else the auto-detected default branch. The repo
 // root is resolved via the shared resolveRepoRoot (git-toplevel, with a
 // .git/.devloops short-circuit) so config is read from the worktree root even
-// when create-pr is invoked from a subdirectory. Never throws — a missing or
-// malformed config degrades to auto-detect via resolveBaseBranch.
+// when create-pr is invoked from a subdirectory. A broken settings file refuses
+// the create before the first write.
 export async function resolveBaseDefault(cwd, { loadConfig = loadDevLoopConfig } = {}) {
-  let config = null;
-  try {
-    ({ config } = await loadConfig({ repoRoot: resolveRepoRoot(cwd) }));
-  } catch {
-    config = null;
-  }
+  const { config } = assertConfigLoaded(await loadConfig({ repoRoot: resolveRepoRoot(cwd) }));
   return resolveBaseBranch(config, { cwd });
 }
 export async function main(argv = process.argv.slice(2), runtime = {}) {
@@ -536,9 +531,9 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
   // non-default base is honored instead of gh's repository-default fallback.
   const sources = scanPrFlags(forwardedArgv);
   const hasBase = sources.base !== null;
-  const baseDefault = hasBase
-    ? null
-    : await resolveBaseDefault(runtime.cwd ?? process.cwd(), runtime);
+  // Resolved with --base too: the load refuses a broken settings file before the create.
+  const configuredBase = await resolveBaseDefault(runtime.cwd ?? process.cwd(), runtime);
+  const baseDefault = hasBase ? null : configuredBase;
   let { help, ghArgs } = buildCreatePrArgs(forwardedArgv, { baseDefault });
   if (help) {
     process.stdout.write(`${USAGE}\n`);

@@ -16,7 +16,7 @@ import { loadRunnerCoordinationState } from "./_pr-runner-coordination.mts";
 import { describeRunnerLiveness, resolveStaleRunnerMaxAgeMs } from "./_stale-runner-detection.mts";
 import { planReconcile, loadStateColumnMap, nonSuccessBoardColumn, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
 import { validateProjectsRepo, resolveBoardProject, resolveProjectItem, extractStatus, openBoard, resolveBoardColumnNames } from "@dev-loops/core/projects/projects-access";
-import { applyDevloopsBoard, readDevloopsSettings, resolveProjectSelector, parseItemRef } from "@dev-loops/core/projects/resolve-project";
+import { applyDevloopsBoard, readDevloopsSettings, requireDevloopsSettings,resolveProjectSelector, parseItemRef } from "@dev-loops/core/projects/resolve-project";
 
 /** A queue item of the board listing, the fields that reconcile reads. */
 export interface QueueItem {
@@ -153,12 +153,13 @@ export async function main(args: ReconcileRequest, { env = process.env, runChild
   validateProjectsRepo(args.repo);
   // The check above accepts only a slug.
   const repoSlug = args.repo!;
-  if (args.project === undefined) {
+  if (args.project !== undefined) requireDevloopsSettings(cwd);
+  else {
     const config = readDevloopsSettings(cwd);
     const { tracker, error, trackerError } = config;
     const configError = error ?? trackerError;
     if (configError && args.projectTitle === undefined) {
-      throw Object.assign(new Error(`config read/parse error: ${configError}`), { code: "INVALID_PROJECT" });
+      throw Object.assign(new Error(`config read/parse error: ${configError}. Fix or remove the named settings file, then run the command again.`), { code: "INVALID_PROJECT" });
     }
     if (tracker?.board === undefined && args.projectTitle === undefined) {
       return { ok: true, moved: 0, unchanged: 0, reconciled: [] };

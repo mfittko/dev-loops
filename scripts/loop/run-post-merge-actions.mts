@@ -27,7 +27,7 @@ import { detectRepoSlug, parseRepoSlug } from "@dev-loops/core/github/repo-slug"
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs } from "../_cli-primitives.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
-import { loadDevLoopConfig, resolvePostMergeActions } from "@dev-loops/core/config";
+import { loadDevLoopConfigStrict, resolvePostMergeActions } from "@dev-loops/core/config";
 import { runPostMergeActions } from "@dev-loops/core/loop/run-post-merge-actions";
 import { parseMainWorktreePath } from "@dev-loops/core/loop/worktree-guard";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
@@ -143,7 +143,7 @@ function exec(command: string, { cwd, timeoutMs }: { cwd: string; timeoutMs: num
 
 async function operate(options: Options, { stderr }: CommandContext) {
   const mainCheckout = resolveMainCheckout(options.repoRoot as string);
-  const { config } = await loadDevLoopConfig({ repoRoot: mainCheckout });
+  const { config } = await loadDevLoopConfigStrict({ repoRoot: mainCheckout });
   const actions = resolvePostMergeActions(config);
 
   // No postMerge.actions declared: stay completely silent (no stdout, exit 0) so a

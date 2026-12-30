@@ -164,18 +164,17 @@ async function operate(opts: Options) {
   let threshold = { maxFiles: 3, maxLines: 200 };
   let eligible = false;
   try {
-    const { loadDevLoopConfig } = await import("@dev-loops/core/config");
+    const { loadDevLoopConfigStrict } = await import("@dev-loops/core/config");
     const { resolveLightMode } = await import("@dev-loops/core/loop/gate-dispatch-policy");
-    const { config, errors } = await loadDevLoopConfig({ repoRoot: process.cwd() });
-    if (Array.isArray(errors) && errors.length > 0) {
-    } else {
-      const lightMode = resolveLightMode(config);
-      if (lightMode && scope.ok !== false) {
-        threshold = { maxFiles: lightMode.maxFiles, maxLines: lightMode.maxLines };
-        eligible = isEligibleForLightMode(scope, threshold);
-      }
+    const { config } = await loadDevLoopConfigStrict({ repoRoot: process.cwd() });
+    const lightMode = resolveLightMode(config);
+    if (lightMode && scope.ok !== false) {
+      threshold = { maxFiles: lightMode.maxFiles, maxLines: lightMode.maxLines };
+      eligible = isEligibleForLightMode(scope, threshold);
     }
-  } catch {
+  } catch (error) {
+    // Any other failure leaves the change ineligible for light mode.
+    if ((error as { code?: string }).code === "config_load_failed") throw error;
   }
   return { ...scope, eligibleForLightMode: eligible, threshold };
 }

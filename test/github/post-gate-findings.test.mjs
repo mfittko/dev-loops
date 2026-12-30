@@ -698,11 +698,7 @@ test("postGateFindings is a skipped no-op when gates.postFindingsComments is fal
   }
 });
 
-test("postGateFindings falls back to the default (skips) when the config fails to load/validate", async () => {
-  // loadDevLoopConfig never throws; a config that fails schema validation yields a
-  // non-empty errors array. We must treat that as config-unavailable and fall back to
-  // the default behavior (postFindingsComments default-off => skip the second
-  // surface), NOT silently trust the malformed/partial config object.
+test("postGateFindings refuses when the config fails to load/validate", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "post-gate-findings-"));
   const repoRoot = await optedInRepoRoot();
   try {
@@ -712,17 +708,12 @@ test("postGateFindings falls back to the default (skips) when the config fails t
       "version: 1\ngates:\n  postFindingsComments: \"yes\"\n",
       "utf8",
     );
-    // Empty gh stub: any gh call would overflow and fail, proving the fallback
-    // never posts off an unreadable config.
+    // Empty gh stub: any gh call would overflow and fail.
     const { env, ghPath } = await writeGhStub(tmpDir, []);
-    const result = await postGateFindings(
+    await assert.rejects(postGateFindings(
       { repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: "abc1234", findings: FINDINGS_JSON },
       { env, ghCommand: ghPath, repoRoot },
-    );
-    // Default-off fallback => no second surface despite the malformed config.
-    assert.equal(result.ok, true);
-    assert.equal(result.action, "skipped");
-    assert.match(result.reason, /postFindingsComments/);
+    ), { code: "config_load_failed" });
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
     await rm(repoRoot, { recursive: true, force: true });

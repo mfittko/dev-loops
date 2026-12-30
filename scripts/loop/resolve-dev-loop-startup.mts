@@ -40,7 +40,7 @@ import { resolveLinkedIssuesFromPr } from "./detect-pr-gate-coordination-state.m
 import { closingRefs } from "./_slice-linkage.mts";
 import { stripFencedCode } from "@dev-loops/core/loop/markdown-sections";
 import { designSpikeFiles } from "@dev-loops/core/loop/usability-judge";
-import { configLoadFailure, loadDevLoopConfig, resolveIssuelessEnabled, resolveWorkflowConfig } from "@dev-loops/core/config";
+import { chooseConfigFile, configLoadFailure, loadDevLoopConfig, resolveIssuelessEnabled, resolveWorkflowConfig } from "@dev-loops/core/config";
 import { normalizeToBareBranch, resolveBaseBranch } from "../lib/git-delta.mts";
 import { countLightModeFiles, lightModeCapState, resolveLightMode, touchesConfigSource } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { repoLinkedDocResolver } from "./detect-issue-refinement-artifact.mts";
@@ -634,16 +634,9 @@ function ownershipGateBypassed(env: Env) {
   return (env?.[OWNERSHIP_GATE_BYPASS_VAR] ?? "").trim() === "1";
 }
 function resolveTargetPreference(cwd: string) {
-  const devloopsCandidates = [
-    path.join(cwd, ".devloops"),
-    path.join(cwd, ".devloops.yaml"),
-    path.join(cwd, ".devloops.yml"),
-    path.join(cwd, ".devloops.json"),
-  ];
-  // Check .devloops first (bare or with extension).
-  // Bare files try YAML first, then JSON fallback (consistent with
-  // config.mts findConfigFile behavior).
-  for (const devloopsPath of devloopsCandidates) {
+  // The file the loader chooses. Bare files try YAML first, then JSON fallback.
+  const chosen = chooseConfigFile(path.join(cwd, ".devloops"));
+  for (const devloopsPath of chosen ? [chosen] : []) {
     try {
       const raw = readFileSync(devloopsPath, "utf8");
       let val;

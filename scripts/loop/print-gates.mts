@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 import process from "node:process";
 import { isDirectCliRun } from "../_core-helpers.mts";
-import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { loadSettingsForReport } from "@dev-loops/core/config";
 import { resolveGateConfig } from "@dev-loops/core/config";
 import { resolveReviewerRole } from "@dev-loops/core/config/role-routing";
 import { resolveGateAngles } from "@dev-loops/core/loop/gate-dispatch-policy";
 async function run({ stdout = process.stdout, repoRoot = process.cwd() } = {}) {
-  const { config } = await loadDevLoopConfig({ repoRoot });
+  // Report read: it prints gate settings and writes nothing.
+  const { config } = await loadSettingsForReport({ repoRoot });
   const gates = [
     { name: "draft_gate", label: "draft gate", gate: "draft" },
     { name: "pre_approval_gate", label: "pre-approval gate", gate: "preApproval" },

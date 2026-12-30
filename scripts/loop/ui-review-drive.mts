@@ -27,7 +27,7 @@ import { open } from "node:fs/promises";
 import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs, parsePositiveInteger } from "../_cli-primitives.mts";
-import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { resolveUiReviewDriveRecipe } from "@dev-loops/core/config/ui-review-recipes";
 import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { readLightTrack as readLightTrackGrant } from "../github/_gate-light-track-grant.mts";
@@ -283,7 +283,7 @@ async function operate(options: Args, {
     }
   }
 
-  const { config } = await loadDevLoopConfig({ repoRoot: options.repoRoot });
+  const { config } = await loadDevLoopConfigStrict({ repoRoot: options.repoRoot });
   const recipe = resolveUiReviewDriveRecipe(config);
   if (!recipe) {
     // Fail closed: no dev-login recipe => cannot authenticate => drive nothing.

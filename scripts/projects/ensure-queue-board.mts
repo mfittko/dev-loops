@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs } from "../_cli-primitives.mts";
+import { requireDevloopsSettings } from "@dev-loops/core/projects/resolve-project";
 import { resolveSettings } from "./_resolve-project.mts";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
@@ -394,6 +395,7 @@ async function main(args: Args, { env = process.env, cwd = null }: { env?: NodeJ
 
 async function operate(args: Args, { env, cwd = process.cwd() }: CommandContext & Seams) {
   // Settings-based fallback for --project and --title
+  requireDevloopsSettings(cwd);
   const settings = resolveSettings(cwd);
   if (args.project === undefined && settings && "project" in settings && settings.project) {
     args.project = settings.project as number;

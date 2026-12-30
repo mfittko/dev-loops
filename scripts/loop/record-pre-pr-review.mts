@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { resolveBaseBranch } from "../lib/git-delta.mts";
 import { extractIssueFromBranchSlug } from "@dev-loops/core/github/closing-ref-guard";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
@@ -39,8 +39,7 @@ ${JQ_OUTPUT_USAGE}`.trim();
 const parseError = (message: string) => buildParseError(USAGE)(message);
 
 async function defaultBase(cwd: string) {
-  let config = null;
-  try { ({ config } = await loadDevLoopConfig({ repoRoot: resolveRepoRoot(cwd) })); } catch { config = null; }
+  const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(cwd) });
   return `origin/${resolveBaseBranch(config, { cwd })}`;
 }
 

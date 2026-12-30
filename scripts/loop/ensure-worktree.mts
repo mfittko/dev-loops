@@ -46,6 +46,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs, parsePositiveInteger } from "../_cli-primitives.mts";
+import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { resolveWorktreePath } from "@dev-loops/core/loop/handoff-envelope";
 import { normalizeToBareBranch, resolveBaseBranch } from "../lib/git-delta.mts";
 import { detectRepoSlug } from "@dev-loops/core/github/repo-slug";
@@ -594,6 +595,8 @@ export async function ensureWorktree(
   { gitCommand = "git", provision = provisionWorktree, installDeps = defaultInstallDeps }: { gitCommand?: string; provision?: typeof provisionWorktree; installDeps?: typeof defaultInstallDeps } = {},
 ) {
   const root = path.resolve(repoRoot);
+  // Provisioning reads the settings last, so a broken file is refused before the first write.
+  await loadDevLoopConfigStrict({ repoRoot: root });
   // --base/--branch are refs/names an operator (or a config value) may hand
   // in with incidental whitespace — trimmed up front so every use below (the
   // "origin/" prefix match inside resolveRemoteAndBranch included) sees the
@@ -630,8 +633,8 @@ export async function ensureWorktree(
   const normalizedBranch = trimmedBranch ? resolveRemoteAndBranch(gitCommand, root, trimmedBranch).branch : "";
   const wantBranch = normalizedBranch || (slug ?? `${kind}-${number}`);
   // No explicit --base: auto-detect the real default branch at `root` (origin/HEAD,
-  // else main/master) instead of a hardcoded "origin/main" guess. This script stays
-  // a config-agnostic primitive — it never loads .devloops itself; a configured
+  // else main/master) instead of a hardcoded "origin/main" guess. This script reads
+  // no setting here; a configured
   // workflow.baseBranch reaches here only via an explicit --base the resolver/skill
   // injects (which always wins over this auto-detected default).
   const effectiveBase = base || `origin/${resolveBaseBranch(undefined, { cwd: root })}`;

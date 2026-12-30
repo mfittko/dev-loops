@@ -1,6 +1,7 @@
-import { lstatSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
+import { chooseConfigFile } from "../config/config.mts";
 import type { ItemRef, ProjectRef, ProjectSelector } from "./board-access.mts";
 
 export type { ItemRef, ProjectRef, ProjectSelector };
@@ -14,35 +15,37 @@ interface DevloopsSettings {
   error?: string;
 }
 
-// Read .devloops (and extension variants). Returns { settings: <queue>, tracker, priorities }
-// (priorities raw, for resolvePriorities) from the first usable file, { error } when files
-// exist but none is usable, and nulls when no file exists. The one `.devloops` reader for the queue tooling.
+// Read the chosen `.devloops` file. Returns { settings: <queue>, tracker, priorities }
+// (priorities raw, for resolvePriorities), { error } when that file is unusable, and nulls when
+// no file exists. The one `.devloops` reader for the queue tooling. It does not throw: the
+// best-effort board steps report `error` after their command has written.
 // A malformed tracker reports trackerError separately from usable queue settings.
 export function readDevloopsSettings(repoRoot: string): DevloopsSettings {
-  const base = path.join(repoRoot, ".devloops");
-  const extensions = ["", ".yaml", ".yml", ".json"];
-  let foundError: any = null;
-  for (const ext of extensions) {
-    const file = base + ext;
-    try {
-      // Check the directory entry so a dangling symlink counts as unreadable.
-      if (!lstatSync(file, { throwIfNoEntry: false })) continue;
-      const raw = readFileSync(file, "utf8");
-      const settings = ext === ".json" ? JSON.parse(raw) : parseYaml(raw);
-      if (!settings || typeof settings !== "object" || Array.isArray(settings)) {
-        throw new Error(`${file}: settings must be an object`);
-      }
-      const { queue, tracker, priorities } = settings;
-      if (tracker !== undefined && (!tracker || typeof tracker !== "object" || Array.isArray(tracker))) {
-        return { settings: queue ?? null, tracker: null, priorities, trackerError: `${file}: tracker must be an object` };
-      }
-      return { settings: queue ?? null, tracker: tracker ?? null, priorities };
-    } catch (err) {
-      foundError ??= err;
+  let file = path.join(repoRoot, ".devloops");
+  try {
+    const found = chooseConfigFile(file);
+    if (!found) return { settings: null, tracker: null };
+    file = found;
+    const raw = readFileSync(file, "utf8");
+    const settings = file.endsWith(".json") ? JSON.parse(raw) : parseYaml(raw);
+    if (!settings || typeof settings !== "object" || Array.isArray(settings)) {
+      throw new Error("settings must be an object");
     }
+    const { queue, tracker, priorities } = settings;
+    if (tracker !== undefined && (!tracker || typeof tracker !== "object" || Array.isArray(tracker))) {
+      return { settings: queue ?? null, tracker: null, priorities, trackerError: `${file}: tracker must be an object` };
+    }
+    return { settings: queue ?? null, tracker: tracker ?? null, priorities };
+  } catch (err) {
+    return { error: `${file}: ${(err as Error).message}` };
   }
-  if (foundError) return { error: foundError.message };
-  return { settings: null, tracker: null };
+}
+
+// `readDevloopsSettings` for a command that must not write on a broken settings file.
+function requireDevloopsSettings(repoRoot: string, config = readDevloopsSettings(repoRoot)): DevloopsSettings {
+  if (config.error === undefined) return config;
+  const recovery = "Fix or remove the named settings file, then run the command again.";
+  throw Object.assign(new Error(`invalid settings file: ${config.error}. ${recovery}`), { code: "CONFIG_ERROR", recovery });
 }
 
 // Read a `tracker.board` selector: { project } for a positive integer number,
@@ -170,14 +173,16 @@ function resolveProjectSelector(args: { project?: unknown; projectTitle?: unknow
 
 // Apply .devloops board settings when --project was not passed. Precedence:
 // explicit --project flag > tracker.board.number/tracker.board.title. Mutates args.
+// A broken settings file refuses, with --project too.
 function applyDevloopsBoard(args: { project?: unknown; projectTitle?: unknown }, cwd: string, config?: DevloopsSettings | null) {
+  const loaded = requireDevloopsSettings(cwd, config ?? undefined);
   if (args.project === undefined) {
-    const settings = boardSelector((config ?? readDevloopsSettings(cwd)).tracker?.board);
+    const settings = boardSelector(loaded.tracker?.board);
     if (settings?.project) args.project = String(settings.project);
     else if (settings?.title) args.projectTitle = settings.title;
   }
 }
 
-export { resolveSettings, parseProjectRef, parseItemRef, resolveProjectSelector, applyDevloopsBoard };
+export { resolveSettings, parseProjectRef, parseItemRef, resolveProjectSelector, applyDevloopsBoard, requireDevloopsSettings };
 import "../config/gh-settings.mts";
 export { findProject } from "./board-access.mts";

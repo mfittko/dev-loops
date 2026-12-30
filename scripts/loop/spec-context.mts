@@ -15,7 +15,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import {
   buildRevisionIdentity,
   computeContentDigest,
@@ -259,8 +259,8 @@ export async function specContextExtract(
       };
     } else {
       const resolvedTracker = tracker ?? await (async () => {
-        const { config, errors } = await loadDevLoopConfig({ repoRoot });
-        return resolveTrackerAdapter(errors.length === 0 ? config : {}, { env, ghCommand });
+        const { config } = await loadDevLoopConfigStrict({ repoRoot });
+        return resolveTrackerAdapter(config, { env, ghCommand });
       })();
       readSource = () => resolveTrackerLocalSpec(
         // cast: exactly one source is set, so this branch has the issue.

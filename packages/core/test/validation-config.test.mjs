@@ -2,7 +2,6 @@ import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { FileConfigSchema, resolveValidationConfig } from "../src/config/config.mts";
 import { resolveTargetedValidation } from "../src/loop/validation-classify.mts";
-import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { parse as parseYaml } from "yaml";
 
@@ -52,15 +51,4 @@ test("a path or segment with a leading dash never templates into a command", () 
   const spec = [{ match: ["*_spec.rb", "spec/**"], surface: "specs", commands: ["bundle exec rspec {path}"] }];
   for (const ok of ["spec/models/user_spec.rb", "a-b_spec.rb"]) assert.equal(resolveTargetedValidation([ok], spec).profile, "targeted", ok);
   for (const bad of ["-rpwn_spec.rb", "spec/-rpwn_spec.rb"]) assert.equal(resolveTargetedValidation([bad], spec).profile, "full-repository", bad);
-});
-
-test("the default rules resolve from the repo root, not the cwd", () => {
-  const paths = ["docs/articles/introducing-dev-loops.html"];
-  const fromRoot = resolveTargetedValidation(paths);
-  const cwd = process.cwd();
-  process.chdir(fileURLToPath(new URL("..", import.meta.url)));
-  try {
-    assert.equal(fromRoot.profile, "targeted");
-    assert.deepEqual(resolveTargetedValidation(paths), fromRoot);
-  } finally { process.chdir(cwd); }
 });

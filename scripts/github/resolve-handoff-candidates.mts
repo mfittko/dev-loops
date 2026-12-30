@@ -8,7 +8,7 @@ import { parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.m
 import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import {
-  loadDevLoopConfig,
+  loadDevLoopConfigStrict,
   resolveHumanHandoffConfig,
 } from "@dev-loops/core/config";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
@@ -419,7 +419,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   const repoRoot = deps.repoRoot ?? process.cwd();
   const { config } = deps.config !== undefined
     ? { config: deps.config }
-    : await loadDevLoopConfig({ repoRoot });
+    : await loadDevLoopConfigStrict({ repoRoot });
   const result = await resolveHandoffCandidates(
     { repo: options.repo, pr: options.pr, changedFiles: options.changedFiles, prAuthor: options.prAuthor ?? null },
     { ...deps, config, repoRoot },

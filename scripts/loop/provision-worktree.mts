@@ -35,7 +35,7 @@ import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs } from "../_cli-primitives.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
-import { loadDevLoopConfig, resolveWorktreeConfig } from "@dev-loops/core/config";
+import { assertConfigLoaded, loadDevLoopConfig, resolveWorktreeConfig } from "@dev-loops/core/config";
 import { resolveRoleModel } from "@dev-loops/core/config/role-routing";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
@@ -238,15 +238,9 @@ export async function provisionWorktree({ worktreePath, repoRoot }: { worktreePa
     process.stderr.write(`[provision-worktree] WARN ${msg}\n`);
   };
 
-  // Fail-closed (repo convention): a config that failed to load/validate is
-  // treated as EMPTY — zero provisioning actions, one WARN. We never act on an
-  // unvalidated config (a bad entry could copy/link the wrong source).
-  const { config, errors } = await loadConfig({ repoRoot: root });
-  const safeConfig = errors && errors.length > 0 ? null : config;
-  if (safeConfig === null && errors && errors.length > 0) {
-    logWarn(`dev-loop config invalid (${errors.length} error(s)) — provisioning EMPTY config (no copy/link)`);
-  }
-  const { copyOnInit, linkOnInit } = resolveWorktreeConfig(safeConfig);
+  // A config that failed to load refuses here, before any copy or link.
+  const { config } = assertConfigLoaded(await loadConfig({ repoRoot: root }));
+  const { copyOnInit, linkOnInit } = resolveWorktreeConfig(config);
 
   for (const [entries, kind] of [[copyOnInit, "copy"], [linkOnInit, "link"]]) {
     for (const entry of entries) {

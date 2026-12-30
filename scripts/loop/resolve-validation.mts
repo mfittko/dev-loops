@@ -286,8 +286,8 @@ export async function resolveValidation(options: Request, { repoRoot = resolveRe
         const changed = diff();
         // Under auto a deleted path (a rename counts as one under --no-renames) selects full-repository validation (ADR 0165); the explicit-targeted path keeps its behavior.
         selected = auto
-          ? selectAutoValidation({ changedPaths: changed, deletedPaths: diff("--diff-filter=D"), validationPaths: trusted.paths })
-          : resolveTargetedValidation(changed, trusted.paths);
+          ? selectAutoValidation({ changedPaths: changed, deletedPaths: diff("--diff-filter=D"), validationPaths: trusted.paths ?? [] })
+          : resolveTargetedValidation(changed, trusted.paths ?? []);
       } catch (error) {
         // ADR 0165: auto falls back to full validation when the diff is unresolvable (no origin/HEAD, no merge base).
         if (!auto) throw error;

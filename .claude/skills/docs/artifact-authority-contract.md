@@ -131,7 +131,7 @@ The shipped default posture is therefore local-planning (epic #947, decision #7)
 | `scripts/github/ready-for-review.mjs` | Fail closed: `config_load_failed` on its own load, plus the size budget block |
 | `scripts/loop/judge-pass.mjs` | Fail closed: throws |
 | `scripts/loop/spec-lint.mjs` | Fail closed: throws, so a broken `.devloops` cannot relax the size forecast bound |
-| `scripts/loop/info.mjs` | Best-effort: the lane check keeps the shipped defaults on a config problem and reports only, it makes no gate decision |
+| `scripts/loop/info.mjs` | Report read (`loadSettingsForReport`): the lane check reports only and makes no gate decision |
 | `scripts/loop/consolidate-fanin.mjs` | Fail closed: throws with `--gate` |
 | `scripts/github/upsert-checkpoint-verdict.mjs` | Fail closed: throws |
 | `scripts/github/merge-pr.mjs` | Fail closed: refuses with `configError` |
@@ -146,36 +146,39 @@ The shipped default posture is therefore local-planning (epic #947, decision #7)
 | `scripts/claude/headless-dev-loop.mjs` | Fail closed: `ok: false` |
 | `scripts/loop/resolve-reviewer-role.mjs` | Fail closed: `ok: false` |
 | `scripts/loop/emit-coordinator-work-order.mjs` | Fail closed: `ok: false` before materialization |
-| `scripts/loop/detect-change-scope.mjs` | Default `eligible=false`, no light mode |
-| `scripts/github/post-gate-findings.mjs` | Default `postFindingsComments=false`, step skipped |
-| `scripts/github/close-gate-findings.mjs` | Default `inlineSeverityFloor=medium`, `trackerProvider=null` |
-| `scripts/loop/provision-worktree.mjs` | Default: no copy or link actions |
-| `scripts/loop/outer-loop.mjs` | Default `asyncStartMode=required`, then fail closed: `config_load_failed` through `_loop-evidence.mjs` |
-| `scripts/loop/resolve-human-merge-only.mjs` | Default `humanMergeOnly=true` |
-| `scripts/github/create-pr.mjs` | Not a gate decision: base branch falls back to the default |
-| `scripts/loop/record-pre-pr-review.mjs` | Not a gate decision: default base branch falls back to auto-detection |
-| `scripts/github/offer-human-handoff.mjs` | Not a gate decision: handoff candidates only |
-| `scripts/github/resolve-handoff-candidates.mjs` | Not a gate decision: handoff candidates only |
-| `scripts/github/resolve-tracker-local-spec.mjs` | Not a gate decision: default tracker adapter |
+| `scripts/loop/detect-change-scope.mjs` | Fail closed: `config_load_failed` |
+| `scripts/github/post-gate-findings.mjs` | Fail closed: `config_load_failed` |
+| `scripts/github/close-gate-findings.mjs` | Fail closed: `config_load_failed` |
+| `scripts/loop/provision-worktree.mjs` | Fail closed: `config_load_failed` before any copy or link |
+| `scripts/loop/ensure-worktree.mjs` | Fail closed: `config_load_failed` before the worktree exists |
+| `scripts/loop/outer-loop.mjs` | Fail closed: `config_load_failed` |
+| `scripts/loop/resolve-human-merge-only.mjs` | Report read (`loadSettingsForReport`): prints the value of the layers that load, because the Bash gate hook needs an answer |
+| `scripts/github/create-pr.mjs` | Fail closed: `config_load_failed` before the create |
+| `scripts/loop/record-pre-pr-review.mjs` | Fail closed: `config_load_failed` |
+| `scripts/github/offer-human-handoff.mjs` | Fail closed: `config_load_failed` |
+| `scripts/github/resolve-handoff-candidates.mjs` | Fail closed: `config_load_failed` |
+| `scripts/github/resolve-tracker-local-spec.mjs` | Fail closed: `config_load_failed` |
 | `scripts/loop/_loop-evidence.mjs` | Fail closed: library module that throws `ConfigLoadFailedError` to its caller |
 | `scripts/loop/_pre-pr-review-record.mjs` | Fail closed: uses `loadDevLoopConfigStrict`, so a malformed `.devloops` makes the pre-PR review guard refuse |
 | `scripts/loop/_internal-only.mjs` | Fail closed: uses `loadDevLoopConfigStrict` from the resolved repo root and throws `config_load_failed`, so no `internalOnly` verdict is produced from a broken `.devloops` |
 | `scripts/loop/emit-worker-work-order.mjs` | Fail closed: `loadDevLoopConfigStrict` rejects invalid checkout configuration before the emitter pins the worker template or dispatches work |
 | `scripts/loop/emit-gate-coordinator-work-order.mjs` | Fail closed: `loadDevLoopConfigStrict` rejects invalid checkout configuration before the emitter pins the gate-coordinator template or dispatches the round |
-| `scripts/loop/conductor-monitor.mjs` | Not a gate decision: read-only monitor report; a config load error falls back to the default refinement settings in the report |
-| `scripts/loop/detect-agent-stall.mjs` | Not a gate decision: stall detection setting |
-| `scripts/loop/inspect-run-viewer/server.mjs` | Not a gate decision: read-only viewer |
-| `scripts/loop/print-gates.mjs` | Not a gate decision: prints gate settings |
+| `scripts/loop/conductor-monitor.mjs` | Report read (`loadSettingsForReport`): read-only monitor report |
+| `scripts/loop/detect-agent-stall.mjs` | Report read (`loadSettingsForReport`): stall detection setting |
+| `scripts/loop/inspect-run-viewer/server.mjs` | Report read (`loadSettingsForReport`): read-only viewer |
+| `scripts/loop/print-gates.mjs` | Report read (`loadSettingsForReport`): prints gate settings |
 | `scripts/loop/round-causes.mjs` | Fail closed: `config_load_failed`, loaded with `loadDevLoopConfigStrict` from the repository root; not a gate decision, the checklist angle set only splits the retrospective report |
-| `scripts/loop/run-post-merge-actions.mjs` | Not a gate decision: post-merge actions run after the merge |
-| `scripts/loop/spec-context.mjs` | Not a gate decision: default tracker adapter |
-| `scripts/loop/ui-review-drive.mjs` | Not a gate decision: no recipe drives nothing |
-| `scripts/loop/ui-review-provision.mjs` | Not a gate decision: UI review recipe |
+| `scripts/loop/run-post-merge-actions.mjs` | Fail closed: `config_load_failed`, no action runs |
+| `scripts/loop/spec-context.mjs` | Fail closed: `config_load_failed` |
+| `scripts/loop/ui-review-drive.mjs` | Fail closed: `config_load_failed` |
+| `scripts/loop/ui-review-provision.mjs` | Fail closed: `config_load_failed` |
 | `scripts/loop/usability-report.mjs` | Not a gate decision: usability study personas and rules; a load error stops `brief` |
-| `scripts/loop/ui-review-teardown.mjs` | Not a gate decision: UI review recipe |
-| `scripts/loop/usability-driver.mjs` | Not a gate decision: a tester login without a recipe stops the drive |
-| `scripts/loop/visual-grill-capture.mjs` | Not a gate decision: capture recipe |
-| `scripts/refine/promote-plan.mjs` | Not a gate decision: base branch |
+| `scripts/loop/ui-review-teardown.mjs` | Report read (`loadSettingsForReport`): cleanup must run while the reviewed branch's settings are broken |
+| `scripts/loop/usability-driver.mjs` | Fail closed: `config_load_failed` |
+| `scripts/loop/visual-grill-capture.mjs` | Fail closed: stop reason names the broken file, no browser starts |
+| `scripts/refine/promote-plan.mjs` | Fail closed: `config_load_failed` before the first write |
+
+The loader, the queue reader, startup and `readValidationPaths` choose one settings file for each base name: the first of the bare name, `.yaml`, `.yml` and `.json` that exists. A broken chosen file is refused and no later variant replaces it.
 
 ### CLI checkout delegation
 

@@ -23,7 +23,7 @@ import {
   validateAsyncStartContext,
   resolveEffectiveAsyncStartMode,
 } from "@dev-loops/core/loop/async-start-contract";
-import { loadDevLoopConfig, resolveAutonomyStopAt, resolveWorkflowConfig } from "@dev-loops/core/config";
+import { loadDevLoopConfigStrict, resolveAutonomyStopAt, resolveWorkflowConfig } from "@dev-loops/core/config";
 import { resolveConductorModel } from "@dev-loops/core/config/role-routing";
 import { resolveNativeCodexContext, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
@@ -218,10 +218,7 @@ export async function runOuterLoop(options: Options, { env = process.env, ghComm
   const isSnapshotMode = copilotInputPath !== undefined && reviewerInputPath !== undefined;
   let devLoopConfig = null;
   if (!isSnapshotMode) {
-    const loaded = await loadDevLoopConfig();
-    if (loaded.errors.length === 0) {
-      devLoopConfig = loaded.config;
-    }
+    devLoopConfig = (await loadDevLoopConfigStrict()).config;
   }
   const configuredAsyncStartMode = devLoopConfig === null
     ? "required"

@@ -9,7 +9,8 @@
  * is unavailable. The loop-level merge safety already refuses merge under humanMergeOnly regardless
  * (lifecycle-state + handoff stopRules); this script lets the Bash gate add the same bound.
  */
-import { loadDevLoopConfig, resolveHumanMergeOnly } from "@dev-loops/core/config";
+import { loadSettingsForReport, resolveHumanMergeOnly } from "@dev-loops/core/config";
 
-const result = await loadDevLoopConfig({ repoRoot: process.cwd() });
+// Report read: the Bash gate hook fails open when this prints nothing, so it must answer.
+const result = await loadSettingsForReport({ repoRoot: process.cwd() });
 process.stdout.write(resolveHumanMergeOnly(result.config) ? "true\n" : "false\n");

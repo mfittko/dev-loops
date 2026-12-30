@@ -769,7 +769,7 @@ test("outer-loop: maintainer-controlled asyncStartMode=allowed permits non-snaps
   }
 });
 
-test("outer-loop: a config load error keeps asyncStartMode=required and rejects non-snapshot startup", async () => {
+test("outer-loop: a config load error refuses non-snapshot startup", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "outer-loop-async-start-"));
   try {
     const copilotInputPath = path.join(tempDir, "copilot.json");
@@ -794,7 +794,7 @@ test("outer-loop: a config load error keeps asyncStartMode=required and rejects 
     });
 
     assert.equal(result.code, 1, `stdout=${result.stdout} stderr=${result.stderr}`);
-    assert.equal(JSON.parse(result.stderr).asyncStartContract, "rejected");
+    assert.match(JSON.parse(result.stderr).error, /config_load_failed/);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }

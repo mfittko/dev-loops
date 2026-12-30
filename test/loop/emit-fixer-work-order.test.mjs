@@ -2183,9 +2183,11 @@ test("issue 2752 slice 4: an act-list emit at a base-merged head carries the ver
 });
 
 test("issue 2752 slice 4: the seam carries a base delta that touches a gate script or .devloops", async () => {
-  for (const baseFile of ["scripts/github/write-gate-context.mjs", ".devloops"]) {
+  // The bare `.devloops` is the chosen settings file, so it must load.
+  const settings = JSON.stringify({ version: 1, gates: { draft: { maxReviewRounds: 2 } } });
+  for (const [baseFile, baseContent] of [["scripts/github/write-gate-context.mjs"], [".devloops", settings]]) {
     await withFixture(async (fx) => {
-      const { over } = await verdictCarryScenario(fx, { baseFile });
+      const { over } = await verdictCarryScenario(fx, { baseFile, baseContent });
       assert.equal((await fx.emit(over())).workOrder.source, "act-list", baseFile);
     });
   }
