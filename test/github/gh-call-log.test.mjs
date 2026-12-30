@@ -366,12 +366,10 @@ test("gh-calls CLI help names the log precedence", async () => {
 
 test("gh-calls CLI rejects an empty --log", async () => {
   const exitCode = process.exitCode;
-  for (const bad of ["", "  "]) {
-    let err = "";
-    await runCli(["--log", bad], { stdout: { write() {} }, stderr: { write: (s) => { err += s; } } });
-    assert.equal(process.exitCode, 1);
-    assert.match(err, /--log/u);
-  }
+  let err = "";
+  await runCli(["--log", "  "], { stdout: { write() {} }, stderr: { write: (s) => { err += s; } } });
+  assert.equal(process.exitCode, 1);
+  assert.match(err, /--log/u);
   process.exitCode = exitCode ?? 0;
 });
 

@@ -13,9 +13,10 @@ import { runGitFixture, runNode } from "../_helpers.mjs";
 const git = (cwd, ...args) => runGitFixture(cwd, args);
 // Returns the exit code that the command set, and restores the test runner's own.
 const runCli = async (argv, io) => {
+  const previous = process.exitCode;
   await recordCli(argv, io);
   const code = process.exitCode;
-  process.exitCode = 0;
+  process.exitCode = previous ?? 0;
   return code;
 };
 
@@ -124,8 +125,12 @@ test("the CLI writes the record from git HEAD and takes no head argument", async
     assert.equal((await validatePrePrReview({ cwd: dir })).ok, true);
     assert.ok(readdirSync(path.dirname(result.file)).includes(`${result.head}.json`));
     assert.equal(JSON.parse(readFileSync(result.file, "utf8")).verdict, "findings_fixed");
-    let err = "";
-    assert.equal(await runCli(["--head", "abc", "--verdict", "clean", "--disposition", "none"], { cwd: dir, stdout: { write() {} }, stderr: { write: (s) => { err += s; } } }), 1);
+    // Read as false, each call would pass: `=false` on a boolean is refused instead.
+    for (const argv of [["--verdict", "clean", "--disposition", "none", "--base", "main", "--no-linked-issue", "--scan=false"], ["--scan", "--base", "main", "--no-linked-issue=false"]]) {
+      let err = "";
+      assert.equal(await runCli(argv, { cwd: dir, stdout: { write() {} }, stderr: { write: (s) => { err += s; } } }), 1);
+      assert.match(err, /Unknown argument: --(scan|no-linked-issue)=false/);
+    }
     assert.equal(await runCli(["--verdict", "bogus", "--disposition", "none", "--base", "main", "--no-linked-issue"], { cwd: dir, stdout: { write() {} }, stderr: { write() {} } }), 1);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

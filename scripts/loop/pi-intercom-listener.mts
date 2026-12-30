@@ -187,10 +187,6 @@ export async function runListener(argv: string[], { load = loadIntercom, outbox,
   write: Write;
   wait?: (ms: number) => Promise<unknown>;
 }) {
-  if (argv.length === 1 && argv[0] === "--help") {
-    write(`${USAGE}\n`);
-    return 0;
-  }
   try {
     if (argv.length > 0) throw unknownArgumentError(argv[0], null, { help: true });
     const createClient = await load();
@@ -213,17 +209,13 @@ interface Options extends OutputOptions {
   argv: string[];
 }
 
-interface Seams {
-  exit?: (code: number) => unknown;
-}
-
-const SHELL: CommandShell<Options, number, Seams> = {
+const SHELL: CommandShell<Options, number> = {
   usage: `${USAGE}\n`,
   parse: (argv) => ({ help: argv.length === 1 && argv[0] === "--help", argv }),
-  operate: async ({ argv }, { stdout, exit = process.exit }) => {
+  operate: async ({ argv }, { stdout }) => {
     const code = await runListener(argv, { write: (text) => stdout.write(text) });
     // A listener run ends the process at once: a lost broker connection can leave open handles.
-    if (argv.length === 0) exit(code);
+    if (argv.length === 0) process.exit(code);
     return code;
   },
   // runListener writes its own lines.
@@ -231,7 +223,7 @@ const SHELL: CommandShell<Options, number, Seams> = {
   exitCode: (code) => code,
 };
 
-export async function runCli(argv: string[], io?: CommandIo & Seams) {
+export async function runCli(argv: string[], io?: CommandIo) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

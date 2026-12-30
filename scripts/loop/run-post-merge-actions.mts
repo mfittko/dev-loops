@@ -57,7 +57,7 @@ const parseError = (message: string) => buildParseError(USAGE)(message);
 
 type Options = { help: boolean; repoRoot?: string; pr?: number; jq?: string; silent?: boolean; fields?: string };
 
-const OPTIONS: Record<string, OptionSpec> ={ ...COMMAND_OPTIONS, "repo-root": { type: "string" }, pr: { type: "string" } };
+const OPTIONS: Record<string, OptionSpec> = { ...COMMAND_OPTIONS, "repo-root": { type: "string" }, pr: { type: "string" } };
 
 function parsePositiveInt(value: string, flag: string) {
   const n = Number(value);
@@ -66,8 +66,8 @@ function parsePositiveInt(value: string, flag: string) {
 }
 
 export function parseRunPostMergeActionsCliArgs(argv: string[]) {
-  const { pr, ...parsed } = parseCommandArgs<Omit<Options, "pr"> & { pr?: string }>(argv,OPTIONS, parseError, { positionalLabel: null });
-  const options: Options = { ...parsed, help: parsed.help ?? false,...(pr === undefined ? {} : { pr: parsePositiveInt(pr, "--pr") }) };
+  const { pr, ...parsed } = parseCommandArgs<Omit<Options, "pr"> & { pr?: string }>(argv, OPTIONS, parseError, { positionalLabel: null });
+  const options: Options = { ...parsed, help: parsed.help ?? false, ...(pr === undefined ? {} : { pr: parsePositiveInt(pr, "--pr") }) };
   if (options.help) return options;
   if (!options.repoRoot) throw parseError("Missing required --repo-root");
   return options;
