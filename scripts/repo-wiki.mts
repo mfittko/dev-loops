@@ -223,7 +223,7 @@ async function _runRepoWikiLocal(passthroughArgs: string[], projectRoot: string)
 
 // Composable entry point: returns a structured result instead of calling
 // process.exit so importers can reuse this wrapper without terminating the host
-// process. The direct-run block below owns the process-level exit-code mapping.
+// process. `SHELL.exitCode` owns the exit-code mapping.
 
 export async function runRepoWiki(argv: string[], projectRoot: string = projectDir(), { runNpx = runNpxInvocation }: { runNpx?: RunNpx } = {}) {
   const { source, prepareOnly, passthroughArgs } = parseCliArgs(argv);
