@@ -8,8 +8,8 @@ import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-
 import { validateResolutionMessage } from "../../scripts/github/_review-thread-mutations.mts";
 import { pullWorkOrder } from "../../scripts/github/_work-order-protocol.mts";
 import { emitThreadJudgeWorkOrder, main as emitMain } from "../../scripts/loop/emit-judge-work-order.mts";
-import { applyThreadJudge, main as applyMain } from "../../scripts/loop/apply-thread-judge.mts";
-import { withTempDir } from "../_helpers.mjs";
+import { applyThreadJudge, runCli as applyCli } from "../../scripts/loop/apply-thread-judge.mts";
+import { runForCode, withTempDir } from "../_helpers.mjs";
 import { seedJudgeSources, writeVerdictAfterPull } from "./_judge-delivery-fixture.mjs";
 
 const HEAD = "d".repeat(40);
@@ -19,6 +19,7 @@ const thread = (threadId, body, line = 3) => ({ threadId, path: `src/${threadId}
 const EXTERNAL = [thread("T_human", "Please rename this."), thread("T_copilot", "Possible null deref.", 9), thread("T_bot", "Lint: unused variable.", null)];
 const capture = (threads = [...EXTERNAL, thread("T_gate", `${MARKER}\nA gate finding.`)]) => ({ ok: true, source: { type: "github", repo: REPO, pr: 7 }, summary: {}, skippedUntrusted: [], threads });
 
+const applyMain = (argv, io) => runForCode(applyCli, argv, io);
 const withDir = (fn) => withTempDir(async (dir) => fn(await realpath(dir)), { prefix: "dev-loops-thread-judge-" });
 
 async function seed(root, { threads, focus } = {}) {
