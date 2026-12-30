@@ -448,7 +448,7 @@ const SHELL: CommandShell<BatchOptions, Awaited<ReturnType<typeof operate>>, Sea
   usage: `${USAGE}\n`,
   parse: parseReplyResolveThreadsCliArgs,
   operate,
-  loadTrust: () => loadCommentTrustConfigOrExit(undefined),
+  loadTrust: (_options, { cwd }) => loadCommentTrustConfigOrExit({ repoRoot: cwd }),
   formatError: (error) => JSON.stringify(toCliFailurePayload(error)),
   strictPaths: false,
 };

@@ -143,7 +143,7 @@ const SHELL: CommandShell<WaitOptions, Awaited<ReturnType<typeof operate>>, Seam
   usage: `${USAGE}\n`,
   parse: parseWaitIssueCommentArgs,
   operate,
-  loadTrust: (_options, { loadTrustConfig = () => loadCommentTrustConfigOrExit(undefined) }) => loadTrustConfig(),
+  loadTrust: (_options, { cwd, loadTrustConfig = () => loadCommentTrustConfigOrExit({ repoRoot: cwd }) }) => loadTrustConfig(),
   formatError: formatCliError,
   strictPaths: false,
 };

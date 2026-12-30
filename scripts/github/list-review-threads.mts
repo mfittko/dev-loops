@@ -232,7 +232,7 @@ const SHELL: CommandShell<ListOptions, Awaited<ReturnType<typeof operate>>> = {
   usage: `${USAGE}\n`,
   parse: parseListReviewThreadsCliArgs,
   operate,
-  loadTrust: () => loadCommentTrustConfigOrExit(undefined),
+  loadTrust: (_options, { cwd }) => loadCommentTrustConfigOrExit({ repoRoot: cwd }),
   formatError: formatCliError,
   strictPaths: false,
 };

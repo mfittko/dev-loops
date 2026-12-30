@@ -157,7 +157,7 @@ const SHELL: CommandShell<CaptureOptions, Awaited<ReturnType<typeof operate>>, S
   usage: HELP,
   parse: parseCaptureCliArgs,
   operate,
-  loadTrust: () => loadCommentTrustConfigOrExit(undefined),
+  loadTrust: (_options, { cwd }) => loadCommentTrustConfigOrExit({ repoRoot: cwd }),
   formatError: formatCliError,
   strictPaths: false,
 };

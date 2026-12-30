@@ -109,7 +109,7 @@ const SHELL: CommandShell<ReplyOptions, Awaited<ReturnType<typeof operate>>> = {
   usage: `${USAGE}\n`,
   parse: parseCliArgs,
   operate,
-  loadTrust: () => loadCommentTrustConfigOrExit(undefined),
+  loadTrust: (_options, { cwd }) => loadCommentTrustConfigOrExit({ repoRoot: cwd }),
   formatError: formatCliError,
   strictPaths: false,
 };
