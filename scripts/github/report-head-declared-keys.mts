@@ -11,7 +11,7 @@ import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
 import { isDirectCliRun } from "../lib/direct-run.mts";
 
-function collectKeyPaths(value, prefix, out) {
+function collectKeyPaths(value: unknown, prefix: string, out: string[]) {
   // Arrays recurse with the numeric index as the path segment, matching the zod issue path of the base schema.
   if (value === null || typeof value !== "object") return;
   for (const [key, child] of Object.entries(value)) {
@@ -21,7 +21,7 @@ function collectKeyPaths(value, prefix, out) {
   }
 }
 
-export async function reportHeadDeclaredKeys(headRoot) {
+export async function reportHeadDeclaredKeys(headRoot: string) {
   try {
     const root = path.resolve(headRoot);
     // The HEAD's own schema decides what it declares; no export added by this fix is required.
@@ -29,11 +29,11 @@ export async function reportHeadDeclaredKeys(headRoot) {
     const [mjs, mts] = ["mjs", "mts"].map((ext) => path.join(root, `packages/core/src/config/config.${ext}`));
     const { loadDevLoopConfig } = await import(pathToFileURL(!existsSync(mjs) && existsSync(mts) ? mts : mjs).href);
     const { errors = [] } = await loadDevLoopConfig({ repoRoot: root });
-    if (errors.some((e) => e.layer === "devloops" || e.layer === "merged")) return [];
+    if (errors.some((e: any) =>e.layer === "devloops" || e.layer === "merged")) return [];
     const file = ["", ".yaml", ".yml", ".json"].map((ext) => path.join(root, `.devloops${ext}`)).find((p) => existsSync(p));
     if (!file) return [];
     const { parse } = createRequire(path.join(root, "package.json"))("yaml");
-    const keys = [];
+    const keys: string[] = [];
     collectKeyPaths(parse(readFileSync(file, "utf8")), "", keys);
     return keys;
   } catch {
@@ -49,6 +49,6 @@ if (isDirectCliRun(import.meta.url)) {
     process.exit(0);
   }
   const { values } = parseArgs({ options: { "head-root": { type: "string" } }, strict: false });
-  const declaredKeys = values["head-root"] ? await reportHeadDeclaredKeys(values["head-root"]) : [];
+  const declaredKeys = values["head-root"] ? await reportHeadDeclaredKeys(values["head-root"] as string) : []; // cast: a valueless flag is `true`, which the function's `try` turns into the empty set.
   console.log(JSON.stringify({ declaredKeys }));
 }
