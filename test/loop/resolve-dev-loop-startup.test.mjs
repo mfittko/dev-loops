@@ -20,8 +20,6 @@ import {
   parseResolveDevLoopStartupCliArgs,
   summarizeCanonicalState,
   resolveIssuelessLightweightEligibility,
-  resolveHasNewerMergeSinceCheckpoint,
-  inspectNewerMergeSinceCheckpoint,
   STRATEGY_OWNERSHIP_GATE,
   ownershipGateAppliesToStrategy,
   runCli,
@@ -29,6 +27,7 @@ import {
   withClaimRunContext,
   OPERATOR_BRIEFING,
 } from "../../scripts/loop/resolve-dev-loop-startup.mts";
+import { inspectNewerMergeSinceCheckpoint, resolveHasNewerMergeSinceCheckpoint } from "../../scripts/loop/_retrospective-checkpoint.mts";
 import { runGhStub } from "../_github-fake-preload.mjs";
 import { buildDevLoopHandoffEnvelope, resolveWorktreePath, validateHandoffEnvelope } from "@dev-loops/core/loop/handoff-envelope";
 

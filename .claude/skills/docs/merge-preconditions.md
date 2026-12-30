@@ -155,10 +155,9 @@ The orchestrator passes the operator focus file of the PR's gate rounds, when on
   `escalate`/`block`), or **T1-touching** merge is escalated: a standing
   authorization does NOT satisfy it — a fresh per-merge operator approval is required.
   Under signed Claude enforcement, escalations require a signed Claude ask under `MERGE-ASK-APPROVAL` for comment approval. All independent checks still apply, including size approval when required.
-- **Head-pinned.** The merge write carries the checked head SHA, so a push
-  between the precondition reads and the merge fails closed. The gate-evidence head must
-  also match the checked head, and CI-green excludes the separately-validated
-  `gate-evidence` check.
+- **Head-pinned.** The merge write carries the checked head SHA, so a push between the
+  precondition reads and the merge fails closed. The gate-evidence head must also match the
+  checked head, and CI-green excludes the separately-validated `gate-evidence` check.
 - **Fresh per-merge approval** is verified against an agent-unforgeable, head-pinned
   record, in preference order: a genuine `APPROVED` review by `<login>` on the current
   head SHA (a Copilot/bot review never satisfies it), else a head-pinned operator comment
@@ -247,10 +246,9 @@ practice:
     review or comment re-catches it.
   - The check closes the ready/merge bypass for direct API, web UI and raw `gh` calls
     outside the hook **once branch protection on `main` requires it**. Until then it
-    reports at pre-merge/verdict points but does **not** block merge. When GitHub
-    blocks the merge (state `BLOCKED` before the write, or a 405 answer of the write) and the
-    `gate-evidence` context is not `success`, the `merge-pr.mjs` error names the required
-    check and this recovery.
+    reports at pre-merge/verdict points but does **not** block merge. When GitHub blocks the
+    merge (state `BLOCKED` before the write, or a 405 answer of the write) and the `gate-evidence`
+    context is not `success`, the `merge-pr.mjs` error names the required check and this recovery.
 
 ### Required-context invariant: the status, never the job
 

@@ -1,5 +1,6 @@
 // The wait for the Gate evidence run of the merge command. Gate logic: a protected path (HOOK-DIFF-ASK-APPROVAL).
-import { readWorkflowFileRuns } from "@dev-loops/core/github/ci-reads";
+import "@dev-loops/core/config/gh-settings"; // gh throttle pacing for the run-list read
+import { readWorkflowFileRuns }from "@dev-loops/core/github/ci-reads";
 
 const GATE_EVIDENCE_WORKFLOW = "gate-evidence.yml";
 export const GATE_EVIDENCE_POLL_MS = 15_000;
