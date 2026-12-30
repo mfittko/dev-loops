@@ -34,7 +34,7 @@ Exit codes:
   0  Success
   1  Argument error or GitHub failure
   2  Invalid --jq filter, or a --jq path that matches no field`.trim();
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => buildParseError(USAGE)(message);
 
 type ViewPrOptions = Parameters<typeof viewPr>[0] & { help: boolean; jq?: string; silent: boolean };
 
@@ -45,11 +45,11 @@ export function parseViewPrCliArgs(argv: string[]) {
 
 export { viewPr };
 
-export async function runCli(argv = process.argv.slice(2), io = {}) {
-  // Unchecked cast: the context types `run` as unknown; a caller injects a runChild-shaped `run`.
-  return runCommandCli({ parse: parseViewPrCliArgs, operate: viewPr as CommandShell<ViewPrOptions, Awaited<ReturnType<typeof viewPr>>>["operate"], usage: `${USAGE}\n`, jqRootKey: "pr" }, argv, io);
+// Unchecked cast: the context types `run` as unknown; a caller injects a runChild-shaped `run`.
+const SHELL = { parse: parseViewPrCliArgs, operate: viewPr as CommandShell<ViewPrOptions, Awaited<ReturnType<typeof viewPr>>>["operate"], usage: `${USAGE}\n`, jqRootKey: "pr" };
+
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().then((code) => { process.exitCode = code; });
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

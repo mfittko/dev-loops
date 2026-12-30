@@ -7,9 +7,11 @@ import { join } from "node:path";
 import {
   parseEditCommentCliArgs,
   editComment,
-  runCli,
+  runCli as commandCli,
 } from "../../scripts/github/edit-comment.mts";
-import { captureStream, makeGhStub } from "../_helpers.mjs";
+import { captureStream, exitCodeOf, makeGhStub } from "../_helpers.mjs";
+
+const runCli = exitCodeOf(commandCli);
 
 const COMMENT_URL = "https://github.com/o/n/issues/7#issuecomment-123";
 
@@ -191,25 +193,6 @@ test("runCli: --jq extracts the comment URL", async () => {
   const code = await runCli(["--repo", "o/n", "--comment-id", "7", "--body", "x", "--jq", ".commentUrl"], { run, stdout });
   assert.equal(code, 0);
   assert.equal(stdout.get().trim(), COMMENT_URL);
-});
-
-// Generic invalid-filter refusal and --silent success mapping are owned by
-// emitResult (test/loop/jq-output.test.mjs); this wrapper keeps its positive
-// --jq wiring case plus the distinct gh-failure and missing-id exit paths.
-
-test("runCli: gh failure returns exit 1", async () => {
-  const { run } = stubGh([{ code: 1, stderr: "boom" }]);
-  const stderr = captureStream();
-  const code = await runCli(["--repo", "o/n", "--comment-id", "7", "--body", "x"], { run, stderr, stdout: captureStream() });
-  assert.equal(code, 1);
-  assert.match(stderr.get(), /boom/);
-});
-
-test("runCli: missing --comment-id fails closed with an actionable error", async () => {
-  const stderr = captureStream();
-  const code = await runCli(["--repo", "o/n", "--body", "x"], { stderr, stdout: captureStream() });
-  assert.equal(code, 1);
-  assert.match(stderr.get(), /requires both/);
 });
 
 const OWNED_BODIES = [

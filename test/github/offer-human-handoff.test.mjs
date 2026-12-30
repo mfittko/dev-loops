@@ -10,8 +10,11 @@ import { gitEnvNoDirOverrides } from "../../packages/core/src/loop/git-env.mts";
 import {
   parseOfferCliArgs,
   applyHandoff,
-  main,
+  runCli,
 } from "../../scripts/github/offer-human-handoff.mts";
+import { exitCodeOf } from "../_helpers.mjs";
+
+const main = exitCodeOf(runCli);
 
 test("parseOfferCliArgs: parses repeated --assign / --request-review", () => {
   const out = parseOfferCliArgs([

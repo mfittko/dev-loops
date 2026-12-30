@@ -4,9 +4,11 @@ import { test } from "bun:test";
 import {
   parseListIssuesCliArgs,
   listIssues,
-  runCli,
+  runCli as commandCli,
 } from "../../scripts/github/list-issues.mts";
-import { captureStream, makeJsonGhStub as stubGh } from "../_helpers.mjs";
+import { captureStream, exitCodeOf, makeJsonGhStub as stubGh } from "../_helpers.mjs";
+
+const runCli = exitCodeOf(commandCli);
 
 const ISSUES = [
   { number: 10, title: "Fix bug", state: "OPEN", labels: [{ name: "bug" }, { name: "p1" }] },
@@ -74,25 +76,12 @@ test("listIssues: throws when gh fails", async () => {
   await assert.rejects(() => listIssues({ repo: "o/n", state: "open", labels: [], limit: 30 }, { run }), /rate limited/);
 });
 
-// Wiring: this command's parser + listIssues operation compose through the shared
-// runCommandCli shell to produce the `.issues[]` result shape. The generic
-// shell matrix (--silent, invalid-filter refusal, parse-vs-runtime errors) is
-// covered once in test/lib/run-read-command-cli.test.mjs (#2037).
+// Wiring: the command's parser and listIssues. The shell rules are proved once in
+// test/lib/run-read-command-cli.test.mjs.
 test("runCli: parser + listIssues wire through the shared shell (--jq extracts a single issue number)", async () => {
   const { run } = stubGh(ISSUES);
   const stdout = captureStream();
   const code = await runCli(["--repo", "o/n", "--jq", ".issues[0].number"], { run, stdout });
   assert.equal(code, 0);
   assert.equal(stdout.get().trim(), "10");
-});
-
-test("runCli: a --jq path matching no field exits 2; an out-of-range index stays present and prints null", async () => {
-  const stderr = captureStream();
-  const missCode = await runCli(["--repo", "o/n", "--jq", ".issuez"], { run: stubGh(ISSUES).run, stdout: captureStream(), stderr });
-  assert.equal(missCode, 2);
-  assert.match(stderr.get(), /matches no field/);
-  const stdout = captureStream();
-  const nullCode = await runCli(["--repo", "o/n", "--jq", ".issues[99].number"], { run: stubGh(ISSUES).run, stdout });
-  assert.equal(nullCode, 0);
-  assert.equal(stdout.get().trim(), "null");
 });

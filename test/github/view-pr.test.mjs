@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { parseViewPrCliArgs, viewPr, runCli } from "../../scripts/github/view-pr.mts";
+import { parseViewPrCliArgs, viewPr, runCli as commandCli } from "../../scripts/github/view-pr.mts";
 import { readFullLabel } from "../../scripts/github/write-gate-context.mts";
 import { defaultReadCi } from "../../scripts/loop/resolve-validation.mts";
-import { captureStream, makeJsonGhStub as stubGh } from "../_helpers.mjs";
+import { captureStream, exitCodeOf, makeJsonGhStub as stubGh } from "../_helpers.mjs";
+
+const runCli = exitCodeOf(commandCli);
 
 const PR = {
   number: 88,
@@ -76,18 +78,8 @@ test("viewPr: a field without a gh-wire reader is read by gh, also beside a know
   await assert.rejects(() => viewPr({ repo: "o/n", pr: 88, fields: "commits" }, { run: stubGh(null, { code: 1, stderr: "boom" }).run }), /gh pr view failed: boom/);
 });
 
-// Wiring: this command's parser + viewPr operation compose through the shared
-// runCommandCli shell to produce the `.pr.*` result shape. The generic shell
-// matrix (--silent, invalid-filter refusal, parse-vs-runtime errors) is covered
-// once in test/lib/run-read-command-cli.test.mjs (#2037).
-test("runCli: parser + viewPr wire through the shared shell (--jq extracts mergeStateStatus)", async () => {
-  const { run } = stubGh(PR);
-  const stdout = captureStream();
-  const code = await runCli(["--repo", "o/n", "--pr", "88", "--jq", ".pr.mergeStateStatus"], { run, stdout });
-  assert.equal(code, 0);
-  assert.equal(stdout.get().trim(), "CLEAN");
-});
-
+// Wiring: the command's parser, viewPr and its `.pr` root key. The shell rules are proved
+// once in test/lib/run-read-command-cli.test.mjs.
 test("runCli: --json body --jq .body resolves against the requested field; a missing path exits non-zero (AC1, AC2)", async () => {
   const { run } = stubGh({ body: "pr body" });
   const stdout = captureStream();

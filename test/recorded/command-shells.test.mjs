@@ -137,6 +137,8 @@ const DIFFERENCES = {
     [`scripts/loop/pr-runner-coordination.mjs ${sub} --require-existing=false`, unknown("--require-existing=false", HELP, { hint: USAGE_HINT })])),
   ...Object.fromEntries(["verdict", "disposition", "rationale-file", "base", "body-file", "issue", "jq", "fields"].map((name) =>
     [`scripts/loop/record-pre-pr-review.mjs --${name}`, `${JSON.stringify({ ok: false, error: `Missing value for --${name}` })}\n`])),
+  // The label command named no help in its recovery; it now has the shared unknown-option text.
+  "scripts/github/create-label.mjs --no-such-option": unknown("--no-such-option", HELP, { hint: USAGE_HINT }),
   ...Object.fromEntries(["--no-such-option", "--merge-authorized=false", "--parallel=false"].map((arg) => [`scripts/loop/run-queue.mjs ${arg}`, unknown(arg)])),
   ...Object.fromEntries(["repo", "max-parallel", "redispatch-max-retries"].map((name) =>
     [`scripts/loop/run-queue.mjs --${name}`, `${JSON.stringify({ ok: false, error: `Missing value for --${name}` })}\n`])),

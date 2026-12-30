@@ -367,8 +367,8 @@ test("every emitResult call in a --fields-accepting script passes fields (or the
       missing.push(`${relPath}: ${call.replace(/\s+/g, " ").slice(0, 100)}`);
     }
   }
-  // A guard against a scan that finds too little. The tree has 45 calls: a command that moves to the runner lowers this bound with it.
-  assert.ok(checkedCalls > 44, `expected over 44 discovered emitResult calls, got ${checkedCalls}`);
+  // A guard against a scan that finds too little. The tree has 37 calls: a command that moves to the runner lowers this bound with it.
+  assert.ok(checkedCalls > 36, `expected over 36 discovered emitResult calls, got ${checkedCalls}`);
   assert.deepEqual(missing, [], `emitResult call(s) drop options.fields; add fields: options.fields:\n  ${missing.join("\n  ")}`);
 });
 
@@ -440,10 +440,10 @@ describe("sync-item-status.mjs (the originally observed gap): --jq/--silent/inva
 // --fields reaches the output for a read shell and a projects script.
 test("github/view-issue.mjs: --fields number prints only the number", async () => {
   const { runCli } = await import("../../scripts/github/view-issue.mts");
-  const { makeJsonGhStub } = await import("../_helpers.mjs");
+  const { exitCodeOf, makeJsonGhStub } = await import("../_helpers.mjs");
   const { run } = makeJsonGhStub({ number: 1354, title: "t", body: "b", state: "OPEN" });
   const out = [];
-  const code = await runCli(["--repo", "o/n", "--issue", "1354", "--fields", "number"], { run, stdout: { write: (s) => out.push(s) } });
+  const code = await exitCodeOf(runCli)(["--repo", "o/n", "--issue", "1354", "--fields", "number"], { run, stdout: { write: (s) => out.push(s) } });
   assert.equal(code, 0);
   assert.equal(out.join(""), "1354\n");
 });

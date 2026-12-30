@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 import { execFileSyncRecorded } from "@dev-loops/core/github/gh-call-log";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { parseCliTokens } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { parseCommandArgs } from "@dev-loops/core/cli/primitives";
 import { assertLabelsAllowed, loadLabelAllowlist } from "@dev-loops/core/config/label-allowlist";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
-import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 
 const USAGE = `Usage: create-label.mjs --repo <owner/name> --name <label> [--color <hex>] [--description <text>] [--force]
 Create (or idempotently reuse) a GitHub label. Thin wrapper over \`gh label create\`
@@ -29,24 +29,19 @@ Exit codes:
   0  Success (created or already exists)
   1  Argument error, label allowlist refusal, config load failure or gh failure
   2  Invalid --jq filter`.trim();
-const parseError = buildParseError(USAGE);
+const parseError = (message) => buildParseError(USAGE)(message);
 
 export function parseCreateLabelCliArgs(argv) {
-  const { values: parsed } = parseCliTokens(
-    argv,
-    {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      name: { type: "string" },
-      color: { type: "string" },
-      description: { type: "string" },
-      force: { type: "boolean" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    parseError,
-    { flagPattern: /^-/u },
-  );
-  const values = Object.fromEntries(parsed);
+  const values = parseCommandArgs(argv, {
+    ...COMMAND_OPTIONS,
+    // This command reads --silent=false as false.
+    silent: { type: "boolean", short: "s" },
+    repo: { type: "string" },
+    name: { type: "string" },
+    color: { type: "string" },
+    description: { type: "string" },
+    force: { type: "boolean" },
+  }, parseError, { positionalLabel: null });
   if (values.help) {
     return { help: true };
   }
@@ -106,39 +101,24 @@ export function createLabel(options, { ghCommand = "gh", exec = execFileSyncReco
   return { ok: true, created: true, name: options.name, color: options.color, repo: options.repo };
 }
 
-const loadCwdAllowlist = () => loadLabelAllowlist({ repoRoot: resolveRepoRoot(process.cwd()) });
+const loadCwdAllowlist = (cwd) => loadLabelAllowlist({ repoRoot: resolveRepoRoot(cwd ?? process.cwd()) });
 
-export async function run(
-  argv = process.argv.slice(2),
-  { stdout = process.stdout, stderr = process.stderr, ghCommand = "gh", exec = execFileSyncRecorded, loadAllowlist = loadCwdAllowlist } = {},
-) {
-  let options;
-  try {
-    options = parseCreateLabelCliArgs(argv);
-  } catch (error) {
-    stderr.write(`${formatCliError(error)}\n`);
-    return 1;
-  }
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return 0;
-  }
-  const outputError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr }) ?? preflightJqFilter(options.jq, { stderr });
-  if (outputError !== undefined) return outputError;
-  let result;
-  try {
-    // Refuse a name outside workflow.labelAllowlist before any gh call (docs/decisions/3796-label-allowlist.md).
-    assertLabelsAllowed([options.name], await loadAllowlist());
-    result = createLabel(options, { ghCommand, exec });
-  } catch (error) {
-    stderr.write(`${formatCliError(error)}\n`);
-    return 1;
-  }
-  return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
+async function operate(options, { cwd, ghCommand, exec, loadAllowlist = () => loadCwdAllowlist(cwd) }) {
+  // Refuse a name outside workflow.labelAllowlist before any gh call (docs/decisions/3796-label-allowlist.md).
+  assertLabelsAllowed([options.name], await loadAllowlist());
+  return createLabel(options, { ghCommand, exec });
 }
 
-export const main = run;
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: parseCreateLabelCliArgs,
+  operate,
+  formatError: formatCliError,
+  strictPaths: false,
+};
 
-if (isDirectCliRun(import.meta.url)) {
-  run().then((code) => { process.exitCode = code; });
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

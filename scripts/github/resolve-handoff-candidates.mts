@@ -1,17 +1,17 @@
 #!/usr/bin/env node
 import { readFile as fsReadFile } from "node:fs/promises";
 import path from "node:path";
-import { parseArgs } from "node:util";
 
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mts";
+import { parsePrNumber, runChild } from "../_cli-primitives.mts";
 import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { parseCommandArgs } from "@dev-loops/core/cli/primitives";
 import {
   loadDevLoopConfig,
   resolveHumanHandoffConfig,
 } from "@dev-loops/core/config";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 
 const USAGE = `Usage: resolve-handoff-candidates.mjs --repo <owner/name> --pr <number> [--changed-files <a,b,c>] [--pr-author <login>]
 Resolve an ordered, deduped list of human-handoff reviewer/assignee candidates
@@ -48,7 +48,7 @@ Exit codes:
   1  Argument error
   2  Invalid --jq filter`.trim();
 
-const parseError = buildParseError(USAGE);
+const parseError = (message) => buildParseError(USAGE)(message);
 
 const RECENT_COMMITTERS_LIMIT = 50;
 const CODEOWNERS_PATHS = [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"];
@@ -56,52 +56,18 @@ const CODEOWNERS_PATHS = [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"]
 const BOT_PATTERN = /\[bot\]$|^(?:dependabot|github-actions|copilot|renovate)$/i;
 
 export function parseResolveCandidatesCliArgs(argv) {
-  const options = { help: false, repo: undefined, pr: undefined, changedFiles: undefined, prAuthor: undefined };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      pr: { type: "string" },
-      "changed-files": { type: "string" },
-      "pr-author": { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError);
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePrNumber(requireTokenValue(token, parseError), parseError);
-      continue;
-    }
-    if (token.name === "changed-files") {
-      options.changedFiles = requireTokenValue(token, parseError)
-        .split(",").map((s) => s.trim()).filter((s) => s.length > 0);
-      continue;
-    }
-    if (token.name === "pr-author") {
-      options.prAuthor = requireTokenValue(token, parseError).trim().replace(/^@/, "");
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+  const args = parseCommandArgs(argv, {
+    ...COMMAND_OPTIONS,
+    repo: { type: "string" },
+    pr: { type: "string" },
+    "changed-files": { type: "string" },
+    "pr-author": { type: "string" },
+  }, parseError, { flagPattern: /^--/u, positionalLabel: null });
+  const options = { help: args.help === true, repo: args.repo, pr: undefined, changedFiles: undefined, prAuthor: undefined, jq: args.jq, silent: args.silent === true, fields: args.fields };
+  if (options.help) return options;
+  if (args.pr !== undefined) options.pr = parsePrNumber(args.pr, parseError);
+  options.changedFiles = args.changedFiles?.split(",").map((s) => s.trim()).filter((s) => s.length > 0);
+  options.prAuthor = args.prAuthor?.trim().replace(/^@/, "");
   if (options.repo === undefined || options.pr === undefined) {
     throw parseError("Resolving handoff candidates requires both --repo <owner/name> and --pr <number>");
   }
@@ -404,29 +370,23 @@ export async function resolveHandoffCandidates(input, deps = {}) {
   };
 }
 
-export async function main(argv = process.argv.slice(2), deps = {}) {
-  let options;
-  try {
-    options = parseResolveCandidatesCliArgs(argv);
-  } catch (error) {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    return 1;
-  }
-  if (options.help) {
-    process.stdout.write(`${USAGE}\n`);
-    return 0;
-  }
-  const repoRoot = deps.repoRoot ?? process.cwd();
-  const { config } = deps.config !== undefined
-    ? { config: deps.config }
-    : await loadDevLoopConfig({ repoRoot });
-  const result = await resolveHandoffCandidates(
+async function operate(options, { cwd, repoRoot = cwd ?? process.cwd(), config, ghCommand, run, readFile }) {
+  return resolveHandoffCandidates(
     { repo: options.repo, pr: options.pr, changedFiles: options.changedFiles, prAuthor: options.prAuthor ?? null },
-    { ...deps, config, repoRoot },
+    { config: config !== undefined ? config : (await loadDevLoopConfig({ repoRoot })).config, repoRoot, ghCommand, run, readFile },
   );
-  return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  main().then((code) => { process.exitCode = code; });
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: parseResolveCandidatesCliArgs,
+  operate,
+  formatError: formatCliError,
+  strictPaths: false,
+};
+
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

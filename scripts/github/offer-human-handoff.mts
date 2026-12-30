@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mts";
+import { parsePrNumber, runChild } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { parseCommandArgs } from "@dev-loops/core/cli/primitives";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { resolveHandoffCandidates } from "./resolve-handoff-candidates.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 
 const USAGE = `Usage: offer-human-handoff.mjs --repo <owner/name> --pr <number> [--assign <login>...] [--request-review <login>...] [--changed-files <csv>] [--pr-author <login>]
 Human-handoff offer at the pre-approval / merge-handoff boundary (#920, Request B
@@ -36,77 +36,38 @@ Exit codes:
   1  Argument error or gh failure
   2  Invalid --jq filter`.trim();
 
-const parseError = buildParseError(USAGE);
+const parseError = (message) => buildParseError(USAGE)(message);
 
 // A login flag value with the leading `@` stripped and trimmed. Reject an empty
 // result (e.g. `--assign @`) so a blank login can never reach `gh pr edit
 // --add-assignee ""`.
-function loginValue(token) {
-  const login = requireTokenValue(token, parseError).trim().replace(/^@/, "").trim();
-  if (login === "") throw parseError(`${token.rawName} requires a non-empty login`);
+function loginValue(value, flag) {
+  const login = value.trim().replace(/^@/, "").trim();
+  if (login === "") throw parseError(`${flag} requires a non-empty login`);
   return login;
 }
 
 export function parseOfferCliArgs(argv) {
+  const args = parseCommandArgs(argv, {
+    ...COMMAND_OPTIONS,
+    repo: { type: "string" },
+    pr: { type: "string" },
+    assign: { type: "string", multiple: true },
+    "request-review": { type: "string", multiple: true },
+    "changed-files": { type: "string" },
+    "pr-author": { type: "string" },
+  }, parseError, { flagPattern: /^--/u, positionalLabel: null });
   const options = {
-    help: false, repo: undefined, pr: undefined,
+    help: args.help === true, repo: args.repo, pr: undefined,
     assign: [], requestReview: [], changedFiles: undefined, prAuthor: undefined,
+    jq: args.jq, silent: args.silent === true, fields: args.fields,
   };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      pr: { type: "string" },
-      assign: { type: "string", multiple: true },
-      "request-review": { type: "string", multiple: true },
-      "changed-files": { type: "string" },
-      "pr-author": { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError);
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePrNumber(requireTokenValue(token, parseError), parseError);
-      continue;
-    }
-    if (token.name === "assign") {
-      options.assign.push(loginValue(token));
-      continue;
-    }
-    if (token.name === "request-review") {
-      options.requestReview.push(loginValue(token));
-      continue;
-    }
-    if (token.name === "changed-files") {
-      options.changedFiles = requireTokenValue(token, parseError)
-        .split(",").map((s) => s.trim()).filter((s) => s.length > 0);
-      continue;
-    }
-    if (token.name === "pr-author") {
-      options.prAuthor = requireTokenValue(token, parseError).trim().replace(/^@/, "");
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+  if (options.help) return options;
+  if (args.pr !== undefined) options.pr = parsePrNumber(args.pr, parseError);
+  options.assign = (args.assign ?? []).map((value) => loginValue(value, "--assign"));
+  options.requestReview = (args.requestReview ?? []).map((value) => loginValue(value, "--request-review"));
+  options.changedFiles = args.changedFiles?.split(",").map((s) => s.trim()).filter((s) => s.length > 0);
+  options.prAuthor = args.prAuthor?.trim().replace(/^@/, "");
   if (options.repo === undefined || options.pr === undefined) {
     throw parseError("Offering human handoff requires both --repo <owner/name> and --pr <number>");
   }
@@ -135,54 +96,33 @@ export async function applyHandoff({ repo, pr, assign, requestReview }, { run = 
   return { ok: true, mode: "apply", assigned: assign, requestedReview: requestReview };
 }
 
-export async function main(argv = process.argv.slice(2), deps = {}) {
-  let options;
-  try {
-    options = parseOfferCliArgs(argv);
-  } catch (error) {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    return 1;
-  }
-  if (options.help) {
-    process.stdout.write(`${USAGE}\n`);
-    return 0;
-  }
-  const outputError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent }) ?? preflightJqFilter(options.jq);
-  if (outputError !== undefined) return outputError;
-
-  const run = deps.run ?? ((cmd, args, env) => runChild(cmd, args, env));
-  const ghCommand = deps.ghCommand ?? "gh";
-
+async function operate(options, { env, ghCommand, cwd, repoRoot = cwd ?? process.cwd(), run = (cmd, args, childEnv = env) => runChild(cmd, args, childEnv), config, readFile }) {
   // Apply mode: operator confirmed an assignee/reviewer.
   if (options.assign.length > 0 || options.requestReview.length > 0) {
-    try {
-      const applied = await applyHandoff(
-        { repo: options.repo, pr: options.pr, assign: options.assign, requestReview: options.requestReview },
-        { run, ghCommand },
-      );
-      return emitResult(applied, { jq: options.jq, silent: options.silent, fields: options.fields });
-    } catch (error) {
-      process.stderr.write(`${formatCliError(error)}\n`);
-      return 1;
-    }
+    return applyHandoff(
+      { repo: options.repo, pr: options.pr, assign: options.assign, requestReview: options.requestReview },
+      { run, ghCommand },
+    );
   }
 
   // Offer mode: resolve + print candidates, assign nobody.
-  let offer;
-  try {
-    const repoRoot = deps.repoRoot ?? process.cwd();
-    const config = deps.config !== undefined ? deps.config : (await loadDevLoopConfig({ repoRoot })).config;
-    offer = await resolveHandoffCandidates(
-      { repo: options.repo, pr: options.pr, changedFiles: options.changedFiles, prAuthor: options.prAuthor ?? null },
-      { ...deps, config, repoRoot, run, ghCommand },
-    );
-  } catch (error) {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    return 1;
-  }
-  return emitResult({ ...offer, mode: "offer" }, { jq: options.jq, silent: options.silent, fields: options.fields });
+  const offer = await resolveHandoffCandidates(
+    { repo: options.repo, pr: options.pr, changedFiles: options.changedFiles, prAuthor: options.prAuthor ?? null },
+    { config: config !== undefined ? config : (await loadDevLoopConfig({ repoRoot })).config, repoRoot, run, ghCommand, readFile },
+  );
+  return { ...offer, mode: "offer" };
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  main().then((code) => { process.exitCode = code; });
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: parseOfferCliArgs,
+  operate,
+  formatError: formatCliError,
+  strictPaths: false,
+};
+
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

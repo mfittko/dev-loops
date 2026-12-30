@@ -102,10 +102,7 @@ Contract:
 ### `scripts/github/detect-linked-issue-pr.mjs`
 
 Detect whether an issue already has an open linked PR in the same repository.
-
-Required:
-- `--repo <owner/name>`
-- `--issue <number>`
+`--help` lists the inputs, the output shape and the error form.
 
 Contract:
 - queries issue timeline linked-PR events (`CONNECTED_EVENT`, `CROSS_REFERENCED_EVENT`)
@@ -117,13 +114,6 @@ Contract:
   2. then choose newest linked-event `createdAt`
   3. then stable fallback by PR number/url
 - returns a machine-readable selection payload for skills/workflows; callers should not re-implement query/pagination/tie-break logic in markdown policy text
-
-Success output shape:
-- when `hasOpenLinkedPr: true`: `{ "ok": true, "repo": "owner/name", "issue": 85, "hasOpenLinkedPr": true, "prNumber": 90, "prUrl": "...", "selection": { "eventType": "...", "eventCreatedAt": "..." } }`
-- when `hasOpenLinkedPr: false`: `{ "ok": true, "repo": "owner/name", "issue": 85, "hasOpenLinkedPr": false, "prNumber": null, "prUrl": null, "hasPriorClosedUnmergedPr": true|false, "priorClosedUnmergedPrNumber": 149|null, "priorClosedUnmergedPrUrl": "..."|null }`
-
-Failure behavior:
-- malformed arguments and unexpected `gh` failures emit `{ "ok": false, "error": "..." }` on stderr and exit non-zero
 
 ### `scripts/github/resolve-tracker-local-spec.mjs`
 
