@@ -31,6 +31,7 @@ export function selectHeadKeysArtifact(artifacts: unknown, headSha: string): Art
     (a) => a?.name === name && a.expired !== true && a.workflow_run?.head_sha === headSha,
   );
   // Newest created_at first (non-finite last), ties broken on numeric id descending.
+  // cast: Date.parse of a missing value gives NaN, which maps to -Infinity.
   const time = (a: Artifact) => { const t = Date.parse(a.created_at as string); return Number.isFinite(t) ? t : -Infinity; };
   matches.sort((a, b) => (time(b) === time(a) ? 0 : time(b) > time(a) ? 1 : -1) || Number(b.id) - Number(a.id));
   return matches[0] ?? null;
