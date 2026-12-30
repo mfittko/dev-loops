@@ -2,10 +2,10 @@
 import process from "node:process";
 import { ghAsync } from "@dev-loops/core/github/gh-call-log";
 import { isDirectCliRun } from "@dev-loops/core/cli/helpers";
-import { parseCliTokens, parsePositiveInteger } from "@dev-loops/core/cli/primitives";
+import { parseCommandArgs, parsePositiveInteger } from "@dev-loops/core/cli/primitives";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { isCopilotLogin, isGateMachineArtifactBody, matchGateReviewCommentHeader } from "@dev-loops/core/github/copilot-helpers";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { formatCliError } from "../_core-helpers.mts";
 
 const USAGE = `Usage: dev-loops-run scripts/github/unresolve-review-thread.mjs --repo <owner/name> --pr <n> --thread-id <id>
@@ -26,28 +26,30 @@ const THREAD_QUERY = `query($id: ID!) { node(id: $id) { ... on PullRequestReview
 } } }`;
 const UNRESOLVE_MUTATION = `mutation($id: ID!) { unresolveReviewThread(input: { threadId: $id }) { thread { id isResolved } } }`;
 
-const unresolveRefusal = (reason, remedy) => Object.assign(new Error(`${reason}: ${remedy}`), { reason });
+const unresolveRefusal = (reason: string, remedy: string) => Object.assign(new Error(`${reason}: ${remedy}`), { reason });
 
-async function ghRun(args) {
-  return (await ghAsync(args, { env: process.env })).stdout;
+type Run = (args: string[]) => Promise<string>;
+
+async function ghRun(args: string[]) {
+  return String((await ghAsync(args, { env: process.env })).stdout);
 }
 
-async function gql(run, query, id) {
+async function gql(run: Run, query: string, id: string) {
   let out;
   try {
     out = await run(["api", "graphql", "--raw-field", `id=${id}`, "--raw-field", `query=${query}`]);
   } catch (err) {
-    if (/Could not resolve to a node/.test(`${err?.stderr ?? ""}${err?.message ?? ""}`)) return { data: { node: null } };
+    if (err instanceof Error && /Could not resolve to a node/.test(`${"stderr" in err ? err.stderr : ""}${err.message}`)) return { data: { node: null } };
     throw err;
   }
   try {
     return JSON.parse(out);
   } catch (err) {
-    throw new Error(`Malformed gh JSON for thread ${id} (${query.trim().split("(")[0]}): ${err.message}`);
+    throw new Error(`Malformed gh JSON for thread ${id} (${query.trim().split("(")[0]}): ${err instanceof Error ? err.message : String(err)}`);
   }
 }
 
-export async function unresolveReviewThread({ repo, pr, threadId }, { run = ghRun } = {}) {
+export async function unresolveReviewThread({ repo, pr, threadId }: { repo: string; pr: number; threadId: string }, { run = ghRun }: { run?: Run } = {}) {
   const thread = (await gql(run, THREAD_QUERY, threadId))?.data?.node;
   const onPr = thread?.pullRequest;
   if (!thread?.id || onPr?.number !== pr || onPr?.repository?.nameWithOwner?.toLowerCase() !== repo.toLowerCase()) {
@@ -74,36 +76,34 @@ export async function unresolveReviewThread({ repo, pr, threadId }, { run = ghRu
   return { ok: true, threadId, isResolved: false };
 }
 
-function parseError(message) {
+function parseError(message: string) {
   return Object.assign(new Error(message), { usage: USAGE });
 }
 
-export function parseCliArgs(argv) {
-  const values = Object.fromEntries(parseCliTokens(argv, {
+interface UnresolveOptions extends OutputOptions {
+  repo: string;
+  pr: number;
+  threadId: string;
+}
+
+export function parseCliArgs(argv: string[]): UnresolveOptions {
+  const args = parseCommandArgs<UnresolveOptions>(argv, {
     ...COMMAND_OPTIONS,
     silent: { ...COMMAND_OPTIONS.silent, inline: "refuse" },
     repo: { type: "string" },
     pr: { type: "string" },
     "thread-id": { type: "string" },
-  }, parseError, { help: true }).values);
-  if (values.help) return { help: true };
-  for (const name of ["repo", "pr", "thread-id"]) {
-    if (!values[name]) throw parseError(`Missing required option: --${name}`);
-  }
-  const { owner, name } = parseRepoSlug(values.repo);
-  const threadId = values["thread-id"].trim();
+  }, parseError, { positionalLabel: null });
+  if (args.help) return args;
+  if (!args.repo) throw parseError("Missing required option: --repo");
+  if (!args.pr) throw parseError("Missing required option: --pr");
+  const threadId = args.threadId?.trim();
   if (!threadId) throw parseError("Missing required option: --thread-id");
-  return {
-    repo: `${owner}/${name}`,
-    pr: parsePositiveInteger(values.pr, "--pr", parseError),
-    threadId,
-    jq: values.jq,
-    silent: values.silent === true,
-    fields: values.fields,
-  };
+  const { owner, name } = parseRepoSlug(args.repo);
+  return { ...args, repo: `${owner}/${name}`, pr: parsePositiveInteger(String(args.pr), "--pr", parseError), threadId };
 }
 
-const SHELL = {
+const SHELL: CommandShell<UnresolveOptions, Awaited<ReturnType<typeof unresolveReviewThread>>> = {
   usage: `${USAGE}\n`,
   parse: parseCliArgs,
   operate: (parsed) => unresolveReviewThread(parsed),
@@ -111,7 +111,7 @@ const SHELL = {
   strictPaths: false,
 };
 
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

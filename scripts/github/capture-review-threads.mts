@@ -11,7 +11,7 @@ import {
 } from "../_core-helpers.mts";
 import { parseCliTokens, parsePrNumber } from "@dev-loops/core/cli/primitives";
 import { REVIEW_THREADS_QUERY } from "@dev-loops/core/github/pr-reads";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
 import { fetchGithubReviewThreadsPayload } from "./_review-threads-read.mts";
 export { fetchGithubReviewThreadsPayload, REVIEW_THREADS_QUERY };
@@ -53,14 +53,28 @@ Exit codes:
   2   Invalid --jq filter
   3   Comment trust config refused (stderr JSON with a state field)
 `;
-const bareFlag = (flag) => ({
+interface CaptureOptions extends OutputOptions {
+  help: boolean;
+  inputPath?: string;
+  outputPath?: string;
+  repo?: string;
+  pr?: number;
+  unresolved: boolean;
+  bodies: boolean;
+}
+
+interface Seams {
+  stdin?: NodeJS.ReadableStream;
+}
+
+const bareFlag = (flag: string) => ({
   type: "boolean" as const,
-  read: (value) => {
+  read: (value: string) => {
     throw new Error(`${flag} is a bare flag and takes no value (got "${value}")`);
   },
 });
 
-export function parseCaptureCliArgs(argv) {
+export function parseCaptureCliArgs(argv: string[]) {
   const { values } = parseCliTokens(argv, {
     ...COMMAND_OPTIONS,
     input: { type: "string" },
@@ -70,7 +84,7 @@ export function parseCaptureCliArgs(argv) {
     unresolved: bareFlag("--unresolved"),
     bodies: bareFlag("--bodies"),
   }, null, { help: true });
-  const options = {
+  const options: CaptureOptions = {
     help: values.get("help") === true,
     inputPath: values.get("input"),
     outputPath: values.get("output"),
@@ -97,7 +111,7 @@ export function parseCaptureCliArgs(argv) {
   }
   return options;
 }
-function createSuccessPayload(source, result, outputPath) {
+function createSuccessPayload(source: object, result: object, outputPath?: string) {
   return {
     ok: true,
     source,
@@ -105,11 +119,11 @@ function createSuccessPayload(source, result, outputPath) {
     ...result,
   };
 }
-async function writeOutputFile(outputPath, payload) {
+async function writeOutputFile(outputPath: string, payload: object) {
   await mkdir(path.dirname(outputPath), { recursive: true });
   await writeFile(outputPath, `${JSON.stringify(payload)}\n`, "utf8");
 }
-async function operate(options, { env, ghCommand, stdin = process.stdin }) {
+async function operate(options: CaptureOptions, { env, ghCommand, stdin = process.stdin }: CommandContext & Seams) {
   const parse = options.unresolved ? parseUnresolvedThreadBodies : parseReviewThreads;
   let source;
   let parsed;
@@ -139,7 +153,7 @@ async function operate(options, { env, ghCommand, stdin = process.stdin }) {
   }
   return payload;
 }
-const SHELL = {
+const SHELL: CommandShell<CaptureOptions, Awaited<ReturnType<typeof operate>>, Seams> = {
   usage: HELP,
   parse: parseCaptureCliArgs,
   operate,
@@ -147,7 +161,7 @@ const SHELL = {
   formatError: formatCliError,
   strictPaths: false,
 };
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

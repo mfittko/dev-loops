@@ -6,7 +6,7 @@ import { LIST_REVIEW_THREADS_QUERY, readReviewThreads } from "@dev-loops/core/gi
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { isTrustedGraphqlComment, UNTRUSTED_COMMENT_REMEDY } from "@dev-loops/core/github/comment-trust";
 import { authorMatchesFilter } from "./_review-thread-mutations.mts";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
 
 export { LIST_REVIEW_THREADS_QUERY };
@@ -59,9 +59,33 @@ Exit codes:
   2  Invalid --jq filter
   3  Comment trust config refused (stderr JSON with a state field)`.trim();
 
-const parseError = (message) => Object.assign(new Error(message), { usage: USAGE });
+const parseError = (message: string) => Object.assign(new Error(message), { usage: USAGE });
 
-export function parseListReviewThreadsCliArgs(argv) {
+interface ListOptions extends OutputOptions {
+  help: boolean;
+  repo: string;
+  pr: number;
+  unresolvedOnly: boolean;
+  author?: string;
+}
+
+interface ThreadComment {
+  databaseId?: number;
+  body?: string | null;
+  author?: { login?: string } | null;
+  pullRequestReview?: { state?: string } | null;
+}
+
+interface ThreadNode {
+  id?: string;
+  isResolved?: boolean;
+  isOutdated?: boolean;
+  path?: string | null;
+  line?: number | null;
+  comments?: { nodes?: ThreadComment[]; pageInfo?: { hasNextPage?: boolean } };
+}
+
+export function parseListReviewThreadsCliArgs(argv: string[]) {
   const { values } = parseCliTokens(argv, {
     ...COMMAND_OPTIONS,
     repo: { type: "string" },
@@ -69,10 +93,10 @@ export function parseListReviewThreadsCliArgs(argv) {
     "unresolved-only": { type: "boolean", inline: "ignore" },
     author: { type: "string" },
   }, parseError, { help: true });
-  const options = {
+  const options: ListOptions = {
     help: values.get("help") === true,
     repo: values.get("repo")?.trim(),
-    pr: undefined,
+    pr: values.get("pr"),
     unresolvedOnly: values.has("unresolved-only"),
     author: values.get("author")?.trim(),
     jq: values.get("jq"),
@@ -92,7 +116,7 @@ export function parseListReviewThreadsCliArgs(argv) {
   return options;
 }
 
-function excerptBody(rawBody, max = BODY_EXCERPT_MAX_CHARS) {
+function excerptBody(rawBody: unknown, max = BODY_EXCERPT_MAX_CHARS) {
   const text = typeof rawBody === "string" ? rawBody.trim() : "";
   if (text.length <= max) {
     return text;
@@ -106,7 +130,7 @@ function excerptBody(rawBody, max = BODY_EXCERPT_MAX_CHARS) {
 // comment (ids and logins are not prompt text), so a reply targets a top-level comment.
 // A thread whose comments connection has a next page is not provably all-untrusted:
 // it stays listed (a blocker) with no text.
-function normalizeThreadNode(node, bodyMax) {
+function normalizeThreadNode(node: ThreadNode, bodyMax: number) {
   const comments = Array.isArray(node?.comments?.nodes) ? node.comments.nodes : [];
   const trustedComment = comments.find((comment) => isTrustedGraphqlComment(comment, { allowCopilot: true })) ?? null;
   const truncated = node?.comments?.pageInfo?.hasNextPage === true;
@@ -116,10 +140,10 @@ function normalizeThreadNode(node, bodyMax) {
   }
   const trustIncomplete = trustedComment === null && comments.length > 0 && truncated;
   const rootComment = comments[0];
-  const commentId = Number.isFinite(rootComment?.databaseId) ? rootComment.databaseId : null;
+  const commentId = Number.isFinite(rootComment?.databaseId) ? rootComment?.databaseId ?? null : null;
   // bodyCommentId is the comment whose text `body` carries: the full-body join keys on it, since
   // the root may be untrusted (empty body in the snapshot) while a trusted reply supplies the text.
-  const bodyCommentId = Number.isFinite(trustedComment?.databaseId) ? trustedComment.databaseId : null;
+  const bodyCommentId = Number.isFinite(trustedComment?.databaseId) ? trustedComment?.databaseId ?? null : null;
   const authorLogin = rootComment?.author?.login;
   const author = typeof authorLogin === "string" && authorLogin.length > 0 ? authorLogin : null;
   return {
@@ -139,14 +163,26 @@ function normalizeThreadNode(node, bodyMax) {
   };
 }
 
+interface ReadTarget {
+  repo: string;
+  pr: number;
+}
+
+interface ReadOptions {
+  env?: NodeJS.ProcessEnv;
+  ghCommand?: string;
+  runChild?: typeof defaultRunChild;
+  bodyMax?: number;
+}
+
 /** Trusted threads only (ADR 0238). Use fetchAllReviewThreadsWithSkips to also read the skipped untrusted threads. */
-export async function fetchAllReviewThreads(target, options) {
+export async function fetchAllReviewThreads(target: ReadTarget, options?: ReadOptions) {
   return (await fetchAllReviewThreadsWithSkips(target, options)).threads;
 }
 
 export async function fetchAllReviewThreadsWithSkips(
-  { repo, pr },
-  { env = process.env, ghCommand = "gh", runChild = defaultRunChild, bodyMax = BODY_EXCERPT_MAX_CHARS } = {},
+  { repo, pr }: ReadTarget,
+  { env = process.env, ghCommand = "gh", runChild = defaultRunChild, bodyMax = BODY_EXCERPT_MAX_CHARS }: ReadOptions = {},
 ) {
   const nodes = await readReviewThreads({ repo, pr }, {
     query: LIST_REVIEW_THREADS_QUERY,
@@ -166,7 +202,7 @@ export async function fetchAllReviewThreadsWithSkips(
   return { threads, skipped };
 }
 
-export function filterThreads(threads, { unresolvedOnly = false, author = undefined } = {}) {
+export function filterThreads<T extends { isResolved: boolean; author: string | null }>(threads: T[], { unresolvedOnly = false, author }: { unresolvedOnly?: boolean; author?: string } = {}) {
   // "all" is a match-everything sentinel: bypass the author filter entirely so
   // threads with a missing/ghost first-comment author (author null) still list.
   // authorMatchesFilter deliberately rejects empty logins for its reply-resolve
@@ -185,14 +221,14 @@ export function filterThreads(threads, { unresolvedOnly = false, author = undefi
   });
 }
 
-async function operate(options, { env, ghCommand }) {
+async function operate(options: ListOptions, { env, ghCommand }: CommandContext) {
   const { threads: allThreads, skipped } = await fetchAllReviewThreadsWithSkips({ repo: options.repo, pr: options.pr }, { env, ghCommand });
   const threads = filterThreads(allThreads, { unresolvedOnly: options.unresolvedOnly, author: options.author });
   const skippedUntrusted = options.unresolvedOnly ? skipped.filter((thread) => !thread.isResolved) : skipped;
   return { ok: true, repo: options.repo, pr: options.pr, threads, ...(skippedUntrusted.length > 0 ? { skippedUntrusted } : {}) };
 }
 
-const SHELL = {
+const SHELL: CommandShell<ListOptions, Awaited<ReturnType<typeof operate>>> = {
   usage: `${USAGE}\n`,
   parse: parseListReviewThreadsCliArgs,
   operate,
@@ -201,7 +237,7 @@ const SHELL = {
   strictPaths: false,
 };
 
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
