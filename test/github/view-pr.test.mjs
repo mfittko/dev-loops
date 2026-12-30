@@ -80,15 +80,9 @@ test("viewPr: a field without a gh-wire reader is read by gh, also beside a know
 
 // Wiring: the command's parser, viewPr and its `.pr` root key. The shell rules are proved
 // once in test/lib/run-read-command-cli.test.mjs.
-test("runCli: --json body --jq .body resolves against the requested field; a missing path exits non-zero (AC1, AC2)", async () => {
+test("runCli: --json body --jq .body resolves against the requested field (AC1, AC2)", async () => {
   const { run } = stubGh({ body: "pr body" });
   const stdout = captureStream();
   assert.equal(await runCli(["--repo", "o/n", "--pr", "7", "--json", "body", "--jq", ".body"], { run, stdout }), 0);
   assert.equal(stdout.get().trim(), "pr body");
-
-  const { run: run2 } = stubGh({ title: "t" });
-  const stderr = captureStream();
-  const code = await runCli(["--repo", "o/n", "--pr", "7", "--json", "title", "--jq", ".body"], { run: run2, stdout: captureStream(), stderr });
-  assert.notEqual(code, 0);
-  assert.match(stderr.get(), /\.pr\.title/);
 });

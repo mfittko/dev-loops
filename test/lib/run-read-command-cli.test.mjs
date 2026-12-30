@@ -194,4 +194,5 @@ test("jqRootKey merges the inner object under the envelope; a path matching no f
   const miss = await run(".bdoy");
   assert.equal(miss.code, 2);
   assert.match(miss.err, /matches no field/);
+  assert.match(miss.err, /\.issue\.body/);
 });
