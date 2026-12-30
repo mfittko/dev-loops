@@ -167,7 +167,12 @@ Optional:
 
 ${JQ_OUTPUT_USAGE}
 `.trim();
-function parseError(message) {
+// Findings, verdicts, plans and ledgers are parsed JSON; each field is checked where it is read.
+type Json = any;
+type LogOptions = { help?: boolean; repo: string; pr: number; gate: string; headSha: string; verdict?: string; findings?: string; findingsFile?: string; fullLabel?: boolean; executionMode?: string; inlineReason?: string; judgeVerdict?: string; tmpRoot?: string; contextTmpRoot?: string; specAuthority?: string; rejudgeSameRound?: boolean; amendText?: string; jq?: string; silent?: boolean; fields?: string };
+type RoundKey = { repo: string; pr: number; gate: string; headSha: string; contextTmpRoot?: string };
+type RoundIdentity = { roundId: string | null; judgeExecution: string | null; completed: boolean };
+function parseError(message: string) {
   return Object.assign(new Error(message), { usage: USAGE });
 }
 // Mirrors upsert-checkpoint-verdict.mjs's own GATE_EXECUTION_MODES/
@@ -177,7 +182,7 @@ function parseError(message) {
 // the one behavior this vocabulary drives in this file.
 const GATE_EXECUTION_MODES = new Set(["fanout_fanin", "inline_single_agent"]);
 const DEFAULT_EXECUTION_MODE = "inline_single_agent";
-function normalizeExecutionMode(value) {
+function normalizeExecutionMode(value: unknown) {
   const normalized = typeof value === "string" ? value.trim().toLowerCase() : "";
   return GATE_EXECUTION_MODES.has(normalized) ? normalized : null;
 }
@@ -191,11 +196,11 @@ export const VALID_DISPOSITIONS = new Set(["unjudged", "accepted-for-fix", "defe
 // by both flags so they carry identical validation — flagLabel only changes the
 // error-message prefix (--findings vs --findings-file).
 const REMEDY_KINDS = ["evidence_only", "pr_body"];
-function validateFindingsArray(parsed, flagLabel) {
+function validateFindingsArray(parsed: Json, flagLabel: string) {
   if (!Array.isArray(parsed)) {
     throw parseError(`${flagLabel} must be a JSON array`);
   }
-  const entries = parsed.map((f, i) => {
+  const entries = parsed.map((f: Json, i: number) => {
     if (!f || typeof f !== "object") {
       throw parseError(`${flagLabel}[${i}] must be an object`);
     }
@@ -210,7 +215,7 @@ function validateFindingsArray(parsed, flagLabel) {
     if (!f.summary || typeof f.summary !== "string" || f.summary.trim().length === 0) {
       throw parseError(`${flagLabel}[${i}].summary is required`);
     }
-    const entry = {
+    const entry: Json = {
       severity: f.severity,
       angle: f.angle.trim(),
       summary: f.summary.trim(),
@@ -240,7 +245,7 @@ function validateFindingsArray(parsed, flagLabel) {
       // against the TRIMMED form — an untrimmed entry would derive
       // "needs-answer"/locatable here yet never match a real in-diff position
       // later, silently downgrading it at a different layer.
-      entry.files = f.files.filter(x => typeof x === "string" && x.trim().length > 0).map(x => x.trim());
+      entry.files = f.files.filter((x: Json) => typeof x === "string" && x.trim().length > 0).map((x: Json) => x.trim());
     }
     if ("line" in f) {
       if (!Number.isInteger(f.line) || f.line < 1) {
@@ -375,7 +380,7 @@ function validateFindingsArray(parsed, flagLabel) {
   }
   // GATE-EXEC-THREAD-DISPOSITION: a high or an all-nit cluster is never deferred, on every input path
   // (the --judge-verdict branch re-checks the projected clusters). Unstamped findings are their own cluster.
-  const groups = new Map();
+  const groups = new Map<unknown, { e: Json; i: number }[]>();
   for (const [i, e] of entries.entries()) {
     const key = e.clusterId ?? `solo:${i}`;
     groups.set(key, [...(groups.get(key) ?? []), { e, i }]);
@@ -383,7 +388,7 @@ function validateFindingsArray(parsed, flagLabel) {
   for (const members of groups.values()) {
     const blocked = members.some(({ e }) => e.judgeDisposition === "defer") ? neverDeferredSeverity(members.map(({ e }) => e)) : null;
     if (blocked) {
-      throw parseError(`${flagLabel}[${members.find(({ e }) => e.judgeDisposition === "defer").i}].judgeDisposition "defer" reaches a cluster whose severity is ${blocked}; a high or an all-nit cluster is never deferred (GATE-EXEC-THREAD-DISPOSITION)`);
+      throw parseError(`${flagLabel}[${members.find(({ e }) => e.judgeDisposition === "defer")!.i /* cast: `blocked` needs a defer member */}].judgeDisposition "defer" reaches a cluster whose severity is ${blocked}; a high or an all-nit cluster is never deferred (GATE-EXEC-THREAD-DISPOSITION)`);
     }
   }
   return entries;
@@ -391,7 +396,7 @@ function validateFindingsArray(parsed, flagLabel) {
 // Resolve the findings array from either --findings (inline JSON) or
 // --findings-file (a path), with identical validation either way. Shared
 // plumbing lives in _findings-input.mjs.
-function resolveFindings(options) {
+function resolveFindings(options: LogOptions) {
   return resolveFindingsInput(options, { parseError, validate: validateFindingsArray });
 }
 /**
@@ -402,7 +407,7 @@ function resolveFindings(options) {
  * dispatch membership (readContextFanout + dispatchUnitsFromFanout); a caller-supplied
  * `dispatchUnits` key in `raw` is dropped, never trusted.
  */
-export function parseProvenanceJson(raw, resolvedGroups = null, dispatchUnits = null, unitBound = undefined) {
+export function parseProvenanceJson(raw: string, resolvedGroups: Json = null, dispatchUnits: Json = null, unitBound: Json = undefined) {
   let parsed;
   try {
     parsed = JSON.parse(raw);
@@ -418,14 +423,14 @@ export function parseProvenanceJson(raw, resolvedGroups = null, dispatchUnits = 
   if (!Array.isArray(parsed.perAngle)) {
     throw parseError("provenance.perAngle must be an array");
   }
-  const perAngle = parsed.perAngle.map((a, i) => {
+  const perAngle = parsed.perAngle.map((a: Json, i: number) => {
     if (!a || typeof a !== "object" || Array.isArray(a)) {
       throw parseError(`provenance.perAngle[${i}] must be an object`);
     }
     if (typeof a.angle !== "string" || a.angle.trim().length === 0) {
       throw parseError(`provenance.perAngle[${i}].angle is required`);
     }
-    const entry = { angle: a.angle.trim() };
+    const entry: Json = { angle: a.angle.trim() };
     for (const key of ["reviewer", "dispatchId", "model", "group"]) {
       if (key in a) {
         if (typeof a[key] !== "string" || a[key].trim().length === 0) {
@@ -459,7 +464,7 @@ export function parseProvenanceJson(raw, resolvedGroups = null, dispatchUnits = 
     }
     return entry;
   });
-  const normalized = { distinctReviewers: parsed.distinctReviewers, perAngle };
+  const normalized: Json = { distinctReviewers: parsed.distinctReviewers, perAngle };
   // Internal-consistency gate: a distinctReviewers claim must be backed by that
   // many distinct recorded reviewer identities (closes the {n, perAngle:[]} loophole).
   const consistencyError = provenanceConsistencyError(normalized);
@@ -492,7 +497,7 @@ export function parseProvenanceJson(raw, resolvedGroups = null, dispatchUnits = 
  * @param {{ repoRoot?: string }} [options]
  * @returns {Promise<{ warning: string|null }>}
  */
-export async function checkProvenanceAngleCoverage(provenance, gate, { repoRoot = process.cwd() } = {}) {
+export async function checkProvenanceAngleCoverage(provenance: Json, gate: string, { repoRoot = process.cwd() } = {}) {
   const { config } = await loadDevLoopConfigStrict({ repoRoot });
   const gateKey = resolveGateAngleCatalogKey(gate);
   // Standalone review dispatches the draft + pre-approval union and has no mandatory floor of its own.
@@ -523,7 +528,7 @@ export async function checkProvenanceAngleCoverage(provenance, gate, { repoRoot 
  * plan. The plan is never used to construct provenance: it only proves that
  * the already-validated fresh rows describe exactly the units actually emitted.
  */
-export async function verifyEmitPlanProvenance(planPath, provenance, round, { repoRoot = process.cwd(), findings } = {}) {
+export async function verifyEmitPlanProvenance(planPath: string, provenance: Json, round: { repo: string; pr: number; gate: string; headSha: string }, { repoRoot = process.cwd(), findings }: { repoRoot?: string; findings?: Json } = {}) {
   let plan;
   const fullPath = path.resolve(repoRoot, planPath);
   try {
@@ -540,7 +545,7 @@ export async function verifyEmitPlanProvenance(planPath, provenance, round, { re
     throw parseError(`cannot verify the emit plan "${planPath}": the findings log carries no provenance.perAngle. Recovery: rerun the consolidate-fanin command of the round with --emit-plan and --ledger-out, then rerun this command.`);
   }
   const allCarried = plan.pending === true && provenance.perAngle.length > 0
-    && provenance.perAngle.every((entry) => entry.carriedFromHead !== undefined);
+    && provenance.perAngle.every((entry: Json) => entry.carriedFromHead !== undefined);
   if (plan.ok !== true || !Array.isArray(plan.units) || (plan.units.length === 0 && !allCarried) || plan.count !== plan.units.length) {
     throw parseError(`cannot verify emit-plan provenance: the emit plan "${planPath}" must carry a non-empty units array whose length equals count, or a pending zero-unit plan backed entirely by carried provenance`);
   }
@@ -585,7 +590,7 @@ export async function verifyEmitPlanProvenance(planPath, provenance, round, { re
   }
 
   const actual = new Map();
-  for (const entry of provenance.perAngle.filter((item) => item.carriedFromHead === undefined)) {
+  for (const entry of provenance.perAngle.filter((item: Json) => item.carriedFromHead === undefined)) {
     if (actual.has(entry.angle)) {
       throw parseError(`provenance.perAngle records fresh angle ${JSON.stringify(entry.angle)} more than once; it cannot correspond to one emitted unit`);
     }
@@ -614,7 +619,7 @@ export async function verifyEmitPlanProvenance(planPath, provenance, round, { re
     throw parseError(`provenance.distinctReviewers (${provenance.distinctReviewers}) is smaller than the emit plan's ${plan.units.length} fresh dispatch units`);
   }
 }
-export function parseWriteGateFindingsLogCliArgs(argv) {
+export function parseWriteGateFindingsLogCliArgs(argv: string[]): LogOptions {
   const { tokens } = parseArgs({
     args: [...argv],
     options: {
@@ -641,7 +646,7 @@ export function parseWriteGateFindingsLogCliArgs(argv) {
     strict: false,
     tokens: true,
   });
-  const options = {
+  const options: Partial<LogOptions> = {
     repo: undefined,
     pr: undefined,
     gate: undefined,
@@ -666,7 +671,7 @@ export function parseWriteGateFindingsLogCliArgs(argv) {
       continue;
     }
     if (token.name === "help") {
-      return { help: true };
+      return { help: true } as LogOptions; // cast: a caller checks `help` before it reads another key.
     }
     if (token.name === "repo") {
       options.repo = requireTokenValue(token, parseError).trim();
@@ -737,7 +742,8 @@ export function parseWriteGateFindingsLogCliArgs(argv) {
     }
     if (token.name === "context-tmp-root") {
       options.contextTmpRoot = requireTokenValue(token, parseError).trim();
-      if (options.contextTmpRoot.length === 0) throw parseError("--context-tmp-root requires a non-empty path");
+      // cast: set on the line above.
+      if (options.contextTmpRoot!.length === 0) throw parseError("--context-tmp-root requires a non-empty path");
       continue;
     }
     if (token.name === "rejudge-same-round") {
@@ -750,14 +756,15 @@ export function parseWriteGateFindingsLogCliArgs(argv) {
     }
     if (token.name === "amend-text") {
       options.amendText = requireTokenValue(token, parseError).trim();
-      if (options.amendText.length === 0) throw parseError("--amend-text requires a non-empty path");
+      // cast: set on the line above.
+      if (options.amendText!.length === 0) throw parseError("--amend-text requires a non-empty path");
       continue;
     }
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw unknownArgumentError(token.rawName, parseError, { help: true });
+    throw unknownArgumentError((token as { rawName: string }).rawName, parseError, { help: true }); // cast: only an option token reaches this line.
   }
   // An omitted mode stays undefined: writeGateFindingsLog resolves it from the round artifacts.
-  const missing = ["repo", "pr", "gate", "headSha"]
+  const missing = (["repo", "pr", "gate", "headSha"] as const)
     .filter(k => options[k] === undefined);
   if (missing.length > 0) {
     throw parseError(`Missing required arguments: ${missing.join(", ")}`);
@@ -765,8 +772,8 @@ export function parseWriteGateFindingsLogCliArgs(argv) {
   if (options.amendText !== undefined) {
     const allowed = new Set(["repo", "pr", "gate", "head-sha", "tmp-root", "amend-text", ...Object.keys(JQ_OUTPUT_PARSE_OPTIONS)]);
     const other = tokens.find((token) => token.kind === "option" && !allowed.has(token.name));
-    if (other) throw parseError(`--amend-text does not accept ${other.rawName}`);
-    return options;
+    if (other) throw parseError(`--amend-text does not accept ${(other as { rawName: string }).rawName}`); // cast: `find` kept an option token.
+    return options as LogOptions; // cast: the `missing` check above refused each missing required key.
   }
   if (options.findings === undefined && options.findingsFile === undefined) {
     throw parseError("Missing required arguments: findings (pass --findings <json> or --findings-file <path>)");
@@ -777,7 +784,7 @@ export function parseWriteGateFindingsLogCliArgs(argv) {
   if (options.rejudgeSameRound && (options.judgeVerdict !== undefined || options.specAuthority !== undefined)) {
     throw parseError("GATE-LEDGER-REJUDGE-SAME-ROUND: --rejudge-same-round does not accept --judge-verdict or --spec-authority; only the findings are compared (rejudge-input-unsupported)");
   }
-  return options;
+  return options as LogOptions; // cast: the `missing` check above refused each missing required key.
 }
 // The gate-artifact path scheme lives in the leaf module _gate-artifact-paths.mjs
 // (see its header): write-gate-context.mjs imports it too, so neither consumer
@@ -791,12 +798,12 @@ export { buildLogPath };
  * `spec-authority-verdict.json` of the judge verdict. An absent sibling is a
  * no-op. An unreadable, invalid, or identity-mismatched one fails closed.
  */
-async function applySiblingSpecAuthorityVerdict(findings, judgePath, identity, order) {
+async function applySiblingSpecAuthorityVerdict(findings: Json[], judgePath: string, identity: Json, order: Json) {
   const verdictPath = path.join(path.dirname(judgePath), "spec-authority-verdict.json");
   let raw;
   try {
     raw = await readFile(verdictPath, "utf8");
-  } catch (error) {
+  } catch (error: any) {
     if (error?.code === "ENOENT") return findings;
     throw parseError(`spec-authority verdict ${verdictPath} could not be read: ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -804,13 +811,13 @@ async function applySiblingSpecAuthorityVerdict(findings, judgePath, identity, o
   try {
     validated = validateSpecAuthorityVerdict(withoutCopilotBodyDecision(JSON.parse(raw), order), {
       findingsCount: findings.length,
-      clusterIds: findings.map((f) => f?.clusterId),
+      clusterIds: findings.map((f: Json) => f?.clusterId),
       criterionIds: identity?.checkedCriteria,
     });
-  } catch (error) {
+  } catch (error: any) {
     throw parseError(`spec-authority verdict ${verdictPath} failed validation${error?.code ? ` [${error.code}]` : ""}: ${error instanceof Error ? error.message : String(error)}`);
   }
-  for (const key of ["specDigest", "headSha", "contentDigest"]) {
+  for (const key of ["specDigest", "headSha", "contentDigest"] as const) {
     if (validated[key] !== identity[key]) {
       throw parseError(`spec-authority verdict ${verdictPath} ${key} ${JSON.stringify(validated[key])} does not match --spec-authority ${JSON.stringify(identity[key])} (fail closed)`);
     }
@@ -818,7 +825,7 @@ async function applySiblingSpecAuthorityVerdict(findings, judgePath, identity, o
   const conflicts = validated.decisions
     .filter((d) => d.outcome === SPEC_AUTHORITY_OUTCOMES.FINDING_CONFLICTS)
     .map((d) => d.index);
-  for (const d of validated.decisions) {
+  for (const d of validated.decisions as Json[]) { // cast: the decision type omits `remedyKind`, which the verdict JSON carries.
     if (d.outcome === SPEC_AUTHORITY_OUTCOMES.VALID_COMPLIANT && (d.remedyKind === "evidence_only" || d.remedyKind === "pr_body")) findings[d.index].remedyKind = d.remedyKind;
   }
   return markPendingHumanDecisions(rejectFindingConflicts(findings, conflicts), validated.humanDecisionIndices);
@@ -840,7 +847,7 @@ async function applySiblingSpecAuthorityVerdict(findings, judgePath, identity, o
  * entries) returns `[]`, which the pairing guard rejects as a shape error.
  * @returns {Promise<object|null>} the raw fanout plan (dispatchUnitsFromFanout expands it into units)
  */
-async function readContextFanout({ repo, pr, gate, headSha, contextTmpRoot }, repoRoot) {
+async function readContextFanout({ repo, pr, gate, headSha, contextTmpRoot }: RoundKey, repoRoot: string) {
   const contextPath = path.resolve(repoRoot, buildGateContextPath({
     repo,
     pr,
@@ -851,7 +858,7 @@ async function readContextFanout({ repo, pr, gate, headSha, contextTmpRoot }, re
   let raw;
   try {
     raw = await readFile(contextPath, "utf8");
-  } catch (error) {
+  } catch (error: any) {
     if (error?.code === "ENOENT") return null;
     throw parseError(`gate-context artifact ${contextPath} could not be read for dispatch membership: ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -869,22 +876,22 @@ async function readContextFanout({ repo, pr, gate, headSha, contextTmpRoot }, re
 // The dispatch units of one already-read context fanout plan (null when absent).
 // The writer derives the units and the recorded unit bound (`fanout.unitBound`,
 // 5 when absent) from the one read so they always come from the same artifact.
-function dispatchUnitsFromFanout(fanout, config) {
+function dispatchUnitsFromFanout(fanout: Json, config: Parameters<typeof configuredFanoutGroupNames>[0]) {
   if (fanout === null) return null;
   const configuredGroupNames = configuredFanoutGroupNames(config);
   return expandDispatchUnits(fanout.groups, configuredGroupNames, fanout.unitBound).map(({ name, angles }) => ({ name, angles }));
 }
 
 // SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT: a record that pins the round's spec digest is an open human decision, whatever its gate or head. Another digest means the spec changed, so the record is inert. Unreadable records are skipped.
-export async function refuseOpenHumanDecision(options, repoRoot, specDigest, outcome = "no findings log is written") {
+export async function refuseOpenHumanDecision(options: { repo: string; pr: number; gate: string; headSha: string; tmpRoot?: string }, repoRoot: string, specDigest: string | undefined, outcome = "no findings log is written") {
   const dir = path.dirname(path.resolve(repoRoot, buildHumanDecisionPath({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot || resolveGateArtifactTmpRoot(repoRoot) })));
   const names = (await readdir(dir).catch(() => [])).filter((n) => n.endsWith(".json")).sort();
-  const open = [];
+  const open: string[] = [];
   for (const name of names) {
     try {
       const record = JSON.parse(await readFile(path.join(dir, name), "utf8"));
       // A caller with no known digest cannot prove a record inert, so every record stays open.
-      if (specDigest === undefined || record.specDigest === specDigest) open.push(...record.findings.map((f) => `${record.gate} at ${record.headSha}: ${f.fingerprint} ${f.rationale}`));
+      if (specDigest === undefined || record.specDigest === specDigest) open.push(...record.findings.map((f: Json) => `${record.gate} at ${record.headSha}: ${f.fingerprint} ${f.rationale}`));
     } catch { /* unreadable record: skipped */ }
   }
   if (open.length === 0) return;
@@ -897,19 +904,19 @@ export async function refuseOpenHumanDecision(options, repoRoot, specDigest, out
   throw Object.assign(new Error(message), { recovery });
 }
 
-async function verifyArtifactDigests(digests, reviewsDir, { repo, pr, gate, headSha, contextTmpRoot }) {
+async function verifyArtifactDigests(digests: Json, reviewsDir: string, { repo, pr, gate, headSha, contextTmpRoot }: RoundKey) {
   const recovery = `${buildFullEmissionRecovery({ repo, pr, gate, headSha, tmpRoot: contextTmpRoot })}; do not re-run fan-in or the judge on the changed artifacts`;
   if (digests === null || typeof digests !== "object" || Array.isArray(digests) || Object.values(digests).some((digest) => !/^sha256:[0-9a-f]{64}$/.test(String(digest)))) {
     throw Object.assign(parseError(`findings wrapper "artifactDigests" must map each angle to a "sha256:<64 hex>" digest. Recovery: ${recovery}`), { recovery });
   }
-  const changed = [];
+  const changed: string[] = [];
   for (const [angle, digest] of Object.entries(digests)) {
     // The canonical per-angle path emit-fanout-dispatch.mjs names in the unit's outputRefs.
     const file = path.join(reviewsDir, `${sanitizeScopeSegment(angle) || "angle"}.json`);
     let bytes;
     try {
       bytes = await readFile(file);
-    } catch (err) {
+    } catch (err: any) {
       changed.push(`${angle} (unreadable: ${file}, ${err.code ?? err.message})`);
       continue;
     }
@@ -922,17 +929,17 @@ async function verifyArtifactDigests(digests, reviewsDir, { repo, pr, gate, head
 const AMENDABLE_FINDING_FIELDS = ["summary", "recommendation", "failingCase"];
 const AMENDABLE_CLUSTER_FIELDS = ["judgeTitle", "judgeDetail", "judgeFix", "judgeReason"];
 
-async function readAmendment(amendPath) {
+async function readAmendment(amendPath: string) {
   let input;
   try {
     input = JSON.parse(await readFile(amendPath, "utf8"));
-  } catch (error) {
+  } catch (error: any) {
     throw parseError(`--amend-text cannot read "${amendPath}" as JSON: ${error.message}`);
   }
-  const filled = (value) => typeof value === "string" && value.trim().length > 0;
+  const filled = (value: unknown) => typeof value === "string" && value.trim().length > 0;
   if (!filled(input?.amendedBy)) throw parseError("--amend-text requires a non-empty amendedBy string");
   if (!Array.isArray(input.changes) || input.changes.length === 0) throw parseError("--amend-text requires a non-empty changes list");
-  input.changes.forEach((change, i) => {
+  input.changes.forEach((change: Json, i: number) => {
     if (!/^[0-9a-f]{16}$/.test(change?.fingerprint) || typeof change.from !== "string" || change.from.length === 0 || typeof change.to !== "string" || change.to === change.from) {
       throw parseError(`--amend-text changes[${i}] must be { fingerprint: 16 hex chars, from: non-empty string, to: string that differs from from }`);
     }
@@ -942,37 +949,37 @@ async function readAmendment(amendPath) {
 
 // Changes finding text of the live `review` ledger. The live file is the one copy that wins; the saved original ends
 // in no `.json`, so no ledger scan reads it as a round or as a disposition source.
-async function amendFindingText(options, repoRoot) {
-  const refuse = (reason, recovery) => Object.assign(new Error(`--amend-text refused: ${reason} Recovery: ${recovery}.`), { recovery });
+async function amendFindingText(options: LogOptions, repoRoot: string) {
+  const refuse = (reason: string, recovery: string) => Object.assign(new Error(`--amend-text refused: ${reason} Recovery: ${recovery}.`), { recovery });
   if (options.gate !== "review") {
     throw refuse(`only a review ledger can be amended, not ${options.gate}.`, "rerun with --gate review for a review ledger; a draft_gate or pre_approval_gate ledger is merge evidence and stays as written");
   }
-  const { amendedBy, changes } = await readAmendment(path.resolve(repoRoot, options.amendText));
+  const { amendedBy, changes } = await readAmendment(path.resolve(repoRoot, options.amendText!)); // cast: the caller checked `amendText`.
   if (options.tmpRoot) assertTmpRootOutsideLinkedWorktree(path.resolve(repoRoot, options.tmpRoot), repoRoot);
   const logPath = buildLogPath({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot || resolveGateArtifactTmpRoot(repoRoot) });
   const fullPath = path.resolve(repoRoot, logPath);
   let liveText;
   try {
     liveText = await readSealed(fullPath, { requireSeal: true });
-  } catch (error) {
+  } catch (error: any) {
     if (error?.code !== "ENOENT") throw error;
     throw refuse(`no sealed live ledger at ${logPath} (the file or its seal is missing).`, "write the ledger of the round first with gate write-findings-log --gate review and the round's --findings-file");
   }
   const ledger = JSON.parse(liveText);
-  const fingerprints = ledger.findings.map((f) => fingerprintFinding(f));
+  const fingerprints = ledger.findings.map((f: Json) => fingerprintFinding(f));
   // Replacements already made: a repeated change finds the field done, neither missing nor to be replaced again.
   const applied = new Set();
   for (const { fingerprint, from, to } of changes) {
-    const appliedKey = (f, key) => JSON.stringify([ledger.findings.indexOf(f), key, from, to]);
-    const members = ledger.findings.filter((_, i) => fingerprints[i] === fingerprint);
+    const appliedKey = (f: Json, key: string) => JSON.stringify([ledger.findings.indexOf(f), key, from, to]);
+    const members: Json[] = ledger.findings.filter((_: Json, i: number) => fingerprints[i] === fingerprint);
     if (members.length === 0) {
-      const listed = ledger.findings.map((f, i) => `${fingerprints[i]} ${f.files?.[0] ?? "-"} ${f.summary}`).join("; ");
+      const listed = ledger.findings.map((f: Json, i: number) => `${fingerprints[i]} ${f.files?.[0] ?? "-"} ${f.summary}`).join("; ");
       throw refuse(`unknown fingerprint ${fingerprint}. The live ledger holds: ${listed}.`, "copy the fingerprint from this list");
     }
     const clusters = new Set(members.map((f) => f.clusterId).filter(Number.isInteger));
-    const targets = [
-      ...members.flatMap((f) => AMENDABLE_FINDING_FIELDS.map((key) => [f, key])),
-      ...ledger.findings.filter((f) => members.includes(f) || clusters.has(f.clusterId)).flatMap((f) => AMENDABLE_CLUSTER_FIELDS.map((key) => [f, key])),
+    const targets: [Json, string][] = [
+      ...members.flatMap((f): [Json, string][] => AMENDABLE_FINDING_FIELDS.map((key) => [f, key])),
+      ...ledger.findings.filter((f: Json) => members.includes(f) || clusters.has(f.clusterId)).flatMap((f: Json): [Json, string][] => AMENDABLE_CLUSTER_FIELDS.map((key) => [f, key])),
     ]
       // QUESTION_DEFER_REASON is compared exactly by the review poster, so it is never amended.
       .filter(([f, key]) => !(key === "judgeReason" && f[key] === QUESTION_DEFER_REASON))
@@ -987,7 +994,7 @@ async function amendFindingText(options, repoRoot) {
       if (f[key].length === 0) throw refuse(`the change leaves ${key} of finding ${fingerprint} empty.`, fromLedger);
     }
   }
-  ledger.findings.forEach((f, i) => {
+  ledger.findings.forEach((f: Json, i: number) => {
     if ("fingerprint" in f && fingerprintFinding(f) !== fingerprints[i]) f.fingerprint = fingerprintFinding(f);
   });
   // Saved first under a content-derived name, so a rerun after a crash writes the same original again.
@@ -996,12 +1003,12 @@ async function amendFindingText(options, repoRoot) {
   const amendedAt = new Date().toISOString();
   const originalPath = `${logPath}${suffix}`;
   ledger.loggedAt = amendedAt;
-  ledger.amendments = [...(ledger.amendments ?? []), { amendedBy: amendedBy.trim(), amendedAt, originalPath, changes: changes.map(({ fingerprint, from, to }) => ({ fingerprint, from, to })) }];
+  ledger.amendments = [...(ledger.amendments ?? []), { amendedBy: amendedBy.trim(), amendedAt, originalPath, changes: changes.map(({ fingerprint, from, to }: Json) => ({ fingerprint, from, to })) }];
   await writeSealed(fullPath, JSON.stringify(ledger, null, 2) + "\n", { expectedLive: liveText });
   return { ok: true, path: logPath, originalPath, log: ledger };
 }
 
-export async function writeGateFindingsLog(options, { repoRoot = process.cwd() } = {}) {
+export async function writeGateFindingsLog(options: LogOptions, { repoRoot = process.cwd() } = {}): Promise<{ ok: boolean; path: string; log: Json; originalPath?: string; warning?: string; retainedRound?: string }> {
   if (options.amendText !== undefined) return amendFindingText(options, repoRoot);
   // The ledger write resolves against repoRoot (process.cwd() on the CLI), so the guard does too.
   if (options.tmpRoot) assertTmpRootOutsideLinkedWorktree(path.resolve(repoRoot, options.tmpRoot), repoRoot);
@@ -1028,7 +1035,7 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
   const emitPlanPath = path.resolve(repoRoot, buildGateEmitPlanPath(roundKey));
   const faninLedgerPath = path.resolve(repoRoot, buildGateFaninLedgerPath(roundKey));
   const reviewsDir = path.resolve(repoRoot, buildGateReviewsDir(roundKey));
-  const exists = (p) => access(p).then(() => true, () => false);
+  const exists = (p: string) => access(p).then(() => true, () => false);
   const [hasEmitPlan, hasReviewsDir] = await Promise.all([exists(emitPlanPath), exists(reviewsDir)]);
   const fanoutEvidence = hasEmitPlan ? `emit plan ${emitPlanPath}` : hasReviewsDir ? `per-angle findings dir ${reviewsDir}` : null;
   if (fanoutEvidence && options.executionMode === "inline_single_agent") {
@@ -1042,7 +1049,7 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
   if (executionMode === "fanout_fanin" && await exists(faninLedgerPath)) {
     try {
       faninLedger = JSON.parse(await readSealed(faninLedgerPath));
-    } catch (error) {
+    } catch (error: any) {
       throw error?.code === OUT_OF_BAND_WRITE
         ? Object.assign(new Error(`fan-in ledger ${faninLedgerPath} could not be read/parsed: ${error instanceof Error ? error.message : String(error)}`), { code: OUT_OF_BAND_WRITE })
         : parseError(`fan-in ledger ${faninLedgerPath} could not be read/parsed: ${error instanceof Error ? error.message : String(error)}`);
@@ -1058,16 +1065,17 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
   if (artifactDigests !== undefined) await verifyArtifactDigests(artifactDigests, reviewsDir, options);
   // The wrapper's reviewer-verified AC/DoD labels (consolidate-fanin's union).
   // Fail closed on a malformed value; persisted trimmed and deduplicated.
-  let verifiedItems;
+  let verifiedItems: string[] | undefined;
   if (rawVerifiedItems !== undefined) {
-    if (!Array.isArray(rawVerifiedItems) || rawVerifiedItems.some((item) => typeof item !== "string" || item.trim().length === 0)) {
+    if (!Array.isArray(rawVerifiedItems) || rawVerifiedItems.some((item: Json) => typeof item !== "string" || item.trim().length === 0)) {
       throw parseError('findings wrapper "verifiedItems" must be an array of non-empty strings');
     }
-    verifiedItems = [...new Set(rawVerifiedItems.map((item) => item.trim()))];
+    verifiedItems = [...new Set<string>(rawVerifiedItems.map((item: Json) => item.trim()))];
   }
   // The inline reviewer's entries enter the ledger here; a fan-out round's were checked at fan-in.
   // The round's context (`verifiedItemLabels`, pre_approval_gate only) is the copy that wins; a context without it keeps the check off.
-  if (executionMode === "inline_single_agent" && verifiedItems?.length > 0) {
+  // cast: `undefined > 0` is false, so a missing list skips the check.
+  if (executionMode === "inline_single_agent" && verifiedItems?.length! > 0) {
     const labels = (await readGateContext(roundKey, { repoRoot }))?.verifiedItemLabels;
     const entries = Array.isArray(labels) ? findUnknownVerifiedItems(verifiedItems, labels) : [];
     if (entries.length > 0) {
@@ -1084,7 +1092,7 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
   // out-of-range index, or dispositions that do not cover every finding.
   let findings = rawFindings;
   let reviewerFindings = rawFindings;
-  let copilotActedSeverities = [];
+  let copilotActedSeverities: Json[] = [];
   let scopeDrift;
   const specAuthorityIdentity = await readSpecAuthorityIdentity(
     options.specAuthority !== undefined ? path.resolve(repoRoot, options.specAuthority) : undefined,
@@ -1095,10 +1103,10 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
   // The round and execution identity stamped on this ledger: the emit-plan round id and the judge execution directory (`.../<j-id>/judge-verdict.json`), `null` when absent.
   let planRoundId = null;
   if (hasEmitPlan) {
-    let plan = {};
+    let plan: Json = {};
     try {
       plan = JSON.parse(await readFile(emitPlanPath, "utf8"));
-    } catch (error) {
+    } catch (error: any) {
       if (error?.code !== "ENOENT") throw parseError(`the emit plan ${emitPlanPath} could not be read/parsed: ${error instanceof Error ? error.message : String(error)}`);
     }
     planRoundId = typeof plan?.roundId === "string" && plan.roundId.length > 0 ? plan.roundId : null;
@@ -1120,7 +1128,7 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
     // Both ids embed their emission time (r<ms>-, j<ms>-): a judge emitted before this fan-out round belongs to an earlier same-head round.
     const roundEmittedMs = Number(/^r(\d+)-/.exec(planRoundId ?? "")?.[1]) || 0;
     // Without an emit plan roundEmittedMs is 0: a judge execution that the live or a retained same-head ledger already stamps as completed was consumed by an earlier round, so it is skipped.
-    const consumedJudges = new Set();
+    const consumedJudges = new Set<string>();
     const ledgerDir = path.dirname(fullPath);
     const ledgerStem = path.basename(fullPath, ".json");
     for (const name of await readdir(ledgerDir).catch(() => [])) {
@@ -1135,18 +1143,18 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
     // A judge execution emitted at or before the newest consumed one is superseded by it (each run supersedes the previous), so its late verdict is skipped too.
     const consumedWatermarkMs = Math.max(0, ...[...consumedJudges].map((id) => Number(/^j(\d+)-/.exec(id)?.[1]) || 0));
     // Both ids embed their emission time: order the candidates by it, then id, so the refusal names the latest judge verdict (never a superseded one in readdir order).
-    const candidates = [];
+    const candidates: { ms: number; entry: string; found: string }[] = [];
     for (const root of judgeRoots) {
       const judgeDir = path.resolve(repoRoot, buildGateArtifactPath({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: root, dir: "gate-judge" }));
-      let entries = [];
+      let entries: string[] = [];
       try {
         entries = await readdir(judgeDir);
-      } catch (error) {
+      } catch (error: any) {
         if (error?.code !== "ENOENT") throw error;
       }
       for (const entry of entries.filter((name) => Number(/^j(\d+)-[0-9a-f]+$/.exec(name)?.[1]) > Math.max(roundEmittedMs, consumedWatermarkMs))) {
         const found = path.join(judgeDir, entry, "judge-verdict.json");
-        if (await exists(found)) candidates.push({ ms: Number(/^j(\d+)-/.exec(entry)[1]), entry, found });
+        if (await exists(found)) candidates.push({ ms: Number(/^j(\d+)-/.exec(entry)![1]), entry, found }); // cast: the filter above matched this name.
       }
     }
     candidates.sort((a, b) => a.ms - b.ms || (a.entry < b.entry ? -1 : a.entry > b.entry ? 1 : 0));
@@ -1189,12 +1197,12 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
       : [...new Set([options.contextTmpRoot, options.tmpRoot || resolveGateArtifactTmpRoot(repoRoot), path.join(repoRoot, "tmp")].filter(Boolean))]
         .map((root) => path.join(path.resolve(repoRoot, buildGateArtifactPath({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: root, dir: "gate-judge" })), "judge-emit-plan.json"));
     // Read every candidate: only ENOENT is absent, and a candidate that exists but fails to parse is refused, never skipped.
-    const readablePlans = [];
+    const readablePlans: { path: string; plan: Json }[] = [];
     for (const candidate of judgePlanPaths) {
       let text;
       try {
         text = await readFile(candidate, "utf8");
-      } catch (error) {
+      } catch (error: any) {
         if (error?.code === "ENOENT") continue;
         throw parseError(`GATE-EXEC-COPILOT-BODY-TO-JUDGE: ${candidate} could not be read: ${error instanceof Error ? error.message : String(error)}`);
       }
@@ -1204,7 +1212,7 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
         throw parseError(`GATE-EXEC-COPILOT-BODY-TO-JUDGE: ${candidate} is not valid JSON: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
-    const pinningPlan = readablePlans.find(({ plan }) => plan?.workOrder?.secondModelClusterIds || plan?.workOrder?.requiredReads?.some((read) => read?.kind === "copilot-body-feedback"));
+    const pinningPlan = readablePlans.find(({ plan }) => plan?.workOrder?.secondModelClusterIds || plan?.workOrder?.requiredReads?.some((read: Json) => read?.kind === "copilot-body-feedback"));
     const { path: judgePlanPath = judgePlanPaths[0], plan: judgePlan = null } = pinningPlan ?? readablePlans[0] ?? {};
     if (inJudgeDir && judgePlan?.roundId !== judgeRoundDir) {
       throw parseError(`GATE-EXEC-COPILOT-BODY-TO-JUDGE: ${judgePlanPath} is missing, unreadable or names another round than ${judgeRoundDir}; re-emit the judge work order`);
@@ -1331,7 +1339,8 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
   // An acted blocking Copilot body cluster raises a clean verdict, as judge-pass does for its --ledger-out (GATE-EXEC-COPILOT-BODY-TO-JUDGE).
   if (copilotActedSeverities.length > 0) {
     const { config } = await loadDevLoopConfigStrict({ repoRoot });
-    const blocking = resolveGateConfig(config, GATE_CONFIG_KEY[options.gate] ?? "preApproval").blockCleanOnFindingSeverities;
+    // cast: a gate without a config key falls back to `preApproval`.
+    const blocking = resolveGateConfig(config, GATE_CONFIG_KEY[options.gate as keyof typeof GATE_CONFIG_KEY] ?? "preApproval").blockCleanOnFindingSeverities;
     const severities = copilotActedSeverities;
     persistedVerdict = raiseVerdictForActedCopilotBlock(persistedVerdict, severities, blocking);
     if (normalizedOverallVerdict !== undefined) normalizedOverallVerdict = raiseVerdictForActedCopilotBlock(normalizedOverallVerdict, severities, blocking);
@@ -1347,7 +1356,7 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
   // fanoutReviewerPairingError — not just self-attested; a raw-JSON parse
   // failure here is swallowed, the real error resurfaces inside
   // parseProvenanceJson), then run parseProvenanceJson itself.
-  const resolveAndValidateProvenance = async (rawProvenanceJson) => {
+  const resolveAndValidateProvenance = async (rawProvenanceJson: string) => {
     let resolvedGroups = null;
     let config = null;
     try {
@@ -1356,7 +1365,7 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
       const configGate = resolveGateAngleCatalogKey(options.gate);
       const anglePool = resolveGateAngleContract(config, configGate).pool ?? [];
       resolvedGroups = resolveFanoutGroups(config, configGate, ledgerAngleNames(rawPerAngle, anglePool), { fullLabel: options.fullLabel === true });
-    } catch (err) {
+    } catch (err: any) {
       // A config load error is a hard stop; only a malformed provenance is
       // handed to the validator below.
       if (err?.code === "config_load_failed") throw err;
@@ -1411,7 +1420,7 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
   const { roundCause, warnings: roundCauseWarnings } = await resolveRoundCause({ ...priorOptions, roundIdentity: { ...roundIdentity, completed: roundCompleted() }, prBodySha256: prBodyDigest, contextTmpRoot: options.contextTmpRoot }, { repoRoot });
   // An inline round runs no judge, which would otherwise add the fingerprint the operator focus file binds to (GATE-EXEC-OPERATOR-FOCUS).
   if (executionMode === "inline_single_agent") findings = findings.map((f) => ({ ...f, fingerprint: fingerprintFinding(f) }));
-  const log = {
+  const log: Json = {
     repo: options.repo,
     pr: options.pr,
     gate: options.gate,
@@ -1468,7 +1477,7 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
   // AC1 (issue 2008 / ADR 0061): optional --spec-authority stamps the pinned
   // revision identity + checked criteria onto the log via the ONE shared
   // helper. Pure no-op (byte-identical log) when the flag is absent.
-  const stampedLog = stampOptionalSpecAuthority(log, specAuthorityIdentity);
+  const stampedLog: Json = stampOptionalSpecAuthority(log, specAuthorityIdentity);
   await mkdir(path.dirname(fullPath), { recursive: true });
   const rejudged = options.rejudgeSameRound === true ? await overlayRejudgeOnLiveLedger(fullPath, logPath, options, stampedLog.findings) : null;
   const retainedRound = rejudged ? null : await retainSameHeadLedger(fullPath, logPath, stampedLog.roundIdentity);
@@ -1483,27 +1492,27 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
 }
 // GATE-LEDGER-REJUDGE-SAME-ROUND: an in-place re-judge overlays `remedyKind: "pr_body"` onto the live ledger of this gate and head, matched by fingerprint.
 // Every other field of the live ledger is kept as written; any other difference in the input findings refuses.
-async function overlayRejudgeOnLiveLedger(fullPath, logPath, options, findings) {
+async function overlayRejudgeOnLiveLedger(fullPath: string, logPath: string, options: LogOptions, findings: Json[]) {
   let live;
   let liveText;
   try {
     liveText = await readSealed(fullPath);
     live = JSON.parse(liveText);
-  } catch (err) {
+  } catch (err: any) {
     if (err?.code === OUT_OF_BAND_WRITE || !(err?.code === "ENOENT" || err instanceof SyntaxError)) throw err;
   }
   if (options.gate !== "draft_gate") throw parseError("GATE-LEDGER-REJUDGE-SAME-ROUND: --rejudge-same-round supports only --gate draft_gate (rejudge-gate-unsupported)");
   const sameHead = typeof live?.headSha === "string" && live.headSha.trim().toLowerCase() === options.headSha.trim().toLowerCase();
   if (!sameHead || live.gate !== options.gate || !Array.isArray(live.findings)) throw parseError(`GATE-LEDGER-REJUDGE-SAME-ROUND: --rejudge-same-round needs a readable live ledger at ${logPath} for this gate and head (rejudge-no-live-ledger)`);
   if (live.roundIdentity?.completed !== true) throw parseError(`GATE-LEDGER-REJUDGE-SAME-ROUND: --rejudge-same-round needs a completed live round at ${logPath} (rejudge-round-incomplete)`);
-  const sorted = (list) => list.map((f) => fingerprintFinding(f)).sort();
+  const sorted = (list: Json[]) => list.map((f) => fingerprintFinding(f)).sort();
   if (!isDeepStrictEqual(sorted(live.findings), sorted(findings))) throw parseError(`GATE-LEDGER-REJUDGE-SAME-ROUND: --rejudge-same-round findings must carry the same fingerprints as the live ledger ${logPath}; a re-judge never adds or drops a finding (rejudge-fingerprint-mismatch)`);
   const pool = [...findings];
-  const withoutKind = ({ remedyKind, ...rest }) => rest;
-  const merged = live.findings.map((liveFinding) => {
+  const withoutKind = ({ remedyKind, ...rest }: Json) => rest;
+  const merged = live.findings.map((liveFinding: Json) => {
     const fp = fingerprintFinding(liveFinding);
     // The fingerprint is file and summary only: pair a duplicate by its other fields so the result does not depend on input order (the first same-fingerprint entry names the field change when none matches).
-    const sameFp = (f) => fingerprintFinding(f) === fp;
+    const sameFp = (f: Json) => fingerprintFinding(f) === fp;
     let at = pool.findIndex((f) => sameFp(f) && isDeepStrictEqual(withoutKind(f), withoutKind(liveFinding)));
     if (at < 0) at = pool.findIndex(sameFp);
     const input = pool.splice(at, 1)[0];
@@ -1522,25 +1531,25 @@ async function overlayRejudgeOnLiveLedger(fullPath, logPath, options, findings) 
 // to the next free `<gate>-<sha>.round-<n>.json` sibling before the rewrite. Returns the retained path, or null when there was no live ledger or it is an in-round rewrite.
 // A tampered live ledger refuses with OUT_OF_BAND_WRITE before anything is retained.
 // ponytail: retention runs outside the write lock; the exclusive copy makes a round-number collision fail instead of overwriting, but concurrent same-head writers are otherwise unsupported (move retention under the ledger lock if they ever are).
-async function retainSameHeadLedger(fullPath, logPath, roundIdentity) {
+async function retainSameHeadLedger(fullPath: string, logPath: string, roundIdentity: RoundIdentity) {
   if (!(await access(fullPath).then(() => true, () => false))) return null;
   let live;
   try {
     live = JSON.parse(await readSealed(fullPath));
-  } catch (err) { if (err?.code === OUT_OF_BAND_WRITE) throw err; }
+  } catch (err: any) { if (err?.code === OUT_OF_BAND_WRITE) throw err; }
   // An in-round rewrite (at least one finding, none judged) is replaced, not retained; a finished round, including a clean one with no findings, is retained.
   if (live && isInRoundRewrite(live, roundIdentity)) return null;
   // An unjudged write of a round whose live ledger is already completed would retain the finished round and count it twice: refuse.
-  const same = (a, b) => typeof a === "string" && a === b;
+  const same = (a: unknown, b: unknown) => typeof a === "string" && a === b;
   if (live?.roundIdentity?.completed === true && roundIdentity.completed !== true && (same(live.roundIdentity.roundId, roundIdentity.roundId) || same(live.roundIdentity.judgeExecution, roundIdentity.judgeExecution))) {
     throw parseError(`the live ledger ${logPath} is already a completed write of this round; an unjudged write of the same round is refused (completed-round-unjudged-rewrite)`);
   }
   const retained = await nextRetainedPath(fullPath);
   await claimRetainedRound(fullPath, retained);
-  return logPath.replace(/\.json$/, `.${/round-\d+\.json$/.exec(retained)[0]}`);
+  return logPath.replace(/\.json$/, `.${/round-\d+\.json$/.exec(retained)![0]}`); // cast: a retained path ends in `round-<n>.json`.
 }
 async function main() {
-  let options;
+  let options: LogOptions;
   try {
     options = parseWriteGateFindingsLogCliArgs(process.argv.slice(2));
   } catch (error) {
@@ -1566,7 +1575,7 @@ async function main() {
       process.stderr.write(`WARNING: ${result.warning}\n`);
     }
     process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
-  } catch (error) {
+  } catch (error: any) {
     process.stderr.write(`${error?.refusalPayload ? JSON.stringify(error.refusalPayload) : formatCliError(error)}\n`);
     process.exitCode = 1;
   }

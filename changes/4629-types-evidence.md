@@ -1,0 +1,1 @@
+- The gate evidence scripts pass the strict type check; `classify-base-merge-carry` and `retire-gate-round` keep their commands and move their logic to libraries (#4629)
