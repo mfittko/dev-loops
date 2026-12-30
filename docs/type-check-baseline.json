@@ -84,7 +84,7 @@
   "scripts/github/retire-gate-round.mts": 51,
   "scripts/github/tick-verified-checkboxes.mts": 35,
   "scripts/github/unresolve-review-thread.mts": 20,
-  "scripts/github/upsert-checkpoint-verdict.mts": 497,
+  "scripts/github/upsert-checkpoint-verdict.mts": 449,
   "scripts/github/verify-briefing-prefixes.mts": 20,
   "scripts/github/verify-dispatch-prompt-layout.mts": 13,
   "scripts/github/verify-fixer-disposition.mts": 120,
