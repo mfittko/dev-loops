@@ -12,7 +12,7 @@ export { CATEGORY_ANGLE_MAP } from "../analysis/change-classifier.mts";
 import { REVIEWER_UNIT_COMBINED_ANGLES_LIMIT, REVIEWER_UNIT_MAX_ANGLES } from "../loop/reviewer-unit-bound.mts";
 import { trimmedOrNull } from "../loop/normalize.mts";
 import { USABILITY_RULES } from "../loop/usability-rule-catalog.mts";
-import { rolesWith } from "../loop/work-order-digest.mjs";
+import { ROLES, rolesWith } from "../loop/work-order-digest.mjs";
 import type { BoardColumnKey } from "../projects/board-columns.mts";
 
 // ============================================================================
@@ -20,9 +20,12 @@ import type { BoardColumnKey } from "../projects/board-columns.mts";
 // ============================================================================
 
 const LOW_SIGNAL_DEFAULTS = Object.freeze({ enabled: false, roundThreshold: 3, maxComments: 2 });
-const MAX_COPILOT_ROUNDS_DEFAULT = 5;
+export const MAX_COPILOT_ROUNDS_DEFAULT = 5;
 const LIGHT_MAX_COPILOT_ROUNDS_DEFAULT = 1;
-const ASYNC_START_MODE_DEFAULT = "required";
+export const ASYNC_START_MODE_DEFAULT = "required";
+export const FANOUT_DEFAULTS = Object.freeze({ maxAnglesPerGroup: 5, maxConcurrent: 5 });
+export const CONTEXT_EXPANSION_DEFAULTS = Object.freeze({ maxFiles: 6, maxBytes: 98304 });
+export const UI_RUN_DEFAULTS = Object.freeze({ readyTimeoutMs: 60000, readyIntervalMs: 1000 });
 const STALL_DEFAULTS = Object.freeze({ enabled: true, thresholdMinutes: 5, laneThresholdMinutes: 120 });
 const QUEUE_DEFAULTS = Object.freeze({ maxParallel: 3, reDispatchMaxRetries: 1, ghMinIntervalMs: 500 });
 const APPROVAL_ENABLED_DEFAULT = false;
@@ -128,7 +131,8 @@ const ModelsConfigBase = z.strictObject({
 const ModelsConfig = ModelsConfigBase.superRefine(refineRoleTiers);
 
 /** Roles that may take `extraTools`; hooks enforce no boundary that an MCP tool could bypass. */
-export const EXTRA_TOOLS_ROLES: readonly string[] = Object.freeze([...rolesWith("shellWrite"), "refiner"]);
+// The order shows in emitted payloads.
+export const EXTRA_TOOLS_ROLES: readonly string[] = Object.freeze(["developer", "fixer", "refiner"] satisfies (keyof typeof ROLES)[]);
 const EXTRA_TOOLS_GUARDED_ROLES: readonly string[] = Object.freeze([...rolesWith("readOnly"), ...rolesWith("coordinator")]);
 const EXTRA_TOOL_ENTRY_RE = /^mcp__[A-Za-z0-9_-]+(__([A-Za-z0-9_-]+|\*))?$/;
 
@@ -514,8 +518,8 @@ const FanoutConfig = z.strictObject({
   sizeTiers: z.array(FanoutSizeTier).optional().describe("Ordered size tiers (strictly ascending maxWholeLogicLoc) that pack more angles per review unit on draft_gate and pre_approval_gate. The shipped defaults set one tier; an empty list keeps existing grouping at the default bound. mode: per-angle keeps one unit per angle."),
   mode: z.enum(["grouped", "per-angle"]).default("grouped").describe("Angle dispatch mode: grouped batches related angles onto one reviewer each (default); per-angle bypasses the configured-groups table and emits one singleton unit per angle (the original full-scrutiny shape). per-angle is equivalent to maxAnglesPerGroup: 1 in dispatch unit size ONLY when no configured multi-angle group matches a resolved angle; otherwise per-angle bypasses configured groups while maxAnglesPerGroup: 1 honors them (matched first, never split)."),
   groups: z.array(FanoutGroup).optional().describe("Static named angle groups consulted in grouped mode. An angle absent from every group joins the auto-chunked leftover pool (chunked into units of ≤maxAnglesPerGroup)."),
-  maxAnglesPerGroup: z.number().int().min(1).default(5).describe("Max angles per auto-chunked dispatch unit for leftover ungrouped angles (default 5, min 1). Configured groups are matched first and never split by this knob; mode: per-angle bypasses the table entirely (one singleton per angle)."),
-  maxConcurrent: z.number().int().min(1).default(5).describe("Max dispatch units (groups) the conductor dispatches concurrently per wave (default 5, min 1). The wave plan is emitted by write-gate-context.mjs via scheduleFanoutWaves (scheduleParallelWaves). Ignored when sequential is true (which forces one unit per wave)."),
+  maxAnglesPerGroup: z.number().int().min(1).default(FANOUT_DEFAULTS.maxAnglesPerGroup).describe("Max angles per auto-chunked dispatch unit for leftover ungrouped angles (default 5, min 1). Configured groups are matched first and never split by this knob; mode: per-angle bypasses the table entirely (one singleton per angle)."),
+  maxConcurrent: z.number().int().min(1).default(FANOUT_DEFAULTS.maxConcurrent).describe("Max dispatch units (groups) the conductor dispatches concurrently per wave (default 5, min 1). The wave plan is emitted by write-gate-context.mjs via scheduleFanoutWaves (scheduleParallelWaves). Ignored when sequential is true (which forces one unit per wave)."),
   sequential: z.boolean().default(false).describe("Dispatch heavy reviewers one at a time (serial) instead of wave-by-wave parallel (issue #1726). When true, effective fan-out concurrency is one dispatch unit per wave regardless of maxConcurrent, so each heavy reviewer completes and writes its evidence artifact before the next starts. Distinct reviewers, real fan-in/ledger, and provenance are unchanged — this only bounds dispatch concurrency. Default false keeps shipped behaviour unchanged for other harnesses/repos (cross-harness non-regression #1086); a repo sets it in .devloops to bound concurrency for all its PRs."),
 });
 
@@ -530,8 +534,8 @@ const ReviewDiffConfig = z.strictObject({
 // per-round caps on the importers and sibling functions added for a changed
 // exported function, state writer or guard, and on the references files.
 const ContextExpansionConfig = z.strictObject({
-  maxFiles: z.number().int().min(0).default(6).describe("Max files the per-round context expansion adds (importers, sibling-function files and references files). Default 6; 0 disables the expansion and the references search."),
-  maxBytes: z.number().int().min(0).default(98304).describe("Max total bytes the per-round context expansion adds, counted from the sibling-function source and the importer and references file sizes. Default 98304 (96 KiB); 0 disables the expansion and the references search."),
+  maxFiles: z.number().int().min(0).default(CONTEXT_EXPANSION_DEFAULTS.maxFiles).describe("Max files the per-round context expansion adds (importers, sibling-function files and references files). Default 6; 0 disables the expansion and the references search."),
+  maxBytes: z.number().int().min(0).default(CONTEXT_EXPANSION_DEFAULTS.maxBytes).describe("Max total bytes the per-round context expansion adds, counted from the sibling-function source and the importer and references file sizes. Default 98304 (96 KiB); 0 disables the expansion and the references search."),
 });
 
 /**
@@ -932,8 +936,8 @@ const UiReviewRowTeardownConfig = z.strictObject({
 const UiReviewRunConfig = z.strictObject({
   command: z.string().trim().min(1),
   readyUrl: httpUrl("readyUrl"),
-  readyTimeoutMs: z.number().int().min(1).max(600000).default(60000),
-  readyIntervalMs: z.number().int().min(1).max(60000).default(1000),
+  readyTimeoutMs: z.number().int().min(1).max(600000).default(UI_RUN_DEFAULTS.readyTimeoutMs),
+  readyIntervalMs: z.number().int().min(1).max(60000).default(UI_RUN_DEFAULTS.readyIntervalMs),
   cwd: z.string().trim().min(1).optional(),
   migrate: UiReviewMigrateConfig.optional(),
   rowTeardown: UiReviewRowTeardownConfig.optional(),
@@ -1182,7 +1186,7 @@ export const DEFAULT_LABEL_ALLOWLIST = Object.freeze([
 // Settings keys: one row per key, in schema order. Both schemas and the built-in defaults derive from it.
 // ============================================================================
 
-interface KeyRow {
+type KeyRow = {
   /** Validates the merged settings, and one file layer unless `file` is set. */
   schema: z.ZodType;
   /** Validates one file layer, where a family may be partial. */
@@ -1193,11 +1197,12 @@ interface KeyRow {
   aboutFirst?: true;
   /** Built-in value of the key. */
   default?: unknown;
-  /** The only layer that permits the key. */
-  onlyLayer?: "devloops";
-  /** The loader ignores the key in another layer. Without this, the readers of the key read `.devloops` alone. */
-  dropElsewhere?: true;
-}
+} & (
+  // `onlyLayer`: the only layer that permits the key. `dropElsewhere`: the loader ignores the key in
+  // another layer. Without it, the readers of the key read `.devloops` alone.
+  | { onlyLayer?: undefined; dropElsewhere?: undefined }
+  | { onlyLayer: "devloops"; dropElsewhere?: true }
+);
 
 const SETTINGS_KEYS = {
   strategy: { schema: StrategyConfig, about: "Work-intake strategy default.", aboutFirst: true, default: "local-first" },

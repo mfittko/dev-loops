@@ -194,11 +194,8 @@ export function resolveRoleModel(config: ConfigInput, { role, harness, kind, gat
  * unset (caller falls back to its own default).
  */
 export function resolveConductorModel(config: ConfigInput): string | null {
-  const raw = config?.models?.conductor;
-  if (typeof raw === "string" && raw.trim().length > 0) {
-    return raw.trim();
-  }
-  return null;
+  // claude and pi share the one conductor string.
+  return resolveHarnessSettings(config, "claude").conductor?.model ?? null;
 }
 
 interface ExecutionTarget {

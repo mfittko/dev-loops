@@ -27,6 +27,7 @@ import { lstat, open, readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 
 import { decodeGitDiffPathToken } from "@dev-loops/core/analysis/diff-analyzer";
+import { CONTEXT_EXPANSION_DEFAULTS } from "@dev-loops/core/config";
 import { runGitCommand } from "../lib/git-delta.mts";
 import { relativeSpecifiers, resolveRelativeImport, SOURCE_EXTENSIONS } from "../lib/import-scan.mts";
 
@@ -252,7 +253,7 @@ async function readGuardedFile(repoRoot: string, relPath: string) {
 }
 
 /** Default per-round caps for the adaptive context expansion (gates.contextExpansion). */
-export const DEFAULT_EXPANSION_CAPS = { maxFiles: 6, maxBytes: 98304 };
+export const DEFAULT_EXPANSION_CAPS = CONTEXT_EXPANSION_DEFAULTS;
 
 // ponytail: line-regex scan, not a parser. Ceiling: top-level function and
 // arrow-const declarations only; a function ends at the next column-0 line that

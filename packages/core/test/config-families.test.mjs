@@ -7,7 +7,12 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
+import { loadCommentTrustConfig } from "../../../scripts/github/_comment-trust-config.mts";
+import { computeAdrTripwire } from "../../../scripts/loop/_adr-tripwire.mts";
+import { readCheckoutValidation } from "../../../scripts/loop/resolve-validation.mts";
 import { BUILT_IN_DEFAULTS, findAngleEntry, loadDevLoopConfig, resolveHarnessSettings } from "../src/config/config.mts";
+import { loadStateColumnMap } from "../src/projects/board-columns.mts";
+import { readDevloopsSettings, resolveSettings } from "../src/projects/resolve-project.mts";
 
 const VERSION = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 
@@ -129,6 +134,53 @@ for (const [key, valid, kept, invalid, refusal] of RESTRICTED) {
       assert.equal(bad.errors.length, refusal ? 1 : 0);
       if (refusal) assert.match(bad.errors[0].message, refusal);
     }
+  });
+}
+
+/** Runs `check(repoRoot, loaded)` in a repository whose only settings file is the lower layer `defaults.json`. */
+async function inLowerLayer(settings, check) {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "config-families-"));
+  try {
+    await mkdir(path.join(repoRoot, ".pi/dev-loop"), { recursive: true });
+    await writeFile(path.join(repoRoot, ".pi/dev-loop/defaults.json"), JSON.stringify({ version: 1, ...settings }));
+    await check(repoRoot, await loadDevLoopConfig({ repoRoot }));
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+}
+
+test("the readers of the restricted keys ignore a lower layer", async () => {
+  const settings = { priorities: { P0: "urgent" }, validation: { mode: "local" }, decisions: { triggerPaths: ["db/**"] }, trust: { githubActionsBot: false } };
+  await inLowerLayer(settings, (repoRoot) => {
+    assert.equal(readDevloopsSettings(repoRoot).priorities, undefined);
+    assert.deepEqual(readCheckoutValidation(repoRoot), { validation: { mode: "ci-only", fullCommand: null, paths: [] } });
+
+    const tripwire = (file) => computeAdrTripwire({ nameStatusOutput: "M\tdb/x.sql", headContents: { [file]: JSON.stringify(settings) } }).triggers.map((t) => t.type);
+    assert.deepEqual(tripwire(".devloops"), ["adr-trigger-path"]);
+    assert.deepEqual(tripwire(".pi/dev-loop/defaults.json"), []);
+
+    // The default branch holds the lower layer alone; its trust block is not applied.
+    const git = (args) => (args[0] === "ls-tree" && args.at(-1) === ".pi/dev-loop/defaults.json" ? args.at(-1) : args[0] === "show" ? JSON.stringify(settings) : "");
+    assert.deepEqual(loadCommentTrustConfig({ repoRoot, defaultBranch: "main", git }), {});
+  });
+});
+
+// The loader merges these nested keys; their readers read `.devloops` alone.
+const NESTED = [
+  ["queue.statusColumns", { queue: { statusColumns: { next_up: "Later" } } }, (config) => config.queue.statusColumns, { next_up: "Later" },
+    (repoRoot) => assert.equal(loadStateColumnMap(repoRoot).columnNames.next_up, "Next Up")],
+  ["tracker.board", { tracker: { board: { number: 7 } } }, (config) => config.tracker.board, { number: 7 },
+    (repoRoot) => assert.equal(resolveSettings(repoRoot), null)],
+  ["queue.archiveOlderThanDays", { queue: { archiveOlderThanDays: 3 } }, (config) => config.queue.archiveOlderThanDays, 3,
+    (repoRoot) => assert.equal(resolveSettings(repoRoot), null)],
+];
+
+for (const [key, settings, merged, value, read] of NESTED) {
+  test(`${key} in a lower layer is merged and its reader ignores it`, async () => {
+    await inLowerLayer(settings, (repoRoot, result) => {
+      assert.deepEqual([merged(result.config), result.errors], [value, []]);
+      read(repoRoot);
+    });
   });
 }
 
