@@ -36,22 +36,21 @@ import { summarizeCopilotReviews } from "@dev-loops/core/github/copilot-helpers"
 import { resolveCurrentHeadBodyFeedback } from "./_copilot-body-disposition.mts";
 import { resolveCopilotAbsentReviewDisposition, resolveLaterCopilotReviewRefusal, toSharedReviewShape } from "./_merge-copilot-disposition.mts";
 import { gateEvidenceRunRecovery, resolveGateEvidenceRunRefusal, GATE_EVIDENCE_POLL_MS, GATE_EVIDENCE_TIMEOUT_MS, type GateRunRefusal } from "./_merge-evidence-run.mts";
-import { detectInternalOnly } from "../loop/detect-internal-only-pr.mts";
+import { detectInternalOnly } from "../loop/_internal-only.mts";
 import { assertGithubWriteStubbedInTestMode } from "@dev-loops/core/github/test-mode-write-guard";
-import { readHeadDevloopsSource } from "./detect-checkpoint-evidence.mts";
+import { readHeadDevloopsSource } from "./_devloops-source.mts";
 import { detectStableRelease } from "./_merge-stable-release.mts";
 import { resolvePendingRetrospectives as defaultResolvePendingRetrospectives } from "../loop/_retrospective-checkpoint.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
-import { evaluateAdrTripwire as defaultEvaluateAdrTripwire } from "../loop/check-adr-tripwire.mts";
-import { defaultFetchOrigin } from "../loop/standing-authorization.mts";
+import { evaluateAdrTripwire as defaultEvaluateAdrTripwire } from "../loop/_adr-tripwire.mts";
+import { defaultFetchOrigin } from "../loop/_fetch-origin.mts";
 import { hasSpikePrMarker, spikePrRefusal } from "./_spike-pr-marker.mts";
 import { resolveOperatorPathRefusal } from "./_operator-path-commits.mts";
 import { scanDiffText } from "@dev-loops/core/security/secret-scan";
-import { fetchHeadDeclaredKeys as unboundedFetchHeadDeclaredKeys } from "./fetch-head-declared-keys.mts";
+import { fetchHeadDeclaredKeys as fetchDeclaredKeys } from "./_head-declared-keys.mts";
 import { commentIssue, keepSameRepoClosingRefs } from "@dev-loops/core/github/issue-ops";
 import { listIssueComments, listRestPrReviews, viewPr } from "@dev-loops/core/github/pr-reads";
 import { mergePullRequest } from "@dev-loops/core/github/pr-writes";
-import { promisify } from "node:util";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
 import { isDeferralCommentFromPr, resolveTrustedEvidencePredicate } from "./_finding-markers.mts";
 import { closingRefs, prBodyReopensIssue } from "../loop/_slice-linkage.mts";
@@ -59,12 +58,6 @@ import { readOperatorFocusFile, rejectedFingerprints } from "../loop/_operator-f
 
 const VALID_METHODS = new Set(["squash", "merge", "rebase"]);
 
-const HEAD_KEYS_FETCH_TIMEOUT_MS = 60_000;
-const execFileAsync = promisify(execFile);
-
-// A timeout kills the child (`unzip`) and throws; the fetcher turns that into [] (fail closed).
-export const boundedHeadKeysExec = async (file: string, args: string[], timeout = HEAD_KEYS_FETCH_TIMEOUT_MS) =>
-  (await execFileAsync(file, args, { encoding: "buffer" as const, maxBuffer: 1024 * 1024, timeout })).stdout;
 type Env = NodeJS.ProcessEnv;
 /** A GitHub payload that each reader checks field by field. */
 type Payload = any;
@@ -90,8 +83,6 @@ export interface MergePrOptions {
   silent?: boolean;
   fields?: string;
 }
-const defaultFetchHeadDeclaredKeys = (opts: Parameters<typeof unboundedFetchHeadDeclaredKeys>[0]) =>unboundedFetchHeadDeclaredKeys({ ...opts, exec: boundedHeadKeysExec as Payload });
-
 // A boolean flag token: bare (`--flag`) is true; an explicit inline value
 // (`--flag=false`/`=0`/`=no`) is honored so an explicit disable is never read as
 // enabled. `=true`/`=1`/`=yes` (and any other value) resolve true.
@@ -628,7 +619,7 @@ export interface MergePrRuntime {
   env?: Env;
   cwd?: string;
   detectEvidence?: typeof defaultDetectEvidence;
-  fetchHeadDeclaredKeys?: typeof defaultFetchHeadDeclaredKeys;
+  fetchHeadDeclaredKeys?: typeof fetchDeclaredKeys;
   loadConfig?: typeof loadDevLoopConfig;
   readDevloopsSource?: typeof readHeadDevloopsSource;
   detectInternalOnlyPr?: typeof detectInternalOnly;
@@ -658,7 +649,7 @@ export async function mergePr(options: MergePrOptions, runtime: MergePrRuntime =
     env = process.env,
     cwd = process.cwd(),
     detectEvidence = defaultDetectEvidence,
-    fetchHeadDeclaredKeys = defaultFetchHeadDeclaredKeys,
+    fetchHeadDeclaredKeys = fetchDeclaredKeys,
     loadConfig = loadDevLoopConfig,
     readDevloopsSource = readHeadDevloopsSource,
     detectInternalOnlyPr = detectInternalOnly,

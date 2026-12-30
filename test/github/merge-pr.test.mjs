@@ -2,14 +2,14 @@ import { test, mock, spyOn } from "bun:test";
 import assert from "node:assert/strict";
 import { parseDecisionWatch } from "../../scripts/github/_signed-decision-handoff.mts";
 import { recordUnobservableRequest } from "../../scripts/loop/_unobservable-review-request-record.mts";
-import { fetchHeadDeclaredKeys } from "../../scripts/github/fetch-head-declared-keys.mts";
-import { boundedHeadKeysExec, mergePr, parseMergePrCliArgs, main, defaultReadMergeDiff, defaultIsAncestor, defaultComputePatchId, defaultFetchPrHead, buildDetectEvidenceArgv, defaultPostMergeComment } from "../../scripts/github/merge-pr.mts";
+import { boundedUnzipExec, fetchHeadDeclaredKeys } from "../../scripts/github/_head-declared-keys.mts";
+import { mergePr, parseMergePrCliArgs, main, defaultReadMergeDiff, defaultIsAncestor, defaultComputePatchId, defaultFetchPrHead, buildDetectEvidenceArgv, defaultPostMergeComment } from "../../scripts/github/merge-pr.mts";
 import * as askMergeApproval from "@dev-loops/core/github/ask-merge-approval";
 import { extractYesAnswer, buildApprovalQuestion, writeApprovalRecord, buildApprovalComment } from "@dev-loops/core/github/ask-merge-approval";
 import { runChild, shellQuote } from "../../scripts/_cli-primitives.mts";
 import { NATIVE_PI_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
 import { detectStableRelease } from "../../scripts/github/_merge-stable-release.mts";
-import { readHeadDevloopsSource } from "../../scripts/github/detect-checkpoint-evidence.mts";
+import { readHeadDevloopsSource } from "../../scripts/github/_devloops-source.mts";
 import { captureStream, useGhBridge, useMergeFake } from "../_helpers.mjs";
 import { fakeGitHubFetch } from "../_github-fake.mjs";
 import { ghJson as defaultGhJson } from "@dev-loops/core/github/gh";
@@ -2108,7 +2108,7 @@ test("mergePr passes the head-declared keys fetched for the current head to the 
 });
 
 test("a hanging head-declared-keys child is killed at the timeout and the fetch yields no keys", async () => {
-  await assert.rejects(() => boundedHeadKeysExec("sleep", ["5"], 50));
+  await assert.rejects(() => boundedUnzipExec("sleep", ["5"], 50));
   const artifact = { id: 7, name: `head-declared-keys-${HEAD}`, workflow_run: { head_sha: HEAD } };
   const { fetch } = fakeGitHubFetch({
     "POST /graphql": { data: { repository: { pullRequest: { headRefOid: HEAD } } } },
@@ -2121,7 +2121,7 @@ test("a hanging head-declared-keys child is killed at the timeout and the fetch 
   globalThis.fetch = fetch;
   let unzips = 0;
   try {
-    const keys = await fetchHeadDeclaredKeys({ repo: "o/r", pr: 1, headSha: HEAD, exec: () => { unzips += 1; return boundedHeadKeysExec("sleep", ["5"], 50); } });
+    const keys = await fetchHeadDeclaredKeys({ repo: "o/r", pr: 1, headSha: HEAD, exec: () => { unzips += 1; return boundedUnzipExec("sleep", ["5"], 50); } });
     assert.deepEqual(keys, []);
     assert.equal(unzips, 1);
   } finally {

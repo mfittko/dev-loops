@@ -429,10 +429,6 @@ const LISTED = {
       "packages/gh-wire/src/run-child.ts -> packages/gh-wire/src/gh.ts",
       "packages/gh-wire/src/test-mode-write-guard.ts -> packages/gh-wire/src/run-child.ts",
     ],
-    "size-decision": [
-      "scripts/github/detect-checkpoint-evidence.mts -> scripts/loop/check-size-budget.mts",
-      "scripts/loop/check-size-budget.mts -> scripts/github/detect-checkpoint-evidence.mts",
-    ],
     "none named": [
       "packages/core/src/github/ask-merge-approval.mjs -> packages/core/src/github/merge-owner-grant.mjs",
       "packages/core/src/github/merge-owner-grant.mjs -> packages/core/src/github/ask-merge-approval.mjs",
@@ -444,7 +440,6 @@ const LISTED = {
     "shell-end": ["packages/core/src/github/comment-trust.mts holds trustConfig"],  },
   "git-env": {
     merge: [["scripts/github/merge-pr.mts", 2]],
-    "runner-spec": ["scripts/loop/check-adr-tripwire.mts"],
     "none named": [
       // Hand-written hooks import only Node modules and their own hook files.
       [".claude/hooks/_fixer-grants.mjs", 2],

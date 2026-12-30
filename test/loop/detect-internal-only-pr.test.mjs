@@ -6,7 +6,8 @@ import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { afterAll, test } from "bun:test";
 import { writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
-import { parseCliArgs, buildPatternMatchers } from "../../scripts/loop/detect-internal-only-pr.mts";
+import { parseCliArgs } from "../../scripts/loop/detect-internal-only-pr.mts";
+import { buildPatternMatchers } from "../../scripts/loop/_internal-only.mts";
 
 const scriptPath = path.join(import.meta.dirname, "..", "..", "scripts", "loop", "detect-internal-only-pr.mts");
 

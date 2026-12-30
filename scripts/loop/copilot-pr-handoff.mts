@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { loadDevLoopConfigStrict, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveRefinement } from "@dev-loops/core/config";
 import { autoDetectSnapshot } from "./detect-copilot-loop-state.mts";
 import { performCopilotReviewRequest } from "../github/request-copilot-review.mts";
-import { detectInternalOnly as detectPrInternalOnly } from "./detect-internal-only-pr.mts";
+import { detectInternalOnly as detectPrInternalOnly } from "./_internal-only.mts";
 import { applyConfirmedReviewRequest, classifyMergeability, interpretLoopState, NEXT_ACTIONS, reopenRoundCapCycle, STATE, summarizeLoopInterpretation, toSharedRequestStatus, TRANSITIONS } from "@dev-loops/core/loop/copilot-loop-state";
 import { PR_LIFECYCLE_STATE } from "@dev-loops/core/loop/pr-lifecycle";
 import { ensureAsyncRunnerOwnership, releaseAsyncRunnerOwnership } from "./_pr-runner-coordination.mts";

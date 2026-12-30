@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "bun:test";
 import { initSizeBudgetFixtureRepo, runGitFixture } from "../_helpers.mjs";
 import { evaluateEarlySurface as evaluateWith } from "../../scripts/loop/early-surface-checks.mts";
-import { evaluateAdrTripwire as evaluateAdrTripwireFn } from "../../scripts/loop/check-adr-tripwire.mts";
+import { evaluateAdrTripwire as evaluateAdrTripwireFn } from "../../scripts/loop/_adr-tripwire.mts";
 import { evaluatePrSizeBudget as evaluatePrSizeBudgetFn } from "../../scripts/loop/check-size-budget.mts";
 import { buildGateCoordinationEvaluatorInput } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
 import { evaluatePrGateCoordination } from "@dev-loops/core/loop/pr-gate-coordination";
