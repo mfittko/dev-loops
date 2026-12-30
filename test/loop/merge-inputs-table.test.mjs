@@ -5,11 +5,11 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, test } from "bun:test";
-import { main as mergeMain } from "../../scripts/github/merge-pr.mjs";
+import { main as mergeMain } from "../../scripts/github/merge-pr.mts";
 import { runCli as handoff } from "../../scripts/loop/copilot-pr-handoff.mts";
 import { readCopilotReviewObservable } from "../../scripts/loop/_copilot-review-request-status.mts";
 import { readSignificantChange } from "../../scripts/loop/_post-convergence-change.mts";
-import { captureStream, makeGhMock, resolverTestEnv, runGitFixture, runMain, runNode, trustGhEntries, useGhBridge, withReviewRequestDefaults, writeGhStub } from "../_helpers.mjs";
+import { captureStream, makeGhMock, resolverTestEnv, runGitFixture, runMain, runNode, trustGhEntries, useGhBridge, useMergeFake, withReviewRequestDefaults, writeGhStub } from "../_helpers.mjs";
 
 const STARTUP = path.resolve("scripts/loop/resolve-dev-loop-startup.mts");
 const HEAD = "3f8a1c9d2b7e4a6f0c5d8e1b3a7f2c9d5e8b1a4c";
@@ -70,7 +70,7 @@ const CONVERGED_AT_CAP = [review(MID_HEAD, "### 🟡 Changes recommended", 1), r
 
 async function mergeCheck({ env, reviews = [], maxCopilotRounds = 0, compare, graphql, unresolvedThread = false, retrospective = false }) {
   const writes = [];
-  const view = { mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", title: "feat: x", headRefOid: HEAD, baseRefName: "main", url: "https://github.com/mfittko/dev-loops/pull/5", statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }] };
+  const view = { mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", title: "feat: x", headRefOid: HEAD, headRefName: "", baseRefName: "main", baseRefOid: OLD_HEAD, isDraft: false, state: "OPEN", body: "", closingIssuesReferences: [], url: "https://github.com/mfittko/dev-loops/pull/5", statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }] };
   const threads = unresolvedThread
     ? [{ id: "T1", isResolved: false, comments: { pageInfo: { hasNextPage: false }, nodes: [{ author: { login: COPILOT }, body: "x", pullRequestReview: { id: "PRR_2" } }] } }]
     : [];
@@ -85,11 +85,10 @@ async function mergeCheck({ env, reviews = [], maxCopilotRounds = 0, compare, gr
     if (args.includes("--slurp")) return { stdout: "[[]]\n", stderr: "", code: 0 };
     return { stdout: "", stderr: "", code: 0 };
   };
-  useGhBridge(runChild);
   const stdout = captureStream();
-  const code = await mergeMain(["--repo", "mfittko/dev-loops", "--pr", "5", "--check", "--standing-authorization"], {
+  const runtime = {
     stdout,
-    env: { ...env, DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: path.join(dir, "no-approval-key") },
+    env: { ...env, GH_TOKEN: "t", DEV_LOOPS_GH_STUB: "1", DEVLOOPS_APPROVAL_TEST_MODE: "1",DEVLOOPS_APPROVAL_DIR: path.join(dir, "no-approval-key") },
     ghJson: async (args) => {
       if (args.join(" ").includes("/requested_reviewers")) return { users: [], teams: [] };
       if (args.join(" ").includes("/pulls/")) return reviews;
@@ -113,7 +112,9 @@ async function mergeCheck({ env, reviews = [], maxCopilotRounds = 0, compare, gr
     readDevloopsSource: () => ({ ok: true, raw: null, path: ".devloops" }),
     loadConfig: async () => ({ config: { autonomy: { humanMergeOnly: false }, refinement: { maxCopilotRounds }, workflow: { requireRetrospective: retrospective } }, errors: [] }),
     cwd: dir,
-  });
+  };
+  useMergeFake(runtime);
+  const code = await mergeMain(["--repo", "mfittko/dev-loops", "--pr", "5", "--check", "--standing-authorization"], runtime);
   const output = JSON.parse(stdout.get());
   return { code, result: { ok: output.ok, failures: output.failures, disposition: output.copilotDisposition }, writes };
 }
@@ -262,20 +263,21 @@ test.each([
 function expected(row) {
   const retro = (subject) => ({ precondition: "retrospective_checkpoint", reason: `earlier merge has no complete or skipped retrospective checkpoint: ${subject}; run the retrospective or record its discharge before merging` });
   const notConverged = { precondition: "copilot_convergence", reason: `no current-head Copilot review exists on head ${HEAD}; convergence requires a clean current-head review or a sanctioned disposition recorded for this head (converged_once, round_cap_clean_fallback, copilot_gate_disabled, copilot_unavailable)` };
-  const merge = (disposition, ...failures) => ({ code: 0, result: { ok: failures.length === 0, failures, disposition }, writes: [] });
+  const recovered = (recovery) => ({ ...notConverged, reason: `${notConverged.reason}. ${recovery}` });
+  const merge = (disposition, ...failures) =>({ code: 0, result: { ok: failures.length === 0, failures, disposition }, writes: [] });
   const startup = (...pendingRetrospectives) => ({ code: 0, result: { ok: true, bundleKind: "resolved", pendingRetrospectives }, writes: [] });
   const unusable = "Unusable compare answer; the change is treated as open. Check `gh api repos/owner/repo/compare/oldsha-2...newsha` and re-run the command. If the answer lists 300 or more files, a re-run at this head gives the same result; continue with the result of the command.";
   const handedOff = (action, state, stderr, writes) => ({ code: 0, result: { ok: true, action, state, stderr }, writes });
   const post = ["api repos/owner/repo/pulls/17/requested_reviewers -X POST"];
   return {
     "merge retrospective readable": merge("copilot_gate_disabled"),
-    "merge retrospective unreadable": merge("copilot_gate_disabled", retro("an unidentified earlier merge (reason ancestry_or_association_unverifiable, recorded checkpoint state complete)")),
+    "merge retrospective unreadable": merge("copilot_gate_disabled", { ...retro("an unidentified earlier merge (reason ancestry_or_association_unverifiable, recorded checkpoint state complete)"), reason: `${retro("an unidentified earlier merge (reason ancestry_or_association_unverifiable, recorded checkpoint state complete)").reason}; the lookup of newer merges failed, so run merge-pr --check again` }),
     "merge retrospective refused": merge("copilot_gate_disabled", retro(`PR #44 (merge commit ${mergedCommit})`)),
     "merge review request readable": merge("converged_once"),
-    "merge review request unreadable": merge(null, notConverged),
+    "merge review request unreadable": merge(null, recovered("re-run this command after `gh pr view 5 --repo mfittko/dev-loops --json reviewRequests,reviews` answers")),
     "merge review request refused": merge(null, notConverged),
     "merge compare readable": merge("round_cap_clean_fallback"),
-    "merge compare unreadable": merge(null, notConverged),
+    "merge compare unreadable": merge(null, recovered(`check \`gh api repos/mfittko/dev-loops/compare/${OLD_HEAD}...${HEAD}\` and re-run the command`)),
     "merge compare refused": merge(null, notConverged),
     "startup retrospective readable": startup(),
     "startup retrospective unreadable": startup({ pr: null, mergeCommit: null, reason: "ancestry_or_association_unverifiable" }),

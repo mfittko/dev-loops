@@ -18,7 +18,7 @@ import { computeSizeBudget, countCommentChangedLinesByFile, parseNumstatZ } from
 import { evaluateCommentDiscipline } from "../../scripts/loop/check-comment-discipline.mts";
 import { evaluateSpawnTimeout } from "../../scripts/loop/check-spawn-timeout.mts";
 import { detectMergeBaseChangedFiles, detectWorkingTreeChangedFiles } from "../../scripts/loop/detect-change-scope.mts";
-import { parseNameStatus } from "../../scripts/loop/check-adr-tripwire.mts";
+import { parseNameStatus } from "../../scripts/loop/_adr-tripwire.mts";
 import { runGitFixture } from "../_helpers.mjs";
 
 // [label, path at head, path at base (rename or deletion), why the filtered diff excludes it]

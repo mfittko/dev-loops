@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { stripConfigKeyPaths } from "@dev-loops/core/config";
-import { fetchHeadDeclaredKeys, selectHeadKeysArtifact } from "../../scripts/github/fetch-head-declared-keys.mts";
+import { fetchHeadDeclaredKeys, selectHeadKeysArtifact } from "../../scripts/github/_head-declared-keys.mts";
 import { parseHeadDeclaredKeys } from "../../scripts/github/head-declared-keys-schema.mts";
 import { parseDetectCheckpointEvidenceCliArgs } from "../../scripts/github/detect-checkpoint-evidence.mts";
 import { fakeGitHubFetch } from "../_github-fake.mjs";

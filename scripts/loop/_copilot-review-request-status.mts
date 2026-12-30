@@ -19,7 +19,7 @@
 
 import "@dev-loops/core/config/gh-settings";
 import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment-trust";
-import { readRequestedReviewers, readReviewRequests } from "@dev-loops/core/github/ci-reads";
+import { queryPrNode, readRequestedReviewers, readReviewRequests } from "@dev-loops/core/github/ci-reads";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { assertGhSuccess, runChild as defaultRunChild } from "../_cli-primitives.mts";
 
@@ -74,38 +74,31 @@ interface GraphqlReviewNodes {
   reviews?: { nodes?: Array<{ author?: { login?: string } | null; commit?: { oid?: string } | null } | null> };
 }
 
-// merge-pr reads the answer through its `runChild`, so this read keeps the `gh` call.
 // Whether a Copilot review request, or a Copilot review in any state on `headSha`, is observable.
 // "unreadable" (a failed or unusable read, or no head to match a review against) is never "no";
 // `recovery` names the read to run.
 export async function readCopilotReviewObservable(
   { repo, pr, headSha = null }: ObservableTarget,
-  { env = process.env, ghCommand = "gh", runChild = defaultRunChild }: GhRuntime = {},
+  { env = process.env, ghCommand, runChild }: GhRuntime = {},
 ): Promise<{ answer: "yes" | "no" } | { answer: "unreadable"; recovery: string }> {
   const unreadable = {
     answer: "unreadable" as const,
     recovery: `re-run this command after \`gh pr view ${pr} --repo ${repo} --json reviewRequests,reviews\` answers`,
   };
   try {
-    const { owner, name } = parseRepoSlug(repo);
-    const result = await runChild(
-      ghCommand,
-      [
-        "api",
-        "graphql",
-        "--field",
-        `owner=${owner}`,
-        "--field",
-        `name=${name}`,
-        "--field",
-        `pr=${pr}`,
-        "--field",
-        `query=${COPILOT_REVIEW_GRAPHQL_QUERY}`,
-      ],
-      env,
-    );
-    if (result.code !== 0) return unreadable;
-    const pullRequest: GraphqlReviewNodes | undefined = JSON.parse(result.stdout)?.data?.repository?.pullRequest;
+    let pullRequest: GraphqlReviewNodes | undefined;
+    if (!runChild && !ghCommand) {
+      pullRequest = await queryPrNode({ repo, pr, query: COPILOT_REVIEW_GRAPHQL_QUERY }, { env });
+    } else {
+      const { owner, name } = parseRepoSlug(repo);
+      const result = await (runChild ?? defaultRunChild)(
+        ghCommand ?? "gh",
+        ["api", "graphql", "--field", `owner=${owner}`, "--field", `name=${name}`, "--field", `pr=${pr}`, "--field", `query=${COPILOT_REVIEW_GRAPHQL_QUERY}`],
+        env,
+      );
+      if (result.code !== 0) return unreadable;
+      pullRequest = JSON.parse(result.stdout)?.data?.repository?.pullRequest;
+    }
     const requestNodes = pullRequest?.reviewRequests?.nodes;
     const reviewNodes = pullRequest?.reviews?.nodes;
     if (Array.isArray(requestNodes) && requestNodes.some((node) => isSanctionedCopilotReviewerLogin(node?.requestedReviewer?.login))) {

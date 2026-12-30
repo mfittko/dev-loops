@@ -413,10 +413,6 @@ const LISTED = {
       "packages/gh-wire/src/run-child.ts -> packages/gh-wire/src/gh.ts",
       "packages/gh-wire/src/test-mode-write-guard.ts -> packages/gh-wire/src/run-child.ts",
     ],
-    "size-decision": [
-      "scripts/github/detect-checkpoint-evidence.mts -> scripts/loop/check-size-budget.mts",
-      "scripts/loop/check-size-budget.mts -> scripts/github/detect-checkpoint-evidence.mts",
-    ],
     "none named": [
       "packages/core/src/github/ask-merge-approval.mjs -> packages/core/src/github/merge-owner-grant.mjs",
       "packages/core/src/github/merge-owner-grant.mjs -> packages/core/src/github/ask-merge-approval.mjs",
@@ -427,8 +423,6 @@ const LISTED = {
   pure: {
     "shell-end": ["packages/core/src/github/comment-trust.mts holds trustConfig"],  },
   "git-env": {
-    merge: [["scripts/github/merge-pr.mjs", 3]],
-    "runner-spec": ["scripts/loop/check-adr-tripwire.mts"],
     "none named": [
       // Hand-written hooks import only Node modules and their own hook files.
       [".claude/hooks/_fixer-grants.mjs", 2],
@@ -442,6 +436,7 @@ const LISTED = {
       ["packages/core/src/loop/worktree-guard.mjs", 3],
       "scripts/controller/probes/u3-main-thread.mts",
       ["scripts/controller/probes/u6-claim-block.mts", 6],
+      ["scripts/github/merge-pr.mts", 2],
       "scripts/github/_operator-path-commits.mts",
       ["scripts/github/_patch-id.mts", 4],
       "scripts/github/classify-base-merge-carry.mts",
@@ -496,10 +491,6 @@ const LISTED = {
       "scripts/github/_gate-finding-surface.mts -> ./_review-writes.mts",
     ],
     "poster-rest": ["scripts/github/upsert-checkpoint-verdict.mts -> ./_verdict-body.mts"],
-    merge: [
-      "scripts/github/merge-pr.mjs -> ./_patch-id.mts",
-      "scripts/loop/resolve-dev-loop-startup.mts -> ./_retrospective-checkpoint.mts",
-    ],
     "size-decision": ["scripts/loop/check-size-budget.mts -> @dev-loops/core/analysis/diff-analyzer"],
     "none named": [
       "extension/index.ts -> ./sync-packaged-agents.ts",
