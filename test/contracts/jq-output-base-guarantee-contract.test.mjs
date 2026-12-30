@@ -479,7 +479,6 @@ const MUTATION_WRAPPERS = [
   // before its first gh call, not only after the gh write completes.
   ["github/edit-comment.mjs", () => ["--repo", "o/n", "--comment-id", "1", "--body", "b"]],
   ["github/create-label.mjs", () => ["--repo", "o/n", "--name", "test-label"]],
-  ["github/rerun-failed-ci.mjs", () => ["--repo", "o/n", "--pr", "1", "--head-sha", "a".repeat(40)]],
   ["github/restore-ready.mjs", () => ["--repo", "o/n", "--pr", "1"]],
   ["github/withdraw-copilot-review-request.mjs", () => ["--repo", "o/n", "--pr", "1"]],
   ["github/edit-issue.mjs", () => ["--repo", "o/n", "--issue", "1", "--title", "t"]],

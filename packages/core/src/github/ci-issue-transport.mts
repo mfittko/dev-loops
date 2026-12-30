@@ -5,4 +5,5 @@ export {
   listCommitCheckRuns, listCommitCheckSuites, listCommitStatuses, listCommitWorkflowRuns, listIssues, listSubIssues,
   getCommitComparison, getPullRequest, getRequestedReviewers, listTimelineEvents,
   downloadArtifactZip, getPullRequestChecks, listRepositoryArtifacts, listPullRequestFiles,
+  getRateLimit, getWorkflowRun, listRunJobsPage, listWorkflowRuns,
 } from "@dev-loops/gh-wire";
