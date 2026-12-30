@@ -41,6 +41,8 @@ const unknown = (flag, next = HELP, extra = {}) =>
 const missing = (flag) => `Missing value for ${flag}\n<help>\n`;
 const focusMissing = (flag) => `${JSON.stringify({ ok: false, error: `Missing value for ${flag}`, recovery: "run with --help for the usage" })}\n`;
 
+const refreshRefusal = (error) => `${JSON.stringify({ ok: false, error, recovery: "fix the arguments and run the script again" })}\n`;
+
 // The listed differences of the recorded stderr, next to the `Unknown flag` text: the shared parser and the one
 // unknown-option text.
 const HEADLESS_HINT = "Usage: node scripts/claude/headless-dev-loop.mjs [--issue <n> | --pr <n>] [--prompt <text>] [--claude-bin <path>] [--dry-run]";
@@ -77,6 +79,13 @@ const DIFFERENCES = {
   "scripts/loop/check-retro-tooling.mjs --transcript": missing("--transcript"),
   "scripts/loop/check-retro-tooling.mjs --jq": missing("--jq"),
   "scripts/loop/check-retro-tooling.mjs --fields": missing("--fields"),
+  // The base refresh prints an argument refusal as its payload on stdout, now with the shared parser texts.
+  "scripts/loop/refresh-pr-base.mjs --no-such-option": { stdout: refreshRefusal("Unknown argument: --no-such-option") },
+  "scripts/loop/refresh-pr-base.mjs --silent=false": { stdout: refreshRefusal("Unknown argument: --silent=false") },
+  "scripts/loop/refresh-pr-base.mjs --repo": { stdout: refreshRefusal("Missing value for --repo") },
+  "scripts/loop/refresh-pr-base.mjs --pr": { stdout: refreshRefusal("Missing value for --pr") },
+  "scripts/loop/refresh-pr-base.mjs --jq": { stdout: refreshRefusal("Missing value for --jq") },
+  "scripts/loop/refresh-pr-base.mjs --fields": { stdout: refreshRefusal("Missing value for --fields") },
   "scripts/release/assert-gh-wire-release.mjs --no-such-option": "Unknown argument: --no-such-option\n<help>\n",
   "scripts/release/assert-core-dependency-version.mjs --help": "::error::Unknown argument: --help\n",
   "scripts/release/assert-core-dependency-version.mjs --no-such-option": "::error::Unknown argument: --no-such-option\n",

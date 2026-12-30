@@ -462,8 +462,6 @@ const LISTED = {
       ["scripts/github/_patch-id.mts", 4],
       "scripts/github/classify-base-merge-carry.mts",
       "scripts/loop/emit-fixer-work-order.mts",
-      ["scripts/loop/refresh-pr-base.mts", 7],
-      ["scripts/loop/resolve-pr-conflicts.mts", 6],
       "scripts/release/assert-gh-wire-release.mts",
       "scripts/release/build-packages.mts",
       ["scripts/release/verify-release-approval.mts", 2],

@@ -133,7 +133,7 @@ test("runCli: a rejected --slug refuses with the recovery and creates no worktre
   try {
     for (const slug of ["../x", "a/b", ".x", ""]) {
       await assert.rejects(
-        runCli(["--repo-root", repo.root, "--slug", slug]),
+        runCliJson(["--repo-root", repo.root, "--slug", slug]),
         (err) => /invalid slug/.test(err.message) && /matches/.test(err.recovery),
       );
     }
@@ -650,8 +650,11 @@ async function runCliJson(argv, lookupPrHead) {
   let out = "";
   const io = { write: (chunk) => { out += chunk; return true; } };
   await runCli(argv, { stdout: io, stderr: io, lookupPrHead });
-  process.exitCode = undefined;
-  return JSON.parse(out.slice(out.indexOf("{")));
+  process.exitCode = 0;
+  const result = JSON.parse(out.slice(out.indexOf("{")));
+  // A refused run prints its error envelope and returns; throw it for assert.rejects.
+  if (result.ok === false) throw Object.assign(new Error(result.error), { recovery: result.recovery });
+  return result;
 }
 
 test("runCli: --pr without --branch checks out the PR head branch, and a re-run reuses it", async () => {
