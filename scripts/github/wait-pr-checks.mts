@@ -3,7 +3,9 @@ import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helper
 import { WAIT_CAP_MS, capWait, parseBaselineSha, pendingFields, resolveTimeoutMs, scriptCommand } from "../lib/timeout-flag.mts";
 import { parseCommandArgs, parsePositiveInteger, parsePrNumber, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { COMMAND_OPTIONS, JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+import type { CountedRunChild } from "./observe-head-ci.mts";
 import {
   DEFAULT_POLL_INTERVAL_MS,
   COPILOT_REVIEW_WAIT_TIMEOUT_MS,
@@ -12,7 +14,7 @@ import {
 // not-yet-registered-check grace/race guard, head-change detection) instead of
 // re-implementing it. This wrapper only adds seconds-based flags and a direct
 // process-exit-code contract for shell/scripted callers.
-import { watchCiStatus } from "./probe-ci-status.mts";
+import { watchCiStatus, type EnsureOwnership } from "./probe-ci-status.mts";
 import { setTimeout as delay } from "node:timers/promises";
 import { ghJson, isRateLimitError, rateLimitedResult, withGraphqlRateLimitWait } from "@dev-loops/core/github/gh";
 import { waitWithHeartbeat } from "./_watch-heartbeat.mts";
@@ -116,9 +118,44 @@ Exit codes (default output, no --jq/--silent):
 With --jq/--silent, the standard jq-output contract above applies instead
 (0/1 by result truthiness; 2 reserved for an invalid --jq filter).`.trim();
 
-const parseError = (message) => buildParseError(USAGE)(message);
+const parseError = (message: string) => buildParseError(USAGE)(message);
 
-const OPTIONS = {
+interface Parsed extends OutputOptions {
+  repo?: string;
+  pr?: string;
+  timeout?: string;
+  poll?: string;
+  noClaim?: boolean;
+  baselineSha?: string;
+  stallStartedAtMs?: string;
+}
+
+interface Options extends OutputOptions {
+  repo: string;
+  pr: number;
+  timeoutMs: number;
+  pollIntervalMs: number;
+  noClaim?: boolean;
+  baselineSha?: string;
+  stallStartedAtMs?: number | null;
+}
+
+interface Seams {
+  delayImpl?: (ms: number) => Promise<unknown>;
+  now?: () => number;
+  runChild?: CountedRunChild;
+  random?: () => number;
+  ensureOwnershipImpl?: EnsureOwnership;
+  headsNeverCheckless?: boolean;
+}
+
+/** The result of one call: a watch result, a rate-limit refusal or a pending reset wait. */
+interface WaitResult extends Record<string, unknown> {
+  ok: boolean;
+  status?: string;
+}
+
+const OPTIONS: Record<string, OptionSpec> = {
   ...COMMAND_OPTIONS,
   repo: { type: "string" },
   pr: { type: "string" },
@@ -129,23 +166,22 @@ const OPTIONS = {
   "stall-started-at-ms": { type: "string" },
 };
 
-export function parseWaitPrChecksCliArgs(argv) {
-  const parsed = parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null, flagPattern: /^--/u });
-  if (parsed.help) return parsed;
-  const { timeout, poll, ...rest } = parsed;
-  const options = { help: false, timeoutMs: DEFAULT_TIMEOUT_SECONDS * 1000, pollIntervalMs: DEFAULT_POLL_SECONDS * 1000, ...rest };
-  options.repo = options.repo?.trim();
-  if (options.pr !== undefined) options.pr = parsePrNumber(options.pr, parseError);
+export function parseWaitPrChecksCliArgs(argv: readonly string[]): Options {
+  const { repo, pr, timeout, poll, baselineSha, stallStartedAtMs, ...rest } = parseCommandArgs<Parsed>(argv, OPTIONS, parseError, { positionalLabel: null, flagPattern: /^--/u });
+  const options: Options = { help: false, timeoutMs: DEFAULT_TIMEOUT_SECONDS * 1000, pollIntervalMs: DEFAULT_POLL_SECONDS * 1000, ...rest, repo: repo?.trim() ?? "", pr: 0 };
+  // The runner reads only `help` of a help call.
+  if (options.help) return options;
+  if (pr !== undefined) options.pr = parsePrNumber(pr, parseError);
   if (poll !== undefined) options.pollIntervalMs = parsePositiveInteger(poll, "--poll", parseError) * 1000;
   // Internal: a re-issued capped wait carries the first call's baseline head and stall start.
-  if (options.baselineSha !== undefined) options.baselineSha = parseBaselineSha(options.baselineSha, parseError);
-  if (options.stallStartedAtMs !== undefined) options.stallStartedAtMs = parsePositiveInteger(options.stallStartedAtMs, "--stall-started-at-ms", parseError);
+  if (baselineSha !== undefined) options.baselineSha = parseBaselineSha(baselineSha, parseError);
+  if (stallStartedAtMs !== undefined) options.stallStartedAtMs = parsePositiveInteger(stallStartedAtMs, "--stall-started-at-ms", parseError);
   try {
     options.timeoutMs = resolveTimeoutMs({ timeout }) ?? options.timeoutMs;
   } catch (error) {
     throw parseError(error instanceof Error ? error.message : String(error));
   }
-  if (options.repo === undefined || options.pr === undefined) {
+  if (repo === undefined || pr === undefined) {
     throw parseError("Waiting on PR checks requires both --repo <owner/name> and --pr <number>");
   }
   try {
@@ -159,7 +195,7 @@ export function parseWaitPrChecksCliArgs(argv) {
 // Direct process-exit-code contract for shell/scripted callers — this is the
 // tool's reason to exist alongside `dev-loops loop watch-ci`, whose CLI always
 // exits 0 and expects callers to branch on the JSON `status` field instead.
-export function exitCodeForWaitResult(result) {
+export function exitCodeForWaitResult(result: WaitResult) {
   if (result.ok === false) return 1;
   if (result.status === "success") return 0;
   if (result.status === "failure") return 1;
@@ -167,10 +203,10 @@ export function exitCodeForWaitResult(result) {
 }
 
 // An out-of-range time is an invalid Date whose toISOString throws; map it to null.
-const isoOrNull = (ms) => { const d = new Date(ms); return Number.isNaN(d.getTime()) ? null : d.toISOString(); };
+const isoOrNull = (ms: number) =>{ const d = new Date(ms); return Number.isNaN(d.getTime()) ? null : d.toISOString(); };
 
 async function waitPrChecks(
-  requested,
+  requested: Options & { argv: string[] },
   {
     stderr,
     env,
@@ -181,12 +217,12 @@ async function waitPrChecks(
     random = Math.random,
     ensureOwnershipImpl: ensureOwnershipBase = ensureAsyncRunnerOwnership,
     headsNeverCheckless = undefined,
-  },
-) {
+  }: CommandContext & Seams,
+): Promise<WaitResult> {
   const { argv } = requested;
   // --no-claim: heartbeats refresh the caller's own claim but never take a missing one.
   const ensureOwnershipImpl = requested.noClaim
-    ? (args) => ensureOwnershipBase({ ...args, claimIfMissing: false })
+    ? (args: Parameters<EnsureOwnership>[0]) =>ensureOwnershipBase({ ...args, claimIfMissing: false })
     : ensureOwnershipBase;
   // One call waits at most the cap (GATE-EXEC-BOUNDED-WAIT-CAP); a longer request returns a pending result.
   const { timeoutMs: cappedMs, remainingMs: capRemainingMs } = capWait(requested.timeoutMs);
@@ -195,15 +231,15 @@ async function waitPrChecks(
   let lastLimitText = "";
   const startedAt = now();
   const remainingMs = () => options.timeoutMs - (now() - startedAt);
-  let result;
+  let result: WaitResult;
   let isRetry = false;
   // The first watch's baseline head. The retry reuses it, so a push during the
   // reset wait returns "changed" instead of settling an un-baselined head.
   let baselineSha = options.baselineSha;
   let stallStartedAtMs = options.stallStartedAtMs;
-  let pendingRemainingMs; // set by the rate-limit path; otherwise derived from actual elapsed time below
+  let pendingRemainingMs: number | undefined; // set by the rate-limit path; otherwise derived from actual elapsed time below
   // Refresh the runner lease during a reset wait, as the watch loop does between polls.
-  const waitResetWithHeartbeat = (ms) => waitWithHeartbeat(ms, {
+  const waitResetWithHeartbeat = (ms: number) =>waitWithHeartbeat(ms, {
     attempt: 1, attemptBudget: 1, watchStartedAtMs: startedAt, timeoutMs: options.timeoutMs, now, delayImpl,
     onHeartbeat: () => ensureOwnershipImpl({
       repo: options.repo, pr: options.pr, env, cwd: resolveRepoRoot(process.cwd()), claimIfMissing: true, requireExisting: false,
@@ -241,7 +277,9 @@ async function waitPrChecks(
       },
     );
     break;
-  } catch (error) {
+  } catch (caught) {
+    // cast: any thrown value; only the fields of a RATE_LIMITED error are read.
+    const error = caught as Error & { code?: string; resetAt?: string | null };
     if (error?.code !== "RATE_LIMITED") throw error;
     const budgetLeftMs = requested.timeoutMs - (now() - startedAt);
     let budget = "secondary";
@@ -298,13 +336,13 @@ async function waitPrChecks(
 }
 
 // Default output has its own exit codes; with --jq or --fields the runner's code is mapped to the status.
-function waitExitCode(result, options, code) {
+function waitExitCode(result: WaitResult, options: Options, code: number) {
   if (options.jq === undefined && !options.silent && options.fields === undefined) return exitCodeForWaitResult(result);
   if (code === 2 || (options.silent && options.jq !== undefined)) return code;
   return result.status === "success" ? 0 : 1;
 }
 
-const SHELL = {
+const SHELL: CommandShell<Options & { argv: string[] }, WaitResult, Seams> = {
   usage: `${USAGE}\n`,
   parse: (argv) => ({ ...parseWaitPrChecksCliArgs(argv), argv }),
   operate: waitPrChecks,
@@ -313,7 +351,7 @@ const SHELL = {
   strictPaths: false,
 };
 
-async function runCli(argv, io) {
+async function runCli(argv: string[], io?: CommandIo & Seams) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

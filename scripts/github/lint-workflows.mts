@@ -21,7 +21,7 @@ import { spawnSync } from "node:child_process";
 import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { parseCommandArgs } from "@dev-loops/core/cli/primitives";
-import { COMMAND_OPTIONS, runCommandCli } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 
 // Single source of truth for the pinned version + archive checksum; a test
 // asserts .github/workflows/ci.yml's "Install actionlint" step matches both,
@@ -29,22 +29,26 @@ import { COMMAND_OPTIONS, runCommandCli } from "../lib/jq-output.mts";
 export const ACTIONLINT_VERSION = "1.7.12";
 export const ACTIONLINT_LINUX_AMD64_SHA256 = "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8";
 
-export function runActionlint(args, { cwd = process.cwd(), actionlintBin = "actionlint" } = {}) {
+export function runActionlint(args: string[], { cwd = process.cwd(), actionlintBin = "actionlint" } = {}) {
   return spawnSync(actionlintBin, args, { cwd, encoding: "utf8" });
 }
 
 const USAGE = "Usage: lint-workflows.mjs (no flags; lints .github/workflows with actionlint from the repo root)";
 
-const parseError = (message) => buildParseError(USAGE)(message);
+const parseError = (message: string) => buildParseError(USAGE)(message);
 
-export function parseLintWorkflowsCliArgs(argv) {
-  return parseCommandArgs(argv, { help: COMMAND_OPTIONS.help }, parseError, { positionalLabel: null });
+interface Seams {
+  actionlintBin?: string;
 }
 
-function lintWorkflows(_options, { stderr, actionlintBin }) {
+export function parseLintWorkflowsCliArgs(argv: readonly string[]) {
+  return parseCommandArgs<OutputOptions>(argv, { help: COMMAND_OPTIONS.help }, parseError, { positionalLabel: null });
+}
+
+function lintWorkflows(_options: OutputOptions, { stderr, actionlintBin }: CommandContext & Seams) {
   const result = runActionlint([], { cwd: resolveRepoRoot(process.cwd()), actionlintBin });
   if (result.error) {
-    if (result.error.code === "ENOENT") {
+    if ("code" in result.error && result.error.code === "ENOENT") {
       stderr.write(
         `actionlint not installed — install to lint workflows locally (pinned v${ACTIONLINT_VERSION}: `
         + "https://github.com/rhysd/actionlint/releases); enforced in CI.\n",
@@ -57,16 +61,16 @@ function lintWorkflows(_options, { stderr, actionlintBin }) {
   return { code: result.status ?? 1, stdout: result.stdout ?? "" };
 }
 
-const SHELL = {
+const SHELL: CommandShell<OutputOptions, ReturnType<typeof lintWorkflows>, Seams> = {
   usage: `${USAGE}\n`,
   parse: parseLintWorkflowsCliArgs,
   operate: lintWorkflows,
   render: (result) => result.stdout,
   exitCode: (result) => result.code,
-  formatError: (error) => error.message,
+  formatError: (error) => (error instanceof Error ? error.message : String(error)),
 };
 
-async function runCli(argv, io) {
+async function runCli(argv: string[], io?: CommandIo & Seams) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
