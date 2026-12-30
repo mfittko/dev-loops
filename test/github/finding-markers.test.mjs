@@ -16,11 +16,11 @@ import {
   isDeferralCommentFromPr,
   isDeferredGateThread,
   parseFindingMarker,
+  readReviewLedgerLine,
   resolvedGateThreadsOf,
   unreadableFindingMarkers,
 } from "../../scripts/github/_finding-markers.mts";
 import { parseGateReviewHeadAndGate } from "../../scripts/github/_minimize-superseded-verdicts.mts";
-import { readReviewLedgerLine } from "../../scripts/github/audit-review-marker-presence.mts";
 import { trustCommentFixtures, useGhBridge } from "../_helpers.mjs";
 
 const A = "aaaaaaaaaaaaaaaa";

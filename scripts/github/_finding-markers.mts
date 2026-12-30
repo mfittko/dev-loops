@@ -149,6 +149,19 @@ export function reviewHeaderMarkers(body: unknown, gates: readonly string[] = ["
 
 export const parseReviewHeaderMarker = (body: unknown, gates?: readonly string[]) => reviewHeaderMarkers(body, gates)[0] ?? null;
 
+// Scoped to gate "review" ONLY — deliberately narrower than the default gates of
+// parseReviewHeaderMarker (draft_gate/pre_approval_gate), so a reader of it can never be
+// mistaken for, or mistakenly widen, those gates' own round bookkeeping.
+export const REVIEW_ONLY: readonly string[] = ["review"];
+
+const REVIEW_LEDGER_LINE_RE = /^\r?\n<!-- dev-loops:review-ledger ([0-9T:.+\-Z]+) -->(?:\r?\n|$)/;
+
+// The ledger line counts only directly after the header marker, so quoted finding text cannot forge it.
+export function readReviewLedgerLine(body: string): { marker: string | undefined; ledger: string | undefined } {
+  const header = parseReviewHeaderMarker(body, REVIEW_ONLY);
+  return { marker: header?.headSha, ledger: header ? REVIEW_LEDGER_LINE_RE.exec(body.slice(header.end))?.[1] : undefined };
+}
+
 // ---------------------------------------------------------------------------
 // Deferral marker
 // ---------------------------------------------------------------------------
