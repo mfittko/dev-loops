@@ -23,7 +23,8 @@ import { evaluatePrSizeBudget } from "./check-size-budget.mts";
 import { evaluateAdrTripwire } from "./_adr-tripwire.mts";
 import { forecastWlocs } from "./spec-lint.mts";
 import { checkBaseFreshness } from "./pre-write-remote-freshness-guard.mts";
-import { applyFormalRequestGuard, applyStaleBase, buildAdrTripwireField, buildSizeBudgetField, evaluatePrGateCoordination, isRoundCapReachedCleanGrant, PR_CHECKPOINT, PR_CHECKPOINT_ACTION, PRE_APPROVAL_BOUNDARIES, REFINEMENT_ARTIFACT_SPEC_SOURCE } from "@dev-loops/core/loop/pr-gate-coordination";
+import { applyFormalRequestGuard, applyStaleBase, buildAdrTripwireField, buildSizeBudgetField, evaluatePrGateCoordination, isRoundCapReachedCleanGrant, PR_CHECKPOINT, PR_CHECKPOINT_ACTION, PRE_APPROVAL_BOUNDARIES, REFINEMENT_ARTIFACT_SPEC_SOURCE, shouldGuardCopilotReviewRequest } from "@dev-loops/core/loop/pr-gate-coordination";
+import { consumerFiles } from "./_internal-only.mts";
 import { PLAN_FILE_PROMOTION_DOC_PATH_PATTERN } from "@dev-loops/core/loop/plan-file-promote-contract";
 import { UI_E2E_CHECK_NAMES } from "@dev-loops/core/loop/ui-e2e-scoping";
 import { repoSlugFor } from "../github/_gate-artifact-paths.mts";
@@ -1368,10 +1369,16 @@ export async function loadPrGateCoordinationContext(options, baseRuntime = {}) {
     { repo: options.repo, pr: options.pr, currentHeadSha, parsedThreads },
     runtime,
   );
+  // Internal-only files need no Copilot review, as in the hand-off; the `files` of the PR read are the full list.
+  const changedFiles = extractChangedFiles(prData);
+  const reviewMode = changedFiles.length > 0 && consumerFiles(changedFiles, interpreterConfigResult.config?.internalPathPatterns ?? []).length === 0
+    ? "internal_only"
+    : null;
   return {
     repo: options.repo,
     pr: options.pr,
     currentHeadSha,
+    reviewMode,
     mergeStateStatus,
     mergeable,
     conflictFiles,
@@ -1716,6 +1723,7 @@ export function buildSharedEvaluatorInput({ context, maxCopilotRounds, draftGate
     // sameHeadCleanConverged, so an outstanding request on the current head refuses
     // RUN_PRE_APPROVAL_GATE even if sameHeadCleanConverged were somehow stale/wrong.
     copilotReviewRequestStatus: context.snapshot?.copilotReviewRequestStatus ?? "none",
+    reviewMode: context.reviewMode ?? null,
     draftGateRequireCi: draftGateConfig.requireCi,
     preApprovalRequireCi: preApprovalGateConfig.requireCi,
     draftGate: context.gateEvidence.draftGate,
@@ -1944,33 +1952,25 @@ export async function detectPrGateCoordinationState(options, baseRuntime = {}) {
     roundCapCleanEligible: context.interpretation?.roundCapCleanEligible ?? false,
     evaluatorResult: result,
   });
-  const copilotReviewEverFormallyRequested = copilotReviewRequestStatus === "none"
-    && PRE_APPROVAL_BOUNDARIES.includes(result.gateBoundary)
-    // cap-0 disables the Copilot gate, so shouldGuardCopilotReviewRequest always
-    // returns false here — skip the timeline fetch it would never need.
-    // (Restores the suppression the roundCapReached predicate swap dropped.)
-    && maxCopilotRounds !== 0
-    // A carried convergence exempts the guard, so skip its timeline fetch too.
-    && context.postConvergenceReviewSuppressed !== true
-    && !(roundCapReached
-      && (sameHeadCleanConverged || roundCapCleanFallback)
-      && !postConvergenceSignificantChange)
-    ? await fetchCopilotEverFormallyRequested(
-        { repo: context.repo, pr: context.pr },
-        runtime,
-      )
-    : false;
-  result = applyFormalRequestGuard(result, {
+  const guardFacts = {
     copilotReviewRequestStatus,
     copilotReviewRoundCount: context.snapshot?.copilotReviewRoundCount ?? 0,
-    copilotReviewEverFormallyRequested,
     maxCopilotRounds,
     sameHeadCleanConverged,
     roundCapCleanFallback,
     postConvergenceSignificantChange,
     postConvergenceReviewSuppressed: context.postConvergenceReviewSuppressed === true,
     copilotUnavailable: context.interpretation?.state === STATE.COPILOT_UNAVAILABLE,
-  });
+    reviewMode: context.reviewMode,
+  };
+  // The timeline read is needed only when the guard can still fire.
+  const copilotReviewEverFormallyRequested = shouldGuardCopilotReviewRequest({ ...guardFacts, gateBoundary: result.gateBoundary })
+    ? await fetchCopilotEverFormallyRequested(
+        { repo: context.repo, pr: context.pr },
+        runtime,
+      )
+    : false;
+  result = applyFormalRequestGuard(result, { ...guardFacts, copilotReviewEverFormallyRequested });
 
   const preApprovalNeverEntered = !(result.preApprovalGate?.contractComplete === true);
   if (preApprovalNeverEntered && PRE_APPROVAL_BOUNDARIES.includes(result.gateBoundary)) {

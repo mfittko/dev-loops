@@ -168,8 +168,8 @@ const EXPECTED = {
   "internal-only files": {
     "loop-state": [0, ["pr_ready_no_feedback", "success", null, 0], []],
     handoff: [0, ["fix", "internal_tooling_direct_gate", "success", null, 0, null], []],
-    request: REQUESTED,
-    detector: [0, ["request_copilot_review", "post_draft_external_review", "pr_ready_no_feedback"], []],
+    request: [0, ["suppressed_internal_only", null], []],
+    detector: [0, ["run_pre_approval_gate", "pre_approval_gate_needed", "pr_ready_no_feedback"], []],
   },
   "draft gate passed again after a review": {
     "loop-state": [0, ["round_cap_reached", "none", null, 3], []],

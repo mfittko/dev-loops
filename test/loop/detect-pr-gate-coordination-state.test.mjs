@@ -1425,7 +1425,8 @@ function postCapGhEntries(compare, { head = "def56789abcdef", latestReview = {},
           state: "OPEN",
           isDraft: false,
           headRefOid: head,
-          files: [{ path: "scripts/loop/resolve-active-board-item.mjs" }],
+          // A consumer file: an internal-only PR needs no Copilot review at all.
+          files: [{ path: "src/resolve-active-board-item.mjs" }],
           statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }],
           reviews: [
             { author: { login: "copilot-pull-request-reviewer[bot]" }, state: "COMMENTED", commit: { oid: "1111111111111111111111111111111111111111" }, submittedAt: "2026-05-31T20:00:00Z" },
@@ -3351,7 +3352,7 @@ test("buildSharedEvaluatorInput threads every shared context field and fails clo
     lifecycleState: "s", loopDisposition: "blocked", ciStatus: null, copilotReviewRoundCount: 0, maxCopilotRounds: 2,
     unresolvedThreadCount: null, staleGateRoundThreadsOnly: false, sameHeadCleanConverged: false, copilotConvergenceOk: false,
     copilotReviewOnCurrentHead: false, copilotRequestNotObservable: false, copilotPriorHeadBodyFeedbackUnresolved: null,
-    postConvergenceReviewSuppressed: false, copilotReviewRequestStatus: "none", draftGateRequireCi: true, preApprovalRequireCi: false,
+    postConvergenceReviewSuppressed: false, copilotReviewRequestStatus: "none", reviewMode: null, draftGateRequireCi: true, preApprovalRequireCi: false,
     ...gateEvidence, refinementArtifact: null,
   });
   const present = build({

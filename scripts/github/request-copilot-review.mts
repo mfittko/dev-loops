@@ -23,6 +23,7 @@ import { COPILOT_REVIEWER_BOT_LOGIN, fetchCopilotRequested, readCopilotReviewObs
 import { REQUEST_NOT_OBSERVABLE_THRESHOLD, recordUnobservableRequest } from "../loop/_unobservable-review-request-record.mts";
 import { getLastCopilotReviewHeadSha, resolveCarriedConvergence, resolvePostConvergenceReviewSuppressed } from "../loop/_copilot-convergence-carry.mts";
 import { readCopilotFacts } from "../loop/_copilot-loop-snapshot.mts";
+import { detectInternalOnly } from "../loop/_internal-only.mts";
 import { loadCommentTrustConfig, TRUST_REFUSAL }from "./_comment-trust-config.mts";
 import { scriptCommand } from "../lib/timeout-flag.mts";
 const BLOCKED_BY_COPILOT_COMMENT_STATUS = "blocked_by_copilot_comment";
@@ -31,6 +32,7 @@ const ROUND_CAP_REACHED_STATUS = "round_cap_reached";
 const NO_CHANGES_SINCE_LAST_REVIEW_STATUS = "no_changes_since_last_review";
 const SUPPRESSED_POST_CONVERGENCE_STATUS = "suppressed_post_convergence";
 const SUPPRESSED_DRAFT_STATUS = "suppressed_draft";
+const SUPPRESSED_INTERNAL_ONLY_STATUS = "suppressed_internal_only";
 // The requested-reviewer / review-list reads that verify a review request
 // landed are eventually consistent: an immediate read can still see stale
 // (empty) state even though the request already succeeded. Re-read on this
@@ -70,7 +72,7 @@ Debug:
   DEVLOOPS_DEBUG=1      Emit stderr traces when best-effort same-head clean
                             convergence detection falls back to unsuppressed behavior
 Output (stdout, JSON):
-  { "ok": true, "status": "requested"|"already-requested"|"unavailable"|"copilot_unavailable"|"suppressed_same_head_clean"|"blocked_by_copilot_comment"|"round_cap_reached"|"no_changes_since_last_review"|"suppressed_post_convergence"|"suppressed_draft",
+  { "ok": true, "status": "requested"|"already-requested"|"unavailable"|"copilot_unavailable"|"suppressed_same_head_clean"|"blocked_by_copilot_comment"|"round_cap_reached"|"no_changes_since_last_review"|"suppressed_post_convergence"|"suppressed_draft"|"suppressed_internal_only",
     "repo": "...", "pr": N, "reviewer": "Copilot", "detail"?: "...",
     "warning"?: "<why the unobservable request could not be recorded; the request itself succeeded>",
     "sameHeadCleanConverged"?: true, "violationCommentIds"?: [N], "completedRounds"?: N, "maxRounds"?: N,
@@ -110,6 +112,8 @@ Request statuses:
                                 exact head also returns this status, under the same thread checks and a provably
                                 docs-only or integrate-only delta; any further push invalidates it.
   suppressed_draft              PR is in draft state; review requests are blocked until the PR is marked ready for review
+  suppressed_internal_only      Every changed file matches internalPathPatterns; no request is made. Run pre_approval_gate.
+                                --force-rerequest-review still requests
 Error output (stderr, JSON):
   Argument/usage errors:
     { "ok": false, "error": "...", "usage": "..." }
@@ -124,7 +128,7 @@ is a caller-must-branch outcome, not a silent success.
 placed this run); non-zero for every other status, including
 already-requested/copilot_unavailable/suppressed_same_head_clean/unavailable/blocked_by_copilot_comment/
 round_cap_reached/no_changes_since_last_review/suppressed_post_convergence/
-suppressed_draft. Without
+suppressed_draft/suppressed_internal_only. Without
 --silent the JSON body always prints regardless of status. --jq combined with
 --silent keeps the shared jq-stream truthiness semantics (exit reflects the
 filtered value) and is exempt from the status-based rule above.
@@ -148,6 +152,8 @@ interface RequestOptions extends OutputOptions, PrTarget {
   lightweight: boolean;
   checkpointDir?: string;
   sameHeadCleanConverged?: boolean;
+  /** The internal-only verdict that the caller already read. */
+  internalOnly?: boolean;
 }
 interface Seams { delayImpl?: (ms: number) => Promise<unknown>; repoRoot?: string; runChild?: typeof defaultRunChild }
 interface Runtime { env: NodeJS.ProcessEnv; ghCommand: string; runChild: typeof defaultRunChild; checkpointDir?: string }
@@ -678,6 +684,19 @@ async function performRequest(
       repo: options.repo,
       pr: options.pr,
       reviewer: "Copilot",
+    });
+  }
+  // Internal-only files need no Copilot review, as in the hand-off. --force-rerequest-review still requests.
+  // A failed file read requests, as the hand-off and the checkpoint poster do.
+  if (!options.forceRerequestReview
+    && (options.internalOnly ?? (await detectInternalOnly(options, runtime).catch(() => null))?.internalOnly) === true) {
+    return ({
+      ok: true,
+      status: SUPPRESSED_INTERNAL_ONLY_STATUS,
+      repo: options.repo,
+      pr: options.pr,
+      reviewer: "Copilot",
+      detail: "Every changed file matches internalPathPatterns, so no Copilot review is requested.",
     });
   }
   // A POST over a still-listed reviewer can be a no-op that leaves the request settled by the error review.

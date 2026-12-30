@@ -176,6 +176,8 @@ function requestEntries({ reviews, shared, gateComments }) {
     { matchByClaims: true, assertArgs: ["api", `repos/${REPO}/pulls/${PR}/requested_reviewers`], stdout: line({ users: [{ login: "Copilot" }], teams: [] }) },
     prView,
     ...CI_READS,
+    // The internal-only read before a request: a consumer file, so the request goes out.
+    { matchByClaims: true, assertArgs: ["pr", "view", String(PR), "--json", "files"], stdout: "src/a.mjs\n" },
   ];
 }
 

@@ -280,7 +280,7 @@ xychart-beta
 
 Type: `mindmap`
 
-The mindmap groups the eleven status values that `request-copilot-review.mjs` can return. Most statuses are suppressions that save a redundant Copilot round; only `requested` starts a new review. `blocked_by_copilot_comment` asks the operator to delete a non-Copilot comment that contains `@copilot` or `/copilot`. Derived from the `*_STATUS` constants and the usage text in `scripts/github/request-copilot-review.mjs`.
+The mindmap groups the twelve status values that `request-copilot-review.mjs` can return. Most statuses are suppressions that save a redundant Copilot round; only `requested` starts a new review. `blocked_by_copilot_comment` asks the operator to delete a non-Copilot comment that contains `@copilot` or `/copilot`. Derived from the `*_STATUS` constants and the usage text in `scripts/github/request-copilot-review.mjs`.
 
 ```mermaid
 mindmap
@@ -294,6 +294,7 @@ mindmap
       no_changes_since_last_review
       suppressed_post_convergence
       suppressed_draft
+      suppressed_internal_only
       round_cap_reached
       copilot_unavailable
     Blocked

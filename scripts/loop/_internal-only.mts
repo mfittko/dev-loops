@@ -19,6 +19,12 @@ export function buildPatternMatchers(patterns: string[]): RegExp[] {
   });
 }
 
+/** The files that match no pattern. A list with a file and no such file is internal-only. */
+export function consumerFiles(files: string[], patterns: string[]): string[] {
+  const matchers = buildPatternMatchers(patterns);
+  return files.filter((file) => !matchers.some((matcher) => matcher.test(file)));
+}
+
 // A caller with a runner or a `gh` name reads through `gh`; every other caller gets the typed read.
 async function fetchPrFiles({ repo, pr }: Target, { env = process.env, ghCommand, runChild }: InternalOnlyRuntime): Promise<string[]> {
   if (!runChild && !ghCommand) {
@@ -41,14 +47,13 @@ async function fetchPrFiles({ repo, pr }: Target, { env = process.env, ghCommand
 export async function detectInternalOnly(options: Target, runtime: InternalOnlyRuntime = {}) {
   // Strict: a broken .devloops throws config_load_failed instead of falling back to the shipped patterns.
   const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(process.cwd()) });
-  const matchers = buildPatternMatchers(config.internalPathPatterns ?? []);
   const files = await fetchPrFiles(options, runtime);
   const verdict = (internalOnly: boolean, reason: string) => ({ ok: true, internalOnly, files, reason, repo: options.repo, pr: options.pr });
 
   if (files.length === 0) return verdict(false, "No files changed; cannot determine internal-only status");
 
   // Single whitelist: any non-matching file → NOT internal-only
-  const nonMatching = files.filter((file) => !matchers.some((matcher) => matcher.test(file)));
+  const nonMatching = consumerFiles(files, config.internalPathPatterns ?? []);
   if (nonMatching.length > 0) return verdict(false, `Consumer-facing file(s) changed: ${nonMatching.join(", ")}`);
 
   return verdict(true, `All ${files.length} changed file(s) are internal tooling only (scripts/docs/tests/config)`);

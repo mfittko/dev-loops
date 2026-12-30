@@ -728,6 +728,8 @@ export async function runHandoff(options: Args, { env = process.env, ghCommand =
       allowedTransitions: TRANSITIONS[STATE.INTERNAL_TOOLING_DIRECT_GATE] || [STATE.DONE],
     };
   }
+  // The verdict that the requester gets, so it does not read the files again. Unset when the read failed.
+  let internalOnlyRead: boolean | undefined;
   // Run again after a draft-gate reinterpretation below, which can newly reach a requestable state.
   const applyInternalOnlyDetection = async () => {
     if (
@@ -738,7 +740,8 @@ export async function runHandoff(options: Args, { env = process.env, ghCommand =
     ) {
       try {
         const internalCheck = await detectPrInternalOnly(options, { env, ghCommand, runChild });
-        if (internalCheck.ok && internalCheck.internalOnly) {
+        internalOnlyRead = internalCheck.internalOnly;
+        if(internalCheck.ok && internalCheck.internalOnly) {
           internalOnlySkipCopilot = true;
           interpretation = {
             ...interpretation,
@@ -908,6 +911,7 @@ export async function runHandoff(options: Args, { env = process.env, ghCommand =
         // composed round cap this handoff resolved — the enforcement
         // backstop must never permit rounds the interpreter already forbids.
         lightweight: options.lightweight,
+        internalOnly: internalOnlyRead,
       },
       // Thread runHandoff's already-resolved repoRoot into the review sub-call so
       // its round-cap resolves from the same config source. No-op
