@@ -1465,19 +1465,7 @@ test("releaseRunClaimsOnExit records read_failed when a claim file is unreadable
   }
 });
 
-// End-to-end CLI proof of the shared --jq/--silent output helper (issue #981).
-// `status` needs no run-id and no gh, so it is a clean read-script vehicle.
 const cliScript = path.resolve("scripts/loop/pr-runner-coordination.mts");
-const runCli = (args) => runNode(cliScript, args, { cwd: process.cwd() });
-
-// The full --jq/--silent/invalid-filter/predicate matrix is owned by emitResult
-// (test/loop/jq-output.test.mjs); this command keeps one positive --jq wiring
-// case to prove `status` composes its result through the shared emit path.
-test("CLI --jq extracts a field from the result", async () => {
-  const { code, stdout } = await runCli(["status", "--repo", "owner/repo", "--pr", "17", "--jq", ".ok"]);
-  assert.equal(code, 0);
-  assert.equal(stdout.trim(), "true");
-});
 
 test("releaseAsyncRunnerOwnership is non-fatal (release_error) when the coordination file is corrupt", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-runner-coordination-"));

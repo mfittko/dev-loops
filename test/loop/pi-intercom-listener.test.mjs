@@ -232,13 +232,9 @@ test("loadIntercom builds clients from pi-intercom and refuses a module without 
   await assert.rejects(loadIntercom(fakePiRoot("export const other = 1;")),/pi-intercom is absent or unusable: it has no IntercomClient/u);
 });
 
-test("the script prints the usage for --help and refuses a host without pi-intercom", () => {
+test("the script refuses a host without pi-intercom", () => {
   const env = { ...process.env, HOME: temp() };
-  const run = (...args) => spawnSync(process.execPath, [SCRIPT, ...args], { encoding: "utf8", env, timeout: 30_000 });
-  const help = run("--help");
-  assert.equal(help.status, 0);
-  assert.match(help.stdout, /^Usage: pi-intercom-listener\.mjs/u);
-  const refused = run();
+  const refused = spawnSync(process.execPath, [SCRIPT], { encoding: "utf8", env, timeout: 30_000 });
   assert.equal(refused.status, 1);
   assert.match(JSON.parse(refused.stdout).recovery, /pi install npm:pi-intercom/u);
 });

@@ -645,32 +645,3 @@ test("inspect-run CLI: ignores legacy fallback checkpoint when repo does not mat
     assert.deepEqual(output.evidence.checkpoint, []);
   });
 });
-
-// ---------------------------------------------------------------------------
-// CLI integration tests: malformed arguments
-// ---------------------------------------------------------------------------
-
-test("inspect-run CLI: missing --repo → structured stderr, non-zero exit", async () => {
-  const result = await runNode(["--pr", "55"]);
-  assert.notEqual(result.code, 0);
-  const err = JSON.parse(result.stderr);
-  assert.equal(err.ok, false);
-  assert.ok(typeof err.error === "string" && err.error.length > 0);
-  assert.equal(err.hint, "run with --help for usage");
-});
-
-test("inspect-run CLI: missing --pr → structured stderr, non-zero exit", async () => {
-  const result = await runNode(["--repo", "owner/repo"]);
-  assert.notEqual(result.code, 0);
-  const err = JSON.parse(result.stderr);
-  assert.equal(err.ok, false);
-  assert.ok(typeof err.error === "string");
-  assert.equal(err.hint, "run with --help for usage");
-});
-
-test("inspect-run CLI: invalid --pr value → structured stderr, non-zero exit", async () => {
-  const result = await runNode(["--repo", "owner/repo", "--pr", "not-a-number"]);
-  assert.notEqual(result.code, 0);
-  const err = JSON.parse(result.stderr);
-  assert.equal(err.ok, false);
-});

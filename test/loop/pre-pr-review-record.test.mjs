@@ -125,6 +125,9 @@ test("the CLI writes the record from git HEAD and takes no head argument", async
     assert.equal((await validatePrePrReview({ cwd: dir })).ok, true);
     assert.ok(readdirSync(path.dirname(result.file)).includes(`${result.head}.json`));
     assert.equal(JSON.parse(readFileSync(result.file, "utf8")).verdict, "findings_fixed");
+    let refusal = "";
+    assert.equal(await runCli(["--verdict", "clean", "--disposition", "none", "--base", "main", "--no-linked-issue", "--head", "abc"], { cwd: dir, stdout: { write() {} }, stderr: { write: (s) => { refusal += s; } } }), 1);
+    assert.match(refusal, /Unknown argument: --head/);
     // Read as false, each call would pass: `=false` on a boolean is refused instead.
     for (const argv of [["--verdict", "clean", "--disposition", "none", "--base", "main", "--no-linked-issue", "--scan=false"], ["--scan", "--base", "main", "--no-linked-issue=false"]]) {
       let err = "";

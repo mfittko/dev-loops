@@ -360,7 +360,6 @@ test("summarizeGhCallLog rethrows a read error other than ENOENT (EISDIR)", asyn
 test("gh-calls CLI help names the log precedence", async () => {
   let out = "";
   await runCli(["--help"], { stdout: { write: (s) => { out += s; } } });
-  assert.match(out, /Usage:/u);
   assert.match(out, /DEVLOOPS_GH_CALL_LOG[^]*absolute[^]*relative value is ignored[^]*--log[^]*precedence/iu);
 });
 

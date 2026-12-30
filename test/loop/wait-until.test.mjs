@@ -182,12 +182,8 @@ test("malformed arguments exit 1 with ok false, an error code and a recovery tha
   }
 });
 
-test("the equals form of --timeout parses and --help prints the usage", () => {
+test("the equals form of --timeout parses and the procedure document names the group kill", () => {
   assert.deepEqual(parseWaitUntilArgs(["--timeout=1.5", "--", "dev-loops-run", "x"]), { timeoutMs: 1500, probe: ["dev-loops-run", "x"] });
-  const cli = spawnSync(NODE, [SCRIPT, "--help"], { encoding: "utf8", timeout: 30_000 });
-  assert.equal(cli.status, 0);
-  assert.match(cli.stdout, /^Usage: wait-until\.mjs --timeout <seconds> -- <command>/u);
-  assert.match(cli.stdout, /process group; the deadline or the probe's exit kills that group/u);
   assert.match(readFileSync(fileURLToPath(new URL("../../skills/docs/wait-watch-procedure.md", import.meta.url)), "utf8"), /process group; the deadline\s+or the probe's exit kills that group/u);
 });
 

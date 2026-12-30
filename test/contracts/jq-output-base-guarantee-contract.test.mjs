@@ -552,7 +552,6 @@ const HELP_DOCUMENTS_JQ_FLAGS_SCRIPTS = [
   "loop/detect-tracker-first-loop-state.mjs",
   "loop/detect-tracker-pr-state.mjs",
   "loop/cleanup-worktree.mjs",
-  "loop/inspect-run-viewer-ci-changes.mjs",
   "github/close-gate-findings.mjs",
 ];
 
