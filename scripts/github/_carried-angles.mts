@@ -12,17 +12,17 @@ const CARRIED_FROM_HEAD_RE = /^[0-9a-f]{7,64}$/i;
 // seam (resolveFanoutDispatch's carriedAngles option). Each caller supplies
 // its own error via makeError; the element predicate and the trim live only
 // here. Assumes an array (each caller establishes iterability first).
-export function normalizeCarriedAngleElements(elements, makeError) {
+export function normalizeCarriedAngleElements(elements: unknown[], makeError: () => Error): any {
   if (elements.some((a) => typeof a !== "string" || a.trim().length === 0)) {
     throw makeError();
   }
-  return elements.map((a) => a.trim());
+  return (elements as string[]).map((a) => a.trim()); // cast: the test above refuses a non-string.
 }
 
 // Parses a raw --carried-angles flag value (a JSON string): JSON.parse, an
 // array-shape check, then non-empty-string element validation. Returns the
 // trimmed angle-name array.
-export function parseCarriedAnglesJsonArray(raw, parseError) {
+export function parseCarriedAnglesJsonArray(raw: string, parseError: (message: string) => Error) {
   let parsed;
   try {
     parsed = JSON.parse(raw);
@@ -42,7 +42,7 @@ export function parseCarriedAnglesJsonArray(raw, parseError) {
 // programmatic caller that bypasses the parser still fails closed on a
 // malformed entry (e.g. `[{ angle: "x" }]`, missing carriedFromHead) instead
 // of minting an unmarked clean row indistinguishable from a fresh review.
-export function validateCarryForwardPlanEntries(carried) {
+export function validateCarryForwardPlanEntries(carried: any[]) {
   carried.forEach((entry, i) => {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)
         || typeof entry.angle !== "string" || entry.angle.trim().length === 0
@@ -77,7 +77,7 @@ export function validateCarryForwardPlanEntries(carried) {
 // carried" later, or a garbage provenance marker reaching --out.
 // Returns the validated "carried" array (not the whole plan object) — the
 // only part consolidateGateFanin actually consumes.
-export function validateCarryForwardPlanShape(raw) {
+export function validateCarryForwardPlanShape(raw: any): any {
   const plan = Array.isArray(raw) ? { carried: raw } : raw;
   if (!plan || typeof plan !== "object" || Array.isArray(plan)) {
     throw new Error('--carry-forward-plan-file must be a JSON object with a "carried" array, or a bare JSON array of carried entries (resolve-angle-carry-forward.mjs\'s own result, or just its "carried" field)');
@@ -90,9 +90,9 @@ export function validateCarryForwardPlanShape(raw) {
 
 // Zero-emission rounds have no fresh reviewers to establish coverage. Bind
 // the complete resolver proof to the emitter's resolved angles instead.
-export function validateZeroUnitCarryProof(raw, angles) {
+export function validateZeroUnitCarryProof(raw: unknown, angles: string[]) {
   const entries = validateCarryForwardPlanShape(structuredClone(raw));
-  const names = entries.map((entry) => entry.angle);
+  const names = entries.map((entry: any) =>entry.angle);
   if (names.length === 0 || new Set(names).size !== names.length
       || names.length !== angles.length || new Set(angles).size !== angles.length
       || angles.some((angle) => !names.includes(angle))) {
@@ -101,7 +101,7 @@ export function validateZeroUnitCarryProof(raw, angles) {
   return entries;
 }
 
-export function verifyZeroUnitCarryProvenance(proof, rows) {
+export function verifyZeroUnitCarryProvenance(proof: unknown, rows: any[]) {
   const entries = validateZeroUnitCarryProof(proof, rows.map((row) => row.angle));
   for (const entry of entries) {
     const row = rows.find((candidate) => candidate.angle === entry.angle);
@@ -117,7 +117,7 @@ export function verifyZeroUnitCarryProvenance(proof, rows) {
 const PLAN_FILE_RECOVERY = "Recovery: pass the absolute keyed <gate>-<headSha>.carry-forward-plan.json path written by resolve-angle-carry-forward.mjs (its carryForwardPlanPath field); for --gate review, the keyed plan file is written by write-gate-context.mjs";
 
 // --carry-forward-plan-file must be an absolute path: a relative one resolves against a process cwd that can be the primary checkout.
-export function requireAbsolutePlanFilePath(value) {
+export function requireAbsolutePlanFilePath(value: unknown) {
   if (typeof value !== "string" || !path.isAbsolute(value)) {
     throw new Error(`--carry-forward-plan-file must be an absolute path, got ${JSON.stringify(value)}. ${PLAN_FILE_RECOVERY}`);
   }
@@ -126,7 +126,7 @@ export function requireAbsolutePlanFilePath(value) {
 
 // A plan object that states its identity must match this round, so a stale prior-head plan cannot pass as proof.
 // A bare array carries no identity and stays accepted; a round flag the caller did not pass is not compared.
-export function verifyCarryForwardPlanIdentity(raw, round) {
+export function verifyCarryForwardPlanIdentity(raw: any, round: Record<string, unknown>) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
   for (const field of ["headSha", "gate", "repo", "pr"]) {
     const planned = raw[field];

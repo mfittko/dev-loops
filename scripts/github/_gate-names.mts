@@ -44,11 +44,11 @@ const GATE_VERDICTS_SET = new Set(GATE_VERDICTS);
 // gate-id-derived scope validates on the first attempt and keys to the same
 // canonical sentinel as its already-hyphenated twin. This is the single source
 // of the underscore→hyphen scope normalization; gateScopePrefix reuses it.
-export const canonicalizeScope = (scope) => String(scope).replace(/_/g, "-");
+export const canonicalizeScope = (scope: unknown) =>String(scope).replace(/_/g, "-");
 
 // Sentinel scopes spell the gate with dashes (draft-gate-<angle>); this is the
 // one place that derives the dashed scope prefix from a gate name.
-export const gateScopePrefix = (gate) => `${canonicalizeScope(gate)}-`;
+export const gateScopePrefix = (gate: string) =>`${canonicalizeScope(gate)}-`;
 
 // The one normalizeGate/normalizeVerdict/normalizeHeadSha implementation,
 // shared by every CLI (--gate/--verdict/--head-sha parsing) and ledger reader
@@ -56,17 +56,17 @@ export const gateScopePrefix = (gate) => `${canonicalizeScope(gate)}-`;
 // null for every non-member input, including any non-string (a typeof guard,
 // never String() coercion, so a non-string can never accidentally stringify
 // into a real member).
-export function normalizeGate(value) {
+export function normalizeGate(value: unknown) {
   const normalized = typeof value === "string" ? value.trim().toLowerCase() : "";
   return GATE_NAMES_SET.has(normalized) ? normalized : null;
 }
 
-export function normalizeVerdict(value) {
+export function normalizeVerdict(value: unknown) {
   const normalized = typeof value === "string" ? value.trim().toLowerCase() : "";
   return GATE_VERDICTS_SET.has(normalized) ? normalized : null;
 }
 
-export function normalizeHeadSha(value) {
+export function normalizeHeadSha(value: unknown) {
   const normalized = typeof value === "string" ? value.trim().toLowerCase() : "";
   return /^[0-9a-f]{7,64}$/i.test(normalized) ? normalized : null;
 }

@@ -4,20 +4,20 @@ import process from "node:process";
 import { parseRepoSlugParts, tryNormalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
 const STATE_FILE_LOCK_TIMEOUT_MS = 5000;
 const STATE_FILE_LOCK_RETRY_MS = 50;
-function assertSafeRepoSlug(repo) {
+function assertSafeRepoSlug(repo: string) {
   return parseRepoSlugParts(repo, {
     errorMessage: `Invalid repo slug for steering target path: ${JSON.stringify(repo)}`,
     lowercase: true,
   });
 }
-export function defaultStateFilePath(runId, cwd = process.cwd()) {
+export function defaultStateFilePath(runId: string,cwd = process.cwd()) {
   return path.join(cwd, ".pi", "steering", `${runId}.json`);
 }
-export function defaultStateFilePathForTarget({ repo, pr }, cwd = process.cwd()) {
+export function defaultStateFilePathForTarget({ repo, pr }: { repo: string; pr: number | string },cwd = process.cwd()) {
   const { owner, name } = assertSafeRepoSlug(repo);
   return path.join(cwd, ".pi", "steering", owner, name, `pr-${pr}.json`);
 }
-export function validateSteeringStateTarget(steeringState, { repo, pr, runId }) {
+export function validateSteeringStateTarget(steeringState: any, { repo, pr, runId }: { repo?: string | null; pr?: number; runId?: string | null }) {
   if (!steeringState || typeof steeringState !== "object") {
     return { ok: false, reason: "steering state must be an object" };
   }
@@ -68,21 +68,21 @@ export function validateSteeringStateTarget(steeringState, { repo, pr, runId }) 
   }
   return { ok: true, reason: null };
 }
-export async function loadStateFile(filePath) {
+export async function loadStateFile(filePath: string) {
   try {
     const text = await readFile(filePath, "utf8");
     return JSON.parse(text);
-  } catch (error) {
+  } catch (error: any) {
     if (error.code === "ENOENT") {
       return null;
     }
     throw new Error(`Failed to read steering state file '${filePath}': ${error.message}`);
   }
 }
-async function sleep(ms) {
-  await new Promise((resolve) => setTimeout(resolve, ms));
+async function sleep(ms: number) {
+  await new Promise<void>((resolve) =>setTimeout(resolve, ms));
 }
-async function readLockMetadata(lockPath) {
+async function readLockMetadata(lockPath: string) {
   try {
     const text = await readFile(path.join(lockPath, "owner.json"), "utf8");
     return JSON.parse(text);
@@ -90,7 +90,7 @@ async function readLockMetadata(lockPath) {
     return null;
   }
 }
-export async function withStateFileLock(filePath, callback) {
+export async function withStateFileLock<T>(filePath: string, callback: () => Promise<T>): Promise<T> {
   await mkdir(path.dirname(filePath), { recursive: true });
   const lockPath = `${filePath}.lock`;
   const deadline = Date.now() + STATE_FILE_LOCK_TIMEOUT_MS;
@@ -103,7 +103,7 @@ export async function withStateFileLock(filePath, callback) {
         "utf8",
       );
       break;
-    } catch (error) {
+    } catch (error: any) {
       if (error.code !== "EEXIST") {
         throw new Error(`Failed to acquire steering state lock '${lockPath}': ${error.message}`);
       }
@@ -123,7 +123,7 @@ export async function withStateFileLock(filePath, callback) {
     await rm(lockPath, { recursive: true, force: true });
   }
 }
-export async function saveStateFile(filePath, steeringState) {
+export async function saveStateFile(filePath: string, steeringState: unknown) {
   await mkdir(path.dirname(filePath), { recursive: true });
   const tempPath = `${filePath}.tmp-${process.pid}-${Date.now()}`;
   await writeFile(tempPath, `${JSON.stringify(steeringState, null, 2)}\n`, "utf8");

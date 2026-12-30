@@ -16,21 +16,21 @@ export const REQUEST_NOT_OBSERVABLE_THRESHOLD = 2;
 const FILENAME = "unobservable-review-requests.json";
 
 // Anchored at the main checkout so a record written from a PR worktree is the one merge-pr reads.
-export function recordPath(repo, pr, { checkpointDir } = {}) {
+export function recordPath(repo: string, pr: number | string, { checkpointDir }: { checkpointDir?: string } = {}) {
   const dir = checkpointDir ?? path.join(resolveMainWorktreeRoot(process.cwd()), buildDefaultCheckpointDir(repo, pr));
   return path.join(dir, FILENAME);
 }
 
-async function readRaw(file) {
+async function readRaw(file: string) {
   try {
     const parsed = parseJsonText(await readFile(file, "utf8"));
-    return parsed && typeof parsed === "object" ? parsed : null;
+    return parsed && typeof parsed === "object" ? (parsed as any) : null;
   } catch {
     return null;
   }
 }
 
-async function write(file, record) {
+async function write(file: string, record: unknown) {
   await mkdir(path.dirname(file), { recursive: true });
   const tempPath = `${file}.${process.pid}.${randomUUID()}.tmp`;
   try {
@@ -42,12 +42,12 @@ async function write(file, record) {
   }
 }
 
-const count = (v) => (Number.isInteger(v) && v >= 0 ? v : 0);
-const isHead = (value) => typeof value === "string" && value.length > 0;
+const count = (v: unknown): number => (Number.isInteger(v) && (v as number) >= 0 ? (v as number) : 0); // cast: an integer is a number.
+const isHead = (value: unknown): value is string =>typeof value === "string" && value.length > 0;
 
 // shortcut: this does an unlocked read-modify-write, so two concurrent writers for one PR can lose an increment; the loss undercounts and delays copilot_unavailable. add a lock if that matters.
 // Counts one accepted-but-unobservable request on `headSha`; a different head restarts the count.
-export async function recordUnobservableRequest({ repo, pr, headSha }, opts = {}) {
+export async function recordUnobservableRequest({ repo, pr, headSha }: { repo: string; pr: number; headSha?: string | null }, opts: { checkpointDir?: string } = {}) {
   if (!isHead(headSha)) return null;
   const file = recordPath(repo, pr, opts);
   const prior = await readRaw(file);
@@ -65,9 +65,9 @@ export async function recordUnobservableRequest({ repo, pr, headSha }, opts = {}
 // True when the record for the current head reaches the request threshold.
 // A record at another head carries over when the current head only integrates `baseRef`
 // into it (Copilot availability does not depend on the merged base content).
-export async function readRequestNotObservable({ repo, pr, headSha, baseRef, repoRoot }, { baseOnlyMerge = fixerEmitCarryAccepts, ...opts } = {}) {
+export async function readRequestNotObservable({ repo, pr, headSha, baseRef, repoRoot }: { repo: string; pr: number; headSha?: string | null; baseRef?: string | null; repoRoot: string }, { baseOnlyMerge = fixerEmitCarryAccepts, ...opts }: { baseOnlyMerge?: typeof fixerEmitCarryAccepts; checkpointDir?: string } = {}) {
   const record = await readRaw(recordPath(repo, pr, opts));
-  const reached = (n) => Number.isInteger(n) && n >= REQUEST_NOT_OBSERVABLE_THRESHOLD;
+  const reached = (n: unknown) => Number.isInteger(n) && (n as number) >= REQUEST_NOT_OBSERVABLE_THRESHOLD; // cast: an integer is a number.
   if (!record || !isHead(headSha)
     || !reached(record.unobservableRequests)) return false;
   if (record.headSha === headSha) return true;

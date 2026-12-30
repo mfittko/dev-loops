@@ -26,6 +26,9 @@ import path from "node:path";
 import { GATE_ANGLE_SCOPES } from "@dev-loops/core/config";
 import { GATE_NAMES } from "./_gate-names.mts";
 
+/** The round that names one gate artifact. `headSha` is coerced and validated before it reaches a path. */
+export interface GateRoundPath { repo: string; pr: number | string; gate: string; headSha: unknown; tmpRoot?: string }
+
 /**
  * Internal deterministic-path builder shared by every gate-artifact path
  * function in this module (buildGateContextPath, buildGateReviewsDir,
@@ -39,7 +42,7 @@ import { GATE_NAMES } from "./_gate-names.mts";
  * @param {string} [input.dir] — top-level artifact-family directory, default "gate-context"
  * @param {string} [input.suffix] — filename suffix (extension), default ""
  */
-export function buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot = "tmp", dir = "gate-context", suffix = "" }) {
+export function buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot = "tmp", dir = "gate-context", suffix = "" }: GateRoundPath & { dir?: string; suffix?: string }) {
   const repoSlug = repoSlugFor(repo);
   const { pr: safePr, gate: safeGate, headSha: safeSha } = validatePathSegments({ pr, gate, headSha });
   return path.join(tmpRoot, dir, repoSlug, `pr-${safePr}`, `${safeGate}-${safeSha}${suffix}`);
@@ -49,17 +52,17 @@ export function buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot = "tmp"
 // buildLogPath below. Exported for reuse by the fork fan-out reviewers so
 // producer and consumer agree on the path. Param shapes: see
 // buildGateArtifactPath above.
-export function buildGateContextPath({ repo, pr, gate, headSha, tmpRoot = "tmp" }) {
+export function buildGateContextPath({ repo, pr, gate, headSha, tmpRoot = "tmp" }: GateRoundPath) {
   return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, suffix: ".json" });
 }
 
-export function buildPreApprovalVerificationPath({ repo, pr, headSha }) {
+export function buildPreApprovalVerificationPath({ repo, pr, headSha }: Omit<GateRoundPath, "gate" | "tmpRoot">) {
   return buildGateArtifactPath({ repo, pr, gate: "review", headSha, suffix: ".pre-approval-verification.json" });
 }
 
 // Map the artifact gate name (draft_gate | pre_approval_gate) to the config
 // gate key understood by resolveGateAnglesDynamic (draft | preApproval).
-export function mapGateToConfigKey(gate) {
+export function mapGateToConfigKey(gate: string | null | undefined) {
   if (gate === "draft_gate") return "draft";
   if (gate === "pre_approval_gate") return "preApproval";
   throw new Error(`Unknown gate: ${JSON.stringify(gate)} (expected draft_gate or pre_approval_gate)`);
@@ -69,23 +72,23 @@ export function mapGateToConfigKey(gate) {
 // writes to (one `<angle>.json` per angle). Mirrors the path
 // `consolidate-fanin.mjs` reads from. Exported for reuse by the same-head
 // skip-completed resume scan.
-export function buildGateReviewsDir({ repo, pr, gate, headSha, tmpRoot = "tmp" }) {
+export function buildGateReviewsDir({ repo, pr, gate, headSha, tmpRoot = "tmp" }: GateRoundPath) {
   return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, dir: "gate-reviews" });
 }
 
 // Suffix of the round-bound `pr-body` read, keyed by the body digest.
-export function prBodyReadSuffix(digest) {
+export function prBodyReadSuffix(digest: string) {
   return `.pr-body-${digest.slice(0, 12)}.md`;
 }
 
 // The sticky baseline lives in its own file beside the context, so the failure path that removes the context file keeps it.
-export const buildPrBodyBaselinePath = (input) => buildGateArtifactPath({ ...input, suffix: ".pr-body-baseline" });
+export const buildPrBodyBaselinePath = (input: GateRoundPath) =>buildGateArtifactPath({ ...input, suffix: ".pr-body-baseline" });
 
 // Deterministic path for the FULL diff captured alongside the gate context
 // artifact. Mirrors buildGateContextPath but with a `.diff` extension so
 // scoped reviewers can read the entire change set (not just hunks). Exported
 // for reuse by the fork fan-out reviewers.
-export function buildGateDiffPath({ repo, pr, gate, headSha, tmpRoot = "tmp" }) {
+export function buildGateDiffPath({ repo, pr, gate, headSha, tmpRoot = "tmp" }: GateRoundPath) {
   return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, suffix: ".diff" });
 }
 
@@ -94,7 +97,7 @@ export function buildGateDiffPath({ repo, pr, gate, headSha, tmpRoot = "tmp" }) 
 // reviewer of this gate pass is seeded with, before their angle-specific
 // suffix. Exported so the fan-out reviewers and
 // `verify-fresh-review-context.mjs --prefix-file` agree on the path.
-export function buildGateBriefingPrefixPath({ repo, pr, gate, headSha, tmpRoot = "tmp" }) {
+export function buildGateBriefingPrefixPath({ repo, pr, gate, headSha, tmpRoot = "tmp" }: GateRoundPath) {
   return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, suffix: ".briefing-prefix.txt" });
 }
 
@@ -102,7 +105,7 @@ export function buildGateBriefingPrefixPath({ repo, pr, gate, headSha, tmpRoot =
 // (the PR body is the separate round-bound pr-body read), a pointer to the filtered diff (never its bytes), the changed-files summary
 // and the validation pointer. The briefing prefix binds it by sha256 in its
 // `## Required reads` manifest; reviewers read it in full.
-export function buildGateBriefingEvidencePath({ repo, pr, gate, headSha, tmpRoot = "tmp" }) {
+export function buildGateBriefingEvidencePath({ repo, pr, gate, headSha, tmpRoot = "tmp" }: GateRoundPath) {
   return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, suffix: ".briefing-evidence.txt" });
 }
 
@@ -111,8 +114,8 @@ export function buildGateBriefingEvidencePath({ repo, pr, gate, headSha, tmpRoot
 // not "full" (see GATE_ANGLE_SCOPES). `scope` must be a non-"full"
 // GATE_ANGLE_SCOPES value (e.g. "changed-files" | "docs-only") — validated
 // here since the shared internal builder has no scope-vocabulary awareness.
-export function buildGateBriefingScopePath({ repo, pr, gate, headSha, scope, tmpRoot = "tmp" }) {
-  if (scope === "full" || !GATE_ANGLE_SCOPES.includes(scope)) {
+export function buildGateBriefingScopePath({ repo, pr, gate, headSha, scope, tmpRoot = "tmp" }: GateRoundPath & { scope: unknown }) {
+  if (scope === "full" || !GATE_ANGLE_SCOPES.includes(scope as string)) { // cast: any other value is in no list.
     throw new Error(`buildGateBriefingScopePath: scope must be a non-"full" GATE_ANGLE_SCOPES value, got ${JSON.stringify(scope)}`);
   }
   return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, suffix: `.briefing-${scope}.txt` });
@@ -126,13 +129,13 @@ export function buildGateBriefingScopePath({ repo, pr, gate, headSha, scope, tmp
 // across gates. Mirrors buildGateContextPath (same path-segment params); the
 // body is the emitter's own result object, so the artifact is self-describing
 // and key-stamped.
-export function buildGateEmitPlanPath({ repo, pr, gate, headSha, tmpRoot = "tmp" }) {
+export function buildGateEmitPlanPath({ repo, pr, gate, headSha, tmpRoot = "tmp" }: GateRoundPath) {
   return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, suffix: ".emit-plan.json" });
 }
 
 // Keyed sibling of the emit plan: consolidate-fanin.mjs's ledger object
 // (verdict, findings, derived fan-out provenance) at the same round key.
-export function buildGateFaninLedgerPath({ repo, pr, gate, headSha, tmpRoot = "tmp" }) {
+export function buildGateFaninLedgerPath({ repo, pr, gate, headSha, tmpRoot = "tmp" }: GateRoundPath) {
   return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, suffix: ".fanin-ledger.json" });
 }
 
@@ -146,7 +149,7 @@ export function buildGateFaninLedgerPath({ repo, pr, gate, headSha, tmpRoot = "t
 // absent. Mirrors buildGateContextPath (same path-segment params); the body is
 // the resolver's own result object (or a fail-closed full-fallback marker when
 // the resolver refused), so the artifact is self-describing and key-stamped.
-export function buildCarryForwardPlanPath({ repo, pr, gate, headSha, tmpRoot = "tmp" }) {
+export function buildCarryForwardPlanPath({ repo, pr, gate, headSha, tmpRoot = "tmp" }: GateRoundPath) {
   return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, suffix: ".carry-forward-plan.json" });
 }
 
@@ -156,7 +159,7 @@ export function buildCarryForwardPlanPath({ repo, pr, gate, headSha, tmpRoot = "
 // per-angle reviewer via the briefing-prefix section. Exported so
 // `run-gate-validation.mjs` (the producer) and write-gate-context.mjs's CLI/context
 // artifact (the consumer that records the path) agree on the location.
-export function buildValidationResultsPath({ repo, pr, gate, headSha, tmpRoot = "tmp" }) {
+export function buildValidationResultsPath({ repo, pr, gate, headSha, tmpRoot = "tmp" }: GateRoundPath) {
   return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, suffix: ".validation.json" });
 }
 
@@ -168,7 +171,7 @@ export function buildValidationResultsPath({ repo, pr, gate, headSha, tmpRoot = 
  * rather than only a documented convention. Mirrors buildGateBriefingPrefixPath
  * (same path-segment params).
  */
-export function buildGateBriefingVolatilePath({ repo, pr, gate, headSha, tmpRoot = "tmp" }) {
+export function buildGateBriefingVolatilePath({ repo, pr, gate, headSha, tmpRoot = "tmp" }: GateRoundPath) {
   return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, suffix: ".briefing-volatile.txt" });
 }
 
@@ -180,7 +183,7 @@ export function buildGateBriefingVolatilePath({ repo, pr, gate, headSha, tmpRoot
  * the briefing prefix. Mirrors buildGateBriefingPrefixPath (same path-segment
  * params).
  */
-export function buildGateRequestPlanPath({ repo, pr, gate, headSha, tmpRoot = "tmp" }) {
+export function buildGateRequestPlanPath({ repo, pr, gate, headSha, tmpRoot = "tmp" }: GateRoundPath) {
   return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, suffix: ".dispatch-plan.json" });
 }
 
@@ -195,16 +198,17 @@ export function buildGateRequestPlanPath({ repo, pr, gate, headSha, tmpRoot = "t
 // vocabulary + canonical-form check): this ledger also keys the pseudo-gate
 // `fixer-disposition`, and its readers derive only the DIRECTORY from the
 // sample path, so a safe non-hex headSha label must still resolve.
-export function buildLogPath({ repo, pr, gate, headSha, tmpRoot }) {
+export function buildLogPath({ repo, pr, gate, headSha, tmpRoot }: GateRoundPath) {
   const repoSlug = repoSlugFor(repo);
   const safePr = assertSafeSegment("pr", pr);
   const safeGate = assertSafeSegment("gate", gate);
   const safeSha = assertSafeSegment("head-sha", headSha);
-  return path.join(tmpRoot, "gate-findings", repoSlug, `pr-${safePr}`, `${safeGate}-${safeSha}.json`);
+  return path.join(tmpRoot!, "gate-findings", // cast: `path.join` refuses a missing root.
+repoSlug, `pr-${safePr}`, `${safeGate}-${safeSha}.json`);
 }
 
 // Open human-decision record of one gate round: judge-pass writes it on the partial and the stop path; write-gate-findings-log and upsert-checkpoint-verdict read the PR directory.
-export function buildHumanDecisionPath({ repo, pr, gate, headSha, tmpRoot }) {
+export function buildHumanDecisionPath({ repo, pr, gate, headSha, tmpRoot }: GateRoundPath) {
   return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, dir: "gate-human-decisions", suffix: ".json" });
 }
 
@@ -221,7 +225,7 @@ export function buildHumanDecisionPath({ repo, pr, gate, headSha, tmpRoot }) {
  * @param {string} input.headSha — 7-64 char hex SHA
  * @returns {{ pr: number, gate: string, headSha: string }}
  */
-export function validatePathSegments({ pr, gate, headSha }) {
+export function validatePathSegments({ pr, gate, headSha }: Pick<GateRoundPath, "pr" | "gate" | "headSha">) {
   if (!GATE_NAMES.includes(gate)) {
     throw new Error(`--gate segment ${JSON.stringify(gate)} is unsafe (expected ${GATE_NAMES.join(" or ")})`);
   }
@@ -255,7 +259,7 @@ export function validatePathSegments({ pr, gate, headSha }) {
 // interpolated. It is deliberately weaker than validatePathSegments' GATE_NAMES
 // vocabulary + canonical-form checks because buildLogPath also keys the
 // pseudo-gate `fixer-disposition` and its readers only need the directory.
-function assertSafeSegment(name, value) {
+function assertSafeSegment(name: string, value: unknown) {
   const str = typeof value === "string" ? value : String(value);
   if (str.length === 0 || str === "." || str === ".." || /[/\\\s]/.test(str)) {
     throw new Error(`--${name} segment ${JSON.stringify(value)} is unsafe (a "." or ".." path segment, or contains a separator, whitespace, or backslash)`);
@@ -266,7 +270,7 @@ function assertSafeSegment(name, value) {
 // Validate the repo string and return its `owner-name` slug, applying the same
 // safety checks (no `.`/`..` segments, no whitespace/backslashes) shared by the
 // artifact and diff path builders.
-export function repoSlugFor(repo) {
+export function repoSlugFor(repo: unknown) {
   const parts = String(repo).split("/");
   if (parts.length !== 2 || parts.some((p) => p.length === 0)) {
     throw new Error(`--repo must be in owner/name format, got: ${JSON.stringify(repo)}`);

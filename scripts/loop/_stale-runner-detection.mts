@@ -1,22 +1,23 @@
 import {
   loadRunnerCoordinationState,
 } from "./_pr-runner-coordination.mts";
+import type { ClaimState, CoordinationState } from "./_pr-runner-coordination.mts";
 export const STALE_RUNNER_ERROR = Object.freeze({
   STALE_RUNNER: "stale_runner",
   EXIT_SIGNAL_RECORDED: "exit_signal_recorded",
 });
 export const STALE_RUNNER_DEFAULT_MAX_AGE_MS = 30 * 60 * 1000;
-function parsePositiveIntegerMs(value, fallback) {
+function parsePositiveIntegerMs(value: unknown, fallback: number) {
   const parsed = Number(value);
   if (!Number.isFinite(parsed) || parsed <= 0) {
     return fallback;
   }
   return Math.floor(parsed);
 }
-export function resolveStaleRunnerMaxAgeMs(options = {}, env = process.env) {
+export function resolveStaleRunnerMaxAgeMs(options: { staleRunnerMaxAgeMs?: number } = {}, env: NodeJS.ProcessEnv = process.env) {
   const explicit = options?.staleRunnerMaxAgeMs;
-  if (Number.isFinite(explicit) && explicit > 0) {
-    return Math.floor(explicit);
+  if (Number.isFinite(explicit) && explicit! > 0) { // cast: a finite value is a number.
+    return Math.floor(explicit!);
   }
   const fromEnv = parsePositiveIntegerMs(env?.DEVLOOPS_STALE_RUNNER_MAX_AGE_MS, NaN);
   if (Number.isFinite(fromEnv) && fromEnv > 0) {
@@ -24,14 +25,14 @@ export function resolveStaleRunnerMaxAgeMs(options = {}, env = process.env) {
   }
   return STALE_RUNNER_DEFAULT_MAX_AGE_MS;
 }
-function normalizeRunIdForSignal(runId) {
+function normalizeRunIdForSignal(runId: unknown) {
   return typeof runId === "string" && runId.trim().length > 0 ? runId.trim() : null;
 }
-function isExitSignalForClaim(entry, active) {
+function isExitSignalForClaim(entry: CoordinationState["exitSignals"][number], active: CoordinationState["activeRun"]) {
   return active?.runId && normalizeRunIdForSignal(entry?.runId) === active.runId
-    && Date.parse(entry.at) >= Date.parse(active.claimedAt);
+    && Date.parse(entry.at!) >= Date.parse(active.claimedAt!); // cast: `Date.parse` gives NaN for null, and the comparison is false.
 }
-function findStaleRunnerMatch(state, { now, maxAgeMs }) {
+function findStaleRunnerMatch(state: ClaimState | null | undefined,{ now, maxAgeMs }: { now: number; maxAgeMs: number }) {
   if (!state || !state.activeRun) return null;
   const active = state.activeRun;
   if (!active.runId) return null;
@@ -64,7 +65,7 @@ function findStaleRunnerMatch(state, { now, maxAgeMs }) {
   }
   return null;
 }
-export async function detectStaleRunner({ repo, pr, now = Date.now(), maxAgeMs, cwd = process.cwd() } = {}) {
+export async function detectStaleRunner({ repo, pr, now = Date.now(), maxAgeMs, cwd = process.cwd() }: { repo?: string; pr?: number | string | null; now?: number; maxAgeMs?: number; cwd?: string } = {}) {
   if (!repo || typeof repo !== "string") {
     throw new Error("detectStaleRunner requires a non-empty repo slug");
   }
@@ -92,7 +93,7 @@ export async function detectStaleRunner({ repo, pr, now = Date.now(), maxAgeMs, 
   const signals = (state.exitSignals || []).filter((entry) => isExitSignalForClaim(entry, active));
   const exitSignal = signals.length > 0
     ? {
-        runId: active.runId,
+        runId: active!.runId, // cast: a signal matches only an active run.
         signals,
       }
     : null;
@@ -108,7 +109,7 @@ export async function detectStaleRunner({ repo, pr, now = Date.now(), maxAgeMs, 
       exitSignal,
       filePath: loaded.filePath,
       maxAgeMs: effectiveMaxAgeMs,
-      message: `Run ${active.runId} has an exit signal recorded for ${repo}#${pr}; refuse to proceed with merge.`,
+      message: `Run ${active!.runId} has an exit signal recorded for ${repo}#${pr}; refuse to proceed with merge.`,
     };
   }
   if (staleMatch !== null) {
@@ -139,15 +140,16 @@ export async function detectStaleRunner({ repo, pr, now = Date.now(), maxAgeMs, 
   };
 }
 /** Pure live/stale verdict for the active claim, with a reason naming the owner run. */
-export function describeRunnerLiveness(state, { now = Date.now(), maxAgeMs = resolveStaleRunnerMaxAgeMs() } = {}) {
+export function describeRunnerLiveness(state: ClaimState | null | undefined,{ now = Date.now(), maxAgeMs = resolveStaleRunnerMaxAgeMs() } = {}) {
   const active = state?.activeRun;
   if (!active?.runId) return { stale: false, staleReason: "no active owner" };
-  if ((state.exitSignals || []).some((entry) => isExitSignalForClaim(entry, active))) {
+  // cast: an active run implies a state.
+  if ((state!.exitSignals || []).some((entry) => isExitSignalForClaim(entry, active))) {
     return { stale: true, staleReason: `owner run ${active.runId} recorded an exit signal` };
   }
   const match = findStaleRunnerMatch(state, { now, maxAgeMs });
   if (match !== null) {
     return { stale: true, staleReason: `stale owner run ${active.runId} (${match.corruptedTimestamp ? "corrupt timestamp" : `last updated ${match.updatedAgeMs}ms ago`}, max age ${maxAgeMs}ms)` };
   }
-  return { stale: false, staleReason: `owner run ${active.runId} is live (updated ${now - Date.parse(active.updatedAt)}ms ago)` };
+  return { stale: false, staleReason: `owner run ${active.runId} is live (updated ${now - Date.parse(active.updatedAt!)}ms ago)` }; // cast: a corrupt timestamp is a stale match above.
 }

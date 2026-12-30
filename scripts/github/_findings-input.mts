@@ -23,7 +23,7 @@ import { OUT_OF_BAND_WRITE, readSealed } from "./_gate-artifact-seal.mts";
 // takes provenance from the keyed fan-in ledger only.
 // `verifiedItems` (the reviewer-verified AC/DoD labels), `artifactDigests` and
 // judge-pass's `judgeExecution` stamp pass through the same way, unvalidated here.
-function unwrapFindingsPayload(parsed) {
+function unwrapFindingsPayload(parsed: any) {
   if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && Array.isArray(parsed.findings)) {
     return { findings: parsed.findings, overallVerdict: parsed.overallVerdict, verifiedItems: parsed.verifiedItems, artifactDigests: parsed.artifactDigests, priorItems: parsed.priorItems, followUpFromHead: parsed.followUpFromHead, judgeExecution: parsed.judgeExecution };
   }
@@ -45,7 +45,7 @@ function unwrapFindingsPayload(parsed) {
  * @param {{ parseError: (message: string) => Error, validate: (parsed: unknown, flagLabel: string) => unknown[] }} deps
  * @returns {Promise<{ findings: unknown[], overallVerdict?: unknown }>}
  */
-export async function resolveFindingsInput(options, { parseError, validate }) {
+export async function resolveFindingsInput(options: { findings?: string; findingsFile?: string }, { parseError, validate }: { parseError: (message: string) => Error; validate: (parsed: unknown, flagLabel: string) => any[] }) {
   if (options.findings !== undefined && options.findingsFile !== undefined) {
     throw parseError("--findings and --findings-file are mutually exclusive; pass only one");
   }
@@ -55,7 +55,7 @@ export async function resolveFindingsInput(options, { parseError, validate }) {
     let raw;
     try {
       raw = await readSealed(options.findingsFile);
-    } catch (err) {
+    } catch (err: any) {
       if (err?.code === OUT_OF_BAND_WRITE) throw Object.assign(err, { recovery: "regenerate the file with the step that wrote it, then rerun the write" });
       throw parseError(`Cannot read --findings-file "${options.findingsFile}": ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -75,6 +75,7 @@ export async function resolveFindingsInput(options, { parseError, validate }) {
     }
     flagLabel = "--findings";
   }
+  // cast (`flagLabel`): each branch above that does not throw sets it.
   const { findings: payload, ...passThrough } = unwrapFindingsPayload(parsed);
   return { findings: validate(payload, flagLabel), ...passThrough };
 }
