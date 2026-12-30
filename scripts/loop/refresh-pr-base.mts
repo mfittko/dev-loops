@@ -1,12 +1,11 @@
 #!/usr/bin/env node
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 
 import { isDirectCliRun } from "../_core-helpers.mts";
-import { parsePrNumber, runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { parseCommandArgs, parsePrNumber, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { reconcileGateEvidenceStatus } from "../github/reconcile-gate-evidence-status.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
 import { resolvePrConflicts } from "./resolve-pr-conflicts.mts";
 
@@ -26,7 +25,7 @@ Refusal (stdout, JSON), exit 1:
 
 ${JQ_OUTPUT_USAGE}`;
 
-const GATE_COORDINATION_SCRIPT = fileURLToPath(new URL("./detect-pr-gate-coordination-state.mts", import.meta.url));
+const gateCoordinationScript = () => fileURLToPath(new URL("./detect-pr-gate-coordination-state.mts", import.meta.url));
 const CHILD_TIMEOUT_MS = 120_000;
 const GATE_COORDINATION_TIMEOUT_MS = 300_000;
 
@@ -63,7 +62,7 @@ async function runBaseRefresh({ repo, pr }, { cwd, env, runChild, resolve, recon
   // The children of this script and of reconcile get the lane cwd and a timeout.
   // The children of resolvePrConflicts keep the bounds of resolve-pr-conflicts.mjs.
   const child = (command, args, childEnv = env, stdinText, options) =>
-    runChild(command, args, childEnv, stdinText, { cwd, timeoutMs: CHILD_TIMEOUT_MS, ...options })
+    runChild(command, args, command === "git" ? gitEnvNoDirOverrides(childEnv) : childEnv, stdinText, { cwd, timeoutMs: CHILD_TIMEOUT_MS, ...options })
       .catch((error) => ({ code: null, stdout: "", stderr: error.message }));
   const read = async (command, args) => {
     const result = await child(command, args);
@@ -128,7 +127,7 @@ async function runBaseRefresh({ repo, pr }, { cwd, env, runChild, resolve, recon
   // Gate coordination stays the one writer of the carried-heads entry.
   const coordination = await child(
     process.execPath,
-    [GATE_COORDINATION_SCRIPT, "--repo", repo, "--pr", String(pr)],
+    [gateCoordinationScript(), "--repo", repo, "--pr", String(pr)],
     env,
     undefined,
     { timeoutMs: GATE_COORDINATION_TIMEOUT_MS },
@@ -159,36 +158,33 @@ async function runBaseRefresh({ repo, pr }, { cwd, env, runChild, resolve, recon
   return { ok: true, action: "verdict_current", ...pushed, gateEvidence };
 }
 
-export async function runCli(argv, {
-  stdout = process.stdout,
-  stderr = process.stderr,
-  ...deps
-} = {}) {
-  let jq;
-  let silent;
-  let fields;
-  const print = (payload) => emitResult(payload, { jq, silent, fields, stdout, stderr });
-  let options;
+const OPTIONS = {
+  ...COMMAND_OPTIONS,
+  // A state-changing command: `--silent=<value>` is refused.
+  silent: { ...COMMAND_OPTIONS.silent, inline: "refuse" },
+  repo: { type: "string" },
+  pr: { type: "string" },
+};
+
+// An argument error prints the refusal payload on stdout, so the operation returns it.
+function parse(argv) {
   try {
-    const { values } = parseArgs({
-      args: [...argv],
-      options: { help: { type: "boolean", short: "h" }, repo: { type: "string" }, pr: { type: "string" }, ...JQ_OUTPUT_PARSE_OPTIONS },
-    });
-    ({ jq, silent, fields } = values);
-    if (values.help) {
-      stdout.write(`${USAGE}\n`);
-      return 0;
-    }
-    const outputError = preflightFieldsSpec(fields, { jq, silent, stderr })
-      ?? preflightJqFilter(jq, { stderr });
-    if (outputError !== undefined) return outputError;
-    options = { repo: values.repo, pr: values.pr };
+    return parseCommandArgs(argv, OPTIONS, null, { positionalLabel: null, flagPattern: /^--/u });
   } catch (error) {
-    return print({ ok: false, error: error.message, recovery: FIX_ARGS });
+    return { refusal: { ok: false, error: error.message, recovery: FIX_ARGS } };
   }
-  return print(await refreshPrBase(options, deps));
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  process.exitCode = await runCli(process.argv.slice(2));
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse,
+  strictPaths: false,
+  operate: ({ refusal: refused, repo, pr }, { env, cwd, runChild, resolve, reconcile }) =>
+    refused ?? refreshPrBase({ repo, pr }, { cwd, env: gitEnvNoDirOverrides(env), runChild, resolve, reconcile }),
+};
+
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

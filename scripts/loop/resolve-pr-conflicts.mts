@@ -6,15 +6,14 @@ import { withSecondaryLimitBackoff } from "@dev-loops/core/github/gh";
 import { rmSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { parseArgs } from "node:util";
 
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
 import { resolveTargetedValidation } from "@dev-loops/core/loop/validation-classify";
 import { readBaseValidation } from "./resolve-validation.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
-import { booleanFlagValue, requireTokenValue } from "../_cli-primitives.mts";
+import { booleanFlagValue, parseCommandArgs } from "../_cli-primitives.mts";
 import { DEPS_STAMP, INSTALL_ENV_HINT, commandEnv, defaultInstallDeps, installEnv, refreshDepsIfChanged } from "./_worktree-deps.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 
 const USAGE = `Usage: resolve-pr-conflicts.mjs [--base <branch>] [--repo-root <dir>] [--no-verify] [--push] [--json]
 
@@ -70,7 +69,7 @@ Exit codes:
   1  Argument error, git failure, or UNRESOLVABLE conflict (fail closed)
   2  Invalid --jq filter or --fields list (a syntax error changes nothing)`.trim();
 
-const parseError = buildParseError(USAGE);
+const parseError = (message) => buildParseError(USAGE)(message);
 
 const SAFE_RESOLVABLE_PATH = "CHANGELOG.md";
 
@@ -102,69 +101,32 @@ const BOT_IDENTITY = [
   "-c", "user.email=dev-loops[bot]@users.noreply.github.com",
 ];
 
+const OPTIONS = {
+  ...COMMAND_OPTIONS,
+  base: { type: "string" },
+  "repo-root": { type: "string" },
+  "no-verify": { type: "boolean", read: booleanFlagValue },
+  push: { type: "boolean", read: booleanFlagValue },
+  json: { type: "boolean", inline: "ignore" },
+};
+
 export function parseResolvePrConflictsCliArgs(argv) {
-  const options = {
+  const { base, repoRoot, noVerify, ...rest } = parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null });
+  return {
     help: false,
-    base: null,
-    repoRoot: process.cwd(),
-    verify: true,
+    base: base?.trim() || null,
+    repoRoot: repoRoot?.trim() || process.cwd(),
+    verify: !noVerify,
     push: false,
     json: false,
+    ...rest,
   };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      base: { type: "string" },
-      "repo-root": { type: "string" },
-      "no-verify": { type: "boolean" },
-      push: { type: "boolean" },
-      json: { type: "boolean" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
-    if (token.kind !== "option") continue;
-    switch (token.name) {
-      case "help":
-        options.help = true;
-        return options;
-      case "base": {
-        const value = requireTokenValue(token, parseError, { flagPattern: /^-/u }).trim();
-        options.base = value.length > 0 ? value : null;
-        break;
-      }
-      case "repo-root": {
-        const value = requireTokenValue(token, parseError, { flagPattern: /^-/u }).trim();
-        options.repoRoot = value.length > 0 ? value : process.cwd();
-        break;
-      }
-      case "no-verify":
-        options.verify = !booleanFlagValue(token.value);
-        break;
-      case "push":
-        options.push = booleanFlagValue(token.value);
-        break;
-      case "json":
-        options.json = true;
-        break;
-      default: {
-        if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) break;
-        throw parseError(`Unknown argument: ${token.rawName}`);
-      }
-    }
-  }
-  return options;
 }
 
 function run(command, args, { cwd, env = process.env, timeoutMs } = {}) {
   const attempt = async () => {
     if (command === "gh") await takeGhSlot({ env, cwd });
-    return spawnChild(command, args, { cwd, env, timeoutMs });
+    return spawnChild(command, args, { cwd, env: command === "git" ? gitEnvNoDirOverrides(env) : env, timeoutMs });
   };
   return command === "gh" ? withSecondaryLimitBackoff(attempt) : attempt();
 }
@@ -566,36 +528,30 @@ async function afterResolve(result, options, { cwd, env, runVerification, instal
   }
 }
 
-export async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, env = process.env } = {}) {
-  let options;
-  try {
-    options = parseResolvePrConflictsCliArgs(argv);
-  } catch (error) {
-    stderr.write(`${formatCliError(error)}\n`);
-    return 1;
-  }
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return 0;
-  }
-  const outputError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr }) ?? preflightJqFilter(options.jq, { stderr });
-  if (outputError !== undefined) return outputError;
-  try {
-    const result = await resolvePrConflicts(options, { env });
-    if (options.json) {
-      return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: parseResolvePrConflictsCliArgs,
+  strictPaths: false,
+  // A failed merge is a result, so --jq and --silent apply to it on stderr.
+  async operate(options, { env }) {
+    try {
+      return await resolvePrConflicts(options, { env });
+    } catch (error) {
+      const payload = { ok: false, error: error instanceof Error ? error.message : String(error) };
+      if (Array.isArray(error?.conflictFiles)) {
+        payload.conflictFiles = error.conflictFiles;
+      }
+      return payload;
     }
-    stdout.write(`${result.action} (base ${result.base}${result.resolvedFiles.length ? `, resolved ${result.resolvedFiles.join(", ")}` : ""}${result.pushed ? ", pushed" : ""})\n`);
-    return 0;
-  } catch (error) {
-    const payload = { ok: false, error: error instanceof Error ? error.message : String(error) };
-    if (Array.isArray(error?.conflictFiles)) {
-      payload.conflictFiles = error.conflictFiles;
-    }
-    return emitResult(payload, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: stderr, stderr });
-  }
+  },
+  outputToStderr: (result) => result.ok === false,
+  render: (result, options) => (options.json || result.ok === false
+    ? undefined
+    : `${result.action} (base ${result.base}${result.resolvedFiles.length ? `, resolved ${result.resolvedFiles.join(", ")}` : ""}${result.pushed ? ", pushed" : ""})\n`),
+};
+
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli(process.argv.slice(2)).then((code) => { process.exitCode = code; });
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

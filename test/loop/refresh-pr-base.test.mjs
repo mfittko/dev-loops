@@ -48,7 +48,13 @@ async function run({
     throw new Error(`unexpected ${command} ${args.join(" ")}`);
   };
   // With `target`, the exported operation runs on the same stubs instead of the command.
-  const invoke = target ? async (deps) => { stdout = JSON.stringify(await refreshPrBase(target, deps)); } : (deps) => runCli(argv, deps);
+  const invoke = target ? async (deps) => { stdout = JSON.stringify(await refreshPrBase(target, deps)); } : async (deps) => {
+    const before = process.exitCode;
+    await runCli(argv, deps);
+    const code = process.exitCode;
+    process.exitCode = before ?? 0;
+    return code;
+  };
   const code = await invoke({
     stdout: { write: (text) => { stdout += text; } },
     stderr: { write: () => {} },
