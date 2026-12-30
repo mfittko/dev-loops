@@ -30,6 +30,11 @@ import { decodeGitDiffPathToken } from "@dev-loops/core/analysis/diff-analyzer";
 import { runGitCommand } from "../lib/git-delta.mts";
 import { relativeSpecifiers, resolveRelativeImport, SOURCE_EXTENSIONS } from "../lib/import-scan.mts";
 
+type Caps = { maxFiles: number; maxBytes: number };
+type Candidate = { path: string; kind: "siblings" | "importer"; relatedTo: string[]; names?: string[]; bytes: number };
+type BundleEntry = { path: string; role: string; relatedTo: string[]; bytes: number };
+type Stripped = { path: string; reason: string; role: string; relatedTo: string[] };
+
 /**
  * Binary-sniff window: the NUL-byte heuristic inspects this many leading bytes.
  * The guarded read must cover at least this window even when the per-file cap is
@@ -52,7 +57,7 @@ const GENERATED_DIR_PREFIXES = [
  * @param {string} relPath — repo-relative POSIX path
  * @returns {"lockfile"|"generated"|"binary"|"minified"|null}
  */
-export function classifyStripReason(relPath) {
+export function classifyStripReason(relPath: string) {
   const posix = String(relPath);
   const base = posix.split("/").pop() ?? posix;
 
@@ -78,7 +83,7 @@ const BINARY_EXTENSIONS = new Set([
   ".node", ".lockb",
 ]);
 
-function isBinaryPath(base) {
+function isBinaryPath(base: string) {
   const dot = base.lastIndexOf(".");
   if (dot < 0) return false;
   return BINARY_EXTENSIONS.has(base.slice(dot).toLowerCase());
@@ -90,7 +95,7 @@ function isBinaryPath(base) {
  * @param {Buffer} buf
  * @returns {boolean}
  */
-function looksBinaryContent(buf) {
+function looksBinaryContent(buf: Buffer) {
   const limit = Math.min(buf.length, BINARY_SNIFF_BYTES);
   for (let i = 0; i < limit; i++) {
     if (buf[i] === 0) return true;
@@ -98,7 +103,7 @@ function looksBinaryContent(buf) {
   return false;
 }
 
-function isSourceFile(relPath) {
+function isSourceFile(relPath: string) {
   const ext = path.posix.extname(String(relPath)).toLowerCase();
   return SOURCE_EXTENSIONS.includes(ext);
 }
@@ -112,11 +117,11 @@ function isSourceFile(relPath) {
  * @param {string} repoRoot
  * @returns {Promise<string[]>} sorted repo-relative POSIX paths
  */
-export async function listRepoFiles(repoRoot) {
-  const out = [];
+export async function listRepoFiles(repoRoot: string) {
+  const out: string[] = [];
   const skipDir = new Set([".git", "node_modules", "dist", "coverage", "tmp", ".venv"]);
   const skipPath = new Set([".claude/worktrees"]);
-  async function walk(absDir, relDir) {
+  async function walk(absDir: string, relDir: string) {
     let entries;
     try {
       entries = await readdir(absDir, { withFileTypes: true });
@@ -146,9 +151,9 @@ export async function listRepoFiles(repoRoot) {
  * @param {string} repoRoot
  * @returns {Promise<Map<string, string[]>>} target → sorted importers
  */
-export async function buildImporterIndex(repoFiles, repoRoot) {
+export async function buildImporterIndex(repoFiles: string[], repoRoot: string) {
   const existing = new Set(repoFiles);
-  const importers = new Map();
+  const importers = new Map<string, string[]>();
   for (const file of repoFiles) {
     if (!isSourceFile(file)) continue;
     // Skip minified artifacts: they are stripped from the final bundle anyway and
@@ -164,8 +169,8 @@ export async function buildImporterIndex(repoFiles, repoRoot) {
     for (const spec of relativeSpecifiers(source)) {
       const target = resolveRelativeImport(file, spec, existing);
       if (!target) continue;
-      if (!importers.has(target)) importers.set(target, []);
-      const list = importers.get(target);
+      const list = importers.get(target) ?? [];
+      importers.set(target, list);
       if (!list.includes(file)) list.push(file);
     }
   }
@@ -181,7 +186,7 @@ export async function buildImporterIndex(repoFiles, repoRoot) {
  * @param {string} relPath — repo-relative POSIX path
  * @returns {{ ok: true, abs: string } | { ok: false }}
  */
-export function resolveSafeRepoPath(repoRoot, relPath) {
+export function resolveSafeRepoPath(repoRoot: string, relPath: string): { ok: true; abs: string } | { ok: false } {
   // The checks read a backslash as a separator; the lookup keeps the exact name.
   const posix = String(relPath).replace(/\\/g, "/");
   if (posix.length === 0) return { ok: false };
@@ -206,7 +211,7 @@ export function resolveSafeRepoPath(repoRoot, relPath) {
  * @param {string} relPath
  * @returns {Promise<{ relPath: string, bytes: number, missing: boolean, strip: string|null }>}
  */
-async function readGuardedFile(repoRoot, relPath) {
+async function readGuardedFile(repoRoot: string, relPath: string) {
   const strip = classifyStripReason(relPath);
   if (strip) {
     return { relPath, bytes: 0, missing: false, strip };
@@ -258,7 +263,7 @@ export const DEFAULT_EXPANSION_CAPS = { maxFiles: 6, maxBytes: 98304 };
 const DECL_RE = /^(export\s+(?:default\s+)?)?(?:async\s+function\s*\*?\s*|function\s*\*?\s*|const\s+)([A-Za-z_$][\w$]*)(?=\s*(?:\(|=\s*(?:async\s*)?(?:\([^()]*\)\s*=>|function\b|[A-Za-z_$][\w$]*\s*=>)))/;
 // Group 2 is set for `export { a } from "m"`, which re-exports another module's binding.
 const EXPORT_LIST_RE = /^export\s*\{([^}]*)\}(\s*from\b)?/;
-const listedNames = (m) => m[1].split(",").map((item) => item.trim().split(/\s+/)[0]).filter(Boolean);
+const listedNames = (m: RegExpExecArray) =>m[1].split(",").map((item) => item.trim().split(/\s+/)[0]).filter(Boolean);
 // ponytail: name heuristic for state writers and guards, anchored to the start
 // of the name at a camelCase/underscore boundary; add a marker comment
 // convention if it misfires.
@@ -273,16 +278,16 @@ const WRITER_OR_GUARD_RE = /^(write|save|persist|set|delete|remove|guard|assert|
  * tail removal, so only the non-blank part before it (more than a lone `}`) is credited to the preceding function.
  * Ceiling: a deleted file (`+++ /dev/null`) is skipped; its source is gone.
  */
-function changedLinesByFile(diffText) {
-  const out = new Map();
-  let file = null;
+function changedLinesByFile(diffText: string) {
+  const out = new Map<string, { lines: Set<number>; removed: string[] }>();
+  let file: string | null = null;
   let inHunk = false;
   let n = 0;
-  const mark = (line) => out.get(file)?.lines.add(line);
-  let pending = null; // new-side line a still-open removal run would be credited to
-  let run = []; // removed lines of the open run
+  const mark = (line: number) => { if (file) out.get(file)?.lines.add(line); };
+  let pending: number | null = null; // new-side line a still-open removal run would be credited to
+  let run: string[] = []; // removed lines of the open run
   let lastText = ""; // text of the latest new-side line
-  const flush = (next) => {
+  const flush = (next: string) => {
     // A removal after an export-list line is credited to it only when the run removes an export list or a declaration.
     // The run splits at its first column-0 declaration: the declaration part is a whole-declaration removal and is never credited.
     // The part before it is credited only when it holds a non-blank line other than a lone `}` (the shifted closing brace of the removed function).
@@ -313,14 +318,14 @@ function changedLinesByFile(diffText) {
 }
 
 /** Top-level declarations of a source text: [{ name, exported, start, end, bytes }] (1-based lines). */
-function topLevelFunctions(source) {
+function topLevelFunctions(source: string) {
   const lines = source.split("\n");
-  const listed = new Set();
+  const listed = new Set<string>();
   for (const text of lines) {
     const list = EXPORT_LIST_RE.exec(text);
     if (list && !list[2]) for (const name of listedNames(list)) listed.add(name);
   }
-  const found = [];
+  const found: { name: string; exported: boolean; start: number; end: number }[] = [];
   lines.forEach((text, i) => {
     const m = DECL_RE.exec(text);
     if (!m) return;
@@ -346,11 +351,11 @@ function topLevelFunctions(source) {
  * classifyStripReason (and symlink importers) are never selected. Ceiling:
  * gates.reviewDiff.excludeGlobs is not applied here.
  */
-async function selectExpansion({ changed, diffText, repoRoot, importerIndex, caps, existing }) {
+async function selectExpansion({ changed, diffText, repoRoot, importerIndex, caps, existing }: { changed: string[]; diffText: string; repoRoot: string; importerIndex: Map<string, string[]>; caps: Caps; existing: Set<string> }) {
   if (caps.maxFiles <= 0 || caps.maxBytes <= 0) return { maxFiles: caps.maxFiles, maxBytes: caps.maxBytes, files: [], dropped: [] };
   const touched = changedLinesByFile(diffText);
-  const candidates = new Map();
-  const add = (key, entry) => {
+  const candidates = new Map<string, Candidate>();
+  const add = (key: string, entry: Candidate) => {
     const prior = candidates.get(key);
     if (prior) prior.relatedTo = Array.from(new Set([...prior.relatedTo, ...entry.relatedTo])).sort();
     else candidates.set(key, entry);
@@ -405,9 +410,9 @@ async function selectExpansion({ changed, diffText, repoRoot, importerIndex, cap
 }
 
 /** First-fit, in order, of `{ bytes }` items into a file count and a byte total. */
-function firstFit(items, maxFiles, maxBytes) {
-  const fit = [];
-  const over = [];
+function firstFit<T extends { bytes: number }>(items: T[], maxFiles: number, maxBytes: number) {
+  const fit: T[] = [];
+  const over: T[] = [];
   let total = 0;
   for (const item of items) {
     if (fit.length < maxFiles && total + item.bytes <= maxBytes) {
@@ -434,13 +439,13 @@ const IDENTIFIER_RES = [
  * Identifiers the diff removes from non-JS, non-prose files and re-adds in none
  * of them: changed file → sorted identifiers. A deleted file counts under its `---` path.
  */
-function removedIdentifiersByFile(diffText, changed) {
-  const removed = new Map();
-  const readded = new Set();
-  let file = null;
-  let oldPath = null;
+function removedIdentifiersByFile(diffText: string, changed: string[]) {
+  const removed = new Map<string, Set<string>>();
+  const readded = new Set<string>();
+  let file: string | null = null;
+  let oldPath: string | null = null;
   let inHunk = false;
-  const headerPath = (line) => decodeGitDiffPathToken(line.slice(4)).replace(/^[ab]\//, "");
+  const headerPath = (line: string) =>decodeGitDiffPathToken(line.slice(4)).replace(/^[ab]\//, "");
   for (const line of String(diffText ?? "").split("\n")) {
     if (line.startsWith("diff --git ")) { inHunk = false; file = null; oldPath = null; continue; }
     if (line.startsWith("@@")) { inHunk = true; continue; }
@@ -449,7 +454,7 @@ function removedIdentifiersByFile(diffText, changed) {
       if (line.startsWith("+++ ")) {
         const target = line.startsWith("+++ /dev/null") ? oldPath : headerPath(line);
         const ext = path.posix.extname(target ?? "").toLowerCase();
-        file = changed.includes(target) && !isSourceFile(target) && !PROSE_EXTENSIONS.has(ext) && !classifyStripReason(target) ? target : null;
+        file = target && changed.includes(target) &&!isSourceFile(target) && !PROSE_EXTENSIONS.has(ext) && !classifyStripReason(target) ? target : null;
       }
       continue;
     }
@@ -459,15 +464,16 @@ function removedIdentifiersByFile(diffText, changed) {
     } else if (line.startsWith("-")) {
       for (const re of IDENTIFIER_RES) {
         for (const m of line.slice(1).matchAll(re)) {
-          if (!removed.has(file)) removed.set(file, new Set());
-          removed.get(file).add(m.at(-1));
+          const ids = removed.get(file) ?? new Set<string>();
+          removed.set(file, ids);
+          ids.add(String(m.at(-1)));
         }
       }
     }
   }
   return new Map(
     Array.from(removed.keys()).sort()
-      .map((f) => [f, Array.from(removed.get(f)).filter((id) => !readded.has(id)).sort()])
+      .map((f): [string, string[]] => [f, Array.from(removed.get(f) ?? []).filter((id) => !readded.has(id)).sort()])
       .filter(([, ids]) => ids.length > 0),
   );
 }
@@ -476,8 +482,8 @@ function removedIdentifiersByFile(diffText, changed) {
  * Tracked files outside `held` that still name a removed identifier:
  * path → sorted changed files whose identifiers hit it. Throws on a failed `git grep`.
  */
-async function findReferences({ changed, diffText, repoRoot, held, runGit }) {
-  const hits = new Map();
+async function findReferences({ changed, diffText, repoRoot, held, runGit }: { changed: string[]; diffText: string; repoRoot: string; held: { has(file: string): boolean }; runGit: typeof runGitCommand }) {
+  const hits = new Map<string, string[]>();
   for (const [file, ids] of removedIdentifiersByFile(diffText, changed)) {
     const result = await runGit(
       ["-c", "grep.fallbackToNoIndex=false", "grep", "-l", "-z", "-w", "-F", "-I", "--no-color", "--no-recurse-submodules", ...ids.flatMap((id) => ["-e", id]), "--"],
@@ -488,8 +494,9 @@ async function findReferences({ changed, diffText, repoRoot, held, runGit }) {
     if (result.code !== 0) throw new Error(`git grep failed: ${result.signal || result.stderr.trim() || `exit ${result.code}`}`);
     for (const hit of result.stdout.split("\0")) {
       if (!hit || held.has(hit) || PROSE_EXTENSIONS.has(path.posix.extname(hit).toLowerCase())) continue;
-      if (!hits.has(hit)) hits.set(hit, []);
-      hits.get(hit).push(file);
+      const files = hits.get(hit) ?? [];
+      hits.set(hit, files);
+      files.push(file);
     }
   }
   return hits;
@@ -530,7 +537,7 @@ async function findReferences({ changed, diffText, repoRoot, held, runGit }) {
  * @param {typeof runGitCommand} [input.runGit] — git runner for the references `git grep`
  * @returns {Promise<object>} rejects when `git grep` fails
  */
-export async function buildAdjacentBundle({ changedFiles, repoRoot = process.cwd(), diffText = "", expansion = {}, runGit = runGitCommand }) {
+export async function buildAdjacentBundle({ changedFiles, repoRoot = process.cwd(), diffText = "", expansion = {}, runGit = runGitCommand }: { changedFiles?: unknown; repoRoot?: string; diffText?: string; expansion?: Partial<Caps> | null; runGit?: typeof runGitCommand }) {
   const caps = { maxFiles: expansion?.maxFiles ?? DEFAULT_EXPANSION_CAPS.maxFiles, maxBytes: expansion?.maxBytes ?? DEFAULT_EXPANSION_CAPS.maxBytes };
   // A backslash is part of a git file name, never a separator.
   const changed = Array.from(
@@ -549,13 +556,12 @@ export async function buildAdjacentBundle({ changedFiles, repoRoot = process.cwd
 
   // role per path: changed > imports/importedBy. relatedTo accumulates the
   // changed files an adjacent file is adjacent to (sorted, deduped).
-  /** @type {Map<string, { role: string, relatedTo: Set<string> }>} */
-  const selected = new Map();
-  const note = (relPath, role, relatedTo) => {
+  const selected = new Map<string, { role: string; relatedTo: Set<string> }>();
+  const note = (relPath: string, role: string, relatedTo: string | null) => {
     if (!relPath) return;
     let entry = selected.get(relPath);
     if (!entry) {
-      entry = { role, relatedTo: new Set() };
+      entry = { role, relatedTo: new Set<string>() };
       selected.set(relPath, entry);
     } else if (entry.role !== "changed" && role === "changed") {
       entry.role = "changed";
@@ -587,12 +593,12 @@ export async function buildAdjacentBundle({ changedFiles, repoRoot = process.cwd
     }
   }
 
-  const files = [];
-  const stripped = [];
-  const missing = [];
+  const files: BundleEntry[] = [];
+  const stripped: Stripped[] = [];
+  const missing: string[] = [];
+  const byKey = ([a]: [string, unknown], [b]: [string, unknown]) => (a < b ? -1 : a > b ? 1 : 0);
 
-  for (const relPath of Array.from(selected.keys()).sort()) {
-    const entry = selected.get(relPath);
+  for (const [relPath, entry] of Array.from(selected).sort(byKey)) {
     const relatedTo = Array.from(entry.relatedTo).sort();
     const guarded = await readGuardedFile(repoRoot, relPath);
     if (guarded.strip) {
@@ -617,9 +623,8 @@ export async function buildAdjacentBundle({ changedFiles, repoRoot = process.cwd
   // References fill what the expansion entries left of the shared per-round pool.
   if (caps.maxFiles > 0 && caps.maxBytes > 0) {
     const hits = await findReferences({ changed, diffText, repoRoot, held: new Set(selected.keys()), runGit });
-    const candidates = [];
-    for (const relPath of Array.from(hits.keys()).sort()) {
-      const relatedTo = hits.get(relPath);
+    const candidates: BundleEntry[] = [];
+    for (const [relPath, relatedTo] of Array.from(hits).sort(byKey)) {
       const guarded = await readGuardedFile(repoRoot, relPath);
       if (guarded.strip) stripped.push({ path: relPath, reason: guarded.strip, role: "references", relatedTo });
       else if (guarded.missing) missing.push(relPath);
@@ -629,7 +634,7 @@ export async function buildAdjacentBundle({ changedFiles, repoRoot = process.cwd
     files.push(...fit);
     stripped.push(...over.map(({ path: p, role, relatedTo }) => ({ path: p, reason: "cap", role, relatedTo })));
   }
-  const byPath = (a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+  const byPath = (a: { path: string }, b: { path: string }) =>(a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
 
   return {
     files: files.sort(byPath),
