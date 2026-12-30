@@ -130,10 +130,7 @@ Failure behavior:
 Resolve the canonical spec bundle for tracker-backed local implementation from one
 GitHub issue reference. This is the bounded GitHub-backed path for tracker-backed
 local spec resolution; it does not create or read `docs/phases/phase-<n>.md`.
-
-Allowed inputs:
-- `--repo <owner/name>` with `--issue <number>`
-- `--issue-url <github issue url>`
+`--help` lists the inputs, the output shape and the error form.
 
 Contract:
 - deterministically resolves exactly one repo slug + issue number pair
@@ -142,47 +139,18 @@ Contract:
 - always reports `localPhaseDocAllowed: false` so callers do not silently maintain a duplicate local phase doc for the same session
 - leaves full tracker-sync policy to higher-level callers; this helper's bounded responsibility is spec resolution only
 
-Success output shape:
-- `{ "ok": true, "repo": "owner/name", "issue": 85, "issueUrl": "...", "state": "OPEN"|"CLOSED", "title": "...", "body": "...", "canonicalSpecSource": "tracker_issue", "localImplementationMode": "tracker_backed", "localPhaseDocAllowed": false, "stateSync": "tracker_issue_is_canonical" }`
-
-Failure behavior:
-- malformed arguments emit `{ "ok": false, "error": "...", "usage": "..." }` on stderr and exit non-zero
-- unexpected GitHub read failures and malformed answers emit `{ "ok": false, "error": "..." }` on stderr and exit non-zero
-
 ### `scripts/github/manage-sub-issues.mjs`
 
 Deterministic helper for reading, linking, ordering, and verifying GitHub sub-issue trees.
 Use this for epic/umbrella issue decomposition. See [Sub-Issue Tree Contract](../skills/docs/sub-issue-tree-contract.md) for the full workflow.
 
-Commands:
-- `list` — list sub-issues of a parent issue in tree order
-- `add` — attach a child issue to a parent as a real GitHub sub-issue
-- `reorder` — set the execution order of sub-issues (highest priority first)
-- `verify` — verify that the current sub-issue tree matches an expected set (and optionally order)
-
-Required for all commands:
-- `--repo <owner/name>`
-- `--issue <number>` (parent issue)
-
-`add` adds: `--child <number>`
-`reorder` adds: `--order <n1,n2,...>` (comma-separated issue numbers in desired execution order)
-`verify` adds: `--expected <n1,n2,...>` and optional `--ordered` flag
+`--help` lists the commands `list`, `add`, `reorder` and `verify`, their options and the output shapes.
 
 Contract:
 - `add` resolves the child issue's internal GitHub id before calling the sub-issues REST endpoint
 - `reorder` first lists current sub-issues to validate all specified numbers are already in the tree, then issues sequential priority-update API calls
 - `verify` is read-only and exits 0 for mismatch-only results; `"verified": false` is a machine-readable signal, not a process failure. Argument errors and unexpected `gh`/runtime failures still exit non-zero
 - do not re-implement sub-issue management ad hoc or bypass this helper
-
-Success output shapes:
-- `list`: `{ "ok": true, "repo": "owner/name", "issue": N, "command": "list", "subIssues": [{ "number": M, "title": "...", "state": "...", "id": ID }, ...] }`
-- `add`: `{ "ok": true, "repo": "owner/name", "issue": N, "command": "add", "child": M }`
-- `reorder`: `{ "ok": true, "repo": "owner/name", "issue": N, "command": "reorder", "order": [n1, n2, ...] }`
-- `verify`: `{ "ok": true, ..., "command": "verify", "verified": true|false, "expected": [...], "actual": [...], "missing": [...], "unexpected": [...] }` (plus `"orderMismatch": true` when `--ordered` and only the order differs)
-
-Failure behavior:
-- malformed arguments and unexpected `gh` failures emit `{ "ok": false, "error": "..." }` on stderr and exit non-zero
-- argument errors also include `"usage"` in the error payload
 
 ### `scripts/refine/verify.mjs`
 

@@ -3,6 +3,7 @@ export {
   parseCliTokens,
   parseCommandArgs,
   requireTokenValue,
+  named,
   parsePositiveInteger,
   parseNonNegativeInteger,
   parseAllowedRefsCsv,
