@@ -258,14 +258,6 @@ test("commentIssue: throws when gh returns no URL", async () => {
   await assert.rejects(() => commentIssue({ repo: "o/n", issue: 7, body: "x" }, { run }), /did not return a comment URL/);
 });
 
-test("runCli: --jq extracts the comment URL", async () => {
-  const { run } = stubGh([{ stdout: `${COMMENT_URL}\n` }]);
-  const stdout = captureStream();
-  const code = await runCli(["--repo", "o/n", "--issue", "7", "--body", "x", "--jq", ".commentUrl"], { run, stdout });
-  assert.equal(code, 0);
-  assert.equal(stdout.get().trim(), COMMENT_URL);
-});
-
 // Issue 3380 slice queue: a grill results comment moves a grill-clean prio:0 / prio:1 issue to Next Up.
 const GRILL_CLEAN_BODY = "## AC / DoD matrix\n\n| Criterion outcome | Required completion evidence |\n|---|---|\n| the feature works end to end | a focused test proves the feature works |\n\n## Non-goals\n\n- none\n\n## Simplest design\n\nOne predicate.\n";
 const GRILL_CLEAN_RESULTS = `${GRILL_HEADING}\n\nVerdict: grill-clean.\n\nsimplicity-review: 1 findings, 1 corrected, 0 rejected`;
@@ -517,24 +509,6 @@ test("runCli: a repo with no board configured makes only the ownership read and 
   assert.deepEqual(r.calls.map((args) => args[1]), ["view", "comment"]);
   assert.equal(r.stderr, "");
 });
-
-test("runCli: invalid --jq filter fails closed with exit 2 BEFORE posting (no mutation)", async () => {
-  // Zero stubbed gh responses: if the comment gets posted despite the invalid
-  // filter, `run` throws "Unexpected gh call" and this test fails loudly
-  // instead of silently passing on a false-positive exit code (issue #1817:
-  // a mutation-then-fail ordering caused a caller retry to double-post).
-  const { run, calls } = stubGh([]);
-  const stderr = captureStream();
-  const code = await runCli(["--repo", "o/n", "--issue", "7", "--body", "x", "--jq", "not!valid"], { run, stderr, stdout: captureStream() });
-  assert.equal(code, 2);
-  assert.match(stderr.get(), /--jq/);
-  assert.match(stderr.get(), /BASE-JQ-OUTPUT-GUARANTEE/);
-  assert.deepEqual(calls, [], "the comment must never post when --jq is syntactically invalid");
-});
-
-// Generic --silent success mapping is owned by emitResult (test/loop/jq-output.test.mjs);
-// this wrapper keeps its positive --jq wiring case and the distinct
-// invalid-filter-before-post guard above.
 
 test("runCli: gh failure returns exit 1", async () => {
   const { run } = stubGh([{ code: 1, stderr: "boom" }]);

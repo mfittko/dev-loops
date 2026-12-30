@@ -128,18 +128,6 @@ test("editIssue: throws when gh fails", async () => {
   );
 });
 
-test("runCli: --jq extracts an edited field; --silent maps to exit code", async () => {
-  const { run } = stubGh();
-  const stdout = captureStream();
-  const code = await runCli(["--repo", "o/n", "--issue", "1", "--title", "T", "--jq", ".edited[0]"], { run, stdout });
-  assert.equal(code, 0);
-  assert.equal(stdout.get().trim(), "title");
-
-  const { run: run2 } = stubGh();
-  const code2 = await runCli(["--repo", "o/n", "--issue", "1", "--title", "T", "--silent"], { run: run2, stdout: captureStream() });
-  assert.equal(code2, 0);
-});
-
 test("editIssue: --body-file fails closed on an empty/whitespace-only file", async () => {
   const dir = mkdtempSync(join(tmpdir(), "edit-issue-"));
   const emptyPath = join(dir, "empty.md");

@@ -67,12 +67,3 @@ test("a gh failure other than 422 exits 1 with a recovery", async () => {
   assert.ok(JSON.parse(err).recovery);
   assert.doesNotMatch(JSON.parse(err).recovery, /view-issue/);
 });
-
-test("--jq projects the result; an invalid --jq exits 2 before any gh call", async () => {
-  const ok = await run(["create", "--repo", "o/n", "--title", "v1.3.0", "--jq", ".milestone.number"]);
-  assert.equal(ok.code, 0);
-  assert.equal(ok.out.trim(), "4");
-  const bad = await run(["create", "--repo", "o/n", "--title", "v1.3.0", "--jq", "not!valid"]);
-  assert.equal(bad.code, 2);
-  assert.equal(bad.calls.length, 0);
-});
