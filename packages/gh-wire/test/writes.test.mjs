@@ -104,6 +104,15 @@ test("a state that already holds sends no write", async () => {
   }
 });
 
+// `gh pr merge --<method> --match-head-commit` sent no title or message and deleted no branch.
+test("a merge sends only the method and the head, so GitHub keeps its default commit text and the branch", async () => {
+  for (const method of ["merge", "squash", "rebase"]) {
+    const { client, sent } = await github({ "PUT /repos/o/r/pulls/7/merge": { sha: "def" } });
+    assert.equal((await wire.mergePullRequest(client, { ...one, method, sha: "abc" })).result, "confirmed");
+    assert.deepEqual(sent, [`PUT /repos/o/r/pulls/7/merge ${JSON.stringify({ merge_method: method, sha: "abc" })}`]);
+  }
+});
+
 test("each rejected write has a typed reason", async () => {
   for (const [status, body, reason] of [
     [404, { message: "Not Found" }, "not found"],
