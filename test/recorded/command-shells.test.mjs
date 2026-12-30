@@ -91,6 +91,8 @@ const CODES = {
   "scripts/docs/validate-changelog-completeness.mjs --no-such-option": 1,
   "scripts/docs/validate-decision-records.mjs --no-such-option": 1,
   "scripts/docs/validate-rule-ownership.mjs --no-such-option": 1,
+  // The workflow linter ignored a wrong option and ran; it now refuses it.
+  "scripts/github/lint-workflows.mjs --no-such-option": 1,
 };
 
 // `<help>` in the record stands for the help text of the command. A difference is the stderr text, or the streams it changes.

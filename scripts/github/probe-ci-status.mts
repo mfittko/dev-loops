@@ -1,13 +1,12 @@
 #!/usr/bin/env node
 import { setTimeout as delay } from "node:timers/promises";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { parseArgs } from "node:util";
-import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { parseCommandArgs, parsePrNumber, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { listCommitRuns, readPrHead } from "@dev-loops/core/github/ci-reads";
 import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { WAIT_CAP_MS, capWait, parseBaselineSha, pendingFields, resolveTimeoutMs, scriptCommand } from "../lib/timeout-flag.mts";
-import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 import {
   normalizeHeadScopedCiContract,
   LOOP_DERIVED_CI_CHECK_NAMES,
@@ -103,84 +102,36 @@ Exit codes:
   0  Success
   1  Argument error or gh failure
   2  Invalid --jq filter`.trim();
-const parseError = buildParseError(USAGE);
+const parseError = (message) => buildParseError(USAGE)(message);
+
+const OPTIONS = {
+  ...COMMAND_OPTIONS,
+  repo: { type: "string" },
+  pr: { type: "string" },
+  commit: { type: "string" },
+  timeout: { type: "string" },
+  "poll-interval-ms": { type: "string" },
+  "baseline-sha": { type: "string" },
+  "stall-started-at-ms": { type: "string" },
+};
 
 export function parseCiWatchCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      pr: { type: "string" },
-      commit: { type: "string" },
-      timeout: { type: "string" },
-      "poll-interval-ms": { type: "string" },
-      "baseline-sha": { type: "string" },
-      "stall-started-at-ms": { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  const options = {
-    help: false,
-    repo: undefined,
-    pr: undefined,
-    commit: undefined,
-    pollIntervalMs: DEFAULT_POLL_INTERVAL_MS,
-    timeoutMs: COPILOT_REVIEW_WAIT_TIMEOUT_MS,
-  };
-  const rawTimeout = {};
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePrNumber(requireTokenValue(token, parseError), parseError);
-      continue;
-    }
-    if (token.name === "commit") {
-      const commit = requireTokenValue(token, parseError).trim();
-      if (commit.length === 0) {
-        throw parseError("--commit must not be empty or whitespace-only");
-      }
-      options.commit = commit;
-      continue;
-    }
-    if (token.name === "timeout") {
-      rawTimeout.timeout = requireTokenValue(token, parseError);
-      continue;
-    }
-    if (token.name === "poll-interval-ms") {
-      options.pollIntervalMs = parsePositiveMs(requireTokenValue(token, parseError), "--poll-interval-ms");
-      continue;
-    }
-    // Internal: a re-issued capped wait carries the first call's baseline head and stall start.
-    if (token.name === "baseline-sha") {
-      options.baselineSha = parseBaselineSha(requireTokenValue(token, parseError), parseError);
-      continue;
-    }
-    if (token.name === "stall-started-at-ms") {
-      options.stallStartedAtMs = parsePositiveMs(requireTokenValue(token, parseError), "--stall-started-at-ms");
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
+  const parsed = parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null, flagPattern: /^--/u });
+  if (parsed.help) return parsed;
+  const { timeout, ...rest } = parsed;
+  const options = { help: false, pollIntervalMs: DEFAULT_POLL_INTERVAL_MS, timeoutMs: COPILOT_REVIEW_WAIT_TIMEOUT_MS, ...rest };
+  options.repo = options.repo?.trim();
+  if (options.pr !== undefined) options.pr = parsePrNumber(options.pr, parseError);
+  if (options.commit !== undefined) {
+    options.commit = options.commit.trim();
+    if (options.commit.length === 0) throw parseError("--commit must not be empty or whitespace-only");
   }
+  if (parsed.pollIntervalMs !== undefined) options.pollIntervalMs = parsePositiveMs(parsed.pollIntervalMs, "--poll-interval-ms");
+  // Internal: a re-issued capped wait carries the first call's baseline head and stall start.
+  if (options.baselineSha !== undefined) options.baselineSha = parseBaselineSha(options.baselineSha, parseError);
+  if (options.stallStartedAtMs !== undefined) options.stallStartedAtMs = parsePositiveMs(options.stallStartedAtMs, "--stall-started-at-ms");
   try {
-    options.timeoutMs = resolveTimeoutMs(rawTimeout) ?? options.timeoutMs;
+    options.timeoutMs = resolveTimeoutMs({ timeout }) ?? options.timeoutMs;
   } catch (error) {
     throw parseError(error instanceof Error ? error.message : String(error));
   }
@@ -649,21 +600,7 @@ export async function watchCommitCiStatus(
   });
 }
 
-export async function runCli(
-  argv = process.argv.slice(2),
-  {
-    stdout = process.stdout,
-    stderr = process.stderr,
-    env = process.env,
-    ghCommand = "gh",
-    ...watchDeps
-  } = {},
-) {
-  const requested = parseCiWatchCliArgs(argv);
-  if (requested.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
+async function watchCi(requested, { env, ghCommand, stderr, ...watchDeps }) {
   // GATE-EXEC-BOUNDED-WAIT-CAP: one call waits at most the cap; a longer request returns a pending result.
   const { timeoutMs, remainingMs } = capWait(requested.timeoutMs);
   // Only a capped call clamps: a poll interval above the cap would leave one poll per call, so the no-checks grace never accrues.
@@ -682,14 +619,23 @@ export async function runCli(
   const leftMs = remainingMs > 0 ? requested.timeoutMs - ((watchDeps.now ?? Date.now)() - startedAtMs) : 0;
   if (result.status === "timeout" && leftMs > 0) {
     // The re-issue deducts actual elapsed time, not the cap: a default-poll slice ends before the cap.
-    result = { ...result, ...pendingFields({ remainingMs: leftMs, command: scriptCommand(import.meta.url), argv, carry: options.commit !== undefined ? {} : carry }) };
+    result = { ...result, ...pendingFields({ remainingMs: leftMs, command: scriptCommand(import.meta.url), argv: requested.argv, carry: options.commit !== undefined ? {} : carry }) };
   }
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
+  return result;
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: (argv) => ({ ...parseCiWatchCliArgs(argv), argv }),
+  operate: watchCi,
+  formatError: formatCliError,
+  strictPaths: false,
+};
+
+async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

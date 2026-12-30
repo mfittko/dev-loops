@@ -2,12 +2,11 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { takeGhSlot } from "@dev-loops/core/github/gh-throttle";
 import { withSecondaryLimitBackoff } from "@dev-loops/core/github/gh";
-import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { parseIssueNumber, requireTokenValue } from "../_cli-primitives.mts";
+import { parseCommandArgs, parseIssueNumber } from "../_cli-primitives.mts";
 import { spawnRecorded } from "@dev-loops/core/github/gh-call-log";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 import { detectInitialCopilotPrState, LINKED_PR_STATE } from "./detect-initial-copilot-pr-state.mts";
 import { WAIT_CAP_MS, capWait, pendingFields, resolveTimeoutMs, scriptCommand } from "../lib/timeout-flag.mts";
 import { enforcePersistentInternalWaitTimeout, PERSISTENT_INTERNAL_WAIT_TIMEOUT_POLICY } from "@dev-loops/core/loop/timeout-policy";
@@ -15,9 +14,6 @@ import {
   DEFAULT_POLL_INTERVAL_MS,
   COPILOT_FIRST_DURABLE_WAIT_TIMEOUT_MS,
 } from "@dev-loops/core/loop/policy-constants";
-const REMOVED_FLAGS = new Set([
-  "--poll-interval-ms",
-]);
 const USAGE = `Usage: watch-initial-copilot-pr.mjs --repo <owner/name> --issue <number> [--timeout <seconds>]
 Wait for the Copilot-first bootstrap-only draft PR to become substantive.
 Polls detect-initial-copilot-pr-state in a durable loop until the linked PR
@@ -59,12 +55,10 @@ Exit codes:
   0  Success (ready_for_followup, timed_out, and prior_linked_pr_closed_unmerged are all ok:true)
   1  Argument error or gh failure
   2  Invalid --jq filter`.trim();
-const parseError = buildParseError(USAGE);
-function rejectRemovedFlag(token) {
-  throw parseError(
-    `${token} has been removed. The poll interval is a centralized policy constant. Omit the flag.`,
-  );
-}
+// The poll interval flag has its own refusal.
+const parseError = (message) => buildParseError(USAGE)(message === "Unknown argument: --poll-interval-ms"
+  ? "--poll-interval-ms has been removed. The poll interval is a centralized policy constant. Omit the flag."
+  : message);
 export async function watchCopilotRunUntilComplete(
   { repo, runId, timeoutMs = null },
   { env = process.env, ghCommand = "gh", spawn: spawnImpl = spawnWatch, now = Date.now, sleep } = {},
@@ -147,63 +141,22 @@ export function spawnWatch(
     });
   });
 }
+const OPTIONS = {
+  ...COMMAND_OPTIONS,
+  repo: { type: "string" },
+  issue: { type: "string" },
+  timeout: { type: "string" },
+  // Internal: a re-issued capped wait carries the remaining budget, which the floor applies to only on the first call.
+  resumed: { type: "boolean", inline: "ignore" },
+};
+
 export function parseWatchInitialCopilotPrCliArgs(argv) {
-  const options = {
-    help: false,
-    repo: undefined,
-    issue: undefined,
-    pollIntervalMs: DEFAULT_POLL_INTERVAL_MS,
-    timeoutMs: COPILOT_FIRST_DURABLE_WAIT_TIMEOUT_MS,
-  };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      issue: { type: "string" },
-      timeout: { type: "string" },
-      resumed: { type: "boolean" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  const rawTimeout = {};
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (REMOVED_FLAGS.has(token.rawName)) {
-      rejectRemovedFlag(token.rawName);
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "issue") {
-      options.issue = parseIssueNumber(requireTokenValue(token, parseError), parseError);
-      continue;
-    }
-    if (token.name === "timeout") {
-      rawTimeout.timeout = requireTokenValue(token, parseError);
-      continue;
-    }
-    if (token.name === "resumed") {
-      // Internal: a re-issued capped wait carries the remaining budget, which the floor applies to only on the first call.
-      options.resumed = true;
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+  const parsed = parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null, flagPattern: /^--/u });
+  if (parsed.help) return parsed;
+  const { timeout, ...rest } = parsed;
+  const options = { help: false, pollIntervalMs: DEFAULT_POLL_INTERVAL_MS, timeoutMs: COPILOT_FIRST_DURABLE_WAIT_TIMEOUT_MS, ...rest };
+  options.repo = options.repo?.trim();
+  if (options.issue !== undefined) options.issue = parseIssueNumber(options.issue, parseError);
   if (options.repo === undefined || options.issue === undefined) {
     throw parseError("watch-initial-copilot-pr requires both --repo <owner/name> and --issue <number>");
   }
@@ -213,7 +166,7 @@ export function parseWatchInitialCopilotPrCliArgs(argv) {
     throw parseError(error instanceof Error ? error.message : String(error));
   }
   try {
-    options.timeoutMs = resolveTimeoutMs(rawTimeout) ?? options.timeoutMs;
+    options.timeoutMs = resolveTimeoutMs({ timeout }) ?? options.timeoutMs;
     if (options.resumed) return options;
     if (options.timeoutMs !== 0 && options.timeoutMs < PERSISTENT_INTERNAL_WAIT_TIMEOUT_POLICY.minimumTimeoutMs) {
       throw new Error(`--timeout must be 0 or at least ${PERSISTENT_INTERNAL_WAIT_TIMEOUT_POLICY.minimumTimeoutMs / 1000} seconds for persistent waits`);
@@ -322,26 +275,28 @@ export async function watchInitialCopilotPr(
     }
   }
 }
-export async function runCli(
-  argv = process.argv.slice(2),
-  { stdout = process.stdout, stderr = process.stderr, env = process.env, ghCommand = "gh", ...watchDeps } = {},
-) {
-  const options = parseWatchInitialCopilotPrCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
+async function watchInitial(options, { env, ghCommand, ...watchDeps }) {
   // GATE-EXEC-BOUNDED-WAIT-CAP: the persistent-wait policy floor applies to the first call's request; one call waits at most the cap.
   const { timeoutMs, remainingMs } = capWait(options.timeoutMs);
   let result = await watchInitialCopilotPr(options, { env, ghCommand, capMs: timeoutMs, ...watchDeps });
   if (result.status === "timed_out" && remainingMs > 0) {
-    result = { ...result, ...pendingFields({ remainingMs, command: scriptCommand(import.meta.url), argv, carry: { "--resumed": true } }) };
+    result = { ...result, ...pendingFields({ remainingMs, command: scriptCommand(import.meta.url), argv: options.argv, carry: { "--resumed": true } }) };
   }
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
+  return result;
 }
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
+
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: (argv) => ({ ...parseWatchInitialCopilotPrCliArgs(argv), argv }),
+  operate: watchInitial,
+  formatError: formatCliError,
+  strictPaths: false,
+};
+
+async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

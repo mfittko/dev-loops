@@ -1,11 +1,10 @@
 #!/usr/bin/env node
-import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { requireTokenValue, runChild as defaultRunChild, shellQuote } from "../_cli-primitives.mts";
+import { parseCommandArgs, runChild as defaultRunChild, shellQuote } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { rerunWorkflowRun } from "@dev-loops/core/github/pr-writes";
 import { observeHeadCiSignals } from "./observe-head-ci.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 
 export const SMOKE_JOB_NAMES = Object.freeze(["viewer-smoke", "deck-smoke", "article-smoke"]);
 export const DEFAULT_MAX_ATTEMPTS = 3;
@@ -141,41 +140,27 @@ Exit codes:
   0  Re-run requested
   1  Refusal, argument error or gh failure
   2  Invalid --jq filter`.trim();
-const parseError = buildParseError(USAGE);
+const parseError = (message) => buildParseError(USAGE)(message);
+
+const OPTIONS = {
+  ...COMMAND_OPTIONS,
+  repo: { type: "string" },
+  pr: { type: "string" },
+  "head-sha": { type: "string" },
+  "run-id": { type: "string" },
+  "check-state-mismatch": { type: "boolean", inline: "ignore" },
+  job: { type: "string", multiple: true },
+  reason: { type: "string", multiple: true },
+};
 
 export function parseRerunFailedCiCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: { help: { type: "boolean", short: "h" }, repo: { type: "string" }, pr: { type: "string" }, "head-sha": { type: "string" }, "run-id": { type: "string" }, "check-state-mismatch": { type: "boolean" }, job: { type: "string", multiple: true }, reason: { type: "string" },...JQ_OUTPUT_PARSE_OPTIONS },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  const options = { help: false, repo: undefined, pr: undefined, headSha: undefined, runId: undefined, checkStateMismatch: false, jobs: [], reason: undefined };
-  for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
-    if (token.kind !== "option") continue;
-    if (token.name === "help") { options.help = true; return options; }
-    if (token.name === "repo") { options.repo = requireTokenValue(token, parseError).trim(); continue; }
-    if (token.name === "pr") { options.pr = requireTokenValue(token, parseError).trim(); continue; }
-    if (token.name === "head-sha") { options.headSha = requireTokenValue(token, parseError).trim(); continue; }
-    if (token.name === "run-id") { options.runId = requireTokenValue(token, parseError).trim(); continue; }
-    if (token.name === "check-state-mismatch") { options.checkStateMismatch = true; continue; }
-    if (token.name === "job") {
-      const job = requireTokenValue(token, parseError).trim();
-      if (!job) throw parseError("--job and --reason need non-empty values");
-      options.jobs.push(job);
-      continue;
-    }
-    if (token.name === "reason") {
-      if (options.reason !== undefined) throw parseError("--reason given twice");
-      options.reason = requireTokenValue(token, parseError).trim();
-      if (!options.reason) throw parseError("--job and --reason need non-empty values");
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+  const parsed = parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null, flagPattern: /^--/u });
+  if (parsed.help) return parsed;
+  const { job = [], reason = [], ...rest } = parsed;
+  const options = { help: false, checkStateMismatch: false, ...rest, jobs: job.map((name) => name.trim()), reason: reason[0]?.trim() };
+  for (const name of ["repo", "pr", "headSha", "runId"]) options[name] = options[name]?.trim();
+  if (reason.length > 1) throw parseError("--reason given twice");
+  if (options.jobs.includes("") || options.reason === "") throw parseError("--job and --reason need non-empty values");
   if (!options.repo || !options.pr || !options.headSha) throw parseError("rerun-failed-ci requires --repo, --pr and --head-sha");
   if ((options.jobs.length > 0) !== Boolean(options.reason)) throw parseError("--job and --reason go together");
   if (options.checkStateMismatch && (options.runId === undefined || options.jobs.length > 0 || options.reason)) throw parseError("--check-state-mismatch needs --run-id and excludes --job and --reason");
@@ -217,17 +202,21 @@ export async function rerunFailedCi(options, runtime = {}) {
   return { ok: true, action: "rerun", runId: run.databaseId, attempt: run.attempt + 1, ...(options.jobs?.length ? { jobs: options.jobs, reason: options.reason } : {}) };
 }
 
-export async function main(argv = process.argv.slice(2), runtime = {}) {
-  const options = parseRerunFailedCiCliArgs(argv);
-  if (options.help) { process.stdout.write(`${USAGE}\n`); return 0; }
-  const outputError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent }) ?? preflightJqFilter(options.jq);
-  if (outputError !== undefined) return outputError;
-  return emitResult(await rerunFailedCi(options, runtime), { jq: options.jq, silent: options.silent, fields: options.fields });
+const formatError = (error) => formatCliError(error, { usage: USAGE });
+
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: parseRerunFailedCiCliArgs,
+  operate: rerunFailedCi,
+  formatArgumentError: formatError,
+  formatError,
+  strictPaths: false,
+};
+
+async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  main().then((code) => { process.exitCode = code; }).catch((error) => {
-    process.stderr.write(`${JSON.stringify({ ...JSON.parse(formatCliError(error, { usage: USAGE })), ...(error.recovery ? { recovery: error.recovery } : {}) })}\n`);
-    process.exitCode = 1;
-  });
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

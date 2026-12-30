@@ -6,8 +6,11 @@ import { test } from "bun:test";
 import { runNode as runNodeHelper, useGhBridge } from "../_helpers.mjs";
 import { githubPreloadEnv } from "../_github-fake-preload.mjs";
 
-import { exitCodeForWaitResult, parseWaitPrChecksCliArgs, runCli } from "../../scripts/github/wait-pr-checks.mts";
+import { exitCodeForWaitResult, parseWaitPrChecksCliArgs, runCli as entry } from "../../scripts/github/wait-pr-checks.mts";
 import { ensureAsyncRunnerOwnership, handoffRunnerOwnership, loadRunnerCoordinationState } from "../../scripts/loop/_pr-runner-coordination.mts";
+
+// The exit code of one run of the command; process.exitCode is restored.
+const runCli = async (argv, io) => { await entry(argv, io); const code = process.exitCode; process.exitCode = 0; return code; };
 
 const scriptPath = path.resolve("scripts/github/wait-pr-checks.mts");
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);

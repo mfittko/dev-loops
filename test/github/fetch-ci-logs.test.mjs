@@ -4,9 +4,12 @@ import { test } from "bun:test";
 import {
   parseFetchCiLogsCliArgs,
   fetchCiLogs,
-  runCli,
+  runCli as entry,
 } from "../../scripts/github/fetch-ci-logs.mts";
 import { captureStream, makeGhStub } from "../_helpers.mjs";
+
+// The exit code of one run of the command; process.exitCode is restored.
+const runCli = async (argv, io) => { await entry(argv, io); const code = process.exitCode; process.exitCode = 0; return code; };
 
 // Stub gh by matching the leading subcommand of each invocation. Each matcher is
 // { match: (args)=>bool, resp: { code, stdout, stderr } }.

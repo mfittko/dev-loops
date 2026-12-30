@@ -18,8 +18,10 @@
 // warn-and-skip path; they rely on the PR matrix leg having already enforced
 // this before merge.
 import { spawnSync } from "node:child_process";
-import { isDirectCliRun } from "../_core-helpers.mts";
+import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
+import { parseCommandArgs } from "@dev-loops/core/cli/primitives";
+import { COMMAND_OPTIONS, runCommandCli } from "../lib/jq-output.mts";
 
 // Single source of truth for the pinned version + archive checksum; a test
 // asserts .github/workflows/ci.yml's "Install actionlint" step matches both,
@@ -33,29 +35,41 @@ export function runActionlint(args, { cwd = process.cwd(), actionlintBin = "acti
 
 const USAGE = "Usage: lint-workflows.mjs (no flags; lints .github/workflows with actionlint from the repo root)";
 
-function main() {
-  if (process.argv.includes("--help")) {
-    console.log(USAGE);
-    process.exit(0);
-  }
-  const repoRoot = resolveRepoRoot(process.cwd());
-  const result = runActionlint([], { cwd: repoRoot });
+const parseError = (message) => buildParseError(USAGE)(message);
 
-  if (result.error) {
-    if (result.error.code === "ENOENT") {
-      console.warn(
-        `actionlint not installed — install to lint workflows locally (pinned v${ACTIONLINT_VERSION}: `
-        + "https://github.com/rhysd/actionlint/releases); enforced in CI.",
-      );
-      process.exit(0);
-    }
-    console.error(`actionlint failed to run: ${result.error.message}`);
-    process.exit(1);
-  }
-
-  process.stdout.write(result.stdout ?? "");
-  process.stderr.write(result.stderr ?? "");
-  process.exit(result.status ?? 1);
+export function parseLintWorkflowsCliArgs(argv) {
+  return parseCommandArgs(argv, { help: COMMAND_OPTIONS.help }, parseError, { positionalLabel: null });
 }
 
-if (isDirectCliRun(import.meta.url)) main();
+function lintWorkflows(_options, { stderr, actionlintBin }) {
+  const result = runActionlint([], { cwd: resolveRepoRoot(process.cwd()), actionlintBin });
+  if (result.error) {
+    if (result.error.code === "ENOENT") {
+      stderr.write(
+        `actionlint not installed — install to lint workflows locally (pinned v${ACTIONLINT_VERSION}: `
+        + "https://github.com/rhysd/actionlint/releases); enforced in CI.\n",
+      );
+      return { code: 0, stdout: "" };
+    }
+    throw new Error(`actionlint failed to run: ${result.error.message}`);
+  }
+  stderr.write(result.stderr ?? "");
+  return { code: result.status ?? 1, stdout: result.stdout ?? "" };
+}
+
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: parseLintWorkflowsCliArgs,
+  operate: lintWorkflows,
+  render: (result) => result.stdout,
+  exitCode: (result) => result.code,
+  formatError: (error) => error.message,
+};
+
+async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
+}
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

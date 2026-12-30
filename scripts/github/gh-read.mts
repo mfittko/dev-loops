@@ -9,6 +9,7 @@ import {
 } from "@dev-loops/core/github/rest-reads";
 import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
 import { requireTokenValue } from "../_cli-primitives.mts";
+import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
 import { isBranchName } from "../lib/anchor-base-ref.mts";
 import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, matchJqOutputToken, runCommandCli } from "../lib/jq-output.mts";
 import { SANCTIONED_COMMANDS } from "../loop/sanctioned-commands.mts";
@@ -34,7 +35,9 @@ const phrase = (w) => {
 const words = (q) => (q.match(/(?:[^\s"]|"[^"]*")+/gu) ?? [])
   .map((w) => (/^"[^"]*"$/u.test(w) ? phrase(w) : w)).filter(Boolean);
 const query = (v) => text(v) && v.split('"').length % 2 === 1 && words(v).length > 0;
-const oneOf = (...values) => (v) => values.includes(v);
+const prState = (v) => ["open", "closed", "merged", "all"].includes(v);
+const milestoneState = (v) => ["open", "closed", "all"].includes(v);
+const affiliationValue = (v) => ["all", "direct", "outside"].includes(v);
 const fieldList = (v) => /^[A-Za-z]+(,[A-Za-z]+)*$/u.test(v);
 const flag = null; // boolean op flag
 
@@ -45,7 +48,7 @@ const dropTokens = (data) => JSON.parse(JSON.stringify(data, (key, value) => (ke
 // to its limit, `one` reads one value, `required` names the mandatory op flags. Each gets the client,
 // the target `{ owner, repo, ...page }` and the parsed options.
 const OPS = Object.freeze({
-  "pr-list": { flags: { state: oneOf("open", "closed", "merged", "all"), search: text, head: ref, base: ref, json: fieldList },
+  "pr-list": { flags: { state: prState, search: text, head: ref, base: ref, json: fieldList },
     rows: (c, t, o, limit) => listPullRequests(c, { ...t, state: o.state, search: o.search, head: o.head, base: o.base, fields: (o.json ?? PR_FIELDS).split(","), limit }) },
   // --name-only reads the file list, which GitHub ends at 3000 files; the full diff has lower limits.
   "pr-diff": { flags: { pr: id, "name-only": flag }, required: ["pr"], cutAt: 3000,
@@ -61,11 +64,11 @@ const OPS = Object.freeze({
   run: { flags: { run: id }, required: ["run"], one: (c, t, o) => getWorkflowRun(c, { ...t, runId: Number(o.run) }) },
   "run-jobs": { key: "jobs", flags: { run: id }, required: ["run"], page: (c, t, o) => listRunJobsPage(c, { ...t, runId: Number(o.run) }) },
   "search-issues": { flags: { query }, required: ["query"], rows: (c, t, o, limit) => searchIssues(c, { ...t, terms: words(o.query), limit }) },
-  milestones: { flags: { state: oneOf("open", "closed", "all") }, page: (c, t, o) => listMilestonesPage(c, { ...t, state: o.state }) },
+  milestones: { flags: { state: milestoneState }, page: (c, t, o) => listMilestonesPage(c, { ...t, state: o.state }) },
   labels: { flags: {}, page: (c, t) => listLabelsPage(c, t) },
   release: { flags: { tag: ref }, required: ["tag"], one: (c, t, o) => getRelease(c, { ...t, tag: o.tag }) },
   repo: { flags: {}, one: (c, t) => getRepository(c, t) },
-  collaborators: { flags: { affiliation: oneOf("all", "direct", "outside") },
+  collaborators: { flags: { affiliation: affiliationValue },
     page: (c, t, o) => listCollaboratorsPage(c, { ...t, affiliation: o.affiliation }),
     row: ({ login, role_name, permissions }) => ({ login, role_name, permissions }) },
   "branch-protection": { flags: { branch: ref }, required: ["branch"], one: (c, t, o) => getBranchProtection(c, { ...t, branch: o.branch }) },
@@ -111,16 +114,17 @@ Exit codes:
   0  Success
   1  Argument error or GitHub failure
   2  Invalid --jq filter, or a --jq path that matches no field`;
-const parseError = buildParseError(USAGE);
+const parseError = (message) => buildParseError(USAGE)(message);
 
-const OPTIONS = {
+// Built on each parse: a top-level initializer of a command calls nothing.
+const optionTable = () => ({
   help: { type: "boolean", short: "h" },
   repo: { type: "string" },
   limit: { type: "string" },
   ...JQ_OUTPUT_PARSE_OPTIONS,
   ...Object.fromEntries(Object.values(OPS).flatMap((op) => Object.entries(op.flags))
     .map(([name, valid]) => [name, { type: valid === flag ? "boolean" : "string" }])),
-};
+});
 
 function getOnlyError(rawName) {
   const writers = [...Object.values(SANCTIONED_COMMANDS.edits), ...Object.values(SANCTIONED_COMMANDS.lifecycle)];
@@ -130,6 +134,7 @@ function getOnlyError(rawName) {
 }
 
 export function parseGhReadCliArgs(argv) {
+  const OPTIONS = optionTable();
   const { tokens } = parseArgs({ args: [...argv], options: OPTIONS, allowPositionals: true, strict: false, tokens: true });
   const flags = tokens.filter((t) => t.kind === "option");
   // Write flags before help: the attached value of a short flag (-fbody=hello) expands into a group holding "h".
@@ -138,11 +143,11 @@ export function parseGhReadCliArgs(argv) {
   if (flags.some((t) => t.name === "help")) return { help: true };
   // Unknown flags first: parseArgs leaves their value behind as a positional.
   for (const t of flags) {
-    if (!Object.hasOwn(OPTIONS, t.name)) throw parseError(`Unknown argument: ${t.rawName}`);
+    if (!Object.hasOwn(OPTIONS, t.name)) throw unknownArgumentError(t.rawName, parseError, { help: true });
   }
   const [op, extra] = tokens.filter((t) => t.kind === "positional").map((t) => t.value);
   if (op === undefined || !Object.hasOwn(OPS, op)) throw parseError(`Unknown op: ${op ?? "<none>"}`);
-  if (extra !== undefined) throw parseError(`Unknown argument: ${extra}`);
+  if (extra !== undefined) throw unknownArgumentError(extra, parseError, { help: true });
   const row = OPS[op];
   const options = { help: false, op, repo: undefined, limit: DEFAULT_LIMIT, silent: false };
   const value = (t) => requireTokenValue(t, parseError);
@@ -218,10 +223,12 @@ export async function ghRead(options, { env = process.env, fetch, retryBaseMs } 
   }
 }
 
-export async function runCli(argv = process.argv.slice(2), io = {}) {
-  return runCommandCli({ parse: parseGhReadCliArgs, operate: ghRead, usage: `${USAGE}\n` }, argv, io);
+const SHELL = { parse: parseGhReadCliArgs, operate: ghRead, usage: `${USAGE}\n` };
+
+async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().then((code) => { process.exitCode = code; });
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

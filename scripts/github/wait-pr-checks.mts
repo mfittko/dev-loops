@@ -1,11 +1,9 @@
 #!/usr/bin/env node
-import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { WAIT_CAP_MS, capWait, parseBaselineSha, pendingFields, resolveTimeoutMs, scriptCommand } from "../lib/timeout-flag.mts";
-import { parsePositiveInteger, parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
-import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
+import { parseCommandArgs, parsePositiveInteger, parsePrNumber, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 import {
   DEFAULT_POLL_INTERVAL_MS,
   COPILOT_REVIEW_WAIT_TIMEOUT_MS,
@@ -21,11 +19,11 @@ import { waitWithHeartbeat } from "./_watch-heartbeat.mts";
 import { ensureAsyncRunnerOwnership } from "../loop/_pr-runner-coordination.mts";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 
-const DEFAULT_TIMEOUT_SECONDS = Math.floor(COPILOT_REVIEW_WAIT_TIMEOUT_MS / 1000);
+const DEFAULT_TIMEOUT_SECONDS = COPILOT_REVIEW_WAIT_TIMEOUT_MS / 1000;
 const BACKOFF_BASE_MS = 30_000;
 const BACKOFF_MAX_MS = 120_000;
 
-const DEFAULT_POLL_SECONDS = Math.floor(DEFAULT_POLL_INTERVAL_MS / 1000);
+const DEFAULT_POLL_SECONDS = DEFAULT_POLL_INTERVAL_MS / 1000;
 
 const USAGE = `Usage: wait-pr-checks.mjs --repo <owner/name> --pr <number> [--timeout <seconds>] [--poll <seconds>] [--no-claim]
 Block until the current head SHA's CI checks/statuses settle, or the wait
@@ -118,79 +116,32 @@ Exit codes (default output, no --jq/--silent):
 With --jq/--silent, the standard jq-output contract above applies instead
 (0/1 by result truthiness; 2 reserved for an invalid --jq filter).`.trim();
 
-const parseError = buildParseError(USAGE);
+const parseError = (message) => buildParseError(USAGE)(message);
+
+const OPTIONS = {
+  ...COMMAND_OPTIONS,
+  repo: { type: "string" },
+  pr: { type: "string" },
+  timeout: { type: "string" },
+  poll: { type: "string" },
+  "no-claim": { type: "boolean", inline: "ignore" },
+  "baseline-sha": { type: "string" },
+  "stall-started-at-ms": { type: "string" },
+};
 
 export function parseWaitPrChecksCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      pr: { type: "string" },
-      timeout: { type: "string" },
-      poll: { type: "string" },
-      "no-claim": { type: "boolean" },
-      "baseline-sha": { type: "string" },
-      "stall-started-at-ms": { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  const options = {
-    help: false,
-    repo: undefined,
-    pr: undefined,
-    timeoutMs: DEFAULT_TIMEOUT_SECONDS * 1000,
-    pollIntervalMs: DEFAULT_POLL_SECONDS * 1000,
-  };
-  const rawTimeout = {};
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw unknownArgumentError(token.value, parseError, { help: true });
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePrNumber(requireTokenValue(token, parseError), parseError);
-      continue;
-    }
-    if (token.name === "timeout") {
-      rawTimeout.timeout = requireTokenValue(token, parseError);
-      continue;
-    }
-    if (token.name === "poll") {
-      options.pollIntervalMs = parsePositiveInteger(requireTokenValue(token, parseError), "--poll", parseError) * 1000;
-      continue;
-    }
-    if (token.name === "no-claim") {
-      options.noClaim = true;
-      continue;
-    }
-    // Internal: a re-issued capped wait carries the first call's baseline head and stall start.
-    if (token.name === "baseline-sha") {
-      options.baselineSha = parseBaselineSha(requireTokenValue(token, parseError), parseError);
-      continue;
-    }
-    if (token.name === "stall-started-at-ms") {
-      options.stallStartedAtMs = parsePositiveInteger(requireTokenValue(token, parseError), "--stall-started-at-ms", parseError);
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw unknownArgumentError(token.rawName, parseError, { help: true });
-  }
+  const parsed = parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null, flagPattern: /^--/u });
+  if (parsed.help) return parsed;
+  const { timeout, poll, ...rest } = parsed;
+  const options = { help: false, timeoutMs: DEFAULT_TIMEOUT_SECONDS * 1000, pollIntervalMs: DEFAULT_POLL_SECONDS * 1000, ...rest };
+  options.repo = options.repo?.trim();
+  if (options.pr !== undefined) options.pr = parsePrNumber(options.pr, parseError);
+  if (poll !== undefined) options.pollIntervalMs = parsePositiveInteger(poll, "--poll", parseError) * 1000;
+  // Internal: a re-issued capped wait carries the first call's baseline head and stall start.
+  if (options.baselineSha !== undefined) options.baselineSha = parseBaselineSha(options.baselineSha, parseError);
+  if (options.stallStartedAtMs !== undefined) options.stallStartedAtMs = parsePositiveInteger(options.stallStartedAtMs, "--stall-started-at-ms", parseError);
   try {
-    options.timeoutMs = resolveTimeoutMs(rawTimeout) ?? options.timeoutMs;
+    options.timeoutMs = resolveTimeoutMs({ timeout }) ?? options.timeoutMs;
   } catch (error) {
     throw parseError(error instanceof Error ? error.message : String(error));
   }
@@ -218,26 +169,21 @@ export function exitCodeForWaitResult(result) {
 // An out-of-range time is an invalid Date whose toISOString throws; map it to null.
 const isoOrNull = (ms) => { const d = new Date(ms); return Number.isNaN(d.getTime()) ? null : d.toISOString(); };
 
-export async function runCli(
-  argv = process.argv.slice(2),
+async function waitPrChecks(
+  requested,
   {
-    stdout = process.stdout,
-    stderr = process.stderr,
-    env = process.env,
-    ghCommand = "gh",
+    stderr,
+    env,
+    ghCommand,
     delayImpl = delay,
     now = Date.now,
     runChild = defaultRunChild,
     random = Math.random,
     ensureOwnershipImpl: ensureOwnershipBase = ensureAsyncRunnerOwnership,
     headsNeverCheckless = undefined,
-  } = {},
+  },
 ) {
-  const requested = parseWaitPrChecksCliArgs(argv);
-  if (requested.help) {
-    stdout.write(`${USAGE}\n`);
-    return 0;
-  }
+  const { argv } = requested;
   // --no-claim: heartbeats refresh the caller's own claim but never take a missing one.
   const ensureOwnershipImpl = requested.noClaim
     ? (args) => ensureOwnershipBase({ ...args, claimIfMissing: false })
@@ -348,20 +294,29 @@ export async function runCli(
     const carry = { "--baseline-sha": baselineSha, "--stall-started-at-ms": stallStartedAtMs };
     result = { ...result, ...pendingFields({ remainingMs: pendingRemainingMs, command: scriptCommand(import.meta.url), argv, carry }) };
   }
-  if (options.jq !== undefined || options.silent || options.fields !== undefined) {
-    return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, ok: result.status === "success" });
-  }
-  stdout.write(`${JSON.stringify(result)}\n`);
-  return exitCodeForWaitResult(result);
+  return result;
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().then((code) => {
-    if (typeof code === "number") {
-      process.exitCode = code;
-    }
-  }).catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
+// Default output has its own exit codes; with --jq or --fields the runner's code is mapped to the status.
+function waitExitCode(result, options, code) {
+  if (options.jq === undefined && !options.silent && options.fields === undefined) return exitCodeForWaitResult(result);
+  if (code === 2 || (options.silent && options.jq !== undefined)) return code;
+  return result.status === "success" ? 0 : 1;
 }
+
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: (argv) => ({ ...parseWaitPrChecksCliArgs(argv), argv }),
+  operate: waitPrChecks,
+  exitCode: waitExitCode,
+  formatError: formatCliError,
+  strictPaths: false,
+};
+
+async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
+}
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

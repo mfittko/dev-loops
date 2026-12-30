@@ -1,10 +1,9 @@
 #!/usr/bin/env node
 import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
-import { parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mts";
+import { parseCommandArgs, parsePrNumber, runChild } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { ghJson } from "@dev-loops/core/github/gh";
-import { parseArgs } from "node:util";
-import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, matchJqOutputToken, runCommandCli } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 
 const DEFAULT_TAIL_LINES = 200;
 
@@ -34,67 +33,21 @@ Exit codes:
   0  Success
   1  Argument error or gh failure
   2  Invalid --jq filter, or a --jq path that matches no field`.trim();
-const parseError = buildParseError(USAGE);
+const parseError = (message) => buildParseError(USAGE)(message);
+
+const OPTIONS = {
+  ...COMMAND_OPTIONS,
+  repo: { type: "string" },
+  pr: { type: "string" },
+  "failed-only": { type: "boolean", inline: "ignore" },
+  tail: { type: "string", integer: 1 },
+};
 
 export function parseFetchCiLogsCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      pr: { type: "string" },
-      "failed-only": { type: "boolean" },
-      tail: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  const options = {
-    help: false,
-    repo: undefined,
-    pr: undefined,
-    failedOnly: false,
-    tail: DEFAULT_TAIL_LINES,
-    jq: undefined,
-    silent: false,
-  };
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePrNumber(requireTokenValue(token, parseError), parseError);
-      continue;
-    }
-    if (token.name === "failed-only") {
-      options.failedOnly = true;
-      continue;
-    }
-    if (token.name === "tail") {
-      const raw = requireTokenValue(token, parseError);
-      const value = Number(raw);
-      if (!Number.isInteger(value) || value < 1) {
-        throw parseError(`--tail must be a positive integer, got "${raw}"`);
-      }
-      options.tail = value;
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+  const options = { help: false, failedOnly: false, tail: DEFAULT_TAIL_LINES, ...parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null, flagPattern: /^--/u }) };
+  if (options.help) return options;
+  options.repo = options.repo?.trim();
+  if (options.pr !== undefined) options.pr = parsePrNumber(options.pr, parseError);
   if (options.repo === undefined || options.pr === undefined) {
     throw parseError("Fetching CI logs requires both --repo <owner/name> and --pr <number>");
   }
@@ -168,9 +121,12 @@ export async function fetchCiLogs(options, { env = process.env, ghCommand = "gh"
   return { ok: true, repo: options.repo, pr: options.pr, headSha, runs: out };
 }
 
-export const runCli = (argv = process.argv.slice(2), io = {}) =>
-  runCommandCli({ parse: parseFetchCiLogsCliArgs, operate: fetchCiLogs, usage: `${USAGE}\n` }, argv, io);
+const SHELL = { parse: parseFetchCiLogsCliArgs, operate: fetchCiLogs, usage: `${USAGE}\n` };
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().then((code) => { process.exitCode = code; });
+async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };
