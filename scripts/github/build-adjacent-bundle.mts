@@ -263,7 +263,7 @@ export const DEFAULT_EXPANSION_CAPS = { maxFiles: 6, maxBytes: 98304 };
 const DECL_RE = /^(export\s+(?:default\s+)?)?(?:async\s+function\s*\*?\s*|function\s*\*?\s*|const\s+)([A-Za-z_$][\w$]*)(?=\s*(?:\(|=\s*(?:async\s*)?(?:\([^()]*\)\s*=>|function\b|[A-Za-z_$][\w$]*\s*=>)))/;
 // Group 2 is set for `export { a } from "m"`, which re-exports another module's binding.
 const EXPORT_LIST_RE = /^export\s*\{([^}]*)\}(\s*from\b)?/;
-const listedNames = (m: RegExpExecArray) =>m[1].split(",").map((item) => item.trim().split(/\s+/)[0]).filter(Boolean);
+const listedNames = (m: RegExpExecArray) => m[1].split(",").map((item) => item.trim().split(/\s+/)[0]).filter(Boolean);
 // ponytail: name heuristic for state writers and guards, anchored to the start
 // of the name at a camelCase/underscore boundary; add a marker comment
 // convention if it misfires.
@@ -445,7 +445,7 @@ function removedIdentifiersByFile(diffText: string, changed: string[]) {
   let file: string | null = null;
   let oldPath: string | null = null;
   let inHunk = false;
-  const headerPath = (line: string) =>decodeGitDiffPathToken(line.slice(4)).replace(/^[ab]\//, "");
+  const headerPath = (line: string) => decodeGitDiffPathToken(line.slice(4)).replace(/^[ab]\//, "");
   for (const line of String(diffText ?? "").split("\n")) {
     if (line.startsWith("diff --git ")) { inHunk = false; file = null; oldPath = null; continue; }
     if (line.startsWith("@@")) { inHunk = true; continue; }
@@ -454,7 +454,8 @@ function removedIdentifiersByFile(diffText: string, changed: string[]) {
       if (line.startsWith("+++ ")) {
         const target = line.startsWith("+++ /dev/null") ? oldPath : headerPath(line);
         const ext = path.posix.extname(target ?? "").toLowerCase();
-        file = target && changed.includes(target) &&!isSourceFile(target) && !PROSE_EXTENSIONS.has(ext) && !classifyStripReason(target) ? target : null;
+        // A `.ts` file joins the import scan and keeps its reference search.
+        file = target && changed.includes(target) && (ext === ".ts" || !isSourceFile(target)) && !PROSE_EXTENSIONS.has(ext) && !classifyStripReason(target) ? target : null;
       }
       continue;
     }
@@ -634,7 +635,7 @@ export async function buildAdjacentBundle({ changedFiles, repoRoot = process.cwd
     files.push(...fit);
     stripped.push(...over.map(({ path: p, role, relatedTo }) => ({ path: p, reason: "cap", role, relatedTo })));
   }
-  const byPath = (a: { path: string }, b: { path: string }) =>(a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+  const byPath = (a: { path: string }, b: { path: string }) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
 
   return {
     files: files.sort(byPath),

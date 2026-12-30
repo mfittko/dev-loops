@@ -24,6 +24,7 @@ import { REQUEST_NOT_OBSERVABLE_THRESHOLD, recordUnobservableRequest } from "../
 import { getLastCopilotReviewHeadSha, resolveCarriedConvergence, resolvePostConvergenceReviewSuppressed } from "../loop/_copilot-convergence-carry.mts";
 import { resolveCurrentHeadBodyFeedback } from "./_copilot-body-disposition.mts";
 import { TRUST_SHELL } from "./_comment-trust-config.mts";
+import { scriptCommand } from "../lib/timeout-flag.mts";
 const BLOCKED_BY_COPILOT_COMMENT_STATUS = "blocked_by_copilot_comment";
 const SUPPRESSED_SAME_HEAD_CLEAN_STATUS = "suppressed_same_head_clean";
 const ROUND_CAP_REACHED_STATUS = "round_cap_reached";
@@ -735,7 +736,8 @@ async function performRequest(
   }
   // A POST over a still-listed reviewer can be a no-op that leaves the request settled by the error review.
   if (requestSettledByErrorReview) {
-    await withdrawCopilotRequest(options, { ...runtime, delayImpl, rerun: `request-copilot-review.mjs --repo ${options.repo} --pr ${options.pr}` });
+    const flags = [...(options.lightweight ? ["--lightweight"] : []), ...(options.forceRerequestReview ? ["--force-rerequest-review"] : [])];
+    await withdrawCopilotRequest(options, { ...runtime, delayImpl, rerun: [scriptCommand(import.meta.url), "--repo", options.repo, "--pr", options.pr, ...flags].join(" ") });
   }
   const requestResult = await requestCopilotReview(options, runtime);
   if (requestResult.status === "unavailable") {

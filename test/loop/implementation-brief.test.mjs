@@ -906,6 +906,13 @@ test("importers lists the sorted tracked files that import a touched module, and
   });
 });
 
+test("importers resolve a specifier to a touched module that is not tracked yet", async () => {
+  const root = await trackedRepo({ "src/user.mjs": 'import "./new";\n' });
+  await writeFile(path.join(root, "src/new.mjs"), "export const n = 1;\n");
+  const brief = await buildImplementationBrief({ body: MATRIX, repoRoot: root, paths: ["src/new.mjs"] });
+  assert.deepEqual(brief.importers, { "src/new.mjs": { files: ["src/user.mjs"] } });
+});
+
 test("a touched module that names its own repo-relative path is not its own importer", async () => {
   const root = await trackedRepo({ "scripts/x.mjs": 'const USAGE = "node scripts/x.mjs --help";\n' });
   const brief = await buildImplementationBrief({ body: MATRIX, repoRoot: root, paths: ["scripts/x.mjs"] });

@@ -10,7 +10,11 @@ import { interpretLoopState } from "@dev-loops/core/loop/copilot-loop-state";
 import { evaluatePrGateCoordination } from "@dev-loops/core/loop/pr-gate-coordination";
 import { readSuppressionMarker } from "../../scripts/loop/_post-convergence-review-suppression.mts";
 import { resolvePostConvergenceReviewSuppressed } from "../../scripts/loop/_copilot-convergence-carry.mts";
-import { useGhBridge } from "../_helpers.mjs";
+import { ensureTrustConfigCheckout, useGhBridge } from "../_helpers.mjs";
+
+// The in-process runCli cases read the trust config of this checkout.
+ensureTrustConfigCheckout(process.cwd(), path.resolve("scripts/github/withdraw-copilot-review-request.mts"));
+const RERUN = /^re-run `dev-loops-run --repo-root \S+ scripts\/github\/withdraw-copilot-review-request\.mjs --repo o\/n --pr 10`/;
 
 // Empty repo root: classification rules never depend on the runner cwd .devloops.
 const REPO_ROOT = mkdtempSync(path.join(os.tmpdir(), "withdraw-repo-"));
@@ -359,7 +363,7 @@ describe("withdraw-copilot-review-request", () => {
         () => main({ repo: "o/n", pr: 10 }, { env: {}, runChild, delayImpl }),
         (error) => {
           assert.equal(error.message, "Copilot review request is still there after the withdrawal; nothing was withdrawn.");
-          assert.equal(error.recovery, "re-run `withdraw-copilot-review-request.mjs --repo o/n --pr 10`");
+          assert.match(error.recovery, new RegExp(`${RERUN.source}$`));
           return true;
         },
       );
@@ -424,7 +428,8 @@ describe("withdraw-copilot-review-request", () => {
         () => main({ repo: "o/n", pr: 10 }, { env: {}, runChild, delayImpl }),
         (error) => {
           assert.match(error.message, /^Copilot review request is not readable after the withdrawal: .*rate limited \(attempt 3, final\)/);
-          assert.equal(error.recovery, "re-run `withdraw-copilot-review-request.mjs --repo o/n --pr 10` after `gh api repos/o/n/pulls/10/requested_reviewers` answers");
+          assert.match(error.recovery, RERUN);
+          assert.ok(error.recovery.endsWith("` after `gh api repos/o/n/pulls/10/requested_reviewers` answers"));
           return true;
         },
       );
@@ -474,6 +479,39 @@ describe("withdraw-copilot-review-request", () => {
         assert.equal(marker.headSha, "newsha");
         assert.equal(marker.lastReviewedHeadSha, "oldsha");
         assert.equal(marker.operatorReason, "Copilot declined a converged reword on the new head");
+      });
+    });
+
+    it("keeps the marker when the advanced-head withdrawal is not readable, and the rerun still finds it", async () => {
+      await withTempCheckpointDir(async (checkpointDir) => {
+        const gh = ghStub({
+          copilotRequested: true,
+          headRefOid: "newsha",
+          reviews: SUBMITTED_COPILOT_REVIEW_OLD_HEAD,
+          threads: [],
+          compare: { status: "ahead", files: [{ filename: "docs/guide.md", status: "modified" }] },
+        });
+        let removed = false;
+        const unreadable = useGhBridge(async (cmd, argv) => {
+          if (removed && argv.some((a) => String(a).includes("requested_reviewers"))) return { code: 1, stdout: "", stderr: "rate limited" };
+          removed ||= argv.includes("DELETE");
+          return gh.runChild(cmd, argv);
+        });
+        const stdout = collectingStream();
+        const stderr = collectingStream();
+        const prevExitCode = process.exitCode;
+        const delays = [];
+        // Through runCli: the runner passes the declared seams on to the operation.
+        await runCli(["--repo", "o/n", "--pr", "10", "--reason", "can't engage"], { stdout, stderr, env: {}, runChild: unreadable, checkpointDir, repoRoot: REPO_ROOT, delayImpl: async (ms) => delays.push(ms) });
+        assert.equal(process.exitCode, 1);
+        process.exitCode = prevExitCode;
+        assert.deepEqual(delays, [5000, 10000, 15000]);
+        assert.ok(JSON.parse(stderr.text()).recovery.includes(`--pr 10 --reason='can'\\''t engage'\` after`), stderr.text());
+
+        useGhBridge(gh.runChild);
+        const rerun = await main({ repo: "o/n", pr: 10, reason: "can't engage" }, { env: {}, repoRoot: REPO_ROOT, runChild: gh.runChild, checkpointDir });
+        assert.equal(rerun.status, "not-requested");
+        assert.equal((await readSuppressionMarker({ repo: "o/n", pr: 10 }, { checkpointDir }))?.headSha, "newsha");
       });
     });
 

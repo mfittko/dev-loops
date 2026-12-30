@@ -22,13 +22,19 @@ const ROWS = [
   [".js names the .ts file, from .ts", "a.ts", 'import "./t.js";', ["t.ts"], ["t.ts"]],
   [".js names the .ts file, from .mts", "a.mts", 'import "./t.js";', ["t.ts"], ["t.ts"]],
   [".js with both files, from .ts", "a.ts", 'import "./t.js";', ["t.js", "t.ts"], ["t.ts"]],
-  [".js names the .ts file, from .mjs","a.mjs", 'import "./t.js";', ["t.ts"], []],
+  [".js names the .ts file, from .mjs", "a.mjs", 'import "./t.js";', ["t.ts"], []],
   ["directory index", "a.mjs", 'import "./d";', ["d/index.mjs"], ["d/index.mjs"]],
   ["line comment", "a.mjs", '// import "./t.mjs";', ["t.mjs"], []],
   ["block comment", "a.mjs", '/* import x from "./t.mjs"; */', ["t.mjs"], []],
   ["import text inside a string", "a.mjs", `const s = 'import "./t.mjs"';`, ["t.mjs"], []],
   ["import text inside a template", "a.mjs", 'const s = `import "./t.mjs"`;', ["t.mjs"], []],
   ["package specifier", "a.mjs", 'import "t";', ["t.mjs"], []],
+  ["after a regex with a quote", "a.mjs", 'const r = /[\'"]/g;\nimport "./t.mjs";', ["t.mjs"], ["t.mjs"]],
+  ["after a regex with a backtick", "a.mjs", 'const r = s.split(/`/);\nawait import("./t.mjs");', ["t.mjs"], ["t.mjs"]],
+  ["after a regex with a comment opener", "a.mjs", 'const r = () => { return /\\/*/; };\nimport "./t.mjs";', ["t.mjs"], ["t.mjs"]],
+  ["after two divisions", "a.mjs", 'const n = a / 2; import "./t.mjs"; const m = b / 2;', ["t.mjs"], ["t.mjs"]],
+  ["inside a template substitution", "a.mjs", 'const s = `a ${await import("./t.mjs")} b`;', ["t.mjs"], ["t.mjs"]],
+  ["after a nested template", "a.mjs", 'const s = `${ { a: `${1}` }.a } import "./u.mjs"`;\nimport "./t.mjs";', ["t.mjs", "u.mjs"], ["t.mjs"]],
 ];
 
 test("the bundle and the brief resolve each import of the table to the same file", async () => {

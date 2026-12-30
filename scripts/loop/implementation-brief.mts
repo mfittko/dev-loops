@@ -297,7 +297,8 @@ async function importersByModule(root, touchedPaths, resolved, tracked, workflow
   const targets = touchedPaths.filter((relPath) => resolved.get(relPath) === "file" && SOURCE_FILE_RE.test(relPath));
   if (targets.length === 0) return {};
   const found = new Map(targets.map((target) => [target, []]));
-  const existing = new Set(tracked);
+  // An untracked touched file is a file an import can name.
+  const existing = new Set([...tracked, ...touchedPaths.filter((relPath) => resolved.get(relPath) === "file")]);
   for (const file of [...tracked, ...workflows].sort()) {
     const source = await readTextOrNull(path.join(root, ...file.split("/")));
     if (source == null) continue;

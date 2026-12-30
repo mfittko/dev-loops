@@ -4,12 +4,14 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { test } from "bun:test";
-import { runNode as runNodeHelper, useGhBridge, writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
+import { ensureTrustConfigCheckout, runNode as runNodeHelper, useGhBridge, writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
 
 import { DEFAULT_POLL_INTERVAL_MS } from "@dev-loops/core/loop/policy-constants";
 import { buildAttemptBudget, buildPollDelayMs, formatProbeConcise, parseWatchCliArgs, runCli, watchCopilotReview } from "../../scripts/github/probe-copilot-review.mts";
 
 const scriptPath = path.resolve("scripts/github/probe-copilot-review.mts");
+// The in-process runCli cases read the trust config of this checkout.
+ensureTrustConfigCheckout(process.cwd(), scriptPath);
 
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
 

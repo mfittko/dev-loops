@@ -67,6 +67,7 @@ Diagnostic output (stderr):
 Exit codes:
   0  Success
   1  Argument error or gh failure
+  2  Invalid --jq filter
   3  Comment trust config refused (stderr JSON with a state field)`.trim();
 const COPILOT_ACTIVITY_QUERY_LINES = [
   "query($owner: String!, $name: String!, $pr: Int!) {",
@@ -139,7 +140,7 @@ interface ProbeResult extends Target {
 export function parseWatchCliArgs(argv: string[]): WatchOptions {
   const badBaseline = `--baseline-ids must be a JSON object of id arrays (${BASELINE_KINDS.join(", ")})`;
   // A --baseline-ids without its value gets the same text as a malformed one.
-  const parseError = (message: string) =>Object.assign(new Error(message === "Missing value for --baseline-ids" ? badBaseline : message), { usage: USAGE });
+  const parseError = (message: string) => Object.assign(new Error(message === "Missing value for --baseline-ids" ? badBaseline : message), { usage: USAGE });
   // A removed flag has its own text; a --help before it still wins.
   if (argv.find((arg) => /^(?:--help|-h|--poll-interval-ms(?:=.*)?)$/su.test(arg))?.startsWith("--poll")) {
     throw parseError("--poll-interval-ms has been removed. The poll interval is a centralized policy constant. Omit the flag.");
@@ -271,7 +272,7 @@ export function findFreshCopilotActivity(baseline?: Partial<Activity>, current?:
 async function resolveNoReviewCanArrive({ repo, pr }: Target, deps: Runtime) {
   const { env, ghCommand, runChild } = deps;
   try {
-    const result = await runChild(ghCommand,["pr", "view", String(pr), "--repo", repo, "--json", "headRefOid,reviews"], env);
+    const result = await runChild(ghCommand, ["pr", "view", String(pr), "--repo", repo, "--json", "headRefOid,reviews"], env);
     if (result.code !== 0) {
       return false;
     }
@@ -445,7 +446,7 @@ async function main({ argv, ...requested }: ProbeOptions, context: CommandContex
 const SHELL: CommandShell<ProbeOptions, ProbeResult, WatchDeps> = {
   ...TRUST_SHELL,
   usage: `${USAGE}\n`,
-  parse: (argv) =>({ ...parseWatchCliArgs(argv), argv }),
+  parse: (argv) => ({ ...parseWatchCliArgs(argv), argv }),
   operate: main,
   render: (result, options) => (options.concise && options.jq === undefined && !options.silent ? `${formatProbeConcise(result)}\n` : undefined),
   strictPaths: false,

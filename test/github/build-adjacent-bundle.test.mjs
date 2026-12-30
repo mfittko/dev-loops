@@ -46,7 +46,7 @@ test("classifyStripReason flags lockfiles, generated trees, binary, minified", (
   assert.equal(classifyStripReason("scripts/github/write-gate-context.mjs"), null);
 });
 
-//---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 // resolveRelativeImport
 // ---------------------------------------------------------------------------
 
@@ -355,6 +355,15 @@ test("references: a deleted .rb file lists the remaining callers", async () => {
     const bundle = await buildAdjacentBundle({ changedFiles: [helper], repoRoot: root, diffText: diffOf(helper, { deleted: true, removed: ["def self.badge_for(user)", "end"] }) });
     assert.deepEqual(refs(bundle), [[view, [helper]]]);
     assert.deepEqual(bundle.missing, [helper]);
+  });
+});
+
+test("references: a key removed from a .ts file lists its reader, though .ts is scanned for imports", async () => {
+  const store = "src/session.ts";
+  const view = "app/views/home.html.erb";
+  await withGitRepo({ [store]: "export {};\n", [view]: '<%= session["feature_token"] %>\n' }, async (root) => {
+    const bundle = await buildAdjacentBundle({ changedFiles: [store], repoRoot: root, diffText: diffOf(store, { removed: ['session["feature_token"] = token;'] }) });
+    assert.deepEqual(refs(bundle), [[view, [store]]]);
   });
 });
 

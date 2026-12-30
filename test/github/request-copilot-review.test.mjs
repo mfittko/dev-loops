@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { afterAll, beforeAll, describe, it, mock, test } from "bun:test";
-import { captureStream, makeGhMock as makeGhMockRaw, runNode as runNodeHelper, trustGhEntries, withReviewRequestDefaults } from "../_helpers.mjs";
+import { captureStream, ensureTrustConfigCheckout, makeGhMock as makeGhMockRaw, runNode as runNodeHelper, trustGhEntries, withReviewRequestDefaults } from "../_helpers.mjs";
 
 // Gate-formatted fixture comments need a maintainer identity (ADR 0248).
 const makeGhMock = (entries, options) => makeGhMockRaw(trustGhEntries(entries), options);
@@ -17,6 +17,8 @@ import { pullReceiptPath, templateReceiptPath, workOrderDigest } from "../../scr
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 
 const scriptPath = path.resolve("scripts/github/request-copilot-review.mts");
+// The in-process runCli cases read the trust config of this checkout.
+ensureTrustConfigCheckout(process.cwd(), scriptPath);
 
 const GH_ENTRIES = Symbol("request-copilot-review gh entries");
 const UNRESOLVED_THREAD_GRAPHQL = '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"t-1","isResolved":false,"comments":{"nodes":[]}}]}}}}}\n';
@@ -394,7 +396,7 @@ for (const [answer, read, message] of [
       () => runInProcess(["--repo", "owner/repo", "--pr", "17"], entries, { delayImpl: async () => {} }),
       (error) => {
         assert.match(error.message, message);
-        assert.match(error.recovery, /^re-run `request-copilot-review\.mjs --repo owner\/repo --pr 17`/);
+        assert.match(error.recovery, /^re-run `dev-loops-run --repo-root \S+ scripts\/github\/request-copilot-review\.mjs --repo owner\/repo --pr 17`/);
         assert.ok(!error.calls.some((c) => c.args.includes("POST")));
         return true;
       },

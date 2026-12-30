@@ -49,7 +49,7 @@
 // integrate-only base move that the carry predicate accepts still refuses here.
 // Any code/test/config/CI or unclassifiable delta, a non-linear advance, or an
 // unavailable compare REFUSES exactly like the round-cap check does — this tool
-// never widens what counts as "provably docs-only". On success it also writes
+// never widens what counts as "provably docs-only". Before the removal it writes
 // an operator-authorized suppression marker (scripts/loop/_post-convergence-
 // review-suppression.mjs), scoped to this EXACT head, so request-copilot-
 // review.mjs recognizes the same head as already-settled instead of
@@ -75,6 +75,7 @@ import { classifyDeltaSinceLastReview, getLastCopilotReviewHeadSha } from "../lo
 import { writeSuppressionMarker } from "../loop/_post-convergence-review-suppression.mts";
 import { fetchCopilotRequested, withdrawCopilotRequest } from "../loop/_copilot-review-request-status.mts";
 import { TRUST_SHELL } from "./_comment-trust-config.mts";
+import { scriptCommand, shellWord } from "../lib/timeout-flag.mts";
 
 const USAGE = `Usage: withdraw-copilot-review-request.mjs --repo <owner/name> --pr <number> [--reason <text>]
 
@@ -98,8 +99,8 @@ requires the delta since Copilot's last submitted review to be provably a pure
 doc/prose bump (the same fail-closed classifier request-copilot-review.mjs
 already trusts at the round cap). A code/test/config/CI or unclassifiable
 delta, a non-linear advance, or an unavailable compare REFUSES — withdrawing
-there would just make the loop re-request Copilot and strand again. On success
-this also writes an operator-authorized suppression marker scoped to that exact
+there would just make the loop re-request Copilot and strand again. Before the
+removal this writes an operator-authorized suppression marker scoped to that exact
 head, so request-copilot-review.mjs recognizes it as already-settled instead of
 re-requesting; any further push invalidates the marker.
 
@@ -295,17 +296,11 @@ async function main(args: Args, { env = process.env, runChild = defaultRunChild,
     };
   }
 
-  // An escape hatch whose whole job is unsticking a deadlock must never report a withdrawal it did
-  // not perform, so the shared operation reads the request back.
-  await withdrawCopilotRequest(args, { env, runChild, delayImpl, rerun: `withdraw-copilot-review-request.mjs --repo ${args.repo} --pr ${args.pr}` });
-
-  // A head-advanced run that reaches this point has a classification; the refusals above return early.
-  if (deltaClassification) {
-    // Record the operator-authorized suppression marker (see the header
-    // comment): scoped to this exact head, so request-copilot-review.mjs
-    // recognizes it as already-settled instead of re-requesting. Any further
-    // push invalidates it (new head no longer matches).
-    const { filePath: markerPath } = await writeSuppressionMarker(
+  // Record the operator-authorized suppression marker (see the header comment) BEFORE the removal:
+  // after a "not readable" read-back the rerun finds no request and cannot write it any more. A head-advanced
+  // run that reaches this point has a classification; the refusals above return early.
+  const markerPath = deltaClassification
+    ? (await writeSuppressionMarker(
       {
         repo: args.repo,
         pr: args.pr,
@@ -315,7 +310,15 @@ async function main(args: Args, { env = process.env, runChild = defaultRunChild,
         operatorReason: args.reason ?? null,
       },
       { checkpointDir },
-    );
+    )).filePath
+    : undefined;
+
+  // An escape hatch whose whole job is unsticking a deadlock must never report a withdrawal it did
+  // not perform, so the shared operation reads the request back.
+  const rerun = [scriptCommand(import.meta.url), "--repo", args.repo, "--pr", args.pr, ...(args.reason === undefined ? [] : [`--reason=${shellWord(args.reason)}`])].join(" ");
+  await withdrawCopilotRequest(args, { env, runChild, delayImpl, rerun });
+
+  if (deltaClassification) {
     return {
       ok: true,
       withdrawn: true,
@@ -340,7 +343,7 @@ const SHELL: CommandShell<Args, Result, Seams> = {
   ...TRUST_SHELL,
   usage: `${USAGE}\n`,
   parse: parseCliArgs,
-  operate: (args, { env, runChild }) => main(args, { env, runChild }),
+  operate: (args, { env, runChild, checkpointDir, delayImpl, repoRoot }) => main(args, { env, runChild, checkpointDir, delayImpl, repoRoot }),
   strictPaths: false,
 };
 
