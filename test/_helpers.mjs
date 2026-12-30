@@ -347,6 +347,19 @@ export function makeGhMock(entries = [], {
   return { runChild, calls };
 }
 
+// The exit code that a runner command sets (0 when it sets none); the caller's own code stays.
+// Its output goes where the caller's io or stream capture puts it.
+export async function runForCode(runCli, argv, io) {
+  const previous = process.exitCode;
+  process.exitCode = 0;
+  try {
+    await runCli(argv, io);
+    return process.exitCode ?? 0;
+  } finally {
+    process.exitCode = previous ?? 0;
+  }
+}
+
 // Runs a real CLI entry in this process and reports what a subprocess run would: the process
 // streams are captured too, for writes that do not take the runtime's stdout/stderr.
 export async function runMain(main, argv, runtime = {}) {
@@ -401,13 +414,8 @@ export function captureStream() {
   return { write: (s) => { data += s; }, get: () => data };
 }
 
-// The exit code that a `runCli` of the command runner leaves on the process, which is reset afterwards.
-export const exitCodeOf = (runCli) => async (argv, io) => {
-  await runCli(argv, io);
-  const code = process.exitCode;
-  process.exitCode = 0;
-  return code;
-};
+// `runForCode` with the command bound first.
+export const exitCodeOf = (runCli) => (argv, io) => runForCode(runCli, argv, io);
 
 // In-memory `run(cmd, args)` stub for scripts/github/*.mjs unit tests that
 // inject a two-arg `run` (not makeGhMock's four-arg `runChild`, and without

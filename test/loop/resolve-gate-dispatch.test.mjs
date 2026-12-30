@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 import { buildLightTrackQuestion, extractYesAnswer, writeApprovalRecord } from "@dev-loops/core/github/ask-merge-approval";
 
-import { parseSeverities, run as runDispatchIn } from "../../scripts/loop/resolve-gate-dispatch.mts";
+import { parseSeverities, runCli } from "../../scripts/loop/resolve-gate-dispatch.mts";
 import { useGhBridge } from "../_helpers.mjs";
 
 const SCRIPT = fileURLToPath(
@@ -309,7 +309,7 @@ async function runLive(fixture, extraArgs, stub, env = process.env) {
   // The label read is a PR read: it answers from the same stub.
   useGhBridge(stub);
   try {
-    await runDispatchIn(["--gate", "draft", "--base", "base", "--head", "HEAD", ...extraArgs], { run: stub, env });
+    await runCli(["--gate", "draft", "--base", "base", "--head", "HEAD", ...extraArgs], { run: stub, env });
   } finally {
     process.stdout.write = write;
     process.stderr.write = errWrite;

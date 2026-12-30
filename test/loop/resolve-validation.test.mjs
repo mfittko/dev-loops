@@ -355,6 +355,18 @@ test("targeted profile without an explicit suite is incomplete and runs nothing"
   } finally { await rm(repoRoot, { recursive: true, force: true }); }
 });
 
+test("--fields with --silent exits 2 and removes the stale artifact", async () => {
+  const { repoRoot, headSha } = await fixture();
+  try {
+    const complete = await runNode(CLI, ["gate", "resolve-validation", ...args(headSha)], { cwd: repoRoot });
+    assert.equal(complete.code, 0, complete.stderr);
+    const stalePath = path.join(repoRoot, JSON.parse(complete.stdout).artifactPath);
+    const out = await runNode(CLI, ["gate", "resolve-validation", ...args(headSha), "--fields", "ok", "--silent"], { cwd: repoRoot });
+    assert.equal(out.code, 2, out.stderr);
+    await assert.rejects(readFile(stalePath), /ENOENT/);
+  } finally { await rm(repoRoot, { recursive: true, force: true }); }
+});
+
 test("parse failure cannot remove a validation artifact outside the repo", async () => {
   const { repoRoot, headSha } = await fixture();
   const externalRoot = await mkdtemp(path.join(os.tmpdir(), "external-validation-"));

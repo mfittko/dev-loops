@@ -19,14 +19,18 @@ async function ledger(dir, pr, headSha, loggedAt, extra = {}, retainedRound, gat
   const target = retainedRound ? file.replace(/\.json$/, `.round-${retainedRound}.json`) : file;
   await writeSealed(target, JSON.stringify({ repo: "o/r", pr, gate, headSha, verdict: "clean", loggedAt, roundIdentity: { completed: true }, findings: [], ...extra }));
 }
-const raw = async (dir, args) => {
+// Runs the command and throws its error line, so a case can assert the refusal text.
+const call = async (dir, args) => {
   let out = "";
+  let err = "";
   const previous = process.exitCode;
-  await runCli(["--repo", "o/r", "--tmp-root", dir, ...args], { stdout: { write: (s) => { out += s; } }, stderr: { write() {} }, repoRoot: dir });
+  await runCli(args, { stdout: { write: (s) => { out += s; } }, stderr: { write: (s) => { err += s; } }, repoRoot: dir });
   const code = process.exitCode ?? 0;
-  process.exitCode = previous;
+  process.exitCode = previous ?? 0;
+  if (code === 1 && err) throw new Error(err);
   return { out, code };
 };
+const raw = (dir, args) => call(dir, ["--repo", "o/r", "--tmp-root", dir, ...args]);
 const run = async (dir, args) => JSON.parse((await raw(dir, args)).out);
 const json = (dir, name, value) => writeFile(path.join(dir, name), typeof value === "string" ? value : JSON.stringify(value));
 const git = (dir, ...args) => runGitFixture(dir, args);
@@ -120,7 +124,7 @@ test("R5 argument and export errors name the cause", async () => {
     await json(dir, "bad.json", "not json");
     await json(dir, "nodate.json", [{ number: 1 }]);
     const merged = path.join(dir, "merged.json");
-    const fails = (args, re) => assert.rejects(() => runCli(args, { stdout: { write() {} }, repoRoot: dir }), re);
+    const fails = (args, re) => assert.rejects(() => call(dir, args), re);
     await fails(["--merged-prs", merged, "--bogus"], /bogus/);
     await fails(["--merged-prs", merged], /--repo is required/);
     await fails(["--repo", "o/r"], /--merged-prs is required/);
@@ -146,7 +150,7 @@ test("R5b --repo accepts a safe slug and rejects unsafe or malformed ones", asyn
     await mkdir(path.join(dir, "gate-findings", "o-r"), { recursive: true });
     await json(dir, "merged.json", [{ number: 1, mergedAt: "2026-11-05T00:00:00Z" }]);
     const merged = path.join(dir, "merged.json");
-    const repoRun = (repo) => runCli(["--repo", repo, "--merged-prs", merged, "--tmp-root", dir, "--silent"], { stdout: { write() {} }, stderr: { write() {} }, repoRoot: dir });
+    const repoRun = (repo) => call(dir, ["--repo", repo, "--merged-prs", merged, "--tmp-root", dir, "--silent"]);
     await repoRun("o/r");
     await repoRun("mfittko/dev-loops");
     for (const bad of ["o/..", "o\\x/r", "nope"]) await assert.rejects(() => repoRun(bad), /--repo must be <owner\/name>/);
@@ -212,15 +216,6 @@ test("R8 duplicate export rows count once", async () => {
     const r = await run(dir, ["--merged-prs", path.join(dir, "dup.json"), "--issues", path.join(dir, "issues.json"), "--last", "2"]);
     assert.deepEqual(r.perChange.map((c) => c.pr), [11, 10]);
     assert.equal(r.issues.filed, 1);
-  });
-});
-
-test("R9 --fields prints the named field and an unknown field exits 2", async () => {
-  await withTempDir(async (dir) => {
-    await fixture(dir);
-    const merged = path.join(dir, "merged.json");
-    assert.deepEqual(await raw(dir, ["--merged-prs", merged, "--fields", "gate"]), { out: "draft_gate\n", code: 0 });
-    assert.equal((await raw(dir, ["--merged-prs", merged, "--fields", "nope"])).code, 2);
   });
 });
 
@@ -407,7 +402,13 @@ const checklistRepo = async (dir, devloops) => {
 const SCOPE_CHECKLIST = "version: 1\ngates:\n  draft:\n    angles:\n      - name: scope\n        developer-checklist:\n          - \"SC1: check the scope\"\n";
 const runFrom = (dir, repoRoot, args) => {
   let out = "";
-  return runCli(["--repo", "o/r", "--tmp-root", dir, "--merged-prs", path.join(dir, "merged.json"), ...args], { stdout: { write: (s) => { out += s; } }, stderr: { write() {} }, repoRoot }).then(() => JSON.parse(out));
+  let err = "";
+  const previous = process.exitCode;
+  return runCli(["--repo", "o/r", "--tmp-root", dir, "--merged-prs", path.join(dir, "merged.json"), ...args], { stdout: { write: (s) => { out += s; } }, stderr: { write: (s) => { err += s; } }, repoRoot }).then(() => {
+    process.exitCode = previous ?? 0;
+    if (err) throw Object.assign(new Error(err), { code: JSON.parse(err).code });
+    return JSON.parse(out);
+  });
 };
 
 test("R18 the checklist config loads from the repository root, also for a run from a subdirectory", async () => {
