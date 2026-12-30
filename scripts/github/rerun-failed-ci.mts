@@ -3,7 +3,7 @@ import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helper
 import { parseCommandArgs, runChild as defaultRunChild, shellQuote } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { rerunWorkflowRun } from "@dev-loops/core/github/pr-writes";
-import { listRunJobs, type RunJob } from "@dev-loops/core/github/ci-reads";
+import { listRunJobs, readRun, type RunJob } from "@dev-loops/core/github/ci-reads";
 import { observeHeadCiSignals } from "./observe-head-ci.mts";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
@@ -118,8 +118,8 @@ const noRun = (what: string, options: Target) => options.checkStateMismatch
 export async function findHeadCiRun(options: Target, runtime: Runtime = {}): Promise<CiRun | undefined> {
   const { repo, headSha, runId } = options;
   if (runId) {
-    const run = await ghJson(["run", "view", String(runId), "--repo", repo, "--json", RUN_FIELDS], runtime, `CI run ${runId}`)
-      .catch((error: Error) => { throw /HTTP 404/.test(error.message) ? noRun(`CI run ${runId} does not exist in ${repo}`, options) : error; });
+    const run = await readRun({ repo, runId }, { env: runtime.env })
+      .catch((error: Error & { status?: number }) => { throw error.status === 404 ? noRun(`CI run ${runId} does not exist in ${repo}`, options) : new Error(`Failed to read CI run ${runId}: ${error.message}`); }) as CiRun;
     if (run?.headSha !== headSha) throw noRun(`CI run ${runId} belongs to head ${run?.headSha}, not ${headSha}`, options);
     return run;
   }

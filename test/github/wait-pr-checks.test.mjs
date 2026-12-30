@@ -3,14 +3,13 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { runNode as runNodeHelper, useGhBridge } from "../_helpers.mjs";
+import { runMain, runNode as runNodeHelper, useGhBridge } from "../_helpers.mjs";
 import { githubPreloadEnv } from "../_github-fake-preload.mjs";
 
 import { exitCodeForWaitResult, parseWaitPrChecksCliArgs, runCli as entry } from "../../scripts/github/wait-pr-checks.mts";
 import { ensureAsyncRunnerOwnership, handoffRunnerOwnership, loadRunnerCoordinationState } from "../../scripts/loop/_pr-runner-coordination.mts";
 
-// The exit code of one run of the command; process.exitCode is restored.
-const runCli = async (argv, io) => { await entry(argv, io); const code = process.exitCode; process.exitCode = 0; return code; };
+const runCli = async (argv, io) => (await runMain(entry, argv, io)).code;
 
 const scriptPath = path.resolve("scripts/github/wait-pr-checks.mts");
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
@@ -602,23 +601,16 @@ test("wait-pr-checks waits for the GraphQL reset inside its --timeout budget, he
   const delays = [];
   const delayImpl = async (ms) => { delays.push(ms); clock += ms; };
   const { runChild, calls } = rateLimitedRunChild(clock / 1000 + 100);
-  const heartbeats = [];
-  const originalWrite = process.stderr.write;
-  process.stderr.write = (chunk) => { heartbeats.push(String(chunk)); return true; };
   const stdout = makeStream();
-  let code;
-  try {
-    code = await runCli(["--repo", "owner/repo", "--pr", "7", "--poll", "1", "--timeout", "300"], {
-      stdout, stderr: makeStream(), env: {}, runChild, ensureOwnershipImpl: async () => ({ ok: true }), delayImpl, now: () => clock,
-    });
-  } finally {
-    process.stderr.write = originalWrite;
-  }
+  // The heartbeats go to the process stream, which runMain captures.
+  const { code, stderr } = await runMain(entry, ["--repo", "owner/repo", "--pr", "7", "--poll", "1", "--timeout", "300"], {
+    stdout, stderr: makeStream(), env: {}, runChild, ensureOwnershipImpl: async () => ({ ok: true }), delayImpl, now: () => clock,
+  });
   assert.equal(code, 0);
   assert.equal(JSON.parse(stdout.text()).status, "success");
   assert.equal(calls.filter((c) => c === "api rate_limit").length, 1);
   assert.deepEqual(delays.slice(0, 3), [45_000, 45_000, 10_000]);
-  const watchHeartbeats = heartbeats.map((line) => JSON.parse(line)).filter((line) => line.type === "watch_heartbeat");
+  const watchHeartbeats = stderr.split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((line) => line.type === "watch_heartbeat");
   assert.equal(watchHeartbeats.length, 2);
 });
 

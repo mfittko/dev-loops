@@ -6,7 +6,7 @@ import {
   getCommitComparison, getPullRequest, getPullRequestCheckRollup, getPullRequestHeadSha, getRequestedReviewers,
   listCommitCheckRuns, listCommitCheckSuites, listCommitStatuses, listCommitWorkflowRuns, listTimelineEvents,
   downloadArtifactZip, getPullRequestChecks, listRepositoryArtifacts, createGitHubClient, listPullRequestFiles,
-  getRateLimit, listRunJobsPage, listWorkflowRuns,
+  getRateLimit, getWorkflowRun, listRunJobsPage, listWorkflowRuns,
 } from "./ci-issue-transport.mts";
 import { isRateLimitError } from "./gh.mts";
 import { counted, open } from "./issue-reads.mts";
@@ -155,6 +155,12 @@ export async function readReviewRequests({ repo, pr }: Target, runtime: ReadRunt
 export async function listCommitRunViews({ repo, commit, limit }: { repo: string; commit: string; limit: number }, runtime: Runtime = {}) {
   const { client, target } = await open(repo, runtime);
   return listWorkflowRuns(client, { ...target, commit, limit });
+}
+
+/** One run with its jobs, in the shape of `gh run view --json`. A missing run throws with `status` 404. */
+export async function readRun({ repo, runId }: { repo: string; runId: number | string }, runtime: Runtime = {}) {
+  const { client, target } = await open(repo, runtime);
+  return getWorkflowRun(client, { ...target, runId: Number(runId) });
 }
 
 /** A job of a workflow run; `databaseId` is its job id. */

@@ -3,10 +3,9 @@ import { test } from "bun:test";
 
 import { runCli as entry } from "../../scripts/github/gh-read.mts";
 import { FAKE_GITHUB_ENV, fakeGitHubFetch, githubAnswer } from "../_github-fake.mjs";
-import { captureStream } from "../_helpers.mjs";
+import { captureStream, runMain } from "../_helpers.mjs";
 
-// The exit code of one run of the command; process.exitCode is restored.
-const runCli = async (argv, io) => { await entry(argv, io); const code = process.exitCode; process.exitCode = 0; return code; };
+const runCli = async (argv, io) => (await runMain(entry, argv, io)).code;
 
 const R = ["--repo", "o/n"];
 const AT = "2026-01-01T00:00:00Z";

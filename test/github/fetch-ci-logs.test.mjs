@@ -6,10 +6,9 @@ import {
   fetchCiLogs,
   runCli as entry,
 } from "../../scripts/github/fetch-ci-logs.mts";
-import { captureStream, makeGhStub } from "../_helpers.mjs";
+import { captureStream, makeGhStub, runMain } from "../_helpers.mjs";
 
-// The exit code of one run of the command; process.exitCode is restored.
-const runCli = async (argv, io) => { await entry(argv, io); const code = process.exitCode; process.exitCode = 0; return code; };
+const runCli = async (argv, io) => (await runMain(entry, argv, io)).code;
 
 // Stub gh by matching the leading subcommand of each invocation. Each matcher is
 // { match: (args)=>bool, resp: { code, stdout, stderr } }.
@@ -132,22 +131,8 @@ test("fetchCiLogs: throws when pr view yields no head SHA", async () => {
   await assert.rejects(() => fetchCiLogs({ repo: "o/n", pr: 5, failedOnly: false, tail: 10 }, { run }), /no field headRefOid/);
 });
 
-test("runCli: --jq extracts a failing run's name", async () => {
-  const { run } = stubGh([
-    { match: isPrView, resp: { stdout: JSON.stringify({ headRefOid: "abc" }) } },
-    { match: isRunList, resp: { stdout: JSON.stringify([{ databaseId: 1, name: "ci", conclusion: "failure" }]) } },
-    { match: isJobs, resp: jobList([1, "failure"]) },
-    { match: isLog, resp: { stdout: "boom" } },
-  ]);
-  const stdout = captureStream();
-  const code = await runCli(["--repo", "o/n", "--pr", "5", "--failed-only", "--jq", ".runs[0].name"], { run, stdout });
-  assert.equal(code, 0);
-  assert.equal(stdout.get().trim(), "ci");
-});
-
-// Generic invalid-filter refusal and --silent success mapping are owned by
-// emitResult (test/loop/jq-output.test.mjs); this read wrapper keeps its
-// positive --jq wiring case and the distinct gh-failure exit path.
+// The --jq and --silent rules are owned by the command runner
+// (test/lib/run-read-command-cli.test.mjs); this file keeps the gh-failure exit path.
 
 test("runCli: gh failure returns exit 1", async () => {
   const { run } = stubGh([{ match: isPrView, resp: { code: 1, stderr: "nope" } }]);
