@@ -458,43 +458,26 @@ test("wait-pr-checks does not fabricate green on a lone zero-registered-checks p
   );
 });
 
-test("wait-pr-checks --jq extracts a field and exits per the standard jq-output contract", async () => {
+test("wait-pr-checks with an output option exits 1 on an unsettled wait", async () => {
   await withPollingGh(
     [
       { match: ["pr", "view"], stdout: prView("sha-a", ["build"]) },
-      { match: ["check-runs"], stdout: checkRuns([{ status: "completed", conclusion: "success", name: "build" }]) },
+      { match: ["check-runs"], stdout: checkRuns([{ status: "in_progress", conclusion: null, name: "build" }]) },
       { match: ["/status"], stdout: statuses([]) },
     ],
     async (runChild) => {
       const stdout = makeStream();
       const stderr = makeStream();
-      const code = await runCli(["--repo", "owner/repo", "--pr", "7", "--poll", "1", "--timeout", "5", "--jq", ".status"], { stdout, stderr, ...fastDeps(), runChild });
-      assert.equal(code, 0);
-      assert.equal(stdout.text(), "success\n");
+      const code = await runCli(["--repo", "owner/repo", "--pr", "7", "--timeout", "0", "--fields", "status"], { stdout, stderr, runChild });
+      assert.equal(code, 1);
+      assert.equal(stdout.text(), "pending\n");
     },
   );
 });
 
-test("wait-pr-checks --fields alone prints one tab-separated line", async () => {
-  await withPollingGh(
-    [
-      { match: ["pr", "view"], stdout: prView("sha-a", ["build"]) },
-      { match: ["check-runs"], stdout: checkRuns([{ status: "completed", conclusion: "success", name: "build" }]) },
-      { match: ["/status"], stdout: statuses([]) },
-    ],
-    async (runChild) => {
-      const stdout = makeStream();
-      const stderr = makeStream();
-      const code = await runCli(["--repo", "owner/repo", "--pr", "7", "--poll", "1", "--timeout", "5", "--fields", "status"], { stdout, stderr, ...fastDeps(), runChild });
-      assert.equal(code, 0);
-      assert.equal(stdout.text(), "success\n");
-    },
-  );
-});
-
-// Generic --silent success mapping is owned by emitResult
-// (test/loop/jq-output.test.mjs); the positive --jq wiring case above plus the
-// command-specific status->exit mapping below are what remain distinct here.
+// Generic output options are owned by the shared runner and emitResult
+// (test/lib/run-read-command-cli.test.mjs, test/loop/jq-output.test.mjs); only the
+// command-specific status->exit mapping is distinct here.
 
 test("exitCodeForWaitResult maps status to the documented exit codes", () => {
   assert.equal(exitCodeForWaitResult({ status: "success" }), 0);
