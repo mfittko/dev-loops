@@ -152,10 +152,17 @@ export async function editIssue(options: any, { env = process.env, run = default
 /** `subIssueId` is the database id of the child, not its number. */
 type SubIssueTarget = { repo: string; issue: number; subIssueId: number };
 
+// GitHub can answer a sub-issue write with an empty error body, which leaves the error without a message.
+function nameStatus(outcome: { result: string; error?: Error }) {
+  const { error } = outcome;
+  if (error &&!error.message &&"status" in error) error.message = `HTTP ${error.status}`;
+}
+
 export async function addSubIssue({ repo, issue, subIssueId }: SubIssueTarget, { env = process.env, run = defaultRunChild, client, signal }: WriteRuntime = {}) {
   assertGithubWriteStubbedInTestMode(run, "sub-issue add", { env });
   const github = await open(repo, { env, client, signal });
   const outcome = await sendSubIssue(github.client, { ...github.target, number: issue, subIssueId });
+  nameStatus(outcome);
   unwrapWrite(outcome, `gh api command failed for repos/${repo}/issues/${issue}/sub_issues`, readFirst(`the sub-issues of #${issue} of ${repo}`));
 }
 
@@ -164,6 +171,7 @@ export async function reorderSubIssue({ repo, issue, ...move }: SubIssueTarget &
   assertGithubWriteStubbedInTestMode(run, "sub-issue reorder", { env });
   const github = await open(repo, { env, client, signal });
   const outcome = await sendSubIssueMove(github.client, { ...github.target, number: issue, ...move });
+  nameStatus(outcome);
   unwrapWrite(outcome, `gh api command failed for repos/${repo}/issues/${issue}/sub_issues/priority`, readFirst(`the sub-issues of #${issue} of ${repo}`));
 }
 

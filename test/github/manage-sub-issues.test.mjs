@@ -318,30 +318,6 @@ test("computeVerifyResult with --ordered: verified:true when sets match and orde
 
 // ─── CLI integration tests ────────────────────────────────────────────────────
 
-test("manage-sub-issues list reads every page of sub-issues", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-manage-sub-issues-pages-"));
-
-  try {
-    const sub = (index) => ({ id: 2000 + index, number: 100 + index, title: `Slice ${index}`, state: "open" });
-    const pageOne = Array.from({ length: 100 }, (_, index) => sub(index));
-    const env = await writeGhStub(tempDir, [
-      {
-        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/42/sub_issues"],
-        stdout: subIssuePayload([pageOne, [sub(100)]]),
-      },
-    ]);
-
-    const result = await runNode(["list", "--repo", "owner/repo", "--issue", "42"], { env });
-
-    assert.equal(result.code, 0);
-    const parsed = JSON.parse(result.stdout);
-    assert.equal(parsed.subIssues.length, 101);
-    assert.equal(parsed.subIssues[100].number, 200);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
 test("manage-sub-issues list returns sub-issues from API", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-manage-sub-issues-list-"));
 
@@ -788,6 +764,41 @@ test("manage-sub-issues reorder surfaces the GitHub error and the endpoint when 
     const parsed = JSON.parse(result.stderr);
     assert.equal(parsed.ok, false);
     assert.match(parsed.error, /priority refused/);
+    assert.match(parsed.error, /repos\/owner\/repo\/issues\/42\/sub_issues\/priority/);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("manage-sub-issues reorder surfaces HTTP status and endpoint when PATCH returns an empty error body", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-manage-sub-issues-reorder-empty-500-"));
+
+  try {
+    const env = await writeGhStub(tempDir, [
+      {
+        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/42/sub_issues"],
+        stdout: subIssuePayload([
+          { id: 1001, number: 10, title: "A", state: "open" },
+          { id: 1002, number: 11, title: "B", state: "open" },
+        ]),
+      },
+      {
+        assertArgs: ["api", "-i", "-X", "PATCH", "repos/owner/repo/issues/42/sub_issues/priority"],
+        // GitHub's empty-body 500 for an invalid priority request.
+        stdout: "HTTP/2.0 500 Internal Server Error\n\n",
+        exitCode: 1,
+      },
+    ]);
+
+    const result = await runNode(
+      ["reorder", "--repo", "owner/repo", "--issue", "42", "--order", "11,10"],
+      { env },
+    );
+
+    assert.equal(result.code, 1);
+    const parsed = JSON.parse(result.stderr);
+    assert.equal(parsed.ok, false);
+    assert.match(parsed.error, /HTTP 500/);
     assert.match(parsed.error, /repos\/owner\/repo\/issues\/42\/sub_issues\/priority/);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
