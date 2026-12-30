@@ -17,7 +17,8 @@ import { resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { resolveCopilotReviewRequestStatus } from "./_copilot-review-request-status.mts";
 import { readRequestNotObservable } from "./_unobservable-review-request-record.mts";
 import { resolveCurrentHeadBodyFeedback } from "../github/_copilot-body-disposition.mts";
-import { resolveDraftGateAdjustedRoundCount } from "../github/_round-ledger.mts";
+import { resolveDraftGateResetMs } from "../github/_round-ledger.mts";
+import { NOT_READ } from "@dev-loops/core/loop/pr-gate-coordination";
 
 interface Target {
   repo: string;
@@ -137,9 +138,6 @@ function normalizeMergeEnum(value: unknown) {
   return normalized.length > 0 ? normalized : null;
 }
 
-/** The value of a fact that the caller did not read. The snapshot reads it as no signal. */
-export const NOT_READ = "not_read";
-
 interface FactsTarget extends Target {
   /** The pull request payload of the caller: head, state, reviews and check rollup. */
   prData: any;
@@ -152,7 +150,6 @@ interface FactsTarget extends Target {
 }
 
 interface OptionalReads {
-  signal?: boolean;
   /** "keep_rollup": a second CI read that fails or throws counts as not read. */
   currentHeadCi?: boolean | "keep_rollup";
   requestNotObservable?: { repoRoot: string; checkpointDir?: string; baseOnlyMerge?: unknown };
@@ -167,7 +164,13 @@ export async function readCopilotFacts(
   const headSha = typeof prData?.headRefOid === "string" && prData.headRefOid.trim().length > 0
     ? prData.headRefOid.trim()
     : null;
-  const reviewSummary = summarizeCopilotReviews(prData?.reviews, { headSha, draftGateResetAtMs });
+  let reviewSummary = summarizeCopilotReviews(prData?.reviews, { headSha, draftGateResetAtMs });
+  // A draft_gate that passed again on another head resets every review fact. A failed gate read is no reset.
+  if (draftGateResetAtMs === undefined && reviewSummary.copilotReviewPresent) {
+    // cast: the gate-comment reader uses env, ghCommand and runChild only.
+    const resetAtMs = await resolveDraftGateResetMs({ repo, pr, currentHeadSha: headSha }, runtime as Parameters<typeof resolveDraftGateResetMs>[1]);
+    if (resetAtMs != null) reviewSummary = summarizeCopilotReviews(prData.reviews, { headSha, draftGateResetAtMs: resetAtMs });
+  }
   const copilotReviewRequestStatus = await resolveCopilotReviewRequestStatus(
     { repo, pr, reviewSummary, copilotRequested },
     runtime,
@@ -223,16 +226,9 @@ export async function readCopilotFacts(
     copilotReviewOnCurrentHead: reviewSummary.hasSubmittedReviewOnCurrentHead,
     unresolvedThreadCount: threads.summary.unresolvedThreads,
     actionableThreadCount: threads.summary.actionableThreads,
-    // A draft_gate that passed again on another head resets the count. A failed gate read keeps the raw count.
-    copilotReviewRoundCount: draftGateResetAtMs === undefined && reviewSummary.completedCopilotReviewRounds > 0
-      ? await resolveDraftGateAdjustedRoundCount(
-        { repo, pr, currentHeadSha: headSha, reviews: prData.reviews, rawCount: reviewSummary.completedCopilotReviewRounds },
-        // cast: the gate-comment reader uses env, ghCommand and runChild only.
-        runtime as Parameters<typeof resolveDraftGateAdjustedRoundCount>[1],
-      )
-      : reviewSummary.completedCopilotReviewRounds,
+    copilotReviewRoundCount: reviewSummary.completedCopilotReviewRounds,
     copilotErrorReviewCountOnCurrentHead: reviewSummary.errorReviewCountOnCurrentHead,
-    lastCopilotRoundMaxSignal: reads.signal ? classifyReviewThreadsSignal(threads, isCopilotLogin) : NOT_READ,
+    lastCopilotRoundMaxSignal: classifyReviewThreadsSignal(threads, isCopilotLogin),
     ...currentHeadCi,
     copilotBodyFeedbackUnresolved: bodyFeedback.copilotBodyFeedbackUnresolved,
     copilotPriorHeadBodyFeedbackUnresolved: bodyFeedback.copilotPriorHeadBodyFeedbackUnresolved,
@@ -242,7 +238,7 @@ export async function readCopilotFacts(
         // cast: the record reader is untyped; its defaults alone do not name these keys.
         { checkpointDir: unobservable.checkpointDir, ...(unobservable.baseOnlyMerge ? { baseOnlyMerge: unobservable.baseOnlyMerge } : {}) } as Parameters<typeof readRequestNotObservable>[1],
       )
-      : false,
+      : NOT_READ,
   };
   return { facts, reviewSummary, skippedUntrusted: threads.skippedUntrusted, bodyFeedback };
 }
@@ -271,7 +267,7 @@ export async function autoDetectSnapshot(
     : null;
   const { facts, skippedUntrusted } = await readCopilotFacts(
     { repo, pr, prData, draftGateResetAtMs },
-    { signal: true, currentHeadCi: true, requestNotObservable: { repoRoot: cwd ?? resolveRepoRoot(process.cwd()), checkpointDir } },
+    { currentHeadCi: true, requestNotObservable: { repoRoot: cwd ?? resolveRepoRoot(process.cwd()), checkpointDir } },
     { env, ghCommand, runChild, cwd },
   );
   const snapshot = buildSnapshotFromPrFacts(facts);

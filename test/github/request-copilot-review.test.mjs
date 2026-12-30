@@ -288,7 +288,7 @@ test("request-copilot-review suppresses same-head clean re-request by default", 
       pr: 17,
       reviewer: "Copilot",
       sameHeadCleanConverged: true,
-      detail: "Current head already has a clean submitted Copilot review; same-head clean-convergence suppression is always enforced.",
+      detail: "Current head already has a clean submitted Copilot review; same-head clean-convergence suppression holds while the current-head CI is green.",
     });
   // 3 recorded gh calls: preflight requested_reviewers + expanded PR view, then only review threads for clean-convergence proof.
   // withReviewRequestDefaults answers the PR comment check, which is not in calls.
@@ -456,11 +456,14 @@ test("request-copilot-review keeps the error-review re-request inside the round 
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: "[[]]\n" },
       EMPTY_REVIEW_STREAM_ENTRY,
       { assertArgs: GRAPHQL_ARGS, stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}\n' },
+      // The facts read applies the round reset to the error reviews too.
+      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: "[[]]\n" },
+      EMPTY_REVIEW_STREAM_ENTRY,
       timelineEntry,
     ], { repoRoot: tempDir });
 
     assert.equal(result.status, "round_cap_reached");
-    assert.equal(calls.length, 7);
+    assert.equal(calls.length, 9);
     assert.ok(!calls.some((c) => c.args.includes("DELETE") || c.args.includes("POST")));
   } finally {
     await rm(tempDir, { recursive: true, force: true });

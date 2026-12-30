@@ -728,7 +728,8 @@ export async function runHandoff(options: Args, { env = process.env, ghCommand =
   // A --watch-status readback reads it too, so it never advises a request that the requester refuses.
   if (!internalOnlySkipCopilot && requestable()) {
     try {
-      const internalCheck = await detectPrInternalOnly(options, { env, ghCommand, runChild });
+      // No runChild or ghCommand: the paged file read, as in the request command.
+      const internalCheck = await detectPrInternalOnly(options, { env });
       internalOnlyRead = internalCheck.internalOnly;
       if (internalCheck.ok && internalCheck.internalOnly) routeToInternalDirectGate();
     } catch {
@@ -780,7 +781,9 @@ export async function runHandoff(options: Args, { env = process.env, ghCommand =
   let reopenFacts = null;
   if (!internalOnlySkipCopilot
       && options.watchStatus === undefined
-      && interpretation.roundCapReopenEligible === true) {
+      && interpretation.roundCapReopenEligible === true
+      // Internal-only files open no new cycle, as in the gate detector. A failed read keeps the reopen.
+      && (await detectPrInternalOnly(options, { env }).catch(() => null))?.internalOnly !== true) {
     reopenFacts = await fetchReopenCycleFacts(options, { env, ghCommand, runChild });
     const currentHeadSha = typeof reopenFacts?.headRefOid === "string" ? reopenFacts.headRefOid.trim() : null;
     const carryRoundCount = snapshot.copilotReviewRoundCount;

@@ -303,25 +303,27 @@ export async function fetchGateEvidenceComments({ repo, pr }: Target, { env, ghC
 }
 
 /**
- * The draft-gate-adjusted Copilot round count (AC5): the one derivation that
- * the Copilot facts read and the request cap check share. Reads the gate
- * evidence, applies resolveDraftGateRoundResetMs, and recounts the reviews. A
- * reset only lowers the count, so an unavailable head (a failed gh read), a
- * gate-evidence read failure, or no reset returns the raw count: a null head
- * would read every clean draft_gate as off-head and must never lower it.
+ * The round reset of a draft_gate that passed again, from the gate evidence.
+ * An unavailable head or a failed evidence read is no reset (null): a null head
+ * would read every clean draft_gate as off-head.
  */
-export async function resolveDraftGateAdjustedRoundCount({ repo, pr, currentHeadSha, reviews, rawCount }: Target & { currentHeadSha?: string | null; reviews?: any[] | null; rawCount: number }, runtime?: Gh) {
-  if (!Number.isInteger(rawCount)) return rawCount;
+export async function resolveDraftGateResetMs({ repo, pr, currentHeadSha }: Target & { currentHeadSha?: string | null }, runtime?: Gh): Promise<number | null> {
   const headSha = typeof currentHeadSha === "string" ? currentHeadSha.trim() : "";
-  if (!headSha) return rawCount;
+  if (!headSha) return null;
   try {
     const gateSummary = summarizeGateReviewComments(await fetchGateEvidenceComments({ repo, pr }, runtime));
-    const draftGateResetAtMs = resolveDraftGateRoundResetMs({ draftGate: gateSummary?.draft_gate, currentHeadSha: headSha });
-    if (draftGateResetAtMs == null) return rawCount;
-    return summarizeCopilotReviews(reviews ?? [], { headSha, draftGateResetAtMs }).completedCopilotReviewRounds ?? rawCount;
+    return resolveDraftGateRoundResetMs({ draftGate: gateSummary?.draft_gate, currentHeadSha: headSha });
   } catch {
-    return rawCount;
+    return null;
   }
+}
+
+/** The draft-gate-adjusted Copilot round count (AC5) of the request cap check. No reset returns the raw count. */
+export async function resolveDraftGateAdjustedRoundCount({ repo, pr, currentHeadSha, reviews, rawCount }: Target & { currentHeadSha?: string | null; reviews?: any[] | null; rawCount: number }, runtime?: Gh) {
+  if (!Number.isInteger(rawCount)) return rawCount;
+  const draftGateResetAtMs = await resolveDraftGateResetMs({ repo, pr, currentHeadSha }, runtime);
+  if (draftGateResetAtMs == null) return rawCount;
+  return summarizeCopilotReviews(reviews ?? [], { headSha: currentHeadSha!.trim(), draftGateResetAtMs }).completedCopilotReviewRounds;
 }
 
 // ---------------------------------------------------------------------------

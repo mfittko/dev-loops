@@ -979,7 +979,7 @@ async function runHandoffReadback(fixture, { root, factsFail = false, factsThrow
   const factsArgs = ["pr", "view", String(PR), "--repo", REPO, "--json", "headRefOid,reviews,files"];
   const facts = { matchByClaims: true, assertArgs: factsArgs, stdout: line({ headRefOid: HEAD, reviews: fixture.reviews, files: [] }), ...(factsFail ? { exitCode: 1, stdout: "" } : {}) };
   // The internal-only read of a requestable state: a consumer file.
-  const files = { matchByClaims: true, assertArgs: ["pr", "view", String(PR), "--json", "files", "--jq", ".files[].path"], stdout: "src/a.mjs\n" };
+  const files = { matchByClaims: true, assertArgs: ["pr", "diff", String(PR), "--repo", REPO, "--name-only"], stdout: "src/a.mjs\n" };
   const strict = strictRunChild([...snapshotEntries, files, ...(factsThrow ? [] : [facts]),...fixture.shared, ...CI_READS]);
   const { unmatched, calls } = strict;
   // factsThrow: the facts spawn rejects (e.g. gh missing) instead of exiting non-zero.

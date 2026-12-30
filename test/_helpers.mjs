@@ -236,17 +236,6 @@ export async function withoutClaudeCode(fn) {
   }
 }
 
-// In-process replacement for the PATH-installed gh stub (buildGhStubScript /
-// writeGhStub). Returns `{ runChild, calls }` where `runChild(command, args, env,
-// stdinText)` replays the SAME sequential semantics the PATH stub implements, but
-// without spawning a node subprocess per gh call. Inject it via a script's
-// `{ env, ghCommand, runChild }` context so the CLI logic runs in-process while
-// every gh call is answered from `entries` in order. Assertion failures return the
-// SAME non-zero exit codes the PATH stub exits with, so the script's own error path
-// fires identically (a gh call past the end of `entries`, without
-// repeatLastOnOverflow, returns exit code 97). Only `git` among non-gh commands
-// resolves to a hermetic empty success — shadowing the incidental read-only metadata
-// reads — while every other non-git/non-gh command throws loudly.
 /** Answers the second CI read of a head green, outside the call order, unless an entry declares a check run. */
 export function answerCurrentHeadCi(runChild, entries) {
   if (entries.some((entry) => (entry.assertArgs ?? []).some((arg) => arg.includes("check-runs")))) return runChild;
@@ -259,6 +248,17 @@ export function answerCurrentHeadCi(runChild, entries) {
   };
 }
 
+// In-process replacement for the PATH-installed gh stub (buildGhStubScript /
+// writeGhStub). Returns `{ runChild, calls }` where `runChild(command, args, env,
+// stdinText)` replays the SAME sequential semantics the PATH stub implements, but
+// without spawning a node subprocess per gh call. Inject it via a script's
+// `{ env, ghCommand, runChild }` context so the CLI logic runs in-process while
+// every gh call is answered from `entries` in order. Assertion failures return the
+// SAME non-zero exit codes the PATH stub exits with, so the script's own error path
+// fires identically (a gh call past the end of `entries`, without
+// repeatLastOnOverflow, returns exit code 97). Only `git` among non-gh commands
+// resolves to a hermetic empty success — shadowing the incidental read-only metadata
+// reads — while every other non-git/non-gh command throws loudly.
 export function makeGhMock(entries = [], {
   command = "gh",
   repeatLastOnOverflow = false,

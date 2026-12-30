@@ -257,7 +257,7 @@ async function interpretCurrentHead(options: PrTarget, runtime: Runtime, priorRe
   ));
   const { facts } = await readCopilotFacts(
     { repo: options.repo, pr: options.pr, prData, parsedThreads, copilotRequested: requested },
-    { signal: true, currentHeadCi: "keep_rollup" },
+    { currentHeadCi: "keep_rollup" },
     runtime,
   );
   return interpretLoopState(buildSnapshotFromPrFacts(facts), refinementConfig);
@@ -635,7 +635,7 @@ async function performRequest(
       pr: options.pr,
       reviewer: "Copilot",
       sameHeadCleanConverged: true,
-      detail: "Current head already has a clean submitted Copilot review; same-head clean-convergence suppression is always enforced.",
+      detail: "Current head already has a clean submitted Copilot review; same-head clean-convergence suppression holds while the current-head CI is green.",
     });
   }
   if (requestOutstanding || before.hasPendingReviewOnCurrentHead) {
