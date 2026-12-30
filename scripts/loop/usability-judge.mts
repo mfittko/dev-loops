@@ -201,7 +201,7 @@ export async function writeJudgeOutput({ repoRoot, runDir, input, costs, pr }: {
 
   const spikePath = spike || earlier ? path.relative(root, file) : null;
   const hold = (summary.hold ?? []).filter((h) => h.set);
-  const noNewHold = (reason: string) =>({ issue: null, set: false, note: `no new hold was set: ${reason}` });
+  const noNewHold = (reason: string) => ({ issue: null, set: false, note: `no new hold was set: ${reason}` });
   if (concluded) hold.push(noNewHold(`${spikePath} already has a Recommendation; an existing "Design spike: ${spikePath}" line on the linked issue holds it until the line is removed`));
   else if (!spike && earlier) {
     hold.push(noNewHold(`this output routes no cluster to a redesign spike, but an earlier write seeded ${spikePath}; a "Design spike: ${spikePath}" line on the linked issue still holds it until the line is removed`));
@@ -215,7 +215,7 @@ export async function writeJudgeOutput({ repoRoot, runDir, input, costs, pr }: {
     const repo = detectRepoSlug(root);
     if (pr !== undefined && !repo) throw new Error(`cannot detect the repository of ${root}. Recovery: set the origin remote, then run write again`);
     // `!`: repo is read only with a PR, and the line above refused a PR without a repo.
-    await markLinkedIssues({ repo: repo!, pr, spikePath: spikePath!,hold, record, env, run });
+    await markLinkedIssues({ repo: repo!, pr, spikePath: spikePath!, hold, record, env, run });
     record();
   }
   return { ok: true, judgePath, summaryPath, spikePath, hold };

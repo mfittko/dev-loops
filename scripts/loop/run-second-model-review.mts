@@ -15,7 +15,7 @@ import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { viewPr } from "../github/view-pr.mts";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, preflightFieldsSpec, preflightJqFilter, runCommandCli,type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, preflightFieldsSpec, preflightJqFilter, runCommandCli, typeCommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import {
   MAX_FILE, MAX_FINDINGS, MAX_OUTPUT_BYTES, MAX_TEXT, SECOND_MODEL_ANGLE, SECOND_MODEL_LABEL, SECOND_MODEL_REASONS,
   findSecondModelResult, listSecondModelResults, parseReviewerOutput, secondModelResultPath, secondModelReusedPath,
@@ -106,7 +106,7 @@ function runIsolated(command: string, args: string[], { env, cwd, input, timeout
       child.stdin!.end(input);
     }
     const settle = (result: IsolatedRun) => { clearTimeout(timer); signal.removeEventListener("abort", onAbort); resolve(result); };
-    child.on("error", (error: NodeJS.ErrnoException) =>settle({ failure: error.code === "ENOENT" ? "cli_missing" : "nonzero_exit" }));
+    child.on("error", (error: NodeJS.ErrnoException) => settle({ failure: error.code === "ENOENT" ? "cli_missing" : "nonzero_exit" }));
     child.on("close", (code, killedBy) => settle({ failure: failure ?? (killedBy ? "interrupted" : code === 0 ? null : "nonzero_exit"), stdout: Buffer.concat(chunks).toString("utf8") }));
     if (signal.aborted) onAbort();
   });

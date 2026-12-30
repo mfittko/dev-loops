@@ -326,7 +326,7 @@ function buildReadbackPath({ repo, pr, runId, stateFilePath }: { repo?: string; 
   const quotedRepo = repo ? shellQuote(repo) : null;
   const quotedPr = pr !== undefined && pr !== null ? shellQuote(pr) : null;
   // Absolute paths, so the printed commands run from any repository.
-  const script = (name: string) =>`node ${shellQuote(fileURLToPath(new URL(name, import.meta.url)))}`;
+  const script = (name: string) => `node ${shellQuote(fileURLToPath(new URL(name, import.meta.url)))}`;
   const inspection = quotedRepo && quotedPr
     ? `${script("./inspect-run.mts")} --repo ${quotedRepo} --pr ${quotedPr}${inspectionStateFileFlag}`
     : null;
@@ -385,7 +385,7 @@ function buildLowLevelResult({
   reason,
   reasonCode = null,
   acknowledgedAt = new Date().toISOString(),
-}: { eventId: string; seq?: number; resultCode: string; reason: string | null;reasonCode?: string | null; acknowledgedAt?: string }) {
+}: { eventId: string; seq?: number; resultCode: string; reason: string | null; reasonCode?: string | null; acknowledgedAt?: string }) {
   return {
     eventId,
     seq,
@@ -473,7 +473,7 @@ interface Seams {
 type Runtime = CommandContext & Seams;
 
 async function submit(options: SubmitArgs, { cwd = process.cwd(), env, ghCommand }: Runtime) {
-  const runId =resolveRequestedRunId(options, SUBMIT_USAGE);
+  const runId = resolveRequestedRunId(options, SUBMIT_USAGE);
   const target = options.repo !== undefined && options.pr !== undefined
     ? { repo: options.repo, pr: options.pr }
     : null;
@@ -604,7 +604,7 @@ async function submit(options: SubmitArgs, { cwd = process.cwd(), env, ghCommand
   return { ok: true, acknowledgement, result, steeringState: newState };
 }
 async function status(options: TargetArgs, { cwd = process.cwd() }: Runtime) {
-  const runId =resolveRequestedRunId(options, STATUS_USAGE);
+  const runId = resolveRequestedRunId(options, STATUS_USAGE);
   const target = options.repo !== undefined && options.pr !== undefined
     ? { repo: options.repo, pr: options.pr }
     : null;
@@ -613,7 +613,7 @@ async function status(options: TargetArgs, { cwd = process.cwd() }: Runtime) {
   return { ok: true, status: getSteeringStatus(steeringState) };
 }
 async function promote(options: PromoteArgs, { cwd = process.cwd() }: Runtime) {
-  const runId =resolveRequestedRunId(options, PROMOTE_USAGE);
+  const runId = resolveRequestedRunId(options, PROMOTE_USAGE);
   const target = options.repo !== undefined && options.pr !== undefined
     ? { repo: options.repo, pr: options.pr }
     : null;

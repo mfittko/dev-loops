@@ -20,6 +20,8 @@ import { STATE } from "../../packages/core/src/loop/copilot-loop-state.mts";
 import { shellQuote } from "../../scripts/_cli-primitives.mts";
 
 const scriptPath = path.resolve("scripts/loop/steer-loop.mts");
+// The in-process runCli cases read the trust config of this checkout.
+ensureTrustConfigCheckout(process.cwd(), scriptPath);
 const statusCommand = `node ${shellQuote(scriptPath)} status`;
 const inspectCommand = `node ${shellQuote(path.resolve("scripts/loop/inspect-run.mts"))}`;
 
