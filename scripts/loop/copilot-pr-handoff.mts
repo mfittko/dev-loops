@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { buildParseError, formatCliError, isCopilotLogin, isDirectCliRun, normalizeTimestamp, parseJsonText } from "../_core-helpers.mts";
 import { isGateMachineArtifactBody } from "@dev-loops/core/github/gate-verdict-comment";
-import { resolveDraftGateAdjustedRoundCount as sharedDraftGateAdjustedRoundCount } from "../github/_gate-finding-surface.mts";
+import { resolveDraftGateAdjustedRoundCount as sharedDraftGateAdjustedRoundCount } from "../github/_round-ledger.mts";
 import { isCarriedHeadsRecordBody } from "../github/_carried-verdict.mts";
 import { parseCommandArgs, parsePrNumber, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { detectPostConvergenceSignificantChange } from "./_post-convergence-change.mts";
@@ -438,7 +438,7 @@ export async function detectRecentHumanComments({ repo, pr, claimedAtMs }: { rep
 // The carry predicate takes the draft-gate-adjusted round count, as the
 // detector, the request tool and merge do; a raw count would treat a reset
 // review as at the cap. Best-effort: a gate-evidence read failure keeps the raw count.
-function resolveDraftGateAdjustedRoundCount(options: Args, facts: ReopenFacts | null | undefined, rawCount: number | undefined, effectiveCap: number, runtime: Runtime) {
+function resolveDraftGateAdjustedRoundCount(options: Args, facts: ReopenFacts | null | undefined, rawCount: number, effectiveCap: number, runtime: Runtime) {
   return sharedDraftGateAdjustedRoundCount({ repo: options.repo, pr: options.pr, currentHeadSha: facts?.headRefOid, reviews: facts?.reviews, rawCount, effectiveCap }, runtime);
 }
 

@@ -62,7 +62,7 @@ import {
   submitPendingReview,
   updateGateReview,
 } from "./_gate-finding-surface.mts";
-import { fetchAllReviewThreadsWithSkips } from "./list-review-threads.mts";
+import { fetchAllReviewThreadsWithSkips } from "./_review-threads-read.mts";
 import { replyAndMaybeResolve } from "./_review-thread-mutations.mts";
 import { checkLowOnlyDraftExit } from "./verify-fixer-disposition.mts";
 import { closeGateFindings } from "./close-gate-findings.mts";
@@ -1658,7 +1658,7 @@ async function readSpecDigestLogs({ repo, pr, findingsLedger }: Loose, gate: str
       try {
         const log = await readGateFindingsLedger(path.join(listing.dir, name));
         const digest = log.specAuthority?.specDigest;
-        if (repoSlugEquals(log.repo, repo) && log.pr === pr && log.gate === gate && digest) logs.push({ headSha: log.headSha, digest, at: Date.parse(log.loggedAt) });
+        if (repoSlugEquals(log.repo, repo) && log.pr === pr && log.gate === gate && digest) logs.push({ headSha: log.headSha, digest, at: Date.parse(log.loggedAt!) });
       } catch { /* the post never fails on an earlier log */ }
     }
   }

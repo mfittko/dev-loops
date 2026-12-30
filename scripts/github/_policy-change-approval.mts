@@ -4,10 +4,10 @@
  * ready-for-review.mjs and pre-pr-ready-gate.mjs so the policy cannot be
  * widened under a standing merge authorization.
  */
-import { ghJson } from "@dev-loops/core/github/gh";
+import "@dev-loops/core/config/gh-settings"; // gh throttle pacing for these calls
+import { flattenPaginatedSlurp, ghJson } from "@dev-loops/core/github/gh";
 import { verifyFreshHumanApproval } from "@dev-loops/core/loop/merge-approval";
 import { filterAskApprovalComments, ASK_APPROVAL_RECOVERY } from "@dev-loops/core/github/ask-merge-approval";
-import { flattenPaginatedSlurp } from "./post-gate-findings.mts";
 
 export const STANDING_AUTHORIZATIONS_TRIGGER = "standing-authorizations-change";
 
