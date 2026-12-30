@@ -135,7 +135,7 @@ function detectMergeBaseChangedFiles({ base, head, cwd }: DiffTarget = {}) {
  */
 function detectVersionOnlyManifests({ base, head, cwd }: DiffTarget = {}) {
   if (!base || !head) return [];
-  const git = (args: string[]) =>execFileSync("git", [...DIFF_ISOLATION_FLAGS, ...args], {
+  const git = (args: string[]) => execFileSync("git", [...DIFF_ISOLATION_FLAGS, ...args], {
     encoding: "utf8", maxBuffer: 10_000_000, timeout: 30_000, cwd: cwd || undefined, env: gitEnvNoDirOverrides(),
   });
   let tokens;
@@ -211,4 +211,4 @@ function detectWorkingTreeChangedFiles({ base, cwd }: DiffTarget = {}) {
   return { ok: true, files: output.split("\0").filter((l) => l.length > 0) };
 }
 
-export { runCli, detectScope,detectMergeBaseChangedFiles, detectVersionOnlyManifests, detectWorkingTreeChangedFiles, isEligibleForLightMode };
+export { runCli, detectScope, detectMergeBaseChangedFiles, detectVersionOnlyManifests, detectWorkingTreeChangedFiles, isEligibleForLightMode };

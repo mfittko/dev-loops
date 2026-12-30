@@ -593,13 +593,6 @@ Two modes:
   prior `scripts/github/request-copilot-review.mjs` run, which can report `unavailable` or
   `failed` statuses that are not observable from static GitHub state alone.
 
-Optional (auto-detect mode only):
-- `--review-request-status <requested|already-requested|unavailable|none|failed>`
-  Override the Copilot review-request status with a known prior result. Skips the
-  `requested_reviewers` API call and injects the provided value directly into the snapshot.
-  Use when the caller already ran `request-copilot-review.mjs` and wants to inject its output
-  status without re-probing the reviewers endpoint.
-
 Snapshot schema (`--input` mode or `snapshot` field in success output):
 - `prExists` {boolean} — whether a PR was found
 - `prNumber` {number|null} — PR number if prExists, otherwise null

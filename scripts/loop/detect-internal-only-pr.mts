@@ -83,7 +83,7 @@ async function fetchPrFiles({ repo, pr }: Target, { env = process.env, ghCommand
  * - If ANY changed file doesn't match any pattern → internalOnly=false
  * - No blacklist needed — a non-matching file is consumer-facing by definition.
  */
-export async function detectInternalOnly(options: Target,{ env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
+export async function detectInternalOnly(options: Target, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
   // Strict: a broken .devloops throws config_load_failed instead of falling back to the shipped patterns.
   const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(process.cwd()) });
   const matchers = buildPatternMatchers(config.internalPathPatterns ?? []);
