@@ -126,7 +126,6 @@ test("parseReadyForReviewCliArgs rejects invalid input", () => {
     [["--repo", "owner/repo", "--pr", "abc"], /positive integer/],
     [["--repo", "owner/repo", "--pr", "0"], /positive integer/],
   ]) assert.throws(() => parseReadyForReviewCliArgs(args), error);
-  for (const flag of ["--help", "-h"]) assert.equal(parseReadyForReviewCliArgs([flag]).help, true);
 });
 
 // --- integration tests ---

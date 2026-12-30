@@ -102,7 +102,8 @@ const ALLOWLIST = [
   { file: "skills/local-implementation/SKILL.md", ctx: "MUST NOT open them via raw gh pr create" },
   { file: "skills/docs/merge-preconditions.md", ctx: "prefer it over a raw gh pr edit --remove-reviewer" },
   { file: "skills/docs/decision-record-contract.md", ctx: "JSON line after the gh pr create" },
-  { file: "commands/loop-enqueue.command.md", ctx: "do not call raw gh issue create" },];
+  { file: "commands/loop-enqueue.command.md", ctx: "do not call raw gh issue create" },
+];
 
 test("no procedure doc prescribes a raw `gh issue|pr create|edit|comment` in a command context", () => {
   const files = sourceFiles();

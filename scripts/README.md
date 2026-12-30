@@ -86,7 +86,7 @@ Contract:
 - stays intentionally narrow: this is the prevention layer for draft-first creation, while `scripts/github/reconcile-draft-gate.mjs` remains the separate recovery path for already-open non-draft PRs — that recovery only completes for a PR under the light-mode threshold (it posts an inline verdict); a larger PR must convert to draft and run the real fan-out gate instead
 
 Failure behavior:
-- wrapper-owned validation failures emit `{ "ok": false, "error": "...", "usage": "..." }` on stderr and exit non-zero
+- wrapper-owned validation failures emit `{ "ok": false, "error": "...", "recovery"?: "...", "hint"?: "..." }` on stderr and exit non-zero
 - when `gh pr create` itself exits non-zero, this wrapper preserves the original stdout/stderr and propagates the same exit code
 
 ### `scripts/github/request-copilot-review.mjs`

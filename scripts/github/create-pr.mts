@@ -80,18 +80,18 @@ Behavior:
     \`--body-file\` also carries no \`Closes #N\`/\`Fixes #N\`, the new PR is issue-less
     lightweight and is auto-enqueued as a board PR item in the configured In Progress column
     (reuses \`tracker.board\` number / title from \`.devloops\`, same as the queue
-    scripts). Requires an explicit \`--repo owner/name\` (space or = form). A trailing stdout
+    scripts). Requires an explicit \`--repo owner/name\` (space or = form, or \`-R\`). A trailing stdout
     line reports the outcome: \`{"board":{"enqueued":bool,...}}\`. No board configured, no
     \`--repo\`, no explicit body source, or an enqueue error is a non-fatal no-op (noted in
     that line; exit code unaffected). Omitting \`--lightweight\`, or a body that already
     carries a closing keyword (tracker-backed), never calls the board.
   - refuses with \`pre_pr_review_missing\` unless a pre-PR review record covers the branch head (PRE-PR-BEFORE-FIRST-PUSH); the writer command is in that rule.
   - refuses with \`head_unresolvable\` (a defensive fallback; the earlier pre-PR record guard normally refuses the same input with \`pre_pr_review_missing\`, which also names \`git fetch origin\`) when \`origin/<base>\` resolves but \`--head\` resolves neither locally nor as \`origin/<branch>\`; run \`git fetch origin\` and retry
-  - refuses any \`adr-tripwire:allow\` line in the body, and \`--fill\`/\`--fill-verbose\`/\`--fill-first\`/\`--template\` without \`--body\`/\`--body-file\`, and \`--recover\`/\`--editor\`/\`--web\` always (gh would source a body this wrapper cannot check); add a decision record instead (the operator writes a waiver in the GitHub UI)
+  - refuses any \`adr-tripwire:allow\` line in the body, and \`--fill\`/\`--fill-verbose\`/\`--fill-first\` without \`--body\`/\`--body-file\`, and \`--recover\`/\`--editor\`/\`--web\`/\`--template\`/\`-T\` always (gh would source a body this wrapper cannot check, and rejects \`--template\` beside a body); add a decision record instead (the operator writes a waiver in the GitHub UI)
   - refuses an empty, whitespace-only or literal \`null\` \`--body\`/\`--body-file\` (a failed read written back); \`--allow-empty-body\` (boolean: bare or \`=value\`, never a space-separated value; consumed here, never forwarded to \`gh\`) overrides all of these refusals
   - on a tracker-backed PR (a closing reference or a \`Refs #N [slice: <id>]\` line), reads the issue (a tracker-backed create without \`--repo\` is refused; rerun with \`--repo <owner/name>\`) and replaces or inserts the \`## Acceptance criteria\` and \`## Definition of done\` sections and the issue's \`Merge conditions, outside the checklist:\` line in the body from the issue's AC / DoD matrix before the PR-body spec check; a \`Slice\` column limits the rows to the PR's \`[slice: <id>]\` line, and a \`Refs\` slice PR on a matrix with no \`Slice\` column, or any slice PR whose id no \`Slice\` cell names, is refused before any write, and a \`pr-<N>\` slice id renders every row (recovery: add or fix the \`Slice\` cell with \`issue edit\`, or fix the \`[slice: <id>]\` line in the \`--body-file\` and rerun)
   - with \`--issue <n>\`, adds \`--label gate:adversarial\` when that issue carries the label; a failed label read warns and creates the PR without it
-  - forwards these \`gh pr create\` options unchanged: \`--title\`/\`-t\`, \`--body\`/\`-b\`, \`--body-file\`/\`-F\` (sent as \`--body\`), \`--base\`/\`-B\`, \`--head\`/\`-H\`, \`--repo\`/\`-R\`, \`--assignee\`/\`-a\`, \`--label\`/\`-l\`, \`--milestone\`/\`-m\`, \`--project\`/\`-p\`, \`--reviewer\`/\`-r\`, \`--draft\`/\`-d\`, \`--fill\`/\`-f\`, \`--fill-verbose\`, \`--fill-first\`, \`--template\`/\`-T\`, \`--no-maintainer-edit\`, \`--dry-run\`
+  - forwards these \`gh pr create\` options unchanged: \`--title\`/\`-t\`, \`--body\`/\`-b\`, \`--body-file\`/\`-F\` (sent as \`--body\`), \`--base\`/\`-B\`, \`--head\`/\`-H\`, \`--repo\`/\`-R\`, \`--assignee\`/\`-a\`, \`--label\`/\`-l\`, \`--milestone\`/\`-m\`, \`--project\`/\`-p\`, \`--reviewer\`/\`-r\`, \`--draft\`/\`-d\`, \`--fill\`/\`-f\`, \`--fill-verbose\`, \`--fill-first\`, \`--no-maintainer-edit\`, \`--dry-run\`
   - refuses every other option or positional argument with exit code 2 before any GitHub call or write; the message names the supported options
   - preserves the underlying \`gh pr create\` stdout, stderr, and exit code
   - \`--spike-file <findings.md>\` (a spike findings file with Question, Approach and Findings) stamps a no-merge marker in the PR body and keeps the size line advisory; ready-for-review and merge-pr refuse the PR; only this flag binds the marker, and pr create without it and pr edit refuse a body that adds it (ADR 0293)
@@ -198,8 +198,6 @@ function isResolvableRef(ref: string, { cwd, env }: { cwd: string; env: NodeJS.P
   }
 }
 const HEAD_UNRESOLVABLE = "head_unresolvable";
-// Both `--repo owner/name` and `--repo=owner/name` — gh accepts either form.
-const REPO_FLAG_PATTERN = /^--repo(?:$|=)/u;
 const PR_URL_NUMBER_PATTERN = /\/pull\/(\d+)(?:\D|$)/u;
 const DRAFT_FLAG_PATTERN = /^--draft(?:=(.*))?$/iu;
 // Detect both the long `--assignee`/`--assignee=<login>` forms and the `-a`
@@ -234,7 +232,7 @@ async function resolveBody(args: string[], allowEmptyBody = false): Promise<stri
   return null; // no --body/--body-file given
 }
 // pflag-style scan of forwarded `gh pr create` flags, including effective
-// head/base/title/body values (last occurrence wins; space, `=`, attached
+// repo/head/base/title/body values (last occurrence wins; space, `=`, attached
 // and bundled short forms), only in flag position, so a flag VALUE that merely starts
 // with `-b`/`-F` (for example `--title -bump`) is never read as the body.
 // `sourced` is true when gh sources the body itself (--fill*, --template, --editor, --web, -f, -T, -e, -w),
@@ -257,17 +255,18 @@ interface PrFlags {
   title: string | null;
   head: string | null;
   base: string | null;
+  repo: string | null;
   sourced: boolean;
-  editorOrWeb: boolean;
+  alwaysRefused: boolean;
 }
 function scanPrFlags(args: string[]) {
-  const found: PrFlags = { body: null, bodyFile: null, title: null, head: null, base: null, sourced: false, editorOrWeb: false };
+  const found: PrFlags = { body: null, bodyFile: null, title: null, head: null, base: null, repo: null, sourced: false, alwaysRefused: false };
   const { tokens } = parseArgs({ args, options: SCAN_OPTIONS, strict: false, allowPositionals: true, tokens: true });
   // `!`: `tokens: true` returns them.
   for (const token of tokens!) {
     if (token.kind !== "option") continue;
     if (["fill", "fill-verbose", "fill-first", "template", "recover", "editor", "web"].includes(token.name)) found.sourced = true;
-    if (token.name === "editor" || token.name === "web") found.editorOrWeb = true;
+    if (token.name === "editor" || token.name === "web" || token.name === "template") found.alwaysRefused = true;
     let value = typeof token.value === "string" ? token.value : null;
     // pflag strips one leading "=" from an inline short value (`-b=x`); parseArgs keeps it.
     if (value !== null && token.inlineValue && /^-[^-]/u.test(token.rawName) && value.startsWith("=")) value = value.slice(1);
@@ -276,6 +275,7 @@ function scanPrFlags(args: string[]) {
     else if (token.name === "title") found.title = value;
     else if (token.name === "head") found.head = value;
     else if (token.name === "base") found.base = value;
+    else if (token.name === "repo") found.repo = value;
   }
   return found;
 }
@@ -287,8 +287,8 @@ const OPTIONS: typeof SCAN_OPTIONS = {
   lightweight: { type: "boolean" }, "allow-cross-issue": { type: "boolean" }, "allow-empty-body": { type: "boolean" },
   ready: { type: "boolean" }, help: { type: "boolean", short: "h" },
 };
-const REFUSED_BY_OWN_RULE = ["ready", "recover", "editor", "web"];
-// gh is replaced by no client that could refuse an unknown flag, so the command refuses it before any read or write.
+const REFUSED_BY_OWN_RULE = ["ready", "recover", "editor", "web", "template"];
+// An option outside the table is refused here, before any GitHub call or write.
 function assertSupportedOptions(argv: readonly string[]) {
   const { tokens } = parseArgs({ args: [...argv], options: OPTIONS, strict: false, allowPositionals: true, tokens: true });
   for (const token of tokens!) {
@@ -611,8 +611,8 @@ export async function createPr(argv: string[], runtime: CreateRuntime) {
   if (forwardedArgv.some((token) => token === "--recover" || token.startsWith("--recover="))) {
     throw parseError("ADR-TRIPWIRE-STANDING-WAIVER: --recover loads a saved body that this wrapper cannot check, even with --body or --body-file; remove --recover");
   }
-  if (sources.editorOrWeb || (body === null && sources.sourced)) {
-    throw parseError("ADR-TRIPWIRE-STANDING-WAIVER: --fill/--fill-verbose/--fill-first/--template/--recover/--editor/--web source the body outside this wrapper, so a waiver line cannot be ruled out; pass --body or --body-file instead");
+  if (sources.alwaysRefused || (body === null && sources.sourced)) {
+    throw parseError("ADR-TRIPWIRE-STANDING-WAIVER: --fill/--fill-verbose/--fill-first/--template/--recover/--editor/--web source the body outside this wrapper, so a waiver line cannot be ruled out; remove the flag and pass --body or --body-file instead");
   }
   if (sources.bodyFile !== null) {
     // `!`: a --body-file resolves to text or refuses.
@@ -799,7 +799,7 @@ export async function createPr(argv: string[], runtime: CreateRuntime) {
   if (linkedIssue !== null) {
     // Render the Acceptance criteria and Definition of done sections and the Merge conditions line from the issue
     // matrix before validation. The issue cannot be read without --repo, so a tracker-backed create without it is refused.
-    const repo = getFlagValue(forwardedArgv, REPO_FLAG_PATTERN);
+    const { repo } = sources;
     if (repo === null || repo.trim() === "") {
       throw parseError(`a tracker-backed PR (issue ${linkedIssue}) needs --repo to read the issue and render the Acceptance criteria and Definition of done sections. Recovery: rerun \`pr create\` with --repo <owner/name>`);
     }
@@ -843,7 +843,7 @@ export async function createPr(argv: string[], runtime: CreateRuntime) {
   }
   if (closingIssue !== null) {
     const guard = await resolveLinkedPrGuard({
-      repo: getFlagValue(forwardedArgv, REPO_FLAG_PATTERN),
+      repo: sources.repo,
       issue: closingIssue,
       allowReplacementPr,
       body,
@@ -859,7 +859,7 @@ export async function createPr(argv: string[], runtime: CreateRuntime) {
   // The operator's second-model request on the issue carries to its new PR (ADR 4177).
   if (issue !== null) {
     try {
-      const { issue: view } = await viewIssue({ repo: getFlagValue(forwardedArgv, REPO_FLAG_PATTERN), issue, fields: "labels" }, { env: runtime.env, signal: AbortSignal.timeout(ISSUE_LABEL_READ_TIMEOUT_MS) });
+      const { issue: view } = await viewIssue({ repo: sources.repo, issue, fields: "labels" }, { env: runtime.env, signal: AbortSignal.timeout(ISSUE_LABEL_READ_TIMEOUT_MS) });
       if (view.labels.some((label: { name?: string }) => label.name === SECOND_MODEL_LABEL)) ghArgs = [...ghArgs, "--label", SECOND_MODEL_LABEL];
     } catch (error) {
       warnings.push(`could not read the labels of issue ${issue} (${(error as Error).message}); creating the PR without ${SECOND_MODEL_LABEL}. Only the operator adds that label.`);
@@ -873,7 +873,7 @@ export async function createPr(argv: string[], runtime: CreateRuntime) {
   // before reporting a failure, so the caller never blind-retries into a duplicate PR.
   if (code !== 0 && stderr.includes("Something went wrong")) {
     const branch = sources.head?.trim().replace(/^[^:]*:/u, "") || resolveCurrentBranch({ cwd: runtime.cwd ?? process.cwd(), env: runtime.env ?? process.env });
-    const repo = getFlagValue(forwardedArgv, REPO_FLAG_PATTERN);
+    const { repo } = sources;
     // `gh pr list --head` ignores the owner: keep only PRs from the expected head owner (same-repo when no prefix).
     const headOwner = sources.head?.includes(":") ? sources.head.trim().split(":")[0] : "";
     const wantBase = typeof baseForDiff === "string" ? baseForDiff.trim().replace(/^origin\//u, "") : "";
@@ -923,7 +923,7 @@ export async function createPr(argv: string[], runtime: CreateRuntime) {
   if (lightweight && code === 0 && (issueLess || body === null)) {
     const board = issueLess
       ? await enqueueIssuelessLightweightPr({
-          repo: getFlagValue(forwardedArgv, REPO_FLAG_PATTERN),
+          repo: sources.repo,
           prNumber: parsePrNumberFromOutput(stdout),
           cwd: runtime.cwd ?? process.cwd(),
           env: runtime.env ?? process.env,

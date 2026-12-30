@@ -1695,12 +1695,14 @@ test("create-pr refuses a tracker-backed create without --repo, naming the recov
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-no-repo-"));
   try {
     const { env, ghLogPath } = await writeGhStub(tempDir, []);
-    const result = await runNode([
-      "--assignee", "@me", "--base", "main", "--head", "feature", "--title", "Add feature",
-      "--body", conformantBody("Refs #85 [slice: pack]"),
-    ], { env });
-    assert.equal(result.code, 1);
-    assert.match(JSON.parse(result.stderr).error, /needs --repo[\s\S]*--repo <owner\/name>/u);
+    for (const repo of [[], ["--repo="]]) {
+      const result = await runNode([
+        ...repo, "--assignee", "@me", "--base", "main", "--head", "feature", "--title", "Add feature",
+        "--body", conformantBody("Refs #85 [slice: pack]"),
+      ], { env });
+      assert.equal(result.code, 1);
+      assert.match(JSON.parse(result.stderr).error, /needs --repo[\s\S]*--repo <owner\/name>/u);
+    }
     assert.deepEqual(await readGhCalls(ghLogPath), []);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
@@ -2516,6 +2518,21 @@ test("create-pr refuses --recover even with --body (the saved body is never chec
   }
 });
 
+test("create-pr refuses --template and -T even with --body (gh cannot combine them)", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-waiver-template-"));
+  try {
+    const { env, ghLogPath } = await writeGhStub(tempDir, []);
+    for (const flag of ["--template", "-T"]) {
+      const result = await runNode(["--repo", "owner/repo", "--assignee", "@me", "--base", "main", "--head", "feature", "--title", "t", "--body", "notes", flag, "t.md"], { env, cwd: tempDir, noRecord: true });
+      assert.equal(result.code, 1);
+      assert.match(JSON.parse(result.stderr).error, /ADR-TRIPWIRE-STANDING-WAIVER.*--template/);
+    }
+    assert.deepEqual(await readGhCalls(ghLogPath), []);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
 test("create-pr refuses --body together with --body-file", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-waiver-both-"));
   try {
@@ -3062,8 +3079,6 @@ for (const [option, args, extra = {}] of [
   ["-f", ["-f"]],
   ["--fill-verbose", ["--fill-verbose"]],
   ["--fill-first", ["--fill-first"]],
-  ["--template", ["--template", "t.md"]],
-  ["-T", ["-T", "t.md"]],
   ["--no-maintainer-edit", ["--no-maintainer-edit"]],
   ["--dry-run", ["--dry-run"]],
   // The rendered body is appended as the last --body.
@@ -3072,6 +3087,12 @@ for (const [option, args, extra = {}] of [
     stubs: [{ stdout: issueViewPayload() }, { stdout: graphqlNoLinkedPrPayload() }, { stdout: '{"labels":[]}\n' }, CREATE_URL],
     forwarded: ["--repo", "owner/repo"], rendered: true,
   }],
+  // Every accepted repository form is read on the tracker-backed path.
+  ...[["-R", "owner/repo"], ["--repo=owner/repo"]].map((repo) => [`--issue with ${repo.join(" ")}`, [...repo, "--issue", "123"], {
+    body: conformantBody("Closes #123"),
+    stubs: [{ stdout: issueViewPayload() }, { stdout: graphqlNoLinkedPrPayload() }, { stdout: '{"labels":[]}\n' }, CREATE_URL],
+    forwarded: repo, rendered: true,
+  }]),
   ["--lightweight", ["--lightweight"], { forwarded: [] }],
   ["--allow-empty-body", ["--allow-empty-body", "--body", "null"], { body: null, forwarded: ["--body", "null"] }],
   ["--allow-cross-issue", ["--allow-cross-issue"], { forwarded: [] }],
