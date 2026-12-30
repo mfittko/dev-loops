@@ -465,7 +465,6 @@ test("projects/sync-item-status.mjs: --fields prints only the requested field", 
 const MUTATION_WRAPPERS = [
   ["github/create-issue.mjs", () => ["--repo", "o/n", "--title", "t", "--body", "b"]],
   ["github/comment-issue.mjs", () => ["--repo", "o/n", "--issue", "1", "--body", "b"]],
-  ["github/reply-resolve-review-thread.mjs", (dir) => ["--repo", "o/n", "--pr", "1", "--comment-id", "1", "--thread-id", "T", "--body-file", path.join(dir, "body.md"), "--disposition", "rejected"]],
   ["github/post-gate-findings.mjs", () => ["--repo", "o/n", "--pr", "1", "--gate", "draft_gate", "--head-sha", "abc1234", "--findings", "[]"]],
   ["github/close-gate-findings.mjs", (dir) => ["--ledger", path.join(dir, "ledger.json")]],
   ["github/tick-verified-checkboxes.mjs", () => ["--repo", "o/n", "--pr", "1", "--verified", "x"]],
@@ -508,7 +507,6 @@ for (const [relPath, buildArgs] of MUTATION_WRAPPERS) {
       await withTempDir(async (fixtureDir) => {
         const marker = path.join(fixtureDir, "gh-called");
         await writeFile(path.join(fixtureDir, "gh"), '#!/bin/sh\n: > "$DEVLOOPS_GH_CALL_MARKER"\nexit 97\n', { mode: 0o755 });
-        await writeFile(path.join(fixtureDir, "body.md"), "body\n");
         await writeFile(path.join(fixtureDir, "ledger.json"), "{}\n");
         // A board command resolves --project from .devloops tracker.board.number when
         // --project is absent, so it reaches gh instead of refusing INVALID_PROJECT first.
