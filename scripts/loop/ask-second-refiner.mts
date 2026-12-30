@@ -12,7 +12,7 @@ import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { resolveRoleModel } from "@dev-loops/core/config/role-routing";
 import { resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, preflightFieldsSpec, preflightJqFilter, runCommandCli, typeCommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, preflightFieldsSpec, preflightJqFilter, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { launchSecondModel } from "./run-second-model-review.mts";
 
