@@ -706,7 +706,7 @@ async function verifyFixerDispositionCore(
           // A REST comment is only required here: this branch is the one that
           // actually posts a reply, so a missing/filtered commentId means
           // there is nothing to reply to.
-          const commentId = commentIdByThreadId.get(entry.threadId);
+          const commentId = commentIdByThreadId.get(entry.threadId!); // cast: `actionable` keeps only entries with a threadId.
           if (commentId === undefined) {
             actions.push({ threadId: entry.threadId, ok: false, error: "no matching comment found to reply to" });
             continue;

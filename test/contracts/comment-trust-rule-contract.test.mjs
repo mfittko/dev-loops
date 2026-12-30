@@ -77,7 +77,7 @@ test("every entry script that reads trust-filtered text loads the trust config",
 });
 
 // The reads in github/pr-reads and github/rest-reads are raw. These two checks keep a gate script from using them without the filter.
-// _copilot-body-disposition reads comment rows and filters them with isTrustedRestComment.
+// _copilot-body-disposition and wait-issue-comment read comment rows and filter them with isTrustedRestComment.
 // verify-fixer-disposition reads only the coordinates of a thread root that the trust-filtered thread snapshot names.
 // The gate detector passes review text only to summarizeCopilotReviews, which keeps the sanctioned Copilot reviewer.
 // merge-pr filters approval comments with filterAskApprovalComments and the approver, and closing-issue comments with
@@ -86,7 +86,7 @@ test("every entry script that reads trust-filtered text loads the trust config",
 // copilot-pr-handoff reads PR comments and previews only those that pass isTrustedRestComment.
 // request-copilot-review tests comment rows of every author but the Copilot reviewer for a bare summon and emits only their ids.
 const PR_READS_IMPORTERS = ["github/view-pr", "github/merge-pr", "github/_merge-post-steps", "github/capture-review-threads", "github/post-gate-findings", "github/_gate-finding-surface", "github/_review-threads-read", "github/_round-ledger", "github/_review-writes",
-  "github/_copilot-body-disposition", "github/verify-fixer-disposition", "loop/detect-pr-gate-coordination-state", "loop/outer-loop", "loop/copilot-pr-handoff", "github/request-copilot-review"]
+  "github/_copilot-body-disposition", "github/verify-fixer-disposition", "github/wait-issue-comment", "loop/detect-pr-gate-coordination-state", "loop/outer-loop", "loop/copilot-pr-handoff", "github/request-copilot-review"]
   .map((name) => `scripts/${name}.mjs`);
 const RAW_THREAD_NAMES = ["fetchGithubReviewThreadsPayload", "REVIEW_THREADS_QUERY", "LIST_REVIEW_THREADS_QUERY", "readReviewThreads"];
 const THREAD_FILTERS = ["parseReviewThreads", "parseUnresolvedThreadBodies", "isTrustedGraphqlComment"];

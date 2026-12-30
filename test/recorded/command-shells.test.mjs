@@ -42,6 +42,13 @@ const missing = (flag) => `Missing value for ${flag}\n<help>\n`;
 const argumentError = (error) => `${JSON.stringify({ ok: false, error, hint: "run with --help for usage" })}\n`;
 const focusMissing = (flag) => `${JSON.stringify({ ok: false, error: `Missing value for ${flag}`, recovery: "run with --help for the usage" })}\n`;
 
+// The thread commands replace the text of the strict node:util parser, and every parser error names the usage.
+const HINT = { hint: "run with --help for usage" };
+const strictThreadDifferences = (command, options) => Object.fromEntries([
+  [`${command} --no-such-option`, unknown("--no-such-option", HELP, HINT)],
+  [`${command} --silent=false`, unknown("--silent=false", HELP, HINT)],
+  ...options.map((option) => [`${command} --${option}`, `${JSON.stringify({ ok: false, error: `Missing value for --${option}`, ...HINT })}\n`]),
+]);
 const USAGE_HINT = "run with --help for usage";
 const hinted = (error) => `${JSON.stringify({ ok: false, error, hint: USAGE_HINT })}\n`;
 const refreshRefusal = (error) => `${JSON.stringify({ ok: false, error, recovery: "fix the arguments and run the script again" })}\n`;
@@ -82,6 +89,8 @@ const DIFFERENCES = {
   "scripts/loop/check-retro-tooling.mjs --transcript": missing("--transcript"),
   "scripts/loop/check-retro-tooling.mjs --jq": missing("--jq"),
   "scripts/loop/check-retro-tooling.mjs --fields": missing("--fields"),
+  ...strictThreadDifferences("scripts/github/reply-resolve-review-thread.mjs", ["repo", "pr", "comment-id", "thread-id", "body-file", "disposition", "allowed-refs", "jq", "fields"]),
+  ...strictThreadDifferences("scripts/github/unresolve-review-thread.mjs", ["repo", "pr", "thread-id", "jq", "fields"]),
   // The board and the checkpoint writer had their own parser texts.
   "scripts/loop/loop-board.mjs --no-such-option": unknown("--no-such-option", HELP, { hint: "run with --help for usage" }),
   "scripts/loop/loop-board.mjs --repo": argumentError("Missing value for --repo"),

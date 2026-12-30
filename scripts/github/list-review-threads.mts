@@ -1,12 +1,11 @@
 #!/usr/bin/env node
-import { parseArgs } from "node:util";
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { parsePrNumber, requireTokenValue } from "../_cli-primitives.mts";
+import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
+import { parseCliTokens, parsePrNumber } from "@dev-loops/core/cli/primitives";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { authorMatchesFilter } from "./_review-thread-mutations.mts";
 import { fetchAllReviewThreadsWithSkips } from "./_review-threads-read.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
-import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import { loadCommentTrustConfig, TRUST_REFUSAL } from "./_comment-trust-config.mts";
 
 const USAGE = `Usage: list-review-threads.mjs --repo <owner/name> --pr <number> [--unresolved-only] [--author <login>]
 List review threads on a pull request with the thread id + first-comment
@@ -48,60 +47,36 @@ Exit codes:
   2  Invalid --jq filter
   3  Comment trust config refused (stderr JSON with a state field)`.trim();
 
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => buildParseError(USAGE)(message);
 
-export function parseListReviewThreadsCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      pr: { type: "string" },
-      "unresolved-only": { type: "boolean" },
-      author: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  const options = {
-    help: false,
-    repo: undefined,
-    pr: undefined,
-    unresolvedOnly: false,
-    author: undefined,
+interface ListOptions extends OutputOptions {
+  help: boolean;
+  repo: string;
+  pr: number;
+  unresolvedOnly: boolean;
+  author?: string;
+}
+
+export function parseListReviewThreadsCliArgs(argv: string[]) {
+  const { values } = parseCliTokens(argv, {
+    ...COMMAND_OPTIONS,
+    repo: { type: "string" },
+    pr: { type: "string" },
+    "unresolved-only": { type: "boolean", inline: "ignore" },
+    author: { type: "string" },
+  }, parseError, { help: true });
+  const options: ListOptions = {
+    help: values.get("help") === true,
+    repo: values.get("repo")?.trim(),
+    pr: values.get("pr"),
+    unresolvedOnly: values.has("unresolved-only"),
+    author: values.get("author")?.trim(),
+    jq: values.get("jq"),
+    silent: values.get("silent") === true,
+    fields: values.get("fields"),
   };
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePrNumber(requireTokenValue(token, parseError), parseError);
-      continue;
-    }
-    if (token.name === "unresolved-only") {
-      options.unresolvedOnly = true;
-      continue;
-    }
-    if (token.name === "author") {
-      options.author = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+  if (options.help) return options;
+  if (values.has("pr")) options.pr = parsePrNumber(values.get("pr"), parseError);
   if (options.repo === undefined || options.pr === undefined) {
     throw parseError("Listing review threads requires both --repo <owner/name> and --pr <number>");
   }
@@ -113,7 +88,7 @@ export function parseListReviewThreadsCliArgs(argv) {
   return options;
 }
 
-export function filterThreads(threads, { unresolvedOnly = false, author = undefined } = {}) {
+export function filterThreads<T extends { isResolved: boolean; author: string | null }>(threads: T[], { unresolvedOnly = false, author }: { unresolvedOnly?: boolean; author?: string } = {}) {
   // "all" is a match-everything sentinel: bypass the author filter entirely so
   // threads with a missing/ghost first-comment author (author null) still list.
   // authorMatchesFilter deliberately rejects empty logins for its reply-resolve
@@ -132,35 +107,24 @@ export function filterThreads(threads, { unresolvedOnly = false, author = undefi
   });
 }
 
-export async function runCli(
-  argv = process.argv.slice(2),
-  {
-    stdout = process.stdout,
-    stderr = process.stderr,
-    env = process.env,
-    ghCommand = "gh",
-  } = {},
-) {
-  const options = parseListReviewThreadsCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return 0;
-  }
+async function operate(options: ListOptions, { env, ghCommand }: CommandContext) {
   const { threads: allThreads, skipped } = await fetchAllReviewThreadsWithSkips({ repo: options.repo, pr: options.pr }, { env, ghCommand });
   const threads = filterThreads(allThreads, { unresolvedOnly: options.unresolvedOnly, author: options.author });
   const skippedUntrusted = options.unresolvedOnly ? skipped.filter((thread) => !thread.isResolved) : skipped;
-  const result = { ok: true, repo: options.repo, pr: options.pr, threads, ...(skippedUntrusted.length > 0 ? { skippedUntrusted } : {}) };
-  return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
+  return { ok: true, repo: options.repo, pr: options.pr, threads, ...(skippedUntrusted.length > 0 ? { skippedUntrusted } : {}) };
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  loadCommentTrustConfigOrExit(undefined, () => parseListReviewThreadsCliArgs(process.argv.slice(2)).help);
-  runCli().then((code) => {
-    if (typeof code === "number") {
-      process.exitCode = code;
-    }
-  }).catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
+const SHELL: CommandShell<ListOptions, Awaited<ReturnType<typeof operate>>> = {
+  ...TRUST_REFUSAL,
+  usage: `${USAGE}\n`,
+  parse: parseListReviewThreadsCliArgs,
+  operate,
+  loadTrust: (_options, { cwd }) => loadCommentTrustConfig({ repoRoot: cwd }),
+  strictPaths: false,
+};
+
+export async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

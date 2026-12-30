@@ -186,10 +186,13 @@ export async function readReviewThreads({ repo, pr }: PrTarget, { query, maxPage
   return listReviewThreads(client, { ...target, pr: Number(pr), query, maxPages });
 }
 
-/** The PR's raw REST issue comments. */
+/** The PR's raw REST issue comments. The call rejects when `signal` aborts. */
 export async function listIssueComments({ repo, pr }: PrTarget, runtime: Runtime = {}) {
-  const { client, target } = await counted(repo, runtime);
-  return listAllIssueComments(client, { ...target, issue: Number(pr) });
+  const read = async () => {
+    const { client, target } = await counted(repo, runtime);
+    return listAllIssueComments(client, { ...target, issue: Number(pr) });
+  };
+  return untilAborted(read(), runtime.signal);
 }
 
 // The reviews path and `gh` arguments for the scripts that still read reviews with a direct `gh` call
