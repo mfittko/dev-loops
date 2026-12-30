@@ -197,7 +197,7 @@ export const isWithinDirectory = (resolved, dir) => resolved === dir || resolved
 
 // The live-sentinel filename prefix, owned here by the sentinel producer and
 // imported by every consumer that globs sentinels (verify-briefing-prefixes,
-// retire-gate-round, write-gate-context's rebuild warning) so the vocabulary
+// _stale-round-retirement, write-gate-context's rebuild warning) so the vocabulary
 // cannot drift.
 export const CHECKPOINT_SENTINEL_PREFIX = "checkpoint-context-sentinel-";
 

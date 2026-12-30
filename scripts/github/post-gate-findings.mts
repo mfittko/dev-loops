@@ -52,13 +52,17 @@ Exit codes:
 
 const parseError = buildParseError(USAGE);
 
+/** One validated finding of the findings JSON. */
+type Finding = { severity: string; angle: string; summary: string; files?: string[]; disposition?: string; judgeDisposition?: string; remedyKind?: string; judgeRationale?: string };
+type PostOptions = { help?: boolean; repo: string; pr: number; gate: string; headSha: string; findings?: string; findingsFile?: string; jq?: string; silent?: boolean; fields?: string };
+
 const normalizeGate = normalizeGateShared;
 const normalizeHeadSha = normalizeHeadShaShared;
 
 // parseRepoSlug enforces owner/name structure and rejects unsafe segments
 // (".", "..", slashes, whitespace); re-thrown as parseError to keep the CLI
 // usage banner.
-function validateRepo(repo) {
+function validateRepo(repo: string) {
   try {
     parseRepoSlug(repo);
   } catch (error) {
@@ -68,11 +72,11 @@ function validateRepo(repo) {
 }
 
 // Shared by --findings and --findings-file so both get identical validation.
-function validateFindingsArray(parsed, flagLabel) {
+function validateFindingsArray(parsed: any, flagLabel: string) {
   if (!Array.isArray(parsed)) {
     throw parseError(`${flagLabel} must be a JSON array`);
   }
-  return parsed.map((f, i) => {
+  return parsed.map((f: any, i: number) => {
     if (!f || typeof f !== "object") {
       throw parseError(`${flagLabel}[${i}] must be an object`);
     }
@@ -86,13 +90,13 @@ function validateFindingsArray(parsed, flagLabel) {
     if (!f.summary || typeof f.summary !== "string" || f.summary.trim().length === 0) {
       throw parseError(`${flagLabel}[${i}].summary is required`);
     }
-    const entry = {
+    const entry: Finding = {
       severity: f.severity,
       angle: f.angle.trim(),
       summary: f.summary.trim(),
     };
     if (Array.isArray(f.files)) {
-      entry.files = f.files.filter(x => typeof x === "string" && x.trim().length > 0).map(x => x.trim());
+      entry.files = f.files.filter((x: any) => typeof x === "string" && x.trim().length > 0).map((x: any) => x.trim());
     }
     if ("disposition" in f && typeof f.disposition === "string" && f.disposition.trim().length > 0) {
       entry.disposition = f.disposition.trim();
@@ -113,7 +117,7 @@ function validateFindingsArray(parsed, flagLabel) {
   });
 }
 
-export function parseFindings(raw) {
+export function parseFindings(raw: string) {
   let parsed;
   try {
     parsed = JSON.parse(raw);
@@ -125,12 +129,12 @@ export function parseFindings(raw) {
 
 // Shared plumbing lives in _findings-input.mjs; validateFindingsArray above is
 // the injected element validator.
-function resolveFindings(options) {
+function resolveFindings(options: PostOptions) {
   return resolveFindingsInput(options, { parseError, validate: validateFindingsArray });
 }
 
-export function parsePostGateFindingsCliArgs(argv) {
-  const options = {
+export function parsePostGateFindingsCliArgs(argv: string[]) {
+  const options: Partial<PostOptions> & { help: boolean } = {
     help: false,
     repo: undefined,
     pr: undefined,
@@ -164,7 +168,7 @@ export function parsePostGateFindingsCliArgs(argv) {
     }
     if (token.name === "help") {
       options.help = true;
-      return options;
+      return options as PostOptions; // cast: a caller checks `help` before it reads another key.
     }
     if (token.name === "repo") {
       options.repo = validateRepo(requireTokenValue(token, parseError).trim());
@@ -201,7 +205,7 @@ export function parsePostGateFindingsCliArgs(argv) {
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
     throw parseError(`Unknown argument: ${token.rawName}`);
   }
-  const missing = ["repo", "pr", "gate", "headSha"]
+  const missing = (["repo", "pr", "gate", "headSha"] as const)
     .filter(k => options[k] === undefined);
   if (missing.length > 0) {
     throw parseError(`Missing required arguments: ${missing.join(", ")}`);
@@ -212,12 +216,12 @@ export function parsePostGateFindingsCliArgs(argv) {
   if (options.findings !== undefined && options.findingsFile !== undefined) {
     throw parseError("--findings and --findings-file are mutually exclusive; pass only one");
   }
-  return options;
+  return options as PostOptions; // cast: the `missing` check above refused each missing required key.
 }
 
 export { flattenPaginatedSlurp, listIssueComments };
 
-export async function postGateFindings(options, { env = process.env, ghCommand = "gh", repoRoot = process.cwd() } = {}) {
+export async function postGateFindings(options: PostOptions, { env = process.env, ghCommand = "gh", repoRoot = process.cwd() } = {}) {
   // resolveFindings returns `{ findings, overallVerdict }`; this script only
   // posts the visible comment and drops `overallVerdict` here — only
   // write-gate-findings-log.mjs persists it to the ledger.
@@ -226,7 +230,7 @@ export async function postGateFindings(options, { env = process.env, ghCommand =
   // could not be loaded/validated, so log it (stderr) and fall back to
   // default behavior rather than trust a malformed/partial config object.
   const { config: loadedConfig, errors: configErrors } = await loadDevLoopConfig({ repoRoot });
-  let config = loadedConfig;
+  let config: typeof loadedConfig | null = loadedConfig;
   if (Array.isArray(configErrors) && configErrors.length > 0) {
     process.stderr.write(
       `post-gate-findings: dev-loop config could not be loaded/validated; using default behavior. errors=${JSON.stringify(configErrors)}\n`,
@@ -270,7 +274,7 @@ export async function postGateFindings(options, { env = process.env, ghCommand =
     // Only present when the render degraded, so an unbounded round's result
     // shape is unchanged.
     ...(omittedCounts.length > 0
-      ? { omittedFindingsCount: omittedCounts.reduce((sum, { count }) => sum + count, 0) }
+      ? { omittedFindingsCount: omittedCounts.reduce((sum, { count }) => sum + count!, 0) } // cast: each omitted entry holds a count.
       : {}),
   };
   if (existing) {
@@ -290,7 +294,7 @@ export async function postGateFindings(options, { env = process.env, ghCommand =
 }
 
 async function main() {
-  let options;
+  let options: PostOptions;
   try {
     options = parsePostGateFindingsCliArgs(process.argv.slice(2));
   } catch (error) {
