@@ -99,6 +99,9 @@ const DIFFERENCES = {
   "scripts/loop/rendered-artifact-ci-changes.mjs --jq": hinted("Missing value for --jq"),
   "scripts/loop/rendered-artifact-ci-changes.mjs --fields": hinted("Missing value for --fields"),
   "scripts/loop/pi-intercom-listener.mjs --no-such-option": { stdout: unknown("--no-such-option") },
+  // The record ignored the inline value; the command now refuses it.
+  ...Object.fromEntries(["assert", "claim", "handoff", "release", "status", "takeover"].map((sub) =>
+    [`scripts/loop/pr-runner-coordination.mjs ${sub} --require-existing=false`, unknown("--require-existing=false", HELP, { hint: USAGE_HINT })])),
   ...Object.fromEntries(["verdict", "disposition", "rationale-file", "base", "body-file", "issue", "jq", "fields"].map((name) =>
     [`scripts/loop/record-pre-pr-review.mjs --${name}`, `${JSON.stringify({ ok: false, error: `Missing value for --${name}` })}\n`])),
   ...Object.fromEntries(["--no-such-option", "--merge-authorized=false", "--parallel=false"].map((arg) => [`scripts/loop/run-queue.mjs ${arg}`, unknown(arg)])),
