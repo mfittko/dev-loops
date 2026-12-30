@@ -195,14 +195,11 @@ function parseCliArgs(argv: string[]): Options {
     throw parseError(`Invalid --prefix-hash value "${prefixHash}": must be a 64-character hex SHA-256 digest (case-insensitive).`);
   }
   const sameHeadRetry = values.get("same-head-retry") === true;
-  // GATE-EXEC-BRIEFING-PREFIX (#1618): a prefix hash is mandatory on EVERY
-  // path, not only --same-head-retry. Before this, a first-run sentinel could
-  // be created with NO recorded prefix hash — a hashless sentinel that
-  // verify-briefing-prefixes.mjs then fails closed on at fan-in, but only if the
-  // fan-in actually called it (it did not, #1618). Requiring the hash here at
-  // the producer means a sentinel can never be created without the
-  // invariant-briefing proof, so the fan-in's count/hash checks have a
-  // well-formed population to verify. A hashless sentinel is never grandfathered.
+  // GATE-EXEC-BRIEFING-PREFIX: a prefix hash is mandatory on EVERY path, not
+  // only --same-head-retry. The producer requires the hash, so a sentinel is
+  // never created without the invariant-briefing proof and the fan-in's
+  // count/hash checks in verify-briefing-prefixes.mjs have a well-formed
+  // population to verify. A hashless sentinel is never grandfathered.
   if (prefixHash === null && prefixFile === null) {
     throw parseError(sameHeadRetry
       ? "--same-head-retry requires --prefix-hash or --prefix-file (the sanctioned retry proves byte-identity by comparing prefix hashes, so a hash to compare is mandatory)."
