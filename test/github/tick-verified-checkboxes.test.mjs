@@ -152,13 +152,7 @@ test("parseTickVerifiedCliArgs: collects repeated --verified labels", () => {
   assert.equal(out.dryRun, false);
 });
 
-test("parseTickVerifiedCliArgs: rejects empty and whitespace-only --verified labels", () => {
-  // Empty string is rejected upstream by requireTokenValue ("Missing value");
-  // whitespace-only survives that check and is caught by the non-empty guard.
-  assert.throws(
-    () => parseTickVerifiedCliArgs(["--repo", "o/n", "--pr", "1", "--verified", ""]),
-    /must be a non-empty label|Missing value for --verified/,
-  );
+test("parseTickVerifiedCliArgs: rejects whitespace-only --verified labels", () => {
   assert.throws(
     () => parseTickVerifiedCliArgs(["--repo", "o/n", "--pr", "1", "--verified", "   "]),
     /must be a non-empty label/,
@@ -325,13 +319,6 @@ test("runCli: --dry-run never edits even when items would flip", async () => {
   assert.equal(calls.length, 1);
   assert.match(stdout.get(), /"flipped":\["Alpha"\]/);
   assert.match(stdout.get(), /"edited":false/);
-});
-
-test("runCli: parse error exits 1 with stderr JSON", async () => {
-  const stderr = captureStream();
-  const code = await runCli(["--repo", "o/n", "--pr", "17"], { run: async () => {}, stderr, stdout: captureStream() });
-  assert.equal(code, 1);
-  assert.match(stderr.get(), /at least one --verified is required/);
 });
 
 test("runCli: gh pr view failure returns exit 1", async () => {

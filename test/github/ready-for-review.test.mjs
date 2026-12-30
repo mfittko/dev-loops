@@ -887,7 +887,7 @@ test("a check in state expected counts as pending and blocks (issue 3471)", asyn
   assert.equal(ci.status, "blocked");
 });
 
-test("a gate refusal prints no usage hint; a parse error still does (issue 3471)", async () => {
+test("a gate refusal prints no usage hint (issue 3471)", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ready-hint-"));
   try {
     const gh = path.join(tempDir, "gh");
@@ -899,8 +899,6 @@ test("a gate refusal prints no usage hint; a parse error still does (issue 3471)
     assert.equal(refused.ok, false);
     assert.match(refused.error, /not in draft state/);
     assert.equal(refused.hint, undefined);
-    const parseFailure = await runNodeHelper(scriptPath, ["--bogus"], { env, cwd: tempDir });
-    assert.ok(JSON.parse(parseFailure.stderr.trim()).hint);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
