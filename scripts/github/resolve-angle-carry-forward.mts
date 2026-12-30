@@ -28,7 +28,6 @@ import { parseArgs } from "node:util";
 import { isDevLoopConfigSourcePath } from "@dev-loops/core/analysis/diff-analyzer";
 import { validateBaseMergeCarryEvidence } from "@dev-loops/core/loop/base-merge-verdict-carry";
 import { loadDevLoopConfigStrict, resolveClassifyRules } from "@dev-loops/core/config";
-import { resolveBaseBranch } from "../lib/git-delta.mts";
 import { resolveFanoutGroups, resolveGateAngleContract } from "@dev-loops/core/loop/gate-dispatch-policy";
 import {
   angleReviewSurface,
@@ -41,7 +40,7 @@ import { baseAngleName, checkFanoutAngleCoverage, ledgerAngleNames, orderAnglesB
 import { parsePrNumber, requireTokenValue } from "../_cli-primitives.mts";
 import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { assertWorktreeAtHead, captureDiffFromBase, captureMainRelativeChangedFilesSince, runGitCommand } from "../lib/git-delta.mts";
+import { assertWorktreeAtHead, captureDiffFromBase, captureMainRelativeChangedFilesSince, resolveBaseBranch, runGitCommand } from "../lib/git-delta.mts";
 export { runGitCommand } from "../lib/git-delta.mts";
 import { normalizeFullHeadSha } from "../lib/head-sha.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";

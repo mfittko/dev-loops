@@ -5,6 +5,10 @@ import { findAngleEntry } from "./config.mts";
 import type { ConfigInput, ConfigLoadError } from "./config.mts";
 import { trimmedOrNull } from "../loop/normalize.mts";
 
+// Built-in tier aliases: a harness-neutral name (low/high) → a concrete
+// per-harness model id; `null` means "inherit" (no model override, a genuine
+// no-op on that harness). Pi ships null on every built-in tier, so zero-config
+// resolution is a no-op on Pi until an operator sets concrete Pi ids.
 // Both Claude tiers resolve to opus: Opus 5.5 is currently the most
 // cost-efficient Claude model per task (fewer turns than sonnet on fixer runs).
 // The low/high split stays so operators can retarget `low` with one line.

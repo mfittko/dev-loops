@@ -134,7 +134,7 @@ inherit,session model,1
 
 Type: `pie`
 
-The count of roles per resolved Claude model in this repo. The eleven values come from `gate resolve-role --role <role> --harness claude` over the eleven roles. Gate review angles are not counted separately, because they resolve through the `review` tier: `gate resolve-role --gate draft_gate --angle correctness --harness claude` returned opus. Derived from `.devloops` and `packages/core/src/config/config.mts`.
+The count of roles per resolved Claude model in this repo. The eleven values come from `gate resolve-role --role <role> --harness claude` over the eleven roles. Gate review angles are not counted separately, because they resolve through the `review` tier: `gate resolve-role --gate draft_gate --angle correctness --harness claude` returned opus. Derived from `.devloops` and `packages/core/src/config/role-routing.mts`.
 
 ```mermaid
 pie showData

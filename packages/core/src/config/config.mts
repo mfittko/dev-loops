@@ -26,10 +26,8 @@ const StrategyConfig = z.enum(["local-first", "tracker-first"]).describe("Work-i
 
 const InputSourceConfig = z.enum(["tracker", "phase-docs"]).describe("Where local-first work reads its spec: the tracker issue body, or repo phase docs.");
 
-// Built-in tier aliases: a harness-neutral name (low/high) → a concrete
-// per-harness model id; `null` means "inherit" (no model override, a genuine
-// no-op on that harness). Pi ships null on every built-in tier, so zero-config
-// resolution is a no-op on Pi until an operator sets concrete Pi ids.
+// Built-in tier aliases that validation accepts. They must match the keys of
+// BUILTIN_TIERS in role-routing.mts.
 const BUILTIN_TIER_ALIASES = Object.freeze(["low", "high"]);
 
 // A tier alias's per-harness concrete model. Either harness may be a concrete
