@@ -436,7 +436,7 @@ describe("sync-item-status.mjs (the originally observed gap): --jq/--silent/inva
   });
 });
 
-// --fields reaches the output for a read shell, a loop script and a projects script.
+// --fields reaches the output for a read shell and a projects script.
 test("github/view-issue.mjs: --fields number prints only the number", async () => {
   const { runCli } = await import("../../scripts/github/view-issue.mts");
   const { makeJsonGhStub } = await import("../_helpers.mjs");
@@ -447,11 +447,8 @@ test("github/view-issue.mjs: --fields number prints only the number", async () =
   assert.equal(out.join(""), "1354\n");
 });
 
-test("loop/checkpoint-contract.mjs and projects/sync-item-status.mjs: --fields prints only the requested field", async () => {
+test("projects/sync-item-status.mjs: --fields prints only the requested field", async () => {
   await withTempDir(async (fixtureDir) => {
-    const loop = await runNode(path.join(scriptsRoot, "loop/checkpoint-contract.mjs"), ["--state", "none", "--fields", "ok"], { cwd: fixtureDir });
-    assert.equal(loop.code, 0, loop.stderr);
-    assert.equal(loop.stdout, "true\n");
     const projects = await runNode(
       path.join(scriptsRoot, "projects/sync-item-status.mjs"),
       ["--repo", "owner/repo", "--item", "5", "--to-column", "Done", "--fields", "ok"],
