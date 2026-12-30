@@ -30,7 +30,7 @@
 import { scheduleParallelWaves } from "./queue-parallel.mts";
 import { trimmedOrNull } from "./normalize.mts";
 import { clusterFindings } from "./finding-cluster.mts";
-import { resolveReviewerUnitBound } from "./reviewer-unit-bound.mts";
+import { FANOUT_DEFAULTS, resolveReviewerUnitBound } from "./reviewer-unit-bound.mts";
 import {
   FANIN_SYNTHETIC_ANGLES,
   JUDGE_DISPOSITIONS,
@@ -93,9 +93,9 @@ export { LEGACY_SEVERITY_ALIASES, NON_DEFECT_SEVERITIES, severityRank } from "./
  * @param {number} [maxConcurrent] — `gates.fanout.maxConcurrent` (default 5, min 1)
  * @returns {{ name: string, angles: string[] }[][]} waves of dispatch units (at most `maxConcurrent` per wave)
  */
-export function scheduleFanoutWaves(dispatchGroups: readonly DispatchGroup[] | null | undefined, maxConcurrent = 5) {
+export function scheduleFanoutWaves(dispatchGroups: readonly DispatchGroup[] | null | undefined, maxConcurrent: number = FANOUT_DEFAULTS.maxConcurrent) {
   const groups = Array.isArray(dispatchGroups) ? dispatchGroups : [];
-  const cap = Number.isInteger(maxConcurrent) && maxConcurrent > 0 ? maxConcurrent : 5;
+  const cap = Number.isInteger(maxConcurrent) && maxConcurrent > 0 ? maxConcurrent : FANOUT_DEFAULTS.maxConcurrent;
   if (groups.length === 0) return [];
   return scheduleParallelWaves(groups, cap);
 }
@@ -113,7 +113,7 @@ export function scheduleFanoutWaves(dispatchGroups: readonly DispatchGroup[] | n
  * @returns {number}
  */
 export function backoffMaxConcurrent(maxConcurrent: number) {
-  const cap = Number.isInteger(maxConcurrent) && maxConcurrent > 0 ? maxConcurrent : 5;
+  const cap = Number.isInteger(maxConcurrent) && maxConcurrent > 0 ? maxConcurrent : FANOUT_DEFAULTS.maxConcurrent;
   return Math.max(1, Math.floor(cap / 2));
 }
 

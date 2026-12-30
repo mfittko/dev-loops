@@ -1,6 +1,7 @@
 /**
  * UI review recipes: the boot recipe and the drive recipe of a checkout.
  */
+import { UI_RUN_DEFAULTS } from "./config.mts";
 import type { ConfigInput } from "./config.mts";
 import { trimmedOrNull } from "../loop/normalize.mts";
 
@@ -40,8 +41,8 @@ export function resolveUiReviewRunRecipe(config: ConfigInput) {
   return {
     command: run.command.trim(),
     readyUrl: run.readyUrl.trim(),
-    readyTimeoutMs: Number.isInteger(run.readyTimeoutMs) ? run.readyTimeoutMs : 60000,
-    readyIntervalMs: Number.isInteger(run.readyIntervalMs) ? run.readyIntervalMs : 1000,
+    readyTimeoutMs: Number.isInteger(run.readyTimeoutMs) ? run.readyTimeoutMs : UI_RUN_DEFAULTS.readyTimeoutMs,
+    readyIntervalMs: Number.isInteger(run.readyIntervalMs) ? run.readyIntervalMs : UI_RUN_DEFAULTS.readyIntervalMs,
     cwd: trimmedOrNull(run.cwd),
     migrate,
     rowTeardown,
