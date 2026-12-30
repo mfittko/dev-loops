@@ -2917,7 +2917,7 @@ test("--pr --claim on a closed unassigned PR does not claim", async () => {
     const result = await runNode(["--pr", "740", "--claim"], { cwd: tempDir, env: claimEnv(ghStub) });
     assert.equal(await editCalls(ghStub), 0);
     assert.equal(result.code, 1);
-    assert.match(result.stderr, /^pr_not_open: PR #740 is closed/);
+    assert.match(JSON.parse(result.stderr).error, /^pr_not_open: PR #740 is closed/);
     assert.doesNotMatch(result.stderr, /re-run the same command/);
   }, { prefix: "resolve-dev-loop-claim-pr-closed-" });
 });

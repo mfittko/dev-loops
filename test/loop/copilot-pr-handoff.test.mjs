@@ -77,7 +77,7 @@ const runNode = async (args = [], options = {}) => {
   const originalPath = process.env.PATH;
   process.env.PATH = [gitStubDir, originalPath ?? ""].filter(Boolean).join(path.delimiter);
   try {
-    return { ...(await runMain(runCli, args, { env, ghCommand: "gh", runChild: withReviewRequestDefaults(entries, runChild), repoRoot })), calls };
+    return { ...(await runMain(runCli, args, { env, ghCommand: "gh", runChild: withReviewRequestDefaults(entries, runChild), repoRoot, loadTrustConfig: () => ({}) })), calls };
   } finally {
     process.env.PATH = originalPath;
   }
@@ -96,8 +96,7 @@ function ghMockEnv(entries) {
 
 test("runCli writes a --jq or --fields preflight refusal to the caller's stderr", async () => {
   for (const flags of [["--jq", ".["], ["--fields", ","]]) {
-    let err = "";
-    const code = await runCli(["--repo", "owner/repo", "--pr", "17", ...flags], { stderr: { write: (chunk) => { err += chunk; return true; } } });
+    const { code, stderr: err } = await runMain(runCli, ["--repo", "owner/repo", "--pr", "17", ...flags]);
     assert.equal(code, 2);
     assert.match(err, new RegExp(`"ok":false.*${flags[0]}`));
   }

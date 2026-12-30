@@ -12,7 +12,7 @@ import { resolveWorktreePath } from "@dev-loops/core/loop/handoff-envelope";
 import { gitEnvNoDirOverrides, listWorktreeEntries } from "./_repo-root-resolver.mts";
 import { shellWord } from "../lib/timeout-flag.mts";
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
-import { isPlainBranchName, requireTokenValue, parsePositiveInteger, runChild as liveRunChild } from "../_cli-primitives.mts";
+import { isPlainBranchName, parseCommandArgs, parsePositiveInteger, runChild as liveRunChild } from "../_cli-primitives.mts";
 import { execFileSync } from "node:child_process";
 import { ghSync } from "@dev-loops/core/github/gh-call-log";
 import { assertGithubWriteStubbedInTestMode } from "@dev-loops/core/github/test-mode-write-guard";
@@ -69,8 +69,7 @@ import {
 import { LOGICAL_COLUMN, loadBoardConfig, loadStateColumnMap, syncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
 import { enqueueBoardItem } from "../github/create-pr.mts";
 import { main as reconcileQueue } from "./_reconcile-queue.mts";
-import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 
 // detect-linked-issue-pr.mjs is a BUNDLED helper (package.json `files` ships
 // scripts/), so it must resolve from this module's own installed location, not
@@ -79,7 +78,7 @@ import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToke
 // Matches the module-relative sibling pattern (ui-review-diagnose.mjs).
 const SPEC_CHANGE_READ_FAILED_REASON = "spec_change_read_failed";
 const regrillCommand = (issue) => `\`/dev-loops:loop-grill ${issue} --auto\` (or \`/loop-grill ${issue} --auto\` in the dev-loops repo itself)`;
-const DETECT_LINKED_ISSUE_PR_SCRIPT = path.join(
+const detectLinkedIssuePrScript = () => path.join(
   path.dirname(fileURLToPath(import.meta.url)),
   "../github/detect-linked-issue-pr.mts",
 );
@@ -183,7 +182,7 @@ Exit codes:
 // the reconcile after it) so a slow or hung gh can never delay startup completion. The claim
 // also uses it as its one deadline and kills its gh children at the time left; the reconcile does not.
 const STARTUP_RECONCILE_BUDGET_MS = 20000;
-const STARTUP_BUDGET_EXPIRED = Symbol("startup budget expired");
+const STARTUP_BUDGET_EXPIRED = Object.freeze({ startupBudget: "expired" });
 // Resolves with the work's value, or STARTUP_BUDGET_EXPIRED when the budget runs out first. The
 // timer is unref'd so it never keeps the event loop alive on its own.
 const raceStartupBudget = (work) => Promise.race([
@@ -295,11 +294,34 @@ export const STRATEGY_OWNERSHIP_GATE = {
 export function ownershipGateAppliesToStrategy(strategyKey) {
   return STRATEGY_OWNERSHIP_GATE[strategyKey] ?? true;
 }
-const parseError = buildParseError(USAGE);
+const parseError = (message) => buildParseError(USAGE)(message);
+const flag = { type: "boolean", inline: "ignore" };
+const OPTIONS = {
+  ...COMMAND_OPTIONS,
+  input: { type: "string" },
+  issue: { type: "string" },
+  pr: { type: "string" },
+  "plan-file": { type: "string" },
+  spike: { type: "string" },
+  lightweight: flag,
+  base: { type: "string" },
+  // A missing or empty value must name the form and the recovery too.
+  "lightweight-key": { type: "string", optional: true },
+  "ui-review": flag,
+  "ux-refine": flag,
+  review: flag,
+  claim: flag,
+  repo: { type: "string" },
+  // Read-only callers (the inspect viewer's envelope preview) must not trigger
+  // the board self-heal: it is a WRITE path, and its in-flight `gh` fan-out
+  // keeps the process alive long after the bundle is on stdout.
+  "no-reconcile": flag,
+};
 export function parseResolveDevLoopStartupCliArgs(argv) {
+  const { input, noReconcile, ...args } = parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null, flagPattern: /^--/u });
   const options = {
     help: false,
-    inputPath: undefined,
+    inputPath: input,
     issue: undefined,
     pr: undefined,
     planFile: undefined,
@@ -309,109 +331,15 @@ export function parseResolveDevLoopStartupCliArgs(argv) {
     uxRefine: false,
     review: false,
     claim: false,
-    reconcile: true,
+    reconcile: !noReconcile,
+    ...args,
   };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      input: { type: "string" },
-      issue: { type: "string" },
-      pr: { type: "string" },
-      "plan-file": { type: "string" },
-      spike: { type: "string" },
-      lightweight: { type: "boolean" },
-      base: { type: "string" },
-      "lightweight-key": { type: "string" },
-      "ui-review": { type: "boolean" },
-      "ux-refine": { type: "boolean" },
-      review: { type: "boolean" },
-      claim: { type: "boolean" },
-      repo: { type: "string" },
-      "no-reconcile": { type: "boolean" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "input") {
-      options.inputPath = requireTokenValue(token, parseError);
-      continue;
-    }
-    if (token.name === "issue") {
-      options.issue = parsePositiveInteger(requireTokenValue(token, parseError), "--issue", parseError);
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePositiveInteger(requireTokenValue(token, parseError), "--pr", parseError);
-      continue;
-    }
-    if (token.name === "plan-file") {
-      options.planFile = requireTokenValue(token, parseError);
-      continue;
-    }
-    if (token.name === "spike") {
-      options.spike = requireTokenValue(token, parseError);
-      continue;
-    }
-    if (token.name === "lightweight") {
-      options.lightweight = true;
-      continue;
-    }
-    if (token.name === "base") {
-      options.base = requireTokenValue(token, parseError);
-      if (options.base.startsWith("-")) throw parseError("--base <branch> must not start with '-'.");
-      continue;
-    }
-    if (token.name === "lightweight-key") {
-      // Not requireTokenValue: a missing or empty value must name the form and the recovery too.
-      if (!/^light-[0-9a-f]{16}$/.test(token.value ?? "")) {
-        throw parseError("--lightweight-key must have the form light-<16 lowercase hex>: pass startup.lightweightKey from the work order, or omit --lightweight-key.");
-      }
-      options.lightweightKey = token.value;
-      continue;
-    }
-    if (token.name === "ui-review") {
-      options.uiReview = true;
-      continue;
-    }
-    if (token.name === "ux-refine") {
-      options.uxRefine = true;
-      continue;
-    }
-    if (token.name === "review") {
-      options.review = true;
-      continue;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError);
-      continue;
-    }
-    if (token.name === "claim") {
-      options.claim = true;
-      continue;
-    }
-    // Read-only callers (the inspect viewer's envelope preview) must not trigger
-    // the board self-heal: it is a WRITE path, and its in-flight `gh` fan-out
-    // keeps the process alive long after the bundle is on stdout.
-    if (token.name === "no-reconcile") {
-      options.reconcile = false;
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
+  if (options.help) return options;
+  if (options.issue !== undefined) options.issue = parsePositiveInteger(options.issue, "--issue", parseError);
+  if (options.pr !== undefined) options.pr = parsePositiveInteger(options.pr, "--pr", parseError);
+  if (options.base?.startsWith("-")) throw parseError("--base <branch> must not start with '-'.");
+  if (options.lightweightKey !== undefined && !/^light-[0-9a-f]{16}$/.test(options.lightweightKey)) {
+    throw parseError("--lightweight-key must have the form light-<16 lowercase hex>: pass startup.lightweightKey from the work order, or omit --lightweight-key.");
   }
   // --ux-refine is the read-only UX-refinement route of one issue: no other selector may combine with it (a claim or a lightweight spec would write before the design is decided).
   if (options.uxRefine && (options.issue === undefined || options.pr !== undefined || options.inputPath !== undefined || options.planFile !== undefined || options.spike !== undefined || options.claim || options.lightweight || options.review || options.uiReview || options.base !== undefined)) {
@@ -739,7 +667,7 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
     let linkagePayload = null;
     try {
       const linkageJson = execFileSync(process.execPath, [
-        DETECT_LINKED_ISSUE_PR_SCRIPT,
+        detectLinkedIssuePrScript(),
         "--repo", repo, "--issue", String(issue),
       ], { cwd: repoRoot, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
       linkagePayload = JSON.parse(linkageJson);
@@ -1696,18 +1624,9 @@ function withIssueLaneCommits(result, { issue, cwd, config, env, baseBranch }) {
   }
 }
 
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, adapter = createPiAdapter(), runChild } = {}) {
+async function operate(options, context) {
+  const { adapter = createPiAdapter(), runChild } = context;
   const sessionCwd = adapter.getCwd();
-  const options = parseResolveDevLoopStartupCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
-  const outputError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr }) ?? preflightJqFilter(options.jq, { stderr });
-  if (outputError !== undefined) {
-    process.exitCode = outputError;
-    return;
-  }
   // Resolve repo root via the adapter so the CLI stays harness-agnostic.
   const repoRoot = adapter.getRepoRoot();
   if (options.repo !== undefined) {
@@ -1731,9 +1650,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   if (configError) {
     const unknown = configError.unknownKeys.length ? ` Unknown key(s): ${configError.unknownKeys.join(", ")}.` : "";
     const nextAction = `Stop. dev-loops ${configError.runningVersion ?? "(unknown version)"} could not load .devloops (config_load_failed).${unknown} ${configError.errors.join("; ")} Fix .devloops or run a dev-loops that supports it, then rerun startup.`;
-    const result = buildNeedsReconcileStartupResult({ configError, loopState: "unknown", executionMode: "bounded_handoff" }, nextAction);
-    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
-    return;
+    return buildNeedsReconcileStartupResult({ configError, loopState: "unknown", executionMode: "bounded_handoff" }, nextAction);
   }
   const asyncStartMode = resolveWorkflowConfig(devLoopConfig, "asyncStartMode");
   const targetPreference = devLoopConfig?.strategy === "local-first"
@@ -1807,10 +1724,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   if (options.issue !== undefined && !options.uxRefine && input.issueLinkageResolution === "resolved_no_open_pr" && result.bundle?.routeKind === "route") {
     result = withIssueLaneCommits(result, { issue: options.issue, cwd: sessionCwd, config: devLoopConfig, env: adapter.getEnv(), baseBranch: input.issueBaseBranch });
   }
-  if (result.ok === false) {
-    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: stderr, stderr });
-    return;
-  }
+  if (result.ok === false) return result;
   // Board claim of a started lane (ADR 0042 scope: a review route, a grill or worktree stop, a
   // no-strategy route, an ownership-exempt strategy and the read-only bypass start no lane).
   const boardRoot = shouldRunStartupReconcile(options) ? resolveBoardRoot(sessionCwd) : null;
@@ -1822,32 +1736,43 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     let failure = await raceStartupBudget(claimLaneOnBoard({ item, repo: detectRepoSlug(repoRoot), root: boardRoot, env: adapter.getEnv(), runChild }));
     if (failure === STARTUP_BUDGET_EXPIRED) failure = `no answer within ${STARTUP_RECONCILE_BUDGET_MS} ms`;
     // One line: collapse the whitespace of a multi-line gh error.
-    if (failure !== null) stderr.write(`loop startup: board claim for item ${item} failed: ${String(failure ?? "").replace(/\s+/g, " ").trim() || "unknown error"}\n`);
+    if (failure !== null) context.stderr.write(`loop startup: board claim for item ${item} failed: ${String(failure ?? "").replace(/\s+/g, " ").trim() || "unknown error"}\n`);
   }
-  // Emit the deterministic bundle after the bounded board claim and before the best-effort
-  // self-heal below, so a slow or hung gh reconcile can never delay the startup result.
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
-  // Best-effort startup self-heal — converge the board from live GitHub
-  // state: it moves merged or closed items to Done and moves nothing to In
-  // Progress or Next Up. Gated on a configured board so it never shells out to
-  // gh in the no-.devloops unit tests; never writes stdout, never changes exit
-  // code, never throws. Skips --input/--plan-file/--spike modes.
-  if (boardEnabled) {
-    try {
-      // The budget bounds startup latency; reconcile is best-effort and the
-      // board self-heals on the next entry if it doesn't finish.
-      await raceStartupBudget(reconcileQueue({ repo: detectRepoSlug(boardRoot) }, { env: adapter.getEnv(), cwd: boardRoot, skipTerminalColumn: true, runChild }));
-    } catch { /* best-effort */ }
-  }
+  if (boardEnabled) context.selfHeal = { root: boardRoot, adapter, runChild };
+  return result;
 }
-// Direct-run entry. The process ends on its own: the board claim kills its gh children at the
-// claim deadline, so none outlives the claim. The reconcile after the bundle leaves its gh
-// children unbounded, as before.
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    // A typed startup refusal also carries its reason and detail.
+// Best-effort startup self-heal — converge the board from live GitHub
+// state: it moves merged or closed items to Done and moves nothing to In
+// Progress or Next Up. Gated on a configured board so it never shells out to
+// gh in the no-.devloops unit tests; never writes stdout, never changes exit
+// code, never throws. Skips --input/--plan-file/--spike modes.
+async function selfHealBoard({ selfHeal }) {
+  if (!selfHeal) return;
+  const { root, adapter, runChild } = selfHeal;
+  try {
+    // The budget bounds startup latency; reconcile is best-effort and the
+    // board self-heals on the next entry if it doesn't finish.
+    await raceStartupBudget(reconcileQueue({ repo: detectRepoSlug(root) }, { env: adapter.getEnv(), cwd: root, skipTerminalColumn: true, runChild }));
+  } catch { /* best-effort */ }
+}
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: parseResolveDevLoopStartupCliArgs,
+  strictPaths: false,
+  operate,
+  outputToStderr: (result) => result.ok === false,
+  // The runner emits the bundle after the bounded board claim and before this self-heal,
+  // so a slow or hung gh reconcile can never delay the startup result.
+  afterOutput: selfHealBoard,
+  // A typed startup refusal also carries its reason and detail.
+  formatError(error) {
     const text = formatCliError(error);
-    process.stderr.write(`${error?.reason ? JSON.stringify({ ...JSON.parse(text), reason: error.reason, detail: error.detail }) : text}\n`);
-    process.exitCode = 1;
-  });
+    return error?.reason ? JSON.stringify({ ...JSON.parse(text), reason: error.reason, detail: error.detail }) : text;
+  },
+};
+// The process ends on its own: the board claim kills its gh children at the claim deadline,
+// so none outlives the claim. The reconcile after the bundle leaves its gh children unbounded.
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

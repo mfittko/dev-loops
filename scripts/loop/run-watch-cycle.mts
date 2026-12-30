@@ -2,7 +2,7 @@
 import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mts";
 import { spawnRecorded } from "@dev-loops/core/github/gh-call-log";
 import { isUnpaced, takeGhSlot } from "@dev-loops/core/github/gh-throttle";
-import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { parseCommandArgs, parsePrNumber, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
 import { DEV_LOOP_CONTRACT_TRACE_CLASSIFICATION } from "@dev-loops/core/loop/public-dev-loop-routing";
@@ -21,16 +21,11 @@ import { ghJson } from "@dev-loops/core/github/gh";
 import { spawnWatch } from "./watch-initial-copilot-pr.mts";
 import { assertNoOverlappingObserver, resolveWatchOwnership } from "@dev-loops/core/loop/watcher-exclusivity";
 import { buildExecutionUnitRecord } from "@dev-loops/core/loop/execution-record";
-import { parseArgs } from "node:util";
 import {
   EXTERNAL_HEALTHY_WAIT_TIMEOUT_POLICY,
   enforceExternalHealthyWaitTimeout,
 } from "@dev-loops/core/loop/timeout-policy";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
-const REMOVED_FLAGS = new Set([
-  "--force-rerequest-review",
-  "--probe-only",
-]);
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 const USAGE = `Usage: run-watch-cycle.mjs --repo <owner/name> --pr <number>
 Run one deterministic Copilot wait-cycle boundary.
 Required:
@@ -73,7 +68,7 @@ Exit codes:
   1  Argument error or runtime failure
   2  Invalid --jq filter
   3  Comment trust config refused (stderr JSON with a state field)`.trim();
-const parseError = buildParseError(USAGE);
+const parseError = (message) => buildParseError(USAGE)(message);
 function rejectRemovedFlag(token) {
   throw parseError(
     `${token} has been removed. Copilot re-requests and probe-only mode are managed internally. Omit the flag.`,
@@ -206,66 +201,31 @@ async function runWatchHoldingLease(watchFactory, { repo, pr, env, cwd, ensureOw
     await heartbeat();
   }
 }
+const OPTIONS = {
+  ...COMMAND_OPTIONS,
+  repo: { type: "string" },
+  pr: { type: "string" },
+  concise: { type: "boolean", inline: "ignore" },
+  summary: { type: "boolean", inline: "ignore" },
+  "approval-watch": { type: "string" },
+  // The removed flags keep their own refusal.
+  "force-rerequest-review": { type: "boolean", inline: "ignore" },
+  "probe-only": { type: "boolean", inline: "ignore" },
+};
 export function parseWatchCycleCliArgs(argv) {
-  const options = {
-    help: false,
-    repo: undefined,
-    pr: undefined,
-    concise: false,
-    jq: undefined,
-    silent: false,
-  };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      pr: { type: "string" },
-      concise: { type: "boolean" },
-      summary: { type: "boolean" },
-      "approval-watch": { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
+  const { summary, forceRerequestReview, probeOnly, ...args } = parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null, flagPattern: /^--/u });
+  const options = { help: false, repo: undefined, pr: undefined, jq: undefined, silent: false, ...args, concise: Boolean(args.concise || summary) };
+  if (options.help) return options;
+  if (forceRerequestReview) rejectRemovedFlag("--force-rerequest-review");
+  if (probeOnly) rejectRemovedFlag("--probe-only");
+  options.repo = options.repo?.trim();
+  if (options.pr !== undefined) options.pr = parsePrNumber(options.pr, parseError);
+  if (options.approvalWatch !== undefined) {
+    try {
+      options.approvalWatch = parseDecisionWatch(options.approvalWatch);
+    } catch (error) {
+      throw parseError(error.message);
     }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (REMOVED_FLAGS.has(token.rawName)) {
-      rejectRemovedFlag(token.rawName);
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePrNumber(requireTokenValue(token, parseError), parseError);
-      continue;
-    }
-    if (token.name === "concise" || token.name === "summary") {
-      options.concise = true;
-      continue;
-    }
-    if (token.name === "approval-watch") {
-      try {
-        options.approvalWatch = parseDecisionWatch(requireTokenValue(token, parseError));
-      } catch (error) {
-        throw parseError(error.message);
-      }
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
   }
   if (options.repo === undefined || options.pr === undefined) {
     throw parseError("run-watch-cycle requires both --repo <owner/name> and --pr <number>");
@@ -770,44 +730,21 @@ export function formatWatchCycleConcise(result) {
   }
   return lines.join("\n");
 }
-export async function runCli(
-  argv = process.argv.slice(2),
-  {
-    stdout = process.stdout,
-    env = process.env,
-    ghCommand = "gh",
-    runChild = defaultRunChild,
-    runHandoffImpl = runHandoff,
-    watchCopilotReviewImpl = watchCopilotReview,
-  } = {},
-) {
-  const options = parseWatchCycleCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
-  const result = await runWatchCycle(options, {
-    env,
-    ghCommand,
-    runChild,
-    runHandoffImpl,
-    watchCopilotReviewImpl,
-    detectSessionActivity: true,
-  });
-  if (options.concise && !options.approvalWatch && options.jq === undefined && !options.silent) {
-    stdout.write(`${formatWatchCycleConcise(result)}\n`);
-    return result.ok === false ? 1 : 0;
-  }
-  return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout });
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: parseWatchCycleCliArgs,
+  strictPaths: false,
+  formatError: formatCliError,
+  loadTrust: (_options, { loadTrustConfig = () => loadCommentTrustConfigOrExit(undefined) }) => loadTrustConfig(),
+  operate: (options, { env, ghCommand, runChild = defaultRunChild, runHandoffImpl = runHandoff, watchCopilotReviewImpl = watchCopilotReview }) =>
+    runWatchCycle(options, { env, ghCommand, runChild, runHandoffImpl, watchCopilotReviewImpl, detectSessionActivity: true }),
+  render: (result, options) => (options.concise && !options.approvalWatch && options.jq === undefined && !options.silent
+    ? `${formatWatchCycleConcise(result)}\n`
+    : undefined),
+  // The concise summary of a refused cycle still exits 1.
+  exitCode: (result, _options, code) => (code === 0 && result.ok === false ? 1 : code),
+};
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
-if (isDirectCliRun(import.meta.url)) {
-  loadCommentTrustConfigOrExit(undefined, () => parseWatchCycleCliArgs(process.argv.slice(2)).help);
-  runCli().then((code) => {
-    if (typeof code === "number") {
-      process.exitCode = code;
-    }
-  }).catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

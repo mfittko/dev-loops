@@ -2,7 +2,7 @@
 import { buildParseError, formatCliError, isCopilotLogin, isDirectCliRun, isGateMachineArtifactBody, normalizeTimestamp, parseJsonText } from "../_core-helpers.mts";
 import { resolveDraftGateAdjustedRoundCount as sharedDraftGateAdjustedRoundCount } from "../github/_gate-finding-surface.mts";
 import { isCarriedHeadsRecordBody } from "../github/_carried-verdict.mts";
-import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { parseCommandArgs, parsePrNumber, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { detectPostConvergenceSignificantChange } from "./_post-convergence-change.mts";
 import { resolveCarriedConvergence, resolvePostConvergenceReviewSuppressed } from "./_copilot-convergence-carry.mts";
 import { resolvePrConflicts } from "./resolve-pr-conflicts.mts";
@@ -27,17 +27,13 @@ import {
   EXTERNAL_HEALTHY_WAIT_TIMEOUT_POLICY,
   enforceExternalHealthyWaitTimeout,
 } from "@dev-loops/core/loop/timeout-policy";
-import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 import {
   DEFAULT_POLL_INTERVAL_MS,
   COPILOT_REVIEW_WAIT_TIMEOUT_MS,
 } from "@dev-loops/core/loop/policy-constants";
 import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mts";
 const VALID_WATCH_STATUSES = new Set(["changed", "timeout", "idle"]);
-const REMOVED_FLAGS = new Set([
-  "--force-rerequest-review",
-]);
 const USAGE = `Usage: copilot-pr-handoff.mjs --pr <number> [--repo <owner/name>] [--watch-status <changed|timeout|idle>]
 Detect the Copilot-loop state for a PR, request Copilot review only when
 a new request is still needed, and emit the recommended next action with
@@ -195,77 +191,34 @@ function summarizeRequestWatchContract({
     stopState,
   };
 }
-const parseError = buildParseError(USAGE);
+const parseError = (message) => buildParseError(USAGE)(message);
 function rejectRemovedFlag(token) {
   throw parseError(
     `${token} has been removed. Copilot re-requests are managed internally. Omit the flag.`,
   );
 }
+const OPTIONS = {
+  ...COMMAND_OPTIONS,
+  repo: { type: "string" },
+  pr: { type: "string" },
+  "watch-status": { type: "string" },
+  lightweight: { type: "boolean", inline: "ignore" },
+  "codex-reviewer-spawn-unavailable": { type: "boolean", inline: "ignore" },
+  // The removed flag keeps its own refusal.
+  "force-rerequest-review": { type: "boolean", inline: "ignore" },
+};
 export function parseHandoffCliArgs(argv, { cwd = process.cwd() } = {}) {
-  const options = {
-    help: false,
-    repo: undefined,
-    pr: undefined,
-    watchStatus: undefined,
-    lightweight: false,
-    jq: undefined,
-    silent: false,
-  };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      pr: { type: "string" },
-      "watch-status": { type: "string" },
-      lightweight: { type: "boolean" },
-      "codex-reviewer-spawn-unavailable": { type: "boolean" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
+  const { forceRerequestReview, ...args } = parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null, flagPattern: /^--/u });
+  const options = { help: false, repo: undefined, pr: undefined, watchStatus: undefined, lightweight: false, jq: undefined, silent: false, ...args };
+  if (options.help) return options;
+  if (forceRerequestReview) rejectRemovedFlag("--force-rerequest-review");
+  options.repo = options.repo?.trim();
+  if (options.pr !== undefined) options.pr = parsePrNumber(options.pr, parseError);
+  if (options.watchStatus !== undefined) {
+    options.watchStatus = options.watchStatus.trim().toLowerCase();
+    if (!VALID_WATCH_STATUSES.has(options.watchStatus)) {
+      throw parseError(`--watch-status must be one of: ${[...VALID_WATCH_STATUSES].join(", ")}`);
     }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (REMOVED_FLAGS.has(token.rawName)) {
-      rejectRemovedFlag(token.rawName);
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePrNumber(requireTokenValue(token, parseError), parseError);
-      continue;
-    }
-    if (token.name === "watch-status") {
-      const watchStatus = requireTokenValue(token, parseError).trim().toLowerCase();
-      if (!VALID_WATCH_STATUSES.has(watchStatus)) {
-        throw parseError(`--watch-status must be one of: ${[...VALID_WATCH_STATUSES].join(", ")}`);
-      }
-      options.watchStatus = watchStatus;
-      continue;
-    }
-    if (token.name === "lightweight") {
-      options.lightweight = true;
-      continue;
-    }
-    if (token.name === "codex-reviewer-spawn-unavailable") {
-      options.codexReviewerSpawnUnavailable = true;
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
   }
   if (options.pr === undefined) {
     throw parseError("copilot-pr-handoff requires --pr <number>");
@@ -1023,30 +976,15 @@ export async function runHandoff(options, { env = process.env, ghCommand = "gh",
   }
   return result;
 }
-export async function runCli(
-  argv = process.argv.slice(2),
-  { stdout = process.stdout, stderr = process.stderr, ...runtime } = {},
-) {
-  try {
-    const options = parseHandoffCliArgs(argv);
-    if (options.help) {
-      stdout.write(`${USAGE}\n`);
-      return;
-    }
-    const outputError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr }) ?? preflightJqFilter(options.jq, { stderr });
-    if (outputError !== undefined) return outputError;
-    const result = await runHandoff(options, runtime);
-    return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
-  } catch (error) {
-    stderr.write(`${formatCliError(error)}\n`);
-    return 1;
-  }
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: (argv) => parseHandoffCliArgs(argv),
+  strictPaths: false,
+  formatError: formatCliError,
+  loadTrust: (_options, { loadTrustConfig = () => loadCommentTrustConfigOrExit(undefined) }) => loadTrustConfig(),
+  operate: (options, context) => runHandoff(options, context),
+};
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
-if (isDirectCliRun(import.meta.url)) {
-  loadCommentTrustConfigOrExit(undefined, () => parseHandoffCliArgs(process.argv.slice(2)).help);
-  runCli().then((code) => {
-    if (typeof code === "number") {
-      process.exitCode = code;
-    }
-  });
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

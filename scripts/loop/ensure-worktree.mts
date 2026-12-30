@@ -45,8 +45,7 @@
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { parsePositiveInteger, requireTokenValue } from "../_cli-primitives.mts";
-import { parseArgs } from "node:util";
+import { parseCommandArgs, parsePositiveInteger } from "../_cli-primitives.mts";
 import { resolveWorktreePath } from "@dev-loops/core/loop/handoff-envelope";
 import { normalizeToBareBranch, resolveBaseBranch } from "../lib/git-delta.mts";
 import { detectRepoSlug } from "@dev-loops/core/github/repo-slug";
@@ -57,7 +56,7 @@ import { GUARDED_HOOKS, installDefaultBranchGuard } from "@dev-loops/core/loop/d
 import { installCommitMsgGuard } from "@dev-loops/core/loop/commit-msg-guard";
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { gitEnvNoDirOverrides, listWorktreeEntries } from "./_repo-root-resolver.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:
   ensure-worktree.mjs --repo-root <p> (--issue <n> | --pr <n> | --slug <name>) [--branch <name>] [--base <ref>]
@@ -151,7 +150,18 @@ Output (stdout, JSON):
 
 ${JQ_OUTPUT_USAGE}`.trim();
 
-const parseError = buildParseError(USAGE);
+const parseError = (message) => buildParseError(USAGE)(message);
+
+const OPTIONS = {
+  ...COMMAND_OPTIONS,
+  "repo-root": { type: "string" },
+  issue: { type: "string" },
+  pr: { type: "string" },
+  // An empty value reaches resolveWorktreePath, whose refusal names the allowed form.
+  slug: { type: "string", optional: true },
+  branch: { type: "string" },
+  base: { type: "string" },
+};
 
 export function parseEnsureWorktreeCliArgs(argv) {
   const options = {
@@ -166,58 +176,11 @@ export function parseEnsureWorktreeCliArgs(argv) {
     // master-default (or configured-base, injected via explicit --base by the
     // caller) repo gets the right ref instead of a hardcoded "main" guess.
     base: undefined,
+    ...parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null }),
   };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      "repo-root": { type: "string" },
-      issue: { type: "string" },
-      pr: { type: "string" },
-      slug: { type: "string" },
-      branch: { type: "string" },
-      base: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
-    if (token.kind !== "option") continue;
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo-root") {
-      options.repoRoot = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (token.name === "issue") {
-      options.issue = parsePositiveInteger(requireTokenValue(token, parseError, { flagPattern: /^-/u }), "--issue", parseError);
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePositiveInteger(requireTokenValue(token, parseError, { flagPattern: /^-/u }), "--pr", parseError);
-      continue;
-    }
-    if (token.name === "slug") {
-      // An empty value reaches resolveWorktreePath, whose refusal names the allowed form.
-      options.slug = token.value ?? "";
-      continue;
-    }
-    if (token.name === "branch") {
-      options.branch = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (token.name === "base") {
-      options.base = requireTokenValue(token, parseError, { flagPattern: /^-/u });
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
+  if (options.help) return options;
+  if (options.issue !== undefined) options.issue = parsePositiveInteger(options.issue, "--issue", parseError);
+  if (options.pr !== undefined) options.pr = parsePositiveInteger(options.pr, "--pr", parseError);
   if (!options.repoRoot) throw parseError("Missing required --repo-root");
   const selectors = [options.issue, options.pr, options.slug].filter((v) => v !== undefined);
   if (selectors.length === 0) throw parseError("One of --issue, --pr or --slug is required");
@@ -795,39 +758,30 @@ async function lookupPrHeadBranch(root, pr) {
   return view.headRefName;
 }
 
-export async function runCli(
-  argv = process.argv.slice(2),
-  { stdout = process.stdout, stderr = process.stderr, lookupPrHead = lookupPrHeadBranch } = {},
-) {
-  const options = parseEnsureWorktreeCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
-  const outputError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr }) ?? preflightJqFilter(options.jq, { stderr });
-  if (outputError !== undefined) {
-    process.exitCode = outputError;
-    return;
-  }
-  // The library keeps its pr-<n> default (ui-review-provision); only this CLI resolves the head branch.
-  if (options.pr !== undefined && options.branch === undefined) {
-    try {
-      options.branch = await lookupPrHead(path.resolve(options.repoRoot), options.pr);
-    } catch (err) {
-      throw new Error(`cannot read the head branch of PR ${options.pr}: ${err.message}. Re-run with --branch <head branch>.`);
+const SHELL = {
+  usage: `${USAGE}\n`,
+  parse: parseEnsureWorktreeCliArgs,
+  strictPaths: false,
+  formatError: formatCliError,
+  async operate(options, { lookupPrHead = lookupPrHeadBranch }) {
+    // The library keeps its pr-<n> default (ui-review-provision); only this CLI resolves the head branch.
+    if (options.pr !== undefined && options.branch === undefined) {
+      try {
+        options.branch = await lookupPrHead(path.resolve(options.repoRoot), options.pr);
+      } catch (err) {
+        throw new Error(`cannot read the head branch of PR ${options.pr}: ${err.message}. Re-run with --branch <head branch>.`);
+      }
+      // ensureWorktree rewrites a --branch value through resolveRemoteAndBranch; a head name it would change lands on another branch.
+      if (resolveRemoteAndBranch("git", path.resolve(options.repoRoot), options.branch.trim()).branch !== options.branch.trim()) {
+        throw new Error(`the head branch "${options.branch}" of PR ${options.pr} starts with a remote or refs prefix, so it cannot be checked out by name.`);
+      }
     }
-    // ensureWorktree rewrites a --branch value through resolveRemoteAndBranch; a head name it would change lands on another branch.
-    if (resolveRemoteAndBranch("git", path.resolve(options.repoRoot), options.branch.trim()).branch !== options.branch.trim()) {
-      throw new Error(`the head branch "${options.branch}" of PR ${options.pr} starts with a remote or refs prefix, so it cannot be checked out by name.`);
-    }
-  }
-  const result = await ensureWorktree(options);
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
+    return ensureWorktree(options);
+  },
+};
+
+export async function runCli(argv, io) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
