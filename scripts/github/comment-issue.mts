@@ -7,6 +7,7 @@ import { assertIssuePromotable, commentIssue as coreCommentIssue, resolveComment
 import { createPiAdapter } from "@dev-loops/core/harness";
 import { labelToLevel, resolvePriorities } from "@dev-loops/core/config";
 import { readDevloopsSettings } from "@dev-loops/core/projects/resolve-project";
+import { openBoard } from "@dev-loops/core/projects/projects-access";
 import { resolveColumnRef } from "@dev-loops/core/projects/board-columns";
 import { resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { fetchSpecChangeFacts, interpretRefinementGrillState, GRILL_STATE } from "@dev-loops/core/loop/refinement-grill-state";
@@ -222,7 +223,7 @@ async function promoteGrillClean({ repo, issue, cwd: callerCwd, env, run: rawRun
 
 async function promoteGrillCleanSteps({ repo, issue, cwd, env, run, signal }: { repo: string; issue: number; cwd: string; env: NodeJS.ProcessEnv; run: typeof runChild; signal: AbortSignal }) {
   try {
-    const card = (await viewIssue({ repo, issue, fields: "labels,url" }, { env, signal })).issue;
+    const card = (await viewIssue({ repo, issue, fields: "labels,url" }, { env, client: await openBoard({ env, signal }) })).issue;
     // The number of a pull request reads that pull request.
     if (/\/pull\/\d+$/u.test(card.url)) return null;
     const labels: string[] = card.labels.map((label: { name: string }) => label.name);

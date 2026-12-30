@@ -503,6 +503,29 @@ test("runCli: a board call that never answers hits the deadline, exits 0 with it
   }
 });
 
+test("runCli: a failed card read is not repeated, so no retry wait outlasts the board deadline", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "comment-issue-retry-"));
+  try {
+    await writeFile(join(dir, ".devloops"), "version: 1\ntracker:\n  board:\n    number: 7\n");
+    let cardReads = 0;
+    const run = async (cmd, args) => {
+      if (args[0] === "issue" && args[1] === "comment") return { code: 0, stdout: `${COMMENT_URL}\n`, stderr: "" };
+      if (args.includes("assignees")) return { code: 0, stdout: '{"assignees":[]}', stderr: "" };
+      cardReads += 1;
+      // The bridge answers this text with status 500, which the client repeats without a deadline.
+      return { code: 1, stdout: "", stderr: "Something went wrong" };
+    };
+    useGhBridge(run);
+    const stderr = captureStream();
+    const code = await runCli(["--repo", "o/n", "--issue", "7", "--body", GRILL_CLEAN_RESULTS], { run, cwd: dir, stdout: captureStream(), stderr });
+    assert.equal(code, 0);
+    assert.equal(cardReads, 1);
+    assert.match(stderr.get(), /board: grill-clean promotion failed: .*Something went wrong/u);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("runCli: a repo with no board configured makes only the ownership read and the comment call", async () => {
   const r = await postGrillResults({ labels: ["prio:0"], withBoard: false });
   assert.equal(r.code, 0);
