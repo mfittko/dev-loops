@@ -170,7 +170,7 @@ async function afterOutput({ accepted, stderr, env, cwd = process.cwd(), runChil
   if (!accepted) return;
   const { packet, target } = accepted;
   stderr.write(`handback: accepted nextAction=${packet.nextAction.replace(/\s+/gu, " ")} packet=${accepted.path.replace(/[\r\n]+/gu, " ")}\n`);
-  if (gateActionsWith("park").includes(packet.nextAction) ||packet.openQuestions?.length > 0) {
+  if (gateActionsWith("park").includes(packet.nextAction) || packet.openQuestions?.length > 0) {
     await parkOnHold({ target, cwd, env, runChild, budgetMs: boardBudgetMs, stderr });
   }
 }

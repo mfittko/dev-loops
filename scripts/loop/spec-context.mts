@@ -370,7 +370,7 @@ interface Seams {
 
 // `extractDeps` feeds specContextExtract (test seam).
 async function operate(options: Options, { extractDeps, stderr }: CommandContext & Seams) {
-  const result: Result =options.mode === "changed-paths"
+  const result: Result = options.mode === "changed-paths"
     ? await specContextChangedPaths(options)
     : await specContextExtract(options, extractDeps);
   // --jq/--silent would filter the RATE_LIMITED envelope away (a `.contentDigest`

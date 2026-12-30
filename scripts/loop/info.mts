@@ -34,7 +34,7 @@ Optional:
   --repo <slug>  Repository slug (auto-detected from git remote when omitted)
 
 ${JQ_OUTPUT_USAGE}
-(--jq/--silent only apply together with --json; the default text output is unaffected.)
+(A valid filter changes only the --json output. A wrong --jq or --fields exits 2 with or without --json.)
 
 Exit codes:
   0  Success
@@ -500,7 +500,7 @@ function buildPrInfo(prNumber: number, repo: string, cwd: string, { gh, readback
 
 function detectLinkage(issueNumber: number, repo: string, cwd: string) {
   try {
-    return runNode(toolScript("github/detect-linked-issue-pr.mts"),["--repo", repo, "--issue", String(issueNumber)], cwd);
+    return runNode(toolScript("github/detect-linked-issue-pr.mts"), ["--repo", repo, "--issue", String(issueNumber)], cwd);
   } catch {
     return null; // Linked PR detection unavailable
   }
@@ -534,7 +534,7 @@ function buildIssueInfo(issueNumber: number, repo: string, cwd: string, linkage:
       
       let handoffResult = null;
       try {
-        handoffResult = runReadback(toolScript("loop/copilot-pr-handoff.mts"),["--pr", String(linkage.prNumber), "--repo", repo, "--watch-status", "idle"], cwd);
+        handoffResult = runReadback(toolScript("loop/copilot-pr-handoff.mts"), ["--pr", String(linkage.prNumber), "--repo", repo, "--watch-status", "idle"], cwd);
       } catch {
         handoffResult = null;
       }

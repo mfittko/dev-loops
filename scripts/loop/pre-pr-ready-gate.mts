@@ -135,7 +135,7 @@ export async function prePrReadyGate(parsed: Options, { env = process.env, ghCom
   const prState = await fetchPrState({ repo: options.repo, pr: options.pr }, { env, ghCommand, runChild });
   const headSha = prState.headRefOid;
   if (!headSha) throw new Error(`Could not resolve PR head SHA`);
-  const fail = (error: string, extra: object) =>({ ok: false, error, repo: options.repo, pr: options.pr, currentHeadSha: headSha, ...extra });
+  const fail = (error: string, extra: object) => ({ ok: false, error, repo: options.repo, pr: options.pr, currentHeadSha: headSha, ...extra });
 
   const gate = await fetchDraftGateEvidence({ repo: options.repo, pr: options.pr, headSha }, { env, ghCommand, runChild, repoRoot });
 

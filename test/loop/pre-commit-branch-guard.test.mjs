@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { test } from "bun:test";
-import { runNode as runNodeHelper } from "../_helpers.mjs";
+import { exitCodeOf, runNode as runNodeHelper } from "../_helpers.mjs";
 
 import { parseBranchGuardCliArgs, runCli } from "../../scripts/loop/pre-commit-branch-guard.mts";
 
@@ -59,10 +59,8 @@ test("parseBranchGuardCliArgs accepts a one-dash value for --jq and --fields", (
 
 test("branch guard prints the JSON error and exits 1 when the git binary is missing", async () => {
   let errText = "";
-  const saved = process.exitCode;
-  await runCli(["--expected-branch", "main"], { stdout: { write: () => {} }, stderr: { write: (chunk) => { errText += chunk; } }, gitCommand: "this-binary-does-not-exist-xyz" });
-  assert.equal(process.exitCode, 1);
-  process.exitCode = saved ?? 0;
+  const code = await exitCodeOf(() => runCli(["--expected-branch", "main"], { stdout: { write: () => {} }, stderr: { write: (chunk) => { errText += chunk; } }, gitCommand: "this-binary-does-not-exist-xyz" }));
+  assert.equal(code, 1);
   const parsed = JSON.parse(errText);
   assert.equal(parsed.ok, false);
   assert.match(parsed.error, /this-binary-does-not-exist-xyz/);
@@ -136,11 +134,8 @@ test("branch guard exits 1 and names the exit code when git fails with empty std
     const out = { write: () => {} };
     let errText = "";
     const err = { write: (chunk) => { errText += chunk; } };
-    const saved = process.exitCode;
 
-    await runCli(["--expected-branch", "main"], { stdout: out, stderr: err, env });
-    assert.equal(process.exitCode, 1);
-    process.exitCode = saved ?? 0;
+    assert.equal(await exitCodeOf(() => runCli(["--expected-branch", "main"], { stdout: out, stderr: err, env })), 1);
     assert.match(JSON.parse(errText).error, /exited with code/i);
   } finally {
     await rm(tempDir, { recursive: true, force: true });

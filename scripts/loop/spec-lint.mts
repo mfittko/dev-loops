@@ -54,6 +54,8 @@ ${JQ_OUTPUT_USAGE}
 Exit codes: 0 lint completed (with or without findings); 1 usage error;
 2 malformed required-rules.json, a .devloops config error, another runtime error, or an invalid --jq filter.`;
 
+const usageError = (message: string) => Object.assign(new Error(message), { usage: USAGE, exitCode: 1 });
+
 export function lintRuleIds(body: string, knownIds: Set<string>) {
   const seen = new Set<string>();
   const findings: Finding[] = [];
@@ -185,7 +187,7 @@ export async function lintSpec({ body, repoRoot, issue }: { body: string; repoRo
     if (isMissing(error)) return null;
     throw error;
   });
-  if (!rootStat?.isDirectory()) throw Object.assign(new Error(`--repo-root ${repoRoot} is not an existing directory`), { usage: USAGE, exitCode: 1 });
+  if (!rootStat?.isDirectory()) throw usageError(`--repo-root ${repoRoot} is not an existing directory`);
   const findings: Finding[] = [];
   const advisories: Finding[] = [];
   const checks: Partial<Record<"rules" | "sizeForecast" | "adrs", { status: string; reason?: string }>> = {};
@@ -243,9 +245,9 @@ export function parseSpecLintArgs(argv: readonly string[]): Options {
   if (values.help) return { help: true };
   const fromIssue = values.issue !== undefined;
   if (fromIssue === (values["body-file"] !== undefined) || values["body-file"] === "") {
-    throw Object.assign(new Error("Provide exactly one of --body-file <path> or --issue <number>"), { usage: USAGE, exitCode: 1 });
+    throw usageError("Provide exactly one of --body-file <path> or --issue <number>");
   }
-  if (fromIssue && !/^[1-9]\d*$/.test(values.issue as string)) throw Object.assign(new Error(`Invalid --issue ${values.issue}`), { usage: USAGE, exitCode: 1 });
+  if (fromIssue && !/^[1-9]\d*$/.test(values.issue as string)) throw usageError(`Invalid --issue ${values.issue}`);
   return { help: false, bodyFile: values["body-file"], issue: fromIssue ? Number(values.issue) : undefined, repoRoot: values["repo-root"] ?? process.cwd(), jq: values.jq, silent: values.silent, fields: values.fields };
 }
 
@@ -254,7 +256,6 @@ interface Seams {
   detectRepo?: typeof detectRepoSlug;
 }
 
-const usageError = (message: string) => Object.assign(new Error(message), { usage: USAGE, exitCode: 1 });
 const exitCodeOf = (error: unknown) => (error as { exitCode?: number }).exitCode;
 
 async function operate(options: Options, { fetchBody = fetchIssueBody, detectRepo = detectRepoSlug }: CommandContext & Seams) {

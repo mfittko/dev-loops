@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { test } from "bun:test";
-import { runGitFixture, runNode as runNodeHelper, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
+import { exitCodeOf, runGitFixture,runNode as runNodeHelper, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 
 import { checkBaseFreshness, parseRemoteFreshnessGuardCliArgs, runCli, staleBaseReason } from "../../scripts/loop/pre-write-remote-freshness-guard.mts";
 
@@ -111,10 +111,8 @@ test("freshness guard exits non-zero with usage when --branch is missing", async
 // The refusal line of a failed run, with the exit code that the runner set.
 async function failedRun(args, io) {
   let errText = "";
-  const saved = process.exitCode;
-  await runCli(args, { stdout: { write: () => {} }, stderr: { write: (chunk) => { errText += chunk; } }, ...io });
-  assert.equal(process.exitCode, 1);
-  process.exitCode = saved ?? 0;
+  const code = await exitCodeOf(() => runCli(args, { stdout: { write: () => {} }, stderr: { write: (chunk) => { errText += chunk; } }, ...io }));
+  assert.equal(code, 1);
   return JSON.parse(errText);
 }
 

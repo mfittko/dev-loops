@@ -21,7 +21,7 @@ import { detectMergeBaseChangedFiles, detectWorkingTreeChangedFiles } from "../.
 import { parseNameStatus } from "../../scripts/loop/check-adr-tripwire.mts";
 import { checkBaseFreshness } from "../../scripts/loop/pre-write-remote-freshness-guard.mts";
 import { runCli as runRefinementAudit } from "../../scripts/loop/run-refinement-audit.mts";
-import { runGitFixture } from "../_helpers.mjs";
+import { exitCodeOf, runGitFixture } from "../_helpers.mjs";
 
 // [label, path at head, path at base (rename or deletion), why the filtered diff excludes it]
 const TABLE = [
@@ -105,9 +105,8 @@ describe("gate diff path text", () => {
 
   it("the refinement audit and the freshness guard list each path", async () => {
     let stdout = "";
-    const exitCode = process.exitCode;
-    await runRefinementAudit(["--root", repoRoot, "--paths", "scripts,docs"], { stdout: { write: (chunk) => { stdout += chunk; } } });
-    process.exitCode = exitCode ?? 0;
+    const code = await exitCodeOf(() => runRefinementAudit(["--root", repoRoot, "--paths", "scripts,docs"], { stdout: { write: (chunk) => { stdout += chunk; } } }));
+    assert.equal(code, 0);
     const tracked = TABLE.map(([, head]) => head).filter((head) => /^(?:scripts|docs)\//u.test(head ?? "")).sort();
     assert.deepEqual(JSON.parse(stdout).auditedFiles.map((file) => file.path).sort(), tracked);
 

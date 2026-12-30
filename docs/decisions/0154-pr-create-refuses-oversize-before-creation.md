@@ -26,4 +26,4 @@ A branch far above the size budget was created as a PR and then needed a split a
 
 An oversize branch must be split before a PR exists. Draft creation for legitimate large work needs a split first. The 0123 behavior stays unchanged for the tripwire and for every size outcome below `waiverLoc`.
 
-The forecast matcher in `scripts/loop/spec-lint.mjs` is fail-closed by design. It claims any list item under `## Size forecast` whose first token is `forecast` or that contains `wloc=`, and a claimed line that does not parse reports `size_forecast_malformed`. An unrelated list item under that section therefore blocks `grill_clean`. This cost is accepted. The remedy is to move the item out of the section or fix its form.
+The forecast matcher in `@dev-loops/core/loop/size-forecast` is fail-closed by design. It claims any list item under `## Size forecast` whose first token is `forecast` or that contains `wloc=`, and a claimed line that does not parse reports `size_forecast_malformed`. An unrelated list item under that section therefore blocks `grill_clean`. This cost is accepted. The remedy is to move the item out of the section or fix its form.
