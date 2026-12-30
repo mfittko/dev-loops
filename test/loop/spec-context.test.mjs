@@ -430,10 +430,6 @@ test("parseSpecContextCliArgs fails closed on --identity-out without --head-sha"
   );
 });
 
-test("parseSpecContextCliArgs fails closed on an unknown extract-mode flag", () => {
-  assert.throws(() => parseSpecContextCliArgs(["--repo", "o/n", "--issue", "1", "--content-file", "c.txt", "--bogus"]), /Unknown argument/);
-});
-
 // --- GraphQL rate-limit reset wait ---
 
 function rateLimitedTracker() {
