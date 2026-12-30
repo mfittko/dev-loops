@@ -388,10 +388,6 @@ const LISTED = {
       "scripts/github/_review-thread-mutations.mts -> scripts/github/capture-review-threads.mts",
       "scripts/loop/_copilot-convergence-carry.mts -> scripts/github/capture-review-threads.mts",
     ],
-    "runner-spec": [
-      "scripts/github/_role-template.mts -> scripts/loop/spec-lint.mts",
-      "scripts/loop/implementation-brief.mts -> scripts/loop/spec-lint.mts",
-    ],
   },
   "context-writer": {
     "ctx-angles": [

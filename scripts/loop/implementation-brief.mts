@@ -14,7 +14,7 @@ import {
 import { relativeSpecifiers, resolveRelativeImport } from "../lib/import-scan.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
 import { DEVLOOPS_CONFIG_PATHS, GATE_CONFIG_PATH } from "../lib/gate-config-sources.mts";
-import { citedAdrNumbers, indexDecisionRecords, inForceAmenders, loadKnownRuleIds } from "./spec-lint.mts";
+import { citedAdrNumbers, indexDecisionRecords, inForceAmenders, loadKnownRuleIds } from "../lib/decision-records.mts";
 
 const INVENTORY_CHAR_LIMIT = 2000;
 const IMPORTERS_LIMIT = 50;
@@ -381,7 +381,7 @@ export async function buildImplementationBrief({ body = "", repoRoot = process.c
   if (registry.skipped) findings.push({ kind: "missing_rule_registry", reason: "no skills/docs/required-rules.json under --repo-root" });
   const citedRuleIds = new Set();
   if (!registry.skipped) {
-    // The brief and `loop spec-lint` must agree on what counts as a citation:
+    // The brief and the spec lint must agree on what counts as a citation:
     // both read prose through the SAME fence-stripping helper, so an ID that
     // only appears inside a fenced example is not reported as cited.
     for (const [token] of stripFencedCode(body).matchAll(RULE_ID_CITATION_RE)) {
@@ -432,7 +432,7 @@ export async function buildImplementationBrief({ body = "", repoRoot = process.c
     if (!ref) {
       // A cited ADR with no record would otherwise vanish with exit 0: the
       // developer sees no decision context and no sign that the citation failed
-      // to resolve, which `loop spec-lint` reports as unknown_adr.
+      // to resolve, which the spec lint reports as unknown_adr.
       if (records) findings.push({ kind: "missing_adr_record", reason: `no docs/decisions/${id}-*.md record for cited ADR ${id}` });
       continue;
     }

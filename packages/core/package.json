@@ -45,6 +45,7 @@
     "./loop/bash-command-classify": "./src/loop/bash-command-classify.mjs",
     "./loop/bash-gate-decisions": "./src/loop/bash-gate-decisions.mjs",
     "./loop/cli-command": "./src/loop/cli-command.mts",
+    "./loop/size-forecast": "./src/loop/size-forecast.mts",
     "./loop/reviewer-unit-bound": "./src/loop/reviewer-unit-bound.mts",
     "./loop/conductor-routing": "./src/loop/conductor-routing.mts",
     "./loop/copilot-ci-status": "./src/loop/copilot-ci-status.mts",

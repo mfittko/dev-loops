@@ -7,7 +7,7 @@
  * contradiction between an AC row and a rule or ADR stays with the grill and
  * the spec-authority judge.
  */
-import { readdir, readFile, stat } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { escapeRegExp } from "@dev-loops/core/loop/normalize";
 import { parseArgs } from "node:util";
@@ -22,23 +22,13 @@ import {
   NON_RULE_TOKENS,
   RULE_ID_CITATION_RE,
   RULE_ID_SHAPE_RE,
-  normalizeRuleEntry,
 } from "../lib/rule-text.mts";
-import { firstMeaningfulLine, isAcceptedOrSuperseded, splitStatus } from "../lib/decision-record-status.mts";
+import { citedAdrNumbers, indexDecisionRecords, inForceAmenders, isMissing, loadKnownRuleIds } from "../lib/decision-records.mts";
+import { SPEC_LINT_FINDING_KINDS } from "../lib/spec-lint-finding-kinds.mts";
+import { forecastPaths, lintSizeForecast } from "@dev-loops/core/loop/size-forecast";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mts";
 import { isConfigSource } from "../lib/gate-config-sources.mts";
 import { fetchIssueBody } from "./_issue-refinement-reader.mts";
-
-export const SPEC_LINT_FINDING_KINDS = `Finding kinds: unknown_rule_id, unknown_adr, adr_not_accepted, adr_superseded, adr_amended,
-size_forecast_malformed (PLAN-SIZE-BAND; the forecast is optional, and wloc uses the
-check-size-budget formula: added code + deletionDiscount * removed code + testDiscount * test; the form is
-"- forecast: slice=<id> wloc=<n> [files=<path>,<path>]" per slice under "## Size forecast";
-a list item that starts with the word "forecast" or contains "wloc=" and does not parse is
-size_forecast_malformed, not disposable; non-list lines are never claimed),
-simplest_design_missing (DESIGN-SIMPLEST-FIRST; a body with a "## AC / DoD matrix" or a "## Size forecast" section and no "## Simplest design" section),
-state_recovery_rows_missing (REFINE-STATE-RECOVERY-ROWS; a criterion adding persistent state or a fail-closed refusal with no crash, same-head rebuild, replacement or named recovery row),
-adr_required_read (an accepted record, uncited by the body, whose text names a registered rule ID cited in a valid AC / DoD matrix row (matched as a registered ID); a superseded record resolves to its superseder and an amended one to its in-force amenders; the id is the record number and detail holds the record file and the matched names; cite the record or dispose it in the results comment as "ADR NNNN" with the reason).
-Advisories (the separate "advisories" list; no disposition duty): adr_path_match (an accepted record, uncited by the body, that names a non-config-source forecast files= path as a repo-relative literal string and names no cited rule ID; same resolution and detail as adr_required_read).`;
 
 const USAGE = `Usage: dev-loops loop spec-lint (--body-file <path> | --issue <number>) [--repo-root <path>]
 
@@ -63,37 +53,6 @@ ${JQ_OUTPUT_USAGE}
 Exit codes: 0 lint completed (with or without findings); 1 usage error;
 2 malformed required-rules.json, a .devloops config error, another runtime error, or an invalid --jq filter.`;
 
-const RECORD_FILE_RE = /^(\d{4,})-[a-z0-9-]+\.md$/;
-const BODY_ADR_RE = /\bADR[\s-]+(\d{4,})\b|docs\/decisions\/(\d{4,})-[\w-]*\.md/g;
-// Status sections also hold dates and issue numbers, so adrNumbersIn keeps only indexed record numbers.
-const STATUS_ADR_RE = /\b(\d{4,})\b/g;
-
-function isMissing(error) {
-  return error?.code === "ENOENT" || error?.code === "ENOTDIR";
-}
-
-export async function loadKnownRuleIds(repoRoot) {
-  const file = path.join(repoRoot, "skills", "docs", "required-rules.json");
-  let text;
-  try {
-    text = await readFile(file, "utf8");
-  } catch (error) {
-    if (isMissing(error)) return { skipped: `no registry at ${file}` };
-    throw error;
-  }
-  let parsed;
-  try {
-    parsed = JSON.parse(text);
-  } catch (error) {
-    throw Object.assign(new Error(`Malformed JSON in ${file}`, { cause: error }), { exitCode: 2 });
-  }
-  const malformed = () => Object.assign(new Error(`Malformed registry in ${file}: requiredRules must be an array of rule entries`), { exitCode: 2 });
-  if (!Array.isArray(parsed?.requiredRules) || !Array.isArray(parsed.optOutRules ?? [])) throw malformed();
-  const entries = [...parsed.requiredRules, ...(parsed.optOutRules ?? [])].map(normalizeRuleEntry);
-  if (entries.some((entry) => entry.invalid)) throw malformed();
-  return { ids: new Set(entries.map((entry) => entry.id)) };
-}
-
 export function lintRuleIds(body, knownIds) {
   const seen = new Set();
   const findings = [];
@@ -108,101 +67,6 @@ export function lintRuleIds(body, knownIds) {
     }
   }
   return findings;
-}
-
-function statusSentences(statusText) {
-  const flat = statusText
-    .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/`[^`]*`/g, " ")
-    .replace(/\]\([^)]*\)/g, "]")
-    // Drop only "(which itself amended ...)" asides; an "(Amended by M)" annotation still creates an edge.
-    .replace(/\((?:which|that)\s+(?:itself\s+)?amended\b[^()]*\)/gi, " ")
-    .replace(/\s+/g, " ");
-  return flat.split(/(?<=[.!?])\s+/);
-}
-
-// The clause that names the targets ends at the first colon or semicolon, or at "does not amend".
-function clauseAfter(sentence, index) {
-  return sentence.slice(index).split(/[:;]|\bdoes not amend\b/i)[0];
-}
-
-function adrNumbersIn(text, records) {
-  return [...text.matchAll(STATUS_ADR_RE)].map((match) => match[1]).filter((id) => records.has(id));
-}
-
-/**
- * Index docs/decisions/*.md by record number (four or more digits). Amendment edges come from
- * the Status section and an Amends sentence that opens the Context section: "M amends N" or
- * "Amends: N" in M, or "Amended by M" in N.
- * Returns null when the directory is missing.
- */
-export async function indexDecisionRecords(decisionsDir) {
-  let names;
-  try {
-    names = await readdir(decisionsDir);
-  } catch (error) {
-    if (isMissing(error)) return null;
-    throw error;
-  }
-  const records = new Map();
-  for (const name of names.sort()) {
-    const match = RECORD_FILE_RE.exec(name);
-    if (!match || match[1] === "0000") continue;
-    const file = path.join(decisionsDir, name);
-    let text;
-    try {
-      text = await readFile(file, "utf8");
-    } catch (error) {
-      throw Object.assign(new Error(`Cannot read decision record ${file}: ${error.message}`, { cause: error }), { exitCode: 2 });
-    }
-    const { status, rest } = splitStatus(text);
-    const root = firstMeaningfulLine(status);
-    const state = /^Proposed\b/.test(root) ? "proposed" : /^Superseded by\b/.test(root) ? "superseded" : isAcceptedOrSuperseded(status) ? "accepted" : "unknown";
-    // An Amends sentence may also open the Context section, so it joins the sentences the edge scan reads.
-    const contextOpener = /^Amends\b[^\n]*/.exec(extractSection(rest, "Context") ?? "")?.[0] ?? "";
-    records.set(match[1], { id: match[1], file: name, state, statusLine: root, supersededBy: null, amends: new Set(), amendedBy: new Set(), status, contextOpener, text });
-  }
-  const addEdge = (amender, target) => {
-    if (amender === target || !records.has(amender) || !records.has(target)) return;
-    records.get(amender).amends.add(target);
-    records.get(target).amendedBy.add(amender);
-  };
-  for (const record of records.values()) {
-    if (record.state === "superseded") record.supersededBy = adrNumbersIn(statusSentences(record.statusLine).join(" "), records)[0] ?? null;
-    for (const sentence of [...statusSentences(record.status), ...statusSentences(record.contextOpener).slice(0, 1)]) {
-      if (/\bamends no\b/i.test(sentence)) continue;
-      const amends = /\b(?:partially\s+)?amends\b/i.exec(sentence);
-      if (amends) {
-        // "Amends: NNNN" names its target after the colon the clause scan would otherwise stop at.
-        const colon = /^(?:partially\s+)?amends\s*:/i.exec(sentence.slice(amends.index));
-        let targets = adrNumbersIn(clauseAfter(sentence, amends.index + (colon ? colon[0].length : 0)), records);
-        // "ADR N (amends its ...)" names the target before the verb.
-        if (targets.length === 0 && /^amends\s+(?:its|their)\b/i.test(sentence.slice(amends.index))) targets = adrNumbersIn(sentence.slice(0, amends.index), records);
-        for (const target of targets) addEdge(record.id, target);
-      }
-      const amendedBy = /\bamended by\b/i.exec(sentence);
-      if (amendedBy) {
-        for (const amender of adrNumbersIn(clauseAfter(sentence, amendedBy.index), records)) addEdge(amender, record.id);
-      }
-    }
-    delete record.status;
-    delete record.contextOpener;
-  }
-  return records;
-}
-
-/**
- * The record numbers a body cites, in any of the accepted citation forms. One
- * reader for every consumer: `BODY_ADR_RE` is global/stateful, so it is never
- * shared as a regex.
- */
-export function citedAdrNumbers(body) {
-  return new Set([...body.matchAll(BODY_ADR_RE)].map((match) => match[1] ?? match[2]));
-}
-
-/** Amenders in force: later-numbered than the amended record and accepted. */
-export function inForceAmenders(id, record, records) {
-  return [...record.amendedBy].filter((amender) => Number(amender) > Number(id) && records.get(amender).state === "accepted");
 }
 
 export function lintAdrCitations(body, records, ownAdr) {
@@ -230,11 +94,6 @@ export function lintAdrCitations(body, records, ownAdr) {
   }
   return findings;
 }
-
-const FORECAST_LINE_RE = /^\s*-\s+forecast:\s+slice=(\S+)\s+wloc=(\d+)(?:\s+files=(\S+))?\s*$/;
-const forecastLines = (body) => (extractSection(stripFencedCode(body), "Size forecast") ?? "").split(/\r?\n/);
-export const forecastPaths = (body) => [...new Set(forecastLines(body)
-  .flatMap((line) => FORECAST_LINE_RE.exec(line)?.[3]?.split(",") ?? []).filter(Boolean))];
 
 // The accepted record a mention of `id` resolves to: a superseded record goes to its superseder, an amended one to each in-force amender. `seen` guards cycles.
 function latestAccepted(id, records, seen = new Set()) {
@@ -285,25 +144,6 @@ export function lintAdrReads(body, records, knownRuleIds = new Set()) {
     advisory: sorted.filter((hit) => !hasRule(hit)).map(([id, matched]) => entry("adr_path_match", id, matched)),
   };
 }
-// One grammar claims a forecast attempt: a LIST ITEM (marker `-`, `*`, `+`, `N.`, `N)`) whose first token (ignoring `*`, `_`, backtick) is the word `forecast`, or that contains `wloc=` (spaces around `=` allowed). Non-list lines are never claimed. A claimed line that misses FORECAST_LINE_RE is reported, never dropped.
-const FORECAST_BULLET_RE = /^\s*(?:[-*+]|\d+[.)])\s+(?:[*_`]*forecast\b|.*wloc\s*=)/iu;
-
-/** The wloc of every forecast line under `## Size forecast`, in body order (GATE-EXEC-CAP-BRAKES growth limit). */
-export const forecastWlocs = (body) => forecastLines(body)
-  .map((line) => FORECAST_LINE_RE.exec(line)?.[2]).filter(Boolean).map(Number);
-
-/**
- * PLAN-SIZE-BAND forecast lines under `## Size forecast`: one optional line per
- * slice, `- forecast: slice=<id> wloc=<n> [files=<path>,<path>]`. The forecast is
- * a review-load signal; a missing line or a large wloc is never a finding. A
- * forecast bullet that fails to parse is one (size_forecast_malformed).
- */
-export function lintSizeForecast(body) {
-  return forecastLines(body)
-    .filter((line) => FORECAST_BULLET_RE.test(line) && !FORECAST_LINE_RE.test(line))
-    .map((line) => ({ kind: "size_forecast_malformed", id: "size-forecast", detail: { line: line.trim() } }));
-}
-
 /** DESIGN-SIMPLEST-FIRST: a grilled body (one with an `## AC / DoD matrix` or a `## Size forecast`) needs a `## Simplest design` section. */
 export function lintSimplestDesign(body) {
   const stripped = stripFencedCode(body);

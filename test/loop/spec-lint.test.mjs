@@ -12,7 +12,9 @@ import { runCli } from "../../cli/index.mjs";
 import { commandName, isSourceModule } from "../_helpers.mjs";
 import { readSimplicityReview } from "@dev-loops/core/loop/refinement-grill-state";
 import { detectAcDodMatrix } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { forecastWlocs, indexDecisionRecords, lintSimplestDesign, lintSizeForecast, lintSpec, lintStateRecoveryRows, main } from "../../scripts/loop/spec-lint.mts";
+import { forecastWlocs, lintSizeForecast } from "@dev-loops/core/loop/size-forecast";
+import { indexDecisionRecords } from "../../scripts/lib/decision-records.mts";
+import { lintSimplestDesign, lintSpec, lintStateRecoveryRows, main } from "../../scripts/loop/spec-lint.mts";
 
 const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
 const tempDirs = [];
@@ -399,10 +401,7 @@ test("only the CLI route table wires the spec-lint lint surface; other files may
   // together with the export.
   const consumer = /lintSpec\b|["'`](?:[^"'`\s]*\/)?spec-lint(?:\.mjs)?["'`]|\b(?:dev-loops\s+)?loop\s+spec-lint\b|cli\/index\.mjs\s+loop\s+spec-lint\b/u;
   const IMPORTS = new Map([
-    ["scripts/loop/implementation-brief.mjs", ["citedAdrNumbers", "indexDecisionRecords", "inForceAmenders", "loadKnownRuleIds"]],
-    ["scripts/loop/detect-pr-gate-coordination-state.mjs", ["forecastWlocs"]],
-    ["scripts/github/_role-template.mjs", ["SPEC_LINT_FINDING_KINDS"]],
-    ["scripts/loop/emit-worker-work-order.mjs", ["lintSpec", "forecastPaths"]],
+    ["scripts/loop/emit-worker-work-order.mjs", ["lintSpec"]],
   ]);
   const IMPORT_RE = /import\s*\{([^}]*)\}\s*from\s*"(?:\.\/|\.\.\/loop\/)spec-lint\.m[jt]s";/u;
   const wired = (f, source) => {
@@ -419,11 +418,11 @@ test("only the CLI route table wires the spec-lint lint surface; other files may
     assert.match(form, consumer, form);
   }
   // The helper-consumer carve-out stays narrow: an entry-point import or an invocation is flagged.
-  assert.ok(wired("scripts/loop/implementation-brief.mjs", 'import { main } from "./spec-lint.mjs";'));
-  assert.ok(wired("scripts/loop/implementation-brief.mjs", 'import { citedAdrNumbers } from "./spec-lint.mjs";\nspawn("node", ["scripts/loop/spec-lint.mjs"]);'));
-  assert.ok(wired("scripts/loop/implementation-brief.mjs", 'import { citedAdrNumbers } from "./spec-lint.mjs";\nconst USAGE = `skills/docs/*-contract.md`;\n/** doc */\nspawn("node", ["scripts/loop/spec-lint.mjs"]);'));
-  assert.ok(!wired("scripts/loop/implementation-brief.mjs", '/** runs `loop spec-lint` */\n  /* indented `loop spec-lint` */\nimport { citedAdrNumbers } from "./spec-lint.mjs";'));
-  assert.ok(!wired("scripts/loop/implementation-brief.mjs", '// runs `loop spec-lint`\nimport { citedAdrNumbers } from "./spec-lint.mjs";'));
+  assert.ok(wired("scripts/loop/emit-worker-work-order.mjs", 'import { main } from "./spec-lint.mjs";'));
+  assert.ok(wired("scripts/loop/emit-worker-work-order.mjs", 'import { lintSpec } from "./spec-lint.mjs";\nspawn("node", ["scripts/loop/spec-lint.mjs"]);'));
+  assert.ok(wired("scripts/loop/emit-worker-work-order.mjs", 'import { lintSpec } from "./spec-lint.mjs";\nconst USAGE = `skills/docs/*-contract.md`;\n/** doc */\nspawn("node", ["scripts/loop/spec-lint.mjs"]);'));
+  assert.ok(!wired("scripts/loop/emit-worker-work-order.mjs", '/** runs `loop spec-lint` */\n  /* indented `loop spec-lint` */\nimport { lintSpec } from "./spec-lint.mjs";'));
+  assert.ok(!wired("scripts/loop/emit-worker-work-order.mjs", '// runs `loop spec-lint`\nimport { lintSpec } from "./spec-lint.mjs";'));
   assert.doesNotMatch("// the grill (refine-plan-file, spec-lint) reads it", consumer);
 });
 
