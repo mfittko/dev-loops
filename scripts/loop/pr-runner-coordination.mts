@@ -82,7 +82,7 @@ const OPTIONS: Record<string, OptionSpec> = {
   repo: { type: "string" },
   pr: { type: "string" },
   "run-id": { type: "string" },
-  "require-existing": { type: "boolean", inline: "ignore" },
+  "require-existing": { type: "boolean", inline: "refuse" },
 };
 function parseCliArgs(argv: string[]): Options {
   const [command, ...args] = argv;

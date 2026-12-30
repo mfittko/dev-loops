@@ -1744,6 +1744,11 @@ test("native Codex runner claims and CLI handoff require the shared child identi
     const mismatch = await cli(["--run-id", "foreign"]);
     assert.equal(mismatch.code, 1);
     assert.equal(JSON.parse(mismatch.stderr).error, "ownership_lost");
+    for (const token of ["--require-existing=false", "--require-existing=true"]) {
+      const refused = await cli([token]);
+      assert.equal(refused.code, 1, token);
+      assert.match(JSON.parse(refused.stderr).error, /Unknown argument/, token);
+    }
     const handed = await cli();
     assert.equal(handed.code, 0);
     assert.equal(JSON.parse(handed.stdout).status, "handoff_recorded");

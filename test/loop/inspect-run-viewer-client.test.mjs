@@ -580,6 +580,10 @@ test("parseInspectRunViewerCliArgs normalizes repo values and rejects malformed 
     () => parseInspectRunViewerCliArgs(["--repo", "owner/repo", "--host", "   "]),
     /--host must not be empty/i,
   );
+
+  for (const token of ["--allow-non-localhost=false", "--allow-non-localhost=true", "--restart=false"]) {
+    assert.throws(() => parseInspectRunViewerCliArgs(["--host", "0.0.0.0", token]), /Unknown argument/, token);
+  }
 });
 
 test("restartExistingPortListener is a no-op when nothing is listening", async () => {
