@@ -252,9 +252,6 @@ async function readGuardedFile(repoRoot: string, relPath: string) {
   }
 }
 
-/** Default per-round caps for the adaptive context expansion (gates.contextExpansion). */
-export const DEFAULT_EXPANSION_CAPS = CONTEXT_EXPANSION_DEFAULTS;
-
 // ponytail: line-regex scan, not a parser. Ceiling: top-level function and
 // arrow-const declarations only; a function ends at the next column-0 line that
 // is not a closing `}`/`)`/`]` (class methods, nested exports and column-0 lines
@@ -541,7 +538,7 @@ async function findReferences({ changed, diffText, repoRoot, held, runGit }: { c
  * @returns {Promise<object>} rejects when `git grep` fails
  */
 export async function buildAdjacentBundle({ changedFiles, repoRoot = process.cwd(), diffText = "", expansion = {}, runGit = runGitCommand }: { changedFiles?: unknown; repoRoot?: string; diffText?: string; expansion?: Partial<Caps> | null; runGit?: typeof runGitCommand }) {
-  const caps = { maxFiles: expansion?.maxFiles ?? DEFAULT_EXPANSION_CAPS.maxFiles, maxBytes: expansion?.maxBytes ?? DEFAULT_EXPANSION_CAPS.maxBytes };
+  const caps = { maxFiles: expansion?.maxFiles ?? CONTEXT_EXPANSION_DEFAULTS.maxFiles, maxBytes: expansion?.maxBytes ?? CONTEXT_EXPANSION_DEFAULTS.maxBytes };
   // A backslash is part of a git file name, never a separator.
   const changed = Array.from(
     new Set((Array.isArray(changedFiles) ? changedFiles : []).map(String).filter((f) => f.length > 0)),
