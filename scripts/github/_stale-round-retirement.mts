@@ -5,7 +5,7 @@ import { baseAngleName, listOpenActItems, validateAngleResult } from "@dev-loops
 import { isDeltaBodyItem } from "@dev-loops/core/loop/fixer-disposition";
 import { claimRetainedRound, nextRetainedPath, readSealed } from "./_gate-artifact-seal.mts";
 import { readEmitPlan, retireGateRound } from "./retire-gate-round.mts";
-import { CHECKPOINT_SENTINEL_PREFIX } from "./verify-fresh-review-context.mts";
+import { CHECKPOINT_SENTINEL_PREFIX } from "../lib/checkpoint-sentinel.mts";
 import { gateScopePrefix } from "./_gate-names.mts";
 import { sanitizeScopeSegment } from "./_dispatch-units.mts";
 import { HUMAN_SPEC_DECISION_OUTCOME } from "@dev-loops/core/loop/spec-authority";

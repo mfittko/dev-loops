@@ -5,7 +5,7 @@ import { buildParseError, isDirectCliRun, formatCliError } from "../_core-helper
 import { parseCliTokens, parsePrNumber } from "../_cli-primitives.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mts";
-import { CHECKPOINT_SENTINEL_PREFIX } from "./verify-fresh-review-context.mts";
+import { CHECKPOINT_SENTINEL_PREFIX } from "../lib/checkpoint-sentinel.mts";
 import { GATE_NAMES, gateScopePrefix } from "./_gate-names.mts";
 import { buildGateEmitPlanPath, buildGateReviewsDir } from "./_gate-artifact-paths.mts";
 

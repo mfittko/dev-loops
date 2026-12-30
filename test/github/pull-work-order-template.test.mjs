@@ -7,9 +7,11 @@ import path from "node:path";
 import { test } from "bun:test";
 import { WORK_ORDER_ROLES, WorkOrderRefusal, materializationHash, pullReceiptPath, pullWorkOrder, registerWorkOrderRole, templateReceiptPath, verifyPullReceipt, verifyPulledResult, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mts";
 import { registerRoleTemplate, roleTemplateBuilder, unregisterRoleTemplate } from "../../scripts/github/_role-template.mts";
-import { main as pullMain } from "../../scripts/github/pull-work-order.mts";
+import { runCli as pullCli } from "../../scripts/github/pull-work-order.mts";
 import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mts";
-import { withTempDir } from "../_helpers.mjs";
+import { runForCode, withTempDir } from "../_helpers.mjs";
+
+const pullMain = (argv, io) => runForCode(pullCli, argv, io);
 
 const IDENTITY = "q1790000000000-abcdef12";
 const REF = "quality:o/r#1:fixture";
@@ -223,7 +225,8 @@ test("the lookup form fails closed on a malformed .devloops instead of printing 
   await withDir(async (root) => {
     registerRoleTemplate("quality", () => ({ ok: true, text: "# Built\n" }));
     await writeFile(path.join(root, ".devloops"), "version: 1\nstrategy: [unterminated\n", "utf8");
-    await assert.rejects(runMain(["--role", "quality"], { cwd: root }));
+    const failed = await runMain(["--role", "quality"], { cwd: root });
+    assert.deepEqual({ status: failed.status, stdout: failed.stdout }, { status: 2, stdout: "" });
   });
 });
 

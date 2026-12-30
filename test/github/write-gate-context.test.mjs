@@ -14,7 +14,7 @@ import { resolveReviewerRole } from "@dev-loops/core/config/role-routing";
 import { resolveGateAnglesDynamic } from "@dev-loops/core/loop/gate-angle-selection";
 import { resolveGateAngles } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { composeReviewerPromptText, DIFF_PART_MAX_BYTES, DIFF_PART_MAX_LINES } from "@dev-loops/core/loop/review-dispatch-plan";
-import { isWithinDirectory } from "../../scripts/github/verify-fresh-review-context.mts";
+import { isWithinDirectory } from "../../scripts/lib/checkpoint-sentinel.mts";
 import { buildGrantQuestion, ASK_APPROVAL_KEY_RECOVERY } from "@dev-loops/core/github/ask-merge-approval";
 import { initGitFixture, makeGhMock, makeRoundGrantEnv, runGitFixture, trustGhEntries, useGhBridge } from "../_helpers.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mts";

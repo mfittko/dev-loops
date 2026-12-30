@@ -383,7 +383,6 @@ const LISTED = {
       "scripts/github/_carried-verdict.mts -> scripts/github/classify-base-merge-carry.mts",
       "scripts/github/_stale-round-retirement.mts -> scripts/github/retire-gate-round.mts",
     ],
-    "types-dispatch": ["scripts/github/_stale-round-retirement.mts -> scripts/github/verify-fresh-review-context.mts"],
     "runner-review": [
       "scripts/github/_review-thread-mutations.mts -> scripts/github/capture-review-threads.mts",
       "scripts/loop/_copilot-convergence-carry.mts -> scripts/github/capture-review-threads.mts",

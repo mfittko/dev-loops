@@ -2,7 +2,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { isDirectCliRun } from "../_core-helpers.mts";
-import { emitResult } from "../lib/jq-output.mts";
+import { runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { composeReviewerPromptText } from "@dev-loops/core/loop/review-dispatch-plan";
 import { buildGateBriefingPrefixPath, buildGateBriefingVolatilePath } from "./_gate-artifact-paths.mts";
 import { recordDispatchPromptLayout } from "./record-dispatch-prompt-layout.mts";
@@ -37,21 +37,27 @@ const REFUSAL_MESSAGE = "scripts/github/compose-reviewer-prompt.mjs's CLI is not
  * pre-validated by the emitter, which derives them from the gate-context
  * artifact + resolveFanoutGroups units.
  *
- * @returns {Promise<{ composed: boolean, reason?: string, recorded?: boolean,
- *   promptPath?: string, prefixPath?: string, promptLength?: number,
- *   sectionBytes?: { prefix: number, volatile: number, suffix: number }, truncated?: boolean }>}
- *   `composed: false` (with `reason`) is a caller-recoverable refusal (missing
- *   prefix record, unreadable/empty suffix, or the composer's own shape refusal);
- *   filesystem/record errors reject.
+ * `composed: false` (with `reason`) is a caller-recoverable refusal (missing
+ * prefix record, unreadable/empty suffix, or the composer's own shape refusal);
+ * filesystem/record errors reject.
  */
-export async function composeAndRecordReviewerPrompt({ repo, pr, gate, headSha, scope, angleSuffixFile, tmpRoot }) {
+export async function composeAndRecordReviewerPrompt({ repo, pr, gate, headSha, scope, angleSuffixFile, tmpRoot }: Parameters<typeof buildGateBriefingPrefixPath>[0] & {
+  scope: string;
+  angleSuffixFile: string;
+  headSha: string;
+  tmpRoot?: string;
+}): Promise<
+  | { composed: false; reason: string; recorded?: undefined }
+  | { composed: true; recorded: false; promptPath: string; prefixPath: string; reason: string | undefined }
+  | { composed: true; recorded: true; reason?: undefined; promptPath: string; prefixPath: string; promptLength: number; sectionBytes: { prefix: number; volatile: number; suffix: number }; truncated: boolean | undefined }
+> {
   const prefixPath = buildGateBriefingPrefixPath({ repo, pr, gate, headSha, tmpRoot });
   const volatilePath = buildGateBriefingVolatilePath({ repo, pr, gate, headSha, tmpRoot });
 
   let prefixBytes;
   try {
     prefixBytes = await readFile(prefixPath, "utf8");
-  } catch (err) {
+  } catch (err: any) {
     if (err?.code === "ENOENT") {
       return { composed: false, reason: `no invariant-prefix record at ${JSON.stringify(prefixPath)} — run write-gate-context.mjs for this (gate, headSha) first` };
     }
@@ -69,14 +75,14 @@ export async function composeAndRecordReviewerPrompt({ repo, pr, gate, headSha, 
   let angleSuffix;
   try {
     angleSuffix = await readFile(path.resolve(process.cwd(), angleSuffixFile), "utf8");
-  } catch (err) {
+  } catch (err: any) {
     return { composed: false, reason: `--angle-suffix-file ${JSON.stringify(angleSuffixFile)} is unreadable (${err.code ?? "error"})` };
   }
 
   let composed;
   try {
     composed = composeReviewerPromptText({ prefixBytes, volatileBytes, angleSuffix });
-  } catch (err) {
+  } catch (err: any) {
     return { composed: false, reason: err.message };
   }
 
@@ -100,14 +106,14 @@ export async function composeAndRecordReviewerPrompt({ repo, pr, gate, headSha, 
 // (GATE-EXEC-FANOUT-DISPATCH-EMIT). Refuse unconditionally (except --help)
 // rather than compose anything, so this latent trap can no longer be
 // reached via the CLI.
-export async function main(argv = process.argv.slice(2)) {
-  if (argv.includes("--help") || argv.includes("-h")) {
-    process.stdout.write(`${USAGE}\n`);
-    return 0;
-  }
-  return emitResult({ ok: false, error: REFUSAL_MESSAGE });
+const SHELL: CommandShell<OutputOptions, unknown> = {
+  usage: `${USAGE}\n`,
+  parse: (argv) => ({ help: argv.includes("--help") || argv.includes("-h") }),
+  operate: () => ({ ok: false, error: REFUSAL_MESSAGE }),
+};
+
+export async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  process.exitCode = await main();
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
