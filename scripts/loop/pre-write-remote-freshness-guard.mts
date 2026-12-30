@@ -5,7 +5,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { isBranchName, normalizeBaseBranch } from "../lib/anchor-base-ref.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, ONE_DASH_OUTPUT_OPTIONS,runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 
 const USAGE = `Usage: pre-write-remote-freshness-guard.mjs (--branch <name> | --base <name>)\nRefresh remote branch state before starting local file writes (--branch), or check that HEAD contains the current origin/<base> (--base; exits nonzero with base_stale_integrate_first when stale, base_fetch_failed when the fetch fails or times out, or base_not_origin_branch for a SHA, revision expression or non-origin remote ref). --branch exits nonzero with remote_ahead, or with remote_branch_missing and a recovery when origin has no such branch.\n\n${JQ_OUTPUT_USAGE}`;
@@ -144,7 +144,7 @@ interface Seams {
   gitCommand?: string;
 }
 
-const OPTIONS: Record<string, OptionSpec> = { ...COMMAND_OPTIONS, branch: { type: "string" }, base: { type: "string" } };
+const OPTIONS: Record<string, OptionSpec> = { ...COMMAND_OPTIONS, ...ONE_DASH_OUTPUT_OPTIONS, branch: { type: "string" }, base: { type: "string" } };
 
 export function parseRemoteFreshnessGuardCliArgs(argv: readonly string[]): Options {
   const options: Options = { help: false, branch: undefined, base: undefined, ...parseCommandArgs<Options>(argv, OPTIONS, parseError, { positionalLabel: null }) };

@@ -4,7 +4,7 @@ import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs, parsePositiveInteger, runChild } from "../_cli-primitives.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, ONE_DASH_OUTPUT_OPTIONS,runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 interface Git {
   repoRoot: string;
@@ -101,15 +101,18 @@ interface Seams {
   gitCommand?: string;
 }
 
+// A threshold with one leading dash reaches its own integer refusal.
+const THRESHOLD: OptionSpec = { type: "string", flagPattern: /^--/u };
 const OPTIONS: Record<string, OptionSpec> = {
   ...COMMAND_OPTIONS,
+  ...ONE_DASH_OUTPUT_OPTIONS,
   paths: { type: "string" },
   "paths-file": { type: "string" },
   root: { type: "string" },
-  "max-lines": { type: "string" },
-  "duplicate-window-lines": { type: "string" },
-  "branch-threshold": { type: "string" },
-  "thin-wrapper-max-lines": { type: "string" },
+  "max-lines": THRESHOLD,
+  "duplicate-window-lines": THRESHOLD,
+  "branch-threshold": THRESHOLD,
+  "thin-wrapper-max-lines": THRESHOLD,
   output: { type: "string" },
 };
 

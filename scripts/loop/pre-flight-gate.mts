@@ -11,7 +11,7 @@ import {
 } from "@dev-loops/core/loop/worktree-guard";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
 import { WORKTREE_LIST_FAILED, WORKTREE_REFUSALS } from "./_worktree-refusals.mts";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, ONE_DASH_OUTPUT_OPTIONS,runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 const DEVLOOPS_PREFLIGHT_BYPASS_VAR = "DEVLOOPS_PREFLIGHT_BYPASS";
 const USAGE = `Usage:
@@ -46,6 +46,7 @@ interface Seams {
 
 const OPTIONS: Record<string, OptionSpec> = {
   ...COMMAND_OPTIONS,
+  ...ONE_DASH_OUTPUT_OPTIONS,
   "expected-branch": { type: "string" },
   "check-subagents": { type: "boolean", inline: "ignore" },
 };

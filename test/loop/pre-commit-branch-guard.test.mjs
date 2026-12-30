@@ -52,6 +52,22 @@ test("parseBranchGuardCliArgs parses --expected-branch", () => {
   assert.equal(options.help, false);
 });
 
+test("parseBranchGuardCliArgs accepts a one-dash value for --jq and --fields", () => {
+  assert.equal(parseBranchGuardCliArgs(["--expected-branch", "a", "--jq", "-x"]).jq, "-x");
+  assert.equal(parseBranchGuardCliArgs(["--expected-branch", "a", "--fields", "-x"]).fields, "-x");
+});
+
+test("branch guard prints the JSON error and exits 1 when the git binary is missing", async () => {
+  let errText = "";
+  const saved = process.exitCode;
+  await runCli(["--expected-branch", "main"], { stdout: { write: () => {} }, stderr: { write: (chunk) => { errText += chunk; } }, gitCommand: "this-binary-does-not-exist-xyz" });
+  assert.equal(process.exitCode, 1);
+  process.exitCode = saved ?? 0;
+  const parsed = JSON.parse(errText);
+  assert.equal(parsed.ok, false);
+  assert.match(parsed.error, /this-binary-does-not-exist-xyz/);
+});
+
 test("branch guard exits 0 when branch matches expected", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "branch-guard-test-"));
   const logFile = path.join(tempDir, "git.log");

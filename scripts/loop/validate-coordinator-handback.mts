@@ -23,7 +23,7 @@ A verdictRefusal needs nextAction "fix_ci_failure".
 A pre-PR decision stop omits both pr and head and sets a non-empty status other than gate_round_end, fix_pass_end and gate_verdict_posted.
 Optional: status, and routineBoundaries (the gate-round and fix-pass ends this run already crossed; missing counts as 0). A round-boundary packet (status gate_round_end, fix_pass_end, gate_verdict_posted or none) with a routine nextAction refuses as routine_boundary below 3 routine boundaries.
 Optional: openQuestions, an array of {question, scope} where scope is one of ${OPERATOR_QUESTION_SCOPES.join(", ")}. A value that is not such an array, an empty question or an unlisted scope refuses as question_not_operator_scope; the coordinator answers any other question itself.
-Stdout: {ok:true}, {ok:false, refusal, message[, missing][, recovery on missing_fields, verdict_refusal_route, question_not_operator_scope, routine_boundary, execution_required, execution_target_mismatch and the receipt refusals]}, or {ok:false, error} for a usage error or unreadable packet.
+Stdout: {ok:true}, {ok:false, refusal, message[, missing][, recovery on missing_fields, verdict_refusal_route, question_not_operator_scope, routine_boundary, execution_required, execution_target_mismatch and the receipt refusals]}, or {ok:false, error[, recovery on an unknown option or argument]} for a usage error or unreadable packet.
 Exit codes: 0 valid, 1 refused, unreadable packet or usage error, 2 invalid --jq/--fields filter.
 Every accepted packet writes one stderr line: \`handback: accepted nextAction=<nextAction> packet=<path>\`.
 Board: with queue.statusColumns.on_hold set in .devloops and a board configured, an accepted packet with nextAction await_final_human_approval or report_blocked, or with a non-empty openQuestions, moves the work-order target item from In Progress to that column (a PR target: its closing issue, else the PR). A card in another column stays. The move has a 20 s budget. A failed move writes one stderr line \`handback: board move of item <n> to "<column>" failed: <reason>\` and never changes stdout or the exit code.
@@ -32,7 +32,6 @@ ${JQ_OUTPUT_USAGE}`;
 
 const BOARD_BUDGET_MS = 20000;
 
-/** Best-effort move of the target item from In Progress to the configured On hold column. Writes at most one failure line and never throws. */
 interface Target {
   repo: string;
   issue?: number | null;
@@ -48,6 +47,7 @@ interface Park {
   stderr: { write(text: string): unknown };
 }
 
+/** Best-effort move of the target item from In Progress to the configured On hold column. Writes at most one failure line and never throws. */
 async function parkOnHold({ target, cwd, env, runChild, budgetMs, stderr }: Park) {
   const first = target?.issue ?? target?.pr;
   if (first == null) return;

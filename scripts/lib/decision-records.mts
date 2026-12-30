@@ -31,14 +31,13 @@ export function isMissing(error: unknown) {
   return code === "ENOENT" || code === "ENOTDIR";
 }
 
-export async function loadKnownRuleIds(repoRoot: string): Promise<{ ids: Set<string>; skipped?: string }> {
+export async function loadKnownRuleIds(repoRoot: string): Promise<{ ids: Set<string>; skipped?: undefined } | { skipped: string; ids?: undefined }> {
   const file = path.join(repoRoot, "skills", "docs", "required-rules.json");
   let text;
   try {
     text = await readFile(file, "utf8");
   } catch (error) {
-    // cast: a caller reads `ids` only without `skipped`.
-    if (isMissing(error)) return { skipped: `no registry at ${file}` } as { skipped: string; ids: Set<string> };
+    if (isMissing(error)) return { skipped: `no registry at ${file}` };
     throw error;
   }
   let parsed;

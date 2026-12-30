@@ -91,6 +91,10 @@ test("parseRefinementAuditCliArgs rejects invalid threshold values", () => {
     () => parseRefinementAuditCliArgs(["--paths", "AGENTS.md", "--max-lines", "0"]),
     /--max-lines must be a positive integer/i,
   );
+  assert.throws(
+    () => parseRefinementAuditCliArgs(["--paths", "AGENTS.md", "--max-lines", "-1"]),
+    /--max-lines must be a positive integer/i,
+  );
 });
 
 test("missing scope args fail closed", async () => {

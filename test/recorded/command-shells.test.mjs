@@ -140,7 +140,9 @@ const DIFFERENCES = {
 // The help texts that differ from the record. The probe refuses a wrong output filter before it polls, so it lists exit 2.
 // Withdraw writes the suppression marker before the removal and deletes it when nothing was withdrawn.
 // A withdrawal failure of the request command names the next command in "recovery".
+// The hand-back usage names the recovery of an unknown option.
 const HELP_CHANGES = {
+  "scripts/loop/validate-coordinator-handback.mjs": (help) => help.replace("or {ok:false, error} for a usage error", "or {ok:false, error[, recovery on an unknown option or argument]} for a usage error"),
   "scripts/github/probe-copilot-review.mjs": (help) => help.replace("\n  3  Comment trust", "\n  2  Invalid --jq filter\n  3  Comment trust"),
   "scripts/github/request-copilot-review.mjs": (help) => help.replace('{ "ok": false, "error": "..." }', '{ "ok": false, "error": "...", "recovery"?: "..." }'),
   "scripts/github/withdraw-copilot-review-request.mjs": (help) => help.replace("On success\nthis also writes", "Before the\nremoval this writes")

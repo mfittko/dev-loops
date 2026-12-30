@@ -536,12 +536,11 @@ export async function evaluateAdrTripwire({
 }: { base?: string; head?: string; prBody?: string; repoRoot?: string; env?: NodeJS.ProcessEnv } = {}) {
   assertPlausibleRef(base, "--base");
   assertPlausibleRef(head, "--head");
-  const gitEnv = gitEnvNoDirOverrides(env);
-  const nameStatusOutput = runGit(["diff", "--find-renames", "--name-status", `${base}...${head}`], { repoRoot, env: gitEnv });
+  const nameStatusOutput = runGit(["diff", "--find-renames", "--name-status", `${base}...${head}`], { repoRoot, env });
   const files = parseNameStatus(nameStatusOutput);
   // Read base contents at the merge base so they match the three-dot diff above.
   let baseRef = base;
-  try { baseRef = runGit(["merge-base", base, head], { repoRoot, env: gitEnv }).trim() || base; } catch { /* keep base tip */ }
+  try { baseRef = runGit(["merge-base", base, head], { repoRoot, env }).trim() || base; } catch { /* keep base tip */ }
   const baseContents: Contents = {};
   const headContents: Contents = {};
   for (const file of files) {
@@ -549,11 +548,11 @@ export async function evaluateAdrTripwire({
       || isConfigSource(file.path) || isConfigSource(file.origPath);
     if (!isScannedSurface) continue;
     if (file.origPath) {
-      try { baseContents[file.origPath] = runGit(["show", `${baseRef}:${file.origPath}`], { repoRoot, env: gitEnv }); } catch { /* absent at base */ }
+      try { baseContents[file.origPath] = runGit(["show", `${baseRef}:${file.origPath}`], { repoRoot, env }); } catch { /* absent at base */ }
     } else {
-      try { baseContents[file.path] = runGit(["show", `${baseRef}:${file.path}`], { repoRoot, env: gitEnv }); } catch { /* absent at base */ }
+      try { baseContents[file.path] = runGit(["show", `${baseRef}:${file.path}`], { repoRoot, env }); } catch { /* absent at base */ }
     }
-    try { headContents[file.path] = runGit(["show", `${head}:${file.path}`], { repoRoot, env: gitEnv }); } catch { /* absent at head */ }
+    try { headContents[file.path] = runGit(["show", `${head}:${file.path}`], { repoRoot, env }); } catch { /* absent at head */ }
   }
   // Effective-file comparisons also need unchanged siblings.
   const layers: [(file: ChangedFile) => boolean, readonly string[]][] = [[touchesFamily, DEVLOOPS_CONFIG_PATHS], [touchesPiDefaults, piDefaultsPaths]];
@@ -561,17 +560,17 @@ export async function evaluateAdrTripwire({
     if (!files.some(matches)) continue;
     for (const name of paths) {
       if (baseContents[name] === undefined) {
-        try { baseContents[name] = runGit(["show", `${baseRef}:${name}`], { repoRoot, env: gitEnv }); } catch { /* absent at base */ }
+        try { baseContents[name] = runGit(["show", `${baseRef}:${name}`], { repoRoot, env }); } catch { /* absent at base */ }
       }
       if (headContents[name] === undefined) {
-        try { headContents[name] = runGit(["show", `${head}:${name}`], { repoRoot, env: gitEnv }); } catch { /* absent at head */ }
+        try { headContents[name] = runGit(["show", `${head}:${name}`], { repoRoot, env }); } catch { /* absent at head */ }
       }
     }
   }
   // decisions.triggerPaths applies to every diff, so read the effective family file at head.
   for (const name of DEVLOOPS_CONFIG_PATHS) {
     if (headContents[name] === undefined) {
-      try { headContents[name] = runGit(["show", `${head}:${name}`], { repoRoot, env: gitEnv }); } catch { /* absent at head */ }
+      try { headContents[name] = runGit(["show", `${head}:${name}`], { repoRoot, env }); } catch { /* absent at head */ }
     }
     if (headContents[name] !== undefined) break;
   }

@@ -380,7 +380,7 @@ export async function buildImplementationBrief({ body = "", repoRoot = process.c
   // Root-independent reason: the brief's output must not carry a checkout path.
   if (registry.skipped) findings.push({ kind: "missing_rule_registry", reason: "no skills/docs/required-rules.json under --repo-root" });
   const citedRuleIds = new Set();
-  if (!registry.skipped) {
+  if (registry.ids) {
     // The brief and the spec lint must agree on what counts as a citation:
     // both read prose through the SAME fence-stripping helper, so an ID that
     // only appears inside a fenced example is not reported as cited.
