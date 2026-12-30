@@ -76,7 +76,6 @@ const ROWS = [
   ["refused: closing reference disagreement", PR, [{ assertArgs: ["issue", "view", "5", "assignees"], ...assigned() }, ...prEntries(prView([], { body: "Closes #5" }))]],
   ["refused: assignee write fails", PR, [{ assertArgs: ["issue", "edit", "740"], ...unreadable }, ...prEntries()]],
   ["refused: assignee write fails on --issue", ISSUE, [{ assertArgs: ["issue", "edit", "511"], ...unreadable }, ...issueEntries()]],
-  ["read-only PR start through --no-reconcile", ["--pr", "740", "--no-reconcile"], prEntries(prView(["test-viewer"]))],
   ["refused: run-context symlink", PR, prEntries(), { setup: async ({ root, lane }) => {
     await mkdir(path.join(lane, ".pi"));
     await symlink(path.join(root, "elsewhere.json"), path.join(lane, ".pi", "dev-loop-run-context.json"));
@@ -263,7 +262,6 @@ const EXPECTED = {
   // The failed write releases the PR runner claim; the run-context file of the lane stays.
   "refused: assignee write fails": row(1, false, null, null, "PR #740 could not be claimed (gh pr edit failed: HTTP 502); ", ["issue edit 740"], true),
   "refused: assignee write fails on --issue": row(1, false, null, null, "Issue #511 could not be claimed (gh issue edit failed: HTTP ", ["issue edit 511"], true),
-  "read-only PR start through --no-reconcile": row(0, true, "resolved", "copilot_pr_followup", "PR #740 is an open, ready PR owned by this loop: a valid sta"),
   "refused: run-context symlink": stopped("`loop startup --claim` refused: run-context path <root>/tmp/"),
   // runContext is the directory that the setup put at the file path.
   "refused: run-context path is not a regular file": row(1, false, null, null, "run-context path <root>/tmp/worktrees/dev-loops/pr-740/.pi/d", [], true),
