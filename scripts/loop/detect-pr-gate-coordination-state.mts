@@ -1216,7 +1216,7 @@ export async function loadPrGateCoordinationContext(options, baseRuntime = {}) {
   });
   const { facts, reviewSummary, bodyFeedback } = await readCopilotFacts(
     { repo: options.repo, pr: options.pr, prData, draftGateResetAtMs, parsedThreads, copilotRequested },
-    { requestNotObservable: { repoRoot: runtime.repoRoot ?? resolveRepoRoot(process.cwd()), checkpointDir: runtime.checkpointDir, baseOnlyMerge: runtime.baseOnlyMerge } },
+    { signal: true, requestNotObservable:{ repoRoot: runtime.repoRoot ?? resolveRepoRoot(process.cwd()), checkpointDir: runtime.checkpointDir, baseOnlyMerge: runtime.baseOnlyMerge } },
     runtime,
   );
   // The gate-ENTRY body-feedback check consumes the same evaluateCopilotConvergence

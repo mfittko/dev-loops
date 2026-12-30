@@ -127,7 +127,7 @@ const APPROVAL = [0, ["run_pre_approval_gate", "pre_approval_gate_needed", "read
 const SUPPRESSED = [0, ["suppressed_post_convergence", null], []];
 const REQUESTED = [0, ["requested", null], POST];
 
-// Each command reads its own facts: the rows after `refused` record where the results differ today.
+// The rows after `refused` are the cases where one command read a fact that another did not.
 const EXPECTED = {
   readable: {
     "loop-state": [0, ["waiting_for_ci", "none", null, 1], []],
@@ -145,8 +145,8 @@ const EXPECTED = {
   "high signal in the last round": {
     "loop-state": [0, ["waiting_for_ci", "none", "high", 3], []],
     handoff: [0, ["stop", "waiting_for_ci", "none", "high", 3, null], []],
-    request: REQUESTED,
-    detector: [0, ["request_copilot_review", "post_draft_external_review", "low_signal_converged"], []],
+    request: [0, ["suppressed_same_head_clean", null], []],
+    detector: [0, ["request_copilot_review", "post_draft_external_review", "ready_to_rerequest_review"], []],
   },
   "failed run that the rollup does not show": {
     "loop-state": [0, ["blocked_needs_user_decision", "failure", null, 1], []],
