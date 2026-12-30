@@ -4,10 +4,12 @@ import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { runCli as runCommentIssue, parseCommentIssueCliArgs } from "../../scripts/github/comment-issue.mts";
+import { runCli as commentIssueCommand, parseCommentIssueCliArgs } from "../../scripts/github/comment-issue.mts";
 import { runCli as runEditComment, parseEditCommentCliArgs } from "../../scripts/github/edit-comment.mts";
 import { OPERATOR_OWNED_LINES } from "../../packages/core/src/github/operator-owned-lines.mts";
-import { captureStream, makeGhStub } from "../_helpers.mjs";
+import { captureStream, exitCodeOf, makeGhStub } from "../_helpers.mjs";
+
+const runCommentIssue = exitCodeOf(commentIssueCommand);
 
 const SHA = "a".repeat(40);
 const operatorMarker = `<!-- dev-loops:copilot-body-disposition review=9 head=${SHA} operator -->`;

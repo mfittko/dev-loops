@@ -139,6 +139,18 @@ const DIFFERENCES = {
   ...Object.fromEntries(["submit", "status", "promote"].map((sub) => [`scripts/loop/steer-loop.mjs ${sub} --help`, {
     stdout: JSON.parse(text).commands["scripts/loop/steer-loop.mjs"][`${sub} --help`].stdout.replace('"error": "...", "usage": "..."', '"error": "...", "recovery"?: "...", "hint"?: "..."'),
   }])),
+  // These help texts named a `usage` key that an argument error does not print.
+  // manage-sub-issues also names the `recovery` key of a failed write.
+  ...Object.fromEntries([
+    ["resolve-tracker-local-spec", ["--help"], (help) => help],
+    ["manage-sub-issues", ["--help", "list --help", "add --help", "reorder --help", "verify --help"],
+      (help) => help.replace('gh/runtime failures:\n    { "ok": false, "error": "..." }', 'gh/runtime failures:\n    { "ok": false, "error": "...", "recovery"?: "..." }')],
+  ].flatMap(([script, calls, runtime]) => calls.map((args) => [`scripts/github/${script}.mjs ${args}`, {
+    stdout: runtime(JSON.parse(text).commands[`scripts/github/${script}.mjs`][args].stdout.replace(
+      '{ "ok": false, "error": "...", "usage": "..." }',
+      '{ "ok": false, "error": "...", "recovery"?: "...", "hint"?: "..." }',
+    )),
+  }]))),
 };
 
 // The help texts that differ from the record. The probe refuses a wrong output filter before it polls, so it lists exit 2.
