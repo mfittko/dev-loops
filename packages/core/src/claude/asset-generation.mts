@@ -29,7 +29,7 @@
 
 import { parse as parseYaml } from "yaml";
 
-import { resolveRoleModel } from "../config/config.mts";
+import { resolveRoleModel } from "../config/role-routing.mts";
 
 /** Pi→Claude tool-name map. A Pi name may expand to multiple Claude tools (search→Grep,Glob). */
 export const TOOL_NAME_MAP = Object.freeze({

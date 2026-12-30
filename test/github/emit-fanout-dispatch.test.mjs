@@ -14,7 +14,8 @@ import { readCompletedAnglesForHead, renderPrBodyRead, renderRequiredReadLine } 
 import { parseWriteGateContextCliArgs, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mts";
 import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
 import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mts";
-import { loadDevLoopConfig, resolveReviewerRole } from "@dev-loops/core/config";
+import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { resolveReviewerRole } from "@dev-loops/core/config/role-routing";
 import { resolveGateAnglesDynamic } from "@dev-loops/core/loop/gate-angle-selection";
 import { resolveGateAngles } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { fileURLToPath } from "node:url";

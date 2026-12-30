@@ -5,7 +5,8 @@ import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
-import { loadDevLoopConfigStrict, resolveRoleModel } from "@dev-loops/core/config";
+import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
+import { resolveRoleModel } from "@dev-loops/core/config/role-routing";
 import { main } from "../../scripts/loop/ask-second-refiner.mts";
 import { initGitFixture, withTempDir } from "../_helpers.mjs";
 

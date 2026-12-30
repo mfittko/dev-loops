@@ -3,7 +3,8 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { resolveBaseBranch, resolveWorkflowConfig } from "@dev-loops/core/config";
+import { resolveWorkflowConfig } from "@dev-loops/core/config";
+import { resolveBaseBranch } from "../lib/git-delta.mts";
 import { ghCommandFailed } from "@dev-loops/core/github/gh";
 import { ghSync } from "@dev-loops/core/github/gh-call-log";
 import { detectRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";

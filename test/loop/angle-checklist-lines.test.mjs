@@ -4,7 +4,8 @@ import { test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { loadDevLoopConfig, resolveReviewerRole } from "@dev-loops/core/config";
+import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { resolveReviewerRole } from "@dev-loops/core/config/role-routing";
 
 // A1, A2, A5 and A7 merged into K2, I2, CS1 and PK1 (same-angle duplicates).
 const A_LINES = {

@@ -2,7 +2,8 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { loadDevLoopConfig, resolveBaseBranch } from "@dev-loops/core/config";
+import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { resolveBaseBranch } from "../lib/git-delta.mts";
 import { rethrowParseArgsError } from "@dev-loops/core/cli/primitives";
 import { extractIssueFromBranchSlug } from "@dev-loops/core/github/closing-ref-guard";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";

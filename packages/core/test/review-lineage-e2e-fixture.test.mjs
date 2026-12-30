@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 
 import { consolidateFanin } from "../src/loop/gate-fanin.mts";
-import { resolveRoleModel } from "../src/config/config.mts";
+import { resolveRoleModel } from "../src/config/role-routing.mts";
 
 // The mandatory primer barrier is retired, so this case keeps only the Codex
 // model-inheritance assertions and the fan-in verdict, with no primer phase.
