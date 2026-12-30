@@ -243,6 +243,7 @@ export async function reconcileGateEvidenceStatus(options: { repo: string; pr: n
     return { ...base, refired: false, dryRun: dryRun === true };
   }
 
+  // cast: resolveGateEvidenceStatusReconcile returns `refire` only with a run id.
   await rerunWorkflowRun({ repo, runId: decision.runId as string }, { ...api(runtime), runChild });
   return { ...base, refired: true };
 }

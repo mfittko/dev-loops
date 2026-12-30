@@ -313,7 +313,7 @@ async function selectDispositionTargets(threads: ReviewThread[], login: string, 
       severity: marker.severity,
       angle: marker.angle,
       fp: marker.fp,
-      judgeDisposition: judgement!.disposition!, // cast (both `!`): isDeferredAtRound passed, so there is a defer judgement.
+      judgeDisposition: judgement!.disposition!, // cast (`disposition!` and each `judgement!` on this and the next two lines): isDeferredAtRound passed, so there is a defer judgement.
       judgeReason: judgement!.reason ?? null,
       judgeRationale: judgement!.rationale ?? null,
       body: thread.body,
@@ -463,7 +463,7 @@ async function runDispositionPass({ repo, pr, gate, headSha, tmpRoot, repoRoot, 
       const message = `${GATE_REJECT_CLOSE_REPLY_PREFIX}round ${round}, fingerprint ${target.fp}, severity nit, angle ${target.angle}): ${buildMeritRationale({ body: target.body, judgeReason: target.judgeReason, judgeRationale: target.judgeRationale })} A nit is never deferred or filed, so this thread closes with the cluster rationale.`;
       await replyAndMaybeResolve(
         { repo, pr, commentId: target.commentId, threadId: target.threadId, body: message, resolve: true, validatedSnapshot: snapshot, allowedRefs: allowedRefs as never[] },
-        { env, ghCommand, runChild } as never, // cast: as above.
+        { env, ghCommand, runChild } as never, // casts (this `as never` and `allowedRefs as never[]` above): replyAndMaybeResolve has no types yet, infers `never[]` from its default, and its runtime type omits `runChild`.
       );
       deferredResolved += 1;
     } catch (err) {

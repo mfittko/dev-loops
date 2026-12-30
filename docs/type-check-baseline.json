@@ -12,7 +12,6 @@
   "scripts/github/create-issue.mts": 25,
   "scripts/github/create-label.mts": 11,
   "scripts/github/create-pr.mts": 111,
-  "scripts/github/detect-checkpoint-evidence.mts": 176,
   "scripts/github/detect-linked-issue-pr.mts": 8,
   "scripts/github/edit-comment.mts": 11,
   "scripts/github/edit-issue.mts": 19,
