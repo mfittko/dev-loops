@@ -248,20 +248,16 @@ interface Options extends OutputOptions {
   argv: string[];
 }
 
-interface Seams {
-  runNpx?: RunNpx;
-}
-
-const SHELL: CommandShell<Options, Awaited<ReturnType<typeof runRepoWiki>>, Seams> = {
+const SHELL: CommandShell<Options, Awaited<ReturnType<typeof runRepoWiki>>> = {
   usage: "",
   parse: (argv) => ({ argv }),
-  operate: ({ argv }, { runNpx }) => runRepoWiki(argv, undefined, { runNpx }),
+  operate: ({ argv }) => runRepoWiki(argv),
   formatError: (error) => (error instanceof Error ? error.message : String(error)),
   render: () => "",
   exitCode: (result) => (result.ok ? 0 : result.status),
 };
 
-export async function runCli(argv: string[], io?: CommandIo & Seams) {
+export async function runCli(argv: string[], io?: CommandIo) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
