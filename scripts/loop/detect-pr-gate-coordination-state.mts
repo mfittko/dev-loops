@@ -52,7 +52,7 @@ import { checkLowOnlyDraftExit, loadDeliveredHandoff, verifyFixerDisposition } f
 import { fetchGithubReviewThreadsPayload } from "../github/capture-review-threads.mts";
 import { countUnresolvedGateAuthoredThreadsFromRawNodes, declineClosedFingerprints, isStaleJudgeActFingerprint, priorPreApprovalCodeAct } from "../github/_round-ledger.mts";
 import { fingerprintFinding } from "../github/_gate-finding-text.mts";
-import { fixedActThreadMembers, isDeferredGateThread, parseFindingMarker, readableFindingMarkers, resolvedGateThreadsOf, unreadableFindingMarkers } from "../github/_finding-markers.mts";
+import { fixedActThreadMembers, isDeferredGateThread, parseFindingMarker, readableFindingMarkers, resolvedGateThreadsOf, startsUnreadable } from "../github/_finding-markers.mts";
 import { resolveAuthenticatedLogin } from "../github/_viewer-login.mts";
 import { detectPostConvergenceSignificantChange } from "./_post-convergence-change.mts";
 import { detectCheckpointEvidence } from "../github/detect-checkpoint-evidence.mts";
@@ -1116,7 +1116,7 @@ export async function onlyStaleGateRoundThreadsOpen({ threadsPayload, repo, pr, 
       const marker = parseFindingMarker(body);
       // No fixer can close a thread without a readable marker, so it must not hold the round: the clean post names the comment.
       const readable = readableFindingMarkers(body);
-      if (readable.length === 0 && unreadableFindingMarkers(body).length > 0) continue;
+      if (readable.length === 0 && startsUnreadable(body)) continue;
       if (!marker || parseFindingMarker(readable[0]?.[0])?.severity === "question") return false;
       for (const [, fp] of readable) {
         if (!(await isStaleJudgeActFingerprint({ repo, pr, gate, headSha: currentHeadSha, tmpRoot, repoRoot, fp }))) return false;

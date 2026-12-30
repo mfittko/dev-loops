@@ -6765,6 +6765,9 @@ describe("onlyStaleGateRoundThreadsOpen", () => {
     const unreadable = threadNode();
     unreadable.comments.nodes[0].body = unreadable.comments.nodes[0].body.replace(" round=1", "");
     assert.equal(await staleCase([ACT_AT_A], { threads: [unreadable] }), true);
+    // A comment that only quotes a broken marker on a later line is not skipped.
+    unreadable.comments.nodes[0].body = `a note\n${unreadable.comments.nodes[0].body}`;
+    assert.equal(await staleCase([ACT_AT_A], { threads: [unreadable] }), false);
   });
 
   // The ledger rejects the finding, so a marker that counts gives false and a skipped thread gives true.
