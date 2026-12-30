@@ -18,7 +18,8 @@ import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mts";
 import { buildFanoutEnforcement } from "../../scripts/github/detect-checkpoint-evidence.mts";
 import { parseUpsertCheckpointVerdictCliArgs } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import { FULL_HEAD_SHA_RE, normalizeFullHeadSha } from "../../scripts/lib/head-sha.mts";
-import { parseRetireGateRoundArgs, retireGateRound } from "../../scripts/github/retire-gate-round.mts";
+import { parseRetireGateRoundArgs } from "../../scripts/github/retire-gate-round.mts";
+import { retireGateRound } from "../../scripts/github/_stale-round-retirement.mts";
 import { runCli as verifyBriefingPrefixesCli } from "../../scripts/github/verify-briefing-prefixes.mts";
 import { runCli as verifyDispatchPromptLayoutCli } from "../../scripts/github/verify-dispatch-prompt-layout.mts";
 

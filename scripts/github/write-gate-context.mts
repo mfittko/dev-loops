@@ -40,8 +40,7 @@ import { checkBaseFreshness as checkBaseFreshnessDefault } from "../loop/pre-wri
 import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mts";
 import { HARNESS_VALUES, REVIEWER_UNIT_MAX_ANGLES, resolveReviewerUnitBound } from "@dev-loops/core/loop/reviewer-unit-bound";
 import { configuredFanoutGroupNames, dispatchUnitScope, expandDispatchUnits, packDispatchUnits, sanitizeScopeSegment } from "./_dispatch-units.mts";
-import { retireGateRound } from "./retire-gate-round.mts";
-import { bodyOnlySupersededDigest, buildLiveRoundRecovery, buildRetireCommand, findUnfinishedSentinels, isFinishedArtifact, readBoundRoundId, retireStaleRound } from "./_stale-round-retirement.mts";
+import { bodyOnlySupersededDigest, buildLiveRoundRecovery, buildRetireCommand, findUnfinishedSentinels, isFinishedArtifact, readBoundRoundId, retireGateRound, retireStaleRound } from "./_stale-round-retirement.mts";
 import { buildAngleRequestGroups, buildReviewDispatchPlan, filterDiffForInline, splitDiffIntoParts, DIFF_PART_MAX_BYTES, DIFF_PART_MAX_LINES } from "@dev-loops/core/loop/review-dispatch-plan";
 import { resolveOperationAnglePool } from "@dev-loops/core/loop/review-operation";
 import { classifyFile, diffBlockPaths } from "@dev-loops/core/analysis/diff-analyzer";
@@ -2871,7 +2870,7 @@ async function writeGateContextBody(options: GateContextOptions, { repoRoot = pr
           findingsFiles,
           noFindingsArtifacts: true,
           tmpRoot: path.resolve(repoRoot, "tmp"),
-        } as unknown as Parameters<typeof retireGateRound>[0]);
+        });
         bodyOnlyRerun = { retired: retirement.retired, retirementDir: retirement.retirementDir, scopes };
       }
     }

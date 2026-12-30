@@ -7,7 +7,7 @@ import { test } from "bun:test";
 
 import { trustCommentFixtures, useGhBridge } from "../_helpers.mjs";
 import { evidenceDigest, renderCarriedHeadsBody } from "../../scripts/github/_carried-verdict.mts";
-import { computeBaseMergeCarry } from "../../scripts/github/classify-base-merge-carry.mts";
+import { computeBaseMergeCarry } from "../../scripts/github/_base-merge-carry.mts";
 import { readyForReview } from "../../scripts/github/ready-for-review.mts";
 import { restoreReady } from "../../scripts/github/restore-ready.mts";
 import { renderGateReviewCommentBody, summarizeExistingComment } from "../../scripts/github/upsert-checkpoint-verdict.mts";

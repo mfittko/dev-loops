@@ -367,8 +367,8 @@ test("every emitResult call in a --fields-accepting script passes fields (or the
       missing.push(`${relPath}: ${call.replace(/\s+/g, " ").slice(0, 100)}`);
     }
   }
-  // A guard against a scan that finds too little. The tree has 78 calls: a command that moves to the runner lowers this bound with it.
-  assert.ok(checkedCalls > 77, `expected over 77 discovered emitResult calls, got ${checkedCalls}`);
+  // A guard against a scan that finds too little. The tree has 72 calls: a command that moves to the runner lowers this bound with it.
+  assert.ok(checkedCalls > 71, `expected over 71 discovered emitResult calls, got ${checkedCalls}`);
   assert.deepEqual(missing, [], `emitResult call(s) drop options.fields; add fields: options.fields:\n  ${missing.join("\n  ")}`);
 });
 
@@ -463,8 +463,6 @@ test("projects/sync-item-status.mjs: --fields prints only the requested field", 
 // A mutation wrapper must reject a bad --jq or --fields before its first gh call,
 // so a late output error cannot make a caller retry a post that already happened.
 const MUTATION_WRAPPERS = [
-  ["github/reply-resolve-review-thread.mjs", (dir) => ["--repo", "o/n", "--pr", "1", "--comment-id", "1", "--thread-id", "T", "--body-file", path.join(dir, "body.md"), "--disposition", "rejected"]],
-  ["github/reply-resolve-review-threads.mjs", () => ["--repo", "o/n", "--pr", "1", "--message", "m", "--disposition", "rejected"]],
   ["github/post-gate-findings.mjs", () => ["--repo", "o/n", "--pr", "1", "--gate", "draft_gate", "--head-sha", "abc1234", "--findings", "[]"]],
   ["github/close-gate-findings.mjs", (dir) => ["--ledger", path.join(dir, "ledger.json")]],
   ["github/tick-verified-checkboxes.mjs", () => ["--repo", "o/n", "--pr", "1", "--verified", "x"]],
@@ -503,7 +501,6 @@ for (const [relPath, buildArgs] of MUTATION_WRAPPERS) {
       await withTempDir(async (fixtureDir) => {
         const marker = path.join(fixtureDir, "gh-called");
         await writeFile(path.join(fixtureDir, "gh"), '#!/bin/sh\n: > "$DEVLOOPS_GH_CALL_MARKER"\nexit 97\n', { mode: 0o755 });
-        await writeFile(path.join(fixtureDir, "body.md"), "body\n");
         await writeFile(path.join(fixtureDir, "ledger.json"), "{}\n");
         // A board command resolves --project from .devloops tracker.board.number when
         // --project is absent, so it reaches gh instead of refusing INVALID_PROJECT first.

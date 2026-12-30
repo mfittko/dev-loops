@@ -36,15 +36,17 @@ nothing moves. See GATE-EXEC-FINDINGS-LOG-QUARANTINE in
 skills/docs/gate-review-sub-loop-contract.md.
 Exit codes: 0 quarantined, 1 refused or error`;
 
-function parseError(message) {
+type QuarantineOptions = { repo: string; pr: number; gate: string; prevHead: string; tmpRoot?: string; contextTmpRoot?: string };
+
+function parseError(message: string) {
   return Object.assign(new Error(message), { usage: USAGE });
 }
 
-function typedError(code, message) {
+function typedError(code: string, message: string) {
   return Object.assign(new Error(message), { code });
 }
 
-export function parseQuarantineArgs(argv) {
+export function parseQuarantineArgs(argv: string[]): { help: true } | (QuarantineOptions & { help?: undefined }) {
   const { tokens } = parseArgs({
     args: [...argv],
     options: {
@@ -60,7 +62,7 @@ export function parseQuarantineArgs(argv) {
     strict: false,
     tokens: true,
   });
-  const options = {};
+  const options: Partial<Omit<QuarantineOptions, "gate" | "prevHead">> & { gate?: string | null; prevHead?: string | null } = {};
   for (const token of tokens) {
     if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
     if (token.kind !== "option") continue;
@@ -79,14 +81,14 @@ export function parseQuarantineArgs(argv) {
       options[token.name === "tmp-root" ? "tmpRoot" : "contextTmpRoot"] = value;
     } else throw parseError(`Unknown argument: ${token.rawName}`);
   }
-  for (const key of ["repo", "pr", "gate", "prevHead"]) {
+  for (const key of ["repo", "pr", "gate", "prevHead"] as const) {
     if (options[key] === undefined) throw parseError(`Missing required argument: ${key}`);
   }
-  return options;
+  return options as QuarantineOptions; // cast: the loop above refused each missing required key.
 }
 
 /** Returns the integrity-failure message of a prior log, or null when it passes. */
-function integrityFailure(log, prevHead) {
+function integrityFailure(log: any, prevHead: string) {
   const recordedHead = typeof log?.headSha === "string" ? log.headSha.trim().toLowerCase() : null;
   if (recordedHead !== prevHead) {
     return `prior gate findings-log records headSha ${JSON.stringify(log?.headSha ?? null)}, which is not --prev-head ${prevHead}`;
@@ -95,7 +97,7 @@ function integrityFailure(log, prevHead) {
     // Same check as the resolver; an empty delta is enough because integrity
     // errors are raised before any delta-dependent decision.
     buildCarryForwardPlan({ log, changedFiles: [] });
-  } catch (error) {
+  } catch (error: any) {
     // An eligibility refusal (an ineligible verdict or an inline round) is a
     // readable, well-formed log: the resolver handles it with a fallback plan.
     if (error?.carryForwardRefusal === true) return null;
@@ -104,14 +106,14 @@ function integrityFailure(log, prevHead) {
   return null;
 }
 
-async function exists(file) {
+async function exists(file: string) {
   return stat(file).then(() => true, (err) => {
     if (err?.code === "ENOENT") return false;
     throw err;
   });
 }
 
-export async function quarantineGateFindingsLog({ repo, pr, gate, prevHead, tmpRoot, contextTmpRoot, repoRoot = process.cwd() }) {
+export async function quarantineGateFindingsLog({ repo, pr, gate, prevHead, tmpRoot, contextTmpRoot, repoRoot = process.cwd() }: QuarantineOptions & { repoRoot?: string }) {
   if (tmpRoot) assertTmpRootOutsideLinkedWorktree(path.resolve(repoRoot, tmpRoot), repoRoot);
   const root = tmpRoot ?? resolveGateArtifactTmpRoot(repoRoot);
   const logPath = path.resolve(repoRoot, buildLogPath({ repo, pr, gate, headSha: prevHead, tmpRoot: root }));
@@ -120,7 +122,7 @@ export async function quarantineGateFindingsLog({ repo, pr, gate, prevHead, tmpR
   try {
     log = JSON.parse(await readSealed(logPath));
     failure = integrityFailure(log, prevHead);
-  } catch (err) {
+  } catch (err: any) {
     if (err?.code === "ENOENT") throw typedError("quarantine_log_not_found", `no prior gate findings-log at ${logPath}`);
     if (err?.code === OUT_OF_BAND_WRITE) failure = err.message;
     else if (err instanceof SyntaxError) failure = `prior gate findings-log is not valid JSON: ${err.message}`;
@@ -139,7 +141,7 @@ export async function quarantineGateFindingsLog({ repo, pr, gate, prevHead, tmpR
   await mkdir(path.dirname(auditDir), { recursive: true });
   try {
     await mkdir(auditDir);
-  } catch (err) {
+  } catch (err: any) {
     if (err?.code === "EEXIST") throw typedError("quarantine_concurrent_run", `GATE-EXEC-FINDINGS-LOG-QUARANTINE: audit dir ${auditDir} already exists (concurrent quarantine); nothing was moved`);
     throw err;
   }
@@ -155,7 +157,7 @@ export async function quarantineGateFindingsLog({ repo, pr, gate, prevHead, tmpR
   // re-run finds no log. A partial record names the files left in the audit dir in stillInAuditDir
   // for manual review.
   const recordPath = path.join(auditDir, "quarantine.json");
-  const record = {
+  const record: Record<string, unknown> & { status: string } = {
     repo, pr, gate, prevHead, reason: "findings_log_integrity_failure", integrityFailure: failure,
     quarantinedAt: new Date().toISOString(), ledgerAbsent, ledgerPath, plannedMoves: planned.map((m) => path.basename(m.from)), status: "pending",
   };
@@ -204,7 +206,7 @@ export async function main(argv = process.argv.slice(2)) {
   }
   try {
     process.exitCode = emitResult(await quarantineGateFindingsLog(options), {});
-  } catch (error) {
+  } catch (error: any) {
     process.stderr.write(`${JSON.stringify({ ok: false, code: error?.code, error: error instanceof Error ? error.message : String(error) })}\n`);
     process.exitCode = 1;
   }

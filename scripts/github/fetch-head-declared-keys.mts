@@ -17,6 +17,8 @@ if (isDirectCliRun(import.meta.url)) {
     options: { repo: { type: "string" }, pr: { type: "string" }, "head-sha": { type: "string" } },
     strict: false,
   });
+  // Casts: the guard is truthiness only, and a valueless flag is `true`. fetchHeadDeclaredKeys validates
+  // each value inside its `try`, so such a value yields the empty set.
   const declaredKeys = values.repo && values.pr && values["head-sha"]
     ? await fetchHeadDeclaredKeys({ repo: values.repo as string, pr: values.pr as string, headSha: values["head-sha"] as string })
     : [];

@@ -6,7 +6,7 @@ const MAX_ENTRY_LENGTH = 100;
 const KEY_PATTERN = /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/;
 
 /** Parse a declared-keys JSON text ({declaredKeys:[...]} only; a bare array is an empty set); invalid input is an empty set, never an error. */
-export function parseHeadDeclaredKeys(text) {
+export function parseHeadDeclaredKeys(text: unknown): string[] {
   if (typeof text !== "string" || Buffer.byteLength(text) > HEAD_DECLARED_KEYS_MAX_BYTES) return [];
   try {
     const parsed = JSON.parse(text);
