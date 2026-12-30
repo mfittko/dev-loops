@@ -9,7 +9,7 @@ import { compileClassifyRules, FILE_KINDS } from "../analysis/diff-analyzer.mts"
 import type { ClassifyRules } from "../analysis/diff-analyzer.mts";
 import { ChangeCategory } from "../analysis/change-classifier.mts";
 export { CATEGORY_ANGLE_MAP } from "../analysis/change-classifier.mts";
-import { REVIEWER_UNIT_COMBINED_ANGLES_LIMIT, REVIEWER_UNIT_MAX_ANGLES } from "../loop/reviewer-unit-bound.mts";
+import { FANOUT_DEFAULTS, REVIEWER_UNIT_COMBINED_ANGLES_LIMIT, REVIEWER_UNIT_MAX_ANGLES } from "../loop/reviewer-unit-bound.mts";
 import { trimmedOrNull } from "../loop/normalize.mts";
 import { USABILITY_RULES } from "../loop/usability-rule-catalog.mts";
 import { ROLES, rolesWith } from "../loop/work-order-digest.mjs";
@@ -23,7 +23,6 @@ const LOW_SIGNAL_DEFAULTS = Object.freeze({ enabled: false, roundThreshold: 3, m
 export const MAX_COPILOT_ROUNDS_DEFAULT = 5;
 const LIGHT_MAX_COPILOT_ROUNDS_DEFAULT = 1;
 export const ASYNC_START_MODE_DEFAULT = "required";
-export const FANOUT_DEFAULTS = Object.freeze({ maxAnglesPerGroup: 5, maxConcurrent: 5 });
 export const CONTEXT_EXPANSION_DEFAULTS = Object.freeze({ maxFiles: 6, maxBytes: 98304 });
 export const UI_RUN_DEFAULTS = Object.freeze({ readyTimeoutMs: 60000, readyIntervalMs: 1000 });
 const STALL_DEFAULTS = Object.freeze({ enabled: true, thresholdMinutes: 5, laneThresholdMinutes: 120 });
