@@ -25,7 +25,7 @@ import { parseReviewThreads } from "@dev-loops/core/github/review-threads";
 import { extractReviewCommitSha, isCopilotErrorReview, summarizeGateReviewCommentMarkers } from "@dev-loops/core/github/copilot-helpers";
 import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment-trust";
 import { isRoundRefused } from "@dev-loops/core/loop/review-round-cap";
-import { fetchGithubReviewThreadsPayload } from "../github/capture-review-threads.mts";
+import { fetchGithubReviewThreadsPayload } from "../github/_review-threads-read.mts";
 import {
   isBodyOnlyBlockingReview,
   resolveCopilotBodyDisposition,

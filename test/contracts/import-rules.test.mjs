@@ -392,10 +392,6 @@ const LISTED = {
       "scripts/github/_stale-round-retirement.mts -> scripts/github/retire-gate-round.mts",
     ],
     "types-dispatch": ["scripts/github/_stale-round-retirement.mts -> scripts/github/verify-fresh-review-context.mts"],
-    "runner-review": [
-      "scripts/github/_review-thread-mutations.mts -> scripts/github/capture-review-threads.mts",
-      "scripts/loop/_copilot-convergence-carry.mts -> scripts/github/capture-review-threads.mts",
-    ],
     "runner-spec": [
       "scripts/github/_role-template.mts -> scripts/loop/spec-lint.mts",
       "scripts/loop/implementation-brief.mts -> scripts/loop/spec-lint.mts",
