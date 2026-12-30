@@ -35,7 +35,7 @@
   "scripts/github/_watch-heartbeat.mts": 8,
   "scripts/github/_work-order-protocol.mts": 97,
   "scripts/github/audit-gate-evidence.mts": 26,
-  "scripts/github/audit-review-marker-presence.mts": 29,
+  "scripts/github/audit-review-marker-presence.mts": 28,
   "scripts/github/build-adjacent-bundle.mts": 78,
   "scripts/github/capture-review-threads.mts": 11,
   "scripts/github/classify-base-merge-carry.mts": 37,
