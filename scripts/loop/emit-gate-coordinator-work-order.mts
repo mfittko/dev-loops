@@ -14,14 +14,14 @@ import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parsePrNumber } from "../_cli-primitives.mts";
 import { repoSlugFor } from "../github/_gate-artifact-paths.mts";
+import { ROLE, RECOVERY, refuse, render, unitDir } from "../github/_gate-coordinator-work-order.mts";
 import { assertContextReads, pinRoleTemplate } from "../github/_role-template.mts";
-import { WorkOrderRefusal, assertDispatchAdapter, buildDispatchPayload, gateChildAgentTypes, materializationHash, publishExecution, registerWorkOrderRole, renderTemplatePullRead, workOrderDigest } from "../github/_work-order-protocol.mts";
+import { WorkOrderRefusal, assertDispatchAdapter, buildDispatchPayload, gateChildAgentTypes, publishExecution, workOrderDigest } from "../github/_work-order-protocol.mts";
 import { viewPr } from "../github/view-pr.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { checkBaseFreshness } from "./pre-write-remote-freshness-guard.mts";
 
-const ROLE = "gate-coordinator";
 const GATES = ["draft_gate", "pre_approval_gate", "review"];
 const USAGE = `Usage: emit-gate-coordinator-work-order.mjs --repo <owner/name> --pr <n> --gate <${GATES.join("|")}> --head-sha <sha> --harness <claude|pi|codex> [--operator-focus-file <path>] [--angles <json>]
 
@@ -32,10 +32,8 @@ A pre_approval_gate round at a head that does not contain origin/<PR base> refus
 Exit 0 publishes the pointer; exit 1 prints a refusal and its recovery.
 
 ${JQ_OUTPUT_USAGE}`;
-const RECOVERY = "rerun the emitter from the review-target checkout with the round's repo, PR, gate and head, then dispatch its new pointer";
-const refuse = (reason, error) => new WorkOrderRefusal(reason, error, false, RECOVERY);
-function parseAngles(raw) {
-  let parsed;
+function parseAngles(raw: string) {
+  let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
@@ -46,80 +44,59 @@ function parseAngles(raw) {
   }
   return [...new Set(parsed.map((angle) => angle.trim()))];
 }
-const REF_RE =/^gate-coordinator:([^/\s#]+\/[^/\s#]+)#(\d+):(draft_gate|pre_approval_gate|review):([0-9a-f]{40})$/;
-const unitDir = (tmpRoot, repo, pr, gate, head) => path.join(tmpRoot, "gate-coordinator-work-orders", repoSlugFor(repo), `pr-${pr}`, `${gate}-${head}`);
-const render = (order, execution) => `# Gate-coordinator execution context
 
-${renderTemplatePullRead(order.roleTemplate, execution)}\`\`\`json
-${JSON.stringify(order, null, 2)}
-\`\`\`
-`;
+const parseValues = (argv: string[]) => parseArgs({ args: argv, options: {
+  repo: { type: "string" }, pr: { type: "string" }, gate: { type: "string" }, "head-sha": { type: "string" }, harness: { type: "string" },
+  "operator-focus-file": { type: "string" }, angles: { type: "string" }, help: { type: "boolean", short: "h" }, ...JQ_OUTPUT_PARSE_OPTIONS,
+} }).values;
 
-// The latest emission of one round wins: an older execution of it cannot pull.
-async function locate({ ref, execution, tmpRoots, pull = false }) {
-  const match = REF_RE.exec(ref);
-  if (!match) return null;
-  const [, repo, pr, gate, head] = match;
-  for (const tmpRoot of tmpRoots) {
-    const dir = unitDir(tmpRoot, repo, pr, gate, head);
-    const plan = await readFile(path.join(dir, "current.json"), "utf8").then(JSON.parse).catch((error) => {
-      if (error?.code === "ENOENT") return null;
-      throw refuse("local_materialization_integrity_failure", `gate-coordinator plan under ${dir} is unreadable: ${error.message}`);
-    });
-    if (!plan || plan.workOrderRef !== ref) continue;
-    if (plan.executionIdentity !== execution) return null;
-    // A pinned read is checked at the pull only; acceptance keeps its receipt and supersession checks.
-    for (const read of pull ? plan.workOrder.requiredReads : []) {
-      const bytes = await readFile(read.path).catch(() => null);
-      if (bytes === null || materializationHash(bytes) !== `sha256:${read.sha256}` || bytes.length !== read.bytes) {
-        throw refuse("local_materialization_integrity_failure", `gate-coordinator ${read.kind} ${read.path} no longer matches its pinned bytes`);
-      }
-    }
-    return {
-      ...plan, materializationPath: path.join(dir, `context-${execution}.md`),
-      materializationHash: materializationHash(render(plan.workOrder, execution)), subject: plan.workOrder.target,
-    };
-  }
-  return null;
+interface Options extends OutputOptions {
+  values?: ReturnType<typeof parseValues>;
+  error?: unknown;
 }
 
-registerWorkOrderRole(ROLE, {
-  locate,
-  validate: (order) => order.operation === "round" && order.roleTemplate?.role === ROLE ? null : "gate-coordinator context must authorize a round and pin its role template",
-});
+type Result = { ok: boolean; [key: string]: unknown };
 
-export async function runCli(argv = process.argv.slice(2), { cwd = process.cwd(), env = process.env, stdout = process.stdout, stderr = process.stderr } = {}) {
-  let values;
+// A parser error returns as a value, so that the operation prints the one failure shape.
+function parseCliArgs(argv: string[]): Options {
   try {
-    ({ values } = parseArgs({ args: argv, options: {
-      repo: { type: "string" }, pr: { type: "string" }, gate: { type: "string" }, "head-sha": { type: "string" }, harness: { type: "string" },
-      "operator-focus-file": { type: "string" }, angles: { type: "string" }, help: { type: "boolean", short: "h" }, ...JQ_OUTPUT_PARSE_OPTIONS,
-    } }));
-    if (values.help) {
-      stdout.write(`${USAGE}\n`);
-      return 0;
-    }
-    const outputError = preflightFieldsSpec(values.fields, { jq: values.jq, silent: values.silent, stderr }) ?? preflightJqFilter(values.jq, { stderr });
-    if (outputError !== undefined) return outputError;
+    const values = parseValues(argv);
+    return { help: values.help, jq: values.jq, silent: values.silent, fields: values.fields, values };
+  } catch (error) {
+    return { error };
+  }
+}
+
+async function emitOrder(options: Options, { cwd = process.cwd(), env, stderr }: CommandContext): Promise<Result> {
+  try {
+    if (options.error) throw options.error;
+    // cast: without a parser error the parser gives the values.
+    const values = options.values!;
     const { owner, name } = parseRepoSlug(values.repo);
     const repo = `${owner}/${name}`;
-    const pr = parsePrNumber(values.pr);
+    // cast: the number parser refuses a missing value.
+    const pr = parsePrNumber(values.pr!);
     const head = values["head-sha"]?.toLowerCase();
-    if (!GATES.includes(values.gate) || !/^[0-9a-f]{40}$/.test(head ?? "")) throw refuse("invalid_gate_round", `--gate must be one of ${GATES.join(", ")} and --head-sha 40 hex characters`);
+    // cast (`values.gate!`): no list holds a missing gate.
+    if (!GATES.includes(values.gate!) || !/^[0-9a-f]{40}$/.test(head ?? "")) throw refuse("invalid_gate_round", `--gate must be one of ${GATES.join(", ")} and --head-sha 40 hex characters`);
+    // cast: the check above refuses a missing gate or head.
+    const gate = values.gate!;
+    const headSha = head!;
     assertDispatchAdapter(ROLE, values.harness);
     let angles;
     if (values.angles !== undefined) {
-      if (values.gate !== "review") throw refuse("angles_invalid", "--angles is accepted only with --gate review");
+      if (gate !== "review") throw refuse("angles_invalid", "--angles is accepted only with --gate review");
       angles = parseAngles(values.angles);
     }
     const checkout = await realpath(resolveRepoRoot(cwd));
     // Before the first write. Only pre_approval_gate needs the base in its head (ADR 0326).
-    if (values.gate === "pre_approval_gate") {
+    if (gate === "pre_approval_gate") {
       const { pr: { baseRefName } } = await viewPr({ repo, pr, fields: "baseRefName" }, { env });
       if (!baseRefName) throw refuse("base_unresolved", `PR #${pr} in ${repo} reports no baseRefName`);
-      const freshness = await checkBaseFreshness({ base: baseRefName, head, cwd: checkout, env, trusted: true });
+      const freshness = await checkBaseFreshness({ base: baseRefName, head: headSha, cwd: checkout, env, trusted: true });
       if (freshness.error === "base_stale_integrate_first") {
-        throw new WorkOrderRefusal(freshness.error, `head ${head} does not contain origin/${baseRefName} (GATE-EXEC-BASE-REFRESH)`, false, freshness.recovery);
+        // cast: the stale result holds the recovery.
+        throw new WorkOrderRefusal(freshness.error, `head ${headSha} does not contain origin/${baseRefName} (GATE-EXEC-BASE-REFRESH)`, false, (freshness as { recovery?: string }).recovery);
       }
     }
     const tmpRoot = path.join(checkout, "tmp");
@@ -128,40 +105,53 @@ export async function runCli(argv = process.argv.slice(2), { cwd = process.cwd()
       const file = await realpath(path.resolve(cwd, values["operator-focus-file"])).catch(() => null);
       const bytes = file === null ? null : await readFile(file).catch(() => null);
       if (bytes === null) throw refuse("operator_focus_unreadable", `operator focus file ${values["operator-focus-file"]} is not a readable file`);
-      requiredReads.push({ kind: "operator-focus", path: file, sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length, before: "round" });
+      // cast: a missing file has no bytes.
+      requiredReads.push({ kind: "operator-focus", path: file!, sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length, before: "round" });
     }
     assertContextReads(ROLE, { requiredReads }, checkout);
     const configResult = await loadDevLoopConfigStrict({ repoRoot: checkout });
     // The template keys its gate-specific steps by `gate:<gate>`: the round pulls only its own gate's steps.
-    const roleTemplate = await pinRoleTemplate({ role: ROLE, tmpRoot, config: configResult.config, keys: [`gate:${values.gate}`] });
+    const roleTemplate = await pinRoleTemplate({ role: ROLE, tmpRoot, config: configResult.config, keys: [`gate:${gate}`] });
     // The round's literal directories and agent types: the Bash gate resolves a redirect target only from a literal path.
     const slug = repoSlugFor(repo);
     const round = {
-      paths: { context: path.join(tmpRoot, "gate-context", slug, `pr-${pr}`), fanin: path.join(tmpRoot, "gate-fanin", slug, `pr-${pr}`, `${values.gate}-${head}`), judge: path.join(tmpRoot, "gate-judge", slug, `pr-${pr}`, `${values.gate}-${head}`) },
+      paths: { context: path.join(tmpRoot, "gate-context", slug, `pr-${pr}`), fanin: path.join(tmpRoot, "gate-fanin", slug, `pr-${pr}`, `${gate}-${headSha}`), judge: path.join(tmpRoot, "gate-judge", slug, `pr-${pr}`, `${gate}-${headSha}`) },
       agentTypes: gateChildAgentTypes(checkout),
     };
-    const workOrder = { role: ROLE, operation: "round", target: { repo, pr, checkout }, gate: values.gate, headSha: head, ...(angles && { angles }), round, roleTemplate, requiredReads };
-    const workOrderRef = `${ROLE}:${repo}#${pr}:${values.gate}:${head}`;
+    const workOrder = { role: ROLE, operation: "round", target: { repo, pr, checkout }, gate, headSha, ...(angles && { angles }), round, roleTemplate, requiredReads };
+    const workOrderRef = `${ROLE}:${repo}#${pr}:${gate}:${headSha}`;
     const executionIdentity = `g${Date.now()}-${randomBytes(4).toString("hex")}`;
     const identity = { workOrderRef, workOrderDigest: workOrderDigest(workOrder), executionIdentity };
     const harness = values.harness;
     const model = harness === "codex" ? null : resolveRoleModel(configResult.config, { role: ROLE, harness });
     const nativeOverrides = harness === "codex" ? resolveRoleDispatch(configResult, { role: ROLE, harness }).nativeOverrides : {};
-    const dir = unitDir(tmpRoot, repo, pr, values.gate, head);
+    const dir = unitDir(tmpRoot, repo, pr, gate, headSha);
     await mkdir(dir, { recursive: true });
     await writeFile(path.join(dir, `context-${executionIdentity}.md`), render(workOrder, executionIdentity));
     const dispatchPrompt = await publishExecution({ tmpRoot, identity });
     const dispatchPayload = { ...buildDispatchPayload({ role: ROLE, harness, prompt: dispatchPrompt, cwd: checkout, executionIdentity, model }), ...nativeOverrides };
-    // The record follows a successful publish, so a failed emission supersedes nothing (the output selectors were preflighted).
+    // The record follows a successful publish, so a failed emission supersedes nothing (the runner checks the output selectors before this operation).
     const pending = path.join(dir, `current-${executionIdentity}.json`);
     await writeFile(pending, `${JSON.stringify({ ...identity, workOrder })}\n`);
     await rename(pending, path.join(dir, "current.json"));
-    return emitResult({ ok: true, ...identity, dispatchPrompt, dispatchPayload }, { fields: values.fields, jq: values.jq, silent: values.silent, stdout, stderr });
-  } catch (error) {
-    if (!values?.silent) stdout.write(`${JSON.stringify({ ok: false, refusal: error.refusal ?? "gate_coordinator_emission_failed", error: error.message, recovery: error.recovery ?? RECOVERY })}\n`);
+    return { ok: true, ...identity, dispatchPrompt, dispatchPayload };
+  } catch (error: any) {
     stderr.write(`${formatCliError(error)}\n`);
-    return 1;
+    return { ok: false, refusal: error.refusal ?? "gate_coordinator_emission_failed", error: error.message, recovery: error.recovery ?? RECOVERY };
   }
 }
 
-if (isDirectCliRun(import.meta.url)) process.exitCode = await runCli();
+const SHELL: CommandShell<Options, Result> = {
+  usage: `${USAGE}\n`,
+  parse: parseCliArgs,
+  operate: emitOrder,
+  render: (result, options) => (result.ok ? undefined : options.silent ? "" : `${JSON.stringify(result)}\n`),
+  strictPaths: false,
+  exitCode: (result, _options, code) => (result.ok ? code : 1),
+};
+
+export async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
+}
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

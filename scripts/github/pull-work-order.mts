@@ -20,9 +20,9 @@ import "./_review-work-order.mts"; // registers the review role adapter
 import { fixerPlanPath } from "../loop/emit-fixer-work-order.mts"; // also registers the fixer role adapter
 import { TOOLCHAIN_ROOT, isOtherDevLoopsCheckout, listWorktreeEntries, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveMainWorktreeRoot } from "../loop/_repo-root-resolver.mts";
 import "../loop/emit-judge-work-order.mts"; // registers the judge role adapter
-import "../loop/emit-coordinator-work-order.mts"; // registers the coordinator role adapter
-import "../loop/emit-worker-work-order.mts"; // registers implementation and refinement worker adapters
-import "../loop/emit-gate-coordinator-work-order.mts"; // registers the gate-coordinator role adapter
+import "./_coordinator-work-order.mts"; // registers the coordinator role adapter
+import "./_worker-work-order.mts"; // registers implementation and refinement worker adapters
+import "./_gate-coordinator-work-order.mts"; // registers the gate-coordinator role adapter
 
 const USAGE = `Usage: pull-work-order.mjs <executionIdentity> [--tmp-root <path>]
        pull-work-order.mjs --role <role> <executionIdentity> [--tmp-root <path>]

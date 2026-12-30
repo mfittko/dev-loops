@@ -46,9 +46,9 @@ const exitOneOnThrow = (runCli) => async (argv) => {
 const ENTRIES = new Map(Object.entries({
   "github/pull-work-order": (argv) => pullMain(argv),
   "github/emit-fanout-dispatch": (argv) => emitFanout(argv),
-  "loop/emit-coordinator-work-order": exitOneOnThrow((argv) => emitCoordinator(argv)),
-  "loop/emit-gate-coordinator-work-order": exitOneOnThrow((argv) => emitGateCoordinator(argv)),
-  "loop/emit-worker-work-order": exitOneOnThrow((argv) => emitWorker(argv)),
+  "loop/emit-coordinator-work-order": (argv) => runForCode(emitCoordinator, argv),
+  "loop/emit-gate-coordinator-work-order": (argv) => runForCode(emitGateCoordinator, argv),
+  "loop/emit-worker-work-order": (argv) => runForCode(emitWorker, argv),
   "loop/validate-coordinator-handback": exitOneOnThrow((argv) => validateHandback({ argv })),
 }).map(([name, entry]) => [path.join(REPO_ROOT, "scripts", `${name}.mts`), entry]));
 const run = async (script, args, cwd) => {
