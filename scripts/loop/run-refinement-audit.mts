@@ -185,11 +185,9 @@ async function expandTrackedFiles(requestedPaths, { repoRoot, env, gitCommand })
       seenRequestedPaths.add(normalizedPath);
       normalizedRequestedPaths.push(normalizedPath);
     }
-    const stdout = await runGit(gitCommand, ["ls-files", "--", normalizedPath], env, repoRoot);
-    const trackedFiles = stdout
-      .split(/\r?\n/u)
-      .map((entry) => entry.trim())
-      .filter((entry) => entry.length > 0);
+    // `-z` gives each name as it is, without the C quoting of the line output.
+    const stdout = await runGit(gitCommand, ["ls-files", "-z", "--", normalizedPath], env, repoRoot);
+    const trackedFiles = stdout.split("\0").filter(Boolean);
     for (const trackedFile of trackedFiles) {
       const normalizedTrackedFile = toPosixPath(trackedFile);
       if (!seenTrackedFiles.has(normalizedTrackedFile)) {

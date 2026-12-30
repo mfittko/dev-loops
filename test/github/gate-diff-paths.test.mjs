@@ -108,8 +108,8 @@ describe("gate diff path text", () => {
     const exitCode = process.exitCode;
     await runRefinementAudit(["--root", repoRoot, "--paths", "scripts,docs"], { stdout: { write: (chunk) => { stdout += chunk; } } });
     process.exitCode = exitCode ?? 0;
-    const tracked = ["scripts", "docs"].flatMap((dir) => git("ls-files", "--", dir).split("\n").map((line) => line.trim()));
-    assert.deepEqual(JSON.parse(stdout).auditedFiles.map((file) => file.path), tracked);
+    const tracked = TABLE.map(([, head]) => head).filter((head) => /^(?:scripts|docs)\//u.test(head ?? "")).sort();
+    assert.deepEqual(JSON.parse(stdout).auditedFiles.map((file) => file.path).sort(), tracked);
 
     // A branch at the base content lacks the head commit, so every changed path is a foreign file.
     const clone = await mkdtemp(path.join(os.tmpdir(), "gate-diff-stale-"));
@@ -120,8 +120,8 @@ describe("gate diff path text", () => {
       gitIn(clone, "add", "-A");
       gitIn(clone, "commit", "-q", "-m", "topic");
       const freshness = await checkBaseFreshness({ base: "main", cwd: clone, trusted: true });
-      const foreign = gitIn(clone, "diff", "--name-only", "origin/main..HEAD").split("\n").map((line) => line.trim()).filter((line) => line && line !== "topic.txt");
-      assert.deepEqual(freshness.foreignFiles, foreign);
+      // The diff runs from the base branch back, so a rename shows its base name.
+      assert.deepEqual([...freshness.foreignFiles].sort(), TABLE.map(([, head, base]) => base ?? head).sort());
     } finally {
       await rm(clone, { recursive: true, force: true });
     }

@@ -73,8 +73,10 @@ export async function checkBaseFreshness({ base: rawBase, head: rawHead = "HEAD"
   const remoteRef = `refs/remotes/origin/${base}`;
   const newerCommits = await git(["log", `${head}..${remoteRef}`, "--no-decorate", "--no-show-signature", "--format=%h %s"]);
   if (newerCommits.length === 0) return { ok: true, status: "base_current", base };
-  const touched = new Set(await git(["diff", "--name-only", `${remoteRef}...${head}`]));
-  const foreignFiles = (await git(["diff", "--name-only", `${remoteRef}..${head}`])).filter((f) => !touched.has(f));
+  // `-z` gives each name as it is, without the C quoting of the line output.
+  const names = async (range: string) => (await runGit(gitCommand, ["diff", "--name-only", "-z", range], gitEnv, cwd)).split("\0").filter(Boolean);
+  const touched = new Set(await names(`${remoteRef}...${head}`));
+  const foreignFiles = (await names(`${remoteRef}..${head}`)).filter((f) => !touched.has(f));
   return {
     ok: false,
     error: "base_stale_integrate_first",

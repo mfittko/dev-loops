@@ -515,7 +515,7 @@ function runGit(args: string[], { repoRoot, env }: { repoRoot: string; env: Node
   // stdio ignore on the child's stderr: an expected `git show <ref>:<path>`
   // miss (path absent at that ref) must not leak git's fatal text onto our
   // caller's stderr — both enforcement paths emit JSON there.
-  return execFileSync("git", args, { cwd: repoRoot, env, maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] }).toString();
+  return execFileSync("git", args, { cwd: repoRoot, env: gitEnvNoDirOverrides(env), maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] }).toString();
 }
 
 /**

@@ -424,7 +424,6 @@ const LISTED = {
     "shell-end": ["packages/core/src/github/comment-trust.mts holds trustConfig"],  },
   "git-env": {
     merge: [["scripts/github/merge-pr.mjs", 3]],
-    "runner-spec": ["scripts/loop/check-adr-tripwire.mts"],
     "none named": [
       // Hand-written hooks import only Node modules and their own hook files.
       [".claude/hooks/_fixer-grants.mjs", 2],
