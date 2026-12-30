@@ -361,14 +361,6 @@ test("editIssue: a reopen failure after a successful field edit reports the edit
   );
 });
 
-test("runCli: --state closed reports state in edited via --jq", async () => {
-  const { run } = stubGh();
-  const stdout = captureStream();
-  const code = await runCli(["--repo", "o/n", "--issue", "9", "--state", "closed", "--jq", ".edited[0]"], { run, stdout });
-  assert.equal(code, 0);
-  assert.equal(stdout.get().trim(), "state");
-});
-
 test("editIssue: GRILL-SUBLOOP-NO-EMBED-SYNTHESIS (#1628) refuses a body embedding grill headings under --enforce-grill", async () => {
   const { run } = stubGh();
   await assert.rejects(

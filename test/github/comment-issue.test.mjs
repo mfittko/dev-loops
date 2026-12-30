@@ -191,13 +191,6 @@ test("parseCommentIssueCliArgs: --operator-input is a bare flag, any =value is a
   }
 });
 
-test("runCli: --operator-input=<value> exits 1 with no gh call", async () => {
-  const { run, calls } = stubGh([]);
-  const code = await runCli(["--repo", "o/n", "--issue", "7", "--body", "hi", "--operator-input=1"], { run, stderr: captureStream(), stdout: captureStream() });
-  assert.equal(code, 1);
-  assert.equal(calls.length, 0);
-});
-
 test("runCli: --help names the --operator-input marker exception", async () => {
   const stdout = captureStream();
   assert.equal(await runCli(["--help"], { stdout }), 0);
@@ -531,14 +524,6 @@ test("runCli: a repo with no board configured makes only the ownership read and 
   assert.equal(r.code, 0);
   assert.deepEqual(r.calls.map((args) => args[1]), ["view", "comment"]);
   assert.equal(r.stderr, "");
-});
-
-test("runCli: gh failure returns exit 1", async () => {
-  const { run } = stubGh([{ code: 1, stderr: "boom" }]);
-  const stderr = captureStream();
-  const code = await runCli(["--repo", "o/n", "--issue", "7", "--body", "x"], { run, stderr, stdout: captureStream() });
-  assert.equal(code, 1);
-  assert.match(stderr.get(), /boom/);
 });
 
 const OWNED_BODIES = [

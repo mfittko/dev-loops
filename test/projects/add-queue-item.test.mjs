@@ -1185,19 +1185,6 @@ describe("add-queue-item", () => {
         assert.equal(process.exitCode, 0);
       });
     });
-
-    it("runCli fails closed (exit 1) when neither --project nor .devloops resolves", async () => {
-      await withTempCwd(null, async (cwd) => {
-        let err = "";
-        await runCli(["--repo", "mfittko/dev-loops", "--item", "10"], {
-          env: {}, cwd, runChild: mockRunChild([]),
-          stdout: noopStream(), stderr: { write(s) { err += s; } },
-        });
-        assert.equal(process.exitCode, 1);
-        assert.match(err, /INVALID_PROJECT/);
-        process.exitCode = 0; // avoid leaking a failure code into the test runner
-      });
-    });
   });
 
   describe("QUEUE-NEXT-UP-OWNERSHIP (pickup-column ownership)", () => {

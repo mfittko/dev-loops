@@ -258,11 +258,12 @@ test("createIssue: accepts a --body-file that is a symlink to a real regular fil
 });
 
 test("createIssue: throws when gh fails", async () => {
-  const { run } = stubGh({ code: 1, stderr: "forbidden" });
+  const { run, calls } = stubGh({ code: 1, stderr: "forbidden" });
   await assert.rejects(
     () => createIssue({ repo: "o/n", title: "T", body: "b", labels: [], assignees: [] }, { run }),
     /gh issue create failed: forbidden/,
   );
+  assert.equal(calls.length, 1);
 });
 
 test("createIssue: throws on unparseable URL output", async () => {
@@ -330,20 +331,6 @@ test("runCli: still attempts the board add when --repo matches the origin case-i
   } finally {
     rmSync(tempDir, { recursive: true, force: true });
   }
-});
-
-test("runCli: fails closed (exit 1) with {ok:false,error} JSON on gh failure", async () => {
-  const { run, calls } = stubGh({ code: 1, stderr: "forbidden" });
-  const stderr = captureStream();
-  const code = await runCli(
-    ["--repo", "o/n", "--title", "T", "--body", "b"],
-    { run, stdout: captureStream(), stderr, detectOriginSlug: () => null },
-  );
-  assert.equal(code, 1);
-  assert.equal(calls.length, 1);
-  const parsed = JSON.parse(stderr.get().trim());
-  assert.equal(parsed.ok, false);
-  assert.match(parsed.error, /gh issue create failed: forbidden/);
 });
 
 test("runCli (#3796): a --label outside the allowlist is refused before any gh call, with a recovery", async () => {

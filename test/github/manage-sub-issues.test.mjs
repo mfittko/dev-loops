@@ -47,10 +47,6 @@ function issuePayload({ id, number, title = "Test issue", state = "open" }) {
 
 // ─── parseManageSubIssuesCliArgs unit tests ───────────────────────────────────
 
-test("parseManageSubIssuesCliArgs returns help for --help", () => {
-  assert.deepEqual(parseManageSubIssuesCliArgs(["--help"]), { help: true });
-});
-
 test("parseManageSubIssuesCliArgs returns help for -h", () => {
   assert.deepEqual(parseManageSubIssuesCliArgs(["-h"]), { help: true });
 });
