@@ -133,14 +133,16 @@ const DIFFERENCES = {
     ),
   },
   // These help texts named a `usage` key that an argument error does not print.
+  // manage-sub-issues also names the `recovery` key of a failed write.
   ...Object.fromEntries([
-    ["resolve-tracker-local-spec", ["--help"]],
-    ["manage-sub-issues", ["--help", "list --help", "add --help", "reorder --help", "verify --help"]],
-  ].flatMap(([script, calls]) => calls.map((args) => [`scripts/github/${script}.mjs ${args}`, {
-    stdout: JSON.parse(text).commands[`scripts/github/${script}.mjs`][args].stdout.replace(
+    ["resolve-tracker-local-spec", ["--help"], (help) => help],
+    ["manage-sub-issues", ["--help", "list --help", "add --help", "reorder --help", "verify --help"],
+      (help) => help.replace('gh/runtime failures:\n    { "ok": false, "error": "..." }', 'gh/runtime failures:\n    { "ok": false, "error": "...", "recovery"?: "..." }')],
+  ].flatMap(([script, calls, runtime]) => calls.map((args) => [`scripts/github/${script}.mjs ${args}`, {
+    stdout: runtime(JSON.parse(text).commands[`scripts/github/${script}.mjs`][args].stdout.replace(
       '{ "ok": false, "error": "...", "usage": "..." }',
       '{ "ok": false, "error": "...", "recovery"?: "...", "hint"?: "..." }',
-    ),
+    )),
   }]))),
 };
 
