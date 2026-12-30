@@ -4,10 +4,24 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCliTokens } from "../_cli-primitives.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mts";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mts";
+import { CHECKPOINT_SENTINEL_PREFIX as SENTINEL_PREFIX } from "../lib/checkpoint-sentinel.mts";
 import { GATE_NAMES, gateScopePrefix } from "./_gate-names.mts";
-import { CHECKPOINT_SENTINEL_PREFIX as SENTINEL_PREFIX } from "./verify-fresh-review-context.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+
+interface Sentinel {
+  scope: string;
+  prefixHash: string | null;
+}
+interface Verdict {
+  verified: boolean;
+  reason?: string;
+  missing?: string[];
+  mismatched?: { scope: string; prefixHash: string | null }[];
+  prefixHash?: string | null;
+  gates?: { gate: string; prefixHash: string | null; reviewerCount: number | undefined }[];
+}
 
 const USAGE = `Usage: verify-briefing-prefixes.mjs --head-sha <sha> [--help]
 Fan-in enforcement for GATE-EXEC-BRIEFING-PREFIX (skills/docs/gate-review-sub-loop-contract.md):
@@ -69,9 +83,7 @@ head, retire-gate-round.mjs is the sanctioned path that moves them aside.`.trim(
 // vacuous pass — fail closed on anything shorter instead.
 const SHA256_RE = /^[0-9a-f]{64}$/;
 
-const parseError = buildParseError(USAGE);
-
-const FLAG_OPTIONS = {
+const FLAG_OPTIONS: Record<string, OptionSpec> = {
   help: { type: "boolean", short: "h", inline: "refuse" },
   "head-sha": { type: "string" },
   ...JQ_OUTPUT_PARSE_OPTIONS,
@@ -84,16 +96,14 @@ const FLAG_OPTIONS = {
  * `prefixHash: null` — downstream that reads as a missing hash and FAILS CLOSED,
  * deliberately: a corrupt sentinel means the invariant-prefix proof cannot be
  * verified for that reviewer, and silently dropping it would fail open.
- * @param {string} tmpRoot
- * @param {string} headSha — lowercase hex, already validated
- * @returns {Promise<Array<{ scope: string, prefixHash: string|null }>>}
+ * @param headSha — lowercase hex, already validated
  */
-async function readRoundSentinels(tmpRoot, headSha) {
+async function readRoundSentinels(tmpRoot: string, headSha: string): Promise<Sentinel[]> {
   const suffix = `-${headSha}.json`;
   let entries;
   try {
     entries = await readdir(tmpRoot, { withFileTypes: true });
-  } catch (err) {
+  } catch (err: any) {
     if (err.code === "ENOENT") return [];
     throw err;
   }
@@ -107,7 +117,7 @@ async function readRoundSentinels(tmpRoot, headSha) {
     // readdir order is filesystem-dependent; sort by scope so missing/mismatched
     // output is deterministic across runs (this is a deterministic fan-in check).
     .sort((a, b) => a.scope.localeCompare(b.scope));
-  const results = [];
+  const results: Sentinel[] = [];
   for (const { file, scope } of matches) {
     let prefixHash = null;
     try {
@@ -142,21 +152,20 @@ const BRIEFING_PREFIX_SUFFIX = ".briefing-prefix.txt";
  * matches no record is a contaminated/stale briefing. Empty Map when none
  * exist (offline/legacy), which routes evaluation to the conservative flat
  * fallback.
- * @param {string} tmpRoot
- * @param {string} headSha — lowercase hex, already validated
- * @returns {Promise<Map<string, Set<string>>>} sha256 -> set of gates
+ * @param headSha — lowercase hex, already validated
+ * @returns sha256 -> set of gates
  */
-async function readGateBriefingRecords(tmpRoot, headSha) {
+async function readGateBriefingRecords(tmpRoot: string, headSha: string) {
   const root = path.join(tmpRoot, "gate-context");
   let entries;
   try {
     entries = await readdir(root, { withFileTypes: true, recursive: true });
-  } catch (err) {
+  } catch (err: any) {
     if (err.code === "ENOENT") return new Map();
     throw err;
   }
   const suffix = `-${headSha}${BRIEFING_PREFIX_SUFFIX}`;
-  const records = new Map();
+  const records = new Map<string, Set<string>>();
   const matches = entries
     .filter((e) => e.isFile() && e.name.endsWith(suffix) && e.name.length > suffix.length)
     // readdir order is filesystem-dependent; sort by name so the hash->Set<gate>
@@ -176,7 +185,7 @@ async function readGateBriefingRecords(tmpRoot, headSha) {
     }
     const hash = createHash("sha256").update(bytes).digest("hex");
     if (!records.has(hash)) records.set(hash, new Set());
-    records.get(hash).add(gate);
+    records.get(hash)!.add(gate);
   }
   return records;
 }
@@ -191,13 +200,10 @@ async function readGateBriefingRecords(tmpRoot, headSha) {
  * another is attributed correctly. Returns null for a bare/legacy scope with
  * no recognized gate prefix — those are matched by hash alone.
  * Exported for direct testing.
- * @param {string} scope
- * @param {string[]} [gateNames]
- * @returns {string|null}
  */
-export function declaredGateOf(scope, gateNames = GATE_NAMES) {
+export function declaredGateOf(scope: string, gateNames: readonly string[] = GATE_NAMES) {
   const s = scope.toLowerCase();
-  let best = null;
+  let best: string | null = null;
   let bestLen = -1;
   for (const gate of gateNames) {
     const prefix = gateScopePrefix(gate).slice(0, -1);
@@ -238,12 +244,10 @@ export function declaredGateOf(scope, gateNames = GATE_NAMES) {
  * so it can no longer pass vacuously. With `expectedDispatchUnits === 0` the
  * zero-sentinel case stays a trivial pass.
  *
- * @param {Array<{ scope: string, prefixHash: string|null }>} sentinels
- * @param {Map<string, Set<string>>|null} [gateRecords] — sha256 -> set of gates
- * @param {number} [expectedDispatchUnits] — plan-derived floor count the caller passes (pending angles for the records-floor caller; 0 = no floor)
- * @returns {{ verified: boolean, reason?: string, missing?: string[], mismatched?: Array<{scope:string, prefixHash:string}>, prefixHash?: string, gates?: Array<{gate:string, prefixHash:string, reviewerCount:number}> }}
+ * @param [gateRecords] — sha256 -> set of gates
+ * @param [expectedDispatchUnits] — plan-derived floor count the caller passes (pending angles for the records-floor caller; 0 = no floor)
  */
-export function evaluateBriefingPrefixes(sentinels, gateRecords = null, expectedDispatchUnits = 0) {
+export function evaluateBriefingPrefixes(sentinels: Sentinel[], gateRecords: Map<string, Set<string>> | null = null, expectedDispatchUnits = 0): Verdict {
   if (sentinels.length === 0) {
     if (Number(expectedDispatchUnits) > 0) {
       return {
@@ -261,7 +265,7 @@ export function evaluateBriefingPrefixes(sentinels, gateRecords = null, expected
       missing,
     };
   }
-  const records = gateRecords instanceof Map ? gateRecords : new Map();
+  const records = gateRecords instanceof Map ? gateRecords : new Map<string, Set<string>>();
   if (records.size === 0) {
     // Flat fallback (pre-record behavior, conservative fail-closed): with no
     // authoritative records to attribute sentinels to gates, all sentinels must
@@ -269,7 +273,7 @@ export function evaluateBriefingPrefixes(sentinels, gateRecords = null, expected
     const distinct = new Map();
     for (const { scope, prefixHash } of sentinels) {
       if (!distinct.has(prefixHash)) distinct.set(prefixHash, []);
-      distinct.get(prefixHash).push(scope);
+      distinct.get(prefixHash)!.push(scope);
     }
     if (distinct.size > 1) {
       return {
@@ -283,7 +287,9 @@ export function evaluateBriefingPrefixes(sentinels, gateRecords = null, expected
   // Record-matching: every sentinel hash must match an on-disk record; a scope
   // that declares a gate must match a record for THAT gate; and all reviewers
   // attributed to one gate must share ONE hash (within-gate byte-identity, AC2).
-  const unknown = sentinels.filter((s) => !records.has(s.prefixHash));
+  // cast: the missing-hash return above leaves no null hash.
+  const hashed = sentinels as { scope: string; prefixHash: string }[];
+  const unknown = hashed.filter((s) => !records.has(s.prefixHash));
   if (unknown.length > 0) {
     return {
       verified: false,
@@ -292,10 +298,10 @@ export function evaluateBriefingPrefixes(sentinels, gateRecords = null, expected
     };
   }
   // Attribute each sentinel to a gate and detect wrong-gate briefings.
-  const wrongGate = [];
-  const attributed = []; // { scope, prefixHash, gate }
-  for (const s of sentinels) {
-    const gatesForHash = records.get(s.prefixHash); // Set<gate>, non-empty
+  const wrongGate: { scope: string; prefixHash: string }[] = [];
+  const attributed: { scope: string; prefixHash: string; gate: string }[] = [];
+  for (const s of hashed) {
+    const gatesForHash = records.get(s.prefixHash)!; // non-empty: unknown hashes returned above
     const declared = declaredGateOf(s.scope);
     if (declared !== null) {
       if (!gatesForHash.has(declared)) {
@@ -322,11 +328,11 @@ export function evaluateBriefingPrefixes(sentinels, gateRecords = null, expected
   // Within-gate byte-identity: every reviewer attributed to one gate must share
   // one hash. Two distinct hashes for the same gate (e.g. multiple same-gate
   // records at this head) fails closed — the byte-identity invariant (AC2).
-  const gateHashes = new Map(); // gate -> Set<hash>
-  const gateCounts = new Map(); // gate -> count
+  const gateHashes = new Map<string, Set<string>>();
+  const gateCounts = new Map<string, number>();
   for (const a of attributed) {
     if (!gateHashes.has(a.gate)) gateHashes.set(a.gate, new Set());
-    gateHashes.get(a.gate).add(a.prefixHash);
+    gateHashes.get(a.gate)!.add(a.prefixHash);
     gateCounts.set(a.gate, (gateCounts.get(a.gate) ?? 0) + 1);
   }
   const split = [...gateHashes.entries()].find(([, hs]) => hs.size > 1);
@@ -355,12 +361,10 @@ export function evaluateBriefingPrefixes(sentinels, gateRecords = null, expected
  * `reviewerCount === 0` reads as "skip" downstream (AC4) unless
  * `expectedDispatchUnits` applies the records-floor (see
  * `evaluateBriefingPrefixes` above).
- * @param {string} tmpRoot
- * @param {string} headSha — already lowercased/trimmed by the caller
- * @param {number} [expectedDispatchUnits] — plan-derived floor count the caller passes (pending angles for the records-floor caller; 0 = no floor)
- * @returns {Promise<object>}
+ * @param headSha — already lowercased/trimmed by the caller
+ * @param [expectedDispatchUnits] — plan-derived floor count the caller passes (pending angles for the records-floor caller; 0 = no floor)
  */
-export async function verifyBriefingPrefixesForHead(tmpRoot, headSha, expectedDispatchUnits = 0) {
+export async function verifyBriefingPrefixesForHead(tmpRoot: string, headSha: string, expectedDispatchUnits = 0) {
   const sentinels = await readRoundSentinels(tmpRoot, headSha);
   const gateRecords = await readGateBriefingRecords(tmpRoot, headSha);
   const verdict = evaluateBriefingPrefixes(sentinels, gateRecords, expectedDispatchUnits);
@@ -377,42 +381,37 @@ export async function verifyBriefingPrefixesForHead(tmpRoot, headSha, expectedDi
   };
 }
 
-export async function main(argv = process.argv.slice(2), { tmpRoot = path.join(process.cwd(), "tmp") } = {}) {
-  if (argv.includes("--help") || argv.includes("-h")) {
-    process.stdout.write(`${USAGE}\n`);
-    return 0;
-  }
-  let values;
-  try {
-    ({ values } = parseCliTokens(argv, FLAG_OPTIONS, parseError, { flagPattern: /^-/u }));
-  } catch (err) {
-    process.stderr.write(`${formatCliError(err)}\n`);
-    return 2;
-  }
+type Options = OutputOptions & { headSha: string };
+
+function parseCliArgs(argv: string[]): Options {
+  const parseError = buildParseError(USAGE);
+  if (argv.includes("--help") || argv.includes("-h")) return { help: true, headSha: "" };
+  const { values } = parseCliTokens(argv, FLAG_OPTIONS, parseError, { flagPattern: /^-/u });
   // A grouped -hs ends the parsing too, so no later option was read.
-  if (values.get("help") === true) {
-    process.stdout.write(`${USAGE}\n`);
-    return 0;
+  if (values.get("help") === true) return { help: true, headSha: "" };
+  const headSha: string | null = values.get("head-sha") ?? null;
+  if (headSha === null || !FULL_HEAD_SHA_RE.test(headSha.toLowerCase())) {
+    throw parseError(`--head-sha is required and must be the FULL 40- or 64-character hex head SHA (short prefixes would match zero sentinels and pass vacuously)${headSha ? ` (got ${JSON.stringify(headSha)})` : ""}.`);
   }
-  const headShaArg = values.get("head-sha") ?? null;
-  if (headShaArg === null || !FULL_HEAD_SHA_RE.test(headShaArg.toLowerCase())) {
-    process.stderr.write(`${formatCliError(
-      parseError(`--head-sha is required and must be the FULL 40- or 64-character hex head SHA (short prefixes would match zero sentinels and pass vacuously)${headShaArg ? ` (got ${JSON.stringify(headShaArg)})` : ""}.`)
-    )}\n`);
-    return 2;
-  }
-  const headSha = headShaArg.toLowerCase();
-
-  const verdict = await verifyBriefingPrefixesForHead(tmpRoot, headSha);
-  const payload = { ok: true, ...verdict };
-  return emitResult(payload, { jq: values.get("jq"), silent: values.get("silent") === true, fields: values.get("fields"), ok: verdict.verified });
+  return { headSha: headSha.toLowerCase(), jq: values.get("jq"), silent: values.get("silent") === true, fields: values.get("fields") };
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  try {
-    process.exitCode = await main();
-  } catch (err) {
-    process.stderr.write(`${formatCliError(err)}\n`);
-    process.exitCode = 2;
-  }
+type Seams = { tmpRoot?: string };
+type Payload = { ok: true; verified: boolean };
+const SHELL: CommandShell<Options, Payload, Seams> = {
+  usage: `${USAGE}\n`,
+  parse: parseCliArgs,
+  operate: async ({ headSha }, { tmpRoot = path.join(process.cwd(), "tmp") }) => ({ ok: true, ...await verifyBriefingPrefixesForHead(tmpRoot, headSha) }),
+  argumentExit: 2,
+  formatError: formatCliError,
+  errorExit: () => 2,
+  strictPaths: false,
+  // An unverified round exits 1; under --silent with --jq the filter alone gives the code.
+  exitCode: (result, options, code) => (code === 0 && !result.verified && !(options.silent && options.jq !== undefined) ? 1 : code),
+};
+
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

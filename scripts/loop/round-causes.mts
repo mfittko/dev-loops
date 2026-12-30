@@ -6,7 +6,7 @@ import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { parsePositiveInteger } from "@dev-loops/core/cli/primitives";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mts";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { isBaseOnlyMergeSince, runGitCommand } from "../lib/git-delta.mts";
 import { ROUND_CAUSES, deriveRoundCause, findSameHeadRerun } from "../github/_round-cause.mts";
 import { GATE_NAMES } from "../github/_gate-names.mts";
@@ -63,17 +63,28 @@ Exit codes:
   1  Argument error or runtime failure (for example a missing findings-log root or an unresolved base)
   2  Invalid output filter (--jq or --fields)`.trim();
 
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => buildParseError(USAGE)(message);
 const ISO_8601 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
-const GATE_SENTINEL_HEAD = "0".repeat(40);
+const GATE_SENTINEL_HEAD = "0000000000000000000000000000000000000000";
 const CHECKLIST_CUTOFF = "2026-11-21T17:03:00Z";
 const UNDETERMINED = "undetermined";
-const round2 = (n) => Math.round(n * 100) / 100;
-const emptyCauses = () => Object.fromEntries(ROUND_CAUSES.map((c) => [c, 0]));
+const round2 = (n: number) => Math.round(n * 100) / 100;
+const emptyCauses = (): Record<string, number> => Object.fromEntries(ROUND_CAUSES.map((c) => [c, 0]));
 const emptySplit = () => ({ changes: 0, covered: 0, uncovered: 0 });
 
-async function readExport(file, dateField) {
-  let data;
+/** The values that buildReport reads, keyed by option name. */
+export interface ReportValues {
+  repo: string;
+  "merged-prs": string;
+  issues?: string;
+  last?: string;
+  gate?: string;
+  base?: string;
+  "tmp-root"?: string;
+}
+
+async function readExport(file: string, dateField: string): Promise<any[]> {
+  let data: any;
   try {
     data = JSON.parse(await readFile(file, "utf8"));
   } catch (err) {
@@ -86,16 +97,18 @@ async function readExport(file, dateField) {
     }
   }
   // Keep the first entry per number so a repeated export row counts once.
-  return data.filter((entry, i) => data.findIndex((e) => e.number === entry.number) === i);
+  return data.filter((entry: any, i: number) => data.findIndex((e: any) => e.number === entry.number) === i);
 }
 
 // A ledger written before the stamp has no roundCause: derive it in memory against the previous round of the same PR.
 // A round whose git answer is unknowable (a missing object) or whose head the current base already contains is undetermined, never a cause.
 // Before the git probe, a head move or a first round reads the blocked ledgers and retirement records of its head that lie between the previous round and itself (system_rerun, body_only).
-async function roundCauses(rounds, { base, repoRoot, checkoutRoot, ensureBase, repo, pr, gate, tmpRoot, extraRoots, warn }) {
-  const causes = [];
+async function roundCauses(rounds: any[], { base, repoRoot, checkoutRoot, ensureBase, repo, pr, gate, tmpRoot, extraRoots, warn }: {
+  base: string; repoRoot: string; checkoutRoot: string; ensureBase: () => Promise<void>; repo: string; pr: number; gate: string; tmpRoot: string; extraRoots: string[]; warn: (message: string) => void;
+}) {
+  const causes: string[] = [];
   let derived = 0;
-  const resolves = async (rev) => (await runGitCommand(["rev-parse", "--verify", "--quiet", `${rev}^{commit}`], { repoRoot })).code === 0;
+  const resolves = async (rev: string) => (await runGitCommand(["rev-parse", "--verify", "--quiet", `${rev}^{commit}`], { repoRoot })).code === 0;
   for (const [i, log] of rounds.entries()) {
     if (ROUND_CAUSES.includes(log.roundCause)) { causes.push(log.roundCause); continue; }
     derived += 1;
@@ -126,7 +139,7 @@ async function roundCauses(rounds, { base, repoRoot, checkoutRoot, ensureBase, r
   return { causes, derived };
 }
 
-export async function buildReport(values, { repoRoot = process.cwd() } = {}) {
+export async function buildReport(values: ReportValues, { repoRoot = process.cwd() } = {}) {
   const gate = values.gate ?? "draft_gate";
   if (!GATE_NAMES.includes(gate)) throw parseError(`--gate must be one of ${GATE_NAMES.join(", ")}`);
   if (values.base !== undefined && !values.base.trim()) throw parseError("--base must not be blank");
@@ -151,17 +164,18 @@ export async function buildReport(values, { repoRoot = process.cwd() } = {}) {
     }
     baseChecked = true;
   };
-  const checklistAngles = new Set(((await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) })).config.gates?.draft?.angles ?? []).filter((e) => e["developer-checklist"]?.length).map((e) => e.name));
+  const checklistAngles = new Set(((await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) })).config.gates?.draft?.angles ?? []).filter((e: any) => e["developer-checklist"]?.length).map((e: any) => e.name));
   const cutoff = Date.parse(CHECKLIST_CUTOFF);
   // The writers put a retirement record under the checkout they ran in, so read the tmp root of the checkout root and of every registered worktree, both resolved from the checkout that contains the cwd.
   const checkoutRoot = resolveRepoRoot(repoRoot);
-  const warnings = new Set();
-  let worktreePaths = [];
+  const warnings = new Set<string>();
+  let worktreePaths: string[] = [];
   // A root without .git is no checkout even when the listing succeeds (a bare repository root or a directory inside .git): it reads neither the repository config nor any worktree record.
   const hasGit = await stat(path.join(checkoutRoot, ".git")).then(() => true, () => false);
   if (!hasGit) warnings.add(`${checkoutRoot} is no Git checkout: the repository .devloops and the worktree retirement records can be unread`);
   try {
-    worktreePaths = listWorktreeEntries(checkoutRoot).map((e) => e.path);
+    // cast: every entry of a porcelain listing starts with its path.
+    worktreePaths = listWorktreeEntries(checkoutRoot).map((e) => e.path as string);
   } catch {
     // A checkout whose listing fails would silently drop its linked worktrees.
     if (hasGit) warnings.add(`worktree listing failed in ${checkoutRoot}: linked-worktree retirement records are unread and can undercount system_rerun and body_only`);
@@ -175,13 +189,13 @@ export async function buildReport(values, { repoRoot = process.cwd() } = {}) {
   let totalUndetermined = 0;
   let totalUnreadable = 0;
   let totalOutOfBand = 0;
-  const perChange = [];
+  const perChange: Record<string, unknown>[] = [];
   for (const { number, mergedAt } of merged) {
     let unreadable = 0;
     let outOfBand = 0;
     // A ledger with a seal mismatch is excluded and counted, never trusted: one damaged ledger must not remove the report of every change.
     // Only the read of the selected gate counts; a drop of the extra draft_gate checklist read is named in warnings.
-    const read = (g) => readClosedPriorRoundLogs({ repo: values.repo, pr: number, gate: g, headSha: GATE_SENTINEL_HEAD, tmpRoot }, {
+    const read = (g: string) => readClosedPriorRoundLogs({ repo: values.repo, pr: number, gate: g, headSha: GATE_SENTINEL_HEAD, tmpRoot }, {
       repoRoot,
       includeRetainedCurrentHead: true,
       includeLiveCurrentHead: true,
@@ -204,8 +218,9 @@ export async function buildReport(values, { repoRoot = process.cwd() } = {}) {
     let round1 = null;
     if (first) {
       const findings = Array.isArray(first.findings) ? first.findings : [];
-      const covered = findings.filter((f) => checklistAngles.has(f?.angle)).length;
-      const side = Date.parse(first.loggedAt) >= cutoff ? "after" : "before";
+      const covered = findings.filter((f: any) => checklistAngles.has(f?.angle)).length;
+      // cast: Date.parse reads a missing loggedAt as NaN, which is "before".
+      const side = Date.parse(first.loggedAt as string) >= cutoff ? "after" : "before";
       round1 = { loggedAt: first.loggedAt ?? null, side, covered, uncovered: findings.length - covered };
       checklist[side].changes += 1;
       checklist[side].covered += covered;
@@ -219,13 +234,14 @@ export async function buildReport(values, { repoRoot = process.cwd() } = {}) {
     perChange.push({ pr: number, mergedAt, rounds: causes.length, derivedRounds: derived, undeterminedRounds: undetermined, unreadableLedgers: unreadable, outOfBandLedgers: outOfBand, byCause, round1 });
   }
   const n = merged.length;
-  const per = (x) => (n === 0 ? 0 : round2(x / n));
+  const per = (x: number) => (n === 0 ? 0 : round2(x / n));
   const from = n ? merged[n - 1].mergedAt : null;
   const to = n ? merged[0].mergedAt : null;
   const after = preceding?.mergedAt ?? null;
-  const inWindow = (createdAt) => {
+  const inWindow = (createdAt: string) => {
     const t = Date.parse(createdAt);
-    return (after === null ? t >= Date.parse(from) : t > Date.parse(after)) && t <= Date.parse(to);
+    // cast: a filed issue is counted against the window; an empty merge list parses null to NaN and counts none.
+    return (after === null ? t >= Date.parse(from as string) : t > Date.parse(after)) && t <= Date.parse(to as string);
   };
   const filed = issues === null ? null : issues.filter((i) => inWindow(i.createdAt)).length;
   return {
@@ -249,7 +265,9 @@ export async function buildReport(values, { repoRoot = process.cwd() } = {}) {
   };
 }
 
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, repoRoot = process.cwd() } = {}) {
+type Options = OutputOptions & ReportValues;
+
+function parseCliArgs(argv: string[]): Options {
   let values;
   try {
     ({ values } = parseArgs({
@@ -263,26 +281,30 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   } catch (err) {
     throw parseError(err instanceof Error ? err.message : String(err));
   }
-  if (values.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
+  if (values.help) return { help: true, repo: "", "merged-prs": "" };
   if (!values.repo?.trim()) throw parseError("--repo is required");
   if (!values["merged-prs"]?.trim()) throw parseError("--merged-prs is required");
   let slug;
   try {
     const { owner, name } = parseRepoSlug(values.repo, { errorMessage: "--repo must be <owner/name>" });
     slug = `${owner}/${name}`;
-  } catch (err) {
+  } catch (err: any) {
     throw parseError(err.message);
   }
-  const report = await buildReport({ ...values, repo: slug, "merged-prs": path.resolve(values["merged-prs"]), ...(values.issues ? { issues: path.resolve(values.issues) } : {}) }, { repoRoot });
-  process.exitCode = emitResult(report, { jq: values.jq, silent: values.silent, fields: values.fields, stdout, stderr });
+  return { ...values, repo: slug, "merged-prs": path.resolve(values["merged-prs"]), ...(values.issues ? { issues: path.resolve(values.issues) } : {}) };
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
+type Seams = { repoRoot?: string };
+const SHELL: CommandShell<Options, unknown, Seams> = {
+  usage: `${USAGE}\n`,
+  parse: parseCliArgs,
+  operate: (options, { repoRoot }) => buildReport(options, { repoRoot }),
+  formatError: formatCliError,
+  strictPaths: false,
+};
+
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

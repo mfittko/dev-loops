@@ -48,7 +48,7 @@ import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { detectIssueRefinementArtifact, extractPrBodyChecklistLabels } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { requireSpecFromBody, specDigestFromBody } from "@dev-loops/core/loop/spec-authority";
 import { resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
-import { CHECKPOINT_SENTINEL_PREFIX, isWithinDirectory } from "./verify-fresh-review-context.mts";
+import { CHECKPOINT_SENTINEL_PREFIX, isWithinDirectory } from "../lib/checkpoint-sentinel.mts";
 
 import { parseNonNegativeInteger, parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mts";
 import { unknownArgumentError } from "@dev-loops/core/cli/primitives";

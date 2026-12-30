@@ -28,12 +28,13 @@ import { deliveredJudgePassCli } from "./_judge-delivery-fixture.mjs";
 import { assertFixerDispatchPayload, buildFixerDispatchPayload, defaultFetchVerdictMarkers, emitFixerWorkOrder, locateFixerUnit, missingCapLedgerRefusal, main as fixerMain, renderWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mts";
 import { resolveCapRound } from "../../scripts/github/_gate-round-cap.mts";
 import { verifyFixerDisposition } from "../../scripts/github/verify-fixer-disposition.mts";
-import { main as pullMain } from "../../scripts/github/pull-work-order.mts";
+import { runCli as pullCli } from "../../scripts/github/pull-work-order.mts";
 import { DEFAULT_MAX_ATTEMPTS } from "../../scripts/github/rerun-failed-ci.mts";
 import { resolveFixerDispositionInput } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
-import { addLocalOrigin, ensureOriginHead, initGitFixture, makeGhMock, runIdFreeEnv, runInProcess, useGhBridge, withTempDir, withoutClaudeCode } from "../_helpers.mjs";
+import { addLocalOrigin, ensureOriginHead, initGitFixture, makeGhMock, runForCode, runIdFreeEnv, runInProcess, useGhBridge, withTempDir, withoutClaudeCode } from "../_helpers.mjs";
 import { githubPreloadEnv, runGhStub } from "../_github-fake-preload.mjs";
 import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mts";
+const pullMain = (argv, io) => runForCode(pullCli, argv, io);
 
 // Cases build git fixtures and run hook processes, which can outlast the 5 s default under CI load.
 setDefaultTimeout(30000);

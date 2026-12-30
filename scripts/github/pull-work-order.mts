@@ -11,12 +11,12 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { resolveScriptPath } from "../lib/command-routes.mts";
 import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
-import { findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement";
-import { formatCliError, isDirectCliRun, readJsonIfExists as readJson } from "../_core-helpers.mts";
+import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { IDENTITY_ROLES } from "@dev-loops/core/loop/work-order-digest";
-import { EXECUTION_IDENTITY_RE, WORK_ORDER_ROLES, WorkOrderRefusal, executionIndexPath, materializationHash, pullWorkOrder, registerWorkOrderRole, workOrderDigest } from "./_work-order-protocol.mts";
+import { EXECUTION_IDENTITY_RE, WORK_ORDER_ROLES, WorkOrderRefusal, executionIndexPath, materializationHash, pullWorkOrder, workOrderDigest } from "./_work-order-protocol.mts";
+import { runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { roleTemplateBuilder } from "./_role-template.mts";
-import { buildGateEmitPlanPath } from "./_gate-artifact-paths.mts";
+import "./_review-work-order.mts"; // registers the review role adapter
 import { fixerPlanPath } from "../loop/emit-fixer-work-order.mts"; // also registers the fixer role adapter
 import { TOOLCHAIN_ROOT, isOtherDevLoopsCheckout, listWorktreeEntries, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveMainWorktreeRoot } from "../loop/_repo-root-resolver.mts";
 import "../loop/emit-judge-work-order.mts"; // registers the judge role adapter
@@ -49,50 +49,6 @@ refusals contract_missing, rule_unresolved, contract_drift and role_template_mar
 The lookup form takes no --tmp-root (exit 2).
 Exit codes: 0 pulled, 1 refused (an unknown --role is a usage error with exit 1 that lists the registered roles), 2 usage/IO error.`;
 
-// Gate reviewer adapter. ref = review:<owner/repo>#<pr>:<gate>:<headSha>:<scope>;
-// executionIdentity = r<emit ms>-<hex>-u<n> (see emit-fanout-dispatch.mjs).
-const REVIEW_REF_RE = /^review:([^/\s#]+\/[^/\s#]+)#(\d+):([a-z_]+):([0-9a-f]{40}|[0-9a-f]{64}):([A-Za-z0-9-]+)$/;
-const EXECUTION_ROUND_RE = /^(r(\d+)-[0-9a-f]+)-u/;
-
-// Digests are equal across checkouts, so the search prefers a digest match whose
-// plan round is this execution's (not stale), then any digest match, then the first unit.
-async function locateReviewUnit({ ref, digest, execution, tmpRoots }) {
-  const match = REVIEW_REF_RE.exec(ref);
-  if (!match) return null;
-  const [, repo, pr, gate, headSha] = match;
-  // A typed gate/pr/repo the path builder rejects is a retryable typo, never an IO error.
-  try { buildGateEmitPlanPath({ repo, pr, gate, headSha, tmpRoot: "tmp" }); } catch { return null; }
-  const [, executionRound, emittedAtMs] = EXECUTION_ROUND_RE.exec(execution) ?? [];
-  const rank = (unit) => (unit.workOrderDigest === digest) * 2 + !unit.stale;
-  let best = null;
-  for (const tmpRoot of tmpRoots) {
-    const plan = await readJson(buildGateEmitPlanPath({ repo, pr, gate, headSha, tmpRoot }));
-    const unit = plan?.units?.find((candidate) => candidate.workOrderRef === ref);
-    if (!unit) continue;
-    const retired = executionRound ? await (findRetirementAfter(tmpRoot, gate, headSha, Number(emittedAtMs)) ?? findRetirementAfter(tmpRoot, gate, headSha, Number(emittedAtMs), unit.scope)) : null;
-    // A parsed round other than the plan's was superseded by a re-emission.
-    const superseded = executionRound && executionRound !== plan.roundId
-      && `execution ${execution} belongs to ${gate} round ${executionRound} at ${headSha}, superseded by round ${plan.roundId}`;
-    const located = {
-      ...unit,
-      materializationPath: unit.promptPath,
-      subject: { repo, pr: Number(pr), gate, headSha, roundId: plan.roundId, scope: unit.scope },
-      stale: superseded || (retired && `execution ${execution} belongs to a ${gate} round at ${headSha} retired as ${retired}`),
-    };
-    if (!best || rank(located) > rank(best)) best = located;
-  }
-  return best;
-}
-
-registerWorkOrderRole("review", {
-  locate: locateReviewUnit,
-  validate: (order) => (
-    !Array.isArray(order.assignedAngles) || order.assignedAngles.length === 0 ? "reviewer work order names no assignedAngles"
-      : !Array.isArray(order.requiredReads) ? "reviewer work order carries no requiredReads"
-        : null
-  ),
-});
-
 // ADR 0117: on a self-hosting PR the emitter wrote the execution index entry in the PR worktree. That
 // checkout is the review root, so its own pull script serves the pull. The marker stops a second hop.
 // The pull never delegates back to the main checkout. A main-anchored fixer entry names no review root, so
@@ -101,7 +57,7 @@ const PULL_DELEGATED_ENV = "DEV_LOOPS_PULL_DELEGATED";
 const PULL_SCRIPT = "scripts/github/pull-work-order.mjs";
 
 /** The linked worktree that checks out the fixer order's mutationAuthority.branch, or null. */
-function fixerAuthorityWorktree(tmpRoot, execution, mainRoot) {
+function fixerAuthorityWorktree(tmpRoot: string, execution: string, mainRoot: string) {
   try {
     // Only the toolchain's own main checkout owns a worktree list this lookup may search.
     if (realpathSync(path.dirname(tmpRoot)) !== realpathSync(mainRoot)) return null;
@@ -120,7 +76,7 @@ function fixerAuthorityWorktree(tmpRoot, execution, mainRoot) {
 }
 
 /** True when a delegated fixer pull refused on a renderer skew, so the pull retries locally once (ADR 0124). */
-export function shouldRetryFixerPullLocally(execution, status, stdout) {
+export function shouldRetryFixerPullLocally(execution: string, status: number | null, stdout: string) {
   if (execution[0] !== "f" || status !== 1) return false;
   try {
     return JSON.parse(stdout).refusal === "local_materialization_integrity_failure";
@@ -130,13 +86,14 @@ export function shouldRetryFixerPullLocally(execution, status, stdout) {
 }
 
 /** The dev-loops checkout whose pull script must serve `execution`, or null to pull locally. */
-export function pullDelegationTarget(execution, tmpRoots, { toolchainRoot = TOOLCHAIN_ROOT, env = process.env } = {}) {
+export function pullDelegationTarget(execution: string, tmpRoots: readonly string[], { toolchainRoot = TOOLCHAIN_ROOT, env = process.env } = {}) {
   if (env[PULL_DELEGATED_ENV] || !EXECUTION_IDENTITY_RE.test(String(execution))) return null;
   const tmpRoot = tmpRoots.find((root) => existsSync(executionIndexPath(root, execution)));
   let checkout = tmpRoot ? path.dirname(tmpRoot) : null;
   const mainRoot = resolveMainWorktreeRoot(toolchainRoot);
   // A main-anchored fixer entry delegates by the digest-pinned order's authority branch (ADR 0124).
-  if (checkout && execution[0] === "f" && !isOtherDevLoopsCheckout(checkout, mainRoot)) checkout = fixerAuthorityWorktree(tmpRoot, execution, mainRoot);
+  // cast: a checkout comes from a found tmp root.
+  if (checkout && execution[0] === "f" && !isOtherDevLoopsCheckout(checkout, mainRoot)) checkout = fixerAuthorityWorktree(tmpRoot as string, execution, mainRoot);
   if (!checkout || !existsSync(resolveScriptPath(PULL_SCRIPT, checkout)) || !isOtherDevLoopsCheckout(checkout, toolchainRoot)) return null;
   if (!isOtherDevLoopsCheckout(checkout, mainRoot)) return null;
   // Only a linked worktree of this same repository may serve the pull, never an unrelated checkout.
@@ -144,30 +101,46 @@ export function pullDelegationTarget(execution, tmpRoots, { toolchainRoot = TOOL
   return checkout;
 }
 
-export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), receiptTmpRoot } = {}) {
-  // A parseArgs error throws to the CLI wrapper (exit 2).
+interface Options extends OutputOptions {
+  role?: string;
+  tmpRoot?: string;
+  positionals: string[];
+  /** The refused 3-flag form. */
+  longForm: boolean;
+}
+
+type Seams = { cwd?: string; receiptTmpRoot?: string };
+
+/** The text a pull prints and its exit code; `stderr` sends the text there. */
+interface Printed {
+  text: string;
+  code: number;
+  stderr?: boolean;
+}
+
+function parseCliArgs(argv: string[]): Options {
+  // A parseArgs error is an argument error (exit 2).
   const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { ref: { type: "string" }, digest: { type: "string" }, execution: { type: "string" }, role: { type: "string" }, "tmp-root": { type: "string" }, help: { type: "boolean", short: "h" } } });
-  if (values.help) {
-    process.stdout.write(`${USAGE}\n`);
-    return 0;
-  }
+  return {
+    help: values.help, role: values.role, tmpRoot: values["tmp-root"], positionals,
+    longForm: values.ref !== undefined || values.digest !== undefined || values.execution !== undefined,
+  };
+}
+
+async function pull({ role, tmpRoot, positionals, longForm }: Options, { cwd = process.cwd(), receiptTmpRoot, stderr }: Seams & CommandContext): Promise<Printed> {
+  const usageError = (message: string, code = 2): Printed => ({ text: `${message}\n${USAGE}\n`, code, stderr: true });
   // ADR 0115 step 2: only the short form (one positional) is served; the 3-flag form is refused.
   // ADR 2482 adds `--role <role>`: with the identity it is the bound template pull, alone it is the template lookup.
-  const lookup = values.role !== undefined && positionals.length === 0;
-  if (positionals.length > 1 || (positionals.length === 0 && !lookup) || values.ref !== undefined || values.digest !== undefined || values.execution !== undefined) {
-    process.stderr.write(`pass one <executionIdentity> or --role <role>, and no --ref, --digest or --execution\n${USAGE}\n`);
-    return 2;
+  const lookup = role !== undefined && positionals.length === 0;
+  if (positionals.length > 1 || (positionals.length === 0 && !lookup) || longForm) {
+    return usageError("pass one <executionIdentity> or --role <role>, and no --ref, --digest or --execution");
   }
-  if (values.role !== undefined && !Object.values(IDENTITY_ROLES).includes(values.role)) {
-    process.stderr.write(`unknown --role ${JSON.stringify(values.role)}; the registered roles are ${[...WORK_ORDER_ROLES.keys()].sort().join(", ")}\n${USAGE}\n`);
-    return 1;
+  if (role !== undefined && !Object.values(IDENTITY_ROLES).includes(role)) {
+    return usageError(`unknown --role ${JSON.stringify(role)}; the registered roles are ${[...WORK_ORDER_ROLES.keys()].sort().join(", ")}`, 1);
   }
-  if (lookup && values["tmp-root"] !== undefined) {
-    process.stderr.write(`the lookup form --role <role> reads no executionIdentity and takes no --tmp-root\n${USAGE}\n`);
-    return 2;
-  }
-  if (lookup) return lookupRoleTemplate(values.role, (await loadDevLoopConfigStrict({ repoRoot: cwd })).config);
-  const tmpRoots = values["tmp-root"] ? [path.resolve(cwd, values["tmp-root"])] : resolveLedgerCheckouts(cwd).map((root) => path.join(root, "tmp"));
+  if (lookup && tmpRoot !== undefined) return usageError("the lookup form --role <role> reads no executionIdentity and takes no --tmp-root");
+  if (lookup) return lookupRoleTemplate(role, (await loadDevLoopConfigStrict({ repoRoot: cwd })).config);
+  const tmpRoots = tmpRoot ? [path.resolve(cwd, tmpRoot)] : resolveLedgerCheckouts(cwd).map((root) => path.join(root, "tmp"));
   // An injected receiptTmpRoot pins where the receipt lands, which the child cannot honor: pull locally.
   const execution = positionals[0];
   const target = receiptTmpRoot ? null : pullDelegationTarget(execution, tmpRoots);
@@ -175,48 +148,53 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
     // The child's stdout is buffered and stderr passes through; stdout and the exit code are relayed unless a fixer
     // skew refusal triggers one local retry below. The child runs under cwd `target`, so a
     // --tmp-root goes over as the absolute path this process resolved.
-    const childArgs = [...(values.role === undefined ? [] : ["--role", values.role]), execution, ...(values["tmp-root"] ? ["--tmp-root", tmpRoots[0]] : [])];
+    const childArgs = [...(role === undefined ? [] : ["--role", role]), execution, ...(tmpRoot ? ["--tmp-root", tmpRoots[0]] : [])];
     const r = spawnSync(process.execPath, [resolveScriptPath(PULL_SCRIPT, target), ...childArgs], { cwd: target, stdio: ["inherit", "pipe", "inherit"], encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env: { ...process.env, [PULL_DELEGATED_ENV]: "1" } });
-    if (r.error) process.stderr.write(`pull-work-order: delegated pull failed to start: ${r.error.message}\n`);
+    if (r.error) stderr.write(`pull-work-order: delegated pull failed to start: ${r.error.message}\n`);
     // An order emitted from the main checkout can differ from the worktree's renderer: pull locally once.
     if (!shouldRetryFixerPullLocally(execution, r.status, r.stdout ?? "")) {
-      process.stdout.write(r.stdout ?? "");
-      return r.status ?? 2;
+      return { text: r.stdout ?? "", code: r.status ?? 2 };
     }
   }
   try {
     const { workOrderText } = await pullWorkOrder({
       execution, cwd, tmpRoots,
       receiptTmpRoot: receiptTmpRoot ?? resolveGateArtifactTmpRoot(cwd),
-      rerunTmpRoot: values["tmp-root"] ? tmpRoots[0] : undefined,
-      templateRole: values.role,
+      rerunTmpRoot: tmpRoot ? tmpRoots[0] : undefined,
+      templateRole: role,
     });
-    process.stdout.write(workOrderText);
-    return 0;
+    return { text: workOrderText, code: 0 };
   } catch (err) {
     if (!(err instanceof WorkOrderRefusal)) throw err;
-    process.stdout.write(`${JSON.stringify({ ok: false, refusal: err.refusal, retryable: err.retryable, error: err.message, recovery: err.recovery })}\n`);
-    return 1;
+    return { text: `${JSON.stringify({ ok: false, refusal: err.refusal, retryable: err.retryable, error: err.message, recovery: err.recovery })}\n`, code: 1 };
   }
 }
 
 /** The lookup form: print the current template of `role` from this checkout with its digest, and write no receipt. */
-function lookupRoleTemplate(role, config) {
+function lookupRoleTemplate(role: string, config: unknown): Printed {
   const build = roleTemplateBuilder(role);
-  const refused = (body) => (process.stdout.write(`${JSON.stringify({ ok: false, ...body })}\n`), 1);
+  const refused = (body: Record<string, unknown>) => ({ text: `${JSON.stringify({ ok: false, ...body })}\n`, code: 1 });
   if (!build) return refused({ refusal: "role_template_missing", retryable: false, error: `role ${role} has no template source yet`, recovery: "pull the context with `dev-loops-run scripts/github/pull-work-order.mjs <executionIdentity>`" });
   const built = build({ config });
   if (!built.ok) return refused({ refusal: built.reason, retryable: false, error: built.error, recovery: built.recovery });
   // A lookup has no context to carry `roleTemplate.toolchainRoot`, so the template's `<toolchainRoot>` resolves against this line.
-  process.stdout.write(`digest: ${materializationHash(built.text)}\ntoolchainRoot: ${TOOLCHAIN_ROOT}\n\n${built.text}`);
-  return 0;
+  return { text: `digest: ${materializationHash(built.text)}\ntoolchainRoot: ${TOOLCHAIN_ROOT}\n\n${built.text}`, code: 0 };
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  try {
-    process.exitCode = await main();
-  } catch (err) {
-    process.stderr.write(`${formatCliError(err)}\n`);
-    process.exitCode = 2;
-  }
+const SHELL: CommandShell<Options, Printed, Seams> = {
+  usage: `${USAGE}\n`,
+  parse: parseCliArgs,
+  operate: pull,
+  argumentExit: 2,
+  formatError: formatCliError,
+  errorExit: () => 2,
+  render: (result) => result.text,
+  outputToStderr: (result) => result.stderr === true,
+  exitCode: (result) => result.code,
+};
+
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
