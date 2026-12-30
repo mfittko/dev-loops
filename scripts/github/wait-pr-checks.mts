@@ -16,7 +16,8 @@ import {
 // process-exit-code contract for shell/scripted callers.
 import { watchCiStatus, type EnsureOwnership } from "./probe-ci-status.mts";
 import { setTimeout as delay } from "node:timers/promises";
-import { ghJson, isRateLimitError, rateLimitedResult, withGraphqlRateLimitWait } from "@dev-loops/core/github/gh";
+import { isRateLimitError, rateLimitedResult, withGraphqlRateLimitWait } from "@dev-loops/core/github/gh";
+import { readRateLimit } from "@dev-loops/core/github/ci-reads";
 import { waitWithHeartbeat } from "./_watch-heartbeat.mts";
 import { ensureAsyncRunnerOwnership } from "../loop/_pr-runner-coordination.mts";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
@@ -285,7 +286,7 @@ async function waitPrChecks(
     let budget = "secondary";
     let limits = null;
     try {
-      limits = (await ghJson(["api", "rate_limit"], { env, ghCommand, runChild }))?.resources;
+      limits = Object(await readRateLimit({ env })).resources;
     } catch {
       // unreadable: treat as a secondary limit, which stays bounded by the budget
     }

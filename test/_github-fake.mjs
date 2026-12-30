@@ -210,10 +210,29 @@ function ghCommandOf(url, { query = "", variables = {} }) {
       args: ["run", "list", "--repo", runs[1], "--commit", url.searchParams.get("head_sha"), "--limit", "100", "--json", "name,status,conclusion"],
       answer: (stdout) => {
         const rows = parsed(stdout);
-        return Array.isArray(rows) ? { workflow_runs: rows } : {};
+        // A row with an id answers the full run read too: a field that the stub leaves out reads as null.
+        const full = (row) => (row.databaseId === undefined ? row : {
+          run_attempt: null, created_at: null, display_title: null, event: null, head_branch: null, head_sha: null, updated_at: null,
+          html_url: null, workflow_id: null, name: null, status: null, conclusion: null, ...row, id: row.databaseId,
+        });
+        return Array.isArray(rows) ? { workflow_runs: rows.map(full) } : {};
       },
     };
   }
+  const jobs = path.match(/^repos\/(.+)\/actions\/runs\/(\d+)\/jobs$/u);
+  if (jobs) {
+    return {
+      args: ["run", "view", jobs[2], "--repo", jobs[1], "--json", "jobs"],
+      answer: (stdout) => {
+        const rows = (parsed(stdout)?.jobs ?? []).map((job) => ({ ...job, id: job.databaseId }));
+        const size = Number(url.searchParams.get("per_page"));
+        const start = (Number(url.searchParams.get("page")) - 1) * size;
+        return { total_count: rows.length, jobs: rows.slice(start, start + size) };
+      },
+    };
+  }
+  if (path === "rate_limit") return { args: ["api", "rate_limit"], answer: (stdout) => parsed(stdout) ?? {} };
+  if (/^repos\/.+\/actions\/workflows$/u.test(path)) return { body: { total_count: 0, workflows: [] } };
   if (path !== "graphql") return undefined;
   const repo = `${variables.owner}/${variables.name}`;
   if (query.startsWith("query PullRequestChecks(")) {

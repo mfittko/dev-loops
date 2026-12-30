@@ -2,11 +2,13 @@
 import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs, parsePrNumber, runChild } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { ghJson } from "@dev-loops/core/github/gh";
+import { listCommitRunViews, listRunJobs, readPrHeadSha } from "@dev-loops/core/github/ci-reads";
 import { COMMAND_OPTIONS, JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 
 const DEFAULT_TAIL_LINES = 200;
+// The default limit of `gh run list`.
+const RUN_LIMIT = 20;
 
 const USAGE = `Usage: fetch-ci-logs.mjs --repo <owner/name> --pr <number> [--failed-only] [--tail <n>]
 Fetch the GitHub Actions CI run log tail for a PR's current head SHA. Thin wrapper
@@ -92,24 +94,10 @@ export async function fetchCiLogs(
 ) {
   // 1. Resolve the PR's current head SHA — logs must be scoped to the head being
   //    evaluated, not a stale push.
-  const pr = await ghJson(
-    ["pr", "view", String(options.pr), "--repo", options.repo, "--json", "headRefOid"],
-    { env, ghCommand, runChild: run, label: "gh pr view" },
-  );
-  const headSha = typeof pr.headRefOid === "string" ? pr.headRefOid.trim() : "";
-  if (headSha.length === 0) {
-    throw new Error("gh pr view did not return headRefOid");
-  }
+  const headSha = await readPrHeadSha({ repo: options.repo, pr: options.pr }, { env });
 
   // 2. List Actions runs for that exact commit.
-  const runs = await ghJson(
-    ["run", "list", "--repo", options.repo, "--commit", headSha, "--json", "databaseId,name,conclusion,status"],
-    { env, ghCommand, runChild: run, label: "gh run list" },
-  );
-  if (!Array.isArray(runs)) {
-    throw new Error("gh run list did not return a JSON array");
-  }
-  const listed: (Run | null)[] = runs;
+  const listed: (Run | null)[] = await listCommitRunViews({ repo: options.repo, commit: headSha, limit: RUN_LIMIT }, { env });
   const selected = options.failedOnly
     ? listed.filter((r) => String(r?.conclusion).toLowerCase() === "failure")
     : listed;
@@ -123,14 +111,10 @@ export async function fetchCiLogs(
     const logs: string[] = [];
     const unavailable: string[] = [];
     try {
-      const pages = await ghJson(
-        ["api", `repos/${options.repo}/actions/runs/${runId}/jobs?per_page=100`, "--paginate", "--slurp"],
-        { env, ghCommand, runChild: run, label: "gh api jobs" },
-      );
-      const jobPages: { jobs: { id: number; conclusion?: string }[] }[] = pages;
-      for (const job of jobPages.flatMap((page) => page.jobs)) {
+      for (const job of await listRunJobs({ repo: options.repo, runId }, { env })) {
         if (conclusion === "failure" && job.conclusion !== "failure") continue;
-        const result = await run(ghCommand, ["api", `repos/${options.repo}/actions/jobs/${job.id}/logs`, "--allow-escape-sequences"], env);
+        // gh-wire has no job log read, so this call stays on `gh`.
+        const result = await run(ghCommand, ["api", `repos/${options.repo}/actions/jobs/${job.databaseId}/logs`, "--allow-escape-sequences"], env);
         if (result.code === 0) logs.push(result.stdout.replace(/\r?\n$/u, ""));
         else unavailable.push(`<log unavailable: ${result.stderr.trim() || `exit ${result.code}`}>`);
       }

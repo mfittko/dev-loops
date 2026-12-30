@@ -3,6 +3,7 @@ import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helper
 import { parseCommandArgs, runChild as defaultRunChild, shellQuote } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { rerunWorkflowRun } from "@dev-loops/core/github/pr-writes";
+import { listRunJobs, type RunJob } from "@dev-loops/core/github/ci-reads";
 import { observeHeadCiSignals } from "./observe-head-ci.mts";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
@@ -77,12 +78,6 @@ interface CiRun {
   notGreen?: CiRun[];
 }
 
-interface Job {
-  databaseId: number;
-  name: string;
-  conclusion?: string;
-}
-
 interface RunTarget {
   repo: string;
   runId: number | string;
@@ -147,13 +142,14 @@ export async function findHeadCiRun(options: Target, runtime: Runtime = {}): Pro
 const ambiguousRun = (options: Target, open: CiRun[]) =>refuse(`ambiguous_run: ${open.length} workflows are not green at head ${options.headSha}: ${open.map((run) => `run ${run.databaseId} (${run.workflowName})`).join(", ")}; pick one with --run-id`, rerunCommand(options, "<run id>"));
 
 /** The run's failed jobs, the verify aggregator excepted. */
-export async function failedCauseJobs({ repo, runId }: RunTarget, runtime: Runtime = {}): Promise<Job[]> {
-  const view: { jobs?: Job[] } = await ghJson(["run", "view", String(runId), "--repo", repo, "--json", "jobs"], runtime, `jobs of CI run ${runId}`) ?? {};
-  return (view.jobs ?? []).filter((job) => (job?.conclusion === "failure" || job?.conclusion === "cancelled") && job.name !== AGGREGATOR_JOB_NAME);
+export async function failedCauseJobs({ repo, runId }: RunTarget, { env }: Runtime = {}): Promise<RunJob[]> {
+  const jobs = await listRunJobs({ repo, runId }, { env })
+    .catch((error: Error) => { throw new Error(`Failed to read jobs of CI run ${runId}: ${error.message}`); });
+  return jobs.filter((job) => (job?.conclusion === "failure" || job?.conclusion === "cancelled") && job.name !== AGGREGATOR_JOB_NAME);
 }
 
 /** True when the run has failed jobs and every one is a smoke job carrying a GitHub timeout annotation. */
-export async function isSmokeTimeoutOnlyRun({ repo, runId, causes: readCauses }: RunTarget & { causes?: Job[] | null }, runtime: Runtime = {}) {
+export async function isSmokeTimeoutOnlyRun({ repo, runId, causes: readCauses }: RunTarget & { causes?: RunJob[] | null }, runtime: Runtime = {}) {
   const causes = readCauses ?? await failedCauseJobs({ repo, runId }, runtime);
   if (causes.length === 0 || !causes.every((job) => SMOKE_JOB_NAMES.includes(job.name))) return false;
   for (const job of causes) {
