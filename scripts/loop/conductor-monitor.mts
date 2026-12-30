@@ -4,7 +4,7 @@ import { requireTokenValue, runChild as defaultRunChild } from "../_cli-primitiv
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { loadDevLoopConfig, resolveRefinement } from "@dev-loops/core/config";
-import { autoDetectSnapshot } from "./detect-copilot-loop-state.mts";
+import { autoDetectSnapshot } from "./_copilot-loop-snapshot.mts";
 import { interpretLoopState, summarizeLoopInterpretation } from "@dev-loops/core/loop/copilot-loop-state";
 import { listOpenPrs } from "./_loop-pr-aggregation.mts";
 import { resolveRepoRoot } from "./_repo-root-resolver.mts";

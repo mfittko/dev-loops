@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { detectRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { diffPrBodyAgainstIssue } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { collectStaleSurface } from "@dev-loops/core/loop/stale-surface-hits";
-import { fetchIssueBody } from "./detect-issue-refinement-artifact.mts";
+import { fetchIssueBody } from "./_issue-refinement-reader.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
 
 // `git diff baseline..head`; with `ownPaths` the cumulative diff limited to those paths.

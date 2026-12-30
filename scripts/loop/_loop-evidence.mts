@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { parseJsonText } from "../_core-helpers.mts";
-import { autoDetectSnapshot as autoDetectCopilotSnapshot } from "./detect-copilot-loop-state.mts";
-import { autoDetectReviewerSnapshot } from "./detect-reviewer-loop-state.mts";
+import { autoDetectSnapshot as autoDetectCopilotSnapshot } from "./_copilot-loop-snapshot.mts";
+import { autoDetectReviewerSnapshot } from "./_reviewer-loop-snapshot.mts";
 import {
   interpretLoopState,
   normalizeSnapshot as normalizeCopilotSnapshot,

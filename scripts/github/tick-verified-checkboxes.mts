@@ -17,7 +17,7 @@ import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emi
 import { editPr } from "./edit-pr.mts";
 import { viewPr } from "./view-pr.mts";
 import { editIssue } from "./edit-issue.mts";
-import { fetchIssueBody } from "../loop/detect-issue-refinement-artifact.mts";
+import { fetchIssueBody } from "../loop/_issue-refinement-reader.mts";
 
 const USAGE = `Usage: tick-verified-checkboxes.mjs --repo <owner/name> (--pr <number> | --issue <number> | both) --verified <label> [--verified <label>...] [--dry-run]
 Tick verified acceptance-criteria checkboxes in a PR body and/or the linked issue

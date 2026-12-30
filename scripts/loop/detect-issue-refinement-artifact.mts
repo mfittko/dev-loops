@@ -4,7 +4,8 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
-import { parseIssueNumber, requireTokenValue, runChild } from "../_cli-primitives.mts";
+import { parseIssueNumber, requireTokenValue } from "../_cli-primitives.mts";
+import { fetchIssueBody } from "./_issue-refinement-reader.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { parseArgs } from "node:util";
 import {
@@ -92,25 +93,6 @@ export function parseDetectIssueRefinementArtifactCliArgs(argv) {
     throw parseError("Provide exactly one of --input <path> or --repo <owner/name> --issue <number>");
   }
   return options;
-}
-export async function fetchIssueBody(
-  { repo, issue },
-  { env = process.env, ghCommand = "gh", runChild: childRunner = runChild } = {},
-) {
-  const result = await childRunner(
-    ghCommand,
-    ["issue", "view", String(issue), "--repo", repo, "--json", "body"],
-    env,
-  );
-  if (result.code !== 0) {
-    const detail = result.stderr.trim() || `exit code ${result.code}`;
-    throw new Error(`gh command failed: ${detail}`);
-  }
-  const payload = parseJsonText(result.stdout, { label: "gh issue view" });
-  if (!payload || typeof payload !== "object") {
-    throw new Error("Invalid gh issue view payload: missing body");
-  }
-  return typeof payload.body === "string" ? payload.body : "";
 }
 /**
  * The PR body with its Acceptance criteria, Definition of done and Merge conditions line rendered from the issue matrix
