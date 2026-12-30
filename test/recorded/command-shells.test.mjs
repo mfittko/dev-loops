@@ -87,10 +87,11 @@ const DIFFERENCES = {
 };
 
 // The help texts that differ from the record. The probe refuses a wrong output filter before it polls, so it lists exit 2.
-// Withdraw writes the suppression marker before the removal.
+// Withdraw writes the suppression marker before the removal and deletes it when nothing was withdrawn.
 const HELP_CHANGES = {
   "scripts/github/probe-copilot-review.mjs": (help) => help.replace("\n  3  Comment trust", "\n  2  Invalid --jq filter\n  3  Comment trust"),
-  "scripts/github/withdraw-copilot-review-request.mjs": (help) => help.replace("On success\nthis also writes", "Before the\nremoval this writes"),
+  "scripts/github/withdraw-copilot-review-request.mjs": (help) => help.replace("On success\nthis also writes", "Before the\nremoval this writes")
+    .replace("invalidates the marker.", "invalidates the marker. When the removal fails or\nthe request is still there, the marker is deleted. When the request is not\nreadable afterwards, the marker stays."),
 };
 for (const name of Object.keys(HELP_CHANGES)) DIFFERENCES[`${name} --help`] = { stdout: "<help>\n" };
 

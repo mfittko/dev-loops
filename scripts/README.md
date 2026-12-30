@@ -300,19 +300,13 @@ For new GitHub mutation helpers in this repo, do not stop at fixture-only confid
 
 ### `scripts/github/probe-copilot-review.mjs`
 
-Watch for fresh Copilot-authored review activity on a PR. `--help` lists the options.
+Watch for fresh Copilot-authored review activity on a PR. `--help` lists the options, the output shape, the failure forms and the exit codes.
 
 Contract:
 - captures a baseline snapshot, then performs a bounded number of follow-up polls
 - returns `changed` for any fresh Copilot-authored review-thread comments, PR review summaries, or PR issue comments that were not present in the baseline snapshot
 - ignores fresh non-Copilot review activity across those same surfaces
 - `--timeout 0` performs a single immediate recheck and returns `idle` if unchanged
-
-Success output shape:
-- `{ "ok": true, "status": "changed"|"timeout"|"idle"|"no_review_pending", "repo": "owner/name", "pr": 17, "attempts": 1, "newComments": [...], "newReviews": [...], "newIssueComments": [...] }`
-
-Failure behavior:
-- malformed arguments and `gh` failures emit `{ "ok": false, "error": "..." }` on stderr and exit non-zero
 
 ### `scripts/github/wait-issue-comment.mjs`
 

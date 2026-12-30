@@ -147,17 +147,22 @@ const WITHDRAWAL_READ_DELAYS_MS = [5000, 10000, 15000];
 /**
  * The one withdrawal of a Copilot review request: remove the reviewer once, then read the request back.
  * Returns when the request is gone. Throws with a `recovery` that names `rerun` when the request is still
- * there or cannot be read, and when the removal itself fails.
+ * there or cannot be read, and when the removal itself fails. The "cannot be read" error carries
+ * `requestUnreadable`: the removal may have happened.
  */
 export async function withdrawCopilotRequest(
   { repo, pr }: PrTarget,
   { rerun, delayImpl, env = process.env, ghCommand = "gh", runChild = defaultRunChild }: GhRuntime & { rerun: string; delayImpl: (ms: number) => Promise<unknown> },
 ): Promise<void> {
-  assertGhSuccess(await runChild(
-    ghCommand,
-    ["api", `repos/${repo}/pulls/${pr}/requested_reviewers`, "-X", "DELETE", "-f", `reviewers[]=${COPILOT_REVIEWER_BOT_LOGIN}`],
-    env,
-  ));
+  try {
+    assertGhSuccess(await runChild(
+      ghCommand,
+      ["api", `repos/${repo}/pulls/${pr}/requested_reviewers`, "-X", "DELETE", "-f", `reviewers[]=${COPILOT_REVIEWER_BOT_LOGIN}`],
+      env,
+    ));
+  } catch (error) {
+    throw Object.assign(error as Error, { recovery: `re-run \`${rerun}\`` });
+  }
   for (let attempt = 0; ; attempt += 1) {
     let unreadable: unknown;
     try {
@@ -177,6 +182,7 @@ export async function withdrawCopilotRequest(
     const detail = unreadable instanceof Error ? unreadable.message : String(unreadable);
     throw Object.assign(new Error(`Copilot review request is not readable after the withdrawal: ${detail}`), {
       recovery: `re-run \`${rerun}\` after \`gh api repos/${repo}/pulls/${pr}/requested_reviewers\` answers`,
+      requestUnreadable: true,
     });
   }
 }

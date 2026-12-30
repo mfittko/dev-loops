@@ -11,7 +11,6 @@ import { captureStream, ensureTrustConfigCheckout, makeGhMock as makeGhMockRaw, 
 // Gate-formatted fixture comments need a maintainer identity (ADR 0248).
 const makeGhMock = (entries, options) => makeGhMockRaw(trustGhEntries(entries), options);
 import { checkForCopilotComments, isCopilotReviewObservableViaGraphql, parseRequestCliArgs, performCopilotReviewRequest, runCli } from "../../scripts/github/request-copilot-review.mts";
-import { formatCliError } from "../../scripts/_core-helpers.mts";
 import { writeSuppressionMarker } from "../../scripts/loop/_post-convergence-review-suppression.mts";
 import { pullReceiptPath, templateReceiptPath, workOrderDigest } from "../../scripts/github/_work-order-protocol.mts";
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
@@ -411,6 +410,7 @@ test("request-copilot-review throws before the re-request POST when withdrawing 
     () => runInProcess(["--repo", "owner/repo", "--pr", "17"], entries),
     (error) => {
       assert.match(error.message, /delete denied/);
+      assert.match(error.recovery, /^re-run `dev-loops-run --repo-root \S+ scripts\/github\/request-copilot-review\.mjs --repo owner\/repo --pr 17`/);
       assert.ok(error.calls.some((c) => c.args.includes("DELETE")));
       assert.ok(!error.calls.some((c) => c.args.includes("POST")));
       return true;

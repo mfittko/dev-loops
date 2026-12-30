@@ -515,6 +515,29 @@ describe("withdraw-copilot-review-request", () => {
       });
     });
 
+    for (const [outcome, stub, message] of [
+      ["the DELETE fails", { removeFails: true }, /not authorized/],
+      ["the request is still there", { removeIsNoop: true }, /still there after the withdrawal/],
+    ]) {
+      it(`leaves no marker on an advanced head when ${outcome}`, async () => {
+        await withTempCheckpointDir(async (checkpointDir) => {
+          const gh = ghStub({
+            copilotRequested: true,
+            headRefOid: "newsha",
+            reviews: SUBMITTED_COPILOT_REVIEW_OLD_HEAD,
+            threads: [],
+            compare: { status: "ahead", files: [{ filename: "docs/guide.md", status: "modified" }] },
+            ...stub,
+          });
+          await assert.rejects(
+            () => main({ repo: "o/n", pr: 10 }, { env: {}, repoRoot: REPO_ROOT, runChild: gh.runChild, checkpointDir, delayImpl: async () => {} }),
+            message,
+          );
+          assert.equal(await readSuppressionMarker({ repo: "o/n", pr: 10 }, { checkpointDir }), null);
+        });
+      });
+    }
+
     it("withdraws when the target repo's classify config maps the changed extension to docs", async () => {
       await withTempCheckpointDir(async (checkpointDir) => {
         const repoRoot = await mkdtemp(path.join(os.tmpdir(), "withdraw-classify-"));
