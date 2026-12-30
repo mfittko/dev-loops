@@ -7,6 +7,7 @@ import { GATE_KEYS, isPlainObject, resolveClassifyRules, resolveGateConfig } fro
 import { BUILTIN_PERSONAS } from "../config/role-routing.mts";
 import type { ConfigInput, DevLoopConfig } from "../config/config.mts";
 import { normalizeSeverity } from "./gate-fanin.mts";
+import { FANOUT_DEFAULTS } from "./reviewer-unit-bound.mts";
 import { isClaudeHarness } from "./run-context.mjs";
 
 /** The fields of the size budget outcome that the gate resolvers read. */
@@ -404,18 +405,14 @@ export function resolveGateDispatchMode(
     : { mode: "inline", reason: "under_threshold", threshold };
 }
 
-/**
- * Default auto-chunk size for ungrouped angles. Mirrors the
- * zod default on `gates.fanout.maxAnglesPerGroup`.
- */
-export const DEFAULT_MAX_ANGLES_PER_GROUP = 5;
+/** Default auto-chunk size for ungrouped angles (`gates.fanout.maxAnglesPerGroup`). */
+export const DEFAULT_MAX_ANGLES_PER_GROUP = FANOUT_DEFAULTS.maxAnglesPerGroup;
 
 /**
- * Default concurrent-dispatch-unit cap per wave. Mirrors the
- * zod default on `gates.fanout.maxConcurrent`; consumed by
+ * Default concurrent-dispatch-unit cap per wave (`gates.fanout.maxConcurrent`), consumed by
  * `scheduleFanoutWaves` (@dev-loops/core/loop/gate-fanin).
  */
-export const DEFAULT_FANOUT_MAX_CONCURRENT = 5;
+export const DEFAULT_FANOUT_MAX_CONCURRENT = FANOUT_DEFAULTS.maxConcurrent;
 
 /**
  * Resolve `gates.fanout.sequential` (default false). Serial one-at-a-time

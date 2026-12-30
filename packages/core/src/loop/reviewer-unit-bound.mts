@@ -18,6 +18,9 @@ import { deepFreeze, isNonEmptyString } from "./normalize.mts";
  */
 export const HARNESS_VALUES = Object.freeze(["pi", "claude", "codex"]);
 
+/** `gates.fanout` defaults. In this leaf module because config.mts imports gate-fanin.mts. */
+export const FANOUT_DEFAULTS = Object.freeze({ maxAnglesPerGroup: 5, maxConcurrent: 5 });
+
 /** A reviewer unit is bounded to at most this many assigned angles. */
 export const REVIEWER_UNIT_MAX_ANGLES = 5;
 
