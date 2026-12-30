@@ -3,7 +3,9 @@ import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs, runChild, shellQuote } from "../_cli-primitives.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { detectRepoSlug, parseRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
-import { createIssue as coreCreateIssue, listIssues } from "@dev-loops/core/github/issue-ops";
+import { assertWritableBody, createIssue as coreCreateIssue, listIssues, NO_OVERRIDE_BODY_REMEDY } from "@dev-loops/core/github/issue-ops";
+import { statSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { assertLabelsAllowed, loadLabelAllowlist } from "@dev-loops/core/config/label-allowlist";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { enqueueBoardItem } from "./create-pr.mts";
@@ -145,7 +147,18 @@ export function parseCreateIssueCliArgs(argv: readonly string[]): CreateIssueOpt
 export async function createIssue(options: NewIssue, { env = process.env, ghCommand = "gh", run = runChild, cwd = process.cwd(), loadAllowlist = () => loadLabelAllowlist({ repoRoot: resolveRepoRoot(cwd) }) }: Seams & { env?: NodeJS.ProcessEnv; ghCommand?: string } = {}) {
   // Refuse a label outside workflow.labelAllowlist before any gh call (docs/decisions/3796-label-allowlist.md).
   if ((options.labels ?? []).length > 0) assertLabelsAllowed(options.labels, await loadAllowlist());
-  return coreCreateIssue(options, { env, ghCommand, run });
+  const body = options.bodyFile === undefined ? options.body : await readBodyFile(options.bodyFile);
+  return coreCreateIssue({ ...options, body, bodyFile: undefined }, { env, ghCommand, run });
+}
+
+// The text of --body-file. The literal stdin paths are refused by the parser; a symlink to one of those
+// devices (or to /dev/null, a FIFO, etc.) passes it, so only a path that resolves to a regular file is read.
+async function readBodyFile(path: string) {
+  if (!statSync(path).isFile()) throw new Error(`--body-file must be a regular file: ${path}`);
+  const body = await readFile(path, "utf8");
+  if (body.trim().length === 0) throw new Error(`issue body resolved empty from --body-file ${path} — refusing to create a bodyless issue`);
+  assertWritableBody(body, `--body-file ${path}`, false, NO_OVERRIDE_BODY_REMEDY);
+  return body;
 }
 
 function titleTokens(title: string) {

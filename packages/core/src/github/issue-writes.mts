@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { open } from "./issue-reads.mts";
 import { runChild as defaultRunChild } from "./run-child.mts";
@@ -76,31 +76,14 @@ export async function resolveBodyOrFile({ body, bodyFile, allowStdin = false, al
 
 // ── create-issue ────────────────────────────────────────────────────────
 
-// Reject a --body-file path that does not RESOLVE (following symlinks) to a
-// regular file. The CLI layer's literal-string rejections (`-`, `/dev/stdin`,
-// `/dev/fd/N`, ...) only catch known stdin-device spellings; a symlink to one
-// of those devices (or to /dev/null, a FIFO, etc.) dodges that regex.
-// `statSync` follows symlinks, so this closes that gap regardless of path shape.
-function assertRegularFilePath(path: string) {
-  if (!statSync(path).isFile()) {
-    throw new Error(`--body-file must be a regular file: ${path}`);
-  }
-}
-
-async function resolveCreateBody(options: any) {
-  if (options.bodyFile === undefined) return options.body;
-  assertRegularFilePath(options.bodyFile);
-  return await readFile(options.bodyFile, "utf8");
-}
-
+/** `body` is the text; a caller that takes a file reads it first. */
 export async function createIssue(options: any, { env = process.env, run = defaultRunChild, client, signal }: WriteRuntime = {}) {
   assertGithubWriteStubbedInTestMode(run, "issue create", { env });
-  const body = await resolveCreateBody(options);
+  const { body } = options;
   if (typeof body !== "string" || body.trim().length === 0) {
-    const source = options.bodyFile !== undefined ? `--body-file ${options.bodyFile}` : "--body";
-    throw new Error(`issue body resolved empty from ${source} — refusing to create a bodyless issue`);
+    throw new Error("issue body resolved empty from --body — refusing to create a bodyless issue");
   }
-  assertWritableBody(body, options.bodyFile !== undefined ? `--body-file ${options.bodyFile}` : "--body", false, NO_OVERRIDE_BODY_REMEDY);
+  assertWritableBody(body, "--body", false, NO_OVERRIDE_BODY_REMEDY);
   const github = await open(options.repo, { env, client, signal });
   const { title, milestone, labels, assignees } = options;
   const outcome = await sendIssue(github.client, { ...github.target, title, body, milestone, labels, assignees });
@@ -113,10 +96,6 @@ export async function createIssue(options: any, { env = process.env, run = defau
 
 // ── edit-issue ──────────────────────────────────────────────────────────
 
-function resolveEditBody(options: any) {
-  return resolveBodyOrFile({ body: options.body, bodyFile: options.bodyFile, allowStdin: true, allowEmptyBody: options.allowEmptyBody });
-}
-
 export async function editIssue(options: any, { env = process.env, run = defaultRunChild, client, signal }: WriteRuntime = {}) {
   assertGithubWriteStubbedInTestMode(run, "issue edit/close", { env });
   if (options.state !== undefined && options.state !== "closed" && options.state !== "open") {
@@ -124,8 +103,8 @@ export async function editIssue(options: any, { env = process.env, run = default
     // silently degrade into a reopen.
     throw new Error(`invalid state ${JSON.stringify(options.state)} — expected "open" or "closed"`);
   }
-  const { title, milestone, addAssignees = [], removeAssignees = [], addLabels = [], removeLabels = [] } = options;
-  const body = await resolveEditBody(options);
+  const { title, body, milestone, addAssignees = [], removeAssignees = [], addLabels = [], removeLabels = [] } = options;
+  if (body !== undefined) assertWritableBody(body, "--body", options.allowEmptyBody);
   const edited = [
     title !== undefined && "title",
     body !== undefined && "body",

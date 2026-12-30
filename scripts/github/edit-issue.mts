@@ -1,8 +1,5 @@
 #!/usr/bin/env node
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { booleanFlagValue, parseCommandArgs, parseIssueNumber, resolveBodyOrFile, runChild } from "../_cli-primitives.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
@@ -235,9 +232,8 @@ export async function editIssue(options: EditRequest, { env = process.env, ghCom
   // ADR-TRIPWIRE-STANDING-WAIVER: a PR is also an issue, so `gh issue edit` can
   // rewrite a PR body. A body write may not add, change or remove an
   // `adr-tripwire:allow` line; fail closed when the current body is unreadable.
-  // The body is resolved once so stdin is read a single time.
-  let snapshotDir;
-  try {
+  // The body is resolved once, so stdin is read a single time and the write gets the text that was
+  // checked, never a re-read of the caller's file (it may change after the guard ran).
   if (options.body !== undefined || options.bodyFile !== undefined) {
     const body = await resolveBodyOrFile({ body: options.body, bodyFile: options.bodyFile, allowStdin: true, allowEmptyBody: options.allowEmptyBody });
     let baseline;
@@ -256,20 +252,9 @@ export async function editIssue(options: EditRequest, { env = process.env, ghCom
         `the raw grill transcript/synthesis/Q&A must stay in an ephemeral tmp artifact, not the durable issue body.`,
       );
     }
-    // Forward the body that was just checked, never a re-read of the caller's
-    // file (it may change after the guard ran). Stdin and file bodies go through
-    // a private temp snapshot so a large body cannot exceed argv limits.
-    if (options.bodyFile !== undefined) {
-      snapshotDir = await mkdtemp(join(tmpdir(), "edit-issue-"));
-      const snapshot = join(snapshotDir, "body.md");
-      await writeFile(snapshot, body!, { mode: 0o600 });
-      options = { ...options, bodyFile: snapshot };
-    }
+    options = { ...options, body, bodyFile: undefined };
   }
-    return await coreEditIssue(options, { env, ghCommand, run });
-  } finally {
-    if (snapshotDir !== undefined) await rm(snapshotDir, { recursive: true, force: true });
-  }
+  return coreEditIssue(options, { env, ghCommand, run });
 }
 
 const SHELL: CommandShell<EditIssueOptions, unknown, Seams> = {
