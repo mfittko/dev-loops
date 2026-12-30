@@ -44,6 +44,20 @@ export const getRuleset = (client: GitHubClient, { owner, repo, rulesetId }: Rep
   get(client, "GET /repos/{owner}/{repo}/rulesets/{ruleset_id}", { owner, repo, ruleset_id: rulesetId });
 export const getRelease = (client: GitHubClient, { owner, repo, tag }: RepoTarget & { tag: string }) =>
   get(client, "GET /repos/{owner}/{repo}/releases/tags/{tag}", { owner, repo, tag });
+/** Up to 100 runs of one workflow file for a commit, in the field names of `gh run list --json`. A 404 (no such workflow) is thrown. */
+export async function listWorkflowFileRuns(client: GitHubClient, { owner, repo, workflow, ref }: RepoTarget & { workflow: string; ref: string }): Promise<{ databaseId: number; status: string; conclusion: string }[]> {
+  const answer = await get(client, "GET /repos/{owner}/{repo}/actions/workflows/{workflow_id}/runs", { owner, repo, workflow_id: workflow, head_sha: ref, per_page: 100 });
+  return needList(answer, "workflow_runs").map((run) => ({ databaseId: need(run, "id"), status: need(run, "status"), conclusion: need(run, "conclusion") ?? "" }));
+}
+/** Every open issue and pull request of one milestone number, as REST answers them. */
+export async function listOpenMilestoneIssues(client: GitHubClient, { owner, repo, milestone }: RepoTarget & { milestone: number }): Promise<any[]> {
+  return client.paginate("GET /repos/{owner}/{repo}/issues", { owner, repo, milestone: String(milestone), state: "open", per_page: 100 });
+}
+/** The answer of a caller's GraphQL query over one pull request (variables `owner`, `name`, `pr`): its `pullRequest` node. */
+export async function queryPullRequest(client: GitHubClient, { owner, repo, pr, query }: RepoTarget & { pr: number; query: string }): Promise<any> {
+  const data: any = await client.graphql(query, { owner, name: repo, pr });
+  return data?.repository?.pullRequest;
+}
 export const getRepository = (client: GitHubClient, { owner, repo }: RepoTarget) => get(client, "GET /repos/{owner}/{repo}", { owner, repo });
 export const getViewer = (client: GitHubClient) => get(client, "GET /user", {});
 export const getRateLimit = (client: GitHubClient) => get(client, "GET /rate_limit", {});

@@ -573,7 +573,7 @@ test("cleanup CLI: --branch with --head-sha removes the worktree and keeps the b
 test("cleanup: skips a target that contains a protected path", () => {
   const { base, main, paths } = makeRepo([{ dir: "issue-7", branch: "issue-7" }]);
   try {
-    const inside = path.join(paths["issue-7"], "scripts/github/merge-pr.mjs");
+    const inside = path.join(paths["issue-7"], "scripts/github/merge-pr.mts");
     const res = cleanupWorktree({ repoRoot: main, branch: "issue-7", protectedPaths: [main, inside] });
     assert.deepEqual({ ok: res.ok, removed: res.removed }, { ok: true, removed: null });
     assert.ok(res.reason.includes(inside), res.reason);

@@ -4,8 +4,10 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { mergePr, main, runDeferralFollowUp } from "../../scripts/github/merge-pr.mjs";
-import { captureStream, initGitFixture, useGhBridge, writeGhStub } from "../_helpers.mjs";
+import { mergePr, main } from "../../scripts/github/merge-pr.mts";
+import { runDeferralFollowUp, runPostMergeSteps } from "../../scripts/github/_merge-post-steps.mts";
+import { cleanupWorktree } from "../../scripts/loop/cleanup-worktree.mts";
+import { captureStream, initGitFixture, useMergeFake, writeGhStub } from "../_helpers.mjs";
 import { NATIVE_PI_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
 import { boardRunChild } from "../projects/_fixtures.mjs";
 
@@ -74,13 +76,18 @@ function makeRuntime(repo, { prView = {}, mergeCode = 0, postMergeState = "MERGE
     headRefOid: head,
     baseRefName: "main",
     headRefName: BRANCH,
+    baseRefOid: MERGE_COMMIT,
+    isDraft: false,
+    state: "OPEN",
+    body: "",
+    closingIssuesReferences: [],
     url: "https://github.com/mfittko/dev-loops/pull/7",
     statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }],
     ...prView,
   };
   const runtime = {
     // Without the harness markers: an inherited one would make the merge consume from the real approval directory.
-    env: { ...process.env, ...repo.ghEnv, CLAUDECODE: undefined, [NATIVE_PI_SESSION_MARKER]: undefined, CODEX_THREAD_ID: undefined },
+    env: { ...process.env, ...repo.ghEnv, GH_TOKEN: "t", DEV_LOOPS_GH_STUB: "1", CLAUDECODE: undefined,[NATIVE_PI_SESSION_MARKER]: undefined, CODEX_THREAD_ID: undefined },
     cwd,
     ghJson: async (args) => {
       if (args[0] === "run" && args[1] === "list") return [];
@@ -89,7 +96,7 @@ function makeRuntime(repo, { prView = {}, mergeCode = 0, postMergeState = "MERGE
       return view;
     },
     runChild: async (cmd, args) => (args[0] === "pr" && args[1] === "merge"
-      ? { stdout: "", stderr: mergeCode ? "merge blocked" : "", code: mergeCode }
+      ? { stdout: JSON.stringify(postMergeState === "MERGED" ? { sha: MERGE_COMMIT } : {}), stderr: mergeCode ? "merge blocked" : "", code: mergeCode }
       : { stdout: "", stderr: "", code: 0 }),
     detectEvidence: async () => ({ ok: true, sizeOutcome: "pass", touchesT1: false, failures: [], currentHeadSha: head }),
     fetchHeadDeclaredKeys: async () => [],
@@ -104,7 +111,7 @@ function makeRuntime(repo, { prView = {}, mergeCode = 0, postMergeState = "MERGE
     loadConfig: async () => ({ config: { autonomy: { humanMergeOnly: false }, refinement: { maxCopilotRounds: 0 } }, errors: [] }),
   };
   if (postMergeSteps) runtime.postMergeSteps = postMergeSteps;
-  return runtime;
+  return useMergeFake(runtime);
 }
 
 function withRepo(opts, fn) {
@@ -165,8 +172,8 @@ test("AC3: a repo with no declared actions produces an empty result and no error
 
 const NOT_MERGED_CASES = [
   { name: "refused merge (precondition failure)", overrides: { prView: { mergeable: "CONFLICTING" } }, error: /Merge preconditions not satisfied/ },
-  { name: "failed gh pr merge", overrides: { mergeCode: 1 }, error: /gh pr merge did not succeed/ },
-  { name: "non-MERGED postcondition", overrides: { postMergeState: "OPEN" }, error: /not MERGED/ },
+  { name: "refused merge write", overrides: { mergeCode: 1 }, error: /the merge of PR #7 was refused/ },
+  { name: "merge answer without a merge commit", overrides: { postMergeState: "OPEN" }, error: /the merge of PR #7 is unknown/ },
 ];
 
 for (const { name, overrides, error } of NOT_MERGED_CASES) {
@@ -348,7 +355,9 @@ function withBoard(repo, runtime, { board, failOn = null, log = [], done = "Done
   const columns = done === "Done" ? "" : `queue:\n  statusColumns:\n    done: ${done}\n`;
   writeFileSync(path.join(repo.mainCheckout, ".devloops"), `version: 1\ntracker:\n  board:\n    number: 7\n${columns}`);
   const boardChild = boardRunChild({ board, log, failOn, repo: OPTIONS.repo, done });
-  useGhBridge(answer ?? boardChild);
+  runtime.runChild = (cmd, args, ...rest) => (args[0] === "pr" && args[1] === "merge"
+    ? { code: 0, stdout: JSON.stringify({ sha: MERGE_COMMIT }), stderr: "" }
+    : args[0] === "issue" && args[1] === "comment" ? { code: 0, stdout: "", stderr: "" } : (answer ?? boardChild)(cmd, args, ...rest));
   return runtime;
 }
 
@@ -442,7 +451,8 @@ test("3380: a repo with no board configured makes no board call and reports a sk
   const runtime = makeRuntime(repo);
   const calls = [];
   const gh = runtime.runChild;
-  const result = await mergePr(OPTIONS, { ...runtime, runChild: (command, args, env) => { calls.push(args); return gh(command, args, env); } });
+  runtime.runChild = (command, args, env) => { calls.push(args); return gh(command, args, env); };
+  const result = await mergePr(OPTIONS, runtime);
   assert.equal(result.merged, true);
   assert.equal(calls.some((args) => args[0] === "api" && args[1] === "graphql"), false);
   assert.deepEqual(result.postMerge.board.results.map((r) => [r.target, r.skipped]), [[7, true]]);
@@ -464,23 +474,24 @@ function followUp({ comments = [OWN], milestone = { number: 5, title: "v1.2.0" }
   const runs = [];
   const reads = [];
   const context = {
-    repo: REPO, pr: 7, mainCheckout: "/main", closingIssues, env: {}, ghCommand: "gh",
+    repo: REPO, pr: 7, mainCheckout: "/main", closingIssues, env: { GH_TOKEN: "t", DEV_LOOPS_GH_STUB: "1" },
     ghJson: async (args) => {
-      const path = args.find((arg) => String(arg).startsWith("repos/"));
+      // The milestone read is one `issue view`; every other read names its REST path.
+      const path = args.find((arg) => String(arg).startsWith("repos/")) ?? "issue view";
       reads.push(path);
       if (failRead && path.includes(failRead)) throw new Error("read failed");
       if (path.endsWith("/comments?per_page=100")) return comments;
       if (path.startsWith(`repos/${REPO}/issues?`)) return open;
       return { milestone };
     },
-    runChild: useGhBridge(async (cmd, args) => {
+    runChild: async (cmd, args) => {
       runs.push(args);
       if (args[0] === "issue" && args[1] === "comment" && args[2] === "800") return failPost ? { code: 1, stdout: "", stderr: "post failed" } : { code: 0, stdout: `${RELEASE_URL}\n`, stderr: "" };
       if (args[0] === "issue" && args[1] === "comment") return failLink ? { code: 1, stdout: "", stderr: "link failed" } : { code: 0, stdout: `https://github.com/${REPO}/issues/41#issuecomment-1\n`, stderr: "" };
       throw new Error(`unexpected gh call: ${args.join(" ")}`);
-    }),
+    },
   };
-  return { context, runs, reads, run: () => runDeferralFollowUp(context) };
+  return { context, runs, reads, run: () => { useMergeFake(context); return runDeferralFollowUp(context); } };
 }
 const arg = (args, flag) => args[args.indexOf(flag) + 1];
 const commentsOn = (runs, issue) => runs.filter((args) => args[0] === "issue" && args[1] === "comment" && args[2] === issue);
@@ -601,15 +612,15 @@ test("followUp: a merge through mergePr reports postMerge.deferralFollowUp and a
   runtime.ghJson = async (args) => {
     const path = args.find((a) => String(a).startsWith("repos/")) ?? "";
     if (path.endsWith("/issues/41/comments?per_page=100")) return [OWN];
-    if (path === `repos/${REPO}/issues/41`) return { milestone };
+    if (args[0] === "issue") return { milestone };
     if (path.startsWith(`repos/${REPO}/issues?milestone=5`)) return [RELEASE];
     return ghJson(args);
   };
   const run = runtime.runChild;
-  runtime.runChild = useGhBridge(async (cmd, args, env) => {
+  runtime.runChild = async (cmd, args, env) => {
     if (args[0] === "issue" && args[1] === "comment") return failing ? { code: 1, stdout: "", stderr: "post failed" } : { code: 0, stdout: `${RELEASE_URL}\n`, stderr: "" };
     return run(cmd, args, env);
-  });
+  };
   const filed = await mergePr(OPTIONS, runtime);
   assert.equal(filed.postMerge.deferralFollowUp.ok, true);
   assert.equal(filed.postMerge.deferralFollowUp.releaseIssue, 800);
@@ -679,17 +690,17 @@ async function mergeWithFocus(repo, items) {
   runtime.ghJson = async (args) => {
     const p = args.find((a) => String(a).startsWith("repos/")) ?? "";
     if (p.endsWith("/issues/41/comments?per_page=100")) return [OWN];
-    if (p === `repos/${REPO}/issues/41`) return { milestone: { number: 5, title: "v1.2.0" } };
+    if (args[0] === "issue") return { milestone: { number: 5, title: "v1.2.0" } };
     if (p.startsWith(`repos/${REPO}/issues?milestone=5`)) return [RELEASE];
     return ghJson(args);
   };
   const runs = [];
   const run = runtime.runChild;
-  runtime.runChild = useGhBridge(async (cmd, args, env) => {
+  runtime.runChild = async (cmd, args, env) => {
     runs.push(args);
     if (args[0] === "issue" && args[1] === "comment") return { code: 0, stdout: `${RELEASE_URL}\n`, stderr: "" };
     return run(cmd, args, env);
-  });
+  };
   const result = await mergePr({ ...OPTIONS, operatorFocusFile: focusFile }, runtime);
   return { result, runs };
 }
@@ -719,3 +730,58 @@ test("followUp: every fingerprint rejected posts no release-issue comment and no
   assert.match(result.postMerge.deferralFollowUp.reason, /^skipped: the operator rejected every remaining deferred finding on issue 41/);
   assert.equal(posted(runs).length + linked(runs).length, 0);
 }));
+
+const laterContext = (repo, extra = {}) => ({
+  mainCheckout: repo.mainCheckout, cwd: process.cwd(), repo: OPTIONS.repo, pr: OPTIONS.pr, branch: BRANCH, headSha: git(repo.worktree, ["rev-parse", "HEAD"]),
+  closingIssues: [], env: process.env, cleanupWorktree, ...extra,
+});
+const STUB_ENV = { ...process.env, GH_TOKEN: "t", DEV_LOOPS_GH_STUB: "1" };
+
+test("a second run of the later steps after a failed deferralFollowUp link comment posts the findings once", withRepo({}, async (repo) => {
+  // An untrusted copy of the source line on the release issue must not count as posted.
+  const copy = { body: `<!-- dev-loops:deferral-follow-up -->\nDeferred gate findings from ${PR_URL}, which closed https://github.com/${REPO}/issues/41:`, created_at: "2026-12-02T00:00:00Z", author_association: "NONE", user: { login: "stranger", type: "User" } };
+  const onRelease = [copy];
+  const h = followUp();
+  const { ghJson, runChild } = h.context;
+  h.context.ghJson = async (args) => (args.some((a) => String(a).endsWith("/issues/800/comments?per_page=100")) ? onRelease : ghJson(args));
+  let failLink = true;
+  h.context.runChild = async (cmd, args) => {
+    const result = await runChild(cmd, args);
+    if (args[2] === "800") onRelease.push({ body: arg(args, "--body"), html_url: RELEASE_URL, created_at: "2026-12-02T00:00:00Z", author_association: "OWNER", user: { login: "mfittko", type: "User" } });
+    return args[2] === "41" && failLink ? { code: 1, stdout: "", stderr: "link failed" } : result;
+  };
+  useMergeFake(h.context);
+  const context = laterContext(repo, { closingIssues: [41], env: STUB_ENV });
+  const first = await runPostMergeSteps(context, { board: async () => ({ ok: true }) });
+  assert.equal(first.deferralFollowUp.ok, false);
+  failLink = false;
+  const second = await runPostMergeSteps(context, { board: async () => ({ ok: true }) });
+  assert.deepEqual([second.deferralFollowUp.ok, second.deferralFollowUp.comment], [true, RELEASE_URL]);
+  assert.equal(posted(h.runs).length, 1, "one release-issue comment");
+  assert.equal(linked(h.runs).length, 2, "the failed link comment and the one that landed");
+}));
+
+test("a second run of the later steps after a failed board move moves the card", withRepo({}, async (repo) => {
+  const board = new Map([[7, "In Progress"]]);
+  const context = laterContext(repo, { env: STUB_ENV });
+  useMergeFake(withBoard(repo, {}, { board, failOn: "updateProjectV2ItemFieldValue" }));
+  const first = await runPostMergeSteps(context);
+  assert.equal(first.board.results[0].skipped, true);
+  assert.equal(board.get(7), "In Progress");
+  useMergeFake(withBoard(repo, {}, { board }));
+  await runPostMergeSteps(context);
+  assert.equal(board.get(7), "Done");
+}));
+
+for (const step of ["fastForward", "worktreeCleanup", "actions"]) {
+  test(`a second run of the later steps after a failed ${step} step completes them`, withRepo({ actions: [{ name: "touch-marker", run: `touch ${MARKER}` }] }, async (repo) => {
+    const context = laterContext(repo);
+    const first = await runPostMergeSteps(context, { [step]: async () => { throw new Error("step failed"); } });
+    assert.match(first[step].reason, /step failed/);
+    const second = await runPostMergeSteps(context);
+    assert.equal(second.fastForward.status === "fast_forwarded" || second.fastForward.status === "already_up_to_date", true, JSON.stringify(second.fastForward));
+    for (const name of ["worktreeCleanup", "deferralFollowUp", "board", "actions"]) assert.equal(second[name].ok, true, `${name}: ${JSON.stringify(second[name])}`);
+    assert.equal(existsSync(repo.worktree), false);
+    assert.equal(localMain(repo), originMain(repo));
+  }));
+}

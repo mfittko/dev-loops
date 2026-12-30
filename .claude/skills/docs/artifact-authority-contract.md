@@ -159,7 +159,7 @@ The shipped default posture is therefore local-planning (epic #947, decision #7)
 | `scripts/github/resolve-tracker-local-spec.mjs` | Not a gate decision: default tracker adapter |
 | `scripts/loop/_loop-evidence.mjs` | Fail closed: library module that throws `ConfigLoadFailedError` to its caller |
 | `scripts/loop/_pre-pr-review-record.mjs` | Fail closed: uses `loadDevLoopConfigStrict`, so a malformed `.devloops` makes the pre-PR review guard refuse |
-| `scripts/loop/detect-internal-only-pr.mjs` | Fail closed: uses `loadDevLoopConfigStrict` from the resolved repo root and throws `config_load_failed`, so no `internalOnly` verdict is produced from a broken `.devloops` |
+| `scripts/loop/_internal-only.mjs` | Fail closed: uses `loadDevLoopConfigStrict` from the resolved repo root and throws `config_load_failed`, so no `internalOnly` verdict is produced from a broken `.devloops` |
 | `scripts/loop/emit-worker-work-order.mjs` | Fail closed: `loadDevLoopConfigStrict` rejects invalid checkout configuration before the emitter pins the worker template or dispatches work |
 | `scripts/loop/emit-gate-coordinator-work-order.mjs` | Fail closed: `loadDevLoopConfigStrict` rejects invalid checkout configuration before the emitter pins the gate-coordinator template or dispatches the round |
 | `scripts/loop/conductor-monitor.mjs` | Not a gate decision: read-only monitor report; a config load error falls back to the default refinement settings in the report |

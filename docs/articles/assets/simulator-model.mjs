@@ -285,7 +285,7 @@ export function createModel() {
       ["p1","human_approver","M4 1 of 8",0,1,{a:"code"}],["p2","mergeable","M4 2 of 8",0,2,{a:"code"}],["p3","ci_green","M4 3 of 8",0,3,{a:"code"}],["p4","title_markers","M4 4 of 8",0,4,{a:"code"}],
       ["p5","gate_evidence","M4 5 of 8",1,4,{a:"code"}],["p6","size approval","size_budget_human_approval",1,3,{a:"code"}],["p7","copilot_convergence","M4 7 of 8",1,2,{a:"code"}],["p8","merge_approval","M4 8 of 8",1,1,{k:"gate",a:"code"}],
       ["M5","merge class","M5 escalated or drain",2,1,{a:"code",src:"merge-approval.mjs resolveMergeClass, resolveMergeApprovalDecision",L:["auth","An escalated merge needs a fresh approval. A drain merge may use a standing authorization."]}],
-      ["M6","merge","M6 --match-head-commit",2,2,{a:"code",src:"merge-pr.mjs; MERGE-POSTMERGE-FULL-SHA-REPORT",L:["version","gh pr merge --match-head-commit pins the merge to the checked head. A moved head fails closed."]}],
+      ["M6","merge","M6 merge at head SHA",2,2,{a:"code",src:"merge-pr.mjs; MERGE-POSTMERGE-FULL-SHA-REPORT",L:["version","The merge request carries the checked head SHA. GitHub refuses a moved head."]}],
       ["ret_merged","merged","full 40-hex SHA",2,3,{k:"ret"}],
       ["ret_refuse","refused","no merge",2,0,{k:"ret exit"}],
     ],
@@ -952,7 +952,7 @@ export function createModel() {
       if (esc && w.auth.startsWith("standing")){ f.mergeWhy = "The merge class is escalated by size. An escalated merge needs a fresh approval; a standing authorization is not enough."; return {next:{up:"refused",via:"ret_refuse"}, title:"merge class: escalated", note:f.mergeWhy, pill:["needs fresh","no"], set:{mergeClass:"escalated"}, read:["sizeOutcome","mergeAuthorization"], tr:"merge class escalated, standing auth → refuse"}; }
       return {next:"M6", title:"merge class", note: esc ? "Escalated by size. The fresh approval covers it." : "Not escalated. " + (w.auth.startsWith("standing") ? "A drain merge may use the standing authorization." : "The fresh approval covers it."), pill:[esc ? "escalated" : "drain","info"], set:{mergeClass: esc ? "escalated" : "drain"}, read:["sizeOutcome","mergeAuthorization"], tr:"merge class: " + (esc ? "escalated" : "drain")};
     },
-    M6(s,w,f){ return {next:{up:"merged",via:"ret_merged"}, title:"merge", note:"gh pr merge --match-head-commit " + s.headSha + ". gh exits 0 and the PR state is MERGED.", pill:["MERGED","yes"], read:["headSha"], tr:"merge: --match-head-commit " + s.headSha + " → MERGED"}; },
+    M6(s,w,f){ return {next:{up:"merged",via:"ret_merged"}, title:"merge", note:"The merge request carries the checked head SHA " + s.headSha + ". The answer holds the merge commit, which confirms the merge.", pill:["MERGED","yes"], read:["headSha"], tr:"merge: request with head SHA " + s.headSha + " → MERGED"}; },
   },
 
   retro:{
