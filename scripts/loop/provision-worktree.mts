@@ -36,7 +36,8 @@ import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helper
 import { requireTokenValue } from "../_cli-primitives.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
 import { parseArgs } from "node:util";
-import { loadDevLoopConfig, resolveRoleModel, resolveWorktreeConfig } from "@dev-loops/core/config";
+import { loadDevLoopConfig, resolveWorktreeConfig } from "@dev-loops/core/config";
+import { resolveRoleModel } from "@dev-loops/core/config/role-routing";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 
 const USAGE = `Usage:

@@ -5,7 +5,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
-import { loadDevLoopConfig, resolveRoleModel } from "@dev-loops/core/config";
+import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { resolveRoleModel } from "@dev-loops/core/config/role-routing";
 
 import { assertRuleOwned } from "./_rule-helpers.mjs";
 

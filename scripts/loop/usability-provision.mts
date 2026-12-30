@@ -10,7 +10,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parsePositiveInteger, requireTokenValue } from "../_cli-primitives.mts";
-import { normalizeToBareBranch } from "@dev-loops/core/config";
+import { normalizeToBareBranch } from "../lib/git-delta.mts";
 import { provisionAndBoot } from "@dev-loops/core/loop/ui-review-provision";
 import {
   applyMigrations, assertNotPrimary, bootApp, detectDepDelta, ensureWorktreeNoInstall,
