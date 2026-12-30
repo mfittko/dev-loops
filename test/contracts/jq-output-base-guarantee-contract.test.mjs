@@ -543,8 +543,6 @@ for (const [relPath, buildArgs] of MUTATION_WRAPPERS) {
 // coverage (actual --jq/--silent invocation) lives in the dedicated tests
 // below for a representative subset of these.
 const HELP_DOCUMENTS_JQ_FLAGS_SCRIPTS = [
-  "loop/detect-tracker-first-loop-state.mjs",
-  "loop/detect-tracker-pr-state.mjs",
   "github/close-gate-findings.mjs",
 ];
 

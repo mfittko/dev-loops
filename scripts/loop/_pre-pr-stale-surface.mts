@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { detectRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { diffPrBodyAgainstIssue } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { collectStaleSurface } from "@dev-loops/core/loop/stale-surface-hits";
-import { fetchIssueBody } from "./detect-issue-refinement-artifact.mts";
+import { fetchIssueBody } from "./_issue-refinement-reader.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
 
 // `git diff baseline..head`; with `ownPaths` the cumulative diff limited to those paths.
@@ -48,7 +48,8 @@ const git = (cwd: string, args: string[]) => execFileSync("git", args, { cwd, en
 function readIssueBodyFromGitHub({ cwd, issue }: { cwd: string; issue?: number | string }) {
   const repo = detectRepoSlug(cwd);
   if (!repo) throw new Error("cannot resolve the repository slug for --issue; the PR body comparison fails closed");
-  return fetchIssueBody({ repo, issue });
+  // cast: a scan with a PR body file has an issue number.
+  return fetchIssueBody({ repo, issue: issue as number });
 }
 
 /**

@@ -146,7 +146,8 @@ function converted({ code, stdout, stderr }, difference, help) {
   const changed = typeof difference === "string" ? { stderr: difference } : difference ?? {};
   return {
     code,
-    stdout: (changed.stdout ?? stdout).replaceAll("<help>", () => help),
+    // A help text that ends a JSON string, before its own newline, is escaped as the rest of the string.
+    stdout: (changed.stdout ?? stdout).replaceAll("<help>\\n\"", () => `${JSON.stringify(help).slice(1, -1)}\\n"`).replaceAll("<help>", () => help),
     // A recorded "Unknown argument" that already names its recovery stays as it is.
     stderr: (changed.stderr ?? stderr.replace(/"error":"Unknown (?:flag|argument): ((?:[^"\\]|\\.)*)"(?!,"recovery")/u, (_match, flag) =>
       `"error":"Unknown argument: ${flag}","recovery":"Rerun without ${flag} and any value given with it; ${HELP}."`))

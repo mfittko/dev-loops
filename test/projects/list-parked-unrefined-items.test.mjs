@@ -188,7 +188,7 @@ describe("list-parked-unrefined-items (#1258 discovery helper)", () => {
       }
       return child(cmd, argv, env);
     };
-    await assert.rejects(run(failing), /gh command failed/);
+    await assert.rejects(run(useGhBridge(failing)), /gh command failed/);
   });
 
   it("resolves the configured non-success park column from .devloops", async () => {

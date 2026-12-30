@@ -16,7 +16,7 @@ import { fanoutUnavailableError } from "@dev-loops/core/loop/gate-fanin";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { loadDevLoopConfigStrict, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveRefinement } from "@dev-loops/core/config";
-import { autoDetectSnapshot } from "./detect-copilot-loop-state.mts";
+import { autoDetectSnapshot } from "./_copilot-loop-snapshot.mts";
 import { performCopilotReviewRequest } from "../github/request-copilot-review.mts";
 import { detectInternalOnly as detectPrInternalOnly } from "./detect-internal-only-pr.mts";
 import { applyConfirmedReviewRequest, classifyMergeability, interpretLoopState, NEXT_ACTIONS, reopenRoundCapCycle, STATE, summarizeLoopInterpretation, toSharedRequestStatus, TRANSITIONS } from "@dev-loops/core/loop/copilot-loop-state";
