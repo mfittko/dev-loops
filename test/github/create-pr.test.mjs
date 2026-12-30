@@ -3007,3 +3007,76 @@ for (const [name, line, recoverable] of [
     }
   });
 }
+
+// One row for each supported option of `pr create`: what reaches the fake GitHub as the create call.
+const CREATE_URL = { stdout: "https://github.com/owner/repo/pull/17\n" };
+for (const [option, args, extra = {}] of [
+  ["--title", ["--title", "t"]],
+  ["-t", ["-t", "t"]],
+  ["--body", ["--body", "notes"], { body: null }],
+  ["-b", ["-b", "notes"], { body: null }],
+  ["--body-file", (dir) => ["--body-file", path.join(dir, "b.md")], { body: null, forwarded: ["--body", "from a file"] }],
+  ["-F", (dir) => ["-F", path.join(dir, "b.md")], { body: null, forwarded: ["--body", "from a file"] }],
+  ["--base", ["--base", "main"], { base: null }],
+  ["-B", ["-B", "main"], { base: null }],
+  ["--head", ["--head", "main"]],
+  ["-H", ["-H", "main"]],
+  ["--repo", ["--repo", "owner/repo"]],
+  ["-R", ["-R", "owner/repo"]],
+  ["--assignee", ["--assignee", "octocat"], { assignee: false }],
+  ["-a", ["-a", "octocat"], { assignee: false }],
+  ["--label", ["--label", "bug"]],
+  ["-l", ["-l", "bug"]],
+  ["--milestone", ["--milestone", "m1"]],
+  ["-m", ["-m", "m1"]],
+  ["--project", ["--project", "p1"]],
+  ["-p", ["-p", "p1"]],
+  ["--reviewer", ["--reviewer", "octocat"]],
+  ["-r", ["-r", "octocat"]],
+  ["--draft", ["--draft"], { draft: false }],
+  ["-d", ["-d"]],
+  ["--fill", ["--fill"]],
+  ["-f", ["-f"]],
+  ["--fill-verbose", ["--fill-verbose"]],
+  ["--fill-first", ["--fill-first"]],
+  ["--template", ["--template", "t.md"]],
+  ["-T", ["-T", "t.md"]],
+  ["--no-maintainer-edit", ["--no-maintainer-edit"]],
+  ["--dry-run", ["--dry-run"]],
+  // The rendered body is appended as the last --body.
+  ["--issue", ["--repo", "owner/repo", "--issue", "123"], {
+    body: conformantBody("Closes #123"),
+    stubs: [{ stdout: issueViewPayload() }, { stdout: graphqlNoLinkedPrPayload() }, { stdout: '{"labels":[]}\n' }, CREATE_URL],
+    forwarded: ["--repo", "owner/repo"], rendered: true,
+  }],
+  ["--lightweight", ["--lightweight"], { forwarded: [] }],
+  ["--allow-empty-body", ["--allow-empty-body", "--body", "null"], { body: null, forwarded: ["--body", "null"] }],
+  ["--allow-cross-issue", ["--allow-cross-issue"], { forwarded: [] }],
+  ["--allow-replacement-pr", ["--allow-replacement-pr", "5"], { forwarded: [] }],
+  ["--spike-file", (dir) => ["--spike-file", path.join(dir, "spike.md")], { forwarded: [], marker: true }],
+]) {
+  test(`create-pr creates a draft pull request with the supported option ${option}`, async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "create-option-"));
+    try {
+      await initBareFixtureRepo(dir, {});
+      await writeFile(path.join(dir, "b.md"), "from a file");
+      await writeFile(path.join(dir, "spike.md"), "## Question\nq\n\n## Approach\na\n\n## Findings\nf\n");
+      const { env, ghLogPath } = await writeGhStub(dir, extra.stubs ?? [CREATE_URL]);
+      const given = typeof args === "function" ? args(dir) : args;
+      const body = extra.body === undefined ? "notes" : extra.body;
+      const prefix = [...(extra.base === null ? [] : ["--base", "main"]), ...(body === null ? [] : ["--body", body])];
+      const code = await createPrMain([...prefix, ...given], { cwd: dir, env, validatePrePrReview: async () => ({ ok: true }), evaluateEarlySurface: async () => ({}) });
+      assert.equal(code, 0);
+      const created = (await readGhCalls(ghLogPath)).at(-1);
+      const sent = [
+        "pr", "create", ...prefix, ...(extra.forwarded ?? given),
+        ...(extra.assignee === false ? [] : ["--assignee", "@me"]), ...(extra.draft === false ? [] : ["--draft"]),
+      ];
+      assert.deepEqual(created.slice(0, sent.length), sent);
+      const appended = created.slice(sent.length);
+      if (extra.marker) assert.ok(hasSpikePrMarker(appended.at(-1)));
+      else if (extra.rendered) assert.equal(appended[0], "--body");
+      else assert.deepEqual(appended, []);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+}
