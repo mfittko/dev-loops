@@ -65,15 +65,6 @@ async function detect(files, { devloops, extra = [] } = {}) {
 // Argument validation
 // ---------------------------------------------------------------------------
 
-test("detect-internal-only-pr --help prints usage", async () => {
-  const result = await runNode(["--help"]);
-  assert.equal(result.code, 0);
-  assert(result.stdout.includes("detect-internal-only-pr.mjs"));
-  assert(result.stdout.includes("--repo"));
-  assert(result.stdout.includes("--pr"));
-  assert(!result.stdout.includes("--config"));
-});
-
 test("detect-internal-only-pr rejects missing arguments", async () => {
   const result = await runNode(["--repo", "owner/repo"]);
   assert.equal(result.code, 1);

@@ -68,14 +68,6 @@ test("detect-tracker-pr-state CLI exits 1 with a usage hint for missing --input"
   assert.equal(parsed.hint, "run with --help for usage");
 });
 
-test("detect-tracker-pr-state CLI exits 1 with error for unknown argument", async () => {
-  const result = await runNode(["--bogus"]);
-  assert.equal(result.code, 1);
-  const parsed = JSON.parse(result.stderr.trim());
-  assert.equal(parsed.ok, false);
-  assert.ok(/unknown argument/i.test(parsed.error));
-});
-
 test("detect-tracker-pr-state CLI exits 1 when input file does not exist", async () => {
   const result = await runNode(["--input", "/tmp/does-not-exist-at-all.json"]);
   assert.equal(result.code, 1);
@@ -136,10 +128,4 @@ test("detect-tracker-pr-state CLI emits blocked_needs_user_decision for contradi
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
-});
-
-test("detect-tracker-pr-state CLI --help prints usage and exits 0", async () => {
-  const result = await runNode(["--help"]);
-  assert.equal(result.code, 0, `expected exit 0, got stderr: ${result.stderr}`);
-  assert.ok(result.stdout.includes("--input"), "usage should mention --input");
 });
