@@ -46,13 +46,8 @@ type DecisionRequest = RecordOptions & Required<Pick<RecordOptions, "number" | "
 interface Seams {
   run?: typeof defaultRunChild;
 }
-interface Refusal {
-  ok: false;
-  refused: true;
-  reason: string;
-  detail: string;
-}
-type Recorded = Refusal | { ok: true; refused?: undefined; action: string; repo: string; target: string; number: number; kind: string; commentUrl: string | null };
+type Refusal = ReturnType<typeof refuse>;
+type Recorded = (Refusal & { refused: true }) | { ok: true; refused?: undefined; action: string; repo: string; target: string; number: number; kind: string; commentUrl: string | null };
 
 const OPTIONS: Record<string, OptionSpec> = {
   ...COMMAND_OPTIONS,
@@ -82,7 +77,7 @@ export function parseRecordCliArgs(argv: readonly string[]): DecisionRequest {
 }
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
-const refuse = (reason: string, detail: string): Refusal => ({ ok: false, refused: true, reason, detail: `OPERATOR-DECISION-RECORDER: ${detail}` });
+const refuse = (reason: string, detail: string) => ({ ok: false, refused: true as const, reason, detail: `OPERATOR-DECISION-RECORDER: ${detail}` });
 const readText = (path: string) => readFile(path).catch((e: NodeJS.ErrnoException) => { throw Object.assign(e, { unreadable: path }); });
 
 export async function recordDecision(o: DecisionRequest, { env = process.env, ghCommand = "gh", run = defaultRunChild }: Seams & { env?: NodeJS.ProcessEnv; ghCommand?: string } = {}): Promise<Recorded> {

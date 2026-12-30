@@ -75,15 +75,13 @@ Failure behavior:
 
 Canonical wrapper around `gh pr create`. Every PR opened through this tool is ALWAYS a draft and is always assigned — self-assigned by default (`--assignee @me` when none is given), while still honoring an explicit `--assignee <login>`. Never call raw `gh pr create` to open a PR. (`dev-loops pr create` dispatches here; the legacy `dev-loops pr create-draft` subcommand still works as a deprecated alias.)
 
-Usage:
-- `dev-loops-run scripts/github/create-pr.mjs [gh pr create args...]`
-- `node <dev-loops-package-root>/scripts/github/create-pr.mjs [gh pr create args...]`
+`--help` lists the options and the exit codes.
 
 Contract:
 - injects exactly one `--draft` when the caller did not already supply it (draft is the only mode)
 - self-assigns by default (defaults `--assignee @me` when no `--assignee` is provided); honors an explicit `--assignee <login>` when one is given
 - rejects `--ready` before invoking `gh`; use `gh pr ready` later after draft-gate approval
-- forwards every other argument to `gh pr create` unchanged and in order
+- forwards the supported `gh pr create` options unchanged and in order, and refuses every other option or positional argument with exit 2 before any read or write; the message names the supported options
 - preserves the underlying `gh pr create` stdout (the PR URL line comes first), stderr, and exit code; after a successful create it then prints, when a base resolves, one JSON line `{"adrTripwire":...,"sizeBudget":...}` (advisory, never refuses the created PR), and on the lightweight issue-less path or a lightweight create with no body a further `{"board":...}` line
 - stays intentionally narrow: this is the prevention layer for draft-first creation, while `scripts/github/reconcile-draft-gate.mjs` remains the separate recovery path for already-open non-draft PRs — that recovery only completes for a PR under the light-mode threshold (it posts an inline verdict); a larger PR must convert to draft and run the real fan-out gate instead
 
@@ -181,16 +179,8 @@ Failure behavior:
 
 ### `scripts/github/stage-reviewer-draft.mjs`
 
-Stage a pending reviewer-side draft review from a merged deterministic review package.
-
-Required:
-- `--repo <owner/name>`
-- `--pr <number>`
-- `--review-file <path>`
-
-Optional:
-- `--local-state-output <path>` writes/merges deterministic draft-review metadata for later
-  `detect-reviewer-loop-state.mjs --local-state` use
+Stage a pending reviewer-side draft review from a merged deterministic review package. `--help` lists the options.
+`--local-state-output` metadata is for later `detect-reviewer-loop-state.mjs --local-state` use.
 
 Contract:
 - reads a merged reviewer result JSON file
