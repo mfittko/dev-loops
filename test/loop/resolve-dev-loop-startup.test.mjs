@@ -6101,6 +6101,8 @@ test("3380: no board claim runs for a review route, a grill stop, a strategy out
       assert.deepEqual(claimCalls(lane.log), [], label);
       assert.equal(lane.board.size, 0, label);
       assert.equal(lane.stderr, "", label);
+      // The two read-only forms send no board request at all, so the self-heal did not run either.
+      if (label === "--no-reconcile" || label === "ownership bypass") assert.deepEqual(lane.log, [], label);
     }
     // wait_watch is the other strategy the ownership gate leaves out (ADR 0042).
     assert.equal(ownershipGateAppliesToStrategy("wait_watch"), false);

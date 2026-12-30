@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
 import { ISSUE_PARENT_QUERY } from "@dev-loops/core/github/issue-ops";
@@ -60,7 +60,7 @@ const ROWS = [
   ["refused: PR runner claim of another run", PR, prEntries(), { foreignRunner: true }],
 ];
 
-async function startupRow(args, entries, { env: overrides = {}, mainCheckout = false, foreignRunner = false } = {}) {
+async function startupRow(args, entries, { env: overrides = {}, mainCheckout = false, foreignRunner = false, heartbeat } = {}) {
   return withTempDir(async (root) => {
     initGitFixture(root, { branch: "main", remote: `git@github.com:${REPO}.git` });
     const git = (...gitArgs) => execFileSync("git", gitArgs, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
@@ -68,6 +68,11 @@ async function startupRow(args, entries, { env: overrides = {}, mainCheckout = f
     const lane = resolveWorktreePath({ repoRoot: root, kind, number });
     git("worktree", "add", "-q", "-b", "lane", lane);
     if (foreignRunner) await claimRunnerOwnership({ repo: REPO, pr: number, runId: "other-run", cwd: root });
+    const runContextFile = path.join(lane, ".pi", "dev-loop-run-context.json");
+    if (heartbeat) {
+      await mkdir(path.dirname(runContextFile), { recursive: true });
+      await writeFile(runContextFile, JSON.stringify({ runId: "run-a", mintedAt: heartbeat, lastHeartbeatAt: heartbeat }));
+    }
     return withTempDir(async (stubDir) => {
       const stub = await writeGhStub(stubDir, entries, { matchMode: "claims", logCalls: true });
       // The harness of the test run must not decide the harness of the command.
@@ -84,11 +89,12 @@ async function startupRow(args, entries, { env: overrides = {}, mainCheckout = f
       const calls = (await readFile(stub.ghLogPath, "utf8")).split("\n").filter(Boolean).map((line) => JSON.parse(line));
       const claim = kind === "pr" ? await loadRunnerCoordinationState({ repo: REPO, pr: number, cwd: root }) : null;
       return {
+        ...(heartbeat ? { heartbeat: JSON.parse(await readFile(runContextFile, "utf8")).lastHeartbeatAt } : {}),
         code: run.code,
         result: [output.ok, output.bundleKind ?? null, output.selectedStrategy ?? null],
         text: (output.error ?? output.nextAction ?? "").replaceAll(root, "<root>").slice(0, 60),
         writes: calls.filter((call) => call[1] === "edit").map((call) => call.slice(0, 3).join(" ")),
-        runContext: existsSync(path.join(lane, ".pi", "dev-loop-run-context.json")),
+        runContext: existsSync(runContextFile),
         runner: (claim?.state ?? claim)?.activeRun?.runId ?? null,
       };
     });
@@ -98,6 +104,16 @@ async function startupRow(args, entries, { env: overrides = {}, mainCheckout = f
 // The input is one argument: bun passes its done callback to a parameter a short row leaves open.
 test.each(ROWS.map(([name, ...input]) => [name, input]))("loop startup: %s", async (name, input) => {
   assert.deepEqual(await startupRow(...input), EXPECTED[name]);
+});
+
+test.each([
+  ["--no-reconcile", ["--issue", "511", "--no-reconcile"], {}],
+  ["the inspection bypass", ["--issue", "511"], { DEVLOOPS_OWNERSHIP_BYPASS: "1" }],
+])("loop startup read-only through %s changes no lane file and writes nothing", async (_form, args, env) => {
+  const actual = await startupRow(args, issueEntries({ assignees: assigned("test-viewer") }), { env, heartbeat: "2026-01-01T00:00:00.000Z" });
+  assert.equal(actual.code, 0);
+  assert.equal(actual.heartbeat, "2026-01-01T00:00:00.000Z");
+  assert.deepEqual(actual.writes, []);
 });
 
 // Recorded from the unchanged command.
