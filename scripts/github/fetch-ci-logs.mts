@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
-import { parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mts";
+import { parseCommandArgs, parsePrNumber, runChild } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { ghJson } from "@dev-loops/core/github/gh";
-import { parseArgs } from "node:util";
-import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, matchJqOutputToken, runCommandCli } from "../lib/jq-output.mts";
+import { listCommitRunViews, listRunJobs, readPrHeadSha } from "@dev-loops/core/github/ci-reads";
+import { COMMAND_OPTIONS, JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 
 const DEFAULT_TAIL_LINES = 200;
+// The default limit of `gh run list`.
+const RUN_LIMIT = 20;
 
 const USAGE = `Usage: fetch-ci-logs.mjs --repo <owner/name> --pr <number> [--failed-only] [--tail <n>]
 Fetch the GitHub Actions CI run log tail for a PR's current head SHA. Thin wrapper
@@ -34,68 +36,37 @@ Exit codes:
   0  Success
   1  Argument error or gh failure
   2  Invalid --jq filter, or a --jq path that matches no field`.trim();
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => buildParseError(USAGE)(message);
 
-export function parseFetchCiLogsCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      pr: { type: "string" },
-      "failed-only": { type: "boolean" },
-      tail: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  const options = {
-    help: false,
-    repo: undefined,
-    pr: undefined,
-    failedOnly: false,
-    tail: DEFAULT_TAIL_LINES,
-    jq: undefined,
-    silent: false,
-  };
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePrNumber(requireTokenValue(token, parseError), parseError);
-      continue;
-    }
-    if (token.name === "failed-only") {
-      options.failedOnly = true;
-      continue;
-    }
-    if (token.name === "tail") {
-      const raw = requireTokenValue(token, parseError);
-      const value = Number(raw);
-      if (!Number.isInteger(value) || value < 1) {
-        throw parseError(`--tail must be a positive integer, got "${raw}"`);
-      }
-      options.tail = value;
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
-  if (options.repo === undefined || options.pr === undefined) {
+const OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  repo: { type: "string" },
+  pr: { type: "string" },
+  "failed-only": { type: "boolean", inline: "ignore" },
+  tail: { type: "string", integer: 1 },
+};
+
+interface Options extends OutputOptions {
+  repo: string;
+  pr: number;
+  failedOnly: boolean;
+  tail: number;
+}
+
+interface Parsed extends OutputOptions {
+  repo?: string;
+  pr?: string;
+  failedOnly?: boolean;
+  tail?: number;
+}
+
+export function parseFetchCiLogsCliArgs(argv: readonly string[]): Options {
+  const { repo, pr, ...rest } = parseCommandArgs<Parsed>(argv, OPTIONS, parseError, { positionalLabel: null, flagPattern: /^--/u });
+  const options: Options = { help: false, failedOnly: false, tail: DEFAULT_TAIL_LINES, ...rest, repo: repo?.trim() ?? "", pr: 0 };
+  // The runner reads only `help` of a help call.
+  if (options.help) return options;
+  if (pr !== undefined) options.pr = parsePrNumber(pr, parseError);
+  if (repo === undefined || pr === undefined) {
     throw parseError("Fetching CI logs requires both --repo <owner/name> and --pr <number>");
   }
   try {
@@ -106,56 +77,49 @@ export function parseFetchCiLogsCliArgs(argv) {
   return options;
 }
 
-function tailLines(text, n) {
+function tailLines(text: string, n: number) {
   const lines = String(text).replace(/\r?\n$/u, "").split(/\r?\n/u);
   return lines.slice(Math.max(0, lines.length - n)).join("\n");
 }
 
-export async function fetchCiLogs(options, { env = process.env, ghCommand = "gh", run = runChild } = {}) {
+interface Run {
+  databaseId?: unknown;
+  name?: unknown;
+  conclusion?: unknown;
+}
+
+export async function fetchCiLogs(
+  options: Pick<Options, "repo" | "pr" | "failedOnly" | "tail">,
+  { env = process.env, ghCommand = "gh", run = runChild }: { env?: NodeJS.ProcessEnv; ghCommand?: string; run?: typeof runChild } = {},
+) {
   // 1. Resolve the PR's current head SHA — logs must be scoped to the head being
   //    evaluated, not a stale push.
-  const pr = await ghJson(
-    ["pr", "view", String(options.pr), "--repo", options.repo, "--json", "headRefOid"],
-    { env, ghCommand, runChild: run, label: "gh pr view" },
-  );
-  const headSha = typeof pr.headRefOid === "string" ? pr.headRefOid.trim() : "";
-  if (headSha.length === 0) {
-    throw new Error("gh pr view did not return headRefOid");
-  }
+  const headSha = await readPrHeadSha({ repo: options.repo, pr: options.pr }, { env });
 
   // 2. List Actions runs for that exact commit.
-  const runs = await ghJson(
-    ["run", "list", "--repo", options.repo, "--commit", headSha, "--json", "databaseId,name,conclusion,status"],
-    { env, ghCommand, runChild: run, label: "gh run list" },
-  );
-  if (!Array.isArray(runs)) {
-    throw new Error("gh run list did not return a JSON array");
-  }
+  const listed: (Run | null)[] = await listCommitRunViews({ repo: options.repo, commit: headSha, limit: RUN_LIMIT }, { env });
   const selected = options.failedOnly
-    ? runs.filter((r) => String(r?.conclusion).toLowerCase() === "failure")
-    : runs;
+    ? listed.filter((r) => String(r?.conclusion).toLowerCase() === "failure")
+    : listed;
 
   // 3. Per-job plain text avoids gh run view's home-directory zip cache.
-  const out = [];
+  const out: { runId: number; name: string | null; conclusion: string | null; logTail: string }[] = [];
   for (const r of selected) {
-    const runId = Number.isInteger(r?.databaseId) ? r.databaseId : null;
+    const runId = typeof r?.databaseId === "number" && Number.isInteger(r.databaseId) ? r.databaseId : null;
     if (runId === null) continue;
     const conclusion = typeof r?.conclusion === "string" ? r.conclusion.toLowerCase() : null;
-    const logs = [];
-    const unavailable = [];
+    const logs: string[] = [];
+    const unavailable: string[] = [];
     try {
-      const pages = await ghJson(
-        ["api", `repos/${options.repo}/actions/runs/${runId}/jobs?per_page=100`, "--paginate", "--slurp"],
-        { env, ghCommand, runChild: run, label: "gh api jobs" },
-      );
-      for (const job of pages.flatMap((page) => page.jobs)) {
+      for (const job of await listRunJobs({ repo: options.repo, runId }, { env })) {
         if (conclusion === "failure" && job.conclusion !== "failure") continue;
-        const result = await run(ghCommand, ["api", `repos/${options.repo}/actions/jobs/${job.id}/logs`, "--allow-escape-sequences"], env);
+        // gh-wire has no job log read, so this call stays on `gh`.
+        const result = await run(ghCommand, ["api", `repos/${options.repo}/actions/jobs/${job.databaseId}/logs`, "--allow-escape-sequences"], env);
         if (result.code === 0) logs.push(result.stdout.replace(/\r?\n$/u, ""));
         else unavailable.push(`<log unavailable: ${result.stderr.trim() || `exit ${result.code}`}>`);
       }
     } catch (error) {
-      unavailable.push(`<log unavailable: ${error.message}>`);
+      unavailable.push(`<log unavailable: ${error instanceof Error ? error.message : String(error)}>`);
     }
     const logTail = [tailLines(logs.join("\n"), options.tail), ...unavailable].filter(Boolean).join("\n");
     out.push({
@@ -168,9 +132,16 @@ export async function fetchCiLogs(options, { env = process.env, ghCommand = "gh"
   return { ok: true, repo: options.repo, pr: options.pr, headSha, runs: out };
 }
 
-export const runCli = (argv = process.argv.slice(2), io = {}) =>
-  runCommandCli({ parse: parseFetchCiLogsCliArgs, operate: fetchCiLogs, usage: `${USAGE}\n` }, argv, io);
-
-if (isDirectCliRun(import.meta.url)) {
-  runCli().then((code) => { process.exitCode = code; });
+interface Seams {
+  run?: typeof runChild;
 }
+
+const SHELL: CommandShell<Options, Awaited<ReturnType<typeof fetchCiLogs>>, Seams> = { parse: parseFetchCiLogsCliArgs, operate: fetchCiLogs, usage: `${USAGE}\n` };
+
+async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
+}
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));
+
+export { runCli };

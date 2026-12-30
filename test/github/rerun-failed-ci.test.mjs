@@ -208,7 +208,7 @@ test("all newest runs green resolves a green run, so run_succeeded is refused", 
   await assert.rejects(call(), (error) => /^run_succeeded/.test(error.message));
 });
 
-test("--run-id acts on the named run through gh run view", async () => {
+test("--run-id acts on the named run through the single run read", async () => {
   const { call, calls } = await run([{ assertArgs: ["view", "99"], stdout: JSON.stringify(wf(99, 1, "other-ci")) }, ...smokeCauses, rerun99], { runId: "99" });
   assert.equal((await call()).runId, 99);
   assert.ok(!JSON.stringify(calls).includes("--workflow"), "no workflow is hard-coded");

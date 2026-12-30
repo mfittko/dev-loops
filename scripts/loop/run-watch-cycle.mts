@@ -136,7 +136,7 @@ interface CycleResult {
   ciWatch?: WatchResult;
   watchStatus?: string;
   watch?: WatchResult;
-  sessionActivity?: { activity?: string; runId?: number };
+  sessionActivity?: { activity?: string; runId?: number | null };
   contractTrace?: object;
   repo?: string;
   pr?: number;
@@ -752,7 +752,8 @@ export async function runWatchCycle(
         () => watchWorkflowRunImpl(
           {
             repo: options.repo,
-            runId: session.runId,
+            // cast: Number.isInteger above excludes null.
+            runId: session.runId as number,
             timeoutMs: persistentWatchTimeoutMs,
           },
           { env, ghCommand, spawnImpl: countedSpawn },

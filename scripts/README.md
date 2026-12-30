@@ -344,26 +344,13 @@ Failure behavior:
 
 Wait for a new comment of a trusted author on a GitHub issue (the `discussion` role). `--help` lists the flags and the output shape.
 
-### `scripts/loop/watch-initial-copilot-pr.mjs`
-
-Takes `--timeout <seconds>` with a persistent-wait floor: a non-zero value must be at least `3600` (`0` = a single immediate check). A shorter value fails closed.
-
 ### `scripts/loop/detect-initial-copilot-pr-state.mjs`
 
 Detect the post-assignment issue-to-linked-PR seam for Copilot handoff.
 
-Required:
-- `--repo <owner/name>`
-- `--issue <number>`
-
 Contract:
 - uses `scripts/github/detect-linked-issue-pr.mjs` as the authoritative linked-PR selector
-- returns exactly one deterministic state:
-  - `no_linked_pr`
-  - `prior_linked_pr_closed_unmerged`
-  - `copilot_session_active`
-  - `waiting_for_initial_copilot_implementation`
-  - `linked_pr_ready_for_followup`
+- returns exactly one deterministic state
 - uses `scripts/loop/detect-copilot-session-activity.mjs` on the linked PR head branch for Copilot-authored draft PRs
 - while `activity=active`, emits `copilot_session_active` regardless of commit/file-count heuristics
 - approval-gated `action_required` Copilot/Actions runs are treated as observational (non-active) for this bootstrap seam
@@ -378,9 +365,6 @@ Contract:
   - sole commit headline exactly `Initial plan`
   - exactly 0 changed files
 - fails closed with explicit error output when required PR facts cannot be fetched
-
-Success output shape:
-- `{ "ok": true, "repo": "owner/name", "issue": 59, "state": "...", "prNumber": 79|null, "prUrl": "..."|null, "headBranch": "..."|null, "authorLogin": "Copilot"|null, "isDraft": true|false|null, "changedFiles": 0|null, "commitCount": 1|null, "soleCommitHeadline": "Initial plan"|null, "sessionActivity": "active"|"concluded"|"idle"|null, "sessionRunId": 123|null, "sessionRunName": "..."|null, "sessionRunStatus": "..."|null, "sessionRunConclusion": string|null, "sessionRunCreatedAt": "..."|null, "sessionConfidence": "high"|null }`
 
 ### `scripts/loop/conductor-monitor.mjs`
 
@@ -397,24 +381,10 @@ Contract:
 
 Detect deterministic Copilot workflow session activity on a branch.
 
-Required:
-- `--repo <owner/name>`
-- `--branch <name>`
-
-Optional:
-- `--limit <positive-integer>` (default `20`)
-
 Contract:
 - uses `gh run list --branch <branch>` as the primary signal
 - pattern-matches known Copilot run names (`Copilot coding for issue`, `Addressing comment on PR`, `Addressing review on PR`)
-- classifies activity as:
-  - `active` when a matching run is currently in progress
-  - `concluded` when the most recent matching run is completed
-  - `concluded` (non-blocking observational) when a matching run is approval-gated in `action_required`; the payload still preserves the raw `runStatus` / `runConclusion` strings for debugging
-  - `idle` when no matching runs are found
-
-Failure behavior:
-- malformed arguments and unexpected `gh` failures emit `{ "ok": false, "error": "..." }` on stderr and exit non-zero
+- an approval-gated (`action_required`) run keeps the raw `runStatus` / `runConclusion` strings in the payload for debugging
 
 ### `scripts/loop/copilot-pr-handoff.mjs`
 
@@ -529,12 +499,7 @@ Agent-level stall probe (#1669). Detects whether a dev-loop child has stalled �
 N minutes with no pending supervisor request — without falsely bailing a sanctioned long watch (an
 active tool call that heartbeats its runner claim).
 
-Required: `--repo <owner/name>`
-
-Optional: `--pr <n>` (read sanctioned-watch heartbeat from runner-coordination state), `--status <path>`
-(until `status.json` `lastActivityAt`/`lastUpdate`), `--session <path>` (session.jsonl mtime when no
-`--status`), `--threshold-min <n>` (default 5), `--pending-request`, `--pending-marker <path>`,
-`--run-id <id>`, `--cwd <path>`, `--last-action <text>`.
+The `--status` turn signal is the `lastActivityAt` / `lastUpdate` field of `status.json`.
 
 Verdict statuses: `stalled` | `not_stalled` | `no_evidence`. Emits a structured verdict plus a
 recovery brief for a fresh-context dispatch. Pure detector lives in
@@ -581,13 +546,6 @@ Two modes:
   prior `scripts/github/request-copilot-review.mjs` run, which can report `unavailable` or
   `failed` statuses that are not observable from static GitHub state alone.
 
-Optional (auto-detect mode only):
-- `--review-request-status <requested|already-requested|unavailable|none|failed>`
-  Override the Copilot review-request status with a known prior result. Skips the
-  `requested_reviewers` API call and injects the provided value directly into the snapshot.
-  Use when the caller already ran `request-copilot-review.mjs` and wants to inject its output
-  status without re-probing the reviewers endpoint.
-
 Snapshot schema (`--input` mode or `snapshot` field in success output):
 - `prExists` {boolean} — whether a PR was found
 - `prNumber` {number|null} — PR number if prExists, otherwise null
@@ -604,8 +562,7 @@ Snapshot schema (`--input` mode or `snapshot` field in success output):
   from [Copilot CI Status Contract](../skills/docs/copilot-ci-status-contract.md); `none` means no usable readiness signal yet
 - `agentFixStatus` {"applied"|null} — agent-provided: "applied" when code has been fixed
 
-Success output shape:
-- `{ "ok": true, "snapshot": { ... }, "state": "...", "allowedTransitions": [...], "nextAction": "...", "autoRerequestEligible": true|false, "sameHeadCleanConverged": true|false, "loopDisposition": "...", "terminal": true|false }`
+Success output fields:
 - `state` is one of the stable state names defined in [Copilot Loop State Graph](../skills/docs/copilot-loop-state-graph.md)
 - `allowedTransitions` is the list of states reachable from `state`
 - `nextAction` is a human-readable recommended next step
@@ -613,9 +570,6 @@ Success output shape:
 - `sameHeadCleanConverged` is `true` when the current head has clean convergence (a submitted Copilot review, zero unresolved and actionable threads, and CI not blocked), suppressing automatic same-head re-request
 - `loopDisposition` is the high-level refreshed classification: `pending`, `unresolved_feedback`, `clean_converged`, `blocked`, `action_required`, or `done`
 - `terminal` is `true` only for clean-converged, blocked, or done states; watcher timeout/idle must be treated as non-terminal until a refreshed detector output proves `terminal=true`
-
-Failure behavior:
-- Malformed arguments, unexpected `gh` failures, and review-thread detection failures emit `{ "ok": false, "error": "..." }` on stderr and exit non-zero
 
 Key behavioral guarantees:
 - When `unresolvedThreadCount > 0`, the state is always in the fix/reply-resolve family — never `waiting_for_copilot_review` or any wait state
@@ -783,30 +737,7 @@ transitions, a recommended next action, and the canonical reverse-sync action.
 This helper is intentionally snapshot-only: tracker-adapter lookups and live
 GitHub discovery remain outside this CLI.
 
-Required:
-- `--input <path>`
-
-Snapshot schema (`--input` JSON):
-- `trackerItemExists` {boolean} — whether a tracker work item was found
-- `trackerItemId` {string|null} — tracker item identifier if present
-- `prExists` {boolean} — whether a PR exists for the tracker item
-- `prNumber` {number|null} — PR number if known; `prNumber` with `prExists=false` is contradictory and blocked
-- `prDraft` {boolean} — whether the PR is still draft
-- `prMerged` {boolean} — whether the PR has been merged
-- `prClosed` {boolean} — whether the PR is closed on GitHub (merged PRs are also closed); `pr_closed_unmerged` is derived from `prClosed && !prMerged`
-
-Unlike the Copilot/reviewer loop snapshots, this tracker snapshot uses `prClosed` for the raw GitHub closed state. Merged PRs therefore set both `prMerged=true` and `prClosed=true`, while `pr_closed_unmerged` is derived from `prClosed && !prMerged`.
-
-This snapshot surface is intentionally limited to tracker identity plus PR lifecycle facts. It does not encode tracker-native workflow readiness/blocking/done state; higher-level callers must combine tracker-owned state separately when deciding whether opening a PR is appropriate.
-
-Success output shape:
-- `{ "ok": true, "snapshot": { ... }, "state": "...", "allowedTransitions": [...], "nextAction": "...", "reverseSyncAction": "..." }`
-
-Failure behavior:
-- malformed arguments emit `{ "ok": false, "error": "...", "usage": "..." }`
-  on stderr and exit non-zero
-- unreadable input files, invalid JSON, and invalid snapshot objects emit
-  `{ "ok": false, "error": "..." }` on stderr and exit non-zero
+A snapshot with a `prNumber` and `prExists=false` is contradictory and blocked.
 
 ### `scripts/loop/detect-reviewer-loop-state.mjs`
 
@@ -827,12 +758,8 @@ Two modes:
 - **Snapshot interpretation**: `--input <path>`
   Reads a pre-built snapshot JSON and interprets it without any `gh` calls.
 
-Optional (auto-detect mode only):
-- `--review-requested <true|false>`
-  Override review-request detection with a known prior result.
-- `--local-state <path>`
-  Inject local reviewer-loop metadata (planning/run/merge/draft-notification status) used for
-  deterministic planning/running/merge-ready and draft lifecycle transitions.
+The `--local-state` metadata holds planning, run, merge and draft-notification status. It drives the
+deterministic planning/running/merge-ready and draft lifecycle transitions.
 
 Success output shape:
 - `{ "ok": true, "snapshot": { ... }, "state": "...", "allowedTransitions": [...], "nextAction": "..." }`

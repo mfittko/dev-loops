@@ -225,10 +225,47 @@ function ghCommandOf(url, { query = "", variables = {} }) {
       args: ["run", "list", "--repo", runs[1], "--commit", url.searchParams.get("head_sha"), "--limit", "100", "--json", "name,status,conclusion"],
       answer: (stdout) => {
         const rows = parsed(stdout);
-        return Array.isArray(rows) ? { workflow_runs: rows } : {};
+        // A row with an id answers the full run read too: a field that the stub leaves out reads as null.
+        const full = (row) => (row.databaseId === undefined ? row : {
+          run_attempt: null, created_at: null, display_title: null, event: null, head_branch: null, head_sha: null, updated_at: null,
+          html_url: null, workflow_id: null, name: null, status: null, conclusion: null, ...row, id: row.databaseId,
+        });
+        return Array.isArray(rows) ? { workflow_runs: rows.map(full) } : {};
       },
     };
   }
+  const jobs = path.match(/^repos\/(.+)\/actions\/runs\/(\d+)\/jobs$/u);
+  if (jobs) {
+    return {
+      args: ["run", "view", jobs[2], "--repo", jobs[1], "--json", "jobs"],
+      answer: (stdout) => {
+        const found = parsed(stdout)?.jobs;
+        if (!Array.isArray(found)) return {};
+        const rows = found.map((job) => ({ ...job, id: job.databaseId }));
+        const size = Number(url.searchParams.get("per_page"));
+        const start = (Number(url.searchParams.get("page")) - 1) * size;
+        return { total_count: rows.length, jobs: rows.slice(start, start + size) };
+      },
+    };
+  }
+  const single = path.match(/^repos\/(.+)\/actions\/runs\/(\d+)$/u);
+  if (single) {
+    return {
+      singleRun: single[2],
+      args: ["run", "view", single[2], "--repo", single[1], "--json", "databaseId,status,conclusion,attempt,headSha,workflowName,workflowDatabaseId"],
+      // A field that the stub leaves out reads as null.
+      answer: (stdout) => {
+        const row = parsed(stdout) ?? {};
+        return {
+          created_at: null, display_title: null, event: null, head_branch: null, name: null, updated_at: null, html_url: null, run_started_at: null,
+          id: row.databaseId ?? null, status: row.status ?? null, conclusion: row.conclusion ?? null, run_attempt: row.attempt ?? null,
+          head_sha: row.headSha ?? null, workflow_id: row.workflowDatabaseId ?? null,
+        };
+      },
+    };
+  }
+  if (path === "rate_limit") return { args: ["api", "rate_limit"], answer: (stdout) => parsed(stdout) ?? {} };
+  if (/^repos\/.+\/actions\/workflows$/u.test(path)) return { body: { total_count: 0, workflows: [] } };
   if (path !== "graphql") return undefined;
   const repo = `${variables.owner}/${variables.name}`;
   if (query.startsWith("query PullRequestChecks(")) {
@@ -455,6 +492,8 @@ export function removeGhBridge() {
  * the answer of GitHub.
  */
 export function installGhBridge(runChild) {
+  // Runs that a single run read answered. Its jobs read takes no entry of a sequential stub.
+  const singleRuns = new Set();
   const fetch = async (address, { method, body, signal } = {}) => {
     signal?.throwIfAborted();
     const aborted = new Promise((_, reject) => signal?.addEventListener("abort", () => reject(signal.reason), { once: true }));
@@ -463,7 +502,9 @@ export function installGhBridge(runChild) {
     const url = new URL(address);
     const sent = body ? JSON.parse(body) : {};
     const command = ghWriteOf(method, url, sent) ?? (method === "GET" || url.pathname === "/graphql" ? ghCommandOf(url, sent) : undefined);
+    const jobsOf = url.pathname.match(/\/actions\/runs\/(\d+)\/jobs$/u)?.[1];
     let answer = command && "body" in command ? githubAnswer(command.body) : undefined;
+    if (jobsOf && singleRuns.delete(jobsOf)) answer = githubAnswer({ total_count: 0, jobs: [] });
     if (!answer) {
       // A throw of the stub keeps its text: with this code the client neither wraps nor repeats it.
       const run = async () => runChild("gh", command.args, {}, command.stdin);
@@ -473,7 +514,9 @@ export function installGhBridge(runChild) {
       const message = result.stderr?.trim() || `exit code ${result.code}`;
       // 422 is a status the client neither repeats nor waits for; a used-up limit on a commit check read is a 403.
       // "Something went wrong" is the answer of GitHub that leaves a write open.
-      const status = command?.failStatus?.(message) ?? (url.pathname.includes("/commits/") && message.includes("API rate limit exceeded") ? 403 : message.includes("Something went wrong") ? 500 : 422);
+      if (command?.singleRun && result.code === 0) singleRuns.add(command.singleRun);
+      const status = command?.failStatus?.(message) ?? (url.pathname.includes("/commits/") && message.includes("API rate limit exceeded") ? 403 : message.includes("Something went wrong") ? 500
+        : command?.singleRun && message.includes("HTTP 404") ? 404 : 422);
       const errorBody = result.code === 0 ? undefined : command?.errorAnswer?.(result.stdout);
       const body = result.code === 0 ? command.answer(result.stdout) : undefined;
       answer = body instanceof Response ? body : result.code === 0 ? githubAnswer(body) : errorBody ? githubAnswer(errorBody) : githubAnswer({ message }, status);
