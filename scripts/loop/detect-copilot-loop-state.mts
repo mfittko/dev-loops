@@ -16,7 +16,8 @@ import {
 } from "@dev-loops/core/loop/copilot-loop-state";
 import { resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { autoDetectSnapshot } from "./_copilot-loop-snapshot.mts";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mts";
 const USAGE = `Usage:
   detect-copilot-loop-state.mjs --repo <owner/name> --pr <number>
@@ -55,7 +56,19 @@ Exit codes:
   1  Argument error, gh failure, or indeterminate state
   2  Invalid --jq filter
   3  Comment trust config refused (stderr JSON with a state field)`.trim();
-const OPTIONS = {
+interface Options extends OutputOptions {
+  inputPath?: string;
+  repo?: string;
+  pr?: number | string;
+  lightweight?: boolean;
+}
+interface Seams {
+  env?: NodeJS.ProcessEnv;
+  ghCommand?: string;
+  runChild?: typeof defaultRunChild;
+  repoRoot?: string;
+}
+const OPTIONS: Record<string, OptionSpec> = {
   ...COMMAND_OPTIONS,
   input: { type: "string" },
   repo: { type: "string" },
@@ -63,13 +76,14 @@ const OPTIONS = {
   // An inline value such as `=false` still composes the light-mode cap.
   lightweight: { type: "boolean", inline: "ignore" },
 };
-export function parseDetectCliArgs(argv) {
+export function parseDetectCliArgs(argv: string[]): Options {
   const parseError = buildParseError(USAGE);
-  const { input, ...options } = parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null });
+  const { input, ...rest } = parseCommandArgs<Options & { input?: string }>(argv, OPTIONS, parseError, { positionalLabel: null });
+  const options: Options = rest;
   if (options.help) return options;
   options.inputPath = input;
   if (options.repo !== undefined) options.repo = options.repo.trim();
-  if (options.pr !== undefined) options.pr = parsePrNumber(options.pr, parseError);
+  if (options.pr !== undefined) options.pr = parsePrNumber(String(options.pr), parseError);
   if (options.inputPath !== undefined) {
     if (options.repo !== undefined || options.pr !== undefined) {
       throw parseError("Choose exactly one input source: --input <path> or --repo/--pr auto-detect");
@@ -83,7 +97,7 @@ export function parseDetectCliArgs(argv) {
       throw parseError("Auto-detect mode requires both --repo <owner/name> and --pr <number>");
     }
     try {
-      parseRepoSlug(options.repo);
+      parseRepoSlug(options.repo as string);
     } catch (error) {
       throw parseError(error instanceof Error ? error.message : String(error));
     }
@@ -92,7 +106,7 @@ export function parseDetectCliArgs(argv) {
   }
   return options;
 }
-async function operate(options, { env, ghCommand, runChild = defaultRunChild, repoRoot = resolveRepoRoot(process.cwd()) }) {
+async function operate(options: Options, { env, ghCommand, runChild = defaultRunChild, repoRoot = resolveRepoRoot(process.cwd()) }: Seams) {
   // Load config first so a GitHub read failure cannot mask config_load_failed.
   const config = await loadDevLoopConfigStrict({ repoRoot });
   let snapshot;
@@ -104,8 +118,9 @@ async function operate(options, { env, ghCommand, runChild = defaultRunChild, re
   } else {
     snapshot = await autoDetectSnapshot(
       {
-        repo: options.repo,
-        pr: options.pr,
+        // cast: the parser refuses a call without --input, or without both --repo and --pr.
+        repo: options.repo as string,
+        pr: options.pr as number,
       },
       { env, ghCommand, runChild, cwd: repoRoot },
     );
@@ -137,7 +152,7 @@ async function operate(options, { env, ghCommand, runChild = defaultRunChild, re
     terminal: interpretationSummary.terminal,
   };
 }
-const SHELL = {
+const SHELL: CommandShell<Options, unknown, Seams> = {
   usage: `${USAGE}\n`,
   parse: parseDetectCliArgs,
   loadTrust: () => loadCommentTrustConfigOrExit(undefined),
@@ -145,7 +160,7 @@ const SHELL = {
   formatError: formatCliError,
   strictPaths: false,
 };
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

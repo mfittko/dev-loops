@@ -20,7 +20,8 @@
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import {
   detectAgentStall,
   resolveAgentStallThresholdMs,
@@ -58,8 +59,22 @@ Exit codes:
   1   Error
   2   Invalid --jq filter
 `;
-const parseError = (message) => ({ ok: false, error: message, usage: USAGE });
-const OPTIONS = {
+const parseError = (message: string) => ({ ok: false, error: message, usage: USAGE });
+
+interface Options extends OutputOptions {
+  repo?: string;
+  pr?: string;
+  status?: string;
+  session?: string;
+  thresholdMin?: string;
+  pendingRequest?: boolean;
+  pendingMarker?: string;
+  runId?: string;
+  cwd?: string;
+  lastAction?: string;
+}
+
+const OPTIONS: Record<string, OptionSpec> = {
   ...COMMAND_OPTIONS,
   repo: { type: "string" },
   pr: { type: "string" },
@@ -74,17 +89,17 @@ const OPTIONS = {
   "last-action": { type: "string" },
 };
 
-function parseCliArgs(argv) {
-  return parseCommandArgs(argv, OPTIONS, buildParseError(USAGE), { positionalLabel: null });
+function parseCliArgs(argv: string[]): Options {
+  return parseCommandArgs<Options>(argv, OPTIONS, buildParseError(USAGE), { positionalLabel: null });
 }
 
-function coercePositiveInt(text) {
+function coercePositiveInt(text: string | null | undefined) {
   if (text === null || text === undefined) return null;
   const n = Number(text);
   return Number.isInteger(n) && n > 0 ? n : null;
 }
 
-async function readStatusTimestamp(statusPath) {
+async function readStatusTimestamp(statusPath: string | undefined) {
   if (!statusPath) return null;
   const { readFile } = await import("node:fs/promises");
   let raw;
@@ -108,7 +123,7 @@ async function readStatusTimestamp(statusPath) {
   return Number.isFinite(ms) ? ms : null;
 }
 
-async function readSessionMtime(sessionPath) {
+async function readSessionMtime(sessionPath: string | undefined) {
   if (!sessionPath) return null;
   try {
     const s = await stat(sessionPath);
@@ -118,7 +133,7 @@ async function readSessionMtime(sessionPath) {
   }
 }
 
-async function runDetectAgentStall(options) {
+async function runDetectAgentStall(options: Options) {
   const {
     repo,
     pr = null,
@@ -149,7 +164,8 @@ async function runDetectAgentStall(options) {
   let configuredThresholdMs = null;
   try {
     const { config } = await loadDevLoopConfig({ repoRoot: resolveRepoRoot(process.cwd()) });
-    const stallDetection = resolveWorkflowConfig(config, "stallDetection");
+    // cast: this key resolves to the stall settings and to no other member of the union.
+    const stallDetection = resolveWorkflowConfig(config, "stallDetection") as { enabled: boolean; thresholdMinutes: number };
     stallEnabled = stallDetection.enabled !== false;
     configuredThresholdMs = resolveAgentStallThresholdMs(stallDetection.thresholdMinutes);
   } catch {
@@ -177,7 +193,9 @@ async function runDetectAgentStall(options) {
   // Sanctioned-watch heartbeat: runner-coordination activeRun.updatedAt.
   let watchMs = null;
   if (prNumber !== null) {
-    const loaded = await loadRunnerCoordinationState({ repo, pr: prNumber, cwd: process.cwd() }).catch(() => null);
+    // cast: the reader is untyped; its defaults alone do not name repo and pr.
+    const target = { repo, pr: prNumber, cwd: process.cwd() } as Parameters<typeof loadRunnerCoordinationState>[0];
+    const loaded = await loadRunnerCoordinationState(target).catch(() => null);
     const updated = loaded?.state?.activeRun?.updatedAt;
     if (typeof updated === "string" && updated.trim().length > 0) {
       const ms = Date.parse(updated);
@@ -227,7 +245,7 @@ async function runDetectAgentStall(options) {
   };
 }
 
-const SHELL = {
+const SHELL: CommandShell<Options, unknown> = {
   usage: USAGE,
   parse: parseCliArgs,
   // A failed probe is a result on stdout, and not a line on stderr.
@@ -235,7 +253,7 @@ const SHELL = {
   strictPaths: false,
 };
 
-async function runCli(argv, io) {
+async function runCli(argv: string[], io?: CommandIo) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

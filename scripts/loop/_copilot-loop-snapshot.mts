@@ -18,7 +18,27 @@ import { resolveCopilotReviewRequestStatus } from "./_copilot-review-request-sta
 import { readRequestNotObservable } from "./_unobservable-review-request-record.mts";
 import { resolveCurrentHeadBodyFeedback } from "../github/_copilot-body-disposition.mts";
 
-async function fetchPrView({ repo, pr }, { env, ghCommand, runChild = defaultRunChild }) {
+interface Target {
+  repo: string;
+  pr: number;
+}
+
+interface Seams {
+  env: NodeJS.ProcessEnv;
+  ghCommand: string;
+  runChild?: typeof defaultRunChild;
+}
+
+/** One check of the status check rollup: a check run has a name, a commit status a context. */
+interface RollupEntry {
+  name?: string;
+  context?: string;
+}
+
+/** The reviews that summarizeCopilotReviews returns. */
+type ReviewSummary = ReturnType<typeof summarizeCopilotReviews>;
+
+async function fetchPrView({ repo, pr }: Target, { env, ghCommand, runChild = defaultRunChild }: Seams) {
   const result = await runChild(
     ghCommand,
     ["pr", "view", String(pr), "--repo", repo, "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup,mergeable,mergeStateStatus,baseRefName"],
@@ -39,17 +59,17 @@ async function fetchPrView({ repo, pr }, { env, ghCommand, runChild = defaultRun
   }
   return payload;
 }
-function extractPrVisibleCheckNames(statusCheckRollup) {
+function extractPrVisibleCheckNames(statusCheckRollup: unknown) {
   if (!Array.isArray(statusCheckRollup)) return [];
-  return statusCheckRollup
+  return (statusCheckRollup as RollupEntry[])
     .map((entry) => entry?.name || entry?.context)
-    .filter((name) => typeof name === "string" && name.length > 0);
+    .filter((name): name is string => typeof name === "string" && name.length > 0);
 }
 
-async function fetchCurrentHeadCiEvidence({ repo, headSha, prVisibleCheckNames }, { env, ghCommand, runChild = defaultRunChild }) {
+async function fetchCurrentHeadCiEvidence({ repo, headSha, prVisibleCheckNames }: { repo: string; headSha: string; prVisibleCheckNames: string[] }, { env, runChild = defaultRunChild }: Seams) {
   const { checkRuns, statuses } = await observeHeadCiSignals(
     { repo, headSha, prVisibleCheckNames },
-    { env, ghCommand, runChild },
+    { env, runChild },
   );
   // Project the raw check-runs signals into the detector's shape. Unlike the CI
   // watcher, a failed read (checkRuns.ok === false) reads as a MISSING signal
@@ -60,8 +80,8 @@ async function fetchCurrentHeadCiEvidence({ repo, headSha, prVisibleCheckNames }
   const checkRunsSignal = checkRuns.ok
     ? {
         ...checkRuns.visibleSignal,
-        unsupportedCompleted: checkRuns.fullSignal.unsupportedCompleted,
-        excludedFailureDetails: [...(checkRuns.excludedSignal.failureDetails ?? []), ...checkRuns.loopDerivedFailureDetails],
+        unsupportedCompleted: checkRuns.fullSignal?.unsupportedCompleted,
+        excludedFailureDetails: [...(checkRuns.excludedSignal?.failureDetails ?? []), ...checkRuns.loopDerivedFailureDetails],
       }
     : null;
   const checkRunsCount = checkRuns.ok ? checkRuns.rawCount : null;
@@ -85,7 +105,7 @@ async function fetchCurrentHeadCiEvidence({ repo, headSha, prVisibleCheckNames }
     ],
   };
 }
-function hasSubmittedCopilotReviewOffCurrentHead(reviewSummary, currentHeadSha) {
+function hasSubmittedCopilotReviewOffCurrentHead(reviewSummary: ReviewSummary, currentHeadSha: string | null) {
   if (currentHeadSha == null) {
     return false;
   }
@@ -109,13 +129,16 @@ function hasSubmittedCopilotReviewOffCurrentHead(reviewSummary, currentHeadSha) 
 // GitHub returns mergeable/mergeStateStatus as canonical uppercase GraphQL
 // enums, but normalize defensively (trim + uppercase, empty → null) so the
 // pickup preflight's exact string guards can never miss a conflicted state.
-function normalizeMergeEnum(value) {
+function normalizeMergeEnum(value: unknown) {
   if (typeof value !== "string") return null;
   const normalized = value.trim().toUpperCase();
   return normalized.length > 0 ? normalized : null;
 }
 
-export async function autoDetectSnapshot({ repo, pr, draftGateResetAtMs, checkpointDir }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild, cwd } = {}) {
+export async function autoDetectSnapshot(
+  { repo, pr, draftGateResetAtMs, checkpointDir }: Target & { draftGateResetAtMs?: number | null; checkpointDir?: string },
+  { env = process.env, ghCommand = "gh", runChild = defaultRunChild, cwd }: Partial<Seams> & { cwd?: string } = {},
+) {
   const prData = await fetchPrView({ repo, pr }, { env, ghCommand, runChild });
   if (prData === null) {
     return normalizeSnapshot({ prExists: false });
@@ -167,7 +190,7 @@ export async function autoDetectSnapshot({ repo, pr, draftGateResetAtMs, checkpo
     && hasSubmittedCopilotReviewOffCurrentHead(reviewSummary, prHeadSha);
   const prVisibleCheckNames = extractPrVisibleCheckNames(prData.statusCheckRollup);
   let currentHeadCiStatus = fallbackCiStatus;
-  let failureDetails = [];
+  let failureDetails: NonNullable<Awaited<ReturnType<typeof fetchCurrentHeadCiEvidence>>>["failureDetails"] = [];
   let excludedFailureDetails = fallbackDerivation.excludedFailureDetails;
   if (shouldRefreshCurrentHeadCi) {
     const refreshed = await fetchCurrentHeadCiEvidence({ repo, headSha: prHeadSha, prVisibleCheckNames }, { env, ghCommand, runChild });
@@ -177,9 +200,11 @@ export async function autoDetectSnapshot({ repo, pr, draftGateResetAtMs, checkpo
   }
   // Shared with detect-pr-gate-coordination-state.mjs and the request tool: a
   // trusted copilot-body-disposition record clears the body finding.
+  const bodyRuntime = { env, ghCommand, runChild, cwd };
   const bodyFeedback = await resolveCurrentHeadBodyFeedback(
-    { repo, pr, headSha: prHeadSha, reviewSummary, reviewThreads },
-    { env, ghCommand, runChild, cwd },
+    // cast: a payload without a head gives null, which the resolver refuses or ignores as before.
+    { repo, pr, headSha: prHeadSha as string, reviewSummary, reviewThreads },
+    bodyRuntime,
   );
   const snapshot = buildSnapshotFromPrFacts({
     prData,
@@ -199,7 +224,8 @@ export async function autoDetectSnapshot({ repo, pr, draftGateResetAtMs, checkpo
     copilotPriorHeadBodyFeedbackUnresolved: bodyFeedback.copilotPriorHeadBodyFeedbackUnresolved,
     copilotRequestNotObservable: await readRequestNotObservable(
       { repo, pr, headSha: prHeadSha, baseRef: typeof prData.baseRefName === "string" && prData.baseRefName.trim() ? `origin/${prData.baseRefName.trim()}` : null, repoRoot: cwd ?? resolveRepoRoot(process.cwd()) },
-      { checkpointDir },
+      // cast: the record reader is untyped; its defaults alone do not name checkpointDir.
+      { checkpointDir } as Parameters<typeof readRequestNotObservable>[1],
     ),
   });
   // Merge-state facts drive the base-integration preflight (never CI-wait on a

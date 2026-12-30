@@ -3,8 +3,8 @@ import { parseJsonText } from "../_core-helpers.mts";
 import { runChild } from "../_cli-primitives.mts";
 
 export async function fetchIssueBody(
-  { repo, issue },
-  { env = process.env, ghCommand = "gh", runChild: childRunner = runChild } = {},
+  { repo, issue }: { repo: string; issue: number },
+  { env = process.env, ghCommand = "gh", runChild: childRunner = runChild }: { env?: NodeJS.ProcessEnv; ghCommand?: string; runChild?: typeof runChild } = {},
 ) {
   const result = await childRunner(
     ghCommand,

@@ -8,7 +8,8 @@ import {
   normalizeGrillSnapshot,
 } from "@dev-loops/core/loop/refinement-grill-state";
 import { buildGrillFactsSnapshot } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { repoLinkedDocResolver } from "./detect-issue-refinement-artifact.mts";
 
 const HELP = `Usage: detect-refinement-grill-state.mjs [--input <path> | --body-file <path> [--surface issue|pr|plan] [--comments-file <path>] [--repo <owner/name> --number <n>]]
@@ -51,7 +52,24 @@ Exit codes:
 
 const VALID_SURFACES = new Set(["issue", "pr", "plan"]);
 
-const OPTIONS = {
+type Surface = "issue" | "pr" | "plan";
+
+interface Options extends OutputOptions {
+  inputPath?: string;
+  bodyFilePath?: string;
+  surface?: string;
+  commentsFilePath?: string;
+  repo?: string;
+  number?: number | string;
+}
+
+interface Seams {
+  env?: NodeJS.ProcessEnv;
+  runChild?: typeof runChild;
+  cwd?: string;
+}
+
+const OPTIONS: Record<string, OptionSpec> = {
   ...COMMAND_OPTIONS,
   input: { type: "string" },
   "body-file": { type: "string" },
@@ -61,8 +79,9 @@ const OPTIONS = {
   number: { type: "string" },
 };
 
-export function parseDetectGrillCliArgs(argv) {
-  const { input, bodyFile, commentsFile, ...options } = parseCommandArgs(argv, OPTIONS, null, { positionalLabel: null });
+export function parseDetectGrillCliArgs(argv: string[]): Options {
+  const { input, bodyFile, commentsFile, ...rest } = parseCommandArgs<Options & { input?: string; bodyFile?: string; commentsFile?: string }>(argv, OPTIONS, null, { positionalLabel: null });
+  const options: Options = rest;
   if (options.help) return options;
   options.inputPath = input;
   options.bodyFilePath = bodyFile;
@@ -72,7 +91,7 @@ export function parseDetectGrillCliArgs(argv) {
     if (!VALID_SURFACES.has(options.surface)) throw new Error("--surface must be one of: issue, pr, plan");
   }
   if (options.repo !== undefined) options.repo = options.repo.trim();
-  if (options.number !== undefined) options.number = parsePositiveInteger(options.number, "--number");
+  if (options.number !== undefined) options.number = parsePositiveInteger(String(options.number), "--number");
   const hasInput = options.inputPath !== undefined;
   const hasBodyFile = options.bodyFilePath !== undefined;
   if (hasInput === hasBodyFile) {
@@ -93,15 +112,16 @@ export function parseDetectGrillCliArgs(argv) {
   return options;
 }
 
-async function operate(options, { env, runChild: run = runChild, cwd = process.cwd() }) {
+async function operate(options: Options, { env, runChild: run = runChild, cwd = process.cwd() }: Seams) {
   let snapshot;
   if (options.inputPath) {
     const text = await readFile(options.inputPath, "utf8");
     snapshot = normalizeGrillSnapshot(parseJsonText(text));
   } else {
-    const body = await readFile(options.bodyFilePath, "utf8");
-    const surface = options.surface ?? "issue";
-    let comments = [];
+    // cast: the parser refuses a call without exactly one of --input and --body-file.
+    const body = await readFile(options.bodyFilePath as string, "utf8");
+    const surface = (options.surface ?? "issue") as Surface;
+    let comments: unknown[] | undefined = [];
     if (options.commentsFilePath) {
       const commentsText = await readFile(options.commentsFilePath, "utf8");
       const parsedComments = parseJsonText(commentsText);
@@ -116,7 +136,7 @@ async function operate(options, { env, runChild: run = runChild, cwd = process.c
     }
     // --repo/--number read through the same facts reader as startup, so both see the same comment window.
     const facts = options.repo !== undefined
-      ? await fetchSpecChangeFacts({ repo: options.repo, number: options.number, env, runChild: run })
+      ? await fetchSpecChangeFacts({ repo: options.repo, number: options.number as number, env, runChild: run })
       : null;
     if (facts) comments = facts.comments;
     const bodyLastEditedAt = facts?.lastEditedAt ?? null;
@@ -149,7 +169,7 @@ async function operate(options, { env, runChild: run = runChild, cwd = process.c
   };
 }
 
-const SHELL = {
+const SHELL: CommandShell<Options, unknown, Seams> = {
   usage: HELP,
   parse: parseDetectGrillCliArgs,
   operate,
@@ -157,7 +177,7 @@ const SHELL = {
   strictPaths: false,
 };
 
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

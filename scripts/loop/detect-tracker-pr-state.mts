@@ -7,7 +7,8 @@ import {
   interpretTrackerPrState,
   normalizeTrackerPrSnapshot,
 } from "@dev-loops/core/loop/tracker-pr-state";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 const USAGE = `Usage:
   detect-tracker-pr-state.mjs --input <path>
 Interpret a pre-built tracker-PR snapshot JSON and emit the current lifecycle
@@ -51,31 +52,35 @@ Exit codes:
   0  Success
   1  Argument error or runtime failure
   2  Invalid --jq filter`.trim();
-const OPTIONS = { ...COMMAND_OPTIONS, input: { type: "string" } };
-export function parseDetectTrackerPrCliArgs(argv) {
+interface Options extends OutputOptions {
+  inputPath?: string;
+}
+const OPTIONS: Record<string, OptionSpec> = { ...COMMAND_OPTIONS, input: { type: "string" } };
+export function parseDetectTrackerPrCliArgs(argv: string[]): Options {
   const parseError = buildParseError(USAGE);
-  const { input, ...options } = parseCommandArgs(argv, OPTIONS, parseError, { positionalLabel: null });
+  const { input, ...options } = parseCommandArgs<OutputOptions & { input?: string }>(argv, OPTIONS, parseError, { positionalLabel: null });
   if (options.help) return options;
   if (input === undefined) {
     throw parseError("--input <path> is required");
   }
   return { ...options, inputPath: input };
 }
-async function operate({ inputPath }) {
-  const text = await readFile(path.resolve(inputPath), "utf8");
+async function operate({ inputPath }: Options) {
+  // cast: the parser refuses a call without --input.
+  const text = await readFile(path.resolve(inputPath as string), "utf8");
   const raw = parseJsonText(text);
   const snapshot = normalizeTrackerPrSnapshot(raw);
   const { state, allowedTransitions, nextAction, reverseSyncAction } = interpretTrackerPrState(snapshot);
   return { ok: true, snapshot, state, allowedTransitions, nextAction, reverseSyncAction };
 }
-const SHELL = {
+const SHELL: CommandShell<Options, unknown> = {
   usage: `${USAGE}\n`,
   parse: parseDetectTrackerPrCliArgs,
   operate,
   formatError: formatCliError,
   strictPaths: false,
 };
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

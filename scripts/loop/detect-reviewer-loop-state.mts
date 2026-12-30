@@ -7,8 +7,9 @@ import {
   interpretReviewerLoopState,
   normalizeReviewerSnapshot,
 } from "@dev-loops/core/loop/reviewer-loop-state";
-import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli } from "../lib/jq-output.mts";
-import { autoDetectReviewerSnapshot } from "./_reviewer-loop-snapshot.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+import { autoDetectReviewerSnapshot, type ReviewerTarget } from "./_reviewer-loop-snapshot.mts";
 const HELP = `Usage: detect-reviewer-loop-state.mjs [--input <path> | --repo <owner/name> --pr <number>] [--review-requested <true|false>] [--local-state <path>]
 Detect reviewer loop state for a pull request.
 Modes:
@@ -26,12 +27,19 @@ Exit codes:
   1   Error
   2   Invalid --jq filter
 `;
-function parseBool(value, flag) {
+function parseBool(value: string, flag: string) {
   if (value === "true") return true;
   if (value === "false") return false;
   throw new Error(`${flag} must be true or false`);
 }
-const OPTIONS = {
+interface Options extends OutputOptions {
+  inputPath?: string;
+  repo?: string;
+  pr?: number | string;
+  reviewRequestedOverride?: boolean;
+  localStatePath?: string;
+}
+const OPTIONS: Record<string, OptionSpec> = {
   ...COMMAND_OPTIONS,
   input: { type: "string" },
   repo: { type: "string" },
@@ -39,13 +47,14 @@ const OPTIONS = {
   "review-requested": { type: "string" },
   "local-state": { type: "string" },
 };
-export function parseDetectReviewerCliArgs(argv) {
-  const { input, reviewRequested, localState, ...options } = parseCommandArgs(argv, OPTIONS, null, { positionalLabel: null });
+export function parseDetectReviewerCliArgs(argv: string[]): Options {
+  const { input, reviewRequested, localState, ...rest } = parseCommandArgs<Options & { input?: string; reviewRequested?: string; localState?: string }>(argv, OPTIONS, null, { positionalLabel: null });
+  const options: Options = rest;
   if (options.help) return options;
   options.inputPath = input;
   options.localStatePath = localState;
   if (options.repo !== undefined) options.repo = options.repo.trim();
-  if (options.pr !== undefined) options.pr = parsePrNumber(options.pr);
+  if (options.pr !== undefined) options.pr = parsePrNumber(String(options.pr));
   if (reviewRequested !== undefined) options.reviewRequestedOverride = parseBool(reviewRequested, "--review-requested");
   if (options.inputPath !== undefined) {
     if (options.repo !== undefined || options.pr !== undefined) {
@@ -64,31 +73,32 @@ export function parseDetectReviewerCliArgs(argv) {
     if (!hasRepo || !hasPr) {
       throw new Error("Auto-detect mode requires both --repo <owner/name> and --pr <number>");
     }
-    parseRepoSlug(options.repo);
+    parseRepoSlug(options.repo as string);
   } else {
     throw new Error("Provide either --input <path> or --repo <owner/name> --pr <number>");
   }
   return options;
 }
-async function operate(options, { env, ghCommand }) {
+async function operate(options: Options, { env, ghCommand }: { env: NodeJS.ProcessEnv; ghCommand: string }) {
   let snapshot;
   if (options.inputPath) {
     const text = await readFile(options.inputPath, "utf8");
     snapshot = normalizeReviewerSnapshot(parseJsonText(text));
   } else {
-    snapshot = await autoDetectReviewerSnapshot(options, { env, ghCommand });
+    // cast: the parser refuses a call without --input, or without both --repo and --pr.
+    snapshot = await autoDetectReviewerSnapshot(options as ReviewerTarget, { env, ghCommand });
   }
   const interpretation = interpretReviewerLoopState(snapshot);
   return { ok: true, snapshot, state: interpretation.state, allowedTransitions: interpretation.allowedTransitions, nextAction: interpretation.nextAction };
 }
-const SHELL = {
+const SHELL: CommandShell<Options, unknown> = {
   usage: HELP,
   parse: parseDetectReviewerCliArgs,
   operate,
   formatError: formatCliError,
   strictPaths: false,
 };
-export async function runCli(argv, io) {
+export async function runCli(argv: string[], io?: CommandIo) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

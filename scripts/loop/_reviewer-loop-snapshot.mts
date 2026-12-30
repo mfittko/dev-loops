@@ -7,7 +7,35 @@ import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment
 import { flattenPaginatedSlurp, ghJson as runGhJson } from "@dev-loops/core/github/gh";
 import { normalizeReviewerSnapshot } from "@dev-loops/core/loop/reviewer-loop-state";
 
-async function fetchPrView({ repo, pr }, deps) {
+interface Deps {
+  env: NodeJS.ProcessEnv;
+  ghCommand: string;
+}
+
+export interface ReviewerTarget {
+  repo: string;
+  pr: number;
+  reviewerLogin?: string;
+  reviewRequestedOverride?: boolean;
+  localStatePath?: string;
+}
+
+/** The fields of a REST or GraphQL review that the loop reads. */
+interface Review {
+  id?: number;
+  state?: string;
+  body?: string;
+  commit_id?: string;
+  html_url?: string;
+  user?: { login?: string };
+  author?: { login?: string };
+}
+
+interface RequestedReviewers {
+  users?: Array<{ login?: string }>;
+}
+
+async function fetchPrView({ repo, pr }: ReviewerTarget, deps: Deps) {
   const result = await runChild(
     deps.ghCommand,
     ["pr", "view", String(pr), "--repo", repo, "--json", "isDraft,state,number,headRefOid"],
@@ -26,22 +54,22 @@ async function fetchPrView({ repo, pr }, deps) {
     throw new Error(`Invalid JSON from gh: ${result.stdout.trim() || "<empty>"}`);
   }
 }
-function reviewAuthorLogin(review) {
+function reviewAuthorLogin(review: Review) {
   return typeof review?.user?.login === "string"
     ? review.user.login
     : (typeof review?.author?.login === "string" ? review.author.login : "");
 }
-function isReviewInScope(review, reviewerLogin) {
+function isReviewInScope(review: Review, reviewerLogin: string | undefined) {
   if (!reviewerLogin) return true;
   return reviewAuthorLogin(review).toLowerCase() === reviewerLogin.toLowerCase();
 }
 // Copilot reviews, gate verdicts and the empty review of a thread reply are no review by a person.
-function isNonHumanReview(review) {
+function isNonHumanReview(review: Review) {
   if (isSanctionedCopilotReviewerLogin(reviewAuthorLogin(review))) return true;
   if (String(review?.state || "").toUpperCase() !== "COMMENTED") return false;
   return !review.body || matchGateReviewCommentHeader(review.body) !== null;
 }
-function pickLatestById(items) {
+function pickLatestById(items: Review[]) {
   if (!Array.isArray(items) || items.length === 0) return null;
   return items.filter(Boolean).slice().sort((a, b) => {
     const aid = typeof a.id === "number" ? a.id : -1;
@@ -49,9 +77,9 @@ function pickLatestById(items) {
     return bid - aid;
   })[0] ?? null;
 }
-async function fetchReviewRequested({ repo, pr, reviewerLogin, reviewRequestedOverride, requestedPayload }, deps) {
+async function fetchReviewRequested({ repo, pr, reviewerLogin, reviewRequestedOverride, requestedPayload }: ReviewerTarget & { requestedPayload?: RequestedReviewers }, deps: Deps) {
   if (typeof reviewRequestedOverride === "boolean") return reviewRequestedOverride;
-  const payload = requestedPayload ?? await runGhJson(["api", `repos/${repo}/pulls/${pr}/requested_reviewers`], deps);
+  const payload: RequestedReviewers = requestedPayload ?? await runGhJson(["api", `repos/${repo}/pulls/${pr}/requested_reviewers`], deps);
   const users = Array.isArray(payload?.users) ? payload.users : [];
   if (reviewerLogin) {
     return users.some((user) => {
@@ -61,8 +89,8 @@ async function fetchReviewRequested({ repo, pr, reviewerLogin, reviewRequestedOv
   }
   return users.some((user) => !isSanctionedCopilotReviewerLogin(user?.login));
 }
-async function fetchReviewState({ repo, pr, reviewerLogin }, deps) {
-  const reviews = flattenPaginatedSlurp(await runGhJson(["api", "--paginate", "--slurp", `repos/${repo}/pulls/${pr}/reviews`], deps));
+async function fetchReviewState({ repo, pr, reviewerLogin }: ReviewerTarget, deps: Deps) {
+  const reviews: Review[] = flattenPaginatedSlurp(await runGhJson(["api", "--paginate", "--slurp", `repos/${repo}/pulls/${pr}/reviews`], deps));
   const scoped = reviews.filter((review) => isReviewInScope(review, reviewerLogin));
   const pendingReview = pickLatestById(
     scoped.filter((review) => String(review?.state || "").toUpperCase() === "PENDING"),
@@ -81,17 +109,17 @@ async function fetchReviewState({ repo, pr, reviewerLogin }, deps) {
     submittedReviewState: typeof submittedReview?.state === "string" ? submittedReview.state.toUpperCase() : null,
   };
 }
-async function readLocalState(pathname) {
+async function readLocalState(pathname: string | undefined) {
   if (!pathname) return {};
   let text;
   try { text = await readFile(pathname, "utf8"); }
-  catch (error) { if (error && error.code === "ENOENT") return {}; throw error; }
+  catch (error) { if (error && (error as NodeJS.ErrnoException).code === "ENOENT") return {}; throw error; }
   const parsed = parseJsonText(text);
   if (!parsed || typeof parsed !== "object") throw new Error("Local state file must contain a JSON object");
   return parsed;
 }
 export async function autoDetectReviewerSnapshot(
-  { repo, pr, reviewerLogin, reviewRequestedOverride, localStatePath }, deps,
+  { repo, pr, reviewerLogin, reviewRequestedOverride, localStatePath }: ReviewerTarget, deps: Deps,
 ) {
   const prView = await fetchPrView({ repo, pr }, deps);
   if (prView === null) return normalizeReviewerSnapshot({ prExists: false, reviewerLogin });
@@ -101,7 +129,7 @@ export async function autoDetectReviewerSnapshot(
     try {
       requestedPayload = await runGhJson(["api", `repos/${repo}/pulls/${pr}/requested_reviewers`], deps);
       const users = Array.isArray(requestedPayload?.users) ? requestedPayload.users : [];
-      const humanReviewers = users.filter((user) => {
+      const humanReviewers = users.filter((user: { login?: string }) => {
         const login = typeof user?.login === "string" ? user.login : "";
         return login.length > 0 && !isSanctionedCopilotReviewerLogin(login);
       });
