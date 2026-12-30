@@ -147,6 +147,8 @@ const ciRead = (leaf, body) => ({ matchByClaims: true, assertArgs: ["api", "--pa
 const CI_READS = [1, 2].flatMap(() => [
   ciRead("check-runs", { total_count: 1, check_runs: [{ name: "test", status: "completed", conclusion: "success", app: { slug: "github-actions" } }] }),
   ciRead("status", { state: "success", total_count: 0, statuses: [] }),
+  // The gate-evidence reads of the round reset, past the reads that a row declares itself.
+  ...["issues", "pulls"].map((kind) => ({ matchByClaims: true, assertArgs: ["api", "--paginate", "--slurp", `repos/${REPO}/${kind}/${PR}/${kind === "issues" ? "comments" : "reviews"}?per_page=100`], stdout: "[[]]\n" })),
 ]);
 
 // Every gh call must match a declared fixture: no row may pass on the mock's
@@ -976,7 +978,7 @@ async function runHandoffReadback(fixture, { root, factsFail = false, factsThrow
   const snapshotEntries = handoffEntries(fixture).slice(0, 5);
   const factsArgs = ["pr", "view", String(PR), "--repo", REPO, "--json", "headRefOid,reviews,files"];
   const facts = { matchByClaims: true, assertArgs: factsArgs, stdout: line({ headRefOid: HEAD, reviews: fixture.reviews, files: [] }), ...(factsFail ? { exitCode: 1, stdout: "" } : {}) };
-  const strict = strictRunChild([...snapshotEntries, ...(factsThrow ? [] : [facts]), ...fixture.shared]);
+  const strict = strictRunChild([...snapshotEntries, ...(factsThrow ? [] : [facts]), ...fixture.shared, ...CI_READS]);
   const { unmatched, calls } = strict;
   // factsThrow: the facts spawn rejects (e.g. gh missing) instead of exiting non-zero.
   const runChild = async (cmd, args, ...rest) => {

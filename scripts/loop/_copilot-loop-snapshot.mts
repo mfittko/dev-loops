@@ -17,6 +17,7 @@ import { resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { resolveCopilotReviewRequestStatus } from "./_copilot-review-request-status.mts";
 import { readRequestNotObservable } from "./_unobservable-review-request-record.mts";
 import { resolveCurrentHeadBodyFeedback } from "../github/_copilot-body-disposition.mts";
+import { resolveDraftGateAdjustedRoundCount } from "../github/_round-ledger.mts";
 
 interface Target {
   repo: string;
@@ -141,7 +142,7 @@ export const NOT_READ = "not_read";
 interface FactsTarget extends Target {
   /** The pull request payload of the caller: head, state, reviews and check rollup. */
   prData: any;
-  /** Round reset; absent, every round counts. */
+  /** Round reset that the caller resolved (null: none); absent, it is resolved here. */
   draftGateResetAtMs?: number | null;
   /** Threads that the caller already read; absent, they are read here. */
   parsedThreads?: ReturnType<typeof parseReviewThreads>;
@@ -211,7 +212,14 @@ export async function readCopilotFacts(
     copilotReviewOnCurrentHead: reviewSummary.hasSubmittedReviewOnCurrentHead,
     unresolvedThreadCount: threads.summary.unresolvedThreads,
     actionableThreadCount: threads.summary.actionableThreads,
-    copilotReviewRoundCount: reviewSummary.completedCopilotReviewRounds,
+    // A draft_gate that passed again on another head resets the count. A failed gate read keeps the raw count.
+    copilotReviewRoundCount: draftGateResetAtMs === undefined && reviewSummary.completedCopilotReviewRounds > 0
+      ? await resolveDraftGateAdjustedRoundCount(
+        { repo, pr, currentHeadSha: headSha, reviews: prData.reviews, rawCount: reviewSummary.completedCopilotReviewRounds },
+        // cast: the gate-comment reader uses env, ghCommand and runChild only.
+        runtime as Parameters<typeof resolveDraftGateAdjustedRoundCount>[1],
+      )
+      : reviewSummary.completedCopilotReviewRounds,
     copilotErrorReviewCountOnCurrentHead: reviewSummary.errorReviewCountOnCurrentHead,
     lastCopilotRoundMaxSignal: reads.signal ? classifyReviewThreadsSignal(threads, isCopilotLogin) : NOT_READ,
     ...currentHeadCi,

@@ -375,7 +375,8 @@ export async function runMain(main, argv, runtime = {}) {
 }
 
 // Answers, for a fixture that does not declare them, the two reads a review request makes:
-// the PR comment check (no comments) and internal-only detection (no changed files).
+// the PR comment check (no comments), internal-only detection (no changed files) and the gate-comment read
+// of the round reset (no gate comment).
 export function withReviewRequestDefaults(entries, runChild) {
   const declares = (...wanted) => entries.some((entry) => wanted.every((arg) => entry.assertArgs?.includes(arg)));
   return useGhBridge(async (cmd, args = [], ...rest) => {
@@ -384,6 +385,8 @@ export function withReviewRequestDefaults(entries, runChild) {
     if (cmd === "gh" && ((comments && !declares(args[1], ".[]")) || (files && !declares("files")))) {
       return { code: 0, stdout: "", stderr: "" };
     }
+    const gateRead = args.find((arg) => /\/(issues\/\d+\/comments|pulls\/\d+\/reviews)\?per_page=100$/u.test(arg));
+    if (cmd === "gh" && gateRead && !declares(gateRead)) return { code: 0, stdout: "[[]]\n", stderr: "" };
     return runChild(cmd, args, ...rest);
   });
 }

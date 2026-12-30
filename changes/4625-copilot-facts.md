@@ -1,3 +1,3 @@
 ### Changed
 
-- One function now reads the Copilot facts for the loop state, the request command and the gate detector, and one function selects the latest Copilot reviews. No command changes its result (#4625)
+- The loop commands read the same Copilot facts, so some results change. The request command and the gate detector read the round signal and the CI state of the current head, and request or ask for no Copilot review on internal-only files. The loop state, the hand-off, the monitor and the request command apply the round reset of a repeated draft gate (#4625)

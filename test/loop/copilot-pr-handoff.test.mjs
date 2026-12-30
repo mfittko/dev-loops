@@ -821,6 +821,9 @@ for (const { name, reviews } of [
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/commits/newsha/check-runs?per_page=100"], stdout: '{"check_runs":[{"status":"COMPLETED","conclusion":"SUCCESS"}]}\n' },
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/commits/newsha/status?per_page=100"], stdout: '{"statuses":[]}\n' },
       NO_PR_COMMENTS,
+      // The gate-evidence reads of the round reset.
+      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: "[[]]\n" },
+      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: "[[]]\n" },
       { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "files"], stdout: "src/app.mjs\n" },
       { assertArgs: requestedReviewers, stdout: '{"users":[],"teams":[]}\n' },
       { assertArgs: requestView, stdout: prView },
@@ -2794,7 +2797,7 @@ test("copilot-pr-handoff in converged-once mode places no request below the cap 
   }
 });
 
-async function runDraftGateResetScenario({ withDraftGate, factsFail = false, watchStatus }) {
+async function runDraftGateResetScenario({ withDraftGate, watchStatus }) {
   // Raw count 2 equals the cap 2 and the latest review has its own resolved thread, so a raw count carries.
   // A clean draft_gate on another head between the two reviews resets the count to 1, below the cap: the carry
   // refuses, as the detector and the request tool do, and the significance probe runs.
@@ -2815,7 +2818,8 @@ async function runDraftGateResetScenario({ withDraftGate, factsFail = false, wat
       { assertArgs: ["api", "graphql"], stdout: ownThread },
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/commits/newsha/check-runs?per_page=100"], stdout: '{"check_runs":[{"status":"COMPLETED","conclusion":"SUCCESS","name":"ci"}]}\n' },
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/commits/newsha/status?per_page=100"], stdout: '{"statuses":[]}\n' },
-      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,reviews,files"], ...(factsFail ? { stdout: "", stderr: "boom", exitCode: 1 } : { stdout: JSON.stringify({ headRefOid: "newsha", reviews, files: [{ path: "packages/core/src/loop/foo.mjs" }] }) + "\n" }) },
+      // The reopen facts are read only at the cap, so only without the reset.
+      ...(withDraftGate ? [] : [{ assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,reviews,files"], stdout: JSON.stringify({ headRefOid: "newsha", reviews, files: [{ path: "packages/core/src/loop/foo.mjs" }] }) + "\n" }]),
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: JSON.stringify([withDraftGate ? [draftGateComment] : []]) + "\n" },
       { assertArgs: ["api", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: "[]\n" },
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: JSON.stringify([withDraftGate ? [draftGateComment] : []]) + "\n" },
@@ -2859,14 +2863,6 @@ test("copilot-pr-handoff in converged-once mode feeds the draft-gate-adjusted ro
   // Control: with no draft_gate comment the raw count equals the cap and the carry converges without the probe.
   const control = await runDraftGateResetScenario({ withDraftGate: false });
   assert.ok(!control.log.includes("compare/oldsha-2...newsha"), "no reset: the raw count converges and the probe does not run");
-});
-
-test("copilot-pr-handoff keeps the raw round count when the reopen facts fetch fails at the cap", async () => {
-  const failed = await runDraftGateResetScenario({ withDraftGate: true, factsFail: true });
-  assert.equal(failed.run.code, 0, failed.run.stderr);
-  const output = JSON.parse(failed.run.stdout);
-  assert.equal(output.snapshot.copilotReviewRoundCount, 2, "unavailable facts never lower the count");
-  assert.notEqual(output.reviewRequestStatus, "requested", "no below-cap re-request on a transient read failure");
 });
 
 test("copilot-pr-handoff --watch-status idle applies the draft-gate reset below the cap", async () => {

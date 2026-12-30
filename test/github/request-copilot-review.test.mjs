@@ -1792,6 +1792,9 @@ test("request-copilot-review returns round_cap_reached when cap is exhausted wit
       // An unresolved thread keeps the converged-once carry from suppressing the cap refusal (read twice: carry, then cap eligibility).
       { assertArgs: ["api", "graphql"], stdout: UNRESOLVED_THREAD_GRAPHQL },
       { assertArgs: ["api", "graphql"], stdout: UNRESOLVED_THREAD_GRAPHQL },
+      // The round reset of the cap-eligibility facts.
+      EMPTY_COMMENT_STREAM_ENTRY,
+      EMPTY_REVIEW_STREAM_ENTRY,
     ]);
 
   assert.deepEqual(result, {
@@ -1809,6 +1812,8 @@ test("request-copilot-review returns round_cap_reached when cap is exhausted wit
     EMPTY_COMMENT_STREAM_ENTRY.assertArgs,
     EMPTY_REVIEW_STREAM_ENTRY.assertArgs,
     GRAPHQL_ARGS, GRAPHQL_ARGS,
+    EMPTY_COMMENT_STREAM_ENTRY.assertArgs,
+    EMPTY_REVIEW_STREAM_ENTRY.assertArgs,
   ]);
 });
 

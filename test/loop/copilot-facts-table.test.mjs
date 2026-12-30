@@ -172,8 +172,8 @@ const EXPECTED = {
     detector: [0, ["run_pre_approval_gate", "pre_approval_gate_needed", "pr_ready_no_feedback"], []],
   },
   "draft gate passed again after a review": {
-    "loop-state": [0, ["round_cap_reached", "none", null, 3], []],
-    handoff: [0, ["stop", "round_cap_reached", "none", null, 3, null], []],
+    "loop-state": [0, ["waiting_for_ci", "none", null, 1], []],
+    handoff: [0, ["stop", "waiting_for_ci", "none", null, 1, null], []],
     request: SUPPRESSED,
     detector: WAITS_FOR_CI,
   },

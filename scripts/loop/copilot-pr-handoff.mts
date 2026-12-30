@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 import { buildParseError, formatCliError, isCopilotLogin, isDirectCliRun, normalizeTimestamp, parseJsonText } from "../_core-helpers.mts";
 import { isGateMachineArtifactBody } from "@dev-loops/core/github/gate-verdict-comment";
-import { resolveDraftGateAdjustedRoundCount as sharedDraftGateAdjustedRoundCount } from "../github/_round-ledger.mts";
 import { isCarriedHeadsRecordBody } from "../github/_carried-verdict.mts";
 import { parseCommandArgs, parsePrNumber, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { detectPostConvergenceSignificantChange } from "./_post-convergence-change.mts";
@@ -435,12 +434,6 @@ export async function detectRecentHumanComments({ repo, pr, claimedAtMs }: { rep
 // current head, the Copilot reviews (to find the last reviewed head), and the
 // PR's changed files. Fetched only when the interpreter already resolved
 // ROUND_CAP_CLEAN_FALLBACK, so this extra call is off the hot path.
-// The carry predicate takes the draft-gate-adjusted round count, as the
-// detector, the request tool and merge do; a raw count would treat a reset
-// review as at the cap. Best-effort: a gate-evidence read failure keeps the raw count.
-function resolveDraftGateAdjustedRoundCount(options: Args, facts: ReopenFacts | null | undefined, rawCount: number, effectiveCap: number, runtime: Runtime) {
-  return sharedDraftGateAdjustedRoundCount({ repo: options.repo, pr: options.pr, currentHeadSha: facts?.headRefOid, reviews: facts?.reviews, rawCount, effectiveCap }, runtime);
-}
 
 async function fetchReopenCycleFacts({ repo, pr }: { repo: string; pr: number }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild }: Runtime = {}): Promise<ReopenFacts | null> {
   let result;
@@ -799,24 +792,10 @@ export async function runHandoff(options: Args, { env = process.env, ghCommand =
   // fallback (stop), unchanged.
   let reopenedCapCycle = false;
   let reopenFacts = null;
-  // The draft-gate reset runs for readbacks (--watch-status) too, so a readback never
-  // reports the terminal cap fallback where the requester would reset below the cap.
-  if (!internalOnlySkipCopilot
-      && interpretation.roundCapReopenEligible === true) {
-    reopenFacts = await fetchReopenCycleFacts(options, { env, ghCommand, runChild });
-    // A draft-gate reset below the cap changes cap routing itself, not only the carry:
-    // apply the adjusted count to the snapshot and reinterpret, so a request below the cap
-    // never depends on change significance.
-    const adjustedCount = await resolveDraftGateAdjustedRoundCount(options, reopenFacts, snapshot.copilotReviewRoundCount, refinementConfig.maxCopilotRounds, { env, ghCommand, runChild });
-    if (adjustedCount !== snapshot.copilotReviewRoundCount) {
-      snapshot = { ...snapshot, copilotReviewRoundCount: adjustedCount };
-      interpretation = interpretLoopState(snapshot, refinementConfig);
-      await applyInternalOnlyDetection();
-    }
-  }
   if (!internalOnlySkipCopilot
       && options.watchStatus === undefined
       && interpretation.roundCapReopenEligible === true) {
+    reopenFacts = await fetchReopenCycleFacts(options, { env, ghCommand, runChild });
     const currentHeadSha = typeof reopenFacts?.headRefOid === "string" ? reopenFacts.headRefOid.trim() : null;
     const carryRoundCount = snapshot.copilotReviewRoundCount;
     // Converged-once: a converged latest review stands for this head, so
@@ -875,7 +854,7 @@ export async function runHandoff(options: Args, { env = process.env, ghCommand =
         copilotReviewRequestStatus: snapshot.copilotReviewRequestStatus ?? "none",
         unresolvedThreadCount: snapshot.unresolvedThreadCount,
         rules: resolveClassifyRules(config.config),
-        copilotReviewRoundCount: await resolveDraftGateAdjustedRoundCount(options, facts, snapshot.copilotReviewRoundCount, refinementConfig.maxCopilotRounds, { env, ghCommand, runChild }),
+        copilotReviewRoundCount: snapshot.copilotReviewRoundCount,
         effectiveCap: refinementConfig.maxCopilotRounds,
       };
       const runtime = { env, ghCommand, runChild };
