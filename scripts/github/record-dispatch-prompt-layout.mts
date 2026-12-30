@@ -67,9 +67,7 @@ export function dispatchPromptLayoutRecordPath(tmpRoot: string, scope: string, h
  * lowercase); this function's own fail-closed surface is the canonical-basename
  * check (`validateBriefingPrefixPath`) plus a non-empty `promptText`, both
  * "recorded: false" refusals.
- *
  */
-// cast: the empty default stands for no call; every caller passes the input.
 export async function recordDispatchPromptLayout({ scope, headSha, prefixPath, promptText, tmpRoot = path.join(process.cwd(), "tmp") }: {
   scope: string;
   /** Already lowercased. */
@@ -78,6 +76,7 @@ export async function recordDispatchPromptLayout({ scope, headSha, prefixPath, p
   /** The ACTUAL composed prompt bytes (UTF-8). */
   promptText: string;
   tmpRoot?: string;
+// cast: the empty default stands for no call; every caller passes the input.
 } = {} as { scope: string; headSha: string; prefixPath: string; promptText: string }): Promise<{ ok: true; recorded: boolean; scope: string; headSha: string; prefixPath?: string; reason?: string; truncated?: boolean }> {
   const pathCheck = validateBriefingPrefixPath(prefixPath, headSha);
   if (!pathCheck.ok) {

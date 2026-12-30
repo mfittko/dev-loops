@@ -227,6 +227,7 @@ test("the lookup form fails closed on a malformed .devloops instead of printing 
     await writeFile(path.join(root, ".devloops"), "version: 1\nstrategy: [unterminated\n", "utf8");
     const failed = await runMain(["--role", "quality"], { cwd: root });
     assert.deepEqual({ status: failed.status, stdout: failed.stdout }, { status: 2, stdout: "" });
+    assert.match(failed.stderr, /config_load_failed: invalid dev-loops config: \.devloops: Invalid config file/);
   });
 });
 

@@ -151,6 +151,17 @@ function parseCliArgs(argv: string[]): Options {
 
 type Seams = { mkdirFn?: typeof mkdir; writeFileFn?: typeof writeFile };
 
+/** The fields this command reads from a result that is not ok. */
+interface Blocked {
+  ok: boolean;
+  verdict: string;
+  reason: string;
+  unreviewedAngles: string[];
+  headSha: string;
+  unit: { angles: readonly string[] };
+  budget: { maxModelTurns: number; maxToolCalls: number };
+}
+
 async function emitBlocked(options: Options, { mkdirFn = mkdir, writeFileFn = writeFile }: Seams) {
   const { headSha, run, angles, completedAngles, maxModelTurns, maxToolCalls, findingsDir, unitBound, harness } = options;
   const modelTurns = parseNonNegativeInt(options.modelTurns, "--model-turns");
@@ -166,7 +177,8 @@ async function emitBlocked(options: Options, { mkdirFn = mkdir, writeFileFn = wr
     consumed: { modelTurns, toolCalls },
     completedAngles,
     budget,
-  } as Parameters<typeof enforceReviewerUnitBound>[0]) as any;
+    // cast: the primitive's inferred ok is boolean and does not discriminate; a result that is not ok has the blocked shape.
+  } as Parameters<typeof enforceReviewerUnitBound>[0]) as Blocked;
 
   if (result.ok === true) {
     return { ok: false, error: "unit is within budget and fully covered — write normal per-angle artifacts, not a blocked result" };

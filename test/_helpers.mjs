@@ -318,10 +318,12 @@ export function makeGhMock(entries = [], {
 // The exit code that a runner command sets; its output goes where the caller's io or stream capture puts it.
 export async function runForCode(runCli, argv, io) {
   const previous = process.exitCode;
-  await runCli(argv, io);
-  const code = process.exitCode;
-  process.exitCode = previous ?? 0;
-  return code;
+  try {
+    await runCli(argv, io);
+    return process.exitCode;
+  } finally {
+    process.exitCode = previous ?? 0;
+  }
 }
 
 // Runs a real CLI entry in this process and reports what a subprocess run would: the process
