@@ -220,7 +220,12 @@ function ghCommandOf(url, { query = "", variables = {} }) {
   if (files) {
     return {
       args: ["pr", "diff", files[2], "--repo", files[1], "--name-only"],
-      answer: (stdout) => stdout.split("\n").filter(Boolean).map((filename) => ({ filename })),
+      answer: (stdout) => {
+        // The stub prints the whole list; GitHub answers one page of it.
+        const size = Number(url.searchParams.get("per_page"));
+        const start = (Number(url.searchParams.get("page")) - 1) * size;
+        return stdout.split("\n").filter(Boolean).slice(start, start + size).map((filename) => ({ filename }));
+      },
     };
   }
   const runs = path.match(/^repos\/(.+)\/actions\/runs$/u);
