@@ -97,6 +97,7 @@ const state = JSON.parse(fs.readFileSync(root + '/state.json'));
 let result;
 if (args[1] === 'graphql') result = {data:{repository:{pullRequest:key.includes('reviewThreads') ? {reviewThreads:{nodes:[],pageInfo:{hasNextPage:false}}} : state.pr}}};
 else if (args[1] === 'user') result = {login:'owner'};
+else if (args[1] === 'checks') result = [{bucket:'pass'}];
 else if (key.includes('/comments')) result = [state.surface === 'comment' ? [state.evidence] : []];
 else if (key.includes('/reviews')) result = [state.surface === 'review' ? [state.evidence] : []];
 else throw new Error('Unexpected transport: ' + key);
@@ -115,7 +116,7 @@ console.log(JSON.stringify(result));
         const diagnostic = reason && spawnSync("node", [path.join(f.pkg, ready), "--repo", "owner/consumer", "--pr", "42"], { cwd: f.consumer, env: f.env, encoding: "utf8" }).stderr;
         assert.equal(reason, null, `${reason}\n${diagnostic || ""}`);
       }
-      else { assert.match(reason, /no visible clean draft_gate/); assert.doesNotMatch(reason, /could not run/); }
+      else { assert.match(reason, /readiness checks did not pass/); assert.doesNotMatch(reason, /could not run/); }
     }
     const calls = fs.readFileSync(path.join(f.root, "gh-log"), "utf8").trim().split("\n").map(JSON.parse);
     assert.ok(calls.some(({ args }) => args.includes("owner=owner") && args.includes("name=consumer") && args.includes("number=42")));
@@ -186,7 +187,7 @@ for (const kind of ["package", "launcher", "helper", "override", "startup", "unk
       if (kind === "spawn") f.write(human, "import fs from 'node:fs'; fs.rmSync(process.cwd(), {recursive:true,force:true}); console.log('false');");
       if (kind === "json-evidence") f.write(ready, `console.error(JSON.stringify({ok:false,error:"Cannot find module / ERR_MODULE_NOT_FOUND / Error: EACCES: permission denied, open '/evidence': invalid evidence"}));process.exit(1);`);
       const reason = f.run(kind === "spawn" ? "merge" : "ready", ["override", "signal", "override-evidence"].includes(kind) ? { DEVLOOPS_PRE_PR_READY_GATE_SCRIPT: override } : {});
-      if (kind.endsWith("evidence")) { assert.match(reason, /no visible clean draft_gate/); assert.doesNotMatch(reason, /could not run/); }
+      if (kind.endsWith("evidence")) { assert.match(reason, /readiness checks did not pass/); assert.doesNotMatch(reason, /could not run/); }
       else { assert.match(reason, /could not run/); assert.ok(reason.includes(kind === "spawn" ? merge : ready)); assert.ok(reason.includes(f.consumer)); assert.ok(reason.includes(["override", "signal"].includes(kind) ? override : "dev-loops-run")); }
       if (kind === "unknown-extension") assert.match(reason, /TypeError \[ERR_UNKNOWN_FILE_EXTENSION\]: Unknown file extension/);
       if (kind === "directory-import") assert.match(reason, /Error \[ERR_UNSUPPORTED_DIR_IMPORT\]: Directory import/);

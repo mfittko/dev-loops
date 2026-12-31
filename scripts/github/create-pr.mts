@@ -20,7 +20,7 @@ import { loadStateColumnMap, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-b
 import { spawnCreatePr } from "@dev-loops/core/github/pr-writes";
 import { detectLinkedIssuePr } from "./detect-linked-issue-pr.mts";
 import { evaluateCommentDiscipline } from "../loop/check-comment-discipline.mts";
-import { COMMENT_DISCIPLINE_RECOVERY, PR_BODY_SPEC_RECOVERY } from "./ready-for-review.mts";
+import { COMMENT_DISCIPLINE_RECOVERY, PR_BODY_SPEC_RECOVERY } from "./_ready-recoveries.mts";
 import { evaluateEarlySurface } from "../loop/early-surface-checks.mts";
 import { evaluateAdrTripwire } from "../loop/_adr-tripwire.mts";
 import { evaluatePrSizeBudget } from "../loop/check-size-budget.mts";

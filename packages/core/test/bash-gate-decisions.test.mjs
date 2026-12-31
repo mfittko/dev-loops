@@ -152,7 +152,7 @@ const RULE_FIXTURES = [
   {
     id: "GATE-COMMENT-DRAFT-REQUIREMENTS",
     facts: { ...BASE, command: "gh pr ready 5" },
-    reason: "gh pr ready blocked: no visible clean draft_gate checkpoint verdict comment found for PR #5.",
+    reason: "gh pr ready blocked: the readiness checks did not pass for PR #5. Run `dev-loops-run --repo-root <checkout> scripts/loop/pre-pr-ready-gate.mjs --repo <owner/name> --pr 5` to print the refusal.",
   },
   {
     // The same rule's PROBED-FAILURE variant: when the draft-gate guard ran and reported an error, the
@@ -748,7 +748,8 @@ const READY_PROBE = { ...BASE, command: "gh pr ready 5" };
 test("readyGate accepts null, its 'not probed' value", () => {
   const decision = decideBashGateDeny({ ...READY_PROBE, readyGate: null });
   assert.equal(decision.ruleId, "GATE-COMMENT-DRAFT-REQUIREMENTS");
-  assert.equal(decision.reason, withHookMarker("GATE-COMMENT-DRAFT-REQUIREMENTS", "gh pr ready blocked: no visible clean draft_gate checkpoint verdict comment found for PR #5."));
+  assert.match(decision.reason, /gate order: every readiness check must pass before the PR leaves draft\./);
+  assert.equal(decision.reason, withHookMarker("GATE-COMMENT-DRAFT-REQUIREMENTS", "gh pr ready blocked: the readiness checks did not pass for PR #5. Run `dev-loops-run --repo-root <checkout> scripts/loop/pre-pr-ready-gate.mjs --repo <owner/name> --pr 5` to print the refusal."));
 });
 
 test("readyGate accepts an absent key, its other 'not probed' value", () => {
@@ -756,7 +757,7 @@ test("readyGate accepts an absent key, its other 'not probed' value", () => {
   delete noReadyGate.readyGate;
   const decision = decideBashGateDeny(noReadyGate);
   assert.equal(decision.ruleId, "GATE-COMMENT-DRAFT-REQUIREMENTS");
-  assert.equal(decision.reason, withHookMarker("GATE-COMMENT-DRAFT-REQUIREMENTS", "gh pr ready blocked: no visible clean draft_gate checkpoint verdict comment found for PR #5."));
+  assert.equal(decision.reason, withHookMarker("GATE-COMMENT-DRAFT-REQUIREMENTS", "gh pr ready blocked: the readiness checks did not pass for PR #5. Run `dev-loops-run --repo-root <checkout> scripts/loop/pre-pr-ready-gate.mjs --repo <owner/name> --pr 5` to print the refusal."));
 });
 
 test("readyGate accepts a well-formed passing probe", () => {
