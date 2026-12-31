@@ -3996,6 +3996,7 @@ describe("touchesRiskPath (risk-path denylist floor)", () => {
   test("a review-tree path trips the floor", () => {
     assert.equal(touchesRiskPath(["scripts/github/ready-for-review.mjs"]), true);
     assert.equal(touchesRiskPath(["scripts/github/_verdict-body.mts"]), true);
+    assert.deepEqual(["mts", "mjs"].map((ext) => touchesRiskPath([`scripts/github/_ready-checks.${ext}`])), [true, true]);
     assert.equal(touchesRiskPath(["scripts/lib/git-delta.mjs"]), true);
     assert.equal(touchesRiskPath(["packages/core/src/loop/finding.mts"]), true);
     assert.deepEqual(["role-routing", "label-allowlist", "ui-review-recipes"].map((m) => touchesRiskPath([`packages/core/src/config/${m}.mts`])), [true, true, true]);

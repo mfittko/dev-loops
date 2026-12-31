@@ -247,7 +247,7 @@ test("bash-gate hook denies an ungated gh pr ready in the target repo (e2e, stub
     assert.equal(code, 0);
     assert.ok(json, "expected a structured decision");
     assert.equal(json.hookSpecificOutput.permissionDecision, "deny");
-    assert.match(json.hookSpecificOutput.permissionDecisionReason, /draft_gate/);
+    assert.match(json.hookSpecificOutput.permissionDecisionReason, /the readiness checks did not pass for PR #999999/);
   } finally {
     fs.rmSync(stub, { force: true });
   }
