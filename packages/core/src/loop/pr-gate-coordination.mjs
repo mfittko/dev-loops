@@ -154,8 +154,8 @@ function ciAgentRemedy(input, ciStatus) {
 
 const NO_CI_RESULT_ANSWER = "This head has no usable CI result: either no check is registered, or a check was cancelled."
   + " Run `node <dev-loops-package-root>/scripts/github/wait-pr-checks.mjs --repo <owner/name> --pr <number> --timeout 600` once, with each `reissue` that it returns; do not use `--timeout 0`, because it reads only once."
-  + " Only a result with `settled: true` and `ciStatus: \"none\"` shows a head without a check. After any other result, handle the check that exists, and run a cancelled check again."
-  + " After `settled: true` with `ciStatus: \"none\"`, do not wait again. When the repository has a CI workflow, find out why it did not run and leave the CI settings unchanged."
+  + " Only two results show a head without a check: `settled: true` with `ciStatus: \"none\"`, and, with `ci.headsNeverCheckless: true` in `.devloops`, `status: \"timeout\"` with `ciStatus: \"none\"`, no `reissue` and no check on the head. After any other result, handle the check that exists, and run a cancelled check again."
+  + " After either of these two results, do not wait again. When the repository has a CI workflow, find out why it did not run and leave the CI settings unchanged."
   + " When the repository has no CI workflow, report blocked and ask the operator to choose: add a CI workflow, or run without CI. Then make the chosen change in a pull request."
   + " To run without CI, that pull request sets four keys together in `.devloops`: `gates.draft.requireCi: false`, `gates.preApproval.requireCi: false`, `validation.mode: local` and `merge.requireCi: false`.";
 

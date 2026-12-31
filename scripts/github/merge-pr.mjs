@@ -672,7 +672,7 @@ async function hasPassingValidationArtifact({ repo, pr, headSha, cwd }) {
 async function resolveCiFact({ rollup, config, repo, pr, headSha, baseRefName, cwd }) {
   const ciGreen = resolveCiGreenFromRollup(rollup);
   if (!ciGreen.green && config?.merge?.requireCi !== false && Array.isArray(rollup) && deriveLoopCiStatusFromRollup(rollup).status === "none") {
-    const reason = `${ciGreen.reason}; for a repository without a CI workflow, set merge.requireCi: false and validation.mode: local in .devloops; both count only when the base branch holds them`;
+    const reason = `${ciGreen.reason}; for a repository without a CI workflow, set merge.requireCi: false and validation.mode: local in .devloops; merge.requireCi: false counts when the PR base branch holds it, and validation.mode: local counts when the default branch holds it`;
     return { ciGreen: { ...ciGreen, reason }, waived: false };
   }
   if (ciGreen.green || config?.merge?.requireCi !== false || !Array.isArray(rollup)

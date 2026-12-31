@@ -4801,6 +4801,7 @@ for (const [name, overrides] of [
       assert(result.reason.includes(part), `${name}: ${part}`);
     }
     assert.match(result.reason, /a check was cancelled/);
+    assert.match(result.reason, /`ci\.headsNeverCheckless: true` in `\.devloops`, `status: "timeout"` with `ciStatus: "none"`/);
     assert.match(result.reason, /When the repository has no CI workflow, report blocked and ask the operator/);
 
     const pending = noCiEvaluate({ ...overrides, ciStatus: "pending" });
