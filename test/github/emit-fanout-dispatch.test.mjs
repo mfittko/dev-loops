@@ -260,7 +260,7 @@ test("a retired prior-head log gives a fallback plan that emits every unit, with
 
     const resolved = spawnSync("node", [path.resolve("scripts/github/resolve-angle-carry-forward.mts"), "--repo", REPO, "--pr", PR, "--gate", GATE, "--prev-head", prior, "--head-sha", HEAD_SHA, "--tmp-root", "tmp"], { encoding: "utf8", cwd: repoRoot });
     assert.equal(resolved.status, 1, resolved.stderr);
-    const emitted = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
+    const emitted = spawnEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
     assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
     const angles = JSON.parse(emitted.stdout).units.flatMap((unit) => unit.angles).sort();
     assert.deepEqual(angles, FANOUT.groups.flatMap((group) => group.angles).sort());
@@ -291,7 +291,7 @@ test("the emitter stops on a changed retained log when it is the only prior ledg
     const log = { headSha: prior, repo: REPO, pr: Number(PR), gate: GATE, verdict: "clean" };
     await writeSealed(retained, JSON.stringify(log));
     await writeFile(retained, JSON.stringify({ ...log, verdict: "findings_present" }), "utf8");
-    const refused = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
+    const refused = spawnEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
     assert.notEqual(refused.status, 0);
     assert.ok((refused.stdout + refused.stderr).includes(OUT_OF_BAND_WRITE), refused.stdout + refused.stderr);
     await assert.rejects(() => readFile(path.join(contextDir, `${GATE}-${HEAD_SHA}.emit-plan.json`), "utf8"));
@@ -4213,7 +4213,7 @@ async function postedRerunRound(tmpDir, findings) {
   // Per-angle mode, so the ledger writer's base units are the emitted units.
   await writeFile(path.join(tmpDir, ".devloops"), `${await readFile(path.join(tmpDir, ".devloops"), "utf8")}      - name: pr-checklist\n        enabled: false\n      - name: holistic\n        enabled: false\n  fanout:\n    mode: per-angle\n`, "utf8");
   await seedBundle(tmpDir, { fanout: { groups: RERUN_UNITS, pendingGroups: RERUN_UNITS }, artifactExtra: { requiredReads: [{ kind: "pr-body", path: "tmp/pr-body.md", sha256: "b".repeat(64) }] } });
-  const first = runEmitCli(RERUN_ARGS, { cwd: tmpDir });
+  const first = spawnEmitCli(RERUN_ARGS, { cwd: tmpDir });
   if (first.status !== 0) throw new Error(`first emission: ${first.stderr}${first.stdout}`);
   await mkdir(rerunReviewsDir(tmpDir), { recursive: true });
   for (const { name } of RERUN_UNITS) {
@@ -4247,12 +4247,12 @@ for (const decision of ["defer", "reject: not a defect"]) {
   test(`4819: a mixed ledger with an operator ${decision.split(":")[0]} retires the round and stamps the body-only rerun, which counts no cap round`, async () => {
     await withTmpDir(async (tmpDir) => {
       await postedRerunRound(tmpDir, [RERUN_BODY_ITEM, RERUN_CODE_ITEM]);
-      const without = runEmitCli(RERUN_ARGS, { cwd: tmpDir });
+      const without = spawnEmitCli(RERUN_ARGS, { cwd: tmpDir });
       assert.equal(without.status, 1, without.stdout);
       assert.match(JSON.parse(without.stdout).error, /a verdict is already recorded/);
       // Before the rerun: the poster names round 1 for the posted round (no live read gives 2, the next one).
       assert.deepEqual(await rerunCounts(tmpDir), [1, 2]);
-      const rerun = runEmitCli([...RERUN_ARGS, ...await writeRerunFocus(tmpDir, decision)], { cwd: tmpDir });
+      const rerun = spawnEmitCli([...RERUN_ARGS, ...await writeRerunFocus(tmpDir, decision)], { cwd: tmpDir });
       assert.equal(rerun.status, 0, rerun.stderr || rerun.stdout);
       assert.deepEqual(JSON.parse(rerun.stdout).units.map((unit) => unit.name), ["contradiction-lens", "alpha"]);
       assert.equal((await readRerunPlan(tmpDir)).bodyOnlyRerun, true);
@@ -4265,7 +4265,7 @@ for (const decision of ["defer", "reject: not a defect"]) {
 test("4819: the rerun of a list with only PR-body items gives the same counts as before the rerun", async () => {
   await withTmpDir(async (tmpDir) => {
     await postedRerunRound(tmpDir, [RERUN_BODY_ITEM]);
-    const rerun = runEmitCli(RERUN_ARGS, { cwd: tmpDir });
+    const rerun = spawnEmitCli(RERUN_ARGS, { cwd: tmpDir });
     assert.equal(rerun.status, 0, rerun.stderr || rerun.stdout);
     await writeRerunLog(tmpDir);
     assert.deepEqual(await rerunCounts(tmpDir), [1, 2]);
@@ -4279,7 +4279,7 @@ test("4819: a --pending emission after a stop between the retirement and the new
     for (const { name } of RERUN_UNITS) await rm(path.join(rerunReviewsDir(tmpDir), `${name}.json`));
     const args = [...RERUN_ARGS, "--pending", ...await writeRerunFocus(tmpDir, "defer")];
     for (let run = 1; run <= 2; run++) {
-      const resumed = runEmitCli(args, { cwd: tmpDir });
+      const resumed = spawnEmitCli(args, { cwd: tmpDir });
       assert.equal(resumed.status, 0, resumed.stderr || resumed.stdout);
       assert.equal((await readRerunPlan(tmpDir)).bodyOnlyRerun, true, `run ${run}`);
     }
@@ -4290,10 +4290,10 @@ test("4819: a full round that started before the decision gets no stamp when --p
   await withTmpDir(async (tmpDir) => {
     await postedRerunRound(tmpDir, [RERUN_BODY_ITEM, RERUN_CODE_ITEM]);
     await rename(rerunLogPath(tmpDir), rerunLogPath(tmpDir).replace(/\.json$/, ".round-1.json"));
-    const full = runEmitCli(RERUN_ARGS, { cwd: tmpDir });
+    const full = spawnEmitCli(RERUN_ARGS, { cwd: tmpDir });
     assert.equal(full.status, 0, full.stderr || full.stdout);
     assert.equal((await readRerunPlan(tmpDir)).bodyOnlyRerun, undefined);
-    const resumed = runEmitCli([...RERUN_ARGS, "--pending", ...await writeRerunFocus(tmpDir, "defer")], { cwd: tmpDir });
+    const resumed = spawnEmitCli([...RERUN_ARGS, "--pending", ...await writeRerunFocus(tmpDir, "defer")], { cwd: tmpDir });
     assert.equal(resumed.status, 0, resumed.stderr || resumed.stdout);
     assert.equal((await readRerunPlan(tmpDir)).bodyOnlyRerun, undefined);
     assert.equal((await writeRerunLog(tmpDir)).log.bodyOnlyRerun, undefined);
@@ -4307,7 +4307,7 @@ for (const [name, prior] of [["unreadable", "{"], ["without a roundId", "{}"]]) 
       await rename(rerunLogPath(tmpDir), rerunLogPath(tmpDir).replace(/\.json$/, ".round-1.json"));
       for (const { name: unit } of RERUN_UNITS) await rm(path.join(rerunReviewsDir(tmpDir), `${unit}.json`));
       await writeFile(rerunPlanPath(tmpDir), prior, "utf8");
-      const resumed = runEmitCli([...RERUN_ARGS, "--pending", ...await writeRerunFocus(tmpDir, "defer")], { cwd: tmpDir });
+      const resumed = spawnEmitCli([...RERUN_ARGS, "--pending", ...await writeRerunFocus(tmpDir, "defer")], { cwd: tmpDir });
       assert.equal(resumed.status, 0, resumed.stderr || resumed.stdout);
       assert.equal((await readRerunPlan(tmpDir)).bodyOnlyRerun, undefined);
     });
@@ -4323,7 +4323,7 @@ test("4819: a --pending emission whose prior plan cannot be read, other than abs
     await rm(rerunPlanPath(tmpDir));
     await rm(`${rerunPlanPath(tmpDir)}.prior`, { force: true });
     await mkdir(`${rerunPlanPath(tmpDir)}.prior`);
-    const resumed = runEmitCli([...RERUN_ARGS, "--pending", ...await writeRerunFocus(tmpDir, "defer")], { cwd: tmpDir });
+    const resumed = spawnEmitCli([...RERUN_ARGS, "--pending", ...await writeRerunFocus(tmpDir, "defer")], { cwd: tmpDir });
     assert.equal(resumed.status, 0, resumed.stderr || resumed.stdout);
     assert.equal((await readRerunPlan(tmpDir)).bodyOnlyRerun, undefined);
   });

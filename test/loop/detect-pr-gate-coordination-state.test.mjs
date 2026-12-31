@@ -38,7 +38,7 @@ import { buildPlanFilePromotionMarker, buildPromotionPrBody } from "@dev-loops/c
 import { pullReceiptPath, templateReceiptPath, workOrderDigest } from "../../scripts/github/_work-order-protocol.mts";
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 import { specDigestFromBody } from "@dev-loops/core/loop/spec-authority";
-import { renderPrChecklistSections } from "@dev-loops/core/loop/issue-refinement-artifact";
+import { renderPrChecklistSections } from "@dev-loops/core/loop/pr-body-spec";
 import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
 import { writeFixerDelivery } from "../_fixer-delivery.mjs";
 

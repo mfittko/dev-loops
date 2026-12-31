@@ -2943,8 +2943,8 @@ test("inline round: every recorded act thread closes and each reply holds its ev
   assert.match(result.replies[1], /checked thread 1 at the head/);
 });
 
-for (const [name, devloops] of [["default settings", undefined], ["requireFanoutEvidence false", "gates:\n  requireFanoutEvidence: false\n"]]) {
-  test(`inline round, ${name}: only the recorded one of two act threads closes`, async () => {
+for (const [name, devloops] of [["default settings", undefined], ["requireFanoutEvidence false", "version: 1\ngates:\n  requireFanoutEvidence: false\n"]]) {
+  test(`inline round,${name}: only the recorded one of two act threads closes`, async () => {
     const [result] = await inlineCase({ threads: ACT_THREADS, devloops });
     assert.equal(result.fixedActClosed, 1);
     assert.equal(result.unresolvedGateThreadCount, 1);
@@ -3020,7 +3020,8 @@ for (const [name, options] of [
   test(`inline round: a recorded or reported thread stays open with no failure when ${name}`, async () => {
     const [result] = await inlineCase(options);
     assertOpen(result);
-    assert.deepEqual(errorsOf(result), []);
+    // The unreadable-marker scan reports a malformed marker itself; the fixed-act close adds no entry.
+    assert.deepEqual(errorsOf(result).filter((error) => !error.includes("holds a finding marker that cannot be read")), []);
   });
 }
 

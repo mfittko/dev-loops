@@ -9082,7 +9082,7 @@ for (const gate of ["pre_approval_gate", "draft_gate"]) {
       assert.ok(existsSync(retainedLedger(repoRoot, gate, 1)));
       const ciFile = path.join(repoRoot, "ci.json");
       writeFileSync(ciFile, JSON.stringify({ ok: true, status: "success", settled: true, ciStatus: "success", headSha: BODY_RERUN_SHA }));
-      const child = spawnSync("node", [path.resolve("scripts/github/emit-fanout-dispatch.mjs"), "--repo", "owner/repo", "--pr", "90", "--gate", gate, "--head-sha", BODY_RERUN_SHA, "--ci-file", ciFile, "--operator-focus-file", focus], { cwd: repoRoot, encoding: "utf8" });
+      const child = spawnSync("node", [path.resolve("scripts/github/emit-fanout-dispatch.mts"), "--repo", "owner/repo", "--pr", "90", "--gate", gate, "--head-sha", BODY_RERUN_SHA, "--ci-file", ciFile, "--operator-focus-file", focus], { cwd: repoRoot, encoding: "utf8" });
       assert.equal(child.status, 0, child.stderr || child.stdout);
       assert.equal(JSON.parse(child.stdout).units.length, 3);
       assert.equal(JSON.parse(child.stdout).bodyOnlyRerun, true);
