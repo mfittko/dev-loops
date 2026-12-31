@@ -153,10 +153,13 @@ export function createControllerLoop(store: Store, options: LoopOptions) {
     /** Starts nothing more, then waits for the coordinators or stops them, as the operator chooses. */
     shutdown: async (mode: "wait" | "stop"): Promise<void> => {
       closed = true;
+      const ends = () => Promise.allSettled([...running.values()].map(({ run }) => (mode === "stop" ? run.stop() : run.done)));
+      // Taken before the wait for the pass: a run that ends during it leaves `running`.
+      const present = ends();
       // A start that is under way ends first, so its run is in `running`. Its own caller gets its error.
       await current?.catch(() => {});
       // All ends are waited for, then the first failed one is thrown: no pass can read its hold after this.
-      const results = await Promise.allSettled([...running.values()].map(({ run }) => (mode === "stop" ? run.stop() : run.done)));
+      const results = [...await present, ...await ends()];
       await settled();
       const failed = results.find((result) => result.status === "rejected");
       if (failed) throw failed.reason;

@@ -286,12 +286,21 @@ test("shutdown stops the coordinators or waits for them, and starts nothing more
     assert.deepEqual(await loop.pass(), [], choice);
     assert.equal(reads.length, 1, choice);
   }
-  // An end that the store cannot record rejects the shutdown with its error.
+  // An end that the store cannot record rejects the shutdown with its error, also when the run ends while a pass waits.
   const broken = checkout();
   manage(broken.store, PR);
-  const failing = loopOn(broken, { mode: "sleep", store: { ...broken.store, endRun: down } });
+  const read8 = Promise.withResolvers();
+  const readState = async ({ pr }) => (pr === PR.pr ? { nextAction: "run_draft_gate" } : read8.promise);
+  const failing = loopOn(broken, { mode: "sleep", store: { ...broken.store, endRun: down }, options: { readState } });
   await failing.loop.pass();
-  await assert.rejects(failing.loop.shutdown("stop"), { message: "GitHub is down" });
+  manage(broken.store, { repo: "o/r", pr: 8 });
+  const waiting = failing.loop.pass();
+  const failed = failing.loop.shutdown("stop");
+  // The run is stopped and gone before the read is released.
+  await failing.loop.settled();
+  read8.resolve({ nextAction: "run_draft_gate" });
+  await assert.rejects(failed, { message: "GitHub is down" });
+  assert.deepEqual(await waiting, []);
   // A shutdown that arrives during the state read starts nothing.
   const site = checkout();
   manage(site.store, PR);
