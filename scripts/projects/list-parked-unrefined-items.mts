@@ -22,6 +22,7 @@ import { main as listQueueItems } from "@dev-loops/core/projects/list-queue-item
 import { repoLinkedDocResolver } from "../loop/detect-issue-refinement-artifact.mts";
 import { fetchIssueBody } from "../loop/_issue-refinement-reader.mts";
 import { applyDevloopsBoard } from "./_resolve-project.mts";
+import { resolveRepoRoot } from "../lib/repo-root.mts";
 import { nonSuccessBoardColumn } from "@dev-loops/core/loop/queue-board-sync";
 import { classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";
 import {
@@ -64,7 +65,7 @@ ${JQ_OUTPUT_USAGE}
 Exit codes:
   0 — success (list may be empty)
   1 — usage or argument error
-  2 — GitHub API error / invalid --jq filter
+  2 — GitHub API error / invalid --jq filter / malformed .devloops (CONFIG_ERROR)
   3 — project, field, or column not found
 `.trim();
 
@@ -171,9 +172,10 @@ async function main(args: Args, { env = process.env, runChild = _runChild, cwd =
   return { ok: true, parkedColumn, items: unrefined };
 }
 
-async function operate(args: Args, { env, runChild, cwd = process.cwd() }: CommandContext & Seams) {
+async function operate(args: Args, { env, runChild, cwd: start = process.cwd() }: CommandContext & Seams) {
+  const cwd = resolveRepoRoot(start);
   // Resolve the board from .devloops when --project is absent.
-  applyDevloopsBoard(args, cwd, undefined);
+  await applyDevloopsBoard(args, cwd, undefined);
   return main(args, { env, runChild, cwd });
 }
 

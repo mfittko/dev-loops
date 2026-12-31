@@ -3,7 +3,7 @@ import { loadCommentTrustConfig, TRUST_REFUSAL } from "../github/_comment-trust-
 import { parseCommandArgs, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { loadDevLoopConfig, resolveRefinement } from "@dev-loops/core/config";
+import { loadSettingsForReport, resolveRefinement } from "@dev-loops/core/config";
 import { autoDetectSnapshot } from "./_copilot-loop-snapshot.mts";
 import { interpretLoopState, summarizeLoopInterpretation } from "@dev-loops/core/loop/copilot-loop-state";
 import { listOpenPrs } from "./_loop-pr-aggregation.mts";
@@ -200,7 +200,8 @@ export async function runConductorMonitor(
   if (prs.length === 0) {
     return buildBaseResult(repo, []);
   }
-  const { config } = await loadDevLoopConfig({ repoRoot: resolveRepoRoot(repoRoot) });
+  // Report read: the monitor writes nothing and must still report.
+  const { config } = await loadSettingsForReport({ repoRoot: resolveRepoRoot(repoRoot) });
   const reports = await buildPrReports(prs, { repo, env, ghCommand, runChild, refinementConfig: resolveRefinement(config) });
   return buildBaseResult(repo, reports);
 }

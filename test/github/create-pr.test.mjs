@@ -1333,22 +1333,18 @@ test("create-pr resolves workflow.baseBranch from the worktree root even when in
   }
 });
 
-test("resolveBaseDefault resolves a bare branch without throwing for a missing or malformed config (#2062)", async () => {
+test("resolveBaseDefault resolves a bare branch for a missing config and refuses a malformed one (#2062)", async () => {
   // Missing config (bare temp dir) -> auto-detect fallback, non-empty bare name.
   const missingDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-base-missing-"));
-  // Malformed .devloops -> loader records errors, resolveBaseDefault swallows and
-  // still returns a bare non-empty branch (never throws).
   const malformedDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-base-malformed-"));
   try {
     await writeDevloops(malformedDir, "version: 1\nworkflow:\n  baseBranch: [not, a, string]\n:::garbage");
     const missing = await resolveBaseDefault(missingDir);
-    const malformed = await resolveBaseDefault(malformedDir);
     assert.equal(typeof missing, "string");
     assert.ok(missing.length > 0);
-    assert.equal(typeof malformed, "string");
-    assert.ok(malformed.length > 0);
     // resolveBaseBranch normalizes prefixes; a bare resolved value never carries origin/.
-    assert.ok(!malformed.startsWith("origin/"));
+    assert.ok(!missing.startsWith("origin/"));
+    await assert.rejects(resolveBaseDefault(malformedDir), { code: "config_load_failed" });
   } finally {
     await rm(missingDir, { recursive: true, force: true });
     await rm(malformedDir, { recursive: true, force: true });

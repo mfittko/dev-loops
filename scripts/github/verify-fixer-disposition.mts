@@ -588,6 +588,8 @@ async function verifyFixerDispositionCore(
   const logPath = buildLogPath({ repo: options.repo, pr: options.pr, gate: "fixer-disposition", headSha: options.headSha, tmpRoot });
   const fullPath = path.resolve(repoRoot, logPath);
   const runtime = { env, ghCommand, runChild };
+  // Loaded before the checkpoint, reply and resolve writes, so a broken file refuses on a green head too.
+  const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) });
   const { handoff, orderHeadSha, operatorFocus, operatorFocusDigest, reviewId, reviewBodySha256, reviewCommitId, source, delivery, bindActiveFixer } = await loadDeliveredHandoff(options, { repoRoot, receiptTmpRoot: path.resolve(repoRoot, tmpRoot), runtime });
   // The observed head must be the live PR head, never a caller claim.
   let liveError = "";
@@ -645,9 +647,7 @@ async function verifyFixerDispositionCore(
     // A head with no check runs and no statuses besides the loop-derived gate-evidence is settled unless the repository declares ci.headsNeverCheckless; anything else must be green.
     const checkless = emptyHead && !orderHeadRunsCi && !orderCiUnreadable
       && prVisibleCheckNames.every((name: string) => LOOP_DERIVED_CI_CHECK_NAMES.includes(name));
-    // Strict load, as probe-ci-status does: a broken `.devloops` refuses instead of settling a false green.
-    const neverCheckless = state !== "success" && checkless
-      && (await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) })).config.ci?.headsNeverCheckless === true;
+    const neverCheckless = state !== "success" && checkless && config.ci?.headsNeverCheckless === true;
     if (state !== "success" && (!checkless || neverCheckless)) {
       const code = orderHeadRunsCi || state === "pending" || neverCheckless ? "ci_pending" : "ci_unknown";
       const shown = code === "ci_pending" ? "pending" : state;

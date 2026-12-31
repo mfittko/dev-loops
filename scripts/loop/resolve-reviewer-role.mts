@@ -34,7 +34,7 @@
  */
 import { parseArgs } from "node:util";
 
-import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { ConfigLoadFailedError, configLoadFailure, loadDevLoopConfig } from "@dev-loops/core/config";
 import { resolveConductorDispatch, resolveRoleDispatch, resolveRoleModel } from "@dev-loops/core/config/role-routing";
 import { REVIEW_OPERATIONS, resolveOperationReviewerRole } from "@dev-loops/core/loop/review-operation";
 import { resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
@@ -42,7 +42,7 @@ import { resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { requireTokenValue } from "../_cli-primitives.mts";
 import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, matchJqOutputToken, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, matchJqOutputToken, runCommandCli, type CommandContext, type CommandIo,type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { resolveRepoRoot } from "./_repo-root-resolver.mts";
 
 const USAGE = `Usage: resolve-reviewer-role.mjs --gate <${REVIEW_OPERATIONS.join("|")}> --angle <name> [--harness <pi|claude|codex>]
@@ -199,8 +199,11 @@ function resolveAgentRoleModel({ config, errors = [] }: Awaited<ReturnType<typeo
   return { ok: errors.length === 0, role, harness, model: errors.length ? null : resolveRoleModel(config, { role, harness }), configErrors: errors };
 }
 
-async function resolveRole(options: Options, repoRoot: string): Promise<{ ok: boolean }> {
+async function resolveRole(options: Options, repoRoot: string, stderr: CommandContext["stderr"]): Promise<{ ok: boolean }> {
   const loadResult = await loadDevLoopConfig({ repoRoot });
+  const failure = configLoadFailure(loadResult);
+  // stdout keeps the loader records; this line adds the repair.
+  if (failure) stderr.write(`${new ConfigLoadFailedError(failure).message.replace(/\s+/gu, " ")}\n`);
   // cast: the parser sets a harness in every mode and the gate and angle in angle mode.
   const harness = options.harness as string;
   return options.role !== null && harness !== "codex" ? resolveAgentRoleModel(loadResult, options.role, harness)
@@ -218,7 +221,7 @@ const formatWithUsage = (error: unknown) => formatCliError(error, { usage: USAGE
 const SHELL: CommandShell<Options, { ok: boolean }, Seams> = {
   usage: `${USAGE}\n`,
   parse: parseResolveReviewerRoleCliArgs,
-  operate: (options, { repoRoot = resolveRepoRoot(process.cwd()) }) => resolveRole(options, repoRoot),
+  operate: (options, { repoRoot = resolveRepoRoot(process.cwd()), stderr }) => resolveRole(options, repoRoot, stderr),
   argumentExit: 2,
   formatArgumentError: formatWithUsage,
   formatError: formatWithUsage,

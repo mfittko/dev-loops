@@ -1255,6 +1255,9 @@ export async function fetchLiveThreadCounts(options: DetectTarget, runtime: Dete
 export async function loadPrGateCoordinationContext(options: DetectTarget, baseRuntime: DetectRuntime = {}) {
   let loginPromise: ReturnType<typeof resolveAuthenticatedLogin> | undefined;
   const runtime = { ...baseRuntime, loginOnce: () => (loginPromise ??= resolveAuthenticatedLogin(baseRuntime)) };
+  // Loaded first: the carried-heads record and the judge file below are writes.
+  const interpreterRepoRoot = runtime.repoRoot ?? resolveRepoRoot(process.cwd());
+  const interpreterConfigResult = await loadDevLoopConfigStrict({ repoRoot: interpreterRepoRoot });
   const prData =await fetchPrFactsWithSettledMergeable(options, runtime);
   // A cap-edge result carries only the new head: no state or files, so the toolchain guard below would silently pass. Fail closed; the next run re-fetches.
   if (prData?.stale) throw new Error(`PR head moved while mergeable was still UNKNOWN (new head ${prData.headRefOid}); rerun to re-fetch`);
@@ -1402,8 +1405,6 @@ export async function loadPrGateCoordinationContext(options: DetectTarget, baseR
   // READY_TO_REREQUEST_REVIEW, dead-ending the loop at the round cap. This
   // keeps the gate-coordination interpretation consistent with the standalone
   // detect-copilot-loop-state path and with request-copilot-review's cap logic.
-  const interpreterRepoRoot = runtime.repoRoot ?? resolveRepoRoot(process.cwd());
-  const interpreterConfigResult = await loadDevLoopConfigStrict({ repoRoot: interpreterRepoRoot });
   // preApprovalRequireCi is resolved centrally inside resolveRefinement, so
   // the interpreter honors gates.preApproval.requireCi:false here (shared by
   // detect and upsert via this context builder) without a separate threading step.

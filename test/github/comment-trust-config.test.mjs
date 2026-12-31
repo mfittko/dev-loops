@@ -13,13 +13,13 @@ afterEach(() => setCommentTrustConfig());
 
 const ghUser = (login) => ({ login, type: "User", association: "NONE" });
 
-function repoWithDefaultBranch(devloops) {
+function repoWithDefaultBranch(devloops, name = ".devloops") {
   const dir = mkdtempSync(join(tmpdir(), "trust-cfg-"));
   const git = (...args) => runGitFixture(dir, args);
   initGitFixture(dir, { branch: "main", commit: null });
   if (devloops !== null) {
-    writeFileSync(join(dir, ".devloops"), devloops);
-    git("add", ".devloops");
+    writeFileSync(join(dir, name), devloops);
+    git("add", name);
   }
   git("commit", "-q", "--allow-empty", "-m", "init");
   git("update-ref", "refs/remotes/origin/main", "HEAD");
@@ -63,7 +63,8 @@ test("no .devloops and no trust key apply the built-in defaults", () => {
 // Each refusal outcome runs against a fixture whose default-branch trust block is valid, so only the outcome under test can refuse.
 test("each load outcome refuses with its own typed state", () => {
   const valid = repoWithDefaultBranch("version: 1\ntrust:\n  reviewers:\n    - fine-login\n");
-  const invalid = repoWithDefaultBranch("version: 1\ntrust:\n  reviewers:\n    - 'bad login'\n");
+  const invalid = repoWithDefaultBranch("version: 1\ntrust:\n  reviewers:\n    - 'bad login'\n", ".devloops.yaml");
+  const broken = repoWithDefaultBranch("version: [\n", ".devloops.yaml");
   const noRef = mkdtempSync(join(tmpdir(), "trust-cfg-"));
   initGitFixture(noRef, { branch: "main", commit: null });
   const state = (dir, options) => {
@@ -92,13 +93,14 @@ test("each load outcome refuses with its own typed state", () => {
     assert.match(detail(valid.dir, { git: () => { throw new Error("no origin/HEAD"); } }), /run: git remote set-head origin --auto$/);
     assert.equal(state(noRef, { defaultBranch: "main" }), "missing");
     assert.match(detail(noRef, { defaultBranch: "main" }), /refusing to run: the local origin\/main ref is absent.*run: git fetch origin$/);
-    assert.match(detail(invalid.dir, { defaultBranch: "main" }), /then run: git fetch origin$/);
+    assert.match(detail(invalid.dir, { defaultBranch: "main" }), /fix the trust block of \.devloops\.yaml on origin\/main, then run: git fetch origin$/);
+    assert.match(detail(broken.dir, { defaultBranch: "main" }), /\.devloops\.yaml on origin\/main does not parse; fix \.devloops\.yaml on origin\/main, then run: git fetch origin$/);
     assert.equal(state(valid.dir, { defaultBranch: "main", git: gitFailingOn("show") }), "malformed");
     assert.match(detail(valid.dir, { defaultBranch: "main", git: gitFailingOn("show") }), /fix \.devloops on origin\/main, then run: git fetch origin$/);
     assert.equal(state(invalid.dir, { defaultBranch: "main" }), "invalid");
     assert.equal(state(valid.dir, { defaultBranch: "main" }), "loaded");
   } finally {
-    for (const dir of [valid.dir, invalid.dir, noRef]) rmSync(dir, { recursive: true, force: true });
+    for (const dir of [valid.dir, invalid.dir, broken.dir, noRef]) rmSync(dir, { recursive: true, force: true });
   }
 });
 

@@ -13,7 +13,7 @@ import { readFile, rename } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
-import { loadDevLoopConfig, resolveGateConfig } from "@dev-loops/core/config";
+import { configLoadFailure, loadDevLoopConfig, resolveGateConfig } from "@dev-loops/core/config";
 import { resolveRoleModel } from "@dev-loops/core/config/role-routing";
 import { GATE_FULL_LABEL } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement";
@@ -369,8 +369,10 @@ async function emitPlan({
   const planPath = path.join(dir, PLAN_FILE);
   const originalBytes = await capture.read(planPath);
   // The config is read before the first write so an invalid one refuses with nothing written; the model rides the completion early return too.
-  const { config, errors } = await loadDevLoopConfig({ repoRoot: resolveRepoRoot(cwd) });
-  if (errors?.length > 0) throw new Refusal(`dev-loops config is invalid; fix it before emitting: ${errors.map((e) => e?.message ?? String(e)).join("; ")}`);
+  const loaded = await loadDevLoopConfig({ repoRoot: resolveRepoRoot(cwd) });
+  const failure = configLoadFailure(loaded);
+  if (failure) throw new Refusal(`dev-loops config is invalid; fix it before emitting: ${failure.errors.join("; ")}`);
+  const { config } = loaded;
   if (completionOnly) {
     // Every drift check runs before the first write, including the preserve step (issue 2787 C14).
     // `threadsFile!` below: one source flag is set, so the threads file exists when the other two do not.

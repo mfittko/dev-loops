@@ -4,11 +4,11 @@ import path from "node:path";
 
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parsePrNumber, runChild } from "../_cli-primitives.mts";
-import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mts";
+import { gitEnvNoDirOverrides, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { parseCommandArgs } from "@dev-loops/core/cli/primitives";
 import {
-  loadDevLoopConfig,
+  loadDevLoopConfigStrict,
   resolveHumanHandoffConfig,
 } from "@dev-loops/core/config";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
@@ -45,7 +45,7 @@ Output (stdout, JSON):
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success (including disabled no-op and fail-soft per-source skips)
-  1  Argument error or a failed operation
+  1  Argument error, config load failure or a failed operation
   2  Wrong --jq or --fields selector`.trim();
 
 const parseError = (message: string) => buildParseError(USAGE)(message);
@@ -409,7 +409,7 @@ type Seams = Pick<HandoffDeps, "config" | "repoRoot" | "run" | "readFile">;
 async function operate(options: ResolveOptions, { cwd, repoRoot = cwd ?? process.cwd(), config, ghCommand, run, readFile }: CommandContext & Seams) {
   return resolveHandoffCandidates(
     { repo: options.repo, pr: options.pr, changedFiles: options.changedFiles, prAuthor: options.prAuthor ?? null },
-    { config: config !== undefined ? config : (await loadDevLoopConfig({ repoRoot })).config, repoRoot, ghCommand, run, readFile },
+    { config: config !== undefined ? config : (await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) })).config, repoRoot, ghCommand, run, readFile },
   );
 }
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { readFile } from "node:fs/promises";
-import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveAuthoritativeStartupResumeBundle } from "@dev-loops/core/loop/public-dev-loop-routing";
@@ -40,7 +40,7 @@ import { resolveLinkedIssuesFromPr } from "./detect-pr-gate-coordination-state.m
 import { closingRefs } from "./_slice-linkage.mts";
 import { stripFencedCode } from "@dev-loops/core/loop/markdown-sections";
 import { designSpikeFiles } from "@dev-loops/core/loop/usability-judge";
-import { configLoadFailure, loadDevLoopConfig, resolveIssuelessEnabled, resolveWorkflowConfig } from "@dev-loops/core/config";
+import { configLoadFailure, loadDevLoopConfig, readDevloopsFile,resolveIssuelessEnabled, resolveWorkflowConfig } from "@dev-loops/core/config";
 import { normalizeToBareBranch, resolveBaseBranch } from "../lib/git-delta.mts";
 import { countLightModeFiles, lightModeCapState, resolveLightMode, touchesConfigSource } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { repoLinkedDocResolver } from "./detect-issue-refinement-artifact.mts";
@@ -634,47 +634,14 @@ function ownershipGateBypassed(env: Env) {
   return (env?.[OWNERSHIP_GATE_BYPASS_VAR] ?? "").trim() === "1";
 }
 function resolveTargetPreference(cwd: string) {
-  const devloopsCandidates = [
-    path.join(cwd, ".devloops"),
-    path.join(cwd, ".devloops.yaml"),
-    path.join(cwd, ".devloops.yml"),
-    path.join(cwd, ".devloops.json"),
-  ];
-  // Check .devloops first (bare or with extension).
-  // Bare files try YAML first, then JSON fallback (consistent with
-  // config.mts findConfigFile behavior).
-  for (const devloopsPath of devloopsCandidates) {
-    try {
-      const raw = readFileSync(devloopsPath, "utf8");
-      let val;
-      if (devloopsPath.endsWith(".json")) {
-        val = JSON.parse(raw)?.strategy;
-      } else if (devloopsPath.endsWith(".yaml") || devloopsPath.endsWith(".yml")) {
-        const m = raw.match(/^strategy:\s*["']?([^"'\s]+)["']?/m);
-        val = m ? m[1] : undefined;
-      } else {
-        // Bare file (no recognized extension) — YAML first, JSON fallback
-        const m = raw.match(/^strategy:\s*["']?([^"'\s]+)["']?/m);
-        if (m) {
-          val = m[1];
-        } else {
-          try {
-            val = JSON.parse(raw)?.strategy;
-          } catch {
-            // Not valid JSON either — fall through
-          }
-        }
-      }
-      if (val === "local-first") return "prefer_local";
-      // "tracker-first" is the canonical value (the tracker-agnostic seam);
-      // "github-first" is still accepted here as the deprecated alias (this
-      // scraper reads the raw file directly, bypassing config.mts's own
-      // alias normalization, so it must recognize both literals itself).
-      if (val === "tracker-first" || val === "github-first") return "prefer_github_first";
-    } catch {
-    }
+  let val;
+  try {
+    val = readDevloopsFile(cwd)?.strategy;
+  } catch {
+    // The startup config load refuses a broken file; a preference never does.
   }
-  return "prefer_local";
+  // "github-first" is the deprecated alias of "tracker-first"; this raw read skips the loader's normalization.
+  return val === "tracker-first" || val === "github-first" ? "prefer_github_first" : "prefer_local";
 }
 function normalizeConfigInputSource(value: unknown) {
   if (value === "phase-docs") return "phase-docs";
@@ -1697,7 +1664,7 @@ async function operate(options: Args, context: CommandContext & Seams): Promise<
   const configError = configLoadFailure(loadResult);
   if (configError) {
     const unknown = configError.unknownKeys.length ? ` Unknown key(s): ${configError.unknownKeys.join(", ")}.` : "";
-    const nextAction = `Stop. dev-loops ${configError.runningVersion ?? "(unknown version)"} could not load .devloops (config_load_failed).${unknown} ${configError.errors.join("; ")} Fix .devloops or run a dev-loops that supports it, then rerun startup.`;
+    const nextAction = `Stop. dev-loops ${configError.runningVersion ?? "(unknown version)"} could not load .devloops (config_load_failed).${unknown} ${configError.errors.join("; ")} Fix the named settings file or run a dev-loops that supports it, then rerun startup.`;
     return buildNeedsReconcileStartupResult({ configError, loopState: "unknown", executionMode: "bounded_handoff" }, nextAction);
   }
   const asyncStartMode = resolveWorkflowConfig(devLoopConfig, "asyncStartMode");
@@ -1787,6 +1754,7 @@ async function operate(options: Args, context: CommandContext & Seams): Promise<
   // no-strategy route, an ownership-exempt strategy and the read-only bypass start no lane).
   const boardRoot = shouldRunStartupReconcile(options) ? resolveBoardRoot(sessionCwd) : null;
   const startedStrategy = result.bundleKind !== "needs_reconcile" && result.selectedStrategy !== "none" && ownershipGateAppliesToStrategy(result.selectedStrategy!);
+  // A broken file skips the best-effort claim without a line: the startup config load above reports it.
   const boardEnabled = boardRoot !== null && loadBoardConfig(boardRoot).enabled === true;
   if (boardEnabled && startedStrategy && !ownershipGateBypassed(adapter.getEnv())) {
     const target = input?.currentState?.target;

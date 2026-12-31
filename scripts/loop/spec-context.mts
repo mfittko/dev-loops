@@ -15,7 +15,8 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
+import { resolveRepoRoot } from "./_repo-root-resolver.mts";
 import {
   buildRevisionIdentity,
   computeContentDigest,
@@ -100,7 +101,7 @@ ${JQ_OUTPUT_USAGE}
 
 Exit codes:
   0  Success
-  1  Argument error or resolution failure
+  1  Argument error, config load failure or resolution failure
   2  Invalid --jq filter
 `.trim();
 
@@ -229,6 +230,8 @@ export async function specContextExtract(
   // cast: parseRepoSlug refuses a missing slug.
   const { owner, name } = parseRepoSlug(options.repo as string);
   const repo = `${owner}/${name}`;
+  // Loaded for every source before the --spec-out and --identity-out writes; an injected tracker needs no settings.
+  const config = tracker ? undefined : (await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) })).config;
   let resolved: Source;
   try {
     let readSource: () => Promise<Source>;
@@ -258,10 +261,8 @@ export async function specContextExtract(
         return { repo, pr: pr.number, body: pr.body };
       };
     } else {
-      const resolvedTracker = tracker ?? await (async () => {
-        const { config, errors } = await loadDevLoopConfig({ repoRoot });
-        return resolveTrackerAdapter(errors.length === 0 ? config : {}, { env });
-      })();
+      // cast: the config is loaded whenever no tracker was injected.
+      const resolvedTracker = tracker ?? resolveTrackerAdapter(config!, { env });
       readSource = () => resolveTrackerLocalSpec(
         // cast: exactly one source is set, so this branch has the issue.
         { repo, issue: options.issue as number }, { env, tracker: resolvedTracker },

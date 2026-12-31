@@ -7,7 +7,7 @@ import { commandName, isSourceModule, withFiles } from "../_helpers.mjs";
 
 const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
 // An invocation, or a default-injection reference (`= loadDevLoopConfig`, `?? loadDevLoopConfig`); comment lines and imports do not count.
-const CALLER = /^(?!\s*(?:\/\/|\*)).*(?:\bloadDevLoopConfig(?:Strict)?\s*\(|(?:=|\?\?)\s*loadDevLoopConfig(?:Strict)?\b)/m;
+const CALLER = /^(?!\s*(?:\/\/|\*)).*(?:\b(?:loadDevLoopConfig(?:Strict)?|loadSettingsForReport)\s*\(|(?:=|\?\?)\s*(?:loadDevLoopConfig(?:Strict)?|loadSettingsForReport)\b)/m;
 
 function walk(dir, root = repoRoot) {
   const out = [];

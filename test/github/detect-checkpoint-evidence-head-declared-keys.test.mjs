@@ -50,7 +50,12 @@ test("a head-only unknown config key declared by the head schema is tolerated", 
 });
 
 test("a head-only unknown config key fails closed with an empty or non-matching declared set", async () => {
-  await rejectsConfigLoadFailed(enforceWithHead("futureKey: 1\n", []));
+  // Only unknown keys: the head file can be correct, so the repair names the evidence rerun first.
+  await assert.rejects(enforceWithHead("futureKey: 1\n", []), (error) => {
+    assert.equal(error.code, "config_load_failed");
+    assert.equal(error.recovery, "when the head schema declares the key, rerun the head's pull_request Gate evidence run (gh run rerun <run-id>) or push a new commit, then call merge-pr again; otherwise remove the key from the head .devloops and push");
+    return true;
+  });
   await rejectsConfigLoadFailed(enforceWithHead("futureKey: 1\n", undefined));
   await rejectsConfigLoadFailed(enforceWithHead("futureKey: 1\n", ["otherKey"]));
 });
@@ -60,7 +65,11 @@ test("a mixed error (declared unknown key plus undeclared one) still fails close
 });
 
 test("an error that is not unknown-keys-only still fails closed even with the key declared", async () => {
-  await rejectsConfigLoadFailed(enforceWithHead("futureKey: 1\nstrategy: 42\n", ["futureKey"]));
+  await assert.rejects(enforceWithHead("futureKey: 1\nstrategy: 42\n", ["futureKey"]), (error) => {
+    assert.equal(error.code, "config_load_failed");
+    assert.equal(error.recovery, "fix the head .devloops, push, then rerun the gate round");
+    return true;
+  });
 });
 
 test("parseHeadDeclaredKeys accepts only the declaredKeys object and treats bare arrays, bad or oversized input as empty", () => {

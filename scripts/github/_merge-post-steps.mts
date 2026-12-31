@@ -11,6 +11,7 @@ import { gitEnvNoDirOverrides } from "@dev-loops/core/loop/git-env";
 import { MAIN_CHECKOUT_FF_MERGE_TIMEOUT_MS, POST_MERGE_ACTIONS_TIMEOUT_MS, syncMainCheckout } from "@dev-loops/core/loop/main-checkout-ff";
 import { LOGICAL_COLUMN, loadStateColumnMap, syncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
+import { requireDevloopsSettings } from "@dev-loops/core/projects/resolve-project";
 import { DEFERRED_SUMMARY_MARKER, LISTED_FINGERPRINT_RE, isDeferralCommentFromPr, resolveTrustedEvidencePredicate } from "./_finding-markers.mts";
 
 /** What each step gets. A rerun for a merged pull request passes the same values. */
@@ -86,10 +87,17 @@ function defaultPostMergeActions({ mainCheckout, pr, env }: PostMergeContext) {
 // cannot keep the CLI alive.
 const BOARD_MOVE_TIMEOUT_MS = 60_000;
 async function defaultBoardMove({ mainCheckout, repo, pr, closingIssues, env }: PostMergeContext) {
+  const targets = closingIssues.length > 0 ? closingIssues : [pr];
+  // The column reader skips the schema, so a broken file would move the card to a default column.
+  try {
+    await requireDevloopsSettings(mainCheckout);
+  } catch (error: any) {
+    return { ok: true, results: targets.map((target) => ({ target, ok: true, skipped: true, reason: error.message })) };
+  }
   const done = loadStateColumnMap(mainCheckout).columnNames[LOGICAL_COLUMN.DONE]!;
   const signal = AbortSignal.timeout(BOARD_MOVE_TIMEOUT_MS);
   const results = [];
-  for (const target of closingIssues.length > 0 ? closingIssues : [pr]) {
+  for (const target of targets) {
     results.push({ target, ...await syncBoardStatus(repo, mainCheckout, target, done, env, { signal, log: () => {} }) });
   }
   return { ok: true, results };

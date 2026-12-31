@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { resolveBaseBranch } from "../lib/git-delta.mts";
 import { extractIssueFromBranchSlug } from "@dev-loops/core/github/closing-ref-guard";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
@@ -35,12 +35,12 @@ Sweep flags:
                        Record mode requires --body-file with --issue, or --no-linked-issue.
 Output (stdout, JSON): { "ok": true, "head", "verdict", "disposition", "file" }
 Scan output (stdout, JSON): { "ok", "head", "base", "staleSurfaceHits", "staleSurfaceTruncated", "truncatedNeedles" }
+A broken settings file exits 1.
 ${JQ_OUTPUT_USAGE}`.trim();
 const parseError = (message: string) => buildParseError(USAGE)(message);
 
 async function defaultBase(cwd: string) {
-  let config = null;
-  try { ({ config } = await loadDevLoopConfig({ repoRoot: resolveRepoRoot(cwd) })); } catch { config = null; }
+  const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(cwd) });
   return `origin/${resolveBaseBranch(config, { cwd })}`;
 }
 
@@ -108,7 +108,9 @@ async function operate(values: Options, { cwd = process.cwd(), readIssueBody, re
     try { rationale = readFileSync(flag, "utf8").trim(); } catch (error) { throw refuse(`cannot read --rationale-file ${flag}: ${error instanceof Error ? error.message : String(error)}`, "rerun with --rationale-file <file> naming a readable file that holds the rationale"); }
     if (!rationale) throw refuse(`--rationale-file ${flag} is empty`, "write the reason for each declined finding to the file and rerun with --rationale-file <file>");
   }
-  const base = values.base ?? await defaultBase(cwd);
+  // The default is resolved with --base too: it loads the settings, so a broken file refuses before the write.
+  const configured = await defaultBase(cwd);
+  const base = values.base ?? configured;
   const head = resolveHead(cwd);
   const scan = await scanPrePrStaleSurface({ cwd, base, head, bodyFile: values.bodyFile, issue: values.issue, ...(readIssueBody ? { readIssueBody } : {}) });
   if (values.scan) return scan;

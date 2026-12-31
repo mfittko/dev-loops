@@ -22,7 +22,7 @@ import { listPriorFindingsLogHeads, readClosedPriorRoundLogs } from "./_gate-rou
 import { classifyFile } from "@dev-loops/core/analysis/diff-analyzer";
 import { isQuarantinedHead, latestQuarantineMs } from "./_gate-quarantine-cutoff.mts";
 import { retireStaleRound } from "./_stale-round-retirement.mts";
-import { resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mts";
+import { resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { composeAndRecordReviewerPrompt } from "./compose-reviewer-prompt.mts";
 import { loadDevLoopConfigStrict, resolveClassifyRules, resolveGateConfig } from "@dev-loops/core/config";
 import { resolveReviewerRole } from "@dev-loops/core/config/role-routing";
@@ -623,7 +623,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   // worktree). A config load error refuses before any artifact is read.
   let config;
   try {
-    ({ config } = await loadDevLoopConfigStrict({ repoRoot: process.cwd() }));
+    ({ config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(process.cwd()) }));
   } catch (err) {
     process.stderr.write(`${formatCliError(err)}\n`);
     return 2;

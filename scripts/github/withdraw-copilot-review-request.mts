@@ -73,6 +73,7 @@ import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { readPrGateFacts } from "@dev-loops/core/github/pr-reads";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { loadDevLoopConfigStrict, resolveClassifyRules } from "@dev-loops/core/config";
+import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { classifyDeltaSinceLastReview, getLastCopilotReviewHeadSha } from "../loop/_copilot-convergence-carry.mts";
 import { writeSuppressionMarker } from "../loop/_post-convergence-review-suppression.mts";
 import { fetchCopilotRequested, withdrawCopilotRequest } from "../loop/_copilot-review-request-status.mts";
@@ -230,6 +231,8 @@ async function collectState(args: Args, { env, runChild }: { env: NodeJS.Process
 }
 
 async function main(args: Args, { env = process.env, runChild = defaultRunChild, checkpointDir, delayImpl = delay, repoRoot = process.cwd() }: MainDeps = {}): Promise<Result> {
+  // Loaded before any write, so a broken file refuses on the current-head path too.
+  const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) });
   const state = await collectState(args, { env, runChild });
 
   if (!state.copilotRequested) {
@@ -274,7 +277,7 @@ async function main(args: Args, { env = process.env, runChild = defaultRunChild,
       };
     }
     deltaClassification = await classifyDeltaSinceLastReview(
-      { repo: args.repo, base: lastReviewedHeadSha, head: state.currentHeadSha, rules: resolveClassifyRules((await loadDevLoopConfigStrict({ repoRoot })).config) },
+      { repo: args.repo, base: lastReviewedHeadSha, head: state.currentHeadSha, rules: resolveClassifyRules(config) },
       { env, runChild },
     );
     if (!deltaClassification.carryForward) {

@@ -16,7 +16,8 @@ import { loadRunnerCoordinationState } from "./_pr-runner-coordination.mts";
 import { describeRunnerLiveness, resolveStaleRunnerMaxAgeMs } from "./_stale-runner-detection.mts";
 import { planReconcile, loadStateColumnMap, nonSuccessBoardColumn, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
 import { validateProjectsRepo, resolveBoardProject, resolveProjectItem, extractStatus, openBoard, resolveBoardColumnNames } from "@dev-loops/core/projects/projects-access";
-import { applyDevloopsBoard, readDevloopsSettings, resolveProjectSelector, parseItemRef } from "@dev-loops/core/projects/resolve-project";
+import { applyDevloopsBoard, readDevloopsSettings, requireDevloopsSettings,resolveProjectSelector, parseItemRef } from "@dev-loops/core/projects/resolve-project";
+import { resolveRepoRoot } from "../lib/repo-root.mts";
 
 /** A queue item of the board listing, the fields that reconcile reads. */
 export interface QueueItem {
@@ -149,21 +150,18 @@ async function defaultReadStatus(args: ReconcileRequest, itemId: string, { env }
   return extractStatus(match);
 }
 
-export async function main(args: ReconcileRequest, { env = process.env, runChild, cwd = process.cwd(), listItems, gatherFacts, moveItem, readStatus, skipTerminalColumn = false }: ReconcileOptions = {}) {
+export async function main(args: ReconcileRequest, { env = process.env, runChild, cwd: start = process.cwd(), listItems, gatherFacts, moveItem, readStatus, skipTerminalColumn = false }: ReconcileOptions = {}) {
+  const cwd = resolveRepoRoot(start);
   validateProjectsRepo(args.repo);
   // The check above accepts only a slug.
   const repoSlug = args.repo!;
+  await requireDevloopsSettings(cwd);
   if (args.project === undefined) {
     const config = readDevloopsSettings(cwd);
-    const { tracker, error, trackerError } = config;
-    const configError = error ?? trackerError;
-    if (configError && args.projectTitle === undefined) {
-      throw Object.assign(new Error(`config read/parse error: ${configError}`), { code: "INVALID_PROJECT" });
-    }
-    if (tracker?.board === undefined && args.projectTitle === undefined) {
+    if (config.tracker?.board === undefined && args.projectTitle === undefined) {
       return { ok: true, moved: 0, unchanged: 0, reconciled: [] };
     }
-    applyDevloopsBoard(args, cwd, config);
+    await applyDevloopsBoard(args, cwd, config);
   }
 
   const list = await (listItems ?? ((a, o) => listQueueItems(a, o)))(

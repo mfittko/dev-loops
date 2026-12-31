@@ -8,7 +8,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { rethrowParseArgsError } from "@dev-loops/core/cli/primitives";
-import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
+import { ConfigLoadFailedError, loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { resolveRoleModel } from "@dev-loops/core/config/role-routing";
 import { resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
@@ -28,13 +28,15 @@ ${JQ_OUTPUT_USAGE}`;
 const OPTIONS = { "input-file": { type: "string" }, ...COMMAND_OPTIONS } as const;
 const RECOVERY = "Write the questions to a file and pass it as --input-file <path>.";
 
-async function ask(input: string, { cwd, env, signal }: { cwd: string; env: NodeJS.ProcessEnv; signal: AbortSignal }) {
+async function ask(input: string, { cwd, env, signal, stderr }: { cwd: string; env: NodeJS.ProcessEnv; signal: AbortSignal; stderr: CommandContext["stderr"] }) {
   const answer = (status: string, reason: string | null, extra: { answer?: string; elapsedSeconds?: number | null } = {}) => ({ ok: true, status, reason, answer: null as string | null, elapsedSeconds: null as number | null, ...extra });
   if (resolveRuntimeHarness(env) !== "claude") return answer("skipped", "unsupported_harness");
   let config;
   try {
     ({ config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(cwd) }));
-  } catch {
+  } catch (error) {
+    // One line that names the file and the repair; no other raw error leaves this command.
+    if (error instanceof ConfigLoadFailedError) stderr.write(`${error.message.replace(/\s+/gu, " ")}\n`);
     return answer("failed", "config_load_failed");
   }
   const harness = config.refinement?.secondModel;
@@ -82,7 +84,7 @@ interface Seams {
   signal?: AbortSignal;
 }
 
-async function operate(args: Args, { env, cwd = process.cwd(), signal }: CommandContext & Seams) {
+async function operate(args: Args, { env, cwd = process.cwd(), signal, stderr }: CommandContext & Seams) {
   // `!`: the parser requires --input-file.
   const file = args.inputFile!;
   // Without an injected signal a termination signal aborts the model process.
@@ -98,7 +100,7 @@ async function operate(args: Args, { env, cwd = process.cwd(), signal }: Command
       throw usageError(`--input-file is missing or unreadable: ${file}`);
     }
     if (!input.trim()) throw usageError(`--input-file is blank: ${file}`);
-    return await ask(input, { cwd, env, signal: signal ?? controller.signal });
+    return await ask(input, { cwd, env, signal: signal ?? controller.signal, stderr });
   } finally {
     for (const name of signals) process.off(name, abort);
   }

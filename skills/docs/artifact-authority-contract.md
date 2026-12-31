@@ -106,7 +106,7 @@ The shipped default posture is therefore local-planning (epic #947, decision #7)
 ### Config load failure
 
 <!-- rule: CONFIG-LOAD-FAIL-CLOSED -->
-`CONFIG-LOAD-FAIL-CLOSED`: A config load error MUST NOT relax a gate decision. `loadDevLoopConfig` never throws. On an unknown key it drops the whole `.devloops` layer and returns `errors`. The loader error text names each unknown key and the running dev-loops version, and, for a key without a rename record, states that the key needs a newer dev-loops. Inside a dev-loops source checkout it also names the checkout `package.json` version. A key that a later release renamed also names the new key and the renaming release. A removed raw `gates.<gate>.mandatoryAngles` or `excludeAngles` key gets the angle-entry migration hint instead of the newer-dev-loops text. `configLoadFailure` in `@dev-loops/core/config` builds the shared outcome `{ reason: "config_load_failed", errors, unknownKeys, runningVersion, checkoutVersion }`. Startup returns it as `bundle.configError` inside the existing `needs_reconcile` kind. A CLI script row whose decision is `Fail closed: config_load_failed` exits non-zero with a CLI payload `{ ok: false, error, code: "config_load_failed", configError }`. Every other fail-closed row keeps the refusal shape its row names. A `config_load_failed` startup stops at its `nextAction`, and `loop build-envelope` refuses it with `config_load_failed`. Every script under `scripts/` and `cli/` that calls `loadDevLoopConfig` has exactly one row below. A conformance test fails on a caller without a row.
+`CONFIG-LOAD-FAIL-CLOSED`: A config load error MUST NOT relax a gate decision. `loadDevLoopConfig` never throws. On an unknown key it drops the whole `.devloops` layer and returns `errors`. The loader error text names each unknown key and the running dev-loops version, and, for a key without a rename record, states that the key needs a newer dev-loops. Inside a dev-loops source checkout it also names the checkout `package.json` version. A key that a later release renamed also names the new key and the renaming release. A removed raw `gates.<gate>.mandatoryAngles` or `excludeAngles` key gets the angle-entry migration hint instead of the newer-dev-loops text. `configLoadFailure` in `@dev-loops/core/config` builds the shared outcome `{ reason: "config_load_failed", errors, unknownKeys, runningVersion, checkoutVersion }`. Startup returns it as `bundle.configError` inside the existing `needs_reconcile` kind. A CLI script row whose decision is `Fail closed: config_load_failed` exits non-zero with a CLI payload `{ ok: false, error, code: "config_load_failed", configError, recovery }`. Every other fail-closed row keeps the refusal shape its row names. A `config_load_failed` startup stops at its `nextAction`, and `loop build-envelope` refuses it with `config_load_failed`. Every script under `scripts/` and `cli/` that calls `loadDevLoopConfig` has exactly one row below. A conformance test fails on a caller without a row.
 
 | Script | Decision on a config error |
 |---|---|
@@ -121,8 +121,8 @@ The shipped default posture is therefore local-planning (epic #947, decision #7)
 | `scripts/github/write-gate-findings-log.mjs` | Fail closed: `config_load_failed` |
 | `scripts/github/resolve-angle-carry-forward.mjs` | Fail closed: `config_load_failed` |
 | `scripts/loop/resolve-gate-dispatch.mjs` | Fail closed: `config_load_failed` |
-| `scripts/loop/run-second-model-review.mjs` | Fail closed: no model call, `status: failed` with `internal_error`, and the gate continues |
-| `scripts/loop/ask-second-refiner.mjs` | Fail closed: no model call, `status: failed` with `config_load_failed`, and the grill continues |
+| `scripts/loop/run-second-model-review.mjs` | Fail closed: no model call, `status: failed` with `internal_error`, stderr names the file and the repair, and the gate continues |
+| `scripts/loop/ask-second-refiner.mjs` | Fail closed: no model call, `status: failed` with `config_load_failed`, stderr names the file and the repair, and the grill continues |
 | `scripts/github/detect-checkpoint-evidence.mjs` | Fail closed: `config_load_failed`. Sole exception (ADR 0234): a head-only unknown key listed in `--head-declared-keys` is stripped and the head config reloaded, and only when `--head-declared-keys-sha` equals the evaluated head SHA (any other value yields the empty set); every other error still fails with `config_load_failed` |
 | `scripts/github/emit-fanout-dispatch.mjs` | Fail closed: `config_load_failed` |
 | `scripts/github/reconcile-draft-gate.mjs` | Fail closed: `config_load_failed` |
@@ -131,7 +131,7 @@ The shipped default posture is therefore local-planning (epic #947, decision #7)
 | `scripts/github/_ready-checks.mjs` | Fail closed: `config_load_failed` in the readiness list that `ready-for-review` and `pre-pr-ready-gate` run, plus the size budget block |
 | `scripts/loop/judge-pass.mjs` | Fail closed: throws |
 | `scripts/loop/spec-lint.mjs` | Fail closed: throws, so a broken `.devloops` cannot relax the size forecast bound |
-| `scripts/loop/info.mjs` | Best-effort: the lane check keeps the shipped defaults on a config problem and reports only, it makes no gate decision |
+| `scripts/loop/info.mjs` | Report read (`loadSettingsForReport`): the lane check reports only and makes no gate decision |
 | `scripts/loop/consolidate-fanin.mjs` | Fail closed: throws with `--gate` |
 | `scripts/github/upsert-checkpoint-verdict.mjs` | Fail closed: throws |
 | `scripts/github/merge-pr.mjs` | Fail closed: refuses with `configError` |
@@ -145,38 +145,64 @@ The shipped default posture is therefore local-planning (epic #947, decision #7)
 | `scripts/loop/claude-launch.mjs` | Fail closed: `fail()` |
 | `scripts/claude/headless-dev-loop.mjs` | Fail closed: `ok: false` |
 | `scripts/controller/coordinator-run.mjs` | Fail closed: no coordinator starts (`coordinator_not_started`) |
-| `scripts/loop/resolve-reviewer-role.mjs` | Fail closed: `ok: false` |
+| `scripts/loop/resolve-reviewer-role.mjs` | Fail closed: `ok: false`, and stderr names the file and the repair |
 | `scripts/loop/emit-coordinator-work-order.mjs` | Fail closed: `ok: false` before materialization |
-| `scripts/loop/detect-change-scope.mjs` | Default `eligible=false`, no light mode |
-| `scripts/github/post-gate-findings.mjs` | Default `postFindingsComments=false`, step skipped |
-| `scripts/github/close-gate-findings.mjs` | Default `inlineSeverityFloor=medium`, `trackerProvider=null` |
-| `scripts/loop/provision-worktree.mjs` | Default: no copy or link actions |
-| `scripts/loop/outer-loop.mjs` | Default `asyncStartMode=required`, then fail closed: `config_load_failed` through `_loop-evidence.mjs` |
-| `scripts/loop/resolve-human-merge-only.mjs` | Default `humanMergeOnly=true` |
-| `scripts/github/create-pr.mjs` | Not a gate decision: base branch falls back to the default |
-| `scripts/loop/record-pre-pr-review.mjs` | Not a gate decision: default base branch falls back to auto-detection |
-| `scripts/github/offer-human-handoff.mjs` | Not a gate decision: handoff candidates only |
-| `scripts/github/resolve-handoff-candidates.mjs` | Not a gate decision: handoff candidates only |
-| `scripts/github/resolve-tracker-local-spec.mjs` | Not a gate decision: default tracker adapter |
+| `scripts/loop/detect-change-scope.mjs` | Fail closed: `config_load_failed` |
+| `scripts/github/post-gate-findings.mjs` | Fail closed: `config_load_failed` |
+| `scripts/github/close-gate-findings.mjs` | Fail closed: `config_load_failed` |
+| `scripts/loop/provision-worktree.mjs` | Fail closed: `config_load_failed` before any copy or link. A broken file in the provisioned worktree goes on, because the lane that repairs it needs the worktree: a warning names the file and `.pi/agents` pins no model |
+| `scripts/loop/ensure-worktree.mjs` | Fail closed: `config_load_failed` before the worktree exists |
+| `scripts/loop/outer-loop.mjs` | Fail closed: `config_load_failed` |
+| `scripts/loop/resolve-human-merge-only.mjs` | Report read (`loadSettingsForReport`): the Bash gate hook needs an answer, so a load error prints `true` and STOP-HUMAN-MERGE-001 holds |
+| `scripts/github/create-pr.mjs` | Fail closed: `config_load_failed` before the create |
+| `scripts/github/create-issue.mjs` | Fail closed: `config_load_failed` before the create |
+| `scripts/github/comment-issue.mjs` | Fail closed: `config_load_failed` before a grill results post; a plain comment reads no settings |
+| `scripts/loop/record-pre-pr-review.mjs` | Fail closed: `config_load_failed` |
+| `scripts/loop/refresh-pr-base.mjs` | Fail closed: refuses before the merge and the push |
+| `scripts/github/offer-human-handoff.mjs` | Fail closed: `config_load_failed` |
+| `scripts/github/resolve-handoff-candidates.mjs` | Fail closed: `config_load_failed` |
+| `scripts/github/resolve-tracker-local-spec.mjs` | Fail closed: `config_load_failed` |
 | `scripts/loop/_loop-evidence.mjs` | Fail closed: library module that throws `ConfigLoadFailedError` to its caller |
 | `scripts/loop/_pre-pr-review-record.mjs` | Fail closed: uses `loadDevLoopConfigStrict`, so a malformed `.devloops` makes the pre-PR review guard refuse |
 | `scripts/loop/_internal-only.mjs` | Fail closed: uses `loadDevLoopConfigStrict` from the resolved repo root and throws `config_load_failed`, so no `internalOnly` verdict is produced from a broken `.devloops` |
 | `scripts/loop/emit-worker-work-order.mjs` | Fail closed: `loadDevLoopConfigStrict` rejects invalid checkout configuration before the emitter pins the worker template or dispatches work |
 | `scripts/loop/emit-gate-coordinator-work-order.mjs` | Fail closed: `loadDevLoopConfigStrict` rejects invalid checkout configuration before the emitter pins the gate-coordinator template or dispatches the round |
-| `scripts/loop/conductor-monitor.mjs` | Not a gate decision: read-only monitor report; a config load error falls back to the default refinement settings in the report |
-| `scripts/loop/detect-agent-stall.mjs` | Not a gate decision: stall detection setting |
-| `scripts/loop/inspect-run-viewer/server.mjs` | Not a gate decision: read-only viewer |
-| `scripts/loop/print-gates.mjs` | Not a gate decision: prints gate settings |
+| `scripts/loop/conductor-monitor.mjs` | Report read (`loadSettingsForReport`): read-only monitor report |
+| `scripts/loop/detect-agent-stall.mjs` | Report read (`loadSettingsForReport`): stall detection setting |
+| `scripts/loop/inspect-run-viewer/server.mjs` | Report read (`loadSettingsForReport`): read-only viewer |
+| `scripts/loop/print-gates.mjs` | Report read (`loadSettingsForReport`): prints gate settings |
 | `scripts/loop/round-causes.mjs` | Fail closed: `config_load_failed`, loaded with `loadDevLoopConfigStrict` from the repository root; not a gate decision, the checklist angle set only splits the retrospective report |
-| `scripts/loop/run-post-merge-actions.mjs` | Not a gate decision: post-merge actions run after the merge |
-| `scripts/loop/spec-context.mjs` | Not a gate decision: default tracker adapter |
-| `scripts/loop/ui-review-drive.mjs` | Not a gate decision: no recipe drives nothing |
-| `scripts/loop/ui-review-provision.mjs` | Not a gate decision: UI review recipe |
+| `scripts/loop/run-post-merge-actions.mjs` | Fail closed: `config_load_failed`, no action runs |
+| `scripts/loop/spec-context.mjs` | Fail closed: `config_load_failed` |
+| `scripts/loop/ui-review-drive.mjs` | Fail closed: `config_load_failed` |
+| `scripts/loop/ui-review-provision.mjs` | Fail closed: stop with `run-recipe-unreadable` before the dependency install |
 | `scripts/loop/usability-report.mjs` | Not a gate decision: usability study personas and rules; a load error stops `brief` |
-| `scripts/loop/ui-review-teardown.mjs` | Not a gate decision: UI review recipe |
-| `scripts/loop/usability-driver.mjs` | Not a gate decision: a tester login without a recipe stops the drive |
-| `scripts/loop/visual-grill-capture.mjs` | Not a gate decision: capture recipe |
-| `scripts/refine/promote-plan.mjs` | Not a gate decision: base branch |
+| `scripts/loop/ui-review-teardown.mjs` | Report read (`loadSettingsForReport`): cleanup must run while the reviewed branch's settings are broken |
+| `scripts/loop/usability-driver.mjs` | Fail closed: `config_load_failed` |
+| `scripts/loop/visual-grill-capture.mjs` | Fail closed: stop reason names the broken file and the repair, no browser starts |
+| `scripts/refine/promote-plan.mjs` | Fail closed: `config_load_failed` before the first write |
+
+The queue commands load the settings through `requireDevloopsSettings`: a load error ends them with `CONFIG_ERROR` and exit 2, and `sync-item-status` skips without a write. Two other callers go on: the board move after a merge skips each target with the error as its reason and the merge stays reported as merged, and the coordinator hand-back parks no card and writes one failure line.
+
+Other reads of the settings files:
+
+- `create-issue`, `create-label` and `edit-issue` read the label allowlist through `loadLabelAllowlist`, which refuses with `config_load_failed` before a label write.
+- `resolve-validation` and `validation-record` read the `validation` block of the checkout file and of the default-branch file, and end `incomplete` with a reason that names the file and the repair.
+- `emit-worker-work-order` reads `validation.paths` through `readValidationPaths`, which refuses a broken file.
+- Each command that loads the comment trust config reads the default-branch file and refuses with exit 3, naming the file and the repair.
+- `inspect-run` is a report: it drops the Copilot evidence with the reason `config_load_failed`.
+- `check-adr-tripwire` is a diff scan and loads no settings. It reads `decisions.triggerPaths` through the shared parser. Its change scans parse base and head text as YAML, and text that YAML rejects blocks with the path and asks for a decision record.
+- `resolve-pr-conflicts` reads the `validation` block of the default-branch file after it resolves conflicts. A broken file refuses the verification and rolls the merge back, and the reason names the file and the repair.
+- `detect-internal-only-pr`, `pre-pr-ready-gate` and `usability-provision` read the settings through a reader that has a row above, and give its answer.
+- The internal-only checks of `merge-pr` and `request-copilot-review` treat a load error as not internal-only, so Copilot review stays required. A `merge-pr` refusal for `copilot_convergence` adds the load error. `request-copilot-review` loads the settings first and refuses a broken file.
+- The board readers (`loadBoardConfig`, `loadStateColumnMap`) give the loader message, with the file and the repair, as their reason. `nonSuccessBoardColumn` gives its fallback, because each caller loads the settings first.
+- Startup reads the `strategy` preference without the schema and ignores a broken file there, because its settings load refuses that file.
+<!-- pi-only -->
+- The Pi session start (`extension/index.ts`) is a report read: with a broken file, `.pi/agents` pins no model.
+<!-- /pi-only -->
+- The `gh` throttle interval (`packages/core/src/config/gh-settings.mts`) is a report read, because the throttle also runs inside the `gh` calls that repair a broken file.
+
+The loader, the queue reader, startup and `readValidationPaths` choose one settings file for each base name: the first of the bare name, `.yaml`, `.yml` and `.json` that exists. A broken chosen file is refused and no later variant replaces it.
 
 ### CLI checkout delegation
 

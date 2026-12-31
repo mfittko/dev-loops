@@ -12,7 +12,7 @@ import { detectIssueRefinementArtifact } from "@dev-loops/core/loop/issue-refine
 import { detectAgentStall } from "@dev-loops/core/loop/agent-stall";
 import { classifyMergeability } from "@dev-loops/core/loop/copilot-loop-state";
 import { resolveWorktreePath } from "@dev-loops/core/loop/handoff-envelope";
-import { loadDevLoopConfig, resolveWorkflowConfig } from "@dev-loops/core/config";
+import { loadSettingsForReport, resolveWorkflowConfig } from "@dev-loops/core/config";
 import { loadRunnerCoordinationState } from "./_pr-runner-coordination.mts";
 import { resolveMainWorktreeRoot } from "./_repo-root-resolver.mts";
 import { classifyBenignGateEvidenceUnstable, normalizeStatusCheckRollupStatus, partitionEntriesByCheckName } from "@dev-loops/core/loop/copilot-ci-status";
@@ -566,7 +566,8 @@ export async function buildLaneInfo({ kind, number, repo, prNumber = null, cwd =
   let stall = resolveWorkflowConfig({}, "stallDetection") as StallConfig;
   const mainRoot = resolveMainWorktreeRoot(cwd);
   try {
-    stall = resolveWorkflowConfig((await loadDevLoopConfig({ repoRoot: mainRoot })).config, "stallDetection") as StallConfig;
+    // Report read: a read-only state summary.
+    stall = resolveWorkflowConfig((await loadSettingsForReport({ repoRoot: mainRoot })).config, "stallDetection") as StallConfig;
   } catch { /* config problems keep the defaults */ }
   if (stall.enabled === false) return null;
   const context = readRunContext({ root: resolveWorktreePath({ repoRoot: mainRoot, kind, number }) });

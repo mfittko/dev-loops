@@ -7,7 +7,7 @@ import path from "node:path";
 import { createGitClient as createDocGitClient, resolveBaseRef } from "./_doc-git-client.mts";
 import { gitEnvNoDirOverrides } from "./repo-root.mts";
 import { classifyFile } from "@dev-loops/core/analysis/diff-analyzer";
-import { loadDevLoopConfigStrict, resolveClassifyRules, selectConfigSource } from "@dev-loops/core/config";
+import { ConfigLoadFailedError, configLoadFailure, loadDevLoopConfig, resolveClassifyRules, selectConfigSource } from "@dev-loops/core/config";
 import {
   FRAGMENTS_DIR,
   fragmentBodyClosesSection,
@@ -234,7 +234,11 @@ export async function main({ root, base: explicitBase, env = process.env, log = 
       (await git.pathExistsIn("HEAD", name)) ? git.show(`HEAD:${name}`) : null);
     devloopsOverride = found ? { raw: found.raw, path: found.path } : { raw: null };
   }
-  const { config } = await loadDevLoopConfigStrict({ repoRoot: root, ...(devloopsOverride && { devloopsOverride }) });
+  const loaded = await loadDevLoopConfig({ repoRoot: root, ...(devloopsOverride && { devloopsOverride }) });
+  const failure = configLoadFailure(loaded);
+  // With a HEAD override, an uncommitted repair is not read.
+  if (failure) throw new ConfigLoadFailedError(failure, devloopsOverride ? "Fix or remove the named settings file, commit a .devloops change (this check reads it from HEAD), then run the command again." : undefined);
+  const { config } = loaded;
   if (config?.changelog?.required !== true) {
     log.log("changelog completeness check skipped: changelog.required is not set (LIFECYCLE-CHANGELOG-COMPLETENESS)");
     return 0;

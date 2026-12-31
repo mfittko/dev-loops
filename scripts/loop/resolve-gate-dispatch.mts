@@ -3,6 +3,7 @@ import process from "node:process";
 import { parseArgs } from "node:util";
 import { parsePrNumber, rethrowParseArgsError } from "@dev-loops/core/cli/primitives";
 import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
+import { resolveRepoRoot } from "./_repo-root-resolver.mts";
 import {
   resolveReviewProportionality,
   resolveLightMode,
@@ -127,7 +128,7 @@ function parseCliArgs(argv: string[]): Options {
 }
 
 async function resolveDispatch(opts: Options, { env, run: runner, stderr }: CommandContext) {
-    const { config } = await loadDevLoopConfigStrict({ repoRoot: process.cwd() });
+    const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(process.cwd()) });
     // The live PR label wins; a failed read fails closed to labelled (readFullLabel).
     // gate:adversarial forces the draft round to fan out, so the judge sees the second-model findings. A failed read is full_fanout already.
     let adversarial = false;

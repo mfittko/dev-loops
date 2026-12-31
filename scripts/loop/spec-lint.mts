@@ -13,6 +13,7 @@ import { escapeRegExp } from "@dev-loops/core/loop/normalize";
 import { parseArgs } from "node:util";
 
 import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
+import { resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { detectRepoSlug, parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { extractSection, stripFencedCode } from "@dev-loops/core/loop/markdown-sections";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
@@ -199,7 +200,7 @@ export async function lintSpec({ body, repoRoot, issue }: { body: string; repoRo
     checks.rules = { status: "ran" };
   }
   // A broken .devloops still fails the lint (CONFIG-LOAD-FAIL-CLOSED), though no size bound is read from it any more.
-  await loadDevLoopConfigStrict({ repoRoot });
+  await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) });
   findings.push(...lintSizeForecast(body));
   checks.sizeForecast = { status: "ran" };
   findings.push(...lintSimplestDesign(body));

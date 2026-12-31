@@ -21,7 +21,7 @@ import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs } from "../_cli-primitives.mts";
-import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { resolveUiReviewRunRecipe } from "@dev-loops/core/config/ui-review-recipes";
 import { provisionAndBoot } from "@dev-loops/core/loop/ui-review-provision";
 import { isMainCheckout, isListedWorktree, parseMainWorktreePath, parseAllWorktreePaths } from "@dev-loops/core/loop/worktree-guard";
@@ -51,7 +51,8 @@ Output (stdout, JSON):
   { "ok": bool, "stopped": bool, "stopReason": string|null,
     "worktreePath": <p>, "headSha": <sha|null>, "depInstall": {...}, "migrations": {...},
     "boot": { "ready": bool, "attempts": n, ... }, "findings": [...], "logs": [...],
-    "recovery": string (ready-url-in-use and dependency install stops) }
+    "recovery": string (ready-url-in-use, dependency install and broken settings stops) }
+A broken settings file exits 1.
 
 ${JQ_OUTPUT_USAGE}`.trim();
 
@@ -212,7 +213,7 @@ export function installDeps({ worktreePath }: { worktreePath: string }, exec: (b
 
 export function resolveRunRecipe(worktreePath: string) {
   // The config resolver returns the recipe shape that the orchestrator declares.
-  return loadDevLoopConfig({ repoRoot: worktreePath }).then(({ config }) => resolveUiReviewRunRecipe(config) as Recipe | null);
+  return loadDevLoopConfigStrict({ repoRoot: worktreePath }).then(({ config }) => resolveUiReviewRunRecipe(config) as Recipe | null);
 }
 
 /**

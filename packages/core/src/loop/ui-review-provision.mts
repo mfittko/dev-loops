@@ -219,6 +219,16 @@ export async function provisionAndBoot(
     record("WARNING: PR head not pinned (no pinPrHead seam) — worktree ref is UNVERIFIED");
   }
 
+  // The recipe is read before the install, so broken branch settings stop before it.
+  let recipe: RunRecipe | null;
+  try {
+    recipe = await resolveRunRecipe(worktreePath);
+  } catch (error) {
+    if ((error as { code?: string }).code !== "config_load_failed") throw error;
+    const { message, recovery } = error as Error & { recovery?: string };
+    return stop("the branch's settings file is broken", { kind: "run-recipe-unreadable", severity: MUST_FIX, message, recovery }, { worktreePath, recovery });
+  }
+
   // 3. Install only the dependency-lock delta vs. the primary checkout. No delta
   //    => deps are shared; installing anything would be a blind re-install.
   const delta = await detectDepDelta({ repoRoot, worktreePath });
@@ -240,8 +250,7 @@ export async function provisionAndBoot(
     record(`dependency install skipped: no lock delta vs primary checkout (${delta.detail})`);
   }
 
-  // 4. Resolve the per-project run recipe before migrate/boot (no app guessed).
-  const recipe = await resolveRunRecipe(worktreePath);
+  // 4. A run recipe is required before migrate/boot (no app guessed).
   if (!recipe) {
     return stop(
       "no run recipe: the branch declares no uiReview.run recipe (cannot boot the app)",

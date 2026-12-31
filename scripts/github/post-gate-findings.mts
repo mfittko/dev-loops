@@ -4,7 +4,8 @@ import { parsePrNumber, requireTokenValue } from "../_cli-primitives.mts";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { flattenPaginatedSlurp } from "@dev-loops/core/github/gh";
 import { listIssueComments } from "@dev-loops/core/github/pr-reads";
-import { loadDevLoopConfig, resolveGatePostFindingsComments } from "@dev-loops/core/config";
+import { loadDevLoopConfigStrict, resolveGatePostFindingsComments } from "@dev-loops/core/config";
+import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 // Severity vocabulary and its most-urgent-first ordering are owned by finding.mts (re-exported by gate-fanin).
 import { SEVERITY_ORDER, VALID_SEVERITIES, UNJUDGED_DISPOSITION, normalizeSeverity } from "@dev-loops/core/loop/gate-fanin";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
@@ -44,7 +45,7 @@ Output (stdout, JSON):
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success
-  1  Argument error, gh failure, or the round cannot be rendered within the comment
+  1  Argument error, config load failure, gh failure, or the round cannot be rendered within the comment
      length limit even with every finding dropped, nor with only its single
      most-urgent finding kept (fails closed rather than posting a truncated or
      partial record)
@@ -226,17 +227,7 @@ export async function postGateFindings(options: PostOptions, { env = process.env
   // posts the visible comment and drops `overallVerdict` here — only
   // write-gate-findings-log.mjs persists it to the ledger.
   const { findings } = await resolveFindings(options);
-  // loadDevLoopConfig never throws; a non-empty errors array means the config
-  // could not be loaded/validated, so log it (stderr) and fall back to
-  // default behavior rather than trust a malformed/partial config object.
-  const { config: loadedConfig, errors: configErrors } = await loadDevLoopConfig({ repoRoot });
-  let config: typeof loadedConfig | null = loadedConfig;
-  if (Array.isArray(configErrors) && configErrors.length > 0) {
-    process.stderr.write(
-      `post-gate-findings: dev-loop config could not be loaded/validated; using default behavior. errors=${JSON.stringify(configErrors)}\n`,
-    );
-    config = null;
-  }
+  const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) });
   if (!resolveGatePostFindingsComments(config)) {
     return {
       ok: true,

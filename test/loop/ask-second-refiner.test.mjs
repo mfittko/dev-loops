@@ -57,7 +57,7 @@ async function run(dir, { lane = "claude", argv = ["--input-file", "q.md"] } = {
   const err = [];
   const code = await main(argv, { cwd: dir, env: envFor(dir, lane), stdout: { write: (s) => out.push(s) }, stderr: { write: (s) => err.push(s) } });
   process.exitCode = 0;
-  return { code, result: out.length ? JSON.parse(out[0]) : null, refusal: err.length ? JSON.parse(err[0]) : null };
+  return { code, result: out.length ? JSON.parse(out[0]) : null, refusal: code && err.length ? JSON.parse(err[0]) : null, stderr: err.join("") };
 }
 
 test("a Claude Code lane makes one tool-less pi call in an empty directory with the refiner model", async () => {
@@ -102,8 +102,9 @@ test("skips, failures, a missing model, a config load error and blank output eac
     await withRepo(async (dir) => {
       await stubCli(dir, "pi", stub);
       await writeFile(path.join(dir, ".devloops"), devloops);
-      const { code, result } = await run(dir);
+      const { code, result, stderr } = await run(dir);
       assert.deepEqual([code, result.status, result.reason, result.answer], [0, status, reason, null], name);
+      if (reason === "config_load_failed") assert.match(stderr, /^config_load_failed: .*\.devloops.*Fix or remove.*\n$/);
       if (reason === "config_load_failed" || reason === "model_missing") assert.equal(await starts(dir, "pi"), 0, name);
     });
   }

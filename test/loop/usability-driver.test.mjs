@@ -85,6 +85,15 @@ test("the profile is the tester's own directory inside its worktree, and a symli
   assert.deepEqual(readdirSync(shared), []); // refused before anything was created
 });
 
+test("a broken settings file of the target creates no profile and opens no browser", async () => {
+  const { seen, launch } = fakeBrowser();
+  const worktreePath = tempDir();
+  writeFileSync(path.join(worktreePath, ".devloops"), "gates: [\n");
+  await assert.rejects(open({ worktreePath }, { launch }), { code: "config_load_failed" });
+  assert.equal(seen.launches.length, 0);
+  assert.deepEqual(readdirSync(worktreePath), [".devloops"]);
+});
+
 test("an unreadable capture directory fails before a browser opens", async () => {
   const { seen, launch } = fakeBrowser();
   const outputDir = tempDir();

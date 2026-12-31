@@ -386,15 +386,18 @@ describe("main()", () => {
         pathExistsIn: async (ref, file) => (ref === "HEAD" ? file === ".devloops.yaml" : true),
         show: shows({ "HEAD:.devloops.yaml": OPT_IN }),
       },
-      "empty bare .devloops falls through to .devloops.yaml": {
+      "empty bare .devloops is refused beside an opted-in .devloops.yaml": {
+        refused: true,
         pathExistsIn: async () => true,
         show: shows({ "HEAD:.devloops": "", "HEAD:.devloops.yaml": OPT_IN }),
       },
-      "whitespace-only bare .devloops falls through to .devloops.yaml": {
+      "whitespace-only bare .devloops is refused beside an opted-in .devloops.yaml": {
+        refused: true,
         pathExistsIn: async () => true,
         show: shows({ "HEAD:.devloops": "  \n\n", "HEAD:.devloops.yaml": OPT_IN }),
       },
-      "non-object bare .devloops falls through to .devloops.yaml": {
+      "comment-only bare .devloops is refused beside an opted-in .devloops.yaml": {
+        refused: true,
         pathExistsIn: async () => true,
         show: shows({ "HEAD:.devloops": "# just a comment\n", "HEAD:.devloops.yaml": OPT_IN }),
       },
@@ -412,8 +415,9 @@ describe("main()", () => {
           ...overrides,
         });
         const log = capturingLog();
-        const code = await main({ root, git, env: {}, log, requireHeadInputs: true });
-        assert.notEqual(code, 0, `${name}: an opt-in is found and records no changelog note`);
+        const run = main({ root, git, env: {}, log, requireHeadInputs: true });
+        if (overrides.refused) await assert.rejects(run, { code: "config_load_failed" }, name);
+        else assert.notEqual(await run, 0, `${name}: an opt-in is found and records no changelog note`);
         assert.ok(!log.lines.some((l) => /check skipped/.test(l)), name);
       }, BASE_CHANGELOG, "version: 1\n");
     }
@@ -427,7 +431,7 @@ describe("main()", () => {
         show: async (spec) => (spec === "HEAD:.devloops.yaml" ? "a: [unclosed\n" : spec === "HEAD:.devloops.yml" ? "version: 1\n" : BASE_CHANGELOG),
       });
       const log = capturingLog();
-      await assert.rejects(main({ root, git, env: {}, log, requireHeadInputs: true }));
+      await assert.rejects(main({ root, git, env: {}, log, requireHeadInputs: true }), /commit a \.devloops change \(this check reads it from HEAD\)/);
       assert.ok(!log.lines.some((l) => /check skipped/.test(l)));
     }, BASE_CHANGELOG, "version: 1\n");
   });

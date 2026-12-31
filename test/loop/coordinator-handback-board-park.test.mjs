@@ -163,13 +163,13 @@ test("a gh call of the move gets the time left of the one budget, so a throttle 
   assert.ok(r.budgets[0] > 0 && r.budgets[0] <= 5000, String(r.budgets[0]));
 });
 
-for (const [name, config] of [["a malformed", "version: 1\nqueue: [\n"], ["a non-object", "- 1\n"]]) {
+for (const [name, config] of [["a malformed", "version: 1\nqueue: [\n"], ["a non-object", "- 1\n"], ["a schema-invalid", `${CONFIG}    done: 5\n`]]) {
   test(`${name} .devloops writes one failure line and makes no board call`, async () => {
     const r = await handback({ config });
     assert.equal(r.code, 0);
     assert.equal(r.calls.length, 0);
     assert.equal(r.lines.length, 2);
-    assert.match(r.lines[1], /^handback: board move of item 41 to "On hold" failed: config read\/parse error: /);
+    assert.match(r.lines[1], /^handback: board move of item 41 to "On hold" failed: config_load_failed: /);
   });
 }
 

@@ -12,7 +12,7 @@ import {
 import { extractLoneRefsIssue, extractSliceRef } from "@dev-loops/core/github/issue-references";
 import { booleanFlagValue, parseIssueNumber, resolveBodyOrFile, runChild as _runChild } from "../_cli-primitives.mts";
 import { resolveSettings, applyDevloopsBoard } from "../projects/_resolve-project.mts";
-import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { assertConfigLoaded, loadDevLoopConfig } from "@dev-loops/core/config";
 import { resolveBaseBranch } from "../lib/git-delta.mts";
 import { gitEnvNoDirOverrides, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { main as addQueueItemMain } from "../projects/add-queue-item.mts";
@@ -46,7 +46,8 @@ Behavior:
     \`.devloops\` targets that branch instead of \`gh\`'s repository-default fallback;
     an unset \`workflow.baseBranch\` resolves to the auto-detected default branch
     (unchanged targeting). An explicit \`--base\`/\`-B\` always wins and is forwarded
-    unchanged. Resolution never throws (a missing/malformed config auto-detects).
+    unchanged. A missing settings file auto-detects; a broken one refuses the
+    create, with or without \`--base\`.
   - defaults \`--assignee @me\` when no assignee is given (self-assigned by default)
   - honors an explicit \`--assignee <login>\` / \`-a <login>\` when supplied (no default injected)
   - rejects \`--ready\` before invoking \`gh\`
@@ -113,7 +114,7 @@ Notes:
   - The linked-PR duplicate guard runs for any closing keyword/\`--issue\` and fails closed on ambiguity when the probe cannot run.
 Exit codes:
   0  \`gh pr create\` succeeded
-  1  argument error, wrapper refusal, unreadable body file, git or GitHub read failure, \`gh\` could not be spawned, or an unconfirmed create after a \`Something went wrong\` error
+  1  argument error, wrapper refusal, broken settings file, unreadable body file, git or GitHub read failure, \`gh\` could not be spawned, or an unconfirmed create after a \`Something went wrong\` error
   2  unsupported option or positional argument
   N  same non-zero exit code returned by \`gh pr create\``.trim();
 const parseError = (message: string) => buildParseError(USAGE)(message);
@@ -324,9 +325,11 @@ interface BoardTarget {
 export type BoardResult =
   | { enqueued: false; reason: string }
   | { enqueued: true; reason?: undefined; itemId: string; issueNumber?: number | null; prNumber?: number | null; status?: string; alreadyPresent?: boolean; placement?: { ok: boolean; reason?: string } };
-export async function enqueueBoardItem({ repo, itemNumber, column, cwd, env, runChild, signal }: BoardTarget & { itemNumber: number | null; column?: AddArgs["column"]; signal?: AbortSignal }): Promise<BoardResult> {
+export async function enqueueBoardItem({ repo, itemNumber, column, cwd: start, env, runChild, signal }: BoardTarget & { itemNumber: number | null; column?: AddArgs["column"]; signal?: AbortSignal }): Promise<BoardResult> {
   if (!repo) return { enqueued: false, reason: "repo-not-specified" };
   if (itemNumber === null || !Number.isInteger(itemNumber) || itemNumber < 1) return { enqueued: false, reason: "item-number-not-parsed" };
+  const cwd = resolveRepoRoot(start);
+  // A broken file reads as no board here: each caller loads the settings first and refuses it.
   const settings = resolveSettings(cwd);
   if (!settings?.project && !settings?.title) {
     return { enqueued: false, reason: "no-board-configured" };
@@ -336,9 +339,9 @@ export async function enqueueBoardItem({ repo, itemNumber, column, cwd, env, run
     return { enqueued: false, reason: `config-error: ${columnError}` };
   }
   const args: AddArgs = { repo, item: itemNumber };
-  applyDevloopsBoard(args, cwd);
   args.column = column ?? { logical: LOGICAL_COLUMN.IN_PROGRESS };
   try {
+    await applyDevloopsBoard(args, cwd);
     const result: Awaited<ReturnType<typeof addQueueItemMain>> & { placement?: { ok: boolean; reason?: string } } = await addQueueItemMain(args, { env, runChild, cwd, signal });
     const { itemId, issueNumber, prNumber, status, alreadyPresent } = result.item;
     return { enqueued: true, itemId, issueNumber, prNumber, status, alreadyPresent, ...(result.placement ? { placement: result.placement } : {}) };
@@ -449,15 +452,10 @@ export function buildCreatePrArgs(argv: readonly string[], { baseDefault = null 
 // (normalized to a bare name), else the auto-detected default branch. The repo
 // root is resolved via the shared resolveRepoRoot (git-toplevel, with a
 // .git/.devloops short-circuit) so config is read from the worktree root even
-// when create-pr is invoked from a subdirectory. Never throws — a missing or
-// malformed config degrades to auto-detect via resolveBaseBranch.
+// when create-pr is invoked from a subdirectory. A broken settings file refuses
+// the create before the first write.
 export async function resolveBaseDefault(cwd: string, { loadConfig = loadDevLoopConfig }: { loadConfig?: typeof loadDevLoopConfig } = {}) {
-  let config = null;
-  try {
-    ({ config } = await loadConfig({ repoRoot: resolveRepoRoot(cwd) }));
-  } catch {
-    config = null;
-  }
+  const { config } = assertConfigLoaded(await loadConfig({ repoRoot: resolveRepoRoot(cwd) }));
   return resolveBaseBranch(config, { cwd });
 }
 interface Seams {
@@ -547,9 +545,9 @@ export async function createPr(argv: string[], runtime: CreateRuntime) {
   // non-default base is honored instead of gh's repository-default fallback.
   const sources = scanPrFlags(forwardedArgv);
   const hasBase = sources.base !== null;
-  const baseDefault = hasBase
-    ? null
-    : await resolveBaseDefault(runtime.cwd ?? process.cwd(), runtime);
+  // Resolved with --base too: the load refuses a broken settings file before the create.
+  const configuredBase = await resolveBaseDefault(runtime.cwd ?? process.cwd(), runtime);
+  const baseDefault = hasBase ? null : configuredBase;
   // `!`: the arguments are null only for --help, which never reaches createPr.
   let ghArgs: string[] = buildCreatePrArgs(forwardedArgv, { baseDefault }).ghArgs!;
   if (sources.body !== null && sources.bodyFile !== null) {

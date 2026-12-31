@@ -918,15 +918,19 @@ test("a check-less head with ci.headsNeverCheckless true refuses ci_pending when
   });
 });
 
-test("a check-less head with a malformed .devloops rejects and settles nothing", async () => {
-  await withRepoRoot(async (root) => {
-    const f = await threadFixture(root);
-    await writeFile(path.join(root, ".devloops"), "version: 1\nci: [\n");
-    const resolved = [{ id: "PRRT_T1", isResolved: true, comments: { nodes: [{ id: "c1", databaseId: 1, body: `Fixed in commit ${f.head}.`, authorAssociation: "OWNER", author: { login: "bot", __typename: "User" } }] } }];
-    const mock = f.runtimeFor([threadsCallEntry(resolved), ...ciEntries(f.head, { runs: [] }), compareEntry(f.head, "identical", f.head)]);
-    await assert.rejects(verifyFixerDisposition(f.options, mock.deps));
+for (const [label, runs] of [["check-less", []], ["green", [{ name: "build", status: "completed", conclusion: "success" }]]]) {
+  test(`a ${label} head with a malformed .devloops rejects and settles nothing`, async () => {
+    await withRepoRoot(async (root) => {
+      const f = await threadFixture(root);
+      await writeFile(path.join(root, ".devloops"), "version: 1\nci: [\n");
+      const resolved = [{ id: "PRRT_T1", isResolved: true, comments: { nodes: [{ id: "c1", databaseId: 1, body: `Fixed in commit ${f.head}.`, authorAssociation: "OWNER", author: { login: "bot", __typename: "User" } }] } }];
+      const mock = f.runtimeFor([threadsCallEntry(resolved), ...ciEntries(f.head, { runs }), compareEntry(f.head, "identical", f.head)]);
+      await assert.rejects(verifyFixerDisposition(f.options, mock.deps), (error) => error.code === "config_load_failed");
+      assert.equal(hasPost(mock.calls), false);
+      assert.deepEqual(await checkpointFiles(root), []);
+    });
   });
-});
+}
 
 test("normal mode refuses while the head's checks are red and posts no reply", async () => {
   await withRepoRoot(async (root) => {

@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
 
 import { refreshPrBase, runCli } from "../../scripts/loop/refresh-pr-base.mts";
@@ -32,6 +35,7 @@ async function run({
   child = ok(JSON.stringify({ currentHeadSha: merged, preApprovalGate: GATE, nextAction: "ignored" })),
   reconcile = async () => ({ action: "none" }),
   target,
+  cwd = "/lane",
 } = {}) {
   const calls = [];
   const seen = { resolve: [], reconcile: [] };
@@ -61,7 +65,7 @@ async function run({
   const code = await invoke({
     stdout: { write: (text) => { stdout += text; } },
     stderr: { write: () => {} },
-    cwd: "/lane",
+    cwd,
     env: FAKE_GITHUB_ENV,
     runChild,
     resolve: async (options) => {
@@ -93,6 +97,20 @@ async function run({
     children: argvOf((c) => c.command === process.execPath),
   };
 }
+
+test("a broken settings file refuses before the merge and the push", async () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), "refresh-broken-settings-"));
+  try {
+    writeFileSync(path.join(cwd, ".devloops"), "gates: [\n");
+    const r = await run({ cwd });
+    assert.equal(r.code, 1);
+    assert.match(r.out.error, /\.devloops/);
+    assert.deepEqual(r.resolve, []);
+    assert.deepEqual(r.pushes, []);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
 
 test("a carried verdict pushes the merge, runs gate coordination once and prints verdict_current", async () => {
   const r = await run();

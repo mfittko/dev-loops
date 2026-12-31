@@ -27,7 +27,8 @@
  * `.pi/agents` (then a `mode: "skip"` action records why).
  *
  * Prints a JSON summary of actions to stdout. Never throws on a per-entry
- * problem; exits 0 unless its own arguments are invalid.
+ * problem; exits 0 unless its own arguments are invalid or the main checkout's
+ * settings file does not load, which refuses before any copy or link.
  */
 import { execFileSync } from "node:child_process";
 import fsp from "node:fs/promises";
@@ -35,7 +36,7 @@ import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs } from "../_cli-primitives.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
-import { loadDevLoopConfig, resolveWorktreeConfig } from "@dev-loops/core/config";
+import { assertConfigLoaded, ConfigLoadFailedError, configLoadFailure, loadDevLoopConfig, resolveWorktreeConfig } from "@dev-loops/core/config";
 import { resolveRoleModel } from "@dev-loops/core/config/role-routing";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
@@ -55,6 +56,7 @@ Output (stdout, JSON):
     "summary": { "copied": n, "linked": n, "skipped": n, "rejected": n,
                  "warnings": n } }
 
+A broken settings file of the main checkout exits 1.
 ${JQ_OUTPUT_USAGE}`.trim();
 
 const parseError = (message: string) => buildParseError(USAGE)(message);
@@ -238,15 +240,9 @@ export async function provisionWorktree({ worktreePath, repoRoot }: { worktreePa
     process.stderr.write(`[provision-worktree] WARN ${msg}\n`);
   };
 
-  // Fail-closed (repo convention): a config that failed to load/validate is
-  // treated as EMPTY — zero provisioning actions, one WARN. We never act on an
-  // unvalidated config (a bad entry could copy/link the wrong source).
-  const { config, errors } = await loadConfig({ repoRoot: root });
-  const safeConfig = errors && errors.length > 0 ? null : config;
-  if (safeConfig === null && errors && errors.length > 0) {
-    logWarn(`dev-loop config invalid (${errors.length} error(s)) — provisioning EMPTY config (no copy/link)`);
-  }
-  const { copyOnInit, linkOnInit } = resolveWorktreeConfig(safeConfig);
+  // A config that failed to load refuses here, before any copy or link.
+  const { config } = assertConfigLoaded(await loadConfig({ repoRoot: root }));
+  const { copyOnInit, linkOnInit } = resolveWorktreeConfig(config);
 
   for (const [entries, kind] of [[copyOnInit, "copy"], [linkOnInit, "link"]]) {
     for (const entry of entries) {
@@ -296,9 +292,8 @@ export async function provisionWorktree({ worktreePath, repoRoot }: { worktreePa
     }
   }
 
-  // Unconditional (not driven by .devloops, still applies under a fail-closed
-  // empty config) — the worktree's own package resolution is a structural
-  // need, not an opt-in copy/link entry.
+  // Unconditional (not driven by .devloops) — the worktree's own package
+  // resolution is a structural need, not an opt-in copy/link entry.
   for (const name of ["core", "gh-wire"]) {
     const entry = `node_modules/@dev-loops/${name}`;
     try {
@@ -344,8 +339,11 @@ export async function provisionWorktree({ worktreePath, repoRoot }: { worktreePa
       } else {
         const { renderProjectAgents } = await import("../lib/pi-agent-render.mts");
         // The worktree branch may change Pi model/role mapping: pin from the worktree's own config, not the main checkout's.
-        const { config: dstConfig, errors: dstErrors } = await loadConfig({ repoRoot: dst });
-        const dstSafeConfig = dstErrors && dstErrors.length > 0 ? null : dstConfig;
+        // It goes on with a broken file, because the lane that repairs the file needs its worktree.
+        const dstLoad = await loadConfig({ repoRoot: dst });
+        const failure = configLoadFailure(dstLoad);
+        if (failure) logWarn(`worktree settings are broken, so .pi/agents pins no model: ${new ConfigLoadFailedError(failure).message}`);
+        const dstSafeConfig = failure ? null : dstLoad.config;
         renderProjectAgents(dst, path.join(dst, "agents"), (role) => resolveRoleModel(dstSafeConfig, { role, harness: "pi" }));
         actions.push({ entry: ".pi/agents", mode: "render", dest: path.join(dst, ".pi", "agents") });
       }

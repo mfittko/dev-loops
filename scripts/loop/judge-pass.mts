@@ -19,7 +19,7 @@ import {
   dedupeActListByCluster,
   projectClusterDisposition,
 } from "@dev-loops/core/loop/finding-cluster";
-import { loadDevLoopConfig, resolveGateConfig, resolveTrackerProvider } from "@dev-loops/core/config";
+import { ConfigLoadFailedError, configLoadFailure, loadDevLoopConfig, resolveGateConfig, resolveTrackerProvider } from "@dev-loops/core/config";
 import {
   HUMAN_DECISION_RECOVERY,
   SPEC_AUTHORITY_OUTCOMES,
@@ -50,7 +50,7 @@ import { requireTokenValue, shellQuote } from "../_cli-primitives.mts";
 import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { locateJudgeUnit, renderWorkOrder } from "./emit-judge-work-order.mts";
-import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts, toolchainRootMismatch } from "./_repo-root-resolver.mts";
+import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot, toolchainRootMismatch } from "./_repo-root-resolver.mts";
 import {
   JQ_OUTPUT_PARSE_OPTIONS,
   JQ_OUTPUT_USAGE,
@@ -204,7 +204,7 @@ ${JQ_OUTPUT_USAGE}
 
 Exit codes:
   0   Success
-  1   Fail closed (stale verdict head, malformed verdict, out-of-range disposition, etc.)
+  1   Fail closed (config load failure, stale verdict head, malformed verdict, out-of-range disposition, etc.)
   2   Invalid --jq filter
   3   Comment trust config refused (stderr JSON with a state field)
 `.trim();
@@ -809,10 +809,12 @@ async function writeApprovalsRecord(approvalsPath: string, specAuthority: NonNul
  * degraded to the ["high"] default, mirroring consolidate-fanin.mjs.
  */
 async function resolveGateSettings(options: JudgePassOptions, resolvedRoot: string) {
-  const { config, errors } = await loadDevLoopConfig({ repoRoot: resolvedRoot });
-  if (Array.isArray(errors) && errors.length > 0) {
+  const loaded = await loadDevLoopConfig({ repoRoot: resolveRepoRoot(resolvedRoot) });
+  const { config } = loaded;
+  const failure = configLoadFailure(loaded);
+  if (failure) {
     throw new Error(
-      `--gate ${options.gate} config (repo-root ${JSON.stringify(resolvedRoot)}) could not be fully loaded/validated: ${JSON.stringify(errors)}`,
+      `--gate ${options.gate} config (repo-root ${JSON.stringify(resolvedRoot)}) could not be fully loaded/validated: ${new ConfigLoadFailedError(failure).message}`,
     );
   }
   // Resolve the gate's config section via the owned GATE_CONFIG_KEY map (the
@@ -964,6 +966,9 @@ export async function judgePassCli(
     result.counts = countByDisposition(result.enriched);
   }
 
+  // The settings load before the first write below, so a broken file refuses with nothing written.
+  const { blockingSeverities, trackerProvider } = await resolveGateSettings(options, resolvedRoot);
+
   if (specAuthority?.humanDecisionRequired) {
     // Written on the partial path and on the stop: the record keeps every later round at this spec digest non-clean.
     // Ledger root wins over the worktree: the record outlives a lost linked worktree. A temp file plus rename leaves no half record; a same-head rerun rewrites it.
@@ -1001,7 +1006,6 @@ export async function judgePassCli(
   // any acted blocking finding, clustered or not, prevents clean. The gate's
   // blocking severities come from the same config the consolidator used to
   // compute overallVerdict, so the two cannot disagree on what "blocking" means.
-  const { blockingSeverities, trackerProvider } = await resolveGateSettings(options, resolvedRoot);
   // A failOpen promotion (ADR 0188) raised a low to medium after the consolidator computed overallVerdict, so check the ORIGINAL severities.
   const actAtInputSeverity = result.enriched.flatMap((f, i) => (isOpenActItem(f) ? [{ i, f: { ...f, severity: severityBeforePromotion(judged[i], judgeVerdict, f.severity) } }] : []));
   // Only ledger findings (below findings.length) were weighed by the consolidator; an acted Copilot body cluster at a blocking severity raises the verdict instead.

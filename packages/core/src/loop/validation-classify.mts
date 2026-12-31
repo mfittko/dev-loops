@@ -1,11 +1,6 @@
-import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { join, posix } from "node:path";
-import { parse as parseYaml } from "yaml";
+import { posix } from "node:path";
 import { matchesGlob } from "../analysis/diff-analyzer.mts";
-import { ValidationConfig } from "../config/config.mts";
-import { DEVLOOPS_CONFIG_VARIANTS, verificationCommandSegments } from "./bash-command-classify.mjs";
-import { gitEnvNoDirOverrides } from "./git-env.mts";
+import { verificationCommandSegments } from "./bash-command-classify.mjs";
 
 const COMPONENT_SUITES = new Set(["test:core", "test:scripts", "test:assets", "test:extension", "test:dev-loop", "test:pack", "test:docs", "test:workflows"]);
 const FULL_SUITES = ["test:all", "test:docs", "test:workflows"];
@@ -49,9 +44,6 @@ export function classifyValidationCommand(command: string) {
   return targeted ? "targeted" : "non-validation";
 }
 
-// The `.devloops` family in loader order.
-const DEVLOOPS_FAMILY: string[] = DEVLOOPS_CONFIG_VARIANTS.map((variant: string) => `.devloops${variant}`);
-
 interface ValidationPathRule {
   match: string | string[];
   surface?: string;
@@ -61,42 +53,12 @@ interface ValidationPathRule {
 const SAFE_PATH = /^[A-Za-z0-9._/-]+$/;
 
 /**
- * Read `validation.paths` from the first existing `.devloops` family file in
- * `<repoRoot>` (sync, schema-checked; `.json` parses as JSON, the rest as YAML).
- * An absent or malformed file yields no rules, so every path needs full
- * validation. `repoRoot` is required: no cwd-dependent lookup.
- */
-export function readValidationPaths(repoRoot: string): ValidationPathRule[] {
-  if (typeof repoRoot !== "string" || repoRoot === "") throw new TypeError("readValidationPaths requires an explicit repoRoot");
-  try {
-    const name = DEVLOOPS_FAMILY.find((candidate) => existsSync(join(repoRoot, candidate)));
-    if (!name) return [];
-    const parse: (text: string) => any = name.endsWith(".json") ? JSON.parse : parseYaml;
-    const parsed = ValidationConfig.safeParse(parse(readFileSync(join(repoRoot, name), "utf8"))?.validation);
-    return parsed.success ? parsed.data.paths ?? [] : [];
-  } catch {
-    return [];
-  }
-}
-
-// The checkout's repo root, so the default lookup does not depend on the cwd.
-function checkoutRoot() {
-  try {
-    return execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8", env: gitEnvNoDirOverrides(), stdio: ["ignore", "pipe", "ignore"] }).trim();
-  } catch {
-    return process.cwd();
-  }
-}
-
-/**
  * Union configured checks across mapped surfaces; unmapped, empty-command or
- * unsafe templated paths need full ownership. Without explicit `rules`, they come from the
- * checkout's `.devloops` `validation.paths` (first match wins) at the git repo
- * root, an author-local worker self-check. The gate refuses a checkout
- * `validation` block that differs from the base branch (ADR 0137), so a
- * gate-consumed command or `--suite` never comes from a checkout-only edit.
+ * unsafe templated paths need full ownership. `rules` are `validation.paths`
+ * (first match wins). The gate passes the base branch's rules, so a gate-consumed
+ * command or `--suite` never comes from a checkout-only edit (ADR 0137).
  */
-export function resolveTargetedValidation(paths: string[], rules: ValidationPathRule[] = readValidationPaths(checkoutRoot())) {
+export function resolveTargetedValidation(paths: string[], rules: ValidationPathRule[]) {
   const full: { profile: string; commands: string[]; gateSuites: string[] } = { profile: "full-repository", commands: [], gateSuites: [] };
   if (!Array.isArray(paths) || paths.length === 0) return full;
   const checks = paths.map((path) => {
@@ -121,7 +83,7 @@ export function resolveTargetedValidation(paths: string[], rules: ValidationPath
  * a deleted path (a rename counts as one) selects full-repository validation, and so does any changed
  * path that has no gate suite of its own. Otherwise the gate suites of the mapped surfaces run.
  */
-export function selectAutoValidation({ changedPaths, deletedPaths, validationPaths }: { changedPaths: string[]; deletedPaths: string[]; validationPaths?: ValidationPathRule[] }) {
+export function selectAutoValidation({ changedPaths, deletedPaths, validationPaths }: { changedPaths: string[]; deletedPaths: string[]; validationPaths: ValidationPathRule[] }) {
   const full: { profile: string; gateSuites: string[] } = { profile: "full-repository", gateSuites: [] };
   if (deletedPaths.length > 0) return full;
   const selected = resolveTargetedValidation(changedPaths, validationPaths);
