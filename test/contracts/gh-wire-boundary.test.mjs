@@ -16,7 +16,6 @@ import { resolveGhCallLogPath } from "../../packages/core/src/github/gh-call-log
 import * as issueOps from "../../packages/core/src/github/issue-ops.mts";
 import * as issueReads from "../../packages/core/src/github/issue-reads.mts";
 import * as prReads from "../../packages/core/src/github/pr-reads.mts";
-import * as surfaceScript from "../../scripts/github/_gate-finding-surface.mts";
 import * as captureScript from "../../scripts/github/capture-review-threads.mts";
 import * as postScript from "../../scripts/github/post-gate-findings.mts";
 import * as viewPrScript from "../../scripts/github/view-pr.mts";
@@ -252,7 +251,6 @@ test("the old import paths of the reads return the same functions and constants"
   assert.equal(captureScript.REVIEW_THREADS_QUERY, prReads.REVIEW_THREADS_QUERY);
   assert.equal(postScript.flattenPaginatedSlurp, flattenPaginatedSlurp);
   assert.equal(postScript.listIssueComments, prReads.listIssueComments);
-  for (const name of ["listRestPrReviews", "prReviewsApiPath", "prReviewsApiArgs"]) assert.equal(surfaceScript[name], prReads[name], name);
 });
 
 describe("the call log resolves the same main checkout as parseMainWorktreePath", () => {

@@ -1,13 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import {
-  fingerprintFinding,
-  renderFindingLine,
-  renderVerdictDetailsBlock,
-  REVIEW_DETAILS_OPEN,
-  assertHumanReviewVocabulary,
-} from "../../scripts/github/_gate-finding-surface.mts";
+import { fingerprintFinding, renderFindingLine } from "../../scripts/github/_gate-finding-text.mts";
+import { renderVerdictDetailsBlock, REVIEW_DETAILS_OPEN } from "../../scripts/github/_verdict-body.mts";
+import { assertHumanReviewVocabulary } from "../../scripts/github/_review-writes.mts";
 import { FINDING_MARKER_RE, collectFingerprints, collectSuppressedFingerprints, parseFindingMarker } from "../../scripts/github/_finding-markers.mts";
 import { parseRenderedJudgeDisposition, renderInlineCommentBody } from "../../scripts/github/_finding-rendering.mts";
 import {

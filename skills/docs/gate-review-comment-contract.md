@@ -6,7 +6,7 @@ the dev-loop workflow: `draft_gate` and `pre_approval_gate`.
 ## Gate tiers (issue #1913)
 
 A gate's tier depends on one question: does it block a lifecycle transition? The canonical
-encoding lives in `scripts/github/_gate-names.mjs` (`LIFECYCLE_GATES` / `REVIEW_GATE`).
+encoding lives in `packages/core/src/loop/gates.mts` (field `lifecycle`).
 
 | Gate | Tier | Blocks a transition? | Verdict evidence? |
 |---|---|---|---|

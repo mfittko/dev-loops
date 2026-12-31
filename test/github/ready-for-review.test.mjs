@@ -529,7 +529,7 @@ test("marking ready with a board configured makes no board call and returns no b
 // #1585: ready-for-review backstop — 0 unresolved gate-authored threads
 // ---------------------------------------------------------------------------
 
-import { buildFindingMarker } from "../../scripts/github/_gate-finding-surface.mts";
+import { buildFindingMarker } from "../../scripts/github/_gate-finding-text.mts";
 
 function reviewThreadsResponse(nodes) {
   return `${JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes } } } } })}\n`;

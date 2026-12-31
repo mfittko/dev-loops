@@ -5,6 +5,7 @@ import { loadDevLoopConfigStrict, resolveGateConfig } from "@dev-loops/core/conf
 import { isOpenActItem, isPastRoundCap, listOpenActItems, resolveFindingFile } from "@dev-loops/core/loop/gate-fanin";
 import { FOCUS_FILE_SPENT_TEXT, OPERATOR_FOCUS_COMMANDS, ROUND_CAP_ONCE_RULE, decideCapRound, describeCapStop, describeGrantExit, isFocusFileSpent, isOperatorClearRound } from "@dev-loops/core/loop/review-round-cap";
 import { readRoundGrant } from "@dev-loops/core/github/ask-merge-approval";
+import { GATES } from "@dev-loops/core/loop/gates";
 import { mapGateToConfigKey } from "./_gate-artifact-paths.mts";
 import { fingerprintFinding } from "./_gate-finding-text.mts";
 import { actFingerprintSet, completedRoundState, countCapRounds, countCompletedRounds, isBodyOnlyRerun, latestActFingerprints, listPriorActItems, readClosedPriorRoundLogs, readRoundBase, type Counting, type RoundLog, type RoundQuery } from "./_gate-rounds.mts";
@@ -27,7 +28,7 @@ export async function resolveDraftRoundCap(options: RoundQuery, { repoRoot, incl
   // GATE-EXEC-LOW-ROUND-FLOOR: a low defer floors at reject from round 2 on; pastCap only stops that floor and rejects an all-nit act. The pre_approval_gate round count is countCapRounds, not this resolver.
   if (options.gate !== "draft_gate") return { pastCap: false, round: 0, cap: 0, lowFixCapped: options.gate === "pre_approval_gate" };
   const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) });
-  const cap = resolveGateConfig(config, "draft").maxReviewRounds;
+  const cap = resolveGateConfig(config, GATES.draft_gate.settingsKey).maxReviewRounds;
   const base = prBase === undefined ? await readRoundBase(options, { repoRoot, contextTmpRoot }) : prBase;
   // Closed rounds already carry their cause. Only the current head needs git.
   let round;
@@ -204,7 +205,7 @@ export async function resolveScopedFinalRound(options: CapQuery, { repoRoot, prB
  */
 export async function resolveCapRound(options: Omit<RoundQuery, "gate">, { repoRoot, onFailClosed = () => {} }: { repoRoot: string; onFailClosed?: () => void }) {
   const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) });
-  const cap = resolveGateConfig(config, "draft").maxReviewRounds ?? 0;
+  const cap = resolveGateConfig(config, GATES.draft_gate.settingsKey).maxReviewRounds ?? 0;
   const draft = { ...options, gate: "draft_gate" };
   // The findings ledger is main-anchored: never read it from a relocated --tmp-root.
   const ledger = { ...draft, tmpRoot: undefined };

@@ -274,6 +274,7 @@ const PURE = [
   "scripts/github/_finding-rendering.mts",
   "scripts/lib/head-sha.mts",
   "packages/core/src/loop/finding.mts",
+  "packages/core/src/loop/gates.mts",
   "packages/core/src/github/gate-verdict-comment.mts",
   "packages/core/src/loop/issue-refinement-artifact.mts",
   "packages/core/src/loop/pr-body-spec.mts",
@@ -472,13 +473,6 @@ const LISTED = {
       "scripts/_core-helpers.mts -> @dev-loops/core/github/review-threads",
       "scripts/_core-helpers.mts -> @dev-loops/core/loop/phase-files",
       "scripts/refine/_refine-helpers.mts -> ../_core-helpers.mts",
-    ],
-    "gate-table": [
-      ["scripts/github/_gate-finding-surface.mts -> ./_gate-finding-text.mts", 2],
-      "scripts/github/_gate-finding-surface.mts -> ./_verdict-body.mts",
-      "scripts/github/_gate-finding-surface.mts -> @dev-loops/core/github/pr-reads",
-      "scripts/github/_gate-finding-surface.mts -> ./_round-ledger.mts",
-      "scripts/github/_gate-finding-surface.mts -> ./_review-writes.mts",
     ],
     "poster-rest": ["scripts/github/upsert-checkpoint-verdict.mts -> ./_verdict-body.mts"],
     "none named": [

@@ -24,6 +24,7 @@
  */
 import path from "node:path";
 import { GATE_ANGLE_SCOPES } from "@dev-loops/core/config";
+import { gateRow } from "@dev-loops/core/loop/gates";
 import { GATE_NAMES } from "./_gate-names.mts";
 
 /** The round that names one gate artifact. `headSha` is coerced and validated before it reaches a path. */
@@ -63,8 +64,8 @@ export function buildPreApprovalVerificationPath({ repo, pr, headSha }: Omit<Gat
 // Map the artifact gate name (draft_gate | pre_approval_gate) to the config
 // gate key understood by resolveGateAnglesDynamic (draft | preApproval).
 export function mapGateToConfigKey(gate: string | null | undefined) {
-  if (gate === "draft_gate") return "draft";
-  if (gate === "pre_approval_gate") return "preApproval";
+  const settingsKey = gateRow(gate)?.settingsKey;
+  if (settingsKey) return settingsKey;
   throw new Error(`Unknown gate: ${JSON.stringify(gate)} (expected draft_gate or pre_approval_gate)`);
 }
 
