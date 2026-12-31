@@ -18,7 +18,7 @@ docs/decisions/NNNN-*.md record. The surfaces are
 extension-defaults.yaml (except angle prompt, developer-checklist and comments;
 invalid YAML trips the check), a rule-modality
 (MUST/SHOULD/MAY) reversal on an existing <!-- rule: ID -->, a changed
-devloops config source (.devloops family or .pi/dev-loop/defaults.{yaml,yml,json}) whose
+devloops config source (.devloops family or .pi/dev-loop/defaults{,.yaml,.yml,.json}) whose
 GATE-EXEC-PROPORTIONALITY field differs (localImplementation.lightMode.maxFiles/
 maxLines/riskPaths, gates.fanout.sizeTiers), a changed
 standingAuthorizations block, a changed path (old or new side) that matches a glob

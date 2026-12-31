@@ -15,6 +15,8 @@
 - `ask-second-refiner`, `run-second-model-review` and `resolve-reviewer-role` name the settings file and the repair on stderr (#4626)
 - A refusal for errors of the merged settings alone names `.devloops or .pi/dev-loop/defaults` (#4626)
 - A bare settings file on the default branch may hold JSON that YAML rejects, as in the loader (#4626)
+- The decision-record check also scans a bare `.pi/dev-loop/defaults` (#4626)
+- A broken `trust` block names the settings file that was read, and a `copilot_convergence` refusal of `merge-pr` names a settings file that stops its internal-only check (#4626)
 - `@dev-loops/core`: `resolveTargetedValidation` requires `rules`, and `selectAutoValidation` requires `validationPaths` (#4626)
 - `@dev-loops/core`: `readValidationPaths` moved from `loop/validation-classify` to `config` (#4626)
 - `@dev-loops/core/config` adds `chooseConfigFile`, `readDevloopsFile` and `loadSettingsForReport` (#4626)

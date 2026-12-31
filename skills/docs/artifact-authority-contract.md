@@ -193,6 +193,9 @@ Other reads of the settings files:
 - `check-adr-tripwire` is a diff scan and loads no settings. It reads `decisions.triggerPaths` through the shared parser. Its change scans parse base and head text as YAML, and text that YAML rejects blocks with the path and asks for a decision record.
 - `resolve-pr-conflicts` reads the `validation` block of the default-branch file after it resolves conflicts. A broken file refuses the verification and rolls the merge back, and the reason names the file and the repair.
 - `detect-internal-only-pr`, `pre-pr-ready-gate` and `usability-provision` read the settings through a reader that has a row above, and give its answer.
+- The internal-only checks of `merge-pr` and `request-copilot-review` treat a load error as not internal-only, so Copilot review stays required. A `merge-pr` refusal for `copilot_convergence` adds the load error. `request-copilot-review` loads the settings first and refuses a broken file.
+- The board readers (`loadBoardConfig`, `loadStateColumnMap`) give the loader message, with the file and the repair, as their reason. `nonSuccessBoardColumn` gives its fallback, because each caller loads the settings first.
+- Startup reads the `strategy` preference without the schema and ignores a broken file there, because its settings load refuses that file.
 <!-- pi-only -->
 - The Pi session start (`extension/index.ts`) is a report read: with a broken file, `.pi/agents` pins no model.
 <!-- /pi-only -->

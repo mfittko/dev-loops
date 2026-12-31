@@ -203,6 +203,8 @@ const HELP_CHANGES = {
   "scripts/loop/emit-coordinator-work-order.mjs": (help) => help.replace("A failure ignores --fields and --jq.", "A malformed or conflicting --fields/--jq selector exits 2 before the command runs. A failure ignores a well-formed selector.")
     .replace("usage on success output.", "usage (before the command runs, or on success output)."),
   "scripts/github/comment-issue.mjs": (help) => help.replace("ownership refusal or gh failure", "ownership refusal, config load failure of a grill results comment or gh failure"),
+  // The tripwire also scans the bare Pi defaults file (issue 4626).
+  "scripts/loop/check-adr-tripwire.mjs": (help) => help.replace(".pi/dev-loop/defaults.{yaml,yml,json}", ".pi/dev-loop/defaults{,.yaml,.yml,.json}"),
 };
 for (const name of Object.keys(HELP_CHANGES)) DIFFERENCES[`${name} --help`] = { stdout: "<help>\n" };
 // The queue commands refuse a broken settings file with exit 2 (issue 4626). Their record holds the help with no final newline.

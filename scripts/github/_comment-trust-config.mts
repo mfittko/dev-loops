@@ -33,7 +33,7 @@ export function loadCommentTrustConfig(options: Parameters<typeof readDefaultBra
   }
   const raw = base.ok ? base.parsed?.trust : undefined;
   const parsed = raw === undefined ? { success: true as const, data: {} } : TrustConfig.safeParse(raw);
-  if (!parsed.success) throw new CommentTrustConfigError("invalid", `${parsed.error.issues.map((issue) => `${issue.path.join(".") || "trust"}: ${issue.message}`).join("; ")}; fix the trust block of .devloops on origin/${base.defaultBranch}, then run: git fetch origin`);
+  if (!parsed.success) throw new CommentTrustConfigError("invalid", `${parsed.error.issues.map((issue) => `${issue.path.join(".") || "trust"}: ${issue.message}`).join("; ")}; fix the trust block of ${base.sourceName} on origin/${base.defaultBranch}, then run: git fetch origin`);
   setCommentTrustConfig(parsed.data);
   return parsed.data;
 }

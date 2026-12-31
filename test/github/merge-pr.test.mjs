@@ -915,6 +915,12 @@ test("an internal-only detection failure, a non-matching file, or no configured 
   await expectCopilotRefusal("detection failure", { ...INTERNAL_ONLY, prFiles: ["tools/x.mjs"], prFilesCode: 1 });
   await expectCopilotRefusal("file outside the configured patterns", { ...INTERNAL_ONLY, prFiles: ["tools/x.mjs", "scripts/x.mjs"] });
   await expectCopilotRefusal("no configured patterns", { maxCopilotRounds: 3, prFiles: ["tools/x.mjs"] });
+  // A settings load error of the detector reaches the refusal with its file and repair.
+  const { runtime } = makeRuntime({ ...INTERNAL_ONLY, prFiles: ["tools/x.mjs"] });
+  runtime.detectInternalOnlyPr = async () => { throw Object.assign(new Error("config_load_failed: .devloops: broken. Fix it."), { code: "config_load_failed" }); };
+  let broken = null;
+  try { await mergePr(baseOptions(), runtime); } catch (e) { broken = e; }
+  assert.match(reasonOf(broken), /config_load_failed: \.devloops: broken\. Fix it\./);
 });
 
 test("merge-pr refuses copilot_gate_disabled when its patterns match but the detector says not internal-only", async () => {
