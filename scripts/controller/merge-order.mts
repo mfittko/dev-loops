@@ -1,25 +1,31 @@
 // Merge order (record 2996, sections 3 and 6): one merge at a time for each base branch, with the v1 base refresh, a CI
 // wait and the v1 merge check. A row is written before each GitHub write. A write without a result is checked on GitHub
-// before it is repeated. The turn of a base is held in memory only, so a restart reads it again from GitHub.
+// before it is repeated. The turn of a base is held in memory only, so a restart orders the base again.
 // `pass` must not run while a pass of the controller loop runs: both act in the worktrees of the same pull requests.
+import { keepSameRepoClosingRefs, selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
 import { PR_CHECKPOINT_ACTION } from "@dev-loops/core/loop/gate-actions";
 import { gitEnvNoDirOverrides } from "@dev-loops/core/loop/git-env";
 import { runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mts";
 import type { Wait } from "./loop.mts";
 import type { MergePermission, Write, openClaimStore } from "./store.mts";
 
 type Store = ReturnType<typeof openClaimStore>;
 type PrTarget = { repo: string; pr: number };
 type RunChild = typeof defaultRunChild;
-type State = { nextAction?: string; baseFreshness?: { status?: string }; preApprovalGate?: { currentHeadClean?: boolean } };
-type PrView = { state: string; baseRefName: string; headRefOid: string; headRefName: string };
+type State = { nextAction?: string; preApprovalGate?: { currentHeadClean?: boolean } };
+/** `closingIssuesReferences` and `body` name the linked issue, whose run can block the worktree. */
+type PrView = { state: string; baseRefName: string; headRefOid: string; headRefName: string; closingIssuesReferences: unknown[]; body: string };
 type Refresh = { ok: boolean; action?: string; reason?: string; pushed?: boolean; error?: string; recovery?: string };
+type Started = { ok: boolean; error?: string; message?: string; recovery?: string };
 
 export type MergeOrderOptions = {
   /** The v1 operations. The caller passes them in: a library module imports no command. */
   commands: {
     refreshBase: (target: PrTarget, seams: { cwd: string; env: NodeJS.ProcessEnv; readState: (target: PrTarget) => Promise<State>; runChild: RunChild; reconcile: (target: PrTarget, seams?: object) => Promise<unknown> }) => Promise<Refresh>;
-    merge: (options: { repo: string; pr: number; humanApprovedBy: string; method: "squash"; lightweight: boolean }, runtime: { cwd: string; env: NodeJS.ProcessEnv; postMergeComment: (input: any) => Promise<void> }) => Promise<any>;
+    merge: (options: { repo: string; pr: number; humanApprovedBy: string; method: "squash"; lightweight: boolean }, runtime: { cwd: string; env: NodeJS.ProcessEnv; postMergeComment: (input: any) => Promise<void>; checkOperatorPathCommits: (input: any) => any }) => Promise<any>;
+    /** `resolveOperatorPathRefusal`, the last check of the v1 merge that can be wrapped. */
+    checkOperatorPathCommits: (input: any) => { reason: string; recovery?: string } | null;
     postMergeComment: (input: any) => Promise<void>;
     /** One read of the CI of the head, without a wait. */
     watchCi: (target: PrTarget) => Promise<{ status: string; ciStatus?: string }>;
@@ -30,7 +36,7 @@ export type MergeOrderOptions = {
   readPr: (target: PrTarget) => Promise<PrView>;
   worktreeOf: (target: PrTarget) => string | Promise<string>;
   /** A base refresh that needs a decision about content goes to a coordinator run. */
-  startRun: (target: PrTarget, worktree: string) => Promise<unknown>;
+  startRun: (target: PrTarget, worktree: string) => Promise<Started>;
   /** The pull request numbers in board order, when a board is configured. */
   boardOrder?: (repo: string) => Promise<number[]>;
   /** The main checkout. */
@@ -45,7 +51,7 @@ export type MergeOrderOptions = {
 type Turn = "next" | "hold";
 
 const CI_TIMEOUT_MS = 30 * 60_000;
-const GIT_TIMEOUT_MS = 120_000;
+const CHILD_TIMEOUT_MS = 120_000;
 const RELEASE = "operator: check the pull request on GitHub, do what is missing, then release the wait.";
 const MERGE_READY: string[] = [PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL, PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY];
 
@@ -58,7 +64,7 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
   const env = options.env ?? process.env;
   /** The pull request of each base that waits for CI after its base refresh. */
   const turns = new Map<string, { pr: number; deadline: number }>();
-  /** The head for which a coordinator run was asked, so the same conflict starts one run. */
+  /** The head for which a coordinator run started, so the same conflict starts one run. */
   const handedOver = new Map<string, string>();
   let waits: Wait[] = [];
   let current: Promise<Wait[]> | null = null;
@@ -67,26 +73,36 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
     void waits.push({ repo, issue: null, pr, name, detail, ...(recovery && { recovery }) });
 
   /** A run that is alive or waits for its confirmation owns the worktree. */
-  function busy({ repo, pr }: PrTarget): boolean {
+  function busy({ repo, pr }: PrTarget, view: PrView, worktree: string): boolean {
     const claim = store.controllerTargets().find((entry) => entry.repo === repo && entry.pr === pr);
-    return !claim || claim.active || store.pendingRuns().some((run) => run.repo === repo && (run.pr === pr || (claim.issue !== null && run.issue === claim.issue)));
+    if (!claim || claim.active) return true;
+    // An incomplete answer would read as "no linked issue" and skip the block of that issue's run.
+    if (!Array.isArray(view.closingIssuesReferences) || typeof view.body !== "string") throw new Error("The pull request read named no closing references or no body.");
+    const linkedIssue = selectPrClosingIssue(keepSameRepoClosingRefs(view, repo), claim.issue ?? undefined) ?? null;
+    return store.runBlocks({ repo, pr }, { worktree, linkedIssue });
   }
 
-  const git = async (cwd: string, args: string[]) => runChild("git", args, gitEnvNoDirOverrides(env), undefined, { cwd, timeoutMs: GIT_TIMEOUT_MS });
+  /** A child of a worktree, with a time limit. */
+  const childIn = (cwd: string): RunChild => (command, args, childEnv = env, stdin, spawnOptions) =>
+    runChild(command, args, command === "git" ? gitEnvNoDirOverrides(childEnv) : childEnv, stdin, { cwd, timeoutMs: CHILD_TIMEOUT_MS, ...spawnOptions });
+  const git = (cwd: string, args: string[]) => childIn(cwd)("git", args);
 
   /** The push of a base refresh without a result: the same commit again is safe, then the worktree follows. */
-  async function settlePush(row: Write, view: PrView): Promise<void> {
-    const worktree = await options.worktreeOf(row);
+  async function settlePush(row: Write, view: PrView, worktree: string): Promise<void> {
     if (view.headRefOid !== row.head) {
+      // An empty source would delete the branch.
+      if (!FULL_HEAD_SHA_RE.test(row.head)) return report(row, "push_unknown", `The push row names no full commit SHA: ${JSON.stringify(row.head)}.`, RELEASE);
       const push = await git(worktree, ["push", "origin", `${row.head}:refs/heads/${view.headRefName}`]);
       if (push.code !== 0) {
         if (/\[rejected\]|non-fast-forward/u.test(push.stderr)) return store.endWrite(row.id, "rejected", push.stderr.trim());
         return report(row, "push_unknown", push.stderr.trim(), "operator: fix the access to the remote; the next pass pushes the same commit.");
       }
     }
-    // The refresh reset the branch after the failed push.
+    // The refresh reset the branch after the failed push. A worktree that does not follow is refused by the next refresh.
     const branch = (await git(worktree, ["rev-parse", "--abbrev-ref", "HEAD"])).stdout.trim();
     if (branch === view.headRefName) await git(worktree, ["merge", "--ff-only", row.head]);
+    // The refresh ran no gate evidence check for this head. Its row comes first, so a crash keeps it.
+    store.beginWrite({ repo: row.repo, pr: row.pr, base: row.base, kind: "rerun", head: row.head });
     store.endWrite(row.id, "confirmed");
     turns.set(baseOf(row), { pr: row.pr, deadline: now() + ciTimeoutMs });
   }
@@ -97,17 +113,10 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
       try {
         if (row.kind === "after_merge") {
           report(row, "after_merge_unproven", `The merge of this pull request is confirmed. A comment or repository action after it has no confirmed result and is not repeated${row.detail ? `: ${row.detail}` : "."}`, RELEASE);
-        } else if (row.kind === "rerun") {
-          await commands.reconcile(row, { env });
-          store.endWrite(row.id, "confirmed");
-        } else if (row.kind === "push") {
-          const view = await options.readPr(row);
-          // An ended pull request needs no worktree and no further push.
-          if (view.state !== "OPEN") store.endWrite(row.id, view.headRefOid === row.head ? "confirmed" : "rejected", `the pull request is ${view.state}`);
-          else if (busy(row)) report(row, "push_unknown", "The push of the base refresh has no result, and the controller does not touch the worktree now.", "operator: end or confirm the run of the pull request.");
-          else await settlePush(row, view);
-        } else {
-          const view = await options.readPr(row);
+          continue;
+        }
+        const view = await options.readPr(row);
+        if (row.kind === "merge") {
           if (view.state === "MERGED") {
             // A merge that only this read confirms ran none of its later steps to a known end.
             const after = store.beginWrite({ ...row, kind: "after_merge" });
@@ -120,6 +129,23 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
           } else {
             report(row, "merge_unknown", "The merge is sent and GitHub does not show it. No other pull request merges into this base until the result is clear.", "operator: wait; the merge is repeated while it keeps its permission. Otherwise check GitHub and release the wait.");
           }
+          continue;
+        }
+        const present = view.headRefOid === row.head;
+        // An ended pull request needs no worktree and no further write. Nor does a missing push to a changed base.
+        if (view.state !== "OPEN" || (row.kind === "push" && view.baseRefName !== row.base && !present)) {
+          store.endWrite(row.id, row.kind === "push" && present ? "confirmed" : "rejected", view.state !== "OPEN" ? `the pull request is ${view.state}` : "the base branch changed");
+          continue;
+        }
+        const worktree = await options.worktreeOf(row);
+        if (busy(row, view, worktree)) {
+          if (row.kind === "push") report(row, "push_unknown", "The push of the base refresh has no result, and the controller does not touch the worktree now.", "operator: end or confirm the run of the pull request.");
+        } else if (row.kind === "push") {
+          await settlePush(row, view, worktree);
+        } else if ((await options.readState(row, worktree)).preApprovalGate?.currentHeadClean === true) {
+          // Only a clean verdict at the present head gives the check something to report.
+          await commands.reconcile(row, { env: gitEnvNoDirOverrides(env), runChild: childIn(worktree) });
+          store.endWrite(row.id, "confirmed");
         }
       } catch (error) {
         report(row, `${row.kind}_unknown`, messageOf(error), "operator: fix the cause; the next pass reads GitHub again.");
@@ -130,14 +156,19 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
   async function refresh(permission: MergePermission, view: PrView, worktree: string): Promise<Turn> {
     const { repo, pr, base } = permission;
     const row = (kind: "push" | "rerun", head: string) => store.beginWrite({ repo, pr, base, kind, head });
+    let pushedHead = view.headRefOid;
     const recorded: RunChild = async (command, args, childEnv, stdin, spawnOptions) => {
       const call = () => runChild(command, args, childEnv, stdin, spawnOptions);
       if (command !== "git" || args[0] !== "push") return call();
-      const head = (await git(worktree, ["rev-parse", "HEAD"])).stdout.trim();
+      const parsed = await git(worktree, ["rev-parse", "HEAD"]);
+      const head = parsed.stdout.trim();
+      // No row, no push.
+      if (parsed.code !== 0 || !FULL_HEAD_SHA_RE.test(head)) return { code: 1, stdout: "", stderr: `git rev-parse HEAD gave no full commit SHA: ${parsed.stderr.trim()}` };
       const id = row("push", head);
       const pushed = await call().catch((error: Error) => ({ code: 1, stdout: "", stderr: error.message }));
       const present = pushed.code === 0 || (await options.readPr(permission).catch(() => null))?.headRefOid === head;
       store.endWrite(id, present ? "confirmed" : "unknown", present ? null : pushed.stderr.trim());
+      if (present) pushedHead = head;
       return present ? { ...pushed, code: 0 } : pushed;
     };
     const result = await commands.refreshBase({ repo, pr }, {
@@ -146,7 +177,7 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
       readState: (target) => options.readState(target, worktree),
       runChild: recorded,
       reconcile: async (target, seams) => {
-        const id = row("rerun", view.headRefOid);
+        const id = row("rerun", pushedHead);
         try {
           const answer = await commands.reconcile(target, seams);
           store.endWrite(id, "confirmed");
@@ -168,27 +199,33 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
     }
     // A pushed head without a current verdict is a routine action of the loop.
     if (!result.pushed) {
-      handedOver.set(keyOf(permission), view.headRefOid);
-      report(permission, "coordinator_required", `The base refresh needs a coordinator run (${result.reason}).`);
-      await options.startRun({ repo, pr }, worktree);
+      const started = await options.startRun({ repo, pr }, worktree);
+      if (started.ok) {
+        handedOver.set(keyOf(permission), view.headRefOid);
+        report(permission, "coordinator_required", `The base refresh needs a coordinator run (${result.reason}).`);
+      } else {
+        report(permission, started.error ?? "coordinator_not_started", started.message ?? "The coordinator run for the base refresh did not start.", started.recovery);
+      }
     }
     return "next";
   }
 
   async function merge(permission: MergePermission, view: PrView): Promise<Turn> {
     const { repo, pr, base, approvedBy } = permission;
-    // Read again directly before the call: the operator can withdraw until the merge is sent.
+    // Saves a merge check for a permission that ended during the reads. `beginMerge` is the check that counts.
     if (!store.mergePermissions().some((entry) => entry.repo === repo && entry.pr === pr && entry.base === base && entry.approvedBy === approvedBy)) return "next";
-    const open = store.openWrites().find((entry) => entry.repo === repo && entry.pr === pr && entry.kind === "merge");
-    // shortcut: the row covers the whole v1 check, so a withdrawal is refused during it; a hook of merge-pr before its write would narrow this.
-    const id = open?.id ?? store.beginWrite({ repo, pr, base, kind: "merge", head: view.headRefOid });
-    if (open) store.endWrite(id, "sent");
+    // An open row is from an earlier call without a result, and it stays open when this call sends nothing.
+    const open = store.openWrites().some((entry) => entry.repo === repo && entry.pr === pr && entry.kind === "merge");
+    let id: number | null = null;
     let after: number | null = null;
     let commentFailed: string | null = null;
+    const endUnsent = (detail: string | null): void => {
+      if (id !== null) store.endWrite(id, open ? "unknown" : "rejected", detail);
+    };
     const confirm = (): number => {
       // The later row first: a crash between the two leaves the merge row open, never a merge without its later row.
       after ??= store.beginWrite({ repo, pr, base, kind: "after_merge", head: view.headRefOid });
-      store.endWrite(id, "confirmed");
+      if (id !== null) store.endWrite(id, "confirmed");
       return after;
     };
     let result: any;
@@ -196,6 +233,13 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
       result = await commands.merge({ repo, pr, humanApprovedBy: approvedBy, method: "squash", lightweight: true }, {
         cwd: root,
         env,
+        // The row is written here, after the long part of the merge check, with the head that the merge sends.
+        checkOperatorPathCommits: (input) => {
+          const refused = commands.checkOperatorPathCommits(input);
+          if (refused) return refused;
+          id = store.beginMerge({ ...permission, head: input.head });
+          return id === null ? { reason: "the merge permission was withdrawn or changed", recovery: "operator: grant the merge permission again." } : null;
+        },
         postMergeComment: async (input) => {
           confirm();
           try {
@@ -213,25 +257,24 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
         report(permission, "after_merge_unproven", messageOf(error), RELEASE);
         return "hold";
       } else if (failure?.merged === null) {
-        store.endWrite(id, "unknown", messageOf(error));
+        if (id !== null) store.endWrite(id, "unknown", messageOf(error));
         report(permission, "merge_unknown", messageOf(error), failure.recovery);
         return "hold";
-      } else {
-        // Every other error of the merge means that this call sent nothing. An earlier call stays without a result.
-        store.endWrite(id, open ? "unknown" : "rejected", messageOf(error));
-        report(permission, "merge_refused", messageOf(error), failure?.recovery ?? "operator: fix the cause; the next pass runs the merge check again.");
       }
+      // Every other error of the merge means that this call sent nothing.
+      endUnsent(messageOf(error));
+      report(permission, "merge_refused", messageOf(error), failure?.recovery ?? "operator: fix the cause; the next pass runs the merge check again.");
       return "next";
     }
     if (!result.merged) {
-      store.endWrite(id, open ? "unknown" : "rejected");
+      endUnsent(null);
       report(permission, "merge_refused", "The merge check refused.", "operator: run `merge-pr --check` for the pull request.");
       return "next";
     }
     const row = confirm();
     const failed = [commentFailed, ...[result.postMerge?.deferralFollowUp, result.postMerge?.actions].filter((step) => step?.ok === false).map((step) => step.reason ?? "a repository action failed")].filter(Boolean);
     store.endWrite(row, failed.length ? "unknown" : "confirmed", failed.join("; ") || null);
-    store.withdrawMerge({ repo, pr });
+    store.endPermission({ repo, pr });
     if (failed.length) report(permission, "after_merge_unproven", failed.join("; "), RELEASE);
     return "hold";
   }
@@ -256,30 +299,34 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
 
   async function step(permission: MergePermission): Promise<Turn> {
     const { repo, pr, base } = permission;
-    // A push without a result is repeated with the same commit only, so no second refresh starts over it.
-    if (busy(permission) || store.openWrites().some((row) => row.kind === "push" && row.repo === repo && row.pr === pr)) return "next";
     const view = await options.readPr(permission);
+    // An ended permission needs no worktree, so this comes before every check of it.
     if (view.state !== "OPEN") {
-      store.withdrawMerge({ repo, pr });
+      store.endPermission({ repo, pr });
       return "next";
     }
     if (view.baseRefName !== base) {
-      store.withdrawMerge({ repo, pr });
+      store.endPermission({ repo, pr });
       report(permission, "base_changed", `The base branch is now ${view.baseRefName}, so the merge permission for ${base} ended.`, "operator: grant the merge permission again for the new base.");
       return "next";
     }
+    // A push without a result is repeated with the same commit only, so no second refresh starts over it.
+    if (store.openWrites().some((row) => row.kind === "push" && row.repo === repo && row.pr === pr)) return "hold";
+    const worktree = await options.worktreeOf(permission);
+    if (busy(permission, view, worktree)) return "next";
     const ci = await awaitCi(permission);
     if (ci !== "green") return ci;
-    const worktree = await options.worktreeOf(permission);
     const state = await options.readState({ repo, pr }, worktree);
-    const stale = state.nextAction === PR_CHECKPOINT_ACTION.RESOLVE_MERGE_CONFLICTS
-      && state.baseFreshness?.status === "base_stale_integrate_first" && state.preApprovalGate?.currentHeadClean === true;
+    // Behind, dirty or conflicting: the base refresh tells a clean merge from a conflict.
+    const stale = state.nextAction === PR_CHECKPOINT_ACTION.RESOLVE_MERGE_CONFLICTS && state.preApprovalGate?.currentHeadClean === true;
     // Any other action belongs to the loop or the operator.
     if (!stale && !MERGE_READY.includes(state.nextAction ?? "")) return "next";
     // The reads took time, and a run can have started.
-    if (busy(permission)) return "next";
+    if (busy(permission, view, worktree)) return "next";
     if (!stale) return merge(permission, view);
-    return handedOver.get(keyOf(permission)) === view.headRefOid ? "next" : refresh(permission, view, worktree);
+    if (handedOver.get(keyOf(permission)) !== view.headRefOid) return refresh(permission, view, worktree);
+    report(permission, "coordinator_required", "A coordinator run started for this head, and the base refresh still needs it.", "operator: check the result of the run.");
+    return "next";
   }
 
   /** The permissions of one base: its turn first, then the board position, then the number. */
@@ -298,7 +345,15 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
     for (const key of turns.keys()) if (!bases.get(key)?.some((entry) => entry.pr === turns.get(key)!.pr)) turns.delete(key);
     for (const [key, entries] of bases) {
       const sent = store.openWrites().find((row) => row.kind === "merge" && baseOf(row) === key);
-      for (const permission of await ordered(entries)) {
+      let order: MergePermission[];
+      try {
+        order = await ordered(entries);
+      } catch (error) {
+        // Without the board order nothing merges into this base.
+        report(entries[0]!, "read_failed", messageOf(error), "operator: fix the cause; the next pass tries again.");
+        continue;
+      }
+      for (const permission of order) {
         if (sent && permission.pr !== sent.pr) continue;
         try {
           if ((await step(permission)) === "hold") break;
