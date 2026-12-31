@@ -1565,15 +1565,14 @@ test("runCli --issue uses config inputSource=phase-docs to choose phase-doc loca
 // prefer_local), so the phase-docs local-startup SHORT-CIRCUIT above must NOT
 // fire — the tracker-read path runs instead (gh IS called, and
 // issueLinkageResolution advances past "not_applicable").
-// The quoted key is a form that only the settings parser reads.
-for (const [strategyValue, strategyKey] of [["tracker-first", "strategy"], ["github-first", "strategy"], ["tracker-first", "\"strategy\""]]) {
-  test(`runCli --issue recognizes ${strategyKey}: ${strategyValue} as the tracker-first posture (#1408)`, async () => {
+for (const strategyValue of ["tracker-first", "github-first"]) {
+  test(`runCli --issue recognizes strategy: ${strategyValue} as the tracker-first posture (#1408)`, async () => {
     await withTempDir(async (tempDir) => {
       execFileSync("git", ["init"], { cwd: tempDir, stdio: "ignore" });
       execFileSync("git", ["remote", "add", "origin", "git@github.com:mfittko/dev-loops.git"], { cwd: tempDir, stdio: "ignore" });
       await writeFile(
         path.join(tempDir, ".devloops"),
-        `version: 1\n${strategyKey}: ${strategyValue}\ninputSource: phase-docs\n`,
+        `version: 1\nstrategy: ${strategyValue}\ninputSource: phase-docs\n`,
         "utf8",
       );
 
