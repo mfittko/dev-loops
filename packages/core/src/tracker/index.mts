@@ -5,7 +5,7 @@ import { createGithubTrackerAdapter } from "./github-adapter.mts";
 import type { TrackerAdapter } from "./adapter.mts";
 import type { ConfigInput } from "../config/config.mts";
 
-type TrackerProviders = Readonly<Record<string, (deps: { env?: NodeJS.ProcessEnv; ghCommand?: string }) => TrackerAdapter>>;
+type TrackerProviders = Readonly<Record<string, (deps: { env?: NodeJS.ProcessEnv }) => TrackerAdapter>>;
 
 /** Built-in provider registry — GitHub is the only baked-in provider in v1
  * (issue #1408); an external provider registers here post-1.0 (or a consumer
@@ -34,7 +34,7 @@ const BUILTIN_PROVIDERS = Object.freeze({
  */
 export function resolveTrackerAdapter(
   config: ConfigInput,
-  { env, ghCommand, providers = BUILTIN_PROVIDERS }: { env?: NodeJS.ProcessEnv; ghCommand?: string; providers?: TrackerProviders } = {}
+  { env, providers = BUILTIN_PROVIDERS }: { env?: NodeJS.ProcessEnv; providers?: TrackerProviders } = {}
 ): TrackerAdapter {
   const provider = config?.tracker?.provider?.trim() || "github";
   const factory = providers[provider];
@@ -48,5 +48,5 @@ export function resolveTrackerAdapter(
       `(setting tracker.provider in .devloops alone does not register one).`,
     );
   }
-  return factory({ ...(env !== undefined ? { env } : {}), ...(ghCommand !== undefined ? { ghCommand } : {}) });
+  return factory({ ...(env !== undefined ? { env } : {}) });
 }
