@@ -1577,7 +1577,7 @@ export async function resolveDraftOpenActList(context, { repoRoot, cap, operator
   // Null past the ceiling, and once no spec source yields the recorded digest, which shows the operator answered: the route then yields to the next gate round.
   // With two spec sources, an edit of one text alone leaves the recorded digest in the other, so the item names how to update both.
   const bothTexts = context.currentSpecDigests?.length === 2
-    ? `. After the operator answers, the agent writes the answer into both texts and runs gate coordination again: for Acceptance criteria and Definition of done it edits the issue and runs \`edit-pr.mjs --repo ${context.repo} --pr ${context.pr} --sync-checklists\`; for Non-goals it makes the same edit in the issue and in the description`
+    ? `. After the operator answers, the agent writes the answer into both texts and runs gate coordination again: for Acceptance criteria and Definition of done it edits the issue and runs \`scripts/github/edit-pr.mjs --repo ${context.repo} --pr ${context.pr} --sync-checklists\`; for Non-goals it makes the same edit in the issue and in the description`
     : "";
   const pendingDecision = (ledger, ledgerHead, round, openActCount) => {
     const pinned = ledger.specAuthority?.specDigest;
