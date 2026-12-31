@@ -3494,7 +3494,7 @@ test("buildFanoutEnforcement (#1972, AC4): angle-layer config fails closed with 
         draftGateMarker: { visible: false }, preApprovalGateMarker: marker,
         config, cwd: dir, hasFullLabel: false,
       }),
-      (error) => error.code === "config_load_failed",
+      (error) => error.code === "config_load_failed" && error.recovery === "fix the head .devloops, push, then rerun the gate round",
     );
   } finally {
     await rm(dir, { recursive: true, force: true });

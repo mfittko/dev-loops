@@ -56,6 +56,7 @@ Output (stdout, JSON):
     "summary": { "copied": n, "linked": n, "skipped": n, "rejected": n,
                  "warnings": n } }
 
+A broken settings file of the main checkout exits 1.
 ${JQ_OUTPUT_USAGE}`.trim();
 
 const parseError = (message: string) => buildParseError(USAGE)(message);

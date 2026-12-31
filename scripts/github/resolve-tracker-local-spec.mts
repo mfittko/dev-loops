@@ -40,6 +40,7 @@ Error output (stderr, JSON):
     ${JQ_OUTPUT_ERROR_ENVELOPE}
   gh/runtime failures:
     { "ok": false, "error": "..." }
+A broken settings file exits 1.
 ${JQ_OUTPUT_USAGE}`.trim();
 const parseError = (message: string) => buildParseError(USAGE)(message);
 export function parseGitHubIssueUrl(value: string) {

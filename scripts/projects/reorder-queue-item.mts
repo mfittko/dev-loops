@@ -56,7 +56,7 @@ ${JQ_OUTPUT_USAGE}
 Exit codes:
   0 — success
   1 — usage or argument error
-  2 — GitHub API error, a malformed .devloops / priorities key (by-priority), or invalid --jq filter
+  2 — GitHub API error, malformed .devloops (CONFIG_ERROR), a malformed priorities key (by-priority), or invalid --jq filter
   3 — project, item, after-item, or (by-priority) Next Up column not found
 `.trim();
 

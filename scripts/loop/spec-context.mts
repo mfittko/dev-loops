@@ -101,7 +101,7 @@ ${JQ_OUTPUT_USAGE}
 
 Exit codes:
   0  Success
-  1  Argument error or resolution failure
+  1  Argument error, config load failure or resolution failure
   2  Invalid --jq filter
 `.trim();
 

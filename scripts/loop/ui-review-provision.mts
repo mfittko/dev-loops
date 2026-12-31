@@ -51,7 +51,8 @@ Output (stdout, JSON):
   { "ok": bool, "stopped": bool, "stopReason": string|null,
     "worktreePath": <p>, "headSha": <sha|null>, "depInstall": {...}, "migrations": {...},
     "boot": { "ready": bool, "attempts": n, ... }, "findings": [...], "logs": [...],
-    "recovery": string (ready-url-in-use and dependency install stops) }
+    "recovery": string (ready-url-in-use, dependency install and broken settings stops) }
+A broken settings file exits 1.
 
 ${JQ_OUTPUT_USAGE}`.trim();
 

@@ -45,7 +45,7 @@ Output (stdout, JSON):
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success
-  1  Argument error, gh failure, or the round cannot be rendered within the comment
+  1  Argument error, config load failure, gh failure, or the round cannot be rendered within the comment
      length limit even with every finding dropped, nor with only its single
      most-urgent finding kept (fails closed rather than posting a truncated or
      partial record)

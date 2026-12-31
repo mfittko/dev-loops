@@ -150,6 +150,7 @@ Output (stdout, JSON):
                // conventional-commit subject form.
   }
 
+A broken settings file exits 1.
 ${JQ_OUTPUT_USAGE}`.trim();
 
 const parseError = (message: string) => buildParseError(USAGE)(message);

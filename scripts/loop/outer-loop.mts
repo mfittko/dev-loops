@@ -90,7 +90,7 @@ Error output (stderr, JSON):
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success
-  1  Argument error, gh/git failure, or indeterminate state
+  1  Argument error, config load failure, gh/git failure, or indeterminate state
   2  Invalid --jq filter
   3  Comment trust config refused (stderr JSON with a state field)`.trim();
 interface Options extends OutputOptions {

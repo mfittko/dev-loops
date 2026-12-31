@@ -53,7 +53,7 @@ ${JQ_OUTPUT_USAGE}
 
 Exit codes:
   0  Promotion succeeded (or idempotent no-op for an already-linked plan)
-  1  Argument error, or fail-closed (plan not ready / git / PR-create failure); no issue ever created
+  1  Argument error, config load failure, or fail-closed (plan not ready / git / PR-create failure); no issue ever created
   2  Invalid --jq filter`.trim();
 
 const OPTIONS: Record<string, OptionSpec> = { ...REFINE_OPTIONS, "plan-file": { type: "string" }, base: { type: "string" }, branch: { type: "string" } };

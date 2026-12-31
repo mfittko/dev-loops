@@ -35,6 +35,7 @@ Sweep flags:
                        Record mode requires --body-file with --issue, or --no-linked-issue.
 Output (stdout, JSON): { "ok": true, "head", "verdict", "disposition", "file" }
 Scan output (stdout, JSON): { "ok", "head", "base", "staleSurfaceHits", "staleSurfaceTruncated", "truncatedNeedles" }
+A broken settings file exits 1.
 ${JQ_OUTPUT_USAGE}`.trim();
 const parseError = (message: string) => buildParseError(USAGE)(message);
 

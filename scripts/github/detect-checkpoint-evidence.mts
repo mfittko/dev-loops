@@ -1054,6 +1054,11 @@ async function resolveAngleLayerConfig({ policyConfig, repoRoot, pr, headSha, he
   // back to the policy config. Errors in the other layers are not the head's
   // concern.
   const headAttributable = (error: ConfigLoadError) => error.layer === "devloops" || error.layer === "merged";
+  // The settings come from the head commit, so a local repair is read only after a push.
+  const assertHeadConfig = (errors: ConfigLoadError[]) => {
+    const failure = configLoadFailure({ ...loaded, errors });
+    if (failure) throw new ConfigLoadFailedError(failure, "fix the head .devloops, push, then rerun the gate round");
+  };
   const headErrors = (loaded.errors ?? []).filter(headAttributable);
   // A PR that adds a config key only its own (newer) schema knows is rejected by
   // this trusted default-branch schema. When every head error is an
@@ -1069,10 +1074,10 @@ async function resolveAngleLayerConfig({ policyConfig, repoRoot, pr, headSha, he
       // Cast: a devloops error exists only for a source with content, so raw is not null.
       devloopsOverride: { raw: stripConfigKeyPaths(source.raw!, source.path, headErrors.flatMap((e) => e.unknownKeys!)), path: source.path },
     });
-    assertConfigLoaded({ ...loaded, errors: (loaded.errors ?? []).filter(headAttributable) });
+    assertHeadConfig((loaded.errors ?? []).filter(headAttributable));
     return loaded.config;
   }
-  assertConfigLoaded({ ...loaded, errors: headErrors });
+  assertHeadConfig(headErrors);
   return loaded.config;
 }
 

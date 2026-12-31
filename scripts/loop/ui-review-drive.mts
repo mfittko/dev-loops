@@ -68,6 +68,7 @@ Output (stdout, JSON):
   "recovery": string (the grant reader's recovery on the grant stop, "operator" on the missing
   recipe stop).
 
+A broken settings file exits 1.
 ${JQ_OUTPUT_USAGE}`.trim();
 
 const parseError = (message: string) => buildParseError(USAGE)(message);

@@ -49,7 +49,7 @@ Optional:
   -h, --help        Show this help.
 Output (stdout, JSON):
   { "ok": bool, "results": [{ "name", "status": "ok"|"skipped"|"failed", "detail" }] }
-Exit code: non-zero when any action failed; zero when all ran or were skipped cleanly.
+Exit code: non-zero when a settings file is broken or any action failed; zero when all ran or were skipped cleanly.
 
 ${JQ_OUTPUT_USAGE}`.trim();
 

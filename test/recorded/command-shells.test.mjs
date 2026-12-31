@@ -147,7 +147,7 @@ const DIFFERENCES = {
     stdout: JSON.parse(text).commands["scripts/loop/run-post-merge-actions.mjs"]["--help"].stdout.replace(
       "`gh pr diff --name-only`. Absent scoping bypasses\n                     onlyIfChanged actions (they run unscoped) with a warning.\n",
       "the file list of the PR. Absent scoping bypasses\n                     onlyIfChanged actions (they run unscoped) with a warning.\n                     The repository is GH_REPO, else the origin remote. In a\n                     fork checkout, set GH_REPO to the base repository.\n",
-    ),
+    ).replace("non-zero when any action", "non-zero when a settings file is broken or any action"),
   },
   // The record holds a `usage` field of the error line that the command does not print.
   ...Object.fromEntries(["submit", "status", "promote"].map((sub) => [`scripts/loop/steer-loop.mjs ${sub} --help`, {
@@ -206,7 +206,32 @@ const HELP_CHANGES = {
   // The tripwire also scans the bare Pi defaults file (issue 4626).
   "scripts/loop/check-adr-tripwire.mjs": (help) => help.replace(".pi/dev-loop/defaults.{yaml,yml,json}", ".pi/dev-loop/defaults{,.yaml,.yml,.json}"),
 };
+// The exit code of a broken settings file (issue 4626).
+for (const [script, before, after] of [
+  ["github/post-gate-findings", "1  Argument error, gh failure", "1  Argument error, config load failure, gh failure"],
+  ["github/close-gate-findings", "1  Argument error or gh failure", "1  Argument error, config load failure or gh failure"],
+  ["github/upsert-checkpoint-verdict", "1  Argument error, gh failure", "1  Argument error, config load failure, gh failure"],
+  ["loop/outer-loop", "1  Argument error, gh/git failure", "1  Argument error, config load failure, gh/git failure"],
+  ["loop/judge-pass", "Fail closed (stale", "Fail closed (config load failure, stale"],
+  ["loop/spec-context", "1  Argument error or resolution", "1  Argument error, config load failure or resolution"],
+  ["refine/promote-plan", "1  Argument error, or fail-closed", "1  Argument error, config load failure, or fail-closed"],
+  ["projects/reorder-queue-item", "a malformed .devloops / priorities key", "malformed .devloops (CONFIG_ERROR), a malformed priorities key"],
+  ...["loop/ensure-worktree","loop/record-pre-pr-review", "loop/ui-review-drive", "loop/visual-grill-capture"]
+    .map((name) => [name, "Output filtering:", "A broken settings file exits 1.\nOutput filtering:"]),
+  ["loop/provision-worktree", "Output filtering:", "A broken settings file of the main checkout exits 1.\nOutput filtering:"],
+  ["loop/resolve-validation", "use origin/HEAD.\n", "use origin/HEAD.\nA broken settings file exits 1.\n"],
+  ["loop/ui-review-provision", "ready-url-in-use and dependency install stops) }\n", "ready-url-in-use, dependency install and broken settings stops) }\nA broken settings file exits 1.\n"],
+  ["loop/usability-provision", "ready-url-in-use and dependency install stops)\n", "ready-url-in-use, dependency install and broken settings stops)\nA broken settings file exits 1.\n"],
+]) HELP_CHANGES[`scripts/${script}.mjs`] = (help) => help.replace(before, after);
+// This record also names a `usage` key that an argument error does not print.
+HELP_CHANGES["scripts/github/resolve-tracker-local-spec.mjs"] = (help) => help
+  .replace('"error": "...", "usage": "..."', '"error": "...", "recovery"?: "...", "hint"?: "..."')
+  .replace("Output filtering:", "A broken settings file exits 1.\nOutput filtering:");
 for (const name of Object.keys(HELP_CHANGES)) DIFFERENCES[`${name} --help`] = { stdout: "<help>\n" };
+// A subcommand prints the same help text.
+DIFFERENCES["scripts/loop/spec-context.mjs changed-paths --help"] = { stdout: "<help>\n" };
+// The reorder command prints its help with no final newline.
+for (const sub of ["", "by-priority ", "move-after 1 2 ", "move-to-top 1 ", "order 1 2 "]) DIFFERENCES[`scripts/projects/reorder-queue-item.mjs ${sub}--help`] = { stdout: "<help>" };
 // The queue commands refuse a broken settings file with exit 2 (issue 4626). Their record holds the help with no final newline.
 for (const command of ["archive-done-items", "list-parked-unrefined-items", "list-queue-items", "reconcile-queue", "remove-queue-item", "resolve-active-board-item"]) {
   HELP_CHANGES[`scripts/projects/${command}.mjs`] = (help) => help

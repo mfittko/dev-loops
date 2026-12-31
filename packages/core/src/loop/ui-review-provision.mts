@@ -225,8 +225,8 @@ export async function provisionAndBoot(
     recipe = await resolveRunRecipe(worktreePath);
   } catch (error) {
     if ((error as { code?: string }).code !== "config_load_failed") throw error;
-    const message = (error as Error).message;
-    return stop("the branch's settings file is broken", { kind: "run-recipe-unreadable", severity: MUST_FIX, message }, { worktreePath });
+    const { message, recovery } = error as Error & { recovery?: string };
+    return stop("the branch's settings file is broken", { kind: "run-recipe-unreadable", severity: MUST_FIX, message, recovery }, { worktreePath, recovery });
   }
 
   // 3. Install only the dependency-lock delta vs. the primary checkout. No delta

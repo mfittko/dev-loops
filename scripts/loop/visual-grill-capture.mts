@@ -45,6 +45,7 @@ Optional:
 Output (stdout, JSON):
   { "ok": bool, "screenshotPath": string|null, "statePath": string|null, "stopReason": string|null }
 
+A broken settings file exits 1.
 ${JQ_OUTPUT_USAGE}`.trim();
 
 const parseError = (message: string) => buildParseError(USAGE)(message);

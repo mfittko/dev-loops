@@ -17,6 +17,7 @@
 - A bare settings file on the default branch may hold JSON that YAML rejects, as in the loader (#4626)
 - The decision-record check also scans a bare `.pi/dev-loop/defaults` (#4626)
 - A broken trust block or a malformed settings file on the default branch names the file that was read (#4626)
+- `usability-provision`, a broken PR-head `.devloops` in the gate evidence check and the `pr create` changelog check name a repair that the next run reads (#4626)
 - A copilot_convergence refusal of merge-pr names a settings file that stops its internal-only check (#4626)
 - `@dev-loops/core`: `resolveTargetedValidation` requires `rules`, and `selectAutoValidation` requires `validationPaths` (#4626)
 - `@dev-loops/core`: `readValidationPaths` moved from `loop/validation-classify` to `config` (#4626)

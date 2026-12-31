@@ -437,6 +437,8 @@ test("broken branch settings stop before the dependency install and report the w
   assert.equal(result.stopped, true);
   assert.equal(result.worktreePath, root);
   assert.match(result.findings[0].message, /\.devloops.*Fix or remove/);
+  assert.equal(result.findings[0].recovery, "Fix or remove the named settings file, then run the command again.");
+  assert.equal(result.recovery, result.findings[0].recovery);
 });
 
 test("destructive migration requires explicit ack (fail closed)", async () => {

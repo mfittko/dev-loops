@@ -431,7 +431,7 @@ describe("main()", () => {
         show: async (spec) => (spec === "HEAD:.devloops.yaml" ? "a: [unclosed\n" : spec === "HEAD:.devloops.yml" ? "version: 1\n" : BASE_CHANGELOG),
       });
       const log = capturingLog();
-      await assert.rejects(main({ root, git, env: {}, log, requireHeadInputs: true }));
+      await assert.rejects(main({ root, git, env: {}, log, requireHeadInputs: true }), /commit a \.devloops change \(this check reads it from HEAD\)/);
       assert.ok(!log.lines.some((l) => /check skipped/.test(l)));
     }, BASE_CHANGELOG, "version: 1\n");
   });

@@ -22,7 +22,7 @@ const fail = (error: string) => {
   process.exit(1);
 };
 
-const USAGE = "Usage: dev-loops loop claude-launch [--dry-run] [--claude-bin <path>] [-- <claude args>]\n";
+const USAGE = "Usage: dev-loops loop claude-launch [--dry-run] [--claude-bin <path>] [-- <claude args>]\nA broken settings file exits 1.\n";
 let dryRun = false;
 let claudeBin = DEFAULT_CLAUDE_BIN;
 // Own flags come first; the first other token (or `--`, which a runtime may consume) starts the claude args.

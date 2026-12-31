@@ -12,6 +12,7 @@ import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helper
 import { parseCommandArgs, parsePositiveInteger } from "../_cli-primitives.mts";
 import { normalizeToBareBranch } from "../lib/git-delta.mts";
 import { provisionAndBoot } from "@dev-loops/core/loop/ui-review-provision";
+import { ConfigLoadFailedError } from "@dev-loops/core/config";
 import {
   applyMigrations, assertNotPrimary, bootApp, detectDepDelta, ensureWorktreeNoInstall,
   inspectMigrations, installDeps, pinPrHead, pinRemoteRef, probe, resolveRunRecipe,
@@ -35,7 +36,8 @@ Optional:
   --out <p>                       Also write the result JSON to <p> (the driver and the teardown read it).
   -h, --help                      Show this help.
 Output (stdout, JSON): the ui-review-provision result shape.
-  "recovery": string (shared-tester-data, ready-url-in-use and dependency install stops)
+  "recovery": string (shared-tester-data, ready-url-in-use, dependency install and broken settings stops)
+A broken settings file exits 1.
 
 ${JQ_OUTPUT_USAGE}`.trim();
 
@@ -125,6 +127,13 @@ export async function provisionUsabilityTester({ repoRoot, pr, branch, ackDestru
 
   // A variable, because the seam type of the core names no slug.
   const worktree = { repoRoot: root, slug };
+  // Every run makes a new worktree, so the core's repair-in-place recoveries do not apply here.
+  const teardown = "`loop ui-review-teardown --repo-root <checkout> --provision-result <this run's --out file> --confirm`";
+  const readRecipe = (worktreePath: string) => resolveRunRecipe(worktreePath).catch((error: unknown) => {
+    if (!(error instanceof ConfigLoadFailedError)) throw error;
+    throw new ConfigLoadFailedError(error.configError, `fix the named settings file on the target branch, commit and push it, then remove this worktree with ${teardown} and run provision again`);
+  });
+
   const result = await provisionAndBoot(
     { repoRoot: root, pr, branch: target, ackDestructiveMigration },
     {
@@ -133,7 +142,7 @@ export async function provisionUsabilityTester({ repoRoot, pr, branch, ackDestru
       pinPrHead: pin,
       detectDepDelta,
       installDeps,
-      resolveRunRecipe,
+      resolveRunRecipe: readRecipe,
       refuseRecipe: refuseSharedData,
       inspectMigrations,
       applyMigrations,
@@ -144,8 +153,6 @@ export async function provisionUsabilityTester({ repoRoot, pr, branch, ackDestru
     },
   );
 
-  // Every run makes a new worktree, so the core's repair-in-place recovery does not apply here.
-  const teardown = "`loop ui-review-teardown --repo-root <checkout> --provision-result <this run's --out file> --confirm`";
   const stopped = result.findings.find((finding) => finding.kind === "dep-install" || finding.kind === "ready-url-in-use");
   if (!stopped) return result;
   stopped.recovery = stopped.kind === "dep-install"
