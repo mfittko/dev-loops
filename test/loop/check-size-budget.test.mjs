@@ -6,8 +6,8 @@ import path from "node:path";
 import { initSizeBudgetFixtureRepo, runGitFixture, repeatedLinesContent } from "../_helpers.mjs";
 
 import {
-  computeSizeBudget,
-  countCommentChangedLinesByFile,
+  computeSizeBudget as sizeBudget,
+  countCommentChangedLinesByFile as countComments,
   matchesGlob,
   parseCheckSizeBudgetCliArgs,
   parseNumstatZ,
@@ -15,6 +15,12 @@ import {
   evaluatePrSizeBudget,
   runCli,
 } from "../../scripts/loop/check-size-budget.mts";
+import { HOOK_BUNDLE_TARGETS } from "../../scripts/claude/generate-claude-assets.mts";
+import { isCommentLine } from "../../scripts/lib/comment-line.mts";
+
+// The inputs the command passes.
+const computeSizeBudget = (input) => sizeBudget({ excludedPaths: HOOK_BUNDLE_TARGETS, isCommentLine, ...input });
+const countCommentChangedLinesByFile = (diff) => countComments(diff, isCommentLine);
 
 test("CLI and evaluator anchor stale main to origin/main without false size escalation", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "size-anchor-"));

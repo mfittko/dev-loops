@@ -122,6 +122,10 @@ interface SizeInput {
   sizeConfig?: SizeConfig;
   configErrors?: { message?: string }[];
   rules?: ReturnType<typeof resolveClassifyRules>;
+  /** Exact paths that count 0 logic LOC. */
+  excludedPaths: readonly string[];
+  /** True only for a line that is confidently a comment. */
+  isCommentLine: (text: string, filePath: string) => boolean;
 }
 
 function matchesAnyPattern(filePath: string, patterns: string[] | undefined) {
@@ -203,7 +207,7 @@ export function parseNumstatZ(output: unknown) {
 // stricter copy that would flag the guard's own comments differently.
 // ---------------------------------------------------------------------------
 
-export function countCommentChangedLinesByFile(diffOutput: unknown, removedCounts = new Map<string, number>()) {
+export function countCommentChangedLinesByFile(diffOutput: unknown, isCommentLine: SizeInput["isCommentLine"], removedCounts = new Map<string, number>()) {
   const counts = new Map<string, number>();
   if (typeof diffOutput !== "string" || diffOutput.length === 0) return counts;
   // Track the `--- a/` (removed) and `+++ b/` (added) targets separately so a
@@ -259,7 +263,8 @@ const UNCLASSIFIED_BLOCK_RATIO = 0.5;
 
 /**
  * Compute the size-budget outcome for one diff. Pure — no git, no config I/O
- * — so fixtures can drive every branch directly.
+ * — so fixtures can drive every branch directly. The caller supplies the
+ * excluded paths and the comment-line test.
  *
  * @param {object} input
  * @param {string} [input.nameStatusOutput] — `git diff --name-status` output
@@ -279,7 +284,9 @@ export function computeSizeBudget({
   sizeConfig = {},
   configErrors = [],
   rules = null,
-}: SizeInput = {}) {
+  excludedPaths,
+  isCommentLine,
+}: SizeInput) {
   const testDiscount = typeof sizeConfig?.testDiscount === "number" ? sizeConfig.testDiscount : SIZE_DEFAULTS.testDiscount;
   const deletionDiscount = typeof sizeConfig?.deletionDiscount === "number" ? sizeConfig.deletionDiscount : SIZE_DEFAULTS.deletionDiscount;
   const absoluteHardLoc = typeof sizeConfig?.absoluteHardLoc === "number" ? sizeConfig.absoluteHardLoc : SIZE_DEFAULTS.absoluteHardLoc;
@@ -291,7 +298,7 @@ export function computeSizeBudget({
   const diffAnalysis = analyzeDiff({ nameStatusOutput, diffOutput, rules });
   const files = parseNumstatZ(numstatOutput);
   const removedCommentLines = new Map();
-  const commentChangedLines = countCommentChangedLinesByFile(diffOutput, removedCommentLines);
+  const commentChangedLines = countCommentChangedLinesByFile(diffOutput, isCommentLine, removedCommentLines);
 
   const tierLoc = { default: 0, t1: 0, t3: 0 };
   // Denominator for the unclassified-ratio fail-closed check: source-like
@@ -315,7 +322,7 @@ export function computeSizeBudget({
     const changedLines = file.added + file.deleted;
     const excludedFromLogic = RUNTIME_PIN_BASENAMES.has(file.path.split("/").pop() ?? "")
       || file.path.startsWith(".claude/hooks/_vendor/")
-      || HOOK_BUNDLE_TARGETS.includes(file.path);
+      || excludedPaths.includes(file.path);
     if (!excludedFromLogic && category === "unknown") {
       sourceChangedLines += changedLines;
       unclassifiedChangedLines += changedLines;
@@ -543,7 +550,7 @@ export async function evaluatePrSizeBudget({
   const { nameStatusOutput, diffOutput, numstatOutput } = captureSizeBudgetDiff({ base, head, repoRoot });
   const { config, errors: configErrors } = await loadBaseSizeConfig({ base, repoRoot });
   const sizeConfig: SizeConfig = config?.gates?.size ?? {};
-  return computeSizeBudget({ nameStatusOutput, diffOutput, numstatOutput, sizeConfig, configErrors, rules: resolveClassifyRules(config) });
+  return computeSizeBudget({ nameStatusOutput, diffOutput, numstatOutput, sizeConfig, configErrors, rules: resolveClassifyRules(config), excludedPaths: HOOK_BUNDLE_TARGETS, isCommentLine });
 }
 
 /**
@@ -553,7 +560,7 @@ export async function evaluatePrSizeBudget({
  */
 export function evaluateWorkingTreeSizeBudget({ config, base, repoRoot = process.cwd() }: { config?: ConfigInput; base: string; repoRoot?: string }) {
   const { nameStatusOutput, diffOutput, numstatOutput } = captureSizeBudgetDiff({ base, workingTree: true, repoRoot });
-  return computeSizeBudget({ nameStatusOutput, diffOutput, numstatOutput, sizeConfig: config?.gates?.size ?? {}, rules: resolveClassifyRules(config) });
+  return computeSizeBudget({ nameStatusOutput, diffOutput, numstatOutput, sizeConfig: config?.gates?.size ?? {}, rules: resolveClassifyRules(config), excludedPaths: HOOK_BUNDLE_TARGETS, isCommentLine });
 }
 
 const OPTIONS: Record<string, OptionSpec> = { ...COMMAND_OPTIONS, base: { type: "string" }, head: { type: "string" } };

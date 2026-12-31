@@ -15,6 +15,7 @@ import { captureDiffFromBase } from "../../scripts/lib/git-delta.mts";
 import { parseDiffFileBlocks, resolveDiffScope } from "../../scripts/github/write-gate-context.mts";
 import { captureChangedFilesBetween, captureMainRelativeChangedFilesSince, parseChangedFiles } from "../../scripts/lib/git-delta.mts";
 import { computeSizeBudget, countCommentChangedLinesByFile, parseNumstatZ } from "../../scripts/loop/check-size-budget.mts";
+import { isCommentLine } from "../../scripts/lib/comment-line.mts";
 import { evaluateCommentDiscipline } from "../../scripts/loop/check-comment-discipline.mts";
 import { evaluateSpawnTimeout } from "../../scripts/loop/check-spawn-timeout.mts";
 import { detectMergeBaseChangedFiles, detectWorkingTreeChangedFiles } from "../../scripts/loop/detect-change-scope.mts";
@@ -142,7 +143,7 @@ describe("gate diff path text", () => {
     const numstat = parseNumstatZ(git("diff", "--numstat", "-z", "base...HEAD")).map((f) => f.path).sort();
     assert.deepEqual(numstat, paths);
     const written = TABLE.map(([, head]) => head).filter(Boolean).sort();
-    assert.deepEqual([...countCommentChangedLinesByFile(diff.diffOutput).keys()].sort(), written);
+    assert.deepEqual([...countCommentChangedLinesByFile(diff.diffOutput, isCommentLine).keys()].sort(), written);
     const comments = await evaluateCommentDiscipline({ base: "base", repoRoot });
     assert.deepEqual(comments.findings.map((f) => f.path).sort(), code);
     const spawns = await evaluateSpawnTimeout({ base: "base", repoRoot });
@@ -165,7 +166,7 @@ describe("gate diff path text", () => {
       const { recommendedAngles } = resolveDynamicAngles({ configuredAngles: ["threat-model"], changeCategories: categories });
       assert.deepEqual(recommendedAngles, ["threat-model"], label);
     }
-    assert.equal(computeSizeBudget({ nameStatusOutput: diff.nameStatusOutput, diffOutput: diff.diffOutput, numstatOutput: git("diff", "--numstat", "-z", "base...HEAD") }).outcome, "pass");
+    assert.equal(computeSizeBudget({ nameStatusOutput: diff.nameStatusOutput, diffOutput: diff.diffOutput, numstatOutput: git("diff", "--numstat", "-z", "base...HEAD"), excludedPaths: [], isCommentLine }).outcome, "pass");
   });
 
   it("angle resolution reads a quoted rename source as its path", async () => {
