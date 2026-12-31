@@ -64,6 +64,18 @@ test("resolveTrackerAdapter's unknown-provider error lists whatever registry was
   );
 });
 
+test("resolveTrackerAdapter passes a provider only env, never ghCommand", () => {
+  let received;
+  const providers = {
+    stub: (deps) => {
+      received = deps;
+      return createTrackerAdapter(STUB_IMPL);
+    },
+  };
+  resolveTrackerAdapter({ tracker: { provider: "stub" } }, { env: { FOO: "bar" }, ghCommand: "gh", providers });
+  assert.deepEqual(received, { env: { FOO: "bar" } });
+});
+
 test("resolveTrackerAdapter takes the effective config as a plain parameter (no global singleton)", () => {
   // Two independently-built configs resolve two independently-usable adapters;
   // nothing is cached/shared across the calls (the #1408 multi-tracker
