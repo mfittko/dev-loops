@@ -13,7 +13,7 @@ import { ghJson } from "@dev-loops/core/github/gh";
 import { readIssueCommentRows } from "@dev-loops/core/github/pr-reads";
 import { resolveFixerDispositionInput } from "../loop/detect-pr-gate-coordination-state.mts";
 import { fetchGithubReviewThreadsPayload } from "./capture-review-threads.mts";
-import { resolveDraftGateAdjustedRoundCount } from "./_round-ledger.mts";
+import { resolveDraftGateResetMs } from "./_round-ledger.mts";
 import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment-trust";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { buildSnapshotFromPrFacts, interpretLoopState } from "@dev-loops/core/loop/copilot-loop-state";
@@ -22,7 +22,8 @@ import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type C
 import { COPILOT_REVIEWER_BOT_LOGIN, fetchCopilotRequested, readCopilotReviewObservable, resolveCopilotReviewRequestStatus, withdrawCopilotRequest, type GhRuntime } from "../loop/_copilot-review-request-status.mts";
 import { REQUEST_NOT_OBSERVABLE_THRESHOLD, recordUnobservableRequest } from "../loop/_unobservable-review-request-record.mts";
 import { getLastCopilotReviewHeadSha, resolveCarriedConvergence, resolvePostConvergenceReviewSuppressed } from "../loop/_copilot-convergence-carry.mts";
-import { resolveCurrentHeadBodyFeedback } from "./_copilot-body-disposition.mts";
+import { readCopilotFacts } from "../loop/_copilot-loop-snapshot.mts";
+import { detectInternalOnly } from "../loop/_internal-only.mts";
 import { loadCommentTrustConfig, TRUST_REFUSAL }from "./_comment-trust-config.mts";
 import { scriptCommand } from "../lib/timeout-flag.mts";
 const BLOCKED_BY_COPILOT_COMMENT_STATUS = "blocked_by_copilot_comment";
@@ -31,6 +32,7 @@ const ROUND_CAP_REACHED_STATUS = "round_cap_reached";
 const NO_CHANGES_SINCE_LAST_REVIEW_STATUS = "no_changes_since_last_review";
 const SUPPRESSED_POST_CONVERGENCE_STATUS = "suppressed_post_convergence";
 const SUPPRESSED_DRAFT_STATUS = "suppressed_draft";
+const SUPPRESSED_INTERNAL_ONLY_STATUS = "suppressed_internal_only";
 // The requested-reviewer / review-list reads that verify a review request
 // landed are eventually consistent: an immediate read can still see stale
 // (empty) state even though the request already succeeded. Re-read on this
@@ -70,7 +72,7 @@ Debug:
   DEVLOOPS_DEBUG=1      Emit stderr traces when best-effort same-head clean
                             convergence detection falls back to unsuppressed behavior
 Output (stdout, JSON):
-  { "ok": true, "status": "requested"|"already-requested"|"unavailable"|"copilot_unavailable"|"suppressed_same_head_clean"|"blocked_by_copilot_comment"|"round_cap_reached"|"no_changes_since_last_review"|"suppressed_post_convergence"|"suppressed_draft",
+  { "ok": true, "status": "requested"|"already-requested"|"unavailable"|"copilot_unavailable"|"suppressed_same_head_clean"|"blocked_by_copilot_comment"|"round_cap_reached"|"no_changes_since_last_review"|"suppressed_post_convergence"|"suppressed_draft"|"suppressed_internal_only",
     "repo": "...", "pr": N, "reviewer": "Copilot", "detail"?: "...",
     "warning"?: "<why the unobservable request could not be recorded; the request itself succeeded>",
     "sameHeadCleanConverged"?: true, "violationCommentIds"?: [N], "completedRounds"?: N, "maxRounds"?: N,
@@ -110,6 +112,8 @@ Request statuses:
                                 exact head also returns this status, under the same thread checks and a provably
                                 docs-only or integrate-only delta; any further push invalidates it.
   suppressed_draft              PR is in draft state; review requests are blocked until the PR is marked ready for review
+  suppressed_internal_only      Every changed file matches internalPathPatterns; no request is made. Run pre_approval_gate.
+                                --force-rerequest-review still requests
 Error output (stderr, JSON):
   Argument/usage errors:
     { "ok": false, "error": "...", "usage": "..." }
@@ -124,7 +128,7 @@ is a caller-must-branch outcome, not a silent success.
 placed this run); non-zero for every other status, including
 already-requested/copilot_unavailable/suppressed_same_head_clean/unavailable/blocked_by_copilot_comment/
 round_cap_reached/no_changes_since_last_review/suppressed_post_convergence/
-suppressed_draft. Without
+suppressed_draft/suppressed_internal_only. Without
 --silent the JSON body always prints regardless of status. --jq combined with
 --silent keeps the shared jq-stream truthiness semantics (exit reflects the
 filtered value) and is exempt from the status-based rule above.
@@ -148,6 +152,8 @@ interface RequestOptions extends OutputOptions, PrTarget {
   lightweight: boolean;
   checkpointDir?: string;
   sameHeadCleanConverged?: boolean;
+  /** The internal-only verdict that the caller already read. */
+  internalOnly?: boolean;
 }
 interface Seams { delayImpl?: (ms: number) => Promise<unknown>; repoRoot?: string; runChild?: typeof defaultRunChild }
 interface Runtime { env: NodeJS.ProcessEnv; ghCommand: string; runChild: typeof defaultRunChild; checkpointDir?: string }
@@ -182,12 +188,9 @@ function parseReviewsPayload(payload: any, { draftGateResetAtMs = null }: { draf
     prData: payload,
     headSha,
     copilotReviewIds: reviewSummary.copilotReviewIds,
-    copilotReviewPresent: reviewSummary.copilotReviewPresent,
     hasPendingReviewOnCurrentHead: reviewSummary.hasPendingReviewOnCurrentHead,
     hasSubmittedReviewOnCurrentHead: reviewSummary.hasSubmittedReviewOnCurrentHead,
-    latestSubmittedReviewOnCurrentHeadAt: reviewSummary.latestSubmittedReviewOnCurrentHeadAt ?? null,
     completedCopilotReviewRounds: reviewSummary.completedCopilotReviewRounds,
-    hasBodyFindingOnCurrentHead: reviewSummary.hasBodyFindingOnCurrentHead,
     reviewSummary,
   };
 }
@@ -196,19 +199,6 @@ async function fetchCopilotReviewIds({ repo, pr }: PrTarget, { env = process.env
     ["pr", "view", String(pr), "--repo", repo, "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
     { env, ghCommand, runChild },
   ));
-}
-
-// Re-derives the completed round count with the draft-gate round reset applied
-// so it agrees with detect-pr-gate-coordination-state: a clean
-// draft_gate re-pass on an earlier head resets the count, excluding pre-reset
-// reviews from the cap. Queried lazily, only once the raw count already hits
-// the cap, so the common under-cap path adds no API round-trip; reuses the
-// shared gate-evidence comment reader, not the full checkpoint pipeline.
-// Best-effort: a fetch failure falls back to the raw count, never disabling
-// the cap.
-function resolveDraftGateAdjustedRounds(options: PrTarget, { env, ghCommand, runChild }: Runtime, before: ReviewState): Promise<number> {
-  // No effective cap: the count is already at the cap here, so it is always re-derived.
-  return resolveDraftGateAdjustedRoundCount({ repo: options.repo, pr: options.pr, currentHeadSha: before?.prData?.headRefOid, reviews: before?.prData?.reviews, rawCount: before.completedCopilotReviewRounds ?? 0, effectiveCap: undefined }, { env, ghCommand, runChild });
 }
 
 // Review-surface presence: Copilot is present when it is a requested reviewer
@@ -248,71 +238,23 @@ async function fetchCopilotReviewState(options: PrTarget, runtime: Runtime) {
 }
 type ReviewState = Awaited<ReturnType<typeof fetchCopilotReviewState>>;
 type RefinementConfig = ReturnType<typeof resolveRefinement>;
-// The body-feedback snapshot fields, through the resolver both detectors use,
-// so a trusted copilot-body-disposition record settles the same head here as
-// there. Without a review summary (injected test state) the raw current-head
-// flag stands.
-async function resolveBodyFeedbackFacts(options: PrTarget, runtime: Runtime, priorReviewState: Partial<ReviewState>, reviewThreads: unknown) {
-  const { prData = null, reviewSummary = null, hasBodyFindingOnCurrentHead = false } = priorReviewState;
-  if (reviewSummary === null) {
-    return { copilotBodyFeedbackUnresolved: hasBodyFindingOnCurrentHead, copilotPriorHeadBodyFeedbackUnresolved: false };
-  }
-  const headSha = typeof prData?.headRefOid === "string" ? prData.headRefOid.trim() : null;
-  const bodyFeedback = await resolveCurrentHeadBodyFeedback(
-    // cast: the resolver accepts a missing head and then settles nothing.
-    { repo: options.repo, pr: options.pr, headSha: headSha as string, reviewSummary, reviewThreads },
-    runtime,
-  );
-  return {
-    copilotBodyFeedbackUnresolved: bodyFeedback.copilotBodyFeedbackUnresolved,
-    copilotPriorHeadBodyFeedbackUnresolved: bodyFeedback.copilotPriorHeadBodyFeedbackUnresolved,
-  };
-}
+/** The draft-gate round reset of this request, read at most once so that its decisions agree. `null` is no reset. */
+type DraftGateReset = () => Promise<number | null>;
 // The loop interpretation both convergence detectors read: live threads and the reconciled request status, folded into one snapshot.
-async function interpretCurrentHead(options: PrTarget, runtime: Runtime, priorReviewState: Partial<ReviewState>, refinementConfig: RefinementConfig | {}) {
-  const {
-    requested = false,
-    prData = null,
-    copilotReviewPresent = false,
-    hasPendingReviewOnCurrentHead = false,
-    hasSubmittedReviewOnCurrentHead = false,
-    latestSubmittedReviewOnCurrentHeadAt = null,
-  } = priorReviewState;
-  const threadsPayload = await fetchGithubReviewThreadsPayload(
+async function interpretCurrentHead(options: PrTarget, runtime: Runtime, draftGateReset: DraftGateReset, priorReviewState: Partial<ReviewState>, refinementConfig: RefinementConfig | {}) {
+  const { requested = false, prData = null } = priorReviewState;
+  const parsedThreads = parseReviewThreads(await fetchGithubReviewThreadsPayload(
     { repo: options.repo, pr: options.pr },
     runtime,
-  );
-  const parsedThreads = parseReviewThreads(threadsPayload);
-  const copilotReviewRequestStatus = await resolveCopilotReviewRequestStatus(
-    {
-      repo: options.repo,
-      pr: options.pr,
-      reviewSummary: {
-        hasPendingReviewOnCurrentHead,
-        hasSubmittedReviewOnCurrentHead,
-        latestSubmittedReviewOnCurrentHeadAt,
-        // Includes an error review (ADR 0114), so a request it answered settles.
-        latestCopilotReviewOnCurrentHeadAt: priorReviewState.reviewSummary?.latestCopilotReviewOnCurrentHeadAt ?? null,
-      },
-      copilotRequested: requested,
-    },
+  ));
+  const { facts } = await readCopilotFacts(
+    { repo: options.repo, pr: options.pr, prData, parsedThreads, copilotRequested: requested, draftGateResetAtMs: await draftGateReset() },
+    { currentHeadCi: "keep_rollup" },
     runtime,
   );
-  const snapshot = buildSnapshotFromPrFacts({
-    prData,
-    prNumber: options.pr,
-    copilotReviewRequestStatus,
-    copilotReviewPresent,
-    copilotReviewOnCurrentHead: hasSubmittedReviewOnCurrentHead,
-    unresolvedThreadCount: parsedThreads.summary.unresolvedThreads,
-    actionableThreadCount: parsedThreads.summary.actionableThreads,
-    copilotReviewRoundCount: priorReviewState.completedCopilotReviewRounds ?? 0,
-    copilotErrorReviewCountOnCurrentHead: priorReviewState.reviewSummary?.errorReviewCountOnCurrentHead,
-    ...(await resolveBodyFeedbackFacts(options, runtime, priorReviewState, parsedThreads.threads)),
-  });
-  return interpretLoopState(snapshot, refinementConfig);
+  return interpretLoopState(buildSnapshotFromPrFacts(facts), refinementConfig);
 }
-async function detectSameHeadCleanConvergence(options: RequestInput, runtime: Runtime, priorReviewState: Partial<ReviewState> = {}, refinementConfig: RefinementConfig | {} = {}) {
+async function detectSameHeadCleanConvergence(options: RequestInput, runtime: Runtime, draftGateReset: DraftGateReset, priorReviewState:Partial<ReviewState> = {}, refinementConfig: RefinementConfig | {} = {}) {
   const {
     prData = null,
     hasPendingReviewOnCurrentHead = false,
@@ -325,7 +267,7 @@ async function detectSameHeadCleanConvergence(options: RequestInput, runtime: Ru
     return false;
   }
   try {
-    return (await interpretCurrentHead(options, runtime, priorReviewState, refinementConfig)).sameHeadCleanConverged;
+    return (await interpretCurrentHead(options, runtime, draftGateReset, priorReviewState, refinementConfig)).sameHeadCleanConverged;
   } catch (error) {
     if (runtime?.env?.DEVLOOPS_DEBUG === "1") {
       const detail = error instanceof Error ? error.message : String(error);
@@ -334,12 +276,12 @@ async function detectSameHeadCleanConvergence(options: RequestInput, runtime: Ru
     return false;
   }
 }
-async function detectRoundCapAutoRerequestEligibility(options: PrTarget, runtime: Runtime, priorReviewState: Partial<ReviewState> = {}, refinementConfig: RefinementConfig | {} = {}) {
+async function detectRoundCapAutoRerequestEligibility(options: PrTarget, runtime: Runtime, draftGateReset: DraftGateReset, priorReviewState:Partial<ReviewState> = {}, refinementConfig: RefinementConfig | {} = {}) {
   if ((priorReviewState.prData ?? null) === null) {
     return false;
   }
   try {
-    const interpretation = await interpretCurrentHead(options, runtime, priorReviewState, refinementConfig);
+    const interpretation = await interpretCurrentHead(options, runtime, draftGateReset, priorReviewState, refinementConfig);
     return interpretation.state === "ready_to_rerequest_review" && interpretation.autoRerequestEligible === true;
   } catch (error) {
     if (runtime?.env?.DEVLOOPS_DEBUG === "1") {
@@ -517,6 +459,8 @@ async function performRequest(
   const currentHeadSha = typeof before.prData?.headRefOid === "string" && before.prData.headRefOid.trim().length > 0
     ? before.prData.headRefOid.trim()
     : null;
+  let resetRead: ReturnType<DraftGateReset> | undefined;
+  const draftGateReset: DraftGateReset = () => (resetRead ??= resolveDraftGateResetMs({ repo: options.repo, pr: options.pr, currentHeadSha }, runtime));
   // GATE-EXEC-FIXER-DISPOSITION-BOUNDARY: the same shared input the gate coordination detector reads.
   // Live thread reads are deferred until an applicable full plan or checkpoint needs evidence.
   const fixerDisposition = currentHeadSha
@@ -584,7 +528,7 @@ async function performRequest(
   // when the raw count has reached the cap, re-derive it with the draft-gate round
   // reset applied. A clean draft_gate re-pass on an earlier head resets the count, so
   // a post-reset PR that detect reports as under-cap must NOT be refused here as
-  // cap-reached. Only query checkpoint evidence on this (at/over-cap) path.
+  // cap-reached.
   // A requested_reviewers entry can linger after Copilot answered with an error
   // review (ADR 0114). Settle it before the cap checks so the same-head retry
   // stays inside the round cap.
@@ -601,7 +545,10 @@ async function performRequest(
   if (completedRounds >= maxRounds
       && !requestOutstanding
       && !before.hasPendingReviewOnCurrentHead) {
-    completedRounds = await resolveDraftGateAdjustedRounds(options, runtime, before);
+    const draftGateResetAtMs = await draftGateReset();
+    if (draftGateResetAtMs !== null) {
+      completedRounds = summarizeCopilotReviews(before.prData?.reviews ?? [], { headSha: currentHeadSha, draftGateResetAtMs }).completedCopilotReviewRounds;
+    }
   }
   if (completedRounds >= maxRounds
       && !requestOutstanding
@@ -625,6 +572,7 @@ async function performRequest(
       const roundCapAutoRerequest = await detectRoundCapAutoRerequestEligibility(
         options,
         runtime,
+        draftGateReset,
         before,
         refinementConfig,
       );
@@ -674,6 +622,7 @@ async function performRequest(
   const sameHeadCleanConverged = await detectSameHeadCleanConvergence(
     options,
     runtime,
+    draftGateReset,
     before,
     refinementConfig,
   );
@@ -685,7 +634,7 @@ async function performRequest(
       pr: options.pr,
       reviewer: "Copilot",
       sameHeadCleanConverged: true,
-      detail: "Current head already has a clean submitted Copilot review; same-head clean-convergence suppression is always enforced.",
+      detail: "Current head already has a clean submitted Copilot review; same-head clean-convergence suppression holds while the current-head CI is green.",
     });
   }
   if (requestOutstanding || before.hasPendingReviewOnCurrentHead) {
@@ -731,6 +680,19 @@ async function performRequest(
       repo: options.repo,
       pr: options.pr,
       reviewer: "Copilot",
+    });
+  }
+  // Internal-only files need no Copilot review, as in the hand-off. --force-rerequest-review still requests.
+  // A failed file read requests, as in the hand-off.
+  if (!options.forceRerequestReview
+    && (options.internalOnly ?? (await detectInternalOnly(options, { env }).catch(() => null))?.internalOnly) === true) {
+    return ({
+      ok: true,
+      status: SUPPRESSED_INTERNAL_ONLY_STATUS,
+      repo: options.repo,
+      pr: options.pr,
+      reviewer: "Copilot",
+      detail: "Every changed file matches internalPathPatterns, so no Copilot review is requested.",
     });
   }
   // A POST over a still-listed reviewer can be a no-op that leaves the request settled by the error review.

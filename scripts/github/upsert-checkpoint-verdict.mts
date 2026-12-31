@@ -33,7 +33,6 @@ import { assertRunnerOwnership, claimRunnerOwnership, pinObservedClaim } from ".
 import { detectStaleRunner } from "../loop/_stale-runner-detection.mts";
 import { checkBaseFreshness as defaultCheckBaseFreshness, staleBaseReason } from "../loop/pre-write-remote-freshness-guard.mts";
 import { fixerEmitCarryAccepts } from "./_carried-verdict.mts";
-import { detectInternalOnly } from "../loop/_internal-only.mts";
 import { FULL_HEAD_SHA_ERROR, normalizeFullHeadSha } from "../lib/head-sha.mts";
 import { convertPrToDraft, markPrReady } from "./_draft-transition.mts";
 import { listIssueComments } from "./post-gate-findings.mts";
@@ -1457,7 +1456,6 @@ export function buildCoordinationEvaluatorInput({
   maxCopilotRounds,
   draftGateConfig,
   preApprovalGateConfig,
-  reviewMode,
   operatorClosedGateThreadsOnly = false,
 }: Loose): GateCoordinationFacts {
   return {
@@ -1490,7 +1488,6 @@ export function buildCoordinationEvaluatorInput({
     ...buildSharedEvaluatorInput({ context: coordinationContext, maxCopilotRounds, draftGateConfig, preApprovalGateConfig }),
     // GATE-EXEC-OPERATOR-FOCUS: computed by the poster from its own focus file; the detector never sets it.
     operatorClosedGateThreadsOnly: operatorClosedGateThreadsOnly === true,
-    reviewMode: reviewMode ?? null,
   };
 }
 
@@ -2437,19 +2434,6 @@ async function postCheckpointVerdict(options: Loose, { env = process.env, ghComm
     const maxCopilotRounds = options.lightweight === true
       ? resolveEffectiveCopilotRoundCap(config, { lightweight: true })
       : resolveRefinementConfig(config, "maxCopilotRounds");
-    // Root cause 2: detect internal-only PRs so the Copilot convergence requirement
-    // is suppressed. Docs-only / tooling-only PRs should go straight to pre_approval_gate
-    // without requiring an external Copilot review cycle.
-    let reviewMode: string | null = null;
-    try {
-      const internalResult = await detectInternalOnly({ repo: options.repo, pr: options.pr }, gh);
-      if (internalResult?.ok && internalResult.internalOnly) {
-        reviewMode = "internal_only";
-      }
-    } catch {
-      // Non-fatal: internal-only detection failure is best-effort.
-      // Proceed with the default (external Copilot review) mode.
-    }
     // GATE-EXEC-OPERATOR-FOCUS: on a ready PR whose open threads are all gate threads of operator-closed fingerprints, the round may post; the clean post resolves them. A failed read leaves the flag false.
     let operatorClosedGateThreadsOnly = false;
     if (deferred.size > 0 && !coordinationContext.prData?.isDraft && [STATE.UNRESOLVED_FEEDBACK_PRESENT, STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE, STATE.ROUND_CAP_REACHED].includes(coordinationContext.interpretation?.state)) {
@@ -2466,7 +2450,6 @@ async function postCheckpointVerdict(options: Loose, { env = process.env, ghComm
       maxCopilotRounds,
       draftGateConfig,
       preApprovalGateConfig,
-      reviewMode,
       operatorClosedGateThreadsOnly,
     }));
     if (!options.gate) {

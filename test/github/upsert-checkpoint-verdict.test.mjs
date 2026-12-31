@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
 import { afterAll as after, beforeAll as before, test } from "bun:test";
 import { evaluatePrSizeBudget as realEvaluatePrSizeBudget } from "../../scripts/loop/check-size-budget.mts";
 import { readyForReview } from "../../scripts/github/ready-for-review.mts";
-import { DEFAULT_TEST_PR_BODY, initGitFixture, initSizeBudgetFixtureRepo, repeatedLinesContent, makeGhMock as makeGhMockRaw, runGitFixture, runIdFreeEnv, runMain, runNode as runNodeHelper, trustCommentFixtures, trustGhEntries, useGhBridge, withTempDir, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
+import { answerCurrentHeadCi, DEFAULT_TEST_PR_BODY,initGitFixture, initSizeBudgetFixtureRepo, repeatedLinesContent, makeGhMock as makeGhMockRaw, runGitFixture, runIdFreeEnv, runMain, runNode as runNodeHelper, trustCommentFixtures, trustGhEntries, useGhBridge, withTempDir, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 
 import {
   assertGateValidationArtifact,
@@ -62,7 +62,8 @@ async function capOff(dir) {
 }
 const upsertCheckpointVerdict = async (options, deps = {}) => {
   await capOff(deps.repoRoot);
-  return upsertWithCap(options, deps);
+  // The second CI read of a head whose Copilot review sits on an earlier head.
+  return upsertWithCap(options, deps.runChild ? { ...deps, runChild: useGhBridge(answerCurrentHeadCi(deps.runChild, [])) } : deps);
 };
 // #1592: several fixtures below deliberately keep pre-rename severity
 // spellings ("must-fix"/"worth-fixing-now"/"nice-to-have") as INPUT — this is
@@ -147,7 +148,8 @@ const augmentInlineReason = (args) => {
 // Trusts in place so entries a test pushes after creating the mock stay visible.
 const makeGhMock = (entries, options) => {
   entries.splice(0, entries.length, ...trustGhEntries(entries));
-  return makeGhMockRaw(entries, options);
+  const mock = makeGhMockRaw(entries, options);
+  return { ...mock, runChild: useGhBridge(answerCurrentHeadCi(mock.runChild, entries)) };
 };
 
 // Marker key: the local writeGhStub returns an env carrying its gh `entries` so
@@ -221,6 +223,7 @@ function buildGateCoordinationEntries({
   issueComments = [],
   body = DEFAULT_TEST_PR_BODY,
   baseRefName,
+  files,
 }) {
   return [
     {
@@ -235,6 +238,7 @@ function buildGateCoordinationEntries({
         closingIssuesReferences: [],
         reviews,
         statusCheckRollup,
+        files,
       }) + "\n",
     },
     {
@@ -1041,10 +1045,6 @@ test("upsert-checkpoint-verdict --fields returns the named top-level scalars as 
         matchByClaims: true, // the best-effort untrusted-skip-note reads (ADR 0247) are unmatched and rejected
         assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"],
         stdout: '[]\n',
-      },
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "files", "--jq", ".files[].path"],
-        stdout: "src/index.ts\n",
       },
       // The untrusted-skip-note reads (ADR 0247): login, issue comments, review threads; nothing skipped, no note.
       { assertArgs: ["api", "user"], stdout: '{"login":"gate-bot"}\n' },
@@ -2281,10 +2281,6 @@ test("upsert-checkpoint-verdict suppresses duplicate repost when the current sam
         assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"],
         stdout: "[]\n",
       },
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "files"],
-        stdout: '{"files":[{"path":"src/index.ts"}]}\n',
-      },
     ]);
 
     const result = await runNode([
@@ -2315,10 +2311,10 @@ test("upsert-checkpoint-verdict suppresses duplicate repost when the current sam
       inlineReason: "single-agent inline review (test)",
       blockCleanOnFindingSeverities: ["high"],
     });
-    // Eight gh calls: the explicit fixture repoRoot owns config resolution, so
+    // Seven gh calls: the explicit fixture repoRoot owns config resolution, so
     // this bare synthetic root does not inherit the ambient light-mode fetch.
     // One is the best-effort untrusted-skip-note login read (ADR 0247), which the stub rejects.
-    assert.equal(result.ghCallCount(), 8);
+    assert.equal(result.ghCallCount(), 7);
   }, { prefix: "dev-loops-upsert-gate-review-noop-" });
 });
 
@@ -5185,6 +5181,8 @@ test("upsert-checkpoint-verdict skips Copilot convergence requirement for intern
         statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }],
         reviews: [],
         issueComments: [cleanDraftGateComment],
+        // Every file matches scripts/, so the PR is internal-only.
+        files: [{ path: "scripts/github/my-internal-script.mjs" }],
       }),
       // Call 6: PR reviews fetch — no gate comment posted as a review. Flagged
       // matchByClaims so this whole fixture resolves by content (pre_approval_gate
@@ -5194,11 +5192,6 @@ test("upsert-checkpoint-verdict skips Copilot convergence requirement for intern
         matchByClaims: true,
         assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"],
         stdout: "[]\n",
-      },
-      // Call 7: internal-only file check — all files match scripts/ pattern → internalOnly: true
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "files"],
-        stdout: "scripts/github/my-internal-script.mjs\n",
       },
       // Call: pre_approval_gate size-budget auto-derive base-ref resolution (#2185)
       {
@@ -6850,10 +6843,8 @@ test("upsert-checkpoint-verdict accepts an inline verdict under the light-mode t
 
     const env = await writeGhStub(tempDir, [
       ...buildGateCoordinationEntries({ isDraft: true, statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }] }),
-      // PR reviews fetch (evidence scan) and the internal-only-file probe both
-      // run before enforcePostTimeFanoutMode's own light-facts fetch.
+      // PR reviews fetch (evidence scan) runs before enforcePostTimeFanoutMode's own light-facts fetch.
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: "[]\n" },
-      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "files", "--jq", ".files[].path"], stdout: "src/index.ts\n" },
       // The hermetic `git` PATH stub (see the file-level `before()` hook) always
       // reports an empty diff, so the merge-base scope re-derivation this fetch
       // feeds is always "0 files / 0 lines" — genuinely under ANY positive
@@ -8028,7 +8019,7 @@ for (const gate of ["draft_gate", "pre_approval_gate"]) {
       const ledgerPath = await writeSingleSurfaceLedger(tempDir, THREAD_FINDINGS, { gate });
       // pre_approval_gate needs clean draft_gate evidence, and an internal-only file list to skip the Copilot cycle.
       const leading = singleSurfaceLeadingEntries({ isDraft: gate === "draft_gate", files: THREAD_FILES, ...(gate === "draft_gate" ? {} : { issueComments: [buildGateComment({ headSha: SINGLE_SURFACE_HEAD })], lightFacts: true }) });
-      if (gate === "pre_approval_gate") leading.find((e) => e.assertArgs.at(-1) === "files").stdout = "scripts/github/x.mjs\n";
+      if (gate === "pre_approval_gate") leading[0].stdout = JSON.stringify({ ...JSON.parse(leading[0].stdout), files: [{ path: "scripts/github/x.mjs" }] }) + "\n";
       const { runChild, calls } = makeGhMock([
         ...leading,
         { assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"], stdout: '{"id":723,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-723"}\n' },
@@ -12833,11 +12824,10 @@ test("buildCoordinationEvaluatorInput threads staleGateRoundThreadsOnly so a rea
     unresolvedGateThreadCount: 1,
   };
   const evaluate = (staleGateRoundThreadsOnly) => evaluatePrGateCoordination(buildCoordinationEvaluatorInput({
-    coordinationContext: { ...coordinationContext, ...(staleGateRoundThreadsOnly === undefined ? {} : { staleGateRoundThreadsOnly }) },
+    coordinationContext: { ...coordinationContext, reviewMode: "internal_only", ...(staleGateRoundThreadsOnly === undefined ? {} : { staleGateRoundThreadsOnly }) },
     maxCopilotRounds: 2,
     draftGateConfig: { requireCi: true },
     preApprovalGateConfig: { requireCi: true },
-    reviewMode: "internal_only",
   }));
   assert.ok(evaluate(true).allowedNextActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE), "only stale judge-act gate threads open: the round is allowed");
   assert.ok(!evaluate(false).allowedNextActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE), "other open threads: refused");

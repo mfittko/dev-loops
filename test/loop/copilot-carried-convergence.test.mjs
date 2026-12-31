@@ -16,7 +16,7 @@ import { makeGhMock as makeGhMockRaw, runIdFreeEnv, trustGhEntries, useGhBridge 
 // Gate-formatted fixture comments need a maintainer identity (ADR 0248).
 const makeGhMock = (entries, options) => makeGhMockRaw(trustGhEntries(entries), options);
 import { performCopilotReviewRequest } from "../../scripts/github/request-copilot-review.mts";
-import { resolveDraftGateAdjustedRoundCount } from "../../scripts/github/_round-ledger.mts";
+import { resolveDraftGateResetMs } from "../../scripts/github/_round-ledger.mts";
 import { mergePr } from "../../scripts/github/merge-pr.mts";
 import { detectPrGateCoordinationState, loadPrGateCoordinationContext } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
 import { runHandoff } from "../../scripts/loop/copilot-pr-handoff.mts";
@@ -142,6 +142,15 @@ function gateEvidenceEntry(extraComments = []) {
 const NO_COPILOT_REQUEST_ENTRY = { matchByClaims: true, assertArgs: ["api", `repos/${REPO}/pulls/${PR}/requested_reviewers`], stdout: line({ users: [], teams: [] }) };
 const REVIEWS_ENTRY ={ matchByClaims: true, assertArgs: ["api", "--paginate", "--slurp", `repos/${REPO}/pulls/${PR}/reviews?per_page=100`], stdout: "[]\n" };
 
+// The second CI read of a green head whose Copilot review sits on an earlier head. A tool can read it twice.
+const ciRead = (leaf, body) => ({ matchByClaims: true, assertArgs: ["api", "--paginate", "--slurp", `repos/${REPO}/commits/${HEAD}/${leaf}?per_page=100`], stdout: line([body]) });
+const CI_READS = [1, 2].flatMap(() => [
+  ciRead("check-runs", { total_count: 1, check_runs: [{ name: "test", status: "completed", conclusion: "success", app: { slug: "github-actions" } }] }),
+  ciRead("status", { state: "success", total_count: 0, statuses: [] }),
+  // The gate-evidence reads of the round reset, past the reads that a row declares itself.
+  ...["issues", "pulls"].map((kind) => ({ matchByClaims: true, assertArgs: ["api", "--paginate", "--slurp", `repos/${REPO}/${kind}/${PR}/${kind === "issues" ? "comments" : "reviews"}?per_page=100`], stdout: "[[]]\n" })),
+]);
+
 // Every gh call must match a declared fixture: no row may pass on the mock's
 // unmatched-call exit code.
 function strictRunChild(entries) {
@@ -168,6 +177,9 @@ function requestEntries({ reviews, shared, gateComments }) {
     ...shared,
     { matchByClaims: true, assertArgs: ["api", `repos/${REPO}/pulls/${PR}/requested_reviewers`], stdout: line({ users: [{ login: "Copilot" }], teams: [] }) },
     prView,
+    ...CI_READS,
+    // The internal-only read before a request: a consumer file, so the request goes out.
+    { matchByClaims: true, assertArgs: ["pr", "diff", String(PR), "--name-only"], stdout: "src/a.mjs\n" },
   ];
 }
 
@@ -187,6 +199,7 @@ function detectorEntries({ reviews, shared, gateComments }, { extra = [], files,
     { matchByClaims: true, assertArgContains: ["api", "--paginate", "--jq", 'event == "review_requested"'], stdout: formallyRequested ? `${COPILOT}\n` : "" },
     ...shared,
     ...extra,
+    ...CI_READS,
   ];
 }
 
@@ -380,6 +393,7 @@ describe("round cap: body-only Copilot feedback goes to the judge unless a recor
         ...fixture.shared,
         ...extra,
         NO_COPILOT_REQUEST_ENTRY,
+        ...CI_READS,
       ]);
       const snapshot = await autoDetectSnapshot({ repo: REPO, pr: PR },{ env: {}, ghCommand: "gh", runChild });
       assert.deepEqual(unmatched, []);
@@ -415,6 +429,7 @@ describe("round cap: a judge-bound defer record clears the body finding", () => 
           { matchByClaims: true, assertArgs: ["pr", "view", String(PR)], stdout: line({ number: PR, state: "OPEN", isDraft: false, headRefOid: HEAD, statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }], reviews: fixture.reviews }) },
           ...fixture.shared,
           NO_COPILOT_REQUEST_ENTRY,
+          ...CI_READS,
         ]);
         const snapshot = await autoDetectSnapshot({ repo: REPO, pr: PR },{ env: {}, ghCommand: "gh", runChild, cwd: ledgerRoot });
         assert.equal(snapshot.copilotBodyFeedbackUnresolved, !cleared);
@@ -963,7 +978,9 @@ async function runHandoffReadback(fixture, { root, factsFail = false, factsThrow
   const snapshotEntries = handoffEntries(fixture).slice(0, 5);
   const factsArgs = ["pr", "view", String(PR), "--repo", REPO, "--json", "headRefOid,reviews,files"];
   const facts = { matchByClaims: true, assertArgs: factsArgs, stdout: line({ headRefOid: HEAD, reviews: fixture.reviews, files: [] }), ...(factsFail ? { exitCode: 1, stdout: "" } : {}) };
-  const strict = strictRunChild([...snapshotEntries, ...(factsThrow ? [] : [facts]), ...fixture.shared]);
+  // The internal-only read of a requestable state: a consumer file.
+  const files = { matchByClaims: true, assertArgs: ["pr", "diff", String(PR), "--repo", REPO, "--name-only"], stdout: "src/a.mjs\n" };
+  const strict = strictRunChild([...snapshotEntries, files, ...(factsThrow ? [] : [facts]),...fixture.shared, ...CI_READS]);
   const { unmatched, calls } = strict;
   // factsThrow: the facts spawn rejects (e.g. gh missing) instead of exiting non-zero.
   const runChild = async (cmd, args, ...rest) => {
@@ -1399,14 +1416,13 @@ describe("COPILOT-STATE-CONVERGED-BELOW-CAP: below the round cap an unclean revi
   });
 });
 
-describe("the draft-gate-adjusted round count is one shared derivation (AC5)", () => {
-  it("an unavailable head returns the raw count from the shared helper without a gate read", async () => {
+describe("the draft-gate round reset is one shared derivation (AC5)", () => {
+  it("an unavailable head is no reset from the shared helper without a gate read", async () => {
     const { runChild, calls } = makeGhMock([]);
     const runtime = { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild };
-    const reviews = [{ id: "PRR_1", author: { login: COPILOT }, state: "COMMENTED", body: "", commit: { oid: PRIOR }, submittedAt: "2026-09-22T10:00:00Z" }];
-    const args = { repo: REPO, pr: PR, currentHeadSha: null, reviews, rawCount: 5, effectiveCap: 2 };
-    assert.equal(await resolveDraftGateAdjustedRoundCount(args, runtime), 5);
-    assert.equal(await resolveDraftGateAdjustedRoundCount({ ...args, currentHeadSha: "  " }, runtime), 5);
+    const args = { repo: REPO, pr: PR, currentHeadSha: null };
+    assert.equal(await resolveDraftGateResetMs(args, runtime), null);
+    assert.equal(await resolveDraftGateResetMs({ ...args, currentHeadSha: "  " }, runtime), null);
     assert.equal(calls.length, 0);
   });
 });

@@ -263,7 +263,7 @@ export function buildSnapshotFromPrFacts({
   copilotBodyFeedbackUnresolved?: boolean;
   copilotPriorHeadBodyFeedbackUnresolved?: boolean;
   copilotErrorReviewCountOnCurrentHead?: number;
-  copilotRequestNotObservable?: boolean;
+  copilotRequestNotObservable?: boolean | "not read";
 }) {
   const prState = typeof prData?.state === "string" ? prData.state.toUpperCase() : "OPEN";
   const prMerged = prState === "MERGED";
@@ -374,7 +374,8 @@ export function normalizeSnapshot(raw: any) {
     copilotPriorHeadBodyFeedbackUnresolved: Boolean(raw.copilotPriorHeadBodyFeedbackUnresolved),
     // The durable request record reached its threshold: Copilot accepted
     // requests on this head that never became observable.
-    copilotRequestNotObservable: Boolean(raw.copilotRequestNotObservable),
+    // Only true: a fact that was not read arrives as a string.
+    copilotRequestNotObservable: raw.copilotRequestNotObservable === true,
     // Copilot error reviews on the current head (ADR 0114). One allows a
     // same-head re-request; two or more block for an operator decision.
     copilotErrorReviewCountOnCurrentHead: Number.isInteger(raw.copilotErrorReviewCountOnCurrentHead) && raw.copilotErrorReviewCountOnCurrentHead > 0

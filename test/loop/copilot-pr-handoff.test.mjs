@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { afterAll as after, beforeAll as before, test } from "bun:test";
-import { makeGhMock as makeGhMockRaw, runIdFreeEnv, withLaneRunContext, runMain, runNode as runNodeHelper, trustGhEntries, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper, withReviewRequestDefaults } from "../_helpers.mjs";
+import { makeGhMock as makeGhMockRaw, runIdFreeEnv, withLaneRunContext, runMain, runNode as runNodeHelper, trustGhEntries, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper, withReviewRequestDefaults, useGhBridge } from "../_helpers.mjs";
 
 // Gate-formatted fixture comments need a maintainer identity (ADR 0248).
 const makeGhMock = (entries, options) => makeGhMockRaw(trustGhEntries(entries), options);
@@ -78,14 +78,15 @@ const runNode = async (args = [], options = {}) => {
   const originalPath = process.env.PATH;
   process.env.PATH = [gitStubDir, originalPath ?? ""].filter(Boolean).join(path.delimiter);
   try {
-    return { ...(await runMain(runCli, args, { env, ghCommand: "gh", runChild: withReviewRequestDefaults(entries, runChild), repoRoot, loadTrustConfig: () => ({}) })), calls };
+    // The bridge answers the paged file read from the same entries.
+    return { ...(await runMain(runCli, args, { env, ghCommand: "gh", runChild: useGhBridge(withReviewRequestDefaults(entries, runChild)), repoRoot, loadTrustConfig: () => ({}) })), calls };
   } finally {
     process.env.PATH = originalPath;
   }
 };
 
 // The internal-only detection read and the PR comment check of a review request.
-const NO_CHANGED_FILES = { assertArgs: ["--json", "files"], stdout: "" };
+const NO_CHANGED_FILES = { assertArgs: ["pr", "diff", "--name-only"], stdout: "" };
 const NO_PR_COMMENTS = { assertArgs: ["api", "repos/owner/repo/issues/17/comments", "--paginate", "--jq", ".[]"], stdout: "" };
 
 // In-process gh stub: stash entries on the returned env under GH_MOCK_ENTRIES so
@@ -816,12 +817,15 @@ for (const { name, reviews } of [
     const requestView = ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"];
     const entries = [
       { matchByClaims: true, assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json"], stdout: prView },
+      // The gate-evidence reads of the round reset.
+      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: "[[]]\n" },
+      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: "[[]]\n" },
       { assertArgs: requestedReviewers, stdout: '{"users":[],"teams":[]}\n' },
       { assertArgs: ["api", "graphql"], stdout: EMPTY_THREADS + "\n" },
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/commits/newsha/check-runs?per_page=100"], stdout: '{"check_runs":[{"status":"COMPLETED","conclusion":"SUCCESS"}]}\n' },
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/commits/newsha/status?per_page=100"], stdout: '{"statuses":[]}\n' },
       NO_PR_COMMENTS,
-      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "files"], stdout: "src/app.mjs\n" },
+      { assertArgs: ["pr", "diff", "17", "--repo", "owner/repo", "--name-only"], stdout: "src/app.mjs\n" },
       { assertArgs: requestedReviewers, stdout: '{"users":[],"teams":[]}\n' },
       { assertArgs: requestView, stdout: prView },
       NO_PR_COMMENTS,
@@ -2266,8 +2270,8 @@ test("copilot-pr-handoff skips Copilot request for internal-only PR and emits fi
       { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
       // detect: graphql threads
       { assertArgs: ["api", "graphql"], stdout: EMPTY_THREADS + "\n" },
-      // detect-internal-only-pr: gh pr view --json files --jq .files[].path
-      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "files", "--jq", ".files[].path"], stdout: "scripts/foo.mjs\ntest/foo.test.mjs\n" },
+      // detect-internal-only-pr: the paged file read
+      { assertArgs: ["pr", "diff", "17", "--repo", "owner/repo", "--name-only"], stdout: "scripts/foo.mjs\ntest/foo.test.mjs\n" },
     ], { matchMode: "claims" });
     const env = { ...rawEnv, DEVLOOPS_RUN_ID: "" };
 
@@ -2347,7 +2351,7 @@ test("copilot-pr-handoff does not skip Copilot for consumer-facing PR", async ()
     // detect: graphql threads
     { assertArgs: ["api", "graphql"], stdout: EMPTY_THREADS + "\n" },
     // internal-only detection: a consumer-facing path
-    { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "files"], stdout: () => { filesClaimed = true; return "src/app.mjs\n"; } },
+    { assertArgs: ["pr", "diff", "17", "--repo", "owner/repo", "--name-only"], stdout: () => { filesClaimed = true; return "src/app.mjs\n"; } },
     // request: check requested_reviewers
     { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
     // request: check reviews
@@ -2361,7 +2365,7 @@ test("copilot-pr-handoff does not skip Copilot for consumer-facing PR", async ()
 
   const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
   assert.equal(result.code, 0);
-  assert.ok(filesClaimed, "internal-only detection must claim the `--json files` entry");
+  assert.ok(filesClaimed, "internal-only detection must claim the file-list entry");
   const output = JSON.parse(result.stdout);
   assert.equal(output.ok, true);
   assert.equal(output.action, "watch");
@@ -2794,7 +2798,7 @@ test("copilot-pr-handoff in converged-once mode places no request below the cap 
   }
 });
 
-async function runDraftGateResetScenario({ withDraftGate, factsFail = false, watchStatus }) {
+async function runDraftGateResetScenario({ withDraftGate, watchStatus }) {
   // Raw count 2 equals the cap 2 and the latest review has its own resolved thread, so a raw count carries.
   // A clean draft_gate on another head between the two reviews resets the count to 1, below the cap: the carry
   // refuses, as the detector and the request tool do, and the significance probe runs.
@@ -2815,7 +2819,8 @@ async function runDraftGateResetScenario({ withDraftGate, factsFail = false, wat
       { assertArgs: ["api", "graphql"], stdout: ownThread },
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/commits/newsha/check-runs?per_page=100"], stdout: '{"check_runs":[{"status":"COMPLETED","conclusion":"SUCCESS","name":"ci"}]}\n' },
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/commits/newsha/status?per_page=100"], stdout: '{"statuses":[]}\n' },
-      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,reviews,files"], ...(factsFail ? { stdout: "", stderr: "boom", exitCode: 1 } : { stdout: JSON.stringify({ headRefOid: "newsha", reviews, files: [{ path: "packages/core/src/loop/foo.mjs" }] }) + "\n" }) },
+      // The reopen facts are read only at the cap, so only without the reset.
+      ...(withDraftGate ? [] : [{ assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,reviews,files"], stdout: JSON.stringify({ headRefOid: "newsha", reviews, files: [{ path: "packages/core/src/loop/foo.mjs" }] }) + "\n" }]),
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: JSON.stringify([withDraftGate ? [draftGateComment] : []]) + "\n" },
       { assertArgs: ["api", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: "[]\n" },
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: JSON.stringify([withDraftGate ? [draftGateComment] : []]) + "\n" },
@@ -2859,14 +2864,6 @@ test("copilot-pr-handoff in converged-once mode feeds the draft-gate-adjusted ro
   // Control: with no draft_gate comment the raw count equals the cap and the carry converges without the probe.
   const control = await runDraftGateResetScenario({ withDraftGate: false });
   assert.ok(!control.log.includes("compare/oldsha-2...newsha"), "no reset: the raw count converges and the probe does not run");
-});
-
-test("copilot-pr-handoff keeps the raw round count when the reopen facts fetch fails at the cap", async () => {
-  const failed = await runDraftGateResetScenario({ withDraftGate: true, factsFail: true });
-  assert.equal(failed.run.code, 0, failed.run.stderr);
-  const output = JSON.parse(failed.run.stdout);
-  assert.equal(output.snapshot.copilotReviewRoundCount, 2, "unavailable facts never lower the count");
-  assert.notEqual(output.reviewRequestStatus, "requested", "no below-cap re-request on a transient read failure");
 });
 
 test("copilot-pr-handoff --watch-status idle applies the draft-gate reset below the cap", async () => {
